@@ -120,6 +120,7 @@ from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mo
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
 from negpy.services.assets.triplets import applied_triplets, forget_triplets, saved_triplets
 from negpy.services.assets import rolls
+from negpy.services.scanning.capture_info import base_for_exposure, exposure_shift, film_exposure
 from negpy.services.assets.rehome import (
     folder_roll_missing,
     gone_member_paths,
@@ -3965,7 +3966,12 @@ class AppController(QObject):
             # With no roll open the base is this frame's own, like its Analysis Region.
             self._set_frame_film_base(picked)
             self.set_status(tr("Film base set for this frame"), 3000)
-        elif rolls.set_roll_film_base(self.session.repo, roll_id, picked):
+        elif rolls.set_roll_film_base(
+            self.session.repo,
+            roll_id,
+            picked,
+            film_exposure(self.state.current_file_path) if self.state.current_file_path else None,
+        ):
             self.set_status(tr("Film base set for the roll"), 3000)
         else:
             self.set_status(tr("Film Base: this frame's roll is not in the library"), 4000, "warning")
@@ -4008,7 +4014,14 @@ class AppController(QObject):
         """The clear film base a frame's readouts measure from. In an open roll, the roll's
         picked base wins over the frame's own; with no roll open, the frame's own wins over
         its library roll's."""
-        roll_base = rolls.roll_film_base(self.session.repo, rolls.frame_roll(self.session.repo, self.state.active_roll_id, asset))
+        roll_id = rolls.frame_roll(self.session.repo, self.state.active_roll_id, asset)
+        roll_base = rolls.roll_film_base(self.session.repo, roll_id)
+        if roll_base is not None:
+            roll_base = base_for_exposure(
+                roll_base,
+                rolls.roll_film_base_exposure(self.session.repo, roll_id),
+                film_exposure(asset.get("path") or ""),
+            )
         if self.state.active_roll_id:
             return roll_base or process.film_base
         return process.film_base or roll_base
@@ -6188,13 +6201,14 @@ class AppController(QObject):
                 locked_skipped += 1
                 continue
             rides = f_info["hash"] not in outliers
+            shift = exposure_shift(f_info.get("path"))
             new_process = replace(
                 p.process,
                 use_luma_average=rides,
                 use_color_average=rides,
                 use_cast_average=rides and axis is not None,
-                locked_floors=floors,
-                locked_ceils=ceils,
+                locked_floors=tuple(v + shift for v in floors),
+                locked_ceils=tuple(v + shift for v in ceils),
                 locked_neutral_axis=axis,
                 roll_name=roll_name,
                 baseline_source=source,
@@ -6211,13 +6225,14 @@ class AppController(QObject):
 
         if any(f["hash"] == current for f in targets) and not self.state.config.process.lock_bounds:
             rides = current not in outliers
+            shift = exposure_shift(self.state.current_file_path)
             new_process = replace(
                 self.state.config.process,
                 use_luma_average=rides,
                 use_color_average=rides,
                 use_cast_average=rides and axis is not None,
-                locked_floors=floors,
-                locked_ceils=ceils,
+                locked_floors=tuple(v + shift for v in floors),
+                locked_ceils=tuple(v + shift for v in ceils),
                 locked_neutral_axis=axis,
                 roll_name=roll_name,
                 baseline_source=source,
@@ -6662,7 +6677,9 @@ class AppController(QObject):
         if not process.is_local_initialized:
             self.set_status(tr("Measure this frame on its own first: click Measure Alone."), 4000)
             return
-        floors, ceils = process.local_floors, process.local_ceils
+        shift = exposure_shift(self.state.current_file_path)
+        floors = tuple(v - shift for v in process.local_floors)
+        ceils = tuple(v - shift for v in process.local_ceils)
         rolls.set_roll_normalization(self.session.repo, roll_id, floors, ceils)
         self.apply_normalization_roll(roll_id)
 
@@ -7273,7 +7290,13 @@ class AppController(QObject):
         config = self._with_card_values(config, card_key, values)
         if card_key == "baseline":
             file_hash = rolls.unforked_hash(self.state.current_file_hash)
-            config = rolls.resolve_roll_baseline(self.session.repo, self.state.active_roll_id, file_hash, config)
+            config = rolls.resolve_roll_baseline(
+                self.session.repo,
+                self.state.active_roll_id,
+                file_hash,
+                config,
+                shift=exposure_shift(self.state.current_file_path),
+            )
         return config
 
     def set_roll_card_locked(self, card_key: str, locked: bool) -> None:
