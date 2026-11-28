@@ -426,7 +426,7 @@ LED alla volta). Il suo errore di colore residuo è la diafonia dei coloranti de
 - **Solo USB.** libgphoto2 può raggiungere alcune fotocamere via rete, ma non i corpi Sony.
 - **La Miscela non è stata provata su un corpo reale.** I comandi USB della posa B seguono i nomi di libgphoto2 per
   Canon, Nikon e Sony, e l'attrezzatura simulata copre entrambi i tipi di scatto.
-- **Sono stati provati solo corpi Sony.** NegPy cerca ogni controllo e non presume alcun produttore.
+- **I corpi Sony sono i più provati.** NegPy cerca ogni controllo e non presume alcun produttore.
   `iso` e `shutterspeed` hanno gli stessi nomi ovunque. Il diaframma è `f-number` su
   Sony e Panasonic, e `aperture` su Canon, Nikon, Fujifilm, Olympus e Sigma. L'estensione del RAW
   proviene dalla fotocamera, e lo scatto va in memoria, non su una scheda. Canon e
@@ -435,7 +435,11 @@ LED alla volta). Il suo errore di colore residuo è la diafonia dei coloranti de
 - **La lente di ingrandimento dipende dal produttore.** Sony mette il rapporto di ingrandimento e il punto di mira
   in un'unica proprietà, quindi un clic ingrandisce *e* punta. Canon (`eoszoom`) e Nikon
   (`liveviewimagezoomratio`) li separano, con uno spazio di coordinate sconosciuto, quindi un clic
-  ingrandisce dove il corpo sta già guardando. Gli altri corpi non hanno la lente, e la funzione
+  ingrandisce dove il corpo sta già guardando. Fujifilm (provata su una X-T5) ingrandisce nel suo punto di messa
+  a fuoco: un clic sposta il punto di messa a fuoco sulla cella della griglia più vicina e seleziona il livello di
+  ingrandimento più forte. Un corpo Fujifilm non scatta mentre è ingrandito, quindi NegPy lo riporta al fotogramma
+  intero prima di ogni scatto. Quando il Live View si chiude, NegPy lo riporta al fotogramma intero e rimette a posto
+  il punto di messa a fuoco. Gli altri corpi non hanno la lente, e la funzione
   si disattiva. Un corpo che smette di trasmettere mentre è ingrandito (la Nikon D3300) torna al
   fotogramma intero, e la sua lente resta disattivata per la sessione. Su questi corpi, metti a fuoco con l'Indicatore
   di fuoco.

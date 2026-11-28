@@ -1764,6 +1764,8 @@ class ScanlightSidebar(QWidget):
     def _track_magnifier(self, on: bool) -> None:
         """Follow the body's published magnifier state. A change from any cause restarts the
         focus peak and realigns the click toggle; a click's own echo is no change."""
+        if self._focus_settle_timer.isActive():
+            return  # the file can predate a click that the body has not answered yet
         if on == self._magnifier_seen:
             return
         self._magnifier_seen = on

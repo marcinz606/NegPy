@@ -121,6 +121,8 @@ class _Camera:
     def capture(self, _kind):
         if self._fake.undrained:
             raise _Err("[-1] unspecified error")
+        if "d01b" in self._fake.props and self._fake.props["d01b"].value != "1":
+            raise _Err("[-1] Unspecified error")  # the X-T5 takes no still while magnified
         if self._fake.object_capacity is not None and self._fake.stored_objects >= self._fake.object_capacity:
             # Fujifilm behaviour (issue #658): the tether buffer holds every un-deleted shot
             # and the body refuses the next trigger outright once it is full.
@@ -202,7 +204,7 @@ class FakeGP:
         init_error=None,
         cameras=(("FAKE-1", "usb:1"),),
         raw_name="capt0001.ARW",
-        magnifier="sony",  # "sony" | "canon" | None
+        magnifier="sony",  # "sony" | "canon" | "fuji" | None
         aperture_name="f-number",
         capture_target="sdram",
         driver_model="USB PTP Class Camera",
@@ -247,6 +249,11 @@ class FakeGP:
             self.props["focusmagnifier"] = _Widget(self, "focusmagnifier", "Off,320,240", ["Off", "1", "6.9", "13.7"])
         elif magnifier == "canon":  # ratio only; choices[0] == "1" *is* off
             self.props["eoszoom"] = _Widget(self, "eoszoom", "1", ["1", "5", "10"])
+        elif magnifier == "fuji":  # a raw property number, aimed through the focus point
+            self.driver_model = "Fuji Fujifilm X-T5"
+            self.props["d01b"] = _Widget(self, "d01b", "1", ["1", "2", "4", "5", "17"])
+            self.props["focuspoint"] = _Widget(self, "focuspoint", "0,0,4", [], kind="text")
+            self.props["focuspoints"] = _Widget(self, "focuspoints", "117 Points (9x13)", ["117 Points (9x13)", "425 Points (17x25)"])
         self.Camera = lambda: _Camera(self)
         self.Camera.autodetect = lambda: _CameraList(self._cameras)
 
@@ -617,6 +624,106 @@ def test_a_canon_style_magnifier_zooms_without_aiming(caplog):
 
     camera.set_focus_magnifier(False)
     assert fake.writes[-1] == ("eoszoom", "1")
+    camera.close()
+
+
+@pytest.fixture
+def fuji():
+    return FakeGP(magnifier="fuji")
+
+
+@pytest.fixture
+def fuji_cam(fuji):
+    camera = GphotoCamera(gp_module=fuji, jpeg_path="/tmp/negpy_t.jpg", settings_path="/tmp/negpy_t.json")
+    camera.open()
+    yield camera
+    camera.close()
+
+
+def test_a_fujifilm_click_selects_the_deepest_step(fuji, fuji_cam):
+    assert fuji_cam._probe_magnifier() is not None
+    assert fuji_cam._magnifier_ratios == ("2", "17")  # choices[0] == "1" is full frame
+    fuji_cam.set_focus_magnifier(True)
+    assert fuji.writes[-1] == ("d01b", "17")
+    assert fuji_cam.read_settings()["magnifier"] == {"on": True}
+    fuji_cam.set_focus_magnifier(False)
+    assert fuji.writes[-1] == ("d01b", "1")
+
+
+def test_a_raw_property_number_is_a_magnifier_only_on_its_own_vendor():
+    fake = FakeGP(magnifier="fuji")
+    fake.driver_model = "Nikon DSC D610"  # 0xD01B is another control there
+    camera = GphotoCamera(gp_module=fake)
+    camera.open()
+    assert camera._probe_magnifier() is None
+    camera.set_focus_magnifier_at(320, 240)
+    assert _settings_writes(fake) == []
+    camera.close()
+
+
+@pytest.mark.parametrize(
+    ("click", "point"),
+    [
+        ((320, 240), "0,0,4"),  # the centre point
+        ((480, 120), "4,3,4"),  # right and up are positive
+        ((128, 336), "-4,-2,4"),
+        ((639, 0), "6,4,4"),  # the grid is 13 points wide and 9 high
+    ],
+)
+def test_a_fujifilm_click_moves_the_focus_point_before_it_zooms(fuji, fuji_cam, click, point):
+    fuji_cam.set_focus_magnifier_at(*click)
+    assert fuji.writes[-2:] == [("focuspoint", point), ("d01b", "17")]
+
+
+def test_a_fujifilm_click_follows_the_grid_the_body_reports(fuji, fuji_cam):
+    fuji.props["focuspoints"].value = "425 Points (17x25)"
+    fuji_cam.set_focus_magnifier_at(480, 120)
+    assert fuji.writes[-2] == ("focuspoint", "7,5,4")
+
+
+def test_an_unreadable_focus_point_still_zooms(fuji, fuji_cam):
+    fuji.props["focuspoint"].value = ""
+    fuji_cam.set_focus_magnifier_at(480, 120)
+    assert _settings_writes(fuji) == [("d01b", "17")]
+
+
+def test_a_still_returns_a_fujifilm_magnifier_to_full_frame_first(fuji, fuji_cam, tmp_path):
+    fuji_cam.set_focus_magnifier_at(320, 240)
+    fuji_cam.capture(str(tmp_path / "frame.raw"))  # the body refuses a still while magnified
+    assert fuji.props["d01b"].value == "1"
+    assert fuji.captures == 1
+
+
+def test_a_still_releases_a_zoom_left_by_an_earlier_session(fuji, fuji_cam, tmp_path):
+    fuji.props["d01b"].value = "5"
+    fuji_cam.capture(str(tmp_path / "frame.raw"))
+    assert ("d01b", "1") in fuji.writes
+
+
+def test_a_still_at_full_frame_writes_no_zoom(fuji, fuji_cam, tmp_path):
+    fuji_cam.capture(str(tmp_path / "frame.raw"))
+    assert _settings_writes(fuji) == []
+
+
+def test_stopping_live_view_releases_a_fujifilm_zoom_and_its_focus_point(fuji, tmp_path):
+    camera = GphotoCamera(gp_module=fuji, jpeg_path=str(tmp_path / "lv.jpg"), settings_path=str(tmp_path / "lv.json"))
+    camera.start()
+    camera.set_focus_magnifier_at(480, 120)
+    camera.stop()
+    assert fuji.writes[-2:] == [("d01b", "1"), ("focuspoint", "0,0,4")]
+    fuji.writes.clear()
+    camera.stop()
+    assert fuji.writes == []  # nothing is left to put back
+    camera.close()
+
+
+def test_stopping_live_view_leaves_a_self_releasing_magnifier_alone(fake, tmp_path):
+    camera = GphotoCamera(gp_module=fake, jpeg_path=str(tmp_path / "lv.jpg"), settings_path=str(tmp_path / "lv.json"))
+    camera.start()
+    camera.set_focus_magnifier_at(320, 240)
+    writes = len(fake.writes)
+    camera.stop()
+    assert len(fake.writes) == writes
     camera.close()
 
 
