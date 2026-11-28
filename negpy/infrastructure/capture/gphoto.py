@@ -21,8 +21,8 @@ Five behaviours of the library shape this module; each is guarded below:
   buffer fills — the X-T5 dies at exactly shot #13, ~1 GB. See the delete in `capture`.
 
 Vendors name the same control differently and expose different subsets of it, so every
-property is looked up rather than assumed — see `_PROPERTIES` and `_MAGNIFIERS`. Only Sony
-bodies have been tested.
+property is looked up rather than assumed — see `_PROPERTIES` and `_MAGNIFIERS`. Sony bodies
+have the most testing.
 """
 
 from __future__ import annotations

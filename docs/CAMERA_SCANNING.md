@@ -426,7 +426,7 @@ LED at a time). Its remaining color error is film-dye crosstalk, which the densi
 - **USB only.** libgphoto2 can reach some cameras over the network, but not Sony bodies.
 - **Blend is untested on a real body.** The USB bulb controls follow libgphoto2's names for
   Canon, Nikon and Sony, and the simulated rig covers both releases.
-- **Only Sony bodies are tested.** NegPy looks up every control and assumes no vendor.
+- **Sony bodies have the most testing.** NegPy looks up every control and assumes no vendor.
   `iso` and `shutterspeed` have the same names everywhere. The aperture is `f-number` on
   Sony and Panasonic, and `aperture` on Canon, Nikon, Fujifilm, Olympus and Sigma. The RAW
   suffix comes from the camera, and the still goes into memory, not onto a card. Canon and
