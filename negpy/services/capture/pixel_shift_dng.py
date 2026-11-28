@@ -147,6 +147,7 @@ def _tags(color: RawColor) -> list[tuple]:
     pedestal = int(min(color.black))
     table = np.clip(np.arange(65536) - pedestal, 0, None).astype(np.uint16)
     return [
+        (254, "I", 1, 0, True),  # NewSubfileType: the main image. Adobe's reader takes no DNG without it.
         (271, "s", 0, color.make, True),
         (272, "s", 0, color.model, True),
         (274, "H", 1, color.orientation, True),

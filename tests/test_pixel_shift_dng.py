@@ -48,6 +48,7 @@ def test_libraw_reads_pixels_and_color(tmp_path):
         assert len(tif.pages) == 1
         assert int(tif.pages[0].photometric) == 34892
         assert 338 not in tif.pages[0].tags
+        assert tif.pages[0].tags[254].value == 0  # Adobe's reader takes no DNG without NewSubfileType
     np.testing.assert_array_equal(tifffile.imread(path), rgb)
     with rawpy.imread(path) as raw:
         np.testing.assert_allclose(_decode(raw), _scaled(rgb), atol=1)
