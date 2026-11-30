@@ -290,7 +290,6 @@ def main() -> None:
         # Load the catalog before UI modules construct their static labels.
         from negpy.desktop.controller import AppController
         from negpy.desktop.session import DesktopSessionManager
-        from negpy.desktop.view.main_window import MainWindow
 
         # Preferences fills in the performance numbers override.toml left alone. After the
         # file's own apply() above, and still before QApplication reads any of them.
@@ -335,6 +334,10 @@ def main() -> None:
 
         qInstallMessageHandler(_filter_qt_messages)
         app = QApplication(sys.argv)
+
+        # Let Qt choose its platform before rendercanvas can override it at import time.
+        from negpy.desktop.view.main_window import MainWindow
+
         install_qt_translations(app)
         app.setApplicationName("NegPy")
         app.setStyle(_AppStyle("Fusion"))
