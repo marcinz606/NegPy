@@ -538,7 +538,6 @@ def test_7600i_v2_is_scan_ready_with_ir_and_adaptive_me(monkeypatch):
     assert caps.multi_exposure is True
     assert caps.multi_exposure_fixed is False
     assert caps.max_n_passes == 1
-    assert caps.prescan is False
     assert set(caps.supported_dpi) == {900, 1800, 3600, 7200}
     assert caps.dpi_fixed is True
     assert caps.multi_exposure_at(3600)
@@ -620,6 +619,123 @@ def test_7600i_v2_scan_skips_gl128_geometry_and_calibration(monkeypatch):
     assert kwargs["multi_exposure"] is True and kwargs["infrared"] is True
     assert kwargs["me_long_mode"] == "adaptive"
     scanner.calibrator.ensure_colour_asic_shading.assert_not_called()
+
+
+def _info_7600i_v2() -> UsbDeviceInfo:
+    from pyopticfilm.usb.device import PID_OPTICFILM_7600I
+
+    return UsbDeviceInfo(vendor_id=VID_PLUSTEK, product_id=PID_OPTICFILM_7600I, bus=5, address=4, bcd_device=0x0605)
+
+
+def _gl128_model(model_name: str):
+    import pyopticfilm.device.model_8100_v2 as v2
+    import pyopticfilm.device.model_8200i_se as se
+    import pyopticfilm.device.model_8300i_se as se3
+
+    return getattr({"MODEL_8200I_SE": se, "MODEL_8100_V2": v2, "MODEL_8300I_SE": se3}[model_name], model_name)
+
+
+def test_7600i_v2_offers_a_prescan_crop_at_its_lowest_dpi(monkeypatch):
+    _patch_enum(monkeypatch, [_info_7600i_v2()])
+    caps = PlustekBackend().list_devices()[0].capabilities
+    assert caps.prescan is True
+    assert caps.prescan_dpi == 900 == min(caps.supported_dpi)
+    # pyopticfilm takes this model's area in the same left-to-right order as its image.
+    assert caps.prescan_mirror_x is False
+    assert caps.prescan_default_crop is None
+    # The GL128-only modes stay off.
+    assert caps.max_n_passes == 1
+    assert caps.multi_pass_dpi == ()
+    assert caps.multi_exposure_fixed is False
+
+
+@pytest.mark.parametrize("model_name", ["MODEL_8200I_SE", "MODEL_8100_V2", "MODEL_8300I_SE"])
+def test_gl128_prescan_caps_are_unchanged(monkeypatch, model_name):
+    from negpy.infrastructure.scanners.params import MAX_N_PASSES
+    from pyopticfilm.scan.bringup import default_frame_crop_norm
+
+    model = _gl128_model(model_name)
+    _patch_enum(monkeypatch)
+    monkeypatch.setattr(f"{_BACKEND}.model_for_device", lambda *_a, **_k: model)
+    caps = PlustekBackend().list_devices()[0].capabilities
+    assert caps.prescan is True
+    assert caps.prescan_dpi == 1200
+    assert caps.prescan_mirror_x is True
+    assert caps.prescan_default_crop is not None
+    assert caps.prescan_default_crop == default_frame_crop_norm(model)
+    assert caps.max_n_passes == MAX_N_PASSES
+    assert caps.multi_exposure_fixed is True
+
+
+@pytest.mark.parametrize("model_name", ["MODEL_8200I_SE", "MODEL_8100_V2", "MODEL_8300I_SE", "MODEL_7600I_V2"])
+def test_prescan_crop_maps_to_the_area_pyopticfilm_expects(monkeypatch, model_name):
+    """The dialog's crop-to-window map agrees with pyopticfilm's own Prescan map on every Prescan model."""
+    from negpy.infrastructure.scanners.params import crop_to_scan_window
+    from pyopticfilm.device.select import MODEL_7600I_V2
+    from pyopticfilm.scan.bringup import image_crop_to_scan_area
+
+    model = MODEL_7600I_V2 if model_name == "MODEL_7600I_V2" else _gl128_model(model_name)
+    _patch_enum(monkeypatch)
+    monkeypatch.setattr(f"{_BACKEND}.model_for_device", lambda *_a, **_k: model)
+    caps = PlustekBackend().list_devices()[0].capabilities
+    drawn = (0.1, 0.2, 0.4, 0.9)
+    assert crop_to_scan_window(drawn, mirror_x=caps.prescan_mirror_x) == pytest.approx(image_crop_to_scan_area(model, drawn))
+
+
+def test_7600i_v2_prescan_request_scans_the_full_window_at_900(monkeypatch):
+    from negpy.infrastructure.scanners.plustek_backend import _validate_params
+    from pyopticfilm.device.select import MODEL_7600I_V2
+
+    info = _info_7600i_v2()
+    _patch_enum(monkeypatch, [info])
+    caps = PlustekBackend().list_devices()[0].capabilities
+    # The params that ScanWorker.run_prescan builds.
+    params = ScanParams(dpi=caps.prescan_dpi, depth=16, capture_ir=False, autofocus=False, auto_exposure=False, window=None)
+    _validate_params(params, model=MODEL_7600I_V2)
+    # The GL128 Prescan dpi is not a 7600i v2 resolution.
+    with pytest.raises(RuntimeError, match="Unsupported dpi=1200"):
+        _validate_params(_params(dpi=1200), model=MODEL_7600I_V2)
+
+    scanner = _fake_scanner()
+    scanner.model = MODEL_7600I_V2
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    result = PlustekBackend().scan(info.device_id, params, lambda *_: None, threading.Event())
+    kwargs = scanner.scan.call_args.kwargs
+    assert kwargs["resolution"] == 900
+    assert kwargs["area"] is None
+    assert kwargs["geometry"] is None
+    assert result.dpi == 900
+
+
+@pytest.mark.parametrize("capture_ir", [False, True])
+def test_7600i_v2_prescan_crop_reaches_scanner_scan_unflipped(monkeypatch, capture_ir):
+    """A crop on the left of the Prescan image scans the left of the film window."""
+    from negpy.infrastructure.scanners.params import crop_to_scan_window
+    from pyopticfilm.device.select import MODEL_7600I_V2
+    from pyopticfilm.scan.geometry import compute_geometry
+
+    info = _info_7600i_v2()
+    _patch_enum(monkeypatch, [info])
+    caps = PlustekBackend().list_devices()[0].capabilities
+    drawn = (0.1, 0.2, 0.4, 0.9)
+    window = crop_to_scan_window(drawn, mirror_x=caps.prescan_mirror_x)
+    assert window == drawn
+
+    scanner = _fake_scanner()
+    scanner.model = MODEL_7600I_V2
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    PlustekBackend().scan(info.device_id, _params(dpi=3600, capture_ir=capture_ir, window=window), lambda *_: None, threading.Event())
+    kwargs = scanner.scan.call_args.kwargs
+    assert kwargs["area"] == drawn
+    assert kwargs["geometry"] is None
+    assert kwargs["infrared"] is capture_ir
+    scanner.calibrator.ensure_colour_asic_shading.assert_not_called()
+
+    # pyopticfilm starts that sensor window x1 of the way across the full window, counted from the left.
+    full = compute_geometry(3600, model=MODEL_7600I_V2)
+    crop = compute_geometry(3600, model=MODEL_7600I_V2, area=kwargs["area"])
+    assert crop.startx - full.startx == pytest.approx(drawn[0] * full.pixels, abs=2)
+    assert crop.pixels == pytest.approx((drawn[2] - drawn[0]) * full.pixels, abs=16)
 
 
 def test_n_passes_flows_through_to_scanner_scan(monkeypatch):

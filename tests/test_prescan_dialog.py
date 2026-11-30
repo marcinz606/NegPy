@@ -12,8 +12,10 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import sys
+from dataclasses import replace
 
 import numpy as np
+import pytest
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 
@@ -26,7 +28,7 @@ if not QApplication.instance():
     _app = QApplication(sys.argv)
 
 
-def _device() -> ScannerDevice:
+def _device(**caps_overrides) -> ScannerDevice:
     caps = ScannerCapabilities(
         ir_channel=True,
         supported_dpi=(1200, 3600),
@@ -37,6 +39,7 @@ def _device() -> ScannerDevice:
         prescan_dpi=1200,
         prescan_default_crop=(0.0, 0.35, 1.0, 0.65),
     )
+    caps = replace(caps, **caps_overrides)
     return ScannerDevice(id="plustek:usb:07b3:1825:002:006", vendor="PLUSTEK", model="OpticFilm 8200i SE", capabilities=caps)
 
 
@@ -155,3 +158,30 @@ def test_a_failed_prescan_says_so_in_the_same_row() -> None:
     assert "lamp did not warm up" in dialog._strip.message()
     assert dialog._strip.height() == reserved
     assert dialog._ok_btn.isEnabled() is False
+
+
+@pytest.mark.parametrize("dpi", [900, 1200])
+def test_the_pass_names_the_device_prescan_dpi(dpi: int) -> None:
+    controller = _FakeController()
+    dialog = PrescanCropDialog(controller, _device(prescan_dpi=dpi))
+
+    assert dialog._strip._bar.format() == f"Prescanning at {dpi} dpi… %p%"
+    assert controller.prescan_reqs[-1].prescan_dpi == dpi
+
+    controller.scan_progress.emit(0.5, "Scanning")
+    assert dialog._strip._bar.format() == f"Prescanning at {dpi} dpi… %p%"
+
+
+@pytest.mark.parametrize(
+    ("mirror_x", "expected"),
+    [(False, (0.1, 0.2, 0.4, 0.9)), (True, (0.6, 0.2, 0.9, 0.9))],
+)
+def test_apply_crop_flips_x_only_on_a_mirrored_device(mirror_x: bool, expected: tuple[float, ...]) -> None:
+    controller = _FakeController()
+    dialog = PrescanCropDialog(controller, _device(prescan_dpi=900, prescan_mirror_x=mirror_x, prescan_default_crop=None))
+    _ready(controller, dialog)
+
+    dialog._label.set_window((0.1, 0.2, 0.4, 0.9))
+    dialog._ok_btn.click()
+
+    assert dialog.scan_window() == pytest.approx(expected)

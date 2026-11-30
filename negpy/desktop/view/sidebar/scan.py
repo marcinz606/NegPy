@@ -449,7 +449,7 @@ class ScanSidebar(QWidget):
         framing.addWidget(self.exposure_lock_status)
         self._set_exposure_lock_visible(False)
 
-        # Prescan + crop (Plustek SE): low-DPI full window → interactive crop → scan_window.
+        # Prescan + crop (Plustek): low-DPI full window → interactive crop → scan_window.
         self.prescan_btn = labeled_action("fa5s.eye", tr("Prescan…"), tr("Scan a low-DPI preview and set the crop for the next scan"))
         self.prescan_clear_btn = labeled_action("fa5s.times", tr("Clear"), tr("Scan the full window instead of a crop"))
         self.prescan_widget = self._row_widget(field_row(tr("Crop"), self.prescan_btn, self.prescan_clear_btn))

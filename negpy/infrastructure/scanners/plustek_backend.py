@@ -27,7 +27,7 @@ from negpy.infrastructure.scanners.params import (
     ScanMode,
     ScanParams,
 )
-from pyopticfilm.device.select import model_for_device, model_is_scan_ready
+from pyopticfilm.device.select import MODEL_7600I_V2, model_for_device, model_is_scan_ready
 from pyopticfilm.exceptions import (
     DeviceNotFoundError,
     DriverBindingError,
@@ -44,12 +44,13 @@ logger = get_logger(__name__)
 
 
 def _caps_for(model: Any) -> ScannerCapabilities:
-    from pyopticfilm.scan.bringup import PRESCAN_DPI, default_frame_crop_norm, is_gl128_opticfilm
+    from pyopticfilm.scan.bringup import default_frame_crop_norm, is_gl128_opticfilm
 
-    # Prescan, Multi-Pass and fixed ME are GL128 session features. Other scan-ready leaves
+    # Multi-Pass and fixed ME are GL128 session features. Other scan-ready leaves
     # (7600i v1, 7600i v2, 8200i) report scan_ready but raise on, or ignore, those paths. A locked
     # GL128 leaf (135i) offers none of them.
     gl128 = is_gl128_opticfilm(model) and model_is_scan_ready(model)
+    prescan_dpi = _prescan_dpi(model)
     multi_exposure = bool(getattr(model, "scan_ready", False) and getattr(model, "exposure_long", None))
     return ScannerCapabilities(
         ir_channel=model.supports_infrared,
@@ -60,9 +61,9 @@ def _caps_for(model: Any) -> ScannerCapabilities:
         max_area_mm=model.max_area_mm,
         auto_exposure=False,
         autofocus=False,
-        prescan=gl128,
-        prescan_dpi=PRESCAN_DPI if gl128 else 0,
-        prescan_mirror_x=bool(getattr(model, "mirror_x", False)) if gl128 else False,
+        prescan=prescan_dpi > 0,
+        prescan_dpi=prescan_dpi,
+        prescan_mirror_x=_prescan_mirror_x(model) if prescan_dpi else False,
         prescan_default_crop=default_frame_crop_norm(model) if gl128 else None,
         multi_exposure=multi_exposure,
         multi_exposure_fixed=_supports_fixed_me(model) if multi_exposure else False,
@@ -76,6 +77,29 @@ def _caps_for(model: Any) -> ScannerCapabilities:
         frame_pitch_mm=0.0,
         exposure_time_us=None,
     )
+
+
+def _prescan_dpi(model: Any) -> int:
+    """Prescan resolution, or 0 without a Prescan. The 7600i v2 previews at its lowest dpi; its
+    GL845 session programs the sensor window from ``area``, so a crop on the preview is the scanned area."""
+    from pyopticfilm.scan.bringup import PRESCAN_DPI, is_gl128_opticfilm
+
+    if not model_is_scan_ready(model):
+        return 0
+    if is_gl128_opticfilm(model):
+        return PRESCAN_DPI
+    if getattr(model, "name", None) == MODEL_7600I_V2.name:
+        return min(model.resolutions_dpi)
+    return 0
+
+
+def _prescan_mirror_x(model: Any) -> bool:
+    """True when pyopticfilm's own Prescan-to-``area`` map flips X: a mirrored sensor whose ``area``
+    is in sensor space (GL128). A model that takes ``area`` in image space, or has no mirror, keeps X."""
+    from pyopticfilm.scan.bringup import image_crop_to_scan_area
+
+    left_half = (0.0, 0.0, 0.5, 1.0)
+    return image_crop_to_scan_area(model, left_half)[0] > 0.0
 
 
 def _supports_fixed_me(model: Any) -> bool:

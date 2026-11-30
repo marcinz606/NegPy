@@ -34,7 +34,7 @@ def _preview_u8(rgb: np.ndarray) -> np.ndarray:
 
 
 class PrescanCropDialog(QDialog):
-    """Acquire a 1200 dpi full-window preview and let the user set the scan crop."""
+    """Acquire a low-dpi full-window preview and let the user set the scan crop."""
 
     def __init__(
         self,
@@ -52,6 +52,8 @@ class PrescanCropDialog(QDialog):
         # TA / backend space (what ScanParams.window stores).
         self._scan_window: tuple[float, float, float, float] | None = initial_window
         self._prescan_mirror_x = bool(caps.prescan_mirror_x)
+        self._dpi = int(caps.prescan_dpi)
+        self._progress_format = tr("Prescanning at {dpi} dpi… %p%", dpi=self._dpi)
         self._busy = False
         self._scan_now = False  # set when the user chooses Scan over Apply crop
 
@@ -121,8 +123,8 @@ class PrescanCropDialog(QDialog):
         if self._busy:
             return
         self._busy = True
-        self._strip.set_message(tr("Scanning preview at 1200 dpi…"))
-        self._strip.start_progress(tr("Prescanning at 1200 dpi… %p%"))
+        self._strip.set_message(tr("Scanning preview at {dpi} dpi…", dpi=self._dpi))
+        self._strip.start_progress(self._progress_format)
         self._retry_btn.setEnabled(False)
         self._ok_btn.setEnabled(False)
         self._scan_btn.setEnabled(False)
@@ -143,7 +145,7 @@ class PrescanCropDialog(QDialog):
     def _on_progress(self, value: float) -> None:
         if not self._busy:
             return
-        self._strip.set_progress(tr("Prescanning at 1200 dpi… %p%"), float(value))
+        self._strip.set_progress(self._progress_format, float(value))
 
     def _on_prescan_ready(self, result: object) -> None:
         if not self._busy:
