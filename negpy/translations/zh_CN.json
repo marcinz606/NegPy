@@ -2341,7 +2341,7 @@
   "Remove Missing Frames…": "移除缺失的画面…",
   "Remove Stain": "去除污渍",
   "Remove Stain: makes the clear areas white again, for a faded slide whose highlights turned yellow.": "去除污渍：让高光发黄的褪色幻灯片的透明区域重新变白。",
-  "Remove all {value} from this image?": "从此图像移除全部 {value}？",
+  "Remove {value} from this image?": "要从此图像中移除{value}吗？",
   "Remove dust and scratches with the infrared channel while scanning, baked into the file": "扫描时用红外通道去除灰尘与划痕，结果固化到文件",
   "Remove every window (scan full frames)": "移除全部窗口，扫描完整画面",
   "Remove from Roll": "从胶卷移除",

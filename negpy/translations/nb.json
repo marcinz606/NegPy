@@ -2341,7 +2341,7 @@
   "Remove Missing Frames…": "Fjern manglende bilder…",
   "Remove Stain": "Fjern flekk",
   "Remove Stain: makes the clear areas white again, for a faded slide whose highlights turned yellow.": "Fjern flekk: gjør de klare områdene hvite igjen, for et falmet dias der høylysene har blitt gule.",
-  "Remove all {value} from this image?": "Vil du fjerne alle {value} fra dette bildet?",
+  "Remove {value} from this image?": "Fjerne {value} fra dette bildet?",
   "Remove dust and scratches with the infrared channel while scanning, baked into the file": "Fjern støv og riper med den infrarøde kanalen under skanningen, bakt inn i filen",
   "Remove every window (scan full frames)": "Fjern hvert vindu (skann hele bilder)",
   "Remove from Roll": "Fjern fra rull",

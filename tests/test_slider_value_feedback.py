@@ -71,3 +71,20 @@ def test_keyboard_adjust_works_in_a_collapsed_section(controls):
         assert slider.value() != before
     finally:
         controls.color_section.toggle_button.setChecked(True)
+
+
+def test_a_typed_value_past_an_end_takes_that_end(qapp) -> None:
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    from negpy.desktop.view.widgets.sliders import CompactSlider
+
+    for unit, typed, expected in (("", "5", 1.0), (" K", "-9", -1.0)):
+        slider = CompactSlider("Brightness", -1.0, 1.0, 0.0, step=0.01, unit=unit)
+        slider.show()
+        line = slider.spin.lineEdit()
+        slider.spin.setFocus()
+        line.selectAll()
+        QTest.keyClicks(line, typed)
+        QTest.keyClick(line, Qt.Key.Key_Return)
+        assert slider.value() == expected

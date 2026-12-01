@@ -2341,7 +2341,7 @@
   "Remove Missing Frames…": "見つからないフレームを外す…",
   "Remove Stain": "しみ除去",
   "Remove Stain: makes the clear areas white again, for a faded slide whose highlights turned yellow.": "しみ除去：ハイライトが黄色くなった退色スライドの透明な部分を白に戻します。",
-  "Remove all {value} from this image?": "この画像からすべての {value} を削除しますか?",
+  "Remove {value} from this image?": "この画像から{value}を削除しますか？",
   "Remove dust and scratches with the infrared channel while scanning, baked into the file": "スキャン中に赤外線チャンネルでほこりや傷を取り除き、ファイルに焼き付けます",
   "Remove every window (scan full frames)": "すべてのウィンドウを削除します (フレーム全体をスキャン)",
   "Remove from Roll": "ロールから外す",

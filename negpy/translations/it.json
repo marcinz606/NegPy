@@ -2341,7 +2341,7 @@
   "Remove Missing Frames…": "Rimuovi fotogrammi mancanti…",
   "Remove Stain": "Rimuovi macchia",
   "Remove Stain: makes the clear areas white again, for a faded slide whose highlights turned yellow.": "Rimuovi macchia: rende di nuovo bianche le zone trasparenti, per una diapositiva sbiadita le cui alte luci sono ingiallite.",
-  "Remove all {value} from this image?": "Rimuovere tutti i {value} da questa immagine?",
+  "Remove {value} from this image?": "Rimuovere {value} da questa immagine?",
   "Remove dust and scratches with the infrared channel while scanning, baked into the file": "Rimuovi polvere e graffi con il canale infrarosso durante la scansione, incorporando il risultato nel file",
   "Remove every window (scan full frames)": "Rimuovi tutte le finestre (scansione dei fotogrammi interi)",
   "Remove from Roll": "Rimuovi dal rullino",

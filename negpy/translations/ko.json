@@ -2341,7 +2341,7 @@
   "Remove Missing Frames…": "없는 프레임 제거…",
   "Remove Stain": "얼룩 제거",
   "Remove Stain: makes the clear areas white again, for a faded slide whose highlights turned yellow.": "얼룩 제거: 하이라이트가 노랗게 변한 퇴색 슬라이드의 투명한 부분을 다시 흰색으로 만듭니다.",
-  "Remove all {value} from this image?": "이 이미지에서 모든 {value}을(를) 제거하시겠습니까?",
+  "Remove {value} from this image?": "이 이미지에서 {value}을(를) 제거할까요?",
   "Remove dust and scratches with the infrared channel while scanning, baked into the file": "스캔하는 동안 적외선 채널로 먼지와 스크래치를 없애고, 파일에 적용해 저장합니다",
   "Remove every window (scan full frames)": "모든 스캔 영역 제거(전체 프레임 스캔)",
   "Remove from Roll": "롤에서 제거",
