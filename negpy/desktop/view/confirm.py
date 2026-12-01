@@ -190,7 +190,7 @@ def confirm_clear_heals(parent, count: int) -> bool:
     return confirm_action(
         parent,
         tr("Clear All Heals"),
-        tr("Remove all {value} from this image?", value=count_of(count, tr("manual heal"))),
+        tr("Remove {value} from this image?", value=count_of(count, tr("manual heal"))),
         tr("Clear"),
         tr("This removes every heal and scratch repair on this frame."),
     )
@@ -198,7 +198,7 @@ def confirm_clear_heals(parent, count: int) -> bool:
 
 def confirm_clear_clones(parent, count: int) -> bool:
     return confirm_action(
-        parent, tr("Clear All Clones"), tr("Remove all {value} from this image?", value=count_of(count, tr("clone stroke"))), tr("Clear")
+        parent, tr("Clear All Clones"), tr("Remove {value} from this image?", value=count_of(count, tr("clone stroke"))), tr("Clear")
     )
 
 

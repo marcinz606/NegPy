@@ -2341,7 +2341,7 @@
   "Remove Missing Frames…": "Fehlende Bilder entfernen…",
   "Remove Stain": "Schleier entfernen",
   "Remove Stain: makes the clear areas white again, for a faded slide whose highlights turned yellow.": "Schleier entfernen: macht die klaren Stellen wieder weiß, für ein ausgeblichenes Dia mit gelben Lichtern.",
-  "Remove all {value} from this image?": "Alle {value} von diesem Bild entfernen?",
+  "Remove {value} from this image?": "{value} aus diesem Bild entfernen?",
   "Remove dust and scratches with the infrared channel while scanning, baked into the file": "Staub und Kratzer beim Scannen mit dem Infrarotkanal entfernen, fest in die Datei eingerechnet",
   "Remove every window (scan full frames)": "Alle Fenster entfernen (ganze Bilder scannen)",
   "Remove from Roll": "Aus Rolle entfernen",

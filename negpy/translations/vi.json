@@ -2341,7 +2341,7 @@
   "Remove Missing Frames…": "Gỡ khung hình bị thiếu…",
   "Remove Stain": "Xóa vết ố",
   "Remove Stain: makes the clear areas white again, for a faded slide whose highlights turned yellow.": "Xóa vết ố: làm các vùng trong trở lại màu trắng, cho dương bản phai có vùng sáng bị ngả vàng.",
-  "Remove all {value} from this image?": "Gỡ bỏ cả {value} khỏi ảnh này?",
+  "Remove {value} from this image?": "Xóa {value} khỏi ảnh này?",
   "Remove dust and scratches with the infrared channel while scanning, baked into the file": "Xóa bụi và vết xước bằng kênh hồng ngoại trong khi quét, gắn luôn vào tệp",
   "Remove every window (scan full frames)": "Gỡ bỏ mọi vùng (quét toàn khung hình)",
   "Remove from Roll": "Gỡ khỏi cuộn",
