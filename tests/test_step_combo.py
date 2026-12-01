@@ -117,13 +117,8 @@ def test_export_ratio_arrows_keep_stored_values_in_translated_ui(qapp, locale: s
         assert form.values()["paper_aspect_ratio"] == "Original"
 
         _click(combo, "next")
-        assert combo.currentText() != "Free"
-        assert form.values()["paper_aspect_ratio"] == "Free"
-
-        _click(combo, "next")
         assert form.values()["paper_aspect_ratio"] == "1:1"
 
-        _click(combo, "prev")
         _click(combo, "prev")
         assert combo.currentText() != "Original"
         assert form.values()["paper_aspect_ratio"] == "Original"

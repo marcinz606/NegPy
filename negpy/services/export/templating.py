@@ -178,6 +178,8 @@ def render_export_filename(
         template = env.from_string(export_settings.filename_pattern)
         rendered = template.render(**context)
 
+        # A path separator would name a folder the export never creates.
+        rendered = re.sub(r"[\\/]", "_", rendered)
         # Clean up the structural separators (spaces, dashes, underscores in the template
         # skeleton). original_name is still a placeholder here, so it is untouched.
         rendered = re.sub(r"[ _-]+", "_", rendered).strip("_")

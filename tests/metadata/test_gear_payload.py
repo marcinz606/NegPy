@@ -659,3 +659,12 @@ def test_embed_keeps_scan_exif_when_capture_not_set():
     assert loaded["0th"][piexif.ImageIFD.Model] == b"OpticFilm 8200"
 
     assert loaded["Exif"][piexif.ExifIFD.ISOSpeedRatings] == 200
+
+
+def test_searchable_gear_combo_shows_the_start_of_a_long_name(qapp):
+    from negpy.desktop.view.widgets.searchable_gear_combo import SearchableGearCombo
+
+    combo = SearchableGearCombo(placeholder="Search cameras…")
+    library = GearLibrary(cameras=[Camera(id="c1", make="Kodak", model="Ektacolor Pro 400 (formerly Portra 400)")])
+    combo.set_gear_items(library.cameras, "c1", lambda camera: camera.resolved_display_name)
+    assert combo.line_edit().cursorPosition() == 0

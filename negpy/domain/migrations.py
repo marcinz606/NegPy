@@ -132,6 +132,11 @@ def migrate_export_fmt(fmt: str) -> str:
     return RETIRED_EXPORT_FORMATS.get(fmt, fmt)
 
 
+def migrate_paper_ratio(ratio: str) -> str:
+    """Free is a crop ratio; a saved Free paper ratio exports a square page, so it reads as Original."""
+    return "Original" if ratio == "Free" else ratio
+
+
 def migrate_flat_config(data: Dict[str, Any]) -> Dict[str, Any]:
     """Rewrite a flat config dict from any older NegPy version in place, and return it.
 

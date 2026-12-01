@@ -207,6 +207,8 @@ class SearchableGearCombo(QWidget):
         self._updating = True
         try:
             self._line.setText(self._committed_text())
+            # A long name shows its start, the maker, rather than its end.
+            self._line.setCursorPosition(0)
         finally:
             self._updating = False
 
