@@ -817,22 +817,24 @@ class RightPanel(QWidget):
         self.switcher.set_pinned(index)
         self._sync_local_masks()
 
-        # The heal and scratch tools live on the tab hosting the Retouch section. Navigating to
-        # another tab suspends the active one, so clicks on the canvas do not keep placing heals
+        # The retouch and Dodge & Burn tools live on the tab hosting their section. Navigating to
+        # another tab suspends the active one, so clicks on the canvas do not keep placing marks
         # with their controls out of sight. Returning to the tab restores the suspended tool and
         # its overlay, unless nothing was active when the user left or another tool has been
         # picked up meanwhile.
         from negpy.desktop.session import ToolMode
 
+        hosts = dict.fromkeys((ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.SCRATCH_LINE, ToolMode.CLONE), "retouch_section")
+        hosts.update(dict.fromkeys((ToolMode.LOCAL_DRAW, ToolMode.LOCAL_OVAL, ToolMode.LOCAL_GRADIENT), "local_section"))
         state = self.controller.session.state
-        retouch_tab = self._section_tab_index.get("retouch_section")
-        if index != retouch_tab:
-            if state.active_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.CLONE):
-                self._suspended_retouch_tool = state.active_tool
-                self.controller.cancel_active_tool()
-        else:
-            if self._suspended_retouch_tool is not None and state.active_tool == ToolMode.NONE:
-                self.controller.set_active_tool(self._suspended_retouch_tool)
+        host = hosts.get(state.active_tool)
+        suspended = self._suspended_retouch_tool
+        if host is not None and index != self._section_tab_index.get(host):
+            self._suspended_retouch_tool = state.active_tool
+            self.controller.cancel_active_tool()
+        elif suspended is not None and index == self._section_tab_index.get(hosts[suspended]):
+            if state.active_tool == ToolMode.NONE:
+                self.controller.set_active_tool(suspended)
             self._suspended_retouch_tool = None
 
     def _switch_group(self, index: int) -> None:
