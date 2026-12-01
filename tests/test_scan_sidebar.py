@@ -442,6 +442,29 @@ def test_scan_params_include_prescan_crop() -> None:
     assert req.params.window == (0.1, 0.2, 0.9, 0.8)
 
 
+@pytest.mark.parametrize(
+    ("film_types", "film_type", "expected"), [((), "positive", "negative"), (tuple(FILM_TYPES), "positive", "positive")]
+)
+def test_prescan_previews_as_the_film_type_reads(monkeypatch, film_types, film_type, expected) -> None:
+    """A device told nothing about the film (Plustek) previews it as a negative, as Quick Scan does."""
+    device = replace(SE_DEVICE, capabilities=replace(SE_DEVICE.capabilities, film_types=film_types))
+    sidebar, _ = _sidebar(device, settings={"backend": "plustek", "film_type": film_type})
+    seen: list[str] = []
+
+    class _FakeDialog:
+        def __init__(self, controller, device, *, initial_window=None, film_type="negative", parent=None, repo=None) -> None:
+            seen.append(film_type)
+
+        def exec(self) -> bool:
+            return False
+
+    monkeypatch.setattr("negpy.desktop.view.widgets.prescan_dialog.PrescanCropDialog", _FakeDialog)
+
+    sidebar._on_prescan()
+
+    assert seen == [expected]
+
+
 def test_full_capability_device_gets_the_strip_preview_window_control(monkeypatch) -> None:
     sidebar, _ = _sidebar(FULL_DEVICE, settings={"backend": "plustek"})
     monkeypatch.setattr(sidebar, "_current_backend_id", lambda: "sane")

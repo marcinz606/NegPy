@@ -185,3 +185,18 @@ def test_apply_crop_flips_x_only_on_a_mirrored_device(mirror_x: bool, expected: 
     dialog._ok_btn.click()
 
     assert dialog.scan_window() == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("film_type", "inverted"),
+    [("negative", True), ("mono", True), ("positive", False), ("kodachrome", False)],
+)
+def test_a_negative_previews_as_a_positive(film_type: str, inverted: bool) -> None:
+    controller = _FakeController()
+    dialog = PrescanCropDialog(controller, _device(), film_type=film_type)
+    _ready(controller, dialog)
+
+    # The first pixel of the test frame is its darkest.
+    first = dialog._label._pixmap.toImage().pixelColor(0, 0)
+    assert (first.red() > 200) is inverted
+    assert (first.red() < 50) is not inverted

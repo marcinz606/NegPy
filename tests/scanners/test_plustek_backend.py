@@ -682,7 +682,7 @@ def test_prescan_crop_maps_to_the_area_pyopticfilm_expects(monkeypatch, model_na
     assert crop_to_scan_window(drawn, mirror_x=caps.prescan_mirror_x) == pytest.approx(image_crop_to_scan_area(model, drawn))
 
 
-def test_7600i_v2_prescan_request_scans_the_full_window_at_900(monkeypatch):
+def test_7600i_v2_prescan_request_scans_the_full_window_at_900_uncalibrated(monkeypatch):
     from negpy.infrastructure.scanners.plustek_backend import _validate_params
     from pyopticfilm.device.select import MODEL_7600I_V2
 
@@ -690,7 +690,7 @@ def test_7600i_v2_prescan_request_scans_the_full_window_at_900(monkeypatch):
     _patch_enum(monkeypatch, [info])
     caps = PlustekBackend().list_devices()[0].capabilities
     # The params that ScanWorker.run_prescan builds.
-    params = ScanParams(dpi=caps.prescan_dpi, depth=16, capture_ir=False, autofocus=False, auto_exposure=False, window=None)
+    params = ScanParams(dpi=caps.prescan_dpi, depth=16, capture_ir=False, autofocus=False, auto_exposure=False, window=None, prescan=True)
     _validate_params(params, model=MODEL_7600I_V2)
     # The GL128 Prescan dpi is not a 7600i v2 resolution.
     with pytest.raises(RuntimeError, match="Unsupported dpi=1200"):
@@ -704,7 +704,18 @@ def test_7600i_v2_prescan_request_scans_the_full_window_at_900(monkeypatch):
     assert kwargs["resolution"] == 900
     assert kwargs["area"] is None
     assert kwargs["geometry"] is None
+    # Uncalibrated, so pyopticfilm also skips its auto-exposure pass.
+    assert kwargs["apply_calib"] is False
     assert result.dpi == 900
+
+
+def test_gl128_prescan_keeps_its_calibration(monkeypatch):
+    _patch_enum(monkeypatch)
+    scanner = _fake_scanner()
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    PlustekBackend().scan(_DEVICE_ID, _params(dpi=1200, prescan=True), lambda *_: None, threading.Event())
+    assert scanner.scan.call_args.kwargs["apply_calib"] is True
+    scanner.calibrator.ensure_colour_asic_shading.assert_called_once()
 
 
 @pytest.mark.parametrize("capture_ir", [False, True])
@@ -729,6 +740,7 @@ def test_7600i_v2_prescan_crop_reaches_scanner_scan_unflipped(monkeypatch, captu
     assert kwargs["area"] == drawn
     assert kwargs["geometry"] is None
     assert kwargs["infrared"] is capture_ir
+    assert kwargs["apply_calib"] is True
     scanner.calibrator.ensure_colour_asic_shading.assert_not_called()
 
     # pyopticfilm starts that sensor window x1 of the way across the full window, counted from the left.

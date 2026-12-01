@@ -1196,6 +1196,7 @@ class ScanSidebar(QWidget):
             self.controller,
             device,
             initial_window=self._settings.scan_window,
+            film_type=self._film_type(),
             parent=self,
             repo=self.controller.session.repo,
         )

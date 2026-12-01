@@ -93,6 +93,14 @@ def _prescan_dpi(model: Any) -> int:
     return 0
 
 
+def _prescan_skips_calibration(model: Any) -> bool:
+    """A GL845 Prescan scans uncalibrated, which also skips the auto-exposure pass. GL845 calibration
+    holds for one connection only, and the final scan opens its own; GL128 ASIC shading is cached."""
+    from pyopticfilm.scan.bringup import is_gl128_opticfilm
+
+    return not is_gl128_opticfilm(model)
+
+
 def _prescan_mirror_x(model: Any) -> bool:
     """True when pyopticfilm's own Prescan-to-``area`` map flips X: a mirrored sensor whose ``area``
     is in sensor space (GL128). A model that takes ``area`` in image space, or has no mirror, keeps X."""
@@ -423,15 +431,17 @@ class PlustekBackend:
         if cancel.is_set():
             raise RuntimeError(tr("Scan cancelled before start"))
 
+        calibrate = not (params.prescan and _prescan_skips_calibration(scanner.model))
         try:
-            self._ensure_colour_calib(
-                scanner,
-                dpi=dpi,
-                window=window,
-                geometry=geometry,
-                progress=progress,
-                cancel=cancel,
-            )
+            if calibrate:
+                self._ensure_colour_calib(
+                    scanner,
+                    dpi=dpi,
+                    window=window,
+                    geometry=geometry,
+                    progress=progress,
+                    cancel=cancel,
+                )
 
             scan_progress = _make_scan_progress(
                 progress,
@@ -461,6 +471,7 @@ class PlustekBackend:
                 infrared=capture_ir,
                 align_passes=True,
                 n_passes=n_passes,
+                apply_calib=calibrate,
             )
             ir_plane = np.asarray(rgb_image.ir) if capture_ir and rgb_image.ir is not None else None
         except ScanCancelled as exc:

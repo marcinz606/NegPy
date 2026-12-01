@@ -78,6 +78,8 @@ class ScanParams:
     # Per-channel exposures, as a metering run returned them, reused instead of metering this
     # frame. Only a backend with ScannerCapabilities.exposure_lock reads it.
     exposures: dict[str, int] | None = None
+    # A Prescan: a preview to frame and crop, so the backend may skip what only the final scan needs.
+    prescan: bool = False
     # Analog Gain in stops on the metered (or locked) exposures: all channels, then red, green
     # and blue on top. Only a backend with ScannerCapabilities.analog_gain reads it.
     analog_gain_ev: float = 0.0
