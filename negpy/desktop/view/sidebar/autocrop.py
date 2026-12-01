@@ -116,10 +116,15 @@ class AutocropSidebar(BaseSidebar):
         guide = self.guide_combo.currentData()
         self.guide_orient_btn.setEnabled(ORIENTATION_COUNT.get(CropGuide(guide), 1) > 1 if guide else False)
 
+    def _on_manual_crop_toggled(self, checked: bool) -> None:
+        # The tool sync unchecks Draw when another tool takes over; that must not end the new tool.
+        if checked:
+            self.controller.set_active_tool(ToolMode.CROP_MANUAL)
+        elif self.controller.state.active_tool == ToolMode.CROP_MANUAL:
+            self.controller.set_active_tool(ToolMode.NONE)
+
     def _connect_signals(self) -> None:
-        self.manual_crop_btn.toggled.connect(
-            lambda checked: self.controller.set_active_tool(ToolMode.CROP_MANUAL if checked else ToolMode.NONE)
-        )
+        self.manual_crop_btn.toggled.connect(self._on_manual_crop_toggled)
         self.manual_crop_btn.clear_btn.clicked.connect(self.controller.reset_crop)
         self.auto_frame_btn.toggled.connect(self._on_auto_frame_toggled)
         self.ratio_combo.currentIndexChanged.connect(lambda _: self.controller.set_crop_ratio(self.ratio_combo.currentData()))
