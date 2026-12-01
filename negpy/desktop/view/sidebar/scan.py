@@ -1562,6 +1562,9 @@ class ScanSidebar(QWidget):
 
     @pyqtSlot(float, str)
     def _on_scan_progress(self, progress: float, phase_name: str = "Scanning") -> None:
+        # A Prescan or a roll preview reports in its own dialog, and the panel never sees it end.
+        if not self._scanning:
+            return
         phase_name = tr(phase_name)
         if phase_name in self._INDETERMINATE_SCAN_PHASES:
             self.status_strip.set_progress_indeterminate(f"{phase_name}…")
