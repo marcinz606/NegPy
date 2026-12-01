@@ -25,7 +25,7 @@ from negpy.features.rgbscan.models import RgbScanConfig
 from negpy.features.hdr.models import HdrConfig, hdr_active
 from negpy.features.stitch.models import StitchConfig
 from negpy.features.metadata.models import MetadataConfig
-from negpy.domain.migrations import migrate_export_fmt, migrate_flat_config
+from negpy.domain.migrations import migrate_export_fmt, migrate_flat_config, migrate_paper_ratio
 from negpy.kernel.system.i18n import mark, tr
 from negpy.kernel.system.logging import get_logger
 import negpy.kernel.system.paths as paths
@@ -216,6 +216,7 @@ class ExportConfig:
         )
         object.__setattr__(self, "output_mode", coerce_enum(ExportPresetOutputMode, self.output_mode, ExportPresetOutputMode.ABSOLUTE))
         object.__setattr__(self, "tiff_compression", coerce_enum(TiffCompression, self.tiff_compression, TiffCompression.ZIP))
+        object.__setattr__(self, "paper_aspect_ratio", migrate_paper_ratio(self.paper_aspect_ratio))
 
 
 @dataclass
@@ -268,6 +269,7 @@ class ExportPreset:
         self.export_resolution_mode = coerce_enum(ExportResolutionMode, self.export_resolution_mode, ExportResolutionMode.ORIGINAL)
         self.output_mode = coerce_enum(ExportPresetOutputMode, self.output_mode, ExportPresetOutputMode.SAME_AS_SOURCE)
         self.tiff_compression = coerce_enum(TiffCompression, self.tiff_compression, TiffCompression.ZIP)
+        self.paper_aspect_ratio = migrate_paper_ratio(self.paper_aspect_ratio)
 
     def to_dict(self) -> Dict[str, Any]:
         return {

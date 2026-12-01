@@ -308,3 +308,8 @@ def test_capture_date_vars():
 def test_capture_date_vars_empty_when_unset():
     conf = ExportConfig(filename_pattern="{{ capture_year }}_{{ original_name }}")
     assert render_export_filename("shot.tif", conf, metadata=MetadataConfig()) == "shot"
+
+
+def test_a_path_separator_in_the_pattern_stays_in_the_name():
+    conf = ExportConfig(filename_pattern="a/b_{{ original_name }}")
+    assert render_export_filename("/scans/roll_02.tif", conf) == "a_b_roll_02"
