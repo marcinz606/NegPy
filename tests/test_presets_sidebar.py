@@ -184,6 +184,21 @@ def test_save_offers_the_rig_and_format_rows_but_not_one_frames_placement(qapp, 
     assert not labels & {"Crop", "Rotation", "Fine Rotation", "Tilt", "Swing", "Flip Horizontal", "Flip Vertical"}
 
 
+def test_save_with_no_frame_open_stores_the_panel_settings(qapp, tmp_path, monkeypatch):
+    from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
+
+    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
+    cfg = _preset_cfg(1.7)
+    controller = SimpleNamespace(state=SimpleNamespace(config=cfg, current_file_hash=None), session=SimpleNamespace(repo=None))
+    sb = PresetsSidebar(controller)
+    monkeypatch.setattr(GranularSettingsDialog, "exec", lambda dlg: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(GranularSettingsDialog, "name", lambda dlg: "Carried")
+    monkeypatch.setattr(GranularSettingsDialog, "selected", lambda dlg: [_density_row()])
+    sb._on_save_clicked()
+    assert Presets.load_preset("Carried") == {"density": 1.7}
+    assert [sb.preset_list.item(i).text() for i in range(sb.preset_list.count())] == ["Carried"]
+
+
 def test_a_rig_preset_round_trips_and_applies_to_the_roll(qapp, tmp_path, monkeypatch):
     from negpy.desktop.settings_catalog import preset_config, selected_flat_dict
 

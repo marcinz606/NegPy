@@ -106,8 +106,7 @@ class PresetsSidebar(BaseSidebar):
         return preset_config(data) if data else None
 
     def _on_save_clicked(self) -> None:
-        if not self.state.current_file_hash:
-            return
+        # With no frame open, state.config holds the carried settings the panels show.
         dlg = GranularSettingsDialog(
             self,
             self.state.config,
