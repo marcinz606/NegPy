@@ -187,10 +187,16 @@ def test_save_offers_the_rig_and_format_rows_but_not_one_frames_placement(qapp, 
 def test_save_with_no_frame_open_stores_the_panel_settings(qapp, tmp_path, monkeypatch):
     from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
 
-    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
-    cfg = _preset_cfg(1.7)
-    controller = SimpleNamespace(state=SimpleNamespace(config=cfg, current_file_hash=None), session=SimpleNamespace(repo=None))
-    sb = PresetsSidebar(controller)
+    from negpy.desktop.sticky import STICKY_CONFIG_KEY, STICKY_ROWS_KEY
+
+    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path / "presets"))
+    repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
+    repo.initialize()
+    repo.save_global_setting(STICKY_ROWS_KEY, [_density_row().id])
+    repo.save_global_setting(STICKY_CONFIG_KEY, {"density": 1.7})
+    mgr = DesktopSessionManager(repo)
+    assert not mgr.state.current_file_hash
+    sb = PresetsSidebar(SimpleNamespace(state=mgr.state, session=mgr))
     monkeypatch.setattr(GranularSettingsDialog, "exec", lambda dlg: QDialog.DialogCode.Accepted)
     monkeypatch.setattr(GranularSettingsDialog, "name", lambda dlg: "Carried")
     monkeypatch.setattr(GranularSettingsDialog, "selected", lambda dlg: [_density_row()])
