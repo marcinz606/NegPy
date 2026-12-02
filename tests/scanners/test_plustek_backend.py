@@ -709,6 +709,36 @@ def test_7600i_v2_prescan_request_scans_the_full_window_at_900_uncalibrated(monk
     assert result.dpi == 900
 
 
+def test_7600i_v2_prescan_flat_fields_with_a_saved_calibration(monkeypatch):
+    """Uncalibrated, the preview shows the sensor's column stripes. A calibration saved by an earlier
+    session removes them without a calibration pass; a final scan still measures its own."""
+    from pyopticfilm.device.select import MODEL_7600I_V2
+
+    info = _info_7600i_v2()
+    _patch_enum(monkeypatch, [info])
+    scanner = _fake_scanner()
+    scanner.model = MODEL_7600I_V2
+    scanner.calibrator.find_for_scan.return_value = MagicMock(asic_shading=False)
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    prescan = ScanParams(dpi=900, depth=16, capture_ir=False, autofocus=False, window=None, prescan=True)
+
+    PlustekBackend().scan(info.device_id, prescan, lambda *_: None, threading.Event())
+
+    kwargs = scanner.scan.call_args.kwargs
+    assert scanner.calibrator.cache.reuse_saved is True
+    assert kwargs["apply_calib"] is True
+    assert kwargs["single_pass_exposure"] == 14000  # base exposure: no auto-exposure pass
+    lookup = scanner.calibrator.find_for_scan.call_args.kwargs
+    assert lookup["method"] == "transparency" and lookup["geometry"].pixels == 1286
+
+    final = _fake_scanner()
+    final.model = MODEL_7600I_V2
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(final))
+    PlustekBackend().scan(info.device_id, _params(dpi=900), lambda *_: None, threading.Event())
+    assert final.calibrator.cache.reuse_saved is not True
+    assert final.scan.call_args.kwargs["single_pass_exposure"] is None
+
+
 def test_gl128_prescan_keeps_its_calibration(monkeypatch):
     _patch_enum(monkeypatch)
     scanner = _fake_scanner()

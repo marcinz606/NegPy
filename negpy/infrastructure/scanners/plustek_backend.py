@@ -94,11 +94,22 @@ def _prescan_dpi(model: Any) -> int:
 
 
 def _prescan_skips_calibration(model: Any) -> bool:
-    """A GL845 Prescan scans uncalibrated, which also skips the auto-exposure pass. GL845 calibration
-    holds for one connection only, and the final scan opens its own; GL128 ASIC shading is cached."""
+    """A GL845 Prescan measures no calibration: GL845 calibration holds for one connection only, and
+    the final scan opens its own. GL128 ASIC shading is cached."""
     from pyopticfilm.scan.bringup import is_gl128_opticfilm
 
     return not is_gl128_opticfilm(model)
+
+
+def _prescan_reuses_saved_calibration(scanner: Scanner, dpi: int, window: tuple[float, float, float, float] | None) -> bool:
+    """GL845 Prescan: flat-field with the calibration an earlier session saved for this window. Without
+    one the preview shows the sensor's column stripes. False when none is saved, and it scans uncalibrated."""
+    from pyopticfilm.scan.geometry import compute_geometry
+
+    calibrator = scanner.calibrator
+    calibrator.cache.reuse_saved = True
+    geometry = compute_geometry(dpi, model=scanner.model, area=window)
+    return calibrator.find_for_scan(method="transparency", geometry=geometry) is not None
 
 
 def _prescan_mirror_x(model: Any) -> bool:
@@ -431,7 +442,14 @@ class PlustekBackend:
         if cancel.is_set():
             raise RuntimeError(tr("Scan cancelled before start"))
 
-        calibrate = not (params.prescan and _prescan_skips_calibration(scanner.model))
+        quick_prescan = params.prescan and _prescan_skips_calibration(scanner.model)
+        calibrate = not quick_prescan or _prescan_reuses_saved_calibration(scanner, dpi, window)
+        prescan_exposure = None
+        if quick_prescan:
+            from pyopticfilm.device.sensor_lookup import exposure_lperiod_for
+
+            # The base exposure: an auto-exposure pass would double the Prescan time.
+            prescan_exposure = exposure_lperiod_for(scanner.model, dpi, method="transparency")
         try:
             if calibrate:
                 self._ensure_colour_calib(
@@ -472,6 +490,7 @@ class PlustekBackend:
                 align_passes=True,
                 n_passes=n_passes,
                 apply_calib=calibrate,
+                single_pass_exposure=prescan_exposure,
             )
             ir_plane = np.asarray(rgb_image.ir) if capture_ir and rgb_image.ir is not None else None
         except ScanCancelled as exc:
