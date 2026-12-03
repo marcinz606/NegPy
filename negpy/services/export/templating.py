@@ -124,7 +124,7 @@ def render_export_filename(
     Renders the export filename using Jinja2 templates.
     Supported variables:
     - original_name: Original filename without extension
-    - folder: Name of the folder that holds the source file (not its full path)
+    - folder: Name of the folder that holds the source file
     - colorspace: Target color space
     - format: JPEG/TIFF (export file format)
     - paper_ratio: e.g. 3:2

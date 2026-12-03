@@ -116,6 +116,7 @@ from negpy.domain.models import (
     preset_from_export_config,
     resolve_preset_export,
 )
+from negpy.services.assets.capture_facts import record_capture_facts
 from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mode
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
 from negpy.services.assets.triplets import applied_triplets, forget_triplets, saved_triplets
@@ -7419,22 +7420,21 @@ class AppController(QObject):
     def _on_scan_finished(self, path: str) -> None:
         """Auto-add scanned file to NegPy file list and select it."""
         self.scan_finished.emit(path)
-        self._note_scanned_roll(path, None)
+        self._record_scan_facts(path, None)
         self._discover_scanned([path], path, self._scan_as_roll)
 
     def _on_scan_frame_done(self, frame: int, path: str) -> None:
         """Only a batch's first frame takes the selection."""
         self.scan_frame_done.emit(frame, path)
-        self._note_scanned_roll(path, frame)
+        self._record_scan_facts(path, frame)
         self._discover_scanned([path], path, self._scan_as_roll, select=not self._batch_frame_selected)
         self._batch_frame_selected = True
 
-    def _note_scanned_roll(self, path: str, frame: Optional[int]) -> None:
-        """Give a scanned file its capture roll and frame, which its file name does not carry."""
-        if self._scan_roll_name or frame is not None:
-            self._pending_capture_imports[_capture_import_key(path)] = _PendingCaptureImport(
-                capture_roll=self._scan_roll_name, capture_frame=frame
-            )
+    def _record_scan_facts(self, path: str, frame: Optional[int]) -> None:
+        """Record what a scanned file's name does not carry. A Scan as Roll frame takes the Library
+        roll's name at export, so it records no roll name, and a rename still reaches it."""
+        roll = "" if self._scan_as_roll else self._scan_roll_name
+        record_capture_facts(self.session.repo, path, roll, frame)
 
     def _on_scan_batch_finished(self, paths: list) -> None:
         self.scan_batch_finished.emit(paths)
@@ -9464,7 +9464,10 @@ class AppController(QObject):
         elif self.session.repo.load_file_settings(f["hash"]) is not None:
             params = self.session.config_for_asset(f)
         else:
-            params = self.state.config
+            # The roll and frame number belong to the frame, never to the open one.
+            own = self.session.config_for_asset(f).metadata
+            meta = replace(self.state.config.metadata, capture_roll=own.capture_roll, capture_frame=own.capture_frame)
+            params = replace(self.state.config, metadata=meta)
         params = self._with_sibling_crosstalk(params, f)
         return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(params, f), f), f)
 
