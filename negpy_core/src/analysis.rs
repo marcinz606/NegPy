@@ -766,10 +766,16 @@ pub fn walk_border_depth(
     let out = (0..n)
         .map(|c| {
             // span[j] = lines[j] - lines[j + 3], signed toward the picture and masked to -1 past
-            // the walk's depth. The boundary steps from the run's level to the picture; the ramp
-            // from a holder edge into a bright rebate steps the other way, often harder.
+            // the walk's depth. The boundary steps from the soft border's level to the picture;
+            // the ramp from a holder edge into a bright rebate steps the other way, often harder.
+            // Firm mask pixels stay out of the level, or a wide mask flips the sign.
             let run = depth[c].clamp(0, rows as i64) as usize;
-            let level = np_median(&mut (0..run).map(|r| at(r, c)).collect::<Vec<_>>());
+            let level = np_median(
+                &mut (0..run)
+                    .map(|r| at(r, c))
+                    .filter(|&v| (EDGE_MASK_LEVEL..=EDGE_BASE_LEVEL).contains(&v))
+                    .collect::<Vec<_>>(),
+            );
             let toward = if level < picture[c] { -1.0f32 } else { 1.0 };
             let masked: Vec<f32> = (0..limit)
                 .map(|j| {
@@ -1320,7 +1326,13 @@ pub fn snap_edge_to_gradient(profile: &[f32], idx: i64, is_start: bool, snap: Sn
     }
     let window = &grad[lo as usize..hi as usize];
     let peak = window.iter().copied().fold(window[0], np_max);
-    let median = np_median(&mut window.to_vec());
+    // Dominance is over the unsigned steps, so a clipped window does not pass every dip.
+    let median = np_median(
+        &mut sm[lo as usize..=hi as usize]
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .collect::<Vec<_>>(),
+    );
     if (peak as f64) < snap.min_dominance * median as f64 + 1e-6 || peak.is_nan() || median.is_nan()
     {
         return idx;
