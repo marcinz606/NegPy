@@ -459,12 +459,12 @@ Wie der Film entwickelt wurde.
 *   **Zeit** und **Temperatur (°C)**: die Zeit als `9:30` oder in Minuten.
 *   **Leeren**: leert die Entwicklungsfelder.
 
-<!-- panel:metadata_scanning src:eab4bcdf -->
+<!-- panel:metadata_scanning src:0dd722af -->
 ### Scannen
 
 *   **Gespeicherter Aufbau**: ein Scan-Aufbau aus Meine Ausrüstung.
 *   **Scannen**: wie du gescannt hast, oder Notizen.
-*   **Rolle / Bild**: der Rollenname und die Bildnummer. Dateinamen können sie nutzen (`{{ roll }}`, `{{ frame }}`).
+*   **Rolle / Bild**: der Rollenname und die Bildnummer. Dateinamen können sie nutzen (`{{ roll }}`, `{{ frame }}`). Ein Scan mit Kamera oder Filmscanner füllt sie aus. Sind sie leer, ergibt eine Datei mit einem Namen wie `Roll001_Frame012` die Rolle `Roll001` und das Bild 12. Hat der Dateiname eine andere Form, nutzt `{{ roll }}` den Namen der Rolle in der Bibliothek.
 *   **Nummerieren…**: nummeriert die gewählten Bilder oder die ganze Rolle in Filmreihenfolge. Lege Start, Schrittweite und Richtung fest. **Verworfene Bilder überspringen** lässt verworfene Bilder aus.
 *   **Leeren**: leert den Aufbau und die Notiz.
 

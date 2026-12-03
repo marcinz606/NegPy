@@ -9492,6 +9492,9 @@ class AppController(QObject):
                 )
         return params
 
+    def _export_roll_name(self, file_info: dict) -> str:
+        return rolls.export_roll_name(self.session.repo, self.state.active_roll_id, file_info.get("path") or "")
+
     def _tasks_for_file(
         self,
         file_info: dict,
@@ -9504,6 +9507,7 @@ class AppController(QObject):
         file_info, diptych = self._diptych_task(file_info)
         if diptych is not None:
             bounds_override = None  # the active frame's bounds belong to a half, not to the pair
+        library_roll = self._export_roll_name(file_info)
         tasks = []
         for preset in presets:
             task_params, export_settings = resolve_preset_export(preset, params)
@@ -9519,6 +9523,7 @@ class AppController(QObject):
                     metadata_config=metadata_config,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    library_roll=library_roll,
                 )
             )
         return tasks
@@ -9672,6 +9677,7 @@ class AppController(QObject):
                 delivery,
                 metadata=params.metadata,
                 composite="HDR" if frames else "",
+                library_roll=self._export_roll_name(f),
             )
             # `_linear` always, on top of whatever the template rendered: without it a dump
             # written next to its source under the default pattern overwrites that source.
@@ -9774,6 +9780,7 @@ class AppController(QObject):
                     metadata_config=self.state.config.metadata,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    library_roll=self._export_roll_name(file_info),
                 )
             ]
         )
@@ -9853,6 +9860,7 @@ class AppController(QObject):
                     metadata_config=metadata_config,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    library_roll=self._export_roll_name(file_info),
                 )
             )
 

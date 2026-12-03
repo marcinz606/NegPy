@@ -62,11 +62,11 @@ def _frame_padded(frame: Optional[int]) -> str:
     return pad_filter(frame, 3)
 
 
-def _metadata_context(original_stem: str, metadata: Optional[MetadataConfig]) -> dict:
+def _metadata_context(original_stem: str, metadata: Optional[MetadataConfig], library_roll: str = "") -> dict:
     meta = metadata or MetadataConfig()
     parsed_roll, parsed_frame = parse_capture_stem(original_stem)
 
-    roll = meta.capture_roll.strip() or parsed_roll or ""
+    roll = meta.capture_roll.strip() or parsed_roll or library_roll.strip()
     frame: Optional[int] = None
     if meta.capture_frame is not None:
         frame = meta.capture_frame
@@ -118,13 +118,14 @@ def render_export_filename(
     half: int = 0,
     metadata: Optional[MetadataConfig] = None,
     composite: str = "",
+    library_roll: str = "",
 ) -> str:
     """
     Renders the export filename using Jinja2 templates.
     Supported variables:
     - original_name: Original filename without extension
-    - colorspace: Target color space
     - folder: Name of the folder that holds the source file (not its full path)
+    - colorspace: Target color space
     - format: JPEG/TIFF (export file format)
     - paper_ratio: e.g. 3:2
     - size: Export size in cm (PRINT mode only, else empty)
@@ -133,7 +134,8 @@ def render_export_filename(
     - border: "border" if border size > 0, else empty
     - date: Current date in YYYYMMDD format
     - capture_date / capture_year: Original capture date (YYYYMMDD / YYYY), empty when unset
-    - roll / frame / frame_padded: Scanlight capture roll and frame (metadata or stem parse)
+    - roll: Metadata Roll, else the `{roll}_Frame{NNN}` stem, else ``library_roll``
+    - frame / frame_padded: capture frame (metadata or stem parse)
     - camera / camera_make / camera_model, lens / lens_make / lens_model / focal_length
     - film / film_iso / film_manufacturer / film_color_type / film_format
     - developer / dilution / push_pull / development_time / development_temperature / scanning / exposure
@@ -160,9 +162,9 @@ def render_export_filename(
 
     context = {
         "original_name": _PLACEHOLDER,
+        "folder": path_safe(os.path.basename(os.path.dirname(os.path.abspath(original_path)))),
         "colorspace": export_settings.export_color_space,
         "format": export_settings.export_fmt,
-        "folder": path_safe(os.path.basename(os.path.dirname(os.path.abspath(original_path)))),
         "paper_ratio": export_settings.paper_aspect_ratio,
         "size": f"{export_settings.export_print_size:.0f}cm" if is_print else "",
         "dpi": f"{export_settings.export_dpi}dpi" if is_print else "",
@@ -172,7 +174,7 @@ def render_export_filename(
     }
     # Stem for parse fallback is the unsuffixed basename (half suffix is export-only).
     stem_for_parse = os.path.splitext(os.path.basename(original_path))[0]
-    context.update(_metadata_context(stem_for_parse, metadata))
+    context.update(_metadata_context(stem_for_parse, metadata, library_roll))
 
     env = _jinja_env()
 

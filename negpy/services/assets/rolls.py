@@ -547,6 +547,21 @@ def frame_roll(repo: Any, active_roll_id: Optional[str], asset: dict) -> Optiona
     return active_roll_id or home_roll(repo, asset.get("path") or "")
 
 
+def roll_leaf_name(entry: dict) -> str:
+    """The name the Library shows for a roll: a folder roll's last path segment, a virtual roll's whole name."""
+    name = str(entry.get("name") or "").strip()
+    if entry.get("kind") == "folder":
+        name = name.rsplit(ROLL_PATH_SEP, 1)[-1].strip()
+    return name
+
+
+def export_roll_name(repo: Any, active_roll_id: Optional[str], path: str) -> str:
+    """The Library roll name an export of *path* takes, by `frame_roll`; "" for a file in no roll."""
+    roll_id = frame_roll(repo, active_roll_id, {"path": path})
+    entry = roll_for_id(repo, roll_id) if roll_id else None
+    return roll_leaf_name(entry) if entry else ""
+
+
 def rolls_containing_path(repo: Any, path: str) -> List[str]:
     """Every roll *path* belongs to: directly in a folder roll's folder (not a subfolder, which
     its walk never opens) and not removed from it, or listed in a virtual roll's member_paths.

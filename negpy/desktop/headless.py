@@ -54,6 +54,18 @@ class _ReadOnlyEdits:
             logger.warning("Could not read the saved edit of %s", path, exc_info=True)
             return None
 
+    def roll_name(self, path: str) -> str:
+        """The Library roll name `{{ roll }}` falls back to: the file's home roll, as no roll is open here."""
+        if self._repo is None:
+            return ""
+        try:
+            from negpy.services.assets import rolls
+
+            return rolls.export_roll_name(self._repo, None, path)
+        except Exception:
+            logger.warning("Could not read the roll of %s", path, exc_info=True)
+            return ""
+
     def preset(self, name: str) -> Optional[ExportPreset]:
         if self._repo is None:
             return None
@@ -143,6 +155,7 @@ def run_render(request: LaunchRequest, emit: Callable[[str], None] = lambda m: p
                     params=params,
                     export_settings=preset_from_export_config(export),
                     metadata_config=params.metadata,
+                    library_roll=edits.roll_name(path),
                 )
             )
         except Exception as error:
