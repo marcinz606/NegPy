@@ -63,7 +63,7 @@ def _caps_for(model: Any) -> ScannerCapabilities:
         autofocus=False,
         prescan=prescan_dpi > 0,
         prescan_dpi=prescan_dpi,
-        prescan_mirror_x=_prescan_mirror_x(model) if prescan_dpi else False,
+        prescan_mirror_x=(_prescan_mirror_x(model) != _prescan_flips(model)) if prescan_dpi else False,
         prescan_default_crop=default_frame_crop_norm(model) if gl128 else None,
         multi_exposure=multi_exposure,
         multi_exposure_fixed=_supports_fixed_me(model) if multi_exposure else False,
@@ -119,6 +119,12 @@ def _prescan_mirror_x(model: Any) -> bool:
 
     left_half = (0.0, 0.0, 0.5, 1.0)
     return image_crop_to_scan_area(model, left_half)[0] > 0.0
+
+
+def _prescan_flips(model: Any) -> bool:
+    """The 7600i v2 Prescan is shown mirrored left to right, the way its scans read in the editor.
+    ``prescan_mirror_x`` includes this flip, so a crop drawn on the mirrored preview maps to the film."""
+    return getattr(model, "name", None) == MODEL_7600I_V2.name
 
 
 def _supports_fixed_me(model: Any) -> bool:
@@ -502,8 +508,11 @@ class PlustekBackend:
 
         if not multi_exposure:
             _safe_progress(progress, 1.0)
+        rgb = np.asarray(rgb_image.rgb)
+        if params.prescan and _prescan_flips(scanner.model):
+            rgb = np.ascontiguousarray(rgb[:, ::-1])
         return ScanResult(
-            rgb=np.asarray(rgb_image.rgb),
+            rgb=rgb,
             ir=ir_plane,
             dpi=dpi,
             device_model=rgb_image.device_model or f"{scanner.model.vendor} {scanner.model.model}",
