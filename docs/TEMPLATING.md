@@ -9,6 +9,7 @@ The **Export** and **Scan** tabs name files with Jinja2 templates.
 | Variable | Description | Example Output |
 | :--- | :--- | :--- |
 | `{{ original_name }}` | Source filename without extension. | `DSC0123` |
+| `{{ folder }}` | Name of the folder that holds the source file, not its full path. | `Roll001` |
 | `{{ colorspace }}` | Export color space. | `sRGB`, `Adobe RGB` |
 | `{{ format }}` | Export file format (JPEG, TIFF, …). | `JPEG`, `TIFF` |
 | `{{ paper_ratio }}` | Selected aspect ratio. | `3:2`, `Original` |

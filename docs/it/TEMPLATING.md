@@ -9,6 +9,7 @@ Le schede **Esporta** e **Scansione** danno il nome ai file con modelli Jinja2.
 | Variabile | Descrizione | Esempio di risultato |
 | :--- | :--- | :--- |
 | `{{ original_name }}` | Nome del file sorgente senza estensione. | `DSC0123` |
+| `{{ folder }}` | Nome della cartella che contiene il file sorgente, non il suo percorso completo. | `Roll001` |
 | `{{ colorspace }}` | Spazio colore di esportazione. | `sRGB`, `Adobe RGB` |
 | `{{ format }}` | Formato del file esportato (JPEG, TIFF, …). | `JPEG`, `TIFF` |
 | `{{ paper_ratio }}` | Proporzioni selezionate. | `3:2`, `Original` |

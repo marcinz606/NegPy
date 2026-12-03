@@ -124,6 +124,7 @@ def render_export_filename(
     Supported variables:
     - original_name: Original filename without extension
     - colorspace: Target color space
+    - folder: Name of the folder that holds the source file (not its full path)
     - format: JPEG/TIFF (export file format)
     - paper_ratio: e.g. 3:2
     - size: Export size in cm (PRINT mode only, else empty)
@@ -161,6 +162,7 @@ def render_export_filename(
         "original_name": _PLACEHOLDER,
         "colorspace": export_settings.export_color_space,
         "format": export_settings.export_fmt,
+        "folder": path_safe(os.path.basename(os.path.dirname(os.path.abspath(original_path)))),
         "paper_ratio": export_settings.paper_aspect_ratio,
         "size": f"{export_settings.export_print_size:.0f}cm" if is_print else "",
         "dpi": f"{export_settings.export_dpi}dpi" if is_print else "",
