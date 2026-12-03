@@ -1810,3 +1810,38 @@ def test_film_edges_on_a_box_too_small_for_a_border_walk_are_zero():
 
     lum = np.random.default_rng(0).random((16, 16)).astype(np.float32)
     assert measure_film_edges(lum, (0, 16, 0, 16)) == {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
+
+
+def _holder_edge_film(rebate_px: int = 27, mask_px: int = 0) -> tuple[np.ndarray, tuple[int, int, int, int]]:
+    """A camera scan's film box: a steep ramp from the holder edge into a bright rebate wider
+    than the walk's trust cap on the left and right, then a darker textured picture."""
+    lum = np.full((420, 640), 0.02, dtype=np.float32)  # holder mask
+    lum[:10, :] = 1.0  # bare light through the holder, the bed the rebate sits below
+    yy, xx = np.mgrid[0:400, 0:600].astype(np.float32)
+    box = 0.28 + 0.03 * np.sin(xx / 7.0) * np.cos(yy / 11.0)
+    box[:12, :] = box[-12:, :] = 0.86
+    box[:, :rebate_px] = box[:, -rebate_px:] = 0.86
+    box[:, :2] = (0.05, 0.45)  # holder edge ramp, steeper than the step into the picture
+    box[:, -2:] = (0.45, 0.05)
+    box[:, :mask_px] = 0.01  # holder mask reaching inside the box
+    box[:, 600 - mask_px :] = 0.01
+    lum[10:410, 20:620] = box
+    return lum, (10, 410, 20, 620)
+
+
+@pytest.mark.parametrize("mask_px", [0, 16])
+def test_film_edge_walk_ends_at_picture_not_holder_ramp(mask_px):
+    lum, roi = _holder_edge_film(mask_px=mask_px)
+    edges = measure_film_edges(lum, roi)
+    for side in ("left", "right"):
+        assert abs(edges[side] * 600 - 27) <= 3, (side, edges[side] * 600)
+
+
+def test_tier_refinement_snaps_to_picture_not_holder_ramp():
+    from negpy.features.geometry.logic import _refine_film_roi_by_tiers
+
+    lum, roi = _holder_edge_film()
+    refined = _refine_film_roi_by_tiers(lum, roi)
+    assert refined is not None
+    _, _, x1, x2 = refined[0]
+    assert abs(x1 - (20 + 27)) <= 6 and abs(x2 - (620 - 27)) <= 6, (x1, x2)
