@@ -782,6 +782,7 @@ class AppController(QObject):
         self._active_discovery_keys: frozenset[str] = frozenset()
         self._pending_scanned_file: Optional[str] = None
         self._scan_as_roll = False
+        self._scan_roll_name = ""
         self._batch_frame_selected = False
         self._gpu_fallback_notified = False
         self._cleaned_up = False
@@ -7375,6 +7376,7 @@ class AppController(QObject):
         """Start a scan. The UI connects to scan signals for state updates."""
         self.scan_worker.prepare_scan()
         self._scan_as_roll = req.as_roll
+        self._scan_roll_name = req.roll_name
         self.scan_started.emit()
         self.scan_requested.emit(req)
 
@@ -7382,6 +7384,7 @@ class AppController(QObject):
         """Start a frame-range batch scan over a roll/strip feeder."""
         self.scan_worker.prepare_scan()
         self._scan_as_roll = req.as_roll
+        self._scan_roll_name = req.roll_name
         self._batch_frame_selected = False
         self.scan_started.emit()
         self.scan_batch_requested.emit(req)
@@ -7416,13 +7419,22 @@ class AppController(QObject):
     def _on_scan_finished(self, path: str) -> None:
         """Auto-add scanned file to NegPy file list and select it."""
         self.scan_finished.emit(path)
+        self._note_scanned_roll(path, None)
         self._discover_scanned([path], path, self._scan_as_roll)
 
     def _on_scan_frame_done(self, frame: int, path: str) -> None:
         """Only a batch's first frame takes the selection."""
         self.scan_frame_done.emit(frame, path)
+        self._note_scanned_roll(path, frame)
         self._discover_scanned([path], path, self._scan_as_roll, select=not self._batch_frame_selected)
         self._batch_frame_selected = True
+
+    def _note_scanned_roll(self, path: str, frame: Optional[int]) -> None:
+        """Give a scanned file its capture roll and frame, which its file name does not carry."""
+        if self._scan_roll_name or frame is not None:
+            self._pending_capture_imports[_capture_import_key(path)] = _PendingCaptureImport(
+                capture_roll=self._scan_roll_name, capture_frame=frame
+            )
 
     def _on_scan_batch_finished(self, paths: list) -> None:
         self.scan_batch_finished.emit(paths)

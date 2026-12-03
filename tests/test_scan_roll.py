@@ -1,7 +1,7 @@
 from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock
 
-from negpy.desktop.controller import AppController
+from negpy.desktop.controller import AppController, _capture_import_key
 from negpy.desktop.session import AppState
 from negpy.services.assets.rolls import folder_roll_id_for_path, recognize_folder, roll_defaults, roll_for_id, saved_rolls
 
@@ -15,6 +15,8 @@ def _controller(as_roll=False, capture_req=None):
     c._pending_scanned_file = None
     c._pending_capture_imports = {}
     c._scan_as_roll = as_roll
+    c._scan_roll_name = ""
+    c._note_scanned_roll = MethodType(AppController._note_scanned_roll, c)
     c._batch_frame_selected = False
     c._last_capture_req = capture_req
     c._discover_scanned = MethodType(AppController._discover_scanned, c)
@@ -114,10 +116,32 @@ def test_capture_triplet_reaches_the_roll_open():
 def test_start_scan_remembers_as_roll():
     c = _controller()
     c._batch_frame_selected = True
-    AppController.start_batch(c, SimpleNamespace(as_roll=True))
+    AppController.start_batch(c, SimpleNamespace(as_roll=True, roll_name="Roll007"))
     assert c._scan_as_roll is True and c._batch_frame_selected is False
-    AppController.start_scan(c, SimpleNamespace(as_roll=False))
-    assert c._scan_as_roll is False
+    assert c._scan_roll_name == "Roll007"
+    AppController.start_scan(c, SimpleNamespace(as_roll=False, roll_name=""))
+    assert c._scan_as_roll is False and c._scan_roll_name == ""
+
+
+def test_a_scanned_frame_takes_the_roll_name_for_export_templates():
+    c = _controller(as_roll=True)
+    c._scan_roll_name = "Roll007"
+
+    AppController._on_scan_finished(c, "/out/Roll007/a.tif")
+
+    pending = c._pending_capture_imports[_capture_import_key("/out/Roll007/a.tif")]
+    assert pending.capture_roll == "Roll007" and pending.capture_frame is None
+
+
+def test_a_batch_frame_takes_the_roll_name_and_its_frame_number():
+    c = _controller(as_roll=True)
+    c._scan_roll_name = "Roll007"
+
+    AppController._on_scan_frame_done(c, 12, "/out/Roll007/b.tif")
+
+    pending = c._pending_capture_imports[_capture_import_key("/out/Roll007/b.tif")]
+    assert pending.capture_roll == "Roll007" and pending.capture_frame == 12
+    assert pending.process_mode is None and pending.linear_raw is None and pending.paper_profile is None
 
 
 def test_capture_records_trichrome_mode_on_the_roll_it_lands_in():
