@@ -765,11 +765,16 @@ pub fn walk_border_depth(
 
     let out = (0..n)
         .map(|c| {
-            // span[j] = |lines[j + 3] - lines[j]|, masked to -1 past the walk's depth.
+            // span[j] = lines[j] - lines[j + 3], signed toward the picture and masked to -1 past
+            // the walk's depth. The boundary steps from the run's level to the picture; the ramp
+            // from a holder edge into a bright rebate steps the other way, often harder.
+            let run = depth[c].clamp(0, rows as i64) as usize;
+            let level = np_median(&mut (0..run).map(|r| at(r, c)).collect::<Vec<_>>());
+            let toward = if level < picture[c] { -1.0f32 } else { 1.0 };
             let masked: Vec<f32> = (0..limit)
                 .map(|j| {
                     if (j as i64) < depth[c] {
-                        (at(j + 3, c) - at(j, c)).abs()
+                        toward * (at(j, c) - at(j + 3, c))
                     } else {
                         -1.0
                     }
@@ -1268,6 +1273,9 @@ pub struct Snap {
     pub window_in: f64,
     pub min_dominance: f64,
     pub min_window_px: i64,
+    /// Only a step that drops moving inward counts: a box whose picture is darker than the
+    /// border outside it, where the ramp from a holder edge into that border climbs instead.
+    pub falling_inward: bool,
 }
 
 impl Default for Snap {
@@ -1277,6 +1285,7 @@ impl Default for Snap {
             window_in: 0.02,
             min_dominance: 2.0,
             min_window_px: 3,
+            falling_inward: false,
         }
     }
 }
@@ -1291,7 +1300,14 @@ pub fn snap_edge_to_gradient(profile: &[f32], idx: i64, is_start: bool, snap: Sn
     let Some(sm) = smooth_signal(profile, py_round(0.01 * n as f64).max(3) as usize) else {
         return idx;
     };
-    let grad: Vec<f32> = sm.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+    let grad: Vec<f32> = sm
+        .windows(2)
+        .map(|w| match (snap.falling_inward, is_start) {
+            (false, _) => (w[1] - w[0]).abs(),
+            (true, true) => (w[0] - w[1]).max(0.0),
+            (true, false) => (w[1] - w[0]).max(0.0),
+        })
+        .collect();
     let out_px = py_round(snap.window_out * n as f64).max(snap.min_window_px);
     let in_px = py_round(snap.window_in * n as f64).max(snap.min_window_px);
     let (lo, hi) = if is_start {
@@ -1455,10 +1471,15 @@ pub fn refine_film_roi_by_tiers(
     let row_profile: Vec<f32> = (0..bh)
         .map(|r| pairwise_sum_f32(&boxed[r * bw + hlu..r * bw + hru]) / (hru - hlu) as f32)
         .collect();
-    let hl = snap_edge_to_gradient(&col_profile, hl, true, Snap::default());
-    let hr = snap_edge_to_gradient(&col_profile, hr, false, Snap::default());
-    let vt = snap_edge_to_gradient(&row_profile, vt, true, Snap::default());
-    let vb = snap_edge_to_gradient(&row_profile, vb, false, Snap::default());
+    // The picture is the tier below the rebate, so its edge is a drop moving inward.
+    let snap = Snap {
+        falling_inward: true,
+        ..Snap::default()
+    };
+    let hl = snap_edge_to_gradient(&col_profile, hl, true, snap);
+    let hr = snap_edge_to_gradient(&col_profile, hr, false, snap);
+    let vt = snap_edge_to_gradient(&row_profile, vt, true, snap);
+    let vb = snap_edge_to_gradient(&row_profile, vb, false, snap);
     let pad_y = py_round(0.004 * bh as f64).max(2);
     let pad_x = py_round(0.004 * bw as f64).max(2);
     let (vt, vb) = ((vt - pad_y).max(0), (vb + pad_y).min(bh as i64));
