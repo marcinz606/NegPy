@@ -308,3 +308,13 @@ def test_capture_date_vars():
 def test_capture_date_vars_empty_when_unset():
     conf = ExportConfig(filename_pattern="{{ capture_year }}_{{ original_name }}")
     assert render_export_filename("shot.tif", conf, metadata=MetadataConfig()) == "shot"
+
+
+def test_folder_is_the_source_files_folder_name():
+    conf = ExportConfig(filename_pattern="{{ folder }}_{{ original_name }}")
+    assert render_export_filename("/scans/2026/Roll001/a.tif", conf) == "Roll001_a"
+
+
+def test_folder_drops_path_unsafe_characters():
+    conf = ExportConfig(filename_pattern="{{ folder }}_{{ original_name }}")
+    assert render_export_filename("/scans/Roll:1/a.tif", conf) == "Roll1_a"

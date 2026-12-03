@@ -116,6 +116,7 @@ from negpy.domain.models import (
     preset_from_export_config,
     resolve_preset_export,
 )
+from negpy.services.assets.capture_facts import record_capture_facts
 from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mode
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
 from negpy.services.assets.triplets import applied_triplets, forget_triplets, saved_triplets
@@ -782,6 +783,7 @@ class AppController(QObject):
         self._active_discovery_keys: frozenset[str] = frozenset()
         self._pending_scanned_file: Optional[str] = None
         self._scan_as_roll = False
+        self._scan_roll_name = ""
         self._batch_frame_selected = False
         self._gpu_fallback_notified = False
         self._cleaned_up = False
@@ -7375,6 +7377,7 @@ class AppController(QObject):
         """Start a scan. The UI connects to scan signals for state updates."""
         self.scan_worker.prepare_scan()
         self._scan_as_roll = req.as_roll
+        self._scan_roll_name = req.roll_name
         self.scan_started.emit()
         self.scan_requested.emit(req)
 
@@ -7382,6 +7385,7 @@ class AppController(QObject):
         """Start a frame-range batch scan over a roll/strip feeder."""
         self.scan_worker.prepare_scan()
         self._scan_as_roll = req.as_roll
+        self._scan_roll_name = req.roll_name
         self._batch_frame_selected = False
         self.scan_started.emit()
         self.scan_batch_requested.emit(req)
@@ -7416,13 +7420,21 @@ class AppController(QObject):
     def _on_scan_finished(self, path: str) -> None:
         """Auto-add scanned file to NegPy file list and select it."""
         self.scan_finished.emit(path)
+        self._record_scan_facts(path, None)
         self._discover_scanned([path], path, self._scan_as_roll)
 
     def _on_scan_frame_done(self, frame: int, path: str) -> None:
         """Only a batch's first frame takes the selection."""
         self.scan_frame_done.emit(frame, path)
+        self._record_scan_facts(path, frame)
         self._discover_scanned([path], path, self._scan_as_roll, select=not self._batch_frame_selected)
         self._batch_frame_selected = True
+
+    def _record_scan_facts(self, path: str, frame: Optional[int]) -> None:
+        """Record what a scanned file's name does not carry. A Scan as Roll frame takes the Library
+        roll's name at export, so it records no roll name, and a rename still reaches it."""
+        roll = "" if self._scan_as_roll else self._scan_roll_name
+        record_capture_facts(self.session.repo, path, roll, frame)
 
     def _on_scan_batch_finished(self, paths: list) -> None:
         self.scan_batch_finished.emit(paths)
@@ -9452,7 +9464,10 @@ class AppController(QObject):
         elif self.session.repo.load_file_settings(f["hash"]) is not None:
             params = self.session.config_for_asset(f)
         else:
-            params = self.state.config
+            # The roll and frame number belong to the frame, never to the open one.
+            own = self.session.config_for_asset(f).metadata
+            meta = replace(self.state.config.metadata, capture_roll=own.capture_roll, capture_frame=own.capture_frame)
+            params = replace(self.state.config, metadata=meta)
         params = self._with_sibling_crosstalk(params, f)
         return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(params, f), f), f)
 
@@ -9480,6 +9495,9 @@ class AppController(QObject):
                 )
         return params
 
+    def _export_roll_name(self, file_info: dict) -> str:
+        return rolls.export_roll_name(self.session.repo, self.state.active_roll_id, file_info.get("path") or "")
+
     def _tasks_for_file(
         self,
         file_info: dict,
@@ -9492,6 +9510,7 @@ class AppController(QObject):
         file_info, diptych = self._diptych_task(file_info)
         if diptych is not None:
             bounds_override = None  # the active frame's bounds belong to a half, not to the pair
+        library_roll = self._export_roll_name(file_info)
         tasks = []
         for preset in presets:
             task_params, export_settings = resolve_preset_export(preset, params)
@@ -9507,6 +9526,7 @@ class AppController(QObject):
                     metadata_config=metadata_config,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    library_roll=library_roll,
                 )
             )
         return tasks
@@ -9660,6 +9680,7 @@ class AppController(QObject):
                 delivery,
                 metadata=params.metadata,
                 composite="HDR" if frames else "",
+                library_roll=self._export_roll_name(f),
             )
             # `_linear` always, on top of whatever the template rendered: without it a dump
             # written next to its source under the default pattern overwrites that source.
@@ -9762,6 +9783,7 @@ class AppController(QObject):
                     metadata_config=self.state.config.metadata,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    library_roll=self._export_roll_name(file_info),
                 )
             ]
         )
@@ -9841,6 +9863,7 @@ class AppController(QObject):
                     metadata_config=metadata_config,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    library_roll=self._export_roll_name(file_info),
                 )
             )
 

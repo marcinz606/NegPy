@@ -665,12 +665,12 @@ Come è stata sviluppata la pellicola.
 *   **Tempo** e **Temperatura (°C)**: il tempo come `9:30` o in minuti.
 *   **Cancella**: svuota i campi del processo.
 
-<!-- panel:metadata_scanning src:eab4bcdf -->
+<!-- panel:metadata_scanning src:cd8a45a5 -->
 ### Scansione
 
 *   **Configurazione salvata**: una configurazione di scansione de La mia attrezzatura.
 *   **Scansione**: come hai eseguito la scansione, oppure delle note.
-*   **Rullino / Fotogramma**: il nome del rullino e il numero di fotogramma. I nomi dei file possono usarli (`{{ roll }}`, `{{ frame }}`).
+*   **Rullino / Fotogramma**: il nome del rullino e il numero di fotogramma. I nomi dei file possono usarli (`{{ roll }}`, `{{ frame }}`). Un'acquisizione con fotocamera o scanner per pellicola può compilarli. Se sono vuoti, un file con un nome come `Roll001_Frame012` dà il rullino `Roll001` e il fotogramma 12. Se il nome del file ha un'altra forma, `{{ roll }}` usa il nome del rullino nella Libreria.
 *   **Sequenza…**: numera i fotogrammi selezionati, o l'intero rullino, nell'ordine della pellicola. Imposta il numero iniziale, il passo e la direzione; **Salta i fotogrammi scartati** esclude gli scartati.
 *   **Cancella**: svuota la configurazione e la nota.
 

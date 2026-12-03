@@ -2,6 +2,7 @@ from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock
 
 from negpy.desktop.controller import AppController
+from negpy.services.assets.capture_facts import capture_facts
 from negpy.desktop.session import AppState
 from negpy.services.assets.rolls import folder_roll_id_for_path, recognize_folder, roll_defaults, roll_for_id, saved_rolls
 
@@ -15,6 +16,8 @@ def _controller(as_roll=False, capture_req=None):
     c._pending_scanned_file = None
     c._pending_capture_imports = {}
     c._scan_as_roll = as_roll
+    c._scan_roll_name = ""
+    c._record_scan_facts = MethodType(AppController._record_scan_facts, c)
     c._batch_frame_selected = False
     c._last_capture_req = capture_req
     c._discover_scanned = MethodType(AppController._discover_scanned, c)
@@ -114,10 +117,40 @@ def test_capture_triplet_reaches_the_roll_open():
 def test_start_scan_remembers_as_roll():
     c = _controller()
     c._batch_frame_selected = True
-    AppController.start_batch(c, SimpleNamespace(as_roll=True))
+    AppController.start_batch(c, SimpleNamespace(as_roll=True, roll_name="Roll007"))
     assert c._scan_as_roll is True and c._batch_frame_selected is False
-    AppController.start_scan(c, SimpleNamespace(as_roll=False))
-    assert c._scan_as_roll is False
+    assert c._scan_roll_name == "Roll007"
+    AppController.start_scan(c, SimpleNamespace(as_roll=False, roll_name=""))
+    assert c._scan_as_roll is False and c._scan_roll_name == ""
+
+
+def test_a_scan_outside_a_roll_records_its_roll_name():
+    c = _controller(as_roll=False)
+    c._scan_roll_name = "Roll007"
+
+    AppController._on_scan_finished(c, "/out/Roll007/a.tif")
+
+    assert capture_facts(c.session.repo, "/out/Roll007/a.tif") == ("Roll007", None)
+    assert c._pending_capture_imports == {}
+
+
+def test_a_scan_as_roll_frame_records_its_frame_number_and_no_roll_name():
+    c = _controller(as_roll=True)
+    c._scan_roll_name = "Roll007"
+
+    AppController._on_scan_frame_done(c, 12, "/out/Roll007/b.tif")
+
+    # The Library roll names it at export, so a rename of that roll still reaches it.
+    assert capture_facts(c.session.repo, "/out/Roll007/b.tif") == ("", 12)
+
+
+def test_a_single_scan_as_roll_records_nothing():
+    c = _controller(as_roll=True)
+    c._scan_roll_name = "Roll007"
+
+    AppController._on_scan_finished(c, "/out/Roll007/c.tif")
+
+    assert c._store == {k: v for k, v in c._store.items() if not k.startswith("capture_facts:")}
 
 
 def test_capture_records_trichrome_mode_on_the_roll_it_lands_in():

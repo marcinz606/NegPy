@@ -1,0 +1,91 @@
+"""A scan's roll name and frame number, for files whose names do not carry them."""
+
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+import negpy.desktop.session as session_mod
+from negpy.desktop.controller import AppController
+from negpy.desktop.session import AppState, DesktopSessionManager
+from negpy.domain.models import WorkspaceConfig
+from negpy.services.assets.capture_facts import capture_facts, record_capture_facts
+
+
+class _Repo:
+    def __init__(self):
+        self.settings: dict = {}
+        self.saves = 0
+
+    def get_global_setting(self, key, default=None):
+        return self.settings.get(key, default)
+
+    def save_global_setting(self, key, value):
+        self.settings[key] = value
+        self.saves += 1
+
+
+def test_recorded_facts_read_back_by_path():
+    repo = _Repo()
+    record_capture_facts(repo, "/scans/R7/20261202_005.tif", "", 5)
+    record_capture_facts(repo, "/scans/R7/20261202_006.tif", "R7", None)
+    assert capture_facts(repo, "/scans/R7/20261202_005.tif") == ("", 5)
+    assert capture_facts(repo, "/scans/R7/20261202_006.tif") == ("R7", None)
+    assert capture_facts(repo, "/scans/R7/20261202_007.tif") == ("", None)
+
+
+def test_nothing_to_record_writes_nothing():
+    repo = _Repo()
+    record_capture_facts(repo, "/scans/R7/a.tif", "", None)
+    record_capture_facts(repo, "/scans/R7/b.tif", "", 2)
+    record_capture_facts(repo, "/scans/R7/b.tif", "", 2)
+    assert repo.saves == 1
+
+
+@pytest.fixture
+def session(monkeypatch):
+    s = DesktopSessionManager.__new__(DesktopSessionManager)
+    s.state = AppState()
+    s.repo = _Repo()
+    s._apply_sticky_settings = lambda c, only_global=False, path="": c
+    s._overlay_roll_defaults = lambda c, asset, fresh=False: c
+    s._roll_sets_positive = lambda asset: True
+    saved = {}
+    monkeypatch.setattr(session_mod, "load_or_promote", lambda repo, h, path, **k: saved.get(h))
+    s.saved = saved
+    return s
+
+
+def test_a_fresh_frame_takes_its_scan_facts(session):
+    record_capture_facts(session.repo, "/scans/R7/a.tif", "R7", 5)
+    meta = session._hydrate_asset_config({"hash": "a", "path": "/scans/R7/a.tif"}).metadata
+    assert (meta.capture_roll, meta.capture_frame) == ("R7", 5)
+
+
+def test_a_saved_edit_keeps_what_the_user_typed(session):
+    record_capture_facts(session.repo, "/scans/R7/a.tif", "R7", 5)
+    typed = WorkspaceConfig()
+    session.saved["a"] = replace(typed, metadata=replace(typed.metadata, capture_roll="Trip", capture_frame=9))
+    meta = session._hydrate_asset_config({"hash": "a", "path": "/scans/R7/a.tif"}).metadata
+    assert (meta.capture_roll, meta.capture_frame) == ("Trip", 9)
+
+
+def test_a_reset_keeps_the_scan_facts(session):
+    record_capture_facts(session.repo, "/scans/R7/a.tif", "", 5)
+    session._with_brush_size = lambda c: c
+    session._with_scan_setup = lambda c: c
+    assert session._reset_frame({"path": "/scans/R7/a.tif"}).metadata.capture_frame == 5
+
+
+def test_an_unedited_frame_exports_its_own_roll_and_frame_not_the_open_ones():
+    open_config = WorkspaceConfig()
+    open_config = replace(open_config, metadata=replace(open_config.metadata, capture_roll="Open", capture_frame=1, film="Portra"))
+    own = replace(WorkspaceConfig(), metadata=replace(WorkspaceConfig().metadata, capture_roll="", capture_frame=7))
+    ctrl = SimpleNamespace(
+        state=SimpleNamespace(current_file_hash="open", config=open_config),
+        session=SimpleNamespace(repo=MagicMock(load_file_settings=lambda h: None), config_for_asset=lambda f: own),
+        _with_sibling_crosstalk=lambda params, f: params,
+    )
+    meta = AppController._batch_params_for(ctrl, {"hash": "b", "path": "/scans/R7/b.tif"}).metadata  # ty: ignore[invalid-argument-type]
+    assert (meta.capture_roll, meta.capture_frame, meta.film) == ("", 7, "Portra")
