@@ -155,3 +155,20 @@ def test_an_empty_tile_is_not_outlined() -> None:
 
     assert label._display() is None
     assert shot.pixelColor(0, 40).red() == shot.pixelColor(60, 40).red()
+
+
+def test_an_enlarged_preview_is_drawn_smooth_not_in_blocks() -> None:
+    """A low-dpi preview is shown larger than its pixels; nearest-neighbour scaling made its noise read as blocks."""
+    from PyQt6.QtGui import QColor, QImage
+
+    img = QImage(2, 1, QImage.Format.Format_RGB32)
+    img.setPixel(0, 0, QColor(0, 0, 0).rgb())
+    img.setPixel(1, 0, QColor(255, 255, 255).rgb())
+    label = _label(200, 100)
+    label.set_frame(QPixmap.fromImage(img))
+
+    shot = label.grab().toImage()
+    row = shot.height() // 2
+    middle = [QColor(shot.pixel(x, row)).red() for x in range(shot.width() * 3 // 10, shot.width() * 7 // 10)]
+
+    assert any(40 < v < 215 for v in middle), "the step between the two pixels is not interpolated"

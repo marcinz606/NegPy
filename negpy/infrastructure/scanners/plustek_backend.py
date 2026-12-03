@@ -27,7 +27,7 @@ from negpy.infrastructure.scanners.params import (
     ScanMode,
     ScanParams,
 )
-from pyopticfilm.device.select import model_for_device, model_is_scan_ready
+from pyopticfilm.device.select import MODEL_7600I_V2, model_for_device, model_is_scan_ready
 from pyopticfilm.exceptions import (
     DeviceNotFoundError,
     DriverBindingError,
@@ -44,12 +44,13 @@ logger = get_logger(__name__)
 
 
 def _caps_for(model: Any) -> ScannerCapabilities:
-    from pyopticfilm.scan.bringup import PRESCAN_DPI, default_frame_crop_norm, is_gl128_opticfilm
+    from pyopticfilm.scan.bringup import default_frame_crop_norm, is_gl128_opticfilm
 
-    # Prescan, Multi-Pass and fixed ME are GL128 session features. Other scan-ready leaves
+    # Multi-Pass and fixed ME are GL128 session features. Other scan-ready leaves
     # (7600i v1, 7600i v2, 8200i) report scan_ready but raise on, or ignore, those paths. A locked
     # GL128 leaf (135i) offers none of them.
     gl128 = is_gl128_opticfilm(model) and model_is_scan_ready(model)
+    prescan_dpi = _prescan_dpi(model)
     multi_exposure = bool(getattr(model, "scan_ready", False) and getattr(model, "exposure_long", None))
     return ScannerCapabilities(
         ir_channel=model.supports_infrared,
@@ -60,9 +61,9 @@ def _caps_for(model: Any) -> ScannerCapabilities:
         max_area_mm=model.max_area_mm,
         auto_exposure=False,
         autofocus=False,
-        prescan=gl128,
-        prescan_dpi=PRESCAN_DPI if gl128 else 0,
-        prescan_mirror_x=bool(getattr(model, "mirror_x", False)) if gl128 else False,
+        prescan=prescan_dpi > 0,
+        prescan_dpi=prescan_dpi,
+        prescan_mirror_x=(_prescan_mirror_x(model) != _prescan_flips(model)) if prescan_dpi else False,
         prescan_default_crop=default_frame_crop_norm(model) if gl128 else None,
         multi_exposure=multi_exposure,
         multi_exposure_fixed=_supports_fixed_me(model) if multi_exposure else False,
@@ -76,6 +77,54 @@ def _caps_for(model: Any) -> ScannerCapabilities:
         frame_pitch_mm=0.0,
         exposure_time_us=None,
     )
+
+
+def _prescan_dpi(model: Any) -> int:
+    """Prescan resolution, or 0 without a Prescan. The 7600i v2 previews at its lowest dpi; its
+    GL845 session programs the sensor window from ``area``, so a crop on the preview is the scanned area."""
+    from pyopticfilm.scan.bringup import PRESCAN_DPI, is_gl128_opticfilm
+
+    if not model_is_scan_ready(model):
+        return 0
+    if is_gl128_opticfilm(model):
+        return PRESCAN_DPI
+    if getattr(model, "name", None) == MODEL_7600I_V2.name:
+        return min(model.resolutions_dpi)
+    return 0
+
+
+def _prescan_skips_calibration(model: Any) -> bool:
+    """A GL845 Prescan measures no calibration: GL845 calibration holds for one connection only, and
+    the final scan opens its own. GL128 ASIC shading is cached."""
+    from pyopticfilm.scan.bringup import is_gl128_opticfilm
+
+    return not is_gl128_opticfilm(model)
+
+
+def _prescan_reuses_saved_calibration(scanner: Scanner, dpi: int, window: tuple[float, float, float, float] | None) -> bool:
+    """GL845 Prescan: flat-field with the calibration an earlier session saved for this window. Without
+    one the preview shows the sensor's column stripes. False when none is saved, and it scans uncalibrated."""
+    from pyopticfilm.scan.geometry import compute_geometry
+
+    calibrator = scanner.calibrator
+    calibrator.cache.reuse_saved = True
+    geometry = compute_geometry(dpi, model=scanner.model, area=window)
+    return calibrator.find_for_scan(method="transparency", geometry=geometry) is not None
+
+
+def _prescan_mirror_x(model: Any) -> bool:
+    """True when pyopticfilm's own Prescan-to-``area`` map flips X: a mirrored sensor whose ``area``
+    is in sensor space (GL128). A model that takes ``area`` in image space, or has no mirror, keeps X."""
+    from pyopticfilm.scan.bringup import image_crop_to_scan_area
+
+    left_half = (0.0, 0.0, 0.5, 1.0)
+    return image_crop_to_scan_area(model, left_half)[0] > 0.0
+
+
+def _prescan_flips(model: Any) -> bool:
+    """The 7600i v2 Prescan is shown mirrored left to right, the way its scans read in the editor.
+    ``prescan_mirror_x`` includes this flip, so a crop drawn on the mirrored preview maps to the film."""
+    return getattr(model, "name", None) == MODEL_7600I_V2.name
 
 
 def _supports_fixed_me(model: Any) -> bool:
@@ -399,15 +448,24 @@ class PlustekBackend:
         if cancel.is_set():
             raise RuntimeError(tr("Scan cancelled before start"))
 
+        quick_prescan = params.prescan and _prescan_skips_calibration(scanner.model)
+        calibrate = not quick_prescan or _prescan_reuses_saved_calibration(scanner, dpi, window)
+        prescan_exposure = None
+        if quick_prescan:
+            from pyopticfilm.device.sensor_lookup import exposure_lperiod_for
+
+            # The base exposure: an auto-exposure pass would double the Prescan time.
+            prescan_exposure = exposure_lperiod_for(scanner.model, dpi, method="transparency")
         try:
-            self._ensure_colour_calib(
-                scanner,
-                dpi=dpi,
-                window=window,
-                geometry=geometry,
-                progress=progress,
-                cancel=cancel,
-            )
+            if calibrate:
+                self._ensure_colour_calib(
+                    scanner,
+                    dpi=dpi,
+                    window=window,
+                    geometry=geometry,
+                    progress=progress,
+                    cancel=cancel,
+                )
 
             scan_progress = _make_scan_progress(
                 progress,
@@ -437,6 +495,8 @@ class PlustekBackend:
                 infrared=capture_ir,
                 align_passes=True,
                 n_passes=n_passes,
+                apply_calib=calibrate,
+                single_pass_exposure=prescan_exposure,
             )
             ir_plane = np.asarray(rgb_image.ir) if capture_ir and rgb_image.ir is not None else None
         except ScanCancelled as exc:
@@ -448,8 +508,11 @@ class PlustekBackend:
 
         if not multi_exposure:
             _safe_progress(progress, 1.0)
+        rgb = np.asarray(rgb_image.rgb)
+        if params.prescan and _prescan_flips(scanner.model):
+            rgb = np.ascontiguousarray(rgb[:, ::-1])
         return ScanResult(
-            rgb=np.asarray(rgb_image.rgb),
+            rgb=rgb,
             ir=ir_plane,
             dpi=dpi,
             device_model=rgb_image.device_model or f"{scanner.model.vendor} {scanner.model.model}",

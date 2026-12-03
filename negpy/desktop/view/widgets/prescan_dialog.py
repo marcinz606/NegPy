@@ -21,20 +21,20 @@ from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.desktop.view.widgets.scan_window_label import ScanWindowLabel
 from negpy.desktop.workers.scan_worker import PrescanRequest
 from negpy.infrastructure.scanners.base import ScannerDevice
-from negpy.infrastructure.scanners.params import crop_to_scan_window
+from negpy.infrastructure.scanners.params import FilmType, crop_to_scan_window, film_reads_positive
 from negpy.infrastructure.scanners.result import ScanResult
 
 
-def _preview_u8(rgb: np.ndarray) -> np.ndarray:
-    """Scale scan RGB to uint8 for the crop widget (percentile stretch)."""
+def _preview_u8(rgb: np.ndarray, *, invert: bool = False) -> np.ndarray:
+    """Scale scan RGB to uint8 for the crop widget (per-channel percentile stretch), inverted for a negative."""
     a = np.ascontiguousarray(rgb, dtype=np.float32)
     if a.ndim == 2:
         a = a[:, :, None]
-    return negpy_core.stretch_preview(a, "prescan")
+    return negpy_core.stretch_preview(a, "negative" if invert else "prescan")
 
 
 class PrescanCropDialog(QDialog):
-    """Acquire a 1200 dpi full-window preview and let the user set the scan crop."""
+    """Acquire a low-dpi full-window preview and let the user set the scan crop."""
 
     def __init__(
         self,
@@ -42,6 +42,7 @@ class PrescanCropDialog(QDialog):
         device: ScannerDevice,
         *,
         initial_window: tuple[float, float, float, float] | None = None,
+        film_type: str = FilmType.NEGATIVE.value,
         parent=None,
         repo=None,
     ) -> None:
@@ -52,6 +53,9 @@ class PrescanCropDialog(QDialog):
         # TA / backend space (what ScanParams.window stores).
         self._scan_window: tuple[float, float, float, float] | None = initial_window
         self._prescan_mirror_x = bool(caps.prescan_mirror_x)
+        self._invert = not film_reads_positive(film_type)
+        self._dpi = int(caps.prescan_dpi)
+        self._progress_format = tr("Prescanning at {dpi} dpi… %p%", dpi=self._dpi)
         self._busy = False
         self._scan_now = False  # set when the user chooses Scan over Apply crop
 
@@ -121,8 +125,8 @@ class PrescanCropDialog(QDialog):
         if self._busy:
             return
         self._busy = True
-        self._strip.set_message(tr("Scanning preview at 1200 dpi…"))
-        self._strip.start_progress(tr("Prescanning at 1200 dpi… %p%"))
+        self._strip.set_message(tr("Scanning preview at {dpi} dpi…", dpi=self._dpi))
+        self._strip.start_progress(self._progress_format)
         self._retry_btn.setEnabled(False)
         self._ok_btn.setEnabled(False)
         self._scan_btn.setEnabled(False)
@@ -143,7 +147,7 @@ class PrescanCropDialog(QDialog):
     def _on_progress(self, value: float) -> None:
         if not self._busy:
             return
-        self._strip.set_progress(tr("Prescanning at 1200 dpi… %p%"), float(value))
+        self._strip.set_progress(self._progress_format, float(value))
 
     def _on_prescan_ready(self, result: object) -> None:
         if not self._busy:
@@ -155,7 +159,7 @@ class PrescanCropDialog(QDialog):
         if not isinstance(result, ScanResult):
             self._strip.set_message(tr("Prescan returned no image"))
             return
-        u8 = _preview_u8(result.rgb)
+        u8 = _preview_u8(result.rgb, invert=self._invert)
         qimg = ImageConverter.to_qimage(u8)
         self._label.set_frame(QPixmap.fromImage(qimg))
         if self._scan_window is None:

@@ -403,6 +403,7 @@ class ScanWorker(QObject):
                     autofocus=False,
                     auto_exposure=False,
                     window=None,
+                    prescan=True,
                 )
                 result = service.run_scan(
                     req.device_id,
