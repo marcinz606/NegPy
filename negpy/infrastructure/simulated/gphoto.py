@@ -7,7 +7,7 @@ A Bulb exposure, opened over USB or by the light's shutter pulse, adds up the li
 import functools
 import io
 import time
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 from PIL import Image
@@ -110,6 +110,28 @@ class _Abilities:
     operations = 1 | 8 | 16  # CAPTURE_IMAGE | CAPTURE_PREVIEW | CONFIG
 
 
+class _Entry:
+    model = MODEL
+    device_type = 0  # GP_DEVICE_STILL_CAMERA
+    usb_vendor = 0
+
+
+class _Lookup(list):
+    """libgphoto2's port and abilities lists: index by position, look up by key."""
+
+    def __init__(self, items: list, key: Callable[[Any], str]) -> None:
+        super().__init__(items)
+        self._key = key
+
+    def load(self) -> None:
+        pass
+
+    def lookup_path(self, path: str) -> int:
+        return [self._key(i) for i in self].index(path)
+
+    lookup_model = lookup_path
+
+
 class _CameraList:
     def __init__(self, items: list[tuple[str, str]]) -> None:
         self._items = items
@@ -132,6 +154,9 @@ class _Camera:
         pass
 
     def exit(self) -> None:
+        pass
+
+    def set_port_info(self, _port: str) -> None:
         pass
 
     def get_summary(self) -> str:
@@ -180,6 +205,7 @@ class SimGphoto:
     GP_CAPTURE_IMAGE, GP_FILE_TYPE_NORMAL = 0, 1
     GP_EVENT_TIMEOUT, GP_EVENT_FILE_ADDED, GP_EVENT_CAPTURE_COMPLETE = 0, 2, 3
     GP_OPERATION_CAPTURE_PREVIEW, GP_OPERATION_CONFIG = 8, 16
+    GP_DEVICE_AUDIO_PLAYER = 1
     GPhoto2Error = GPhoto2Error
 
     def __init__(self) -> None:
@@ -200,6 +226,8 @@ class SimGphoto:
         self._frame = 0
         self.Camera = lambda: _Camera(self)
         self.Camera.autodetect = lambda: _CameraList([(MODEL, "usb:sim")])
+        self.PortInfoList = lambda: _Lookup(["usb:sim"], key=lambda p: p)
+        self.CameraAbilitiesList = lambda: _Lookup([_Entry()], key=lambda e: e.model)
 
     def _signal(self, transmittance: np.ndarray, ir_transmittance: np.ndarray, dose: Optional[tuple] = None) -> np.ndarray:
         """Each sensor channel's exposure, as a fraction of full scale, through `transmittance`.

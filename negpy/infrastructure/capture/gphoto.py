@@ -28,6 +28,7 @@ bodies have been tested.
 from __future__ import annotations
 
 from negpy.kernel.system.i18n import tr
+import functools
 import json
 import os
 import re
@@ -302,11 +303,47 @@ def _choices(gp: Any, widget: Any) -> list[str]:
     return [widget.get_choice(i) for i in range(widget.count_choices())]
 
 
-def list_cameras() -> list[dict]:
-    """Every camera libgphoto2 can see, as `{"model", "port"}` dicts."""
-    gp = _gp()
+@functools.cache
+def _abilities_list(gp: Any) -> Any:
+    abilities = gp.CameraAbilitiesList()
+    abilities.load()
+    return abilities
+
+
+_APPLE_USB_VENDOR = 0x05AC
+
+
+def _can_scan(gp: Any, model: str) -> bool:
+    """Whether the driver entry for `model` is a camera, not a phone or a media player. The
+    capture flag cannot tell: most camera entries lack it, scanning bodies included. An MTP
+    phone is typed as an audio player; an iPhone or iPad is a still camera with Apple's USB
+    vendor. A failed lookup counts as a camera."""
+    try:
+        abilities = _abilities_list(gp)
+        entry = abilities[abilities.lookup_model(model)]
+        return entry.device_type != gp.GP_DEVICE_AUDIO_PLAYER and entry.usb_vendor != _APPLE_USB_VENDOR
+    except Exception:  # noqa: BLE001 — introspection is advisory, never load-bearing
+        return True
+
+
+def _detect(gp: Any) -> tuple[list[dict], list[dict]]:
+    """Every device on the bus, and the ones that can scan, as `{"model", "port"}` dicts."""
     found = gp.Camera.autodetect()
-    return [{"model": found.get_name(i), "port": found.get_value(i)} for i in range(found.count())]
+    devices = [{"model": found.get_name(i), "port": found.get_value(i)} for i in range(found.count())]
+    return devices, [d for d in devices if _can_scan(gp, d["model"])]
+
+
+def list_cameras() -> list[dict]:
+    """The cameras on the bus that can scan, as `{"model", "port"}` dicts."""
+    return _detect(_gp())[1]
+
+
+def _aim(gp: Any, camera: Any, device: dict) -> None:
+    """Point `camera` at `device`'s port. Without a port, init opens the first device on the
+    bus, which can be a phone; with one, init detects the model on that port."""
+    ports = gp.PortInfoList()
+    ports.load()
+    camera.set_port_info(ports[ports.lookup_path(device["port"])])
 
 
 def _model_name(camera: Any) -> str:
@@ -406,6 +443,10 @@ class GphotoCamera:
         for delay in (*_OPEN_RETRY_DELAYS_S, None):
             camera = self._gp.Camera()
             try:
+                # Picked per attempt: a body that drops off the bus comes back at a new address.
+                device = self._pick_device()
+                if device is not None:
+                    _aim(self._gp, camera, device)
                 camera.init()
                 break
             except self._gp.GPhoto2Error as exc:
@@ -437,6 +478,14 @@ class GphotoCamera:
             "yes" if self._capabilities.config else "NO",
         )
         self._prefer_memory_capture()
+
+    def _pick_device(self) -> Optional[dict]:
+        """The first device on the bus that can scan, or None for an empty bus, where init
+        reports the error."""
+        devices, usable = _detect(self._gp)
+        if devices and not usable:
+            raise GphotoError(tr("{model} cannot take photos over USB. Connect a camera in PC Remote mode.", model=devices[0]["model"]))
+        return usable[0] if usable else None
 
     def _read_capabilities(self, camera: Any) -> CameraCapabilities:
         """What the matched driver entry advertises. Any failure means "assume it all works":

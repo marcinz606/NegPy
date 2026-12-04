@@ -19,6 +19,7 @@ from negpy.infrastructure.capture.gphoto import (
     LiveViewUnsupported,
     _pin_locale,
     _safe_value,
+    list_cameras,
 )
 
 # ---- fake libgphoto2 --------------------------------------------------------
@@ -95,6 +96,9 @@ class _Camera:
 
     def exit(self):
         self._fake.opened = False
+
+    def set_port_info(self, port):
+        self._fake.aimed_at.append(port)
 
     def get_summary(self):
         return "Model: FAKE-1\nSerial: x"
@@ -188,11 +192,35 @@ class _Abilities:
         self.model, self.operations = model, operations
 
 
+class _Entry:
+    """A driver entry in libgphoto2's abilities list."""
+
+    def __init__(self, model, device_type=0, usb_vendor=0):
+        self.model, self.device_type, self.usb_vendor = model, device_type, usb_vendor
+
+
+class _Lookup(list):
+    """A libgphoto2 port or abilities list: index by position, look up by key."""
+
+    def __init__(self, items, key):
+        super().__init__(items)
+        self._key = key
+
+    def load(self):
+        pass
+
+    def lookup_path(self, path):
+        return [self._key(i) for i in self].index(path)
+
+    lookup_model = lookup_path
+
+
 class FakeGP:
     GP_WIDGET_RADIO, GP_WIDGET_MENU, GP_WIDGET_TEXT = 5, 6, 2
     GP_CAPTURE_IMAGE, GP_FILE_TYPE_NORMAL = 0, 1
     GP_EVENT_TIMEOUT, GP_EVENT_FILE_ADDED, GP_EVENT_CAPTURE_COMPLETE = 0, 2, 3
     GP_OPERATION_CAPTURE_PREVIEW, GP_OPERATION_CONFIG = 8, 16
+    GP_DEVICE_AUDIO_PLAYER = 1
     GPhoto2Error = _Err
 
     def __init__(
@@ -207,6 +235,7 @@ class FakeGP:
         capture_target="sdram",
         driver_model="USB PTP Class Camera",
         operations=25,  # CAPTURE_IMAGE | CAPTURE_PREVIEW | CONFIG, as the generic PTP entry reports
+        entries=(),  # driver entries by model; a model with none counts as a camera
     ):
         self.driver_model = driver_model
         self.operations = operations
@@ -249,6 +278,9 @@ class FakeGP:
             self.props["eoszoom"] = _Widget(self, "eoszoom", "1", ["1", "5", "10"])
         self.Camera = lambda: _Camera(self)
         self.Camera.autodetect = lambda: _CameraList(self._cameras)
+        self.aimed_at: list[str] = []  # the port each open was pointed at
+        self.PortInfoList = lambda: _Lookup([port for _model, port in self._cameras], key=lambda p: p)
+        self.CameraAbilitiesList = lambda: _Lookup(list(entries), key=lambda e: e.model)
 
     def unplug(self):
         self.gone = True
@@ -1008,6 +1040,68 @@ def test_open_never_retries_a_claim_conflict(fake, monkeypatch):
     with pytest.raises(CameraClaimedError):
         camera.open()
     assert fake.init_attempts == 1  # refused once, reported at once
+
+
+# ---- choosing the device to open ----------------------------------------------
+
+
+_IPHONE = "Apple iPhone 5 (PTP mode)"
+_ENTRIES = (
+    _Entry(_IPHONE, usb_vendor=0x05AC),  # a still camera to libgphoto2, but Apple's
+    _Entry("Samsung Galaxy models (MTP)", device_type=1),  # an MTP phone is an audio player
+    _Entry("Fuji Fujifilm X-T5", usb_vendor=0x04CB),
+)
+_PHONE_THEN_CAMERA = ((_IPHONE, "usb:020,004"), ("Fuji Fujifilm X-T5", "usb:020,007"))
+
+
+def _camera_on(fake):
+    return GphotoCamera(gp_module=fake, jpeg_path="/tmp/negpy_t.jpg", settings_path="/tmp/negpy_t.json")
+
+
+def test_open_skips_a_phone_ahead_of_the_camera():
+    fake = FakeGP(cameras=_PHONE_THEN_CAMERA, entries=_ENTRIES)
+    camera = _camera_on(fake)
+
+    camera.open()
+    assert fake.aimed_at == ["usb:020,007"]
+    camera.close()
+
+
+def test_open_refuses_a_phone_alone_on_the_bus():
+    fake = FakeGP(cameras=((_IPHONE, "usb:020,004"),), entries=_ENTRIES)
+
+    with pytest.raises(GphotoError, match="cannot take photos"):
+        _camera_on(fake).open()
+    assert fake.init_attempts == 0 and fake.aimed_at == []
+
+
+def test_open_retries_at_the_address_a_returning_body_takes(monkeypatch):
+    fake = FakeGP(cameras=(("Fuji Fujifilm X-T5", "usb:020,007"),), entries=_ENTRIES)
+    fake.init_codes = [-7]
+
+    def replug(_s):
+        fake._cameras = [("Fuji Fujifilm X-T5", "usb:020,009")]
+
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto.time.sleep", replug)
+    _camera_on(fake).open()
+    assert fake.aimed_at == ["usb:020,007", "usb:020,009"]
+
+
+@pytest.mark.parametrize(
+    "bus, expected",
+    [
+        (_PHONE_THEN_CAMERA, ["Fuji Fujifilm X-T5"]),
+        ((("Samsung Galaxy models (MTP)", "usb:001,003"),), []),
+        # Most camera entries lack the capture flag, so the flag must not decide.
+        ((("Fuji Fujifilm X-S10", "usb:001,002"),), ["Fuji Fujifilm X-S10"]),
+        ((("Brand New Body", "usb:001,002"),), ["Brand New Body"]),
+    ],
+)
+def test_list_cameras_leaves_out_phones_only(monkeypatch, bus, expected):
+    fake = FakeGP(cameras=bus, entries=(*_ENTRIES, _Entry("Fuji Fujifilm X-S10", usb_vendor=0x04CB)))
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto._gp", lambda: fake)
+
+    assert [c["model"] for c in list_cameras()] == expected
 
 
 # ---- a magnifier that stops the stream ---------------------------------------
