@@ -105,6 +105,7 @@ version = { file = "VERSION" }
 markers = [
     "slow: wall-clock tests that require I/O or a real RAW file (deselect with '-m not slow')",
     "metrics: opt-in performance metrics tests",
+    "bw_edition: runs with the B&W fork's lock on (negpy.edition.BW_ONLY); every other test sees upstream's color modes",
 ]
 addopts = "-m 'not slow'"
 # Lets test modules share helpers via `from conftest import ...` (FakeRepo/FakeController).

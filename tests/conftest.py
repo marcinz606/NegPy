@@ -57,6 +57,22 @@ def _fresh_base_reads():
     base_read.clear()
 
 
+# Off before any test module imports negpy, so configs built at import time (the
+# default workspace) are upstream's too.
+import negpy.edition as _negpy_edition  # noqa: E402
+
+_negpy_edition.BW_ONLY = False
+
+
+@pytest.fixture(autouse=True)
+def _edition(request, monkeypatch):
+    """B&W fork: the upstream tests still check the color and slide code the fork carries,
+    so the B&W lock is off unless a test is marked bw_edition."""
+    import negpy.edition
+
+    monkeypatch.setattr(negpy.edition, "BW_ONLY", request.node.get_closest_marker("bw_edition") is not None)
+
+
 @pytest.fixture(autouse=True)
 def _no_update_check(monkeypatch):
     """A panel starts a GitHub release check on construction; a live socket thread outlives

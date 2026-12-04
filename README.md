@@ -22,6 +22,8 @@
   [![Discord](https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/JySNzUWgwy)
 </div>
 
+> **About this fork.** This is a black and white only fork of [NegPy](https://github.com/marcinz606/NegPy) by Marcin Zawalski and its contributors, modified to convert B&W negatives only. Every frame is processed as a B&W Negative, and the color negative and slide controls are hidden. The upstream color code stays in the tree so upstream fixes can keep being merged; the fork's switches live in `negpy/edition.py`. Like NegPy, it is licensed under the GPL-3.0, and the third-party credits in [NOTICE.md](NOTICE.md) still apply. The text below is upstream's README.
+
 NegPy turns scans of film negatives and slides into finished pictures. I wrote it because I wanted a tool made for film scans that does more than invert them. It models film and photographic paper, and adds the conveniences of a lab scanner. It runs on Linux, macOS and Windows. 
 
 ![NegPy main window](docs/media/0680.webp)

@@ -9,7 +9,7 @@ import negpy_core
 import numpy as np
 
 from negpy.domain.types import ImageBuffer
-from negpy.edition import BW_ONLY
+from negpy.edition import bw_only
 from negpy.features.exposure.normalization import get_analysis_crop
 from negpy.features.process.models import ProcessConfig, ProcessMode
 from negpy.features.process.path import positive_decode
@@ -225,7 +225,7 @@ def detect_process_and_source(raw: Optional[ImageBuffer]) -> tuple[ProcessMode, 
     measured, since it picks the Filter row's weights.
     """
     mode, source_color = _detect_process_and_source(raw)
-    return (ProcessMode.BW if BW_ONLY else mode), source_color
+    return (ProcessMode.BW if bw_only() else mode), source_color
 
 
 def _detect_process_and_source(raw: Optional[ImageBuffer]) -> tuple[ProcessMode, bool]:

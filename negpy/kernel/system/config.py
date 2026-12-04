@@ -55,7 +55,7 @@ def render_scale_factor(shape: tuple[int, ...]) -> float:
 
 DEFAULT_WORKSPACE_CONFIG = WorkspaceConfig(
     process=ProcessConfig(
-        process_mode=ProcessMode.BW,
+        process_mode=ProcessMode.C41,
         analysis_buffer=0.05,
         # Off until a profile is calibrated: a crosstalk matrix describes one scanning setup.
         crosstalk_strength=0.0,
