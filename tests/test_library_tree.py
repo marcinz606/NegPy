@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QInputDialog
 from negpy.desktop.view.sidebar.library_tree import _DETAIL_ROLE, _FOLDER_ROLE, _MISSING_ROLE, _PATH_ROLE, LibraryTree
 from negpy.desktop.view.styles.theme import THEME
 from negpy.infrastructure.storage.repository import StorageRepository
-from negpy.services.assets.rolls import create_virtual_roll, delete_roll, recognize_folder, roll_for_id, saved_rolls
+from negpy.services.assets.rolls import ROLLS_KEY, create_virtual_roll, delete_roll, recognize_folder, roll_for_id, saved_rolls
 
 
 @pytest.fixture
@@ -1138,19 +1138,71 @@ def test_deleting_a_folder_row_keeps_the_rolls_the_filter_hides(widget, tmp_path
     assert widget.repo.get_global_setting("roll_import_sources") == [str(tmp_path / "scans")]
 
 
-def test_deleting_a_folder_row_keeps_a_roll_shown_outside_it(widget, tmp_path, monkeypatch):
+def test_a_parent_roll_sits_first_in_its_folder_row_and_goes_with_it(widget, tmp_path, monkeypatch):
     (tmp_path / "y" / "a" / "roll").mkdir(parents=True)
     recognize_folder(widget.repo, str(tmp_path / "y" / "a" / "roll"), name="a/roll")
     recognize_folder(widget.repo, str(tmp_path / "y" / "a"))
     widget.reload()
-    assert _names(widget) == ["a", "a"]
-    folder = next(item for item in (widget.tree.topLevelItem(i) for i in range(2)) if item.childCount())
+    assert _names(widget) == ["a"]
+    folder = widget.tree.topLevelItem(0)
+    assert [folder.child(i).text(0) for i in range(folder.childCount())] == ["a", "roll"]
+    assert folder.data(0, _DETAIL_ROLE) == "2 rolls"
     monkeypatch.setattr("negpy.desktop.view.sidebar.library_tree.confirm_delete_named", lambda *a, **k: True)
 
     widget._delete_folder(folder)
 
-    assert _names(widget) == ["a"]
-    assert widget.tree.topLevelItem(0).childCount() == 0
+    assert _names(widget) == []
+
+
+def test_a_folder_row_takes_its_parent_rolls_place_in_the_sort(widget, tmp_path):
+    for folder in ("a", "a-b", "a/roll"):
+        (tmp_path / "y" / folder).mkdir(parents=True, exist_ok=True)
+        recognize_folder(widget.repo, str(tmp_path / "y" / folder), name=f"y/{folder}")
+    widget.reload()
+
+    y = widget.tree.topLevelItem(0)
+    assert [y.child(i).text(0) for i in range(y.childCount())] == ["a", "a-b"]
+    assert y.child(0).childCount() == 2
+
+
+def test_a_folder_row_its_roll_left_is_dropped(widget, tmp_path):
+    (tmp_path / "y" / "a" / "B" / "c").mkdir(parents=True)
+    recognize_folder(widget.repo, str(tmp_path / "y" / "a" / "B"), name="Trip/B")
+    recognize_folder(widget.repo, str(tmp_path / "y" / "a" / "B" / "c"), name="y/a/B/c")
+    widget.reload()
+
+    assert _names(widget) == ["y"]
+
+
+def test_a_parent_roll_renamed_by_label_stays_in_its_folder_row(widget, tmp_path):
+    (tmp_path / "y" / "a" / "roll").mkdir(parents=True)
+    recognize_folder(widget.repo, str(tmp_path / "y" / "a" / "roll"), name="y/a/roll")
+    recognize_folder(widget.repo, str(tmp_path / "y" / "a"), name="y/July misc")
+    widget.reload()
+
+    assert _names(widget) == ["y"]
+    y = widget.tree.topLevelItem(0)
+    assert [y.child(i).text(0) for i in range(y.childCount())] == ["a"]
+    a = y.child(0)
+    assert [a.child(i).text(0) for i in range(a.childCount())] == ["July misc", "roll"]
+
+
+def test_deleting_a_folder_row_names_its_parent_roll(widget, tmp_path, monkeypatch):
+    (tmp_path / "y" / "a" / "roll").mkdir(parents=True)
+    (tmp_path / "y" / "b" / "roll").mkdir(parents=True)
+    recognize_folder(widget.repo, str(tmp_path / "y" / "a" / "roll"), name="y/a/roll")
+    recognize_folder(widget.repo, str(tmp_path / "y" / "a"), name="y/July misc")
+    recognize_folder(widget.repo, str(tmp_path / "y" / "b" / "roll"), name="y/b/roll")
+    said: list = []
+    monkeypatch.setattr("negpy.desktop.view.sidebar.library_tree.confirm_delete_named", lambda *a, **k: said.append(k["informative"]))
+    widget.reload()
+    y = widget.tree.topLevelItem(0)
+
+    widget._delete_folder(y.child(0))
+    widget._delete_folder(y.child(1))
+
+    assert said[0].endswith("This also deletes the roll “y/July misc”.")
+    assert "This also deletes" not in said[1]
 
 
 def test_delete_says_what_the_roll_loses_by_kind(widget, tmp_path, monkeypatch):
@@ -1546,3 +1598,47 @@ def test_deleting_a_folder_row_forgets_the_rolls_a_discovery_filter_hides(widget
 
     assert saved_rolls(widget.repo) == {}
     assert import_sources(widget.repo) == []
+
+
+def test_deleting_a_folder_row_does_not_name_a_parent_roll_the_filter_hides(widget, tmp_path, monkeypatch):
+    (tmp_path / "y" / "a" / "roll").mkdir(parents=True)
+    recognize_folder(widget.repo, str(tmp_path / "y" / "a" / "roll"), name="y/a/roll")
+    recognize_folder(widget.repo, str(tmp_path / "y" / "a"), name="y/July misc")
+    said: list = []
+    monkeypatch.setattr("negpy.desktop.view.sidebar.library_tree.confirm_delete_named", lambda *a, **k: said.append(k["informative"]))
+    widget.reload()
+    widget.filter_input.setText("roll")
+
+    widget._delete_folder(widget.tree.topLevelItem(0).child(0))
+
+    assert "This also deletes" not in said[0]
+
+
+def test_a_parent_roll_goes_into_the_row_its_name_starts(widget, tmp_path):
+    for folder in ("P", "P/y", "P/z"):
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+    recognize_folder(widget.repo, str(tmp_path / "P" / "y"), name="x/y")
+    recognize_folder(widget.repo, str(tmp_path / "P" / "z"), name="src/P/z")
+    recognize_folder(widget.repo, str(tmp_path / "P"), name="src/P")
+    widget.reload()
+
+    rows = {widget.tree.topLevelItem(i).text(0): widget.tree.topLevelItem(i) for i in range(widget.tree.topLevelItemCount())}
+    p = rows["src"].child(0)
+    assert [p.child(i).text(0) for i in range(p.childCount())] == ["P", "z"]
+    assert [rows["x"].child(i).text(0) for i in range(rows["x"].childCount())] == ["y"]
+
+
+def test_a_roll_saved_with_a_trailing_slash_is_not_a_parent_roll(widget, tmp_path, monkeypatch):
+    (tmp_path / "Negatives" / "a").mkdir(parents=True)
+    recognize_folder(widget.repo, str(tmp_path / "Negatives"))
+    trailing = recognize_folder(widget.repo, str(tmp_path / "Negatives" / "a"), name="Negatives/a")
+    store = widget.repo.get_global_setting(ROLLS_KEY)
+    store[trailing] = {**store[trailing], "folder_path": f"{tmp_path / 'Negatives' / 'a'}/"}
+    widget.repo.save_global_setting(ROLLS_KEY, store)
+    said: list = []
+    monkeypatch.setattr("negpy.desktop.view.sidebar.library_tree.confirm_delete_named", lambda *a, **k: said.append(k["informative"]))
+    widget.reload()
+
+    widget._delete_folder(widget.tree.topLevelItem(0))
+
+    assert said[0].endswith("This also deletes the roll “Negatives”.")

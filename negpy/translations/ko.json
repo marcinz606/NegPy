@@ -3142,6 +3142,7 @@
   "They are hashed and thumbnailed on load, which takes a moment on a large roll.": "로드 시 해시되고 썸네일로 표시되며, 큰 롤에서는 약간의 시간이 걸립니다.",
   "They return to the roll with their edits.": "편집 내용과 함께 롤로 돌아갑니다.",
   "Thirds": "삼분할",
+  "This also deletes the roll “{name}”.": "롤 “{name}”도 삭제됩니다.",
   "This camera": "이 카메라",
   "This camera has no live view, which calibration needs to aim at the film base": "이 카메라에는 라이브 뷰가 없습니다. 보정에서 필름 베이스를 겨냥하려면 라이브 뷰가 필요합니다.",
   "This camera is not reporting settable shutter speeds. Set it to Manual (M), make sure live view is running, then try again.": "이 카메라는 설정 가능한 셔터 속도를 보고하지 않습니다. 수동(M)으로 설정하고 라이브 뷰가 실행되고 있는지 확인한 후 다시 시도하세요.",

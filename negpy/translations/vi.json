@@ -3142,6 +3142,7 @@
   "They are hashed and thumbnailed on load, which takes a moment on a large roll.": "Chúng được băm và tạo ảnh thu nhỏ khi tải, việc này mất một lúc với cuộn lớn.",
   "They return to the roll with their edits.": "Chúng trở lại cuộn cùng với chỉnh sửa của chúng.",
   "Thirds": "Quy tắc một phần ba",
+  "This also deletes the roll “{name}”.": "Thao tác này cũng xóa cuộn “{name}”.",
   "This camera": "Máy ảnh này",
   "This camera has no live view, which calibration needs to aim at the film base": "Máy ảnh này không có xem trực tiếp, thứ mà việc hiệu chuẩn cần để nhắm vào nền phim",
   "This camera is not reporting settable shutter speeds. Set it to Manual (M), make sure live view is running, then try again.": "Máy ảnh này không báo tốc độ màn trập có thể đặt. Hãy đặt nó ở chế độ Thủ công (M), đảm bảo xem trực tiếp đang chạy, rồi thử lại.",

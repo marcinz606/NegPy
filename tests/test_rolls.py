@@ -331,15 +331,17 @@ def test_import_subfolders_as_rolls_finds_nested_roll_folders(tmp_path):
     assert folder_roll_id_for_path(repo, str(tmp_path / "2024")) is None
 
 
-def test_import_subfolders_as_rolls_does_not_walk_into_a_roll_folder(tmp_path):
+def test_import_subfolders_as_rolls_walks_into_a_roll_folder_but_not_its_export(tmp_path):
     _roll_dir(tmp_path / "roll_a")
-    _roll_dir(tmp_path / "roll_a" / "TIFF", "f1_export.tif")
+    _roll_dir(tmp_path / "roll_a" / "TIFF", "f1.tif")
+    _roll_dir(tmp_path / "roll_a" / "export", "f1_export.tif")
     repo = _repo()
 
     import_subfolders_as_rolls(repo, str(tmp_path))
 
     assert folder_roll_id_for_path(repo, str(tmp_path / "roll_a")) is not None
-    assert folder_roll_id_for_path(repo, str(tmp_path / "roll_a" / "TIFF")) is None
+    assert roll_for_id(repo, folder_roll_id_for_path(repo, str(tmp_path / "roll_a" / "TIFF")))["name"] == f"{tmp_path.name}/roll_a/TIFF"
+    assert folder_roll_id_for_path(repo, str(tmp_path / "roll_a" / "export")) is None
 
 
 def test_import_subfolders_as_rolls_names_each_roll_by_its_path_from_the_picked_folder(tmp_path):

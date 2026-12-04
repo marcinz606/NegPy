@@ -3142,6 +3142,7 @@
   "They are hashed and thumbnailed on load, which takes a moment on a large roll.": "Sie werden beim Laden gehasht und mit Vorschaubildern versehen. Bei einer großen Rolle dauert das einen Moment.",
   "They return to the roll with their edits.": "Sie kehren mit ihren Bearbeitungen in die Rolle zurück.",
   "Thirds": "Drittel",
+  "This also deletes the roll “{name}”.": "Dies löscht auch die Rolle „{name}“.",
   "This camera": "Diese Kamera",
   "This camera has no live view, which calibration needs to aim at the film base": "Diese Kamera hat keine Live-Ansicht, die die Kalibrierung zum Ausrichten auf die Filmbasis braucht",
   "This camera is not reporting settable shutter speeds. Set it to Manual (M), make sure live view is running, then try again.": "Diese Kamera meldet keine einstellbaren Verschlusszeiten. Stelle sie auf Manuell (M), stelle sicher, dass die Live-Ansicht läuft, und versuche es erneut.",

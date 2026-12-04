@@ -3142,6 +3142,7 @@
   "They are hashed and thumbnailed on load, which takes a moment on a large roll.": "De får hash og miniatyrbilde ved innlasting, noe som tar litt tid for en stor rull.",
   "They return to the roll with their edits.": "De går tilbake til rullen med redigeringene sine.",
   "Thirds": "Tredjedeler",
+  "This also deletes the roll “{name}”.": "Dette sletter også rullen «{name}».",
   "This camera": "Dette kameraet",
   "This camera has no live view, which calibration needs to aim at the film base": "Dette kameraet har ingen direktevisning, som kalibreringen trenger for å sikte mot filmbasen",
   "This camera is not reporting settable shutter speeds. Set it to Manual (M), make sure live view is running, then try again.": "Dette kameraet rapporterer ingen lukkertider som kan angis. Sett det til manuell (M), sørg for at direktevisningen kjører, og prøv igjen.",

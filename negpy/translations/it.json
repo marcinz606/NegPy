@@ -3142,6 +3142,7 @@
   "They are hashed and thumbnailed on load, which takes a moment on a large roll.": "Al caricamento ne vengono calcolati gli hash e le miniature, il che richiede un po' di tempo su un rullino grande.",
   "They return to the roll with their edits.": "Tornano nel rullino con le loro modifiche.",
   "Thirds": "Terzi",
+  "This also deletes the roll “{name}”.": "Viene eliminato anche il rullino “{name}”.",
   "This camera": "Questa fotocamera",
   "This camera has no live view, which calibration needs to aim at the film base": "Questa fotocamera non ha il Live View, necessario alla calibrazione per puntare sulla base della pellicola",
   "This camera is not reporting settable shutter speeds. Set it to Manual (M), make sure live view is running, then try again.": "Questa fotocamera non riporta tempi di otturazione impostabili. Impostala su Manuale (M), assicurati che il Live View sia in esecuzione, poi riprova.",

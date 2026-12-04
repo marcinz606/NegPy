@@ -2197,28 +2197,29 @@ class FileBrowser(QWidget):
         for progress in (self._baseline_progress, self._refresh_progress):
             if progress:
                 text = f"{progress} · {text}"
-        roll_name = self._active_roll_name()
+        roll_name, label = self._active_roll_name()
         # Frames that are not one roll get named as what they are: an edit here reaches the
         # roll each frame came from, which a strip that looks identical either way gives no sign of.
-        self.roll_name_label.setText(roll_name or tr("No roll"))
+        self.roll_name_label.setText(label or tr("No roll"))
         self.tally_label.setText(text)
-        self.roll_title.setToolTip(
-            ""
-            if roll_name
-            else wrap_tooltip(tr("These frames are not one roll, so an edit here also shows in the roll the frame came from."))
-        )
+        if not roll_name:
+            tooltip = wrap_tooltip(tr("These frames are not one roll, so an edit here also shows in the roll the frame came from."))
+        else:
+            tooltip = roll_name if label != roll_name else ""
+        self.roll_title.setToolTip(tooltip)
         self.roll_title.setVisible(True)
         self._title_separator.setVisible(True)
         self._show_save_roll(not roll_name)
 
-    def _active_roll_name(self) -> str:
-        """The roll the Film Strip's frames came from, if any -- shown ahead of the
-        tally so it stays visible without opening Library to check."""
+    def _active_roll_name(self) -> tuple[str, str]:
+        """The full name of the roll the Film Strip's frames came from, if any, and the label
+        shown ahead of the tally: a folder roll's last name part, as its Library row shows it."""
         roll_id = self.session.state.active_roll_id
-        if not roll_id:
-            return ""
-        entry = rolls.roll_for_id(self.session.repo, roll_id)
-        return entry.get("name", "") if entry else ""
+        entry = rolls.roll_for_id(self.session.repo, roll_id) if roll_id else None
+        name = entry.get("name", "") if entry else ""
+        if entry and entry.get("kind") == "folder":
+            return name, name.rsplit(rolls.ROLL_PATH_SEP, 1)[-1]
+        return name, name
 
     def _update_empty_state(self) -> None:
         """Swap the strip for a message when a filter leaves it with nothing to show."""
