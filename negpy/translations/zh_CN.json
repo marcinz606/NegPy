@@ -3142,6 +3142,7 @@
   "They are hashed and thumbnailed on load, which takes a moment on a large roll.": "载入时计算内容标识并生成缩略图，大胶卷需要一些时间。",
   "They return to the roll with their edits.": "它们将连同编辑一起回到胶卷中。",
   "Thirds": "三分法",
+  "This also deletes the roll “{name}”.": "这也会删除胶卷“{name}”。",
   "This camera": "此相机",
   "This camera has no live view, which calibration needs to aim at the film base": "此相机没有实时取景，无法进行需要片基取景的校准",
   "This camera is not reporting settable shutter speeds. Set it to Manual (M), make sure live view is running, then try again.": "相机没有提供可设置快门。请设为手动（M），确认实时取景运行，再试。",

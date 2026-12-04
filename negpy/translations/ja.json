@@ -3142,6 +3142,7 @@
   "They are hashed and thumbnailed on load, which takes a moment on a large roll.": "これらはロード時にハッシュ化され、サムネイル化されますが、大きなロールではしばらく時間がかかります。",
   "They return to the roll with their edits.": "編集内容を保ったままロールに戻ります。",
   "Thirds": "三分割",
+  "This also deletes the roll “{name}”.": "ロール「{name}」も削除されます。",
   "This camera": "このカメラ",
   "This camera has no live view, which calibration needs to aim at the film base": "このカメラにはライブビューがありません。キャリブレーションはフィルムベースに照準を合わせる必要があります。",
   "This camera is not reporting settable shutter speeds. Set it to Manual (M), make sure live view is running, then try again.": "このカメラは設定可能なシャッター スピードを報告していません。手動(M)に設定し、ライブビューが実行されていることを確認してから、もう一度試してください。",
