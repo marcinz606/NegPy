@@ -4,7 +4,10 @@ import json
 import urllib.request
 from typing import Any, Optional
 
-GITHUB_REPO = "marcinz606/NegPy"
+from negpy.edition import github_repo
+
+# B&W fork: the fork's own repository, so the updater never offers upstream's color build.
+GITHUB_REPO = github_repo()
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
 ISSUES_PAGE = f"https://github.com/{GITHUB_REPO}/issues/new/choose"

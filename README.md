@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="media/icons/icon.svg" width="96" height="96" alt="NegPy Logo"><h1>NegPy</h1>
+  <img src="media/icons/icon.svg" width="96" height="96" alt="NegPy Logo"><h1>NegPy Silver Edition</h1>
 
   [![CI](https://github.com/marcinz606/NegPy/actions/workflows/ci.yml/badge.svg)](https://github.com/marcinz606/NegPy/actions/workflows/ci.yml)
   [![Release](https://img.shields.io/github/v/release/marcinz606/NegPy)](https://github.com/marcinz606/NegPy/releases)
@@ -22,7 +22,7 @@
   [![Discord](https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/JySNzUWgwy)
 </div>
 
-> **About this fork.** This is a black and white only fork of [NegPy](https://github.com/marcinz606/NegPy) by Marcin Zawalski and its contributors, modified to convert B&W negatives only. Every frame is processed as a B&W Negative, and the color negative and slide controls are hidden. The upstream color code stays in the tree so upstream fixes can keep being merged; the fork's switches live in `negpy/edition.py`. Like NegPy, it is licensed under the GPL-3.0, and the third-party credits in [NOTICE.md](NOTICE.md) still apply. The text below is upstream's README.
+> **NegPy Silver Edition** is a black and white only fork of [NegPy](https://github.com/marcinz606/NegPy) by Marcin Zawalski and its contributors, modified to convert B&W negatives only. Every frame is processed as a B&W Negative, and the color negative and slide controls are hidden. The upstream color code stays in the tree so upstream fixes can keep being merged; the fork's switches live in `negpy/edition.py`. Like NegPy, it is licensed under the GPL-3.0, and the third-party credits in [NOTICE.md](NOTICE.md) still apply. The text below is upstream's README.
 
 NegPy turns scans of film negatives and slides into finished pictures. I wrote it because I wanted a tool made for film scans that does more than invert them. It models film and photographic paper, and adds the conveniences of a lab scanner. It runs on Linux, macOS and Windows. 
 

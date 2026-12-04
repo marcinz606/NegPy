@@ -1,3 +1,4 @@
+from negpy.edition import UPSTREAM_GITHUB_REPO, app_name, bw_only
 from negpy.kernel.system.i18n import tr
 import os
 from dataclasses import replace
@@ -447,9 +448,10 @@ class MainWindow(QMainWindow):
             prefix = "● " if state.is_dirty else ""
             tool = self.TOOL_LABELS.get(state.active_tool)
             tool_prefix = f"[{tool}] " if tool else ""
-            self.setWindowTitle(tr("{prefix}NegPy — {tool_prefix}{filename}", prefix=prefix, tool_prefix=tool_prefix, filename=filename))
+            title = tr("{prefix}NegPy — {tool_prefix}{filename}", prefix=prefix, tool_prefix=tool_prefix, filename=filename)
+            self.setWindowTitle(title.replace("NegPy", app_name(), 1))
         else:
-            self.setWindowTitle(tr("NegPy"))
+            self.setWindowTitle(tr("NegPy").replace("NegPy", app_name(), 1))
 
     def _show_scan_tab(self) -> None:
         if not self.drawer.isVisible():
@@ -479,7 +481,7 @@ class MainWindow(QMainWindow):
         from negpy.kernel.system.version import GITHUB_REPO, get_app_version
 
         box = QMessageBox(self)
-        box.setWindowTitle(tr("About NegPy"))
+        box.setWindowTitle(tr("About NegPy").replace("NegPy", app_name(), 1))
         box.setIconPixmap(self.windowIcon().pixmap(64, 64))
         box.setTextFormat(Qt.TextFormat.RichText)
         box.setText(
@@ -488,6 +490,11 @@ class MainWindow(QMainWindow):
                 value=get_app_version(),
                 GITHUB_REPO=GITHUB_REPO,
                 value1=GITHUB_REPO,
+            ).replace("<b>NegPy</b>", f"<b>{app_name()}</b>", 1)
+            + (
+                f'<br><br>A black and white fork of NegPy by Marcin Zawalski and contributors, GPL-3.0.<br><a href="https://github.com/{UPSTREAM_GITHUB_REPO}">github.com/{UPSTREAM_GITHUB_REPO}</a>'
+                if bw_only()
+                else ""
             )
         )
         box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)

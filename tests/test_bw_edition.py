@@ -53,3 +53,17 @@ def test_detection_on_a_silver_negative():
     mode, source_color = detect_process_and_source(np.repeat(gray, 3, axis=2) * 0.8 + 0.1)
     assert mode == ProcessMode.BW
     assert not source_color
+
+
+def test_the_fork_keeps_its_own_user_folder(tmp_path):
+    from negpy.kernel.system.paths import _usable_user_dir
+
+    # Separate from upstream NegPy's folder, so the lock never rewrites an upstream install's edits.
+    assert _usable_user_dir(tmp_path) == str((tmp_path / "NegPy Silver Edition").absolute())
+
+
+def test_the_fork_names_itself_and_its_repository():
+    from negpy.edition import app_name, github_repo
+
+    assert app_name() == "NegPy Silver Edition"
+    assert github_repo() == "nsolarz/negpy-silver-edition"

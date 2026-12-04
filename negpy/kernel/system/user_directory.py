@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from negpy.edition import user_dir_name
 
 
 _DATABASES = ("edits.db", "settings.db")
@@ -15,7 +16,7 @@ def local_data_root() -> Path:
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
     if not base.is_absolute():
         raise OSError(tr("LOCALAPPDATA must be an absolute path."))
-    return base / "NegPy"
+    return base / user_dir_name()
 
 
 def saved_user_directory() -> Path | None:

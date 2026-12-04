@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from typing import Optional
+from negpy.edition import user_dir_name
 
 
 def get_resource_path(relative_path: str) -> str:
@@ -35,7 +36,7 @@ def _usable_user_dir(base: Path) -> Optional[str]:
     by actually creating — a registered-but-absent folder is indistinguishable
     from a creatable one until CreateDirectory runs.
     """
-    target = base / "NegPy"
+    target = base / user_dir_name()
     try:
         if os.path.isdir(base):
             return str(target.absolute())
@@ -128,7 +129,7 @@ def get_default_user_dir() -> str:
             return usable
 
     # Last resort: home always exists in practice; let startup surface any error.
-    return str((home / "NegPy").absolute())
+    return str((home / user_dir_name()).absolute())
 
 
 def _read_umask() -> int:
