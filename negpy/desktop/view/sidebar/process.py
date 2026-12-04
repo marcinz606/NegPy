@@ -35,6 +35,7 @@ from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 from negpy.features.hdr.logic import output_scale
 from negpy.features.hdr.models import ANCHOR_EV_UNSET, hdr_active
+from negpy.edition import BW_ONLY
 from negpy.features.process.models import SOURCE_ENCODING_LABELS, ProcessMode, SourceEncoding, invalidate_local_bounds
 from negpy.infrastructure.loaders.constants import SUPPORTED_TIFF_EXTENSIONS
 
@@ -67,6 +68,9 @@ _MODES = (
     (ProcessMode.BW, tr("B&W"), THEME.mode_bw, tr("B&W: a black-and-white print, from a B&W negative or a color negative.")),
     (ProcessMode.E6, tr("Slide"), THEME.mode_e6, tr("Transparency: slide or reversal film")),
 )
+if BW_ONLY:
+    # B&W fork: one mode, so the bar is hidden; keep it in _MODES for the index lookups.
+    _MODES = tuple(m for m in _MODES if m[0] == ProcessMode.BW)
 
 
 def _luma_range_slider_to_value(pos: float) -> float:
@@ -135,6 +139,7 @@ class ProcessSidebar(BaseSidebar):
         for i, (*_rest, tip) in enumerate(_MODES):
             self.mode_btn.set_choice_tooltip(i, tip)
         mode_row.addWidget(self.mode_btn, 1)
+        self.mode_btn.setVisible(not BW_ONLY)
 
         # Lives beside Film Mode, not inside Normalization: whether the source is
         # already a finished positive is a fact about the file, not a Normalization

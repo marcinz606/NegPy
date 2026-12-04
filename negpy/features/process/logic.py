@@ -9,6 +9,7 @@ import negpy_core
 import numpy as np
 
 from negpy.domain.types import ImageBuffer
+from negpy.edition import BW_ONLY
 from negpy.features.exposure.normalization import get_analysis_crop
 from negpy.features.process.models import ProcessConfig, ProcessMode
 from negpy.features.process.path import positive_decode
@@ -218,7 +219,16 @@ def detect_source_color(raw: Optional[ImageBuffer]) -> bool:
 
 
 def detect_process_and_source(raw: Optional[ImageBuffer]) -> tuple[ProcessMode, bool]:
-    """(process mode, source is color film) from one pass of the scan stats; invalid input reads as C41."""
+    """(process mode, source is color film) from one pass of the scan stats; invalid input reads as C41.
+
+    B&W fork: the mode is always B&W Negative. Whether the source is color film is still
+    measured, since it picks the Filter row's weights.
+    """
+    mode, source_color = _detect_process_and_source(raw)
+    return (ProcessMode.BW if BW_ONLY else mode), source_color
+
+
+def _detect_process_and_source(raw: Optional[ImageBuffer]) -> tuple[ProcessMode, bool]:
     if raw is None or raw.ndim != 3 or raw.shape[2] < 3:
         return ProcessMode.C41, True
 
