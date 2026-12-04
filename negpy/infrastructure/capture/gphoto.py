@@ -441,10 +441,10 @@ class GphotoCamera:
             return
         self.close()  # drop a handle left behind by a body that went away
         for delay in (*_OPEN_RETRY_DELAYS_S, None):
-            camera = self._gp.Camera()
             try:
                 # Picked per attempt: a body that drops off the bus comes back at a new address.
                 device = self._pick_device()
+                camera = self._gp.Camera()
                 if device is not None:
                     _aim(self._gp, camera, device)
                 camera.init()
