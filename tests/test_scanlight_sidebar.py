@@ -411,6 +411,19 @@ def test_capture_error_closes_the_stale_live_view_session():
     assert "camera disconnected" in w.status_strip.message().lower()
 
 
+def test_a_frame_fault_keeps_live_view_open():
+    w = _sidebar()
+    w.set_scanning(True)
+    w.lv_btn.blockSignals(True)
+    w.lv_btn.setChecked(True)
+    w.lv_btn.blockSignals(False)
+    w.lv_window.show()
+
+    w._on_frame_fault("The camera did not take the picture.")
+
+    assert not w._scanning and w.lv_btn.isChecked() and not w.lv_window.isHidden()
+
+
 def test_status_is_mirrored_into_popup():
     w = _sidebar()
     w._set_status("metering base…")
@@ -756,6 +769,43 @@ def test_the_zebras_show_the_probes_raw_clipping_while_the_exposure_and_the_pict
     w.lv_window.aperture_stepper.setCurrentIndex(w.lv_window.aperture_stepper.findData(99))  # one stop more light
     w._update_exposure_readouts(frame)
     assert not _zebra_hatched(w.lv_image._zebra, range(10), range(10))
+
+
+def test_the_probes_raw_clipping_outlives_a_live_view_reopen(tmp_path, monkeypatch):
+    import numpy as np
+    from PyQt6.QtGui import QPixmap
+
+    from negpy.services.capture.meter import ranked_thumb
+
+    w, _ = _metering_sidebar(tmp_path, monkeypatch)
+    w.lv_window.zebra_btn.setChecked(True)
+    picture = np.random.default_rng(0).integers(40, 200, (40, 60, 3), dtype=np.uint8)
+    peaks = np.zeros((40, 60), np.float32)
+    peaks[:10, :10] = 1.0
+    w._on_meter()
+    w._on_meter_finished(_reading(peaks=peaks, thumb=ranked_thumb(picture.mean(axis=2)), shape=(40, 60)))
+    w._on_camera_setting_applied("shutter")
+    frame = QPixmap.fromImage(_qimage(picture))
+    w._update_exposure_readouts(frame)
+
+    monkeypatch.setattr(w.controller, "start_live_view", lambda _request: None)
+    w._start_live_view_worker()  # the session opens again on the same frame and exposure
+    w._update_exposure_readouts(frame)
+    assert _zebra_hatched(w.lv_image._zebra, range(10), range(10))
+    reading = w.lv_window.status.text()
+    assert reading.startswith("Meter: ")
+    w._on_live_view_started(str(tmp_path / "lv.jpg"))
+    assert w.lv_window.status.text() == reading  # the Meter's line, not "Live view running"
+
+    w.lv_window.aperture_stepper.addItem("f/5.6", 99)
+    w.lv_window.aperture_stepper.setCurrentIndex(w.lv_window.aperture_stepper.findData(99))
+    w._refresh_camera_settings()  # the body left the metered exposure
+    assert w._meter_note is None
+
+    w._on_meter()  # a Meter that gives no reading replaces the line
+    w._on_meter_failed("no picture")
+    w._on_live_view_started(str(tmp_path / "lv.jpg"))
+    assert not w.lv_window.status.text().startswith("Meter: ")
 
 
 def test_raw_zebras_are_dropped_with_a_reason_when_the_preview_frames_another_picture(tmp_path, monkeypatch):

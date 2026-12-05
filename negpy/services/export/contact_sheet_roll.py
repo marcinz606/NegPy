@@ -167,9 +167,17 @@ def read_scan_ev(path: str) -> Optional[float]:
     try:
         import rawpy
 
-        with rawpy.imread(path) as raw:
-            other = raw.other
-            shutter, iso, aperture = float(other.shutter_speed), float(other.iso_speed), float(other.aperture)
+        from negpy.infrastructure.loaders.helpers import pixel_shift_image_bytes, read_exif_from_file
+
+        if pixel_shift_image_bytes(path) is not None:
+            # rawpy decodes the pixels to give these, and a merged set's tiles are slow in libraw.
+            exif = (read_exif_from_file(path) or {}).get("Exif", {})
+            (time_n, time_d), (f_n, f_d) = exif[33434], exif[33437]
+            shutter, iso, aperture = time_n / time_d, float(exif[34855]), f_n / f_d
+        else:
+            with rawpy.imread(path) as raw:
+                other = raw.other
+                shutter, iso, aperture = float(other.shutter_speed), float(other.iso_speed), float(other.aperture)
     except Exception:
         return None
     if shutter <= 0 or iso <= 0 or aperture <= 0:

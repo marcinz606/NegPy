@@ -17,11 +17,13 @@ from negpy.infrastructure.loaders.helpers import (
     fit_bounded_preview,
     is_scanned_dng,
     read_orientation,
+    uncompressed_pixel_shift,
 )
 from negpy.infrastructure.loaders.ir_planes import find_ir_plane
 from negpy.infrastructure.loaders.lens_metadata import bind_decode, read_lens_metadata
 from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
 from negpy.kernel.system.logging import get_logger
+from negpy.kernel.system.memory import available_system_memory_bytes
 
 logger = get_logger(__name__)
 
@@ -493,6 +495,23 @@ def _peek_hdri_ir_page(file_path: str) -> Optional[np.ndarray]:
     return None
 
 
+def _unpacked(source: Any, should_cancel: Optional[Callable[[], bool]]) -> Any:
+    """libraw on a path or an in-memory file, unpacked now: postprocess() would hit the same error later."""
+    raw = rawpy.imread(source)
+    try:
+        if not isinstance(source, str):
+            source.close()  # rawpy holds its own bytes; the buffer is a second copy of the image
+        if should_cancel is not None and should_cancel():
+            raise InterruptedError("preview load cancelled")
+        raw.unpack()
+        if should_cancel is not None and should_cancel():
+            raise InterruptedError("preview load cancelled")
+    except BaseException:
+        raw.close()
+        raise
+    return raw
+
+
 class RawpyLoader(IImageLoader):
     """
     Standard RAW loader (libraw). For LinearRaw 4-channel DNGs (RGB + IR), bypasses
@@ -585,18 +604,17 @@ class RawpyLoader(IImageLoader):
 
         if _is_dng(file_path):
             raw = None
+            copy = uncompressed_pixel_shift(file_path, available_system_memory_bytes, should_cancel)
+            if copy is not None:
+                try:
+                    raw = _unpacked(copy, should_cancel)
+                except (rawpy.LibRawError, MemoryError):
+                    logger.warning(f"libraw refused the Pixel Shift copy of {file_path}; reading the file")
+                del copy
             try:
-                raw = rawpy.imread(file_path)
-                if should_cancel is not None and should_cancel():
-                    raw.close()
-                    raise InterruptedError("preview load cancelled")
-                raw.unpack()  # force now: postprocess() would hit the same error later
-                if should_cancel is not None and should_cancel():
-                    raw.close()
-                    raise InterruptedError("preview load cancelled")
+                if raw is None:
+                    raw = _unpacked(file_path, should_cancel)
             except rawpy.LibRawError:
-                if raw is not None:
-                    raw.close()
                 fallback = _peek_linear_dng_rgb(file_path) if preview_max_edge is None else None
                 if fallback is None:
                     raise

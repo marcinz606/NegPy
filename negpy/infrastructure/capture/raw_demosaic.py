@@ -73,12 +73,21 @@ def linear_demosaic(path: str, half_size: bool = False) -> np.ndarray:
     for a ~4× faster decode — used by calibration, which only meters a uniform base patch, so
     full resolution is wasted (and the raw-Bayer clip check reads full-res separately). Bayer
     only: X-Trans automatically falls back to a full-size decode because 2×2 binning aliases
-    its 6×6 CFA.
+    its 6×6 CFA. A merged Pixel Shift set has no mosaic and comes back at full size.
     """
     import rawpy
 
-    from negpy.infrastructure.loaders.helpers import get_best_demosaic_algorithm, is_xtrans
+    from negpy.infrastructure.loaders.helpers import get_best_demosaic_algorithm, is_xtrans, pixel_shift_raw
 
+    merged = pixel_shift_raw(path)
+    if merged is not None:
+        # A full-color file has no mosaic: libraw only scales it to the white level, in float32, and
+        # drops the fraction. libraw's own levels are not asked: rawpy decodes the file to give them.
+        scale = np.float32(65535.0 / merged[1])
+        for top in range(0, merged[0].shape[0], 1024):  # in bands: a whole float32 frame is twice the image
+            band = merged[0][top : top + 1024]
+            band[:] = np.minimum(band.astype(np.float32) * scale, 65535)
+        return merged[0]
     with rawpy.imread(path) as raw:
         algo = get_best_demosaic_algorithm(raw)
         rgb = raw.postprocess(
