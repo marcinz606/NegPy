@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from negpy.desktop.workers.capture_worker import CalibrationRequest, CaptureRequest, CaptureWorker, SensorResponseRequest
+from negpy.infrastructure.capture.gphoto import GphotoError
+from negpy.services.capture.service import CaptureError
 from negpy.services.capture.calibration import Roi
 
 
@@ -744,6 +746,32 @@ def test_a_probe_whose_capture_fails_reports_the_lost_camera_with_its_session(tm
     assert failures == [(3, "could not set shutter", True)] and errors == []
 
 
+def test_a_probe_the_camera_refuses_keeps_the_session(tmp_path, monkeypatch):
+    from negpy.desktop.workers.capture_worker import ExposureProbeRequest
+    from negpy.infrastructure.capture.gphoto import NoPicture
+
+    worker = CaptureWorker()
+
+    class Camera:
+        def is_open(self):
+            return True
+
+        def close(self):
+            raise AssertionError("the session must stay open")
+
+        def capture(self, path, shutter=None, **_kwargs):
+            raise NoPicture("no picture")
+
+    worker._camera = Camera()
+    monkeypatch.setattr(worker, "_acquire_camera", lambda: worker._camera)
+    failures = []
+    worker.exposure_probe_failed.connect(failures.append)
+
+    worker.run_exposure_probe(ExposureProbeRequest(shutter="1/30", session=3))
+
+    assert failures == [(3, "no picture", False)]
+
+
 class _TripletCamera:
     """Writes every exposure it is asked for; the `_IR` stem fails when `ir_fails` is set."""
 
@@ -1466,3 +1494,89 @@ def test_a_failed_feed_stops_before_the_first_frame(tmp_path, monkeypatch):
     dock = StuckEntrance(frames=2)
     seen, _ = _run_strip(tmp_path, monkeypatch, dock)
     assert seen["error"] and seen["finished"] == [] and seen["strip"] == []
+
+
+class _FaultyCamera(_TripletCamera):
+    """Fails its first `faults` captures; `alive` is what a liveness read answers after a failure."""
+
+    def __init__(self, faults: int, alive: bool, counts=(4, 16)):
+        super().__init__()
+        self.faults, self.alive, self.counts = faults, alive, counts
+        self.closed = self.started = 0
+
+    def capture(self, out_path, shutter=None, iso=None, aperture=None):
+        if self.faults:
+            self.faults -= 1
+            raise GphotoError("capture failed: [-1] Unspecified error")
+        return super().capture(out_path, shutter, iso, aperture)
+
+    def answers(self):
+        return self.alive
+
+    def is_running(self):
+        return True
+
+    is_open = is_running
+
+    def start(self):
+        self.started += 1
+
+    jpeg_path = "live.jpg"
+
+    def pixel_shift_counts(self):
+        return self.counts
+
+    def close(self):
+        self.closed += 1
+
+
+def _faulty_run(tmp_path, monkeypatch, camera, **fields):
+    worker = CaptureWorker()
+    worker._camera = camera
+    monkeypatch.setattr(worker, "_acquire_camera", lambda: setattr(worker, "_camera", camera) or camera)
+    monkeypatch.setattr(worker, "_ensure_light", lambda _port: FakeLight())
+    faults: list[str] = []
+    worker.frame_fault.connect(faults.append)
+    finished, errors, _ = _run(worker, roll_name="Roll", frame_number=1, output_folder=str(tmp_path), levels=(255, 255, 255), **fields)
+    return finished, errors, faults
+
+
+def test_a_failed_frame_on_a_camera_that_answers_keeps_the_session(tmp_path, monkeypatch):
+    camera = _FaultyCamera(faults=1, alive=True)
+    finished, errors, faults = _faulty_run(tmp_path, monkeypatch, camera)
+    assert (finished, errors, camera.closed) == ([], [], 0) and len(faults) == 1
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_camera_that_stops_answering_is_opened_again_and_the_frame_shot(tmp_path, monkeypatch):
+    camera = _FaultyCamera(faults=2, alive=False)
+    finished, errors, faults = _faulty_run(tmp_path, monkeypatch, camera)
+    assert len(finished) == 1 and errors == [] and faults == []
+    assert (camera.closed, camera.started) == (2, 2)  # each new session takes its preview back
+
+
+def test_a_camera_that_stays_lost_ends_with_one_error(tmp_path, monkeypatch):
+    camera = _FaultyCamera(faults=9, alive=False)
+    finished, errors, faults = _faulty_run(tmp_path, monkeypatch, camera)
+    assert finished == [] and faults == [] and len(errors) == 1
+    assert camera.faults == 6 and camera.closed == 3
+
+
+@pytest.mark.parametrize(
+    ("shown", "saved", "offered", "expected"),
+    [
+        (4, 4, (4, 16), 4),
+        (1, 4, (4, 16), 4),  # the panel's poll was stale: the saved pick is shot
+        (1, 4, (), 1),  # off at the body, as the panel shows
+        (1, 1, (4, 16), 1),
+        (4, 4, (), None),  # the panel shows a set the body does not offer
+    ],
+)
+def test_the_set_size_is_asked_of_the_body_at_the_scan(shown, saved, offered, expected):
+    camera = _FaultyCamera(faults=0, alive=True, counts=offered)
+    req = CaptureRequest("Roll", 1, "", (255, 255, 255), pixel_shift=shown, pixel_shift_saved=saved)
+    if expected is None:
+        with pytest.raises(CaptureError, match="Pixel Shift is not available"):
+            CaptureWorker()._set_size(camera, req)
+    else:
+        assert CaptureWorker()._set_size(camera, req) == expected
