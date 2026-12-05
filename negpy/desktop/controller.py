@@ -721,6 +721,7 @@ class AppController(QObject):
     capture_clipped = pyqtSignal(str, float)  # a single-file capture's path, share of its picture at saturation
     capture_cancelled = pyqtSignal()
     capture_error = pyqtSignal(str)
+    capture_frame_fault = pyqtSignal(str)
     capture_status = pyqtSignal(str)
     capture_strip_finished = pyqtSignal(int, bool)  # frames scanned, the strip ran to its end
     capture_scan_button_pressed = pyqtSignal()  # the light's own Scan button (the Lento Dock's S)
@@ -1297,6 +1298,7 @@ class AppController(QObject):
         self.capture_worker.clipped.connect(self.capture_clipped.emit)
         self.capture_worker.cancelled.connect(self.capture_cancelled.emit)
         self.capture_worker.error.connect(self.capture_error.emit)
+        self.capture_worker.frame_fault.connect(self.capture_frame_fault.emit)
         self.capture_worker.status.connect(self.capture_status.emit)
         self.capture_worker.flat_captured.connect(self._on_capture_flat)
         self.capture_worker.strip_finished.connect(self.capture_strip_finished.emit)
