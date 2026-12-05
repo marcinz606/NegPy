@@ -2055,6 +2055,7 @@ class BatchAutoCropWorker(QObject):
                 transformed,
                 target_ratio=config.geometry.autocrop_ratio,
                 rebate_trim=config.geometry.autocrop_rebate_trim,
+                slide=config.process.process_mode == ProcessMode.E6,
             )
             return evidence, keystone
         except Exception:
@@ -2501,7 +2502,8 @@ class NormalizationWorker(QObject):
                     if not has_crop and not geometry.crop_from_auto and params.process.analysis_rect is None:
                         meter = params.process.meter_rect
                         if params.process.meter_key != meter_detection_key(geometry, raw.shape):
-                            meter = await asyncio.to_thread(resolve_meter_rect, raw, geometry, APP_CONFIG.preview_render_size)
+                            slide = process_mode == ProcessMode.E6
+                            meter = await asyncio.to_thread(resolve_meter_rect, raw, geometry, APP_CONFIG.preview_render_size, slide)
                     roi, buffer = resolve_analysis_region(
                         transformed.shape, ctx.active_roi, analysis_buffer, params.process.analysis_rect, meter
                     )

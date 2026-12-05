@@ -3,7 +3,7 @@ import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import combinations
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, cast
 
 import negpy_core
 import numpy as np
@@ -275,6 +275,51 @@ def _refine_roi_to_image(img: ImageBuffer, film_roi: ROI) -> Tuple[ROI, Optional
     return negpy_core.refine_roi_to_image(np.ascontiguousarray(img, dtype=np.float32), tuple(int(v) for v in film_roi))
 
 
+def _main_frame(lum: np.ndarray, roi: ROI, ends: bool = False) -> ROI:
+    """
+    Narrows a box to its main picture when blank gaps split it into more than one frame: a
+    strip whose frames are smaller than the scan shows parts of the frames beside the one in
+    the gate. The longest picture run wins, weighted toward the center. `lum` is detection
+    luminance; a box that no gap splits comes back as it is, or with `ends` loses the blank run
+    at each end, which is the rebate the edge refinement left on.
+    """
+    return negpy_core.main_frame(np.ascontiguousarray(lum, dtype=np.float32), tuple(int(v) for v in roi), ends)
+
+
+# A main-frame box this far short of the crop ratio on one axis lost picture there.
+MAIN_FRAME_RATIO_SLACK = 0.03
+
+
+def _grow_back_to_ratio(main: ROI, roi: ROI, target_ratio_str: str) -> ROI:
+    """
+    Grows a main-frame box back inside `roi` where its cut leaves it short of the crop ratio:
+    a dark scene edge is as flat and clear as a frame gap, and goes with it. The side with the
+    larger cut grows first, because it holds the scene edge beside the gap.
+    """
+    if main == roi or target_ratio_str == AspectRatio.FREE:
+        return main
+    y1, y2, x1, x2 = main
+    cw, ch = x2 - x1, y2 - y1
+    if cw <= 0 or ch <= 0:
+        return main
+    target_w, target_h = _resolve_ratio_dims(cw, ch, target_ratio_str)
+
+    def grow(lo: int, hi: int, outer_lo: int, outer_hi: int, want: float) -> Tuple[int, int]:
+        cuts = [lo - outer_lo, outer_hi - hi]
+        need = min(int(round(want)) - (hi - lo), sum(cuts))
+        first = 0 if cuts[0] >= cuts[1] else 1
+        take = min(need, cuts[first])
+        back = [0, 0]
+        back[first], back[1 - first] = take, need - take
+        return lo - back[0], hi + back[1]
+
+    if target_w < cw * (1.0 - MAIN_FRAME_RATIO_SLACK):
+        y1, y2 = grow(y1, y2, roi[0], roi[1], cw * target_h / target_w)
+    elif target_h < ch * (1.0 - MAIN_FRAME_RATIO_SLACK):
+        x1, x2 = grow(x1, x2, roi[2], roi[3], ch * target_w / target_h)
+    return y1, y2, x1, x2
+
+
 def _find_autocrop_roi_from_contours(img: ImageBuffer) -> ROI | None:
     film_roi = _detect_film_bounds(img)
     if film_roi is None:
@@ -349,6 +394,46 @@ def _trim_opaque_border(
     if ny2 - ny1 <= 0 or nx2 - nx1 <= 0:
         return roi
     return ny1, ny2, nx1, nx2
+
+
+# A holder band that _trim_opaque_border does not see. Bare light sets the luma anchor on a scan
+# that shows perforations, so the mask reads above the opaque level and the base below the bed.
+HOLDER_BAND_DIM = 0.08
+HOLDER_BAND_BARE = 0.95
+HOLDER_BAND_BARE_SHARE = 0.2
+HOLDER_BAND_CAP = 0.03
+HOLDER_BAND_REBATE = 0.10
+HOLDER_BAND_REACH = 8
+
+
+def _trim_holder_band(lum: np.ndarray, roi: ROI) -> ROI:
+    """
+    Inset each side past a holder mask or a perforation row that ends at the rebate.
+
+    A line is band when most of it is dim or a fifth of it is bare light. The run trims only
+    when the line past it is brighter than the picture, which the rebate is and picture that
+    reaches the frame edge is not. The cap bounds a wrong trim to 3% of the side.
+    """
+    y1, y2, x1, x2 = roi
+    sub = lum[y1:y2, x1:x2]
+    bh, bw = sub.shape[:2]
+    if bh < 64 or bw < 64:
+        return roi
+    picture = float(np.median(sub[bh // 4 : 3 * bh // 4, bw // 4 : 3 * bw // 4]))
+
+    def _run(lines: np.ndarray) -> int:
+        depth, along = lines.shape
+        core = lines[:, along // 6 : 5 * along // 6]
+        cap = int(round(HOLDER_BAND_CAP * depth))
+        i = 0
+        while i < cap and ((core[i] < HOLDER_BAND_DIM).mean() >= 0.7 or (core[i] > HOLDER_BAND_BARE).mean() >= HOLDER_BAND_BARE_SHARE):
+            i += 1
+        if i == 0 or i >= cap:
+            return 0
+        past = core[min(i + HOLDER_BAND_REACH, depth - 1)]
+        return i if float(np.median(past)) > picture + HOLDER_BAND_REBATE else 0
+
+    return y1 + _run(sub), y2 - _run(sub[::-1]), x1 + _run(sub.T), x2 - _run(sub[:, ::-1].T)
 
 
 def apply_fine_rotation(img: ImageBuffer, angle: float) -> ImageBuffer:
@@ -731,6 +816,34 @@ def _enforce_ratio_by_occupancy(
     return int(max(0, y1)), int(min(h, y2)), int(max(0, x1)), int(min(w, x2))
 
 
+# A box this close to the crop ratio is a frame of that format with an edge slightly off.
+RATIO_GROW_SLACK = 0.06
+
+
+def _grow_roi_to_ratio(roi: ROI, h: int, w: int, target_ratio_str: str) -> ROI:
+    """The box with its short axis grown to the ratio, inside the scan. Unchanged on Free, and when it is
+    further than RATIO_GROW_SLACK from the ratio. A cut to the ratio would take picture from the long axis."""
+    y1, y2, x1, x2 = roi
+    cw, ch = x2 - x1, y2 - y1
+    if target_ratio_str == AspectRatio.FREE or cw <= 0 or ch <= 0:
+        return roi
+    target_w, target_h = _resolve_ratio_dims(cw, ch, target_ratio_str)
+    grow = max(cw / target_w, ch / target_h)
+    if grow > 1.0 + RATIO_GROW_SLACK:
+        return roi
+
+    def _grown(a: int, b: int, side: int) -> Tuple[int, int]:
+        length = min(int(round((b - a) * grow)), side)
+        start = min(max(a - (length - (b - a)) // 2, 0), side - length)
+        return start, start + length
+
+    if target_w < cw:
+        y1, y2 = _grown(y1, y2, h)
+    else:
+        x1, x2 = _grown(x1, x2, w)
+    return y1, y2, x1, x2
+
+
 def get_manual_rect_coords(
     img_or_shape: ImageBuffer | Tuple[int, int],
     manual_rect: Tuple[float, float, float, float],
@@ -788,13 +901,14 @@ def get_autocrop_coords(
     assist_luma: Optional[float] = None,
     mode: str = AutocropMode.IMAGE,
     rebate_trim: float = 1.0,
+    slide: bool = False,
 ) -> ROI:
     """
     Detects film border via density thresholding.
 
     mode="film" crops to the film extent (rebate/sprockets kept);
     mode="image" refines inward to the exposed image area, by rebate_trim of the way
-    (1.0 = the detected image edge).
+    (1.0 = the detected image edge). A `slide` has no clear rebate to refine past.
     """
     h, w = img.shape[:2]
     det, det_scale = _normalize_detection_input(img, detect_res)
@@ -809,24 +923,36 @@ def get_autocrop_coords(
     film_roi = _trim_opaque_border(lum, film_roi)
 
     row_occ = col_occ = None
-    if mode == AutocropMode.FILM:
+    if mode == AutocropMode.FILM or slide:
         roi = film_roi
     elif from_contours:
         roi, row_occ, col_occ = _refine_roi_to_image(det, film_roi)
     else:
         # The threshold fallback's box is too loose to refine inward, but the mask/base walk
         # reads the edges themselves and needs no well-found box.
-        roi = _trim_film_edges(lum, film_roi)
+        roi = _trim_film_edges(lum, _trim_holder_band(lum, film_roi))
+    if mode != AutocropMode.FILM:
+        # The end trim also takes a dark scene edge, which only a set ratio can grow back.
+        ends = target_ratio_str != AspectRatio.FREE
+        main = _grow_back_to_ratio(_main_frame(lum, roi, ends), roi, target_ratio_str)
+        if main != roi:
+            # Rebate Trim scales the rebate only, so the film box takes a strip's cut too. A box
+            # that only lost its ends keeps its film box: that cut is the rebate.
+            if not ends or _main_frame(lum, roi) != roi:
+                film_roi = cast(ROI, tuple(m if m != r else f for m, r, f in zip(main, roi, film_roi)))
+            roi = main
 
     roi = scale_roi_inset(film_roi, roi, rebate_trim)
     roi = _scale_roi(roi, det_scale, h, w)
 
     ratio_str = target_ratio_str
-    if ratio_str == AspectRatio.FREE:
+    if ratio_str == AspectRatio.FREE and mode == AutocropMode.FILM:
         ratio_str = _closest_standard_ratio(roi, (h, w), fallback="3:2").value
 
     margin = (2 + offset_px) * scale_factor
     roi = apply_margin_to_roi(roi, h, w, margin)
+    if mode != AutocropMode.FILM:
+        roi = _grow_roi_to_ratio(roi, h, w, ratio_str)
 
     if row_occ is None or col_occ is None:
         return enforce_roi_aspect_ratio(roi, h, w, ratio_str)
@@ -871,10 +997,12 @@ def meter_detection_key(geometry: GeometryConfig, shape: Tuple[int, ...]) -> str
     return f"{autocrop_detection_key(geometry)}|{w / h:.2f}"
 
 
-def resolve_meter_rect(img: ImageBuffer, geometry: GeometryConfig, preview_size: float) -> Optional[Tuple[float, float, float, float]]:
+def resolve_meter_rect(
+    img: ImageBuffer, geometry: GeometryConfig, preview_size: float, slide: bool = False
+) -> Optional[Tuple[float, float, float, float]]:
     """The picture box the meters read on a frame with no crop: the rect Auto Crop would keep, when the film
     sits in an opaque holder or on bare light. None when the film fills the frame, which is metered whole."""
-    return resolve_autocrop_rect(img, geometry, preview_size, require_film_box=True)
+    return resolve_autocrop_rect(img, geometry, preview_size, require_film_box=True, slide=slide)
 
 
 def resolve_autocrop_rect(
@@ -882,6 +1010,7 @@ def resolve_autocrop_rect(
     geometry: GeometryConfig,
     preview_size: float,
     require_film_box: bool = False,
+    slide: bool = False,
 ) -> Optional[Tuple[float, float, float, float]]:
     """The auto crop as a normalized rect in transformed-image space; the caller freezes it, so later renders crop
     the same at any resolution. Runs at AUTOCROP_DETECT_RES in GeometryProcessor order (rot90 -> flips -> fine
@@ -912,6 +1041,7 @@ def resolve_autocrop_rect(
         target_ratio_str=geometry.autocrop_ratio,
         mode=geometry.autocrop_mode,
         rebate_trim=geometry.autocrop_rebate_trim,
+        slide=slide,
     )
     if y2 - y1 < 2 or x2 - x1 < 2:
         return None
