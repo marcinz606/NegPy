@@ -117,6 +117,7 @@ from negpy.domain.models import (
     resolve_preset_export,
 )
 from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mode
+from negpy.services.assets import scan_setup as scan_setups
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
 from negpy.services.assets.triplets import applied_triplets, forget_triplets, saved_triplets
 from negpy.services.assets import rolls
@@ -2386,65 +2387,56 @@ class AppController(QObject):
             _component_paths(files), replace_existing=True, reselect_path=self.state.current_file_path, announce_rgb=enabled
         )
 
-    def apply_scan_setup(self, capture: str, light: str) -> None:
-        """Apply the Scanning Setup card's rig: Linear RAW and the print stock follow it, so they land on
-        the new-file defaults, the open frame and every already-edited frame they change."""
-        linear_raw, paper = scan_setup_values(capture, light)
-        self.session.repo.save_global_settings(
-            {
-                "scan_setup": {"capture": capture, "light": light},
-                "last_linear_raw": linear_raw,
-            }
+    def apply_scan_setup(self, capture: str, light: str, linear_raw: Optional[bool] = None) -> None:
+        """Store a Setup card pick on the open frame, or the selected frames, and every loaded frame
+        of the same scans. Each decodes by it, White Balance by the rig's rule unless *linear_raw* says,
+        and a Color frame on a stock the rig picks prints on its light's stock. The light becomes the
+        default for frames with no Setup yet."""
+        self.session.repo.save_global_setting("scan_setup", {"light": light})
+        if not self.state.current_file_hash:
+            return
+        files = self.state.uploaded_files
+        picked = [files[i] for i in (self.state.selected_indices or [self.state.selected_file_idx]) if 0 <= i < len(files)]
+        keys = {scan_setups.setup_key(a["hash"]) for a in picked}
+        targets = [a for a in files if scan_setups.setup_key(a["hash"]) in keys]
+        setup = scan_setups.ScanSetup(
+            capture, light, scan_setup_values(capture, light)[0] if linear_raw is None else bool(linear_raw), scan_setups.ORIGIN_PICKED
         )
-        # Before the reload: an unlocked Raw Decode takes the roll's decode on load, so a roll on the old one undoes the rig.
-        repo = self.session.repo
-        for roll_id in {r for a in self.session.state.uploaded_files if (r := rolls.frame_roll(repo, self.state.active_roll_id, a))}:
-            if "linear_raw" in rolls.roll_defaults(repo, roll_id):
-                self._set_roll_cards(roll_id, self.state.config, linear_raw=linear_raw)
+        self.session.set_scan_setup(targets, setup)
 
         def with_rig(config: WorkspaceConfig) -> WorkspaceConfig:
-            exposure = config.exposure
-            if config.process.process_mode == ProcessMode.C41 and exposure.paper_profile in SCAN_SETUP_PAPERS:
-                exposure = replace(exposure, paper_profile=paper)
-            process = config.process
-            if process.linear_raw != linear_raw:
+            rigged = scan_setups.with_setup(config, setup)
+            if rigged.process.linear_raw != config.process.linear_raw:
                 # The bounds were measured on the other decode.
-                process = replace(process, linear_raw=linear_raw, **invalidate_local_bounds(process))
-            return replace(config, process=process, exposure=exposure)
+                rigged = replace(rigged, process=replace(rigged.process, **invalidate_local_bounds(config.process)))
+            return rigged
 
         reload_needed = False
-        if self.state.current_file_hash and (rigged := with_rig(self.state.config)) != self.state.config:
-            reload_needed = self.state.config.process.linear_raw != linear_raw
+        open_picked = scan_setups.setup_key(self.state.current_file_hash) in keys
+        if open_picked and (rigged := with_rig(self.state.config)) != self.state.config:
+            reload_needed = self.state.config.process.linear_raw != rigged.process.linear_raw
             # render=False when reloading: bounds must not be analysed on the stale decode.
             self.session.update_config(rigged, persist=True, render=not reload_needed)
 
-        # After the open frame's persist, which rewrites the new-file snapshot from that frame.
-        sticky = self.session.repo.get_global_setting(STICKY_CONFIG_KEY)
-        sticky = dict(sticky) if isinstance(sticky, dict) else {}
-        if sticky.get("paper_profile", "neutral") in SCAN_SETUP_PAPERS:
-            self.session.repo.save_global_setting(STICKY_CONFIG_KEY, {**sticky, "paper_profile": paper})
-
-        count = 0
         changed_hashes: list[str] = []
-        for asset in self.session.state.uploaded_files:
+        for asset in targets:
             file_hash = asset["hash"]
             if file_hash == self.state.current_file_hash:
                 continue
-            # Frames with no saved edits inherit the sticky defaults when first hydrated,
-            # so writing them here would only churn the DB.
+            # A frame with no saved edit decodes by its Setup when first hydrated.
             saved = self.session.repo.load_file_settings(file_hash)
             if saved is None or (updated := with_rig(saved)) == saved:
                 continue
             self.session.push_external_history(file_hash, saved, updated)
             self.session.repo.save_file_settings(file_hash, updated, file_path=asset["path"])
             changed_hashes.append(file_hash)
-            count += 1
 
         if reload_needed and self.state.current_file_path:
             self.load_file(self.state.current_file_path)
-        if count:
+        if changed_hashes:
+            count = len(changed_hashes)
             self.session.settings_synced.emit(
-                tr("Scanning setup applied to {count} other {frame_word}", count=count, frame_word=plural(count, "frame"))
+                tr("Setup applied to {count} other {frame_word}", count=count, frame_word=plural(count, "frame"))
             )
             self.session.settings_saved.emit()
             self.session.frames_edited_offscreen.emit(changed_hashes)
@@ -2900,6 +2892,8 @@ class AppController(QObject):
         self._mark_diptychs(valid_assets)
         self._apply_roll_forks(valid_assets)
         promote_sidecars(self.session.repo, valid_assets)
+        # After the sidecars, whose edits it reads; before any thumbnail is checked.
+        self.session.store_scan_setups(valid_assets)
         self._active_diptych_memo = ("", None)
         ended_batch = self._end_batch("discovery")
         self._hot_folder_sequence_active = False
@@ -7413,14 +7407,24 @@ class AppController(QObject):
     def cancel_scan(self) -> None:
         self.scan_worker.cancel()
 
+    def _name_scan_setups(self, paths: List[str], setup: "scan_setups.ScanSetup") -> None:
+        """Hold *setup* for *paths* until discovery hashes them and stores it."""
+        for path in paths:
+            self.session.pending_scan_setups[os.path.normcase(os.path.abspath(path))] = setup
+
+    def _scanner_setup(self) -> "scan_setups.ScanSetup":
+        return scan_setups.rig(scan_setups.SCANNER, scan_setups.default_light(self.session.repo), scan_setups.ORIGIN_SCAN)
+
     def _on_scan_finished(self, path: str) -> None:
         """Auto-add scanned file to NegPy file list and select it."""
         self.scan_finished.emit(path)
+        self._name_scan_setups([path], self._scanner_setup())
         self._discover_scanned([path], path, self._scan_as_roll)
 
     def _on_scan_frame_done(self, frame: int, path: str) -> None:
         """Only a batch's first frame takes the selection."""
         self.scan_frame_done.emit(frame, path)
+        self._name_scan_setups([path], self._scanner_setup())
         self._discover_scanned([path], path, self._scan_as_roll, select=not self._batch_frame_selected)
         self._batch_frame_selected = True
 
@@ -8339,9 +8343,9 @@ class AppController(QObject):
         self.poll_light_temp_requested.emit(port)
 
     def _set_roll_sensor_profile(self, roll_id: str, name: str, matrix: tuple) -> None:
-        """Make a single-capture preset's sensor profile the roll's own. The unmix needs
-        Linear RAW, so that goes with it."""
-        self._set_roll_cards(roll_id, self.state.config, linear_raw=True, sensor_profile=name, sensor_matrix=matrix)
+        """Make a single-capture preset's sensor profile the roll's own. The unmix needs Linear RAW,
+        which the capture's narrowband Setup gives each of its frames."""
+        self._set_roll_cards(roll_id, self.state.config, sensor_profile=name, sensor_matrix=matrix)
 
     def _on_capture_flat(self, path: str) -> None:
         """A strip's bare-light reference: save it as the roll's Flat Field profile, which its frames take."""
@@ -8364,6 +8368,8 @@ class AppController(QObject):
         # A Blend frame is one RAW lit by all three LEDs, so it enters as a single capture does.
         single = bool(req is not None and (getattr(req, "single_capture", False) or getattr(req, "blend_capture", False)))
         channels = tuple(getattr(req, "channels", ("R", "G", "B")) or ()) if req is not None else ("R", "G", "B")
+        light = scan_setups.NARROWBAND if rgb and not white else scan_setups.WHITE
+        self._name_scan_setups(main, scan_setups.rig(scan_setups.CAMERA, light, scan_setups.ORIGIN_CAPTURE))
         if rgb and not white and single:
             record_capture_mode(self.session.repo, main[0], BLEND if getattr(req, "blend_capture", False) else SINGLE)
         if rgb and not white and not single and channels != ("R", "G", "B"):

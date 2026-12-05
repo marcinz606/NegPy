@@ -298,7 +298,7 @@ En **arbeidskopi** er en versjon av dette bildet som du beholder under et navn, 
 
 Hver endring du har gjort, den nyeste øverst (de siste 100). **Nå** markerer den gjeldende tilstanden; etter en angring vises senere trinn som **Angret** til neste redigering. Klikk et trinn for å gå tilbake til det. **⋮** eller høyreklikk → **Eksporter denne versjonen…** eksporterer en tidligere tilstand. **Sammenlign med dette trinnet** åpner **Før / etter** med det trinnet til venstre, på den gjeldende beskjæringen din. Trykk `\` for å lukke den.
 
-<!-- panel:film src:60044f56 -->
+<!-- panel:film src:b1851957 -->
 ### 10.1 Oppsett
 
 Hva filmen er, og hvordan du skannet den. Disse valgene bestemmer hvilke kort og kontroller som vises.
@@ -307,12 +307,13 @@ Hva filmen er, og hvordan du skannet den. Disse valgene bestemmer hvilke kort og
 *   **Positiv** (bare Dias): for en fil som allerede er et positiv, for eksempel en skannet kopi eller en eksport fra en annen app. NegPy hopper da over invertering og lysmåling. Et dias som ikke er en kamera-RAW, for eksempel en TIFF, JPEG, JXL, en skanner-DNG eller en skanning fra Pakon, Noritsu, Coolscan eller Flextight, starter som Positiv. Slå det av for å gi en falmet skanning diasets tonekurve.
 *   **S/H-dias** (bare Dias): viser diaset i svart-hvitt, for svart-hvitt reversalfilm som Scala. Et fargedias får da filteret.
 *   **Koding** (positiv TIFF): hvordan verdiene koder lys. **Auto** leser filens ICC-profil, og ellers lineær over 8 bit og sRGB ved 8 bit. **Lineær** er lineære utdata fra en skanner, for eksempel Nikon Scan med fargestyring av. **2.2** er gamma 2,2 i Adobe RGB-primærfarger. Velg Lineær eller 2.2 for å passe skannerprogramvaren.
-*   **Kamera / Filmskanner**: hva du skannet med. NegPy leser det fra hver fil (en kamera-RAW er et kamera) til du velger noe. Valget ditt gjelder for hvert bilde og angir skanneren i fanen Skann.
-*   **Hvitt lys / Smalbåndslys** (ikke for et S/H-negativ): lyset bak negativet. Hvitt lys er en lysboks eller LED-plate. Smalbånd er et lys med rent rødt, grønt og blått, for eksempel en Scanlight.
+*   **Kamera / Filmskanner**: hva dette bildet ble skannet med, lest fra filen til du velger noe. Et valg angir også skanneren i fanen Skann.
+*   **Hvitt lys / Smalbåndslys** (ikke for et S/H-negativ): lyset bak negativet, for eksempel en lysboks (hvitt) eller en Scanlight (smalbånd). Et valg er også lyset for nye filer.
+*   **Hvitbalanse** (kamera): **Kamera-WB** bruker kameraets hvitbalanse. **Lineær RAW** dekoder nøytralt, for smalbåndslys. Kamera og Lys stiller den inn.
 
-Skannevalgene er én innstilling for hele appen. Listen under dem viser hva NegPy leste fra filen og hvilket kopipapir som brukes.
+Hvert bilde beholder sine egne valg, så en rull kan blande bilder fra kamera og filmskanner. Et valg endrer de valgte bildene og beholder et kopipapir du har valgt selv. En skanning eller et opptak angir hvert nye bilde. Listen under valgene viser hva NegPy leste, og kopipapiret.
 
-Et kamera viser kortene RAW-dekoding og Optikk. Et kamera med smalbåndslys viser også Trichrome og Kalibrering. En endring oppdaterer hvert åpent bilde (Ctrl+Z angrer den per bilde), men et kopipapir du har valgt selv, blir stående. En kameraskanning angir dekodingen og kopipapiret for hvert bilde ut fra sitt eget lys.
+Et kamera viser RAW-dekoding og Optikk. Med smalbåndslys viser det også Trichrome og Kalibrering.
 
 <!-- panel:baseline src:6773897f -->
 ### 10.2 Rullanalyse
@@ -362,12 +363,11 @@ Gruppen Rull nederst på kortet virker på hvert bilde på rullen:
 *   **Beregn rull**: leser hvert dias på rullen, eller de valgte, og gir hvert bilde samme overlevelse og Gjenopprett tonevidde. Dias som leses ulikt, for eksempel i innelys, holdes utenfor målingen, men får resultatet. Hvert bilde beholder sin egen Crossover.
 *   **Del Crossover**: måler crossoveren i dette bildet og gir den til hvert bilde, med dette bildets styrke. Bruk et bilde med tydelige gråtoner i lyse og mørke områder, for eksempel en vei og hvite klær. Rullehintet kan foreslå ett.
 
-<!-- panel:demosaic src:5627a0ef -->
+<!-- panel:demosaic src:7afe2974 -->
 ### 10.5 RAW-dekoding
 
 Hvordan en kamera-RAW-fil gjøres om til piksler. Vises for et kamera.
 
-*   **Kamera-WB / Lineær RAW**: Kamera-WB bruker kameraets hvitbalanse. Lineær RAW dekoder nøytralt, for smalbåndslys. Oppsett angir det for deg.
 *   **Forhåndsvisning** / **Eksport**: demosaikkmetoden, som fyller inn fargene hver sensorpiksel ikke kan se. **Auto** er raskt på skjermen og bruker **AHD** ved eksport. **VNG** er jevn og **PPG** rask. **DCB** og **DHT** beholder flere fine detaljer, men kan gjøre korn om til mønstre. **AAHD** mykner kanter. Bare metodene i din LibRaw-versjon vises.
 *   **Gjenoppretting** (dias): gjenoppbygger utbrente høylys i en kamera-RAW. **Blanding** passer sol og himmel. **Rekonstruer** er sterkere, men kan gi feil farge. Et nytt bilde fra filmskanneren starter med Gjenoppretting av. En advarsel vises under Gjenoppretting når bildet har klippede høylys, som kan bli rosa.
 

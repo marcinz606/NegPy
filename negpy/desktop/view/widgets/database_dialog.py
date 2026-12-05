@@ -199,6 +199,7 @@ class DatabaseDialog(QDialog):
             return
         try:
             self.repo.clear_saved_edits()
+            self.controller.session.forget_scan_setups()
         except Exception as exc:
             QMessageBox.critical(self, tr("Manage Database"), tr("Could not clear the database:\n{exc}", exc=exc))
         self._refresh()
@@ -248,6 +249,7 @@ class DatabaseDialog(QDialog):
             return
         try:
             self.repo.reset_everything()
+            self.controller.session.forget_scan_setups()
         except Exception as exc:
             QMessageBox.critical(self, tr("Manage Database"), tr("Could not reset the database:\n{exc}", exc=exc))
         self._refresh()

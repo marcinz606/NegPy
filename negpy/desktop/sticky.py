@@ -35,16 +35,20 @@ _CATALOG_EXPORT_FIELDS = frozenset(f for title, rows in CATALOG if title == "Exp
 # leave one silently uncarried.
 EXPORT_REMAINDER: frozenset[str] = frozenset(ExportConfig.__dataclass_fields__) - _CATALOG_EXPORT_FIELDS
 
-# Scan-setup preferences, carried unconditionally for the same reason.
+# Demosaic preferences, carried unconditionally for the same reason.
 ALWAYS_STICKY_PROCESS: tuple[tuple[str, str], ...] = (
-    ("last_linear_raw", "linear_raw"),
     ("last_demosaic_preview", "demosaic_preview"),
     ("last_demosaic_export", "demosaic_export"),
 )
 
-# Their catalog rows, which the carry picker leaves out: a choice there would change nothing.
+# White Balance belongs to each scan's Setup (services/assets/scan_setup.py), which a fresh frame decodes by.
+SCAN_SETUP_PROCESS_FIELDS = frozenset({"linear_raw"})
+
+# The carry picker leaves these rows out: a choice there would change nothing.
 ALWAYS_STICKY_ROW_IDS: frozenset[str] = frozenset(
-    r.id for r in all_rows() if r.section == "process" and set(r.fields) & {attr for _key, attr in ALWAYS_STICKY_PROCESS}
+    r.id
+    for r in all_rows()
+    if r.section == "process" and set(r.fields) & ({attr for _key, attr in ALWAYS_STICKY_PROCESS} | SCAN_SETUP_PROCESS_FIELDS)
 )
 
 # The heal, scratch and exclusion brush belongs to the user, not to a frame: every frame
