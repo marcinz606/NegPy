@@ -480,12 +480,8 @@ _LAYOUT_TAGS = {256, 257, 258, 259, 262, 273, 277, 278, 279, 282, 283, 284, 296,
 _LIBRAW_COPY_HEADROOM = 6
 
 
-def uncompressed_pixel_shift(
-    file_path: str, available: Optional[int], should_cancel: Optional[Callable[[], bool]] = None
-) -> Optional[io.BytesIO]:
-    """A merged Pixel Shift DNG as an uncompressed DNG in memory, for libraw to open and develop:
-    libraw decodes the tiles on one thread, tifffile on several. None for any other file, and when
-    `available` memory is short of the copy and libraw's own work."""
+def pixel_shift_image_bytes(file_path: str) -> Optional[int]:
+    """The decoded size of a merged Pixel Shift DNG, which its compressed file size does not tell. None for any other file."""
     if os.path.splitext(file_path)[1].lower() != ".dng":
         return None
     try:
@@ -493,10 +489,32 @@ def uncompressed_pixel_shift(
 
         with tifffile.TiffFile(file_path) as tif:
             page = tif.pages[0]
-            if not is_merged_pixel_shift(page) or not page.is_tiled or page.dtype != np.uint16 or len(page.shape) != 3:
+            return int(np.prod(page.shape)) * 2 if is_merged_pixel_shift(page) else None
+    except Exception:
+        return None
+
+
+def uncompressed_pixel_shift(
+    file_path: str, available: Callable[[], Optional[int]], should_cancel: Optional[Callable[[], bool]] = None
+) -> Optional[io.BytesIO]:
+    """A merged Pixel Shift DNG as an uncompressed DNG in memory, for libraw to open and develop:
+    libraw decodes the tiles on one thread, tifffile on several. None for any other file, and when
+    `available()` memory is unknown or short of the copy and libraw's own work. The copy has the
+    file's pixels and color tags and no Exif."""
+    if os.path.splitext(file_path)[1].lower() != ".dng":
+        return None
+    try:
+        import tifffile
+
+        with tifffile.TiffFile(file_path) as tif:
+            page = tif.pages[0]
+            if not is_merged_pixel_shift(page) or not page.is_tiled or page.dtype != np.uint16:
+                return None
+            if len(page.shape) != 3 or page.shape[2] != 3:
                 return None
             height, width = (int(v) for v in page.shape[:2])
-            if available is not None and _LIBRAW_COPY_HEADROOM * height * width * 6 > available:
+            free = available()
+            if free is None or _LIBRAW_COPY_HEADROOM * height * width * 6 > free:
                 return None
             tags = [(t.code, t.dtype, t.count, t.value, True) for t in page.tags if t.code not in _LAYOUT_TAGS]
 

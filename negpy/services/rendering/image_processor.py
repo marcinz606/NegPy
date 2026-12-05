@@ -104,6 +104,7 @@ from negpy.infrastructure.loaders.helpers import (
     camera_wb_multipliers,
     decodes_camera_wb,
     camera_xyz_matrix,
+    pixel_shift_image_bytes,
     get_best_demosaic_algorithm,
     is_xtrans,
 )
@@ -211,8 +212,9 @@ _JXL_COLOR = {
 
 # Pinned wb_override for a decode with no white-balance gain applied at all.
 _NEUTRAL_WB = (1.0, 1.0, 1.0, 1.0)
-#: Memory one decode holds, per byte of its file, for the largest files: an uncompressed merged frame, of which
-# libraw holds the samples, a four-channel working image and the output at once.
+#: Memory one decode holds, per byte of its image, for the largest files: a merged Pixel Shift frame, of which
+# libraw holds the samples, a four-channel working image and the output at once. A file's size stands in
+# for its image where the decoded size is unknown.
 _DECODE_BYTES_PER_FILE_BYTE = 6
 
 
@@ -1248,7 +1250,7 @@ class ImageProcessor:
 
             # The exposures decode at once only when memory holds all three decodes.
             available = available_system_memory_bytes()
-            decode_bytes = _DECODE_BYTES_PER_FILE_BYTE * sum(os.path.getsize(path) for path in wanted)
+            decode_bytes = _DECODE_BYTES_PER_FILE_BYTE * sum(pixel_shift_image_bytes(path) or os.path.getsize(path) for path in wanted)
             workers = len(wanted) if available is None or fits_in_memory(decode_bytes, available) else 1
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 metadata = list(pool.map(_take, wanted))[0]

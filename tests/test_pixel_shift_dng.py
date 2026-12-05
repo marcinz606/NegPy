@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import pytest
 import rawpy
@@ -302,6 +304,7 @@ def _no_libraw_decode():
     return patch("rawpy.imread", side_effect=AssertionError("libraw decode"))
 
 
+_PLENTY = lambda: 1 << 40  # noqa: E731
 _APP_DECODE = dict(gamma=(1, 1), no_auto_bright=True, use_camera_wb=True, output_bps=16, output_color=rawpy.ColorSpace.raw)
 
 
@@ -319,9 +322,10 @@ def test_libraw_develops_the_copy_as_it_develops_the_file(tmp_path, highlight_mo
     with rawpy.imread(path) as raw:
         expected = raw.postprocess(highlight_mode=highlight_mode, **_APP_DECODE)
         flip, wb = raw.sizes.flip, list(raw.camera_whitebalance)
-    assert uncompressed_pixel_shift(path, None) is not None
+    assert uncompressed_pixel_shift(path, _PLENTY) is not None
     for edge in (None, 400):
-        with patch("rawpy.imread", wraps=rawpy.imread) as imread:
+        free = patch("negpy.infrastructure.loaders.rawpy_loader.available_system_memory_bytes", return_value=1 << 40)
+        with patch("rawpy.imread", wraps=rawpy.imread) as imread, free:
             context, metadata = RawpyLoader().load(path, preview_max_edge=edge)
         assert not isinstance(imread.call_args.args[0], str)  # the copy, never the file
         with context as raw:
@@ -342,14 +346,15 @@ def test_the_copy_is_skipped_when_memory_is_short_or_the_file_is_another(tmp_pat
 
     rgb, path = _large(), str(tmp_path / "merged.dng")
     write_linear_dng(rgb, COLOR, path, 4)
-    assert uncompressed_pixel_shift(path, 6 * rgb.nbytes) is not None
-    assert uncompressed_pixel_shift(path, 6 * rgb.nbytes - 1) is None
+    assert uncompressed_pixel_shift(path, lambda: 6 * rgb.nbytes) is not None
+    assert uncompressed_pixel_shift(path, lambda: 6 * rgb.nbytes - 1) is None
+    assert uncompressed_pixel_shift(path, lambda: None) is None  # unknown memory does not fit
     other = str(tmp_path / "other.dng")
     tifffile.imwrite(other, rgb, photometric="rgb", tile=(512, 512), compression="jpeg", compressionargs={"lossless": True})
-    assert uncompressed_pixel_shift(other, None) is None
+    assert uncompressed_pixel_shift(other, _PLENTY) is None
     small = str(tmp_path / "strip.dng")
     write_linear_dng(rgb[:, :300], COLOR, small, 4)
-    assert uncompressed_pixel_shift(small, None) is None
+    assert uncompressed_pixel_shift(small, _PLENTY) is None
 
 
 def test_a_cancelled_load_stops_between_tiles(tmp_path):
@@ -358,7 +363,7 @@ def test_a_cancelled_load_stops_between_tiles(tmp_path):
     path = str(tmp_path / "merged.dng")
     write_linear_dng(_large(), COLOR, path, 4)
     with pytest.raises(InterruptedError):
-        uncompressed_pixel_shift(path, None, lambda: True)
+        uncompressed_pixel_shift(path, _PLENTY, lambda: True)
 
 
 def test_the_capture_decode_and_the_probe_match_libraw(tmp_path):
@@ -405,3 +410,43 @@ def test_a_disk_backed_merge_writes_the_same_file(tmp_path):
     mapped[:] = rgb
     write_linear_dng(mapped, COLOR, str(tmp_path / "mapped.dng"), 4)
     np.testing.assert_array_equal(tifffile.imread(tmp_path / "mapped.dng"), rgb)
+
+
+def test_libraw_reads_the_file_when_it_refuses_the_copy(tmp_path):
+    from unittest.mock import patch
+
+    from negpy.infrastructure.loaders.rawpy_loader import RawpyLoader
+
+    path, real = str(tmp_path / "merged.dng"), rawpy.imread
+    write_linear_dng(_large(), COLOR, path, 4)
+
+    def imread(source):
+        if not isinstance(source, str):
+            raise rawpy.LibRawIOError("copy refused")
+        return real(source)
+
+    with (
+        patch("rawpy.imread", side_effect=imread) as opened,
+        patch("negpy.infrastructure.loaders.rawpy_loader.available_system_memory_bytes", return_value=1 << 40),
+    ):
+        context, _ = RawpyLoader().load(path)
+    with context as raw:
+        assert isinstance(raw, rawpy.RawPy) and opened.call_count == 2
+
+
+def test_the_decoded_size_and_the_scan_exposure_come_without_a_pixel_decode(tmp_path):
+    from unittest.mock import patch
+
+    from negpy.infrastructure.loaders.helpers import pixel_shift_image_bytes
+    from negpy.services.export.contact_sheet_roll import read_scan_ev
+
+    from dataclasses import replace
+
+    rgb, path = _large(), str(tmp_path / "merged.dng")
+    write_linear_dng(rgb, replace(COLOR, exposure_time=(1, 30), f_number=(56, 10), iso=100), path, 4)
+    assert pixel_shift_image_bytes(path) == rgb.nbytes
+    with rawpy.imread(path) as raw:
+        other = raw.other
+        expected = math.log2(other.shutter_speed * other.iso_speed / other.aperture**2)
+    with patch("rawpy.imread", side_effect=AssertionError("libraw decodes the tiles")):
+        assert read_scan_ev(path) == pytest.approx(expected, abs=1e-6)
