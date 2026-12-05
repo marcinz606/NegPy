@@ -15,16 +15,26 @@ import rawpy
 import tifffile
 
 from negpy.infrastructure.capture.raw_demosaic import _linearity_limit
-from negpy.infrastructure.loaders.helpers import camera_wb_multipliers, camera_xyz_matrix, read_exif_from_file
+from negpy.infrastructure.loaders.helpers import (
+    PIXEL_SHIFT_SOFTWARE as _SOFTWARE,
+    camera_wb_multipliers,
+    camera_xyz_matrix,
+    decoded_segments,
+    read_exif_from_file,
+)
 from negpy.kernel.system.i18n import tr
 from negpy.kernel.system.paths import apply_umask_mode, replace_file, safe_unlink
 from negpy.services.export.linear_output import _read_source_meta_tiff
 
 
-_STRIP_ROWS = 16
+#: LibRaw decodes lossless JPEG in tiles or in one strip, never in many strips. It reads a tile
+#: wider than the image wrong, so a narrower image is one strip.
+_TILE = 512
+#: Tiles tifffile compresses ahead of the file write, in source bytes, so a slow disk does not queue the image.
+_WRITE_AHEAD_BYTES = 32 * 1024 * 1024
+#: DNG's lossless JPEG: TIFF compression 7 with the lossless Huffman process, left predictor.
+_CODEC = {"lossless": True, "bitspersample": 16, "predictor": 1}
 #: The Software tag of a merged file, followed by its shot count. It tells a merged file from a body's own DNG.
-_SOFTWARE = "NegPy Pixel Shift "
-_VERIFY_ROWS = 512
 
 
 class DngVerifyError(RuntimeError):
@@ -182,9 +192,35 @@ def merged_shots(path: str) -> int:
         return 0
 
 
+def _reads_back(path: str, rgb: np.ndarray) -> bool:
+    """Whether the file at `path` decodes to `rgb`. Compared a few tiles at a time: a whole-image
+    compare holds a second copy of a 16-shot frame."""
+    height, width = rgb.shape[:2]
+    if not height * width:
+        return False
+    try:
+        with tifffile.TiffFile(path) as tif:
+            page = tif.pages[0]
+            if page.dtype != np.uint16 or tuple(page.shape) != rgb.shape:
+                return False
+            seen = 0
+            for tile, position, _shape in decoded_segments(page):
+                if tile is None:
+                    return False
+                y, x = int(position[2]), int(position[3])
+                rows, columns = tile.shape[-3:-1]
+                part = rgb[y : y + rows, x : x + columns]
+                if not np.array_equal(tile.reshape(rows, columns, 3)[: part.shape[0], : part.shape[1]], part):
+                    return False
+                seen += part.shape[0] * part.shape[1]
+    except Exception:  # noqa: BLE001  a file or a tile the decoder refuses
+        return False
+    return seen == height * width
+
+
 def write_linear_dng(rgb: np.ndarray, color: RawColor, out_path: str, shots: int) -> None:
-    """Write uint16 HxWx3 `rgb`, merged from `shots` frames, as an uncompressed 3-sample LinearRaw DNG,
-    under a temporary name, read it back, compare, then rename to `out_path`. Raises `DngVerifyError`
+    """Write uint16 HxWx3 `rgb`, merged from `shots` frames, as a 3-sample LinearRaw DNG in lossless
+    JPEG tiles, under a temporary name, read it back, compare, then rename to `out_path`. Raises `DngVerifyError`
     and leaves no file."""
     if rgb.dtype != np.uint16 or rgb.ndim != 3 or rgb.shape[2] != 3:
         raise ValueError("a LinearRaw DNG takes a uint16 HxWx3 image")
@@ -199,7 +235,10 @@ def write_linear_dng(rgb: np.ndarray, color: RawColor, out_path: str, shots: int
             planarconfig="contig",
             metadata=None,
             extratags=_tags(color),
-            rowsperstrip=_STRIP_ROWS,  # NegPy reads a thumbnail only from a DNG in small strips
+            **({"tile": (_TILE, _TILE)} if rgb.shape[1] >= _TILE else {"rowsperstrip": rgb.shape[0]}),
+            compression="jpeg",
+            compressionargs=_CODEC,
+            buffersize=_WRITE_AHEAD_BYTES,
             datetime=color.datetime or None,
             software=f"{_SOFTWARE}{shots}",
         )
@@ -215,16 +254,7 @@ def write_linear_dng(rgb: np.ndarray, color: RawColor, out_path: str, shots: int
                 handle.write(_exif_ifd(color, offset, tif.byteorder))
                 handle.seek(slot.offset)
                 handle.write(struct.pack(tif.byteorder + "HHII", 34665, 4, 1, offset))
-        written = tifffile.memmap(tmp_path, mode="r")
-        try:
-            same = written.dtype == np.uint16 and written.shape == rgb.shape
-            # Compared in blocks: a whole-image compare holds a second copy of a 16-shot frame.
-            for y in range(0, rgb.shape[0] if same else 0, _VERIFY_ROWS):
-                if not np.array_equal(written[y : y + _VERIFY_ROWS], rgb[y : y + _VERIFY_ROWS]):
-                    same = False
-                    break
-        finally:
-            del written
+        same = _reads_back(tmp_path, rgb)
         if not same:
             raise DngVerifyError(tr("{value} did not read back as written", value=os.path.basename(out_path)))
         apply_umask_mode(tmp_path)

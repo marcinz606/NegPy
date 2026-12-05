@@ -110,20 +110,26 @@ def frame_affinity(a: np.ndarray, b: np.ndarray) -> float:
     return float((a * b).sum() / a.size)
 
 
+def _full_color_probe(rgb: np.ndarray, black: float) -> FrameProbe:
+    means = rgb.reshape(-1, 3).mean(axis=0) - black
+    return FrameProbe(means=(float(means[0]), float(means[1]), float(means[2])), signature=_scene_signature(rgb.mean(axis=2), black))
+
+
 def probe_frame(path: str) -> FrameProbe:
     """Classification means and scene signature, from one read of the raw."""
     import rawpy
 
+    from negpy.infrastructure.loaders.helpers import pixel_shift_raw
+
+    # Full color at every pixel, as a merged Pixel Shift set is: no mosaic to read. Every
+    # fourth pixel is enough for means and a block-averaged signature, and bounds the copy.
+    merged = pixel_shift_raw(path, 4)
+    if merged is not None:
+        return _full_color_probe(merged[0].astype(np.float32), 0.0)
     with rawpy.imread(path) as raw:
         black = float(np.mean(raw.black_level_per_channel))
         if raw.raw_image_visible.ndim == 3:
-            # Full color at every pixel, as a merged Pixel Shift set is: no mosaic to read. Every
-            # fourth pixel is enough for means and a block-averaged signature, and bounds the copy.
-            rgb = raw.raw_image_visible[::4, ::4, :3].astype(np.float32)
-            means = rgb.reshape(-1, 3).mean(axis=0) - black
-            return FrameProbe(
-                means=(float(means[0]), float(means[1]), float(means[2])), signature=_scene_signature(rgb.mean(axis=2), black)
-            )
+            return _full_color_probe(raw.raw_image_visible[::4, ::4, :3].astype(np.float32), black)
         mosaic = raw.raw_image_visible.astype(np.float32)
         colors = raw.raw_colors_visible
         return FrameProbe(means=_channel_means(mosaic, colors, black), signature=_scene_signature(mosaic, black))

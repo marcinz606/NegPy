@@ -67,11 +67,63 @@ def test_negpy_loader_opens_it_as_a_camera_file(tmp_path):
 
 
 def test_failed_read_back_leaves_no_file(tmp_path, monkeypatch):
-    rgb = _image()
-    monkeypatch.setattr(pixel_shift_dng.tifffile, "memmap", lambda _path, mode: rgb + 1)
+    monkeypatch.setattr(pixel_shift_dng, "_reads_back", lambda _path, _rgb: False)
     with pytest.raises(DngVerifyError):
-        write_linear_dng(rgb, COLOR, str(tmp_path / "merged.dng"), 4)
+        write_linear_dng(_image(), COLOR, str(tmp_path / "merged.dng"), 4)
     assert not list(tmp_path.iterdir())
+
+
+# Sizes around one tile: LibRaw reads a tile wider than the image wrong, and an edge tile is padded.
+_SIZES = [(32, 32), (64, 96), (600, 100), (100, 600), (511, 511), (512, 512), (513, 513), (530, 1100)]
+
+
+@pytest.mark.parametrize("size", _SIZES)
+def test_every_reader_gets_the_written_pixels_at_any_size(tmp_path, size):
+    rgb = np.random.default_rng(1).integers(600, 8000, (*size, 3), np.uint16)
+    path = str(tmp_path / "merged.dng")
+    write_linear_dng(rgb, COLOR, path, 4)
+    with tifffile.TiffFile(path) as tif:
+        page = tif.pages[0]
+        assert int(page.compression) == 7 and int(page.photometric) == 34892
+        assert page.is_tiled == (size[1] >= 512)
+    np.testing.assert_array_equal(tifffile.imread(path), rgb)
+    with rawpy.imread(path) as raw:
+        np.testing.assert_array_equal(raw.raw_image_visible[..., :3], rgb - 512)  # less the black level
+
+
+@pytest.mark.parametrize("fill", [0, 65535, None])
+def test_the_whole_sample_range_reads_back(tmp_path, fill):
+    """Flat fields compress to almost nothing and noise does not compress: both must decode."""
+    shape = (520, 700, 3)
+    rgb = np.random.default_rng(2).integers(0, 65536, shape).astype(np.uint16) if fill is None else np.full(shape, fill, np.uint16)
+    path = str(tmp_path / "merged.dng")
+    write_linear_dng(rgb, COLOR, path, 16)
+    np.testing.assert_array_equal(tifffile.imread(path), rgb)
+    with rawpy.imread(path) as raw:
+        np.testing.assert_array_equal(raw.raw_image_visible[..., :3], np.clip(rgb.astype(np.int32) - 512, 0, None))
+
+
+def test_the_read_back_finds_a_changed_pixel_and_a_changed_size(tmp_path):
+    rgb = np.random.default_rng(4).integers(600, 8000, (530, 1100, 3), np.uint16)
+    path = str(tmp_path / "merged.dng")
+    write_linear_dng(rgb, COLOR, path, 4)
+    assert pixel_shift_dng._reads_back(path, rgb)
+    other = rgb.copy()
+    other[529, 1099, 2] += 1  # the last sample of the padded corner tile
+    assert not pixel_shift_dng._reads_back(path, other)
+    assert not pixel_shift_dng._reads_back(path, rgb[:, :1000])
+
+
+def test_a_damaged_tile_fails_the_read_back(tmp_path):
+    rgb = np.random.default_rng(5).integers(600, 8000, (530, 1100, 3), np.uint16)
+    path = tmp_path / "merged.dng"
+    write_linear_dng(rgb, COLOR, str(path), 4)
+    with tifffile.TiffFile(path) as tif:
+        offset, count = tif.pages[0].dataoffsets[1], tif.pages[0].databytecounts[1]
+    data = bytearray(path.read_bytes())
+    data[offset + count // 2] ^= 0xFF
+    path.write_bytes(data)
+    assert not pixel_shift_dng._reads_back(str(path), rgb)
 
 
 class _FakeRaw:
@@ -156,3 +208,154 @@ def test_a_merged_file_names_its_shot_count(tmp_path):
     tifffile.imwrite(other, _image(), software="a camera")
     open(plain, "w").close()
     assert [merged_shots(p) for p in (merged, other, plain, str(tmp_path / "missing.dng"))] == [16, 0, 0, 0]
+
+
+def _large():
+    """A ramp across tiles with noise on it, so a tile in the wrong place or a wrong edge crop shows."""
+    y, x = np.mgrid[0:1101, 0:1603]
+    noise = np.random.default_rng(6).integers(0, 200, (1101, 1603, 3))
+    return (np.stack([600 + 4 * x, 600 + 6 * y, 600 + 2 * x + 3 * y], axis=2) + noise).astype(np.uint16)
+
+
+def _libraw_samples(path):
+    with rawpy.imread(path) as raw:
+        return raw.raw_image_visible[..., :3].copy()
+
+
+def test_the_tiles_decode_a_few_at_once_in_file_order(tmp_path):
+    from negpy.infrastructure.loaders.helpers import decoded_segments, segment_decode_batch
+
+    path = str(tmp_path / "merged.dng")
+    write_linear_dng(_large(), COLOR, path, 4)
+    with tifffile.TiffFile(path) as tif:
+        page = tif.pages[0]
+        assert segment_decode_batch(page) > 1
+        batched, serial = list(decoded_segments(page)), list(page.segments(maxworkers=1))
+    assert len(batched) == len(serial) == 12
+    for (tile, position, shape), (expected, expected_position, expected_shape) in zip(batched, serial):
+        assert position == expected_position and shape == expected_shape
+        np.testing.assert_array_equal(tile, expected)
+
+
+@pytest.mark.parametrize("step", [1, 2, 3, 4, 7])
+def test_the_tile_reader_gives_what_libraw_gives(tmp_path, step):
+    from negpy.infrastructure.loaders.helpers import pixel_shift_raw
+
+    path = str(tmp_path / "merged.dng")
+    write_linear_dng(_large(), COLOR, path, 4)
+    samples, white = pixel_shift_raw(path, step)
+    np.testing.assert_array_equal(samples, _libraw_samples(path)[::step, ::step])
+    assert white == COLOR.white - 512
+
+
+def test_the_tile_reader_reads_a_one_strip_file(tmp_path):
+    from negpy.infrastructure.loaders.helpers import pixel_shift_raw
+
+    path = str(tmp_path / "merged.dng")
+    write_linear_dng(_large()[:700, :300], COLOR, path, 4)
+    np.testing.assert_array_equal(pixel_shift_raw(path, 3)[0], _libraw_samples(path)[::3, ::3])
+
+
+def test_unequal_channel_blacks_stay_with_libraw(tmp_path):
+    from dataclasses import replace
+
+    from negpy.features.rgbscan.logic import probe_frame
+    from negpy.infrastructure.capture.raw_demosaic import linear_demosaic
+    from negpy.infrastructure.loaders.helpers import pixel_shift_raw
+
+    path = str(tmp_path / "merged.dng")
+    write_linear_dng(_large(), replace(COLOR, black=(512.0, 510.0, 515.0)), path, 4)
+    assert pixel_shift_raw(path) is None
+    with rawpy.imread(path) as raw:
+        np.testing.assert_array_equal(linear_demosaic(path), _decode(raw))
+        black = float(np.mean(raw.black_level_per_channel))
+        assert probe_frame(path).means == pytest.approx(
+            tuple(raw.raw_image_visible[::4, ::4, :3].reshape(-1, 3).mean(axis=0) - black), rel=1e-4
+        )
+
+
+def test_an_uncompressed_merged_file_stays_with_libraw(tmp_path):
+    from negpy.infrastructure.loaders.helpers import pixel_shift_raw
+
+    rgb, path = _image(), str(tmp_path / "old.dng")
+    write_linear_dng(rgb, COLOR, path, 4)
+    with tifffile.TiffFile(path) as tif:
+        tags = [(t.code, t.dtype, t.count, t.value, True) for t in tif.pages[0].tags if t.code in (254, 50706, 50712, 50714, 50717)]
+    tifffile.imwrite(path, rgb, photometric="rgb", metadata=None, extratags=tags, rowsperstrip=16, software="NegPy Pixel Shift 4")
+    with tifffile.TiffFile(path, mode="r+") as tif:
+        tif.pages[0].tags["PhotometricInterpretation"].overwrite(34892)
+    assert pixel_shift_dng.merged_shots(path) == 4 and pixel_shift_raw(path) is None
+
+
+def test_the_tile_reader_takes_no_other_file(tmp_path):
+    from negpy.infrastructure.loaders.helpers import pixel_shift_raw
+
+    path = str(tmp_path / "other.dng")
+    tifffile.imwrite(path, _image(), photometric="rgb", tile=(64, 64), compression="jpeg", compressionargs={"lossless": True})
+    assert pixel_shift_raw(path) is None
+    assert pixel_shift_raw(str(tmp_path / "missing.dng")) is None
+
+
+def _no_libraw_decode():
+    from unittest.mock import patch
+
+    return patch("rawpy.imread", side_effect=AssertionError("libraw decode"))
+
+
+def test_the_canvas_and_the_export_decode_through_libraw(tmp_path):
+    """libraw is the one reader with every decode control, Highlight Reconstruction among them."""
+    from negpy.infrastructure.loaders.rawpy_loader import RawpyLoader
+
+    path = str(tmp_path / "merged.dng")
+    write_linear_dng(_large(), COLOR, path, 4)
+    assert RawpyLoader.estimate_cancellable_linear_preview_memory(path, 400) is None
+    for edge in (None, 400):
+        context, _ = RawpyLoader().load(path, preview_max_edge=edge)
+        with context as raw:
+            assert isinstance(raw, rawpy.RawPy)
+
+
+def test_the_capture_decode_and_the_probe_match_libraw(tmp_path):
+    from negpy.features.rgbscan.logic import _full_color_probe, probe_frame
+    from negpy.infrastructure.capture.raw_demosaic import linear_demosaic
+
+    rgb, path = _large(), str(tmp_path / "merged.dng")
+    rgb[:40, :40] = 65535  # past the white level: the decode clips it
+    write_linear_dng(rgb, COLOR, path, 4)
+    with rawpy.imread(path) as raw:
+        expected = _decode(raw)
+    samples = _libraw_samples(path)
+    with _no_libraw_decode():
+        np.testing.assert_array_equal(linear_demosaic(path, half_size=True), expected)
+        probe = probe_frame(path)
+    reference = _full_color_probe(samples[::4, ::4].astype(np.float32), 0.0)
+    assert probe.means == reference.means
+    np.testing.assert_array_equal(probe.signature, reference.signature)
+
+
+def test_the_thumbnail_reads_the_tiles(tmp_path):
+    from negpy.infrastructure.loaders.helpers import dng_bounded_preview
+
+    rgb, path = _large(), str(tmp_path / "merged.dng")
+    write_linear_dng(rgb, COLOR, path, 4)
+    handled, image = dng_bounded_preview(path, 256)
+    assert handled and image.size == (256, 176)
+    thumb = np.asarray(image).astype(np.int32)
+    assert (np.diff(thumb[88, :, 0][::16]) > 0).all() and (np.diff(thumb[:, 128, 1][::16]) > 0).all()  # the ramps, tile to tile
+
+
+def test_a_cut_off_file_fails_the_read_back(tmp_path):
+    rgb, path = _large(), tmp_path / "merged.dng"
+    write_linear_dng(rgb, COLOR, str(path), 4)
+    whole = path.read_bytes()
+    for keep in (0, 100, len(whole) // 2):
+        path.write_bytes(whole[:keep])
+        assert not pixel_shift_dng._reads_back(str(path), rgb)
+
+
+def test_a_disk_backed_merge_writes_the_same_file(tmp_path):
+    rgb = _large()
+    mapped = np.memmap(tmp_path / "merge.bin", dtype=np.uint16, mode="w+", shape=rgb.shape)
+    mapped[:] = rgb
+    write_linear_dng(mapped, COLOR, str(tmp_path / "mapped.dng"), 4)
+    np.testing.assert_array_equal(tifffile.imread(tmp_path / "mapped.dng"), rgb)

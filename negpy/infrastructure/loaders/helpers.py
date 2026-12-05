@@ -387,6 +387,93 @@ def _dng_display_lut(dtype: Any, linearization: Optional[np.ndarray], black: np.
     return table
 
 
+def segment_decode_batch(page: Any) -> int:
+    """How many segments of `page` `decoded_segments` holds decoded at once."""
+    height, width = (int(v) for v in page.shape[:2])
+    rows = int(page.tilelength if page.is_tiled else page.rowsperstrip or height)
+    columns = int(page.tilewidth if page.is_tiled else width)
+    samples = int(page.shape[2]) if len(page.shape) == 3 else 1
+    segment_bytes = rows * columns * samples * int(np.dtype(page.dtype).itemsize)
+    if int(page.compression) == 1 or segment_bytes <= 0:
+        return 1
+    return max(1, min(_PREVIEW_DECODE_BATCH, _TIFF_STREAM_BAND_BYTES // segment_bytes))
+
+
+def decoded_segments(page: Any) -> Any:
+    """`page.segments()` in file order, a few small compressed segments decoded at once.
+    tifffile's own workers hold every segment of a read chunk, which is a whole flat image."""
+    batch_size = segment_decode_batch(page)
+    if batch_size < 2:
+        yield from page.segments(maxworkers=1)
+        return
+    handle = page.parent.filehandle
+    # The arguments TiffPage.segments() passes.
+    decode_args: dict[str, Any] = {"_fullsize": page.is_tiled}
+    if page.compression in {6, 7, 34892, 33007}:
+        decode_args.update(jpegtables=page.jpegtables, jpegheader=page.jpegheader)
+
+    def read(index: int) -> tuple[Optional[bytes], int]:
+        offset, count = int(page.dataoffsets[index]), int(page.databytecounts[index])
+        if not offset or not count:
+            return None, index
+        handle.seek(offset)
+        return handle.read(count), index
+
+    count = len(page.dataoffsets)
+    with ThreadPoolExecutor(_PREVIEW_DECODE_WORKERS) as pool:
+        for start in range(0, count, batch_size):
+            batch = [read(index) for index in range(start, min(count, start + batch_size))]
+            yield from pool.map(lambda item: page.decode(*item, **decode_args), batch)
+
+
+#: The Software tag of a merged Pixel Shift DNG, before its shot count.
+PIXEL_SHIFT_SOFTWARE = "NegPy Pixel Shift "
+_LOSSLESS_JPEG = 7
+
+
+def is_merged_pixel_shift(page: Any) -> bool:
+    """Whether a DNG's first page is a merged Pixel Shift set in lossless JPEG tiles."""
+    software = page.tags.get("Software")
+    return int(page.compression) == _LOSSLESS_JPEG and software is not None and str(software.value).startswith(PIXEL_SHIFT_SOFTWARE)
+
+
+def pixel_shift_raw(file_path: str, step: int = 1) -> Optional[tuple[np.ndarray, int]]:
+    """Every `step`-th pixel of a merged Pixel Shift DNG as libraw's `raw_image_visible` holds it,
+    with the LinearizationTable applied, and its white level. None for any other file, and for a
+    set whose channels differ in black level: the table takes off only what they share. For reads
+    that need the samples and no decode control: libraw decodes the tiles on one thread."""
+    if os.path.splitext(file_path)[1].lower() != ".dng":
+        return None
+    try:
+        import tifffile
+
+        with tifffile.TiffFile(file_path) as tif:
+            page = tif.pages[0]
+            if not is_merged_pixel_shift(page) or page.dtype != np.uint16 or len(page.shape) != 3 or page.shape[2] != 3:
+                return None
+            black = page.tags.get("BlackLevel")
+            if black is not None and any(np.atleast_1d(black.value)[0::2]):
+                return None
+            height, width = (int(v) for v in page.shape[:2])
+            table_tag = page.tags.get("LinearizationTable")
+            table = np.asarray(table_tag.value, dtype=np.uint16) if table_tag is not None else None
+            output = np.empty((-(-height // step), -(-width // step), 3), dtype=np.uint16)
+            for decoded, position, _shape in decoded_segments(page):
+                if decoded is None:
+                    return None
+                y, x = int(position[2]), int(position[3])
+                first_y, first_x = -y % step, -x % step  # the tile's first pixel on the image's grid
+                part = decoded.reshape(decoded.shape[-3:])[first_y : height - y : step, first_x : width - x : step]
+                if table is not None:
+                    part = table[np.minimum(part, table.size - 1)]
+                top, left = (y + first_y) // step, (x + first_x) // step
+                output[top : top + part.shape[0], left : left + part.shape[1]] = part
+            return output, int(min(np.atleast_1d(page.tags["WhiteLevel"].value)))
+    except Exception as e:
+        logger.warning(f"Pixel Shift tile read failed for {file_path}: {e}")
+        return None
+
+
 def dng_bounded_preview(
     file_path: str,
     max_edge: int,
@@ -450,7 +537,7 @@ def dng_bounded_preview(
             orientation_tag = tag("Orientation")
             orientation = int(orientation_tag.value) if orientation_tag is not None else 1
             lut = _dng_display_lut(page.dtype, linearization, black, white, wb)
-            for decoded, position, _shape in page.segments(maxworkers=1):
+            for decoded, position, _shape in decoded_segments(page):
                 if should_cancel is not None and should_cancel():
                     raise InterruptedError("thumbnail cancelled")
                 if decoded is None:
