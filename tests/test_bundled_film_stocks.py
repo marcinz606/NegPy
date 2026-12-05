@@ -122,7 +122,7 @@ def test_a_folder_named_after_a_stock_resolves_to_it(library, folder, stock_id):
     assert match_gear_for_folder(folder, library).film_stock_id == stock_id
 
 
-# "phoenix" is the family word of Phoenix and Phoenix II.
-@pytest.mark.parametrize("folder", ["portra", "ektacolor pro", "superia 400", "vision3 500t", "kodak gold", "lucky trix", "phoenix"])
+# "phoenix" is the family word of Phoenix and Phoenix II; "phoenix2" is a part of the number 200.
+@pytest.mark.parametrize("folder", ["portra", "ektacolor pro", "superia 400", "vision3 500t", "kodak gold", "lucky trix", "phoenix", "phoenix2"])
 def test_a_family_word_or_two_stocks_in_one_name_resolve_to_nothing(library, folder):
     assert match_gear_for_folder(folder, library).film_stock_id == ""
