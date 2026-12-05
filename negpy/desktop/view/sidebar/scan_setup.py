@@ -1,13 +1,17 @@
+from typing import Optional
+
 from negpy.kernel.system.i18n import tr
 
 from PyQt6.QtCore import pyqtSignal
 
 from negpy.desktop.view.sidebar.base import BaseSidebar
-from negpy.desktop.view.styles.templates import hint_label
+from negpy.desktop.view.styles.templates import hint_label, section_subheader, wrap_tooltip
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
-from negpy.desktop.session import camera_raw_preview
 from negpy.features.exposure.papers import resolve_paper
-from negpy.features.process.models import SCAN_SETUP_PAPERS, ProcessMode, scan_setup_rig, scan_setup_values
+from negpy.features.process.models import SCAN_SETUP_PAPERS, ProcessMode
+from negpy.features.process.path import RenderPath, render_path
+from negpy.features.rgbscan.models import is_rgb_triplet
+from negpy.services.assets import scan_setup as scan_setups
 
 _LIGHT_HINT = {
     "camera": {
@@ -21,83 +25,127 @@ _LIGHT_HINT = {
 }
 
 
-def detected_capture(state) -> str:
-    """A camera RAW (it has a camera matrix) reads as "camera", anything else as "scanner"; with no frame open, "camera"."""
-    if not state.current_file_hash:
-        return "camera"
-    return "camera" if camera_raw_preview(state) else "scanner"
+def frame_setup(session) -> Optional[scan_setups.ScanSetup]:
+    """The open frame's Setup; None with no frame open."""
+    setup = session.current_scan_setup()
+    return setup if isinstance(setup, scan_setups.ScanSetup) else None
 
 
-def resolved_rig(repo, state) -> tuple[str, str]:
-    """(capture, light) of the scanning setup, Auto resolved against the open frame."""
-    capture, light = scan_setup_rig(repo.get_global_setting("scan_setup"))
-    return (detected_capture(state) if capture == "auto" else capture), light
+def resolved_rig(session) -> tuple[str, str]:
+    """(capture, light) of the open frame's Setup; a camera under the default light with no frame open."""
+    setup = frame_setup(session)
+    if setup is None:
+        return scan_setups.CAMERA, scan_setups.default_light(session.repo)
+    return setup.capture, setup.light
 
 
 class ScanSetupSidebar(BaseSidebar):
-    """How the roll was scanned: it sets the RAW decode and the print stock, and decides which
-    Roll-tab controls show. One setting for the app, as the rig is. Camera or Film Scanner is
-    read from the open frame until the user picks one; a pick also picks the Scan tab's scanner."""
+    """How the open frame was scanned: it sets the RAW decode and the print stock, and decides which
+    Roll-tab controls show. Each scan keeps its own, read from the file until the user picks one; a
+    pick applies to the selected frames and also picks the Scan tab's scanner."""
 
     capture_picked = pyqtSignal(str)
 
     def _init_ui(self) -> None:
         self.capture_btn = SegmentedChoice(
             (("fa5s.camera", tr("Camera")), ("fa5s.camera-retro", tr("Film Scanner"))),
-            tr("What you scanned with, which NegPy reads from the file until you pick one."),
-            data=("camera", "scanner"),
+            tr("What this frame was scanned with, which NegPy reads from the file until you pick one."),
+            data=(scan_setups.CAMERA, scan_setups.SCANNER),
         )
         self.light_btn = SegmentedChoice(
             (("mdi6.lightbulb-outline", tr("White Light")), ("mdi6.led-on", tr("Narrowband Light"))),
             tr("The light behind the negative"),
-            data=("white", "narrowband"),
+            data=(scan_setups.WHITE, scan_setups.NARROWBAND),
         )
+        self.wb_header = section_subheader(tr("White Balance"))
+        self.linear_raw_btn = SegmentedChoice(
+            (("fa5s.palette", tr("Camera WB")), ("fa5s.sliders-h", tr("Linear RAW"))),
+            tr("Camera WB uses the camera's white balance, and Linear RAW decodes neutral, for narrowband light."),
+            data=(False, True),
+        )
+        # Grayed rather than hidden where it has no effect, so a frame's value stays in view.
+        self.wb_hint = hint_label("")
+        self.wb_hint.setVisible(False)
         self.hint = hint_label("")
         self.layout.addWidget(self.capture_btn)
         self.layout.addWidget(self.light_btn)
+        self.layout.addWidget(self.wb_header)
+        self.layout.addWidget(self.linear_raw_btn)
+        self.layout.addWidget(self.wb_hint)
         self.layout.addWidget(self.hint)
 
     def _connect_signals(self) -> None:
-        self.capture_btn.currentChanged.connect(lambda _i: self._apply(self.capture_btn.currentData()))
+        self.capture_btn.currentChanged.connect(lambda _i: self._apply(capture=self.capture_btn.currentData()))
         self.capture_btn.currentChanged.connect(lambda _i: self.capture_picked.emit(self.capture_btn.currentData()))
-        # A light change keeps a capture still read from the file.
-        self.light_btn.currentChanged.connect(lambda _i: self._apply(self._saved()[0]))
+        self.light_btn.currentChanged.connect(lambda _i: self._apply(light=self.light_btn.currentData()))
+        self.linear_raw_btn.currentChanged.connect(lambda _i: self._apply(linear_raw=bool(self.linear_raw_btn.currentData())))
 
-    def _saved(self) -> tuple[str, str]:
-        return scan_setup_rig(self.controller.session.repo.get_global_setting("scan_setup"))
-
-    def _apply(self, capture: str) -> None:
-        self.controller.apply_scan_setup(capture, self.light_btn.currentData())
+    def _apply(self, capture: Optional[str] = None, light: Optional[str] = None, linear_raw: Optional[bool] = None) -> None:
+        """A Capture or Light pick sets White Balance by the rig's rule; a White Balance pick keeps the rig."""
+        current_capture, current_light = resolved_rig(self.controller.session)
+        self.controller.apply_scan_setup(capture or current_capture, light or current_light, linear_raw)
         # With no frame open nothing re-syncs the panel, and the cards follow the setup.
         self.controller.config_updated.emit()
 
     def sync_ui(self) -> None:
-        capture, light = self._saved()
-        resolved = detected_capture(self.state) if capture == "auto" else capture
-        for btn, value in ((self.capture_btn, resolved), (self.light_btn, light)):
+        setup = frame_setup(self.controller.session)
+        capture, light = resolved_rig(self.controller.session)
+        process = self.state.config.process
+        for btn, value in ((self.capture_btn, capture), (self.light_btn, light), (self.linear_raw_btn, process.linear_raw)):
             btn.blockSignals(True)
             btn.setCurrentIndex(btn.findData(value))
             btn.blockSignals(False)
+        has_frame = setup is not None
+        self.capture_btn.setEnabled(has_frame)
         # A B&W negative prints the same under either light, so the choice hides and keeps its value.
-        process = self.state.config.process
         bw = process.process_mode == ProcessMode.BW and not process.source_color
         self.light_btn.setVisible(not bw)
-        detected = (
-            (tr("A camera RAW, so a camera.") if resolved == "camera" else tr("Not a camera RAW, so a film scanner."))
-            if capture == "auto" and self.state.current_file_hash
-            else ""
-        )
-        # apply_scan_setup moves only a Color frame on one of these stocks.
-        stock = ""
-        if process.process_mode == ProcessMode.C41:
-            paper = self.state.config.exposure.paper_profile
-            stock = (
-                tr("Prints on {stock}.", stock=tr(resolve_paper(scan_setup_values(resolved, light)[1]).label))
-                if paper in SCAN_SETUP_PAPERS
-                else tr("Keeps the print stock you picked.")
-            )
-        lines = ("" if bw else _LIGHT_HINT[resolved][light], detected, stock)
+        camera = has_frame and capture == scan_setups.CAMERA
+        self.wb_header.setVisible(camera)
+        self.linear_raw_btn.setVisible(camera)
+        self._sync_wb_hint(camera)
+
+        if not has_frame:
+            rows = [tr("Open a frame to set how it was scanned. New files take the light you pick here.")]
+        else:
+            detected = ""
+            if setup.origin in scan_setups.READ_ORIGINS:
+                detected = tr("A camera RAW, so a camera.") if capture == scan_setups.CAMERA else tr("Not a camera RAW, so a film scanner.")
+            # apply_scan_setup moves only a Color frame on one of these stocks.
+            stock = ""
+            if process.process_mode == ProcessMode.C41:
+                stock = (
+                    tr("Prints on {stock}.", stock=tr(resolve_paper(setup.paper).label))
+                    if self.state.config.exposure.paper_profile in SCAN_SETUP_PAPERS
+                    else tr("Keeps the print stock you picked.")
+                )
+            rows = ["" if bw else _LIGHT_HINT[capture][light], detected, stock]
         # A table, not <ul>: a wrapped line hangs under its own text, and the bullets stay flush left.
-        rows = "".join(f"<tr><td>•&nbsp;</td><td>{t}</td></tr>" for t in lines if t)
-        self.hint.setText('<table cellspacing="0" cellpadding="0">' + rows + "</table>")
-        self.hint.setVisible(bool(rows))
+        html = "".join(f"<tr><td>•&nbsp;</td><td>{t}</td></tr>" for t in rows if t)
+        self.hint.setText('<table cellspacing="0" cellpadding="0">' + html + "</table>")
+        self.hint.setVisible(bool(html))
+
+    def _sync_wb_hint(self, camera: bool) -> None:
+        """Linear RAW is inert on the transfer path, where the camera matrix folds the as-shot
+        multipliers back in, and on a Trichrome triplet, whose exposures each decode neutral."""
+        conf = self.state.config.process
+        e6 = conf.process_mode == ProcessMode.E6
+        triplet = is_rgb_triplet(self.state.config.rgbscan)
+        self.linear_raw_btn.setEnabled(render_path(conf) is not RenderPath.TRANSFER and not triplet)
+        self.wb_hint.setVisible(camera and (e6 or triplet))
+        if e6:
+            self.wb_hint.setText(
+                tr("Scanning setup is not used for slides.") if conf.positive_source else tr("Not applied to an as-captured transparency.")
+            )
+            self.wb_hint.setToolTip(
+                wrap_tooltip(
+                    tr("With Positive on, Linear RAW would undo Positive, so leave it off.")
+                    if conf.positive_source
+                    else tr("Linear RAW has no effect on a slide.")
+                )
+            )
+        elif triplet:
+            self.wb_hint.setText(tr("Linear RAW is locked for a Trichrome triplet."))
+            self.wb_hint.setToolTip(
+                wrap_tooltip(tr("Each Trichrome exposure holds one color only, so camera white balance has nothing to correct."))
+            )

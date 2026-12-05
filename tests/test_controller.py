@@ -28,6 +28,7 @@ from negpy.domain.models import (
     ExportResolutionMode,
     WorkspaceConfig,
 )
+from negpy.features.process.models import DemosaicMode
 from negpy.infrastructure.scanners.params import ScanParams
 from negpy.services.assets import rolls
 from negpy.services.assets.thumbnails import asset_thumbnail_key
@@ -1425,20 +1426,18 @@ class TestAppController(unittest.TestCase):
         self._wire_repo_store()
         repo = self.controller.session.repo
         roll_id = rolls.create_virtual_roll(repo, "Portra", [])
-        rolls.set_roll_defaults(repo, roll_id, linear_raw=False)
+        rolls.set_roll_defaults(repo, roll_id, highlight_reconstruction=2)
         state = self.mock_session_manager.state
         state.active_roll_id = roll_id
         state.uploaded_files = [{"name": "a.dng", "path": "/a.dng", "hash": "h1"}]
         state.current_file_hash = "h1"
         state.current_file_path = "/a.dng"
         state.selected_file_idx = 0
-        state.config = replace(state.config, process=replace(state.config.process, linear_raw=False))
-        with patch.object(self.controller, "load_file"):
-            self.controller.apply_scan_setup("scanner", "white")
+        state.config = replace(state.config, process=replace(state.config.process, highlight_reconstruction=2))
 
-        self.controller.set_roll_default("demosaic", linear_raw=False)
+        self.controller.set_roll_default("demosaic", highlight_reconstruction=0)
         self.assertEqual(rolls.frame_override_cards(repo, roll_id, "h1"), {"demosaic"})
-        self.controller.set_roll_default("demosaic", linear_raw=True)
+        self.controller.set_roll_default("demosaic", highlight_reconstruction=2)
 
         self.assertEqual(rolls.frame_override_cards(repo, roll_id, "h1"), set())
 
@@ -1461,10 +1460,10 @@ class TestAppController(unittest.TestCase):
         roll_id = self._frame_in_empty_roll()
         repo = self.controller.session.repo
 
-        self.controller.set_roll_default("demosaic", linear_raw=False)
+        self.controller.set_roll_default("demosaic", demosaic_export=DemosaicMode.DCB)
         self.assertEqual(rolls.frame_override_cards(repo, roll_id, "h1"), {"demosaic"})
         self.controller.set_roll_default("demosaic", highlight_reconstruction=3)
-        self.controller.set_roll_default("demosaic", linear_raw=True)
+        self.controller.set_roll_default("demosaic", demosaic_export=DemosaicMode.AUTO)
         self.assertEqual(rolls.frame_override_cards(repo, roll_id, "h1"), {"demosaic"})
         self.controller.set_roll_default("demosaic", highlight_reconstruction=0)
 
@@ -1494,14 +1493,14 @@ class TestAppController(unittest.TestCase):
 
         roll_id = self._frame_in_empty_roll()
         repo = self.controller.session.repo
-        self.controller.set_roll_default("demosaic", linear_raw=False)
+        self.controller.set_roll_default("demosaic", demosaic_export=DemosaicMode.DCB)
         baselines = {"demosaic": rolls.frame_baseline(repo, roll_id, "h1", "demosaic")}
         snapshot = rolls.roll_fields_snapshot(repo, roll_id, rolls.card_fields("demosaic"))
         rolls.set_roll_defaults(repo, roll_id, **self.controller._card_values(self.mock_session_manager.state.config, "demosaic"))
         rolls.set_frame_override(repo, roll_id, "h1", "demosaic", False)
 
         self.controller._restore_roll_push(roll_id, "h1", baselines, snapshot)
-        self.controller.set_roll_default("demosaic", linear_raw=True)
+        self.controller.set_roll_default("demosaic", demosaic_export=DemosaicMode.AUTO)
 
         self.assertEqual(rolls.frame_override_cards(repo, roll_id, "h1"), set())
 
@@ -5698,6 +5697,7 @@ class TestDiscoveryProgressPopup(unittest.TestCase):
         req.as_roll = False
         req.channels = ("R", "G", "B")
         self.controller._last_capture_req = req
+        self.mock_session_manager.pending_scan_setups = {}
 
         first_paths = ["/roll/frame1_R.dng", "/roll/frame1_G.dng", "/roll/frame1_B.dng"]
         second_paths = ["/roll/frame2_R.dng", "/roll/frame2_G.dng", "/roll/frame2_B.dng"]

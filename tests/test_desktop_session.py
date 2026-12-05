@@ -202,7 +202,7 @@ class TestDesktopSessionSync(unittest.TestCase):
                 "autocrop_offset": 7,
                 "auto_exposure": True,
             },
-            "last_linear_raw": True,
+            "scan_setup": {"light": "narrowband"},
         }
         self.mock_repo.get_global_setting.side_effect = lambda key, default=None: sticky.get(key, default)
         asset = {"name": "fresh.dng", "path": "/roll/fresh.dng", "hash": "fresh-hash"}
@@ -247,7 +247,7 @@ class TestDesktopSessionSync(unittest.TestCase):
         self.assertIs(self.session.state.config, leaked)
 
     def test_config_for_asset_applies_the_active_rolls_defaults(self):
-        rolls_store = {"r1": {"kind": "virtual", "name": "Portra", "defaults": {"linear_raw": True}}}
+        rolls_store = {"r1": {"kind": "virtual", "name": "Portra", "defaults": {"highlight_reconstruction": 2}}}
         globals_ = {"rolls_by_id": rolls_store}
         self.mock_repo.get_global_setting.side_effect = lambda key, default=None: globals_.get(key, default)
         self.session.state.active_roll_id = "r1"
@@ -256,7 +256,7 @@ class TestDesktopSessionSync(unittest.TestCase):
         with patch("negpy.desktop.session.load_or_promote", return_value=None):
             config = self.session.config_for_asset(asset)
 
-        self.assertTrue(config.process.linear_raw)
+        self.assertEqual(config.process.highlight_reconstruction, 2)
 
     def test_config_for_asset_applies_roll_defaults_outside_the_process_config(self):
         """Lens Correction and Flat Field are roll cards on other config sections; a roll's
@@ -283,7 +283,7 @@ class TestDesktopSessionSync(unittest.TestCase):
         self.assertTrue(config.flatfield.apply)
 
     def test_config_for_asset_ignores_roll_defaults_when_the_file_belongs_to_no_roll(self):
-        rolls_store = {"r1": {"kind": "virtual", "name": "Portra", "defaults": {"linear_raw": True}}}
+        rolls_store = {"r1": {"kind": "virtual", "name": "Portra", "defaults": {"highlight_reconstruction": 2}}}
         globals_ = {"rolls_by_id": rolls_store}
         self.mock_repo.get_global_setting.side_effect = lambda key, default=None: globals_.get(key, default)
         self.session.state.active_roll_id = None
@@ -292,14 +292,14 @@ class TestDesktopSessionSync(unittest.TestCase):
         with patch("negpy.desktop.session.load_or_promote", return_value=None):
             config = self.session.config_for_asset(asset)
 
-        self.assertFalse(config.process.linear_raw)
+        self.assertEqual(config.process.highlight_reconstruction, 0)
 
     def test_config_for_asset_falls_back_to_the_files_own_roll_with_no_active_roll(self):
         """A library-wide search's mixed results (or a restored session with no single
         shared roll) leave nothing active for the session, but each file still belongs
         to a real roll on disk -- that roll's own settings, not the sticky "last used
         anywhere" guess, are what actually describe this specific frame."""
-        rolls_store = {"r1": {"kind": "folder", "name": "Portra", "folder_path": "/roll", "defaults": {"linear_raw": True}}}
+        rolls_store = {"r1": {"kind": "folder", "name": "Portra", "folder_path": "/roll", "defaults": {"highlight_reconstruction": 2}}}
         globals_ = {"rolls_by_id": rolls_store}
         self.mock_repo.get_global_setting.side_effect = lambda key, default=None: globals_.get(key, default)
         self.session.state.active_roll_id = None
@@ -308,14 +308,19 @@ class TestDesktopSessionSync(unittest.TestCase):
         with patch("negpy.desktop.session.load_or_promote", return_value=None):
             config = self.session.config_for_asset(asset)
 
-        self.assertTrue(config.process.linear_raw)
+        self.assertEqual(config.process.highlight_reconstruction, 2)
 
     def test_config_for_asset_prefers_a_folder_roll_over_a_virtual_one_for_the_same_path(self):
         """A folder roll is the file's actual physical home; a virtual roll is a curated
         collection that may not carry its capture facts at all."""
         rolls_store = {
-            "folder1": {"kind": "folder", "name": "Portra", "folder_path": "/roll", "defaults": {"linear_raw": True}},
-            "virtual1": {"kind": "virtual", "name": "Favorites", "member_paths": ["/roll/a.dng"], "defaults": {"linear_raw": False}},
+            "folder1": {"kind": "folder", "name": "Portra", "folder_path": "/roll", "defaults": {"highlight_reconstruction": 2}},
+            "virtual1": {
+                "kind": "virtual",
+                "name": "Favorites",
+                "member_paths": ["/roll/a.dng"],
+                "defaults": {"highlight_reconstruction": 0},
+            },
         }
         globals_ = {"rolls_by_id": rolls_store}
         self.mock_repo.get_global_setting.side_effect = lambda key, default=None: globals_.get(key, default)
@@ -325,14 +330,14 @@ class TestDesktopSessionSync(unittest.TestCase):
         with patch("negpy.desktop.session.load_or_promote", return_value=None):
             config = self.session.config_for_asset(asset)
 
-        self.assertTrue(config.process.linear_raw)
+        self.assertEqual(config.process.highlight_reconstruction, 2)
 
     def test_config_for_asset_respects_a_frames_locked_card(self):
         rolls_store = {
             "r1": {
                 "kind": "virtual",
                 "name": "Portra",
-                "defaults": {"linear_raw": True},
+                "defaults": {"highlight_reconstruction": 2},
                 "frame_overrides": {"a-hash": ["demosaic"]},
             }
         }
@@ -340,12 +345,12 @@ class TestDesktopSessionSync(unittest.TestCase):
         self.mock_repo.get_global_setting.side_effect = lambda key, default=None: globals_.get(key, default)
         self.session.state.active_roll_id = "r1"
         asset = {"name": "a.dng", "path": "/roll/a.dng", "hash": "a-hash"}
-        saved = replace(WorkspaceConfig(), process=replace(WorkspaceConfig().process, linear_raw=False))
+        saved = replace(WorkspaceConfig(), process=replace(WorkspaceConfig().process, highlight_reconstruction=0))
 
         with patch("negpy.desktop.session.load_or_promote", return_value=saved):
             config = self.session.config_for_asset(asset)
 
-        self.assertFalse(config.process.linear_raw)
+        self.assertEqual(config.process.highlight_reconstruction, 0)
 
     def test_config_for_asset_keeps_a_locked_frames_own_flatfield_profile(self):
         """Frame 2 pinned Profile A. Frame 3 then made Profile B the roll and the rig
@@ -395,7 +400,7 @@ class TestDesktopSessionSync(unittest.TestCase):
             "r1": {
                 "kind": "virtual",
                 "name": "Portra",
-                "defaults": {"linear_raw": True},
+                "defaults": {"highlight_reconstruction": 2},
                 "frame_overrides": {"a-hash": ["demosaic"]},
             }
         }
@@ -404,14 +409,14 @@ class TestDesktopSessionSync(unittest.TestCase):
         self.session.state.active_roll_id = "r1"
         forked_hash = roll_edit_hash("a-hash", "r1")
         asset = {"name": "a.dng", "path": "/roll/a.dng", "hash": forked_hash}
-        saved = replace(WorkspaceConfig(), process=replace(WorkspaceConfig().process, linear_raw=False))
+        saved = replace(WorkspaceConfig(), process=replace(WorkspaceConfig().process, highlight_reconstruction=0))
 
         with patch("negpy.desktop.session.load_or_promote", return_value=saved):
             config = self.session.config_for_asset(asset)
 
-        # sensor (Calibration) is locked for a-hash, so linear_raw keeps its own value
+        # Raw Decode is locked for a-hash, so highlight_reconstruction keeps its own value
         # even though the asset is currently showing its forked edit identity.
-        self.assertFalse(config.process.linear_raw)
+        self.assertEqual(config.process.highlight_reconstruction, 0)
 
     def test_set_sticky_zoom_persists(self):
         self.assertFalse(self.session.state.sticky_zoom)
@@ -454,7 +459,8 @@ class TestDesktopSessionSync(unittest.TestCase):
             self.assertIn(field, snapshot)
         # Carried on their own keys: no catalog row reaches them.
         self.assertIn("last_export_config", saved)
-        self.assertIn("last_linear_raw", saved)
+        self.assertIn("last_demosaic_preview", saved)
+        self.assertNotIn("last_linear_raw", saved)
 
     def _with_global(self, **values):
         base = self.mock_repo.get_global_setting.side_effect
@@ -732,9 +738,16 @@ class TestDesktopSessionSync(unittest.TestCase):
         self.assertEqual(config.process.highlight_reconstruction, 2)
 
     def test_a_new_film_scanner_frame_takes_no_carried_camera_settings(self):
-        for path, setup in (("/roll/a.tif", None), ("/roll/a.tif", {"capture": "camera"}), ("/roll/a.cr3", {"capture": "scanner"})):
-            with self.subTest(path=path, setup=setup):
-                config = self._fresh_config(path, setup)
+        """A TIFF whatever its Setup says, and a RAW whose Setup says Film Scanner."""
+        for path, own in (
+            ("/roll/a.tif", None),
+            ("/roll/a.tif", ("camera", "white", False, "picked")),
+            ("/roll/a.cr3", ("scanner", "white", True, "picked")),
+        ):
+            with self.subTest(path=path, own=own):
+                self.session._scan_setups.clear()
+                self.mock_repo.load_scan_setups.return_value = {"h": own} if own else {}
+                config = self._fresh_config(path)
                 self.assertEqual(config.flatfield, WorkspaceConfig().flatfield)
                 self.assertEqual(config.geometry.distortion_k1, 0.0)
                 self.assertEqual(config.process.highlight_reconstruction, 0)
@@ -963,7 +976,7 @@ class TestDesktopSessionSync(unittest.TestCase):
         prof = SimpleNamespace(id="rig-a", k1=-0.05)
         sticky = {
             "last_export_config": {"export_path": "/out"},
-            "last_linear_raw": True,
+            "scan_setup": {"light": "narrowband"},
             "flatfield_active_profile": "rig-a",
         }
         self.mock_repo.get_global_setting.side_effect = lambda key, default=None: sticky.get(key, default)
@@ -1154,7 +1167,7 @@ class TestDesktopSessionSync(unittest.TestCase):
         doesn't silently reset its scan/process-mode to dataclass defaults."""
         sticky = {
             "sticky_config": {"process_mode": ProcessMode.E6},
-            "last_linear_raw": True,
+            "scan_setup": {"light": "narrowband"},
         }
         self.mock_repo.get_global_setting.side_effect = lambda key, default=None: sticky.get(key, default)
         self.mock_repo.load_file_settings.return_value = None  # fresh target, no DB row
@@ -1170,7 +1183,7 @@ class TestDesktopSessionSync(unittest.TestCase):
         args, _ = self.mock_repo.save_file_settings.call_args
         saved = args[1]
         self.assertEqual(saved.exposure.density, 1.5)  # the one synced field
-        # Sticky workflow settings survive because the base was config_for_asset, not defaults.
+        # The frame's Setup and the sticky workflow survive because the base was config_for_asset, not defaults.
         self.assertTrue(saved.process.linear_raw)
         self.assertEqual(saved.process.process_mode, ProcessMode.E6)
 
@@ -2573,8 +2586,8 @@ class TestSearchFacts(unittest.TestCase):
 
 
 class ResetKeepsScanSetup(unittest.TestCase):
-    """A reset clears the look but keeps the rig: Linear RAW comes back as the scan setup
-    gives it to a fresh file, on every reset path."""
+    """A reset clears the look but keeps the rig: Linear RAW comes back as the frame's Setup
+    gives it, on every reset path."""
 
     def setUp(self):
         import tempfile
@@ -2583,7 +2596,6 @@ class ResetKeepsScanSetup(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.repo = StorageRepository(f"{self.tmp.name}/edits.db", f"{self.tmp.name}/settings.db")
         self.repo.initialize()
-        self.repo.save_global_settings({"last_linear_raw": True})
         self.session = DesktopSessionManager(self.repo)
         self.session.state.uploaded_files = [
             {"name": "a.raw", "path": f"{self.tmp.name}/a.raw", "hash": "hash1"},
@@ -2628,14 +2640,13 @@ class ResetKeepsScanSetup(unittest.TestCase):
         self.assertEqual(self.repo.load_file_settings("hash2"), via_settings)
 
     def _locked_roll(self) -> str:
-        """The reported roll: Linear RAW on for the roll, a frame locked to its own off."""
+        """A roll with Highlight Recovery on, each frame locked to its own."""
         from negpy.services.assets import rolls
 
         roll_id = rolls.create_virtual_roll(self.repo, "Pakon", [f["path"] for f in self.session.state.uploaded_files])
-        rolls.set_roll_defaults(self.repo, roll_id, linear_raw=True)
+        rolls.set_roll_defaults(self.repo, roll_id, highlight_reconstruction=2)
         for h in ("hash1", "hash2"):
             rolls.set_frame_override(self.repo, roll_id, h, "demosaic", locked=True)
-        self.repo.save_global_settings({"last_linear_raw": False})
         self.session.state.active_roll_id = roll_id
         return roll_id
 
@@ -2649,30 +2660,30 @@ class ResetKeepsScanSetup(unittest.TestCase):
         for h in ("hash1", "hash2"):
             self.assertEqual(rolls.frame_override_cards(self.repo, roll_id, h), set())
         asset = self.session.state.uploaded_files[1]
-        self.assertTrue(self.session.config_for_asset(asset).process.linear_raw)
+        self.assertEqual(self.session.config_for_asset(asset).process.highlight_reconstruction, 2)
 
     def test_a_reset_in_a_roll_shows_the_roll_values_at_once(self):
         self._locked_roll()
 
         self.session.reset_settings()
 
-        self.assertTrue(self.session.state.config.process.linear_raw)
+        self.assertEqual(self.session.state.config.process.highlight_reconstruction, 2)
 
     def test_undoing_a_reset_in_a_roll_keeps_the_frames_own_values(self):
         from negpy.services.assets import rolls
 
         roll_id = self._locked_roll()
         own = self.session.state.config
-        own = replace(own, process=replace(own.process, linear_raw=False))
+        own = replace(own, process=replace(own.process, highlight_reconstruction=0))
         self.session.update_config(own, persist=True)
 
         self.session.reset_settings()
         self.session.undo()
 
-        self.assertFalse(self.session.state.config.process.linear_raw)
+        self.assertEqual(self.session.state.config.process.highlight_reconstruction, 0)
         self.assertIn("demosaic", rolls.frame_override_cards(self.repo, roll_id, "hash1"))
         self.session.repo.save_file_settings("hash1", self.session.state.config, file_path=self.session.state.uploaded_files[0]["path"])
-        self.assertFalse(self.session.config_for_asset(self.session.state.uploaded_files[0]).process.linear_raw)
+        self.assertEqual(self.session.config_for_asset(self.session.state.uploaded_files[0]).process.highlight_reconstruction, 0)
 
     def test_undo_to_the_rolls_value_unlocks_the_card_and_redo_locks_it(self):
         from negpy.services.assets import rolls
@@ -2680,8 +2691,8 @@ class ResetKeepsScanSetup(unittest.TestCase):
         roll_id = rolls.create_virtual_roll(self.repo, "Pakon", [f["path"] for f in self.session.state.uploaded_files])
         self.session.state.active_roll_id = roll_id
         start = self.session.state.config
-        rolls.set_roll_defaults(self.repo, roll_id, linear_raw=start.process.linear_raw)
-        self.session.update_config(replace(start, process=replace(start.process, linear_raw=not start.process.linear_raw)), persist=True)
+        rolls.set_roll_defaults(self.repo, roll_id, highlight_reconstruction=start.process.highlight_reconstruction)
+        self.session.update_config(replace(start, process=replace(start.process, highlight_reconstruction=2)), persist=True)
         self.session.relock_diverged_cards(start)
         self.assertIn("demosaic", rolls.frame_override_cards(self.repo, roll_id, "hash1"))
 
@@ -2703,12 +2714,12 @@ class ResetKeepsScanSetup(unittest.TestCase):
 
         self.assertIn("film", rolls.frame_override_cards(self.repo, roll_id, "hash1"))
 
-    def _own_linear_raw_then_reset(self) -> str:
-        """The frame's own Linear RAW off as a history step, then a reset that hands the
-        frame back to the roll: Linear RAW on, the Calibration card unlocked."""
+    def _own_recovery_then_reset(self) -> str:
+        """The frame's own Highlight Recovery off as a history step, then a reset that hands the
+        frame back to the roll: Recovery on, the Raw Decode card unlocked."""
         roll_id = self._locked_roll()
         own = self.session.state.config
-        self.session.update_config(replace(own, process=replace(own.process, linear_raw=False)), persist=True)
+        self.session.update_config(replace(own, process=replace(own.process, highlight_reconstruction=0)), persist=True)
         self.session.save_work_print("own")
         self.session.reset_settings()
         return roll_id
@@ -2716,21 +2727,21 @@ class ResetKeepsScanSetup(unittest.TestCase):
     def test_a_history_jump_locks_a_card_that_differs_from_the_roll(self):
         from negpy.services.assets import rolls
 
-        roll_id = self._own_linear_raw_then_reset()
+        roll_id = self._own_recovery_then_reset()
 
         self.session.jump_to_step(self.session.state.undo_index - 1)
 
-        self.assertFalse(self.session.state.config.process.linear_raw)
+        self.assertEqual(self.session.state.config.process.highlight_reconstruction, 0)
         self.assertIn("demosaic", rolls.frame_override_cards(self.repo, roll_id, "hash1"))
 
     def test_loading_a_work_print_locks_a_card_that_differs_from_the_roll(self):
         from negpy.services.assets import rolls
 
-        roll_id = self._own_linear_raw_then_reset()
+        roll_id = self._own_recovery_then_reset()
 
         self.session.load_work_print("own")
 
-        self.assertFalse(self.session.state.config.process.linear_raw)
+        self.assertEqual(self.session.state.config.process.highlight_reconstruction, 0)
         self.assertIn("demosaic", rolls.frame_override_cards(self.repo, roll_id, "hash1"))
 
     def test_loading_a_sidecar_replaces_the_edit_as_one_undo_step(self):
@@ -2739,13 +2750,13 @@ class ResetKeepsScanSetup(unittest.TestCase):
         from negpy.services.assets import rolls
         from negpy.services.assets.sidecar import write_sidecar
 
-        roll_id = self._own_linear_raw_then_reset()
+        roll_id = self._own_recovery_then_reset()
         own = self.session.state.config
         before = self.session.state.undo_index
         with tempfile.TemporaryDirectory() as d:
             path = write_sidecar(
                 f"{d}/frame.tif",
-                replace(own, process=replace(own.process, linear_raw=False), exposure=replace(own.exposure, density=0.77)),
+                replace(own, process=replace(own.process, highlight_reconstruction=0), exposure=replace(own.exposure, density=0.77)),
             )
             self.assertTrue(self.session.load_edit_from_sidecar(path))
             self.assertFalse(self.session.load_edit_from_sidecar(f"{d}/missing.negpy"))
@@ -2778,7 +2789,9 @@ class ResetKeepsScanSetup(unittest.TestCase):
         self.session.reset_settings()
 
     def test_a_white_light_scan_setup_resets_to_off(self):
-        self.repo.save_global_settings({"last_linear_raw": False})
+        from negpy.services.assets import scan_setup as scan_setups
+
+        self.session.set_scan_setup(self.session.state.uploaded_files[:1], scan_setups.rig("camera", "white", scan_setups.ORIGIN_PICKED))
 
         self.session.reset_settings()
 

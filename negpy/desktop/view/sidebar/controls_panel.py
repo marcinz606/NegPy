@@ -86,8 +86,8 @@ _SENSOR_FIELDS = (
 _FADE_FIELDS = (*FADE_METER_FIELDS, "fade_auto_red", "fade_red_trim", "fade_neutrals_mix")
 # ProcessConfig is split across five cards. Each tuple is both the card's reset scope and
 # its modified count, so a field is resettable from the one card that counts it.
-# Linear RAW and the two demosaic choices are in none: they come from the scanning
-# setup, which no card or frame reset changes (_with_scan_setup).
+# Linear RAW and the two demosaic choices are in none: they come from the scan's Setup and the
+# demosaic preferences, which no card or frame reset changes (_with_scan_setup).
 # locked_floors/locked_ceils/locked_neutral_axis are in none: they are Roll Analysis's measured result.
 _FILM_FIELDS = (
     "process_mode",
@@ -1083,7 +1083,7 @@ class ControlsPanel(QWidget):
         """The scanning setup decides which rig cards show: Raw Decode and Optics are a camera's,
         Trichrome a narrowband camera's. A card or row that holds a setting stays in view."""
         state = self.controller.state
-        capture, light = resolved_rig(self.controller.session.repo, state)
+        capture, light = resolved_rig(self.controller.session)
         camera = capture == "camera"
         cfg = state.config
         self.trichrome_sidebar.setVisible(

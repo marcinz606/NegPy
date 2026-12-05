@@ -437,7 +437,7 @@ class SensorSidebar(BaseSidebar):
 
             # Only a single-exposure narrowband camera rig leaks between bands or turns hues; a group
             # that holds a setting stays in view whatever the rig.
-            camera_narrowband = resolved_rig(self.controller.session.repo, self.state) == ("camera", "narrowband")
+            camera_narrowband = resolved_rig(self.controller.session) == ("camera", "narrowband")
             narrowband = camera_narrowband or conf.sensor_matrix is not None
             self.narrowband_fold.content.setVisible(narrowband)
             self.calibrate_sensor_btn.setVisible(narrowband)

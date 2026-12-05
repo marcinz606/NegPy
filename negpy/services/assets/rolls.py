@@ -757,8 +757,9 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
     # all; its own card, so a per-frame Estimate never locks the crosstalk. A camera RAW's white
     # stays per frame (`_without_decode_white`).
     "fade": ("process", FADE_CARD_FIELDS),
-    # How the roll's camera RAWs decode: white balance, demosaic and highlight recovery.
-    "demosaic": ("process", ("linear_raw", "demosaic_preview", "demosaic_export", "highlight_reconstruction")),
+    # How the roll's camera RAWs decode: demosaic and highlight recovery. White Balance is each
+    # scan's own, on its Setup (services/assets/scan_setup.py).
+    "demosaic": ("process", ("demosaic_preview", "demosaic_export", "highlight_reconstruction")),
     "process": (
         "process",
         (
