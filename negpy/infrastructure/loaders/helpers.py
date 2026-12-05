@@ -474,6 +474,71 @@ def pixel_shift_raw(file_path: str, step: int = 1) -> Optional[tuple[np.ndarray,
         return None
 
 
+#: Tags that describe the pixel layout, the writer's own, and the Exif pointer, whose offset is the file's.
+_LAYOUT_TAGS = {256, 257, 258, 259, 262, 273, 277, 278, 279, 282, 283, 284, 296, 305, 306, 322, 323, 324, 325, 339, 34665}
+#: Free memory an in-memory copy needs, in images: libraw's own decode and develop, and the copy.
+_LIBRAW_COPY_HEADROOM = 6
+
+
+def uncompressed_pixel_shift(
+    file_path: str, available: Optional[int], should_cancel: Optional[Callable[[], bool]] = None
+) -> Optional[io.BytesIO]:
+    """A merged Pixel Shift DNG as an uncompressed DNG in memory, for libraw to open and develop:
+    libraw decodes the tiles on one thread, tifffile on several. None for any other file, and when
+    `available` memory is short of the copy and libraw's own work."""
+    if os.path.splitext(file_path)[1].lower() != ".dng":
+        return None
+    try:
+        import tifffile
+
+        with tifffile.TiffFile(file_path) as tif:
+            page = tif.pages[0]
+            if not is_merged_pixel_shift(page) or not page.is_tiled or page.dtype != np.uint16 or len(page.shape) != 3:
+                return None
+            height, width = (int(v) for v in page.shape[:2])
+            if available is not None and _LIBRAW_COPY_HEADROOM * height * width * 6 > available:
+                return None
+            tags = [(t.code, t.dtype, t.count, t.value, True) for t in page.tags if t.code not in _LAYOUT_TAGS]
+
+            def rows() -> Any:
+                """The image in bands of one tile row, as tifffile takes strips."""
+                band = None
+                for decoded, position, _shape in decoded_segments(page):
+                    if should_cancel is not None and should_cancel():
+                        raise InterruptedError("preview load cancelled")
+                    y, x = int(position[2]), int(position[3])
+                    if x == 0:
+                        if band is not None:
+                            yield band
+                        band = np.empty((min(int(page.tilelength), height - y), width, 3), dtype=np.uint16)
+                    tile = decoded.reshape(decoded.shape[-3:])[: band.shape[0], : width - x]
+                    band[:, x : x + tile.shape[1]] = tile
+                yield band
+
+            buffer = io.BytesIO()
+            tifffile.imwrite(
+                buffer,
+                rows(),
+                shape=page.shape,
+                dtype=np.uint16,
+                photometric="rgb",
+                planarconfig="contig",
+                metadata=None,
+                extratags=tags,
+                rowsperstrip=int(page.tilelength),
+            )
+        buffer.seek(0)
+        with tifffile.TiffFile(buffer, mode="r+") as tif:
+            tif.pages[0].tags["PhotometricInterpretation"].overwrite(_DNG_LINEAR_RAW)  # tifffile writes it as RGB
+        buffer.seek(0)
+        return buffer
+    except InterruptedError:
+        raise
+    except Exception as e:
+        logger.warning(f"Pixel Shift copy for libraw failed for {file_path}: {e}")
+        return None
+
+
 def dng_bounded_preview(
     file_path: str,
     max_edge: int,

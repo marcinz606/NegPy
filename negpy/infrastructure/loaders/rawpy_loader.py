@@ -17,11 +17,13 @@ from negpy.infrastructure.loaders.helpers import (
     fit_bounded_preview,
     is_scanned_dng,
     read_orientation,
+    uncompressed_pixel_shift,
 )
 from negpy.infrastructure.loaders.ir_planes import find_ir_plane
 from negpy.infrastructure.loaders.lens_metadata import bind_decode, read_lens_metadata
 from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
 from negpy.kernel.system.logging import get_logger
+from negpy.kernel.system.memory import available_system_memory_bytes
 
 logger = get_logger(__name__)
 
@@ -586,7 +588,8 @@ class RawpyLoader(IImageLoader):
         if _is_dng(file_path):
             raw = None
             try:
-                raw = rawpy.imread(file_path)
+                copy = uncompressed_pixel_shift(file_path, available_system_memory_bytes(), should_cancel)
+                raw = rawpy.imread(copy if copy is not None else file_path)
                 if should_cancel is not None and should_cancel():
                     raw.close()
                     raise InterruptedError("preview load cancelled")

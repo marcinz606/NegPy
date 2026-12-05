@@ -302,17 +302,63 @@ def _no_libraw_decode():
     return patch("rawpy.imread", side_effect=AssertionError("libraw decode"))
 
 
-def test_the_canvas_and_the_export_decode_through_libraw(tmp_path):
-    """libraw is the one reader with every decode control, Highlight Reconstruction among them."""
+_APP_DECODE = dict(gamma=(1, 1), no_auto_bright=True, use_camera_wb=True, output_bps=16, output_color=rawpy.ColorSpace.raw)
+
+
+@pytest.mark.parametrize("highlight_mode", [0, 2])
+def test_libraw_develops_the_copy_as_it_develops_the_file(tmp_path, highlight_mode):
+    """The canvas and the export take libraw's develop, Highlight Reconstruction included, from tifffile's decode."""
+    from unittest.mock import patch
+
+    from negpy.infrastructure.loaders.helpers import uncompressed_pixel_shift
     from negpy.infrastructure.loaders.rawpy_loader import RawpyLoader
+
+    rgb, path = _large(), str(tmp_path / "merged.dng")
+    rgb[300:700, 500:900, 0] = 65535  # red past the white level, across tile edges
+    write_linear_dng(rgb, replace_orientation(COLOR, 6), path, 4)
+    with rawpy.imread(path) as raw:
+        expected = raw.postprocess(highlight_mode=highlight_mode, **_APP_DECODE)
+        flip, wb = raw.sizes.flip, list(raw.camera_whitebalance)
+    assert uncompressed_pixel_shift(path, None) is not None
+    for edge in (None, 400):
+        with patch("rawpy.imread", wraps=rawpy.imread) as imread:
+            context, metadata = RawpyLoader().load(path, preview_max_edge=edge)
+        assert not isinstance(imread.call_args.args[0], str)  # the copy, never the file
+        with context as raw:
+            assert isinstance(raw, rawpy.RawPy) and raw.sizes.flip == flip and list(raw.camera_whitebalance) == wb
+            np.testing.assert_array_equal(raw.postprocess(highlight_mode=highlight_mode, **_APP_DECODE), expected)
+            np.testing.assert_allclose(camera_xyz_matrix(raw), np.reshape(COLOR.color_matrix, (3, 3)), atol=1e-3)
+        assert metadata["orientation"] == 6
+
+
+def replace_orientation(color, orientation):
+    from dataclasses import replace
+
+    return replace(color, orientation=orientation)
+
+
+def test_the_copy_is_skipped_when_memory_is_short_or_the_file_is_another(tmp_path):
+    from negpy.infrastructure.loaders.helpers import uncompressed_pixel_shift
+
+    rgb, path = _large(), str(tmp_path / "merged.dng")
+    write_linear_dng(rgb, COLOR, path, 4)
+    assert uncompressed_pixel_shift(path, 6 * rgb.nbytes) is not None
+    assert uncompressed_pixel_shift(path, 6 * rgb.nbytes - 1) is None
+    other = str(tmp_path / "other.dng")
+    tifffile.imwrite(other, rgb, photometric="rgb", tile=(512, 512), compression="jpeg", compressionargs={"lossless": True})
+    assert uncompressed_pixel_shift(other, None) is None
+    small = str(tmp_path / "strip.dng")
+    write_linear_dng(rgb[:, :300], COLOR, small, 4)
+    assert uncompressed_pixel_shift(small, None) is None
+
+
+def test_a_cancelled_load_stops_between_tiles(tmp_path):
+    from negpy.infrastructure.loaders.helpers import uncompressed_pixel_shift
 
     path = str(tmp_path / "merged.dng")
     write_linear_dng(_large(), COLOR, path, 4)
-    assert RawpyLoader.estimate_cancellable_linear_preview_memory(path, 400) is None
-    for edge in (None, 400):
-        context, _ = RawpyLoader().load(path, preview_max_edge=edge)
-        with context as raw:
-            assert isinstance(raw, rawpy.RawPy)
+    with pytest.raises(InterruptedError):
+        uncompressed_pixel_shift(path, None, lambda: True)
 
 
 def test_the_capture_decode_and_the_probe_match_libraw(tmp_path):
