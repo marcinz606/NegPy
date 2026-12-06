@@ -692,6 +692,7 @@
   "Could not set film_type={value!r}: {value1}": "无法设置 film_type={value!r}：{value1}",
   "Could not set frame offset (subframe)={value}: {value1}": "无法设置帧偏移（subframe）={value}：{value1}",
   "Could not set frame={value}: {value1}": "无法设置 frame={value}：{value1}",
+  "Could not set samples={value}: {value1}": "无法设置 samples={value}：{value1}",
   "Could not set scan-exposure-time={value}: {value1}": "无法设置 scan-exposure-time={value}：{value1}",
   "Could not set source={value!r}: {value1}": "无法设置 source={value!r}：{value1}",
   "Could not start the installer: {exc}": "无法启动安装程序：{exc}",

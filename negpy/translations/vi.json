@@ -692,6 +692,7 @@
   "Could not set film_type={value!r}: {value1}": "Không thể đặt film_type={value!r}: {value1}",
   "Could not set frame offset (subframe)={value}: {value1}": "Không thể đặt độ lệch khung hình (subframe)={value}: {value1}",
   "Could not set frame={value}: {value1}": "Không thể đặt frame={value}: {value1}",
+  "Could not set samples={value}: {value1}": "Không thể đặt samples={value}: {value1}",
   "Could not set scan-exposure-time={value}: {value1}": "Không thể đặt scan-exposure-time={value}: {value1}",
   "Could not set source={value!r}: {value1}": "Không thể đặt source={value!r}: {value1}",
   "Could not start the installer: {exc}": "Không thể khởi động trình cài đặt: {exc}",
