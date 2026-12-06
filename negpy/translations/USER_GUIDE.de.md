@@ -298,7 +298,7 @@ Ein **Arbeitsabzug** ist eine Version dieses Bildes, die du unter einem Namen be
 
 Jede Änderung, die du gemacht hast, die neueste oben (die letzten 100). **Jetzt** markiert den aktuellen Stand. Nach einem Rückgängig erscheinen spätere Schritte als **Rückgängig gemacht**, bis zu deiner nächsten Bearbeitung. Klicke auf einen Schritt, um dorthin zurückzugehen. **⋮** oder Rechtsklick → **Diese Version exportieren…** exportiert einen früheren Stand. **Mit diesem Schritt vergleichen** öffnet **Vorher / Nachher** mit diesem Schritt links, auf deinem aktuellen Zuschnitt. Drücke `\`, um den Vergleich zu schließen.
 
-<!-- panel:film src:b1851957 -->
+<!-- panel:film src:e10704f5 -->
 ### 10.1 Einrichtung
 
 Was der Film ist und wie du ihn gescannt hast. Diese Angaben bestimmen, welche Karten und Regler erscheinen.
@@ -307,7 +307,7 @@ Was der Film ist und wie du ihn gescannt hast. Diese Angaben bestimmen, welche K
 *   **Positiv** (nur Dia): für eine Datei, die schon ein Positiv ist, etwa ein gescannter Abzug oder der Export einer anderen App. NegPy überspringt dann Inversion und Messung. Ein Dia, das keine Kamera-RAW ist, etwa ein TIFF, JPEG, JXL, ein Scanner-DNG oder ein Pakon-, Noritsu-, Coolscan- oder Flextight-Scan, startet als Positiv. Schalte es aus, um einem verblassten Scan die Dia-Tonkurve zu geben.
 *   **S/W-Dia** (nur Dia): zeigt das Dia in Schwarzweiß, für S/W-Umkehrfilm wie Scala. Ein Farbdia bekommt dann den Filter.
 *   **Kodierung** (Positiv, TIFF): wie die Werte das Licht kodieren. **Auto** liest das ICC-Profil der Datei, sonst gilt linear über 8 Bit und sRGB bei 8 Bit. **Linear** ist die lineare Ausgabe eines Scanners, etwa Nikon Scan mit ausgeschaltetem Farbmanagement. **2.2** ist ein Gamma von 2,2 in Adobe-RGB-Primärfarben. Wähle Linear oder 2.2 passend zur Scansoftware.
-*   **Kamera / Filmscanner**: womit dieses Bild gescannt wurde, aus der Datei gelesen, bis du eine Wahl triffst. Eine Wahl legt auch den Scanner im Scan-Reiter fest.
+*   **Kamera / Filmscanner**: womit dieses Bild gescannt wurde, aus der Datei gelesen, bis du eine Wahl triffst. Eine Wahl legt auch den Scanner im Scan-Reiter fest. Ist kein Bild geöffnet, richtet sie den nächsten Scan ein.
 *   **Weißlicht / Schmalbandlicht** (nicht für ein S/W-Negativ): das Licht hinter dem Negativ, etwa ein Leuchtkasten (weiß) oder ein Scanlight (schmalbandig). Eine Wahl ist auch das Licht für neue Dateien.
 *   **Weißabgleich** (Kamera): **Kamera-WB** nutzt den Weißabgleich der Kamera. **Linear-RAW** dekodiert neutral, für schmalbandiges Licht. Kamera und Licht stellen ihn ein.
 

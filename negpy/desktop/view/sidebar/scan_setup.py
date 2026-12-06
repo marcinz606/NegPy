@@ -31,11 +31,17 @@ def frame_setup(session) -> Optional[scan_setups.ScanSetup]:
     return setup if isinstance(setup, scan_setups.ScanSetup) else None
 
 
+def next_capture(repo) -> str:
+    """What the next scan comes from: the Scan tab's source."""
+    return scan_setups.SCANNER if repo.get_global_setting("scan_source", "camera") == "film" else scan_setups.CAMERA
+
+
 def resolved_rig(session) -> tuple[str, str]:
-    """(capture, light) of the open frame's Setup; a camera under the default light with no frame open."""
+    """(capture, light) of the open frame's Setup; with no frame open, the next scan's: the Scan tab's
+    source under the default light."""
     setup = frame_setup(session)
     if setup is None:
-        return scan_setups.CAMERA, scan_setups.default_light(session.repo)
+        return next_capture(session.repo), scan_setups.default_light(session.repo)
     return setup.capture, setup.light
 
 
@@ -96,7 +102,6 @@ class ScanSetupSidebar(BaseSidebar):
             btn.setCurrentIndex(btn.findData(value))
             btn.blockSignals(False)
         has_frame = setup is not None
-        self.capture_btn.setEnabled(has_frame)
         # A B&W negative prints the same under either light, so the choice hides and keeps its value.
         bw = process.process_mode == ProcessMode.BW and not process.source_color
         self.light_btn.setVisible(not bw)
@@ -106,7 +111,7 @@ class ScanSetupSidebar(BaseSidebar):
         self._sync_wb_hint(camera)
 
         if not has_frame:
-            rows = [tr("Open a frame to set how it was scanned. New files take the light you pick here.")]
+            rows = [_LIGHT_HINT[capture][light], tr("Sets up the next scan. Open a frame to set how it was scanned.")]
         else:
             detected = ""
             if setup.origin in scan_setups.READ_ORIGINS:

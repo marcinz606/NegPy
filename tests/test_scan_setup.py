@@ -43,7 +43,7 @@ class TestScanSetupRig(unittest.TestCase):
         self.assertEqual(scan_setup_rig({"capture": "scanner", "light": "narrowband"}), ("scanner", "narrowband"))
 
 
-def _setup_controller(setup=None, default_light="white", **state):
+def _setup_controller(setup=None, default_light="white", scan_source="camera", **state):
     """A card controller whose open frame has *setup*, a (capture, light) pair or a ScanSetup; None for no frame."""
     controller = MagicMock()
     controller.state = AppState()
@@ -55,7 +55,7 @@ def _setup_controller(setup=None, default_light="white", **state):
         setup = scan_setups.rig(*setup, scan_setups.ORIGIN_PICKED)
     controller.session.current_scan_setup.return_value = setup
     controller.session.repo.get_global_setting.side_effect = lambda key, default=None: (
-        {"light": default_light} if key == "scan_setup" else default
+        {"light": default_light} if key == "scan_setup" else scan_source if key == "scan_source" else default
     )
     controller.active_diptych.return_value = None
     controller.rgb_scan_mode_for_roll.return_value = False
@@ -104,16 +104,26 @@ class TestScanSetupCard(unittest.TestCase):
         self.assertTrue(card.linear_raw_btn.isHidden())
         self.assertTrue(card.wb_header.isHidden())
 
-    def test_no_frame_open_sets_only_the_default_light(self):
+    def test_no_frame_open_sets_up_the_next_scan(self):
         controller = _setup_controller(None, default_light="narrowband")
         card = ScanSetupSidebar(controller)
+        picked = []
+        card.capture_picked.connect(picked.append)
         card.sync_ui()
-        self.assertFalse(card.capture_btn.isEnabled())
+        self.assertTrue(card.capture_btn.isEnabled())
         self.assertTrue(card.linear_raw_btn.isHidden())
-        self.assertEqual(card.light_btn.currentData(), "narrowband")
-        self.assertIn("Open a frame", card.hint.text())
+        self.assertEqual((card.capture_btn.currentData(), card.light_btn.currentData()), ("camera", "narrowband"))
+        self.assertIn("next scan", card.hint.text())
         card.light_btn.setCurrentIndex(card.light_btn.findData("white"))
         controller.apply_scan_setup.assert_called_once_with("camera", "white", None)
+        card.capture_btn.setCurrentIndex(card.capture_btn.findData("scanner"))
+        self.assertEqual(picked, ["scanner"])
+
+    def test_no_frame_open_reads_the_scan_tabs_source(self):
+        card = ScanSetupSidebar(_setup_controller(None, scan_source="film"))
+        card.sync_ui()
+        self.assertEqual(card.capture_btn.currentData(), "scanner")
+        self.assertIn("Epson", card.hint.text())
 
     def test_bw_from_a_color_negative_keeps_the_light(self):
         controller = _setup_controller({"capture": "scanner", "light": "narrowband"})
@@ -166,6 +176,7 @@ class TestScanSetupCard(unittest.TestCase):
     def test_the_rig_is_the_open_frames(self):
         self.assertEqual(resolved_rig(_setup_controller(("scanner", "narrowband")).session), ("scanner", "narrowband"))
         self.assertEqual(resolved_rig(_setup_controller(None, default_light="narrowband").session), ("camera", "narrowband"))
+        self.assertEqual(resolved_rig(_setup_controller(None, scan_source="film").session), ("scanner", "white"))
 
 
 class TestRigCards(unittest.TestCase):
