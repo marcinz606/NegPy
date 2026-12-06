@@ -11,7 +11,7 @@ from negpy.desktop.view.sidebar.scan_setup import ScanSetupSidebar, resolved_rig
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.features.process.models import ProcessMode, scan_setup_rig, scan_setup_values, with_process_mode
-from negpy.services.assets import rolls
+from negpy.services.assets import scan_setup as scan_setups
 from negpy.services.rendering.preview_manager import PreviewManager
 
 if not QApplication.instance():
@@ -43,38 +43,87 @@ class TestScanSetupRig(unittest.TestCase):
         self.assertEqual(scan_setup_rig({"capture": "scanner", "light": "narrowband"}), ("scanner", "narrowband"))
 
 
-def _setup_controller(setup=None, **state):
+def _setup_controller(setup=None, default_light="white", scan_source="camera", **state):
+    """A card controller whose open frame has *setup*, a (capture, light) pair or a ScanSetup; None for no frame."""
     controller = MagicMock()
     controller.state = AppState()
     for key, value in state.items():
         setattr(controller.state, key, value)
-    controller.session.repo.get_global_setting.side_effect = lambda key, default=None: setup if key == "scan_setup" else default
+    if isinstance(setup, dict):
+        setup = (setup["capture"], setup["light"])
+    if isinstance(setup, tuple):
+        setup = scan_setups.rig(*setup, scan_setups.ORIGIN_PICKED)
+    controller.session.current_scan_setup.return_value = setup
+    controller.session.repo.get_global_setting.side_effect = lambda key, default=None: (
+        {"light": default_light} if key == "scan_setup" else scan_source if key == "scan_source" else default
+    )
     controller.active_diptych.return_value = None
     controller.rgb_scan_mode_for_roll.return_value = False
     return controller
 
 
 class TestScanSetupCard(unittest.TestCase):
-    def test_shows_the_saved_setup_and_applies_a_change(self):
-        controller = _setup_controller({"capture": "scanner", "light": "white"})
+    def test_shows_the_frames_setup_and_applies_a_change(self):
+        controller = _setup_controller(("scanner", "white"))
         card = ScanSetupSidebar(controller)
         card.sync_ui()
         self.assertEqual((card.capture_btn.currentData(), card.light_btn.currentData()), ("scanner", "white"))
 
         card.light_btn.setCurrentIndex(card.light_btn.findData("narrowband"))
-        controller.apply_scan_setup.assert_called_once_with("scanner", "narrowband")
+        controller.apply_scan_setup.assert_called_once_with("scanner", "narrowband", None)
 
-    def test_the_capture_is_read_from_the_file_until_picked(self):
-        controller = _setup_controller(None, current_file_hash="h", preview_cam_xyz=None)
+    def test_a_capture_read_from_the_file_says_so_until_picked(self):
+        read = scan_setups.rig("scanner", "white", scan_setups.ORIGIN_FILE)
+        card = ScanSetupSidebar(_setup_controller(read, current_file_hash="h"))
+        card.sync_ui()
+        self.assertEqual(card.capture_btn.currentData(), "scanner")
+        self.assertIn("Not a camera RAW", card.hint.text())
+
+        card = ScanSetupSidebar(_setup_controller(("scanner", "white"), current_file_hash="h"))
+        card.sync_ui()
+        self.assertNotIn("camera RAW", card.hint.text())
+
+    def test_a_capture_pick_keeps_the_light_and_resets_white_balance(self):
+        controller = _setup_controller(("camera", "narrowband"), current_file_hash="h")
         card = ScanSetupSidebar(controller)
         card.sync_ui()
-        self.assertEqual(card.capture_btn.count(), 2)
-        self.assertEqual(card.capture_btn.currentData(), "scanner")
+        card.capture_btn.setCurrentIndex(card.capture_btn.findData("scanner"))
+        controller.apply_scan_setup.assert_called_with("scanner", "narrowband", None)
 
-        card.light_btn.setCurrentIndex(card.light_btn.findData("narrowband"))
-        controller.apply_scan_setup.assert_called_with("auto", "narrowband")
-        card.capture_btn.setCurrentIndex(card.capture_btn.findData("camera"))
-        controller.apply_scan_setup.assert_called_with("camera", "narrowband")
+    def test_white_balance_shows_for_a_camera_and_keeps_the_rig(self):
+        controller = _setup_controller(("camera", "white"), current_file_hash="h")
+        card = ScanSetupSidebar(controller)
+        card.sync_ui()
+        self.assertFalse(card.linear_raw_btn.isHidden())
+        self.assertEqual(card.linear_raw_btn.currentData(), False)
+        card.linear_raw_btn.setCurrentIndex(card.linear_raw_btn.findData(True))
+        controller.apply_scan_setup.assert_called_with("camera", "white", True)
+
+        card = ScanSetupSidebar(_setup_controller(("scanner", "white"), current_file_hash="h"))
+        card.sync_ui()
+        self.assertTrue(card.linear_raw_btn.isHidden())
+        self.assertTrue(card.wb_header.isHidden())
+
+    def test_no_frame_open_sets_up_the_next_scan(self):
+        controller = _setup_controller(None, default_light="narrowband")
+        card = ScanSetupSidebar(controller)
+        picked = []
+        card.capture_picked.connect(picked.append)
+        card.sync_ui()
+        self.assertTrue(card.capture_btn.isEnabled())
+        self.assertTrue(card.linear_raw_btn.isHidden())
+        self.assertEqual((card.capture_btn.currentData(), card.light_btn.currentData()), ("camera", "narrowband"))
+        self.assertIn("next scan", card.hint.text())
+        card.light_btn.setCurrentIndex(card.light_btn.findData("white"))
+        controller.apply_scan_setup.assert_called_once_with("camera", "white", None)
+        card.capture_btn.setCurrentIndex(card.capture_btn.findData("scanner"))
+        self.assertEqual(picked, ["scanner"])
+
+    def test_no_frame_open_reads_the_scan_tabs_source(self):
+        card = ScanSetupSidebar(_setup_controller(None, scan_source="film"))
+        card.sync_ui()
+        self.assertEqual(card.capture_btn.currentData(), "scanner")
+        self.assertIn("Epson", card.hint.text())
 
     def test_bw_from_a_color_negative_keeps_the_light(self):
         controller = _setup_controller({"capture": "scanner", "light": "narrowband"})
@@ -124,12 +173,10 @@ class TestScanSetupCard(unittest.TestCase):
         card.sync_ui()
         self.assertIn("Keeps the print stock you picked.", card.hint.text())
 
-    def test_auto_reads_the_open_frame(self):
-        camera = _setup_controller(None, current_file_hash="h", preview_cam_xyz=((1, 0, 0), (0, 1, 0), (0, 0, 1)))
-        scanner = _setup_controller(None, current_file_hash="h", preview_cam_xyz=None)
-        self.assertEqual(resolved_rig(camera.session.repo, camera.state), ("camera", "white"))
-        self.assertEqual(resolved_rig(scanner.session.repo, scanner.state), ("scanner", "white"))
-        self.assertEqual(resolved_rig(_setup_controller(None).session.repo, AppState()), ("camera", "white"))
+    def test_the_rig_is_the_open_frames(self):
+        self.assertEqual(resolved_rig(_setup_controller(("scanner", "narrowband")).session), ("scanner", "narrowband"))
+        self.assertEqual(resolved_rig(_setup_controller(None, default_light="narrowband").session), ("camera", "narrowband"))
+        self.assertEqual(resolved_rig(_setup_controller(None, scan_source="film").session), ("scanner", "white"))
 
 
 class TestRigCards(unittest.TestCase):
@@ -236,6 +283,7 @@ class TestApplyScanSetup(unittest.TestCase):
         state = self.mock_session_manager.state
         state.current_file_hash = "h1"
         state.current_file_path = "/a.dng"
+        state.selected_file_idx = 0
         state.uploaded_files = [
             {"name": "a", "path": "/a.dng", "hash": "h1"},
             {"name": "b", "path": "/b.dng", "hash": "h2"},
@@ -263,12 +311,30 @@ class TestApplyScanSetup(unittest.TestCase):
         del self.controller
         gc.collect()
 
-    def test_writes_the_gate_and_the_sticky_defaults(self):
+    def test_the_light_becomes_the_default_and_the_capture_is_not_saved(self):
         self.controller.apply_scan_setup("scanner", "narrowband")
-        saved = self.repo.save_global_settings.call_args.args[0]
-        self.assertEqual(saved["scan_setup"], {"capture": "scanner", "light": "narrowband"})
-        self.assertTrue(saved["last_linear_raw"])
-        self.assertNotIn("last_narrowband_scan", saved)
+        self.repo.save_global_setting.assert_any_call("scan_setup", {"light": "narrowband"})
+        self.assertNotIn("last_linear_raw", [c.args[0] for c in self.repo.save_global_setting.call_args_list])
+
+    def test_stores_the_pick_on_the_open_frame(self):
+        self.controller.apply_scan_setup("camera", "narrowband")
+        assets, setup = self.mock_session_manager.set_scan_setup.call_args.args
+        self.assertEqual([a["hash"] for a in assets], ["h1"])
+        self.assertEqual(setup, scan_setups.ScanSetup("camera", "narrowband", True, scan_setups.ORIGIN_PICKED))
+
+    def test_a_white_balance_pick_keeps_the_rig(self):
+        self.controller.apply_scan_setup("camera", "white", True)
+        setup = self.mock_session_manager.set_scan_setup.call_args.args[1]
+        self.assertEqual((setup.capture, setup.light, setup.linear_raw), ("camera", "white", True))
+        self.assertTrue(self.mock_session_manager.update_config.call_args.args[0].process.linear_raw)
+
+    def test_the_selected_frames_and_their_other_halves_take_it(self):
+        state = self.mock_session_manager.state
+        state.uploaded_files.append({"name": "b2", "path": "/b.dng", "hash": "h2#2", "half": 2})
+        state.selected_indices = [0, 1]
+        self.controller.apply_scan_setup("scanner", "white")
+        assets = self.mock_session_manager.set_scan_setup.call_args.args[0]
+        self.assertEqual([a["hash"] for a in assets], ["h1", "h2", "h2#2"])
 
     def test_updates_the_open_frame(self):
         state = self.mock_session_manager.state
@@ -291,17 +357,7 @@ class TestApplyScanSetup(unittest.TestCase):
         self.assertEqual(self._open_frame_paper("narrowband", paper="kodak_supra_endura"), "kodak_supra_endura")
         self.assertEqual(self._open_frame_paper("narrowband", mode=ProcessMode.BW), "neutral")
 
-    def test_new_files_default_to_the_lights_stock(self):
-        self.repo.get_global_setting.side_effect = (
-            lambda key, default=None: {"paper_profile": "neutral", "toe": 0.2} if key == "sticky_config" else default
-        )
-        self.controller.apply_scan_setup("camera", "narrowband")
-        self.repo.save_global_setting.assert_any_call("sticky_config", {"paper_profile": "pakon", "toe": 0.2})
-
-    def test_new_files_keep_a_carried_stock_the_wizard_does_not_own(self):
-        self.repo.get_global_setting.side_effect = (
-            lambda key, default=None: {"paper_profile": "fuji_crystal"} if key == "sticky_config" else default
-        )
+    def test_the_carried_stock_is_left_alone(self):
         self.controller.apply_scan_setup("camera", "narrowband")
         self.assertNotIn("sticky_config", [c.args[0] for c in self.repo.save_global_setting.call_args_list])
 
@@ -328,7 +384,12 @@ class TestApplyScanSetup(unittest.TestCase):
         self.mock_session_manager.push_external_history.assert_not_called()
         self.mock_session_manager.frames_edited_offscreen.emit.assert_not_called()
 
-    def test_rewrites_other_frames_that_have_saved_edits(self):
+    def test_frames_outside_the_selection_are_left_alone(self):
+        self.controller.apply_scan_setup("scanner", "narrowband")
+        self.repo.save_file_settings.assert_not_called()
+
+    def test_rewrites_selected_frames_that_have_saved_edits(self):
+        self.mock_session_manager.state.selected_indices = [0, 1, 2]
         self.controller.apply_scan_setup("scanner", "narrowband")
         self.repo.save_file_settings.assert_called_once()
         args, kwargs = self.repo.save_file_settings.call_args
@@ -336,63 +397,142 @@ class TestApplyScanSetup(unittest.TestCase):
         self.assertTrue(args[1].process.linear_raw)
         self.assertEqual(args[1].exposure.paper_profile, "pakon")
         self.assertEqual(kwargs["file_path"], "/b.dng")
-
-    def test_untouched_frames_are_left_to_the_sticky_defaults(self):
-        self.controller.apply_scan_setup("scanner", "narrowband")
-        saved_hashes = [c.args[0] for c in self.repo.save_file_settings.call_args_list]
-        self.assertNotIn("h3", saved_hashes)
-
-    def test_rewritten_frames_are_offered_for_a_background_thumbnail_refresh(self):
-        self.controller.apply_scan_setup("scanner", "narrowband")
         self.mock_session_manager.frames_edited_offscreen.emit.assert_called_once_with(["h2"])
-
-    def test_no_rewrites_emits_nothing(self):
-        self.repo.load_file_settings.side_effect = lambda h: None
-        self.controller.apply_scan_setup("scanner", "narrowband")
-        self.mock_session_manager.frames_edited_offscreen.emit.assert_not_called()
-
-    def test_bulk_rewrite_is_undoable_per_frame(self):
-        self.controller.apply_scan_setup("scanner", "narrowband")
-        self.mock_session_manager.push_external_history.assert_called_once()
         self.assertEqual(self.mock_session_manager.push_external_history.call_args.args[0], "h2")
 
-    def test_no_open_frame_still_sets_the_defaults(self):
+    def test_an_open_frame_outside_the_selection_is_left_alone(self):
+        self.mock_session_manager.state.selected_indices = [1, 2]
+        self.controller.apply_scan_setup("scanner", "narrowband")
+        self.mock_session_manager.update_config.assert_not_called()
+        self.controller.load_file.assert_not_called()
+        self.assertEqual(self.repo.save_file_settings.call_args.args[0], "h2")
+
+    def test_no_open_frame_sets_only_the_default_light(self):
         state = self.mock_session_manager.state
         state.current_file_hash = ""
         state.current_file_path = ""
         state.uploaded_files = []
         self.controller.apply_scan_setup("camera", "narrowband")
-        self.repo.save_global_settings.assert_called_once()
+        self.repo.save_global_setting.assert_called_once_with("scan_setup", {"light": "narrowband"})
+        self.mock_session_manager.set_scan_setup.assert_not_called()
         self.mock_session_manager.update_config.assert_not_called()
         self.controller.load_file.assert_not_called()
 
-    def _roll_writes(self, roll_defaults: dict) -> list:
+    def test_no_roll_default_is_written(self):
         self.mock_session_manager.state.active_roll_id = "r1"
-        with (
-            patch("negpy.desktop.controller.rolls.roll_defaults", return_value=roll_defaults),
-            patch("negpy.desktop.controller.rolls.set_roll_defaults") as set_defaults,
-        ):
+        with patch("negpy.desktop.controller.rolls.set_roll_defaults") as set_defaults:
             self.controller.apply_scan_setup("camera", "narrowband")
-        return set_defaults.call_args_list
+        set_defaults.assert_not_called()
 
-    def test_the_roll_takes_the_rigs_decode(self):
-        calls = self._roll_writes({"linear_raw": False})
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0].args[1], "r1")
-        self.assertEqual(calls[0].kwargs, {**self._raw_decode, "linear_raw": True})
 
-    def test_a_roll_without_a_decode_or_on_the_rigs_decode_is_left_alone(self):
-        self.assertEqual(self._roll_writes({}), [])
-        self.assertEqual(self._roll_writes({**self._raw_decode, "linear_raw": True}), [])
+def _to_mode(w, **process):
+    cfg = w.state.config
+    w.state.config = replace(cfg, process=replace(cfg.process, **process))
+    w.sync_ui()
 
-    def test_a_roll_with_part_of_the_raw_decode_card_gets_all_of_it(self):
-        calls = self._roll_writes({"linear_raw": True})
-        self.assertEqual(calls[0].kwargs, {**self._raw_decode, "linear_raw": True})
 
-    @property
-    def _raw_decode(self) -> dict:
-        process = self.mock_session_manager.state.config.process
-        return {name: getattr(process, name) for name in rolls.card_fields("demosaic")}
+def _to_rgbscan(w, **rgbscan):
+    cfg = w.state.config
+    w.state.config = replace(cfg, rgbscan=replace(cfg.rgbscan, **rgbscan))
+    w.sync_ui()
+
+
+def _wb_sidebar(linear_raw=True):
+    cfg = WorkspaceConfig()
+    controller = _setup_controller(
+        scan_setups.ScanSetup("camera", "white", linear_raw, scan_setups.ORIGIN_PICKED),
+        config=replace(cfg, process=replace(cfg.process, linear_raw=linear_raw)),
+        current_file_hash="h",
+    )
+    return ScanSetupSidebar(controller)
+
+
+def _to_mode(w, **process):
+    cfg = w.state.config
+    w.state.config = replace(cfg, process=replace(cfg.process, **process))
+    w.sync_ui()
+
+
+def _to_rgbscan(w, **rgbscan):
+    cfg = w.state.config
+    w.state.config = replace(cfg, rgbscan=replace(cfg.rgbscan, **rgbscan))
+    w.sync_ui()
+
+
+def test_capture_row_stays_visible_and_greys_out_per_reason():
+    """White Balance stays in view on a camera frame and grays out where it has no effect."""
+    w = _wb_sidebar(linear_raw=True)
+    w.sync_ui()
+    assert w.linear_raw_btn.currentData() is True
+    for widget in (w.wb_header, w.linear_raw_btn):
+        assert not widget.isHidden()
+        assert widget.isEnabled()
+    assert w.wb_hint.isHidden()
+
+    # Transparency transfer: Linear RAW is inert here.
+    _to_mode(w, process_mode=ProcessMode.E6)
+    for widget in (w.wb_header, w.linear_raw_btn):
+        assert not widget.isHidden()
+    assert not w.linear_raw_btn.isEnabled()
+    assert not w.wb_hint.isHidden()
+
+    # Positive decodes on the source's own profile, so Linear RAW decides the decode once more.
+    _to_mode(w, positive_source=True)
+    assert w.linear_raw_btn.isEnabled()
+    assert not w.wb_hint.isHidden()
+
+    _to_mode(w, process_mode=ProcessMode.C41)
+    assert w.linear_raw_btn.isEnabled()
+    assert w.wb_hint.isHidden()
+
+
+def test_linear_raw_unlocks_on_the_transfer_with_positive_source_on():
+    """Positive on the transfer makes effective_linear_raw read the stored flag again
+    (see effective_linear_raw), so a stale Linear RAW left on from a real scan would
+    silently defeat Positive's own decode. Must be live, not greyed, so the user can see
+    and clear it — the old \"inert either way\" reasoning stopped being true."""
+    w = _wb_sidebar(linear_raw=True)
+    _to_mode(w, process_mode=ProcessMode.E6)
+    assert not w.linear_raw_btn.isEnabled()
+
+    _to_mode(w, positive_source=True)
+    assert w.linear_raw_btn.isEnabled()
+    assert w.linear_raw_btn.currentData() is True
+
+    _to_mode(w, positive_source=False)
+    assert not w.linear_raw_btn.isEnabled()
+
+
+def test_linear_raw_locks_for_an_rgb_scan_triplet():
+    """Every triplet exposure decodes neutral regardless of this choice (see
+    tests/test_rgbscan_white_balance.py), so it locks rather than sitting live with no effect."""
+    w = _wb_sidebar(linear_raw=True)
+    w.sync_ui()
+    assert w.linear_raw_btn.isEnabled()
+    assert w.wb_hint.isHidden()
+
+    _to_rgbscan(w, enabled=True, green_path="/x/g.arw", blue_path="/x/b.arw")
+    assert w.linear_raw_btn.isEnabled() is False
+    assert w.linear_raw_btn.currentData() is True  # the sticky value is still shown, just not editable
+    assert not w.wb_hint.isHidden()
+
+    _to_rgbscan(w, enabled=False)
+    assert w.linear_raw_btn.isEnabled()
+    assert w.wb_hint.isHidden()
+
+
+def test_the_capture_choice_reaches_the_controller():
+    """A White Balance pick keeps the frame's rig and goes through apply_scan_setup, never a roll default."""
+    w = _wb_sidebar(linear_raw=False)
+    w.sync_ui()
+    assert w.linear_raw_btn.currentData() is False
+
+    w.linear_raw_btn.setCurrentIndex(w.linear_raw_btn.findData(True))
+    w.controller.apply_scan_setup.assert_called_with("camera", "white", True)
+    w.controller.set_roll_default.assert_not_called()
+
+    w.linear_raw_btn.setCurrentIndex(w.linear_raw_btn.findData(False))
+    w.controller.apply_scan_setup.assert_called_with("camera", "white", False)
 
 
 if __name__ == "__main__":

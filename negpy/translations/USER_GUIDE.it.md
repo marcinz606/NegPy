@@ -496,7 +496,7 @@ Ogni modifica che hai fatto, la più recente in alto (le ultime 100). **Ora** in
 
 Questi riquadri contengono ciò che i fotogrammi di un rullino condividono: la pellicola, come è stata scansionata e le misurazioni del rullino. Ogni riquadro ha la coppia Fotogramma / Rullino ([§1](#fotogramma-o-rullino)). La riga sopra i riquadri elenca i riquadri che questo fotogramma modifica per conto proprio.
 
-<!-- panel:film src:60044f56 -->
+<!-- panel:film src:e10704f5 -->
 ### 10.1 Configurazione
 
 Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri e controlli compaiono.
@@ -505,12 +505,13 @@ Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri
 *   **Positivo** (solo Diapositiva): per un file che è già un positivo, come una stampa scansionata o l'esportazione di un'altra app. NegPy salta allora inversione e misurazione. Una diapositiva che non è un RAW di fotocamera, come una scansione TIFF, JPEG, JXL, DNG di scanner o Pakon, Noritsu, Coolscan o Flextight, parte come Positivo. Disattivalo per dare a una scansione sbiadita la curva tonale delle diapositive.
 *   **Diapositiva B/N** (solo Diapositiva): rende la diapositiva in bianco e nero, per pellicole invertibili B/N come la Scala. Una diapositiva a colori riceve allora il Filtro.
 *   **Codifica** (TIFF positivo): come i campioni codificano la luce. **Auto** legge il profilo ICC del file, altrimenti presuppone lineare sopra gli 8 bit e sRGB a 8 bit. **Lineare** è l'uscita lineare di uno scanner, come Nikon Scan con la gestione del colore disattivata. **2,2** è una gamma 2,2 con primari Adobe RGB. Scegli Lineare o 2,2 in base al software dello scanner.
-*   **Fotocamera / Scanner per pellicola**: con cosa hai eseguito la scansione. NegPy lo legge da ogni file (un RAW di fotocamera è una fotocamera) finché non ne scegli uno. La tua scelta vale per ogni fotogramma e imposta lo scanner della scheda Scansione.
-*   **Luce bianca / Luce a banda stretta** (non per un negativo B/N): la luce dietro il negativo. La luce bianca è un visore luminoso o un pannello LED. La banda stretta è una luce con rosso, verde e blu puri, come uno Scanlight.
+*   **Fotocamera / Scanner per pellicola**: con cosa è stato scansionato questo fotogramma, letto dal file finché non ne scegli uno. La scelta imposta anche lo scanner della scheda Scansione. Senza fotogrammi aperti, imposta la prossima scansione.
+*   **Luce bianca / Luce a banda stretta** (non per un negativo B/N): la luce dietro il negativo, come un visore luminoso (bianca) o uno Scanlight (banda stretta). La scelta vale anche come luce per i nuovi file.
+*   **Bilanciamento del bianco** (fotocamera): **Bil. bianco fotocamera** usa il bilanciamento del bianco della fotocamera. **RAW lineare** decodifica in modo neutro, per la luce a banda stretta. Fotocamera e Luce lo impostano.
 
-Le scelte di scansione sono un'unica impostazione per tutta l'app. L'elenco sotto di esse mostra che cosa NegPy ha letto dal file e quale supporto di stampa viene usato.
+Ogni fotogramma conserva le proprie scelte, quindi un rullino può mescolare fotogrammi da fotocamera e da scanner per pellicola. Una scelta cambia i fotogrammi selezionati e mantiene un supporto di stampa che hai scelto tu. Una Scansione o un'acquisizione imposta ogni nuovo fotogramma. L'elenco sotto le scelte mostra che cosa NegPy ha letto e il supporto di stampa.
 
-Una fotocamera mostra i riquadri Decodifica RAW e Ottica. Una fotocamera con luce a banda stretta mostra anche Tricromia e Calibrazione. Una modifica aggiorna ogni fotogramma aperto (Ctrl+Z la annulla fotogramma per fotogramma), ma un supporto di stampa che hai scelto tu resta. Una Scansione con fotocamera imposta la decodifica e il supporto di stampa di ogni fotogramma in base alla propria luce.
+Una fotocamera mostra Decodifica RAW e Ottica. Con luce a banda stretta mostra anche Tricromia e Calibrazione.
 
 <!-- panel:baseline src:6773897f -->
 ### 10.2 Analisi del rullino
@@ -560,12 +561,11 @@ Il gruppo Rullino alla fine del riquadro agisce su ogni fotogramma del rullino:
 *   **Stima rullino**: legge ogni diapositiva del rullino, o quelle selezionate, e dà a ogni fotogramma le stesse Persistenze e lo stesso Ripristina intervallo. Le diapositive che si leggono in modo diverso, come con luce interna, restano fuori dalla lettura ma ricevono comunque il risultato. Ogni fotogramma mantiene il proprio Incrocio.
 *   **Condividi incrocio**: misura l'incrocio su questo fotogramma e lo dà a ogni fotogramma, con l'intensità di questo fotogramma. Usa un fotogramma con grigi netti nelle zone chiare e scure, come una strada e vestiti bianchi. Il suggerimento del rullino può proporne uno.
 
-<!-- panel:demosaic src:5627a0ef -->
+<!-- panel:demosaic src:7afe2974 -->
 ### 10.5 Decodifica RAW
 
 Come un file RAW di fotocamera viene trasformato in pixel. Compare per una fotocamera.
 
-*   **Bil. bianco fotocamera / RAW lineare**: Bil. bianco fotocamera usa il bilanciamento del bianco della fotocamera. RAW lineare decodifica in modo neutro, per la luce a banda stretta. Configurazione lo imposta per te.
 *   **Anteprima** / **Esportazione**: il metodo di demosaicizzazione, che ricostruisce i colori che ogni pixel del sensore non vede. **Auto** è veloce a schermo e usa **AHD** per l'esportazione. **VNG** è morbido e **PPG** veloce. **DCB** e **DHT** conservano più dettaglio fine ma possono trasformare la grana in motivi. **AAHD** ammorbidisce i contorni. Sono elencati solo i metodi presenti nella tua versione di LibRaw.
 *   **Recupero** (diapositive): ricostruisce le alte luci bruciate in un RAW di fotocamera. **Miscela** è adatto a sole e cielo. **Ricostruisci** è più forte ma può sbagliare il colore. Un nuovo fotogramma da scanner per pellicola parte con Recupero disattivato. Sotto Recupero compare un avviso quando il fotogramma ha alte luci tosate, che possono diventare rosa.
 

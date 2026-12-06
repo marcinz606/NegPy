@@ -7,12 +7,18 @@ import threading
 from dataclasses import dataclass, field, fields, replace
 from enum import Enum, auto
 from contextlib import contextmanager
-from typing import Any, Callable, Collection, Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Collection, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, Qt, pyqtSignal
 
-from negpy.desktop.settings_catalog import BW_UNUSED_LAB_FIELDS, GLOBAL_TIER_SECTIONS, ROLL_CARD_LABELS, apply_selected_fields
+from negpy.desktop.settings_catalog import (
+    BW_UNUSED_LAB_FIELDS,
+    GLOBAL_TIER_SECTIONS,
+    ROLL_CARD_LABELS,
+    WHITE_BALANCE_ROW_ID,
+    apply_selected_fields,
+)
 from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN
 from negpy.services.capture.presets import PresetStore
 from negpy.desktop.sticky import (
@@ -41,7 +47,6 @@ from negpy.features.process.models import (
     ProcessMode,
     invalidate_local_bounds,
     mode_aware_exposure_reset,
-    scan_setup_rig,
     scan_setup_values,
     with_process_mode,
 )
@@ -57,6 +62,7 @@ from negpy.kernel.system.config import APP_CONFIG, DEFAULT_WORKSPACE_CONFIG
 from negpy.kernel.system.text import count_of
 from negpy.services.assets.capture_modes import BLEND, SINGLE, capture_modes
 from negpy.services.assets.composites import remember_composites
+from negpy.services.assets import scan_setup as scan_setups
 from negpy.services.assets.triplets import remember_triplets, triplet_record
 from negpy.services.assets.flatfield import FlatFieldProfiles
 from negpy.services.assets import rolls
@@ -1084,6 +1090,9 @@ class DesktopSessionManager(QObject):
 
         # Set by carried_crop_kept: a save inside keeps the carried crop as it was.
         self._keep_carried_crop = False
+        # Stored Setup records by base hash, and those a capture or scan names for a path not yet hashed.
+        self._scan_setups: dict[str, scan_setups.ScanSetup] = {}
+        self.pending_scan_setups: dict[str, scan_setups.ScanSetup] = {}
         migrate_legacy(self.repo)
         migrate_legacy_export_destination(self.repo)
         migrate_auto_crop_sticky_row(self.repo)
@@ -1368,7 +1377,9 @@ class DesktopSessionManager(QObject):
         self.repo.save_global_setting("linear_format", self.state.linear_format)
         self.repo.save_global_setting("linear_jxl_effort", self.state.linear_jxl_effort)
 
-    def _apply_sticky_settings(self, config: WorkspaceConfig, only_global: bool = False, path: str = "") -> WorkspaceConfig:
+    def _apply_sticky_settings(
+        self, config: WorkspaceConfig, only_global: bool = False, path: str = "", asset: Optional[dict] = None
+    ) -> WorkspaceConfig:
         """
         Overlays globally persisted settings onto the config.
 
@@ -1382,7 +1393,7 @@ class DesktopSessionManager(QObject):
 
         The carries below are hard-coded because they are not plain config-value copies:
         the last chosen flat-field profile, the Kelvin roll-locks, the export fields with no
-        catalog row, and the scan-setup preferences. They apply regardless of
+        catalog row, the demosaic preferences and *asset*'s Setup. They apply regardless of
         `sticky_settings_enabled`, which only gates the catalog-row overlay above.
 
         A film scanner *path* (film_scanner_file) takes no _CAMERA_ONLY_FIELDS and no last chosen profile.
@@ -1408,7 +1419,7 @@ class DesktopSessionManager(QObject):
         ff_id = active_ff if active_ff and FlatFieldProfiles.get(active_ff) is not None else ""
         camera_rows = [r for r in rows if _CAMERA_ONLY_FIELDS.intersection(r.fields)]
         # Telling a Coolscan NEF from a camera NEF opens the file, so ask only when a camera setting would carry.
-        if (ff_id or camera_rows) and self.film_scanner_file(path):
+        if (ff_id or camera_rows) and self.film_scanner_file(path, asset):
             ff_id = ""
             rows = [r for r in rows if r not in camera_rows]
         config = self._with_known_flatfield_profile(config, ff_id)
@@ -1448,7 +1459,7 @@ class DesktopSessionManager(QObject):
         else:
             config = replace(config, flatfield=replace(config.flatfield, profile_id=ff_id, apply=bool(ff_id)))
 
-        return self._with_scan_setup(config)
+        return self._with_scan_setup(config, asset)
 
     @staticmethod
     def _with_known_flatfield_profile(config: WorkspaceConfig, fallback_id: str) -> WorkspaceConfig:
@@ -1471,16 +1482,74 @@ class DesktopSessionManager(QObject):
         size = int(round(min(HEAL_SIZE_MAX, max(HEAL_SIZE_MIN, size))))
         return replace(config, retouch=replace(config.retouch, manual_dust_size=size))
 
-    def _with_scan_setup(self, config: WorkspaceConfig) -> WorkspaceConfig:
-        """Overlay the scan-setup preferences (ALWAYS_STICKY_PROCESS): they describe the
-        rig, so a fresh file and a reset both take them."""
+    def _with_scan_setup(self, config: WorkspaceConfig, asset: Optional[dict] = None) -> WorkspaceConfig:
+        """Overlay the demosaic preferences (ALWAYS_STICKY_PROCESS) and *asset*'s Setup, a camera
+        under the default light with no asset: they describe the rig, so a fresh file and a reset both take them."""
         new_process = config.process
         for legacy_key, attr in ALWAYS_STICKY_PROCESS:
             val = self.repo.get_global_setting(legacy_key)
             if val is not None:
-                # No cast: the store round-trips JSON, and these rows are not all booleans.
+                # No cast: the store round-trips JSON.
                 new_process = replace(new_process, **{attr: val})
-        return replace(config, process=new_process)
+        setup = (
+            self.scan_setup_for(asset)
+            if asset
+            else scan_setups.rig(scan_setups.CAMERA, scan_setups.default_light(self.repo), scan_setups.ORIGIN_FILE)
+        )
+        return scan_setups.with_setup(replace(config, process=new_process), setup)
+
+    def scan_setup_for(self, asset: dict) -> "scan_setups.ScanSetup":
+        """*asset*'s Setup: its stored record, the record a capture or scan named for its path, else
+        read from the file and its saved edit (scan_setups.inferred). Reading stores nothing."""
+        key = scan_setups.setup_key(asset.get("hash") or "")
+        if key and key not in self._scan_setups:
+            self._scan_setups.update(scan_setups.load(self.repo, [key]))
+        if key in self._scan_setups:
+            return self._scan_setups[key]
+        pending = self.pending_scan_setups.get(os.path.normcase(os.path.abspath(asset.get("path") or "")))
+        if pending is not None:
+            return pending
+        saved = self.repo.load_file_settings(asset["hash"]) if asset.get("hash") else None
+        saved = saved if isinstance(saved, WorkspaceConfig) else None
+        setup = scan_setups.inferred(scan_setups.capture_of(asset), saved, scan_setups.default_light(self.repo))
+        if saved is None and (kept := self.repo.get_global_setting(scan_setups.ROLL_WHITE_BALANCE_KEY)) and isinstance(kept, dict):
+            roll_id = rolls.frame_roll(self.repo, self.state.active_roll_id, asset)
+            if roll_id in kept:
+                setup = replace(setup, linear_raw=bool(kept[roll_id]))
+        return setup
+
+    def current_scan_setup(self) -> Optional["scan_setups.ScanSetup"]:
+        """The open frame's Setup; None with no frame open."""
+        file_hash = self.state.current_file_hash
+        if not file_hash:
+            return None
+        asset = next((a for a in self.state.uploaded_files if a.get("hash") == file_hash), None)
+        return self.scan_setup_for(asset or {"hash": file_hash, "path": self.state.current_file_path or ""})
+
+    def store_scan_setups(self, assets: Sequence[dict]) -> None:
+        """Store a Setup for each of *assets* that has none, in one transaction, so a later change
+        of the default light leaves it as it is."""
+        keys = {scan_setups.setup_key(a["hash"]): a for a in assets if a.get("hash")}
+        missing = [k for k in keys if k not in self._scan_setups]
+        if missing:
+            self._scan_setups.update(scan_setups.load(self.repo, missing))
+        records = {k: (self.scan_setup_for(a), a.get("path") or "") for k, a in keys.items() if k not in self._scan_setups}
+        if not records:
+            return
+        scan_setups.save(self.repo, records)
+        self._scan_setups.update({k: setup for k, (setup, _path) in records.items()})
+        for a in keys.values():
+            self.pending_scan_setups.pop(os.path.normcase(os.path.abspath(a.get("path") or "")), None)
+
+    def forget_scan_setups(self) -> None:
+        """Drop the cached records, after the store was cleared."""
+        self._scan_setups.clear()
+
+    def set_scan_setup(self, assets: Sequence[dict], setup: "scan_setups.ScanSetup") -> None:
+        """Store *setup* for each of *assets*."""
+        records = {scan_setups.setup_key(a["hash"]): (setup, a.get("path") or "") for a in assets if a.get("hash")}
+        scan_setups.save(self.repo, records)
+        self._scan_setups.update({k: setup for k in records})
 
     @contextmanager
     def carried_crop_kept(self) -> Iterator[None]:
@@ -1527,7 +1596,6 @@ class DesktopSessionManager(QObject):
             {
                 STICKY_CONFIG_KEY: snapshot,
                 "last_export_config": asdict(config.export),
-                "last_linear_raw": config.process.linear_raw,
                 "last_demosaic_preview": str(config.process.demosaic_preview),
                 "last_demosaic_export": str(config.process.demosaic_export),
                 BRUSH_SIZE_KEY: int(config.retouch.manual_dust_size),
@@ -1622,15 +1690,21 @@ class DesktopSessionManager(QObject):
         # Not a bare WorkspaceConfig(): only this config holds the shipped autocrop fields, and the
         # print/transfer curves are an identity at it (transfer_grade_ref, test_transparency_transfer.py).
         config = self._overlay_roll_defaults(
-            self._apply_sticky_settings(DEFAULT_WORKSPACE_CONFIG, only_global=False, path=asset["path"]), asset, fresh=True
+            self._apply_sticky_settings(DEFAULT_WORKSPACE_CONFIG, only_global=False, path=asset["path"], asset=asset), asset, fresh=True
         )
         config = self._asset_defaults(config, asset)
         return config if self._roll_sets_positive(asset) else with_scanner_positive_default(config, asset["path"])
 
-    def film_scanner_file(self, path: str) -> bool:
-        """The Scanning Setup says Film Scanner, or *path* is not a camera RAW. A pick of Camera
-        does not cover a TIFF, because the Scan tab's source can differ from the Setup card."""
-        return scan_setup_rig(self.repo.get_global_setting("scan_setup"))[0] == "scanner" or is_scanned_positive_source(path)
+    def film_scanner_file(self, path: str, asset: Optional[dict] = None) -> bool:
+        """*path* is not a camera RAW, or its frame's Setup (*asset*, else the loaded frame at *path*)
+        says Film Scanner. A pick of Camera does not cover a TIFF: camera-only settings act only on a RAW decode."""
+        if not path:
+            return False
+        if is_scanned_positive_source(path):
+            return True
+        if asset is None:
+            asset = next((a for a in self.state.uploaded_files if a.get("path") == path), None)
+        return asset is not None and self.scan_setup_for(asset).capture == scan_setups.SCANNER
 
     def _roll_sets_positive(self, asset: dict) -> bool:
         """The frame's roll holds a Positive value on its Film card, which beats the scanner default."""
@@ -1892,6 +1966,15 @@ class DesktopSessionManager(QObject):
             src_source = source_config.process.baseline_source if rides else f"frame:{os.path.basename(self.state.current_file_path or '')}"
 
         target_indices = self._scope_indices(scope)
+        self._paste_white_balance(
+            source_config,
+            rows,
+            [
+                self.state.uploaded_files[i]
+                for i in target_indices
+                if i != self.state.selected_file_idx and 0 <= i < len(self.state.uploaded_files)
+            ],
+        )
 
         count = 0
         changed_hashes: list[str] = []
@@ -2552,9 +2635,9 @@ class DesktopSessionManager(QObject):
 
     def _reset_frame(self, asset: dict) -> WorkspaceConfig:
         """Unlock *asset*'s roll cards and return what a reset writes: what a fresh frame
-        in its roll gets, less the sticky look. DEFAULT_WORKSPACE_CONFIG, the scan-setup
-        preferences, the roll's defaults, then what the asset itself is."""
-        config = self._with_brush_size(self._with_scan_setup(DEFAULT_WORKSPACE_CONFIG))
+        in its roll gets, less the sticky look. DEFAULT_WORKSPACE_CONFIG, the demosaic
+        preferences and the frame's Setup, the roll's defaults, then what the asset itself is."""
+        config = self._with_brush_size(self._with_scan_setup(DEFAULT_WORKSPACE_CONFIG, asset if asset.get("hash") else None))
         if asset.get("hash"):
             roll_id = rolls.frame_roll(self.repo, self.state.active_roll_id, asset)
             if roll_id is not None:
@@ -2689,10 +2772,12 @@ class DesktopSessionManager(QObject):
                 ),
             )
 
-        if not self.selection_is_open_frame() and self._scope_indices("selection"):
+        if not self.selection_is_open_frame() and (indices := self._scope_indices("selection")):
+            self._paste_white_balance(clip, rows, [self.state.uploaded_files[i] for i in indices])
             self.apply_preset_fields(clip, rows, "selection", finish=with_bounds if bounds else None, label=tr("Pasted"))
             self.state_changed.emit()
             return
+        self._paste_white_balance(clip, rows, [a for a in self.state.uploaded_files if a.get("hash") == self.state.current_file_hash])
         before = self.state.config
         merged = apply_selected_fields(clip, before, rows)
         if bounds:
@@ -2700,6 +2785,43 @@ class DesktopSessionManager(QObject):
         self.update_config(merged, persist=True)
         self.relock_diverged_cards(before)
         self.settings_pasted.emit()
+
+    def _paste_white_balance(self, clip: WorkspaceConfig, rows: list, assets: list) -> None:
+        """A pasted White Balance becomes each target scan's own, so its Setup card shows it. The other
+        loaded frames of those scans (a half, a fork) decode by it too; the paste itself writes *assets*."""
+        if not any(r.id == WHITE_BALANCE_ROW_ID for r in rows):
+            return
+        linear_raw = clip.process.linear_raw
+        keys: set[str] = set()
+        for asset in assets:
+            own = self.scan_setup_for(asset)
+            if own.linear_raw != linear_raw:
+                self.set_scan_setup([asset], replace(own, linear_raw=linear_raw, origin=scan_setups.ORIGIN_PICKED))
+                keys.add(scan_setups.setup_key(asset["hash"]))
+        pasted = {a.get("hash") for a in assets}
+
+        def decoded(config: WorkspaceConfig) -> WorkspaceConfig:
+            # The bounds were measured on the other decode.
+            return replace(config, process=replace(config.process, linear_raw=linear_raw, **invalidate_local_bounds(config.process)))
+
+        changed: list[str] = []
+        for sibling in self.state.uploaded_files:
+            file_hash = sibling.get("hash") or ""
+            if file_hash in pasted or scan_setups.setup_key(file_hash) not in keys:
+                continue
+            if file_hash == self.state.current_file_hash:
+                if self.state.config.process.linear_raw != linear_raw:
+                    self.update_config(decoded(self.state.config), persist=True)
+                continue
+            saved = self.repo.load_file_settings(file_hash)
+            if not isinstance(saved, WorkspaceConfig) or saved.process.linear_raw == linear_raw:
+                continue
+            updated = decoded(saved)
+            self.push_external_history(file_hash, saved, updated)
+            self.repo.save_file_settings(file_hash, updated, file_path=sibling["path"])
+            changed.append(file_hash)
+        if changed:
+            self.frames_edited_offscreen.emit(changed)
 
     def persist_hidden_masks(self) -> None:
         """Writes the per-file mask hide-state through to settings so it survives restarts.

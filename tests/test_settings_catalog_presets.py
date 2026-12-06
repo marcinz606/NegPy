@@ -97,15 +97,24 @@ def test_highlight_recovery_shows_the_card_choice(level, label):
     assert _format(_row("Highlight Recovery"), (level,)) == label
 
 
-def test_pasting_raw_decode_carries_its_values_and_remeters_on_white_balance():
+def test_pasting_raw_decode_carries_its_values_and_leaves_white_balance():
     base = WorkspaceConfig()
     src = replace(
         base,
         process=replace(base.process, linear_raw=True, demosaic_export=DemosaicMode.DCB, highlight_reconstruction=2),
     )
+    out = apply_selected_fields(src, base, roll_card_rows("demosaic"))
+    assert (out.process.linear_raw, out.process.demosaic_export, out.process.highlight_reconstruction) == (False, DemosaicMode.DCB, 2)
+
+
+def test_pasting_white_balance_carries_it_and_remeters():
+    from negpy.desktop.settings_catalog import WHITE_BALANCE_ROW_ID, rows_by_id
+
+    base = WorkspaceConfig()
+    src = replace(base, process=replace(base.process, linear_raw=True))
     target = replace(base, process=replace(base.process, local_floors=(0.1, 0.1, 0.1), local_ceils=(0.9, 0.9, 0.9)))
-    out = apply_selected_fields(src, target, roll_card_rows("demosaic"))
-    assert (out.process.linear_raw, out.process.demosaic_export, out.process.highlight_reconstruction) == (True, DemosaicMode.DCB, 2)
+    out = apply_selected_fields(src, target, [rows_by_id()[WHITE_BALANCE_ROW_ID]])
+    assert out.process.linear_raw is True
     assert not out.process.is_local_initialized
 
 

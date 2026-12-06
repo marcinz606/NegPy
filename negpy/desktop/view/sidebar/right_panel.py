@@ -531,6 +531,9 @@ class RightPanel(QWidget):
 
     def _on_scan_source_changed(self, _index: int) -> None:
         self.controller.session.repo.save_global_setting("scan_source", self.scan_source_btn.currentData())
+        if not self.controller.state.current_file_hash:
+            # With no frame open, the Setup card and the cards it decides describe the next scan.
+            self.controller.config_updated.emit()
         self._sync_scan_cards()
         if self._active_group == self._scan_group_index:
             self._active_scan_sidebar().on_activated()

@@ -32,6 +32,7 @@ from negpy.services.assets.migrations.roll_fields import (
     migrate_new_roll_field_locks,
     migrate_drop_section_pushes,
 )
+from negpy.services.assets.migrations.white_balance_setup import migrate_white_balance_to_setup
 from negpy.kernel.system.config import APP_CONFIG, BASE_USER_DIR
 from negpy.kernel.system.logging import get_logger, setup_logging
 from negpy.kernel.system.override import apply as apply_override
@@ -315,6 +316,7 @@ def main() -> None:
         migrate_baseline_card_split(repo)
         migrate_drop_section_pushes(repo)
         migrate_linear_raw_card_split(repo)
+        migrate_white_balance_to_setup(repo)
         migrate_new_roll_field_locks(repo)
         migrate_cast_removal_to_frames(repo)
         migrate_auto_crop_roll_locks(repo)

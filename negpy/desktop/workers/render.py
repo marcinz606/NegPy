@@ -37,6 +37,7 @@ from negpy.features.process.path import positive_decode
 from negpy.features.process.models import DemosaicMode
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import unsupported_raw_reason
+from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.stitch.models import StitchConfig, stitch_active
 from negpy.features.geometry.models import squares_on_arm
@@ -838,6 +839,19 @@ def _without_parts(assets: list, parts: set) -> list:
     return [a for a in assets if a["path"] not in parts] if parts else assets
 
 
+def _hash_and_source_kind(path: str) -> tuple[str, str, Optional[bool]]:
+    """The file's hashes and whether it is a scanner's file, read here because a Coolscan NEF or a
+    DNG is told apart by opening it. None when that read fails: the Setup then reads it on use."""
+    from negpy.kernel.image.logic import file_hashes
+
+    f_hash, legacy = file_hashes(path)
+    try:
+        scanner = is_scanned_positive_source(path)
+    except Exception:
+        scanner = None
+    return f_hash, legacy, scanner
+
+
 class AssetDiscoveryWorker(QObject):
     """
     Background worker for file system crawling and hashing.
@@ -901,7 +915,6 @@ class AssetDiscoveryWorker(QObject):
         import os
 
         from negpy.infrastructure.loaders.constants import is_hidden_path, is_ir_sidecar_path
-        from negpy.kernel.image.logic import file_hashes
         from negpy.services.assets.migrations.hash import blank_ambiguous_legacy_hashes
 
         discovered_paths = []
@@ -934,12 +947,12 @@ class AssetDiscoveryWorker(QObject):
         discovered_paths = [p for p in discovered_paths if not is_ir_sidecar_path(p)]
 
         valid_assets = []
-        digests = self._map_files(discovered_paths, file_hashes, os.path.basename, _HASH_WORKERS)
+        digests = self._map_files(discovered_paths, _hash_and_source_kind, os.path.basename, _HASH_WORKERS)
 
         for path, digest in zip(discovered_paths, digests):
             if digest is None:
                 continue
-            f_hash, legacy = digest
+            f_hash, legacy, scanner_source = digest
             if f_hash.startswith("err_"):
                 continue
             # Stamped once here so sorting and date search never stat per row.
@@ -947,7 +960,16 @@ class AssetDiscoveryWorker(QObject):
                 mtime = os.path.getmtime(path)
             except OSError:
                 continue  # Removed or renamed since it was hashed.
-            valid_assets.append({"name": os.path.basename(path), "path": path, "hash": f_hash, "legacy_hash": legacy, "mtime": mtime})
+            valid_assets.append(
+                {
+                    "name": os.path.basename(path),
+                    "path": path,
+                    "hash": f_hash,
+                    "legacy_hash": legacy,
+                    "mtime": mtime,
+                    "scanner_source": scanner_source,
+                }
+            )
 
         blank_ambiguous_legacy_hashes(valid_assets)
 

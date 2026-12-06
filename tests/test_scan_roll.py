@@ -5,6 +5,8 @@ from negpy.desktop.controller import AppController
 from negpy.desktop.session import AppState
 from negpy.services.assets.rolls import folder_roll_id_for_path, recognize_folder, roll_defaults, roll_for_id, saved_rolls
 
+from negpy.services.assets import scan_setup as scan_setups
+
 
 def _controller(as_roll=False, capture_req=None):
     store: dict = {}
@@ -22,6 +24,9 @@ def _controller(as_roll=False, capture_req=None):
     c._set_roll_sensor_profile = MethodType(AppController._set_roll_sensor_profile, c)
     c._set_roll_cards = MethodType(AppController._set_roll_cards, c)
     c._card_values = AppController._card_values
+    c.session.pending_scan_setups = {}
+    c._name_scan_setups = MethodType(AppController._name_scan_setups, c)
+    c._scanner_setup = MethodType(AppController._scanner_setup, c)
     c._RGB_SCAN_MODE_BY_ROLL_KEY = AppController._RGB_SCAN_MODE_BY_ROLL_KEY
     c._store = store
     return c
@@ -203,7 +208,9 @@ def test_single_capture_gives_its_roll_the_presets_sensor_profile(monkeypatch):
 
     defaults = roll_defaults(c.session.repo, folder_roll_id_for_path(c.session.repo, "/hot/R1"))
     assert defaults["sensor_profile"] == "Portra" and tuple(defaults["sensor_matrix"]) == tuple(_UNMIX)
-    assert defaults["linear_raw"] is True  # the unmix is blocked without it
+    # The unmix needs Linear RAW, which the frame's narrowband camera Setup gives it.
+    assert "linear_raw" not in defaults
+    assert list(c.session.pending_scan_setups.values()) == [scan_setups.rig("camera", "narrowband", scan_setups.ORIGIN_CAPTURE)]
     pending = next(iter(c._pending_capture_imports.values()))
     assert pending.sensor_profile == "Portra" and pending.sensor_matrix == tuple(_UNMIX)
 
@@ -235,6 +242,25 @@ def test_a_blend_capture_gives_its_roll_the_blend_sensor_profile_and_no_triplet(
 
     roll_id = folder_roll_id_for_path(c.session.repo, "/hot/R1")
     defaults = roll_defaults(c.session.repo, roll_id)
-    assert defaults["sensor_profile"] == "Rig" and defaults["linear_raw"] is True
+    assert defaults["sensor_profile"] == "Rig" and "linear_raw" not in defaults
+    assert list(c.session.pending_scan_setups.values()) == [scan_setups.rig("camera", "narrowband", scan_setups.ORIGIN_CAPTURE)]
     assert c._store["rgbscan_mode_by_roll"] == {roll_id: False}
     assert c.request_asset_discovery.call_args.kwargs["restore_triplets"] is None
+
+
+def test_a_film_scanner_scan_holds_its_setup_for_discovery():
+    c = _controller()
+    c._store["scan_setup"] = {"light": "narrowband"}
+
+    AppController._on_scan_frame_done(c, 1, "/out/Roll001/a.tif")
+
+    assert list(c.session.pending_scan_setups.values()) == [scan_setups.rig("scanner", "narrowband", scan_setups.ORIGIN_SCAN)]
+
+
+def test_a_white_light_capture_holds_a_white_camera_setup():
+    req = SimpleNamespace(white_mode=False, rgb_mode=False, white_process_mode="auto", roll_name="R1", frame_number=1, as_roll=True)
+    c = _controller(capture_req=req)
+
+    AppController._on_capture_finished(c, ["/hot/R1/R1_Frame001.ARW"])
+
+    assert list(c.session.pending_scan_setups.values()) == [scan_setups.rig("camera", "white", scan_setups.ORIGIN_CAPTURE)]
