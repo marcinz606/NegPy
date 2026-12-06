@@ -218,6 +218,34 @@ class TestMigration(_WithRepo):
         self.assertTrue(session.config_for_asset(raw).process.linear_raw)
         self.assertFalse(session.scan_setup_for(edited).linear_raw)
 
+    def test_a_run_that_stops_part_way_keeps_the_values_and_runs_again(self):
+        from unittest.mock import patch
+
+        first = self._roll({}, [])
+        second = self._roll({}, [])
+        store = rolls._read(self.repo)
+        store[first]["defaults"] = {"linear_raw": True}
+        store[second]["defaults"] = {"linear_raw": False}
+        rolls._write(self.repo, store)
+        real = rolls.restore_roll_fields
+        calls = []
+
+        def fails_on_the_second(repo, roll_id, fields):
+            calls.append(roll_id)
+            if len(calls) == 2:
+                raise RuntimeError("disk full")
+            return real(repo, roll_id, fields)
+
+        with patch.object(rolls, "restore_roll_fields", fails_on_the_second):
+            migrate_white_balance_to_setup(self.repo)
+        self.assertEqual(self.repo.get_global_setting(scan_setups.ROLL_WHITE_BALANCE_KEY), {first: True, second: False})
+        self.assertFalse(self.repo.get_global_setting("white_balance_to_setup_v1"))
+
+        migrate_white_balance_to_setup(self.repo)
+        self.assertEqual(self.repo.get_global_setting(scan_setups.ROLL_WHITE_BALANCE_KEY), {first: True, second: False})
+        self.assertNotIn("linear_raw", rolls._read(self.repo)[second]["defaults"])
+        self.assertTrue(self.repo.get_global_setting("white_balance_to_setup_v1"))
+
     def test_runs_once(self):
         migrate_white_balance_to_setup(self.repo)
         self.repo.save_global_setting("scan_setup", {"capture": "camera", "light": "white"})

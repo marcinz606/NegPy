@@ -9458,9 +9458,17 @@ class AppController(QObject):
         elif self.session.repo.load_file_settings(f["hash"]) is not None:
             params = self.session.config_for_asset(f)
         else:
-            params = self.state.config
+            params = self._with_frame_setup(self.state.config, f)
         params = self._with_sibling_crosstalk(params, f)
         return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(params, f), f), f)
+
+    def _with_frame_setup(self, params: WorkspaceConfig, f: dict) -> WorkspaceConfig:
+        """*params* decoding and printing by *f*'s own Setup, which can differ from the open frame's."""
+        rigged = scan_setups.with_setup(params, self.session.scan_setup_for(f))
+        if rigged.process.linear_raw != params.process.linear_raw:
+            # The bounds were measured on the other decode.
+            rigged = replace(rigged, process=replace(rigged.process, **invalidate_local_bounds(params.process)))
+        return rigged
 
     def _with_sibling_crosstalk(self, params: WorkspaceConfig, f: dict) -> WorkspaceConfig:
         """A default half takes its sibling's crosstalk: the calibration belongs to the scanner-film pair."""

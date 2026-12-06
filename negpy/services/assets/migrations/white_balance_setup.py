@@ -4,7 +4,7 @@ Drops the roll value and keeps it per roll (scan_setup.ROLL_WHITE_BALANCE_KEY) f
 frames with no edit, which have no Setup yet. Then unlocks Raw Decode on each frame whose lock held only a White Balance
 of its own: the card's other fields agree with the roll, or the roll holds none. A saved edit keeps
 its White Balance, which its Setup reads. Also drops the global settings the app-wide Setup kept.
-Runs once (a done flag) and never raises into app startup.
+Runs until it completes (a done flag) and never raises into app startup.
 """
 
 from negpy.kernel.system.logging import get_logger
@@ -37,22 +37,26 @@ def migrate_white_balance_to_setup(repo) -> None:
     if repo.get_global_setting(_DONE_FLAG):
         return
     try:
-        kept: dict[str, bool] = {}
-        for roll_id, entry in rolls.saved_rolls(repo).items():
-            if _FIELD in (entry.get("defaults") or {}):
-                kept[roll_id] = bool(entry["defaults"][_FIELD])
+        saved = rolls.saved_rolls(repo)
+        # Kept before any roll loses its value, so a run that stops part way loses nothing.
+        kept = {roll_id: bool(entry["defaults"][_FIELD]) for roll_id, entry in saved.items() if _FIELD in (entry.get("defaults") or {})}
+        if kept:
+            earlier = repo.get_global_setting(ROLL_WHITE_BALANCE_KEY)
+            repo.save_global_setting(ROLL_WHITE_BALANCE_KEY, {**(earlier if isinstance(earlier, dict) else {}), **kept})
+        for roll_id, entry in saved.items():
+            if roll_id in kept:
                 rolls.restore_roll_fields(repo, roll_id, {_FIELD: rolls._ABSENT})
             defaults = rolls.roll_defaults(repo, roll_id)
             for file_hash, cards in (entry.get("frame_overrides") or {}).items():
                 if _CARD in cards and _only_white_balance(repo, roll_id, file_hash, defaults):
                     rolls.set_frame_override(repo, roll_id, file_hash, _CARD, False)
-        if kept:
-            repo.save_global_setting(ROLL_WHITE_BALANCE_KEY, kept)
         setup = repo.get_global_setting("scan_setup")
         if isinstance(setup, dict) and "capture" in setup:
             repo.save_global_setting("scan_setup", {k: v for k, v in setup.items() if k != "capture"})
         if repo.get_global_setting("last_linear_raw") is not None:
             repo.save_global_setting("last_linear_raw", None)
     except Exception:
-        logger.exception("White Balance move to the Setup failed; continuing without it")
+        # No done flag: every step is safe to repeat, so the next start finishes the move.
+        logger.exception("White Balance move to the Setup failed; the next start tries again")
+        return
     repo.save_global_setting(_DONE_FLAG, True)
