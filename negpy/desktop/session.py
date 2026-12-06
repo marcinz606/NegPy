@@ -55,6 +55,7 @@ from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.kernel.system.config import APP_CONFIG, DEFAULT_WORKSPACE_CONFIG
 from negpy.kernel.system.text import count_of
+from negpy.services.assets.capture_facts import capture_facts
 from negpy.services.assets.capture_modes import BLEND, SINGLE, capture_modes
 from negpy.services.assets.composites import remember_composites
 from negpy.services.assets.triplets import remember_triplets, triplet_record
@@ -1625,7 +1626,21 @@ class DesktopSessionManager(QObject):
             self._apply_sticky_settings(DEFAULT_WORKSPACE_CONFIG, only_global=False, path=asset["path"]), asset, fresh=True
         )
         config = self._asset_defaults(config, asset)
+        config = self._with_capture_facts(config, asset["path"])
         return config if self._roll_sets_positive(asset) else with_scanner_positive_default(config, asset["path"])
+
+    def _with_capture_facts(self, config: WorkspaceConfig, path: str) -> WorkspaceConfig:
+        """A fresh frame's scanned roll name and frame number. A saved edit already holds its own."""
+        roll, frame = capture_facts(self.repo, path)
+        if not roll and frame is None:
+            return config
+        meta = config.metadata
+        return replace(
+            config,
+            metadata=replace(
+                meta, capture_roll=roll or meta.capture_roll, capture_frame=frame if frame is not None else meta.capture_frame
+            ),
+        )
 
     def film_scanner_file(self, path: str) -> bool:
         """The Scanning Setup says Film Scanner, or *path* is not a camera RAW. A pick of Camera
@@ -2560,7 +2575,8 @@ class DesktopSessionManager(QObject):
             if roll_id is not None:
                 rolls.clear_frame_overrides(self.repo, roll_id, unforked_hash(asset["hash"]))
             config = self._overlay_roll_defaults(config, asset, fresh=True)
-        return self._mode_aware_reset_defaults(self._asset_defaults(config, asset))
+        config = self._with_capture_facts(self._asset_defaults(config, asset), asset.get("path") or "")
+        return self._mode_aware_reset_defaults(config)
 
     @staticmethod
     def _mode_aware_reset_defaults(config: WorkspaceConfig) -> WorkspaceConfig:

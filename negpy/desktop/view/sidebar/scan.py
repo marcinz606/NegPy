@@ -1469,6 +1469,7 @@ class ScanSidebar(QWidget):
             self.status_strip.set_message(tr('Roll name must be a single safe name (not "." or "..", and no path separators).'))
             return
         as_roll = self.output.as_roll()
+        roll_name = self.output.roll_name() or ""
 
         from negpy.desktop.workers.scan_worker import BatchRequest, ScanRequest
         from negpy.infrastructure.scanners.params import ScanParams
@@ -1542,6 +1543,7 @@ class ScanSidebar(QWidget):
                         frame_offsets=self._settings.frame_offsets,
                         eject_when_done=self._settings.eject_after_batch,
                         as_roll=as_roll,
+                        roll_name=roll_name,
                     )
                 )
             else:
@@ -1553,6 +1555,7 @@ class ScanSidebar(QWidget):
                         filename_pattern=pattern,
                         output_format=fmt,
                         as_roll=as_roll,
+                        roll_name=roll_name,
                     )
                 )
         except RuntimeError as e:
