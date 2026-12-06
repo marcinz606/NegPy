@@ -692,6 +692,7 @@
   "Could not set film_type={value!r}: {value1}": "film_type={value!r} konnte nicht gesetzt werden: {value1}",
   "Could not set frame offset (subframe)={value}: {value1}": "Bildversatz (subframe)={value} konnte nicht gesetzt werden: {value1}",
   "Could not set frame={value}: {value1}": "frame={value} konnte nicht gesetzt werden: {value1}",
+  "Could not set samples={value}: {value1}": "samples={value} konnte nicht gesetzt werden: {value1}",
   "Could not set scan-exposure-time={value}: {value1}": "scan-exposure-time={value} konnte nicht gesetzt werden: {value1}",
   "Could not set source={value!r}: {value1}": "source={value!r} konnte nicht gesetzt werden: {value1}",
   "Could not start the installer: {exc}": "Das Installationsprogramm konnte nicht gestartet werden: {exc}",

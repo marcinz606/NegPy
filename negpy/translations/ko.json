@@ -692,6 +692,7 @@
   "Could not set film_type={value!r}: {value1}": "film_type={value!r}을(를) 설정하지 못했습니다: {value1}",
   "Could not set frame offset (subframe)={value}: {value1}": "프레임 오프셋(subframe)={value}을(를) 설정하지 못했습니다: {value1}",
   "Could not set frame={value}: {value1}": "frame={value}을(를) 설정하지 못했습니다: {value1}",
+  "Could not set samples={value}: {value1}": "samples={value}을(를) 설정하지 못했습니다: {value1}",
   "Could not set scan-exposure-time={value}: {value1}": "scan-exposure-time={value}을(를) 설정하지 못했습니다: {value1}",
   "Could not set source={value!r}: {value1}": "source={value!r}을(를) 설정하지 못했습니다: {value1}",
   "Could not start the installer: {exc}": "설치 프로그램을 시작할 수 없습니다: {exc}",

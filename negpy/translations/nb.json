@@ -692,6 +692,7 @@
   "Could not set film_type={value!r}: {value1}": "Kunne ikke sette film_type={value!r}: {value1}",
   "Could not set frame offset (subframe)={value}: {value1}": "Kunne ikke sette bildeforskyvning (subframe)={value}: {value1}",
   "Could not set frame={value}: {value1}": "Kunne ikke sette frame={value}: {value1}",
+  "Could not set samples={value}: {value1}": "Kunne ikke sette samples={value}: {value1}",
   "Could not set scan-exposure-time={value}: {value1}": "Kunne ikke sette scan-exposure-time={value}: {value1}",
   "Could not set source={value!r}: {value1}": "Kunne ikke sette source={value!r}: {value1}",
   "Could not start the installer: {exc}": "Kunne ikke starte installasjonsprogrammet: {exc}",
