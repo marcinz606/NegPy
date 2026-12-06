@@ -150,7 +150,7 @@ def test_a_single_scan_as_roll_records_nothing():
 
     AppController._on_scan_finished(c, "/out/Roll007/c.tif")
 
-    assert c._store == {k: v for k, v in c._store.items() if not k.startswith("capture_facts:")}
+    assert "capture_facts" not in c._store
 
 
 def test_capture_records_trichrome_mode_on_the_roll_it_lands_in():

@@ -1,5 +1,6 @@
 """A scan's roll name and frame number, for files whose names do not carry them."""
 
+import os
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -41,6 +42,25 @@ def test_nothing_to_record_writes_nothing():
     record_capture_facts(repo, "/scans/R7/b.tif", "", 2)
     record_capture_facts(repo, "/scans/R7/b.tif", "", 2)
     assert repo.saves == 1
+
+
+def test_facts_follow_a_renamed_folder(tmp_path):
+    from negpy.infrastructure.storage.repository import StorageRepository
+    from negpy.services.assets.rehome import rehome_path_prefix
+
+    repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
+    repo.initialize()
+    old, new = os.path.join(str(tmp_path), "R7"), os.path.join(str(tmp_path), "Roll 7")
+    record_capture_facts(repo, os.path.join(old, "a.tif"), "R7", 5)
+    record_capture_facts(repo, os.path.join(old, "sub", "b.tif"), "", 2)
+    record_capture_facts(repo, os.path.join(str(tmp_path), "R70", "c.tif"), "R70", 1)
+
+    rehome_path_prefix(repo, old, new)
+
+    assert capture_facts(repo, os.path.join(new, "a.tif")) == ("R7", 5)
+    assert capture_facts(repo, os.path.join(new, "sub", "b.tif")) == ("", 2)
+    assert capture_facts(repo, os.path.join(old, "a.tif")) == ("", None)
+    assert capture_facts(repo, os.path.join(str(tmp_path), "R70", "c.tif")) == ("R70", 1)
 
 
 @pytest.fixture
