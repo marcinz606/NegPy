@@ -41,10 +41,9 @@ def _percentile_recombined(img_log: np.ndarray, color_clip: float = 1.0):
     total = sum(spans)
     reach_f = sum(floors[ch] - c_floors[ch] for ch in range(3)) / total
     reach_c = sum(ceils[ch] - c_ceils[ch] for ch in range(3)) / total
-    shift = (sum(c_ceils) - 3.0 * sorted(c_ceils)[1]) / total
     return (
-        [c_floors[ch] + (reach_f + shift) * spans[ch] for ch in range(3)],
-        [c_ceils[ch] + (reach_c + shift) * spans[ch] for ch in range(3)],
+        [c_floors[ch] + reach_f * spans[ch] for ch in range(3)],
+        [c_ceils[ch] + reach_c * spans[ch] for ch in range(3)],
     )
 
 
