@@ -225,7 +225,10 @@ class ScanlightSidebar(QWidget):
         self._light_verified = False  # …and light, plus a folder + a selected preset
         self._white_offered = False  # white-light presets show once a poll reports a white LED
         self._ir_offered = False  # the + IR presets show once a poll reports infrared LEDs
-        self._rgb_mode = True  # Scanlight present → RGB (presets + sliders); else normal white-light scan
+        # Scanlight present → RGB (presets + sliders); else normal white-light scan. White light
+        # until a poll answers, so the Scanlight's cards never show for a light nobody has seen.
+        self._rgb_mode = False
+        self._light_polled = False
         self._manual_mode = False  # True while building a preset by hand (sliders + exposure editable)
         self._manual_populate_pending = False  # seed the sidebar exposure steppers from the body once, then let the user drive
         self._calibrating_preset = ""  # non-empty while the "+" calibration flow is saving a new preset
@@ -420,8 +423,9 @@ class ScanlightSidebar(QWidget):
         cam.addWidget(self.dock_body)
         layout.addWidget(self.camera_body)
 
-        # Scanlight only: _set_rgb_mode hides it for white-light scanning.
+        # Scanlight only: _set_rgb_mode shows it once a poll finds one.
         self.light_body = QWidget()
+        self.light_body.setVisible(False)
         rgb = QVBoxLayout(self.light_body)
         rgb.setContentsMargins(0, 0, 0, 0)
         rgb.setSpacing(THEME.space_md)
@@ -591,6 +595,7 @@ class ScanlightSidebar(QWidget):
         )
         self.keep_light_btn.setChecked(self._settings.keep_light_on)
         self.keep_light_btn.setFixedWidth(ICON_BUTTON_WIDTH)
+        self.keep_light_btn.setVisible(False)
         actions = QHBoxLayout()
         actions.addWidget(self.lv_btn, 1)
         actions.addWidget(self.retake_btn)
@@ -2628,8 +2633,9 @@ class ScanlightSidebar(QWidget):
         """Switch between RGB (Scanlight) and normal white-light scanning, driven by the
         Scanlight's presence: connected → show presets + level sliders (narrowband triplet);
         absent → hide them + show the hint (one plain white-light shot, only camera + output)."""
-        if on == self._rgb_mode:
+        if on == self._rgb_mode and self._light_polled:
             return
+        self._light_polled = True  # the first answer shows the hint, even for white light
         self._rgb_mode = on
         self.light_body.setVisible(on)
         self.keep_light_btn.setVisible(on)

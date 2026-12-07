@@ -3711,6 +3711,7 @@
   "{model} ({asic}) cannot scan with pyOpticfilm in this release: only scan-ready pyopticfilm models are supported. See the pyopticfilm release notes for the current list.": "이 릴리스에서는 {model}({asic})을(를) pyOpticfilm으로 스캔할 수 없습니다. 스캔 준비가 된 pyopticfilm 모델만 지원합니다. 최신 목록은 pyopticfilm 릴리스 노트를 참고하세요.",
   "{model} accepted the connection but its live view does not work (a gap in libgphoto2's support for this body). Scanning still works, just without a preview.": "{model}이(가) 연결을 받아들였지만 라이브뷰가 작동하지 않습니다(libgphoto2가 이 바디를 충분히 지원하지 않음). 스캔은 되지만 미리보기는 없습니다.",
   "{model} cannot stream its magnified view. Use the focus meter under the image.": "{model}은(는) 확대 화면을 보낼 수 없습니다. 이미지 아래의 초점 미터를 사용하세요.",
+  "{model} cannot take photos over USB. Connect a camera in PC Remote mode.": "{model}은(는) USB로 사진을 촬영할 수 없습니다. PC 원격 모드의 카메라를 연결하세요.",
   "{model} does not support live view. Scanning still works, just without a preview.": "{model}은(는) 라이브뷰를 지원하지 않습니다. 스캔은 되지만 미리보기는 없습니다.",
   "{model} is connected in MTP mode, which has no live view. Switch the camera's USB setting to PC Remote (or Tether/Control) and reconnect.": "{model}이(가) MTP 모드로 연결되어 라이브뷰가 없습니다. 카메라의 USB 설정을 PC 리모트(또는 테더/컨트롤)로 바꾸고 다시 연결하세요.",
   "{mode} Mode": "{mode} 모드",

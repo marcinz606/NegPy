@@ -3711,6 +3711,7 @@
   "{model} ({asic}) cannot scan with pyOpticfilm in this release: only scan-ready pyopticfilm models are supported. See the pyopticfilm release notes for the current list.": "{model} ({asic}) không quét được bằng pyOpticfilm trong bản phát hành này: chỉ các mẫu pyopticfilm sẵn sàng quét mới được hỗ trợ. Xem ghi chú phát hành pyopticfilm để biết danh sách hiện tại.",
   "{model} accepted the connection but its live view does not work (a gap in libgphoto2's support for this body). Scanning still works, just without a preview.": "{model} đã chấp nhận kết nối nhưng chế độ xem trực tiếp không hoạt động (libgphoto2 chưa hỗ trợ đủ thân máy này). Vẫn quét được, chỉ là không có xem trước.",
   "{model} cannot stream its magnified view. Use the focus meter under the image.": "{model} không thể truyền hình phóng to. Hãy dùng thước đo nét dưới ảnh.",
+  "{model} cannot take photos over USB. Connect a camera in PC Remote mode.": "{model} không thể chụp ảnh qua USB. Hãy kết nối máy ảnh ở chế độ PC Remote.",
   "{model} does not support live view. Scanning still works, just without a preview.": "{model} không hỗ trợ xem trực tiếp. Vẫn quét được, chỉ là không có xem trước.",
   "{model} is connected in MTP mode, which has no live view. Switch the camera's USB setting to PC Remote (or Tether/Control) and reconnect.": "{model} đang kết nối ở chế độ MTP, không có xem trực tiếp. Hãy đổi cài đặt USB của máy ảnh sang PC Remote (hoặc Tether/Control) rồi kết nối lại.",
   "{mode} Mode": "Chế độ {mode}",
