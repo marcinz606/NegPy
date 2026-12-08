@@ -416,6 +416,13 @@ class ScanlightSidebar(QWidget):
         )
         self.strip_flat_btn.setVisible(self._settings.film_transport == "strip")
         dock.addWidget(self.strip_flat_btn)
+        self.imprint_btn = labeled_toggle(
+            "fa5s.film",
+            tr("Scan Data Imprint"),
+            self._settings.scan_imprint,
+            tr("Shift the film to include the inter-frame data imprint (e.g. Nikon F6), read EXIF, and analyze color only on the picture."),
+        )
+        dock.addWidget(self.imprint_btn)
         self.dock_body.setVisible(False)
         cam.addWidget(self.dock_body)
         layout.addWidget(self.camera_body)
@@ -613,6 +620,7 @@ class ScanlightSidebar(QWidget):
         self.keep_light_btn.toggled.connect(self._on_keep_light_toggled)
         self.film_choice.currentChanged.connect(self._on_film_transport_changed)
         self.strip_flat_btn.toggled.connect(self._on_strip_flat_toggled)
+        self.imprint_btn.toggled.connect(self._on_scan_imprint_toggled)
         self.eject_btn.clicked.connect(lambda _checked=False: self.controller.eject_film(self._settings.port))
         self.controller.capture_strip_finished.connect(self._on_strip_finished)
         self.controller.capture_scan_button_pressed.connect(self._on_light_scan_button)
@@ -1693,6 +1701,10 @@ class ScanlightSidebar(QWidget):
         self._settings = replace(self._settings, strip_flat=on)
         self._save_settings()
 
+    def _on_scan_imprint_toggled(self, on: bool) -> None:
+        self._settings = replace(self._settings, scan_imprint=on)
+        self._save_settings()
+
     @pyqtSlot(str)
     def _on_live_view_unsupported(self, reason: str) -> None:
         """No stream was started because the body advertises none (issue #621). Not an error:
@@ -2203,6 +2215,7 @@ class ScanlightSidebar(QWidget):
             advance_film=dock and s.film_transport == "next",
             whole_strip=dock and s.film_transport == "strip" and not retake,
             strip_flat=dock and s.film_transport == "strip" and s.strip_flat and not retake,
+            scan_imprint=dock and s.scan_imprint,
             shutter_ladder=self._shutter_labels(),
         )
         self._capturing = tuple(channels) + (("IR",) if req.infrared else ()) if triplet else ()
