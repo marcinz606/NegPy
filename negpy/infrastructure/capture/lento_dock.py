@@ -23,6 +23,7 @@ Opening the port resets the dock, which then prints a BOOT line.
 from __future__ import annotations
 
 from negpy.kernel.system.i18n import tr
+import math
 import queue
 import re
 import threading
@@ -47,6 +48,10 @@ DOCK_FULL_SCALE = 1000
 PING_INTERVAL_S = 5.0
 #: The motor moves one frame and checks the frame edge within this time.
 ADVANCE_TIMEOUT_S = 15.0
+JOG_MAX_MM = 20.0  # the dock refuses a longer JOG
+PITCH_MM = {"FULL": 38.0, "HALF": 19.0}
+MOVE_START_S = 0.2  # a relative move reports busy only after this
+#: One frame of film by format, for a strip the dock has not indexed.
 EXPOSE_WAIT_S = 5.0  # the dock's own exposure on an S press lasts 3 s
 BUSY_RETRY_S = 0.25  # the API's retry interval for a BUSY reply
 SCAN_BUTTON_DEBOUNCE_S = 1.0
@@ -137,6 +142,8 @@ class LentoDock:
     stops the reader thread, so the serial port releases.
     """
 
+    supports_jog = True
+
     def __init__(
         self,
         port: Optional[str] = None,
@@ -168,6 +175,7 @@ class LentoDock:
         self._light_on = False
         self._continuous = False
         self._last_frameat = ""
+        self._pitch_frames = 0  # frames moved by pitch on a strip the dock has not indexed
         self._in_command = False
         self._last_press = -SCAN_BUTTON_DEBOUNCE_S
         self._timed_light_at = -TIMED_LIGHT_QUIET_S
@@ -259,6 +267,20 @@ class LentoDock:
             self._command("CONTRGB 0 0 0", r"^(OK|CONTRGB|ERR)")
         self._light_on = False
 
+    def film_present(self) -> bool:
+        """True while the dock's film sensor reports film in the path."""
+        self._command("STATE?", r"^STATE\b")
+        return self._state.get("film") == "1"
+
+    def dock_format(self) -> str:
+        """Film format reported by the dock (e.g. 'FULL', 'HALF'), or empty when unreported."""
+        if "fmt" not in self._state:
+            try:
+                self._command("STATE?", r"^STATE\b")
+            except Exception:
+                pass
+        return self._state.get("fmt", "")
+
     def advance_frame(self) -> Optional[int]:
         """Move the film one frame and wait until the frame is in the window. Returns the dock's
         frame index, or None at the end of the strip.
@@ -271,6 +293,12 @@ class LentoDock:
         self._wait_out_exposure()
         if self._state.get("film") == "0":
             return None
+        pitch = PITCH_MM.get(self._state.get("fmt", ""))
+        if self._state.get("st") == "IDLE" and pitch is not None:
+            # The dock has no frame table for a strip it could not index: FRAME NEXT has nothing to go to.
+            self.nudge_mm(pitch)
+            self._pitch_frames += 1
+            return self._pitch_frames
         self._last_frameat = ""
         self._command(
             "FRAME NEXT",
@@ -280,6 +308,24 @@ class LentoDock:
         if not self._last_frameat:
             return None
         return int(parse_kv(self._last_frameat).get("idx", "-1"))
+
+    def nudge_mm(self, delta: float) -> None:
+        """Move the film by `delta` mm and wait until it stops. The scan's camera centering calls this."""
+        self._enter_continuous()
+        self._wait_out_exposure()
+        # JOG is open to an external host; the dock keeps MOVEBL for its own app.
+        steps = max(1, math.ceil(abs(delta) / JOG_MAX_MM))
+        for _ in range(steps):
+            self._command(f"JOG {delta / steps:.2f}", r"^(OK|JOG|ERR)")
+            time.sleep(MOVE_START_S)
+            deadline = time.monotonic() + ADVANCE_TIMEOUT_S
+            while True:
+                self._command("STATE?", r"^STATE\b")
+                if self._state.get("busy", "0") == "0":
+                    break
+                if time.monotonic() > deadline:
+                    raise TimeoutError(tr("The dock stayed busy after {value!r}", value="JOG"))
+                time.sleep(0.05)
 
     def strip_waiting(self) -> bool:
         """True when a strip sits at the entrance and the dock has not fed it, as after a reset.
@@ -382,16 +428,24 @@ class LentoDock:
     def _restore(self) -> None:
         if not self._continuous:
             return
-        self._command("CONTRGB 0 0 0", r"^(OK|CONTRGB|ERR)")
-        self._command("CONTHOLD 0", r"^(OK|CONTHOLD|ERR)")
         expmode = self._saved.get("EXPMODE", "BRGB")
-        self._command(f"EXPMODE {'BRGB' if expmode == 'CONT' else expmode}", r"^(EXPMODE=|ERR)")
         mode = self._saved.get("MODE", "AUTO")
-        self._command(f"MODE {'AUTO' if mode == 'SEMI' else mode}", r"^(MODE=|ERR)")
+        steps: list[tuple[str, str]] = [
+            ("CONTRGB 0 0 0", r"^(OK|CONTRGB|ERR)"),
+            ("CONTHOLD 0", r"^(OK|CONTHOLD|ERR)"),
+            (f"EXPMODE {'BRGB' if expmode == 'CONT' else expmode}", r"^(EXPMODE=|ERR)"),
+            (f"MODE {'AUTO' if mode == 'SEMI' else mode}", r"^(MODE=|ERR)"),
+        ]
         if self._saved.get("BTNMODE"):
-            self._command(f"BTNMODE {self._saved['BTNMODE']}", r"^(BTNMODE=|ERR)")
+            steps.append((f"BTNMODE {self._saved['BTNMODE']}", r"^(BTNMODE=|ERR)"))
         if self._saved.get("SLEEP"):
-            self._command(f"SLEEP {self._saved['SLEEP']}", r"^(SLEEP\b|ERR)")
+            steps.append((f"SLEEP {self._saved['SLEEP']}", r"^(SLEEP\b|ERR)"))
+        for cmd, expect in steps:
+            try:
+                self._command(cmd, expect)
+            except ValueError as exc:
+                # After an eject the dock temporarily reports ERR LOCKED on MODE changes; continue restoring.
+                logger.debug("Lento Dock ignored %r on restore: %s", cmd, exc)
         self._continuous = self._light_on = False
 
     def _send(self, cmd: str) -> None:

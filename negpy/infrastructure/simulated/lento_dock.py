@@ -29,6 +29,8 @@ class SimDockSerial:
         self.sleep_s = 90
         self.asleep = False  # a sleeping dock answers nothing
         self.shutter = 0  # the S button, held down
+        self.moved_mm = 0.0  # film moved by JOG
+        self.fmt = ""  # the film format in STATE, as newer firmware reports it
         self.answers_btn = True  # firmware before the published API may not know BTN?
         self.busy = 0  # the next commands answered BUSY, as during the dock's own exposure
         self._out: queue.Queue[bytes] = queue.Queue()
@@ -54,7 +56,7 @@ class SimDockSerial:
     def _state(self) -> str:
         return (
             f"STATE link=1 seq=1 mode={self.mode} st={self.st} film={self.film} frame={self.frame - 1}/{self.frame} "
-            f"entrance={int(self.frames > 0)} busy=0 expmode={self.expmode} shutter=JACK"
+            f"entrance={int(self.frames > 0)} busy=0 expmode={self.expmode} shutter=JACK" + (f" fmt={self.fmt}" if self.fmt else "")
         )
 
     def request_scan(self) -> None:
@@ -168,6 +170,11 @@ class SimDockSerial:
             self.st = "IDLE"
             self._say("EJECTED")
             self._say(self._state())
+        elif cmd == "MOVEBL":
+            self._say("ERR HOST")  # an external host cannot send it
+        elif cmd == "JOG":
+            self.moved_mm += float(arg)
+            self._say("OK")
         elif cmd == "CONTRGB":
             parts = arg.split()
             if len(parts) == 3 and all(p.isdigit() and int(p) <= 1000 for p in parts):

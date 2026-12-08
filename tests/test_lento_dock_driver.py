@@ -470,3 +470,33 @@ def test_a_silent_dock_reads_as_disconnected(sim):
             dock.set_color(100, 100, 100)
         assert not dock.is_connected()
         sim.asleep = False
+
+
+def test_nudge_moves_the_film_by_a_distance(sim, dock):
+    dock.nudge_mm(-0.8)
+    assert sim.moved_mm == pytest.approx(-0.8)
+    assert "JOG -0.80" in sim.lines
+    assert not any(line.startswith("MOVEBL") for line in sim.lines)
+
+
+def test_advance_jogs_by_pitch_on_a_strip_the_dock_has_not_indexed(sim, dock):
+    sim.frames, sim.fmt, sim.st = 4, "FULL", "IDLE"
+    assert dock.advance_frame() == 1
+    assert dock.advance_frame() == 2
+    assert sim.moved_mm == pytest.approx(76.0)
+    assert sim.lines.count("JOG 19.00") == 4  # each frame takes two moves under the dock's limit
+    assert "FRAME NEXT" not in sim.lines
+
+
+def test_film_present_reads_the_dock_sensor(sim, dock):
+    sim.frames, sim.frame = 2, 0
+    assert dock.film_present() is True
+    assert dock.supports_jog is True
+    assert sim.expmode == "BRGB"  # querying STATE? does not switch to continuous mode
+    sim.frame = 1  # last frame in window: film sensor drops before the next advance
+    assert dock.film_present() is False
+
+
+def test_dock_format_reads_state_fmt(sim, dock):
+    sim.fmt = "HALF"
+    assert dock.dock_format() == "HALF"

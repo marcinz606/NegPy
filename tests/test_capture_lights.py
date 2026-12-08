@@ -62,3 +62,30 @@ def test_the_simulator_can_stand_in_for_a_dock(monkeypatch):
         assert light.describe() == ("Lento Dock 35 (fw 1.0.224)", True, False)
     finally:
         light.close()
+
+
+def test_non_pico_usbmodem_jtag_is_not_mistaken_for_a_scanlight(monkeypatch):
+    from types import SimpleNamespace
+    from serial.tools import list_ports
+
+    jtag = SimpleNamespace(
+        device="/dev/cu.usbmodem2141401",
+        vid=0x303A,
+        pid=0x1001,
+        description="USB JTAG/serial debug unit",
+        manufacturer="Espressif",
+        product="USB JTAG/serial debug unit",
+        interface=None,
+    )
+    dock_port = SimpleNamespace(
+        device="/dev/cu.usbserial-214120",
+        vid=0x10C4,
+        pid=0xEA60,
+        description="CP2102N USB to UART Bridge Controller",
+        manufacturer="Silicon Labs",
+        product="CP2102N",
+        interface=None,
+    )
+    monkeypatch.setattr(list_ports, "comports", lambda: [jtag, dock_port])
+    with pytest.raises(lights.scanlight.ScanlightNotFoundError):
+        lights.scanlight.discover_port()
