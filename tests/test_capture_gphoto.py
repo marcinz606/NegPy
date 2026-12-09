@@ -628,26 +628,26 @@ def test_a_canon_style_magnifier_zooms_without_aiming(caplog):
 
 
 @pytest.fixture
-def fuji():
+def xt5():
     return FakeGP(magnifier="fuji")
 
 
 @pytest.fixture
-def fuji_cam(fuji):
-    camera = GphotoCamera(gp_module=fuji, jpeg_path="/tmp/negpy_t.jpg", settings_path="/tmp/negpy_t.json")
+def xt5_cam(xt5):
+    camera = GphotoCamera(gp_module=xt5, jpeg_path="/tmp/negpy_t.jpg", settings_path="/tmp/negpy_t.json")
     camera.open()
     yield camera
     camera.close()
 
 
-def test_a_fujifilm_click_selects_the_deepest_step(fuji, fuji_cam):
-    assert fuji_cam._probe_magnifier() is not None
-    assert fuji_cam._magnifier_ratios == ("2", "17")  # choices[0] == "1" is full frame
-    fuji_cam.set_focus_magnifier(True)
-    assert fuji.writes[-1] == ("d01b", "17")
-    assert fuji_cam.read_settings()["magnifier"] == {"on": True}
-    fuji_cam.set_focus_magnifier(False)
-    assert fuji.writes[-1] == ("d01b", "1")
+def test_a_fujifilm_click_selects_the_deepest_step(xt5, xt5_cam):
+    assert xt5_cam._probe_magnifier() is not None
+    assert xt5_cam._magnifier_ratios == ("2", "17")  # choices[0] == "1" is full frame
+    xt5_cam.set_focus_magnifier(True)
+    assert xt5.writes[-1] == ("d01b", "17")
+    assert xt5_cam.read_settings()["magnifier"] == {"on": True}
+    xt5_cam.set_focus_magnifier(False)
+    assert xt5.writes[-1] == ("d01b", "1")
 
 
 def test_a_raw_property_number_is_a_magnifier_only_on_its_own_vendor():
@@ -670,50 +670,62 @@ def test_a_raw_property_number_is_a_magnifier_only_on_its_own_vendor():
         ((639, 0), "6,4,4"),  # the grid is 13 points wide and 9 high
     ],
 )
-def test_a_fujifilm_click_moves_the_focus_point_before_it_zooms(fuji, fuji_cam, click, point):
-    fuji_cam.set_focus_magnifier_at(*click)
-    assert fuji.writes[-2:] == [("focuspoint", point), ("d01b", "17")]
+def test_a_fujifilm_click_moves_the_focus_point_before_it_zooms(xt5, xt5_cam, click, point):
+    xt5_cam.set_focus_magnifier_at(*click)
+    assert xt5.writes[-2:] == [("focuspoint", point), ("d01b", "17")]
 
 
-def test_a_fujifilm_click_follows_the_grid_the_body_reports(fuji, fuji_cam):
-    fuji.props["focuspoints"].value = "425 Points (17x25)"
-    fuji_cam.set_focus_magnifier_at(480, 120)
-    assert fuji.writes[-2] == ("focuspoint", "7,5,4")
+def test_a_fujifilm_click_follows_the_grid_the_body_reports(xt5, xt5_cam):
+    xt5.props["focuspoints"].value = "425 Points (17x25)"
+    xt5_cam.set_focus_magnifier_at(480, 120)
+    assert xt5.writes[-2] == ("focuspoint", "7,5,4")
 
 
-def test_an_unreadable_focus_point_still_zooms(fuji, fuji_cam):
-    fuji.props["focuspoint"].value = ""
-    fuji_cam.set_focus_magnifier_at(480, 120)
-    assert _settings_writes(fuji) == [("d01b", "17")]
+def test_an_unreadable_focus_point_still_zooms(xt5, xt5_cam):
+    xt5.props["focuspoint"].value = ""
+    xt5_cam.set_focus_magnifier_at(480, 120)
+    assert _settings_writes(xt5) == [("d01b", "17")]
 
 
-def test_a_still_returns_a_fujifilm_magnifier_to_full_frame_first(fuji, fuji_cam, tmp_path):
-    fuji_cam.set_focus_magnifier_at(320, 240)
-    fuji_cam.capture(str(tmp_path / "frame.raw"))  # the body refuses a still while magnified
-    assert fuji.props["d01b"].value == "1"
-    assert fuji.captures == 1
+def test_a_still_returns_a_fujifilm_magnifier_to_full_frame_first(xt5, xt5_cam, tmp_path):
+    xt5_cam.set_focus_magnifier_at(320, 240)
+    xt5_cam.capture(str(tmp_path / "frame.raw"))  # the body refuses a still while magnified
+    assert xt5.props["d01b"].value == "1"
+    assert xt5.captures == 1
 
 
-def test_a_still_releases_a_zoom_left_by_an_earlier_session(fuji, fuji_cam, tmp_path):
-    fuji.props["d01b"].value = "5"
-    fuji_cam.capture(str(tmp_path / "frame.raw"))
-    assert ("d01b", "1") in fuji.writes
+def test_the_unzoom_before_a_still_is_a_plain_write(xt5, xt5_cam, tmp_path, monkeypatch):
+    # A verified write can restart the session on a Fujifilm body, and the body cannot end its
+    # session while it is magnified.
+    xt5_cam.set_focus_magnifier_at(320, 240)
+    verified: list[str] = []
+    real = xt5_cam._set_verified
+    monkeypatch.setattr(xt5_cam, "_set_verified", lambda name, *a, **k: verified.append(name) or real(name, *a, **k))
+    xt5_cam.capture(str(tmp_path / "frame.raw"), iso="200")
+    assert "d01b" not in verified
+    assert xt5.writes.index(("d01b", "1")) < xt5.writes.index(("iso", "200"))
 
 
-def test_a_still_at_full_frame_writes_no_zoom(fuji, fuji_cam, tmp_path):
-    fuji_cam.capture(str(tmp_path / "frame.raw"))
-    assert _settings_writes(fuji) == []
+def test_a_still_releases_a_zoom_left_by_an_earlier_session(xt5, xt5_cam, tmp_path):
+    xt5.props["d01b"].value = "5"
+    xt5_cam.capture(str(tmp_path / "frame.raw"))
+    assert ("d01b", "1") in xt5.writes
 
 
-def test_stopping_live_view_releases_a_fujifilm_zoom_and_its_focus_point(fuji, tmp_path):
-    camera = GphotoCamera(gp_module=fuji, jpeg_path=str(tmp_path / "lv.jpg"), settings_path=str(tmp_path / "lv.json"))
+def test_a_still_at_full_frame_writes_no_zoom(xt5, xt5_cam, tmp_path):
+    xt5_cam.capture(str(tmp_path / "frame.raw"))
+    assert _settings_writes(xt5) == []
+
+
+def test_stopping_live_view_releases_a_fujifilm_zoom_and_its_focus_point(xt5, tmp_path):
+    camera = GphotoCamera(gp_module=xt5, jpeg_path=str(tmp_path / "lv.jpg"), settings_path=str(tmp_path / "lv.json"))
     camera.start()
     camera.set_focus_magnifier_at(480, 120)
     camera.stop()
-    assert fuji.writes[-2:] == [("d01b", "1"), ("focuspoint", "0,0,4")]
-    fuji.writes.clear()
+    assert xt5.writes[-2:] == [("d01b", "1"), ("focuspoint", "0,0,4")]
+    xt5.writes.clear()
     camera.stop()
-    assert fuji.writes == []  # nothing is left to put back
+    assert xt5.writes == []  # nothing is left to put back
     camera.close()
 
 

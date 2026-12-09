@@ -786,12 +786,19 @@ class GphotoCamera:
         if current is None or current in self._magnifier_unmagnified:
             self._magnifier_engaged = False
             return
-        if verify:
-            if not self._set_verified(spec.ratio, self._magnifier_off):
+        # A plain write, not _set_verified: the body cannot end its session while it is magnified.
+        self._write_magnifier(self._magnifier_off)
+        deadline = time.monotonic() + (_WRITE_SETTLE_S if verify else 0.0)
+        while time.monotonic() < deadline:
+            try:
+                if _safe_value(self._gp, camera.get_single_config(spec.ratio)) in self._magnifier_unmagnified:
+                    return
+            except self._gp.GPhoto2Error as exc:
+                logger.warning("gphoto2: could not read magnifier %r: %s", spec.ratio, exc)
                 return
-            self._magnifier_engaged = False
-        else:
-            self._write_magnifier(self._magnifier_off)
+            time.sleep(0.1)
+        if verify:
+            logger.warning("gphoto2: magnifier %r did not return to full frame", spec.ratio)
 
     def set_focus_magnifier(self, on: bool) -> None:
         with self._lock:
