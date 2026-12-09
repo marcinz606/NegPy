@@ -509,7 +509,14 @@ class GphotoCamera:
             camera.exit()
             self._native_preview_active = False
             self._drain_owed.clear()
-            camera.init()
+            try:
+                camera.init()
+            except self._gp.GPhoto2Error as exc:
+                logger.error("gphoto2: Fujifilm session did not restart for exposure control; reconnect the camera: %s", exc)
+                message = tr("could not open the camera: {value}", value=exc)
+                if self.is_running():
+                    self._report_preview_stopped(self._on_preview_died, message)
+                raise GphotoError(message) from exc
             self._alive = True
             logger.info("gphoto2: restarted Fujifilm session for exposure control")
         self._select_usb_control(camera)

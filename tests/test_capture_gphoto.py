@@ -927,8 +927,13 @@ def test_fuji_restart_failure_keeps_session_dead(fuji_cam: tuple[FakeGP, GphotoC
     fake, camera = fuji_cam
     _preview_once(camera, monkeypatch)
     fake.init_error = "[-7] disconnected"
+    died: list[str] = []
+    camera._on_preview_died = died.append
+    monkeypatch.setattr(camera, "is_running", lambda: True)
 
-    assert not camera._set_verified("shutterspeed", "1/10")
+    with pytest.raises(GphotoError, match="could not open the camera"):
+        camera._set_verified("shutterspeed", "1/10")
+    assert len(died) == 1 and "could not open the camera" in died[0]
     assert not camera.is_open()
     assert not camera._native_preview_active
     assert ("shutterspeed", "1/10") not in fake.writes
