@@ -304,6 +304,11 @@ class _PendingCaptureImport:
     sensor_matrix: Optional[tuple] = None
     linear_raw: Optional[bool] = None  # the rig's decode for this frame; None leaves the sticky default
     paper_profile: Optional[str] = None  # the light's print stock, applied under the Setup card's guard
+    imprint_crop_rect: Optional[tuple] = None
+    imprint_analysis_rect: Optional[tuple] = None
+    imprint_exposure: str = ""
+    imprint_focal_length_mm: Optional[float] = None
+    imprint_capture_date: str = ""
 
 
 def _rig_fields(light: str) -> dict:
@@ -1294,6 +1299,7 @@ class AppController(QObject):
         self.capture_worker.live_view_unsupported.connect(self.capture_live_view_unsupported.emit)
         self.capture_worker.focus_magnifier_unavailable.connect(self.capture_focus_magnifier_unavailable.emit)
         self.capture_worker.finished.connect(self._on_capture_finished)
+        self.capture_worker.imprint_frame_ready.connect(self._on_imprint_frame_ready)
         self.capture_worker.clipped.connect(self.capture_clipped.emit)
         self.capture_worker.cancelled.connect(self.capture_cancelled.emit)
         self.capture_worker.error.connect(self.capture_error.emit)
@@ -3350,6 +3356,32 @@ class AppController(QObject):
                     capture_frame=(pending_import.capture_frame if pending_import.capture_frame is not None else meta.capture_frame),
                 ),
             )
+            self.state.is_dirty = True
+        if pending_import is not None and (
+            pending_import.imprint_crop_rect is not None
+            or pending_import.imprint_analysis_rect is not None
+            or pending_import.imprint_exposure
+            or pending_import.imprint_focal_length_mm is not None
+            or pending_import.imprint_capture_date
+        ):
+            geom = self.state.config.geometry
+            proc = self.state.config.process
+            meta = self.state.config.metadata
+            if pending_import.imprint_crop_rect is not None:
+                geom = replace(geom, crop_from_auto=False, crop_rect=tuple(pending_import.imprint_crop_rect))
+            if pending_import.imprint_analysis_rect is not None:
+                proc = replace(proc, analysis_rect=tuple(pending_import.imprint_analysis_rect))
+            meta = replace(
+                meta,
+                exposure_override=pending_import.imprint_exposure or meta.exposure_override,
+                focal_length_mm=(
+                    pending_import.imprint_focal_length_mm
+                    if pending_import.imprint_focal_length_mm is not None
+                    else meta.focal_length_mm
+                ),
+                capture_date=pending_import.imprint_capture_date or meta.capture_date,
+            )
+            self.state.config = replace(self.state.config, geometry=geom, process=proc, metadata=meta)
             self.state.is_dirty = True
 
         rgbscan = self.state.config.rgbscan
@@ -8349,6 +8381,15 @@ class AppController(QObject):
         roll = req.roll_name if req is not None else os.path.splitext(os.path.basename(path))[0]
         self.save_flatfield_profile(f"{roll} (Lento Dock)", path, remember=True)
 
+    def _on_imprint_frame_ready(self, tiff_path: str, payload: object) -> None:
+        if not isinstance(payload, dict):
+            return
+        imprint_map = getattr(self, "_pending_imprint_payloads", None)
+        if not isinstance(imprint_map, dict):
+            imprint_map = {}
+            self._pending_imprint_payloads = imprint_map
+        imprint_map[_capture_import_key(tiff_path)] = payload
+
     def _on_capture_finished(self, paths: list) -> None:
         """Feed the captured frame(s) into NegPy. An RGB triplet → RGB-Scan, C-41; a single-capture
         or Blend RGB frame → a single RAW, C-41; a white-light slide → E-6/positive; a normal camera scan →
@@ -8411,12 +8452,19 @@ class AppController(QObject):
         elif rgb:
             # Narrowband RGB exposures carry no broadband orange-mask signal for the classifier,
             # so they import as C-41 unless capture metadata says otherwise.
+            imprint_map = getattr(self, "_pending_imprint_payloads", None)
+            imp = imprint_map.pop(_capture_import_key(main[0]), None) if isinstance(imprint_map, dict) else None
             self._pending_capture_imports[_capture_import_key(main[0])] = _PendingCaptureImport(
                 process_mode=ProcessMode.C41,
                 capture_roll=capture_roll,
                 capture_frame=capture_frame,
                 sensor_profile=sensor_profile if sensor_matrix is not None else "",
                 sensor_matrix=sensor_matrix,
+                imprint_crop_rect=tuple(imp["crop_rect"]) if isinstance(imp, dict) and imp.get("crop_rect") else None,
+                imprint_analysis_rect=tuple(imp["analysis_rect"]) if isinstance(imp, dict) and imp.get("analysis_rect") else None,
+                imprint_exposure=str(imp.get("exposure_override") or "") if isinstance(imp, dict) else "",
+                imprint_focal_length_mm=imp.get("focal_length_mm") if isinstance(imp, dict) else None,
+                imprint_capture_date=str(imp.get("capture_date") or "") if isinstance(imp, dict) else "",
                 **_rig_fields("narrowband"),
             )
         elif req is not None:

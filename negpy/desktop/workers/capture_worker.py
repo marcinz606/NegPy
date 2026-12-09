@@ -106,6 +106,7 @@ class CaptureRequest:
     advance_film: bool = False  # after a Scan, move the film to the next frame on a light that has a film transport
     whole_strip: bool = False  # scan and advance frame after frame until the strip ends or Stop
     strip_flat: bool = False  # with whole_strip: after the eject, shoot the empty dock for the roll's Flat Field profile
+    scan_imprint: bool = False  # jog to capture inter-frame data imprint, stitch wider TIFF, and read EXIF
     shutter_ladder: tuple[str, ...] = ()  # the body's shutter labels, for the flat's own exposure
 
 
@@ -213,6 +214,7 @@ class CaptureWorker(QObject):
     #: session. Always fires, so the sidebar's pending-write gate on Scan cannot stick.
     camera_setting_applied = pyqtSignal(str)
     finished = pyqtSignal(list)  # [red_path, green_path, blue_path]
+    imprint_frame_ready = pyqtSignal(str, object)  # (tiff_path, dict of crop/analysis rects and decoded EXIF)
     clipped = pyqtSignal(str, float)  # a single-file capture's path, share of its picture at saturation
     cancelled = pyqtSignal()
     error = pyqtSignal(str)
@@ -530,6 +532,13 @@ class CaptureWorker(QObject):
                 self.channel.emit(letter)
                 self.status.emit(tr("Capturing {value} channel…", value=tr(_names.get(letter, letter))))
 
+            if req.scan_imprint and getattr(light, "supports_jog", False):
+                tiff_path = self._capture_triplet_with_imprint(req, light, service, settings, _on_channel, visible_end)
+                if tiff_path is not None:
+                    self._finish_frame(req, [tiff_path])
+                    return True
+                return False
+
             result = service.capture_triplet(
                 settings,
                 progress=lambda f: self.progress.emit(f * (0.75 if req.infrared else 1.0)),
@@ -551,6 +560,82 @@ class CaptureWorker(QObject):
             logger.exception("capture failed")
             self.error.emit(str(e))
             return False
+
+    def _capture_triplet_with_imprint(
+        self,
+        req: CaptureRequest,
+        light,
+        service: CaptureService,
+        settings: CaptureSettings,
+        on_channel,
+        visible_end,
+    ) -> Optional[str]:
+        """Shoot the centered frame plus a shifted imprint pass, stitch into a wider linear TIFF, and read EXIF."""
+        from negpy.services.capture.imprint import build_imprint_tiff_from_captures
+
+        shift_mm = 3.8
+        main_res = service.capture_triplet(
+            settings,
+            progress=lambda f: self.progress.emit(f * 0.45),
+            cancel=self._cancel,
+            on_channel=on_channel,
+            end_light=visible_end,
+        )
+        if self._cancel.is_set():
+            return None
+
+        self.status.emit(tr("Shifting film to capture inter-frame data imprint…"))
+        light.nudge_mm(-shift_mm)
+        moved_back = False
+        imp_settings = replace(settings, prefix=f"{settings.prefix}_imprint_tmp")
+        imp_paths: list[str] = []
+        try:
+            imp_res = service.capture_triplet(
+                imp_settings,
+                progress=lambda f: self.progress.emit(0.45 + f * 0.45),
+                cancel=self._cancel,
+                on_channel=on_channel,
+                end_light=visible_end,
+            )
+            imp_paths = list(imp_res.paths)
+            light.nudge_mm(shift_mm)
+            moved_back = True
+            if self._cancel.is_set():
+                return None
+
+            self.status.emit(tr("Stitching frame with data imprint…"))
+            out_path = os.path.join(req.output_dir, f"{req.roll_name}_Frame{req.frame_number:03d}_imprint.tif")
+            stitched = build_imprint_tiff_from_captures(main_res.paths, imp_paths, out_path, side="left")
+            data = stitched.imprint_data
+            self.imprint_frame_ready.emit(
+                out_path,
+                {
+                    "crop_rect": stitched.crop_rect,
+                    "analysis_rect": stitched.picture_rect,
+                    "exposure_override": data.exposure_override(),
+                    "focal_length_mm": data.focal_length_mm,
+                    "capture_date": data.capture_date,
+                },
+            )
+            for p in (*main_res.paths, *imp_paths):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+            self.progress.emit(1.0)
+            return out_path
+        finally:
+            if not moved_back:
+                try:
+                    light.nudge_mm(shift_mm)
+                except Exception:
+                    logger.debug("could not restore film position after imprint error", exc_info=True)
+            for p in imp_paths:
+                if os.path.exists(p):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
 
     def _finish_frame(self, req: CaptureRequest, paths: list) -> None:
         """Report the frame, then move the film when asked. The import starts at once; the next
