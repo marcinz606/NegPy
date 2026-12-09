@@ -94,6 +94,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_zone_hover_highlight": ShortcutEntry(
         "", tr("Zone Highlight: show the zone strip's hovered zone alone on the frame"), tr("Tools")
     ),
+    "cycle_curve_view": ShortcutEntry("", tr("Curve view: Negative, Print or Both"), tr("Tools")),
     "toggle_parade_overlay": ShortcutEntry("", tr("Parade Overlay: R, G and B on one plot, white where they agree"), tr("Tools")),
     "toggle_scan_parade_base": ShortcutEntry(
         "", tr("Base Relative: the scan Parade's density above each channel's film base"), tr("Tools")
@@ -123,6 +124,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_printing_notes": ShortcutEntry("Shift+N", tr("Printing notes (dodge/burn map + print recipe)"), tr("Tools")),
     "toggle_cursor_probe": ShortcutEntry("Shift+I", tr("Probe at cursor (zone, print density and ΔD beside the pointer)"), tr("Tools")),
     "toggle_soft_proof": ShortcutEntry("Shift+P", tr("Soft proof the print on screen"), tr("Tools")),
+    "toggle_proof_scopes": ShortcutEntry("", tr("Proof Scopes: the Analysis charts show the proofed print"), tr("Tools")),
     "cancel_tool": ShortcutEntry(
         "Esc",
         tr("Leave the current view (peek, split, strip, zone overlay) or cancel the active tool; Crop and Draw Region undo their changes"),

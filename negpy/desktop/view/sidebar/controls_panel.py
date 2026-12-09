@@ -1189,7 +1189,10 @@ class ControlsPanel(QWidget):
         if buf is self._last_histogram_buf:
             return
         self._last_histogram_buf = buf
-        self.tone_histogram.update_data(buf)
+        from negpy.features.exposure.analysis import paper_limits
+
+        # Under Proof Scopes the bins are the proofed print's, so the clip strips read its paper.
+        self.tone_histogram.update_data(buf, paper_limits(self.controller.state.last_metrics.get("scope_lut")))
         self.color_histogram.update_data(buf)
         self.metering_histogram.update_data(buf)
 

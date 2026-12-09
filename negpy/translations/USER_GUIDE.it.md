@@ -211,14 +211,14 @@ Una scena è un gruppo di fotogrammi scattati con la stessa luce. Ha un proprio 
 
 ---
 
-<!-- panel:analysis src:7afa1351 -->
+<!-- panel:analysis src:f953c638 -->
 ## 3. Lettura dell'analisi
 
 Questa lettura descrive il fotogramma corrente mentre lo modifichi.
 
 #### Grafico
 
-*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. L'istogramma grigio è il negativo, quello colorato la stampa.
+*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. **Negativo** e **Stampa** mostrano ciascuno l'istogramma di un lato sopra la propria striscia; **Entrambi** li mostra insieme.
 *   **Forma d'onda**: la luminosità della stampa lungo il fotogramma.
 *   **Parata**: rosso, verde e blu affiancati; un soggetto grigio si trova alla stessa altezza in tutti e tre. **Sovrapposizione Parata** mette i tre in un unico grafico.
 *   **Vettorscopio**: i colori della stampa attorno a un punto centrale. Un gruppo decentrato è una dominante di colore.
@@ -233,9 +233,9 @@ I triangoli negli angoli superiori avvisano quando le ombre diventano nero puro 
 
 #### Zone e collocazione delle zone
 
-La **scala di grigi a gradini** stampa 21 gradini di grigio; i gradini che si fondono nel nero o nel bianco sono toni persi. La **striscia delle zone** mostra quanta parte del fotogramma cade in ogni zona, da 0 (nero) passando per V (grigio medio) fino a X (bianco). Fai doppio clic su di essa (o premi `Maiusc+Z`) per la **Sovrapposizione delle zone**, che colora l'immagine per zona.
+La **scala di grigi a gradini** stampa 21 gradini di grigio; i segni bianchi racchiudono i gradini ancora distinti. I toni fuori stampano nero o bianco puro e sono colorati nella vista Negativo. La **striscia delle zone** mostra quanta parte del fotogramma cade in ogni zona, da 0 (nero) passando per V (grigio medio) fino a X (bianco). Fai doppio clic su di essa (o premi `Maiusc+Z`) per la **Sovrapposizione delle zone**, che colora l'immagine per zona.
 
-Fai clic su una zona della striscia, poi su un punto dell'immagine, e NegPy imposta la stampa in modo che quel punto stampi in quella zona. Un segnaposto imposta la Densità di stampa; un secondo imposta anche la Gradazione ISO-R. **Colloca le zone** (o Invio) applica il risultato; `Esc` annulla.
+Nella vista Stampa o Entrambi, fai clic su una zona della striscia, poi su un punto dell'immagine, e NegPy imposta la stampa in modo che quel punto stampi in quella zona. Un segnaposto imposta la Densità di stampa; un secondo imposta anche la Gradazione ISO-R. **Colloca le zone** (o Invio) applica il risultato; `Esc` annulla.
 
 #### Letture
 
@@ -764,7 +764,7 @@ Nella scheda **File**, accanto a **Intento di uscita**. Un provino a contatto mo
 
 I fogli vengono salvati come `contact_sheet.jpg` (`contact_sheet_1of2.jpg` e così via per un rullino lungo).
 
-<!-- panel:soft_proof src:2ec0a049 -->
+<!-- panel:soft_proof src:30d8d5c3 -->
 ### Prova a video
 
 La scheda **Prova** mostra sullo schermo come apparirà l'immagine stampata su una data stampante e carta. Cambia solo l'anteprima, mai l'esportazione. La carta non può mostrare colori luminosi come quelli di uno schermo, quindi una prova corretta appare più spenta.
@@ -776,6 +776,7 @@ La scheda **Prova** mostra sullo schermo come apparirà l'immagine stampata su u
 *   **Compensazione del punto del nero**: fa corrispondere il tono più scuro al nero della carta.
 *   **Simula il bianco della carta** e **Simula il nero dell'inchiostro**: mostrano il bianco e il nero reali della carta.
 *   **Avviso fuori gamma**: mostra in grigio i colori che la stampante non può stampare.
+*   **Grafici in prova**: gli istogrammi, i grafici di analisi e la Sovrapposizione delle zone mostrano la stampa in prova. La Tosatura e la Sovrapposizione tosatura contano i toni al nero e al bianco della carta.
 *   **Visualizzazione**: il profilo del tuo monitor, trovato automaticamente.
 
 ---

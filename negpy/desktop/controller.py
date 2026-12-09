@@ -3135,6 +3135,7 @@ class AppController(QObject):
             # The whole condition, so every proof control is part of the identity. Naming
             # the profiles alone would memo-hit across a change of intent or paper white.
             self.proof_profiles(),
+            self.state.proof_scopes,
             hashlib.md5(self.state.monitor_icc_bytes).hexdigest() if self.state.monitor_icc_bytes else "",
         )
         return hashlib.md5(repr(parts).encode()).hexdigest()
@@ -3889,6 +3890,10 @@ class AppController(QObject):
         self.state.zone_arm_target = float(zone)
         self.set_active_tool(ToolMode.ZONE_PLACE)
         self.zone_arm_changed.emit(self.state.zone_arm_target)
+
+    def disarm_zone_target(self) -> None:
+        """Drop a zone picked on the strip, as when the strip leaves the view."""
+        self._disarm_zone_target()
 
     def _disarm_zone_target(self) -> None:
         """Drop the armed zone, and the tool with it when no pins remain."""
@@ -8597,6 +8602,27 @@ class AppController(QObject):
             return os.path.splitext(os.path.basename(self.state.proof_icc_path))[0]
         return self.state.config.export.export_color_space
 
+    def toggle_proof_scopes(self) -> None:
+        """Proof Scopes reads the soft proof, so with the proof off the key changes nothing and says why."""
+        if not self.state.soft_proof_enabled:
+            self.set_status(tr("Proof Scopes needs Proof on Screen. Turn on the soft proof first."), 3000, "warning")
+            return
+        self.set_proof_field("proof_scopes", not self.state.proof_scopes)
+        self.config_updated.emit()
+
+    def scopes_proofed(self) -> bool:
+        """True when the Analysis scopes read the proofed print: Proof Scopes is on and a proof runs on a print."""
+        st = self.state
+        return st.proof_scopes and not (st.negative_peek or st.flat_peek) and self.proof_profiles() is not None
+
+    def scope_proof_lut(self) -> Optional[np.ndarray]:
+        """The proof the scopes bin through, working space in and out; None when they read the render."""
+        if not self.scopes_proofed():
+            return None
+        from negpy.infrastructure.display.color_mgmt import get_scope_proof_lut
+
+        return get_scope_proof_lut(self.state.workspace_color_space, self.proof_profiles())
+
     def proof_active(self) -> bool:
         """True when the preview should soft-proof: the toggle is on and an input or
         output profile is available. Off → preview is the edit on the monitor."""
@@ -8759,6 +8785,7 @@ class AppController(QObject):
             gain_slices=self._preview_gain_slices(dip),
             source_orientation=self.state.preview_orientation,
             film_base=self.film_base(),
+            scope_lut=self.scope_proof_lut(),
         )
 
         self._cancel_neighbor_prefetch()

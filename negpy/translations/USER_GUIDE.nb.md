@@ -51,14 +51,14 @@ Et vanlig ord samsvarer med filnavnet. `field:value`-uttrykk samsvarer med bilde
 
 Uttrykk kan kombineres: `film:portra iso:>=400 -rejected:`. Metadatauttrykk samsvarer bare med bilder der du har fylt ut metadataene. **Søk etter betydning** (slå det på i Innstillinger → Ytelse) finner bilder etter en beskrivelse, for eksempel "en hund på en strand".
 
-<!-- panel:analysis src:7afa1351 -->
+<!-- panel:analysis src:f953c638 -->
 ## 3. Analyseavlesning
 
 Denne avlesningen beskriver det gjeldende bildet mens du redigerer.
 
 #### Diagram
 
-*   **Kurve**: papirets kurve, fra negativet (bortover) til kopien (oppover). Brattere betyr mer kontrast. Det grå histogrammet er negativet, det fargede er kopien.
+*   **Kurve**: papirets kurve, fra negativet (bortover) til kopien (oppover). Brattere betyr mer kontrast. **Negativ** og **Kopi** viser hver sin sides histogram over sin egen stripe; **Begge** viser begge.
 *   **Bølgeform**: lysheten i kopien over bildet.
 *   **Parade**: rød, grønn og blå side om side; et grått motiv ligger i samme høyde i alle tre. **Paradeoverlegg** legger de tre i ett plott.
 *   **Vektorskop**: fargene i kopien rundt et midtpunkt. En klynge utenfor midten er et fargestikk.
@@ -73,9 +73,9 @@ Trekanter i de øvre hjørnene advarer når skygger blir helt svarte (venstre) e
 
 #### Soner og soneplassering
 
-**Gråkilen** kopierer 21 grå trinn; trinn som smelter sammen i svart eller hvitt, er tapte toner. **Sonestripen** viser hvor mye av bildet som havner i hver sone, fra 0 (svart) gjennom V (mellomgrå) til X (hvit). Dobbeltklikk den (eller trykk `Shift+Z`) for **soneoverlegget**, som farger bildet etter sone.
+**Gråkilen** kopierer 21 grå trinn; hvite merker omslutter trinnene som fortsatt skilles. Toner utenfor kopieres helt svarte eller hvite, og fargelegges i negativvisningen. **Sonestripen** viser hvor mye av bildet som havner i hver sone, fra 0 (svart) gjennom V (mellomgrå) til X (hvit). Dobbeltklikk den (eller trykk `Shift+Z`) for **soneoverlegget**, som farger bildet etter sone.
 
-Klikk en sone på stripen, og så et punkt på bildet, så angir NegPy kopien slik at punktet kopieres i den sonen. Én nål angir Kopitetthet; en andre angir også ISO-R-gradering. **Plasser soner** (eller Enter) bruker resultatet; `Esc` avbryter.
+I visningen Kopi eller Begge klikker du en sone på stripen, og så et punkt på bildet, så angir NegPy kopien slik at punktet kopieres i den sonen. Én nål angir Kopitetthet; en andre angir også ISO-R-gradering. **Plasser soner** (eller Enter) bruker resultatet; `Esc` avbryter.
 
 #### Avlesninger
 
@@ -534,7 +534,7 @@ På fanen **Fil**, ved siden av **Utdatahensikt**. Et kontaktark viser hele rull
 
 Arkene lagres som `contact_sheet.jpg` (`contact_sheet_1of2.jpg` og videre for en lang rull).
 
-<!-- panel:soft_proof src:2ec0a049 -->
+<!-- panel:soft_proof src:30d8d5c3 -->
 ### Prøvetrykk på skjerm
 
 Fanen **Prøve** viser på skjermen hvordan bildet vil se ut når det skrives ut på en gitt skriver og et gitt papir. Den endrer bare forhåndsvisningen, aldri eksporten. Papir kan ikke vise farger like klare som en skjerm, så et riktig prøvetrykk ser mattere ut.
@@ -546,6 +546,7 @@ Fanen **Prøve** viser på skjermen hvordan bildet vil se ut når det skrives ut
 *   **Svartpunktkompensasjon**: tilordner den mørkeste tonen til papirets svart.
 *   **Simuler papirhvitt** og **Simuler blekksvart**: viser papirets virkelige hvitt og svart.
 *   **Advarsel om fargeomfang**: viser farger skriveren ikke kan gjengi, som grått.
+*   **Prøvetrykk i diagrammer**: histogrammene, analysediagrammene og soneoverlegget viser kopien som prøvetrykk. Klipping og klippeoverlegget teller tonene ved papirets eget svarte og hvite.
 *   **Skjerm**: profilen til skjermen din, funnet automatisk.
 
 <!-- panel:scan_source src:939ed7bb -->

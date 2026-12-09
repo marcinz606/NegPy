@@ -371,9 +371,11 @@ class GPUEngine:
             "color_hist": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "color_hist.wgsl")),
             "waveform": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "waveform.wgsl")),
             "vectorscope": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "vectorscope.wgsl")),
+            "scope_proof": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "scope_proof.wgsl")),
             "layout": get_resource_path(os.path.join("negpy", "features", "toning", "shaders", "layout.wgsl")),
         }
         self._pipelines: Dict[str, Any] = {}
+        self._scope_lut_ref: Optional[np.ndarray] = None
         self._buffers: Dict[str, GPUBuffer] = {}
         self._sampler: Optional[Any] = None
         self._tex_cache: Dict[Tuple[int, int, int, str], GPUTexture] = {}
@@ -606,6 +608,7 @@ class GPUEngine:
             return
         # Buffers are recreated below, so force the next kernel upload.
         self._sharpen_kernel_key = None
+        self._scope_lut_ref = None
         self._chroma_kernel_key = None
         t0 = time.perf_counter()
         device = self.gpu.device
@@ -712,6 +715,7 @@ class GPUEngine:
         # Crop tool preview: toning and finish span the whole rotated frame, with no border or
         # carrier; the meter, contrast mask and active_roi stay on the crop, as in the CPU engine.
         full_frame: bool = False,
+        scope_lut: Optional[np.ndarray] = None,
     ) -> Tuple[Any, Dict[str, Any]]:
         """
         Executes the full pipeline, returning a GPU texture and associated metrics.
@@ -722,6 +726,9 @@ class GPUEngine:
 
         ``contrast_mask_override`` is (plane, centre, printed frame in rotated pixels),
         built once per tiled export because a tile cannot see the pre-geometry source.
+
+        ``scope_lut`` is the soft proof (N, N, N, 3), working space in and out, that the print
+        histogram, waveform and vectorscope bin through. The density and gamut bins never take it.
         """
         if not self.gpu.is_available:
             raise RuntimeError("GPU not available")
@@ -1635,12 +1642,24 @@ class GPUEngine:
         if not tiling_mode and readback_metrics:
             device.queue.write_buffer(self._buffers["metrics"].buffer, 0, _METRICS_ZEROS)
             enc.copy_buffer_to_buffer(self._buffers["auto_mask"].buffer, 4, self._buffers["metrics"].buffer, _METRICS_AUTO_MASK_BASE * 4, 4)
+            tex_scope = tex_toning
+            if scope_lut is not None:
+                tex_scope = self._get_intermediate_texture(
+                    crop_w, crop_h, wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING, "scope_proof"
+                )
+                self._dispatch_pass(
+                    enc,
+                    "scope_proof",
+                    [(0, tex_toning.view), (1, tex_scope.view), (2, self._scope_lut_buffer(scope_lut))],
+                    crop_w,
+                    crop_h,
+                )
             # Always compute metrics on the content image (tex_toning) before any
             # border/layout pass so that border pixels don't skew the histogram.
             self._dispatch_pass(
                 enc,
                 "metrics",
-                [(0, tex_toning.view), (1, self._buffers["metrics"])],
+                [(0, tex_scope.view), (1, self._buffers["metrics"])],
                 crop_w,
                 crop_h,
             )
@@ -1705,7 +1724,7 @@ class GPUEngine:
                 enc,
                 "waveform",
                 [
-                    (0, tex_toning.view),
+                    (0, tex_scope.view),
                     (
                         1,
                         {
@@ -1738,7 +1757,7 @@ class GPUEngine:
                 enc,
                 "vectorscope",
                 [
-                    (0, tex_toning.view),
+                    (0, tex_scope.view),
                     (
                         1,
                         {
@@ -2766,6 +2785,22 @@ class GPUEngine:
         out = self._resolve_readback(handle)
         assert out is not None
         return out
+
+    def _scope_lut_buffer(self, lut: np.ndarray) -> GPUBuffer:
+        """The proof LUT as [n, nodes...] f32, uploaded once per LUT. The LUTs are cached
+        app-wide, so the held reference keeps the identity check sound."""
+        if self._scope_lut_ref is not lut:
+            data = np.concatenate(([np.float32(lut.shape[0])], np.ascontiguousarray(lut, dtype=np.float32).ravel()))
+            buf = self._buffers.get("scope_lut")
+            if buf is None or buf.buffer.size < data.nbytes:
+                if buf is not None:
+                    # A bind group keyed on the old buffer's id() must not outlive it.
+                    self._bind_group_cache = {k: v for k, v in self._bind_group_cache.items() if k[0] != "scope_proof"}
+                    buf.destroy()
+                buf = self._buffers["scope_lut"] = GPUBuffer(data.nbytes, wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST)
+            buf.upload(data)
+            self._scope_lut_ref = lut
+        return self._buffers["scope_lut"]
 
     def _dispatch_pass(self, encoder: Any, pipeline_name: str, bindings: list, w: int, h: int) -> None:
         """Configures and dispatches a compute pass."""

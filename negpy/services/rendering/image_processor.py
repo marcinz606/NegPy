@@ -821,6 +821,7 @@ class ImageProcessor:
         source_orientation: int = 1,
         film_base: Optional[tuple] = None,
         wants_fade_grid: bool = False,
+        scope_lut: Optional[np.ndarray] = None,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. ``source_baked``:
         *img* already holds the painted heals. ``skip_flatfield``: *img* is already flat-fielded.
@@ -998,6 +999,7 @@ class ImageProcessor:
                             film_base=film_base,
                             source_base_log=source_base,
                             full_frame=crop_preview_full,
+                            scope_lut=scope_lut,
                         )
                 context.metrics.update(gpu_metrics)
                 return processed, context.metrics

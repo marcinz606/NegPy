@@ -55,9 +55,13 @@ def _draw_hover_ring(painter: QPainter, at: QPointF) -> None:
     painter.drawEllipse(at, 4.0, 4.0)
 
 
+CURVE_VIEWS = ("negative", "print", "both")
+
+
 class PhotometricCurveWidget(QWidget):
     """The Analysis chart: H&D curve over a bottom band that holds the negative's density
-    histogram and the print's RGB+L histogram."""
+    histogram and the print's RGB+L histogram. The negative view keeps the curve's input axis
+    (the step wedge's), the print view plots print tone on the zone strip's scale."""
 
     # Data coordinate ranges
     _X_MIN, _X_MAX = -0.1, 1.1  # plt_x domain
@@ -103,6 +107,34 @@ class PhotometricCurveWidget(QWidget):
         self._ghost_pivot: tuple[float, float] | None = None
         # Spot-densitometer tracking dot: hovered pixel's val (None = hidden).
         self._tracking_val: float | None = None
+        self._view = "both"
+        # Plot-x ends of the wedge's usable span; the density histogram outside it prints as paper black or white.
+        self._usable_x: tuple[float, float] | None = None
+        self._clip_colors: tuple[str, str] = palette_for("standard").pair
+
+    def set_view(self, view: str) -> None:
+        """One of CURVE_VIEWS: the negative's axis, the print's, or both on one plot."""
+        view = view if view in CURVE_VIEWS else "both"
+        if view != self._view:
+            self._view = view
+            self.update()
+
+    def view(self) -> str:
+        """The view drawn: Peek Negative and a flat master have no print, so they draw the negative's."""
+        return self._view if self._show_print else "negative"
+
+    def set_usable_span(self, span: tuple[int, int] | None, steps: int) -> None:
+        """The step wedge's usable span (first, last step), on the wedge's own steps; None clears."""
+        usable = None if span is None or steps < 2 else (span[0] / (steps - 1), span[1] / (steps - 1))
+        if usable != self._usable_x:
+            self._usable_x = usable
+            self.update()
+
+    def set_clip_colors(self, shadow: str, highlight: str) -> None:
+        """The Clipping Overlay's pair, for the lost tones on the density histogram."""
+        if (shadow, highlight) != self._clip_colors:
+            self._clip_colors = (shadow, highlight)
+            self.update()
 
     def log_scale(self) -> bool:
         return self._log_scale
@@ -186,8 +218,9 @@ class PhotometricCurveWidget(QWidget):
         self._density_bins = bins
         self.update()
 
-    def set_output_histogram(self, bins: Any) -> None:
-        """(4, 256) [R, G, B, L] print-tone counts drawn behind the curve; None clears."""
+    def set_output_histogram(self, bins: Any, limits: Any = None) -> None:
+        """(4, 256) [R, G, B, L] print-tone counts drawn behind the curve; None clears. `limits`
+        are a proof's paper black and white, where the clip marks then read clipping."""
         if bins is not None:
             bins = np.asarray(bins, dtype=float)
             if bins.ndim != 2 or bins.shape[0] != 4:
@@ -199,9 +232,11 @@ class PhotometricCurveWidget(QWidget):
             self._clip_low = {}
             self._clip_high = {}
         else:
-            totals = np.maximum(bins[:3].sum(axis=1), 1.0)
-            self._clip_low = {c: bool(bins[c, 0] / totals[c] > _CLIP_THRESH) for c in range(3)}
-            self._clip_high = {c: bool(bins[c, -1] / totals[c] > _CLIP_THRESH) for c in range(3)}
+            from negpy.features.exposure.analysis import clip_shares
+
+            low, high = clip_shares(bins, limits)
+            self._clip_low = {c: bool(low[c] > _CLIP_THRESH) for c in range(3)}
+            self._clip_high = {c: bool(high[c] > _CLIP_THRESH) for c in range(3)}
         self.update()
 
     def _hist_display(self, row: int) -> np.ndarray | None:
@@ -394,6 +429,10 @@ class PhotometricCurveWidget(QWidget):
     # ── painting ─────────────────────────────────────────────────────────────
 
     def paintEvent(self, event) -> None:
+        view = self.view()
+        if view == "print":
+            self._paint_print_view()
+            return
         if not self._curve_pts:
             return
 
@@ -429,7 +468,8 @@ class PhotometricCurveWidget(QWidget):
         self._draw_density_histogram(painter, w, h)
 
         if self._show_print:
-            self._draw_output_histogram(painter, w, h)
+            if view == "both":
+                self._draw_output_histogram(painter, w, h)
 
             # Build the main curve path (reused for fill and line)
             curve_path = QPainterPath()
@@ -521,13 +561,75 @@ class PhotometricCurveWidget(QWidget):
                 _draw_hover_ring(painter, QPointF(self._wx(tx, w), self._wy(ty, h)))
 
             # Hovered-pixel marker lines, on the print histogram's tone scale
-            if self._marker is not None:
+            if self._marker is not None and view == "both":
                 for value, color_hex in zip(self._marker, (THEME.channel_red_text, THEME.channel_green_text, THEME.channel_blue_text)):
                     painter.setPen(QPen(with_alpha(color_hex, 220), 1, Qt.PenStyle.DashLine))
-                    mx = int(self._wx(value / 255, w))
+                    mx = int(self._wx(float(self._zone_x(value / 255)), w))
                     painter.drawLine(mx, 0, mx, h)
 
             self._draw_clip_indicators(painter, w, h)
+
+    @staticmethod
+    def _zone_x(tone: Any) -> Any:
+        """Print tone (0..1 encoded) -> 0..1 on the zone strip's scale: linear in zone value, black to white."""
+        from negpy.features.exposure.analysis import ZONE_COUNT, zone_of_encoded
+
+        return zone_of_encoded(np.asarray(tone, dtype=float)) / ZONE_COUNT
+
+    def _paint_print_view(self) -> None:
+        """The print's R, G, B and luma histogram on the zone scale, over the zone strip's cells."""
+        from negpy.features.exposure.analysis import ZONE_COUNT
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        _fill_ground(painter, self)
+        painter.setPen(_guide_pen())
+        # The zone strip's cell edges: halfway between zones, so 0 and X are half cells.
+        for i in range(1, ZONE_COUNT + 1):
+            gx = int(w * (i - 0.5) / ZONE_COUNT)
+            painter.drawLine(gx, 0, gx, h)
+
+        counts = self._output_counts
+        if counts is not None:
+            n = counts.shape[-1]
+            xs = (self._zone_x((np.arange(n) + 0.5) / n) * w).tolist()
+            bot = float(h)
+            scale = 0.9 * h
+            specs = (
+                (3, THEME.text_secondary, 34, 130),
+                (0, THEME.channel_red, 0, 170),
+                (1, THEME.channel_green, 0, 170),
+                (2, THEME.channel_blue, 0, 170),
+            )
+            for row, color_hex, alpha_fill, alpha_line in specs:
+                data = self._hist_display(row)
+                if data is None:
+                    continue
+                values = data.tolist()
+                line = QPainterPath()
+                line.moveTo(xs[0], bot - values[0] * scale)
+                for x, v in zip(xs, values):
+                    line.lineTo(x, bot - v * scale)
+                if alpha_fill:
+                    fill = QPainterPath(line)
+                    fill.lineTo(xs[-1], bot)
+                    fill.lineTo(xs[0], bot)
+                    fill.closeSubpath()
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QBrush(with_alpha(color_hex, alpha_fill)))
+                    painter.drawPath(fill)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(with_alpha(color_hex, alpha_line), 1.0))
+                painter.drawPath(line)
+
+        if self._marker is not None:
+            for value, color_hex in zip(self._marker, (THEME.channel_red_text, THEME.channel_green_text, THEME.channel_blue_text)):
+                painter.setPen(QPen(with_alpha(color_hex, 220), 1, Qt.PenStyle.DashLine))
+                mx = int(float(self._zone_x(value / 255)) * w)
+                painter.drawLine(mx, 0, mx, h)
+
+        self._draw_clip_indicators(painter, w, h)
 
     def _draw_mask_band(self, painter: QPainter, w: int, h: int) -> None:
         """The Contrast Mask's reach: filled between the base curve and the curve a flat
@@ -556,8 +658,8 @@ class PhotometricCurveWidget(QWidget):
         painter.drawPath(edge)
 
     def _draw_output_histogram(self, painter: QPainter, w: int, h: int) -> None:
-        """Print tones, black left → white right across the plot's 0..1, in the density
-        histogram's bottom band: luminance filled gray, R, G and B as lines."""
+        """Print tones on the zone scale across the plot's 0..1, over the inset zone strip, in the
+        density histogram's bottom band: luminance filled gray, R, G and B as lines."""
         if self._output_counts is None:
             return
         specs = (
@@ -573,7 +675,7 @@ class PhotometricCurveWidget(QWidget):
             if data is None:
                 continue
             n = data.size
-            xs = [self._wx((i + 0.5) / n, w) for i in range(n)]
+            xs = [self._wx(float(z), w) for z in self._zone_x((np.arange(n) + 0.5) / n)]
             values = data.tolist()
 
             if alpha_fill:
@@ -677,6 +779,8 @@ class PhotometricCurveWidget(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(c_fill))
             painter.drawPath(path)
+            if row == 3 and not self._channel_density:
+                self._shade_lost_tones(painter, path, w, h)
 
             path_line = QPainterPath()
             path_line.moveTo(xs[0], bot - vals[0] * scale)
@@ -687,6 +791,19 @@ class PhotometricCurveWidget(QWidget):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(c_line, 1.0))
             painter.drawPath(path_line)
+
+    def _shade_lost_tones(self, painter: QPainter, path: QPainterPath, w: int, h: int) -> None:
+        """Tint the negative outside the wedge's usable span: it prints as paper black (left) or paper white (right)."""
+        if self._usable_x is None:
+            return
+        first, last = self._usable_x
+        left, right = int(round(self._wx(first, w))), int(round(self._wx(last, w)))
+        painter.save()
+        for x0, x1, color in ((0, left, self._clip_colors[0]), (right, w, self._clip_colors[1])):
+            if x1 > x0:
+                painter.setClipRect(QRect(x0, 0, x1 - x0, h))
+                painter.fillPath(path, QBrush(with_alpha(color, 110)))
+        painter.restore()
 
     def _draw_zone_shading(
         self,
@@ -750,6 +867,8 @@ class WaveformWidget(QWidget):
         self._scan_marks: np.ndarray | None = None
         self._scan_caption = ""
         self._full_scale: np.ndarray | None = None
+        # A proof's paper (black, white) per channel, encoded; None ticks at the plot's ends.
+        self._clip_limits: tuple[np.ndarray, np.ndarray] | None = None
         self._scan_base: np.ndarray | None = None
         self._base_relative = False
         self._overlay = False
@@ -844,6 +963,26 @@ class WaveformWidget(QWidget):
             self._log_scale = bool(enabled)
             self._images = None
             self.update()
+
+    def set_clip_limits(self, limits: Any) -> None:
+        """A proof's paper (black, white) R, G, B (encoded 0..1), where the clip ticks then read; None clears."""
+        limits = None if limits is None else (np.asarray(limits[0], dtype=float), np.asarray(limits[1], dtype=float))
+        self._clip_limits = limits
+        self.update()
+
+    def _paper_clip_columns(self, raw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Columns with counts at or below paper black / at or above paper white, per panel."""
+        from negpy.domain.types import LUMA_COEFFS
+
+        black, white = self._clip_limits
+        if not self._parade:
+            black, white = np.array([float(black @ LUMA_COEFFS)]), np.array([float(white @ LUMA_COEFFS)])
+        bins = raw.shape[1]
+        lo = np.clip(np.floor(black * bins), 0, bins - 1).astype(int)
+        hi = np.clip(np.floor(white * bins), 0, bins - 1).astype(int)
+        bottom = np.stack([raw[p, : lo[p] + 1].sum(axis=0) > 0 for p in range(raw.shape[0])])
+        top = np.stack([raw[p, hi[p] :].sum(axis=0) > 0 for p in range(raw.shape[0])])
+        return bottom, top
 
     def set_marker(self, point: tuple[float, ...] | None) -> None:
         """The hovered pixel as (column 0..1 across the frame, print luma 0..1), or (column, R, G, B)
@@ -950,6 +1089,8 @@ class WaveformWidget(QWidget):
             # Ticks read the unshifted counts: past the axis at the bottom, at full scale (or paper white) at the top.
             raw = self._panels()
             bottom, top = raw[:, 0] > 0, raw[:, -1] > 0
+            if self._clip_limits is not None and not self._scan:
+                bottom, top = self._paper_clip_columns(raw)
             if self._scan and self._full_scale is not None and self._full_scale.shape == top.shape:
                 top = self._full_scale > 0
             if not self._split() and self._parade:
@@ -1184,6 +1325,7 @@ class VectorscopeWidget(QWidget):
 
 class ZoneStripWidget(QWidget):
     """Print-zone occupancy strip (0 to X), opacity square-root scaled so a small mass reads.
+    Drawn to scale in zone value: a tone counts in its nearest zone, so 0 and X are half cells.
     A cell click asks for that zone and the next photo click places a tone there. A double-click
     toggles the Zone Overlay, so a single click waits out the double-click interval."""
 
@@ -1210,6 +1352,26 @@ class ZoneStripWidget(QWidget):
         self._click_timer.setSingleShot(True)
         self._click_timer.setInterval(QApplication.doubleClickInterval())
         self._click_timer.timeout.connect(self._fire_click)
+        # The chart's x range the strip spans, so zone z sits under plot x = z / 10.
+        self._axis: tuple[float, float] | None = None
+
+    def set_axis(self, axis: tuple[float, float] | None) -> None:
+        """Line the zones up with a chart whose width spans plot x from axis[0] to axis[1]; None fills the width."""
+        axis = None if axis is None else (float(axis[0]), float(axis[1]))
+        if axis != self._axis:
+            self._axis = axis
+            self.update()
+
+    def _x_of(self, zone: float) -> float:
+        frac = zone / (len(self._LABELS) - 1)
+        if self._axis is None:
+            return frac * self.width()
+        lo, hi = self._axis
+        return (frac - lo) / (hi - lo) * self.width()
+
+    def _cell_bounds(self) -> list[tuple[int, int]]:
+        last = len(self._LABELS) - 1
+        return [(round(self._x_of(max(0.0, i - 0.5))), round(self._x_of(min(float(last), i + 0.5)))) for i in range(last + 1)]
 
     def set_placement_enabled(self, enabled: bool) -> None:
         """Zone placement works on the print curve only; a slide or a Positive frame says so."""
@@ -1239,10 +1401,22 @@ class ZoneStripWidget(QWidget):
             self.update()
 
     def _cell_at(self, x: float) -> int:
-        return int(min(max(x / self.width() * len(self._LABELS), 0), len(self._LABELS) - 1))
+        last = len(self._LABELS) - 1
+        lo, hi = self._axis if self._axis is not None else (0.0, 1.0)
+        zone = (lo + x / self.width() * (hi - lo)) * last
+        return int(min(max(np.floor(zone + 0.5), 0), last))
+
+    def _on_scale(self, x: float) -> bool:
+        """False in an inset strip's margin, which holds no zone."""
+        if self._axis is None:
+            return True
+        return self._x_of(0.0) <= x <= self._x_of(float(len(self._LABELS) - 1))
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._occ is not None and self.width() > 0:
+            if not self._on_scale(event.position().x()):
+                event.accept()
+                return
             self._pending = self._cell_at(event.position().x())
             self._click_timer.start()
             event.accept()
@@ -1273,7 +1447,11 @@ class ZoneStripWidget(QWidget):
         super().leaveEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._occ is not None and self.width() > 0:
+        if self._occ is not None and self.width() > 0 and not self._on_scale(event.position().x()):
+            self._set_hovered(None)
+            self.setToolTip("")
+            self.unsetCursor()
+        elif self._occ is not None and self.width() > 0:
             cell = self._cell_at(event.position().x())
             self._set_hovered(cell)
             text = tr("Zone {value}: {value1:.1f}%", value=self._LABELS[cell], value1=float(self._occ[cell]) * 100)
@@ -1291,9 +1469,13 @@ class ZoneStripWidget(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        w = self.width()
         h = self.height()
         painter.fillRect(self.rect(), QColor(THEME.bg_input))
+        if self._axis is not None:
+            # Inset: the card surface past Zone 0 and Zone X, so an empty end cell still shows where the scale ends.
+            left, right = round(self._x_of(0.0)), round(self._x_of(float(len(self._LABELS) - 1)))
+            painter.fillRect(0, 0, max(0, left), h, QColor(THEME.bg_card))
+            painter.fillRect(right, 0, max(0, self.width() - right), h, QColor(THEME.bg_card))
 
         if self._occ is not None:
             n = len(self._LABELS)
@@ -1301,9 +1483,7 @@ class ZoneStripWidget(QWidget):
             font.setPixelSize(THEME.font_size_micro)
             painter.setFont(font)
             shadow_warn, highlight_warn = self._warn
-            for i in range(n):
-                x0 = int(w * i / n)
-                x1 = int(w * (i + 1) / n)
+            for i, (x0, x1) in enumerate(self._cell_bounds()):
                 frac = float(self._occ[i])
                 tone = 40 + int(215 * i / (n - 1))
                 alpha = int(min(1.0, np.sqrt(frac)) * 235)
@@ -1341,14 +1521,32 @@ class StepWedgeWidget(QWidget):
         self._enc: np.ndarray | None = None
         self._step_d: float = 0.0
         self._colors: list = []
+        self._span: tuple[int, int] | None = None
+        # The chart's x range the strip spans, so step i sits under plot x = i / (steps - 1).
+        self._axis: tuple[float, float] | None = None
 
-    def update_data(self, enc: Any, step_density: float, color_space: str, monitor_icc_bytes: Any = None, proof: Any = None) -> None:
+    def set_axis(self, axis: tuple[float, float] | None) -> None:
+        """Line the steps up with a chart whose width spans plot x from axis[0] to axis[1]; None spreads them evenly."""
+        axis = None if axis is None else (float(axis[0]), float(axis[1]))
+        if axis != self._axis:
+            self._axis = axis
+            self.update()
+
+    def update_data(
+        self,
+        enc: Any,
+        step_density: float,
+        color_space: str,
+        monitor_icc_bytes: Any = None,
+        proof: Any = None,
+        span: Any = None,
+    ) -> None:
         """`enc` is the 21 display-encoded patches, gray (21,) or toned (21, 3). They go through the
         canvas's display transform, soft proof included (it rides the display LUT, not the buffer),
-        so wedge and frame agree. The usable span and label contrast read the patches' luminance."""
+        so wedge and frame agree. `span` is the usable span the marks show, else read off the
+        patches' luminance, as the label contrast is."""
         from negpy.desktop.converters import ImageConverter
-        from negpy.features.lab.logic import LUM_B, LUM_G, LUM_R
-        from negpy.kernel.image.logic import working_oetf_decode, working_oetf_encode
+        from negpy.features.exposure.analysis import wedge_luma, wedge_usable_span
 
         self._step_d = step_density
         if enc is None:
@@ -1357,16 +1555,25 @@ class StepWedgeWidget(QWidget):
         else:
             patches = np.clip(np.asarray(enc, dtype=np.float32), 0.0, 1.0)
             rgb = patches if patches.ndim == 2 else np.repeat(patches[:, None], 3, axis=1)
-            luma = np.asarray(working_oetf_decode(rgb)) @ np.array([LUM_R, LUM_G, LUM_B], dtype=np.float32)
-            self._enc = np.asarray(working_oetf_encode(luma.astype(np.float32)))
+            self._enc = wedge_luma(patches)
             img = ImageConverter.to_qimage(rgb.reshape(1, -1, 3), color_space, monitor_icc_bytes, proof)
             self._colors = [img.pixelColor(i, 0) for i in range(img.width())]
+        if span is None and self._enc is not None:
+            span = wedge_usable_span(self._enc)
+        self._span = None if span is None else (int(span[0]), int(span[1]))
         self.update()
+
+    def _plot_to_x(self, px: float, n: int) -> float:
+        if self._axis is None:
+            return self.width() * (px * (n - 1) + 0.5) / n
+        lo, hi = self._axis
+        return (px - lo) / (hi - lo) * self.width()
 
     def mouseMoveEvent(self, event) -> None:
         if self._enc is not None and self.width() > 0:
             n = len(self._enc)
-            step = int(min(max(event.position().x() / self.width() * n, 0), n - 1))
+            x = event.position().x()
+            step = min(range(n), key=lambda i: abs(self._plot_to_x(i / (n - 1), n) - x))
             self.setToolTip(tr("Step {step}: density {value:.2f}", step=step, value=step * self._step_d))
         super().mouseMoveEvent(event)
 
@@ -1374,12 +1581,15 @@ class StepWedgeWidget(QWidget):
         """(x0, x1) per patch. Integer-aligned: fractional edges leave antialiased hairlines
         between adjacent fills, which read as extra steps."""
         n = len(self._enc) if self._enc is not None else 0
-        xs = [round(self.width() * i / n) for i in range(n + 1)]
+        if n < 2:
+            return [(0, self.width())] * n
+        # Edges halfway between step centres. Inset, the end patches stop half a step past the
+        # ends, as the zone strip's end cells do; spread evenly, they reach the strip's ends.
+        edges = [round(self._plot_to_x((i - 0.5) / (n - 1), n)) for i in range(n + 1)]
+        xs = edges if self._axis is not None else [0] + edges[1:-1] + [self.width()]
         return [(xs[i], xs[i + 1]) for i in range(n)]
 
     def paintEvent(self, event) -> None:
-        from negpy.features.exposure.analysis import wedge_usable_span
-
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor(THEME.bg_input))
         if self._enc is None or self.width() < len(self._enc):
@@ -1387,16 +1597,20 @@ class StepWedgeWidget(QWidget):
 
         h = self.height()
         bounds = self._patch_bounds()
+        if self._axis is not None:
+            # Inset: the card surface past the end steps, so the wedge shows where the axis ends.
+            painter.fillRect(0, 0, max(0, bounds[0][0]), h, QColor(THEME.bg_card))
+            painter.fillRect(bounds[-1][1], 0, max(0, self.width() - bounds[-1][1]), h, QColor(THEME.bg_card))
         for (x0, x1), color in zip(bounds, self._colors):
             painter.fillRect(x0, 0, x1 - x0, h, color)
 
-        span = wedge_usable_span(self._enc)
+        span = self._span
         if span is not None:
             # The hover ring's pens, so a mark holds on black and white steps alike; ticks at the
             # top and bottom edges leave the middle row to the step labels.
             tick = h // 4
             for edge in span:
-                x = (bounds[edge][0] + bounds[edge][1]) // 2
+                x = round(self._plot_to_x(edge / (len(bounds) - 1), len(bounds)))
                 for pen in (QPen(with_alpha(THEME.canvas_bg_black, 200), 3), QPen(with_alpha(THEME.text_on_accent, 220), 1)):
                     painter.setPen(pen)
                     painter.drawLine(x, 0, x, tick)
@@ -1418,10 +1632,10 @@ class StepWedgeWidget(QWidget):
                 box = QRect(x0 - (x1 - x0), 0, 3 * (x1 - x0), h)
                 flags = Qt.AlignmentFlag.AlignVCenter
                 if i == 0:
-                    box.setLeft(2)
+                    box.setLeft(bounds[0][0] + 2)
                     flags |= Qt.AlignmentFlag.AlignLeft
                 elif i == last:
-                    box.setRight(self.width() - 3)
+                    box.setRight(bounds[-1][1] - 3)
                     flags |= Qt.AlignmentFlag.AlignRight
                 else:
                     flags |= Qt.AlignmentFlag.AlignHCenter
@@ -1506,7 +1720,8 @@ class MiniHistogramWidget(QWidget):
             self._clip_colors = (shadow, highlight)
             self.update()
 
-    def update_data(self, buffer: Any) -> None:
+    def update_data(self, buffer: Any, limits: Any = None) -> None:
+        """`limits` are a proof's paper (black, white) R, G, B, where the clip strips then read (Proof Scopes)."""
         if buffer is None or not isinstance(buffer, np.ndarray):
             self._data_l = []
             self._clip_low = False
@@ -1517,9 +1732,14 @@ class MiniHistogramWidget(QWidget):
             max_val = float(np.max(buffer[3]))
             self._data_l = (buffer[3].astype(float) / max_val).tolist() if max_val > 0 else []
             total = float(buffer[3].sum())
+            lo, hi = 0, 255
+            if limits is not None:
+                from negpy.domain.types import LUMA_COEFFS
+
+                lo, hi = (int(min(max(np.floor(float(np.asarray(v, dtype=float) @ LUMA_COEFFS) * 256), 0), 255)) for v in limits)
             if total > 0:
-                self._clip_low = float(buffer[3, 0:3].sum()) / total > _CLIP_THRESH
-                self._clip_high = float(buffer[3, 253:256].sum()) / total > _CLIP_THRESH
+                self._clip_low = float(buffer[3, : lo + 3].sum()) / total > _CLIP_THRESH
+                self._clip_high = float(buffer[3, max(hi - 2, 0) :].sum()) / total > _CLIP_THRESH
             else:
                 self._clip_low = False
                 self._clip_high = False
