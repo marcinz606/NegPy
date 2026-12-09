@@ -10,7 +10,13 @@ import pytest
 from negpy.infrastructure.capture import gphoto
 
 
-GP = SimpleNamespace(GP_WIDGET_TEXT=2, GP_WIDGET_RADIO=5, GP_WIDGET_MENU=6)
+class _GPhoto2Error(Exception):
+    def __init__(self, code: int) -> None:
+        super().__init__(f"[{code}]")
+        self.code = code
+
+
+GP = SimpleNamespace(GP_WIDGET_TEXT=2, GP_WIDGET_RADIO=5, GP_WIDGET_MENU=6, GPhoto2Error=_GPhoto2Error)
 
 
 class _Widget:
@@ -101,23 +107,23 @@ def test_choiceless_widget_does_not_load_native_library(kind: int, monkeypatch: 
     assert widget.reads == 0
 
 
-def test_missing_library_never_falls_through_to_binding(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_library_falls_back_to_binding(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gphoto, "_widget_value_library", lambda: None)
-    widget = _Widget(GP.GP_WIDGET_RADIO, None)
+    widget = _Widget(GP.GP_WIDGET_RADIO, "100")
 
-    assert gphoto._safe_value(GP, widget) is None
-    assert widget.reads == 0
+    assert gphoto._safe_value(GP, widget) == "100"
+    assert widget.reads == 1
 
 
-def test_native_error_never_falls_through_to_binding(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+def test_native_error_raises_like_binding(monkeypatch: pytest.MonkeyPatch) -> None:
     reader = Mock(return_value=-2)
     monkeypatch.setattr(gphoto, "_widget_value_library", lambda: SimpleNamespace(gp_widget_get_value=reader))
     widget = _Widget(GP.GP_WIDGET_RADIO, None)
 
-    assert gphoto._safe_value(GP, widget) is None
+    with pytest.raises(_GPhoto2Error) as error:
+        gphoto._safe_value(GP, widget)
+    assert error.value.code == -2
     assert widget.reads == 0
-    assert "f-number" in caplog.text
-    assert "error -2" in caplog.text
 
 
 def test_library_lookup_uses_extension_and_caches_handle(monkeypatch: pytest.MonkeyPatch) -> None:

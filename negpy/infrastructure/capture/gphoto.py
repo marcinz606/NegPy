@@ -276,7 +276,7 @@ def _widget_value_library() -> Optional[ctypes.CDLL]:
         reader.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
         reader.restype = ctypes.c_int
     except (ImportError, OSError, AttributeError) as exc:
-        logger.warning("gphoto2: cannot check widget string values: %s", exc)
+        logger.warning("gphoto2: cannot check widget string values; reading them through the binding: %s", exc)
         return None
     return library
 
@@ -289,12 +289,11 @@ def _safe_value(gp: Any, widget: Any) -> Optional[str]:
     if kind in (gp.GP_WIDGET_RADIO, gp.GP_WIDGET_MENU, gp.GP_WIDGET_TEXT) and hasattr(widget, "this"):
         library = _widget_value_library()
         if library is None:
-            return None
+            return widget.get_value()
         pointer = ctypes.c_void_p()
         result = library.gp_widget_get_value(int(widget.this), ctypes.byref(pointer))
         if result != 0:
-            logger.warning("gphoto2: cannot read widget %r (error %d)", widget.get_name(), result)
-            return None
+            raise gp.GPhoto2Error(result)
         if pointer.value is None:
             logger.debug("gphoto2: widget %r has no current string value", widget.get_name())
             return None
