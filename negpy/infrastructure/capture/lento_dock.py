@@ -173,6 +173,7 @@ class LentoDock:
         self._replies: queue.Queue[str] = queue.Queue()
         self._booted = threading.Event()
         self._light_on = False
+        self._white_mode = False
         self._continuous = False
         self._last_frameat = ""
         self._pitch_frames = 0  # frames moved by pitch on a strip the dock has not indexed
@@ -217,27 +218,43 @@ class LentoDock:
         return self._reader.is_alive() and self._reader_error is None and self._link_error is None and not self._silent
 
     def describe(self) -> tuple[str, bool, bool]:
-        """(status text, has a white channel, has an infrared channel) for the Scan panel. White is
-        R, G and B lit together (see `set_color`), so the white-light presets work on the dock."""
+        """(status text, has a white channel, has an infrared channel) for the Scan panel."""
         info = self.info or self._identify()
         if info is None:
             raise ConnectionError(tr("Lento Dock does not answer IDENT"))
         return f"{info.name} (fw {info.firmware})", True, False
 
     def set_color(self, r: int = 0, g: int = 0, b: int = 0, w: int = 0, ir: int = 0, save: bool = False) -> None:
-        """Hold the panel at R, G, B. The continuous light has no white or infrared channel:
-        white alone lights R, G and B together at its level, and infrared is refused."""
+        """Hold the panel at R, G, B (via `EXPMODE CONT` + `CONTRGB`) or the dedicated broadband
+        white LED (via `EXPMODE BWHITE` + `IDLE <1..100>`, falling back to equal RGB if unsupported)."""
         if ir:
             raise ValueError(tr("The Lento Dock has no infrared light"))
         if w and (r or g or b):
             raise ValueError(tr("White and narrowband cannot be lit together"))
         if w:
-            r = g = b = w
+            pct = max(1, min(100, round(max(0, min(SCANLIGHT_FULL_SCALE, int(w))) * 100 / SCANLIGHT_FULL_SCALE)))
+            self._enter_continuous()
+            try:
+                if not self._white_mode:
+                    self._command("CONTRGB 0 0 0", r"^(OK|CONTRGB|ERR)")
+                    self._command("EXPMODE BWHITE", r"^(EXPMODE=|ERR)")
+                    self._white_mode = True
+                self._command(f"IDLE {pct}", r"^(IDLE=|ERR)")
+                self._light_on = True
+                return
+            except ValueError:
+                # Older firmware without BWHITE falls back to equal RGB in continuous mode.
+                self._white_mode = False
+                r = g = b = w
         duties = [to_duty(v) for v in (r, g, b)]
         if not any(duties):
             self.off()
             return
         self._enter_continuous()
+        if self._white_mode:
+            self._command("IDLE AUTO", r"^(IDLE=|ERR)")
+            self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
+            self._white_mode = False
         self._command(f"CONTRGB {duties[0]} {duties[1]} {duties[2]}", r"^(OK|CONTRGB|ERR)")
         if not self._light_on:
             self._command("CONTHOLD 1", r"^(OK|CONTHOLD|ERR)")
@@ -251,9 +268,17 @@ class LentoDock:
         duties = [to_duty(v) for v in (r, g, b)]
         if not (self._continuous and self._light_on):
             self._enter_continuous()
+            if self._white_mode:
+                self._command("IDLE AUTO", r"^(IDLE=|ERR)")
+                self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
+                self._white_mode = False
             self._command("CONTHOLD 1", r"^(OK|CONTHOLD|ERR)")
             self._last_hold = time.monotonic()
             self._light_on = True  # the keep-alive refreshes the hold from here on
+        elif self._white_mode:
+            self._command("IDLE AUTO", r"^(IDLE=|ERR)")
+            self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
+            self._white_mode = False
         self._timed_light_at = time.monotonic()
         self._send(f"CONTRGB {duties[0]} {duties[1]} {duties[2]}")
 
@@ -264,8 +289,59 @@ class LentoDock:
 
     def off(self) -> None:
         if self._continuous:
-            self._command("CONTRGB 0 0 0", r"^(OK|CONTRGB|ERR)")
+            if self._white_mode:
+                self._command("IDLE 0", r"^(IDLE=|ERR)")
+            else:
+                self._command("CONTRGB 0 0 0", r"^(OK|CONTRGB|ERR)")
         self._light_on = False
+
+    def position_mm(self) -> Optional[float]:
+        """Current carriage position in millimeters from `POS?`, or None when unsupported."""
+        try:
+            reply = self._command("POS?", r"^(POS\b|ERR)")
+        except (TimeoutError, ValueError):
+            return None
+        raw_mm = parse_kv(reply).get("mm")
+        try:
+            return float(raw_mm) if raw_mm is not None else None
+        except ValueError:
+            return None
+
+    def prev_frame(self) -> Optional[int]:
+        """Move the film one frame backward; falls back to pitch JOG on an unindexed strip."""
+        self._enter_continuous()
+        self._wait_out_exposure()
+        self._command("STATE?", r"^STATE\b")
+        if self._state.get("film") == "0":
+            return None
+        pitch = PITCH_MM.get(self._state.get("fmt", ""))
+        if self._state.get("st") == "IDLE" and pitch is not None:
+            self.nudge_mm(-pitch)
+            self._pitch_frames = max(0, self._pitch_frames - 1)
+            return self._pitch_frames
+        self._last_frameat = ""
+        self._command(
+            "FRAME PREV",
+            r"^(OK|ERR)",
+            then=((r"^(FRAMEAT|END_OF_ROLL|ROLLEND)\b", ADVANCE_TIMEOUT_S),),
+        )
+        if not self._last_frameat:
+            return None
+        return int(parse_kv(self._last_frameat).get("idx", "-1"))
+
+    def goto_frame(self, frame_index: int) -> Optional[int]:
+        """Jump directly to an indexed frame (`FRAME GOTO <n>`)."""
+        self._enter_continuous()
+        self._wait_out_exposure()
+        self._last_frameat = ""
+        self._command(
+            f"FRAME GOTO {int(frame_index)}",
+            r"^(OK|ERR)",
+            then=((r"^(FRAMEAT|END_OF_ROLL|ROLLEND)\b", ADVANCE_TIMEOUT_S),),
+        )
+        if not self._last_frameat:
+            return None
+        return int(parse_kv(self._last_frameat).get("idx", "-1"))
 
     def film_present(self) -> bool:
         """True while the dock's film sensor reports film in the path."""
@@ -431,9 +507,10 @@ class LentoDock:
         expmode = self._saved.get("EXPMODE", "BRGB")
         mode = self._saved.get("MODE", "AUTO")
         steps: list[tuple[str, str]] = [
+            ("IDLE AUTO", r"^(IDLE=|ERR)"),
             ("CONTRGB 0 0 0", r"^(OK|CONTRGB|ERR)"),
             ("CONTHOLD 0", r"^(OK|CONTHOLD|ERR)"),
-            (f"EXPMODE {'BRGB' if expmode == 'CONT' else expmode}", r"^(EXPMODE=|ERR)"),
+            (f"EXPMODE {'BRGB' if expmode in ('CONT', 'BWHITE') else expmode}", r"^(EXPMODE=|ERR)"),
             (f"MODE {'AUTO' if mode == 'SEMI' else mode}", r"^(MODE=|ERR)"),
         ]
         if self._saved.get("BTNMODE"):
@@ -446,7 +523,7 @@ class LentoDock:
             except ValueError as exc:
                 # After an eject the dock temporarily reports ERR LOCKED on MODE changes; continue restoring.
                 logger.debug("Lento Dock ignored %r on restore: %s", cmd, exc)
-        self._continuous = self._light_on = False
+        self._continuous = self._light_on = self._white_mode = False
 
     def _send(self, cmd: str) -> None:
         with self._write_lock:

@@ -45,6 +45,13 @@ class SimDockSerial:
             return self.duty
         return (0, 0, 0)
 
+    @property
+    def white_pct(self) -> int:
+        """Broadband white LED brightness (0-100) when `EXPMODE BWHITE` + `IDLE <n>` is active."""
+        if self.expmode == "BWHITE" and self.idle.isdigit():
+            return int(self.idle)
+        return 0
+
     def _say(self, line: str) -> None:
         self._out.put((line + "\r\n").encode("ascii"))
 
@@ -93,6 +100,30 @@ class SimDockSerial:
             self.frame += 1
             self.st = "READY"
             self._say(f"FRAMEAT idx={self.frame - 1} count={self.frame}")
+        self._say(self._state())
+
+    def _frame_prev(self) -> None:
+        if self.mode != "SEMI" or self.frames == 0 or self.st != "READY":
+            self._say("ERR STATE")
+            return
+        self._say("OK")
+        if self.frame <= 1:
+            self._say("END_OF_ROLL")
+            return
+        self.frame -= 1
+        self._say(f"FRAMEAT idx={self.frame} count={self.frames}")
+        self._say(self._state())
+
+    def _frame_goto(self, target: int) -> None:
+        if self.mode != "SEMI" or self.frames == 0 or self.st != "READY":
+            self._say("ERR STATE")
+            return
+        self._say("OK")
+        if target < 1 or target > self.frames:
+            self._say("END_OF_ROLL")
+            return
+        self.frame = target
+        self._say(f"FRAMEAT idx={self.frame} count={self.frames}")
         self._say(self._state())
 
     def write(self, data: bytes) -> None:
@@ -162,6 +193,12 @@ class SimDockSerial:
             self._say(f"BTN adv=0 back=0 shutter={self.shutter}")
         elif line == "FRAME NEXT":
             self._frame_next()
+        elif line == "FRAME PREV":
+            self._frame_prev()
+        elif cmd == "FRAME" and arg.startswith("GOTO "):
+            self._frame_goto(int(arg.split()[1]))
+        elif line == "POS?":
+            self._say(f"POS steps={int(round(self.moved_mm * 27.68))} mm={self.moved_mm:.2f}")
         elif line == "INSERT":
             self._insert()
         elif line == "EJECT":
