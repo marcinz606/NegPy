@@ -68,7 +68,8 @@ def discover_port() -> str:
             tr("Multiple Scanlight-like serial ports found; set the port explicitly: {value}", value=", ".join(p.device for p in named))
         )
 
-    usbmodem = [p for p in ports if "usbmodem" in p.device.lower()]
+    # Only fall back to unattributed usbmodem ports; a known non-Pico VID (such as an Espressif JTAG adapter) is not a Scanlight.
+    usbmodem = [p for p in ports if "usbmodem" in p.device.lower() and (p.vid is None or p.vid == PICO_VID)]
     if len(usbmodem) == 1:
         return usbmodem[0].device
 
