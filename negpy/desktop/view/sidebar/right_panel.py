@@ -301,6 +301,7 @@ class RightPanel(QWidget):
             (("mdi6.filmstrip", tr("Negative")), ("mdi6.image-outline", tr("Print")), ("mdi6.compare", tr("Both"))),
             tr("Curve view"),
             data=CURVE_VIEWS,
+            icon_only=(0, 1, 2),
         )
         self.curve_view_btn.set_choice_tooltip(0, tr("Negative: the scan's tones on the curve, over the step wedge"))
         self.curve_view_btn.set_choice_tooltip(1, tr("Print: the print's red, green and blue tones, over the zone strip"))
