@@ -426,7 +426,7 @@ LED at a time). Its remaining color error is film-dye crosstalk, which the densi
 - **USB only.** libgphoto2 can reach some cameras over the network, but not Sony bodies.
 - **Blend is untested on a real body.** The USB bulb controls follow libgphoto2's names for
   Canon, Nikon and Sony, and the simulated rig covers both releases.
-- **Only Sony bodies are tested.** NegPy looks up every control and assumes no vendor.
+- **Sony bodies have the most testing.** NegPy looks up every control and assumes no vendor.
   `iso` and `shutterspeed` have the same names everywhere. The aperture is `f-number` on
   Sony and Panasonic, and `aperture` on Canon, Nikon, Fujifilm, Olympus and Sigma. The RAW
   suffix comes from the camera, and the still goes into memory, not onto a card. Canon and
@@ -435,8 +435,12 @@ LED at a time). Its remaining color error is film-dye crosstalk, which the densi
 - **The focus magnifier depends on the vendor.** Sony packs the zoom ratio and the target
   point into one property, so a click magnifies *and* aims. Canon (`eoszoom`) and Nikon
   (`liveviewimagezoomratio`) split them, with an unknown coordinate space, so a click
-  magnifies where the body already looks. Other bodies have no magnifier, and the feature
-  disables itself. A body that stops streaming while magnified (the Nikon D3300) returns to
+  magnifies where the body already looks. Fujifilm (tested on an X-T5) magnifies at its
+  focus point: a click moves the focus point to the nearest grid cell and selects the
+  deepest zoom step. A Fujifilm body takes no still while magnified, so NegPy returns it to
+  full frame before each capture. When Live View closes, NegPy returns it to full frame and
+  puts the focus point back. Other bodies have no magnifier, and the feature disables
+  itself. A body that stops streaming while magnified (the Nikon D3300) returns to
   full frame, and its magnifier stays off for the session. On these, focus with the Focus
   meter.
 - **Tested on macOS.** Linux should work at least as well, but this is not verified.

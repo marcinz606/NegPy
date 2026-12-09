@@ -27,6 +27,15 @@ def test_adjust_by_emits_change_and_commit(qapp):
     committed.assert_called_once_with(1.1)
 
 
+def test_the_event_filter_survives_a_slider_whose_attributes_are_cleared(qapp):
+    # An exception in a Qt event filter aborts the process.
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    label = slider.label
+    del slider.label, slider.slider
+
+    assert slider.eventFilter(label, QEvent(QEvent.Type.Hide)) is False
+
+
 def test_adjust_by_clamps_to_range(qapp):
     slider = CompactSlider("Density", 0.0, 2.0, 1.0)
 

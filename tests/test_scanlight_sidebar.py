@@ -601,6 +601,35 @@ def test_a_clicks_own_echo_does_not_restart_the_focus_peak(tmp_path, monkeypatch
     assert w.lv_window.focus_label.text() == "Focus meter: at peak"
 
 
+def test_a_settings_file_older_than_a_click_does_not_flip_the_toggle(tmp_path, monkeypatch):
+    import json
+
+    import negpy.desktop.view.sidebar.scanlight as sl
+
+    p = tmp_path / "settings.json"
+    monkeypatch.setattr(sl, "default_settings_path", lambda: str(p))
+    w = _sidebar()
+    w._camera_verified = True
+    w.lv_btn.blockSignals(True)
+    w.lv_btn.setChecked(True)
+    w.lv_btn.blockSignals(False)
+
+    w._on_magnifier_click(0.5, 0.5)
+    p.write_text(json.dumps({"magnifier": {"on": False}}))  # published before the click reached the body
+    w._refresh_camera_settings()
+    assert w._magnifier_on
+
+    w.controller.set_focus_magnifier_pos.reset_mock()
+    w._on_magnifier_click(0.2, 0.8)  # the second click returns to the full frame
+    w.controller.set_focus_magnifier.assert_called_with(False)
+    assert not w.controller.set_focus_magnifier_pos.called
+
+    w._focus_settle_timer.stop()  # the body has had its time to answer
+    p.write_text(json.dumps({"magnifier": {"on": True}}))  # the body zoomed in by itself
+    w._refresh_camera_settings()
+    assert w._magnifier_on
+
+
 def test_histogram_and_zebra_toggles_read_the_live_frame(tmp_path):
     from PyQt6.QtGui import QPixmap
 
