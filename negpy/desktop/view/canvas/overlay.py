@@ -46,6 +46,7 @@ from negpy.features.exposure.analysis import (
     encoded_of_zone,
     loupe_acutance,
     paper_grid,
+    paper_limits,
     paper_grid_cells,
     proof_grid,
     ring_cc,
@@ -1726,9 +1727,24 @@ class CanvasOverlay(QWidget):
             src = src[oy : oy + ch, ox : ox + cw]
         return src
 
+    def _scope_lut(self) -> Optional[np.ndarray]:
+        """The proof the Analysis scopes binned this frame through (Proof Scopes), else None."""
+        lut = self.state.last_metrics.get("scope_lut")
+        return lut if isinstance(lut, np.ndarray) else None
+
+    def _content_scope_buffer(self) -> Optional[np.ndarray]:
+        """The frame the zone and clipping washes read: proofed while the scopes are, so they agree."""
+        src = self._content_host_buffer()
+        lut = self._scope_lut()
+        if src is None or lut is None:
+            return src
+        from negpy.infrastructure.display.icc_lut import apply_lut_f32
+
+        return apply_lut_f32(np.ascontiguousarray(src[..., :3]), lut)
+
     def _frame_wash(self, key: tuple, build) -> Optional[QImage]:
         if key not in self._frame_washes:
-            src = self._content_host_buffer()
+            src = self._content_scope_buffer()
             self._frame_washes[key] = None if src is None else build(src)
         return self._frame_washes[key]
 
@@ -1737,7 +1753,7 @@ class CanvasOverlay(QWidget):
         shadow, highlight = palette_for(self.state.color_vision).pair
 
         def build(src: np.ndarray) -> Optional[QImage]:
-            masks = clip_masks(src)
+            masks = clip_masks(src, limits=paper_limits(self._scope_lut()))
             if masks is None:
                 return None
             low, high = masks
@@ -1749,7 +1765,7 @@ class CanvasOverlay(QWidget):
 
     def _zone_map_field(self) -> Optional[np.ndarray]:
         if self._zone_field is None:
-            src = self._content_host_buffer()
+            src = self._content_scope_buffer()
             self._zone_field = None if src is None else zone_field(src)
             if self._zone_field is not None:
                 self._zone_anchors = zone_anchors(self._zone_field)

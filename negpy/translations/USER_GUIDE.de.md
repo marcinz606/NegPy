@@ -51,7 +51,7 @@ Ein einfaches Wort passt auf den Dateinamen. Begriffe der Form `field:value` pas
 
 Begriffe lassen sich kombinieren: `film:portra iso:>=400 -rejected:`. Metadaten-Begriffe passen nur auf Bilder, deren Metadaten du ausgefüllt hast. **Suche nach Bedeutung** (aktiviere sie unter Einstellungen → Leistung) findet Bilder über eine Beschreibung, zum Beispiel "ein Hund am Strand".
 
-<!-- panel:analysis src:d94694bb -->
+<!-- panel:analysis src:f953c638 -->
 ## 3. Analyse-Anzeige
 
 Diese Anzeige beschreibt das aktuelle Bild, während du bearbeitest.
@@ -75,7 +75,7 @@ Dreiecke in den oberen Ecken warnen, wenn Schatten reines Schwarz (links) oder L
 
 Der **Stufenkeil** druckt 21 Graustufen; weiße Marken umschließen die Stufen, die sich noch unterscheiden. Tonwerte außerhalb werden reines Schwarz oder Weiß und sind in der Negativ-Ansicht eingefärbt. Der **Zonenstreifen** zeigt, wie viel vom Bild in jede Zone fällt, von 0 (Schwarz) über V (mittleres Grau) bis X (Weiß). Doppelklicke darauf (oder drücke `Shift+Z`) für die **Zonen-Überlagerung**, die das Bild nach Zonen einfärbt.
 
-Klicke auf eine Zone im Streifen, dann auf eine Stelle im Bild. NegPy stellt den Abzug so ein, dass diese Stelle in dieser Zone abgezogen wird. Ein Pin setzt die Abzugsdichte, ein zweiter auch die ISO-R-Gradation. **Zonen platzieren** (oder Enter) übernimmt das Ergebnis, `Esc` bricht ab.
+Klicke in der Ansicht Abzug oder Beides auf eine Zone im Streifen, dann auf eine Stelle im Bild. NegPy stellt den Abzug so ein, dass diese Stelle in dieser Zone abgezogen wird. Ein Pin setzt die Abzugsdichte, ein zweiter auch die ISO-R-Gradation. **Zonen platzieren** (oder Enter) übernimmt das Ergebnis, `Esc` bricht ab.
 
 #### Messwerte
 
@@ -534,7 +534,7 @@ Auf dem Tab **Datei**, neben **Ausgabeziel**. Ein Kontaktbogen zeigt die ganze R
 
 Die Bögen werden als `contact_sheet.jpg` gespeichert (`contact_sheet_1of2.jpg` und folgende bei einer langen Rolle).
 
-<!-- panel:soft_proof src:ae2f8367 -->
+<!-- panel:soft_proof src:30d8d5c3 -->
 ### Softproof
 
 Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker und Papier aussieht. Er ändert nur die Vorschau, nie den Export. Papier zeigt keine so leuchtenden Farben wie ein Bildschirm, darum wirkt ein korrekter Proof matter.
@@ -546,7 +546,7 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 *   **Schwarzpunktkompensation**: bildet den dunkelsten Ton auf das Schwarz des Papiers ab.
 *   **Papierweiß simulieren** und **Tintenschwarz simulieren**: zeigen das echte Weiß und Schwarz des Papiers.
 *   **Gamutwarnung**: zeigt Farben, die der Drucker nicht drucken kann, in Grau.
-*   **Proof-Diagramme**: die Analysediagramme zeigen den Abzug als Softproof, und die Beschneidung zählt die Tonwerte am Schwarz und Weiß des Papiers. Weiße Marken im Histogramm des Abzugs zeigen, wo sie liegen.
+*   **Proof-Diagramme**: die Histogramme, Analysediagramme und die Zonen-Überlagerung zeigen den Abzug als Softproof. Beschneidung und Beschneidungs-Überlagerung zählen die Tonwerte am Schwarz und Weiß des Papiers.
 *   **Anzeige**: das Profil deines Monitors, automatisch erkannt.
 
 <!-- panel:scan_source src:939ed7bb -->

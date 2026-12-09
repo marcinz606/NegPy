@@ -3891,6 +3891,10 @@ class AppController(QObject):
         self.set_active_tool(ToolMode.ZONE_PLACE)
         self.zone_arm_changed.emit(self.state.zone_arm_target)
 
+    def disarm_zone_target(self) -> None:
+        """Drop a zone picked on the strip, as when the strip leaves the view."""
+        self._disarm_zone_target()
+
     def _disarm_zone_target(self) -> None:
         """Drop the armed zone, and the tool with it when no pins remain."""
         armed = self.state.zone_arm_target is not None
@@ -8599,6 +8603,10 @@ class AppController(QObject):
         return self.state.config.export.export_color_space
 
     def toggle_proof_scopes(self) -> None:
+        """Proof Scopes reads the soft proof, so with the proof off the key changes nothing and says why."""
+        if not self.state.soft_proof_enabled:
+            self.set_status(tr("Proof Scopes needs Proof on Screen. Turn on the soft proof first."), 3000, "warning")
+            return
         self.set_proof_field("proof_scopes", not self.state.proof_scopes)
         self.config_updated.emit()
 

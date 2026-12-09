@@ -94,6 +94,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_zone_hover_highlight": ShortcutEntry(
         "", tr("Zone Highlight: show the zone strip's hovered zone alone on the frame"), tr("Tools")
     ),
+    "cycle_curve_view": ShortcutEntry("", tr("Curve view: Negative, Print or Both"), tr("Tools")),
     "toggle_parade_overlay": ShortcutEntry("", tr("Parade Overlay: R, G and B on one plot, white where they agree"), tr("Tools")),
     "toggle_scan_parade_base": ShortcutEntry(
         "", tr("Base Relative: the scan Parade's density above each channel's film base"), tr("Tools")

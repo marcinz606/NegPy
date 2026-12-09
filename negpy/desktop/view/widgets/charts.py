@@ -111,8 +111,6 @@ class PhotometricCurveWidget(QWidget):
         # Plot-x ends of the wedge's usable span; the density histogram outside it prints as paper black or white.
         self._usable_x: tuple[float, float] | None = None
         self._clip_colors: tuple[str, str] = palette_for("standard").pair
-        # Proof Scopes: the paper's (black, white) encoded luma, where the print's tones stop.
-        self._paper: tuple[float, float] | None = None
 
     def set_view(self, view: str) -> None:
         """One of CURVE_VIEWS: the negative's axis, the print's, or both on one plot."""
@@ -569,8 +567,6 @@ class PhotometricCurveWidget(QWidget):
                     mx = int(self._wx(float(self._zone_x(value / 255)), w))
                     painter.drawLine(mx, 0, mx, h)
 
-            if view == "both":
-                self._draw_paper_limits(painter, lambda f: self._wx(f, w), int(h - self._DENSITY_HIST_FRAC * h), h)
             self._draw_clip_indicators(painter, w, h)
 
     @staticmethod
@@ -579,36 +575,6 @@ class PhotometricCurveWidget(QWidget):
         from negpy.features.exposure.analysis import ZONE_COUNT, zone_of_encoded
 
         return zone_of_encoded(np.asarray(tone, dtype=float)) / ZONE_COUNT
-
-    def set_paper_limits(self, limits: Any) -> None:
-        """A proof's paper (black, white) R, G, B, encoded; the print histogram marks where its tones stop. None clears."""
-        from negpy.domain.types import LUMA_COEFFS
-
-        paper = None
-        if limits is not None:
-            paper = (float(np.asarray(limits[0], dtype=float) @ LUMA_COEFFS), float(np.asarray(limits[1], dtype=float) @ LUMA_COEFFS))
-        if paper != self._paper:
-            self._paper = paper
-            self.update()
-
-    def _draw_paper_limits(self, painter: QPainter, x_of: Any, top: int, h: int) -> None:
-        """Under Proof Scopes: tint past the paper's black and white and mark them from *top* down,
-        as the wedge marks its span."""
-        if self._paper is None:
-            return
-        w = self.width()
-        black, white = (int(round(x_of(float(self._zone_x(v))))) for v in self._paper)
-        painter.save()
-        painter.setPen(Qt.PenStyle.NoPen)
-        if black > 0:
-            painter.fillRect(0, top, black, h - top, with_alpha(self._clip_colors[0], 40))
-        if white < w:
-            painter.fillRect(white, top, w - white, h - top, with_alpha(self._clip_colors[1], 40))
-        for x in (black, white):
-            for pen in (QPen(with_alpha(THEME.canvas_bg_black, 200), 3), QPen(with_alpha(THEME.text_on_accent, 220), 1)):
-                painter.setPen(pen)
-                painter.drawLine(x, top, x, h)
-        painter.restore()
 
     def _paint_print_view(self) -> None:
         """The print's R, G, B and luma histogram on the zone scale, over the zone strip's cells."""
@@ -663,7 +629,6 @@ class PhotometricCurveWidget(QWidget):
                 mx = int(float(self._zone_x(value / 255)) * w)
                 painter.drawLine(mx, 0, mx, h)
 
-        self._draw_paper_limits(painter, lambda f: f * w, 0, h)
         self._draw_clip_indicators(painter, w, h)
 
     def _draw_mask_band(self, painter: QPainter, w: int, h: int) -> None:
@@ -1441,8 +1406,17 @@ class ZoneStripWidget(QWidget):
         zone = (lo + x / self.width() * (hi - lo)) * last
         return int(min(max(np.floor(zone + 0.5), 0), last))
 
+    def _on_scale(self, x: float) -> bool:
+        """False in an inset strip's margin, which holds no zone."""
+        if self._axis is None:
+            return True
+        return self._x_of(0.0) <= x <= self._x_of(float(len(self._LABELS) - 1))
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._occ is not None and self.width() > 0:
+            if not self._on_scale(event.position().x()):
+                event.accept()
+                return
             self._pending = self._cell_at(event.position().x())
             self._click_timer.start()
             event.accept()
@@ -1473,7 +1447,11 @@ class ZoneStripWidget(QWidget):
         super().leaveEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._occ is not None and self.width() > 0:
+        if self._occ is not None and self.width() > 0 and not self._on_scale(event.position().x()):
+            self._set_hovered(None)
+            self.setToolTip("")
+            self.unsetCursor()
+        elif self._occ is not None and self.width() > 0:
             cell = self._cell_at(event.position().x())
             self._set_hovered(cell)
             text = tr("Zone {value}: {value1:.1f}%", value=self._LABELS[cell], value1=float(self._occ[cell]) * 100)
@@ -1742,7 +1720,8 @@ class MiniHistogramWidget(QWidget):
             self._clip_colors = (shadow, highlight)
             self.update()
 
-    def update_data(self, buffer: Any) -> None:
+    def update_data(self, buffer: Any, limits: Any = None) -> None:
+        """`limits` are a proof's paper (black, white) R, G, B, where the clip strips then read (Proof Scopes)."""
         if buffer is None or not isinstance(buffer, np.ndarray):
             self._data_l = []
             self._clip_low = False
@@ -1753,9 +1732,14 @@ class MiniHistogramWidget(QWidget):
             max_val = float(np.max(buffer[3]))
             self._data_l = (buffer[3].astype(float) / max_val).tolist() if max_val > 0 else []
             total = float(buffer[3].sum())
+            lo, hi = 0, 255
+            if limits is not None:
+                from negpy.domain.types import LUMA_COEFFS
+
+                lo, hi = (int(min(max(np.floor(float(np.asarray(v, dtype=float) @ LUMA_COEFFS) * 256), 0), 255)) for v in limits)
             if total > 0:
-                self._clip_low = float(buffer[3, 0:3].sum()) / total > _CLIP_THRESH
-                self._clip_high = float(buffer[3, 253:256].sum()) / total > _CLIP_THRESH
+                self._clip_low = float(buffer[3, : lo + 3].sum()) / total > _CLIP_THRESH
+                self._clip_high = float(buffer[3, max(hi - 2, 0) :].sum()) / total > _CLIP_THRESH
             else:
                 self._clip_low = False
                 self._clip_high = False

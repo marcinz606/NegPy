@@ -112,3 +112,59 @@ def test_the_scope_lut_lands_back_in_the_working_space() -> None:
     green = apply_lut_f32(np.array([[[0.0, 1.0, 0.0]]], dtype=np.float32), lut)[0, 0]
     assert green[0] > 0.1 or green[2] > 0.1
     assert get_scope_proof_lut(WORKING_COLOR_SPACE, None) is None
+
+
+def test_the_clip_masks_read_the_paper_ends() -> None:
+    from negpy.features.exposure.analysis import clip_masks
+
+    img = np.full((4, 4, 3), 0.5, dtype=np.float32)
+    img[0] = 0.08
+    img[1] = 0.92
+    assert not clip_masks(img)[0].any()
+    low, high = clip_masks(img, limits=(np.full(3, 0.08), np.full(3, 0.92)))
+    assert low[0].all() and not low[2:].any()
+    assert high[1].all() and not high[2:].any()
+
+
+def test_the_tone_card_clip_strip_reads_the_paper_ends(qapp) -> None:
+    from negpy.desktop.view.widgets.charts import MiniHistogramWidget
+
+    bins = np.zeros((4, OUTPUT_HIST_BINS))
+    bins[3, 20] = 50.0  # paper black, well above bin 2
+    bins[3, 128] = 50.0
+    widget = MiniHistogramWidget()
+    widget.update_data(bins)
+    assert not widget._clip_low
+    widget.update_data(bins, (np.full(3, 0.08), np.full(3, 0.92)))
+    assert widget._clip_low and not widget._clip_high
+
+
+def test_the_proof_scopes_key_waits_for_the_soft_proof() -> None:
+    from unittest.mock import MagicMock
+
+    from negpy.desktop.controller import AppController
+
+    controller = MagicMock()
+    controller.state.soft_proof_enabled = False
+    controller.state.proof_scopes = False
+    AppController.toggle_proof_scopes(controller)
+    controller.set_proof_field.assert_not_called()
+    controller.set_status.assert_called_once()
+    controller.state.soft_proof_enabled = True
+    AppController.toggle_proof_scopes(controller)
+    controller.set_proof_field.assert_called_once_with("proof_scopes", True)
+
+
+def test_a_gray_ramp_stays_flat_through_an_in_gamut_proof() -> None:
+    """Every node of the scope table sits on a whole 8-bit code, so a proof that leaves grays alone
+    leaves a smooth ramp's histogram without spikes. Below bin 12 the 8-bit sRGB step of the
+    proof itself still bunches the darkest codes."""
+    from negpy.domain.models import ProofCondition
+    from negpy.infrastructure.display.color_mgmt import get_scope_proof_lut
+    from negpy.infrastructure.display.color_spaces import ColorSpaceRegistry, WORKING_COLOR_SPACE
+
+    lut = get_scope_proof_lut(WORKING_COLOR_SPACE, ProofCondition(None, ColorSpaceRegistry.get_icc_path("sRGB"), "relative", False))
+    ramp = np.repeat(np.linspace(0.0, 1.0, 256 * 64, dtype=np.float32)[:, None], 3, axis=1)[None]
+    bins = output_histogram(apply_lut_f32(np.ascontiguousarray(ramp), lut))
+    inner = bins[1, 12:248]
+    assert inner.max() / inner.mean() < 1.1

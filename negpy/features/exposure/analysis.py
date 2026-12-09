@@ -193,7 +193,7 @@ def vectorscope_density(counts: Any, size: int, log: bool) -> np.ndarray:
 def paper_limits(scope_lut: Any) -> Optional[Tuple[np.ndarray, np.ndarray]]:
     """(black, white) encoded R, G, B a proofed print reaches: the proof LUT's darkest and
     brightest nodes. None when the scopes read the render, whose limits are 0 and 1."""
-    if scope_lut is None:
+    if not isinstance(scope_lut, np.ndarray) or scope_lut.ndim != 4:
         return None
     lut = np.asarray(scope_lut, dtype=np.float64)
     return lut[0, 0, 0, :3].copy(), lut[-1, -1, -1, :3].copy()
@@ -273,14 +273,20 @@ def _mask_preview(rgb: Any, max_edge: int) -> Optional[np.ndarray]:
     return np.ascontiguousarray(rgb[::step, ::step, :3], dtype=np.float32)
 
 
-def clip_masks(rgb: Any, max_edge: int = MASK_MAX_EDGE) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+def clip_masks(
+    rgb: Any, max_edge: int = MASK_MAX_EDGE, limits: Optional[Tuple[Any, Any]] = None
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
     """(shadow, highlight): pixels with any channel in the output histogram's black or white
-    bin, the bins the Clipping row and the chart's clip marks count."""
+    bin, the bins the Clipping row and the chart's clip marks count. With `limits`
+    (paper_limits), the bins that hold the paper's black and white, as clip_shares counts."""
     small = _mask_preview(rgb, max_edge)
     if small is None:
         return None
-    edge = 1.0 / OUTPUT_HIST_BINS
-    return np.any(small < edge, axis=-1), np.any(small >= 1.0 - edge, axis=-1)
+    n = OUTPUT_HIST_BINS
+    if limits is None:
+        return np.any(small < 1.0 / n, axis=-1), np.any(small >= 1.0 - 1.0 / n, axis=-1)
+    black, white = (np.clip(np.floor(np.asarray(v, dtype=np.float32) * n), 0, n - 1) for v in limits)
+    return np.any(small < (black + 1) / n, axis=-1), np.any(small >= white / n, axis=-1)
 
 
 ZONE_GRID_CELLS = 24  # cells along the frame's long edge

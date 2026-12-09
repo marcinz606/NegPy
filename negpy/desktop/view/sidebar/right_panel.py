@@ -22,7 +22,7 @@ from negpy.desktop.view.sidebar.history import HistoryPanel
 from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.sidebar.metadata import MetadataSidebar
 from negpy.desktop.view.styles.color_vision import palette_for
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, clipping_sweep, gradient_icon, icon_button, tool_toggle
+from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, clipping_sweep, gradient_icon, icon_button, tool_toggle, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import align_slider_columns
@@ -83,6 +83,16 @@ _ICON_TABS = ("favourites", "history")
 
 # A tab saved as an index, in this tab order.
 _INDEXED_GROUPS = ("roll", "frame", "metadata", "gear", "export", "scan")
+
+
+def _scoped_rgb(scope_lut: Any, rgb: Any) -> Any:
+    """A hovered pixel's encoded R, G, B as the scopes binned it: through the proof under Proof Scopes."""
+    if not isinstance(scope_lut, np.ndarray):
+        return rgb
+    from negpy.infrastructure.display.icc_lut import apply_lut_f32
+
+    px = np.clip(np.asarray(rgb, dtype=np.float32)[:3], 0.0, 1.0).reshape(1, 1, 3)
+    return tuple(float(v) for v in apply_lut_f32(px, scope_lut)[0, 0])
 
 
 def saved_group_key(saved: object, keys: list[str]) -> str:
@@ -603,6 +613,7 @@ class RightPanel(QWidget):
         self._refresh_zone_strip_hint()
         self._sync_parade_overlay()
         self.scan_base_btn.setToolTip(tooltip_with_shortcut(_SCAN_BASE_TIP, "toggle_scan_parade_base"))
+        self.curve_view_btn.setToolTip(wrap_tooltip(tooltip_with_shortcut(self.curve_view_btn.plain_tooltip, "cycle_curve_view")))
         self.metadata_sidebar.apply_shortcut_tooltips()
         self.export_sidebar.apply_shortcut_tooltips()
         self.gear_panel.apply_shortcut_tooltips()
@@ -618,6 +629,13 @@ class RightPanel(QWidget):
         self.zone_highlight_btn.setChecked(on)
         self.zone_highlight_btn.blockSignals(False)
 
+    def _on_pixel_rgb(self, rgb255: Any) -> None:
+        if rgb255 is None:
+            self.curve_widget.set_marker(None)
+            return
+        scoped = _scoped_rgb(self._scope_lut, [v / 255.0 for v in rgb255])
+        self.curve_widget.set_marker(tuple(int(round(v * 255)) for v in scoped))
+
     def _on_pixel_readout(self, readout) -> None:
         """Marks the hovered pixel on the waveform and parade (its column and tones) and the vectorscope (its a*b*).
         In Peek Negative the parade marks the scan density instead, from the densitometer reading that follows."""
@@ -630,6 +648,7 @@ class RightPanel(QWidget):
         from negpy.features.exposure.analysis import scope_point
 
         nx, _ny, rgb = readout
+        rgb = _scoped_rgb(self._scope_lut, rgb)
         luma, a, b = scope_point(rgb)
         x = min(max(nx, 0.0), 1.0)
         self._hover_x = x
@@ -661,7 +680,11 @@ class RightPanel(QWidget):
         # The Print chart spans the full width; Both insets its print histogram to the plot.
         self.zone_strip.set_axis(x_axis if on_curve and view == "both" else None)
         self.step_wedge.setVisible(self._wedge_available and view != "print")
-        self.zone_strip.setVisible(self._zones_available and view != "negative")
+        zones = self._zones_available and view != "negative"
+        self.zone_strip.setVisible(zones)
+        if not zones and view == "negative" and self.controller.state.zone_arm_target is not None:
+            # A zone picked on the strip waits for a canvas click; with the strip gone it cannot be seen.
+            self.controller.disarm_zone_target()
 
     def _set_strips_available(self, wedge: bool | None = None, zones: bool | None = None) -> None:
         if wedge is not None:
@@ -669,6 +692,13 @@ class RightPanel(QWidget):
         if zones is not None:
             self._zones_available = zones
         self._sync_curve_view()
+
+    def cycle_curve_view(self) -> None:
+        """Next of Negative, Print and Both; from another chart, show the Curve chart first."""
+        if self.view_btn.currentData() != "curve":
+            self.set_analysis_view("curve")
+            return
+        self.curve_view_btn.setCurrentIndex((self.curve_view_btn.currentIndex() + 1) % self.curve_view_btn.count())
 
     def cycle_analysis_view(self) -> None:
         self.view_btn.setCurrentIndex((self.view_btn.currentIndex() + 1) % self.view_btn.count())
@@ -795,7 +825,7 @@ class RightPanel(QWidget):
 
     def _connect_signals(self) -> None:
         self.controller.image_updated.connect(self._update_analysis)
-        self.controller.pixel_readout_rgb.connect(self.curve_widget.set_marker)
+        self.controller.pixel_readout_rgb.connect(self._on_pixel_rgb)
         self.controller.pixel_readout.connect(self._on_pixel_readout)
         self.controller.densitometer_readout.connect(self._on_densitometer)
         self.controller.zone_pins_changed.connect(self._refresh_zone_placement)
@@ -1052,7 +1082,14 @@ class RightPanel(QWidget):
         self._sync_parade_tools()
         self._sync_parade_overlay()
         # Proof Scopes: the print-side bins came through this proof, so they clip at its paper.
-        self._scope_lut = None if peeking else metrics.get("scope_lut")
+        # Bins from the analysis buffer or an ndarray frame are the render's; with no bins at all
+        # the chart keeps the last ones, and the proof they came through with them.
+        if peeking:
+            self._scope_lut = None
+        elif metrics.get("histogram_raw") is not None:
+            self._scope_lut = metrics.get("scope_lut")
+        elif metrics.get("analysis_buffer") is not None or isinstance(metrics.get("base_positive"), np.ndarray):
+            self._scope_lut = None
         limits = paper_limits(self._scope_lut)
         self.waveform_widget.set_clip_limits(limits)
         self.parade_widget.set_clip_limits(None if negative else limits)
@@ -1068,7 +1105,6 @@ class RightPanel(QWidget):
         # print histogram here to carry color information.
         if self.controller.state.negative_peek:
             self.curve_widget.set_output_histogram(None)
-            self.curve_widget.set_paper_limits(None)
             self.curve_widget.set_show_print(False)
             self.curve_widget.set_channel_density(True)
             self._clip_fracs = (None, None)
@@ -1091,7 +1127,6 @@ class RightPanel(QWidget):
         bins = output_histogram(source)
 
         self.curve_widget.set_output_histogram(bins, limits)
-        self.curve_widget.set_paper_limits(limits)
         self._clip_fracs = output_clip_fractions(bins, limits) if bins is not None else (None, None)
         # The Metering card's line, one computation.
         self.controls_panel.process_sidebar.set_clipping(*self._clip_fracs, proofed=limits is not None)

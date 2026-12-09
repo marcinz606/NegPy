@@ -40,17 +40,6 @@ def test_the_zone_strip_insets_to_the_chart_axis(qapp) -> None:
     assert strip._cell_at(600) == 5 and strip._cell_at(10) == 0 and strip._cell_at(1190) == 10
 
 
-def test_the_paper_limits_sit_at_the_proofed_paper_luma(qapp) -> None:
-    widget = PhotometricCurveWidget()
-    widget.set_paper_limits((np.full(3, 0.1), np.full(3, 0.9)))
-    assert widget._paper == pytest.approx((0.1, 0.9))
-    widget.set_view("print")
-    widget.resize(220, 120)
-    assert not widget.grab().isNull()
-    widget.set_paper_limits(None)
-    assert widget._paper is None
-
-
 def test_a_peek_draws_the_negative_view(qapp) -> None:
     widget = PhotometricCurveWidget()
     widget.set_view("print")
@@ -146,3 +135,53 @@ def test_the_inset_zone_strip_shows_where_the_scale_ends(qapp) -> None:
     card, track = QColor(THEME.bg_card).rgb(), QColor(THEME.bg_input).rgb()
     assert image.pixel(50, 13) == card and image.pixel(1150, 13) == card
     assert image.pixel(102, 2) == track and image.pixel(1098, 2) == track
+
+
+def test_a_click_in_the_inset_margin_picks_no_zone(qapp) -> None:
+    from PyQt6.QtCore import QEvent, QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+
+    from negpy.desktop.view.widgets.charts import ZoneStripWidget
+
+    strip = ZoneStripWidget()
+    strip.resize(1200, 26)
+    strip.update_data(np.full(11, 0.1))
+    strip.set_axis((-0.1, 1.1))
+
+    def press(x: float) -> None:
+        strip.mousePressEvent(
+            QMouseEvent(
+                QEvent.Type.MouseButtonPress,
+                QPointF(x, 12.0),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+
+    press(40.0)
+    assert strip._pending is None
+    press(105.0)
+    assert strip._pending == 0
+
+
+def test_the_negative_view_drops_a_waiting_zone_pick() -> None:
+    panel = _panel("curve", "negative")
+    panel.controller.state.zone_arm_target = 3.0
+    RightPanel._sync_curve_view(panel)
+    panel.controller.disarm_zone_target.assert_called_once()
+    panel = _panel("curve", "print")
+    panel.controller.state.zone_arm_target = 3.0
+    RightPanel._sync_curve_view(panel)
+    panel.controller.disarm_zone_target.assert_not_called()
+
+
+def test_the_curve_view_key_shows_the_curve_chart_first() -> None:
+    panel = _panel("waveform", "both")
+    RightPanel.cycle_curve_view(panel)
+    panel.set_analysis_view.assert_called_once_with("curve")
+    panel = _panel("curve", "both")
+    panel.curve_view_btn.currentIndex.return_value = 2
+    panel.curve_view_btn.count.return_value = 3
+    RightPanel.cycle_curve_view(panel)
+    panel.curve_view_btn.setCurrentIndex.assert_called_once_with(0)

@@ -118,6 +118,11 @@ def get_gamut_lut(
     return ImageProcessor.gamut_lut(working_color_space, proof[0], proof[1])
 
 
+# The proof table is built from an 8-bit grid: a node between two codes is rounded, which shortens the step
+# it ends and piles tones into a few scope bins. 85 steps of 3 codes put every node on a whole code.
+SCOPE_PROOF_LUT_SIZE = 86
+
+
 @lru_cache(maxsize=8)
 def get_scope_proof_lut(working_color_space: str, proof: Optional[Tuple[Optional[str], Optional[str]]]) -> Optional[np.ndarray]:
     """(N, N, N, 3) LUT of the soft proof that lands back in the working space, for the scopes.
@@ -128,7 +133,7 @@ def get_scope_proof_lut(working_color_space: str, proof: Optional[Tuple[Optional
     """
     if proof is None:
         return None
-    from negpy.services.rendering.image_processor import ImageProcessor, PROOF_LUT_SIZE
+    from negpy.services.rendering.image_processor import ImageProcessor
 
     working_bytes = icc_bytes_for_space(working_color_space)
     if working_bytes is None:
@@ -140,7 +145,7 @@ def get_scope_proof_lut(working_color_space: str, proof: Optional[Tuple[Optional
         if v is not None
     }
     return ImageProcessor.soft_proof_lut(
-        working_color_space, proof[0], proof[1], working_bytes, PROOF_LUT_SIZE, gamut_warning=False, **kwargs
+        working_color_space, proof[0], proof[1], working_bytes, SCOPE_PROOF_LUT_SIZE, gamut_warning=False, **kwargs
     )
 
 

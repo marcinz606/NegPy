@@ -2793,6 +2793,10 @@ class GPUEngine:
             data = np.concatenate(([np.float32(lut.shape[0])], np.ascontiguousarray(lut, dtype=np.float32).ravel()))
             buf = self._buffers.get("scope_lut")
             if buf is None or buf.buffer.size < data.nbytes:
+                if buf is not None:
+                    # A bind group keyed on the old buffer's id() must not outlive it.
+                    self._bind_group_cache = {k: v for k, v in self._bind_group_cache.items() if k[0] != "scope_proof"}
+                    buf.destroy()
                 buf = self._buffers["scope_lut"] = GPUBuffer(data.nbytes, wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST)
             buf.upload(data)
             self._scope_lut_ref = lut

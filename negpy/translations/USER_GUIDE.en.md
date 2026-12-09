@@ -215,7 +215,7 @@ A scene is a group of frames shot in the same light. It gets its own Roll Analys
 <!-- panel:analysis -->
 ## 3. Analysis readout
 
-This readout describes the current frame while you edit.
+This readout describes the current frame.
 
 #### Chart
 
@@ -230,13 +230,13 @@ This readout describes the current frame while you edit.
 
 #### Clipping
 
-Corner triangles warn of pure black (left) or pure white (right). **Clipping Overlay** (the half-circle button) marks those parts on the picture. **Zone Highlight** (the marker button) shows the zone under the cursor alone on the frame.
+Corner triangles warn of pure black (left) or pure white (right). **Clipping Overlay** (the half-circle button) marks those parts on the picture. **Zone Highlight** (the marker button) shows the hovered zone alone on the frame.
 
 #### Zones and zone placement
 
 The **step wedge** prints 21 gray steps; white marks bracket the steps that still differ. Tones outside them print pure black or white, tinted in the Negative view. The **zone strip** shows how much of the frame falls in each zone, from 0 (black) to X (white). Double-click it (or press `Shift+Z`) for the **Zone Overlay**, which colors the picture by zone.
 
-Click a zone on the strip, then a spot on the picture, and that spot prints in that zone. One pin sets Print Density; a second also sets ISO-R Grade. **Place Zones** (or Enter) applies the result; `Esc` cancels.
+In the Print or Both view, click a zone on the strip, then a spot on the picture, and that spot prints in that zone. One pin sets Print Density; a second also sets ISO-R Grade. **Place Zones** (or Enter) applies the result; `Esc` cancels.
 
 #### Readouts
 
@@ -247,7 +247,7 @@ The **Readouts** fold holds numbers about the scan. Amber is a warning; hover a 
 *   **Negative**: the negative's density range (Δ).
 *   **Exposure**: bright (positive) or dark (negative) frame, in stops.
 *   **Clipping**: share of the print that is pure black, then pure white.
-*   **Scan clip**: share of each channel at the scanner's maximum. No edit fixes it; expose the scan lower.
+*   **Scan clip**: share of each channel at the scanner's maximum; expose the scan lower to fix it.
 *   **Repair**: share of the picture that dust removal rewrote.
 *   **Gamut**: share the proof printer cannot print, while proofing.
 
@@ -777,7 +777,7 @@ The **Proof** tab shows on screen how the picture will look when printed on a gi
 *   **Black Point Compensation**: maps the darkest tone to the paper's black.
 *   **Simulate Paper White** and **Simulate Ink Black**: show the paper's real white and black.
 *   **Gamut Warning**: shows colors the printer cannot print as gray.
-*   **Proof Scopes**: the Analysis charts show the proofed print, and Clipping counts the tones at the paper's own black and white. White marks on the print histogram show where they fall.
+*   **Proof Scopes**: the histograms, Analysis charts and Zone Overlay show the proofed print. Clipping and the Clipping Overlay count the tones at the paper's own black and white.
 *   **Display**: your monitor's profile, found automatically.
 
 ---

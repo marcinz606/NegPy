@@ -641,6 +641,7 @@ class ShortcutManager:
             "toggle_clipping_overlay": controller.toggle_clipping_overlay,
             "toggle_zone_hover_highlight": controller.toggle_zone_hover_highlight,
             "toggle_analysis_overlay": right.analysis_overlay_btn.toggle,
+            "cycle_curve_view": right.cycle_curve_view,
             "toggle_parade_overlay": lambda: _toggle_if_live(right.parade_overlay_btn),
             "toggle_scan_parade_base": lambda: _toggle_if_live(right.scan_base_btn),
             "toggle_test_strip": controller.toggle_test_strip,
