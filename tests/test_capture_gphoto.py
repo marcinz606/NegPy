@@ -938,13 +938,57 @@ def test_fuji_restart_failure_keeps_session_dead(fuji_cam: tuple[FakeGP, GphotoC
     assert fake.previews == before
 
 
-def test_fuji_priority_failure_does_not_write_exposure(fuji_cam: tuple[FakeGP, GphotoCamera]) -> None:
+def test_fuji_readonly_priority_is_left_alone(fuji_cam: tuple[FakeGP, GphotoCamera]) -> None:
     fake, camera = fuji_cam
     fake.props["prioritymode"].value = "Camera"
-    fake.reject_writes = True
+    fake.props["prioritymode"].readonly = True
 
-    assert not camera._set_verified("shutterspeed", "1/10")
-    assert ("shutterspeed", "1/10") not in fake.writes
+    assert not camera._set_verified("shutterspeed", "1/10")  # the body's own refusal reports the failure
+    assert all(name != "prioritymode" for name, _ in fake.writes)
+    assert camera.is_open()
+
+
+def test_fuji_unsettled_priority_does_not_block_exposure_write(
+    fuji_cam: tuple[FakeGP, GphotoCamera], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake, camera = fuji_cam
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto._PRIORITY_SETTLE_S", 0.2)
+    fake.props["prioritymode"].value = "Camera"
+    handle = camera._camera
+    write = handle.set_single_config
+
+    def lagging_priority(name: str, widget: Any) -> None:
+        if name == "prioritymode":
+            fake.writes.append((name, widget.pending))
+            return
+        fake.props["prioritymode"].value = "USB"  # the body switches later, after the read-back gave up
+        write(name, widget)
+
+    monkeypatch.setattr(handle, "set_single_config", lagging_priority)
+
+    assert camera._set_verified("shutterspeed", "1/10")
+    assert ("prioritymode", "USB") in fake.writes
+    assert "did not settle on USB" in caplog.text
+
+
+def test_fuji_priority_error_does_not_count_as_preview_failure(
+    fuji_cam: tuple[FakeGP, GphotoCamera], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, camera = fuji_cam
+    fake.props["prioritymode"].value = "USB"
+    handle = camera._camera
+    read = handle.get_single_config
+
+    def failing_priority(name: str) -> Any:
+        if name == "prioritymode":
+            raise _Err("[-7] I/O problem", -7)
+        return read(name)
+
+    monkeypatch.setattr(handle, "get_single_config", failing_priority)
+    _preview_once(camera, monkeypatch)
+
+    assert fake.previews == 1
+    assert not camera._preview_broken
 
 
 def test_fuji_without_priority_property_can_still_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

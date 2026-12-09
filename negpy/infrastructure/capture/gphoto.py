@@ -124,6 +124,8 @@ _FUJI_DRAIN_BUDGET_S = 2.0
 #: transport codes was rejected as the alternative — it could only ever name the bodies already
 #: seen, and the next body's hiccup would arrive under a code nobody has reported yet.
 _OPEN_RETRY_DELAYS_S = (0.5, 1.5)
+#: How long a Fujifilm control-priority write may take to read back as USB.
+_PRIORITY_SETTLE_S = 1.0
 
 _PREVIEW_INTERVAL_S = 0.05  # the body tops out near 24 fps; this leaves headroom
 _SETTINGS_INTERVAL_S = 2.0
@@ -510,19 +512,26 @@ class GphotoCamera:
             camera.init()
             self._alive = True
             logger.info("gphoto2: restarted Fujifilm session for exposure control")
+        self._select_usb_control(camera)
+
+    def _select_usb_control(self, camera: Any) -> None:
+        """Best effort: a body that refuses USB priority still reports its own write or preview error."""
         try:
             widget = camera.get_single_config("prioritymode")
-        except self._gp.GPhoto2Error as exc:
-            if getattr(exc, "code", None) in (-2, -6):
+            if widget.get_readonly() or "USB" not in _choices(self._gp, widget) or _safe_value(self._gp, widget) == "USB":
                 return
-            raise
-        if "USB" not in _choices(self._gp, widget) or _safe_value(self._gp, widget) == "USB":
+            widget.set_value("USB")
+            camera.set_single_config("prioritymode", widget)
+            deadline = time.monotonic() + _PRIORITY_SETTLE_S
+            while _safe_value(self._gp, camera.get_single_config("prioritymode")) != "USB":
+                if time.monotonic() >= deadline:
+                    logger.warning("gphoto2: Fujifilm control priority did not settle on USB; continuing")
+                    return
+                time.sleep(0.1)
+        except self._gp.GPhoto2Error as exc:
+            if getattr(exc, "code", None) not in (-2, -6):
+                logger.warning("gphoto2: could not set Fujifilm control priority to USB; continuing: %s", exc)
             return
-        widget.set_value("USB")
-        camera.set_single_config("prioritymode", widget)
-        if _safe_value(self._gp, camera.get_single_config("prioritymode")) != "USB":
-            logger.warning("gphoto2: Fujifilm USB control did not settle")
-            raise self._gp.GPhoto2Error(-1)
         logger.info("gphoto2: Fujifilm control priority set to USB")
 
     def _set_verified(
