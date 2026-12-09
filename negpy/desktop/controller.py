@@ -2034,6 +2034,62 @@ class AppController(QObject):
     def has_rolls(self) -> bool:
         return bool(rolls.all_rolls_sorted(self.session.repo))
 
+    def album_summaries(self) -> list:
+        """Every roll as an album card: name, frame count, film and camera."""
+        from negpy.services.assets import albums
+
+        try:
+            library = self.load_gear_library()
+        except Exception:
+            library = None
+        return albums.album_summaries(
+            self.session.repo,
+            library=library,
+            trichrome_mode_for=self.rgb_scan_mode_for_roll,
+            configs_by_path=self.session.repo.load_settings_by_path(),
+        )
+
+    def album_cover_paths(self, roll_id: str) -> List[str]:
+        """The frames an album card shows, for its cover strip."""
+        from negpy.services.assets import albums
+
+        entry = rolls.roll_for_id(self.session.repo, roll_id)
+        if entry is None:
+            return []
+        return albums.album_cover_paths(self.session.repo, roll_id, entry)
+
+    def create_album(
+        self,
+        name: str,
+        folder: str = "",
+        files: Optional[List[str]] = None,
+        metadata: Optional[dict] = None,
+    ) -> Optional[str]:
+        """Make a new album from a folder of scans or from picked files, and open it.
+
+        A folder album follows that folder, so new files in it join the album. A
+        picked-file album holds a fixed list of frames. *metadata* holds the album's
+        film, camera, lens and capture date, which every frame of it carries.
+        """
+
+        name = name.strip()
+        if not name:
+            self.set_status(tr("The album needs a name"), 3000, kind="warning")
+            return None
+        if folder:
+            roll_id = rolls.recognize_folder(self.session.repo, folder, name)
+            self._register_library_roots([folder])
+        elif files:
+            roll_id = rolls.create_virtual_roll(self.session.repo, name, list(files))
+        else:
+            self.set_status(tr("Choose the scans of the new album"), 3000, kind="warning")
+            return None
+        if metadata:
+            rolls.set_roll_defaults(self.session.repo, roll_id, **metadata)
+        self.set_status(tr("Created the album “{name}”", name=name), 3000)
+        self.library_cleared.emit()
+        return roll_id
+
     def import_subfolders_as_rolls(self, parent_path: str) -> List[str]:
         """Recognize every roll folder under *parent_path* as its own roll, and
         register it as a search root -- nothing is opened or loaded."""

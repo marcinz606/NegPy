@@ -9,6 +9,7 @@ from PyQt6.QtCore import QByteArray, Qt, QEvent, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
+    QDialog,
     QLabel,
     QMainWindow,
     QMenu,
@@ -23,6 +24,7 @@ from negpy.kernel.system.text import count_of
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import ToolMode
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
+from negpy.desktop.view.albums.page import AlbumPage
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, frame_info
 from negpy.desktop.view.canvas.reference_pane import ReferencePane
@@ -42,6 +44,7 @@ from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import fit_pane
 from negpy.desktop.view.widgets.command_palette import CommandPalette, FindField
 from negpy.desktop.view.widgets.loading_overlay import LoadingOverlay
+from negpy.desktop.workers.album_cover import AlbumCoverPreview
 from negpy.desktop.view.widgets.pinnable_dock import PinnableDockWidget
 from negpy.domain.models import AspectRatio
 from negpy.infrastructure.gpu.resources import GPUTexture
@@ -164,6 +167,8 @@ class MainWindow(QMainWindow):
         self.state = controller.state
         self._export_size_shape: Optional[tuple[int, ...]] = None
         self._launch_request = None
+        # Open the Light Table once the album's frames have arrived.
+        self._light_table_after_load = False
         controller.launch_export_done.connect(self._on_launch_export_done)
 
         self._restore_window_geometry()
@@ -209,6 +214,8 @@ class MainWindow(QMainWindow):
         space_pan_filter = getattr(self, "space_pan_filter", None)
         if space_pan_filter is not None:
             space_pan_filter.uninstall()
+        if hasattr(self, "album_covers"):
+            self.album_covers.shutdown()
         try:
             geo = self.normalGeometry() if self.isMaximized() or self.isFullScreen() else self.geometry()
             self.controller.session.repo.save_global_settings(
@@ -259,28 +266,19 @@ class MainWindow(QMainWindow):
             self.showMinimized()
 
     def _maybe_restore_session(self) -> None:
-        """Offers to reopen the previous session's files on first show, and otherwise
-        opens the library — with nothing loaded, a list of rolls beats a blank panel."""
+        """Opens the album page on first show: the app's front door, one card per roll.
+
+        A command-line launch opens its files instead, and the user can leave the
+        page for the last session's frames from the album page itself.
+        """
         if self._launch_request is not None:
             request, self._launch_request = self._launch_request, None
             self.file_browser.restore_hot_folder(False)
             self.controller.open_launch_request(list(request.paths), request.recipe)
             self._schedule_onboarding()
             return
-        paths = self.controller.saved_session_paths()
-        if paths:
-            reply = QMessageBox.question(
-                self,
-                tr("Restore Session"),
-                tr("Reopen your last session ({value})?", value=count_of(len(paths), "file")),
-            )
-            if reply == QMessageBox.StandardButton.Yes:
-                self.controller.restore_session()
-                self.file_browser.restore_hot_folder(True)
-                self._schedule_onboarding()
-                return
         self.file_browser.restore_hot_folder(False)
-        self.show_library(ask_if_unset=False)
+        self.show_albums()
         self._schedule_onboarding()
 
     def _schedule_onboarding(self) -> None:
@@ -377,7 +375,18 @@ class MainWindow(QMainWindow):
         self.strip_splitter.setCollapsible(1, False)
         self.strip_splitter.setStretchFactor(0, 1)
         self.strip_splitter.setStretchFactor(1, 0)
-        self.central_layout.addWidget(self.strip_splitter, stretch=1)
+        # The album page and the work area share the window's center: the page is the
+        # front door, the work area holds the canvas, the Light Table and the Film Strip.
+        self.album_page = AlbumPage()
+        self.album_page.open_requested.connect(self._on_album_open)
+        self.album_page.create_requested.connect(self._create_album)
+        self.album_covers = AlbumCoverPreview(self)
+        self.album_covers.cover_ready.connect(self._on_album_cover_ready)
+        self._album_cover_done: set[str] = set()
+        self.album_stack = QStackedWidget()
+        self.album_stack.addWidget(self.album_page)
+        self.album_stack.addWidget(self.strip_splitter)
+        self.central_layout.addWidget(self.album_stack, stretch=1)
         self._strip_open_before_light_table = True
 
         self.setCentralWidget(self.central_widget)
@@ -464,6 +473,74 @@ class MainWindow(QMainWindow):
         # After the tab: a first import shows the Roll tab.
         if ask_if_unset and not self.controller.has_rolls():
             self.right_panel.library_tree.prompt_import_folder()
+
+    def show_albums(self) -> None:
+        """Show the album page: the app's front door, one card per roll."""
+        self.set_light_table(False)
+        # The controls panel edits a frame, which the album page does not show.
+        self.drawer.setVisible(False)
+        self.refresh_albums()
+        self.album_stack.setCurrentWidget(self.album_page)
+
+    def _show_work_area(self) -> None:
+        """Leave the album page for the canvas and the Film Strip."""
+        self.drawer.setVisible(bool(self.controller.session.repo.get_global_setting("panel_right_visible", True)))
+        self.album_stack.setCurrentWidget(self.strip_splitter)
+
+    def album_page_active(self) -> bool:
+        return self.album_stack.currentWidget() is self.album_page
+
+    def refresh_albums(self) -> None:
+        """Re-read the rolls and draw their album cards."""
+        self.album_page.set_summaries(self.controller.album_summaries())
+        self._request_album_covers()
+
+    def _request_album_covers(self) -> None:
+        """Ask for the cover of every album that has no picture yet."""
+        for summary in self.controller.album_summaries():
+            card = self.album_page.card(summary.roll_id)
+            if card is None:
+                continue
+            paths = self.controller.album_cover_paths(summary.roll_id)
+            self.album_page.set_cover_paths(summary.roll_id, paths)
+            for path in paths:
+                if path not in self._album_cover_done:
+                    self._album_cover_done.add(path)
+                    self.album_covers.request(summary.roll_id, path)
+
+    def _on_album_cover_ready(self, roll_id: str, path: str, image) -> None:
+        self.album_page.set_cover_image(roll_id, path, image)
+
+    def _on_album_open(self, roll_id: str) -> None:
+        """Open an album in the Light Table."""
+        self._show_work_area()
+        # The Light Table needs the roll's frames, which arrive with the discovery.
+        self._light_table_after_load = True
+        self.controller.open_roll(roll_id)
+
+    def _open_pending_light_table(self, *_args) -> None:
+        """Open the Light Table once the album's frames have arrived."""
+        if not self._light_table_after_load:
+            return
+        self._light_table_after_load = False
+        self.set_light_table(True)
+
+    def _create_album(self) -> None:
+        """Ask for the scans and the name of a new album, then make it."""
+        from negpy.desktop.view.albums.create_dialog import CreateAlbumDialog
+
+        try:
+            library = self.controller.load_gear_library()
+        except Exception:
+            library = None
+        dialog = CreateAlbumDialog(self, repo=self.controller.session.repo, library=library)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        roll_id = self.controller.create_album(dialog.album_name(), dialog.folder(), dialog.files(), dialog.album_metadata())
+        if roll_id is None:
+            return
+        self.refresh_albums()
+        self._on_album_open(roll_id)
 
     def show_tutorial(self) -> None:
         from negpy.desktop.view.widgets.tutorial_steps import build
@@ -716,6 +793,7 @@ class MainWindow(QMainWindow):
         # Metadata updates only on persistent history changes or file selection
         self.controller.session.history_changed.connect(self._refresh_image_info)
         self.controller.session.file_selected.connect(lambda _: self._refresh_image_info())
+        self.controller.session.file_selected.connect(self._open_pending_light_table)
         self.controller.session.asset_model.layoutChanged.connect(lambda *_: self._refresh_image_info())
         self.controller.session.session_emptied.connect(self._on_session_emptied)
 

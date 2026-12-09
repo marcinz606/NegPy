@@ -686,6 +686,8 @@ class ActionToolbar(QWidget):
         self._menu_tip(reference_action, tr("Reference view: pin this frame beside the canvas, to match others to it"), "toggle_reference")
         light_table_action = view_menu.addAction(tr("Light Table"), self._toggle_light_table)
         self._menu_tip(light_table_action, tr("Light Table: the whole roll in rows, in place of the canvas"), "toggle_light_table")
+        albums_action = view_menu.addAction(_icon("fa5s.images"), tr("Albums"), self._show_albums)
+        self._menu_tip(albums_action, tr("Back to the album page"), "show_albums")
         self._menu_section(view_menu, tr("Peek"))
         self._ov_flat_peek_action = view_menu.addAction(tr("Peek Flat Scan"))
         self._ov_flat_peek_action.setCheckable(True)
@@ -1705,6 +1707,13 @@ class ActionToolbar(QWidget):
         win = self.window()
         if isinstance(win, MainWindow):
             win.show_tutorial()
+
+    def _show_albums(self) -> None:
+        from negpy.desktop.view.main_window import MainWindow
+
+        win = self.window()
+        if isinstance(win, MainWindow):
+            win.show_albums()
 
     def set_update_available(self, version: str) -> None:
         if not hasattr(self, "_update_dot"):

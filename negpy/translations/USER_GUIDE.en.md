@@ -26,6 +26,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### Screen layout
 
+*   **Albums** (start screen): one card per roll, with the first frames, the film and the camera. Double-click a card to open that roll in the Light Table. **New Album** starts one from a folder of scans or from files you pick; the search box narrows the list.
 *   **Canvas** (center): the picture. Scroll or pinch to zoom, drag to pan, and double-click to switch between fit and 100%. Right-click for view options, copy and paste of settings, resets and **Unload**.
 *   **Film Strip** (under the canvas): the open frames in one row. Drag its top edge to resize it; `Ctrl+[` folds it away.
 *   **Toolbar** (bottom): **Photo** holds navigation, zoom, rotate, **Tools** (crop, pickers, masks, retouching), undo, the **Print** menu (Before / After and the peeks), **Roll Average**, **Export** and **Overlays**. **Export** does what the Export panel's button does, and its chevron picks the frames. **Roll** holds the Film Strip's import, filter, sort and roll actions. The **⋯** menu holds every action, **Preferences…** included.
@@ -36,7 +37,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### The workflow
 
-1.  On the **Library** tab, import a folder as a roll and open it.
+1.  On the **Albums** page, click **New Album** and pick a folder of scans, or on the **Library** tab import a folder as a roll and open it.
 2.  On the **Roll** tab, check **Setup** (film type and scanner).
 3.  On **Frame › Geometry**, crop and straighten. Then run **Roll Analysis** on the Roll tab, so the frames match.
 4.  On the other **Frame** tabs, set brightness, contrast and color (**Exposure**), the look (**Look**), and remove dust (**Finish**).

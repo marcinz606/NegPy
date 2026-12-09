@@ -659,6 +659,7 @@ class ShortcutManager:
             "toggle_soft_proof": lambda: controller.set_soft_proof(not controller.state.soft_proof_enabled),
             "cancel_tool": lambda: _context_cancel(controller, self.window),
             "show_library": self.window.show_library,
+            "show_albums": self.window.show_albums,
             "focus_search": self.window.focus_search,
             "search_library": self.window.file_browser.search_library,
             "library_discovery_filters": self.window.right_panel.library_tree.edit_discovery_filters,

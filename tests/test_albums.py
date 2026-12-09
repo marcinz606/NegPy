@@ -1,0 +1,144 @@
+"""The album page's data layer, and the cover previews it draws."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from types import SimpleNamespace
+
+import pytest
+
+from negpy.desktop.view.albums.page import AlbumPage, AlbumCard
+
+from negpy.services.assets import albums, rolls
+from tests.conftest import FakeRepo
+
+
+def _frame(tmp_path, name: str) -> str:
+    path = os.path.join(tmp_path, name)
+    with open(path, "wb"):
+        pass
+    return path
+
+
+@pytest.fixture
+def tmp_repo():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = FakeRepo()
+        yield repo, tmp
+
+
+def test_a_folder_roll_summarizes_its_frames_and_film(tmp_repo):
+    repo, tmp = tmp_repo
+    folder = os.path.join(tmp, "Roll A")
+    os.makedirs(folder)
+    for name in ("a.tif", "b.tif"):
+        with open(os.path.join(folder, name), "wb"):
+            pass
+    roll_id = rolls.recognize_folder(repo, folder)
+    rolls.set_roll_defaults(repo, roll_id, film="Portra 400", camera_model="M6")
+
+    summary = albums.summarize_roll(repo, roll_id, rolls.roll_for_id(repo, roll_id))
+
+    assert summary.name == "Roll A"
+    assert summary.frame_count == 2
+    assert summary.film == "Portra 400"
+    assert summary.camera == "M6"
+    assert not summary.folder_missing
+
+
+def test_a_missing_folder_roll_says_so(tmp_repo):
+    repo, _tmp = tmp_repo
+    roll_id = rolls.recognize_folder(repo, os.path.join(tempfile.gettempdir(), "no-such-folder-albums"))
+    summary = albums.summarize_roll(repo, roll_id, rolls.roll_for_id(repo, roll_id))
+
+    assert summary.folder_missing
+    assert summary.missing_count == 0
+
+
+def test_a_virtual_roll_counts_its_members(tmp_repo):
+    repo, tmp = tmp_repo
+    paths = [_frame(tmp, name) for name in ("one.tif", "two.tif", "three.tif")]
+    roll_id = rolls.create_virtual_roll(repo, "Test", paths)
+
+    summary = albums.summarize_roll(repo, roll_id, rolls.roll_for_id(repo, roll_id))
+
+    assert summary.kind == "virtual"
+    assert summary.frame_count == 3
+
+
+def test_a_virtual_roll_reports_files_gone(tmp_repo):
+    repo, _tmp = tmp_repo
+    roll_id = rolls.create_virtual_roll(repo, "Test", ["/no/such/one.tif"])
+
+    summary = albums.summarize_roll(repo, roll_id, rolls.roll_for_id(repo, roll_id))
+
+    assert summary.missing_count == 1
+
+
+def test_cover_paths_hold_only_files_that_exist(tmp_repo):
+    repo, tmp = tmp_repo
+    paths = [_frame(tmp, "there.tif"), "/no/such/gone.tif"]
+    roll_id = rolls.create_virtual_roll(repo, "Test", paths)
+
+    covers = albums.album_cover_paths(repo, roll_id, rolls.roll_for_id(repo, roll_id))
+
+    assert covers == [os.path.join(tmp, "there.tif")]
+
+
+def test_a_searched_roll_with_no_film_names_shows_blank_values(tmp_repo):
+    repo, tmp = tmp_repo
+    folder = os.path.join(tmp, "Roll B")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "a.tif"), "wb"):
+        pass
+    roll_id = rolls.recognize_folder(repo, folder)
+
+    summary = albums.summarize_roll(repo, roll_id, rolls.roll_for_id(repo, roll_id))
+
+    assert summary.film == ""
+    assert summary.camera == ""
+
+
+def test_the_album_page_shows_a_card_per_roll(qapp):
+    page = AlbumPage()
+    summary = SimpleNamespace(
+        roll_id="r1",
+        name="Test",
+        kind="virtual",
+        frame_count=1,
+        created_at=1.0,
+        film="",
+        camera="",
+        lens="",
+        process="",
+        missing_count=0,
+        folder_missing=False,
+    )
+    page.set_summaries([summary])  # type: ignore[arg-type]
+
+    assert page.card("r1") is not None
+    opened = []
+    card = page.card("r1")
+    card.open_requested.connect(opened.append)
+    card.open_requested.emit("r1")
+    assert opened == ["r1"]
+
+
+def test_a_card_without_film_says_so(qapp):
+    summary = SimpleNamespace(
+        roll_id="r1",
+        name="Test",
+        kind="virtual",
+        frame_count=0,
+        created_at=1.0,
+        film="",
+        camera="",
+        lens="",
+        process="",
+        missing_count=0,
+        folder_missing=False,
+    )
+    card = AlbumCard(summary)  # type: ignore[arg-type]
+
+    assert card.warning_label.text().strip() == ""
