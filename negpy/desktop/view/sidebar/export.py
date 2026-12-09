@@ -133,6 +133,7 @@ class ExportSidebar(BaseSidebar):
         self.proof_paper_white_btn.toggled.connect(lambda v: self.controller.set_proof_field("proof_paper_white", v))
         self.proof_ink_black_btn.toggled.connect(lambda v: self.controller.set_proof_field("proof_ink_black", v))
         self.proof_gamut_btn.toggled.connect(lambda v: self.controller.set_proof_field("proof_gamut_warning", v))
+        self.proof_scopes_btn.toggled.connect(lambda v: self.controller.set_proof_field("proof_scopes", v))
         self.proof_save_btn.clicked.connect(self._on_save_proof_condition)
         self.proof_delete_btn.clicked.connect(self._on_delete_proof_condition)
         self.proof_condition_combo.currentIndexChanged.connect(self._on_proof_condition_selected)
@@ -289,7 +290,11 @@ class ExportSidebar(BaseSidebar):
         self.bake_on_export_btn.blockSignals(False)
 
     def apply_shortcut_tooltips(self) -> None:
-        for btn, action in ((self.contact_sheet_btn, "contact_sheet"), (self.soft_proof_btn, "toggle_soft_proof")):
+        for btn, action in (
+            (self.contact_sheet_btn, "contact_sheet"),
+            (self.soft_proof_btn, "toggle_soft_proof"),
+            (self.proof_scopes_btn, "toggle_proof_scopes"),
+        ):
             btn.setToolTip(wrap_tooltip(tooltip_with_shortcut(btn.plain_tooltip, action)))
 
     def _add_flat_master_section(self) -> None:
@@ -874,6 +879,12 @@ class ExportSidebar(BaseSidebar):
             tr("Show colors the printer cannot print as gray."),
             align_left=True,
         )
+        self.proof_scopes_btn = self._tool_toggle(
+            "fa5s.chart-bar",
+            tr("Proof Scopes"),
+            tr("Show the print as proofed in the Analysis charts, with clipping measured at the paper's own black and white."),
+            align_left=True,
+        )
         col.addWidget(
             SliderGroup(
                 cond_row,
@@ -883,6 +894,7 @@ class ExportSidebar(BaseSidebar):
                 self.proof_paper_white_btn,
                 self.proof_ink_black_btn,
                 self.proof_gamut_btn,
+                self.proof_scopes_btn,
             )
         )
 
@@ -980,6 +992,7 @@ class ExportSidebar(BaseSidebar):
             (self.proof_paper_white_btn, st.proof_paper_white),
             (self.proof_ink_black_btn, st.proof_ink_black),
             (self.proof_gamut_btn, st.proof_gamut_warning),
+            (self.proof_scopes_btn, st.proof_scopes),
         ):
             widget.blockSignals(True)
             widget.setChecked(bool(value))
@@ -997,6 +1010,7 @@ class ExportSidebar(BaseSidebar):
             self.proof_paper_white_btn,
             self.proof_ink_black_btn,
             self.proof_gamut_btn,
+            self.proof_scopes_btn,
         ):
             w.setEnabled(st.soft_proof_enabled)
         self._select_matching_preset()
@@ -1413,6 +1427,7 @@ class ExportSidebar(BaseSidebar):
             self.proof_paper_white_btn,
             self.proof_ink_black_btn,
             self.proof_gamut_btn,
+            self.proof_scopes_btn,
             self.display_combo,
             self.sidecars_enabled_btn,
             self.bake_on_export_btn,

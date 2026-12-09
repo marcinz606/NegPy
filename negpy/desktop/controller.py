@@ -3135,6 +3135,7 @@ class AppController(QObject):
             # The whole condition, so every proof control is part of the identity. Naming
             # the profiles alone would memo-hit across a change of intent or paper white.
             self.proof_profiles(),
+            self.state.proof_scopes,
             hashlib.md5(self.state.monitor_icc_bytes).hexdigest() if self.state.monitor_icc_bytes else "",
         )
         return hashlib.md5(repr(parts).encode()).hexdigest()
@@ -8597,6 +8598,23 @@ class AppController(QObject):
             return os.path.splitext(os.path.basename(self.state.proof_icc_path))[0]
         return self.state.config.export.export_color_space
 
+    def toggle_proof_scopes(self) -> None:
+        self.set_proof_field("proof_scopes", not self.state.proof_scopes)
+        self.config_updated.emit()
+
+    def scopes_proofed(self) -> bool:
+        """True when the Analysis scopes read the proofed print: Proof Scopes is on and a proof runs on a print."""
+        st = self.state
+        return st.proof_scopes and not (st.negative_peek or st.flat_peek) and self.proof_profiles() is not None
+
+    def scope_proof_lut(self) -> Optional[np.ndarray]:
+        """The proof the scopes bin through, working space in and out; None when they read the render."""
+        if not self.scopes_proofed():
+            return None
+        from negpy.infrastructure.display.color_mgmt import get_scope_proof_lut
+
+        return get_scope_proof_lut(self.state.workspace_color_space, self.proof_profiles())
+
     def proof_active(self) -> bool:
         """True when the preview should soft-proof: the toggle is on and an input or
         output profile is available. Off → preview is the edit on the monitor."""
@@ -8759,6 +8777,7 @@ class AppController(QObject):
             gain_slices=self._preview_gain_slices(dip),
             source_orientation=self.state.preview_orientation,
             film_base=self.film_base(),
+            scope_lut=self.scope_proof_lut(),
         )
 
         self._cancel_neighbor_prefetch()

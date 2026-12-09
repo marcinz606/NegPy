@@ -190,11 +190,34 @@ def vectorscope_density(counts: Any, size: int, log: bool) -> np.ndarray:
     return negpy_core.vectorscope_density(flat, *_scope_lookup(size, log))
 
 
-def output_clip_fractions(bins: np.ndarray) -> Tuple[float, float]:
-    """Worst-channel share of the black / white bin (shadow, highlight clipping)."""
+def paper_limits(scope_lut: Any) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """(black, white) encoded R, G, B a proofed print reaches: the proof LUT's darkest and
+    brightest nodes. None when the scopes read the render, whose limits are 0 and 1."""
+    if scope_lut is None:
+        return None
+    lut = np.asarray(scope_lut, dtype=np.float64)
+    return lut[0, 0, 0, :3].copy(), lut[-1, -1, -1, :3].copy()
+
+
+def clip_shares(bins: np.ndarray, limits: Optional[Tuple[Any, Any]] = None) -> Tuple[np.ndarray, np.ndarray]:
+    """Per-channel share of the R, G, B bins at black / at white. With `limits` (paper_limits),
+    black and white are the paper's: every bin up to the one that holds paper black, and from
+    the one that holds paper white."""
     bins = np.asarray(bins, dtype=float)
+    n = bins.shape[-1]
     totals = np.maximum(bins[:3].sum(axis=1), 1.0)
-    return float((bins[:3, 0] / totals).max()), float((bins[:3, -1] / totals).max())
+    if limits is None:
+        return bins[:3, 0] / totals, bins[:3, -1] / totals
+    black, white = (np.clip(np.floor(np.asarray(v, dtype=float) * n), 0, n - 1).astype(int) for v in limits)
+    low = np.array([bins[c, : black[c] + 1].sum() for c in range(3)])
+    high = np.array([bins[c, white[c] :].sum() for c in range(3)])
+    return low / totals, high / totals
+
+
+def output_clip_fractions(bins: np.ndarray, limits: Optional[Tuple[Any, Any]] = None) -> Tuple[float, float]:
+    """Worst-channel share at black / white (shadow, highlight clipping); see clip_shares."""
+    low, high = clip_shares(bins, limits)
+    return float(low.max()), float(high.max())
 
 
 # The zone ruler is piecewise-linear in encoded space (0 = black, V = 18% gray,
@@ -511,6 +534,21 @@ def wedge_step_density(norm_density_range: Optional[float]) -> float:
     if not norm_density_range:
         return WEDGE_STEP_DENSITY
     return abs(float(norm_density_range)) / (WEDGE_STEPS - 1)
+
+
+def wedge_rgb(enc: Any) -> np.ndarray:
+    """The wedge patches as (N, 3) encoded RGB, clipped to 0..1; a gray wedge repeats its value."""
+    patches = np.clip(np.asarray(enc, dtype=np.float32), 0.0, 1.0)
+    return np.ascontiguousarray(patches if patches.ndim == 2 else np.repeat(patches[:, None], 3, axis=1))
+
+
+def wedge_luma(enc: Any) -> np.ndarray:
+    """Display-encoded luminance of the wedge patches, gray (N,) or toned (N, 3)."""
+    from negpy.features.lab.logic import LUM_B, LUM_G, LUM_R
+
+    rgb = wedge_rgb(enc)
+    luma = np.asarray(working_oetf_decode(rgb)) @ np.array([LUM_R, LUM_G, LUM_B], dtype=np.float32)
+    return np.asarray(working_oetf_encode(luma.astype(np.float32)))
 
 
 def wedge_usable_span(enc: Any) -> Optional[Tuple[int, int]]:

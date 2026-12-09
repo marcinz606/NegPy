@@ -215,6 +215,8 @@ class AppState:
     proof_paper_white: bool = False
     proof_ink_black: bool = False
     proof_gamut_warning: bool = False
+    # The Analysis scopes and clipping read the proofed print while the proof is on.
+    proof_scopes: bool = False
     # Saved printer x paper conditions: [{"name": str, "icc": str|None, "intent": str, ...}].
     proof_conditions: list = field(default_factory=list)
 
@@ -1172,7 +1174,7 @@ class DesktopSessionManager(QObject):
         saved_intent = self.repo.get_global_setting("proof_intent")
         if saved_intent in PROOF_INTENT_LABELS:
             self.state.proof_intent = saved_intent
-        for key in ("proof_black_point", "proof_paper_white", "proof_ink_black", "proof_gamut_warning"):
+        for key in ("proof_black_point", "proof_paper_white", "proof_ink_black", "proof_gamut_warning", "proof_scopes"):
             saved = self.repo.get_global_setting(key)
             if saved is not None:
                 setattr(self.state, key, bool(saved))
@@ -1349,6 +1351,7 @@ class DesktopSessionManager(QObject):
         self.repo.save_global_setting("proof_paper_white", self.state.proof_paper_white)
         self.repo.save_global_setting("proof_ink_black", self.state.proof_ink_black)
         self.repo.save_global_setting("proof_gamut_warning", self.state.proof_gamut_warning)
+        self.repo.save_global_setting("proof_scopes", self.state.proof_scopes)
         self.repo.save_global_setting("proof_conditions", self.state.proof_conditions)
 
     def save_export_presets(self) -> None:

@@ -27,6 +27,7 @@ from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import align_slider_columns
 from negpy.desktop.view.widgets.charts import (
+    CURVE_VIEWS,
     ChartWell,
     PhotometricCurveWidget,
     StepWedgeWidget,
@@ -239,6 +240,7 @@ class RightPanel(QWidget):
         self.zone_placement = ZonePlacementRows()
         self.stats_widget = NegativeStatsWidget()
         self._clip_fracs: tuple = (None, None)
+        self._scope_lut: Any = None
         self._hover_x: float | None = None
         self._scan_bounds: Any = None
         self._scan_full_scale: Any = None
@@ -285,6 +287,19 @@ class RightPanel(QWidget):
         self.chart_stack.setCurrentIndex(self.view_btn.currentIndex())
         self._sync_scale_btn()
 
+        self.curve_view_btn = SegmentedChoice(
+            (("mdi6.filmstrip", tr("Negative")), ("mdi6.image-outline", tr("Print")), ("mdi6.compare", tr("Both"))),
+            tr("Curve view"),
+            data=CURVE_VIEWS,
+        )
+        self.curve_view_btn.set_choice_tooltip(0, tr("Negative: the scan's tones on the curve, over the step wedge"))
+        self.curve_view_btn.set_choice_tooltip(1, tr("Print: the print's red, green and blue tones, over the zone strip"))
+        self.curve_view_btn.set_choice_tooltip(2, tr("Both: the curve with the scan's and the print's tones on one plot"))
+        self.curve_view_btn.setCurrentIndex(max(0, self.curve_view_btn.findData(repo.get_global_setting("analysis_curve_view", "both"))))
+        self.curve_view_btn.currentChanged.connect(self._on_curve_view)
+        self._wedge_available = False
+        self._zones_available = False
+
         self.parade_overlay_btn = tool_toggle("fa5s.layer-group", "", tr("Parade Overlay: R, G and B on one plot, white where they agree"))
         self.parade_overlay_btn.setChecked(bool(repo.get_global_setting("parade_overlay", False)))
         self.parade_overlay_btn.toggled.connect(self._on_parade_overlay)
@@ -300,6 +315,7 @@ class RightPanel(QWidget):
         chart_row.setContentsMargins(0, 0, 0, 0)
         chart_row.addWidget(self.view_btn)
         chart_row.addStretch(1)
+        chart_row.addWidget(self.curve_view_btn)
         chart_row.addWidget(self.scan_base_btn)
         chart_row.addWidget(self.parade_overlay_btn)
         chart_row.addWidget(self.scale_btn)
@@ -307,6 +323,7 @@ class RightPanel(QWidget):
         analysis_layout.addLayout(chart_row)
         self.chart_well = ChartWell(self.chart_stack, self.step_wedge, self.zone_strip)
         analysis_layout.addWidget(self.chart_well, 1)
+        self._sync_curve_view()
         analysis_layout.addWidget(self.zone_placement, 0)
         self.film_base_btn = tool_toggle("fa5s.crosshairs", "", _FILM_BASE_TIP)
         self.film_base_btn.setFixedWidth(ICON_BUTTON_WIDTH)
@@ -626,6 +643,32 @@ class RightPanel(QWidget):
         self.controller.session.repo.save_global_setting("analysis_view", self.view_btn.currentData())
         self._sync_parade_tools()
         self._sync_scale_btn()
+        self._sync_curve_view()
+
+    def _on_curve_view(self, _index: int) -> None:
+        self.controller.session.repo.save_global_setting("analysis_curve_view", self.curve_view_btn.currentData())
+        self._sync_curve_view()
+
+    def _sync_curve_view(self) -> None:
+        """On the Curve chart the view picks the strip that shares its x axis: the wedge for the
+        negative, the zone strip for the print. The other charts keep both strips."""
+        on_curve = self.view_btn.currentData() == "curve"
+        view = self.curve_view_btn.currentData() if on_curve else "both"
+        self.curve_view_btn.setVisible(on_curve)
+        self.curve_widget.set_view(view)
+        x_axis = (PhotometricCurveWidget._X_MIN, PhotometricCurveWidget._X_MAX)
+        self.step_wedge.set_axis(x_axis if on_curve else None)
+        # The Print chart spans the full width; Both insets its print histogram to the plot.
+        self.zone_strip.set_axis(x_axis if on_curve and view == "both" else None)
+        self.step_wedge.setVisible(self._wedge_available and view != "print")
+        self.zone_strip.setVisible(self._zones_available and view != "negative")
+
+    def _set_strips_available(self, wedge: bool | None = None, zones: bool | None = None) -> None:
+        if wedge is not None:
+            self._wedge_available = wedge
+        if zones is not None:
+            self._zones_available = zones
+        self._sync_curve_view()
 
     def cycle_analysis_view(self) -> None:
         self.view_btn.setCurrentIndex((self.view_btn.currentIndex() + 1) % self.view_btn.count())
@@ -725,6 +768,7 @@ class RightPanel(QWidget):
     def _sync_chart_colors(self) -> None:
         palette = palette_for(self.controller.state.color_vision)
         self.curve_widget.set_zone_colors(*palette.dodge_burn)
+        self.curve_widget.set_clip_colors(*palette.pair)
         self.waveform_widget.set_clip_colors(*palette.pair)
         self.parade_widget.set_clip_colors(*palette.pair)
         self.zone_strip.set_clip_colors(*palette.pair)
@@ -989,6 +1033,7 @@ class RightPanel(QWidget):
         from negpy.features.exposure.analysis import (
             output_clip_fractions,
             output_histogram,
+            paper_limits,
             zone_occupancy,
             zone_warnings,
         )
@@ -1006,6 +1051,11 @@ class RightPanel(QWidget):
         self._push_scan_domain(negative)
         self._sync_parade_tools()
         self._sync_parade_overlay()
+        # Proof Scopes: the print-side bins came through this proof, so they clip at its paper.
+        self._scope_lut = None if peeking else metrics.get("scope_lut")
+        limits = paper_limits(self._scope_lut)
+        self.waveform_widget.set_clip_limits(limits)
+        self.parade_widget.set_clip_limits(None if negative else limits)
         if negative:
             self.parade_widget.set_data(metrics.get("density_parade"))
         else:
@@ -1018,11 +1068,12 @@ class RightPanel(QWidget):
         # print histogram here to carry color information.
         if self.controller.state.negative_peek:
             self.curve_widget.set_output_histogram(None)
+            self.curve_widget.set_paper_limits(None)
             self.curve_widget.set_show_print(False)
             self.curve_widget.set_channel_density(True)
             self._clip_fracs = (None, None)
             self.controls_panel.process_sidebar.set_clipping(None, None)
-            self.zone_strip.setVisible(False)
+            self._set_strips_available(zones=False)
             return
         self.curve_widget.set_show_print(True)
         self.curve_widget.set_channel_density(False)
@@ -1039,16 +1090,18 @@ class RightPanel(QWidget):
             return
         bins = output_histogram(source)
 
-        self.curve_widget.set_output_histogram(bins)
-        self._clip_fracs = output_clip_fractions(bins) if bins is not None else (None, None)
-        self.controls_panel.process_sidebar.set_clipping(*self._clip_fracs)  # the Metering card's line, one computation
+        self.curve_widget.set_output_histogram(bins, limits)
+        self.curve_widget.set_paper_limits(limits)
+        self._clip_fracs = output_clip_fractions(bins, limits) if bins is not None else (None, None)
+        # The Metering card's line, one computation.
+        self.controls_panel.process_sidebar.set_clipping(*self._clip_fracs, proofed=limits is not None)
 
         # A flat log master has no print zones, so hide them rather than mislead.
         if bins is None or self.controller.state.flat_peek:
-            self.zone_strip.setVisible(False)
+            self._set_strips_available(zones=False)
         else:
             occ = zone_occupancy(bins[3])
-            self.zone_strip.setVisible(True)
+            self._set_strips_available(zones=True)
             self.zone_strip.update_data(occ, zone_warnings(occ))
 
     def _refresh_zone_placement(self) -> None:
@@ -1089,11 +1142,13 @@ class RightPanel(QWidget):
             gain, lift = flat_curve_params()
             self.curve_widget.update_curve(flat_cfg, slope=gain, pivot=lift, flat=True)
             # A flat master has no print curve, so there is no wedge to print through it.
-            self.step_wedge.setVisible(False)
+            self._set_strips_available(wedge=False)
+            self.curve_widget.set_usable_span(None, 0)
         elif self.controller.state.negative_peek:
             # No curve ran, so there is nothing to plot or to print the wedge through;
             # the chart itself already suppressed the curve in _update_histograms.
-            self.step_wedge.setVisible(False)
+            self._set_strips_available(wedge=False)
+            self.curve_widget.set_usable_span(None, 0)
         else:
             # Mirror PhotometricProcessor, so the plotted curve matches the render under the Auto
             # Grade, Auto Density and Cast Removal toggles.
@@ -1142,6 +1197,7 @@ class RightPanel(QWidget):
                 gamut=self._gamut_fraction(metrics),
                 density_above_base=metrics.get("density_above_base"),
                 base_source=str(metrics.get("base_source") or ""),
+                clip_proofed=self._scope_lut is not None,
             )
         )
 
@@ -1159,12 +1215,18 @@ class RightPanel(QWidget):
     def _update_step_wedge(self, config: Any, process_mode: Any, slope: float, pivot: float, metrics: Dict[str, Any]) -> None:
         """21 known log exposures through the same curve the chart just plotted, then the
         render's own alternative process and toning, so the wedge is the print as made."""
-        from negpy.features.exposure.analysis import wedge_step_density, wedge_vals
+        from negpy.features.exposure.analysis import wedge_luma, wedge_rgb, wedge_step_density, wedge_usable_span, wedge_vals
+        from negpy.infrastructure.display.icc_lut import apply_lut_f32
         from negpy.features.exposure.logic import print_curve, print_curve_output
         from negpy.services.rendering.engine import print_wedge
 
         curve = print_curve_output(print_curve(config, slope, pivot, process_mode), wedge_vals())
         enc = print_wedge(self.controller.session.state.config, curve)
         display_cs, monitor_bytes, proof = self.controller.display_transform_params()
-        self.step_wedge.setVisible(True)
-        self.step_wedge.update_data(enc, wedge_step_density(metrics.get("norm_density_range")), display_cs, monitor_bytes, proof)
+        # Under Proof Scopes the marks read the proofed patches, as the clipping does.
+        lut = self._scope_lut
+        proofed = enc if not isinstance(lut, np.ndarray) else apply_lut_f32(wedge_rgb(enc)[None], lut)[0]
+        span = wedge_usable_span(wedge_luma(proofed))
+        self.step_wedge.update_data(enc, wedge_step_density(metrics.get("norm_density_range")), display_cs, monitor_bytes, proof, span=span)
+        self.curve_widget.set_usable_span(span, len(enc))
+        self._set_strips_available(wedge=True)

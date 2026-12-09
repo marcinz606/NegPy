@@ -118,6 +118,32 @@ def get_gamut_lut(
     return ImageProcessor.gamut_lut(working_color_space, proof[0], proof[1])
 
 
+@lru_cache(maxsize=8)
+def get_scope_proof_lut(working_color_space: str, proof: Optional[Tuple[Optional[str], Optional[str]]]) -> Optional[np.ndarray]:
+    """(N, N, N, 3) LUT of the soft proof that lands back in the working space, for the scopes.
+
+    The display LUT ends on the monitor; a scope bins working-space values, so this LUT takes
+    the working profile as its display. The gamut warning is a mark on the canvas, not a color
+    the print has, so it is left out.
+    """
+    if proof is None:
+        return None
+    from negpy.services.rendering.image_processor import ImageProcessor, PROOF_LUT_SIZE
+
+    working_bytes = icc_bytes_for_space(working_color_space)
+    if working_bytes is None:
+        return None
+    intent, black_point, paper_white, ink_black = (tuple(proof)[2:6] + (None,) * 4)[:4]
+    kwargs = {
+        k: v
+        for k, v in (("intent", intent), ("black_point", black_point), ("paper_white", paper_white), ("ink_black", ink_black))
+        if v is not None
+    }
+    return ImageProcessor.soft_proof_lut(
+        working_color_space, proof[0], proof[1], working_bytes, PROOF_LUT_SIZE, gamut_warning=False, **kwargs
+    )
+
+
 def apply_display_transform(
     buffer: np.ndarray,
     working_color_space: str,

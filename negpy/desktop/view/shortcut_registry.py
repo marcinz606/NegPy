@@ -123,6 +123,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_printing_notes": ShortcutEntry("Shift+N", tr("Printing notes (dodge/burn map + print recipe)"), tr("Tools")),
     "toggle_cursor_probe": ShortcutEntry("Shift+I", tr("Probe at cursor (zone, print density and ΔD beside the pointer)"), tr("Tools")),
     "toggle_soft_proof": ShortcutEntry("Shift+P", tr("Soft proof the print on screen"), tr("Tools")),
+    "toggle_proof_scopes": ShortcutEntry("", tr("Proof Scopes: the Analysis charts show the proofed print"), tr("Tools")),
     "cancel_tool": ShortcutEntry(
         "Esc",
         tr("Leave the current view (peek, split, strip, zone overlay) or cancel the active tool; Crop and Draw Region undo their changes"),

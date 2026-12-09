@@ -657,6 +657,7 @@ class ShortcutManager:
             "toggle_cursor_probe": controller.toggle_cursor_probe,
             "cycle_frame_info": controller.cycle_canvas_info,
             "toggle_soft_proof": lambda: controller.set_soft_proof(not controller.state.soft_proof_enabled),
+            "toggle_proof_scopes": controller.toggle_proof_scopes,
             "cancel_tool": lambda: _context_cancel(controller, self.window),
             "show_library": self.window.show_library,
             "focus_search": self.window.focus_search,
