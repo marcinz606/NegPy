@@ -587,6 +587,13 @@ class ActionToolbar(QWidget):
             self._toggle_light_table,
         )
         self.btn_light_table.setCheckable(True)
+        # The way back to the album page, which the menu alone would hide.
+        self.btn_albums = self._action_button(
+            _icon("fa5s.images"),
+            tr("Back to the album page"),
+            "show_albums",
+            self._show_albums,
+        )
         self.btn_copy = self._action_button(
             _icon("fa5s.copy"), tr("Copy this frame's settings to the clipboard"), "copy", self.session.copy_settings
         )
@@ -815,6 +822,7 @@ class ActionToolbar(QWidget):
             self.btn_redo,
             self.btn_reference,
             self.btn_light_table,
+            self.btn_albums,
             self.btn_average,
             self.btn_copy,
             self.btn_copy_bounds,
@@ -900,7 +908,7 @@ class ActionToolbar(QWidget):
         main_layout.addWidget(self._create_separator())
         main_layout.addWidget(self._rows, 1)
         main_layout.addWidget(self._create_separator())
-        for btn in (self.btn_light_table, self.btn_overflow, self.btn_toggle_right, self.btn_toggle_strip):
+        for btn in (self.btn_light_table, self.btn_albums, self.btn_overflow, self.btn_toggle_right, self.btn_toggle_strip):
             main_layout.addWidget(btn)
         self._adopt_row(self)
         self._sync_rows()

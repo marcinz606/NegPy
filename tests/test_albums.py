@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from negpy.desktop.view.albums.page import AlbumPage, AlbumCard
+from negpy.desktop.view.canvas.toolbar import ActionToolbar
 
 from negpy.services.assets import albums, rolls
 from tests.conftest import FakeRepo
@@ -142,3 +143,53 @@ def test_a_card_without_film_says_so(qapp):
     card = AlbumCard(summary)  # type: ignore[arg-type]
 
     assert card.warning_label.text().strip() == ""
+
+
+def test_the_bar_carries_a_button_back_to_the_album_page(qapp):
+    """The album page is the front door, so the bar needs a way back that is not in a menu."""
+    from tests.test_canvas_toolbar import _make_toolbar
+
+    tb = _make_toolbar()
+
+    assert not tb.btn_albums.icon().isNull()
+    assert "album page" in tb.btn_albums.toolTip()
+
+
+def test_the_album_button_stays_in_the_bar_at_any_width(qapp):
+    """The right-hand group never collapses, so the way back is always there."""
+    from PyQt6.QtWidgets import QApplication
+
+    from tests.test_canvas_toolbar import _make_toolbar
+
+    tb = _make_toolbar()
+    tb.show()
+    QApplication.processEvents()
+
+    for width in (320, 480, 800, 1600):
+        tb.set_available_width(width)
+        QApplication.processEvents()
+        assert tb.btn_albums.isVisible(), f"the album button hid at width {width}"
+
+
+def test_the_album_button_asks_the_window_for_the_album_page(qapp, monkeypatch):
+    """The button asks the window it belongs to for the album page."""
+    from PyQt6.QtWidgets import QMainWindow
+
+    from negpy.desktop.view.main_window import MainWindow
+
+    class _Window(MainWindow):
+        def __init__(self) -> None:
+            QMainWindow.__init__(self)
+            self.shown = 0
+
+        def show_albums(self) -> None:
+            self.shown += 1
+
+    win = _Window()
+    tb = ActionToolbar.__new__(ActionToolbar)
+    tb.window = lambda: win  # type: ignore[method-assign]
+
+    ActionToolbar._show_albums(tb)
+
+    assert win.shown == 1
+    win.close()
