@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod altprocess;
 pub mod analysis;
 pub mod autocrop;
@@ -25,6 +26,7 @@ pub mod phase;
 pub mod pool;
 pub mod print_curve;
 pub mod process;
+pub mod recognize;
 pub mod register;
 pub mod resize;
 pub mod retouch;

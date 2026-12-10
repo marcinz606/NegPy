@@ -153,6 +153,8 @@ TILE_HALO = 32
 # Above this pixel count, tiling bounds the complete working set.
 TILING_THRESHOLD_PX = 12_000_000
 HISTOGRAM_BINS = 256
+# The AI analysis reads the frame through the model, so it takes a small copy.
+ANALYSIS_FRAME_EDGE = 640
 # Metrics buffer in u32 words: RGBL output and density histograms, joint RGB histogram, luma waveform, a*b* vectorscope,
 # waveform RGB sums, RGB parade, scan-side density parade, scan full-scale columns. 256 B-aligned offsets, mirrored as WGSL array lengths. Append-only.
 _METRICS_HIST_WORDS = HISTOGRAM_BINS * 4
@@ -197,6 +199,8 @@ def _build_analysis_source(
     tiling_mode: bool,
     max_size: int,
     meter_rect: Optional[tuple] = None,
+    recognized_metering: Optional[tuple] = None,
+    auto_metering: bool = False,
 ) -> Tuple[np.ndarray, float]:
     """The shared meter grid's own buffer: oriented, downsampled (only a meter reads it), warped and sliced once for every
     meter reading it. The whole frame is warped before the ROI is cut, as on the CPU and in the print stage: a crop rotated
@@ -223,6 +227,8 @@ def _build_analysis_source(
         analysis_buffer,
         analysis_rect if not tiling_mode else None,
         meter_rect,
+        recognized_metering if not tiling_mode else None,
+        auto_metering,
     )
     if analysis_roi is not None:
         ay1, ay2, ax1, ax2 = analysis_roi
@@ -262,6 +268,11 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
         p.analysis_buffer,
         p.analysis_rect,
         p.meter_rect,
+        # The recognition changes what the meters read.
+        p.auto_metering,
+        p.auto_film_base_dmin,
+        p.meter_inset_percent,
+        p.base_inset_px,
         p.luma_range_clip,
         p.color_range_clip,
         p.use_luma_average,
@@ -707,6 +718,7 @@ class GPUEngine:
         contrast_mask_override: Optional[Tuple[np.ndarray, float, Tuple[int, int, int, int]]] = None,
         film_base: Optional[tuple] = None,
         source_base_log: Any = NOT_READ,
+        recognized_regions: Any = None,
         sabattier_sigma_override: Optional[float] = None,
         diffusion_override: Optional[Tuple[np.ndarray, Tuple[int, int, int, int]]] = None,
         # Crop tool preview: toning and finish span the whole rotated frame, with no border or
@@ -791,6 +803,9 @@ class GPUEngine:
         y1, y2, x1, x2 = (0, h_rot, 0, w_rot) if full_frame and not tiling_mode else roi
         crop_w, crop_h = max(1, x2 - x1), max(1, y2 - y1)
 
+        recognized_metering = recognized_regions.metering if recognized_regions is not None else None
+        recognized_base_log = recognized_regions.base_log if recognized_regions is not None else None
+
         def _analysis_grid_source() -> Tuple[np.ndarray, float]:
             return _build_analysis_source(
                 img,
@@ -801,6 +816,8 @@ class GPUEngine:
                 tiling_mode,
                 APP_CONFIG.preview_render_size,
                 meter_rect=None if crops_frame(settings.geometry) else settings.process.meter_rect,
+                recognized_metering=recognized_metering,
+                auto_metering=settings.process.auto_metering,
             )
 
         def _white_grid() -> np.ndarray:
@@ -813,7 +830,16 @@ class GPUEngine:
         white_key = (
             None
             if analysis_source_hash is None or tiling_mode
-            else (analysis_source_hash, white_space, roi, settings.geometry, proc.analysis_buffer, proc.analysis_rect, proc.meter_rect)
+            else (
+                analysis_source_hash,
+                white_space,
+                roi,
+                settings.geometry,
+                proc.analysis_buffer,
+                proc.analysis_rect,
+                proc.meter_rect,
+                recognized_metering if proc.auto_metering else None,
+            )
             + (proc.process_mode, proc.positive_source, proc.linear_raw, proc.highlight_reconstruction)
         )
         measured_white = None
@@ -924,6 +950,7 @@ class GPUEngine:
                     p.analysis_buffer,
                     p.analysis_rect,
                     p.meter_rect,
+                    recognized_metering if p.auto_metering else None,
                     p.crosstalk_strength,
                     p.crosstalk_matrix,
                     p.crosstalk_process,
@@ -953,6 +980,8 @@ class GPUEngine:
                     tiling_mode,
                     APP_CONFIG.preview_render_size,
                     meter_rect=None if crops_frame(settings.geometry) else settings.process.meter_rect,
+                    recognized_metering=recognized_metering,
+                    auto_metering=settings.process.auto_metering,
                 )
                 # Shared prefilter, once for all five meters (ROI already applied).
                 # Unmixed like the CPU path so every meter reads the unmixed film.
@@ -994,7 +1023,7 @@ class GPUEngine:
         if bounds_override:
             bounds = base_bounds = anchor_bounds = bounds_override
         else:
-            bounds, base_bounds = resolve_bounds_detailed(settings.process, _analyze_bounds)
+            bounds, base_bounds = resolve_bounds_detailed(settings.process, _analyze_bounds, recognized_base_log, unmix_m)
             anchor_bounds = luma_source_bounds(settings.process, base_bounds)
         if prefiltered is not None and readback_metrics and not transfer and (density_above_base_value is None or needs_bounds_analysis):
             # Only a preview reads the densities, like the anchor's readback_metrics gate. A base
@@ -1897,6 +1926,14 @@ class GPUEngine:
         self._last_scale_factor = scale_factor
         self._last_render_size_ref = render_size_ref
         self._last_full_frame = full_frame
+        # The AI analysis reads the frame later, after the engine may have released
+        # this texture, so it takes its own small copy now. A tiled export calls this
+        # once per tile and owns its readback slots, so it gets no copy.
+        if not tiling_mode:
+            try:
+                metrics["analysis_frame"] = self._analysis_frame(tex_final)
+            except Exception:
+                logger.exception("Could not copy the rendered frame for the AI analysis")
         timing.lap("metrics")
         return tex_final, metrics
 
@@ -2767,6 +2804,22 @@ class GPUEngine:
         assert out is not None
         return out
 
+    def _analysis_frame(self, tex: GPUTexture) -> np.ndarray:
+        """A small CPU copy of the rendered frame, for the AI analysis to read.
+
+        The GPU path hands the canvas a texture, and the engine frees that texture
+        when its pool is released, so the analysis cannot read it later. This copy
+        is downsampled: the model sees the picture, not its pixels.
+        """
+        frame = self._readback_downsampled(tex)
+        height, width = frame.shape[:2]
+        longest = max(height, width)
+        if longest <= ANALYSIS_FRAME_EDGE:
+            return frame
+        scale = ANALYSIS_FRAME_EDGE / longest
+        target = (max(1, int(round(width * scale))), max(1, int(round(height * scale))))
+        return negpy_core.resize_area(np.ascontiguousarray(frame, dtype=np.float32), target)
+
     def _dispatch_pass(self, encoder: Any, pipeline_name: str, bindings: list, w: int, h: int) -> None:
         """Configures and dispatches a compute pass."""
         pipeline = self._pipelines.get(pipeline_name)
@@ -2848,6 +2901,7 @@ class GPUEngine:
         render_size_ref: Optional[float] = None,
         film_base: Optional[tuple] = None,
         source_base_log: Any = NOT_READ,
+        recognized_regions: Any = None,
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """High-level processing entry point with automatic tiling."""
         self._init_resources()
@@ -2865,6 +2919,7 @@ class GPUEngine:
                 render_size_ref=render_size_ref,
                 film_base=film_base,
                 source_base_log=source_base_log,
+                recognized_regions=recognized_regions,
             )
         tex_final, metrics = self.process_to_texture(
             img,
@@ -2879,6 +2934,7 @@ class GPUEngine:
             render_size_ref=render_size_ref,
             film_base=film_base,
             source_base_log=source_base_log,
+            recognized_regions=recognized_regions,
         )
         out = self._readback_downsampled(tex_final)
         timing.lap("GPU wait/readback")
@@ -2893,6 +2949,7 @@ class GPUEngine:
         cam_xyz: Optional[list] = None,
         camera_wb: Optional[list] = None,
         film_base: Optional[tuple] = None,
+        recognized_regions: Any = None,
         readback_metrics: bool = True,
         memory_bounded: bool = False,
         render_size_ref: Optional[float] = None,
@@ -2958,6 +3015,7 @@ class GPUEngine:
                 apply_layout=False,
                 film_base=film_base,
                 source_base_log=source_base_log,
+                recognized_regions=recognized_regions,
             )
 
         global_cdfs = self._readback_clahe_cdf()
@@ -3000,12 +3058,15 @@ class GPUEngine:
         analysis_shape = (int(ah * a_scale), int(aw * a_scale))
         # Freehand analysis_rect wins over the crop ROI + centered buffer here too.
         meter_rect = None if crops_frame(settings.geometry) else settings.process.meter_rect
+        tiled_metering = recognized_regions.metering if recognized_regions is not None else None
         meter_roi, meter_buffer = resolve_analysis_region(
             analysis_shape,
             None if meter_rect is not None else analysis_roi,
             settings.process.analysis_buffer,
             settings.process.analysis_rect,
             meter_rect,
+            tiled_metering,
+            settings.process.auto_metering,
         )
         analysis_small: Optional[np.ndarray] = None
 
@@ -3058,7 +3119,12 @@ class GPUEngine:
         if bounds_override:
             global_bounds = global_anchor_bounds = bounds_override
         else:
-            global_bounds, global_base_bounds = resolve_bounds_detailed(settings.process, _analyze_global_bounds)
+            global_bounds, global_base_bounds = resolve_bounds_detailed(
+                settings.process,
+                _analyze_global_bounds,
+                recognized_regions.base_log if recognized_regions is not None else None,
+                unmix_m,
+            )
             global_anchor_bounds = luma_source_bounds(settings.process, global_base_bounds)
 
         # The meters follow process_to_texture's: the transfer curve reads working space

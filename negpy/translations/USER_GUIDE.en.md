@@ -26,7 +26,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### Screen layout
 
-*   **Albums** (start screen): one card per roll, with the first frames, the film and the camera. Double-click a card to open that roll in the Light Table. **New Album** starts one from a folder of scans or from files you pick; the search box narrows the list.
+*   **Albums** (start screen): one card per roll, with the first frames, the film and the camera. Double-click a card to open that roll in the Light Table. **New Album** starts one from a folder of scans or from files you pick; the search box narrows the list. The **Albums** button at the bar's right end brings this page back.
 *   **Canvas** (center): the picture. Scroll or pinch to zoom, drag to pan, and double-click to switch between fit and 100%. Right-click for view options, copy and paste of settings, resets and **Unload**.
 *   **Film Strip** (under the canvas): the open frames in one row. Drag its top edge to resize it; `Ctrl+[` folds it away.
 *   **Toolbar** (bottom): **Photo** holds navigation, zoom, rotate, **Tools** (crop, pickers, masks, retouching), undo, the **Print** menu (Before / After and the peeks), **Roll Average**, **Export** and **Overlays**. **Export** does what the Export panel's button does, and its chevron picks the frames. **Roll** holds the Film Strip's import, filter, sort and roll actions. The **⋯** menu holds every action, **Preferences…** included.
@@ -328,8 +328,22 @@ How light or dark the print is, and how much contrast it has.
 
 **White Point** and **Black Point** are on the Roll tab's **Metering** card ([§10.3](#103-metering-negative--positive)).
 
+<!-- panel:ai -->
+### 5.3 AI Recognition: what is in the frame
+
+The computer looks at the frame and says what it finds.
+
+*   **Auto AI Recognition**: recognizes every frame of the loaded roll in the background, so a frame shows its answer as soon as you open it. The switch is off until you turn it on.
+*   **Manual AI Recognition**: recognizes the frame on the canvas now. The frame is read as it is shown, so the answer matches the print on the canvas.
+*   **Show or hide the outlines** (the eye): shows or hides the outlines on the canvas. The analysis keeps its answer, so showing them again costs no analysis.
+*   **Subject**: the object the analysis found in the frame, with its outline drawn on the canvas. People come first, then animals, then large objects such as cars. Sky, ground and water are the background, so they never count as the subject. A landscape has no subject.
+*   **Face**: each face the analysis found, with a box drawn on the canvas. The number is how sure the model is, and the words say which way the face points. The box is tight on the face itself, so it is a better metering reference than the person's outline.
+*   **Scene**: the kind of picture, such as Landscape, Portrait or Street. The analysis needs the CLIP model, which the Preferences panel downloads for search by meaning.
+
+The analysis reports what it finds. It does not change the print yet.
+
 <!-- panel:paper -->
-### 5.3 Paper Response: the paper
+### 5.4 Paper Response: the paper
 
 The paper the picture prints on, and how it turns light into tones from black to white.
 
@@ -345,7 +359,7 @@ The paper the picture prints on, and how it turns light into tones from black to
 *   **Global / R / G / B**: R, G or B applies the curve controls to one color layer.
 
 <!-- panel:local -->
-### 5.4 Dodge & Burn: lighten or darken areas
+### 5.5 Dodge & Burn: lighten or darken areas
 
 Draw a shape, then make only that area lighter (dodge) or darker (burn). A slide does not use this card, but its masks stay.
 
@@ -532,17 +546,17 @@ Measures the whole roll once and shares the result, so the frames of one film pr
 
 To turn a negative into a positive, NegPy measures its darkest and brightest parts (the black and white points) and the color of the film. These controls set what it measures.
 
-*   **Measure Alone**: takes this frame, or each selected frame, off the roll or scene average and measures it on its own, from its current crop.
-*   **Draw Region**: draw an area, and NegPy measures only that area. Double-click inside or press `Enter` to confirm, and `Esc` puts back the region you had before. **×** clears it.
+*   **Measure Alone**: takes this frame, or each selected frame, off the roll or scene average and measures it on its own.
+*   **Draw Region**: draw an area, and NegPy measures only that area. Double-click inside or press `Enter` to confirm, and `Esc` puts back the region you had before. **×** clears it. The **wand** beside it measures the recognized picture area instead, and its **Metering Inset** (fold) moves that area inward. Your region wins; when recognition fails, it is measured.
 *   **Analysis Buffer**: ignores a border around the frame when measuring, so film edges and holders do not count.
 *   **Clipping**: how much of the print is pure black or pure white.
 *   **Lock Bounds**: keeps this frame's black and white points, even when the crop or Roll Analysis changes.
 *   **Luma Range Clip** (fold): how tightly black and white are set. Positive gives more contrast, for dense or foggy negatives. Negative keeps more shadow and highlight detail.
 *   **Color Clip** (fold): how tightly the color balance is set.
-*   **Dmin** / **Dmax** (Pick by Hand fold): for a frame that NegPy measures badly. Click **Dmin**, then the film base or the deepest shadow, to set the black point. Click **Dmax**, then the brightest highlight, to set the white point. Each **×** clears its own point. Both are off while the frame prints on the roll average.
+*   **Dmin** / **Dmax** (Pick by Hand fold): click **Dmin**, then the film base, to set the black point. Click **Dmax**, then the brightest highlight, to set the white point. Each **×** clears its point. The **wand** beside **Dmin** sets the black point from the recognized film base, and its **Film Base Inset** (fold) keeps the reading away from the edge. Your point wins; when recognition fails, it is used.
 *   **White Point** / **Black Point** (fold): move the measured white and black points. A positive white point brightens the print; a positive black point lifts the blacks. **R / G / B** moves one color only.
 
-A **slide** needs no inversion: the tone controls shape the picture directly. Auto Density and Auto Grade start off; turn them on for a faded slide. On a slide, Draw Region sets the area that Estimate, Remove Stain, Cast Removal, Auto Density and Auto Grade measure. Draw it before you click Estimate. In Lightroom terms, Exposure is Print Density (lower is brighter), Contrast is ISO-R Grade, and Shadows and Highlights are Shadows and Highlights Density.
+A **slide** needs no inversion: the tone controls shape the picture directly. Auto Density and Auto Grade start off; turn them on for a faded slide. On a slide, Draw Region sets the area that Estimate, Remove Stain, Cast Removal, Auto Density and Auto Grade measure. Draw it before you click Estimate.
 
 <!-- panel:fade -->
 ### 10.4 Fade Restoration: faded slides

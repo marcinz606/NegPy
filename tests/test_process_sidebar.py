@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.process import ProcessSidebar
+from negpy.features.exposure.recognize import RecognizedRegions
 from negpy.features.process.models import ProcessMode
 
 
@@ -70,6 +71,51 @@ def test_draw_region_and_its_clear_stay_on_the_transparency_transfer(qapp):
     assert sidebar.clear_analysis_region_btn.isVisibleTo(sidebar.analysis_region_btn)
     assert sidebar.reanalyze_frame_btn.isHidden()
     assert sidebar.analysis_buffer_slider.isHidden()
+
+
+def test_auto_recognition_hides_on_the_transparency_transfer(qapp):
+    controller, sidebar = _sidebar()
+    cfg = controller.state.config
+    controller.state.config = replace(cfg, process=replace(cfg.process, process_mode=ProcessMode.E6))
+    sidebar.sync_ui()
+    assert sidebar.auto_metering_btn.isHidden()
+    assert sidebar.auto_base_dmin_btn.isHidden()
+    assert sidebar.meter_inset_fold.button.isHidden()
+    assert sidebar.base_inset_fold.button.isHidden()
+
+
+def test_auto_recognition_sync_does_not_write_settings(qapp):
+    controller, sidebar = _sidebar()
+    cfg = controller.state.config
+    process = replace(cfg.process, auto_metering=True, auto_film_base_dmin=True)
+    controller.state.config = replace(cfg, process=process)
+    controller.set_roll_default.reset_mock()
+    sidebar.sync_ui()
+    controller.set_roll_default.assert_not_called()
+    assert sidebar.meter_inset_slider.isEnabled()
+    assert sidebar.base_inset_slider.isEnabled()
+
+
+def test_the_recognition_hint_says_the_hand_drawn_region_wins(qapp):
+    """A hand-drawn region outranks the recognized window, so the hint must say so
+    instead of naming the picture area as measured."""
+    controller, sidebar = _sidebar()
+    cfg = controller.state.config
+    regions = RecognizedRegions(metering=(0.1, 0.1, 0.9, 0.9), base_log=(-0.1, -0.2, -0.3))
+    controller.state.last_metrics["recognized_regions"] = regions
+    process = replace(
+        cfg.process,
+        auto_metering=True,
+        auto_film_base_dmin=True,
+        analysis_rect=(0.2, 0.2, 0.8, 0.8),
+        manual_dmin=(-0.5, -0.6, -0.7),
+    )
+    controller.state.config = replace(cfg, process=process)
+
+    sidebar.sync_ui()
+
+    assert "the region you drew" in sidebar.auto_metering_hint.text()
+    assert "the black point you picked" in sidebar.auto_base_dmin_hint.text()
 
 
 def test_positive_is_slide_only(qapp):

@@ -44,6 +44,7 @@ from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.lab.logic import apply_resize_sharpening
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections, prepare_lens_source
 from negpy.features.geometry.logic import autocrop_detection_key, meter_detection_key, resolve_autocrop_rect, resolve_meter_rect
+from negpy.features.exposure.recognize import recognize_regions
 from negpy.features.geometry.models import crops_frame, squares_on_arm
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.retouch.logic import (
@@ -294,6 +295,36 @@ def _camera_token(cam_xyz: Optional[list], camera_wb: Optional[list]) -> str:
     return "|cam" + hashlib.md5(repr((rows, is_source_profile(cam_xyz), camera_wb)).encode()).hexdigest()[:12]
 
 
+def _recognize_regions(
+    img: np.ndarray,
+    settings: WorkspaceConfig,
+    memo: Optional[Dict[Tuple[str, str], Any]] = None,
+    source_key: str = "",
+) -> Any:
+    """The recognized regions of a frame, or None when the recognition is off.
+
+    The chain measures a bounded, transformed copy of the source. Results are memoized
+    by source, geometry and inset settings.
+    """
+    proc = settings.process
+    if render_path(proc) is not RenderPath.PRINT or not (proc.auto_metering or proc.auto_film_base_dmin):
+        return None
+    key = f"{meter_detection_key(settings.geometry, img.shape)}|{proc.meter_inset_percent:.2f}|{proc.base_inset_px:.2f}"
+    if memo is not None and (source_key, key) in memo:
+        return memo[(source_key, key)]
+    regions = recognize_regions(
+        img,
+        settings.geometry,
+        meter_inset_percent=proc.meter_inset_percent,
+        base_inset_px=proc.base_inset_px,
+    )
+    if memo is not None:
+        if len(memo) >= _METER_MEMO_SIZE:
+            memo.pop(next(iter(memo)))
+        memo[(source_key, key)] = regions
+    return regions
+
+
 def _use_half_size_decode(raw: Any) -> bool:
     """half_size aliases the X-Trans 6x6 CFA; must match the PreviewManager fast path."""
     return not isinstance(raw, NonStandardFileWrapper) and not is_xtrans(raw)
@@ -445,6 +476,8 @@ class ImageProcessor:
         self._precorrect_key: Optional[tuple] = None
         self._precorrect_value: Optional[np.ndarray] = None
         self._meter_memo: Dict[Tuple[str, str], Any] = {}
+        # Recognized regions by source, geometry and inset settings.
+        self._recognize_memo: Dict[Tuple[str, str], Any] = {}
 
         # Source-space dust detection cache. Geometry is out of the key because strokes are
         # source-normalized, and resolution is out so an export reuses the preview regions.
@@ -916,6 +949,8 @@ class ImageProcessor:
         settings, resolved_crop = _resolve_armed_autocrop(img, settings)
         settings, resolved_meter = _resolve_meter_rect(img, settings, self._meter_memo, source_hash)
         timing.lap("auto crop/meter area")
+        recognized = _recognize_regions(img, settings, getattr(self, "_recognize_memo", None), source_hash)
+        timing.lap("auto recognition")
 
         context = PipelineContext(
             scale_factor=scale_factor,
@@ -941,6 +976,7 @@ class ImageProcessor:
             context.metrics["autocrop_resolved"] = resolved_crop
         if resolved_meter is not None:
             context.metrics["meter_resolved"] = resolved_meter
+        context.metrics["recognized_regions"] = recognized
         # Overlay data, written even when empty: the controller merges metrics into the last
         # frame's, so an absent key keeps the previous frame's marks.
         dust_mask = detected_dust < 1.0 if detected_dust is not None else None
@@ -980,6 +1016,7 @@ class ImageProcessor:
                             camera_wb=camera_wb,
                             film_base=film_base,
                             source_base_log=source_base,
+                            recognized_regions=recognized,
                             memory_bounded=True,
                             render_size_ref=render_size_ref,
                         )
@@ -997,6 +1034,7 @@ class ImageProcessor:
                             camera_wb=camera_wb,
                             film_base=film_base,
                             source_base_log=source_base,
+                            recognized_regions=recognized,
                             full_frame=crop_preview_full,
                         )
                 context.metrics.update(gpu_metrics)

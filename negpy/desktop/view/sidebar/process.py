@@ -22,6 +22,7 @@ from negpy.desktop.view.styles.templates import (
     hint_label,
     section_subheader,
     set_hint_kind,
+    tool_toggle,
     wrap_tooltip,
 )
 from negpy.desktop.view.widgets.stats import CLIPPING_TOOLTIP
@@ -31,7 +32,7 @@ from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.segmented_choice import RightClickToggleAll, SegmentedChoice
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.desktop.view.widgets.fold import group_fold, rail_fold
-from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 from negpy.features.hdr.logic import output_scale
 from negpy.features.hdr.models import ANCHOR_EV_UNSET, hdr_active
@@ -40,6 +41,19 @@ from negpy.infrastructure.loaders.constants import SUPPORTED_TIFF_EXTENSIONS
 
 # The files whose Positive decode follows Source Encoding.
 _ENCODED_EXTENSIONS = SUPPORTED_TIFF_EXTENSIONS
+
+_RECOGNIZE_REASONS = {
+    "frame_too_small": tr("The frame is too small to recognize"),
+    "empty_frame": tr("The frame is empty"),
+    "no_film_edge": tr("No film edge was found"),
+    "no_stable_base_colour": tr("No stable film base color was found"),
+    "base_mask_failed": tr("The film base mask could not be measured"),
+    "implausible_base_mask": tr("The film base mask does not fit this frame"),
+    "no_picture": tr("No picture area was found"),
+    "no_solid_base": tr("No solid film base was found outside the picture"),
+    "base_metering_too_small": tr("The film base area is too small after the inset"),
+    "base_reading_failed": tr("The film base has no readable pixels"),
+}
 
 _SOURCE_ENCODING_TIPS = {
     SourceEncoding.AUTO: tr("Auto: the file's profile or color tag; untagged, linear above 8 bits and sRGB at 8 bits."),
@@ -202,9 +216,22 @@ class ProcessSidebar(BaseSidebar):
             tr("Clear Region: let NegPy pick the area to measure."),
         )
         self.clear_analysis_region_btn = self.analysis_region_btn.clear_btn
+        # The automatic metering answer sits beside Draw Region: both name the area the
+        # meters read, so they belong on one row. The wand is the automatic one.
+        self.auto_metering_btn = tool_toggle(
+            "fa5s.magic",
+            "",
+            tr("Auto Metering Region: find the picture area and measure inside it, instead of the region you drew."),
+        )
+        self.auto_base_dmin_btn = tool_toggle(
+            "fa5s.magic",
+            "",
+            tr("Auto Film Base Dmin: find the film base and set the black point from it, instead of the point you picked."),
+        )
         tools_row = QHBoxLayout()
         tools_row.addWidget(self.reanalyze_frame_btn, 1)
         tools_row.addWidget(self.analysis_region_btn, 1)
+        tools_row.addWidget(self.auto_metering_btn)
         analysis_col.addLayout(tools_row)
 
         self.luma_range_clip_slider = CompactSlider(
@@ -231,6 +258,37 @@ class ProcessSidebar(BaseSidebar):
         analysis_col.addWidget(self.analysis_buffer_slider)
         analysis_col.addWidget(self.clip_fold)
 
+        self.auto_metering_hint = hint_label("")
+        self.auto_base_dmin_hint = hint_label("")
+        self.meter_inset_slider = CompactSlider(
+            tr("Metering Inset"),
+            0.0,
+            20.0,
+            default.meter_inset_percent,
+            value=conf.meter_inset_percent,
+            step=0.5,
+            precision=1,
+            unit="%",
+        )
+        self.meter_inset_slider.setToolTip(wrap_tooltip(tr("How far inside the picture area the auto metering region starts")))
+        self.base_inset_slider = CompactSlider(
+            tr("Film Base Inset"),
+            0.0,
+            30.0,
+            default.base_inset_px,
+            value=conf.base_inset_px,
+            step=1.0,
+            precision=0,
+            unit=" px",
+        )
+        self.base_inset_slider.setToolTip(wrap_tooltip(tr("How far inside the film base area the auto black point is measured")))
+        # The insets fold under the wand that owns them.
+        meter_inset_row, self.meter_inset_fold = group_fold("metering_auto_region", tr("Metering Inset"), self.meter_inset_slider)
+        base_inset_row, self.base_inset_fold = group_fold("metering_auto_base", tr("Film Base Inset"), self.base_inset_slider)
+        # The hint and the inset fold belong to the wand above them, so a rail ties the
+        # three together and the user reads them as one answer.
+        analysis_col.addWidget(SliderGroup(self.auto_metering_hint, meter_inset_row, self.meter_inset_fold))
+
         self.dmin_btn = clearable_tool_toggle(
             "mdi6.circle-outline",
             tr("Dmin: Thinnest Spot"),
@@ -245,8 +303,19 @@ class ProcessSidebar(BaseSidebar):
         )
         self.dmin_hint = hint_label("")
         self.dmax_hint = hint_label("")
+        # The automatic film base sits beside Dmin: both set the black point, so they
+        # belong on one row. The wand is the automatic one.
+        dmin_row = QHBoxLayout()
+        dmin_row.addWidget(self.dmin_btn, 1)
+        dmin_row.addWidget(self.auto_base_dmin_btn)
         pick_row, self.pick_fold = group_fold(
-            "metering_picks", tr("Pick by Hand"), self.dmin_btn, self.dmin_hint, self.dmax_btn, self.dmax_hint
+            "metering_picks",
+            tr("Pick by Hand"),
+            dmin_row,
+            SliderGroup(self.auto_base_dmin_hint, base_inset_row, self.base_inset_fold),
+            self.dmin_hint,
+            self.dmax_btn,
+            self.dmax_hint,
         )
         analysis_col.addLayout(pick_row)
         analysis_col.addWidget(self.pick_fold)
@@ -333,6 +402,12 @@ class ProcessSidebar(BaseSidebar):
         self.analysis_buffer_slider.dragEnded.connect(lambda: self.controller.analysis_buffer_drag_changed.emit(False))
         self.analysis_region_btn.toggled.connect(self._on_analysis_region_toggled)
         self.clear_analysis_region_btn.clicked.connect(self.controller.clear_analysis_region)
+        self.auto_metering_btn.toggled.connect(lambda on: self._on_recognize_toggled("auto_metering", on))
+        self.auto_base_dmin_btn.toggled.connect(lambda on: self._on_recognize_toggled("auto_film_base_dmin", on))
+        self.meter_inset_slider.valueChanged.connect(lambda v: self._on_recognize_inset_changed("meter_inset_percent", v, persist=False))
+        self.meter_inset_slider.valueCommitted.connect(lambda v: self._on_recognize_inset_changed("meter_inset_percent", v, persist=True))
+        self.base_inset_slider.valueChanged.connect(lambda v: self._on_recognize_inset_changed("base_inset_px", v, persist=False))
+        self.base_inset_slider.valueCommitted.connect(lambda v: self._on_recognize_inset_changed("base_inset_px", v, persist=True))
         for btn, mode, field in ((self.dmin_btn, ToolMode.DMIN_PICK, "manual_dmin"), (self.dmax_btn, ToolMode.DMAX_PICK, "manual_dmax")):
             btn.toggled.connect(lambda on, mode=mode: self.controller.set_active_tool(mode if on else ToolMode.NONE))
             btn.clear_btn.clicked.connect(lambda _=False, field=field: self.controller.clear_bounds_pick(field))
@@ -431,6 +506,57 @@ class ProcessSidebar(BaseSidebar):
             **invalidate_local_bounds(self.state.config.process),
         )
         self.controller.analysis_buffer_preview_requested.emit(val)
+
+    def _on_recognize_toggled(self, field: str, on: bool) -> None:
+        """Turn one recognition answer on or off. The switch decides which answer wins:
+        on means the automatic one, off means the hand-drawn one."""
+        self.controller.set_roll_default(
+            "process",
+            persist=True,
+            readback_metrics=True,
+            **{field: bool(on)},
+            **invalidate_local_bounds(self.state.config.process),
+        )
+
+    def _on_recognize_inset_changed(self, field: str, val: float, persist: bool = True) -> None:
+        """A recognition inset. It changes what the meters read, so the bounds drop with it."""
+        self.controller.set_roll_default(
+            "process",
+            persist=persist,
+            readback_metrics=persist,
+            **{field: float(val)},
+            **invalidate_local_bounds(self.state.config.process),
+        )
+
+    def _sync_recognize_hints(self, conf, rides: bool) -> None:
+        regions = self.state.last_metrics.get("recognized_regions")
+        found = regions is not None and regions.metering is not None
+        reason = (
+            _RECOGNIZE_REASONS.get(regions.reason, tr("Nothing recognized"))
+            if regions is not None and regions.reason
+            else tr("Nothing recognized")
+        )
+        if not conf.auto_metering:
+            self.auto_metering_hint.setText(tr("Off: the region you drew is measured."))
+        elif not found:
+            self.auto_metering_hint.setText(tr("Not recognized: {reason}. The region you drew is measured.", reason=reason))
+        elif conf.analysis_rect is not None:
+            self.auto_metering_hint.setText(tr("Recognized: the picture area is found, but the region you drew is measured."))
+        else:
+            self.auto_metering_hint.setText(tr("Recognized: the picture area is measured."))
+        base_found = regions is not None and regions.base_log is not None
+        if rides:
+            self.auto_base_dmin_hint.setText(tr("Off while this frame prints on the roll average."))
+        elif not conf.auto_film_base_dmin:
+            self.auto_base_dmin_hint.setText(tr("Off: the black point you picked is used."))
+        elif not base_found:
+            self.auto_base_dmin_hint.setText(tr("Not recognized: {reason}. The black point you picked is used.", reason=reason))
+        elif conf.manual_dmin is not None:
+            self.auto_base_dmin_hint.setText(tr("Recognized: the film base is found, but the black point you picked is used."))
+        else:
+            self.auto_base_dmin_hint.setText(tr("Recognized: the film base sets the black point."))
+        set_hint_kind(self.auto_metering_hint, "warning" if conf.auto_metering and not found else "muted")
+        set_hint_kind(self.auto_base_dmin_hint, "warning" if conf.auto_film_base_dmin and not base_found and not rides else "muted")
 
     def _cast_baseline_ready(self, conf) -> bool:
         """A neutral axis on this frame, or on the baseline its Cast toggle would take."""
@@ -551,11 +677,20 @@ class ProcessSidebar(BaseSidebar):
 
             self.lock_bounds_btn.setChecked(conf.lock_bounds)
 
+            self.auto_metering_btn.setChecked(conf.auto_metering)
+            self.auto_base_dmin_btn.setChecked(conf.auto_film_base_dmin)
+            self.meter_inset_slider.setValue(conf.meter_inset_percent)
+            self.base_inset_slider.setValue(conf.base_inset_px)
+            rides = conf.use_luma_average and conf.use_color_average
+            self._sync_recognize_hints(conf, rides)
+            self.meter_inset_slider.setEnabled(conf.auto_metering)
+            self.auto_base_dmin_btn.setEnabled(not rides)
+            self.base_inset_slider.setEnabled(conf.auto_film_base_dmin and not rides)
+
             has_region = conf.analysis_rect is not None
             self.analysis_region_btn.setChecked(self.state.active_tool == ToolMode.ANALYSIS_DRAW)
             self.clear_analysis_region_btn.setVisible(has_region)
             # Both axes on the roll average leave nothing for a hand pick to move.
-            rides = conf.use_luma_average and conf.use_color_average
             for btn, hint, mode, picked in (
                 (self.dmin_btn, self.dmin_hint, ToolMode.DMIN_PICK, conf.manual_dmin),
                 (self.dmax_btn, self.dmax_hint, ToolMode.DMAX_PICK, conf.manual_dmax),
@@ -575,6 +710,12 @@ class ProcessSidebar(BaseSidebar):
                 self.use_luma_avg_btn,
                 self.use_color_avg_btn,
                 self.clip_fold.content,
+                self.auto_metering_btn,
+                self.auto_metering_hint,
+                self.meter_inset_fold.content,
+                self.auto_base_dmin_btn,
+                self.auto_base_dmin_hint,
+                self.base_inset_fold.content,
                 self.lock_bounds_btn,
                 self.reanalyze_frame_btn,
             ):
@@ -628,6 +769,10 @@ class ProcessSidebar(BaseSidebar):
             self.lock_bounds_btn,
             self.analysis_buffer_slider,
             self.analysis_region_btn,
+            self.auto_metering_btn,
+            self.auto_base_dmin_btn,
+            self.meter_inset_slider,
+            self.base_inset_slider,
             self.use_luma_avg_btn,
             self.use_color_avg_btn,
             self.use_cast_avg_btn,

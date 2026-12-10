@@ -10,6 +10,7 @@ from dataclasses import replace
 import numpy as np
 
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.exposure.recognize import RecognizedRegions
 from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask, MaskKey, MaskShape
 from negpy.features.process.fade import fade_white_space
 from negpy.features.process.models import ProcessMode
@@ -165,6 +166,40 @@ class TestGpuTiledParity(unittest.TestCase):
         after = self._tiled(settings)
 
         np.testing.assert_allclose(after, clean, atol=1e-6)
+
+    def test_tiled_uses_recognized_metering_and_base(self):
+        base = _base()
+        matrix = (1.0, 0.2, 0.0, 0.0, 1.0, 0.1, 0.1, 0.0, 1.0)
+        settings = replace(
+            base,
+            process=replace(
+                base.process,
+                auto_metering=True,
+                auto_film_base_dmin=True,
+                crosstalk_strength=1.0,
+                crosstalk_matrix=matrix,
+            ),
+        )
+        regions = RecognizedRegions(
+            metering=(0.1, 0.1, 0.7, 0.8),
+            film_base=(0.8, 0.1, 0.9, 0.8),
+            base_metering=(0.81, 0.11, 0.89, 0.79),
+            base_log=(-0.1, -0.3, -0.5),
+        )
+        tiled, tiled_metrics = self.engine._process_tiled(self.img, settings, scale_factor=1.0, recognized_regions=regions)
+        tex, direct_metrics = self.engine.process_to_texture(
+            self.img,
+            settings,
+            scale_factor=1.0,
+            apply_layout=False,
+            recognized_regions=regions,
+        )
+        direct = self.engine._readback_downsampled(tex)
+        self.assertLess(float(np.abs(tiled - direct).mean()), 0.0005)
+        np.testing.assert_allclose(tiled_metrics["log_bounds_base"].ceils, direct_metrics["log_bounds_base"].ceils, atol=1e-6)
+        unmix = np.asarray(matrix, dtype=np.float32).reshape(3, 3)
+        unmix /= unmix.sum(axis=1, keepdims=True)
+        np.testing.assert_allclose(direct_metrics["log_bounds_base"].ceils, unmix @ np.array(regions.base_log), atol=1e-6)
 
     def test_tiled_content_rect_describes_the_tiled_buffer(self):
         base = _base()

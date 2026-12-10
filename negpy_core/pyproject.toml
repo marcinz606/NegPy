@@ -11,7 +11,7 @@ requires = ["maturin>=1.9,<2"]
 build-backend = "maturin"
 
 [tool.maturin]
-features = ["python"]
+features = ["python", "coreml"]
 module-name = "negpy_core"
 
 [tool.uv]

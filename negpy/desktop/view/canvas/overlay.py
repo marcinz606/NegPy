@@ -31,6 +31,7 @@ from negpy.desktop.auto_sliders import shown_values
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.session import UNCROPPED_PREVIEW_TOOLS, AppState, ToolMode
 from negpy.desktop.view.canvas.crop_guides import CropGuide, guide_shapes
+from negpy.desktop.view.canvas.ai_overlay import draw_faces, draw_subjects
 from negpy.desktop.view.canvas.printing_notes import notes_outline, notes_sheet, paint_card, paint_map
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import with_alpha
@@ -243,6 +244,16 @@ def _draw_dashed_frame(painter: QPainter, rect: QRectF) -> None:
     painter.setBrush(Qt.BrushStyle.NoBrush)
     for color, style in ((with_alpha(THEME.mark_shadow, 160), Qt.PenStyle.SolidLine), (QColor(THEME.mark_photo), Qt.PenStyle.DashLine)):
         pen = QPen(color, 1, style)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        painter.drawRect(rect)
+
+
+def _draw_region_frame(painter: QPainter, rect: QRectF, color: str, style: Qt.PenStyle, width: float = 1.0) -> None:
+    """A region outline in one token colour, over a dark line so it reads on any photo."""
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    for pen_color, pen_style in ((with_alpha(THEME.mark_shadow, 150), Qt.PenStyle.SolidLine), (QColor(color), style)):
+        pen = QPen(pen_color, width, pen_style)
         pen.setCosmetic(True)
         painter.setPen(pen)
         painter.drawRect(rect)
@@ -1190,6 +1201,10 @@ class CanvasOverlay(QWidget):
 
         if self._tool_mode == ToolMode.ANALYSIS_DRAW:
             self._draw_analysis_tool(painter)
+
+        self._draw_recognized_regions(painter)
+
+        self._draw_ai_subjects(painter)
 
         if self._tool_mode in (ToolMode.DMIN_PICK, ToolMode.DMAX_PICK):
             self._draw_bounds_picks(painter)
@@ -2845,6 +2860,77 @@ class CanvasOverlay(QWidget):
         if rect is None:
             return
         _draw_dashed_frame(painter, rect.intersected(self._view_rect))
+
+    def _draw_recognized_regions(self, painter: QPainter) -> None:
+        """The recognized regions: the film strip, the picture, the film base, and the two
+        metering windows. The window that measures gets the warm edge, the ones that stand
+        aside get the quiet one, as the reference regions do."""
+        if self._view_rect.isEmpty():
+            return
+        with self.state.metrics_lock:
+            regions = self.state.last_metrics.get("recognized_regions")
+        if regions is None:
+            return
+        proc = self.state.config.process
+        # Outer to inner, so the inner frame draws over the outer one.
+        layers = (
+            (regions.film_strip, THEME.text_hint, Qt.PenStyle.SolidLine),
+            (regions.picture, THEME.text_hint, Qt.PenStyle.DashLine),
+            (regions.film_base, THEME.text_hint, Qt.PenStyle.DotLine),
+        )
+        for rect, color, style in layers:
+            screen = self._region_screen(rect)
+            if screen is not None:
+                _draw_region_frame(painter, screen, color, style)
+        # A window measures only when its switch is on and no manual answer outranks it.
+        for rect, active in (
+            (regions.metering, proc.auto_metering and proc.analysis_rect is None),
+            (regions.base_metering, proc.auto_film_base_dmin and proc.manual_dmin is None),
+        ):
+            screen = self._region_screen(rect)
+            if screen is not None:
+                _draw_region_frame(
+                    painter,
+                    screen,
+                    THEME.border_checked if active else THEME.text_hint,
+                    Qt.PenStyle.SolidLine if active else Qt.PenStyle.DashLine,
+                    2.0 if active else 1.0,
+                )
+        # The hand-drawn region outranks the recognized window, so it measures whenever it is there.
+        if proc.analysis_rect is not None:
+            screen = self._region_screen(self._analysis_rect_norm)
+            if screen is not None:
+                _draw_region_frame(painter, screen, THEME.border_checked, Qt.PenStyle.SolidLine, 2.0)
+
+    def _draw_ai_subjects(self, painter: QPainter) -> None:
+        """The outline of every object the AI analysis found, and a box on every face."""
+        if not self.state.ai_outlines_visible:
+            return
+        analysis = self.state.ai_analysis
+        if analysis is None:
+            return
+        if self._view_rect.isEmpty() or not self._current_size:
+            return
+        # A face can be found in a frame the segmentation found no object in, so the two
+        # marks are drawn independently.
+        if analysis.objects:
+            draw_subjects(painter, analysis.objects, self._norm_to_screen)
+        if analysis.faces:
+            draw_faces(painter, analysis.faces, self._norm_to_screen)
+
+    def host_buffer_for_analysis(self) -> Optional[np.ndarray]:
+        """The frame on the canvas as NumPy, for the AI analysis."""
+        return self._host_buffer()
+
+    def _region_screen(self, rect: Optional[Tuple[float, float, float, float]]) -> Optional[QRectF]:
+        """A normalized region as a screen rect, or None when it is not there."""
+        if rect is None or self._view_rect.isEmpty():
+            return None
+        x0, y0, x1, y1 = rect
+        screen = QRectF(self._norm_to_screen(x0, y0), self._norm_to_screen(x1, y1)).normalized()
+        if screen.isEmpty():
+            return None
+        return screen.intersected(self._view_rect)
 
     def _draw_local_masks(self, painter: QPainter) -> None:
         if self._view_rect.isEmpty():

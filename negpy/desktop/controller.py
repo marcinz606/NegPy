@@ -60,6 +60,9 @@ from negpy.desktop.workers.render import (
     NormalizationInput,
     NormalizationTask,
     NormalizationWorker,
+    RollRecognitionInput,
+    RollRecognitionTask,
+    RollRecognitionWorker,
     PickBetterTask,
     PreviewLoadTask,
     PreviewLoadState,
@@ -74,6 +77,7 @@ from negpy.desktop.workers.render import (
     ThumbnailWorker,
 )
 from negpy.desktop.workers.embedding import EmbeddingWorker
+from negpy.desktop.workers.ai_analysis import AiAnalysisWorker
 from negpy.desktop.workers.export_view import ExportViewWorker
 from negpy.desktop.workers.scan_worker import BatchRequest, MeterRequest, PrescanRequest, RollPreviewRequest, ScanRequest, ScanWorker
 from negpy.desktop.workers.library import LibrarySearchTask, LibrarySearchWorker
@@ -589,6 +593,11 @@ class AppController(QObject):
     export_finished = pyqtSignal(float, list, str)  # elapsed seconds, the failed files' messages, the one folder written to
     render_requested = pyqtSignal(RenderTask)
     preview_load_requested = pyqtSignal(PreviewLoadTask)
+    # The analysis runs on its own thread, so it is asked for through a signal: a direct
+    # call would run the inference on the caller's thread and freeze the canvas.
+    analysis_requested = pyqtSignal(object)
+    # The roll-wide run recognizes every frame of a roll in the background.
+    roll_recognition_requested = pyqtSignal(object)
     prefetch_load_requested = pyqtSignal(PreviewLoadTask)
     normalization_requested = pyqtSignal(NormalizationTask)
     background_normalization_requested = pyqtSignal(NormalizationTask)
@@ -890,6 +899,37 @@ class AppController(QObject):
         self.norm_thread = QThread()
         self.norm_worker = NormalizationWorker(self.preview_service)
         self.norm_worker.moveToThread(self.norm_thread)
+        # The AI analysis is an inference on the whole frame, so it gets its own
+        # thread: the canvas keeps painting while it runs.
+        # The roll-wide run prints and recognizes every frame, so it gets its own thread.
+        self.roll_ai_thread = QThread()
+        self.roll_ai_worker = RollRecognitionWorker(self.preview_service)
+        self.roll_ai_worker.moveToThread(self.roll_ai_thread)
+        self.roll_recognition_requested.connect(self.roll_ai_worker.process)
+        self.roll_ai_worker.recognized.connect(self._on_frame_recognized)
+        self.roll_ai_worker.progress.connect(self._on_roll_recognition_progress)
+        self.roll_ai_worker.finished.connect(self._on_roll_recognition_finished)
+        self.roll_ai_worker.cancelled.connect(self._on_roll_recognition_ended)
+        self.roll_ai_worker.error.connect(self._on_roll_recognition_ended)
+        self._roll_ai_thread_started = False
+        self._roll_ai_running = False
+        # Hashes the roll-wide run already tried, so a frame it cannot print is not reprinted
+        # every time another frame lands.
+        self._roll_ai_tried: set[str] = set()
+        # The manual analysis's frame and the picture it was read from, so a late answer is
+        # filed with the frame it belongs to.
+        self._ai_analysis_hash: Optional[str] = None
+        self._ai_analysis_identity: str = ""
+        self.ai_thread = QThread()
+        self.ai_worker = AiAnalysisWorker()
+        self.ai_worker.moveToThread(self.ai_thread)
+        self.analysis_requested.connect(self.ai_worker.analyze)
+        self.ai_worker.finished.connect(self._on_ai_analysis_finished)
+        self.ai_worker.error.connect(self._on_ai_analysis_error)
+        # Started lazily on the first analysis (_ensure_ai_thread). A *running* QThread
+        # aborts if destroyed without quit(), and controller unit tests never analyze, so an
+        # unstarted thread stays invisible to their teardown loops.
+        self._ai_thread_started = False
         self.bg_norm_worker = NormalizationWorker(self.preview_service)
         self.bg_norm_worker.moveToThread(self.norm_thread)
         self.batch_autocrop_worker = BatchAutoCropWorker(self.batch_autocrop_preview_service)
@@ -1333,6 +1373,11 @@ class AppController(QObject):
         self.session.file_selected.connect(self._on_file_selected_load)
         self.session.state_changed.connect(self.config_updated.emit)
         self.session.state_changed.connect(self._render_if_state_moved)
+        # A roll that has just been loaded is recognized as a whole, so a frame shows its
+        # answer as soon as it is opened. An empty session has nothing left to recognize.
+        self.session.files_changed.connect(self.request_roll_recognition)
+        self.session.frames_edited_offscreen.connect(self._on_frames_edited_ai)
+        self.session.session_emptied.connect(self._on_session_emptied_ai)
 
     def _render_state(self) -> tuple:
         return (self.state.config, self.state.preview_raw, self.state.gpu_enabled, self.state.hq_preview)
@@ -3280,6 +3325,9 @@ class AppController(QObject):
         self._sync_launch_recipe(file_path)
         # The memo fast path below repaints without request_render, so the state tied to the frame
         # the user leaves goes here: test strip, zone pins, compare split, flat peek, Keystone Lines.
+        # The outlines the AI found belong to the picture they were found in, so leaving the
+        # frame drops them too.
+        self.clear_ai_analysis()
         self._clear_test_strip()
         self._drop_zone_pins()
         self.exit_compare()
@@ -3298,6 +3346,15 @@ class AppController(QObject):
         # shaped it has changed, since select_file already hydrated its config. Paint it
         # now, with no spinner and no toasts, and let the real render refresh the metrics.
         target_hash = self._file_hash_for_path(file_path)
+        # The frame being opened shows the answer the roll-wide run already found, so it is
+        # there without a click. A picture that was edited since has no answer yet.
+        if self.state.ai_recognition_enabled and target_hash:
+            answer = self._ai_answer(target_hash)
+            if answer is not None:
+                identity, analysis = answer
+                if analysis is not None and identity == self._ai_picture_identity(self.state.config):
+                    self.state.ai_analysis = analysis
+                    self._refresh_ai_panel()
         self._expected_render_key = self._render_memo_key()
         # An uncropped-preview tool and the average peek skip the memo: it holds the frame's own cropped print.
         memo = (
@@ -4271,6 +4328,230 @@ class AppController(QObject):
     def toggle_ring_around(self, force: Optional[bool] = None) -> None:
         """Print (or clear) the color ring-around — the M/Y filtration proof."""
         self.toggle_test_strip(force, kind="color")
+
+    def analyze_frame(self) -> None:
+        """Run the AI analysis on the frame on the canvas, now.
+
+        The analysis reads the displayed frame, so it sees the print as it is shown: the
+        same picture the user looks at.
+        """
+        if self.state.ai_analysis_running:
+            return
+        buffer = self._canvas_analysis_buffer()
+        if buffer is None:
+            logger.warning("The AI analysis has no frame to read; the canvas holds no image.")
+            return
+        self._ensure_ai_thread()
+        self.state.ai_analysis_running = True
+        self.state.ai_analysis = None
+        self._ai_analysis_hash = self.state.current_file_hash
+        self._ai_analysis_identity = self._ai_picture_identity(self.state.config)
+        self._refresh_ai_panel()
+        self.ai_worker.arm()
+        self.analysis_requested.emit(buffer)
+
+    def _ensure_ai_thread(self) -> None:
+        """Start the analysis worker's thread on first use (lazy)."""
+        if not self._ai_thread_started:
+            self.ai_thread.start()
+            self._ai_thread_started = True
+
+    def clear_ai_analysis(self) -> None:
+        """Forget the analysis of the frame on the canvas."""
+        if self.state.ai_analysis is None:
+            return
+        self.state.ai_analysis = None
+        self._refresh_ai_panel()
+
+    def set_ai_recognition(self, enabled: bool) -> None:
+        """Turn the roll-wide recognition on or off.
+
+        Turning it on recognizes every loaded frame in the background, so a frame shows its
+        answer as soon as it is opened. Turning it off stops the run and keeps the answers
+        that were found.
+        """
+        self.state.ai_recognition_enabled = enabled
+        if enabled:
+            self.request_roll_recognition()
+        else:
+            self.cancel_roll_recognition()
+        self._refresh_ai_panel()
+
+    def request_roll_recognition(self) -> None:
+        """Recognize every frame of the roll in the background.
+
+        A frame whose picture already has an answer is left alone, so opening a roll again
+        costs no inference. The run prints each frame itself, so it never waits for the canvas.
+        """
+        if not self.state.ai_recognition_enabled or self._roll_ai_running:
+            return
+        self._dispatch_roll_recognition(self._roll_recognition_frames())
+
+    def cancel_roll_recognition(self) -> None:
+        """Stop the roll-wide run at its next frame."""
+        if self._roll_ai_running:
+            self.roll_ai_worker.cancel()
+
+    def _on_frames_edited_ai(self, hashes: List[str]) -> None:
+        """Frames a bulk edit changed without a render: their answers belong to the old
+        picture, so they are dropped and the roll-wide run reads them again."""
+        for file_hash in hashes:
+            self.state.ai_analyses.pop(file_hash, None)
+        if self.state.ai_analysis is not None and self.state.current_file_hash in hashes:
+            self.clear_ai_analysis()
+        self.request_roll_recognition()
+
+    def _on_session_emptied_ai(self) -> None:
+        """Nothing is loaded, so no frame has an answer and no run should keep going."""
+        self.cancel_roll_recognition()
+        self._roll_ai_tried.clear()
+        self.state.ai_analyses.clear()
+        self.state.ai_analysis = None
+
+    def _ai_picture_identity(self, config: WorkspaceConfig) -> str:
+        """The settings that decide which picture a frame prints.
+
+        An answer stays with the picture it was read from, so an edit that changes the
+        picture (a crop, a rotation, the process) drops it and a tonal change keeps it.
+        """
+        return self._render_memo_key(config)
+
+    def _ai_answer(self, file_hash: Optional[str]) -> Optional[tuple]:
+        """A frame's stored answer, or None when it has none.
+
+        The answer is the picture it was read from and the analysis itself. An entry that
+        is missing or does not carry both is no answer, so a caller never unpacks a value
+        it cannot trust.
+        """
+        if not file_hash:
+            return None
+        entry = self.state.ai_analyses.get(file_hash)
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            return None
+        return entry
+
+    def _roll_recognition_frames(self) -> List[RollRecognitionInput]:
+        """The frames a roll-wide run reads: every loaded frame whose picture has no answer.
+
+        A diptych row is left out: its canvas render joins two half edits, and a whole-frame
+        print would not reproduce the picture the user sees.
+        """
+        frames: List[RollRecognitionInput] = []
+        icc_active = bool(self.effective_input_icc())
+        for asset in self.state.uploaded_files:
+            if self.diptych_pair(asset) is not None:
+                continue
+            config = self._config_for_batch_asset(asset)
+            answer = self._ai_answer(asset.get("hash"))
+            if answer is not None and answer[0] == self._ai_picture_identity(config):
+                continue
+            frames.append(RollRecognitionInput(file_info=asset, config=config, icc_input_active=icc_active))
+        return frames
+
+    def _dispatch_roll_recognition(self, frames: List[RollRecognitionInput]) -> None:
+        """Hand one roll-wide run to its worker."""
+        if not frames:
+            return
+        if not self._roll_ai_thread_started:
+            self.roll_ai_thread.start()
+            self._roll_ai_thread_started = True
+        self._roll_ai_running = True
+        self._roll_ai_tried |= {frame.file_info["hash"] for frame in frames}
+        self.roll_ai_worker.arm()
+        self.set_status(tr("Recognizing {value}…", value=count_of(len(frames), "frame")))
+        self.status_progress_requested.emit(0, len(frames))
+        self.roll_recognition_requested.emit(RollRecognitionTask(frames=frames, workspace_color_space=self.state.workspace_color_space))
+
+    def _on_frame_recognized(self, file_hash: str, analysis: Any) -> None:
+        """One frame's answer from the roll-wide run."""
+        asset = next((a for a in self.state.uploaded_files if a.get("hash") == file_hash), None)
+        if asset is None:
+            return  # unloaded while the run was under way
+        config = self._config_for_batch_asset(asset)
+        self.state.ai_analyses[file_hash] = (self._ai_picture_identity(config), analysis)
+        if file_hash != self.state.current_file_hash:
+            return
+        self.state.ai_analysis = analysis
+        self._refresh_ai_panel()
+
+    def _on_roll_recognition_progress(self, current: int, total: int, name: str) -> None:
+        self.set_status(tr("AI Recognition {current}/{total}: {name}", current=current, total=total, name=name))
+        self.status_progress_requested.emit(current, total)
+
+    def _on_roll_recognition_finished(self, count: int) -> None:
+        self._roll_ai_running = False
+        self.status_progress_requested.emit(0, 0)
+        self.set_status(tr("Recognized {value}", value=count_of(count, "frame")), 3000)
+        # Frames that landed while the run was under way are picked up now. A frame it
+        # already tried is left for the manual button, so a failed print does not loop.
+        if self.state.ai_recognition_enabled:
+            self._dispatch_roll_recognition(
+                [frame for frame in self._roll_recognition_frames() if frame.file_info["hash"] not in self._roll_ai_tried]
+            )
+
+    def _on_roll_recognition_ended(self, message: str = "") -> None:
+        """The run stopped early: the switch went off, or it failed."""
+        self._roll_ai_running = False
+        self.status_progress_requested.emit(0, 0)
+        if message:
+            self._report_worker_error(tr("AI Recognition"), message)
+
+    def _canvas_analysis_buffer(self) -> Optional[np.ndarray]:
+        """The frame on the canvas as an HxWx3 float32 array in 0 to 1."""
+        # The GPU path hands the canvas a texture that the engine later releases, so
+        # the engine keeps a small CPU copy of the frame for the analysis to read.
+        with self.state.metrics_lock:
+            frame = self.state.last_metrics.get("analysis_frame")
+        if isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] >= 3:
+            pixels = np.asarray(frame, dtype=np.float32)
+            if pixels.max() > 1.5:
+                pixels = pixels / 255.0
+            return np.ascontiguousarray(np.clip(pixels[:, :, :3], 0.0, 1.0))
+        if self.canvas is None:
+            return None
+        getter = getattr(self.canvas, "host_buffer_for_analysis", None)
+        if getter is None:
+            return None
+        buffer = getter()
+        if buffer is None:
+            return None
+        pixels = np.asarray(buffer, dtype=np.float32)
+        if pixels.ndim != 3 or pixels.shape[2] < 3:
+            return None
+        if pixels.max() > 1.5:
+            # The canvas buffer is in working space, 0 to 1; a display buffer is
+            # already scaled, so it needs no change.
+            pixels = pixels / 255.0
+        return np.ascontiguousarray(np.clip(pixels[:, :, :3], 0.0, 1.0))
+
+    def _on_ai_analysis_finished(self, result: Any) -> None:
+        self.state.ai_analysis_running = False
+        target = self._ai_analysis_hash
+        if target:
+            self.state.ai_analyses[target] = (self._ai_analysis_identity, result)
+        # The answer belongs to the frame it was read from, so one that lands after the
+        # user moved on is kept for that frame and not drawn over the new one.
+        if target == self.state.current_file_hash:
+            self.state.ai_analysis = result
+        logger.info(
+            "The AI analysis found: %s",
+            [(obj.class_name, round(obj.confidence, 3)) for obj in result.objects],
+        )
+        self._refresh_ai_panel()
+
+    def _on_ai_analysis_error(self, message: str) -> None:
+        self.state.ai_analysis_running = False
+        self.state.ai_analysis = None
+        self._refresh_ai_panel()
+        self._report_worker_error(tr("AI Recognition"), message)
+
+    def _refresh_ai_panel(self) -> None:
+        """Let the panel show the analysis, and the canvas draw the outlines."""
+        controls = getattr(self, "controls", None)
+        sidebar = getattr(controls, "ai_sidebar", None) if controls is not None else None
+        if sidebar is not None:
+            sidebar.sync_ui()
+        self.image_updated.emit()
 
     def toggle_paper_strip(self, force: Optional[bool] = None) -> None:
         """Print (or clear) the paper test strip: a band of the frame per print stock."""
@@ -10604,7 +10885,33 @@ class AppController(QObject):
             return
 
         self._dispatch_pending_render()
+        self._recognize_frame_if_asked(metrics)
         AppController._continue_background_work(self)
+
+    def _recognize_frame_if_asked(self, metrics: Dict[str, Any]) -> None:
+        """Show the answer of the frame just painted, when the switch is on.
+
+        The roll-wide run reads every frame off the canvas, so painting never runs an
+        inference: it shows the answer the run already found, or nothing. A diptych joins
+        two half edits, so the whole-frame answer would not fit it.
+        """
+        if not self.state.ai_recognition_enabled:
+            return
+        if metrics.get("diptych"):
+            return
+        file_hash = self.state.current_file_hash
+        if not file_hash:
+            return
+        answer = self._ai_answer(file_hash)
+        if answer is None:
+            return
+        identity, analysis = answer
+        if analysis is None or identity != self._ai_picture_identity(self.state.config):
+            return
+        if self.state.ai_analysis is analysis:
+            return
+        self.state.ai_analysis = analysis
+        self._refresh_ai_panel()
 
     def _measured_fade_white(self, metrics: Dict[str, Any]) -> Dict[str, Any]:
         """The fade white fields a render measured for a stale one (`resolve_fade_white`), to store
@@ -11010,6 +11317,14 @@ class AppController(QObject):
             self.bg_norm_worker.cancel()
             self.norm_thread.quit()
             self.norm_thread.wait()
+        if self._ai_thread_started and self.ai_thread.isRunning():
+            self.ai_worker.cancel()
+            self.ai_thread.quit()
+            self.ai_thread.wait()
+        if self._roll_ai_thread_started and self.roll_ai_thread.isRunning():
+            self.roll_ai_worker.cancel()
+            self.roll_ai_thread.quit()
+            self.roll_ai_thread.wait()
         if self.discovery_thread.isRunning():
             self.discovery_thread.quit()
             self.discovery_thread.wait()

@@ -197,6 +197,13 @@ class ProcessConfig:
     # an auto crop.
     meter_rect: Optional[tuple] = None
     meter_key: str = ""
+    # Independent recognition switches: the picture metering window and the film base thin end.
+    auto_metering: bool = False
+    auto_film_base_dmin: bool = False
+    # The recognized picture metering window's inset, as a percentage of the diagonal.
+    meter_inset_percent: float = 5.0
+    # The recognized film base metering window's inset, in pixels.
+    base_inset_px: float = 6.0
     # The clear film base picked on this frame with no roll open, as per-channel raw log10
     # transmittance; a roll's picked base (rolls.roll_film_base) wins inside that roll. Only the
     # preview's base readouts use it.

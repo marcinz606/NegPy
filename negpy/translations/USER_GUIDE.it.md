@@ -326,6 +326,19 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
 
 **Punto del bianco** e **Punto del nero** si trovano nel riquadro **Misurazione** della scheda Rullino ([§10.3](#103-misurazione-negativo--positivo)).
 
+<!-- panel:ai src:fa89e466 -->
+## Riconoscimento AI: cosa c'è nel fotogramma
+
+Il computer guarda il fotogramma e dice cosa trova.
+
+- **Riconoscimento AI automatico**: riconosce ogni fotogramma del rullo caricato in background, quindi un fotogramma mostra la sua risposta appena lo apri. L'interruttore è spento finché non lo accendi.
+- **Riconoscimento AI manuale**: riconosce ora il fotogramma sulla tela. Il fotogramma viene letto come è mostrato, quindi la risposta corrisponde alla stampa sulla tela.
+- **Mostra o nascondi i contorni** (l'occhio): mostra o nasconde i contorni sulla tela. L'analisi conserva la sua risposta, quindi mostrarli di nuovo non costa un'altra analisi.
+- **Volto**: ogni volto che l'analisi ha trovato, con un riquadro disegnato sulla tela. Il numero dice quanto è sicuro il modello, le parole dicono verso dove guarda il volto. Il riquadro aderisce al volto stesso, quindi è un riferimento di misura migliore del contorno della persona.
+- **Scena**: il tipo di foto, per esempio paesaggio, ritratto o strada. L'analisi richiede il modello CLIP, che il pannello Preferenze scarica per la ricerca per significato.
+
+L'analisi riporta ciò che trova. Non cambia ancora la stampa.
+
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Risposta della carta: la carta
 
@@ -525,13 +538,13 @@ Misura l'intero rullino una volta e condivide il risultato, così i fotogrammi d
 *   **Scene**: gruppi di fotogrammi con un riferimento proprio, come un soggetto sotto una certa luce ([Scene](#scene)). **Analizza** misura la scena, **Seleziona** ne seleziona i fotogrammi ed **Elimina** rimuove il gruppo.
 *   **Rileva**: trova i gruppi di fotogrammi sotto una luce diversa da quella del rullino, in qualsiasi ordine di fotogrammi, e li mostra sul Tavolo luminoso. Ogni gruppo resta in attesa sotto **Trovati**. Per cambiare un gruppo, trascina i fotogrammi su un altro gruppo, oppure su un fotogramma senza scena per escluderli; clic destro › **Scena** fa lo stesso. Dagli un nome, poi **Accettalo** come scena con un riferimento proprio, oppure **Scartalo**.
 
-<!-- panel:process src:2c179de9 -->
+<!-- panel:process src:2ec121a5 -->
 ### 10.3 Misurazione: negativo → positivo
 
 Per trasformare un negativo in un positivo, NegPy ne misura le parti più scure e più chiare (i punti del nero e del bianco) e il colore della pellicola. Questi controlli stabiliscono cosa misura.
 
 *   **Misura da solo**: toglie questo fotogramma, o ogni fotogramma selezionato, dalla media del rullino o della scena e lo misura da solo, dal suo ritaglio attuale.
-*   **Disegna regione**: disegna un'area, e NegPy misura solo quell'area. Fai doppio clic al suo interno o premi `Invio` per confermare, e `Esc` ripristina la regione precedente. **×** la cancella.
+*   **Disegna regione**: disegna un'area, e NegPy misura solo quell'area. Fai doppio clic al suo interno o premi `Invio` per confermare, e `Esc` ripristina la regione precedente. **×** la cancella. La **bacchetta** accanto misura invece l'area dell'immagine riconosciuta, e il suo **Rientro area di misurazione** (sezione) sposta quell'area verso l'interno. La tua area ha la precedenza; se il riconoscimento non riesce, viene misurata.
 *   **Margine di analisi**: ignora un bordo attorno al fotogramma durante la misurazione, così i bordi della pellicola e i supporti non contano.
 *   **Tosatura**: quanta parte della stampa è nero puro o bianco puro.
 *   **Blocca limiti**: mantiene i punti del nero e del bianco di questo fotogramma, anche quando cambiano il ritaglio o l'Analisi del rullino.

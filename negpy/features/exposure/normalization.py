@@ -5,6 +5,7 @@ import numpy as np
 
 from negpy.domain.types import LUMA_B, LUMA_G, LUMA_R, ImageBuffer
 from negpy.features.exposure.bw_filter import collapse_matrix
+from negpy.features.exposure.priority import DMIN_AUTO, SOURCE_METER_RECT, resolve_dmin_choice, resolve_metering_choice
 from negpy.features.geometry.logic import AUTOCROP_DETECT_RES, _normalize_detection_input
 from negpy.features.process.models import ProcessMode
 from negpy.kernel.image.logic import apply_geometry_orientation, percentile_from_sorted
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
 
 # Bump in any change that alters the bounds a frame measures for unchanged settings. Saved
 # per-frame bounds from an older version are dropped at startup (migrations/bounds.py).
-BOUNDS_VERSION = 9
+BOUNDS_VERSION = 11
 
 # Contrast Mask blur sigma, per-cent of the analysis grid's short side. Of the grid, not of
 # the render, so preview and export mask alike. Near the Frontier HyperTone blur's spread.
@@ -50,6 +51,8 @@ def resolve_analysis_region(
     analysis_buffer: float,
     analysis_rect: Optional[tuple[float, float, float, float]],
     meter_rect: Optional[tuple[float, float, float, float]] = None,
+    recognized_metering: Optional[tuple[float, float, float, float]] = None,
+    auto_metering: bool = False,
 ) -> tuple[Optional[tuple[int, int, int, int]], float]:
     """Resolve the (roi, buffer) the meters should read.
 
@@ -57,13 +60,20 @@ def resolve_analysis_region(
     ROI + centered buffer: it maps directly to a pixel ROI and disables the symmetric
     inset. Otherwise the crop `active_roi` and the `analysis_buffer` slider apply, and with
     no crop the `meter_rect` stands in for one.
+
+    The hand-drawn region comes first: the user drew it, so it outranks the recognized
+    window. The recognized window applies when its switch is on and no region was drawn.
     """
-    if analysis_rect is not None:
-        roi = _rect_roi(image_shape, analysis_rect)
+    choice = resolve_metering_choice(
+        analysis_rect,
+        meter_rect if active_roi is None else None,
+        recognized_metering,
+        auto_metering,
+    )
+    if choice.rect is not None:
+        roi = _rect_roi(image_shape, choice.rect)
         if roi is not None:
-            return roi, 0.0
-    if active_roi is None and meter_rect is not None:
-        return _rect_roi(image_shape, meter_rect), analysis_buffer
+            return roi, analysis_buffer if choice.source == SOURCE_METER_RECT else 0.0
     return active_roi, analysis_buffer
 
 
@@ -1056,13 +1066,21 @@ def resolve_bounds(process, analyze_fn) -> LogNegativeBounds:
     return resolve_bounds_detailed(process, analyze_fn)[0]
 
 
-def resolve_bounds_detailed(process, analyze_fn) -> tuple[LogNegativeBounds, LogNegativeBounds]:
+def resolve_bounds_detailed(
+    process,
+    analyze_fn,
+    recognized_base_log: Optional[Tuple[float, float, float]] = None,
+    recognized_base_unmix: Optional[np.ndarray] = None,
+) -> tuple[LogNegativeBounds, LogNegativeBounds]:
     """
     Returns (final, base): the final mixed bounds to render with, and the per-frame
     base (local/analyzed) to persist. Persist the base, not the mix — re-feeding a
     mix as the next base stacks edits (mean-vs-median drift; color-only roll).
     Picks luma + color from the roll baseline (locked) or the per-frame base, then
     mixes. analyze_fn() supplies the base and is called only when actually needed.
+
+    `recognized_base_log` is raw log transmittance. `recognized_base_unmix` moves it into
+    the meters' log-transmittance space before it replaces the thin end.
     """
     roll_luma = process.use_luma_average and process.is_locked_initialized
     roll_color = process.use_color_average and process.is_locked_initialized
@@ -1070,7 +1088,14 @@ def resolve_bounds_detailed(process, analyze_fn) -> tuple[LogNegativeBounds, Log
     if roll_luma and roll_color:
         return locked, locked
     base = LogNegativeBounds(process.local_floors, process.local_ceils) if process.is_local_initialized else analyze_fn()
-    if process.manual_dmin is not None or process.manual_dmax is not None:
+    dmin = resolve_dmin_choice(process.manual_dmin, recognized_base_log, process.auto_film_base_dmin)
+    if dmin.value is not None:
+        ceils = dmin.value
+        if dmin.source == DMIN_AUTO:
+            base_rgb = unmix_log_image(np.asarray(ceils, dtype=np.float32).reshape(1, 1, 3), recognized_base_unmix)
+            ceils = tuple(float(v) for v in base_rgb.reshape(3))
+        base = LogNegativeBounds(process.manual_dmax or base.floors, ceils)
+    elif process.manual_dmax is not None:
         base = LogNegativeBounds(process.manual_dmax or base.floors, process.manual_dmin or base.ceils)
     final = mix_luma_color_bounds(locked if roll_luma else base, locked if roll_color else base)
     return final, base

@@ -231,6 +231,18 @@ class AppState:
     # file_hash -> L2-normalized embedding. Scoped to uploaded_files, like thumbnails.
     embeddings: Dict[str, Any] = field(default_factory=dict)
 
+    # AI Recognition. The switch asks for every frame the user opens, so it is off by
+    # default. The result belongs to the frame that was analyzed.
+    ai_recognition_enabled: bool = False
+    # Whether the outlines the analysis found are drawn on the canvas. The analysis
+    # still runs with them hidden, so showing them again costs no inference.
+    ai_outlines_visible: bool = True
+    ai_analysis_running: bool = False
+    ai_analysis: Optional[Any] = None
+    # Every frame's answer, file hash -> (the picture it was read from, the analysis). A frame
+    # opened later shows its own answer without a second inference.
+    ai_analyses: Dict[str, Any] = field(default_factory=dict)
+
     # High Quality / Full Resoluiton Preview Toggle
     hq_preview: bool = False
 

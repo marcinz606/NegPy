@@ -52,6 +52,7 @@ def _stub(memo, **overrides):
             embedded_peek=False,
             flatfield_peek=False,
             export_size_view=False,
+            ai_recognition_enabled=False,
         ),
         image_updated=MagicMock(),
         _schedule_export_view=MagicMock(),
@@ -62,6 +63,7 @@ def _stub(memo, **overrides):
     # Real, not mocked: the frame guard and the queue drain are part of what is pinned here.
     stub._renders_another_frame = partial(AppController._renders_another_frame, stub)
     stub._dispatch_pending_render = partial(AppController._dispatch_pending_render, stub)
+    stub._recognize_frame_if_asked = partial(AppController._recognize_frame_if_asked, stub)
     for key, value in overrides.items():
         setattr(stub, key, value)
     return stub

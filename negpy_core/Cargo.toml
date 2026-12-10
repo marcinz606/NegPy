@@ -11,8 +11,19 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 python = ["dep:pyo3", "dep:numpy"]
+# CoreML runs the models on the Apple GPU and neural engine. The session code asks for it
+# only on macOS, so every other platform keeps the CPU session with the feature enabled.
+coreml = []
 
 [dependencies]
+# The ONNX Runtime is loaded by path at run time (the Python wheel carries it), so the
+# build compiles no C or C++ and `deny.toml`'s ban on `cc` and `bindgen` holds.
+ort = { version = "2.0.0-rc.15", default-features = false, features = [
+    "std",
+    "load-dynamic",
+    "api-23",
+    "coreml",
+] }
 rayon = "1.12"
 pyo3 = { version = "0.30", features = ["abi3-py313"], optional = true }
 numpy = { version = "0.30", optional = true }

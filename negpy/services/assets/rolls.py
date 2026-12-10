@@ -763,6 +763,10 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
         "process",
         (
             "analysis_buffer",
+            "auto_metering",
+            "meter_inset_percent",
+            "auto_film_base_dmin",
+            "base_inset_px",
             "luma_range_clip",
             "color_range_clip",
             # Film-base (Dmin) and Dmax corrections, per dye layer: a fact of the stock

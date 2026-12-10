@@ -226,6 +226,25 @@ class NormalizationTask:
 
 
 @dataclass(frozen=True)
+class RollRecognitionInput:
+    """One frame and its dispatch-time settings for roll-wide AI recognition."""
+
+    file_info: dict
+    config: WorkspaceConfig
+    # Whether an Input ICC applies to this frame — mirrors AppController.effective_input_icc,
+    # resolved at dispatch since the worker has no session state to check it itself.
+    icc_input_active: bool = False
+
+
+@dataclass(frozen=True)
+class RollRecognitionTask:
+    """Request to recognize a set of frames off the live render path."""
+
+    frames: list[RollRecognitionInput]
+    workspace_color_space: str
+
+
+@dataclass(frozen=True)
 class BatchAutoCropInput:
     """One frame and its dispatch-time settings for roll-aware crop analysis."""
 
@@ -2097,6 +2116,112 @@ class ThumbnailRenderWorker(QObject):
             return None, decode_s, render_s
         finally:
             self._processors.put(processor)
+
+
+class RollRecognitionWorker(QObject):
+    """Recognize every frame of a roll off the live render path.
+
+    A frame is decoded and printed the way its own render prints it, because the model
+    reads a positive: on the negative it finds neither a person nor a face. The print goes
+    through this worker's own processor, so the run never contends with the live render's
+    texture pool."""
+
+    recognized = pyqtSignal(str, object)  # file hash, FrameAnalysis
+    progress = pyqtSignal(int, int, str)  # done, total, name
+    finished = pyqtSignal(int)  # frames recognized
+    cancelled = pyqtSignal()
+    error = pyqtSignal(str)
+
+    def __init__(self, preview_service) -> None:
+        super().__init__()
+        self._preview_service = preview_service
+        self._processor = ImageProcessor()
+        self._cancel = threading.Event()
+
+    @pyqtSlot()
+    def cancel(self) -> None:
+        """Stops the run at the next frame; a frame already under way finishes."""
+        self._cancel.set()
+
+    def arm(self) -> None:
+        """Clears a cancel left from an earlier run."""
+        self._cancel.clear()
+
+    @pyqtSlot(object)
+    def process(self, task: "RollRecognitionTask") -> None:
+        total = len(task.frames)
+        done = 0
+        recognized = 0
+        try:
+            for frame in task.frames:
+                if self._cancel.is_set():
+                    self.cancelled.emit()
+                    return
+                name = str(frame.file_info.get("name") or frame.file_info.get("path") or "")
+                try:
+                    analysis = self._recognize_one(frame, task.workspace_color_space)
+                except Exception:
+                    logger.exception("Roll recognition skipped failed frame %s", name)
+                    analysis = None
+                if analysis is not None and not self._cancel.is_set():
+                    self.recognized.emit(frame.file_info["hash"], analysis)
+                    recognized += 1
+                done += 1
+                self.progress.emit(done, total, name)
+        except Exception as exc:
+            logger.exception("Roll recognition failure")
+            self.error.emit(str(exc))
+            return
+        finally:
+            self._processor.cleanup(release_source_cache=True, collect=False)
+        if self._cancel.is_set():
+            self.cancelled.emit()
+        else:
+            self.finished.emit(recognized)
+
+    def _recognize_one(self, frame: "RollRecognitionInput", workspace_color_space: str):
+        """The analysis of one frame, read off the positive its own settings print."""
+        from negpy.services.ai.analysis import analyze
+
+        raw, meta = _decode_asset_preview_with_meta(self._preview_service, frame.file_info, frame.config, workspace_color_space)
+        cam_xyz = meta.get("cam_xyz")
+        if frame.icc_input_active:
+            cam_xyz = wb_only_cam_xyz(cam_xyz)
+        result, metrics = self._processor.run_pipeline(
+            raw,
+            frame.config,
+            frame.file_info["hash"],
+            render_size_ref=float(APP_CONFIG.preview_render_size),
+            prefer_gpu=True,
+            readback_metrics=False,
+            wants_uv_grid=False,
+            cache_stages=False,
+            ir_buffer=meta.get("ir_preview"),
+            detect_buffer=meta.get("detect_preview"),
+            cam_xyz=cam_xyz,
+            camera_wb=meta.get("camera_wb"),
+            gain_slices=gain_slices_for_asset(frame.file_info),
+            source_orientation=meta.get("orientation", 1),
+        )
+        # The GPU path prints into a texture and keeps the analysis copy in its metrics; a
+        # tiled print comes back as an array instead.
+        pixels = metrics.get("analysis_frame")
+        if not isinstance(pixels, np.ndarray):
+            pixels = result.readback() if isinstance(result, GPUTexture) else result
+        if not isinstance(pixels, np.ndarray):
+            return None
+        # The model sees the picture, not its pixels: a long edge of 640 is what the
+        # analysis of the open frame reads.
+        from negpy.services.rendering.gpu_engine import ANALYSIS_FRAME_EDGE
+
+        pixels = np.ascontiguousarray(pixels[:, :, :3], dtype=np.float32)
+        height, width = pixels.shape[:2]
+        longest = max(height, width)
+        if longest > ANALYSIS_FRAME_EDGE:
+            scale = ANALYSIS_FRAME_EDGE / longest
+            target = (max(1, int(round(width * scale))), max(1, int(round(height * scale))))
+            pixels = negpy_core.resize_area(pixels, target)
+        return analyze(np.clip(pixels, 0.0, 1.0))
 
 
 class NormalizationWorker(QObject):

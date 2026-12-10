@@ -223,6 +223,11 @@ class DarkroomEngine:
             settings.process.analysis_buffer,
             settings.process.analysis_rect,
             settings.process.meter_rect,
+            # The recognition changes what the meters read.
+            settings.process.auto_metering,
+            settings.process.auto_film_base_dmin,
+            settings.process.meter_inset_percent,
+            settings.process.base_inset_px,
             settings.process.luma_range_clip,
             settings.process.color_range_clip,
             settings.process.use_luma_average,

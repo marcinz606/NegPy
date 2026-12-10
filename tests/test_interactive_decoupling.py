@@ -96,6 +96,7 @@ class TestSettleOnlyWorkIsSkipped(unittest.TestCase):
                 embedded_peek=False,
                 flatfield_peek=False,
                 export_size_view=False,
+                ai_recognition_enabled=False,
             ),
             image_updated=MagicMock(),
             _schedule_export_view=MagicMock(),
@@ -105,6 +106,7 @@ class TestSettleOnlyWorkIsSkipped(unittest.TestCase):
         )
         stub._renders_another_frame = partial(AppController._renders_another_frame, stub)
         stub._dispatch_pending_render = partial(AppController._dispatch_pending_render, stub)
+        stub._recognize_frame_if_asked = partial(AppController._recognize_frame_if_asked, stub)
         return stub
 
     def test_thumbnail_is_not_refreshed_mid_gesture(self):

@@ -154,6 +154,19 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
 
 **Weißpunkt** und **Schwarzpunkt** findest du auf der Karte **Messung** im Tab Rolle ([§10.3](#103-metering-negative--positive)).
 
+<!-- panel:ai src:fa89e466 -->
+## KI-Erkennung: was im Bild ist
+
+Der Computer sieht sich das Bild an und sagt, was er findet.
+
+- **Automatische KI-Erkennung**: erkennt jedes Bild der geladenen Rolle im Hintergrund, sodass ein Bild seine Antwort zeigt, sobald Sie es öffnen. Der Schalter ist aus, bis Sie ihn einschalten.
+- **Manuelle KI-Erkennung**: erkennt das Bild auf der Arbeitsfläche jetzt. Das Bild wird so gelesen, wie es angezeigt wird, also passt die Antwort zum Abzug auf der Arbeitsfläche.
+- **Konturen anzeigen oder ausblenden** (das Auge): zeigt die Konturen auf der Arbeitsfläche an oder blendet sie aus. Die Analyse behält ihre Antwort, darum kostet das erneute Anzeigen keine Analyse.
+- **Gesicht**: jedes Gesicht, das die Analyse gefunden hat, mit einem Rahmen auf der Arbeitsfläche. Die Zahl zeigt, wie sicher das Modell ist, die Wörter zeigen, wohin das Gesicht blickt. Der Rahmen liegt eng am Gesicht selbst und eignet sich darum besser als Messreferenz als die Kontur der Person.
+- **Szene**: die Art des Bildes, etwa Landschaft, Porträt oder Straße. Die Analyse braucht das CLIP-Modell, das das Einstellungsfenster für die Suche nach Bedeutung herunterlädt.
+
+Die Analyse meldet, was sie findet. Sie ändert den Abzug noch nicht.
+
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papierverhalten: das Papier
 
@@ -327,13 +340,13 @@ Misst die ganze Rolle einmal und teilt das Ergebnis, damit die Bilder eines Film
 *   **Szenen**: Gruppen von Bildern mit eigener Basislinie, zum Beispiel ein Motiv unter einem Licht ([Szenen](#scenes)). **Analysieren** misst die Szene, **Auswählen** wählt ihre Bilder aus und **Löschen** entfernt die Gruppe.
 *   **Erkennen**: findet die Gruppen von Bildern unter anderem Licht als die Rolle, in beliebiger Bildreihenfolge, und zeigt sie auf dem Leuchttisch. Jede Gruppe wartet unter **Gefunden**. Um eine Gruppe zu ändern, ziehe Bilder auf eine andere Gruppe oder auf ein Bild ohne Szene, um sie auszuschließen. Rechtsklick › **Szene** macht dasselbe. Gib ihr einen Namen und **Übernehme** sie als Szene mit eigener Basislinie, oder **Verwirf** sie.
 
-<!-- panel:process src:2c179de9 -->
+<!-- panel:process src:2ec121a5 -->
 ### 10.3 Messung: Negativ → Positiv
 
 Um ein Negativ in ein Positiv umzuwandeln, misst NegPy die dunkelsten und hellsten Stellen (Schwarz- und Weißpunkt) und die Farbe des Films. Diese Regler bestimmen, was NegPy misst.
 
 *   **Allein messen**: nimmt dieses Bild oder jedes ausgewählte Bild vom Mittelwert der Rolle oder Szene und misst es allein, aus seinem aktuellen Zuschnitt.
-*   **Region zeichnen**: Zeichne einen Bereich, dann misst NegPy nur diesen Bereich. Doppelklicke hinein oder drücke `Enter` zum Bestätigen. `Esc` stellt die vorherige Region wieder her. **×** löscht sie.
+*   **Region zeichnen**: Zeichne einen Bereich, dann misst NegPy nur diesen Bereich. Doppelklicke hinein oder drücke `Enter` zum Bestätigen. `Esc` stellt die vorherige Region wieder her. **×** löscht sie. Der **Zauberstab** daneben misst stattdessen das erkannte Bildformat, und sein **Messbereich Einzug** (Klappbereich) bewegt diesen Bereich nach innen. Dein gezeichneter Bereich hat Vorrang; bei einer fehlgeschlagenen Erkennung wird er gemessen.
 *   **Analysepuffer**: ignoriert beim Messen einen Rand um das Bild, damit Filmkanten und Halter nicht zählen.
 *   **Beschneidung**: wie viel des Abzugs reines Schwarz oder reines Weiß ist.
 *   **Grenzen sperren**: behält Schwarz- und Weißpunkt dieses Bildes, auch wenn sich der Zuschnitt oder die Rollenanalyse ändert.

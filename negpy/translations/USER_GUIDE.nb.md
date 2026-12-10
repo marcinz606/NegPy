@@ -154,6 +154,19 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
 **Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.3](#103-metering-negative--positive)).
 
+<!-- panel:ai src:fa89e466 -->
+## KI-gjenkjenning: hva som er i bildet
+
+Datamaskinen ser på bildet og sier hva den finner.
+
+- **Automatisk KI-gjenkjenning**: gjenkjenner hvert bilde i den lastede rullen i bakgrunnen, slik at et bilde viser svaret så snart du åpner det. Bryteren er av til du slår den på.
+- **Manuell KI-gjenkjenning**: gjenkjenner bildet på arbeidsflaten nå. Bildet leses slik det vises, så svaret stemmer med utskriften på arbeidsflaten.
+- **Vis eller skjul konturene** (øyet): viser eller skjuler konturene på arbeidsflaten. Analysen beholder svaret, så det koster ingen ny analyse å vise dem igjen.
+- **Ansikt**: hvert ansikt analysen fant, med en ramme tegnet på arbeidsflaten. Tallet viser hvor sikker modellen er, og ordene sier hvilken vei ansiktet vender. Rammen ligger tett på selve ansiktet, så den er et bedre målereferanse enn konturen av personen.
+- **Scene**: hva slags bilde, for eksempel landskap, portrett eller gate. Analysen trenger CLIP-modellen, som Innstillinger-panelet laster ned for søk etter mening.
+
+Analysen melder hva den finner. Den endrer ikke utskriften ennå.
+
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papirrespons: papiret
 
@@ -327,13 +340,13 @@ Måler hele rullen én gang og deler resultatet, så bildene fra én film kopier
 *   **Scener**: grupper av bilder med sitt eget grunnlag, for eksempel ett motiv under ett lys ([Scener](#scenes)). **Analyser** måler scenen, **Velg** velger bildene i den og **Slett** fjerner gruppen.
 *   **Oppdag**: finner gruppene av bilder under et annet lys enn rullen, i hvilken som helst bilderekkefølge, og viser dem på lysbordet. Hver gruppe venter under **Funnet**. For å endre en gruppe drar du bilder til en annen gruppe, eller til et bilde uten scene for å utelate dem; høyreklikk › **Scene** gjør det samme. Gi gruppen et navn, og **Godta** den som en scene med eget grunnlag, eller **Forkast** den.
 
-<!-- panel:process src:2c179de9 -->
+<!-- panel:process src:2ec121a5 -->
 ### 10.3 Lysmåling: negativ → positiv
 
 For å gjøre et negativ om til et positiv måler NegPy de mørkeste og lyseste delene (svart- og hvitpunktet) og fargen på filmen. Disse kontrollene angir hva den måler.
 
 *   **Mål alene**: tar dette bildet, eller hvert valgte bilde, ut av gjennomsnittet for rullen eller scenen og måler det for seg, fra den gjeldende beskjæringen.
-*   **Tegn område**: tegn et område, så måler NegPy bare det området. Dobbeltklikk innenfor eller trykk `Enter` for å bekrefte, og `Esc` setter tilbake området du hadde før. **×** fjerner det.
+*   **Tegn område**: tegn et område, så måler NegPy bare det området. Dobbeltklikk innenfor eller trykk `Enter` for å bekrefte, og `Esc` setter tilbake området du hadde før. **×** fjerner det. **Stavet** ved siden av måler det gjenkjente bildefeltet i stedet, og **Innrykk i målingsområde** (fold) flytter det området innover. Området du tegnet gjelder; når gjenkjenningen mislykkes, måles det.
 *   **Analysebuffer**: ser bort fra en kant rundt bildet ved måling, så filmkanter og holdere ikke teller med.
 *   **Klipping**: hvor mye av kopien som er helt svart eller helt hvit.
 *   **Lås grenser**: beholder svart- og hvitpunktet for dette bildet, selv når beskjæringen eller rullanalysen endres.

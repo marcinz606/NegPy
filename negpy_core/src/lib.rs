@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod altprocess;
 pub mod analysis;
 pub mod autocrop;
@@ -33,6 +34,7 @@ pub mod phase;
 pub mod png;
 pub mod print_curve;
 pub mod process;
+pub mod recognize;
 pub mod register;
 pub mod resize;
 pub mod retouch;
@@ -67,6 +69,7 @@ mod py;
 #[pyo3::pymodule]
 fn negpy_core(m: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> {
     py::stats::register(m)?;
+    py::ai::register(m)?;
     py::resize::register(m)?;
     py::filter::register(m)?;
     py::morph::register(m)?;
@@ -100,6 +103,7 @@ fn negpy_core(m: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> 
     py::stitch::register(m)?;
     py::skew::register(m)?;
     py::register::register(m)?;
+    py::recognize::register(m)?;
     py::autocrop::register(m)?;
     py::zones::register(m)?;
     py::pool::register(m)?;

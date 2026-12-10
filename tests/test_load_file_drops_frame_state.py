@@ -12,6 +12,8 @@ def test_load_file_drops_marked_keystone_lines_and_the_flat_peek():
     ctrl._keystone_lines = {"left": ((0.1, 0.1), (0.1, 0.9)), "right": ((0.9, 0.1), (0.9, 0.9))}
     ctrl.state.flat_peek = True
     ctrl.state.config = WorkspaceConfig()
+    # The AI recognition switch is off, so opening a frame looks for no answer.
+    ctrl.state.ai_recognition_enabled = False
     ctrl._render_memo.get.return_value = None
 
     AppController.load_file(ctrl, "/p/b.tif")

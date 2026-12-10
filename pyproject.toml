@@ -96,7 +96,7 @@ build-backend = "setuptools.build_meta"
 include = ["negpy", "negpy.*"]
 
 [tool.setuptools.package-data]
-negpy = ["translations/*.json", "translations/*.md"]
+negpy = ["translations/*.json", "translations/*.md", "models/*.onnx", "models/*.md"]
 
 [tool.setuptools.dynamic]
 version = { file = "VERSION" }

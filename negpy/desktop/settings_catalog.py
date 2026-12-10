@@ -164,6 +164,10 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
     )),
     (mark("Metering"), (
         _row(mark("Analysis Buffer"), "process", "analysis_buffer", sticky=True),
+        _row(mark("Auto Metering Region"), "process", "auto_metering", sticky=True),
+        _row(mark("Metering Inset"), "process", "meter_inset_percent", sticky=True),
+        _row(mark("Auto Film Base Dmin"), "process", "auto_film_base_dmin", sticky=True),
+        _row(mark("Film Base Inset"), "process", "base_inset_px", sticky=True),
         _row(mark("Luma Range Clip"), "process", "luma_range_clip", sticky=True),
         _row(mark("Color Clip"), "process", "color_range_clip", sticky=True),
         _row(mark("White Point"), "process", "white_point_offset"),
@@ -385,6 +389,11 @@ BOUNDS_INPUT_FIELDS = frozenset(
     {
         "process_mode",
         "analysis_buffer",
+        # The recognition changes what the meters read, so it re-measures.
+        "auto_metering",
+        "meter_inset_percent",
+        "auto_film_base_dmin",
+        "base_inset_px",
         "luma_range_clip",
         "color_range_clip",
         "use_luma_average",

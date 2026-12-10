@@ -72,12 +72,24 @@ class NormalizationProcessor:
         # No upper clamp, mirroring normalization.wgsl, which clamps only the low side. Values
         # above 1.0 occur only with flat-field gain and must match the GPU.
         img_log = negpy_core.log_density_open(np.ascontiguousarray(image, dtype=np.float32))
+        # The recognized regions, when the recognition is on. The picture metering window
+        # outranks a hand-drawn region when its switch is on; the measured film base sets
+        # the thin end when its switch is on.
+        recognized = context.metrics.get("recognized_regions")
+        recognized_metering = recognized.metering if recognized is not None else None
+        recognized_base_log = recognized.base_log if recognized is not None else None
         # Shared prefilter, once for all five meters, with the ROI and buffer applied here. A
         # freehand analysis_rect overrides the crop ROI and centered buffer for the metered region.
         an_roi, an_buffer = resolve_analysis_region(
-            image.shape, context.active_roi, self.config.analysis_buffer, self.config.analysis_rect, self.config.meter_rect
+            image.shape,
+            context.active_roi,
+            self.config.analysis_buffer,
+            self.config.analysis_rect,
+            self.config.meter_rect,
+            recognized_metering,
+            self.config.auto_metering,
         )
-        region = (self.config.analysis_rect, self.config.meter_rect)
+        region = (self.config.analysis_rect, self.config.meter_rect, recognized_metering if self.config.auto_metering else None)
         prefiltered = prefilter_log_grid(image, an_roi, an_buffer)
         context.metrics["scan_clip_fractions"] = measure_clip_fractions(image, an_roi, an_buffer)
 
@@ -127,7 +139,7 @@ class NormalizationProcessor:
             context.metrics["log_bounds_crosstalk_val"] = self._unmix_key()
             return analyzed
 
-        bounds, base_bounds = resolve_bounds_detailed(self.config, analyze_base)
+        bounds, base_bounds = resolve_bounds_detailed(self.config, analyze_base, recognized_base_log, unmix)
         context.metrics["log_bounds_base"] = base_bounds
         # Cast Removal analyses the film's inherent cast, a source property. The neutral axis
         # below uses the pre-trim bounds, so creative WP/BP trims do not perturb it. Mirrors the
