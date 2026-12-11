@@ -2,8 +2,11 @@
 on the frame, and what the meters read with it.
 """
 
+import inspect
+
 import numpy as np
 
+from negpy.domain.models import WorkspaceConfig
 from negpy.services.ai.metering import mask_to_frame, metering_mask
 from negpy.services.ai.subject import DetectedObject
 
@@ -241,3 +244,78 @@ def test_turning_the_region_off_measures_the_whole_frame_again() -> None:
 
     assert not np.array_equal(measured_with, measured_without), "the region changes the measurement"
     assert np.array_equal(measured_with, measured_again), "the region measures the same way every time"
+
+
+def test_a_region_too_small_to_measure_reads_the_whole_frame() -> None:
+    """A region that holds too few samples reads nothing.
+
+    A reading of no samples is not a reading, so the meters read the whole frame
+    instead of returning a number that is not one.
+    """
+    from dataclasses import replace
+
+    from negpy.domain.models import WorkspaceConfig
+    from negpy.services.rendering.image_processor import ImageProcessor
+
+    rng = np.random.default_rng(5)
+    image = np.ascontiguousarray(rng.random((240, 320, 3), dtype=np.float32) * 0.6 + 0.2)
+    # A region that covers a sliver of the frame.
+    mask = np.zeros((240, 320), dtype=np.uint8)
+    mask[:12, :16] = 1
+
+    settings = WorkspaceConfig()
+    process = replace(settings.process, ai_metering_region=True)
+    processor = ImageProcessor(use_gpu=False)
+    try:
+        _out, metrics = processor.run_pipeline(
+            image,
+            replace(settings, process=process),
+            "ai-metering-too-small",
+            render_size_ref=240.0,
+            prefer_gpu=False,
+            readback_metrics=True,
+            wants_uv_grid=False,
+            cache_stages=False,
+            ai_metering_mask=mask,
+        )
+    finally:
+        processor.destroy_all()
+
+    for name in ("metered_anchor", "textural_range", "shadow_point", "highlight_point"):
+        value = metrics.get(name)
+        assert value is not None, f"{name} is missing"
+        assert np.isfinite(value), f"{name} is not a reading: {value}"
+
+
+def test_the_export_measures_the_region_the_preview_measured() -> None:
+    """The export carries the region to its render.
+
+    A preview that measures the region and an export that measures the whole frame
+    print the same scan at two exposures.
+    """
+    from negpy.services.rendering.image_processor import ImageProcessor
+
+    processor = ImageProcessor(use_gpu=False)
+    try:
+        source = inspect.getsource(ImageProcessor._render_export_buffer)
+    finally:
+        processor.destroy_all()
+
+    assert "ai_mask=ai_metering_mask" in source, "the export must give the region to the engine"
+    assert "ai_metering_mask=ai_metering_mask" in source, "the export must give the region to the pipeline"
+
+
+def test_the_export_task_carries_the_region() -> None:
+    """The region reaches the export through its task."""
+    from negpy.desktop.workers.export import ExportTask
+
+    mask = np.zeros((10, 10), dtype=np.uint8)
+    mask[2:5, 2:5] = 1
+    task = ExportTask(
+        file_info={"name": "a", "path": "a.tif", "hash": "a"},
+        params=WorkspaceConfig(),
+        export_settings=WorkspaceConfig().export,
+        ai_metering_mask=mask,
+    )
+
+    assert task.ai_metering_mask is mask, "the task must hold the region"

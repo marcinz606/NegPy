@@ -230,7 +230,7 @@ def test_the_outline_is_drawn_on_the_canvas() -> None:
 
 
 def test_the_metering_region_is_drawn_on_the_canvas() -> None:
-    """The region the meters read reaches the canvas as a marked area."""
+    """The region the meters read reaches the canvas as a marked edge."""
     from PyQt6.QtCore import QPointF
     from PyQt6.QtGui import QImage, QPainter
 
@@ -247,7 +247,8 @@ def test_the_metering_region_is_drawn_on_the_canvas() -> None:
 
     painted = sum(1 for y in range(image.height()) for x in range(image.width()) if image.pixelColor(x, y).value() > 0)
     assert painted > 0, "the region must reach the canvas"
-    assert image.pixelColor(50, 50).value() > 0, "the middle of the region is marked"
+    assert image.pixelColor(30, 50).value() > 0, "the edge of the region is marked"
+    assert image.pixelColor(50, 50).value() == 0, "the region carries no fill"
     assert image.pixelColor(5, 5).value() == 0, "the picture outside the region is not"
 
 
@@ -346,6 +347,57 @@ def test_the_ai_region_measures_when_its_switch_is_on() -> None:
         mask = np.ones((10, 10), dtype=np.uint8)
         controller.state.ai_metering_mask = mask
         assert controller._render_ai_mask() is mask
+    finally:
+        _stop(controller)
+
+
+def test_the_same_region_on_another_frame_is_measured_again() -> None:
+    """Two frames of one burst can hold the same region.
+
+    The frame tells them apart, so the second frame is measured with its own
+    answer instead of keeping the first frame's reading.
+    """
+    controller = _controller()
+    try:
+        from negpy.services.ai.analysis import FrameAnalysis
+        from negpy.services.ai.subject import DetectedObject
+
+        subject = DetectedObject(
+            class_name="person",
+            confidence=0.9,
+            bounds=(30.0, 30.0, 40.0, 40.0),
+            outer=np.array([[30.0, 30.0], [70.0, 30.0], [70.0, 70.0], [30.0, 70.0]]),
+            holes=[],
+            coverage=0.16,
+            frame_size=(100, 100),
+        )
+        controller.state.ai_analysis = FrameAnalysis(objects=[subject], subject=[subject])
+        proc = replace(
+            controller.state.config.process,
+            ai_metering_region=True,
+            local_floors=(0.1, 0.2, 0.3),
+            local_ceils=(0.4, 0.5, 0.6),
+        )
+        controller.state.config = replace(controller.state.config, process=proc)
+        controller.session.update_config.side_effect = lambda cfg, **_kw: setattr(controller.state, "config", cfg)
+
+        controller.state.current_file_hash = "first"
+        controller.refresh_ai_metering_mask()
+        controller.state.config = replace(
+            controller.state.config,
+            process=replace(
+                controller.state.config.process,
+                local_floors=(0.1, 0.2, 0.3),
+                local_ceils=(0.4, 0.5, 0.6),
+            ),
+        )
+
+        # The next frame of the burst holds the same region.
+        controller.state.current_file_hash = "second"
+        controller.refresh_ai_metering_mask()
+
+        assert controller.state.ai_metering_mask_hash == "second", "the region belongs to the frame it was found in"
+        assert not controller.state.config.process.is_local_initialized, "the first frame's bounds must be dropped"
     finally:
         _stop(controller)
 
@@ -1060,7 +1112,7 @@ def test_the_drawn_region_stays_inside_the_drawn_one(qapp) -> None:
     assert rows.max() <= 80
 
 
-def _overlay_over(state) -> "CanvasOverlay":
+def _overlay_over(state):
     """An overlay that reads the state, with the view it draws on."""
     from PyQt6.QtCore import QRectF
 
@@ -1089,7 +1141,6 @@ def test_the_outlines_wait_for_their_own_frame_s_pixels(qapp) -> None:
 
     drawn = []
     overlay.state.ai_outlines_visible = True
-    original = overlay._draw_ai_subjects
 
     class _Painter:
         def __getattr__(self, name: str):

@@ -4389,11 +4389,12 @@ class AppController(QObject):
 
     def clear_ai_analysis(self) -> None:
         """Forget the analysis of the frame on the canvas."""
-        if self.state.ai_analysis is None:
+        if self.state.ai_analysis is None and self.state.ai_metering_mask is None:
             return
         self.state.ai_analysis = None
         # The metering region belongs to the analysis it came from.
         self.state.ai_metering_mask = None
+        self.state.ai_metering_mask_hash = None
         self._refresh_ai_panel()
 
     def set_ai_recognition(self, enabled: bool) -> None:
@@ -4630,10 +4631,22 @@ class AppController(QObject):
     def refresh_ai_metering_mask(self) -> None:
         """Rebuild the metering region and re-meter the frame when it changed."""
         mask = self.ai_metering_mask_for(self.state.ai_analysis)
-        if _same_mask(mask, self.state.ai_metering_mask):
+        frame = self.state.current_file_hash
+        if frame == self.state.ai_metering_mask_hash and _same_mask(mask, self.state.ai_metering_mask):
             return
         self.state.ai_metering_mask = mask
+        self.state.ai_metering_mask_hash = frame
         if self.state.config.process.ai_metering_region and mask is not None:
+            # The bounds belong to the region that measured them, so a different region
+            # drops them and the frame measures again.
+            proc = self.state.config.process
+            if proc.is_local_initialized:
+                new_process = replace(proc, **invalidate_local_bounds(proc))
+                self.session.update_config(
+                    replace(self.state.config, process=new_process),
+                    persist=False,
+                    record_history=False,
+                )
             self.request_render()
 
     def _render_ai_mask(self) -> Optional[np.ndarray]:
@@ -9675,6 +9688,7 @@ class AppController(QObject):
             gpu_enabled=st.gpu_enabled,
             bounds_override=bounds_override,
             diptych=diptych,
+            ai_metering_mask=st.ai_metering_mask,
         )
         return (file_info.get("hash"), file_info.get("half"), params, export_conf, diptych, st.gpu_enabled), task
 
@@ -9937,6 +9951,7 @@ class AppController(QObject):
                     metadata_config=metadata_config,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    ai_metering_mask=self.state.ai_metering_mask,
                 )
             )
         return tasks
@@ -10192,6 +10207,7 @@ class AppController(QObject):
                     metadata_config=self.state.config.metadata,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    ai_metering_mask=self.state.ai_metering_mask,
                 )
             ]
         )
@@ -10271,6 +10287,7 @@ class AppController(QObject):
                     metadata_config=metadata_config,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    ai_metering_mask=self.state.ai_metering_mask,
                 )
             )
 

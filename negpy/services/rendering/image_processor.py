@@ -1577,6 +1577,7 @@ class ImageProcessor:
         metrics: Optional[Dict[str, Any]] = None,
         prefer_gpu: bool = True,
         bounds_override: Optional[Any] = None,
+        ai_metering_mask: Optional[np.ndarray] = None,
         half: int = 0,
         split_x: float = 0.5,
         crop_rect: Optional[tuple[float, float, float, float]] = None,
@@ -1635,6 +1636,7 @@ class ImageProcessor:
                     render_params,
                     scale_factor=export_scale,
                     bounds_override=bounds_override,
+                    ai_mask=ai_metering_mask,
                     readback_metrics=False,
                     cam_xyz=cam_xyz,
                     camera_wb=camera_wb,
@@ -1652,6 +1654,7 @@ class ImageProcessor:
                 prefer_gpu=False,
                 wants_uv_grid=False,
                 cache_stages=False,
+                ai_metering_mask=ai_metering_mask,
                 skip_flatfield=True,  # f32_buffer already flat-fielded by _load_source_f32
                 source_baked=True,
                 cam_xyz=cam_xyz,
@@ -1710,6 +1713,7 @@ class ImageProcessor:
         gutter_thickness: float = 0.0,
         split_axis: str = "x",
         diptych: Optional[Tuple[WorkspaceConfig, WorkspaceConfig]] = None,
+        ai_metering_mask: Optional[np.ndarray] = None,
     ) -> Tuple[Optional[np.ndarray], str]:
         """Full-res export render; returns (float buffer, its color space) or (None, error).
 
@@ -1733,6 +1737,7 @@ class ImageProcessor:
                 gutter_thickness,
                 split_axis,
                 diptych,
+                ai_metering_mask,
             )
         logger.info("export-timing render %s | %s", timing.summary(times), os.path.basename(file_path))
         return result
@@ -1751,6 +1756,7 @@ class ImageProcessor:
         gutter_thickness: float = 0.0,
         split_axis: str = "x",
         diptych: Optional[Tuple[WorkspaceConfig, WorkspaceConfig]] = None,
+        ai_metering_mask: Optional[np.ndarray] = None,
     ) -> Tuple[np.ndarray, Optional[Tuple[int, int, int, int]]]:
         """The export render of one frame, still in the working space, and the rect its picture
         fills inside the mat (None for a diptych). Raises on failure."""
@@ -1766,6 +1772,7 @@ class ImageProcessor:
                 gutter_thickness=gutter_thickness,
                 split_axis=split_axis,
                 diptych=diptych,
+                ai_metering_mask=ai_metering_mask,
             )
             if buffer is None:
                 raise RuntimeError(status)
@@ -1777,6 +1784,7 @@ class ImageProcessor:
             source_hash,
             prefer_gpu=prefer_gpu,
             bounds_override=bounds_override,
+            ai_metering_mask=ai_metering_mask,
             half=half,
             split_x=split_x,
             crop_rect=crop_rect,
@@ -1800,6 +1808,7 @@ class ImageProcessor:
         gutter_thickness: float,
         split_axis: str,
         diptych: Optional[Tuple[WorkspaceConfig, WorkspaceConfig]],
+        ai_metering_mask: Optional[np.ndarray],
     ) -> Tuple[Optional[np.ndarray], str]:
         try:
             if diptych is not None:
@@ -1817,6 +1826,7 @@ class ImageProcessor:
                         crop_rect=crop_rect,
                         gutter_thickness=gutter_thickness,
                         split_axis=split_axis,
+                        ai_metering_mask=ai_metering_mask,
                     )
                     for n, cfg in ((1, diptych[0]), (2, diptych[1]))
                 ]
@@ -1832,6 +1842,7 @@ class ImageProcessor:
                     metrics=metrics,
                     prefer_gpu=prefer_gpu,
                     bounds_override=bounds_override,
+                    ai_metering_mask=ai_metering_mask,
                     half=half,
                     split_x=split_x,
                     crop_rect=crop_rect,

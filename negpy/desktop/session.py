@@ -245,6 +245,9 @@ class AppState:
     # The metering region the AI analysis found, in the analyzed picture's pixels. The
     # meters read it when the AI Metering Region switch is on.
     ai_metering_mask: Optional[Any] = None
+    # The frame the metering region was found in. Two frames of one burst can have the
+    # same region, so the frame tells them apart.
+    ai_metering_mask_hash: Optional[str] = None
 
     # High Quality / Full Resoluiton Preview Toggle
     hq_preview: bool = False

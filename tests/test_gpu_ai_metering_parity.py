@@ -2,6 +2,8 @@
 the same way, so the print does not change with the hardware.
 """
 
+from dataclasses import replace
+
 import numpy as np
 
 from negpy.domain.models import WorkspaceConfig
@@ -97,3 +99,48 @@ def test_the_region_changes_what_the_hardware_reads() -> None:
     region = region_metrics.get("final_bounds")
     assert whole is not None and region is not None
     assert not np.allclose(whole.floors, region.floors), "the region must change the bounds"
+
+
+def test_the_hardware_and_the_cpu_read_the_same_region_under_a_turn() -> None:
+    """A turned frame moves the region with it.
+
+    The region arrives in the turned frame's pixels, so the hardware must not turn it
+    a second time. It would then read a region that is not where the subject is.
+    """
+    if not GPUDevice.get().is_available:
+        return
+
+    rng = np.random.default_rng(11)
+    image = np.ascontiguousarray(rng.random((240, 320, 3), dtype=np.float32) * 0.6 + 0.2)
+    mask = np.zeros((240, 320), dtype=np.uint8)
+    mask[40:140, 60:200] = 1
+
+    for turn in (1, 2, 3):
+        settings = replace(WorkspaceConfig(), geometry=replace(WorkspaceConfig().geometry, rotation=turn))
+        measured = {}
+        for name, use_gpu in (("cpu", False), ("gpu", True)):
+            processor = ImageProcessor(use_gpu=use_gpu)
+            try:
+                _out, metrics = processor.run_pipeline(
+                    image,
+                    settings,
+                    f"ai-metering-turn-{turn}-{name}",
+                    render_size_ref=320.0,
+                    prefer_gpu=use_gpu,
+                    readback_metrics=True,
+                    wants_uv_grid=False,
+                    cache_stages=False,
+                    ai_metering_mask=mask,
+                )
+            finally:
+                processor.destroy_all()
+            bounds = metrics.get("final_bounds")
+            assert bounds is not None, "the frame is measured"
+            measured[name] = np.asarray(bounds.floors, dtype=np.float64)
+
+        np.testing.assert_allclose(
+            measured["cpu"],
+            measured["gpu"],
+            atol=2e-3,
+            err_msg=f"the region reads differently on the hardware under a {turn * 90} degree turn",
+        )

@@ -26,6 +26,10 @@ MASK_BLUR_PERCENT = 4.0
 # radial exponentials, a halo and a bloom with a power-law tail. The weights sum to 1.
 DIFFUSION_PSF = ((0.0421, 0.213), (0.1576, 0.449), (0.2723, 0.926), (0.3540, 2.017), (0.1740, 5.48))
 
+# The fewest grid cells a metering region must hold to be measured. A region smaller than
+# this holds too few samples to read, so the meters read the whole grid instead.
+MIN_MASKED_CELLS = 16
+
 
 class LogNegativeBounds:
     """
@@ -131,6 +135,22 @@ def _mask_to_grid(mask: Optional[np.ndarray], grid_shape: tuple[int, ...]) -> Op
     return np.ascontiguousarray(covered.astype(np.uint8))
 
 
+def _masked_grid_cells(mask: Optional[np.ndarray], grid: ImageBuffer) -> Optional[np.ndarray]:
+    """The mask on the grid's own cells, or None when the region holds too few of them.
+
+    A region that covers less than one grid cell holds too few samples to measure, so
+    the meters read the whole grid instead. A reading from no samples is not a reading.
+    """
+    if mask is None:
+        return None
+    cells = _mask_to_grid(mask, grid.shape)
+    if cells is None:
+        return None
+    if int((cells != 0).sum()) < MIN_MASKED_CELLS:
+        return None
+    return cells
+
+
 def _masked_grid(grid: ImageBuffer, mask: Optional[np.ndarray]) -> ImageBuffer:
     """The grid with the cells the mask does not hold taken out.
 
@@ -140,12 +160,10 @@ def _masked_grid(grid: ImageBuffer, mask: Optional[np.ndarray]) -> ImageBuffer:
     """
     if mask is None:
         return grid
-    cells = _mask_to_grid(mask, grid.shape)
+    cells = _masked_grid_cells(mask, grid)
     if cells is None:
         return grid
     held = cells.reshape(-1) != 0
-    if not held.any():
-        return grid
     flat = grid.reshape(-1, grid.shape[-1])
     return np.ascontiguousarray(flat[held], dtype=np.float32).reshape(1, -1, grid.shape[-1])
 
@@ -168,13 +186,6 @@ def _crop_mask(
     if analysis_buffer > 0:
         cropped = get_analysis_crop(cropped, analysis_buffer)
     return cropped
-
-
-def _masked_grid_cells(mask: Optional[np.ndarray], grid: ImageBuffer) -> Optional[np.ndarray]:
-    """The mask on the grid's own cells."""
-    if mask is None:
-        return None
-    return _mask_to_grid(mask, grid.shape)
 
 
 def _trim_symmetric(img: ImageBuffer, b: int, axis: int) -> ImageBuffer:
@@ -909,7 +920,7 @@ def analyze_log_exposure_bounds_from_log(
         img_log = get_analysis_crop(img_log, analysis_buffer)
 
     img_log = _block_median_grid(img_log)
-    if cells_mask is not None:
+    if cells_mask is not None and _masked_grid_cells(cells_mask, img_log) is not None:
         img_log = _masked_grid(img_log, cells_mask)
         # The sorted grid stands in for the grid's cells, so it takes the same cut.
         sorted_grid = None

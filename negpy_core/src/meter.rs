@@ -138,6 +138,12 @@ pub fn textured_cells_masked(
             }
         }
     }
+    // A region that covers only flat ground collects no sample: no sector of it passes
+    // the activity gate. The whole grid is the reading then, as the unmasked path reads
+    // every cell when too few sectors vote.
+    if out.is_empty() && mask.is_some() {
+        return lum.to_vec();
+    }
     out
 }
 

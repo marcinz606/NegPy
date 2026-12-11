@@ -213,7 +213,8 @@ def _build_analysis_source(
     # and it takes the same crop the grid takes.
     mask = None
     if ai_mask is not None:
-        mask = apply_geometry_orientation(ai_mask, geometry.rotation, geometry.flip_horizontal, geometry.flip_vertical)
+        # The mask arrives in the transformed frame's pixels, so it takes no orientation again.
+        mask = ai_mask
         if mask.shape[:2] != analysis_source.shape[:2]:
             mask = _resize_mask_nearest(mask, analysis_source.shape[1], analysis_source.shape[0])
     analysis_source = _downsample_for_analysis(np.ascontiguousarray(analysis_source), max_size)
@@ -221,8 +222,6 @@ def _build_analysis_source(
         mask = _resize_mask_nearest(mask, analysis_source.shape[1], analysis_source.shape[0])
     if geometry.fine_rotation != 0.0:
         analysis_source = apply_fine_rotation(analysis_source, geometry.fine_rotation)
-        if mask is not None:
-            mask = _rotate_mask(mask, geometry.fine_rotation)
     if geometry.distortion_k1 != 0.0:
         analysis_source = apply_radial_distortion(analysis_source, geometry.distortion_k1)
     analysis_source = apply_keystone(analysis_source, geometry.converge_v, geometry.converge_h)
@@ -269,14 +268,6 @@ def _resize_mask_nearest(mask: np.ndarray, width: int, height: int) -> np.ndarra
     rows = np.clip(((np.arange(height, dtype=np.float32) + 0.5) * source_h / height).astype(np.int64), 0, source_h - 1)
     cols = np.clip(((np.arange(width, dtype=np.float32) + 0.5) * source_w / width).astype(np.int64), 0, source_w - 1)
     return np.ascontiguousarray(mask[rows[:, None], cols[None, :]])
-
-
-def _rotate_mask(mask: np.ndarray, angle: float) -> np.ndarray:
-    """The mask turned by the frame's fine rotation, nearest neighbour."""
-    height, width = mask.shape[:2]
-    matrix = negpy_core.rotation_matrix((width / 2.0, height / 2.0), angle, 1.0)
-    turned = negpy_core.warp_affine(np.ascontiguousarray(mask, dtype=np.float32), matrix, (width, height))
-    return np.ascontiguousarray((turned >= 0.5).astype(np.uint8))
 
 
 def _binding_identity(idx: int, res: Any) -> tuple:
@@ -3137,11 +3128,8 @@ class GPUEngine:
         # crop as the grid.
         tile_mask = None
         if ai_mask is not None:
-            tile_mask = apply_geometry_orientation(
-                ai_mask, settings.geometry.rotation, settings.geometry.flip_horizontal, settings.geometry.flip_vertical
-            )
-            if settings.geometry.fine_rotation != 0.0:
-                tile_mask = _rotate_mask(tile_mask, settings.geometry.fine_rotation)
+            # The mask arrives in the transformed frame's pixels, so it takes no orientation again.
+            tile_mask = ai_mask
             if tile_mask.shape[:2] != img_rot.shape[:2]:
                 tile_mask = _resize_mask_nearest(tile_mask, img_rot.shape[1], img_rot.shape[0])
 
