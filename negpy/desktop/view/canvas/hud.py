@@ -5,7 +5,7 @@ from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
-from negpy.desktop.view.styles.templates import TOP_ROW_HEIGHT, labeled_action
+from negpy.desktop.view.styles.templates import TOP_ROW_HEIGHT, icon_button, labeled_action
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.domain.models import ExportResolutionMode
@@ -76,6 +76,7 @@ class CanvasHud(QWidget):
 
     abort_requested = pyqtSignal()
     undo_requested = pyqtSignal()
+    albums_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -85,6 +86,11 @@ class CanvasHud(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(THEME.space_xl, THEME.space_sm, THEME.space_xl, THEME.space_sm + _BAR_HEIGHT)
         layout.setSpacing(THEME.space_xl)
+
+        # The way back to the album page, which is the app's front door.
+        self.albums_button = icon_button("fa5s.images", tr("Back to the album page"))
+        self.albums_button.clicked.connect(self.albums_requested.emit)
+        layout.addWidget(self.albums_button)
 
         side_qss = f"color: {THEME.text_secondary}; font-size: {THEME.font_size_small}px; background: transparent;"
         self.lbl_left = ElidedLabel()

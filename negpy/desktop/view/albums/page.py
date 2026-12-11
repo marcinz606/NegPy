@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Optional
 
 import numpy as np
+import qtawesome as qta
 from PIL import Image
 from PyQt6.QtCore import QPoint, QRect, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPixmap
@@ -20,12 +21,21 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLayout,
     QLineEdit,
+    QMenu,
     QScrollArea,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from negpy.desktop.view.styles.templates import default_button_height, hint_label, labeled_action
+from negpy.desktop.view.styles.templates import (
+    TOOLBAR_ICON_SIZE,
+    TOOLBAR_BUTTON_HEIGHT,
+    default_button_height,
+    hint_label,
+    labeled_action,
+    wrap_tooltip,
+)
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.desktop.view.widgets.sort_button import SortButton
@@ -176,6 +186,7 @@ class AlbumCard(QWidget):
     """One roll on the album page. A double-click opens it in the Light Table."""
 
     open_requested = pyqtSignal(str)
+    menu_requested = pyqtSignal(str, QPoint)
 
     def __init__(self, summary: AlbumSummary, parent=None) -> None:
         super().__init__(parent)
@@ -253,12 +264,20 @@ class AlbumCard(QWidget):
         self.open_requested.emit(self.summary.roll_id)
         super().mouseDoubleClickEvent(event)
 
+    def contextMenuEvent(self, event) -> None:  # noqa: N802
+        self.menu_requested.emit(self.summary.roll_id, event.globalPos())
+        super().contextMenuEvent(event)
+
 
 class AlbumPage(QWidget):
     """The album page: a grid of album cards, with a search box and a sort."""
 
     open_requested = pyqtSignal(str)
     create_requested = pyqtSignal()
+    import_subfolders_requested = pyqtSignal()
+    refresh_requested = pyqtSignal()
+    discovery_filters_requested = pyqtSignal()
+    roll_menu_requested = pyqtSignal(str, QPoint)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -291,6 +310,43 @@ class AlbumPage(QWidget):
         )
         self.sort_btn.order_selected.connect(self._set_sort)
         header.addWidget(self.sort_btn)
+
+        # Import a parent of scan folders as one roll per subfolder.
+        self.import_subfolders_btn = QToolButton()
+        self.import_subfolders_btn.setIcon(qta.icon("mdi6.folder-plus-outline", color=THEME.text_primary))
+        self.import_subfolders_btn.setText(tr("Import"))
+        self.import_subfolders_btn.setToolTip(wrap_tooltip(tr("Import a folder as a roll, or its subfolders as one roll each")))
+        self.import_subfolders_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        import_menu = QMenu(self.import_subfolders_btn)
+        import_menu.addAction(tr("Import Folder as a Roll…")).triggered.connect(self.create_requested.emit)
+        import_menu.addAction(tr("Import Subfolders as Rolls…")).triggered.connect(self.import_subfolders_requested.emit)
+        self.import_subfolders_btn.setMenu(import_menu)
+        self.import_subfolders_btn.setProperty("boxed", True)
+        self.import_subfolders_btn.setIconSize(QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE))
+        self.import_subfolders_btn.setFixedHeight(TOOLBAR_BUTTON_HEIGHT)
+        self.import_subfolders_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.import_subfolders_btn.setProperty("dropdown", True)
+        header.addWidget(self.import_subfolders_btn)
+
+        # Refresh, and the filters that decide which folders discovery skips.
+        self.more_btn = QToolButton()
+        self.more_btn.setObjectName("toolbar_overflow")
+        self.more_btn.setIcon(qta.icon("fa5s.ellipsis-v", color=THEME.text_primary))
+        self.more_btn.setToolTip(tr("Refresh, and the filters that decide which folders discovery skips"))
+        self.more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        more_menu = QMenu(self.more_btn)
+        more_menu.setToolTipsVisible(True)
+        self.refresh_action = more_menu.addAction(tr("Refresh"))
+        self.refresh_action.setToolTip(tr("Find new rolls in imported folders, and recount the frames of each roll."))
+        self.refresh_action.triggered.connect(self.refresh_requested.emit)
+        self.filters_action = more_menu.addAction(tr("Discovery Filters…"))
+        self.filters_action.setToolTip(tr("Discovery Filters: folder names that importing subfolders and Refresh skip"))
+        self.filters_action.triggered.connect(self.discovery_filters_requested.emit)
+        self.more_btn.setMenu(more_menu)
+        self.more_btn.setProperty("boxed", True)
+        self.more_btn.setIconSize(QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE))
+        self.more_btn.setFixedHeight(TOOLBAR_BUTTON_HEIGHT)
+        header.addWidget(self.more_btn)
 
         self.create_btn = labeled_action("mdi6.plus", tr("New Album"), tr("Create an album from a folder of scans or from picked files"))
         self.create_btn.clicked.connect(self.create_requested.emit)
@@ -328,6 +384,7 @@ class AlbumPage(QWidget):
             if card is None:
                 card = AlbumCard(summary)
                 card.open_requested.connect(self.open_requested.emit)
+                card.menu_requested.connect(self.roll_menu_requested.emit)
                 self._cards[summary.roll_id] = card
                 self.grid.addWidget(card)
         self._reflow()

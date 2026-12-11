@@ -40,17 +40,16 @@ def test_a_clean_batch_names_its_folder(monkeypatch):
     assert win.canvas.hud.showMessage.call_args.args[0] == "Exported to /scans/export in 3.00s"
 
 
-def test_show_library_shows_the_tab_before_the_first_import():
+def test_show_library_shows_the_album_page_before_the_first_import():
     calls = []
     win = SimpleNamespace(
         controller=SimpleNamespace(has_rolls=lambda: False),
-        drawer=SimpleNamespace(isVisible=lambda: True),
+        show_albums=lambda: calls.append("albums"),
         right_panel=SimpleNamespace(
-            show_tab_by_key=calls.append,
             library_tree=SimpleNamespace(prompt_import_folder=lambda: calls.append("import")),
         ),
     )
 
     MainWindow.show_library(win)
 
-    assert calls == ["library", "import"]
+    assert calls == ["albums", "import"]

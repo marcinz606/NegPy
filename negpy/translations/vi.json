@@ -43,6 +43,7 @@
   "<span style=\"color:{value}\">●</span> {ordinal}  {value1} · {value2}{tick}": "<span style=\"color:{value}\">●</span> {ordinal}  {value1} · {value2}{tick}",
   "A": "A",
   "A <b>preset</b> keeps the settings you choose under a name. Apply it to this frame, the selected frames or the whole roll. Presets are on the star tab, with your favorite sliders.": "Một <b>thiết lập sẵn</b> lưu các thiết lập bạn chọn dưới một cái tên. Áp dụng nó cho khung hình này, các khung hình đã chọn hoặc cả cuộn. Thiết lập sẵn nằm ở thẻ ngôi sao, cùng các thanh trượt yêu thích.",
+  "A <b>roll</b> is a group of frames, usually one film. <b>Import</b> makes a folder a roll. NegPy never moves or changes your files.": "Một <b>cuộn</b> là một nhóm ảnh, thường là một cuộn phim. <b>Nhập</b> biến một thư mục thành cuộn. NegPy không bao giờ di chuyển hay thay đổi tệp của bạn.",
   "A <b>test strip</b> prints the frame as a grid of brightness and contrast steps. Click the one you like.": "Một <b>dải thử</b> in khung hình thành một lưới các bậc độ sáng và độ tương phản. Bấm vào bậc bạn thích.",
   "A Scanlight or RGB LED light with pure red, green and blue.": "Đèn Scanlight hoặc đèn LED RGB với đỏ, lục và lam thuần.",
   "A Trichrome triplet has no sensor leak to remove, so the profile is skipped and your choice is kept.": "Bộ ba Trichrome không có rò cảm biến cần loại bỏ, nên hồ sơ bị bỏ qua và lựa chọn của bạn được giữ.",
@@ -3935,7 +3936,6 @@
   "● {value}": "● {value}",
   "✓ Captured": "✓ Đã chụp",
   "✓ Frame {frame} captured": "✓ Đã chụp khung hình {frame}",
-  "Open the Library tab": "Mở thẻ Thư viện",
-  "The Library: Rolls": "Thư viện: các cuộn",
-  "A <b>roll</b> is a group of frames, usually one film. <b>+</b> imports a folder as a roll. NegPy never moves or changes your files.": "Một <b>cuộn</b> là một nhóm khung hình, thường là một cuộn phim. <b>+</b> nhập một thư mục thành một cuộn. NegPy không bao giờ di chuyển hay thay đổi tệp của bạn."
+  "The Album Page: Rolls": "Trang album: cuộn",
+  "Open the album page": "Mở trang album"
 }

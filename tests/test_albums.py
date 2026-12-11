@@ -193,3 +193,101 @@ def test_the_album_button_asks_the_window_for_the_album_page(qapp, monkeypatch):
 
     assert win.shown == 1
     win.close()
+
+
+@pytest.fixture
+def window(tmp_path):
+    """A main window on a real repository, with a roll the album page can show."""
+    from negpy.desktop.controller import AppController
+    from negpy.desktop.session import DesktopSessionManager
+    from negpy.desktop.view.main_window import MainWindow
+    from negpy.infrastructure.storage.repository import StorageRepository
+
+    repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
+    repo.initialize()
+    roll_dir = tmp_path / "Roll A"
+    roll_dir.mkdir()
+    (roll_dir / "a.tif").write_bytes(b"")
+    rolls.recognize_folder(repo, str(roll_dir))
+
+    controller = AppController(DesktopSessionManager(repo))
+    win = MainWindow(controller)
+    yield win
+    win.close()
+    # The controller owns the background threads; the app stops them on exit (main.py),
+    # so a test that builds one has to stop them too.
+    controller.cleanup()
+
+
+def test_a_launch_with_files_opens_the_work_area(qapp, window, tmp_path):
+    """The album page covers the canvas, so files named by a launch need the work area."""
+    from negpy.desktop.launch import LaunchRequest
+
+    scan = tmp_path / "captureone3340.raf"
+    scan.write_bytes(b"")
+    window.open_launch_request(LaunchRequest(paths=(str(scan),)))
+    window.show()
+    qapp.processEvents()
+
+    assert window.album_stack.currentIndex() == 1
+    assert window.drawer.isVisible()
+
+
+def test_a_launch_without_files_opens_the_album_page(qapp, window):
+    """Without files to work on, the album page is the front door."""
+    window.show()
+    qapp.processEvents()
+
+    assert window.album_stack.currentIndex() == 0
+    assert not window.drawer.isVisible()
+    assert len(window.album_page._cards) == 1
+
+
+def test_a_second_launch_in_an_open_window_opens_the_work_area(qapp, window, tmp_path):
+    """A second launch hands its files to the open window, which must leave the album page."""
+    from negpy.desktop.launch import LaunchRequest
+
+    window.show()
+    qapp.processEvents()
+    window.show_albums()
+    qapp.processEvents()
+    assert window.album_stack.currentIndex() == 0
+
+    scan = tmp_path / "captureone3340.raf"
+    scan.write_bytes(b"")
+    window.open_launch_request(LaunchRequest(paths=(str(scan),)))
+    qapp.processEvents()
+
+    assert window.album_stack.currentIndex() == 1
+
+
+def test_the_canvas_carries_a_button_back_to_the_album_page(qapp, window):
+    """The album page is the front door, so the canvas needs a way back."""
+    window.show()
+    qapp.processEvents()
+    window._show_work_area()
+    qapp.processEvents()
+
+    assert window.album_stack.currentIndex() == 1
+    window.canvas.hud.albums_button.click()
+    qapp.processEvents()
+
+    assert window.album_stack.currentIndex() == 0
+
+
+def test_the_panel_has_no_library_tab(qapp, window):
+    """The album page holds the rolls, so the panel does not need a roll list of its own."""
+    assert "library" not in window.right_panel._group_keys
+
+
+def test_the_album_page_offers_the_roll_actions(qapp, window):
+    """A card offers the same actions on its roll that the roll list offered."""
+    from PyQt6.QtWidgets import QMenu
+
+    menu = QMenu(window)
+    window.right_panel.library_tree.add_roll_actions(menu, "missing-roll", "Roll A")
+    labels = [action.text() for action in menu.actions()]
+
+    assert any("Open" in label for label in labels)
+    assert any("Rename" in label for label in labels)
+    assert any("Delete" in label for label in labels)

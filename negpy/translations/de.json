@@ -43,6 +43,7 @@
   "<span style=\"color:{value}\">●</span> {ordinal}  {value1} · {value2}{tick}": "<span style=\"color:{value}\">●</span> {ordinal}  {value1} · {value2}{tick}",
   "A": "A",
   "A <b>preset</b> keeps the settings you choose under a name. Apply it to this frame, the selected frames or the whole roll. Presets are on the star tab, with your favorite sliders.": "Eine <b>Vorgabe</b> behält die Einstellungen, die du wählst, unter einem Namen. Wende sie auf dieses Bild, die ausgewählten Bilder oder die ganze Rolle an. Vorgaben sind auf dem Stern-Tab, bei deinen Favoriten-Reglern.",
+  "A <b>roll</b> is a group of frames, usually one film. <b>Import</b> makes a folder a roll. NegPy never moves or changes your files.": "Eine <b>Rolle</b> ist eine Gruppe von Bildern, meist ein Film. <b>Importieren</b> macht aus einem Ordner eine Rolle. NegPy verschiebt oder ändert Ihre Dateien nie.",
   "A <b>test strip</b> prints the frame as a grid of brightness and contrast steps. Click the one you like.": "Ein <b>Probestreifen</b> zeigt das Bild als Raster aus Helligkeits- und Kontraststufen. Klicke auf die Stufe, die dir gefällt.",
   "A Scanlight or RGB LED light with pure red, green and blue.": "Ein Scanlight oder eine RGB-LED-Lichtquelle mit reinem Rot, Grün und Blau.",
   "A Trichrome triplet has no sensor leak to remove, so the profile is skipped and your choice is kept.": "Ein Trichrome-Triplet hat keine Sensor-Farbvermischung, die entfernt werden müsste. Das Profil wird übersprungen, und deine Auswahl bleibt erhalten.",
@@ -3935,7 +3936,6 @@
   "● {value}": "● {value}",
   "✓ Captured": "✓ Aufgenommen",
   "✓ Frame {frame} captured": "✓ Bild {frame} aufgenommen",
-  "Open the Library tab": "Reiter Bibliothek öffnen",
-  "The Library: Rolls": "Die Bibliothek: Rollen",
-  "A <b>roll</b> is a group of frames, usually one film. <b>+</b> imports a folder as a roll. NegPy never moves or changes your files.": "Eine <b>Rolle</b> ist eine Gruppe von Bildern, meist ein Film. <b>+</b> importiert einen Ordner als Rolle. NegPy verschiebt oder ändert deine Dateien nie."
+  "The Album Page: Rolls": "Albumseite: Rollen",
+  "Open the album page": "Albumseite öffnen"
 }

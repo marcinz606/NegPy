@@ -43,6 +43,7 @@
   "<span style=\"color:{value}\">●</span> {ordinal}  {value1} · {value2}{tick}": "<span style=\"color:{value}\">●</span> {ordinal} {value1} · {value2}{tick}",
   "A": "A",
   "A <b>preset</b> keeps the settings you choose under a name. Apply it to this frame, the selected frames or the whole roll. Presets are on the star tab, with your favorite sliders.": "<b>사전 설정</b>은 고른 설정을 이름을 붙여 보관합니다. 이 프레임, 선택한 프레임 또는 롤 전체에 적용하세요. 사전 설정은 별 탭에 즐겨찾기 슬라이더와 함께 있습니다.",
+  "A <b>roll</b> is a group of frames, usually one film. <b>Import</b> makes a folder a roll. NegPy never moves or changes your files.": "<b>롤</b>은 보통 한 롤의 필름으로 shot한 프레임 그룹입니다. <b>가져오기</b>는 폴더를 롤로 만듭니다. NegPy는 파일을 이동하거나 변경하지 않습니다.",
   "A <b>test strip</b> prints the frame as a grid of brightness and contrast steps. Click the one you like.": "<b>테스트 스트립</b>은 밝기와 대비를 단계별로 바꾼 격자로 프레임을 인화합니다. 마음에 드는 것을 클릭하세요.",
   "A Scanlight or RGB LED light with pure red, green and blue.": "순수한 빨강, 초록, 파랑을 내는 Scanlight나 RGB LED 광원입니다.",
   "A Trichrome triplet has no sensor leak to remove, so the profile is skipped and your choice is kept.": "삼색 트리플릿에는 제거할 센서 누출이 없으므로 프로필을 건너뛰고 선택은 유지합니다.",
@@ -3935,7 +3936,6 @@
   "● {value}": "● {value}",
   "✓ Captured": "✓ 캡처됨",
   "✓ Frame {frame} captured": "✓ 프레임 {frame} 캡처됨",
-  "Open the Library tab": "라이브러리 탭 열기",
-  "The Library: Rolls": "라이브러리: 롤",
-  "A <b>roll</b> is a group of frames, usually one film. <b>+</b> imports a folder as a roll. NegPy never moves or changes your files.": "<b>롤</b>은 프레임 묶음으로, 보통 필름 한 롤입니다. <b>+</b>로 폴더를 롤로 가져옵니다. NegPy는 파일을 옮기거나 바꾸지 않습니다."
+  "The Album Page: Rolls": "앨범 페이지: 롤",
+  "Open the album page": "앨범 페이지 열기"
 }

@@ -43,6 +43,7 @@
   "<span style=\"color:{value}\">●</span> {ordinal}  {value1} · {value2}{tick}": "<span style=\"color:{value}\">●</span> {ordinal}  {value1} · {value2}{tick}",
   "A": "A",
   "A <b>preset</b> keeps the settings you choose under a name. Apply it to this frame, the selected frames or the whole roll. Presets are on the star tab, with your favorite sliders.": "Una <b>preimpostazione</b> conserva sotto un nome le impostazioni che scegli. Applicala a questo fotogramma, ai fotogrammi selezionati o all'intero rullino. Le preimpostazioni sono nella scheda con la stella, insieme ai tuoi cursori preferiti.",
+  "A <b>roll</b> is a group of frames, usually one film. <b>Import</b> makes a folder a roll. NegPy never moves or changes your files.": "Un <b>rullino</b> è un gruppo di fotogrammi, di solito un film. <b>Importa</b> trasforma una cartella in un rullino. NegPy non sposta né modifica mai i tuoi file.",
   "A <b>test strip</b> prints the frame as a grid of brightness and contrast steps. Click the one you like.": "Una <b>striscia di prova</b> stampa il fotogramma come una griglia di passaggi di luminosità e contrasto. Fai clic su quello che preferisci.",
   "A Scanlight or RGB LED light with pure red, green and blue.": "Uno Scanlight o una luce LED RGB con rosso, verde e blu puri.",
   "A Trichrome triplet has no sensor leak to remove, so the profile is skipped and your choice is kept.": "Una terna tricromica non ha dispersione del sensore da rimuovere, quindi il profilo viene saltato e la tua scelta viene mantenuta.",
@@ -3935,7 +3936,6 @@
   "● {value}": "● {value}",
   "✓ Captured": "✓ Acquisito",
   "✓ Frame {frame} captured": "✓ Fotogramma {frame} acquisito",
-  "Open the Library tab": "Apri la scheda Libreria",
-  "The Library: Rolls": "La Libreria: rullini",
-  "A <b>roll</b> is a group of frames, usually one film. <b>+</b> imports a folder as a roll. NegPy never moves or changes your files.": "Un <b>rullino</b> è un gruppo di fotogrammi, di solito una pellicola. <b>+</b> importa una cartella come rullino. NegPy non sposta né modifica mai i tuoi file."
+  "The Album Page: Rolls": "Pagina album: rulli",
+  "Open the album page": "Apri la pagina album"
 }

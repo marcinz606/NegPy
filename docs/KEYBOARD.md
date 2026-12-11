@@ -22,7 +22,7 @@ Actions with no default key are not listed; every one of them can still be bound
 | `Right` | Next file |
 | `Home` | First file |
 | `End` | Last file |
-| `Ctrl + L` | Open the Library tab |
+| `Ctrl + L` | Open the album page |
 | `Ctrl + K` | Find a control, card or action |
 | `Ctrl + F` | Focus the Film Strip search box |
 | `Ctrl + Shift + F` | Search the whole library and load the matches |

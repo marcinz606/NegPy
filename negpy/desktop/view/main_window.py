@@ -5,7 +5,7 @@ from typing import Optional
 
 import numpy as np
 from PIL import Image
-from PyQt6.QtCore import QByteArray, Qt, QEvent, QTimer, pyqtSignal
+from PyQt6.QtCore import QByteArray, QPoint, Qt, QEvent, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
@@ -256,6 +256,8 @@ class MainWindow(QMainWindow):
             self.showNormal()
         self.raise_()
         self.activateWindow()
+        # The album page covers the canvas, so the files the launch names need the work area.
+        self._show_work_area()
         self.controller.open_launch_request(list(request.paths), request.recipe)
 
     def _on_launch_export_done(self, started_app: bool) -> None:
@@ -274,6 +276,8 @@ class MainWindow(QMainWindow):
         if self._launch_request is not None:
             request, self._launch_request = self._launch_request, None
             self.file_browser.restore_hot_folder(False)
+            # The launch names the files to work on, so the work area is the front door here.
+            self._show_work_area()
             self.controller.open_launch_request(list(request.paths), request.recipe)
             self._schedule_onboarding()
             return
@@ -466,11 +470,9 @@ class MainWindow(QMainWindow):
         self.right_panel.show_tab_by_key("scan")
 
     def show_library(self, ask_if_unset: bool = True) -> None:
-        """Open the Library tab, offering an import when there is no roll yet."""
-        if not self.drawer.isVisible():
-            self.toggle_controls_dock()
-        self.right_panel.show_tab_by_key("library")
-        # After the tab: a first import shows the Roll tab.
+        """Open the album page, offering an import when there is no roll yet."""
+        self.show_albums()
+        # After the page: a first import shows the Roll tab.
         if ask_if_unset and not self.controller.has_rolls():
             self.right_panel.library_tree.prompt_import_folder()
 
@@ -510,6 +512,26 @@ class MainWindow(QMainWindow):
 
     def _on_album_cover_ready(self, roll_id: str, path: str, image) -> None:
         self.album_page.set_cover_image(roll_id, path, image)
+
+    def _import_subfolders(self) -> None:
+        """Import a parent of scan folders as one roll per subfolder."""
+        if self.right_panel.library_tree.prompt_import_subfolders():
+            self.refresh_albums()
+
+    def _refresh_albums(self) -> None:
+        """Find new rolls in the imported folders, then redraw the cards."""
+        self.right_panel.library_tree.refresh()
+        self.refresh_albums()
+
+    def _show_album_roll_menu(self, roll_id: str, pos: QPoint) -> None:
+        """The actions on one album card, the same ones the roll list offers."""
+        from PyQt6.QtWidgets import QMenu
+
+        summary = next((s for s in self.controller.album_summaries() if s.roll_id == roll_id), None)
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        self.right_panel.library_tree.add_roll_actions(menu, roll_id, summary.name if summary else "")
+        menu.exec(pos)
 
     def _on_album_open(self, roll_id: str) -> None:
         """Open an album in the Light Table."""
@@ -764,6 +786,12 @@ class MainWindow(QMainWindow):
         self._sync_frames_per_row()
         browser.library_requested.connect(self.show_library)
         library = self.right_panel.library_tree
+        # The album page manages the rolls: it imports them, refreshes them and offers the
+        # actions on each one.
+        self.album_page.import_subfolders_requested.connect(self._import_subfolders)
+        self.album_page.refresh_requested.connect(self._refresh_albums)
+        self.album_page.discovery_filters_requested.connect(library.edit_discovery_filters)
+        self.album_page.roll_menu_requested.connect(self._show_album_roll_menu)
         # An imported, renamed or deleted roll leaves the cached search walk describing a library
         # that no longer exists.
         library.rolls_changed.connect(self.controller.invalidate_library_walk)
@@ -873,6 +901,7 @@ class MainWindow(QMainWindow):
         self.controller.status_message_requested.connect(self.canvas.hud.showMessage)
         self.controller.session.batch_recorded.connect(self.canvas.hud.offer_undo)
         self.canvas.hud.undo_requested.connect(self.controller.undo_last_batch)
+        self.canvas.hud.albums_requested.connect(self.show_albums)
         self.controller.status_progress_requested.connect(self.canvas.hud.set_progress)
         # Parented to the window, so Qt drops the app-wide filter when the window goes.
         self.shortcut_hints = ShortcutHints(

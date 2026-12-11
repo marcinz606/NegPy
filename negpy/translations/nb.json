@@ -43,6 +43,7 @@
   "<span style=\"color:{value}\">●</span> {ordinal}  {value1} · {value2}{tick}": "<span style=\"color:{value}\">●</span> {ordinal}  {value1} · {value2}{tick}",
   "A": "A",
   "A <b>preset</b> keeps the settings you choose under a name. Apply it to this frame, the selected frames or the whole roll. Presets are on the star tab, with your favorite sliders.": "En <b>forhåndsinnstilling</b> beholder innstillingene du velger under et navn. Bruk den på dette bildet, de valgte bildene eller hele rullen. Forhåndsinnstillinger ligger på stjernefanen, sammen med favorittglidebryterne dine.",
+  "A <b>roll</b> is a group of frames, usually one film. <b>Import</b> makes a folder a roll. NegPy never moves or changes your files.": "En <b>rull</b> er en gruppe bilder, vanligvis én film. <b>Importer</b> gjør en mappe til en rull. NegPy flytter eller endrer aldri filene dine.",
   "A <b>test strip</b> prints the frame as a grid of brightness and contrast steps. Click the one you like.": "En <b>prøvestripe</b> kopierer bildet som et rutenett av trinn i lyshet og kontrast. Klikk på det du liker.",
   "A Scanlight or RGB LED light with pure red, green and blue.": "Et Scanlight- eller RGB-LED-lys med rent rødt, grønt og blått.",
   "A Trichrome triplet has no sensor leak to remove, so the profile is skipped and your choice is kept.": "En Trichrome-triplett har ingen sensorlekkasje å fjerne, så profilen hoppes over og valget ditt beholdes.",
@@ -3935,7 +3936,6 @@
   "● {value}": "● {value}",
   "✓ Captured": "✓ Tatt opp",
   "✓ Frame {frame} captured": "✓ Bilde {frame} tatt opp",
-  "Open the Library tab": "Åpne fanen Bibliotek",
-  "The Library: Rolls": "Biblioteket: ruller",
-  "A <b>roll</b> is a group of frames, usually one film. <b>+</b> imports a folder as a roll. NegPy never moves or changes your files.": "En <b>rull</b> er en gruppe bilder, vanligvis én film. <b>+</b> importerer en mappe som en rull. NegPy flytter eller endrer aldri filene dine."
+  "The Album Page: Rolls": "Albumside: ruller",
+  "Open the album page": "Åpne albumside"
 }

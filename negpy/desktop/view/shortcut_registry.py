@@ -276,7 +276,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "vignette_size_inc": ShortcutEntry("Alt+S", tr("Vignette size up"), tr("Finishing")),
     "border_size_dec": ShortcutEntry("Alt+Shift+D", tr("Border width down"), tr("Finishing")),
     "border_size_inc": ShortcutEntry("Alt+D", tr("Border width up"), tr("Finishing")),
-    "show_library": ShortcutEntry("Ctrl+L", tr("Open the Library tab"), tr("Navigation")),
+    "show_library": ShortcutEntry("Ctrl+L", tr("Open the album page"), tr("Navigation")),
     "show_albums": ShortcutEntry("", tr("Back to the album page"), tr("Navigation")),
     "command_palette": ShortcutEntry("Ctrl+K", tr("Find a control, card or action"), tr("Navigation")),
     "focus_search": ShortcutEntry("Ctrl+F", tr("Focus the Film Strip search box"), tr("Navigation")),
