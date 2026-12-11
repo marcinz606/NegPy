@@ -60,14 +60,33 @@ pub struct Activity {
 /// `_textured_cells(lum)` of an HxW luma plane: the cells of the voting sectors in row order,
 /// or every cell when fewer than `min_fraction` of the sectors vote.
 pub fn textured_cells(lum: Vec<f32>, h: usize, w: usize, a: Activity) -> Vec<f32> {
+    textured_cells_masked(&lum, h, w, a, None)
+}
+
+/// `_textured_cells(lum)` of an HxW luma plane, reading only the cells the mask holds.
+///
+/// The mask is the metering region the AI found. A block belongs to the region when the
+/// mask covers more than half of it, and a block outside the region never reaches the
+/// reading. A sector votes on the blocks the region holds, so a region that covers part
+/// of a sector still measures that part. `None` reads every cell, as the unmasked path
+/// does.
+pub fn textured_cells_masked(
+    lum: &[f32],
+    h: usize,
+    w: usize,
+    a: Activity,
+    mask: Option<&[u8]>,
+) -> Vec<f32> {
     let b = a.block;
     let (hs, ws) = ((h / (2 * b)) * 2 * b, (w / (2 * b)) * 2 * b);
     if hs == 0 || ws == 0 {
-        return lum;
+        return lum.to_vec();
     }
     let (bh, bw) = (hs / b, ws / b);
     // NumPy's block mean: each row of the block summed pairwise, the rows added in order.
     let mut means = vec![0f32; bh * bw];
+    // The blocks the region holds.
+    let mut held = vec![true; bh * bw];
     for (i, m) in means.iter_mut().enumerate() {
         let (by, bx) = (i / bw, i % bw);
         let mut sum = 0f32;
@@ -75,6 +94,17 @@ pub fn textured_cells(lum: Vec<f32>, h: usize, w: usize, a: Activity) -> Vec<f32
             sum += pairwise_sum_f32(&lum[y * w + bx * b..y * w + (bx + 1) * b]);
         }
         *m = sum / (b * b) as f32;
+        if let Some(mask) = mask {
+            let mut inside = 0usize;
+            for y in by * b..(by + 1) * b {
+                for x in bx * b..(bx + 1) * b {
+                    if mask.get(y * w + x).copied().unwrap_or(0) != 0 {
+                        inside += 1;
+                    }
+                }
+            }
+            held[i] = inside * 2 > b * b;
+        }
     }
     let (sh, sw) = (bh / 2, bw / 2);
     let active: Vec<bool> = (0..sh * sw)
@@ -96,13 +126,14 @@ pub fn textured_cells(lum: Vec<f32>, h: usize, w: usize, a: Activity) -> Vec<f32
         .collect();
     let voting = active.iter().filter(|&&v| v).count();
     if (voting as f64 / active.len() as f64) < a.min_fraction {
-        return lum;
+        return lum.to_vec();
     }
     let mut out = Vec::with_capacity(voting * 4 * b * b);
     for y in 0..hs {
-        let sy = y / (2 * b);
+        let by = y / b;
         for x in 0..ws {
-            if active[sy * sw + x / (2 * b)] {
+            let bx = x / b;
+            if held[by * bw + bx] && active[(by / 2) * sw + (bx / 2)] {
                 out.push(lum[y * w + x]);
             }
         }
@@ -332,4 +363,32 @@ pub fn neutral_axis(
         highlight: highlight.map(|h| h.refs),
         confidence: (tight * size_term * agree * single).clamp(0.0, 1.0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gate() -> Activity {
+        Activity {
+            block: 1,
+            gate: 0.01,
+            min_fraction: 0.0,
+        }
+    }
+
+    #[test]
+    fn 掩膜外的格子不计入() {
+        let lum = vec![0.0, 1.0, 2.0, 3.0];
+        let mask = vec![1u8, 0, 0, 0];
+        let cells = textured_cells_masked(&lum, 2, 2, gate(), Some(&mask));
+        assert_eq!(cells, vec![0.0]);
+    }
+
+    #[test]
+    fn 没有掩膜时读全部格子() {
+        let lum = vec![0.0, 1.0, 2.0, 3.0];
+        let cells = textured_cells_masked(&lum, 2, 2, gate(), None);
+        assert_eq!(cells.len(), 4);
+    }
 }

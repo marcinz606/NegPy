@@ -52,6 +52,13 @@ from negpy.services.rendering.base_read import base_log_for
 logger = get_logger(__name__)
 
 
+def _ai_mask_key(context: PipelineContext) -> str:
+    """The AI metering region's identity, for the cache key of the measurement it takes part in."""
+    from negpy.services.ai.metering import mask_fingerprint
+
+    return mask_fingerprint(context.metrics.get("ai_metering_mask"))
+
+
 def base_processor(settings: WorkspaceConfig) -> Any:
     """The base stage's normalization: the negative's measured stretch, or a slide's fixed window."""
     if render_path(settings.process) is RenderPath.PRINT:
@@ -228,6 +235,11 @@ class DarkroomEngine:
             settings.process.auto_film_base_dmin,
             settings.process.meter_inset_percent,
             settings.process.base_inset_px,
+            # The AI region changes what the meters read, so a measurement taken with
+            # one region must not be handed to a render that reads another.
+            settings.process.ai_metering_region,
+            settings.process.ai_metering_expand,
+            _ai_mask_key(context),
             settings.process.luma_range_clip,
             settings.process.color_range_clip,
             settings.process.use_luma_average,

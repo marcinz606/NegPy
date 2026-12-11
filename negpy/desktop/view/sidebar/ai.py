@@ -1,5 +1,6 @@
 """The AI Recognition card: the switch that recognizes every frame, the button that
-recognizes one frame, the eye that shows or hides the outlines, and what was found.
+recognizes one frame, the eye that shows or hides the outlines, what was found, and
+the region the meters read.
 """
 
 from PyQt6.QtWidgets import QHBoxLayout
@@ -7,7 +8,9 @@ from PyQt6.QtWidgets import QHBoxLayout
 from negpy.kernel.system.i18n import tr
 
 from negpy.desktop.view.sidebar.base import BaseSidebar
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, hint_label
+from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, hint_label, set_hint_kind, wrap_tooltip
+from negpy.desktop.view.widgets.fold import group_fold
+from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 
 # Why the analysis could not run, as the panel says it.
 _REASONS = {
@@ -19,6 +22,11 @@ _REASONS = {
 
 class AiSidebar(BaseSidebar):
     """Recognizes frames, and shows what it found."""
+
+    def block_signals(self, blocked: bool) -> None:
+        """Hold the panel's own signals, so reading the settings back is not an edit."""
+        for widget in (self.enabled_action, self.outline_action, self.metering_action, self.expand_slider):
+            widget.blockSignals(blocked)
 
     def _init_ui(self) -> None:
         self.enabled_action = self._labeled_toggle(
@@ -42,12 +50,36 @@ class AiSidebar(BaseSidebar):
         row = QHBoxLayout()
         row.addWidget(self.analyze_action)
         row.addWidget(self.outline_action)
+        self.metering_action = self._labeled_toggle(
+            "fa5s.magic",
+            tr("AI Metering Region"),
+            False,
+            tr("Measure the area around the subject the AI found, instead of the whole picture."),
+        )
+        self.expand_slider = CompactSlider(
+            tr("Metering Region Spread"),
+            0.0,
+            50.0,
+            0.0,
+            value=0.0,
+            step=1.0,
+            precision=0,
+            unit="%",
+        )
+        self.expand_slider.setToolTip(wrap_tooltip(tr("How far the metering region reaches out from the subject")))
+        # The spread folds under the switch that owns it.
+        self.expand_row, self.expand_fold = group_fold("ai_metering_expand", tr("Metering Region Spread"), self.expand_slider)
+        self.metering_hint = hint_label("")
         self.subject_label = hint_label("")
         self.face_label = hint_label("")
         self.scene_label = hint_label("")
         self.status_label = hint_label("")
         self.layout.addWidget(self.enabled_action)
         self.layout.addLayout(row)
+        self.layout.addWidget(self.metering_action)
+        # The hint and the spread belong to the switch above them, so a rail ties the
+        # three together and the user reads them as one answer.
+        self.layout.addWidget(SliderGroup(self.metering_hint, self.expand_row, self.expand_fold))
         self.layout.addWidget(self.subject_label)
         self.layout.addWidget(self.face_label)
         self.layout.addWidget(self.scene_label)
@@ -57,6 +89,9 @@ class AiSidebar(BaseSidebar):
         self.enabled_action.toggled.connect(self._on_enabled_toggled)
         self.analyze_action.clicked.connect(self.controller.analyze_frame)
         self.outline_action.toggled.connect(self._on_outline_toggled)
+        self.metering_action.toggled.connect(self._on_metering_toggled)
+        self.expand_slider.valueChanged.connect(lambda v: self._on_expand_changed(v, persist=False))
+        self.expand_slider.valueCommitted.connect(lambda v: self._on_expand_changed(v, persist=True))
 
     def _on_enabled_toggled(self, checked: bool) -> None:
         self.controller.set_ai_recognition(checked)
@@ -65,12 +100,44 @@ class AiSidebar(BaseSidebar):
         self.state.ai_outlines_visible = checked
         self.controller.image_updated.emit()
 
+    def _on_metering_toggled(self, checked: bool) -> None:
+        """The metering region reads the subject instead of the whole picture."""
+        self.controller.set_roll_default(
+            "process",
+            persist=True,
+            readback_metrics=True,
+            ai_metering_region=bool(checked),
+        )
+        self.controller.refresh_ai_metering_mask()
+        self.sync_ui()
+
+    def _on_expand_changed(self, value: float, persist: bool) -> None:
+        """The region grows past the subject by this share of the picture's short edge."""
+        self.controller.set_roll_default(
+            "process",
+            persist=persist,
+            readback_metrics=persist,
+            ai_metering_expand=float(value),
+        )
+        self.controller.refresh_ai_metering_mask()
+        self.sync_ui()
+
     def sync_ui(self) -> None:
         analysis = self.state.ai_analysis
-        self.enabled_action.setChecked(self.state.ai_recognition_enabled)
-        self.outline_action.setChecked(self.state.ai_outlines_visible)
-        self.analyze_action.setEnabled(not self.state.ai_analysis_running)
-        self.analyze_action.setText(tr("Recognizing…") if self.state.ai_analysis_running else tr("Manual AI Recognition"))
+        # The panel reads the settings, so setting them back must not read as an edit.
+        self.block_signals(True)
+        try:
+            self.enabled_action.setChecked(self.state.ai_recognition_enabled)
+            self.outline_action.setChecked(self.state.ai_outlines_visible)
+            proc = self.state.config.process
+            self.metering_action.setChecked(proc.ai_metering_region)
+            self.expand_slider.setValue(proc.ai_metering_expand)
+            self.expand_slider.setEnabled(proc.ai_metering_region)
+            self._sync_metering_hint(proc, analysis)
+            self.analyze_action.setEnabled(not self.state.ai_analysis_running)
+            self.analyze_action.setText(tr("Recognizing…") if self.state.ai_analysis_running else tr("Manual AI Recognition"))
+        finally:
+            self.block_signals(False)
         if analysis is None:
             self.subject_label.setText("")
             self.face_label.setText("")
@@ -119,3 +186,16 @@ class AiSidebar(BaseSidebar):
         if not clip_model_ready():
             return tr("Download the CLIP model in Preferences to recognize the scene.")
         return ""
+
+    def _sync_metering_hint(self, proc, analysis) -> None:
+        """What the metering region does right now, as the panel says it."""
+        if not proc.ai_metering_region:
+            self.metering_hint.setText(tr("Off: the whole picture is measured."))
+            set_hint_kind(self.metering_hint, "muted")
+            return
+        if self.state.ai_metering_mask is None:
+            self.metering_hint.setText(tr("Not found: the whole picture is measured."))
+            set_hint_kind(self.metering_hint, "warning")
+            return
+        self.metering_hint.setText(tr("The area around the subject is measured."))
+        set_hint_kind(self.metering_hint, "success")

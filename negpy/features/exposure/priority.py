@@ -49,8 +49,11 @@ def resolve_metering_choice(
 
     The order is: the hand-drawn region, then the recognized window when its switch is on,
     then the detected picture box, then the whole frame. A hand-drawn region outranks the
-    automatic answer: the user drew it, so it is the one they meant. The crop ROI is not
+    automatic answers: the user drew it, so it is the one they meant. The crop ROI is not
     here: it is the caller's, and it sits under the hand-drawn region.
+
+    The AI region is not here either: it is a mask, and the meters read the part of it
+    that falls inside the region this returns.
     """
     if analysis_rect is not None:
         return MeteringChoice(analysis_rect, SOURCE_MANUAL)

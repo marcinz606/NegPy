@@ -242,6 +242,9 @@ class AppState:
     # Every frame's answer, file hash -> (the picture it was read from, the analysis). A frame
     # opened later shows its own answer without a second inference.
     ai_analyses: Dict[str, Any] = field(default_factory=dict)
+    # The metering region the AI analysis found, in the analyzed picture's pixels. The
+    # meters read it when the AI Metering Region switch is on.
+    ai_metering_mask: Optional[Any] = None
 
     # High Quality / Full Resoluiton Preview Toggle
     hq_preview: bool = False

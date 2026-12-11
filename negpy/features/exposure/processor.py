@@ -31,6 +31,7 @@ from negpy.features.exposure.papers import effective_paper_profile, resolve_flat
 from negpy.features.exposure.placement import limited_mask_params
 from negpy.features.exposure.normalization import (
     LogNegativeBounds,
+    _crop_mask,
     analyze_log_exposure_bounds_from_log,
     blend_neutral_axis,
     density_above_base,
@@ -78,6 +79,9 @@ class NormalizationProcessor:
         recognized = context.metrics.get("recognized_regions")
         recognized_metering = recognized.metering if recognized is not None else None
         recognized_base_log = recognized.base_log if recognized is not None else None
+        # The metering region the AI analysis found. It holds the subject and the faces,
+        # grown outwards.
+        ai_mask = context.metrics.get("ai_metering_mask")
         # Shared prefilter, once for all five meters, with the ROI and buffer applied here. A
         # freehand analysis_rect overrides the crop ROI and centered buffer for the metered region.
         an_roi, an_buffer = resolve_analysis_region(
@@ -89,7 +93,16 @@ class NormalizationProcessor:
             recognized_metering,
             self.config.auto_metering,
         )
-        region = (self.config.analysis_rect, self.config.meter_rect, recognized_metering if self.config.auto_metering else None)
+        # The AI region stays inside the region the meters read: it never reaches past the
+        # hand-drawn one or the recognized window.
+        if ai_mask is not None:
+            ai_mask = _crop_mask(ai_mask, an_roi, an_buffer)
+        region = (
+            self.config.analysis_rect,
+            self.config.meter_rect,
+            recognized_metering if self.config.auto_metering else None,
+            ai_mask is not None,
+        )
         prefiltered = prefilter_log_grid(image, an_roi, an_buffer)
         context.metrics["scan_clip_fractions"] = measure_clip_fractions(image, an_roi, an_buffer)
 
@@ -129,6 +142,7 @@ class NormalizationProcessor:
                 0.0,
                 percentile_clip=self.config.luma_range_clip,
                 color_clip=self.config.color_range_clip,
+                mask=ai_mask,
             )
             context.metrics["log_bounds"] = analyzed
             context.metrics["log_bounds_buffer_val"] = self.config.analysis_buffer
@@ -178,10 +192,10 @@ class NormalizationProcessor:
         # normalized with. Stored unconditionally, since the block grid is cheap.
         # PhotometricProcessor uses it only when auto_exposure is on.
         anchor_bounds = luma_source_bounds(self.config, base_bounds)
-        context.metrics["metered_anchor"] = measure_anchor_from_log(prefiltered, anchor_bounds, None, 0.0)
-        context.metrics["textural_range"] = measure_textural_range_from_log(prefiltered, None, 0.0)
-        context.metrics["shadow_point"] = measure_shadow_point_from_log(prefiltered, anchor_bounds, None, 0.0)
-        context.metrics["highlight_point"] = measure_highlight_point_from_log(prefiltered, anchor_bounds, None, 0.0)
+        context.metrics["metered_anchor"] = measure_anchor_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask)
+        context.metrics["textural_range"] = measure_textural_range_from_log(prefiltered, None, 0.0, mask=ai_mask)
+        context.metrics["shadow_point"] = measure_shadow_point_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask)
+        context.metrics["highlight_point"] = measure_highlight_point_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask)
 
         context.metrics["final_bounds"] = bounds
         context.metrics["pre_trim_bounds"] = pre_trim_bounds

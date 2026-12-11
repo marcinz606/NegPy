@@ -4,7 +4,14 @@ answer wins when there is one, the automatic one when there is not."""
 import numpy as np
 
 from negpy.domain.interfaces import PipelineContext
-from negpy.features.exposure.normalization import resolve_analysis_region
+from negpy.features.exposure.normalization import (
+    _crop_mask,
+    analyze_log_exposure_bounds_from_log,
+    measure_anchor_from_log,
+    measure_textural_range_from_log,
+    prefilter_log_grid,
+    resolve_analysis_region,
+)
 from negpy.features.exposure.priority import (
     DMIN_AUTO,
     DMIN_FALLBACK,
@@ -190,3 +197,78 @@ def test_the_tiled_gpu_path_receives_the_recognition(monkeypatch):
     monkeypatch.setattr(engine, "_process_tiled", process_tiled)
     engine.process(_negative(), WorkspaceConfig(), recognized_regions=recognized)
     assert captured["recognized_regions"] is recognized
+
+
+def test_the_ai_region_never_replaces_the_recognized_window() -> None:
+    """The AI region is a mask inside the region the meters read, not a region of its own."""
+    choice = resolve_metering_choice(None, None, (0.6, 0.6, 0.8, 0.8), True)
+    assert choice.source == SOURCE_AUTO
+    assert choice.rect == (0.6, 0.6, 0.8, 0.8)
+
+
+def test_the_ai_region_never_replaces_the_hand_drawn_one() -> None:
+    """The user drew it, so the region the meters read stays theirs."""
+    choice = resolve_metering_choice((0.1, 0.1, 0.2, 0.2), None, (0.6, 0.6, 0.8, 0.8), True)
+    assert choice.source == SOURCE_MANUAL
+    assert choice.rect == (0.1, 0.1, 0.2, 0.2)
+
+
+def _grid(mask: np.ndarray | None = None) -> np.ndarray:
+    """A block-median grid of a synthetic negative."""
+    rng = np.random.default_rng(7)
+    image = rng.random((256, 256, 3), dtype=np.float32) * 0.6 + 0.2
+    return prefilter_log_grid(image, None, 0.0)
+
+
+def test_the_ai_region_does_not_reach_past_the_hand_drawn_one() -> None:
+    """The region stops at the box the user drew, so the meters read nothing outside it."""
+    image = np.zeros((200, 200, 3), dtype=np.float32)
+    image[:, :100] = 0.2
+    image[:, 100:] = 0.9
+    rng = np.random.default_rng(7)
+    image += rng.random((200, 200, 3), dtype=np.float32) * 0.01
+
+    mask = np.ones((200, 200), dtype=np.uint8)
+    roi = (0, 200, 0, 100)
+
+    cropped = _crop_mask(mask, roi, 0.0)
+    inside = measure_textural_range_from_log(prefilter_log_grid(image, roi, 0.0), None, 0.0, mask=cropped)
+    whole = measure_textural_range_from_log(prefilter_log_grid(image, None, 0.0), None, 0.0)
+    assert inside != whole, "the region outside the box must not be read"
+
+
+def test_the_masked_reading_differs_from_the_whole_frame() -> None:
+    """The region decides what the meters read, so it changes the reading."""
+    grid = _grid()
+    mask = np.zeros(grid.shape[:2], dtype=np.uint8)
+    mask[20:60, 20:60] = 1
+    whole = measure_textural_range_from_log(grid, None, 0.0)
+    region = measure_textural_range_from_log(grid, None, 0.0, mask=mask)
+    assert whole != region, "the region must change the reading"
+
+
+def test_the_reading_without_a_mask_is_the_whole_frame() -> None:
+    """No region means the frame reads as it did before."""
+    grid = _grid()
+    mask = np.zeros(grid.shape[:2], dtype=np.uint8)
+    mask[20:60, 20:60] = 1
+    assert measure_textural_range_from_log(grid, None, 0.0) == measure_textural_range_from_log(grid, None, 0.0, mask=None)
+
+
+def test_the_bounds_read_the_region_alone() -> None:
+    """The bounds come from the region's cells, so they differ from the whole frame."""
+    grid = _grid()
+    mask = np.zeros(grid.shape[:2], dtype=np.uint8)
+    mask[20:60, 20:60] = 1
+    whole = analyze_log_exposure_bounds_from_log(grid, None, 0.0)
+    region = analyze_log_exposure_bounds_from_log(grid, None, 0.0, mask=mask)
+    assert whole.floors != region.floors or whole.ceils != region.ceils
+
+
+def test_the_anchor_reads_the_region_alone() -> None:
+    """The anchor moves with the region."""
+    grid = _grid()
+    bounds = analyze_log_exposure_bounds_from_log(grid, None, 0.0)
+    mask = np.zeros(grid.shape[:2], dtype=np.uint8)
+    mask[20:60, 20:60] = 1
+    assert measure_anchor_from_log(grid, bounds, None, 0.0) != measure_anchor_from_log(grid, bounds, None, 0.0, mask=mask)

@@ -141,6 +141,9 @@ class RenderTask:
     # The roll's clear film base set with the Film Base tool, per-channel log10 transmittance;
     # None lets the rebate reader stand in.
     film_base: Optional[tuple] = None
+    # The metering region the AI analysis found, as a mask over the picture the meters
+    # read. None leaves the meters on the region they read without it.
+    ai_metering_mask: Optional[np.ndarray] = None
 
 
 @dataclass(frozen=True)
@@ -481,6 +484,7 @@ class RenderWorker(QObject):
                         gain_slices=task.gain_slices,
                         source_orientation=task.source_orientation,
                         film_base=task.film_base,
+                        ai_metering_mask=task.ai_metering_mask,
                     )
 
                 # CPU renders have no in-shader histogram; bin the float output here.

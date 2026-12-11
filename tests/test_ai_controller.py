@@ -5,6 +5,7 @@ analysis the panel shows.
 import gc
 import sys
 import time
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -228,6 +229,127 @@ def test_the_outline_is_drawn_on_the_canvas() -> None:
     assert painted > 0, "the outline must reach the canvas"
 
 
+def test_the_metering_region_is_drawn_on_the_canvas() -> None:
+    """The region the meters read reaches the canvas as a marked area."""
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtGui import QImage, QPainter
+
+    from negpy.desktop.view.canvas.ai_overlay import draw_metering_region
+
+    mask = np.zeros((100, 100), dtype=np.uint8)
+    mask[30:70, 30:70] = 1
+
+    image = QImage(100, 100, QImage.Format.Format_RGB888)
+    image.fill(0)
+    painter = QPainter(image)
+    draw_metering_region(painter, mask, lambda nx, ny: QPointF(nx * 100.0, ny * 100.0))
+    painter.end()
+
+    painted = sum(1 for y in range(image.height()) for x in range(image.width()) if image.pixelColor(x, y).value() > 0)
+    assert painted > 0, "the region must reach the canvas"
+    assert image.pixelColor(50, 50).value() > 0, "the middle of the region is marked"
+    assert image.pixelColor(5, 5).value() == 0, "the picture outside the region is not"
+
+
+def test_the_analysis_builds_the_metering_region() -> None:
+    """The analysis found a subject, so the region that measures the frame exists."""
+    controller = _controller()
+    try:
+        from negpy.services.ai.analysis import FrameAnalysis
+        from negpy.services.ai.subject import DetectedObject
+
+        subject = DetectedObject(
+            class_name="person",
+            confidence=0.9,
+            bounds=(30.0, 30.0, 40.0, 40.0),
+            outer=np.array([[30.0, 30.0], [70.0, 30.0], [70.0, 70.0], [30.0, 70.0]]),
+            holes=[],
+            coverage=0.16,
+            frame_size=(100, 100),
+        )
+        controller.state.ai_analysis = FrameAnalysis(objects=[subject], subject=[subject])
+
+        mask = controller.ai_metering_mask_for(controller.state.ai_analysis)
+
+        assert mask is not None, "a subject gives the region"
+        assert mask.shape == (100, 100)
+        assert mask[50, 50] != 0, "the middle of the subject belongs to the region"
+        assert mask[5, 5] == 0
+    finally:
+        _stop(controller)
+
+
+def test_the_frame_is_measured_whole_without_a_subject() -> None:
+    """No subject means no region, so the frame keeps the reading it had."""
+    controller = _controller()
+    try:
+        from negpy.services.ai.analysis import FrameAnalysis
+
+        controller.state.ai_analysis = FrameAnalysis()
+        assert controller.ai_metering_mask_for(controller.state.ai_analysis) is None
+    finally:
+        _stop(controller)
+
+
+def test_the_spread_reaches_out_by_its_percent_of_the_short_edge() -> None:
+    """The slider's percent is a share of the picture's short edge, not a pixel count."""
+    controller = _controller()
+    try:
+        from negpy.services.ai.analysis import FrameAnalysis
+        from negpy.services.ai.subject import DetectedObject
+
+        subject = DetectedObject(
+            class_name="person",
+            confidence=0.9,
+            bounds=(30.0, 30.0, 40.0, 40.0),
+            outer=np.array([[30.0, 30.0], [70.0, 30.0], [70.0, 70.0], [30.0, 70.0]]),
+            holes=[],
+            coverage=0.16,
+            frame_size=(100, 100),
+        )
+        controller.state.ai_analysis = FrameAnalysis(objects=[subject], subject=[subject])
+        proc = replace(controller.state.config.process, ai_metering_expand=20.0)
+        controller.state.config = replace(controller.state.config, process=proc)
+
+        mask = controller.ai_metering_mask_for(controller.state.ai_analysis)
+
+        assert mask is not None
+        # 20% of the 100 pixel short edge is 20 pixels, so the region reaches row 10.
+        assert mask[15, 50] != 0, "the region reaches 20 pixels past the subject"
+        assert mask[5, 50] == 0, "the region does not swallow the whole picture"
+    finally:
+        _stop(controller)
+
+
+def test_a_region_drawn_by_hand_outranks_the_ai_one() -> None:
+    """The user drew it, so the meters read their region."""
+    controller = _controller()
+    try:
+        from dataclasses import replace
+
+        proc = replace(controller.state.config.process, analysis_rect=(0.1, 0.1, 0.2, 0.2))
+        controller.state.config = replace(controller.state.config, process=proc)
+        controller.state.ai_metering_mask = np.ones((10, 10), dtype=np.uint8)
+        assert controller._render_ai_mask() is None
+    finally:
+        _stop(controller)
+
+
+def test_the_ai_region_measures_when_its_switch_is_on() -> None:
+    """The switch on and no region drawn, so the AI's region measures."""
+    controller = _controller()
+    try:
+        from dataclasses import replace
+
+        proc = replace(controller.state.config.process, ai_metering_region=True)
+        controller.state.config = replace(controller.state.config, process=proc)
+        mask = np.ones((10, 10), dtype=np.uint8)
+        controller.state.ai_metering_mask = mask
+        assert controller._render_ai_mask() is mask
+    finally:
+        _stop(controller)
+
+
 def test_an_outline_with_a_hole_is_drawn_on_the_canvas() -> None:
     """A ring, a cup, a hollow shape: the hole is cut out of the outline."""
     from PyQt6.QtCore import QPointF
@@ -314,6 +436,61 @@ def test_the_ai_shortcuts_call_the_real_controls() -> None:
 
         assert actions["toggle_ai_recognition"].__self__ is sidebar.enabled_action
         assert actions["analyze_frame"].__self__ is sidebar.analyze_action
+    finally:
+        _stop(controller)
+
+
+def test_the_metering_switch_is_in_the_panel_and_its_slider_drags(qapp) -> None:
+    """The switch must sit in the card, and the spread under it must move.
+
+    The switch was created but never added to the layout, so the panel showed
+    the spread with no way to turn it on. The slider's range collapsed to a
+    single int, so its handle had nowhere to go and the value only moved
+    through the step arrows."""
+    from negpy.desktop.view.sidebar.ai import AiSidebar
+
+    controller = _controller()
+    try:
+        sidebar = AiSidebar(controller)
+
+        # The edit lands in the config, as the controller's own path does, so the
+        # panel's sync does not put the handle back where it was.
+        def _edit(card_key, persist=True, readback_metrics=True, **changes):
+            cfg = controller.state.config
+            controller.state.config = replace(cfg, process=replace(cfg.process, **changes))
+
+        sidebar.expand_fold.set_open(True)
+        sidebar.resize(420, 600)
+        sidebar.show()
+        qapp.processEvents()
+
+        assert sidebar.metering_action.isVisibleTo(sidebar), "the switch must reach the card"
+
+        # The switch on, so the spread acts and the slider is live. The edit lands
+        # in the config, as the controller's own path does.
+        with patch.object(controller, "set_roll_default", side_effect=_edit) as edit:
+            sidebar.metering_action.setChecked(True)
+            assert edit.call_args.kwargs["ai_metering_region"] is True
+
+        qapp.processEvents()
+
+        spread = sidebar.expand_slider
+        assert spread.isEnabled()
+        assert (spread.slider.minimum(), spread.slider.maximum()) == (0, 50)
+
+        # A drag across the track moves the value.
+        track = spread.slider.geometry()
+        x = int(track.width() * 0.75)
+        from PyQt6.QtCore import QPoint, Qt
+        from PyQt6.QtTest import QTest
+
+        with patch.object(controller, "set_roll_default", side_effect=_edit):
+            QTest.mousePress(spread.slider, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(x, track.height() // 2))
+            QTest.mouseMove(spread.slider, QPoint(x, track.height() // 2))
+            QTest.mouseRelease(spread.slider, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(x, track.height() // 2))
+        qapp.processEvents()
+
+        assert spread.value() > 0, "the handle must follow the drag"
     finally:
         _stop(controller)
 
@@ -722,6 +899,101 @@ def test_opening_a_frame_shows_the_answer_the_roll_run_found() -> None:
         _stop(controller)
 
 
+def test_the_metering_switch_keeps_the_stored_answer() -> None:
+    """The metering switch reads the answer, so it cannot also change it.
+
+    The switch is part of the picture the answer was read from, so the answer would
+    belong to another picture and be dropped on the next visit.
+    """
+    controller = _controller()
+    try:
+        _loaded(controller, "a")
+        controller.state.ai_recognition_enabled = True
+        answer = MagicMock()
+        controller.state.ai_analyses["a"] = (controller._ai_picture_identity(controller.state.config), answer)
+
+        controller.state.config = replace(
+            controller.state.config, process=replace(controller.state.config.process, ai_metering_region=True)
+        )
+
+        with patch.object(controller, "analyze_frame") as analyze, patch.object(controller, "_retain_displayed_texture", return_value=None):
+            controller.load_file("/tmp/a.jpg")
+
+        analyze.assert_not_called()
+        assert controller.state.ai_analysis is answer
+    finally:
+        _stop(controller)
+
+
+def test_the_metering_spread_keeps_the_stored_answer() -> None:
+    """The spread only grows the region the answer already found, so it does not
+    change the picture the answer was read from."""
+    controller = _controller()
+    try:
+        _loaded(controller, "a")
+        controller.state.ai_recognition_enabled = True
+        answer = MagicMock()
+        controller.state.ai_analyses["a"] = (controller._ai_picture_identity(controller.state.config), answer)
+
+        controller.state.config = replace(
+            controller.state.config, process=replace(controller.state.config.process, ai_metering_expand=20.0)
+        )
+
+        with patch.object(controller, "analyze_frame") as analyze, patch.object(controller, "_retain_displayed_texture", return_value=None):
+            controller.load_file("/tmp/a.jpg")
+
+        analyze.assert_not_called()
+        assert controller.state.ai_analysis is answer
+    finally:
+        _stop(controller)
+
+
+def test_the_measured_bounds_keep_the_stored_answer() -> None:
+    """The bounds are the meters' own output, so a render that measures them does not
+    change the picture the answer was read from."""
+    controller = _controller()
+    try:
+        _loaded(controller, "a")
+        controller.state.ai_recognition_enabled = True
+        answer = MagicMock()
+        controller.state.ai_analyses["a"] = (controller._ai_picture_identity(controller.state.config), answer)
+
+        controller.state.config = replace(
+            controller.state.config,
+            process=replace(controller.state.config.process, local_floors=(0.1, 0.2, 0.3), local_ceils=(0.4, 0.5, 0.6)),
+        )
+
+        with patch.object(controller, "analyze_frame") as analyze, patch.object(controller, "_retain_displayed_texture", return_value=None):
+            controller.load_file("/tmp/a.jpg")
+
+        analyze.assert_not_called()
+        assert controller.state.ai_analysis is answer
+    finally:
+        _stop(controller)
+
+
+def test_a_crop_still_drops_the_stored_answer() -> None:
+    """A crop changes the picture, so the answer read from the old one no longer fits."""
+    controller = _controller()
+    try:
+        _loaded(controller, "a")
+        controller.state.ai_recognition_enabled = True
+        answer = MagicMock()
+        controller.state.ai_analyses["a"] = (controller._ai_picture_identity(controller.state.config), answer)
+
+        controller.state.config = replace(
+            controller.state.config, geometry=replace(controller.state.config.geometry, crop_rect=(0.1, 0.1, 0.9, 0.9))
+        )
+
+        with patch.object(controller, "analyze_frame") as analyze, patch.object(controller, "_retain_displayed_texture", return_value=None):
+            controller.load_file("/tmp/a.jpg")
+
+        analyze.assert_not_called()
+        assert controller.state.ai_analysis is None
+    finally:
+        _stop(controller)
+
+
 def test_an_answer_that_is_missing_or_malformed_reads_as_no_answer() -> None:
     """A frame without a stored answer has none, and one that does not carry both parts
     has none either. The reader never unpacks a value it cannot trust."""
@@ -740,3 +1012,109 @@ def test_an_answer_that_is_missing_or_malformed_reads_as_no_answer() -> None:
         assert controller._ai_answer("good") == ("identity", "analysis")
     finally:
         _stop(controller)
+
+
+def test_the_drawn_region_stays_inside_the_drawn_one(qapp) -> None:
+    """The region drawn on the canvas never reaches past the region the meters read.
+
+    The AI region grows past the subject, so it can reach past a region the user drew.
+    The outline shows what the meters read, so it is cut to that region.
+    """
+    from negpy.desktop.view.canvas.overlay import CanvasOverlay
+
+    class _Process:
+        analysis_rect = (0.4, 0.3, 0.9, 0.8)
+        auto_metering = False
+
+    class _Lock:
+        def __enter__(self) -> None:
+            return None
+
+        def __exit__(self, *args: object) -> bool:
+            return False
+
+    class _State:
+        metrics_lock = _Lock()
+        last_metrics: dict = {}
+        ai_metering_mask = None
+
+        class config:
+            process = _Process()
+
+    class _Overlay(CanvasOverlay):
+        def __init__(self) -> None:
+            self.state = _State()
+
+    overlay = _Overlay()
+    mask = np.zeros((100, 100), dtype=np.uint8)
+    mask[10:90, 10:90] = 1
+    overlay.state.ai_metering_mask = mask
+
+    cropped = overlay._metered_ai_mask()
+
+    assert cropped is not None
+    rows, cols = np.nonzero(cropped)
+    assert cols.min() >= 40, "the region starts inside the drawn one"
+    assert cols.max() <= 90, "the region ends inside the drawn one"
+    assert rows.min() >= 30
+    assert rows.max() <= 80
+
+
+def _overlay_over(state) -> "CanvasOverlay":
+    """An overlay that reads the state, with the view it draws on."""
+    from PyQt6.QtCore import QRectF
+
+    from negpy.desktop.view.canvas.overlay import CanvasOverlay
+
+    class _Overlay(CanvasOverlay):
+        def __init__(self) -> None:
+            self.state = state
+            self._view_rect = QRectF(0, 0, 100, 100)
+            self._current_size = (100, 100)
+
+    return _Overlay()
+
+
+def test_the_outlines_wait_for_their_own_frame_s_pixels(qapp) -> None:
+    """The canvas shows the frame that is rendering, so the outlines of the frame the
+    user moved to must not land on the frame that is still on screen."""
+    from negpy.desktop.session import AppState
+
+    state = AppState()
+    state.current_file_hash = "b"
+    state.ai_analysis = MagicMock()
+    # The canvas still shows frame a, whose render is on its way.
+    state.last_metrics["source_hash"] = "a"
+    overlay = _overlay_over(state)
+
+    drawn = []
+    overlay.state.ai_outlines_visible = True
+    original = overlay._draw_ai_subjects
+
+    class _Painter:
+        def __getattr__(self, name: str):
+            return lambda *args, **kwargs: None
+
+    # The mark-drawing calls are what the test watches.
+    import negpy.desktop.view.canvas.overlay as overlay_module
+
+    def _record(*args, **kwargs):
+        drawn.append(args[0])
+
+    with (
+        patch.object(overlay_module, "draw_subjects", _record),
+        patch.object(overlay_module, "draw_faces", _record),
+    ):
+        overlay._draw_ai_subjects(_Painter())
+
+    assert drawn == [], "the outlines were drawn over another frame's pixels"
+
+    # The frame's own render lands, and its outlines appear.
+    state.last_metrics["source_hash"] = "b"
+    with (
+        patch.object(overlay_module, "draw_subjects", _record),
+        patch.object(overlay_module, "draw_faces", _record),
+    ):
+        overlay._draw_ai_subjects(_Painter())
+
+    assert drawn, "the outlines were not drawn over their own frame's pixels"

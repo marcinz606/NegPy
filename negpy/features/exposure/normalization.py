@@ -111,6 +111,72 @@ def _block_median_grid(img_log: ImageBuffer) -> ImageBuffer:
     return negpy_core.block_median_grid(np.ascontiguousarray(img_log, dtype=np.float32), b)
 
 
+def _mask_to_grid(mask: Optional[np.ndarray], grid_shape: tuple[int, ...]) -> Optional[np.ndarray]:
+    """The metering mask on the block-median grid's own cells.
+
+    The mask covers the picture's pixels, the grid holds one cell per block of them.
+    A cell belongs to the region when the mask covers it, so the region keeps its
+    shape at the grid's scale.
+    """
+    if mask is None:
+        return None
+    grid_h, grid_w = grid_shape[:2]
+    mask_h, mask_w = mask.shape[:2]
+    if mask_h == 0 or mask_w == 0 or grid_h == 0 or grid_w == 0:
+        return None
+    # The grid's cells cover the trimmed picture, so the mask is scaled onto it.
+    rows = np.clip(((np.arange(grid_h, dtype=np.float32) + 0.5) * mask_h / grid_h).astype(np.int64), 0, mask_h - 1)
+    cols = np.clip(((np.arange(grid_w, dtype=np.float32) + 0.5) * mask_w / grid_w).astype(np.int64), 0, mask_w - 1)
+    covered = mask[rows[:, None], cols[None, :]] != 0
+    return np.ascontiguousarray(covered.astype(np.uint8))
+
+
+def _masked_grid(grid: ImageBuffer, mask: Optional[np.ndarray]) -> ImageBuffer:
+    """The grid with the cells the mask does not hold taken out.
+
+    The meters read the grid's cells, so a region that holds some of them measures
+    only those. The cells keep their values; only the ones outside the region go. The
+    kept cells sit in one row, so the grid's shape no longer says where they were.
+    """
+    if mask is None:
+        return grid
+    cells = _mask_to_grid(mask, grid.shape)
+    if cells is None:
+        return grid
+    held = cells.reshape(-1) != 0
+    if not held.any():
+        return grid
+    flat = grid.reshape(-1, grid.shape[-1])
+    return np.ascontiguousarray(flat[held], dtype=np.float32).reshape(1, -1, grid.shape[-1])
+
+
+def _crop_mask(
+    mask: Optional[np.ndarray],
+    roi: Optional[tuple[int, int, int, int]],
+    analysis_buffer: float,
+) -> Optional[np.ndarray]:
+    """The metering mask under the same crop and buffer the grid takes.
+
+    The mask covers the picture the meters read, so it follows the grid's crop.
+    """
+    if mask is None:
+        return None
+    cropped = mask
+    if roi:
+        y1, y2, x1, x2 = roi
+        cropped = cropped[y1:y2, x1:x2]
+    if analysis_buffer > 0:
+        cropped = get_analysis_crop(cropped, analysis_buffer)
+    return cropped
+
+
+def _masked_grid_cells(mask: Optional[np.ndarray], grid: ImageBuffer) -> Optional[np.ndarray]:
+    """The mask on the grid's own cells."""
+    if mask is None:
+        return None
+    return _mask_to_grid(mask, grid.shape)
+
+
 def _trim_symmetric(img: ImageBuffer, b: int, axis: int) -> ImageBuffer:
     """Drop the pixels that do not fill a block of `b` so the block grid is the same under a flip or turn, because
     a median ignores order. The leftover trims from both ends; an odd leftover also removes the middle pixel of an
@@ -400,17 +466,26 @@ def measure_shadow_point_from_log(
     bounds: LogNegativeBounds,
     roi: Optional[tuple[int, int, int, int]] = None,
     analysis_buffer: float = 0.0,
+    mask: Optional[np.ndarray] = None,
 ) -> float:
     """Normalized luma of the textured dark tail (shadow_reach_percentile), the tone
     Auto Grade's shadow reach prints at paper black."""
     from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 
+    cells_mask = _crop_mask(mask, roi, analysis_buffer)
     if roi:
         y1, y2, x1, x2 = roi
         img_log = img_log[y1:y2, x1:x2]
     if analysis_buffer > 0:
         img_log = get_analysis_crop(img_log, analysis_buffer)
     grid = np.ascontiguousarray(_block_median_grid(img_log), dtype=np.float32)
+    cells = _masked_grid_cells(cells_mask, grid)
+    if cells is not None:
+        return float(
+            negpy_core.masked_textured_percentile(
+                grid, cells, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["shadow_reach_percentile"])
+            )
+        )
     return float(
         negpy_core.textured_percentile(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["shadow_reach_percentile"]))
     )
@@ -421,17 +496,26 @@ def measure_highlight_point_from_log(
     bounds: LogNegativeBounds,
     roi: Optional[tuple[int, int, int, int]] = None,
     analysis_buffer: float = 0.0,
+    mask: Optional[np.ndarray] = None,
 ) -> float:
     """Normalized luma of the textured bright tail (highlight_hold_percentile), the tone
     Auto Grade's highlight hold keeps off paper white."""
     from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 
+    cells_mask = _crop_mask(mask, roi, analysis_buffer)
     if roi:
         y1, y2, x1, x2 = roi
         img_log = img_log[y1:y2, x1:x2]
     if analysis_buffer > 0:
         img_log = get_analysis_crop(img_log, analysis_buffer)
     grid = np.ascontiguousarray(_block_median_grid(img_log), dtype=np.float32)
+    cells = _masked_grid_cells(cells_mask, grid)
+    if cells is not None:
+        return float(
+            negpy_core.masked_textured_percentile(
+                grid, cells, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["highlight_hold_percentile"])
+            )
+        )
     return float(
         negpy_core.textured_percentile(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["highlight_hold_percentile"]))
     )
@@ -443,6 +527,7 @@ def measure_anchor_from_log(
     roi: Optional[tuple[int, int, int, int]] = None,
     analysis_buffer: float = 0.0,
     assumed: Optional[float] = None,
+    mask: Optional[np.ndarray] = None,
 ) -> float:
     """
     Per-frame exposure anchor: where this negative's midtone sits in [0, 1],
@@ -465,6 +550,7 @@ def measure_anchor_from_log(
     """
     from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 
+    cells_mask = _crop_mask(mask, roi, analysis_buffer)
     if roi:
         y1, y2, x1, x2 = roi
         img_log = img_log[y1:y2, x1:x2]
@@ -472,7 +558,13 @@ def measure_anchor_from_log(
         img_log = get_analysis_crop(img_log, analysis_buffer)
 
     grid = np.ascontiguousarray(_block_median_grid(img_log), dtype=np.float32)
-    measured = negpy_core.textured_anchor(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"]))
+    cells = _masked_grid_cells(cells_mask, grid)
+    if cells is not None:
+        measured = negpy_core.masked_textured_anchor(
+            grid, cells, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"])
+        )
+    else:
+        measured = negpy_core.textured_anchor(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"]))
 
     a = float(EXPOSURE_CONSTANTS["assumed_anchor"]) if assumed is None else float(assumed)
     strength = float(EXPOSURE_CONSTANTS["anchor_meter_strength"])
@@ -498,6 +590,7 @@ def measure_textural_range_from_log(
     img_log: ImageBuffer,
     roi: Optional[tuple[int, int, int, int]] = None,
     analysis_buffer: float = 0.0,
+    mask: Optional[np.ndarray] = None,
 ) -> float:
     """
     Per-frame textural density range: the P10-P90 luminance spread of the
@@ -508,6 +601,7 @@ def measure_textural_range_from_log(
     """
     from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 
+    cells_mask = _crop_mask(mask, roi, analysis_buffer)
     if roi:
         y1, y2, x1, x2 = roi
         img_log = img_log[y1:y2, x1:x2]
@@ -515,6 +609,9 @@ def measure_textural_range_from_log(
         img_log = get_analysis_crop(img_log, analysis_buffer)
 
     grid = np.ascontiguousarray(_block_median_grid(img_log), dtype=np.float32)
+    cells = _masked_grid_cells(cells_mask, grid)
+    if cells is not None:
+        return negpy_core.masked_textured_range(grid, cells, _activity_gate(), float(EXPOSURE_CONSTANTS["textural_range_clip"]))
     return negpy_core.textured_range(grid, _activity_gate(), float(EXPOSURE_CONSTANTS["textural_range_clip"]))
 
 
@@ -788,17 +885,22 @@ def analyze_log_exposure_bounds_from_log(
     percentile_clip: float = 0.0,
     color_clip: float = 0.0,
     sorted_grid: Optional[np.ndarray] = None,
+    mask: Optional[np.ndarray] = None,
 ) -> LogNegativeBounds:
     """Log-image core of analyze_log_exposure_bounds (skips the log10).
 
     ``sorted_grid`` is `sorted_channel_grid(img_log)` from a caller that already holds it;
     it stands in for both percentile passes, so it is only valid when no ROI or analysis
     buffer is left to apply here.
+
+    ``mask`` is the metering region the AI found, in the picture's pixels. The cells
+    outside it are taken out of the grid, so the bounds are read from the region alone.
     """
     from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 
     if roi or analysis_buffer > 0:
         sorted_grid = None
+    cells_mask = _crop_mask(mask, roi, analysis_buffer)
     if roi:
         y1, y2, x1, x2 = roi
         img_log = img_log[y1:y2, x1:x2]
@@ -807,6 +909,10 @@ def analyze_log_exposure_bounds_from_log(
         img_log = get_analysis_crop(img_log, analysis_buffer)
 
     img_log = _block_median_grid(img_log)
+    if cells_mask is not None:
+        img_log = _masked_grid(img_log, cells_mask)
+        # The sorted grid stands in for the grid's cells, so it takes the same cut.
+        sorted_grid = None
 
     base_luma = float(EXPOSURE_CONSTANTS["base_luma_clip"])
 

@@ -1083,6 +1083,7 @@ class ControlsPanel(QWidget):
         self.lens_sidebar.sync_ui()
         self.trichrome_sidebar.sync_ui()
         self.half_frame_sidebar.sync_ui()
+        self.ai_sidebar.sync_ui()
         self.sensor_sidebar.sync_ui()
         self.fade_sidebar.sync_ui()
         self.demosaic_sidebar.sync_ui()

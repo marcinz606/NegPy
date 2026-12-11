@@ -537,6 +537,19 @@ SCENES_NEED_A_ROLL = tr("Open or save a roll to use scenes.")
 
 _AVERAGE_FIELDS = ("use_luma_average", "use_color_average", "use_cast_average")
 
+# The fields that hold a measurement of the frame, not the picture it makes. The AI
+# metering switch reads the answer, and the measured bounds are the meters' own output,
+# so neither belongs in the answer's identity: a field that changes the identity of an
+# answer drops the answer it belongs to.
+_AI_ANSWER_UNHASHED_FIELDS = frozenset(
+    {
+        "ai_metering_region",
+        "ai_metering_expand",
+        "local_floors",
+        "local_ceils",
+    }
+)
+
 
 def _kept_own_exposure(count: int) -> str:
     locked = count_of(count, "locked frame")
@@ -557,6 +570,23 @@ def _stamp_render_serial(last_metrics: Dict[str, Any], metrics: Dict[str, Any]) 
     identity cannot tell one render's content from the next."""
     if "normalized_log" in metrics:
         last_metrics["render_serial"] = next(_RENDER_SERIALS)
+
+
+def _analysis_frame_size(analysis: Any) -> Optional[tuple[int, int]]:
+    """The size of the picture the AI analysis read, as (width, height)."""
+    for source in (getattr(analysis, "faces", None) or [], getattr(analysis, "subject", None) or []):
+        for item in source:
+            size = getattr(item, "frame_size", (0, 0))
+            if size[0] > 0 and size[1] > 0:
+                return int(size[0]), int(size[1])
+    return None
+
+
+def _same_mask(left: Optional[np.ndarray], right: Optional[np.ndarray]) -> bool:
+    """Whether two metering regions are the same one."""
+    if left is None or right is None:
+        return left is right
+    return left.shape == right.shape and bool(np.array_equal(left, right))
 
 
 #: A Film Base patch whose log luminance varies more than this across its pixels is not flat film.
@@ -3354,6 +3384,7 @@ class AppController(QObject):
                 identity, analysis = answer
                 if analysis is not None and identity == self._ai_picture_identity(self.state.config):
                     self.state.ai_analysis = analysis
+                    self.refresh_ai_metering_mask()
                     self._refresh_ai_panel()
         self._expected_render_key = self._render_memo_key()
         # An uncropped-preview tool and the average peek skip the memo: it holds the frame's own cropped print.
@@ -4361,6 +4392,8 @@ class AppController(QObject):
         if self.state.ai_analysis is None:
             return
         self.state.ai_analysis = None
+        # The metering region belongs to the analysis it came from.
+        self.state.ai_metering_mask = None
         self._refresh_ai_panel()
 
     def set_ai_recognition(self, enabled: bool) -> None:
@@ -4413,8 +4446,27 @@ class AppController(QObject):
 
         An answer stays with the picture it was read from, so an edit that changes the
         picture (a crop, a rotation, the process) drops it and a tonal change keeps it.
+
+        The AI metering switch, its spread and the measured bounds are left out: they
+        read the answer and hold a measurement of it, so they cannot also decide which
+        picture the answer belongs to.
         """
-        return self._render_memo_key(config)
+        import hashlib
+        import json
+
+        data = config.to_dict()
+        for name in _AI_ANSWER_UNHASHED_FIELDS:
+            data.pop(name, None)
+        parts = (
+            json.dumps(data, sort_keys=True, default=str),
+            self.state.hq_preview,
+            self.state.workspace_color_space,
+            self.state.gpu_enabled,
+            self.state.soft_proof_enabled,
+            self.proof_profiles(),
+            hashlib.md5(self.state.monitor_icc_bytes).hexdigest() if self.state.monitor_icc_bytes else "",
+        )
+        return hashlib.md5(repr(parts).encode()).hexdigest()
 
     def _ai_answer(self, file_hash: Optional[str]) -> Optional[tuple]:
         """A frame's stored answer, or None when it has none.
@@ -4472,6 +4524,7 @@ class AppController(QObject):
         if file_hash != self.state.current_file_hash:
             return
         self.state.ai_analysis = analysis
+        self.refresh_ai_metering_mask()
         self._refresh_ai_panel()
 
     def _on_roll_recognition_progress(self, current: int, total: int, name: str) -> None:
@@ -4537,6 +4590,7 @@ class AppController(QObject):
             "The AI analysis found: %s",
             [(obj.class_name, round(obj.confidence, 3)) for obj in result.objects],
         )
+        self.refresh_ai_metering_mask()
         self._refresh_ai_panel()
 
     def _on_ai_analysis_error(self, message: str) -> None:
@@ -4552,6 +4606,42 @@ class AppController(QObject):
         if sidebar is not None:
             sidebar.sync_ui()
         self.image_updated.emit()
+
+    def ai_metering_mask_for(self, analysis: Any) -> Optional[np.ndarray]:
+        """The metering region the AI analysis found, or None when there is none.
+
+        The region holds the faces and the subject the analysis found, grown outwards by
+        the expansion the user set. It is in the analyzed picture's pixels: the picture
+        the analysis read.
+        """
+        if analysis is None or getattr(analysis, "reason", ""):
+            return None
+        from negpy.services.ai.metering import metering_mask
+
+        # The setting is a percent of the short edge; the mask grows by a share of it.
+        expand = float(self.state.config.process.ai_metering_expand) / 100.0
+        return metering_mask(
+            analysis.subject,
+            analysis.faces,
+            expand,
+            _analysis_frame_size(analysis),
+        )
+
+    def refresh_ai_metering_mask(self) -> None:
+        """Rebuild the metering region and re-meter the frame when it changed."""
+        mask = self.ai_metering_mask_for(self.state.ai_analysis)
+        if _same_mask(mask, self.state.ai_metering_mask):
+            return
+        self.state.ai_metering_mask = mask
+        if self.state.config.process.ai_metering_region and mask is not None:
+            self.request_render()
+
+    def _render_ai_mask(self) -> Optional[np.ndarray]:
+        """The metering region this render measures, or None when it measures without it."""
+        proc = self.state.config.process
+        if not proc.ai_metering_region:
+            return None
+        return self.state.ai_metering_mask
 
     def toggle_paper_strip(self, force: Optional[bool] = None) -> None:
         """Print (or clear) the paper test strip: a band of the frame per print stock."""
@@ -9089,6 +9179,9 @@ class AppController(QObject):
             ),
             cam_xyz=cam_xyz,
             camera_wb=camera_wb,
+            # The metering region the AI analysis found. The meters read it when its
+            # switch is on and no region was drawn by hand.
+            ai_metering_mask=self._render_ai_mask(),
             diptych=dip[1] if dip is not None else None,
             split_x=dip[0]["split_x"] if dip is not None else 0.5,
             gutter_thickness=dip[0]["gutter_thickness"] if dip is not None else 0.0,

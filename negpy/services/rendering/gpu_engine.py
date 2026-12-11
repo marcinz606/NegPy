@@ -30,6 +30,7 @@ from negpy.features.exposure.normalization import (
     diffusion_grid,
     diffusion_plane,
     geometry_kwargs,
+    get_analysis_crop,
     luma_source_bounds,
     normalized_roi,
     base_scan_density,
@@ -201,15 +202,27 @@ def _build_analysis_source(
     meter_rect: Optional[tuple] = None,
     recognized_metering: Optional[tuple] = None,
     auto_metering: bool = False,
-) -> Tuple[np.ndarray, float]:
+    ai_mask: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, float, Optional[np.ndarray]]:
     """The shared meter grid's own buffer: oriented, downsampled (only a meter reads it), warped and sliced once for every
     meter reading it. The whole frame is warped before the ROI is cut, as on the CPU and in the print stage: a crop rotated
     about its own center is a different region."""
     analysis_source = apply_geometry_orientation(img, geometry.rotation, geometry.flip_horizontal, geometry.flip_vertical)
     full_h, full_w = analysis_source.shape[:2]
+    # The AI's metering region rides the same path: the mask covers the transformed frame,
+    # and it takes the same crop the grid takes.
+    mask = None
+    if ai_mask is not None:
+        mask = apply_geometry_orientation(ai_mask, geometry.rotation, geometry.flip_horizontal, geometry.flip_vertical)
+        if mask.shape[:2] != analysis_source.shape[:2]:
+            mask = _resize_mask_nearest(mask, analysis_source.shape[1], analysis_source.shape[0])
     analysis_source = _downsample_for_analysis(np.ascontiguousarray(analysis_source), max_size)
+    if mask is not None:
+        mask = _resize_mask_nearest(mask, analysis_source.shape[1], analysis_source.shape[0])
     if geometry.fine_rotation != 0.0:
         analysis_source = apply_fine_rotation(analysis_source, geometry.fine_rotation)
+        if mask is not None:
+            mask = _rotate_mask(mask, geometry.fine_rotation)
     if geometry.distortion_k1 != 0.0:
         analysis_source = apply_radial_distortion(analysis_source, geometry.distortion_k1)
     analysis_source = apply_keystone(analysis_source, geometry.converge_v, geometry.converge_h)
@@ -233,7 +246,37 @@ def _build_analysis_source(
     if analysis_roi is not None:
         ay1, ay2, ax1, ax2 = analysis_roi
         analysis_source = np.ascontiguousarray(analysis_source[ay1:ay2, ax1:ax2])
-    return analysis_source, an_buffer
+        if mask is not None:
+            mask = np.ascontiguousarray(mask[ay1:ay2, ax1:ax2])
+    # The grid takes the centered buffer after the ROI, so the mask takes it too.
+    if mask is not None and an_buffer > 0:
+        mask = np.ascontiguousarray(get_analysis_crop(mask, an_buffer))
+    return analysis_source, an_buffer, mask
+
+
+def _mask_key(mask: Optional[np.ndarray]) -> str:
+    """The mask's identity, for the cache key of the grid it cuts."""
+    if mask is None:
+        return ""
+    import hashlib
+
+    return hashlib.md5(np.ascontiguousarray(mask).tobytes()).hexdigest()[:12]
+
+
+def _resize_mask_nearest(mask: np.ndarray, width: int, height: int) -> np.ndarray:
+    """The mask at a new size, nearest neighbour so a region's edge stays sharp."""
+    source_h, source_w = mask.shape[:2]
+    rows = np.clip(((np.arange(height, dtype=np.float32) + 0.5) * source_h / height).astype(np.int64), 0, source_h - 1)
+    cols = np.clip(((np.arange(width, dtype=np.float32) + 0.5) * source_w / width).astype(np.int64), 0, source_w - 1)
+    return np.ascontiguousarray(mask[rows[:, None], cols[None, :]])
+
+
+def _rotate_mask(mask: np.ndarray, angle: float) -> np.ndarray:
+    """The mask turned by the frame's fine rotation, nearest neighbour."""
+    height, width = mask.shape[:2]
+    matrix = negpy_core.rotation_matrix((width / 2.0, height / 2.0), angle, 1.0)
+    turned = negpy_core.warp_affine(np.ascontiguousarray(mask, dtype=np.float32), matrix, (width, height))
+    return np.ascontiguousarray((turned >= 0.5).astype(np.uint8))
 
 
 def _binding_identity(idx: int, res: Any) -> tuple:
@@ -253,7 +296,12 @@ def _keystone_inverse_bytes(converge_v: float, converge_h: float) -> bytes:
     return struct.pack("ffff", m[0, 0], m[0, 1], m[0, 2], m[1, 0]) + struct.pack("ffff", m[1, 1], m[1, 2], m[2, 0], m[2, 1])
 
 
-def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, film_base: Optional[tuple] = None) -> tuple:
+def _analysis_cache_key(
+    settings: WorkspaceConfig,
+    analysis_source_hash: str,
+    film_base: Optional[tuple] = None,
+    ai_mask: Optional[np.ndarray] = None,
+) -> tuple:
     """Identity of the auto-exposure analysis: only the fields the meter reads, including every geometry field that moves
     which pixels land in the metered region. White/black point offsets and trims apply downstream as uniforms and must not
     invalidate it. The roll's film base is in it because the cached densities are read above it."""
@@ -273,6 +321,11 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
         p.auto_film_base_dmin,
         p.meter_inset_percent,
         p.base_inset_px,
+        # The AI region changes what the meters read, so a measurement taken with
+        # one region must not be handed to a render that reads another.
+        p.ai_metering_region,
+        p.ai_metering_expand,
+        _mask_key(ai_mask),
         p.luma_range_clip,
         p.color_range_clip,
         p.use_luma_average,
@@ -719,6 +772,7 @@ class GPUEngine:
         film_base: Optional[tuple] = None,
         source_base_log: Any = NOT_READ,
         recognized_regions: Any = None,
+        ai_mask: Optional[np.ndarray] = None,
         sabattier_sigma_override: Optional[float] = None,
         diffusion_override: Optional[Tuple[np.ndarray, Tuple[int, int, int, int]]] = None,
         # Crop tool preview: toning and finish span the whole rotated frame, with no border or
@@ -806,7 +860,7 @@ class GPUEngine:
         recognized_metering = recognized_regions.metering if recognized_regions is not None else None
         recognized_base_log = recognized_regions.base_log if recognized_regions is not None else None
 
-        def _analysis_grid_source() -> Tuple[np.ndarray, float]:
+        def _analysis_grid_source() -> Tuple[np.ndarray, float, Optional[np.ndarray]]:
             return _build_analysis_source(
                 img,
                 settings.geometry,
@@ -818,10 +872,11 @@ class GPUEngine:
                 meter_rect=None if crops_frame(settings.geometry) else settings.process.meter_rect,
                 recognized_metering=recognized_metering,
                 auto_metering=settings.process.auto_metering,
+                ai_mask=ai_mask,
             )
 
         def _white_grid() -> np.ndarray:
-            source, buffer = _analysis_grid_source()
+            source, buffer, _mask = _analysis_grid_source()
             return fade_white_grid(settings.process, settings.process.process_mode, cam_xyz, camera_wb, source, None, buffer)
 
         # Before every key and matrix below, which read the white. A tile takes its export's white.
@@ -858,7 +913,7 @@ class GPUEngine:
         analysis_key = None
         density_above_base_value = None  # (Dmin, Dmed, Dmax) above the clear base; the cache keeps it across skipped analyses
         if analysis_source_hash is not None and not tiling_mode:
-            analysis_key = _analysis_cache_key(settings, analysis_source_hash, film_base)
+            analysis_key = _analysis_cache_key(settings, analysis_source_hash, film_base, ai_mask)
             (
                 bounds_override,
                 metered_anchor_override,
@@ -901,6 +956,7 @@ class GPUEngine:
         sorted_grid = None
         scan_clip_fractions = None
         analysis_source = None
+        grid_mask = None
         unmix_m, fade_anchor_m = fade_density(settings.process, settings.process.process_mode, white_space)
         # The transparency curve reads working space, so its meter must too: the same
         # camera matrices TransparencyBaseProcessor applies, on the grid.
@@ -913,7 +969,7 @@ class GPUEngine:
             crossover_key = None if white_key is None else white_key + (space, proc.fade_crossover_space)
 
             def _faded_grid() -> np.ndarray:
-                source, buffer = _analysis_grid_source()
+                source, buffer, _mask = _analysis_grid_source()
                 return faded_stage_grid(slide_stage, source, None, buffer)
 
             cached = self._crossover_cache
@@ -951,6 +1007,7 @@ class GPUEngine:
                     p.analysis_rect,
                     p.meter_rect,
                     recognized_metering if p.auto_metering else None,
+                    _mask_key(ai_mask),
                     p.crosstalk_strength,
                     p.crosstalk_matrix,
                     p.crosstalk_process,
@@ -969,9 +1026,10 @@ class GPUEngine:
                 prefiltered, scan_clip_fractions = self._prefilter_cache[1], self._prefilter_cache[2]
                 sorted_grid = self._prefilter_cache[3]
                 cam_prefiltered = self._prefilter_cache[4]
+                grid_mask = self._prefilter_cache[5]
             else:
                 # Use views to avoid copying the full-res image; crop to ROI first.
-                analysis_source, an_buffer = _build_analysis_source(
+                analysis_source, an_buffer, grid_mask = _build_analysis_source(
                     img,
                     settings.geometry,
                     roi,
@@ -982,6 +1040,7 @@ class GPUEngine:
                     meter_rect=None if crops_frame(settings.geometry) else settings.process.meter_rect,
                     recognized_metering=recognized_metering,
                     auto_metering=settings.process.auto_metering,
+                    ai_mask=ai_mask,
                 )
                 # Shared prefilter, once for all five meters (ROI already applied).
                 # Unmixed like the CPU path so every meter reads the unmixed film.
@@ -991,7 +1050,7 @@ class GPUEngine:
                 if slide_stage is not None:
                     cam_prefiltered = density_stage_grid(slide_stage, analysis_source, None, an_buffer, lambda: log_grid, crossover)
                 if prefilter_key is not None:
-                    self._prefilter_cache = (prefilter_key, prefiltered, scan_clip_fractions, None, cam_prefiltered)
+                    self._prefilter_cache = (prefilter_key, prefiltered, scan_clip_fractions, None, cam_prefiltered, grid_mask)
             if analysis_key is not None:
                 self._clip_cache = (analysis_key, scan_clip_fractions)
         elif analysis_key is not None and self._clip_cache is not None and self._clip_cache[0] == analysis_key:
@@ -1006,7 +1065,7 @@ class GPUEngine:
                 sorted_grid = sorted_channel_grid(prefiltered)
                 cache = self._prefilter_cache
                 if cache is not None and cache[1] is prefiltered:
-                    self._prefilter_cache = (cache[0], cache[1], cache[2], sorted_grid, cache[4])
+                    self._prefilter_cache = (cache[0], cache[1], cache[2], sorted_grid, cache[4], cache[5])
             return sorted_grid
 
         def _analyze_bounds() -> LogNegativeBounds:
@@ -1017,7 +1076,8 @@ class GPUEngine:
                 0.0,
                 percentile_clip=settings.process.luma_range_clip,
                 color_clip=settings.process.color_range_clip,
-                sorted_grid=_sorted(),
+                sorted_grid=_sorted() if grid_mask is None else None,
+                mask=grid_mask,
             )
 
         if bounds_override:
@@ -1057,19 +1117,19 @@ class GPUEngine:
 
         metered_anchor = metered_anchor_override
         if needs_anchor and meter_grid is not None:
-            metered_anchor = measure_anchor_from_log(meter_grid, meter_bounds, None, 0.0, assumed=meter_assumed)
+            metered_anchor = measure_anchor_from_log(meter_grid, meter_bounds, None, 0.0, assumed=meter_assumed, mask=grid_mask)
 
         textural_range = textural_range_override
         if needs_textural and meter_grid is not None:
-            textural_range = measure_textural_range_from_log(meter_grid, None, 0.0)
+            textural_range = measure_textural_range_from_log(meter_grid, None, 0.0, mask=grid_mask)
 
         shadow_point = shadow_point_override
         if needs_shadow and meter_grid is not None:
-            shadow_point = measure_shadow_point_from_log(meter_grid, meter_bounds, None, 0.0)
+            shadow_point = measure_shadow_point_from_log(meter_grid, meter_bounds, None, 0.0, mask=grid_mask)
 
         highlight_point = highlight_point_override
         if needs_highlight and meter_grid is not None:
-            highlight_point = measure_highlight_point_from_log(meter_grid, meter_bounds, None, 0.0)
+            highlight_point = measure_highlight_point_from_log(meter_grid, meter_bounds, None, 0.0, mask=grid_mask)
 
         if analysis_key is not None:
             self._analysis_cache = _update_analysis_cache(
@@ -2902,6 +2962,7 @@ class GPUEngine:
         film_base: Optional[tuple] = None,
         source_base_log: Any = NOT_READ,
         recognized_regions: Any = None,
+        ai_mask: Optional[np.ndarray] = None,
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """High-level processing entry point with automatic tiling."""
         self._init_resources()
@@ -2920,6 +2981,7 @@ class GPUEngine:
                 film_base=film_base,
                 source_base_log=source_base_log,
                 recognized_regions=recognized_regions,
+                ai_mask=ai_mask,
             )
         tex_final, metrics = self.process_to_texture(
             img,
@@ -2935,6 +2997,7 @@ class GPUEngine:
             film_base=film_base,
             source_base_log=source_base_log,
             recognized_regions=recognized_regions,
+            ai_mask=ai_mask,
         )
         out = self._readback_downsampled(tex_final)
         timing.lap("GPU wait/readback")
@@ -2950,6 +3013,7 @@ class GPUEngine:
         camera_wb: Optional[list] = None,
         film_base: Optional[tuple] = None,
         recognized_regions: Any = None,
+        ai_mask: Optional[np.ndarray] = None,
         readback_metrics: bool = True,
         memory_bounded: bool = False,
         render_size_ref: Optional[float] = None,
@@ -3069,6 +3133,17 @@ class GPUEngine:
             settings.process.auto_metering,
         )
         analysis_small: Optional[np.ndarray] = None
+        # The AI's metering region, on the frame the meters read. It takes the same
+        # crop as the grid.
+        tile_mask = None
+        if ai_mask is not None:
+            tile_mask = apply_geometry_orientation(
+                ai_mask, settings.geometry.rotation, settings.geometry.flip_horizontal, settings.geometry.flip_vertical
+            )
+            if settings.geometry.fine_rotation != 0.0:
+                tile_mask = _rotate_mask(tile_mask, settings.geometry.fine_rotation)
+            if tile_mask.shape[:2] != img_rot.shape[:2]:
+                tile_mask = _resize_mask_nearest(tile_mask, img_rot.shape[1], img_rot.shape[0])
 
         def _analysis_img() -> np.ndarray:
             nonlocal analysis_small
@@ -3094,6 +3169,19 @@ class GPUEngine:
                 log_grid_cache = prefilter_log_grid(_analysis_img(), meter_roi, meter_buffer)
             return log_grid_cache
 
+        def _tile_mask() -> Optional[np.ndarray]:
+            """The metering region on the grid's own cells."""
+            if tile_mask is None:
+                return None
+            small = _downsample_for_analysis(img_rot, APP_CONFIG.preview_render_size)
+            cropped = _resize_mask_nearest(tile_mask, small.shape[1], small.shape[0])
+            if meter_roi is not None:
+                ry1, ry2, rx1, rx2 = meter_roi
+                cropped = cropped[ry1:ry2, rx1:rx2]
+            if meter_buffer > 0:
+                cropped = get_analysis_crop(cropped, meter_buffer)
+            return cropped
+
         def _prefiltered() -> np.ndarray:
             nonlocal prefiltered_cache
             if prefiltered_cache is None:
@@ -3113,7 +3201,8 @@ class GPUEngine:
                 0.0,
                 percentile_clip=settings.process.luma_range_clip,
                 color_clip=settings.process.color_range_clip,
-                sorted_grid=_sorted(),
+                sorted_grid=_sorted() if _tile_mask() is None else None,
+                mask=_tile_mask(),
             )
 
         if bounds_override:
@@ -3156,16 +3245,16 @@ class GPUEngine:
         global_metered_anchor = None
         if settings.exposure.auto_exposure or (transfer and settings.exposure.auto_normalize_contrast):
             global_metered_anchor = measure_anchor_from_log(
-                _meter_grid(), meter_bounds, None, 0.0, assumed=transfer_assumed_anchor() if transfer else None
+                _meter_grid(), meter_bounds, None, 0.0, assumed=transfer_assumed_anchor() if transfer else None, mask=_tile_mask()
             )
 
         global_textural_range = None
         global_shadow_point = None
         global_highlight_point = None
         if settings.exposure.auto_normalize_contrast:
-            global_textural_range = measure_textural_range_from_log(_meter_grid(), None, 0.0)
-            global_shadow_point = measure_shadow_point_from_log(_meter_grid(), meter_bounds, None, 0.0)
-            global_highlight_point = measure_highlight_point_from_log(_meter_grid(), meter_bounds, None, 0.0)
+            global_textural_range = measure_textural_range_from_log(_meter_grid(), None, 0.0, mask=_tile_mask())
+            global_shadow_point = measure_shadow_point_from_log(_meter_grid(), meter_bounds, None, 0.0, mask=_tile_mask())
+            global_highlight_point = measure_highlight_point_from_log(_meter_grid(), meter_bounds, None, 0.0, mask=_tile_mask())
 
         global_mask = None
         if settings.exposure.contrast_mask_strength > 0.0 and render_path(settings.process) is RenderPath.PRINT:

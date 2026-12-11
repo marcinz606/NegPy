@@ -247,11 +247,15 @@ class BaseSlider(QWidget):
         travel. Must stay stateless: called during __init__.
 
         round(), not int(): truncation drops the handle a step on the
-        commit->sync round-trip (e.g. 0.29*100 == 28.9999) — a visible jump-back."""
-        return round(value * self._precision)
+        commit->sync round-trip (e.g. 0.29*100 == 28.9999) — a visible jump-back.
+
+        A precision of 0 would scale the whole range to a single int, and the
+        track would have nothing to travel. A whole-number slider needs a
+        precision of 1, so the range keeps one int per unit."""
+        return round(value * max(1, self._precision))
 
     def _from_int(self, i: int) -> float:
-        return i / self._precision
+        return i / max(1, self._precision)
 
     def _on_slider_changed(self, value: int) -> None:
         f_val = self._from_int(value)
@@ -667,10 +671,10 @@ class PowerWarpSlider(CompactSlider):
             frac = 0.0 if half <= 0 else (self._warp_center - value) / half
             sign = -1.0
         s = sign * max(0.0, frac) ** (1.0 / self._warp_gamma)
-        return round(s * self._precision)
+        return round(s * max(1, self._precision))
 
     def _from_int(self, i: int) -> float:
-        s = i / self._precision
+        s = i / max(1, self._precision)
         frac = abs(s) ** self._warp_gamma
         half = self._warp_half_hi if s >= 0 else self._warp_half_lo
         return self._warp_center + math.copysign(frac * half, s)

@@ -154,7 +154,7 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
 **Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:ai src:fa89e466 -->
+<!-- panel:ai src:773e68ba -->
 ## KI-gjenkjenning: hva som er i bildet
 
 Datamaskinen ser på bildet og sier hva den finner.
@@ -164,8 +164,12 @@ Datamaskinen ser på bildet og sier hva den finner.
 - **Vis eller skjul konturene** (øyet): viser eller skjuler konturene på arbeidsflaten. Analysen beholder svaret, så det koster ingen ny analyse å vise dem igjen.
 - **Ansikt**: hvert ansikt analysen fant, med en ramme tegnet på arbeidsflaten. Tallet viser hvor sikker modellen er, og ordene sier hvilken vei ansiktet vender. Rammen ligger tett på selve ansiktet, så den er et bedre målereferanse enn konturen av personen.
 - **Scene**: hva slags bilde, for eksempel landskap, portrett eller gate. Analysen trenger CLIP-modellen, som Innstillinger-panelet laster ned for søk etter mening.
+- **KI-målingsområde**: måler området rundt motivet i stedet for hele bildet. Området inneholder ansiktene og motivet analysen fant. Det rekker aldri forbi området du tegnet eller det gjenkjente målevinduet, så målingen leser motivet inne i det området.
+- **Utbredelse av målingsområde** (fold): hvor langt målingsområdet strekker seg ut fra motivet, som andel av bildets korte side. Ved 0 inneholder området bare motivet.
 
-Analysen melder hva den finner. Den endrer ikke utskriften ennå.
+Analysen melder hva den finner. Den endrer utskriften bare når KI-målingsområdet er på.
+
+Målingsområdet tegnes på arbeidsflaten med en stiplet linje.
 
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papirrespons: papiret

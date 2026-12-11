@@ -204,6 +204,12 @@ class ProcessConfig:
     meter_inset_percent: float = 5.0
     # The recognized film base metering window's inset, in pixels.
     base_inset_px: float = 6.0
+    # Whether the AI analysis's metering region measures the frame. It holds the subject
+    # and the faces the analysis found, grown outwards, so the meters read the tone around
+    # them rather than the whole picture.
+    ai_metering_region: bool = False
+    # How far that region grows past the subject, as a percent of the picture's short edge.
+    ai_metering_expand: float = 0.0
     # The clear film base picked on this frame with no roll open, as per-channel raw log10
     # transmittance; a roll's picked base (rolls.roll_film_base) wins inside that roll. Only the
     # preview's base readouts use it.

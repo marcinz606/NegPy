@@ -31,7 +31,7 @@ from negpy.desktop.auto_sliders import shown_values
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.session import UNCROPPED_PREVIEW_TOOLS, AppState, ToolMode
 from negpy.desktop.view.canvas.crop_guides import CropGuide, guide_shapes
-from negpy.desktop.view.canvas.ai_overlay import draw_faces, draw_subjects
+from negpy.desktop.view.canvas.ai_overlay import draw_faces, draw_metering_region, draw_subjects
 from negpy.desktop.view.canvas.printing_notes import notes_outline, notes_sheet, paint_card, paint_map
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import with_alpha
@@ -2494,6 +2494,15 @@ class CanvasOverlay(QWidget):
         sx, sy = self._view_rect.width() / dw, self._view_rect.height() / dh
         return QRectF(self._view_rect.x() + off_x * sx, self._view_rect.y() + off_y * sy, cw * sx, ch * sy)
 
+    def _canvas_frame(self) -> Optional[str]:
+        """The frame whose pixels the canvas shows.
+
+        A render of another frame can still be on screen while the user has moved on,
+        so the marks drawn over the picture must wait for that frame's own pixels.
+        """
+        with self.state.metrics_lock:
+            return self.state.last_metrics.get("source_hash")
+
     def _raw_to_screen(self, rx: float, ry: float, uv_grid: np.ndarray, buckets: int = 100) -> QPointF:
         """Inverse UV-grid lookup: raw-normalised (0-1) -> screen position."""
         nx, ny = CoordinateMapping.map_raw_to_viewport(rx, ry, uv_grid, buckets)
@@ -2911,12 +2920,52 @@ class CanvasOverlay(QWidget):
             return
         if self._view_rect.isEmpty() or not self._current_size:
             return
+        # The outlines belong to the frame they were read from, so they wait for that
+        # frame's pixels. Painting them over another frame's picture is wrong.
+        if self.state.current_file_hash != self._canvas_frame():
+            return
         # A face can be found in a frame the segmentation found no object in, so the two
         # marks are drawn independently.
         if analysis.objects:
             draw_subjects(painter, analysis.objects, self._norm_to_screen)
         if analysis.faces:
             draw_faces(painter, analysis.faces, self._norm_to_screen)
+        # The region the meters read, when the AI Metering Region is on.
+        if self.state.config.process.ai_metering_region:
+            draw_metering_region(painter, self._metered_ai_mask(), self._norm_to_screen)
+
+    def _metered_ai_mask(self) -> Optional[np.ndarray]:
+        """The AI region the meters read: the part of it inside the region they measure.
+
+        The AI region never reaches past the hand-drawn one or the recognized window, so
+        the drawn outline shows where the meters stop.
+        """
+        mask = self.state.ai_metering_mask
+        if mask is None:
+            return None
+        rect = self._metering_rect_norm()
+        if rect is None:
+            return mask
+        height, width = mask.shape[:2]
+        x1, y1, x2, y2 = rect
+        rows = (min(y1, y2), max(y1, y2))
+        cols = (min(x1, x2), max(x1, x2))
+        cropped = np.zeros_like(mask)
+        r1, r2 = int(rows[0] * height), int(rows[1] * height)
+        c1, c2 = int(cols[0] * width), int(cols[1] * width)
+        cropped[r1:r2, c1:c2] = mask[r1:r2, c1:c2]
+        return cropped
+
+    def _metering_rect_norm(self) -> Optional[Tuple[float, float, float, float]]:
+        """The region the meters read, as a normalized rect, or None for the whole frame."""
+        proc = self.state.config.process
+        if proc.analysis_rect is not None:
+            return proc.analysis_rect
+        with self.state.metrics_lock:
+            regions = self.state.last_metrics.get("recognized_regions")
+        if proc.auto_metering and regions is not None:
+            return regions.metering
+        return None
 
     def host_buffer_for_analysis(self) -> Optional[np.ndarray]:
         """The frame on the canvas as NumPy, for the AI analysis."""

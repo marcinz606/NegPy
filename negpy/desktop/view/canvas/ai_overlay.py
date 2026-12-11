@@ -9,6 +9,7 @@ from typing import Callable, Optional, Sequence
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
+import numpy as np
 
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.styles.templates import with_alpha
@@ -31,6 +32,15 @@ _SUBJECT_EDGE = THEME.mark_shadow
 _FACE_WIDTH = 1.5
 _FACE_COLOR = THEME.mark_photo
 
+# The metering region's edge, and the wash inside it. The edge follows the marks on the
+# photo: a white line on a dark edge. It is dashed, so it reads apart from the subject's
+# solid outline without relying on hue.
+_METERING_WIDTH = 2.0
+_METERING_COLOR = THEME.mark_photo
+_METERING_EDGE = THEME.mark_shadow
+_METERING_WASH = THEME.border_checked
+_METERING_FILL = 28
+
 
 def _path_of(points: Sequence[QPointF]) -> Optional[QPainterPath]:
     """The outline of one ring as a path, or None when it has too few points."""
@@ -42,6 +52,52 @@ def _path_of(points: Sequence[QPointF]) -> Optional[QPainterPath]:
         path.lineTo(point)
     path.closeSubpath()
     return path
+
+
+def draw_metering_region(
+    painter: QPainter,
+    mask: Optional[np.ndarray],
+    to_screen: Callable[[float, float], QPointF],
+) -> None:
+    """Draws the region the meters read: a wash over it and a line around it.
+
+    The mask covers the picture the analysis read, so its own pixels map to the canvas
+    by the picture's size.
+    """
+    if mask is None:
+        return
+    height, width = mask.shape[:2]
+    if width <= 0 or height <= 0:
+        return
+    path = QPainterPath()
+    for ring in _region_outlines(mask):
+        ring_path = _path_of([to_screen(float(x) / width, float(y) / height) for x, y in ring])
+        if ring_path is not None:
+            path.addPath(ring_path)
+    if path.isEmpty():
+        return
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(with_alpha(_METERING_WASH, _METERING_FILL)))
+    painter.drawPath(path)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    # The dark edge first, the white line over it, as the subject's outline draws them.
+    painter.setPen(QPen(QColor(with_alpha(_METERING_EDGE, 170)), _METERING_WIDTH + 1.5, Qt.PenStyle.DashLine))
+    painter.drawPath(path)
+    painter.setPen(QPen(QColor(_METERING_COLOR), _METERING_WIDTH, Qt.PenStyle.DashLine))
+    painter.drawPath(path)
+
+
+def _region_outlines(mask: np.ndarray) -> list:
+    """The region's edges as rings of points, one per separate area."""
+    import negpy_core
+
+    contours, _hierarchy = negpy_core.find_external_contours(np.ascontiguousarray(mask, dtype=np.uint8))
+    rings = []
+    for contour in contours:
+        points = np.asarray(contour).reshape(-1, 2)
+        if len(points) >= 3:
+            rings.append(points)
+    return rings
 
 
 def draw_subjects(

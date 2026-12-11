@@ -113,6 +113,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_ai_recognition": ShortcutEntry("", tr("Toggle Auto AI Recognition"), tr("Exposure")),
     "analyze_frame": ShortcutEntry("", tr("Run Manual AI Recognition on this frame"), tr("Exposure")),
     "toggle_ai_outlines": ShortcutEntry("", tr("Show or hide the AI outlines"), tr("Exposure")),
+    "toggle_ai_metering": ShortcutEntry("", tr("Toggle AI Metering Region"), tr("Exposure")),
     "toggle_auto_masking": ShortcutEntry("", tr("Toggle Auto Masking"), tr("Lab")),
     "toggle_auto_both": ShortcutEntry("", tr("Toggle Auto Density and Auto Grade together"), tr("Exposure")),
     "toggle_hold_black": ShortcutEntry("", tr("Toggle Hold Black (a shadow lift keeps the black point)"), tr("Exposure")),

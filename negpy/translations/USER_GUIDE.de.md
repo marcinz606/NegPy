@@ -154,7 +154,7 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
 
 **Weißpunkt** und **Schwarzpunkt** findest du auf der Karte **Messung** im Tab Rolle ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:ai src:fa89e466 -->
+<!-- panel:ai src:773e68ba -->
 ## KI-Erkennung: was im Bild ist
 
 Der Computer sieht sich das Bild an und sagt, was er findet.
@@ -164,8 +164,12 @@ Der Computer sieht sich das Bild an und sagt, was er findet.
 - **Konturen anzeigen oder ausblenden** (das Auge): zeigt die Konturen auf der Arbeitsfläche an oder blendet sie aus. Die Analyse behält ihre Antwort, darum kostet das erneute Anzeigen keine Analyse.
 - **Gesicht**: jedes Gesicht, das die Analyse gefunden hat, mit einem Rahmen auf der Arbeitsfläche. Die Zahl zeigt, wie sicher das Modell ist, die Wörter zeigen, wohin das Gesicht blickt. Der Rahmen liegt eng am Gesicht selbst und eignet sich darum besser als Messreferenz als die Kontur der Person.
 - **Szene**: die Art des Bildes, etwa Landschaft, Porträt oder Straße. Die Analyse braucht das CLIP-Modell, das das Einstellungsfenster für die Suche nach Bedeutung herunterlädt.
+- **KI-Messbereich**: misst den Bereich um das Hauptmotiv statt des ganzen Bildes. Der Bereich enthält die Gesichter und das Hauptmotiv, die die Analyse gefunden hat. Er reicht nie über den von dir gezeichneten Bereich oder das erkannte Messfenster hinaus, sodass die Messung das Hauptmotiv innerhalb dieses Bereichs liest.
+- **Ausdehnung des Messbereichs** (Faltung): wie weit der Messbereich vom Hauptmotiv nach außen reicht, als Anteil der kurzen Bildkante. Bei 0 umfasst der Bereich nur das Hauptmotiv.
 
-Die Analyse meldet, was sie findet. Sie ändert den Abzug noch nicht.
+Die Analyse meldet, was sie findet. Sie ändert den Abzug nur, wenn der KI-Messbereich eingeschaltet ist.
+
+Der Messbereich ist auf der Arbeitsfläche mit einer gestrichelten Linie gezeichnet.
 
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papierverhalten: das Papier
