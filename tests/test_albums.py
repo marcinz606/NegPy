@@ -6,7 +6,9 @@ import os
 import tempfile
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from negpy.desktop.view.albums.page import AlbumPage, AlbumCard
 from negpy.desktop.view.canvas.toolbar import ActionToolbar
@@ -291,3 +293,59 @@ def test_the_album_page_offers_the_roll_actions(qapp, window):
     assert any("Open" in label for label in labels)
     assert any("Rename" in label for label in labels)
     assert any("Delete" in label for label in labels)
+
+
+@pytest.fixture
+def cover_cache(tmp_path, monkeypatch):
+    """A thumbnail cache directory of its own, so a test never reads or writes the user's."""
+    from negpy.desktop.workers import album_cover
+
+    monkeypatch.setattr(album_cover, "THUMBNAIL_DIR", str(tmp_path))
+    return tmp_path
+
+
+def _cached_thumbnail(path: str, color: tuple, fingerprint, cover_cache) -> str:
+    """A cached thumbnail for *path*, written under the key the Film Strip uses."""
+    from negpy.kernel.image.logic import calculate_file_hash
+    from negpy.services.assets.thumbnail_fingerprint import encode_comment
+    from negpy.services.assets.thumbnails import thumbnail_cache_key
+
+    key = cover_cache / f"{thumbnail_cache_key(calculate_file_hash(path), False)}.jpg"
+    Image.new("RGB", (256, 192), color).save(key, "JPEG", comment=encode_comment(fingerprint) or b"")
+    return str(key)
+
+
+def test_a_cover_shows_the_thumbnail_the_engine_rendered(tmp_path, cover_cache):
+    """A card agrees with the Light Table it opens: a rendered frame shows its render."""
+    from negpy.desktop.workers.album_cover import AlbumCoverWorker
+
+    scan = tmp_path / "frame.tif"
+    scan.write_bytes(b"")
+    _cached_thumbnail(str(scan), (10, 200, 30), "a1b2c3", cover_cache)
+
+    cover = AlbumCoverWorker()._cover(str(scan))
+
+    assert cover is not None
+    assert np.allclose(np.asarray(cover).mean(axis=(0, 1)), [10, 200, 30], atol=3)
+
+
+def test_a_cover_ignores_a_quick_cached_thumbnail(tmp_path, cover_cache):
+    """A quick thumbnail is the same placeholder inversion the cover falls back to."""
+    from negpy.desktop.workers.album_cover import AlbumCoverWorker
+    from negpy.services.assets.thumbnail_fingerprint import QUICK
+
+    scan = tmp_path / "frame.tif"
+    scan.write_bytes(b"")
+    _cached_thumbnail(str(scan), (10, 200, 30), QUICK, cover_cache)
+
+    assert AlbumCoverWorker()._cover(str(scan)) is None
+
+
+def test_a_cover_of_a_frame_that_never_rendered_has_no_thumbnail(tmp_path, cover_cache):
+    """An empty cache leaves the frame to its own preview, which a blank file cannot give."""
+    from negpy.desktop.workers.album_cover import AlbumCoverWorker
+
+    scan = tmp_path / "frame.tif"
+    scan.write_bytes(b"")
+
+    assert AlbumCoverWorker()._cover(str(scan)) is None
