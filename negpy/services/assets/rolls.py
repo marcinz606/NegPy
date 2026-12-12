@@ -925,9 +925,6 @@ def copy_roll_settings(repo: Any, from_id: str, to_id: str, file_hashes: Collect
             target[key] = copy.deepcopy(source[key])
     if source.get("ai_recognition"):
         target["ai_recognition"] = True
-    frames = {h: v for h, v in (source.get("frame_ai_recognition") or {}).items() if h in file_hashes}
-    if frames:
-        target["frame_ai_recognition"] = frames
     locks = {h: list(cards) for h, cards in source.get("frame_overrides", {}).items() if h in file_hashes and cards}
     if locks:
         target["frame_overrides"] = locks
@@ -1027,9 +1024,9 @@ def card_locks_snapshot(repo: Any, roll_id: str, hashes) -> Dict[str, Any]:
 
 
 def roll_ai_recognition(repo: Any, roll_id: str) -> bool:
-    """Whether the roll recognizes every frame of it on its own. A roll that never
-    answered the question does not recognize, so a roll made before the switch existed
-    keeps the frames it had."""
+    """The album's own answer to the recognition question, which it gives to every frame
+    it holds. A roll that never answered does not recognize, so a roll made before the
+    switch existed keeps the frames it had."""
     entry = roll_for_id(repo, roll_id)
     if not entry:
         return False
@@ -1037,44 +1034,13 @@ def roll_ai_recognition(repo: Any, roll_id: str) -> bool:
 
 
 def set_roll_ai_recognition(repo: Any, roll_id: str, enabled: bool) -> None:
-    """Turns the roll-wide recognition on or off. No-op for an unknown roll id."""
+    """Sets the album's own answer, which the album gives to every frame it holds.
+    No-op for an unknown roll id."""
     store = _read(repo)
     entry = store.get(roll_id)
     if entry is None:
         return
     entry["ai_recognition"] = bool(enabled)
-    _write(repo, store)
-
-
-def frame_ai_recognition(repo: Any, roll_id: str, file_hash: str) -> Optional[bool]:
-    """Whether this frame of the roll is recognized, or None when it follows the roll.
-    The frame's own answer wins over the roll's, so a frame can be left out of a roll
-    that recognizes the rest."""
-    entry = roll_for_id(repo, roll_id)
-    if not entry:
-        return None
-    frames = entry.get("frame_ai_recognition")
-    if not isinstance(frames, dict) or file_hash not in frames:
-        return None
-    return bool(frames[file_hash])
-
-
-def set_frame_ai_recognition(repo: Any, roll_id: str, file_hash: str, enabled: Optional[bool]) -> None:
-    """Keeps this frame's own answer to the recognition question, or drops it so the
-    frame follows the roll again. No-op for an unknown roll id."""
-    store = _read(repo)
-    entry = store.get(roll_id)
-    if entry is None:
-        return
-    frames = dict(entry.get("frame_ai_recognition") or {})
-    if enabled is None:
-        frames.pop(file_hash, None)
-    else:
-        frames[file_hash] = bool(enabled)
-    if frames:
-        entry["frame_ai_recognition"] = frames
-    else:
-        entry.pop("frame_ai_recognition", None)
     _write(repo, store)
 
 

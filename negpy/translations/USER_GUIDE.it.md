@@ -326,12 +326,12 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
 
 **Punto del bianco** e **Punto del nero** si trovano nel riquadro **Misurazione** della scheda Rullino ([§10.3](#103-misurazione-negativo--positivo)).
 
-<!-- panel:ai src:4e0395be -->
+<!-- panel:ai src:86ec1401 -->
 ## Riconoscimento AI: cosa c'è nel fotogramma
 
 Il computer guarda il fotogramma e dice cosa trova.
 
-- **Riconoscimento AI**: riconosce ora il fotogramma sulla tela. Il fotogramma viene letto come è mostrato, quindi la risposta corrisponde alla stampa sulla tela. L'interruttore è acceso quando l'album riconosce i suoi fotogrammi; se lo attivi per un solo fotogramma, viene riconosciuto solo quello.
+- **Riconoscimento AI**: riconosce ora il fotogramma sulla tela. Viene letto come è mostrato, quindi la risposta corrisponde alla stampa. L'interruttore appartiene a questo fotogramma, quindi mantiene la sua risposta.
 - **Mostra o nascondi i contorni** (l'occhio): mostra o nasconde i contorni sulla tela. L'analisi conserva la sua risposta, quindi mostrarli di nuovo non costa un'altra analisi.
 - **Volto**: ogni volto che l'analisi ha trovato, con un riquadro disegnato sulla tela. Il numero dice quanto è sicuro il modello, le parole dicono verso dove guarda il volto. Il riquadro aderisce al volto stesso, quindi è un riferimento di misura migliore del contorno della persona.
 - **Scena**: il tipo di foto, per esempio paesaggio, ritratto o strada. L'analisi richiede il modello CLIP, che il pannello Preferenze scarica per la ricerca per significato.
@@ -342,7 +342,7 @@ L'analisi riporta ciò che trova. Cambia la stampa solo quando l'area di misuraz
 
 L'area di misurazione è disegnata sulla tela con una linea tratteggiata.
 
-L'album decide se i suoi fotogrammi vengono letti. Un album creato con **Riconoscimento AI** attivo riconosce tutti i suoi fotogrammi in background, quindi un fotogramma mostra la sua risposta appena lo apri. Un album creato con il riconoscimento disattivato non riconosce alcun fotogramma finché non attivi l'interruttore per quello che ti interessa. Un album creato prima di questo interruttore non riconosce nulla finché non lo chiedi.
+Ogni fotogramma mantiene il proprio interruttore, e l'interruttore **Riconoscimento AI** dell'album agisce su tutti insieme. Un album creato con **Riconoscimento AI** attivo dà a ogni fotogramma la risposta attiva, quindi l'album li riconosce tutti in background. Un album creato con il riconoscimento disattivato dà a ogni fotogramma la risposta disattivata. Un fotogramma da solo lascia gli altri come sono.
 
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Risposta della carta: la carta

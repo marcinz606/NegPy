@@ -154,12 +154,12 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
 **Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:ai src:4e0395be -->
+<!-- panel:ai src:86ec1401 -->
 ## KI-gjenkjenning: hva som er i bildet
 
 Datamaskinen ser på bildet og sier hva den finner.
 
-- **KI-gjenkjenning**: gjenkjenner bildet på arbeidsflaten nå. Bildet leses slik det vises, så svaret stemmer med utskriften på arbeidsflaten. Bryteren er på når albumet gjenkjenner bildene sine; slår du den på for ett bilde, gjenkjennes bare det bildet.
+- **KI-gjenkjenning**: gjenkjenner bildet på arbeidsflaten nå. Det leses slik det vises, så svaret stemmer med utskriften. Bryteren hører til dette bildet, så den beholder sitt eget svar.
 - **Vis eller skjul konturene** (øyet): viser eller skjuler konturene på arbeidsflaten. Analysen beholder svaret, så det koster ingen ny analyse å vise dem igjen.
 - **Ansikt**: hvert ansikt analysen fant, med en ramme tegnet på arbeidsflaten. Tallet viser hvor sikker modellen er, og ordene sier hvilken vei ansiktet vender. Rammen ligger tett på selve ansiktet, så den er et bedre målereferanse enn konturen av personen.
 - **Scene**: hva slags bilde, for eksempel landskap, portrett eller gate. Analysen trenger CLIP-modellen, som Innstillinger-panelet laster ned for søk etter mening.
@@ -170,7 +170,7 @@ Analysen melder hva den finner. Den endrer utskriften bare når KI-målingsområ
 
 Målingsområdet tegnes på arbeidsflaten med en stiplet linje.
 
-Albumet avgjør om bildene leses. Et album laget med **KI-gjenkjenning** på gjenkjenner alle bildene i bakgrunnen, slik at et bilde viser svaret så snart du åpner det. Et album laget med gjenkjenning av gjenkjenner intet bilde før du slår på bryteren for bildet du vil ha. Et album laget før denne bryteren gjenkjenner heller ikke noe før du ber om det.
+Hvert bilde beholder sin egen bryter, og albumets **KI-gjenkjenning**-bryter virker på alle dem samtidig. Et album laget med **KI-gjenkjenning** på gir hvert bilde svaret på, slik at albumet gjenkjenner dem alle i bakgrunnen. Et album laget med gjenkjenning av gir hvert bilde svaret av. Ett bilde alene blir som det er, de andre forblir som de var.
 
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papirrespons: papiret

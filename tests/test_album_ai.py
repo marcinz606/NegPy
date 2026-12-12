@@ -9,6 +9,7 @@ import tempfile
 
 import pytest
 
+from negpy.services.ai import recognition as ai_recognition
 from negpy.services.assets import rolls
 from tests.conftest import FakeRepo
 
@@ -52,13 +53,13 @@ def test_a_frame_keeps_its_own_answer_to_the_recognition_question(repo) -> None:
     roll_id = _roll(store, tmp)
     rolls.set_roll_ai_recognition(store, roll_id, True)
 
-    rolls.set_frame_ai_recognition(store, roll_id, "frame-a", False)
-    rolls.set_frame_ai_recognition(store, roll_id, "frame-b", True)
+    ai_recognition.set_frame_recognition(store, "frame-a", False)
+    ai_recognition.set_frame_recognition(store, "frame-b", True)
 
-    assert rolls.frame_ai_recognition(store, roll_id, "frame-a") is False
-    assert rolls.frame_ai_recognition(store, roll_id, "frame-b") is True
+    assert ai_recognition.frame_recognition(store, "frame-a") is False
+    assert ai_recognition.frame_recognition(store, "frame-b") is True
     # A frame that never answered follows the album.
-    assert rolls.frame_ai_recognition(store, roll_id, "frame-c") is None
+    assert ai_recognition.frame_recognition(store, "frame-c") is None
 
 
 def test_a_frame_outside_an_album_keeps_its_answer_on_its_own_album(repo) -> None:
@@ -68,20 +69,20 @@ def test_a_frame_outside_an_album_keeps_its_answer_on_its_own_album(repo) -> Non
     roll_id = _roll(store, tmp, "Home")
     rolls.set_roll_ai_recognition(store, roll_id, True)
 
-    rolls.set_frame_ai_recognition(store, roll_id, "frame-a", False)
+    ai_recognition.set_frame_recognition(store, "frame-a", False)
 
-    assert rolls.frame_ai_recognition(store, roll_id, "frame-a") is False
+    assert ai_recognition.frame_recognition(store, "frame-a") is False
 
 
 def test_dropping_a_frame_own_answer_sends_it_back_to_the_album(repo) -> None:
     """Turning the frame's own answer off lets the album's answer rule again."""
     store, tmp = repo
-    roll_id = _roll(store, tmp)
-    rolls.set_frame_ai_recognition(store, roll_id, "frame-a", False)
+    _roll(store, tmp)
+    ai_recognition.set_frame_recognition(store, "frame-a", False)
 
-    rolls.set_frame_ai_recognition(store, roll_id, "frame-a", None)
+    ai_recognition.set_frame_recognition(store, "frame-a", None)
 
-    assert rolls.frame_ai_recognition(store, roll_id, "frame-a") is None
+    assert ai_recognition.frame_recognition(store, "frame-a") is None
 
 
 def test_the_ai_metering_region_sits_on_a_card_of_its_own() -> None:
@@ -114,12 +115,10 @@ def test_resetting_the_album_drops_its_ai_settings(repo) -> None:
     store, tmp = repo
     roll_id = _roll(store, tmp)
     rolls.set_roll_ai_recognition(store, roll_id, True)
-    rolls.set_frame_ai_recognition(store, roll_id, "frame-a", False)
 
     dropped = rolls.reset_roll_settings(store, roll_id)
 
     assert "ai_recognition" in dropped
-    assert "frame_ai_recognition" in dropped
     assert rolls.roll_ai_recognition(store, roll_id) is False
 
 
@@ -129,12 +128,13 @@ def test_a_copied_album_takes_the_recognition_of_its_source(repo) -> None:
     source = _roll(store, tmp, "Source")
     target = rolls.create_virtual_roll(store, "Copy", [])
     rolls.set_roll_ai_recognition(store, source, True)
-    rolls.set_frame_ai_recognition(store, source, "frame-a", False)
+    ai_recognition.set_frame_recognition(store, "frame-a", False)
 
     rolls.copy_roll_settings(store, source, target, ["frame-a"])
 
     assert rolls.roll_ai_recognition(store, target) is True
-    assert rolls.frame_ai_recognition(store, target, "frame-a") is False
+    # The frame's own answer belongs to the frame, so the copy takes it too.
+    assert ai_recognition.frame_recognition(store, "frame-a") is False
 
 
 def _dialog(qapp):

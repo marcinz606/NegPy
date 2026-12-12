@@ -154,12 +154,12 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
 
 **Weißpunkt** und **Schwarzpunkt** findest du auf der Karte **Messung** im Tab Rolle ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:ai src:4e0395be -->
+<!-- panel:ai src:86ec1401 -->
 ## KI-Erkennung: was im Bild ist
 
 Der Computer sieht sich das Bild an und sagt, was er findet.
 
-- **KI-Erkennung**: erkennt das Bild auf der Arbeitsfläche jetzt. Das Bild wird so gelesen, wie es angezeigt wird, also passt die Antwort zum Abzug auf der Arbeitsfläche. Der Schalter ist an, wenn das Album seine Bilder erkennt; schalten Sie ihn für ein einzelnes Bild an, wird nur dieses Bild erkannt.
+- **KI-Erkennung**: erkennt das Bild auf der Arbeitsfläche jetzt. Es wird so gelesen, wie es angezeigt wird, also passt die Antwort zum Abzug. Der Schalter gehört zu diesem Bild, also behält er seine eigene Antwort.
 - **Konturen anzeigen oder ausblenden** (das Auge): zeigt die Konturen auf der Arbeitsfläche an oder blendet sie aus. Die Analyse behält ihre Antwort, darum kostet das erneute Anzeigen keine Analyse.
 - **Gesicht**: jedes Gesicht, das die Analyse gefunden hat, mit einem Rahmen auf der Arbeitsfläche. Die Zahl zeigt, wie sicher das Modell ist, die Wörter zeigen, wohin das Gesicht blickt. Der Rahmen liegt eng am Gesicht selbst und eignet sich darum besser als Messreferenz als die Kontur der Person.
 - **Szene**: die Art des Bildes, etwa Landschaft, Porträt oder Straße. Die Analyse braucht das CLIP-Modell, das das Einstellungsfenster für die Suche nach Bedeutung herunterlädt.
@@ -170,7 +170,7 @@ Die Analyse meldet, was sie findet. Sie ändert den Abzug nur, wenn der KI-Messb
 
 Der Messbereich ist auf der Arbeitsfläche mit einer gestrichelten Linie gezeichnet.
 
-Das Album entscheidet, ob seine Bilder gelesen werden. Ein mit **KI-Erkennung** an angelegtes Album erkennt alle seine Bilder im Hintergrund, sodass ein Bild seine Antwort zeigt, sobald Sie es öffnen. Ein mit ausgeschalteter Erkennung angelegtes Album erkennt kein Bild, bis Sie den Schalter für das gewünschte Bild einschalten. Ein vor diesem Schalter angelegtes Album erkennt ebenfalls kein Bild, bis Sie es anweisen.
+Jedes Bild behält seinen eigenen Schalter, und der Schalter **KI-Erkennung** des Albums wirkt auf alle zugleich. Ein mit **KI-Erkennung** an angelegtes Album gibt jedem Bild die Antwort an, sodass es alle im Hintergrund erkennt. Ein mit ausgeschalteter Erkennung angelegtes Album gibt jedem Bild die Antwort aus. Ein einzelnes Bild bleibt für sich, die übrigen bleiben, wie sie waren.
 
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papierverhalten: das Papier

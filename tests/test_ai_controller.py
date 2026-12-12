@@ -3,7 +3,9 @@ analysis the panel shows.
 """
 
 import gc
+import os
 import sys
+import tempfile
 import time
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
@@ -14,6 +16,8 @@ from PyQt6.QtWidgets import QApplication
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import AppState, DesktopSessionManager
+from negpy.services.assets import rolls
+from tests.conftest import FakeRepo
 
 if not QApplication.instance():
     _app = QApplication(sys.argv)
@@ -23,7 +27,7 @@ def _controller() -> AppController:
     """A controller with no GPU behind it."""
     session = MagicMock(spec=DesktopSessionManager)
     session.state = AppState()
-    session.repo = MagicMock()
+    session.repo = FakeRepo()
     # A preview load that fails reports it through the session's asset model; the mock has
     # no such attribute unless it is given one, and the report runs on a worker thread.
     session.asset_model = MagicMock()
@@ -49,6 +53,14 @@ def _stop(controller: AppController) -> None:
             thread.wait()
     del controller
     gc.collect()
+
+
+def _roll(repo) -> str:
+    """An album the repo holds, so the album's own settings can be set."""
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = os.path.join(tmp, "Roll A")
+        os.makedirs(folder, exist_ok=True)
+        return rolls.recognize_folder(repo, folder, "Roll A")
 
 
 def test_the_analysis_thread_stays_unstarted_until_an_analysis_runs() -> None:
@@ -519,11 +531,11 @@ def test_a_frame_that_is_not_asked_for_recognition_keeps_no_region() -> None:
         _stop(controller)
 
 
-def test_the_recognition_switch_turns_the_recognition_on_for_the_session() -> None:
-    """The switch on the panel is the session's own choice.
+def test_the_recognition_switch_turns_the_recognition_on_for_the_frame() -> None:
+    """The switch on the panel is the frame's own choice.
 
-    Without it, a frame that comes back is not recognized, so it measures the whole
-    picture and the picture changes under the user.
+    It recognizes the frame it is on and leaves the album's own answer alone, so
+    the other frames of the album keep what they had.
     """
     from negpy.desktop.view.sidebar.ai import AiSidebar
 
@@ -535,8 +547,73 @@ def test_the_recognition_switch_turns_the_recognition_on_for_the_session() -> No
 
         sidebar.recognize_action.setChecked(True)
 
-        assert controller.state.ai_recognition_enabled is True, "the switch turns the recognition on"
         assert controller.frame_ai_recognition("frame"), "the frame is recognized"
+        assert controller.frame_ai_recognition("other-frame") is False, "another frame keeps its own answer"
+    finally:
+        _stop(controller)
+
+
+def test_the_recognition_switch_of_one_frame_leaves_the_other_frames_alone() -> None:
+    """The switch belongs to the frame it is on.
+
+    Turning it on for one frame must not turn it on for the rest of the album, or
+    the switch shows on for every frame the user moves to.
+    """
+    controller = _controller()
+    try:
+        controller.state.active_roll_id = "roll-1"
+        controller.state.current_file_hash = "frame-a"
+        controller.state.uploaded_files = [
+            {"hash": "frame-a", "path": "/p/a.dng"},
+            {"hash": "frame-b", "path": "/p/b.dng"},
+        ]
+
+        with patch.object(controller, "analyze_frame"):
+            controller.set_frame_ai_recognition(True)
+
+        assert controller.frame_ai_recognition("frame-a") is True, "the frame is recognized"
+        assert controller.frame_ai_recognition("frame-b") is False, "the other frame keeps its own answer"
+    finally:
+        _stop(controller)
+
+
+def test_turning_the_recognition_off_for_one_frame_leaves_the_album_alone() -> None:
+    """Turning the switch off for one frame must not turn it off for the album."""
+    controller = _controller()
+    try:
+        controller.state.active_roll_id = _roll(controller.session.repo)
+        controller.state.current_file_hash = "frame-a"
+        controller.state.uploaded_files = [
+            {"hash": "frame-a", "path": "/p/a.dng"},
+            {"hash": "frame-b", "path": "/p/b.dng"},
+        ]
+        rolls.set_roll_ai_recognition(controller.session.repo, controller.state.active_roll_id, True)
+
+        controller.set_frame_ai_recognition(False)
+
+        assert controller.frame_ai_recognition("frame-a") is False, "the frame is not recognized"
+        assert controller.frame_ai_recognition("frame-b") is True, "the album still recognizes the rest"
+        assert rolls.roll_ai_recognition(controller.session.repo, controller.state.active_roll_id) is True, "the album keeps its answer"
+    finally:
+        _stop(controller)
+
+
+def test_the_album_switch_gives_every_frame_of_it_the_answer() -> None:
+    """The album's switch is a batch over the switches of the frames it holds, so each
+    frame of it ends up with that answer of its own."""
+    controller = _controller()
+    try:
+        controller.state.active_roll_id = "roll-1"
+        controller.state.current_file_hash = "frame-a"
+        controller.state.uploaded_files = [
+            {"hash": "frame-a", "path": "/p/a.dng"},
+            {"hash": "frame-b", "path": "/p/b.dng"},
+        ]
+
+        controller.set_ai_recognition(True)
+
+        assert controller.frame_ai_recognition("frame-a") is True
+        assert controller.frame_ai_recognition("frame-b") is True
     finally:
         _stop(controller)
 

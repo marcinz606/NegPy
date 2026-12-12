@@ -26,7 +26,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### Screen layout
 
-*   **Albums** (start screen): one card per roll, with the first frames, the film and the camera. Double-click a card to open that roll in the Light Table. The **⋯** button on a card opens its actions: **Edit Album…** changes the album's name, film, camera, lens and capture date, and **Delete…** forgets the album. **New Album** starts one from a folder of scans or from files you pick; the search box narrows the list. The **AI Recognition** switch in the new album's card recognizes every frame of that album, and the **AI Metering Region** switch lets its frames measure around the subject the computer found. The **Albums** button at the bar's right end brings this page back.
+*   **Albums** (start screen): one card per roll, with the first frames, the film and the camera. Double-click a card to open that roll in the Light Table. The **⋯** button on a card opens its actions: **Edit Album…** changes the album's name, film, camera, lens and capture date, and **Delete…** forgets the album. **New Album** starts one from a folder of scans or from files you pick; the search box narrows the list. The **AI Recognition** switch in the new album's card gives every frame of that album the answer on or off, and the **AI Metering Region** switch lets its frames measure around the subject the computer found. The **Albums** button at the bar's right end brings this page back.
 *   **Canvas** (center): the picture. Scroll or pinch to zoom, drag to pan, and double-click to switch between fit and 100%. Right-click for view options, copy and paste of settings, resets and **Unload**.
 *   **Film Strip** (under the canvas): the open frames in one row. Drag its top edge to resize it; `Ctrl+[` folds it away.
 *   **Toolbar** (bottom): **Photo** holds navigation, zoom, rotate, **Tools** (crop, pickers, masks, retouching), undo, the **Print** menu (Before / After and the peeks), **Roll Average**, **Export** and **Overlays**. **Export** does what the Export panel's button does, and its chevron picks the frames. **Roll** holds the Film Strip's import, filter, sort and roll actions. The **⋯** menu holds every action, **Preferences…** included.
@@ -331,7 +331,7 @@ How light or dark the print is, and how much contrast it has.
 
 The computer looks at the frame and says what it finds.
 
-*   **AI Recognition**: recognizes the frame on the canvas now. The frame is read as it is shown, so the answer matches the print on the canvas. The switch is on when the album recognizes its frames; turning it on for one frame alone recognizes that frame only.
+*   **AI Recognition**: recognizes the frame on the canvas now. It is read as it is shown, so the answer matches the print. The switch belongs to this frame, so it keeps its own answer.
 *   **Show or hide the outlines** (the eye): shows or hides the outlines on the canvas. The analysis keeps its answer, so showing them again costs no analysis.
 *   **Subject**: the object the analysis found in the frame, with its outline drawn on the canvas. People come first, then animals, then large objects. Sky, ground and water are the background, so they never count.
 *   **Face**: each face the analysis found, with a box drawn on the canvas. The number is how sure the model is, and the words say which way the face points. The box is tight on the face itself, so it is a better metering reference than the person's outline.
@@ -343,7 +343,7 @@ The analysis reports what it finds. It changes the print only when the AI Meteri
 
 The metering region is drawn on the canvas with a dashed line.
 
-The album decides whether its frames are read. An album made with **AI Recognition** on recognizes every frame of it in the background. An album made with it off recognizes no frame until you turn the switch on for the frame you want.
+Each frame keeps its own switch, and the album's **AI Recognition** switch works on all of them at once. An album made with it on gives every frame the answer on, so it reads them all in the background. An album made with it off gives every frame the answer off. One frame alone leaves the others alone.
 
 <!-- panel:paper -->
 ### 5.4 Paper Response: the paper
