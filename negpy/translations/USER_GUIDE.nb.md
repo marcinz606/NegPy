@@ -2,14 +2,14 @@
 
 NegPy gjør skanninger av filmnegativer og dias til ferdige bilder. Originalfilene dine endres aldri. NegPy lagrer redigeringene dine i en lokal database. Velg språk under Innstillinger → Grensesnitt → Språk, og start NegPy på nytt. Systemstandard følger systemspråket og bruker engelsk når NegPy ikke har det språket. Når et panel mangler oversettelse, viser NegPy den engelske teksten.
 
-<!-- panel:library src:97062c46 -->
+<!-- panel:library src:2aee9f6a -->
 ### Bibliotek
 
 Fanen **Bibliotek** (`Ctrl+L`) viser **rullene** dine. En rull er en navngitt gruppe bilder, vanligvis én film: en **mapperull** eller en **virtuell rull**. Importen husker mappen. NegPy flytter, gir nytt navn til eller sletter aldri filene dine.
 
 *   **+**: **Importer mappe som rull…** gjør en mappe til én rull og åpner den. **Importer undermapper som ruller…** gjør hver undermappe med bilder til en rull. Mapper du slipper på Biblioteket, importeres også.
 *   **Dobbeltklikk** en rull (eller trykk Enter) for å åpne den.
-*   **⋮** eller høyreklikk en rull: **Åpne**, **Last ut alle…** (den åpne rullen), **Rullanalyse**, **Gi nytt navn…**, **Finn mappe…**, **Fjern manglende bilder…**, **Lagre i mapperull**, **Gjenopprett fjernede bilder…**, **Tilbakestill rull…** (med bildene i den) og **Slett…**. Gjenopprett fjernede bilder henter tilbake bilder som Fjern fra rull tok ut. Slett beholder filene og de delte redigeringene deres og glemmer resten. Oppdater legger ikke til en slettet mapperull igjen.
+*   **⋮** eller høyreklikk en rull: **Åpne**, **Last ut alle…** (den åpne rullen), **Rullanalyse**, **Rediger album…**, **Gi nytt navn…**, **Finn mappe…**, **Fjern manglende bilder…**, **Lagre i mapperull**, **Gjenopprett fjernede bilder…**, **Tilbakestill rull…** (med bildene i den) og **Slett…**. Slett beholder filene og de delte redigeringene deres og glemmer resten. Oppdater legger ikke til en slettet mapperull igjen.**Rediger album…** endrer albumets navn, film, kamera, objektiv og opptaksdato.
 *   **Filtrer ruller…** og **Sorter** hjelper deg å finne en rull. **⋮ → Oppdater** finner nye undermapper og teller bildene på nytt. **⋮ → Søkefiltre…** viser mappenavn som hoppes over (først `export`). Et filter skjuler en rull det hopper over, og innstillingene beholdes.
 
 En rull der mappen eller bildene er flyttet utenfor NegPy, viser **mappen mangler** eller **filer mangler**. **Finn mappe…** finner den nye mappen. Et mappenavn som samsvarer med utstyret ditt ("penf" for "Pen F"), åpner Rullinnstillinger ferdig utfylt.
@@ -154,22 +154,23 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
 **Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:ai src:773e68ba -->
+<!-- panel:ai src:4e0395be -->
 ## KI-gjenkjenning: hva som er i bildet
 
 Datamaskinen ser på bildet og sier hva den finner.
 
-- **Automatisk KI-gjenkjenning**: gjenkjenner hvert bilde i den lastede rullen i bakgrunnen, slik at et bilde viser svaret så snart du åpner det. Bryteren er av til du slår den på.
-- **Manuell KI-gjenkjenning**: gjenkjenner bildet på arbeidsflaten nå. Bildet leses slik det vises, så svaret stemmer med utskriften på arbeidsflaten.
+- **KI-gjenkjenning**: gjenkjenner bildet på arbeidsflaten nå. Bildet leses slik det vises, så svaret stemmer med utskriften på arbeidsflaten. Bryteren er på når albumet gjenkjenner bildene sine; slår du den på for ett bilde, gjenkjennes bare det bildet.
 - **Vis eller skjul konturene** (øyet): viser eller skjuler konturene på arbeidsflaten. Analysen beholder svaret, så det koster ingen ny analyse å vise dem igjen.
 - **Ansikt**: hvert ansikt analysen fant, med en ramme tegnet på arbeidsflaten. Tallet viser hvor sikker modellen er, og ordene sier hvilken vei ansiktet vender. Rammen ligger tett på selve ansiktet, så den er et bedre målereferanse enn konturen av personen.
 - **Scene**: hva slags bilde, for eksempel landskap, portrett eller gate. Analysen trenger CLIP-modellen, som Innstillinger-panelet laster ned for søk etter mening.
-- **KI-målingsområde**: måler området rundt motivet i stedet for hele bildet. Området inneholder ansiktene og motivet analysen fant. Det rekker aldri forbi området du tegnet eller det gjenkjente målevinduet, så målingen leser motivet inne i det området.
+- **KI-målingsområde**: måler området rundt motivet i stedet for hele bildet. Området inneholder ansiktene og motivet analysen fant. Det rekker aldri forbi området du tegnet eller det gjenkjente målevinduet, så målingen leser motivet inne i det området. Slår du det av, måles bare dette bildet i sin helhet.
 - **Utbredelse av målingsområde** (fold): hvor langt målingsområdet strekker seg ut fra motivet, som andel av bildets korte side. Ved 0 inneholder området bare motivet.
 
 Analysen melder hva den finner. Den endrer utskriften bare når KI-målingsområdet er på.
 
 Målingsområdet tegnes på arbeidsflaten med en stiplet linje.
+
+Albumet avgjør om bildene leses. Et album laget med **KI-gjenkjenning** på gjenkjenner alle bildene i bakgrunnen, slik at et bilde viser svaret så snart du åpner det. Et album laget med gjenkjenning av gjenkjenner intet bilde før du slår på bryteren for bildet du vil ha. Et album laget før denne bryteren gjenkjenner heller ikke noe før du ber om det.
 
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papirrespons: papiret

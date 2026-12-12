@@ -154,8 +154,6 @@ TILE_HALO = 32
 # Above this pixel count, tiling bounds the complete working set.
 TILING_THRESHOLD_PX = 12_000_000
 HISTOGRAM_BINS = 256
-# The AI analysis reads the frame through the model, so it takes a small copy.
-ANALYSIS_FRAME_EDGE = 640
 # Metrics buffer in u32 words: RGBL output and density histograms, joint RGB histogram, luma waveform, a*b* vectorscope,
 # waveform RGB sums, RGB parade, scan-side density parade, scan full-scale columns. 256 B-aligned offsets, mirrored as WGSL array lengths. Append-only.
 _METRICS_HIST_WORDS = HISTOGRAM_BINS * 4
@@ -2860,16 +2858,13 @@ class GPUEngine:
 
         The GPU path hands the canvas a texture, and the engine frees that texture
         when its pool is released, so the analysis cannot read it later. This copy
-        is downsampled: the model sees the picture, not its pixels.
+        is downsampled: the model sees the picture, not its pixels. The analysis
+        reads a frame at its own size, so the copy is already that size.
         """
         frame = self._readback_downsampled(tex)
-        height, width = frame.shape[:2]
-        longest = max(height, width)
-        if longest <= ANALYSIS_FRAME_EDGE:
-            return frame
-        scale = ANALYSIS_FRAME_EDGE / longest
-        target = (max(1, int(round(width * scale))), max(1, int(round(height * scale))))
-        return negpy_core.resize_area(np.ascontiguousarray(frame, dtype=np.float32), target)
+        from negpy.services.ai.analysis import read_size
+
+        return read_size(np.ascontiguousarray(frame, dtype=np.float32))
 
     def _dispatch_pass(self, encoder: Any, pipeline_name: str, bindings: list, w: int, h: int) -> None:
         """Configures and dispatches a compute pass."""

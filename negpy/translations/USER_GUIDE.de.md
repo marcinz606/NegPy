@@ -2,14 +2,14 @@
 
 NegPy ist eine virtuelle Dunkelkammer, die Filmscans zu fertigen Bildern macht. Deine Originaldateien bleiben unverändert. NegPy speichert deine Bearbeitungen in einer lokalen Datenbank. Wähle die Sprache unter Einstellungen → Oberfläche → Sprache und starte NegPy neu. Die Option „Systemstandard“ folgt der Systemsprache und nutzt Englisch, wenn NegPy diese Sprache nicht kennt. Fehlt eine Übersetzung für einen Bereich, zeigt NegPy den englischen Text.
 
-<!-- panel:library src:97062c46 -->
+<!-- panel:library src:2aee9f6a -->
 ### Bibliothek
 
 Der Tab **Bibliothek** (`Ctrl+L`) listet deine **Rollen**. Eine Rolle ist eine benannte Gruppe von Bildern, meist ein Film: eine **Ordnerrolle** oder eine **virtuelle Rolle**. Beim Import merkt sich NegPy den Ordner. NegPy verschiebt, benennt oder löscht deine Dateien nie.
 
 *   **+**: **Ordner als Rolle importieren…** macht aus einem Ordner eine Rolle und öffnet sie. **Unterordner als Rollen importieren…** macht aus jedem Unterordner mit Bildern eine Rolle. Auf die Bibliothek gezogene Ordner werden ebenfalls importiert.
 *   **Doppelklicke** auf eine Rolle (oder drücke Enter), um sie zu öffnen.
-*   **⋮** oder Rechtsklick auf eine Rolle: **Öffnen**, **Alle entladen…** (die geöffnete Rolle), **Rollenanalyse**, **Umbenennen…**, **Ordner suchen…**, **Fehlende Bilder entfernen…**, **In Ordnerrolle speichern**, **Entfernte Bilder wiederherstellen…**, **Rolle zurücksetzen…** (mit ihren Bildern) und **Löschen…**. Entfernte Bilder wiederherstellen holt Bilder zurück, die Aus Rolle entfernen herausgenommen hat. Löschen behält die Dateien und ihre gemeinsamen Bearbeitungen und vergisst den Rest. Aktualisieren fügt eine gelöschte Ordnerrolle nicht wieder hinzu.
+*   **⋮** oder Rechtsklick auf eine Rolle: **Öffnen**, **Alle entladen…** (die geöffnete Rolle), **Rollenanalyse**, **Album bearbeiten…**, **Umbenennen…**, **Ordner suchen…**, **Fehlende Bilder entfernen…**, **In Ordnerrolle speichern**, **Entfernte Bilder wiederherstellen…**, **Rolle zurücksetzen…** (mit ihren Bildern) und **Löschen…**. Löschen behält die Dateien und ihre gemeinsamen Bearbeitungen und vergisst den Rest. Aktualisieren fügt eine gelöschte Ordnerrolle nicht wieder hinzu.**Album bearbeiten…** ändert Name, Film, Kamera, Linse und Aufnahmedatum des Albums.
 *   **Rollen filtern…** und **Sortieren** helfen dir beim Finden einer Rolle. **⋮ → Aktualisieren** findet neue Unterordner und zählt die Bilder neu. **⋮ → Suchfilter…** listet Ordnernamen, die übersprungen werden (zuerst `export`). Ein Filter blendet eine Rolle aus, die er überspringt, und ihre Einstellungen bleiben erhalten.
 
 Eine Rolle, deren Ordner oder Bilder außerhalb von NegPy verschoben wurden, zeigt **Ordner fehlt** oder **Dateien fehlen**. **Ordner suchen…** findet den neuen Ordner. Passt ein Ordnername zu deiner Ausrüstung ("penf" für "Pen F"), öffnen sich die Rolleneinstellungen schon ausgefüllt.
@@ -154,22 +154,23 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
 
 **Weißpunkt** und **Schwarzpunkt** findest du auf der Karte **Messung** im Tab Rolle ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:ai src:773e68ba -->
+<!-- panel:ai src:4e0395be -->
 ## KI-Erkennung: was im Bild ist
 
 Der Computer sieht sich das Bild an und sagt, was er findet.
 
-- **Automatische KI-Erkennung**: erkennt jedes Bild der geladenen Rolle im Hintergrund, sodass ein Bild seine Antwort zeigt, sobald Sie es öffnen. Der Schalter ist aus, bis Sie ihn einschalten.
-- **Manuelle KI-Erkennung**: erkennt das Bild auf der Arbeitsfläche jetzt. Das Bild wird so gelesen, wie es angezeigt wird, also passt die Antwort zum Abzug auf der Arbeitsfläche.
+- **KI-Erkennung**: erkennt das Bild auf der Arbeitsfläche jetzt. Das Bild wird so gelesen, wie es angezeigt wird, also passt die Antwort zum Abzug auf der Arbeitsfläche. Der Schalter ist an, wenn das Album seine Bilder erkennt; schalten Sie ihn für ein einzelnes Bild an, wird nur dieses Bild erkannt.
 - **Konturen anzeigen oder ausblenden** (das Auge): zeigt die Konturen auf der Arbeitsfläche an oder blendet sie aus. Die Analyse behält ihre Antwort, darum kostet das erneute Anzeigen keine Analyse.
 - **Gesicht**: jedes Gesicht, das die Analyse gefunden hat, mit einem Rahmen auf der Arbeitsfläche. Die Zahl zeigt, wie sicher das Modell ist, die Wörter zeigen, wohin das Gesicht blickt. Der Rahmen liegt eng am Gesicht selbst und eignet sich darum besser als Messreferenz als die Kontur der Person.
 - **Szene**: die Art des Bildes, etwa Landschaft, Porträt oder Straße. Die Analyse braucht das CLIP-Modell, das das Einstellungsfenster für die Suche nach Bedeutung herunterlädt.
-- **KI-Messbereich**: misst den Bereich um das Hauptmotiv statt des ganzen Bildes. Der Bereich enthält die Gesichter und das Hauptmotiv, die die Analyse gefunden hat. Er reicht nie über den von dir gezeichneten Bereich oder das erkannte Messfenster hinaus, sodass die Messung das Hauptmotiv innerhalb dieses Bereichs liest.
+- **KI-Messbereich**: misst den Bereich um das Hauptmotiv statt des ganzen Bildes. Der Bereich enthält die Gesichter und das Hauptmotiv, die die Analyse gefunden hat. Er reicht nie über den von dir gezeichneten Bereich oder das erkannte Messfenster hinaus, sodass die Messung das Hauptmotiv innerhalb dieses Bereichs liest. Schalten Sie ihn aus, wird nur dieses Bild ganz gemessen.
 - **Ausdehnung des Messbereichs** (Faltung): wie weit der Messbereich vom Hauptmotiv nach außen reicht, als Anteil der kurzen Bildkante. Bei 0 umfasst der Bereich nur das Hauptmotiv.
 
 Die Analyse meldet, was sie findet. Sie ändert den Abzug nur, wenn der KI-Messbereich eingeschaltet ist.
 
 Der Messbereich ist auf der Arbeitsfläche mit einer gestrichelten Linie gezeichnet.
+
+Das Album entscheidet, ob seine Bilder gelesen werden. Ein mit **KI-Erkennung** an angelegtes Album erkennt alle seine Bilder im Hintergrund, sodass ein Bild seine Antwort zeigt, sobald Sie es öffnen. Ein mit ausgeschalteter Erkennung angelegtes Album erkennt kein Bild, bis Sie den Schalter für das gewünschte Bild einschalten. Ein vor diesem Schalter angelegtes Album erkennt ebenfalls kein Bild, bis Sie es anweisen.
 
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papierverhalten: das Papier

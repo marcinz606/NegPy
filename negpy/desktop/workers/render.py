@@ -2214,17 +2214,9 @@ class RollRecognitionWorker(QObject):
             pixels = result.readback() if isinstance(result, GPUTexture) else result
         if not isinstance(pixels, np.ndarray):
             return None
-        # The model sees the picture, not its pixels: a long edge of 640 is what the
-        # analysis of the open frame reads.
-        from negpy.services.rendering.gpu_engine import ANALYSIS_FRAME_EDGE
-
         pixels = np.ascontiguousarray(pixels[:, :, :3], dtype=np.float32)
-        height, width = pixels.shape[:2]
-        longest = max(height, width)
-        if longest > ANALYSIS_FRAME_EDGE:
-            scale = ANALYSIS_FRAME_EDGE / longest
-            target = (max(1, int(round(width * scale))), max(1, int(round(height * scale))))
-            pixels = negpy_core.resize_area(pixels, target)
+        # The analysis reads the frame at its own size, so the answer does not depend
+        # on the size this run had.
         return analyze(np.clip(pixels, 0.0, 1.0))
 
 

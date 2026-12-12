@@ -260,6 +260,7 @@ class LibraryTree(QWidget):
 
     rolls_changed = pyqtSignal()  # a roll was imported, renamed or deleted
     folder_roll_created = pyqtSignal(str)  # a folder was recognized as a roll for the first time
+    roll_edit_requested = pyqtSignal(str)  # the user asked to edit a roll's name and gear
 
     def __init__(self, controller):
         super().__init__()
@@ -954,6 +955,9 @@ class LibraryTree(QWidget):
         analyze_action.setEnabled(is_active)
         analyze_action.setToolTip(BATCH_ANALYSIS_TOOLTIP if is_active else BATCH_ANALYSIS_DISABLED_TOOLTIP)
         analyze_action.triggered.connect(self.controller.request_batch_normalization)
+        edit_action = menu.addAction(tr("Edit Album…"))
+        edit_action.setToolTip(tr("Change the album's name, film, camera and lens"))
+        edit_action.triggered.connect(lambda: self.roll_edit_requested.emit(roll_id))
         menu.addAction(tr("Rename…")).triggered.connect(lambda: self._rename_roll(roll_id, name))
         if folders_gone or folder_roll_missing(self.repo, roll_id):
             locate_action = menu.addAction(tr("Locate Folder…"))

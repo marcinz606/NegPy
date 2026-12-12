@@ -533,6 +533,39 @@ class MainWindow(QMainWindow):
         self.right_panel.library_tree.add_roll_actions(menu, roll_id, summary.name if summary else "")
         menu.exec(pos)
 
+    def _edit_album(self, roll_id: str) -> None:
+        """Ask for the album's new name and gear, then save them."""
+        from negpy.desktop.view.albums.edit_dialog import EditAlbumDialog
+        from negpy.services.assets import rolls
+
+        repo = self.controller.session.repo
+        entry = rolls.roll_for_id(repo, roll_id)
+        if entry is None:
+            return
+        try:
+            library = self.controller.load_gear_library()
+        except Exception:
+            library = None
+        dialog = EditAlbumDialog(
+            self,
+            repo=repo,
+            library=library,
+            name=str(entry.get("name") or ""),
+            defaults=rolls.roll_defaults(repo, roll_id),
+            ai_recognition=rolls.roll_ai_recognition(repo, roll_id),
+            ai_metering=bool(rolls.roll_defaults(repo, roll_id).get("ai_metering_region")),
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if self.controller.update_album(
+            roll_id,
+            dialog.album_name(),
+            dialog.album_metadata(),
+            ai_recognition=dialog.ai_recognition_enabled(),
+            ai_metering=dialog.ai_metering_enabled(),
+        ):
+            self.refresh_albums()
+
     def _on_album_open(self, roll_id: str) -> None:
         """Open an album in the Light Table."""
         self._show_work_area()
@@ -558,7 +591,14 @@ class MainWindow(QMainWindow):
         dialog = CreateAlbumDialog(self, repo=self.controller.session.repo, library=library)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        roll_id = self.controller.create_album(dialog.album_name(), dialog.folder(), dialog.files(), dialog.album_metadata())
+        roll_id = self.controller.create_album(
+            dialog.album_name(),
+            dialog.folder(),
+            dialog.files(),
+            dialog.album_metadata(),
+            ai_recognition=dialog.ai_recognition_enabled(),
+            ai_metering=dialog.ai_metering_enabled(),
+        )
         if roll_id is None:
             return
         self.refresh_albums()
@@ -792,9 +832,12 @@ class MainWindow(QMainWindow):
         self.album_page.refresh_requested.connect(self._refresh_albums)
         self.album_page.discovery_filters_requested.connect(library.edit_discovery_filters)
         self.album_page.roll_menu_requested.connect(self._show_album_roll_menu)
+        library.roll_edit_requested.connect(self._edit_album)
         # An imported, renamed or deleted roll leaves the cached search walk describing a library
         # that no longer exists.
         library.rolls_changed.connect(self.controller.invalidate_library_walk)
+        # A renamed or deleted roll changes the album page's cards, so they are drawn again.
+        library.rolls_changed.connect(self.refresh_albums)
         # A new roll starts at Setup, which is on the Roll tab.
         library.folder_roll_created.connect(lambda _path: self.right_panel.show_tab_by_key("roll"))
         self.controller.library_cleared.connect(library.reload)

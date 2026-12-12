@@ -295,6 +295,83 @@ def test_the_album_page_offers_the_roll_actions(qapp, window):
     assert any("Delete" in label for label in labels)
 
 
+def test_a_card_shows_the_album_actions(qapp, window):
+    """The card carries a button that opens the album's actions, so they are not hidden."""
+    window.show_albums()
+    qapp.processEvents()
+
+    card = next(iter(window.album_page._cards.values()))
+
+    assert not card.menu_btn.icon().isNull()
+    assert card.menu_btn.toolTip()
+
+
+def test_a_renamed_album_shows_its_new_name(qapp, window):
+    """A card that is still on the page takes the album's new name."""
+    from negpy.services.assets import rolls
+
+    window.show_albums()
+    qapp.processEvents()
+    roll_id = next(iter(window.album_page._cards))
+
+    rolls.rename_roll(window.controller.session.repo, roll_id, "Renamed")
+    window.refresh_albums()
+    qapp.processEvents()
+
+    assert window.album_page.card(roll_id).name_label.text() == "Renamed"
+
+
+def test_a_deleted_album_leaves_the_page(qapp):
+    """An album that is gone from the library leaves the page."""
+    page = AlbumPage()
+    summary = SimpleNamespace(
+        roll_id="r1",
+        name="Test",
+        kind="virtual",
+        frame_count=1,
+        created_at=1.0,
+        film="",
+        camera="",
+        lens="",
+        process="",
+        missing_count=0,
+        folder_missing=False,
+    )
+    page.set_summaries([summary])  # type: ignore[arg-type]
+
+    page.set_summaries([])
+
+    assert page.card("r1") is None
+
+
+def test_the_album_menu_offers_editing_and_deleting(qapp, window):
+    """The album's menu names the two actions the album page was missing."""
+    from PyQt6.QtWidgets import QMenu
+
+    menu = QMenu(window)
+    window.right_panel.library_tree.add_roll_actions(menu, "missing-roll", "Roll A")
+    labels = [action.text() for action in menu.actions()]
+
+    assert any("Edit Album" in label for label in labels)
+    assert any("Delete" in label for label in labels)
+
+
+def test_a_row_of_cards_ends_at_the_page_edge(qapp, window):
+    """The cards of a row share the width, so the page shows no gap beside the last one."""
+    window.show_albums()
+    qapp.processEvents()
+    grid = window.album_page.grid
+    host = window.album_page.grid_host
+    if grid.count() < 2:
+        pytest.skip("the page needs two cards for a row")
+
+    card = next(iter(window.album_page._cards.values()))
+    row_right = card.geometry().right()
+    page_right = host.width() - 1
+
+    assert row_right == page_right or grid._columns(host.width()) == 1
+
+
 @pytest.fixture
 def cover_cache(tmp_path, monkeypatch):
     """A thumbnail cache directory of its own, so a test never reads or writes the user's."""

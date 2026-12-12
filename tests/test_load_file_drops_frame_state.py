@@ -14,6 +14,7 @@ def test_load_file_drops_marked_keystone_lines_and_the_flat_peek():
     ctrl.state.config = WorkspaceConfig()
     # The AI recognition switch is off, so opening a frame looks for no answer.
     ctrl.state.ai_recognition_enabled = False
+    ctrl.frame_ai_recognition.return_value = False
     ctrl._render_memo.get.return_value = None
 
     AppController.load_file(ctrl, "/p/b.tif")
@@ -52,6 +53,7 @@ def test_load_file_drops_the_left_frames_geometry_grid():
     ctrl.state = AppState()
     ctrl.state.last_metrics["uv_grid"] = np.zeros((2, 2, 2), np.float32)
     ctrl.state.last_metrics["active_roi"] = (0, 2, 0, 2)
+    ctrl.frame_ai_recognition.return_value = False
     ctrl._render_memo.get.return_value = None
     ctrl._retain_displayed_texture.return_value = None
 

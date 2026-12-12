@@ -26,7 +26,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### Screen layout
 
-*   **Albums** (start screen): one card per roll, with the first frames, the film and the camera. Double-click a card to open that roll in the Light Table. **New Album** starts one from a folder of scans or from files you pick; the search box narrows the list. The **Albums** button at the bar's right end brings this page back.
+*   **Albums** (start screen): one card per roll, with the first frames, the film and the camera. Double-click a card to open that roll in the Light Table. The **⋯** button on a card opens its actions: **Edit Album…** changes the album's name, film, camera, lens and capture date, and **Delete…** forgets the album. **New Album** starts one from a folder of scans or from files you pick; the search box narrows the list. The **AI Recognition** switch in the new album's card recognizes every frame of that album, and the **AI Metering Region** switch lets its frames measure around the subject the computer found. The **Albums** button at the bar's right end brings this page back.
 *   **Canvas** (center): the picture. Scroll or pinch to zoom, drag to pan, and double-click to switch between fit and 100%. Right-click for view options, copy and paste of settings, resets and **Unload**.
 *   **Film Strip** (under the canvas): the open frames in one row. Drag its top edge to resize it; `Ctrl+[` folds it away.
 *   **Toolbar** (bottom): **Photo** holds navigation, zoom, rotate, **Tools** (crop, pickers, masks, retouching), undo, the **Print** menu (Before / After and the peeks), **Roll Average**, **Export** and **Overlays**. **Export** does what the Export panel's button does, and its chevron picks the frames. **Roll** holds the Film Strip's import, filter, sort and roll actions. The **⋯** menu holds every action, **Preferences…** included.
@@ -149,14 +149,12 @@ For such a frame, the Export tab hides the settings that the command set and lis
 
 The **Library** tab (`Ctrl+L`) lists your **rolls**. A roll is a named group of frames, usually one film: a **folder roll** or a **virtual roll**. Importing records the folder; NegPy never moves, renames or deletes your files.
 
-*   **+**: **Import Folder as a Roll…** makes one roll of a folder and opens it. **Import Subfolders as Rolls…** makes a roll of each subfolder that holds images. Dropping folders on the Library imports them too.
+*   **+**: **Import Folder as a Roll…** makes one roll of a folder and opens it. **Import Subfolders as Rolls…** makes a roll of each subfolder that holds images. Dropped folders import too.
 *   **Double-click** a roll (or press Enter) to open it.
-*   **⋮** or right-click a roll: **Open**, **Unload All…** (the open roll), **Roll Analysis**, **Rename…**, **Locate Folder…**, **Remove Missing Frames…**, **Save to Folder Roll**, **Restore Removed Frames…**, **Reset Roll…** (with its frames) and **Delete…**. Restore Removed Frames brings back frames that Remove from Roll took out. Delete keeps the files and shared edits and forgets the rest; Refresh does not add a deleted folder roll again.
+*   **⋮** or right-click a roll: **Open**, **Unload All…** (the open roll), **Roll Analysis**, **Edit Album…**, **Rename…**, **Locate Folder…**, **Remove Missing Frames…**, **Save to Folder Roll**, **Restore Removed Frames…**, **Reset Roll…** (with its frames) and **Delete…**. **Edit Album…** changes the album's name, film, camera, lens and capture date. Delete keeps the files and shared edits and forgets the rest; Refresh does not add a deleted folder roll again.
 *   **Filter rolls…** and **Sort** help you find a roll. **⋮ → Refresh** finds new subfolders and recounts the frames. **⋮ → Discovery Filters…** lists folder names to skip (`export` at first). A filter hides a roll it skips, with its settings kept.
 
-A roll whose folder or frames moved outside NegPy shows **folder missing** or **files missing**. **Locate Folder…** finds the new folder. A folder name that matches your gear ("penf" for "Pen F") opens Roll Settings filled in.
-
-A folder roll holds only the files in its folder. A file you add from another folder stays for this session only.
+A roll whose folder or frames moved outside NegPy shows **folder missing** or **files missing**. **Locate Folder…** finds the new folder. A folder name that matches your gear ("penf" for "Pen F") opens Roll Settings filled in. A folder roll holds only the files in its folder.
 
 To save the frames in the Film Strip as a roll, use the Film Strip. **Save to Folder Roll** makes frames that all come from one folder that folder's roll; its other files show as removed. **Save as Virtual Roll…** keeps exactly these frames, from any folders. Save to Folder Roll also turns a virtual roll of one folder into that folder's roll. The new roll starts with the open roll's settings, card locks and the edits made only in that roll. A frame has one edit in every roll that holds it; right-click → **Edit Independently in This Roll** gives it its own edit in one roll.
 
@@ -333,18 +331,19 @@ How light or dark the print is, and how much contrast it has.
 
 The computer looks at the frame and says what it finds.
 
-*   **Auto AI Recognition**: recognizes every frame of the loaded roll in the background, so a frame shows its answer as soon as you open it. The switch is off until you turn it on.
-*   **Manual AI Recognition**: recognizes the frame on the canvas now. The frame is read as it is shown, so the answer matches the print on the canvas.
+*   **AI Recognition**: recognizes the frame on the canvas now. The frame is read as it is shown, so the answer matches the print on the canvas. The switch is on when the album recognizes its frames; turning it on for one frame alone recognizes that frame only.
 *   **Show or hide the outlines** (the eye): shows or hides the outlines on the canvas. The analysis keeps its answer, so showing them again costs no analysis.
-*   **Subject**: the object the analysis found in the frame, with its outline drawn on the canvas. People come first, then animals, then large objects such as cars. Sky, ground and water are the background, so they never count as the subject. A landscape has no subject.
+*   **Subject**: the object the analysis found in the frame, with its outline drawn on the canvas. People come first, then animals, then large objects. Sky, ground and water are the background, so they never count.
 *   **Face**: each face the analysis found, with a box drawn on the canvas. The number is how sure the model is, and the words say which way the face points. The box is tight on the face itself, so it is a better metering reference than the person's outline.
 *   **Scene**: the kind of picture, such as Landscape, Portrait or Street. The analysis needs the CLIP model, which the Preferences panel downloads for search by meaning.
-*   **AI Metering Region**: measures the area around the subject instead of the whole picture. The region holds the faces and the subject the analysis found. It never reaches past the region you drew by hand or the recognized metering window, so the meters read the subject inside that region.
+*   **AI Metering Region**: measures the area around the subject instead of the whole picture. The region holds the faces and the subject the analysis found. It never reaches past the region you drew by hand or the recognized metering window. Turning it off keeps the whole picture measured for this frame alone.
 *   **Metering Region Spread** (fold): how far the region reaches out from the subject, as a share of the picture's short edge. At 0 the region holds the subject alone.
 
 The analysis reports what it finds. It changes the print only when the AI Metering Region is on.
 
 The metering region is drawn on the canvas with a dashed line.
+
+The album decides whether its frames are read. An album made with **AI Recognition** on recognizes every frame of it in the background. An album made with it off recognizes no frame until you turn the switch on for the frame you want.
 
 <!-- panel:paper -->
 ### 5.4 Paper Response: the paper

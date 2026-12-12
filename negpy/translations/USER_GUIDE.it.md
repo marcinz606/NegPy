@@ -142,14 +142,14 @@ Per un fotogramma di questo tipo, la scheda Esporta nasconde le impostazioni fis
 
 ## 2. Libreria e Striscia pellicola
 
-<!-- panel:library src:97062c46 -->
+<!-- panel:library src:2aee9f6a -->
 ### Libreria
 
 La scheda **Libreria** (`Ctrl+L`) elenca i tuoi **rullini**. Un rullino è un gruppo di fotogrammi con un nome, di solito una pellicola: un **rullino-cartella** o un **rullino virtuale**. L'importazione registra la cartella; NegPy non sposta, rinomina né elimina mai i tuoi file.
 
 *   **+**: **Importa cartella come rullino…** crea un rullino da una cartella e lo apre. **Importa sottocartelle come rullini…** crea un rullino da ogni sottocartella che contiene immagini. Anche trascinare delle cartelle sulla Libreria le importa.
 *   **Fai doppio clic** su un rullino (o premi Invio) per aprirlo.
-*   **⋮** o clic destro su un rullino: **Apri**, **Chiudi tutti…** (il rullino aperto), **Analisi del rullino**, **Rinomina…**, **Individua cartella…**, **Rimuovi fotogrammi mancanti…**, **Salva nel rullino-cartella**, **Ripristina fotogrammi rimossi…**, **Reimposta rullino…** (con i suoi fotogrammi) ed **Elimina…**. Ripristina fotogrammi rimossi riporta i fotogrammi che Rimuovi dal rullino ha tolto. Elimina conserva i file e le modifiche condivise e dimentica il resto; Aggiorna non aggiunge di nuovo un rullino-cartella eliminato.
+*   **⋮** o clic destro su un rullino: **Apri**, **Chiudi tutti…** (il rullino aperto), **Analisi del rullino**, **Modifica album…**, **Rinomina…**, **Individua cartella…**, **Rimuovi fotogrammi mancanti…**, **Salva nel rullino-cartella**, **Ripristina fotogrammi rimossi…**, **Reimposta rullino…** (con i suoi fotogrammi) ed **Elimina…**. Elimina conserva i file e le modifiche condivise e dimentica il resto; Aggiorna non aggiunge di nuovo un rullino-cartella eliminato.**Modifica album…** cambia nome, pellicola, fotocamera, obiettivo e data di scatto dell'album.
 *   **Filtra i rullini…** e **Ordina** ti aiutano a trovare un rullino. **⋮ → Aggiorna** trova nuove sottocartelle e riconta i fotogrammi. **⋮ → Filtri di ricerca…** elenca i nomi di cartella da saltare (inizialmente `export`). Un filtro nasconde un rullino che salta, e le sue impostazioni restano.
 
 Un rullino la cui cartella o i cui fotogrammi sono stati spostati fuori da NegPy mostra **cartella mancante** o **file mancanti**. **Individua cartella…** trova la nuova cartella. Un nome di cartella che corrisponde alla tua attrezzatura ("penf" per "Pen F") apre le Impostazioni del rullino già compilate.
@@ -326,22 +326,23 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
 
 **Punto del bianco** e **Punto del nero** si trovano nel riquadro **Misurazione** della scheda Rullino ([§10.3](#103-misurazione-negativo--positivo)).
 
-<!-- panel:ai src:773e68ba -->
+<!-- panel:ai src:4e0395be -->
 ## Riconoscimento AI: cosa c'è nel fotogramma
 
 Il computer guarda il fotogramma e dice cosa trova.
 
-- **Riconoscimento AI automatico**: riconosce ogni fotogramma del rullo caricato in background, quindi un fotogramma mostra la sua risposta appena lo apri. L'interruttore è spento finché non lo accendi.
-- **Riconoscimento AI manuale**: riconosce ora il fotogramma sulla tela. Il fotogramma viene letto come è mostrato, quindi la risposta corrisponde alla stampa sulla tela.
+- **Riconoscimento AI**: riconosce ora il fotogramma sulla tela. Il fotogramma viene letto come è mostrato, quindi la risposta corrisponde alla stampa sulla tela. L'interruttore è acceso quando l'album riconosce i suoi fotogrammi; se lo attivi per un solo fotogramma, viene riconosciuto solo quello.
 - **Mostra o nascondi i contorni** (l'occhio): mostra o nasconde i contorni sulla tela. L'analisi conserva la sua risposta, quindi mostrarli di nuovo non costa un'altra analisi.
 - **Volto**: ogni volto che l'analisi ha trovato, con un riquadro disegnato sulla tela. Il numero dice quanto è sicuro il modello, le parole dicono verso dove guarda il volto. Il riquadro aderisce al volto stesso, quindi è un riferimento di misura migliore del contorno della persona.
 - **Scena**: il tipo di foto, per esempio paesaggio, ritratto o strada. L'analisi richiede il modello CLIP, che il pannello Preferenze scarica per la ricerca per significato.
-- **Area di misurazione AI**: misura l'area attorno al soggetto invece dell'intera immagine. L'area contiene i volti e il soggetto che l'analisi ha trovato. Non supera mai l'area che hai disegnato o la finestra di misurazione riconosciuta, quindi la misura legge il soggetto dentro quell'area.
+- **Area di misurazione AI**: misura l'area attorno al soggetto invece dell'intera immagine. L'area contiene i volti e il soggetto che l'analisi ha trovato. Non supera mai l'area che hai disegnato o la finestra di misurazione riconosciuta, quindi la misura legge il soggetto dentro quell'area. Se la disattivi, solo questo fotogramma viene misurato per intero.
 - **Estensione area di misurazione** (piega): quanto l'area si estende dal soggetto verso l'esterno, come quota del lato corto dell'immagine. A 0 l'area contiene solo il soggetto.
 
 L'analisi riporta ciò che trova. Cambia la stampa solo quando l'area di misurazione AI è attiva.
 
 L'area di misurazione è disegnata sulla tela con una linea tratteggiata.
+
+L'album decide se i suoi fotogrammi vengono letti. Un album creato con **Riconoscimento AI** attivo riconosce tutti i suoi fotogrammi in background, quindi un fotogramma mostra la sua risposta appena lo apri. Un album creato con il riconoscimento disattivato non riconosce alcun fotogramma finché non attivi l'interruttore per quello che ti interessa. Un album creato prima di questo interruttore non riconosce nulla finché non lo chiedi.
 
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Risposta della carta: la carta

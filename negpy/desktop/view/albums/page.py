@@ -32,6 +32,7 @@ from negpy.desktop.view.styles.templates import (
     TOOLBAR_ICON_SIZE,
     TOOLBAR_BUTTON_HEIGHT,
     default_button_height,
+    header_button,
     hint_label,
     labeled_action,
     wrap_tooltip,
@@ -43,9 +44,10 @@ from negpy.kernel.system.i18n import tr
 from negpy.kernel.system.text import count_of
 from negpy.services.assets.albums import AlbumSummary
 
-# The cover strip's height, and the card's own width the page lays out.
+# The cover strip's height, the card's own width, and the gap between two cards.
 COVER_HEIGHT = 132
 CARD_WIDTH = 260
+CARD_GAP = 16
 
 
 def pil_to_qimage(image: Image.Image) -> QImage:
@@ -56,7 +58,11 @@ def pil_to_qimage(image: Image.Image) -> QImage:
 
 
 class FlowLayout(QLayout):
-    """Items of one size, wrapped into rows that fill the width."""
+    """Cards of one size, in rows that fill the width.
+
+    The row count follows the width, and every card of a row takes an equal share of
+    it, so a row ends at the page's edge instead of leaving a gap beside it.
+    """
 
     def __init__(self, parent=None, spacing: int = 8) -> None:
         super().__init__(parent)
@@ -104,20 +110,29 @@ class FlowLayout(QLayout):
 
     def _layout(self, rect: QRect, apply: bool) -> int:
         """Place the items in rows that fit *rect*'s width; returns the height they need."""
+        columns = self._columns(rect.width())
+        card_width = (rect.width() - self._spacing * (columns - 1)) // columns
         x = rect.x()
         y = rect.y()
         row_height = 0
+        column = 0
         for item in self._items:
-            hint = item.sizeHint()
-            if x > rect.x() and x + hint.width() > rect.right() + 1:
+            if column == columns:
                 x = rect.x()
                 y += row_height + self._spacing
                 row_height = 0
+                column = 0
+            height = item.sizeHint().height()
             if apply:
-                item.setGeometry(QRect(QPoint(x, y), hint))
-            x += hint.width() + self._spacing
-            row_height = max(row_height, hint.height())
+                item.setGeometry(QRect(QPoint(x, y), QSize(card_width, height)))
+            x += card_width + self._spacing
+            row_height = max(row_height, height)
+            column += 1
         return y + row_height - rect.y()
+
+    def _columns(self, width: int) -> int:
+        """How many cards fit side by side in *width*."""
+        return max(1, (width + self._spacing) // (CARD_WIDTH + self._spacing))
 
 
 class CoverStrip(QWidget):
@@ -191,7 +206,6 @@ class AlbumCard(QWidget):
     def __init__(self, summary: AlbumSummary, parent=None) -> None:
         super().__init__(parent)
         self.summary = summary
-        self.setFixedWidth(CARD_WIDTH)
         # A card is a surface of its own, so the grid reads as cards and not as loose text.
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(
@@ -214,22 +228,32 @@ class AlbumCard(QWidget):
         )
         self.count_badge.adjustSize()
         self.count_badge.raise_()
+
+        # The card's own menu: the actions on this album, and the way to edit and delete it.
+        self.menu_btn = header_button(qta.icon("fa5s.ellipsis-v", color=THEME.text_primary), tr("Actions on this album"))
+        self.menu_btn.clicked.connect(self._show_menu)
         root.addWidget(self.cover)
 
         info = QVBoxLayout()
         info.setContentsMargins(THEME.space_xl, THEME.space_lg, THEME.space_xl, THEME.space_xl)
         info.setSpacing(THEME.space_sm)
 
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(THEME.space_sm)
         self.name_label = ElidedLabel(summary.name or tr("Untitled Album"))
         self.name_label.setStyleSheet(
             f"color: {THEME.text_primary}; font-size: {THEME.font_size_base}px; font-weight: {THEME.weight_medium};"
         )
-        info.addWidget(self.name_label)
+        title_row.addWidget(self.name_label, 1)
+        title_row.addWidget(self.menu_btn, 0, Qt.AlignmentFlag.AlignTop)
+        info.addLayout(title_row)
 
         # What the roll was shot on: the film and the camera, each under its own caption.
         facts = QHBoxLayout()
         facts.setContentsMargins(0, 0, 0, 0)
         facts.setSpacing(THEME.space_md)
+        self._fact_values: list[ElidedLabel] = []
         for caption, value in ((tr("Film"), summary.film), (tr("Camera"), summary.camera)):
             column = QVBoxLayout()
             column.setContentsMargins(0, 0, 0, 0)
@@ -241,6 +265,7 @@ class AlbumCard(QWidget):
             value_label.setStyleSheet(f"color: {THEME.text_secondary}; font-size: {THEME.font_size_small}px;")
             column.addWidget(value_label)
             facts.addLayout(column, 1)
+            self._fact_values.append(value_label)
         info.addLayout(facts)
 
         self.warning_label = ElidedLabel()
@@ -253,6 +278,29 @@ class AlbumCard(QWidget):
         info.addWidget(self.warning_label)
 
         root.addLayout(info)
+
+    def _show_menu(self) -> None:
+        """The card's menu opens under its own button."""
+        self.menu_requested.emit(self.summary.roll_id, self.menu_btn.mapToGlobal(QPoint(0, self.menu_btn.height())))
+
+    def update_summary(self, summary: AlbumSummary) -> None:
+        """Take the album's new values, after a rename or a change to its gear."""
+        self.summary = summary
+        self.name_label.setText(summary.name or tr("Untitled Album"))
+        self.count_badge.setText(count_of(summary.frame_count, "frame"))
+        self.count_badge.adjustSize()
+        self.warning_label.setText("")
+        if summary.folder_missing:
+            self.warning_label.setText(tr("Folder missing"))
+        elif summary.missing_count:
+            self.warning_label.setText(tr("{count} files missing", count=summary.missing_count))
+        self.warning_label.setVisible(bool(self.warning_label.text()))
+        self._sync_facts()
+
+    def _sync_facts(self) -> None:
+        """The film and the camera, each under its own caption."""
+        for label, value in zip(self._fact_values, (self.summary.film, self.summary.camera)):
+            label.setText(value or tr("Not set"))
 
     def set_cover_paths(self, paths: list[str]) -> None:
         self.cover.set_paths(paths)
@@ -387,6 +435,9 @@ class AlbumPage(QWidget):
                 card.menu_requested.connect(self.roll_menu_requested.emit)
                 self._cards[summary.roll_id] = card
                 self.grid.addWidget(card)
+            else:
+                # The card is still there, but its album was renamed or its gear changed.
+                card.update_summary(summary)
         self._reflow()
 
     def card(self, roll_id: str) -> Optional[AlbumCard]:

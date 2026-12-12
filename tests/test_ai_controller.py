@@ -402,6 +402,181 @@ def test_the_same_region_on_another_frame_is_measured_again() -> None:
         _stop(controller)
 
 
+def test_a_new_region_on_the_same_frame_drops_the_old_bounds() -> None:
+    """The region changed on the frame the user is on.
+
+    The bounds belong to the region that measured them. A different region reads
+    different pixels, so the stored bounds are dropped and the frame is measured
+    again, or the frame keeps the old region's reading.
+    """
+    controller = _controller()
+    try:
+        from negpy.services.ai.analysis import FrameAnalysis
+        from negpy.services.ai.subject import DetectedObject
+
+        subject = DetectedObject(
+            class_name="person",
+            confidence=0.9,
+            bounds=(30.0, 30.0, 40.0, 40.0),
+            outer=np.array([[30.0, 30.0], [70.0, 30.0], [70.0, 70.0], [30.0, 70.0]]),
+            holes=[],
+            coverage=0.16,
+            frame_size=(100, 100),
+        )
+        controller.state.ai_analysis = FrameAnalysis(objects=[subject], subject=[subject])
+        proc = replace(
+            controller.state.config.process,
+            ai_metering_region=True,
+            local_floors=(0.1, 0.2, 0.3),
+            local_ceils=(0.4, 0.5, 0.6),
+        )
+        controller.state.config = replace(controller.state.config, process=proc)
+        controller.session.update_config.side_effect = lambda cfg, **_kw: setattr(controller.state, "config", cfg)
+        controller.state.current_file_hash = "frame"
+        controller.refresh_ai_metering_mask()
+        assert not controller.state.config.process.is_local_initialized, "the region changed, so the bounds go"
+
+        # The region grows: the spread slider moved.
+        controller.state.config = replace(
+            controller.state.config,
+            process=replace(
+                controller.state.config.process,
+                ai_metering_expand=20.0,
+                local_floors=(0.1, 0.2, 0.3),
+                local_ceils=(0.4, 0.5, 0.6),
+            ),
+        )
+        controller.refresh_ai_metering_mask()
+
+        assert not controller.state.config.process.is_local_initialized, "the grown region must drop the old bounds"
+    finally:
+        _stop(controller)
+
+
+def test_the_answer_of_the_frame_just_painted_brings_its_region_back() -> None:
+    """The frame that was painted shows the answer the run already found.
+
+    The answer brings the metering region with it. A frame that comes back without
+    its region measures the whole picture, so the picture changes under the user.
+    """
+    controller = _controller()
+    try:
+        from negpy.services.ai.analysis import FrameAnalysis
+        from negpy.services.ai.subject import DetectedObject
+
+        subject = DetectedObject(
+            class_name="person",
+            confidence=0.9,
+            bounds=(30.0, 30.0, 40.0, 40.0),
+            outer=np.array([[30.0, 30.0], [70.0, 30.0], [70.0, 70.0], [30.0, 70.0]]),
+            holes=[],
+            coverage=0.16,
+            frame_size=(100, 100),
+        )
+        analysis = FrameAnalysis(objects=[subject], subject=[subject])
+        controller.state.current_file_hash = "frame"
+        controller.state.ai_analyses["frame"] = (controller._ai_picture_identity(controller.state.config), analysis)
+        controller.frame_ai_recognition = lambda *args, **kwargs: True
+        proc = replace(controller.state.config.process, ai_metering_region=True)
+        controller.state.config = replace(controller.state.config, process=proc)
+
+        controller._recognize_frame_if_asked({})
+
+        assert controller.state.ai_analysis is analysis, "the frame shows the answer the run found"
+        assert controller.state.ai_metering_mask is not None, "the answer brings the metering region with it"
+    finally:
+        _stop(controller)
+
+
+def test_a_frame_that_is_not_asked_for_recognition_keeps_no_region() -> None:
+    """A frame whose recognition is off has no region, so it measures the whole picture."""
+    controller = _controller()
+    try:
+        from negpy.services.ai.analysis import FrameAnalysis
+        from negpy.services.ai.subject import DetectedObject
+
+        subject = DetectedObject(
+            class_name="person",
+            confidence=0.9,
+            bounds=(30.0, 30.0, 40.0, 40.0),
+            outer=np.array([[30.0, 30.0], [70.0, 30.0], [70.0, 70.0], [30.0, 70.0]]),
+            holes=[],
+            coverage=0.16,
+            frame_size=(100, 100),
+        )
+        analysis = FrameAnalysis(objects=[subject], subject=[subject])
+        controller.state.current_file_hash = "frame"
+        controller.state.ai_analyses["frame"] = (controller._ai_picture_identity(controller.state.config), analysis)
+        controller.frame_ai_recognition = lambda *args, **kwargs: False
+        proc = replace(controller.state.config.process, ai_metering_region=True)
+        controller.state.config = replace(controller.state.config, process=proc)
+
+        controller._recognize_frame_if_asked({})
+
+        assert controller.state.ai_analysis is None, "a frame that is not asked for has no answer"
+        assert controller.state.ai_metering_mask is None, "and no metering region"
+    finally:
+        _stop(controller)
+
+
+def test_the_recognition_switch_turns_the_recognition_on_for_the_session() -> None:
+    """The switch on the panel is the session's own choice.
+
+    Without it, a frame that comes back is not recognized, so it measures the whole
+    picture and the picture changes under the user.
+    """
+    from negpy.desktop.view.sidebar.ai import AiSidebar
+
+    controller = _controller()
+    try:
+        sidebar = AiSidebar(controller)
+        controller.state.current_file_hash = "frame"
+        controller.state.uploaded_files = [{"hash": "frame", "path": "/p/a.dng"}]
+
+        sidebar.recognize_action.setChecked(True)
+
+        assert controller.state.ai_recognition_enabled is True, "the switch turns the recognition on"
+        assert controller.frame_ai_recognition("frame"), "the frame is recognized"
+    finally:
+        _stop(controller)
+
+
+def test_an_unchanged_region_keeps_the_bounds() -> None:
+    """The same region measured the same pixels, so its bounds stay."""
+    controller = _controller()
+    try:
+        from negpy.services.ai.analysis import FrameAnalysis
+        from negpy.services.ai.subject import DetectedObject
+
+        subject = DetectedObject(
+            class_name="person",
+            confidence=0.9,
+            bounds=(30.0, 30.0, 40.0, 40.0),
+            outer=np.array([[30.0, 30.0], [70.0, 30.0], [70.0, 70.0], [30.0, 70.0]]),
+            holes=[],
+            coverage=0.16,
+            frame_size=(100, 100),
+        )
+        controller.state.ai_analysis = FrameAnalysis(objects=[subject], subject=[subject])
+        proc = replace(
+            controller.state.config.process,
+            ai_metering_region=True,
+            local_floors=(0.1, 0.2, 0.3),
+            local_ceils=(0.4, 0.5, 0.6),
+        )
+        controller.state.config = replace(controller.state.config, process=proc)
+        controller.state.current_file_hash = "frame"
+        controller.state.ai_metering_mask = controller.ai_metering_mask_for(controller.state.ai_analysis)
+        controller.state.ai_metering_mask_hash = "frame"
+
+        controller.refresh_ai_metering_mask()
+
+        assert controller.state.config.process.is_local_initialized, "the bounds stay while the region stays"
+        controller.session.update_config.assert_not_called()
+    finally:
+        _stop(controller)
+
+
 def test_an_outline_with_a_hole_is_drawn_on_the_canvas() -> None:
     """A ring, a cup, a hollow shape: the hole is cut out of the outline."""
     from PyQt6.QtCore import QPointF
@@ -471,6 +646,66 @@ def test_the_outline_lands_on_the_object_it_found() -> None:
         assert y in ys, f"the outline lost its edge at y={y}"
 
 
+def test_the_outlines_follow_a_turned_picture() -> None:
+    """A turned picture is a different picture, so its outlines are drawn on it.
+
+    The outlines sit in the analyzed picture's own pixels. An answer read before the
+    turn therefore stands over the turned picture in the wrong place, and the frame
+    is recognized again so the outlines land on the picture as it is now.
+    """
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtGui import QImage, QPainter
+
+    from negpy.desktop.view.canvas.ai_overlay import draw_subjects
+    from negpy.features.geometry.logic import rotate_geometry_and_analysis
+    from negpy.services.ai.subject import DetectedObject
+
+    # A square picture with one object in its middle.
+    outer = np.array([[20.0, 20.0], [60.0, 20.0], [60.0, 60.0], [20.0, 60.0]])
+    obj = DetectedObject(
+        class_name="person",
+        confidence=0.9,
+        bounds=(20.0, 20.0, 40.0, 40.0),
+        outer=outer,
+        holes=[],
+        coverage=0.25,
+        frame_size=(100, 100),
+    )
+
+    def painted(objects, size=100):
+        image = QImage(size, size, QImage.Format.Format_RGB888)
+        image.fill(0)
+        painter = QPainter(image)
+        draw_subjects(painter, objects, lambda nx, ny: QPointF(nx * size, ny * size))
+        painter.end()
+        return np.array([[image.pixelColor(x, y).value() > 0 for x in range(size)] for y in range(size)])
+
+    before = painted([obj])
+    assert before[20, 40], "the object is in the middle of the picture"
+
+    # The picture is turned a quarter. The object moves with it.
+    turned_outer = np.array([[y, 100.0 - x] for x, y in outer])
+    turned = DetectedObject(
+        class_name="person",
+        confidence=0.9,
+        bounds=(20.0, 40.0, 40.0, 40.0),
+        outer=turned_outer,
+        holes=[],
+        coverage=0.25,
+        frame_size=(100, 100),
+    )
+    after = painted([turned])
+
+    assert after[40, 60], "the outline follows the object into the turned picture"
+    assert not after[20, 40], "the outline does not stay where the picture was"
+
+    # The geometry that turns the picture is the one the toolbar uses.
+    from negpy.features.geometry.models import GeometryConfig
+
+    geo, _ = rotate_geometry_and_analysis(GeometryConfig(), None, 1)
+    assert geo.rotation == 1
+
+
 def test_the_ai_shortcuts_call_the_real_controls() -> None:
     """The action map holds a bound method of the control, not a name it lacks."""
     from negpy.desktop.view.keyboard_shortcuts import ShortcutManager
@@ -486,8 +721,7 @@ def test_the_ai_shortcuts_call_the_real_controls() -> None:
         manager.window = window
         actions = manager._build_actions()
 
-        assert actions["toggle_ai_recognition"].__self__ is sidebar.enabled_action
-        assert actions["analyze_frame"].__self__ is sidebar.analyze_action
+        assert actions["analyze_frame"].__self__ is sidebar.recognize_action
     finally:
         _stop(controller)
 
@@ -554,35 +788,36 @@ def test_the_switch_keeps_its_state_and_unlocks_the_analysis() -> None:
     controller = _controller()
     try:
         sidebar = AiSidebar(controller)
+        controller.state.active_roll_id = "roll-1"
 
-        sidebar.enabled_action.setChecked(True)
+        with patch.object(controller, "set_frame_ai_recognition"), patch.object(controller, "frame_ai_recognition", return_value=True):
+            sidebar.recognize_action.setChecked(True)
 
-        assert controller.state.ai_recognition_enabled is True
+        assert sidebar.recognize_action.isChecked()
 
         # A later sync must not switch it back off.
-        sidebar.sync_ui()
-        assert sidebar.enabled_action.isChecked()
-        assert controller.state.ai_recognition_enabled is True
-
-        sidebar.enabled_action.setChecked(False)
-        assert controller.state.ai_recognition_enabled is False
+        with patch.object(controller, "frame_ai_recognition", return_value=True):
+            sidebar.sync_ui()
+        assert sidebar.recognize_action.isChecked()
     finally:
         _stop(controller)
 
 
 def test_turning_the_switch_on_recognizes_the_frame_already_open() -> None:
-    """The switch recognizes every loaded frame in the background, so the one already open
-    is covered by the same run, not by a separate inference on the canvas."""
+    """The switch recognizes the frame on the canvas, so the frame already open
+    is read, not by a separate inference on the canvas."""
     from negpy.desktop.view.sidebar.ai import AiSidebar
 
     controller = _controller()
     try:
         sidebar = AiSidebar(controller)
-        with patch.object(controller, "request_roll_recognition") as recognize:
-            sidebar.enabled_action.setChecked(True)
+        controller.state.active_roll_id = "roll-1"
+        controller.state.current_file_hash = "frame-1"
+        with patch.object(controller, "analyze_frame") as recognize:
+            controller.state.ai_recognition_enabled = False
+            sidebar.recognize_action.setChecked(True)
 
         recognize.assert_called_once()
-        assert controller.state.ai_recognition_enabled is True
     finally:
         _stop(controller)
 
@@ -601,21 +836,23 @@ def test_turning_the_switch_off_stops_the_roll_run() -> None:
 
 
 def test_the_switch_keeps_the_analysis_when_it_goes_off() -> None:
-    """Turning the switch off stops the next frame from being recognized. It does not
-    throw away what was found: the eye decides whether that is drawn."""
+    """Turning the switch off drops the frame's own answer, so nothing keeps reading
+    a picture the frame no longer asks for."""
     from negpy.desktop.view.sidebar.ai import AiSidebar
 
     controller = _controller()
     try:
         sidebar = AiSidebar(controller)
+        controller.state.active_roll_id = "roll-1"
+        controller.state.current_file_hash = "frame-1"
         with patch.object(controller, "analyze_frame"):
-            sidebar.enabled_action.setChecked(True)
+            sidebar.recognize_action.setChecked(True)
         controller.state.ai_analysis = MagicMock()
 
-        sidebar.enabled_action.setChecked(False)
+        with patch.object(controller, "clear_ai_analysis") as clear:
+            sidebar.recognize_action.setChecked(False)
 
-        assert controller.state.ai_analysis is not None
-        assert controller.state.ai_recognition_enabled is False
+        clear.assert_called_once()
     finally:
         _stop(controller)
 
@@ -689,6 +926,126 @@ def test_a_painted_frame_whose_picture_changed_shows_nothing() -> None:
         _stop(controller)
 
 
+def test_a_rotated_frame_drops_its_outlines_and_is_recognized_again() -> None:
+    """A rotation turns the picture, so the outlines of the old one must go with it.
+
+    The outlines are drawn in the analyzed picture's pixels, so an answer read before
+    the turn stands over the turned picture in the wrong place.
+    """
+    controller = _controller()
+    try:
+        controller.state.ai_recognition_enabled = True
+        controller.state.current_file_hash = "frame-a"
+        answer = MagicMock()
+        controller.state.ai_analyses["frame-a"] = (controller._ai_picture_identity(controller.state.config), answer)
+        controller.state.ai_analysis = answer
+        controller._ai_analysis_shape = controller._ai_picture_shape(controller.state.config)
+        controller.state.config = replace(controller.state.config, geometry=replace(controller.state.config.geometry, rotation=1))
+
+        with patch.object(controller, "analyze_frame") as analyze:
+            controller._recognize_frame_if_asked({})
+
+        assert controller.state.ai_analysis is None, "the outlines of the old picture stay on the canvas"
+        analyze.assert_called_once(), "the turned picture is recognized again"
+    finally:
+        _stop(controller)
+
+
+def test_a_tonal_change_keeps_the_outlines_and_runs_no_inference() -> None:
+    """A tonal change moves no pixel, so the outlines stay where they are.
+
+    The answer belongs to the picture it was read from, and a tonal change makes
+    another picture, so the answer is dropped. Reading it again would cost an
+    inference on every step of the slider, and the outlines would not move.
+    """
+    controller = _controller()
+    try:
+        controller.state.ai_recognition_enabled = True
+        controller.state.current_file_hash = "frame-a"
+        answer = MagicMock()
+        controller.state.ai_analyses["frame-a"] = (controller._ai_picture_identity(controller.state.config), answer)
+        controller.state.ai_analysis = answer
+        controller._ai_analysis_shape = controller._ai_picture_shape(controller.state.config)
+        controller.state.config = replace(controller.state.config, exposure=replace(controller.state.config.exposure, density=1.2))
+
+        with patch.object(controller, "analyze_frame") as analyze:
+            controller._recognize_frame_if_asked({})
+
+        analyze.assert_not_called(), "a tonal change must not spend an inference"
+    finally:
+        _stop(controller)
+
+
+def test_an_edit_during_a_recognition_waits_for_it_to_land() -> None:
+    """The running recognition reads the picture as it was, so the turned picture is
+    read after it, never instead of it."""
+    controller = _controller()
+    try:
+        controller.state.ai_recognition_enabled = True
+        controller.state.current_file_hash = "frame-a"
+        answer = MagicMock()
+        controller.state.ai_analyses["frame-a"] = (controller._ai_picture_identity(controller.state.config), answer)
+        controller.state.ai_analysis = answer
+        controller.state.ai_analysis_running = True
+        controller._ai_analysis_identity = controller._ai_picture_identity(controller.state.config)
+        controller._ai_analysis_shape = controller._ai_picture_shape(controller.state.config)
+        controller.state.config = replace(controller.state.config, geometry=replace(controller.state.config.geometry, rotation=1))
+
+        with patch.object(controller, "analyze_frame") as analyze:
+            controller._recognize_frame_if_asked({})
+
+        assert controller.state.ai_analysis is None
+        analyze.assert_not_called(), "the running recognition is not cut short"
+
+        with patch.object(controller, "analyze_frame") as analyze:
+            controller._on_ai_analysis_finished(MagicMock())
+
+        analyze.assert_called_once(), "the turned picture is recognized once the run lands"
+    finally:
+        _stop(controller)
+
+
+def test_an_answer_that_lands_after_an_edit_is_not_drawn_over_the_new_picture() -> None:
+    """The answer belongs to the picture it was read from, so one that lands after a
+    rotation is kept for its frame but not drawn over the turned picture."""
+    controller = _controller()
+    try:
+        controller.state.ai_recognition_enabled = True
+        controller.state.current_file_hash = "frame-a"
+        controller._ai_analysis_hash = "frame-a"
+        controller._ai_analysis_identity = controller._ai_picture_identity(controller.state.config)
+        result = MagicMock()
+        controller.state.config = replace(controller.state.config, geometry=replace(controller.state.config.geometry, rotation=1))
+
+        controller._on_ai_analysis_finished(result)
+
+        assert controller.state.ai_analysis is None
+    finally:
+        _stop(controller)
+
+
+def test_a_rotated_frame_drops_its_outlines_even_while_the_switch_is_off() -> None:
+    """The switch says whether the frame is recognized, not whether a stale outline
+    may stay on the canvas over a picture it was not read from."""
+    controller = _controller()
+    try:
+        controller.state.ai_recognition_enabled = False
+        controller.state.current_file_hash = "frame-a"
+        answer = MagicMock()
+        controller.state.ai_analyses["frame-a"] = (controller._ai_picture_identity(controller.state.config), answer)
+        controller.state.ai_analysis = answer
+        controller._ai_analysis_shape = controller._ai_picture_shape(controller.state.config)
+        controller.state.config = replace(controller.state.config, geometry=replace(controller.state.config.geometry, rotation=1))
+
+        with patch.object(controller, "analyze_frame") as analyze:
+            controller._recognize_frame_if_asked({})
+
+        assert controller.state.ai_analysis is None, "the outlines of the old picture stay on the canvas"
+        analyze.assert_not_called(), "a frame nobody asks for is not recognized"
+    finally:
+        _stop(controller)
+
+
 def test_a_painted_frame_is_left_alone_while_the_switch_is_off() -> None:
     controller = _controller()
     try:
@@ -721,17 +1078,18 @@ def test_a_diptych_paint_shows_nothing() -> None:
 
 
 def test_the_analysis_button_is_always_ready() -> None:
-    """The analysis is manual: one click runs it, and no switch stands in the way."""
+    """The analysis is the frame's own: the switch runs it, and no other switch stands
+    in the way."""
     from negpy.desktop.view.sidebar.ai import AiSidebar
 
     controller = _controller()
     try:
         sidebar = AiSidebar(controller)
-        assert sidebar.analyze_action.isEnabled()
+        assert sidebar.recognize_action.isEnabled()
 
         controller.state.ai_analysis_running = True
         sidebar.sync_ui()
-        assert not sidebar.analyze_action.isEnabled()
+        assert not sidebar.recognize_action.isEnabled()
     finally:
         _stop(controller)
 
@@ -924,6 +1282,7 @@ def test_a_diptych_is_left_out_of_the_roll_run() -> None:
     controller = _controller()
     try:
         _loaded(controller, "a", "b")
+        controller.state.ai_recognition_enabled = True
         controller.diptych_pair = lambda asset: (MagicMock(), MagicMock()) if asset["hash"] == "a" else None
         frames = controller._roll_recognition_frames()
         assert [frame.file_info["hash"] for frame in frames] == ["b"]

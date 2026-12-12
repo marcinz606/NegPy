@@ -97,16 +97,24 @@ class TestSettleOnlyWorkIsSkipped(unittest.TestCase):
                 flatfield_peek=False,
                 export_size_view=False,
                 ai_recognition_enabled=False,
+                ai_analysis=None,
+                ai_metering_mask=None,
+                ai_metering_mask_hash=None,
             ),
             image_updated=MagicMock(),
             _schedule_export_view=MagicMock(),
             _update_thumbnail_from_state=MagicMock(),
             set_status=MagicMock(),
             render_requested=MagicMock(),
+            frame_ai_recognition=MagicMock(return_value=False),
         )
         stub._renders_another_frame = partial(AppController._renders_another_frame, stub)
         stub._dispatch_pending_render = partial(AppController._dispatch_pending_render, stub)
         stub._recognize_frame_if_asked = partial(AppController._recognize_frame_if_asked, stub)
+        stub._ai_answer = lambda file_hash: None
+        stub.refresh_ai_metering_mask = MagicMock()
+        stub._drop_stale_analysis = partial(AppController._drop_stale_analysis, stub)
+        stub._refresh_ai_panel = MagicMock()
         return stub
 
     def test_thumbnail_is_not_refreshed_mid_gesture(self):

@@ -33,6 +33,35 @@ MASK_THRESHOLD = 0.5
 # pixels. A hair's breadth keeps the outline readable at any zoom.
 CONTOUR_TOLERANCE = 1.0
 
+# The long edge of the picture the model reads. The model answers a picture of a
+# given size, and its answer on a bigger picture is not the same one scaled up, so
+# every analysis reads a frame of this size. The metering region is built from the
+# answer, so two runs that read different sizes would measure the frame differently.
+ANALYSIS_EDGE = 640
+
+
+def read_size(pixels: np.ndarray) -> np.ndarray:
+    """The frame at the size the model reads.
+
+    The frame is scaled to the model's edge, up or down, so the model always reads
+    a picture of the same size.
+
+    The size follows the frame's shape and not the size it came in, so two runs
+    that hold the same picture hold the same picture for the model.
+    """
+    height, width = pixels.shape[:2]
+    if height == 0 or width == 0:
+        return pixels
+    # The short edge follows the long one, so the shape is the same whatever size
+    # the frame came in.
+    if width >= height:
+        target = (ANALYSIS_EDGE, max(1, int(round(ANALYSIS_EDGE * height / width))))
+    else:
+        target = (max(1, int(round(ANALYSIS_EDGE * width / height))), ANALYSIS_EDGE)
+    import negpy_core
+
+    return negpy_core.resize_area(np.ascontiguousarray(pixels, dtype=np.float32), target)
+
 
 class AnalysisUnavailable(Exception):
     """The analysis cannot run: the model or the runtime library is missing."""
@@ -193,10 +222,16 @@ def analyze(image: np.ndarray) -> FrameAnalysis:
     The segmentation runs first: when the model is missing there is nothing to
     show, and the panel says why. The faces and the scene run after, and a failure
     there does not lose the objects.
+
+    The frame is read at one fixed size, so the answer does not depend on the size
+    the caller had. The model's answer on a bigger picture is not the same one
+    scaled up, and the metering region is built from the answer, so a frame read
+    at two sizes would be measured two ways.
     """
     pixels = np.asarray(image, dtype=np.float32)
     if pixels.ndim != 3 or pixels.shape[2] != 3:
         raise AnalysisUnavailable(REASON_NO_COLORS)
+    pixels = read_size(pixels)
     try:
         objects, turns = _segment(pixels)
     except AnalysisUnavailable as error:

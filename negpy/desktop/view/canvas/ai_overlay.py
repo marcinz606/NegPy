@@ -32,14 +32,12 @@ _SUBJECT_EDGE = THEME.mark_shadow
 _FACE_WIDTH = 1.5
 _FACE_COLOR = THEME.mark_photo
 
-# The metering region's edge, and the wash inside it. The edge follows the marks on the
-# photo: a white line on a dark edge. It is dashed, so it reads apart from the subject's
-# solid outline without relying on hue.
-_METERING_WIDTH = 2.0
+# The metering region's edge. The edge follows the marks on the photo: a white line on a
+# dark edge. It is dashed, so it reads apart from the subject's solid outline without
+# relying on hue. The region itself is not filled, so the picture under it stays readable.
+_METERING_WIDTH = 1.0
 _METERING_COLOR = THEME.mark_photo
 _METERING_EDGE = THEME.mark_shadow
-_METERING_WASH = THEME.border_checked
-_METERING_FILL = 28
 
 
 def _path_of(points: Sequence[QPointF]) -> Optional[QPainterPath]:
@@ -59,10 +57,11 @@ def draw_metering_region(
     mask: Optional[np.ndarray],
     to_screen: Callable[[float, float], QPointF],
 ) -> None:
-    """Draws the region the meters read: a wash over it and a line around it.
+    """Draws the region the meters read: a dashed line around it.
 
     The mask covers the picture the analysis read, so its own pixels map to the canvas
-    by the picture's size.
+    by the picture's size. The region carries no fill, so the picture under it stays
+    readable and the meters' own subject can be seen through it.
     """
     if mask is None:
         return
@@ -76,9 +75,6 @@ def draw_metering_region(
             path.addPath(ring_path)
     if path.isEmpty():
         return
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(with_alpha(_METERING_WASH, _METERING_FILL)))
-    painter.drawPath(path)
     painter.setBrush(Qt.BrushStyle.NoBrush)
     # The dark edge first, the white line over it, as the subject's outline draws them.
     painter.setPen(QPen(QColor(with_alpha(_METERING_EDGE, 170)), _METERING_WIDTH + 1.5, Qt.PenStyle.DashLine))

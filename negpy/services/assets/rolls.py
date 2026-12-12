@@ -679,6 +679,8 @@ _ROLL_SETTINGS_KEYS = (
     "frame_seed",
     "frame_overrides",
     "frame_baselines",
+    "ai_recognition",
+    "frame_ai_recognition",
     "normalization",
     "scenes",
     "film_base",
@@ -767,8 +769,6 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
             "meter_inset_percent",
             "auto_film_base_dmin",
             "base_inset_px",
-            "ai_metering_region",
-            "ai_metering_expand",
             "luma_range_clip",
             "color_range_clip",
             # Film-base (Dmin) and Dmax corrections, per dye layer: a fact of the stock
@@ -783,6 +783,10 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
             "black_point_trim_blue",
         ),
     ),
+    # What the AI found in the frame, and where the meters read it. Its own card, so a frame
+    # that turns the metering region off locks only this card and keeps following the roll
+    # on the auto metering and the insets.
+    "ai": ("process", ("ai_metering_region", "ai_metering_expand")),
     # Which baseline this frame's bounds come from -- the roll's shared meter or its own
     # analysis. locked_floors/locked_ceils themselves stay Roll Analysis's own job to
     # spread (a metering run, not an edit).
@@ -919,6 +923,11 @@ def copy_roll_settings(repo: Any, from_id: str, to_id: str, file_hashes: Collect
     for key in ("defaults", "frame_seed"):
         if source.get(key):
             target[key] = copy.deepcopy(source[key])
+    if source.get("ai_recognition"):
+        target["ai_recognition"] = True
+    frames = {h: v for h, v in (source.get("frame_ai_recognition") or {}).items() if h in file_hashes}
+    if frames:
+        target["frame_ai_recognition"] = frames
     locks = {h: list(cards) for h, cards in source.get("frame_overrides", {}).items() if h in file_hashes and cards}
     if locks:
         target["frame_overrides"] = locks
@@ -1012,6 +1021,61 @@ def card_locks_snapshot(repo: Any, roll_id: str, hashes) -> Dict[str, Any]:
     return {
         h: {c: dict(baselines.get(h, {}).get(c, {})) if c in overrides.get(h, ()) else None for c in ROLL_DEFAULT_FIELDS} for h in hashes
     }
+
+
+# --- AI recognition --------------------------------------------------------------
+
+
+def roll_ai_recognition(repo: Any, roll_id: str) -> bool:
+    """Whether the roll recognizes every frame of it on its own. A roll that never
+    answered the question does not recognize, so a roll made before the switch existed
+    keeps the frames it had."""
+    entry = roll_for_id(repo, roll_id)
+    if not entry:
+        return False
+    return bool(entry.get("ai_recognition"))
+
+
+def set_roll_ai_recognition(repo: Any, roll_id: str, enabled: bool) -> None:
+    """Turns the roll-wide recognition on or off. No-op for an unknown roll id."""
+    store = _read(repo)
+    entry = store.get(roll_id)
+    if entry is None:
+        return
+    entry["ai_recognition"] = bool(enabled)
+    _write(repo, store)
+
+
+def frame_ai_recognition(repo: Any, roll_id: str, file_hash: str) -> Optional[bool]:
+    """Whether this frame of the roll is recognized, or None when it follows the roll.
+    The frame's own answer wins over the roll's, so a frame can be left out of a roll
+    that recognizes the rest."""
+    entry = roll_for_id(repo, roll_id)
+    if not entry:
+        return None
+    frames = entry.get("frame_ai_recognition")
+    if not isinstance(frames, dict) or file_hash not in frames:
+        return None
+    return bool(frames[file_hash])
+
+
+def set_frame_ai_recognition(repo: Any, roll_id: str, file_hash: str, enabled: Optional[bool]) -> None:
+    """Keeps this frame's own answer to the recognition question, or drops it so the
+    frame follows the roll again. No-op for an unknown roll id."""
+    store = _read(repo)
+    entry = store.get(roll_id)
+    if entry is None:
+        return
+    frames = dict(entry.get("frame_ai_recognition") or {})
+    if enabled is None:
+        frames.pop(file_hash, None)
+    else:
+        frames[file_hash] = bool(enabled)
+    if frames:
+        entry["frame_ai_recognition"] = frames
+    else:
+        entry.pop("frame_ai_recognition", None)
+    _write(repo, store)
 
 
 def restore_card_locks(repo: Any, roll_id: str, card_keys, snapshot: Dict[str, Any]) -> None:

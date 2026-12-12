@@ -432,6 +432,7 @@ ROLL_CARD_LABELS = {
     "demosaic": tr("Raw Decode"),
     "baseline": tr("Roll Analysis"),
     "process": tr("Metering"),
+    "ai": tr("AI Recognition"),
     "lens": tr("Optics"),
     "flatfield": tr("Optics"),
     "metadata_gear": tr("Analog Gear"),

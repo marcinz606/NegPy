@@ -1,6 +1,5 @@
-"""The AI Recognition card: the switch that recognizes every frame, the button that
-recognizes one frame, the eye that shows or hides the outlines, what was found, and
-the region the meters read.
+"""The AI Recognition card: the switch that recognizes the frame on the canvas, the eye
+that shows or hides the outlines, what was found, and the region the meters read.
 """
 
 from PyQt6.QtWidgets import QHBoxLayout
@@ -25,20 +24,15 @@ class AiSidebar(BaseSidebar):
 
     def block_signals(self, blocked: bool) -> None:
         """Hold the panel's own signals, so reading the settings back is not an edit."""
-        for widget in (self.enabled_action, self.outline_action, self.metering_action, self.expand_slider):
+        for widget in (self.recognize_action, self.outline_action, self.metering_action, self.expand_slider):
             widget.blockSignals(blocked)
 
     def _init_ui(self) -> None:
-        self.enabled_action = self._labeled_toggle(
+        self.recognize_action = self._labeled_toggle(
             "fa5s.robot",
-            tr("Auto AI Recognition"),
+            tr("AI Recognition"),
             False,
-            tr("Recognize every frame of the loaded roll in the background."),
-        )
-        self.analyze_action = self._labeled_action(
-            "fa5s.search",
-            tr("Manual AI Recognition"),
-            tr("Recognize the frame on the canvas now."),
+            tr("Recognize this frame, on its own or with the album."),
         )
         self.outline_action = self._small_toggle(
             "fa5s.eye",
@@ -48,8 +42,8 @@ class AiSidebar(BaseSidebar):
         )
         self.outline_action.setFixedWidth(ICON_BUTTON_WIDTH)
         row = QHBoxLayout()
-        row.addWidget(self.analyze_action)
         row.addWidget(self.outline_action)
+        row.addStretch(1)
         self.metering_action = self._labeled_toggle(
             "fa5s.magic",
             tr("AI Metering Region"),
@@ -60,8 +54,8 @@ class AiSidebar(BaseSidebar):
             tr("Metering Region Spread"),
             0.0,
             50.0,
-            0.0,
-            value=0.0,
+            3.0,
+            value=3.0,
             step=1.0,
             precision=0,
             unit="%",
@@ -74,7 +68,7 @@ class AiSidebar(BaseSidebar):
         self.face_label = hint_label("")
         self.scene_label = hint_label("")
         self.status_label = hint_label("")
-        self.layout.addWidget(self.enabled_action)
+        self.layout.addWidget(self.recognize_action)
         self.layout.addLayout(row)
         self.layout.addWidget(self.metering_action)
         # The hint and the spread belong to the switch above them, so a rail ties the
@@ -86,15 +80,15 @@ class AiSidebar(BaseSidebar):
         self.layout.addWidget(self.status_label)
 
     def _connect_signals(self) -> None:
-        self.enabled_action.toggled.connect(self._on_enabled_toggled)
-        self.analyze_action.clicked.connect(self.controller.analyze_frame)
+        self.recognize_action.toggled.connect(self._on_recognize_toggled)
         self.outline_action.toggled.connect(self._on_outline_toggled)
         self.metering_action.toggled.connect(self._on_metering_toggled)
         self.expand_slider.valueChanged.connect(lambda v: self._on_expand_changed(v, persist=False))
         self.expand_slider.valueCommitted.connect(lambda v: self._on_expand_changed(v, persist=True))
 
-    def _on_enabled_toggled(self, checked: bool) -> None:
-        self.controller.set_ai_recognition(checked)
+    def _on_recognize_toggled(self, checked: bool) -> None:
+        """This frame is recognized on its own, or it follows the album again."""
+        self.controller.set_frame_ai_recognition(checked)
 
     def _on_outline_toggled(self, checked: bool) -> None:
         self.state.ai_outlines_visible = checked
@@ -103,7 +97,7 @@ class AiSidebar(BaseSidebar):
     def _on_metering_toggled(self, checked: bool) -> None:
         """The metering region reads the subject instead of the whole picture."""
         self.controller.set_roll_default(
-            "process",
+            "ai",
             persist=True,
             readback_metrics=True,
             ai_metering_region=bool(checked),
@@ -114,7 +108,7 @@ class AiSidebar(BaseSidebar):
     def _on_expand_changed(self, value: float, persist: bool) -> None:
         """The region grows past the subject by this share of the picture's short edge."""
         self.controller.set_roll_default(
-            "process",
+            "ai",
             persist=persist,
             readback_metrics=persist,
             ai_metering_expand=float(value),
@@ -127,15 +121,15 @@ class AiSidebar(BaseSidebar):
         # The panel reads the settings, so setting them back must not read as an edit.
         self.block_signals(True)
         try:
-            self.enabled_action.setChecked(self.state.ai_recognition_enabled)
+            self.recognize_action.setChecked(self.controller.frame_ai_recognition())
             self.outline_action.setChecked(self.state.ai_outlines_visible)
             proc = self.state.config.process
             self.metering_action.setChecked(proc.ai_metering_region)
             self.expand_slider.setValue(proc.ai_metering_expand)
             self.expand_slider.setEnabled(proc.ai_metering_region)
             self._sync_metering_hint(proc, analysis)
-            self.analyze_action.setEnabled(not self.state.ai_analysis_running)
-            self.analyze_action.setText(tr("Recognizing…") if self.state.ai_analysis_running else tr("Manual AI Recognition"))
+            self.recognize_action.setEnabled(not self.state.ai_analysis_running)
+            self.recognize_action.setText(tr("Recognizing…") if self.state.ai_analysis_running else tr("AI Recognition"))
         finally:
             self.block_signals(False)
         if analysis is None:

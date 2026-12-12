@@ -28,7 +28,9 @@ from negpy.desktop.view.styles.templates import (
     field_label,
     hint_label,
     labeled_action,
+    labeled_toggle,
     pin_dialog_default,
+    section_subheader,
     wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
@@ -243,6 +245,29 @@ class CreateAlbumDialog(QDialog):
         if library is not None:
             self.camera_combo.set_gear_items(library.cameras, "", lambda c: c.resolved_display_name)
             self.lens_combo.set_gear_items(library.lenses, "", lambda x: x.resolved_display_name)
+
+        # The AI reads the album's frames. The metering region follows the recognition,
+        # because a frame nobody recognized has no subject to measure around.
+        info.addWidget(section_subheader(tr("AI RECOGNITION")))
+        self.ai_recognition_toggle = labeled_toggle(
+            "fa5s.robot",
+            tr("AI Recognition"),
+            True,
+            tr("Recognize every frame of the new album in the background."),
+        )
+        info.addWidget(self.ai_recognition_toggle)
+        self.ai_metering_toggle = labeled_toggle(
+            "fa5s.magic",
+            tr("AI Metering Region"),
+            True,
+            tr("Measure the area around the subject the AI found, instead of the whole picture."),
+        )
+        info.addWidget(self.ai_metering_toggle)
+        self.ai_recognition_toggle.toggled.connect(self._sync_ai_metering)
+        self.ai_metering_toggle.toggled.connect(self._remember_ai_metering)
+        self._ai_metering_wanted = True
+        self._syncing_ai_metering = False
+        self._sync_ai_metering(True)
         info.addStretch(1)
         body.addWidget(info_card, 7)
         root.addLayout(body, 1)
@@ -359,6 +384,19 @@ class CreateAlbumDialog(QDialog):
             return
         self.film_summary.set_stock(stock)
         self.film_summary.show()
+
+    def _sync_ai_metering(self, recognized: bool) -> None:
+        """The metering region needs a subject, so it waits for the recognition."""
+        self._syncing_ai_metering = True
+        self.ai_metering_toggle.setEnabled(recognized)
+        self.ai_metering_toggle.setChecked(recognized and self._ai_metering_wanted)
+        self._syncing_ai_metering = False
+
+    def _remember_ai_metering(self, checked: bool) -> None:
+        """The region the user asked for, kept while the recognition is off."""
+        if self._syncing_ai_metering:
+            return
+        self._ai_metering_wanted = checked
 
     def _pick_again(self) -> None:
         """Pick the scans again: a folder, or the files themselves."""
@@ -487,6 +525,14 @@ class CreateAlbumDialog(QDialog):
     def folder(self) -> str:
         """The folder of scans the album follows; empty when the album holds picked files."""
         return self._folder
+
+    def ai_recognition_enabled(self) -> bool:
+        """Whether the album recognizes its frames on its own."""
+        return self.ai_recognition_toggle.isChecked()
+
+    def ai_metering_enabled(self) -> bool:
+        """Whether the album measures around the subject the AI found."""
+        return self.ai_metering_toggle.isChecked()
 
     def files(self) -> list[str]:
         """The picked scans of the album."""

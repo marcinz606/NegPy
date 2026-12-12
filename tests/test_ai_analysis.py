@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from negpy.services.ai.analysis import analyze, subject_label
+from negpy.services.ai.analysis import ANALYSIS_EDGE, analyze, subject_label
 from negpy.services.ai.models import segment_model_path, segment_model_ready
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "ai_street.jpg")
@@ -15,6 +15,54 @@ FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "ai_street.jpg")
 def _fixture_image() -> np.ndarray:
     with Image.open(FIXTURE) as handle:
         return np.asarray(handle.convert("RGB"), dtype=np.float32) / 255.0
+
+
+@pytest.mark.skipif(not segment_model_ready(), reason="the segmentation model is not on disk")
+def test_the_frame_is_read_at_one_size_whatever_size_it_arrives_in() -> None:
+    """The model answers a picture of a given size, and its answer on a bigger
+    picture is not the same one scaled up.
+
+    The metering region is built from the answer, so a frame read at two sizes
+    would be measured two ways, and the picture would change under the user.
+    """
+    image = _fixture_image()
+    height, width = image.shape[:2]
+    big = np.ascontiguousarray(
+        np.asarray(
+            Image.fromarray((image * 255).astype(np.uint8)).resize((width * 2, height * 2), Image.LANCZOS),
+            dtype=np.float32,
+        )
+        / 255.0
+    )
+
+    small_result = analyze(image)
+    big_result = analyze(big)
+
+    assert small_result.subject and big_result.subject, "the fixture holds a subject"
+    small_size = small_result.subject[0].frame_size
+    big_size = big_result.subject[0].frame_size
+    assert small_size == big_size, f"the frame must be read at one size, got {small_size} and {big_size}"
+    assert max(small_size) == ANALYSIS_EDGE, "the frame is read at the model's size"
+
+
+@pytest.mark.skipif(not segment_model_ready(), reason="the segmentation model is not on disk")
+def test_two_runs_of_the_same_picture_give_the_same_answer() -> None:
+    """The answer does not depend on the size the caller held the frame at."""
+    image = _fixture_image()
+    height, width = image.shape[:2]
+    half = np.ascontiguousarray(
+        np.asarray(
+            Image.fromarray((image * 255).astype(np.uint8)).resize((width // 2, height // 2), Image.LANCZOS),
+            dtype=np.float32,
+        )
+        / 255.0
+    )
+
+    full_result = analyze(image)
+    half_result = analyze(half)
+
+    assert full_result.subject and half_result.subject, "the fixture holds a subject"
+    assert full_result.subject[0].frame_size == half_result.subject[0].frame_size
 
 
 @pytest.mark.skipif(not segment_model_ready(), reason="the segmentation model is not on disk")
@@ -103,13 +151,12 @@ def test_the_outline_of_a_turned_frame_stays_inside_it() -> None:
     """The outline comes back in the turned frame's own orientation, so it cannot
     run off the picture it was found in."""
     image = np.ascontiguousarray(np.rot90(_fixture_image(), -1))
-    height, width = image.shape[:2]
     result = analyze(image)
 
     assert result.objects
     for obj in result.objects:
-        assert obj.frame_size == (width, height), "the outline is in the analyzed picture's pixels"
-        assert obj.outer[:, 0].min() >= -1.0
+        width, height = obj.frame_size
+        assert obj.outer[:, 0].min() >= -1.0, "the outline is in the analyzed picture's pixels"
         assert obj.outer[:, 0].max() <= width + 1.0
         assert obj.outer[:, 1].min() >= -1.0
         assert obj.outer[:, 1].max() <= height + 1.0
@@ -136,10 +183,8 @@ def test_a_face_box_sits_inside_the_picture_it_was_found_in() -> None:
 
     if not face_model_ready():
         pytest.skip("the face model is not on disk")
-    image = _fixture_image()
-    height, width = image.shape[:2]
-    for face in analyze(image).faces:
-        assert face.frame_size == (width, height)
+    for face in analyze(_fixture_image()).faces:
+        width, height = face.frame_size
         assert face.bounds[0] >= -1.0
         assert face.bounds[1] >= -1.0
         assert face.bounds[0] + face.bounds[2] <= width + 1.0
