@@ -853,7 +853,13 @@ class ImageCanvas(QWidget):
             redraw=redraw,
         )
 
-    def preserve_gpu_edit(self, can_clone_pool: bool = True, can_keep_preserved: bool = True) -> None:
+    def preserve_gpu_edit(
+        self,
+        can_clone_pool: bool = True,
+        can_keep_preserved: bool = True,
+        *,
+        mark_awaiting_on_fail: bool = True,
+    ) -> None:
         """Clone the displayed GPU pool texture before a compare render overwrites it."""
         if getattr(self, "_preserved_edit_tex", None) is not None:
             if not can_keep_preserved:
@@ -877,7 +883,7 @@ class ImageCanvas(QWidget):
                 return
             except Exception:
                 logger.debug("Failed to preserve edit texture before compare render", exc_info=True)
-        if isinstance(buf, GPUTexture):
+        if mark_awaiting_on_fail and isinstance(buf, GPUTexture):
             self._compare_awaiting_edit = True
 
     def stage_compare_before(self, pool_overwritten: bool = False) -> None:

@@ -1413,11 +1413,18 @@ class CanvasOverlay(QWidget):
         for poly in shapes:
             painter.drawPolyline(QPolygonF([QPointF(ox + x, oy + y) for x, y in poly]))
 
+    def _gpu_display_orient(self) -> Tuple[int, bool]:
+        gpu = getattr(self.parent(), "gpu_widget", None)
+        rot = int(getattr(gpu, "display_rotation", getattr(self, "_gpu_display_rotation", 0))) % 4
+        flip_h = bool(getattr(gpu, "display_flip_h", getattr(self, "_gpu_display_flip_h", False)))
+        return rot, flip_h
+
     def _compare_before_qimage(self) -> Optional[QImage]:
         """The stashed baseline frame under the current display transform."""
         buf = self.state.compare_before
         if isinstance(buf, GPUTexture):
-            key = (id(buf), self._display_cs, self._monitor_icc_bytes, self._proof)
+            rot, flip_h = self._gpu_display_orient()
+            key = (id(buf), self._display_cs, self._monitor_icc_bytes, self._proof, rot, flip_h)
             if self._compare_qimage_cache is not None and self._compare_qimage_cache[0] == key:
                 return self._compare_qimage_cache[1]
             try:
@@ -1425,6 +1432,11 @@ class CanvasOverlay(QWidget):
             except Exception:
                 return None
             arr = np.ascontiguousarray(rb[:, :, :3]) if rb.ndim == 3 and rb.shape[2] >= 3 else rb
+            if rot:
+                arr = np.rot90(arr, k=rot)
+            if flip_h:
+                arr = np.fliplr(arr)
+            arr = np.ascontiguousarray(arr)
             img = ImageConverter.to_qimage(arr, self._display_cs, self._monitor_icc_bytes, self._proof)
             self._compare_qimage_cache = (key, img)
             return img
@@ -1441,7 +1453,16 @@ class CanvasOverlay(QWidget):
         """The picture inside the baseline frame, so the edit's border or mat cannot shift it."""
         crect = self.state.compare_before_rect
         if crect is not None and crect[2] > 0 and crect[3] > 0:
-            return QRectF(float(crect[0]), float(crect[1]), float(crect[2]), float(crect[3]))
+            off_x, off_y, cw, ch = crect
+            raw = self.state.compare_before
+            if isinstance(raw, GPUTexture) and raw.width > 0 and raw.height > 0:
+                rot, flip_h = self._gpu_display_orient()
+                tw, th = raw.width, raw.height
+                for _ in range(rot):
+                    off_x, off_y, cw, ch, tw, th = off_y, tw - (off_x + cw), ch, cw, th, tw
+                if flip_h:
+                    off_x = tw - (off_x + cw)
+            return QRectF(float(off_x), float(off_y), float(cw), float(ch))
         return QRectF(0.0, 0.0, float(before.width()), float(before.height()))
 
     def _compare_hold_active(self) -> bool:
@@ -1464,14 +1485,26 @@ class CanvasOverlay(QWidget):
             and isinstance(before, GPUTexture)
             and (not self._current_size or getattr(self.parent(), "_compare_awaiting_edit", False))
         ):
-            vrect = self._view_rect_for_size(before.width, before.height)
+            rot, flip_h = self._gpu_display_orient()
+            bw, bh = before.width, before.height
             crect = self.state.compare_before_rect
-            if crect is None or vrect.isEmpty() or before.width <= 0 or before.height <= 0:
+            if crect is not None and bw > 0 and bh > 0:
+                off_x, off_y, cw, ch = crect
+                tw, th = bw, bh
+                for _ in range(rot):
+                    off_x, off_y, cw, ch, tw, th = off_y, tw - (off_x + cw), ch, cw, th, tw
+                if flip_h:
+                    off_x = tw - (off_x + cw)
+                crect = (off_x, off_y, cw, ch)
+            if rot % 2 == 1:
+                bw, bh = bh, bw
+            vrect = self._view_rect_for_size(bw, bh)
+            if crect is None or vrect.isEmpty() or bw <= 0 or bh <= 0:
                 return vrect
             off_x, off_y, cw, ch = crect
-            if cw <= 0 or ch <= 0 or (off_x, off_y, cw, ch) == (0, 0, before.width, before.height):
+            if cw <= 0 or ch <= 0 or (off_x, off_y, cw, ch) == (0, 0, bw, bh):
                 return vrect
-            sx, sy = vrect.width() / before.width, vrect.height() / before.height
+            sx, sy = vrect.width() / bw, vrect.height() / bh
             return QRectF(vrect.x() + off_x * sx, vrect.y() + off_y * sy, cw * sx, ch * sy)
         return self._content_view_rect()
 

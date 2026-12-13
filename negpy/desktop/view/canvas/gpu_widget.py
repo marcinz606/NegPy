@@ -66,6 +66,8 @@ class GPUCanvasWidget(QWidget):
         self.zoom: float = 1.0
         self.pan_x: float = 0.0
         self.pan_y: float = 0.0
+        self.display_rotation: int = 0
+        self.display_flip_h: bool = False
         self._bg: Tuple[float, float, float] = (0.02, 0.02, 0.02)
         # Logical px kept clear on every side of the fit area.
         self.fit_margin: float = 0.0
@@ -105,8 +107,8 @@ class GPUCanvasWidget(QWidget):
         self.format = self.context.get_preferred_format(adapter).replace("-srgb", "")
         self._configure_context()
 
-        # Uniform buffer: 5 * vec4<f32> (80 bytes)
-        self.uniform_buffer = self.device.create_buffer(size=80, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
+        # Uniform buffer: 6 * vec4<f32> (96 bytes)
+        self.uniform_buffer = self.device.create_buffer(size=96, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
         self._dummy_before_tex = self.device.create_texture(
             size=(1, 1, 1),
             format=wgpu.TextureFormat.rgba32float,
@@ -224,6 +226,8 @@ class GPUCanvasWidget(QWidget):
         self.current_texture_view = tex_wrapper.view
         self.image_size = (tex_wrapper.width, tex_wrapper.height)
         self.after_content_rect = content_rect
+        self.display_rotation = 0
+        self.display_flip_h = False
         self._drawn_compare_mode = self.compare_mode_code
         self.canvas.request_draw(self._draw_frame)
 
@@ -271,6 +275,8 @@ class GPUCanvasWidget(QWidget):
         self.before_texture_view = None
         self.compare_mode_code = 0
         self._drawn_compare_mode = 0
+        self.display_rotation = 0
+        self.display_flip_h = False
         self.canvas.request_draw(self._draw_frame)
 
     def _has_drawable_texture(self) -> bool:
@@ -323,7 +329,8 @@ class GPUCanvasWidget(QWidget):
             transform: vec4<f32>,      // x: zoom, y: pan_x, z: pan_y, w: LUT grid size
             filt: vec4<f32>,           // x: after screen px/texel, y: compare_mode (0/1/2), z: split_x, w: before screen px/texel
             after_content: vec4<f32>,  // normalized (x, y, w, h) of picture inside after tex
-            before_content: vec4<f32>  // normalized (x, y, w, h) of picture inside before tex
+            before_content: vec4<f32>, // normalized (x, y, w, h) of picture inside before tex
+            orient: vec4<f32>          // x: D4 display orientation (0..7)
         };
         @group(0) @binding(1) var<uniform> params: RenderUniforms;
 
@@ -358,7 +365,20 @@ class GPUCanvasWidget(QWidget):
 
             var out: VertexOutput;
             out.pos = vec4<f32>(final_pos, 0.0, 1.0);
-            out.uv = uvs[in_vertex_index];
+            var uv = uvs[in_vertex_index];
+            let orient = i32(round(params.orient.x));
+            if (orient >= 4) {
+                uv = vec2<f32>(1.0 - uv.x, uv.y);
+            }
+            let rot = orient % 4;
+            if (rot == 1) {
+                uv = vec2<f32>(1.0 - uv.y, uv.x);
+            } else if (rot == 2) {
+                uv = vec2<f32>(1.0 - uv.x, 1.0 - uv.y);
+            } else if (rot == 3) {
+                uv = vec2<f32>(uv.y, 1.0 - uv.x);
+            }
+            out.uv = uv;
             return out;
         }
 
@@ -470,7 +490,20 @@ class GPUCanvasWidget(QWidget):
             if (mode > 0.5) {
                 let c_uv = (in.uv - params.after_content.xy) / max(params.after_content.zw, vec2<f32>(1e-6));
                 let in_content = c_uv.x >= 0.0 && c_uv.x <= 1.0 && c_uv.y >= 0.0 && c_uv.y <= 1.0;
-                if (in_content && (mode > 1.5 || c_uv.x < params.filt.z)) {
+                let orient = i32(round(params.orient.x));
+                let rot = orient % 4;
+                var split_u = c_uv.x;
+                if (rot == 1) {
+                    split_u = c_uv.y;
+                } else if (rot == 2) {
+                    split_u = 1.0 - c_uv.x;
+                } else if (rot == 3) {
+                    split_u = 1.0 - c_uv.y;
+                }
+                if (orient >= 4) {
+                    split_u = 1.0 - split_u;
+                }
+                if (in_content && (mode > 1.5 || split_u < params.filt.z)) {
                     use_before = true;
                     b_uv = params.before_content.xy + c_uv * params.before_content.zw;
                 }
@@ -513,7 +546,7 @@ class GPUCanvasWidget(QWidget):
                     "visibility": wgpu.ShaderStage.VERTEX | wgpu.ShaderStage.FRAGMENT,
                     "buffer": {
                         "type": wgpu.BufferBindingType.uniform,
-                        "min_binding_size": 80,
+                        "min_binding_size": 96,
                     },
                 },
                 {
@@ -599,9 +632,13 @@ class GPUCanvasWidget(QWidget):
         tex_view = self.before_texture_view if use_before_geom else self.current_texture_view
         if tex_view is not None:
             ww, wh = float(current_tex.width), float(current_tex.height)
+            rot = int(getattr(self, "display_rotation", 0)) % 4
+            flip_h = bool(getattr(self, "display_flip_h", False))
+            orient = float(rot + (4 if flip_h else 0))
             geom_size = self.before_image_size if use_before_geom else self.image_size
             geom_rect = self.before_content_rect if use_before_geom else self.after_content_rect
-            iw, ih = float(max(1, geom_size[0])), float(max(1, geom_size[1]))
+            raw_iw, raw_ih = float(max(1, geom_size[0])), float(max(1, geom_size[1]))
+            iw, ih = (raw_ih, raw_iw) if rot % 2 == 1 else (raw_iw, raw_ih)
 
             dpr = self.devicePixelRatioF()
             margin_px = 2.0 * self.fit_margin * dpr
@@ -614,16 +651,18 @@ class GPUCanvasWidget(QWidget):
             ax, ay, aw, ah = self._norm_rect(geom_rect, geom_size)
             bx, by, bw, bh = self._norm_rect(self.before_content_rect, self.before_image_size)
             biw, bih = float(max(1, self.before_image_size[0])), float(max(1, self.before_image_size[1]))
+            eff_aw, eff_ah = (ah, aw) if rot % 2 == 1 else (aw, ah)
+            eff_bw, eff_bh = (bih * bh, biw * bw) if rot % 2 == 1 else (biw * bw, bih * bh)
             before_scale = min(
-                (nw * self.zoom * aw) / max(1.0, biw * bw),
-                (nh * self.zoom * ah) / max(1.0, bih * bh),
+                (nw * self.zoom * eff_aw) / max(1.0, eff_bw),
+                (nh * self.zoom * eff_ah) / max(1.0, eff_bh),
             )
 
             self.device.queue.write_buffer(
                 self.uniform_buffer,
                 0,
                 struct.pack(
-                    "20f",
+                    "24f",
                     (nx / ww) * 2.0 - 1.0,
                     1.0 - (ny / wh) * 2.0,
                     (nw / ww) * 2.0,
@@ -645,6 +684,10 @@ class GPUCanvasWidget(QWidget):
                     by,
                     bw,
                     bh,
+                    orient,
+                    0.0,
+                    0.0,
+                    0.0,
                 ),
             )
 
@@ -659,7 +702,7 @@ class GPUCanvasWidget(QWidget):
                             "resource": {
                                 "buffer": self.uniform_buffer,
                                 "offset": 0,
-                                "size": 80,
+                                "size": 96,
                             },
                         },
                         {"binding": 2, "resource": self.lut_view},

@@ -8837,6 +8837,9 @@ class AppController(QObject):
     def _request_compare_baseline(self) -> None:
         if self.state.preview_raw is None:
             return
+        if not self._is_rendering and self.state.last_metrics.get("display_orient") is not None:
+            self.rerender_active_view()
+            return
         self.request_render(readback_metrics=False, config_override=self._baseline_compare_config(), compare_capture=True)
 
     def _drop_compare_before(self, *, redraw: bool = True) -> None:
@@ -10588,6 +10591,11 @@ class AppController(QObject):
 
         # The queue still drains — only the frame this render produced is unusable.
         if self._renders_another_frame(metrics):
+            if metrics.get("compare"):
+                self._in_flight_compare_key = ""
+                if isinstance(metrics.get("base_positive"), GPUTexture) or metrics.get("gpu_fallback"):
+                    self._last_render_identity = None
+                    self._gpu_pool_dirty = True
             self._dispatch_pending_render()
             AppController._continue_background_work(self)
             return
@@ -10868,9 +10876,20 @@ class AppController(QObject):
                         else:
                             self.request_render(keep_overlays=unchanged)
                     return
+                if self.state.last_metrics.get("display_orient") is not None:
+                    if not self._is_rendering:
+                        self.rerender_active_view()
+                    return
                 fresh_key = self._compare_before_key()
+                updates: dict[str, Any] = {}
                 if task.compare_key != fresh_key:
-                    task = replace(task, config=self._baseline_compare_config(), compare_key=fresh_key)
+                    updates["config"] = self._baseline_compare_config()
+                    updates["compare_key"] = fresh_key
+                expected_turn = getattr(self, "_geometry_turn_gen", None)
+                if isinstance(expected_turn, int) and hasattr(task, "turn_gen") and getattr(task, "turn_gen", None) != expected_turn:
+                    updates["turn_gen"] = expected_turn
+                if updates:
+                    task = replace(task, **updates)
             self._emit_render_task(task)
 
     def _on_metrics_updated(self, metrics: Dict[str, Any]) -> None:

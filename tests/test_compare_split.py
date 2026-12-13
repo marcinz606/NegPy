@@ -473,6 +473,29 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
             self.assertEqual(seen_on_open[-1], (True, None))
             self.assertTrue(self.tasks[-1].compare)
 
+    def test_unsettled_display_orient_defers_baseline_capture_until_settle_render(self):
+        self.controller.state.last_metrics["display_orient"] = (1, False)
+        self.controller.toggle_compare()
+        self.assertFalse(self.tasks[-1].compare)
+
+        settle_task = self.tasks[-1]
+        self.controller.state.last_metrics.pop("display_orient", None)
+        self._finish(settle_task)
+        self.assertTrue(self.tasks[-1].compare)
+
+        # Superseded GPU compare render clears _in_flight_compare_key and marks the GPU pool dirty.
+        class _FakeGPUTex:
+            width, height, view = 64, 64, object()
+
+        with patch("negpy.desktop.controller.GPUTexture", _FakeGPUTex):
+            self.controller._in_flight_compare_key = "in-flight-k"
+            self.controller._last_render_identity = ("abc", "memo1", None)
+            self.controller._gpu_pool_dirty = False
+            self.controller._on_render_finished(None, {"source_hash": "other", "compare": True, "base_positive": _FakeGPUTex()})
+            self.assertEqual(self.controller._in_flight_compare_key, "")
+            self.assertIsNone(self.controller._last_render_identity)
+            self.assertTrue(self.controller._gpu_pool_dirty)
+
 
 class TestGPUOverlayZOrderParity(unittest.TestCase):
     def test_awaiting_edit_latches_hold_and_blocks_pool_readback_until_edit_lands(self):
@@ -595,6 +618,136 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
             img_hold = pm_hold.toImage()
             lower_marks = sum(1 for y in range(120, 190) for x in range(10, 190) if img_hold.pixelColor(x, y).alpha() > 0)
             self.assertEqual(lower_marks, 0)
+
+    def test_gpu_compare_preserves_screen_split_and_hold_aspect_under_d4_turns(self):
+        import inspect
+        import struct
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        import wgpu
+
+        from negpy.desktop.session import AppState
+        from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
+        from negpy.desktop.view.canvas.widget import ImageCanvas
+        from negpy.infrastructure.gpu.device import GPUDevice
+        from negpy.infrastructure.gpu.resources import GPUTexture
+
+        src = inspect.getsource(GPUCanvasWidget._create_render_pipeline)
+        self.assertIn("orient: vec4<f32>", src)
+        self.assertIn("split_u < params.filt.z", src)
+
+        state = AppState()
+        state.gpu_enabled, state.gpu_viewport_failed, state.compare_mode, state.compare_split = True, "", True, 0.4
+        with patch("negpy.desktop.view.canvas.widget.GPUDevice") as mock_dev:
+            mock_dev.get.return_value.is_available = False
+            canvas = ImageCanvas(state)
+        try:
+            edit_tex, before_tex = GPUTexture.__new__(GPUTexture), GPUTexture.__new__(GPUTexture)
+            edit_tex.width, edit_tex.height, edit_tex.view = 400, 200, object()
+            before_tex.width, before_tex.height, before_tex.view = 400, 200, object()
+            for w in (canvas, canvas.gpu_widget, canvas.overlay):
+                w.resize(400, 400)
+            gw = canvas.gpu_widget
+            gw.isVisible = lambda: True
+            gw.device, gw.context = MagicMock(), MagicMock()
+            gw.render_pipeline = gw.bind_group_layout = gw.uniform_buffer = gw.lut_view = gw.lut_sampler = object()
+            gw.context.get_current_texture.return_value = SimpleNamespace(width=400, height=400, create_view=lambda: object())
+
+            gw.update_texture(edit_tex, (40, 20, 300, 140))
+            state.compare_before, state.compare_before_rect = before_tex, (40, 20, 300, 140)
+            gw.set_compare_state(before_tex, state.compare_before_rect, (40, 20, 300, 140), 0.4, 1, redraw=False)
+            gw.display_rotation, gw.display_flip_h = 1, True
+            gw._draw_frame()
+            u = struct.unpack("24f", gw.device.queue.write_buffer.call_args.args[2])
+            self.assertAlmostEqual(u[3], u[2] * 2.0, places=4)
+            self.assertEqual(int(round(u[20])), 5)
+
+            # Hold-to-compare awaiting edit render swaps before_image_size and maps bordered compare_before_rect across D4.
+            canvas._compare_awaiting_edit, state.compare_mode, state.compare_hold = True, False, True
+            gw.set_compare_state(before_tex, state.compare_before_rect, None, 0.4, 2, redraw=False)
+            gw._draw_frame()
+            u_hold = struct.unpack("24f", gw.device.queue.write_buffer.call_args.args[2])
+            self.assertAlmostEqual(u_hold[3], u_hold[2] * 2.0, places=4)
+            vp = canvas.overlay._view_rect_for_size(200, 400)
+            hr = canvas.overlay._compare_hold_target_rect()
+            self.assertAlmostEqual(hr.width(), 140.0 * (vp.width() / 200.0), places=3)
+            self.assertAlmostEqual(hr.height(), 300.0 * (vp.height() / 400.0), places=3)
+
+            # mark_awaiting_on_fail=False (display turn detach) leaves _compare_awaiting_edit clear on OOM.
+            canvas._compare_awaiting_edit = False
+            edit_tex.clone_gpu = MagicMock(side_effect=RuntimeError("OOM"))
+            canvas._last_buffer = edit_tex
+            canvas.preserve_gpu_edit(mark_awaiting_on_fail=False)
+            self.assertFalse(canvas._compare_awaiting_edit)
+            canvas.preserve_gpu_edit()
+            self.assertTrue(canvas._compare_awaiting_edit)
+        finally:
+            canvas.close()
+
+        # Live offscreen WebGPU execution across all 8 D4 states when an adapter is available.
+        gpu_dev = GPUDevice.get()
+        if not gpu_dev.is_available or gpu_dev.device is None:
+            return
+        dev = gpu_dev.device
+        with patch("negpy.desktop.view.canvas.widget.GPUDevice") as mock_init:
+            mock_init.get.return_value.is_available = False
+            live_canvas = ImageCanvas(state)
+        gw = live_canvas.gpu_widget
+        gw.isVisible = lambda: True
+        gw.device = dev
+        gw.uniform_buffer = dev.create_buffer(size=96, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
+        gw._dummy_before_tex = dev.create_texture(
+            size=(1, 1, 1),
+            format=wgpu.TextureFormat.rgba32float,
+            usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST,
+        )
+        gw._dummy_before_view = gw._dummy_before_tex.create_view()
+        gw._upload_display_lut()
+        gw._create_render_pipeline(wgpu.TextureFormat.rgba8unorm)
+
+        after_arr = np.zeros((32, 64, 4), dtype=np.float32)
+        after_arr[:, :, 1], after_arr[:, :, 3] = 0.85, 1.0
+        after_arr[4:16, 8:56], after_arr[16:28, 8:56] = (1.0, 0.0, 0.0, 1.0), (1.0, 0.6, 0.0, 1.0)
+        before_arr = np.zeros((32, 64, 4), dtype=np.float32)
+        before_arr[:, :, 3] = 1.0
+        before_arr[2:16, 4:60], before_arr[16:30, 4:60] = (0.0, 0.0, 1.0, 1.0), (0.0, 0.7, 1.0, 1.0)
+        after_gt, before_gt = GPUTexture(64, 32), GPUTexture(64, 32)
+        after_gt.upload(after_arr)
+        before_gt.upload(before_arr)
+        target = dev.create_texture(
+            size=(128, 128, 1),
+            format=wgpu.TextureFormat.rgba8unorm,
+            usage=wgpu.TextureUsage.RENDER_ATTACHMENT | wgpu.TextureUsage.COPY_SRC | wgpu.TextureUsage.COPY_DST,
+        )
+        zero = np.zeros((128, 128, 4), dtype=np.uint8)
+        layout = {"bytes_per_row": 128 * 4, "rows_per_image": 128}
+        try:
+            gw.context = SimpleNamespace(get_current_texture=lambda: target)
+            gw.fit_margin = 0.0
+            gw.update_texture(after_gt, (8, 4, 48, 24))
+            gw.set_compare_state(before_gt, (4, 2, 56, 28), (8, 4, 48, 24), 0.4, 1, redraw=False)
+            for orient_val in range(8):
+                dev.queue.write_texture({"texture": target}, zero, layout, (128, 128, 1))
+                gw.display_rotation, gw.display_flip_h = orient_val % 4, orient_val >= 4
+                gw._draw_frame()
+                out = np.frombuffer(dev.queue.read_texture({"texture": target}, layout, (128, 128, 1)), dtype=np.uint8).reshape(128, 128, 4)
+                qx, qy, qw, qh = (32.0, 0.0, 64.0, 128.0) if (orient_val % 2 == 1) else (0.0, 32.0, 128.0, 64.0)
+                cx0, cy0, cw0, ch0 = qx + 0.125 * qw, qy + 0.125 * qh, 0.75 * qw, 0.75 * qh
+                mid_y, xb, xa = int(cy0 + 0.5 * ch0), int(cx0 + 0.32 * cw0), int(cx0 + 0.48 * cw0)
+                self.assertGreater(int(out[mid_y, xb, 2]), 180)
+                self.assertLess(int(out[mid_y, xb, 0]), 40)
+                self.assertGreater(int(out[mid_y, xa, 0]), 180)
+                self.assertLess(int(out[mid_y, xa, 2]), 40)
+                yt, yb = int(cy0 + 0.2 * ch0), int(cy0 + 0.8 * ch0)
+                self.assertEqual(int(out[yt, xb, 1]) > 100, int(out[yt, xa, 1]) > 100)
+                self.assertNotEqual(int(out[yt, xb, 1]) > 100, int(out[yb, xb, 1]) > 100)
+                self.assertGreater(int(out[mid_y, int(qx + 0.04 * qw), 1]), 140)
+        finally:
+            gw.context = gw.render_pipeline = None
+            for res in (after_gt, before_gt, target, gw.uniform_buffer, gw._dummy_before_tex):
+                res.destroy()
+            live_canvas.close()
 
 
 class TestPeekBadge(unittest.TestCase):
