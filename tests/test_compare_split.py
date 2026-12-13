@@ -741,7 +741,12 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
                 self.assertLess(int(out[mid_y, xa, 2]), 40)
                 yt, yb = int(cy0 + 0.2 * ch0), int(cy0 + 0.8 * ch0)
                 self.assertEqual(int(out[yt, xb, 1]) > 100, int(out[yt, xa, 1]) > 100)
-                self.assertNotEqual(int(out[yt, xb, 1]) > 100, int(out[yb, xb, 1]) > 100)
+                # The picture's two rows run top to bottom on even turns, left to right on quarter turns.
+                if orient_val % 2 == 0:
+                    self.assertNotEqual(int(out[yt, xb, 1]) > 100, int(out[yb, xb, 1]) > 100)
+                else:
+                    x_far = int(cx0 + 0.8 * cw0)
+                    self.assertNotEqual(int(out[mid_y, xa, 1]) > 100, int(out[mid_y, x_far, 1]) > 100)
                 self.assertGreater(int(out[mid_y, int(qx + 0.04 * qw), 1]), 140)
         finally:
             gw.context = gw.render_pipeline = None

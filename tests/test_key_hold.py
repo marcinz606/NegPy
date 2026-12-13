@@ -108,6 +108,7 @@ def _controller(**state) -> MagicMock:
     ctrl = MagicMock()
     ctrl.state = AppState(preview_raw=np.zeros((2, 2, 3), np.float32), **state)
     ctrl._compare_before_key.return_value = "k"
+    ctrl._card_compare_saved = None
     return ctrl
 
 
