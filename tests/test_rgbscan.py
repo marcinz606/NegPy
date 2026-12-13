@@ -948,3 +948,62 @@ def test_assemble_rgb_aligned_uint16_promotes_to_float32_without_integer_wrap():
     merged = assemble_rgb(r, g, b, align=True)
     assert merged.dtype == np.float32
     assert float(merged.max()) < 60000.0, "negative bicubic ringing must not wrap to 65535"
+
+
+def test_load_linear_preview_rgb_sequential_on_background_workers_and_probe_cap():
+    from concurrent.futures import ThreadPoolExecutor
+    import runpy
+    import threading
+    from unittest.mock import patch
+
+    import negpy_core
+
+    from negpy.desktop.workers import render as render_workers
+    from negpy.desktop.workers.render import AssetDiscoveryWorker
+    from negpy.features.rgbscan.logic import FrameProbe
+    from negpy.features.rgbscan.models import RgbScanConfig
+    from negpy.kernel.system.config import APP_CONFIG
+    from negpy.services.rendering.preview_manager import PreviewManager
+
+    pm = PreviewManager()
+    vals = {"/r.arw": 0.2, "/g.arw": 0.5, "/b.arw": 0.8}
+    seen_bg: set[int] = set()
+    bg_cores: list[int] = []
+
+    def fake_decode(path, *_a, **_kw):
+        seen_bg.add(threading.get_ident())
+        bg_cores.append(negpy_core.pool_threads())
+        return np.full((8, 8, 3), vals[path], dtype=np.float32), (8, 8), {"color_space": "Adobe RGB"}
+
+    pm.load_linear_preview = fake_decode
+    rgb = RgbScanConfig(enabled=True, green_path="/g.arw", blue_path="/b.arw", align=False)
+    with ThreadPoolExecutor(max_workers=1, initializer=render_workers._init_background_worker) as bg_pool:
+        merged, _, _ = bg_pool.submit(pm.load_linear_preview_rgb, "/r.arw", rgb, "Adobe RGB").result()
+    fg = negpy_core.pool_threads()
+    assert len(seen_bg) == 1 and seen_bg != {threading.get_ident()}
+    assert bg_cores == [min(fg, max(2, fg // 4))] * 3
+    assert np.allclose(merged[0, 0], (0.2, 0.5, 0.8))
+
+    with patch.object(APP_CONFIG, "max_workers", 32):
+        assert runpy.run_path(render_workers.__file__)["_HASH_WORKERS"] == 8
+
+    worker = AssetDiscoveryWorker.__new__(AssetDiscoveryWorker)
+    worker.progress = worker.rgb_grouped = type("_Sig", (), {"emit": lambda self, *a: None})()
+    sig = _texture(64, 64).astype(np.float32)
+    probes = {
+        "/tmp/01_r.arw": FrameProbe((900.0, 80.0, 20.0), sig),
+        "/tmp/02_g.arw": FrameProbe((70.0, 850.0, 90.0), sig),
+        "/tmp/03_b.arw": FrameProbe((40.0, 90.0, 880.0), sig),
+    }
+    batch = [
+        {"name": "01_r.arw", "path": "/tmp/01_r.arw", "hash": "hr"},
+        {"name": "02_g.arw", "path": "/tmp/02_g.arw", "hash": "hg"},
+        {"name": "03_b.arw", "path": "/tmp/03_b.arw", "hash": "hb"},
+        {"name": "04_ir.arw", "path": "/tmp/04_ir.arw", "hash": "hir"},
+    ]
+    with (
+        patch("negpy.features.rgbscan.logic.capture_timestamp", side_effect=OSError("bad exif")),
+        patch("negpy.features.rgbscan.logic.probe_frame", side_effect=lambda p: probes[p]),
+    ):
+        grouped = worker._group_rgb_triplets(batch)
+    assert len(grouped) == 2 and grouped[0]["green_path"] == "/tmp/02_g.arw" and grouped[1]["path"] == "/tmp/04_ir.arw"

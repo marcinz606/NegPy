@@ -759,6 +759,11 @@ _HASH_WORKERS = min(8, APP_CONFIG.max_workers)
 _DECODE_WORKERS = max(1, APP_CONFIG.max_workers // 2)
 
 
+def _init_background_worker() -> None:
+    negpy_core.set_background_thread(True)
+    setattr(threading.current_thread(), "_negpy_background", True)
+
+
 def rgb_grouping_notice(made: int, loose: int, incomplete: int, mismatched: int, by_time: bool) -> str:
     """What RGB Scan did with a folder, when the answer is not "all of it".
 
@@ -1201,8 +1206,8 @@ class AssetDiscoveryWorker(QObject):
                 probe = None
             return stamp, probe
 
-        # Integer CFA probing holds only LibRaw's raw mosaic, so all cores run concurrently.
-        probe_workers = max(1, APP_CONFIG.max_workers)
+        # Bounded like hashing: more concurrent readers thrash spinning disks and NAS shares.
+        probe_workers = _HASH_WORKERS
         combined = self._map_files(ordered, _stamp_and_probe, lambda p: f"RGB {os.path.basename(p)}", probe_workers)
         times = {p: pair[0] for p, pair in zip(ordered, combined) if pair is not None and pair[0]}
         probes_by_path = {p: pair[1] for p, pair in zip(ordered, combined) if pair is not None and pair[1] is not None}
@@ -2027,7 +2032,7 @@ class ThumbnailRenderWorker(QObject):
         rendered_count = 0
         pending: deque[tuple[int, str, ThumbnailRenderInput, Future]] = deque()
         try:
-            with ThreadPoolExecutor(_THUMBNAIL_WORKERS, initializer=negpy_core.set_background_thread, initargs=(True,)) as pool:
+            with ThreadPoolExecutor(_THUMBNAIL_WORKERS, initializer=_init_background_worker) as pool:
                 frames = iter(enumerate(task.frames, 1))
                 nxt = next(frames, None)
                 while nxt is not None or pending:
@@ -2262,7 +2267,7 @@ class NormalizationWorker(QObject):
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             if task.background:
-                loop.set_default_executor(ThreadPoolExecutor(1, initializer=negpy_core.set_background_thread, initargs=(True,)))
+                loop.set_default_executor(ThreadPoolExecutor(1, initializer=_init_background_worker))
             batch_results = loop.run_until_complete(_run_batch())
             try:
                 loop.close()
