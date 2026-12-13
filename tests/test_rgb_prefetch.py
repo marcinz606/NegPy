@@ -118,18 +118,21 @@ def test_foreground_rgb_preview_caches_only_merged_entry_and_estimates_realistic
     est = estimate_rgb_triplet_preview_memory(str(red), str(green), str(blue), 2000)
     # 2000x1333 * 24 B (RGB + 3-channel detect_preview) = ~64.0 MB merged cache entry, not 360 MB+.
     assert 60 * 1024 * 1024 < est.cached_bytes < 68 * 1024 * 1024
-    # 3 * (6000*4000*7 = 168 MB) = ~504 MB transient decode on Auto half-size, not 2.6 GB.
-    assert est.temporary_bytes < 540 * 1024 * 1024
+    # The exposures decode one at a time: one Auto half-size decode (6000*4000*7 = 168 MB) on top of
+    # the two merged-size outputs already made, not three decodes at once (~504 MB) or 2.6 GB.
+    assert est.temporary_bytes == 6000 * 4000 * 7 + 2 * est.cached_bytes
 
-    # Explicit non-Auto demosaic keeps full-resolution temporary budget per channel.
+    # Explicit non-Auto demosaic keeps the full-resolution temporary budget for the decode in progress.
     est_aahd = estimate_rgb_triplet_preview_memory(str(red), str(green), str(blue), 2000, demosaic="AAHD")
-    assert est_aahd.temporary_bytes == 3 * 512 * 1024 * 1024
+    assert est_aahd.temporary_bytes == 512 * 1024 * 1024 + 2 * est_aahd.cached_bytes
 
 
 def test_hq_rgb_neighbor_prefetch_warms_full_resolution_key_and_respects_hq_slot_cap(monkeypatch, tmp_path):
     """When HQ preview has >2 HQ buffer slots, prefetch_linear_preview_rgb(..., full_resolution=True)
     warms the exact full-res key that an HQ foreground load hits, without evicting protected HQ entries."""
     from dataclasses import replace as dc_replace
+
+    from negpy.services.rendering.preview_cache import PreviewCacheKey
 
     red, green, blue = (tmp_path / f"{c}.arw" for c in "rgb")
     for p in (red, green, blue):
@@ -141,8 +144,9 @@ def test_hq_rgb_neighbor_prefetch_warms_full_resolution_key_and_respects_hq_slot
         "estimate_linear_preview_prefetch_memory",
         lambda *_a, **_k: PreviewMemoryEstimate(cached_bytes=2048, temporary_bytes=4096, source_dimensions=(8, 8)),
     )
+    hq_config = dc_replace(pm_mod.APP_CONFIG, preview_cache_max_entries=8, preview_cache_max_full_res_entries=3)
     pm = PreviewManager()
-    pm._cache = PreviewBufferCache(dc_replace(pm_mod.APP_CONFIG, preview_cache_max_entries=8, preview_cache_max_full_res_entries=3))
+    pm._cache = PreviewBufferCache(hq_config)
     calls: list[tuple[str, bool]] = []
 
     def fake_decode(path, color_space=None, use_camera_wb=False, full_resolution=False, file_hash=None, **_kw):
@@ -158,6 +162,45 @@ def test_hq_rgb_neighbor_prefetch_warms_full_resolution_key_and_respects_hq_slot
     # Foreground HQ open hits the prefetched full_resolution=True entry (0 additional decodes).
     pm.load_linear_preview_rgb(str(red), rgbscan, "Adobe RGB", use_camera_wb=False, full_resolution=True, file_hash="hq1")
     assert len(calls) == 3
+
+    # All three HQ slots taken, the newest unprotected and the two older protected: the warm
+    # evicts the unprotected one, where oldest-first would have dropped the selected frame.
+    def hq_key(file_hash: str) -> PreviewCacheKey:
+        return PreviewCacheKey(file_hash=file_hash, use_camera_wb=False, workspace_color_space="Adobe RGB", full_resolution=True)
+
+    def hq_entries() -> int:
+        return sum(1 for key in pm._cache._order if key[3])
+
+    pm._cache = PreviewBufferCache(hq_config)
+    for file_hash in ("selected", "neighbor", "unprotected"):
+        pm._cache.put(hq_key(file_hash), np.ones((8, 8, 3), dtype=np.float32), (8, 8), {})
+    assert hq_entries() == 3
+    calls.clear()
+
+    protected = ("selected", "neighbor")
+    assert pm.prefetch_linear_preview_rgb(
+        str(red), rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="hq2", full_resolution=True, protected_file_hashes=protected
+    )
+    assert len(calls) == 3
+    assert pm._cache.contains(hq_key("selected")) and pm._cache.contains(hq_key("neighbor"))
+    assert not pm._cache.contains(hq_key("unprotected"))
+    assert pm.peek_linear_preview_rgb(rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="hq2", full_resolution=True) is not None
+    assert hq_entries() == 3
+
+    # Every HQ slot protected: the warm is refused before any decode, and nothing is evicted.
+    assert not pm.prefetch_linear_preview_rgb(
+        str(red),
+        rgbscan,
+        "Adobe RGB",
+        use_camera_wb=False,
+        file_hash="hq3",
+        full_resolution=True,
+        protected_file_hashes=(*protected, "hq2"),
+    )
+    assert len(calls) == 3
+    assert pm.peek_linear_preview_rgb(rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="hq3", full_resolution=True) is None
+    assert pm.peek_linear_preview_rgb(rgbscan, "Adobe RGB", use_camera_wb=False, file_hash="hq2", full_resolution=True) is not None
+    assert hq_entries() == 3
 
     # Non-TIFF RAWs (.raf/.cr3) with source_dimensions=None clamp phantom cap_edge^2 bytes instead of 8+ GiB.
     raf_r, raf_g, raf_b = (tmp_path / f"{c}.raf" for c in "rgb")

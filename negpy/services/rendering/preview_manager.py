@@ -127,11 +127,13 @@ def estimate_rgb_triplet_preview_memory(
     demosaic: str = DemosaicMode.AUTO,
     full_resolution: bool = False,
 ) -> PreviewMemoryEstimate:
-    """Estimate merged `(RGB)` preview cache bytes and 3-channel transient decode memory.
+    """Estimate merged `(RGB)` preview cache bytes and transient decode memory.
 
     `load_linear_preview_rgb` caches only the merged float32 preview (`12` B/px) plus an
     optional 3-channel `detect_preview` (`12` B/px when downsampled, never a full-sensor
-    `ir` plane) and decodes each exposure without caching individual channels."""
+    `ir` plane) and decodes each exposure without caching individual channels. It decodes
+    them one after another, so the transient peak is one decode's workspace on top of the
+    exposures already decoded, not three workspaces at once."""
     cap_edge = max_edge
     if full_resolution:
         vram_cap = _safe_hq_vram_cap()
@@ -187,7 +189,12 @@ def estimate_rgb_triplet_preview_memory(
             raw_temp = est.temporary_bytes
         return min(est.temporary_bytes, raw_temp)
 
-    temporary_bytes = _channel_temp(red_path, est_r) + _channel_temp(green_path, est_g) + _channel_temp(blue_path, est_b)
+    # Red, green, blue in turn, each one's preview-sized output held until the merge.
+    held = peak = 0
+    for temp in (_channel_temp(red_path, est_r), _channel_temp(green_path, est_g), _channel_temp(blue_path, est_b)):
+        peak = max(peak, held + temp)
+        held += cached_bytes
+    temporary_bytes = max(peak, held)
     return PreviewMemoryEstimate(
         cached_bytes=cached_bytes,
         temporary_bytes=temporary_bytes,

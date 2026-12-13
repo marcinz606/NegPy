@@ -1216,6 +1216,78 @@ class TestAppController(unittest.TestCase):
         self.assertEqual(first.protected_file_hashes, ("selected",))
         self.assertEqual(second.protected_file_hashes, ("selected", "previous"))
 
+    def test_hq_preview_without_a_spare_hq_slot_warms_no_neighbor(self):
+        from negpy.kernel.system.config import APP_CONFIG
+
+        state = self.controller.state
+        state.uploaded_files = [
+            {"path": "/tmp/previous.dng", "hash": "previous"},
+            {"path": "/tmp/selected.dng", "hash": "selected"},
+            {"path": "/tmp/next.dng", "hash": "next"},
+        ]
+        state.selected_file_idx = 1
+        self.controller._prefetch_gen = 4
+        self.controller.session.repo.load_file_settings.return_value = None
+        self.controller.session.asset_model = MagicMock()
+        self.controller.session.asset_model.visible_actual_indices_ordered.return_value = [0, 1, 2]
+        self.controller._half_slice_for_asset = MagicMock(return_value=None)
+        self.controller._start_next_neighbor_prefetch = MagicMock()
+
+        with (
+            patch("negpy.desktop.controller.GPUDevice.get", return_value=SimpleNamespace(is_integrated=False)),
+            patch.object(APP_CONFIG, "preview_cache_max_full_res_entries", 2),
+        ):
+            state.hq_preview = True
+            self.controller._prepare_neighbor_prefetch(4)
+            self.assertEqual(self.controller._neighbor_prefetch_queue, [])
+            self.controller._start_next_neighbor_prefetch.assert_called_once()
+
+            state.hq_preview = False
+            self.controller._prepare_neighbor_prefetch(4)
+            self.assertEqual([t.file_hash for t in self.controller._neighbor_prefetch_queue], ["previous", "next"])
+            self.assertFalse(any(t.full_resolution for t in self.controller._neighbor_prefetch_queue))
+
+        with (
+            patch("negpy.desktop.controller.GPUDevice.get", return_value=SimpleNamespace(is_integrated=False)),
+            patch.object(APP_CONFIG, "preview_cache_max_full_res_entries", 3),
+        ):
+            state.hq_preview = True
+            self.controller._prepare_neighbor_prefetch(4)
+            self.assertEqual([t.file_hash for t in self.controller._neighbor_prefetch_queue], ["previous", "next"])
+            self.assertTrue(all(t.full_resolution for t in self.controller._neighbor_prefetch_queue))
+
+    def test_neighbor_prefetch_skips_a_diptych_whose_split_is_not_saved(self):
+        from negpy.domain.models import WorkspaceConfig
+
+        cfg = WorkspaceConfig()
+        self.controller.session.repo.load_file_settings.return_value = None
+        self.controller.session.config_for_asset = MagicMock(return_value=cfg)
+        self.controller.film_base_for = MagicMock(return_value=None)
+        self.controller._half_slice_for_asset = MagicMock(return_value=None)
+        self.controller.diptych_pair = MagicMock(return_value=(cfg, cfg))
+        self.controller.half_frame_override = MagicMock(return_value=None)
+        self.controller.half_frame_profile = MagicMock(return_value=None)
+        asset = {"path": "/tmp/diptych.dng", "hash": "dip", "diptych": True}
+
+        with patch("negpy.services.assets.half_frame.detect_split_axis_for_file") as detect:
+            self.assertIsNone(self.controller._neighbor_prefetch_task(asset, generation=4, protected_file_hashes=()))
+            detect.assert_not_called()
+
+            # With the roll's profile saved, the neighbor warms the half-0 slice the foreground reads.
+            self.controller.half_frame_profile.return_value = {
+                "crop_rect": [0.1, 0.0, 0.9, 1.0],
+                "split_x": 0.4,
+                "gutter_thickness": 0.05,
+                "split_axis": "x",
+            }
+            task = self.controller._neighbor_prefetch_task(asset, generation=4, protected_file_hashes=())
+            detect.assert_not_called()
+
+        self.assertIsNotNone(task)
+        info, _pair = self.controller._diptych_task(asset)
+        self.assertEqual(task.half_slice, self.controller._half_slice_for_diptych(info))
+        self.assertEqual(task.half_slice, (0, 0.4, (0.1, 0.0, 0.9, 1.0), 0.05, "x"))
+
     def test_neighbor_prefetch_admits_trichrome_triplets_and_skips_stitches(self):
         from dataclasses import replace
         from negpy.domain.models import WorkspaceConfig
