@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -122,22 +123,34 @@ def test_image_service_jit_conversions() -> None:
     assert np.allclose(f32_res_u8, [[[0.0, 127 / 255, 1.0]]])
 
 
-def test_use_half_size_decode_rules(monkeypatch) -> None:
+@pytest.mark.parametrize("fast", [True, False])
+def test_only_a_fast_sensor_decode_goes_through_the_reduced_size_path(monkeypatch, fast: bool) -> None:
+    import rawpy
+
     import negpy.services.rendering.image_processor as ip
 
+    calls = []
+
     class _Raw:
-        pass
+        raw_type = rawpy.RawType.Flat
+        raw_pattern = np.zeros((2, 2), dtype=np.uint8)
+        white_level = 16383
+        camera_white_level_per_channel = None
+        black_level_per_channel = [0, 0, 0, 0]
 
-    monkeypatch.setattr(ip, "is_xtrans", lambda raw: False)
-    assert ip._use_half_size_decode(_Raw())
+        def __enter__(self):
+            return self
 
-    # X-Trans: half_size aliases the 6x6 CFA -> stay full-res.
-    monkeypatch.setattr(ip, "is_xtrans", lambda raw: True)
-    assert not ip._use_half_size_decode(_Raw())
+        def __exit__(self, *_args):
+            return None
 
-    monkeypatch.setattr(ip, "is_xtrans", lambda raw: False)
-    wrapper = object.__new__(ip.NonStandardFileWrapper)
-    assert not ip._use_half_size_decode(wrapper)
+        def postprocess(self, **kwargs):
+            calls.append(kwargs)
+            return np.zeros((8, 8, 3), dtype=np.uint16)
+
+    monkeypatch.setattr(ip.loader_factory, "get_loader", lambda *_a, **_k: (_Raw(), {}))
+    ip.ImageProcessor()._decode_sensor_rgb("/x.dng", linear_raw=True, fast=fast)
+    assert calls[0].get("half_size", False) is fast
 
 
 def _fake_decode_recorder(calls, record=None):

@@ -1,0 +1,169 @@
+"""The one-third-size X-Trans decode: block alignment, LibRaw-equivalent scaling, and when it runs."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import rawpy
+from xtrans_cfa import XTRANS_CFA
+
+from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, fast_postprocess
+from negpy.infrastructure.loaders.xtrans import find_block_phase, xtrans_third
+
+_BLACK = 1020
+_WHITE = 16383
+
+
+def _raw(mosaic: np.ndarray, pattern: np.ndarray = XTRANS_CFA) -> SimpleNamespace:
+    return SimpleNamespace(
+        raw_pattern=pattern,
+        color_desc=b"RGBG",
+        raw_image_visible=mosaic,
+        black_level_per_channel=[_BLACK] * 4,
+        white_level=_WHITE,
+    )
+
+
+def _flat_mosaic(pattern: np.ndarray, levels: tuple, shape: tuple = (36, 48)) -> np.ndarray:
+    """A mosaic where each photosite holds the level of its color, above the black level."""
+    reps = (shape[0] // 6 + 1, shape[1] // 6 + 1)
+    colors = np.tile(pattern, reps)[: shape[0], : shape[1]]
+    return (np.asarray(levels, dtype=np.uint16)[colors] + _BLACK).astype(np.uint16)
+
+
+def test_phase_of_an_aligned_pattern_is_zero() -> None:
+    assert find_block_phase(XTRANS_CFA) == (0, 0)
+
+
+@pytest.mark.parametrize("oy", range(6))
+@pytest.mark.parametrize("ox", range(6))
+def test_each_shift_of_the_pattern_has_a_phase_with_whole_blocks(oy: int, ox: int) -> None:
+    shifted = np.roll(XTRANS_CFA, (oy, ox), axis=(0, 1))
+    phase = find_block_phase(shifted)
+    assert phase is not None
+    aligned = np.roll(shifted, (-phase[0], -phase[1]), axis=(0, 1))
+    for by in (0, 3):
+        for bx in (0, 3):
+            block = aligned[by : by + 3, bx : bx + 3]
+            assert [int((block == c).sum()) for c in range(3)] == [2, 5, 2]
+
+
+def test_a_shift_of_one_photosite_changes_the_phase() -> None:
+    """The offset (0, 0) on this shift gives blocks of 1 red and 3 blue."""
+    shifted = np.roll(XTRANS_CFA, (0, 2), axis=(0, 1))
+    block = shifted[:3, :3]
+    assert sorted(int((block == c).sum()) for c in (0, 2)) == [1, 3]
+    assert find_block_phase(shifted) != (0, 0)
+
+
+def test_bayer_pattern_is_not_decoded() -> None:
+    raw = _raw(np.zeros((12, 12), dtype=np.uint16), pattern=np.array([[0, 1], [3, 2]], dtype=np.uint8))
+    assert xtrans_third(raw) is None
+
+
+def test_flat_colors_decode_to_their_scaled_levels() -> None:
+    levels = (1000, 4000, 2000)
+    out = xtrans_third(_raw(_flat_mosaic(XTRANS_CFA, levels)))
+    assert out is not None
+    assert out.shape == (12, 16, 3) and out.dtype == np.uint16
+    expected = np.rint(np.asarray(levels) * 65535.0 / (_WHITE - _BLACK))
+    for c in range(3):
+        assert np.all(out[..., c] == expected[c])
+
+
+@pytest.mark.parametrize("oy,ox", [(1, 0), (0, 2), (2, 1)])
+def test_shifted_pattern_gives_the_same_colors(oy: int, ox: int) -> None:
+    """A wrong alignment mixes 1 red with 3 blue in a block and changes the mean."""
+    levels = (1000, 4000, 2000)
+    pattern = np.roll(XTRANS_CFA, (oy, ox), axis=(0, 1))
+    out = xtrans_third(_raw(_flat_mosaic(pattern, levels), pattern=pattern))
+    assert out is not None
+    expected = np.rint(np.asarray(levels) * 65535.0 / (_WHITE - _BLACK))
+    for c in range(3):
+        assert np.all(out[..., c] == expected[c])
+
+
+def test_white_balance_is_divided_by_the_smallest_gain() -> None:
+    levels = (1000, 4000, 2000)
+    out = xtrans_third(_raw(_flat_mosaic(XTRANS_CFA, levels)), wb=[751.0, 302.0, 424.0])
+    assert out is not None
+    gains = np.array([751.0, 302.0, 424.0]) / 302.0
+    expected = np.rint(np.asarray(levels) * gains * 65535.0 / (_WHITE - _BLACK))
+    assert np.all(np.abs(out[0, 0].astype(np.int64) - expected) <= 1)
+
+
+def test_user_sat_sets_the_level_that_decodes_to_white() -> None:
+    out = xtrans_third(_raw(_flat_mosaic(XTRANS_CFA, (5000, 5000, 5000))), user_sat=5000)
+    assert out is not None
+    assert np.all(out == 65535)
+
+
+def test_photosites_below_black_decode_to_zero() -> None:
+    mosaic = np.full((12, 12), _BLACK - 30, dtype=np.uint16)
+    out = xtrans_third(_raw(mosaic))
+    assert out is not None
+    assert np.all(out == 0)
+
+
+def test_size_that_is_not_a_multiple_of_six_is_cut_to_whole_blocks() -> None:
+    out = xtrans_third(_raw(_flat_mosaic(XTRANS_CFA, (1000, 4000, 2000), shape=(40, 47))))
+    assert out is not None
+    assert out.shape == (13, 15, 3)
+    expected = np.rint(np.array([1000, 4000, 2000]) * 65535.0 / (_WHITE - _BLACK))
+    for c in range(3):
+        assert np.all(out[..., c] == expected[c])
+
+
+class _Libraw:
+    """Records the one decode LibRaw runs, over a fake mosaic."""
+
+    camera_whitebalance = [2.0, 1.0, 1.5, 0.0]
+
+    def __init__(self, pattern: np.ndarray) -> None:
+        self.__dict__.update(_raw(_flat_mosaic(pattern, (1000, 4000, 2000)), pattern).__dict__)
+        self.decoded: list = []
+
+    def postprocess(self, **kwargs: object) -> str:
+        self.decoded.append(kwargs)
+        return "libraw"
+
+
+_AHD = {"demosaic_algorithm": rawpy.DemosaicAlgorithm.AHD}
+
+
+def test_fast_decode_of_bayer_is_half_size() -> None:
+    raw = _Libraw(np.array([[0, 1], [1, 2]], dtype=np.uint8))
+    assert fast_postprocess(raw, **_AHD) == "libraw"
+    assert raw.decoded == [{**_AHD, "half_size": True}]
+
+
+@pytest.mark.parametrize(
+    "wb_args,gains",
+    [
+        ({"use_camera_wb": False, "user_wb": [1, 1, 1, 1]}, [1.0, 1.0, 1.0]),
+        ({"use_camera_wb": True, "user_wb": None}, [2.0, 1.0, 1.5]),
+        ({"use_camera_wb": False, "user_wb": [3.0, 2.0, 2.0, 2.0]}, [1.5, 1.0, 1.0]),
+    ],
+)
+def test_fast_decode_of_xtrans_bins_with_the_white_balance_asked_for(wb_args: dict, gains: list) -> None:
+    raw = _Libraw(XTRANS_CFA)
+    out = fast_postprocess(raw, highlight_mode=0, **wb_args, **_AHD)
+    assert not raw.decoded
+    expected = np.array([1000, 4000, 2000]) * gains * 65535.0 / (_WHITE - _BLACK)
+    assert np.all(np.abs(out.astype(np.int64) - np.rint(expected)) <= 1)
+
+
+@pytest.mark.parametrize(
+    "pattern,highlight_mode",
+    [(XTRANS_CFA, 2), (np.zeros((6, 6), dtype=np.uint8), 0)],
+    ids=["highlight reconstruction", "unknown layout"],
+)
+def test_xtrans_that_cannot_bin_decodes_full_size_in_one_pass(pattern: np.ndarray, highlight_mode: int) -> None:
+    raw = _Libraw(pattern)
+    assert fast_postprocess(raw, highlight_mode=highlight_mode, **_AHD) == "libraw"
+    assert raw.decoded == [{"highlight_mode": highlight_mode, "demosaic_algorithm": rawpy.DemosaicAlgorithm.PPG}]
+
+
+def test_fast_decode_leaves_a_decoded_source_at_full_size() -> None:
+    wrapper = NonStandardFileWrapper(data=np.zeros((8, 6, 3), dtype=np.float32))
+    assert fast_postprocess(wrapper, gamma=(1, 1), output_bps=16).shape == (8, 6, 3)

@@ -15,6 +15,7 @@ LibRaw's generic ADC ceiling.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Optional, Sequence
 
 import negpy_core
@@ -69,19 +70,19 @@ def as_shot_wb(path: str) -> Optional[list]:
 def linear_demosaic(path: str, half_size: bool = False) -> np.ndarray:
     """Decode one RAW to a sensor-native, linear, 16-bit HxWx3 array (R=0, G=1, B=2).
 
-    `half_size=True` bins each 2×2 Bayer quad straight into one RGB pixel (no interpolation)
-    for a ~4× faster decode — used by calibration, which only meters a uniform base patch, so
-    full resolution is wasted (and the raw-Bayer clip check reads full-res separately). Bayer
-    only: X-Trans automatically falls back to a full-size decode because 2×2 binning aliases
-    its 6×6 CFA.
+    `half_size=True` bins the CFA straight into RGB pixels (no interpolation) for a faster
+    decode — used by calibration, which only meters a uniform base patch, so full resolution is
+    wasted (and the raw-Bayer clip check reads full-res separately). Bayer bins 2×2 and X-Trans
+    3×3 (`fast_postprocess`), so an X-Trans frame comes back at one-third size.
     """
     import rawpy
 
-    from negpy.infrastructure.loaders.helpers import get_best_demosaic_algorithm, is_xtrans
+    from negpy.infrastructure.loaders.helpers import fast_postprocess, get_best_demosaic_algorithm
 
     with rawpy.imread(path) as raw:
         algo = get_best_demosaic_algorithm(raw)
-        rgb = raw.postprocess(
+        decode = partial(fast_postprocess, raw) if half_size else raw.postprocess
+        rgb = decode(
             gamma=(1, 1),
             no_auto_bright=True,
             # Scale against the camera's white level ONLY, never the frame's own brightest pixel.
@@ -103,7 +104,6 @@ def linear_demosaic(path: str, half_size: bool = False) -> np.ndarray:
             output_bps=16,
             output_color=rawpy.ColorSpace.raw,
             demosaic_algorithm=algo,
-            half_size=half_size and not is_xtrans(raw),
             user_flip=0,
         )
     return np.asarray(rgb)

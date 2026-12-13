@@ -1,6 +1,7 @@
 import os
 import time
 from collections.abc import Callable
+from functools import partial
 from typing import Any, Optional, Sequence, Tuple
 
 import negpy_core
@@ -18,8 +19,8 @@ from negpy.infrastructure.loaders.helpers import (
     decodes_camera_wb,
     camera_xyz_matrix,
     embedded_preview,
+    fast_postprocess,
     get_best_demosaic_algorithm,
-    is_xtrans,
 )
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.kernel.image.logic import apply_exif_orientation, ensure_rgb, uint16_to_float32
@@ -331,22 +332,13 @@ class PreviewManager:
                 raw.close()
                 raise InterruptedError("preview load cancelled")
 
-        # An explicit algorithm decodes full-size: libraw bins 2x2 quads for half_size and never
-        # reaches the interpolator, so the fast path would ignore the choice.
+        # An explicit algorithm decodes full-size: the fast path bins the CFA and never reaches the
+        # interpolator, so it would ignore the choice.
         # Through the enum: an unrecognised persisted value resolves to AUTO and must take the
         # fast path, not a full-size decode ending on the same algorithm.
         use_fast = (not full_resolution) and (not isinstance(raw, NonStandardFileWrapper)) and DemosaicMode(demosaic) == DemosaicMode.AUTO
-        if use_fast:
-            # half_size aliases the X-Trans 6x6 CFA into a channel-ratio cast that bounds metered here carry into export.
-            xtrans_full = is_xtrans(raw)
-            post_kw: dict = {} if xtrans_full else {"half_size": True}
-            # That decode is the one preview that interpolates a 6x6 CFA, where LINEAR aliases
-            # far worse than the render it stands in for. PPG is LibRaw's spelling of 1-pass
-            # Markesteijn on X-Trans -- it tracks the 3-pass render at half the cost of matching it.
-            demosaic_algo = rawpy.DemosaicAlgorithm.PPG if xtrans_full else rawpy.DemosaicAlgorithm.LINEAR
-        else:
-            demosaic_algo = get_best_demosaic_algorithm(raw, demosaic)
-            post_kw = {}
+        demosaic_algo = rawpy.DemosaicAlgorithm.LINEAR if use_fast else get_best_demosaic_algorithm(raw, demosaic)
+        decode = partial(fast_postprocess, raw) if use_fast else raw.postprocess
 
         # Read the full-resolution dims before postprocess: libraw mutates
         # raw.sizes.iheight/iwidth when half_size=True, so reading after gives wrong dims.
@@ -374,7 +366,7 @@ class PreviewManager:
         user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
 
         t_pp = time.perf_counter()
-        rgb = raw.postprocess(
+        rgb = decode(
             gamma=(1, 1),
             no_auto_bright=True,
             adjust_maximum_thr=0.0,
@@ -387,7 +379,6 @@ class PreviewManager:
             user_flip=0,
             highlight_mode=highlight_mode,
             bright=highlight_reconstruction_bright_gain(wb_for_gain, highlight_mode),
-            **post_kw,
         )
         log("load-timing decode.postprocess %.0fms (fast=%s) %s", (time.perf_counter() - t_pp) * 1000, use_fast, file_path)
         if should_cancel is not None and should_cancel():
@@ -673,12 +664,10 @@ class PreviewManager:
                 preview_max_edge=APP_CONFIG.preview_render_size,
             )
             with ctx_mgr as raw:
-                demosaic = rawpy.DemosaicAlgorithm.LINEAR
-                # half_size casts X-Trans channel ratios and skews detection. Bayer is fine.
-                post_kw: dict = {} if (isinstance(raw, NonStandardFileWrapper) or is_xtrans(raw)) else {"half_size": True}
                 # NonStandardFileWrapper has no camera calibration to read; its postprocess ignores user_sat anyway.
                 user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
-                rgb = raw.postprocess(
+                rgb = fast_postprocess(
+                    raw,
                     gamma=(1, 1),
                     no_auto_bright=True,
                     adjust_maximum_thr=0.0,
@@ -687,9 +676,8 @@ class PreviewManager:
                     user_wb=[1, 1, 1, 1],
                     output_bps=16,
                     output_color=rawpy.ColorSpace.raw,
-                    demosaic_algorithm=demosaic,
+                    demosaic_algorithm=rawpy.DemosaicAlgorithm.LINEAR,
                     user_flip=0,
-                    **post_kw,
                 )
             return uint16_to_float32(ensure_rgb(rgb))
         except Exception:
