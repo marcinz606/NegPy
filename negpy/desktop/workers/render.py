@@ -759,6 +759,11 @@ _HASH_WORKERS = min(8, APP_CONFIG.max_workers)
 _DECODE_WORKERS = max(1, APP_CONFIG.max_workers // 2)
 
 
+def _init_background_worker() -> None:
+    negpy_core.set_background_thread(True)
+    setattr(threading.current_thread(), "_negpy_background", True)
+
+
 def rgb_grouping_notice(made: int, loose: int, incomplete: int, mismatched: int, by_time: bool) -> str:
     """What RGB Scan did with a folder, when the answer is not "all of it".
 
@@ -1187,15 +1192,33 @@ class AssetDiscoveryWorker(QObject):
         by_path = {a["path"]: a for a in assets}
         ordered = sorted(by_path, key=lambda p: os.path.basename(p).lower())
 
-        stamps = self._map_files(ordered, capture_timestamp, lambda p: f"Time {os.path.basename(p)}", _HASH_WORKERS)
-        times = {p: t for p, t in zip(ordered, stamps) if t}
+        def _stamp_and_probe(path: str) -> tuple[str, Any]:
+            try:
+                stamp = capture_timestamp(path)
+            except Exception:
+                logger.exception("Asset timestamp read failed for %s", path)
+                stamp = ""
+            if os.path.splitext(os.path.basename(path))[0].lower().endswith("_ir"):
+                return stamp, None
+            try:
+                probe = probe_frame(path)
+            except Exception:
+                logger.exception("RGB probe failed for %s", path)
+                probe = None
+            return stamp, probe
+
+        # Bounded like hashing: more concurrent readers thrash spinning disks and NAS shares.
+        probe_workers = _HASH_WORKERS
+        combined = self._map_files(ordered, _stamp_and_probe, lambda p: f"RGB {os.path.basename(p)}", probe_workers)
+        times = {p: pair[0] for p, pair in zip(ordered, combined) if pair is not None and pair[0]}
+        probes_by_path = {p: pair[1] for p, pair in zip(ordered, combined) if pair is not None and pair[1] is not None}
         by_time = len(times) == len(ordered)
         ordered = capture_ordered(ordered, times)
 
         # An infrared exposure shot beside a triplet (`_IR`) stays its own frame: gray, it would
         # classify as a channel and shift every chunk after it.
         candidates = [p for p in ordered if not os.path.splitext(os.path.basename(p))[0].lower().endswith("_ir")]
-        probes = self._map_files(candidates, probe_frame, lambda p: f"RGB {os.path.basename(p)}", _DECODE_WORKERS)
+        probes = [probes_by_path.get(p) for p in candidates]
         items = [(p, classify_channel(pr.means)) for p, pr in zip(candidates, probes) if pr is not None]
         signatures = {p: pr.signature for p, pr in zip(candidates, probes) if pr is not None}
 
@@ -2013,7 +2036,7 @@ class ThumbnailRenderWorker(QObject):
         rendered_count = 0
         pending: deque[tuple[int, str, ThumbnailRenderInput, Future]] = deque()
         try:
-            with ThreadPoolExecutor(_THUMBNAIL_WORKERS, initializer=negpy_core.set_background_thread, initargs=(True,)) as pool:
+            with ThreadPoolExecutor(_THUMBNAIL_WORKERS, initializer=_init_background_worker) as pool:
                 frames = iter(enumerate(task.frames, 1))
                 nxt = next(frames, None)
                 while nxt is not None or pending:
@@ -2248,7 +2271,7 @@ class NormalizationWorker(QObject):
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             if task.background:
-                loop.set_default_executor(ThreadPoolExecutor(1, initializer=negpy_core.set_background_thread, initargs=(True,)))
+                loop.set_default_executor(ThreadPoolExecutor(1, initializer=_init_background_worker))
             batch_results = loop.run_until_complete(_run_batch())
             try:
                 loop.close()
