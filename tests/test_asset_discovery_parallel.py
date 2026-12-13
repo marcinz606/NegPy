@@ -249,6 +249,147 @@ class TestThumbnailStreaming(unittest.TestCase):
             thread.join(5)
         self.assertFalse(thread.is_alive())
 
+    def test_triplet_thumbnails_yield_gate_per_frame_and_preempt_on_cancel(self):
+        worker = ThumbnailWorker(None)
+        partial: list[dict] = []
+        activity: list[str] = []
+        worker.partial.connect(partial.append)
+        worker.activity.connect(activity.append)
+        files = [
+            {"name": f"f{i}", "path": f"/tmp/r{i}.arw", "green_path": f"/tmp/g{i}.arw", "blue_path": f"/tmp/b{i}.arw", "hash": f"h{i}"}
+            for i in range(4)
+        ]
+        decoded: list[str] = []
+
+        def generate(path, *_args, **_kwargs):
+            decoded.append(path)
+            # Simulate a user frame click mid-import after the first triplet starts:
+            # the gate must release after this single triplet rather than running all 4 (12 files).
+            worker.cancel_pending()
+            return Image.new("RGB", (4, 4))
+
+        with patch("negpy.services.assets.thumbnails.get_thumbnail_worker", side_effect=generate):
+            worker.generate(files)
+            worker._next_timer.stop()
+            while worker._active:
+                worker._process_next()
+                worker._next_timer.stop()
+
+        self.assertEqual(decoded, ["/tmp/r0.arw"])
+        self.assertEqual([list(chunk.keys()) for chunk in partial], [["h0-rgb-v3"]])
+        self.assertEqual(activity, ["h0-rgb-v3", ""])
+
+    def test_worker_caps_deferred_thumbnails_and_batch_cache_cleanup(self):
+        import runpy
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        import negpy_core
+        import numpy as np
+
+        from negpy.desktop.controller import AppController
+        from negpy.desktop.session import DesktopSessionManager
+        from negpy.desktop.workers import library as library_workers
+        from negpy.desktop.workers.render import (
+            BatchAutoCropInput,
+            BatchAutoCropTask,
+            BatchAutoCropWorker,
+            NormalizationInput,
+            NormalizationTask,
+            NormalizationWorker,
+            ThumbnailRenderInput,
+            ThumbnailRenderTask,
+            ThumbnailRenderWorker,
+        )
+        from negpy.domain.models import WorkspaceConfig
+        from negpy.infrastructure.loaders import helpers
+        from negpy.infrastructure.storage.repository import StorageRepository
+        from negpy.kernel.system.config import APP_CONFIG
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+        from negpy.services.rendering.preview_manager import PreviewManager
+
+        with patch.object(APP_CONFIG, "max_workers", 32):
+            r32, l32, h32 = (
+                runpy.run_path(render_workers.__file__),
+                runpy.run_path(library_workers.__file__),
+                runpy.run_path(helpers.__file__),
+            )
+        self.assertEqual(
+            (r32["_HASH_WORKERS"], l32["_HASH_WORKERS"], r32["_DECODE_WORKERS"], r32["_THUMBNAIL_WORKERS"], h32["_PREVIEW_DECODE_WORKERS"]),
+            (8, 8, 8, 4, 4),
+        )
+
+        cfg = WorkspaceConfig()
+        fg_cores = negpy_core.pool_threads()
+        expected_bg = min(fg_cores, max(2, fg_cores // 4))
+        norm_inputs = [NormalizationInput({"name": f"n{i}.arw", "path": f"/tmp/n{i}.arw", "hash": f"hn{i}"}, cfg) for i in range(8)]
+        lock, active, peak, bg_flags = threading.Lock(), 0, 0, []
+
+        def fake_bg_decode(*_a, **_kw):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                bg_flags.append((bool(getattr(threading.current_thread(), "_negpy_background", False)), negpy_core.pool_threads()))
+            time.sleep(0.015)
+            with lock:
+                active -= 1
+            return np.full((8, 8, 3), 0.5, dtype=np.float32), {}
+
+        with (
+            patch.object(render_workers.APP_CONFIG, "max_workers", 32),
+            patch.object(render_workers, "available_system_memory_bytes", return_value=64 * 1024**3),
+            patch.object(render_workers, "_peek_asset_preview_with_meta", return_value=None),
+            patch.object(render_workers, "_decode_asset_preview_with_meta", side_effect=fake_bg_decode),
+        ):
+            NormalizationWorker(SimpleNamespace()).process(
+                NormalizationTask(frames=norm_inputs, workspace_color_space="Adobe RGB", background=True)
+            )
+        self.assertTrue(2 <= peak <= 3 and all(f and c == expected_bg for f, c in bg_flags))
+
+        # Pause defers embedding/dotted passes when the last thumbnail lands mid-click, and resume triggers them.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = StorageRepository(f"{tmp}/edits.db", f"{tmp}/settings.db")
+            repo.initialize()
+            session = DesktopSessionManager(repo)
+            with (
+                patch("negpy.desktop.controller.RenderWorker", return_value=MagicMock()),
+                patch("negpy.desktop.controller.PreviewManager", return_value=MagicMock(spec=PreviewManager)),
+            ):
+                ctrl = AppController(session)
+            try:
+                asset = {"name": "f0.arw", "path": f"{tmp}/f0.arw", "hash": "h0"}
+                session.state.uploaded_files = [asset]
+                ctrl._thumbnail_queue_active = ctrl._dotted_refresh_waiting = True
+                emb, dot = [], []
+                ctrl.generate_missing_embeddings, ctrl._refresh_dotted_thumbnails = (lambda: emb.append(1)), (lambda: dot.append(1))
+                ctrl._pause_background_thumbnails()
+                session.state.thumbnails[asset_thumbnail_key(asset)] = object()
+                ctrl._on_thumbnail_activity("")
+                self.assertEqual((emb, dot), ([], []))
+                ctrl._resume_background_thumbnails()
+                self.assertEqual((emb, dot), ([1], [1]))
+            finally:
+                for val in vars(ctrl).values():
+                    if isinstance(val, QTimer):
+                        val.stop()
+                    elif isinstance(val, QThread) and val.isRunning():
+                        val.quit()
+                        val.wait()
+
+        # Private batch preview caches clear across pre-start cancellation and worker exceptions.
+        ac_frame = BatchAutoCropInput({"name": "a.arw", "path": "/tmp/a.arw", "hash": "ha"}, cfg, ("fp", 0))
+        tr_frame = ThumbnailRenderInput({"name": "t.arw", "path": "/tmp/t.arw", "hash": "ht"}, cfg, "ht-v3")
+        ac_cache, tr_cache = MagicMock(), MagicMock()
+        ac_w, tr_w = BatchAutoCropWorker(SimpleNamespace(_cache=ac_cache)), ThumbnailRenderWorker(SimpleNamespace(_cache=tr_cache))
+        ac_w.cancel(1)
+        ac_w.process(BatchAutoCropTask(frames=[ac_frame], workspace_color_space="Adobe RGB", generation=1))
+        with patch.object(tr_w, "_render_one", side_effect=RuntimeError("boom")):
+            tr_w.process(ThumbnailRenderTask(frames=[tr_frame], workspace_color_space="Adobe RGB", generation=1))
+        ac_cache.clear.assert_called_once()
+        tr_cache.clear.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
