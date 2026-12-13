@@ -374,49 +374,88 @@ def test_fractional_wheel_deltas_accumulate_and_reverse_cleanly(qapp, tmp_path):
     assert state.config.geometry.crop_detect_key == "auto-k1"
 
     # Unloading the sole open frame within the debounce window flushes the pending brush size first.
-    AppController.adjust_brush_size(stub, 8.0)
-    assert state.config.retouch.manual_dust_size == 28
-    session.remove_current_file()
-    assert repo.get_global_setting(BRUSH_SIZE_KEY) == 28
-    assert repo.load_file_settings("h0").retouch.manual_dust_size == 28
-    assert state.config.retouch.manual_dust_size == 28
+    try:
+        AppController.adjust_brush_size(stub, 8.0)
+        assert state.config.retouch.manual_dust_size == 28
+        session.remove_current_file()
+        assert repo.get_global_setting(BRUSH_SIZE_KEY) == 28
+        assert repo.load_file_settings("h0").retouch.manual_dust_size == 28
+        assert state.config.retouch.manual_dust_size == 28
+    finally:
+        timer.stop()
 
 
 def test_toolbar_refreshes_undo_on_history_changed_and_syncs_tool_slider_on_undo(qapp, tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from PyQt6.QtCore import QThread, QTimer
+
+    from negpy.desktop.controller import AppController
     from negpy.desktop.session import DesktopSessionManager
     from negpy.desktop.view.canvas.toolbar import ActionToolbar
     from negpy.infrastructure.storage.repository import StorageRepository
+    from negpy.services.rendering.preview_manager import PreviewManager
 
     repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
     repo.initialize()
     session = DesktopSessionManager(repo)
-    session.state.uploaded_files = [{"name": "f0.arw", "path": "/tmp/f0.arw", "hash": "h0"}]
-    session.state.selected_file_idx = 0
-    session.state.current_file_hash = "h0"
-    session.state.current_file_path = "/tmp/f0.arw"
+    session.state.uploaded_files = [
+        {"name": "f0.arw", "path": "/tmp/f0.arw", "hash": "h0"},
+        {"name": "f1.arw", "path": "/tmp/f1.arw", "hash": "h1"},
+    ]
+    session.state.selected_file_idx, session.state.current_file_hash = 0, "h0"
     session.state.config = replace(session.state.config, retouch=replace(session.state.config.retouch, manual_dust_size=10))
 
-    ctrl = MagicMock()
-    ctrl.session = session
-    ctrl.state = session.state
-    ctrl.measuring_baseline.return_value = False
-    ctrl.average_scopes.return_value = {}
-    tb = ActionToolbar(ctrl)
-    assert not tb.btn_undo.isEnabled()
+    with (
+        patch("negpy.desktop.controller.RenderWorker", return_value=MagicMock()),
+        patch("negpy.desktop.controller.PreviewManager") as mock_pm_cls,
+    ):
+        mock_pm_cls.return_value = MagicMock(spec=PreviewManager)
+        mock_pm_cls.return_value.load_linear_preview.return_value = (None, (0, 0), {})
+        ctrl = AppController(session)
 
-    # Debounced wheel commit emits history_changed (render=False -> no state_changed): btn_undo must enable.
-    session.preview_brush_size(22)
-    session.commit_brush_size()
-    assert tb.btn_undo.isEnabled()
+    tb = None
+    try:
+        tb = ActionToolbar(ctrl)
+        tb._item_ids = list(dict.fromkeys([*tb._item_ids, "reset_to_roll", "average"]))
+        calls: list[int] = []
+        orig_revert = ctrl.can_revert_frame_to_roll
+        ctrl.can_revert_frame_to_roll = lambda: (calls.append(1), orig_revert())[1]
 
-    # Undoing a brush-size step updates the mirrored tool slider via _sync_tool_row.
-    fake_slider = MagicMock()
-    fake_source = MagicMock()
-    fake_source.isEnabled.return_value = True
-    tb._tool_slider = fake_slider
-    tb._tool_slider_source = fake_source
-    tb._shown_tool = ToolMode.DUST_PICK
-    session.state.active_tool = ToolMode.DUST_PICK
-    session.undo()
-    assert session.state.config.retouch.manual_dust_size == 10
-    fake_slider.setValue.assert_called_with(10.0)
+        session.preview_brush_size(22)
+        session.commit_brush_size()
+        assert len(calls) == 0
+        assert tb.btn_undo.isEnabled() and tb.btn_tool_undo.isEnabled() and not tb.btn_redo.isEnabled()
+
+        tb._tool_slider = MagicMock()
+        tb._tool_slider_source = SimpleNamespace(isEnabled=lambda: True)
+        tb._shown_tool = session.state.active_tool = ToolMode.DUST_PICK
+        session.undo()
+        tb._tool_slider.setValue.assert_called_with(10.0)
+        assert not tb.btn_undo.isEnabled() and tb.btn_redo.isEnabled()
+
+        calls.clear()
+        session.update_config(
+            replace(session.state.config, exposure=replace(session.state.config.exposure, density=1.1)),
+            persist=False,
+            render=True,
+        )
+        assert len(calls) == 1
+        ctrl.config_updated.emit()
+        assert len(calls) == 2
+
+        ctrl.canvas = SimpleNamespace(overlay=MagicMock())
+        ctrl.adjust_brush_size(6.0)
+        session.select_file(1)
+        assert not ctrl._brush_persist_timer.isActive()
+        assert repo.load_file_settings("h0").retouch.manual_dust_size == 16
+    finally:
+        if tb is not None:
+            tb.close()
+        for val in vars(ctrl).values():
+            if isinstance(val, QTimer):
+                val.stop()
+            elif isinstance(val, QThread) and val.isRunning():
+                val.quit()
+                val.wait()

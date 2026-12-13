@@ -1379,8 +1379,15 @@ class AppController(QObject):
         self.session.session_emptied.connect(self._render_memo.clear)
         self.session.session_emptied.connect(self._strip_memo.clear)
         self.session.file_selected.connect(self._on_file_selected_load)
-        self.session.state_changed.connect(self.config_updated.emit)
+        self.session.state_changed.connect(self._forward_state_changed)
         self.session.state_changed.connect(self._render_if_state_moved)
+
+    def _forward_state_changed(self) -> None:
+        self._forwarding_state_changed = True
+        try:
+            self.config_updated.emit()
+        finally:
+            self._forwarding_state_changed = False
 
     def _render_state(self) -> tuple:
         return (self.state.config, self.state.preview_raw, self.state.gpu_enabled, self.state.hq_preview)
