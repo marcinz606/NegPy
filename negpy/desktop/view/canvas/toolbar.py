@@ -1561,8 +1561,8 @@ class ActionToolbar(QWidget):
         controller.zoom_changed.connect(self._on_zoom_changed)
 
         self.session.state_changed.connect(self._update_ui_state)
-        self.session.history_changed.connect(self._update_ui_state)
-        controller.config_updated.connect(self._update_ui_state)
+        self.session.history_changed.connect(self._sync_history_buttons)
+        controller.config_updated.connect(self._on_config_updated)
         self.session.asset_model.layoutChanged.connect(self._update_ui_state)
         self.session.files_changed.connect(self._sync_light_table_row)
         controller.tool_sync_requested.connect(self._sync_tool_row)
@@ -1707,6 +1707,9 @@ class ActionToolbar(QWidget):
             self.session.update_config(new_config, persist=True, render=False)
             self.controller.flip_active_display(horizontal)
             self.controller.config_updated.emit()
+        else:
+            self.btn_flip_h.setChecked(state.config.geometry.flip_horizontal)
+            self.btn_flip_v.setChecked(state.config.geometry.flip_vertical)
         # A multi-selection flips every other selected frame too, each by its own
         # current geometry rather than a copy of the active frame's new one.
         before = self.controller.thumbnail_turn_snapshot()
@@ -1802,10 +1805,7 @@ class ActionToolbar(QWidget):
         self.btn_flip_h.setChecked(geo.flip_horizontal)
         self.btn_flip_v.setChecked(geo.flip_vertical)
 
-        self.btn_undo.setEnabled(state.undo_index > 0)
-        self.btn_redo.setEnabled(state.undo_index < state.max_history_index)
-        self._ov_undo_action.setEnabled(state.undo_index > 0)
-        self._ov_redo_action.setEnabled(state.undo_index < state.max_history_index)
+        self._sync_history_buttons()
         self._action_paste.setEnabled(state.clipboard is not None)
         self.btn_paste.setEnabled(state.clipboard is not None)
         # A roll lookup on every state change, so only while the button is on the row.
@@ -1813,6 +1813,21 @@ class ActionToolbar(QWidget):
             self.btn_reset_to_roll.setEnabled(bool(self.controller.can_revert_frame_to_roll()))
         if "average" in self._item_ids:
             self._sync_average_button()
+
+    def _on_config_updated(self) -> None:
+        if getattr(self.controller, "_forwarding_state_changed", False) is not True:
+            self._update_ui_state()
+
+    def _sync_history_buttons(self) -> None:
+        state = self.session.state
+        can_undo = state.undo_index > 0
+        can_redo = state.undo_index < state.max_history_index
+        self.btn_undo.setEnabled(can_undo)
+        self.btn_redo.setEnabled(can_redo)
+        self.btn_tool_undo.setEnabled(can_undo)
+        self.btn_tool_redo.setEnabled(can_redo)
+        self._ov_undo_action.setEnabled(can_undo)
+        self._ov_redo_action.setEnabled(can_redo)
 
     def _on_average_clicked(self) -> None:
         self.controller.toggle_average_peek(force=True)

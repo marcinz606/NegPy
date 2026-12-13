@@ -166,6 +166,7 @@ class ImageCanvas(QWidget):
         self._space_pan_held = False
         self._bg_color = QColor(THEME.canvas_bg_black)
         self._last_buffer: Any = None
+        self._preserved_edit_tex: Optional[Any] = None
 
         self.root_layout = QStackedLayout(self)
         self.root_layout.setStackingMode(QStackedLayout.StackingMode.StackAll)
@@ -424,6 +425,40 @@ class ImageCanvas(QWidget):
             painter = QPainter(self)
             painter.fillRect(event.rect(), self._bg_color)
 
+    def _drop_preserved_edit(self, keep: Any = None) -> None:
+        prev = getattr(self, "_preserved_edit_tex", None)
+        self._preserved_edit_tex = None
+        if prev is not None and prev is not keep:
+            prev_view = getattr(prev, "view", None)
+            if prev_view is not None and self.gpu_widget.current_texture_view is prev_view:
+                self.gpu_widget.current_texture_view = None
+            if self.overlay._gpu_texture is prev:
+                self.overlay.drop_gpu_texture()
+            if self._last_buffer is prev:
+                self._last_buffer = None
+            destroy = getattr(prev, "destroy", None)
+            if callable(destroy):
+                destroy()
+
+    def _detach_gpu_display_pool(self) -> None:
+        """Clone a live pooled GPU texture before applying a display turn or flip so an
+        in-flight same-dimension settle render cannot overwrite it in place."""
+        if hasattr(self, "preserve_gpu_edit"):
+            self.preserve_gpu_edit(mark_awaiting_on_fail=False)
+            return
+        if getattr(self, "_preserved_edit_tex", None) is not None:
+            return
+        buf = self._last_buffer
+        if isinstance(buf, GPUTexture) and hasattr(buf, "clone_gpu"):
+            try:
+                cloned = buf.clone_gpu()
+                self._preserved_edit_tex = cloned
+                self._last_buffer = cloned
+                self.gpu_widget.current_texture_view = cloned.view
+                self.overlay._gpu_texture = cloned
+            except Exception:
+                logger.debug("Failed to clone GPU texture before display transform", exc_info=True)
+
     def clear(self) -> None:
         """Total viewport reset."""
         self.zoom_level = 1.0
@@ -431,6 +466,7 @@ class ImageCanvas(QWidget):
         self._last_buffer = None
         self.gpu_widget.clear()
         self.overlay.update_buffer(None, "sRGB", None)
+        self._drop_preserved_edit()
         self.navigator.hide()
 
     def release_gpu_texture(self) -> None:
@@ -442,6 +478,7 @@ class ImageCanvas(QWidget):
         self._last_buffer = None
         self.gpu_widget.clear()
         self.overlay.drop_gpu_texture()
+        self._drop_preserved_edit()
 
     def content_rect(self) -> Optional[Tuple[int, int, int, int]]:
         """Image content rect (off_x, off_y, w, h) inside the displayed buffer; None = no borders."""
@@ -759,10 +796,13 @@ class ImageCanvas(QWidget):
                 proof=proof,
                 gpu_texture=buffer,
             )
+            self._drop_preserved_edit(keep=buffer)
             self.overlay.show()
             self.overlay.raise_()
             self.overlay.update()
         else:
+            self.gpu_widget.display_rotation = 0
+            self.gpu_widget.display_flip_h = False
             self.gpu_widget.hide()
             # Only the CPU overlay needs host pixels; the GPU branch above never does.
             if isinstance(buffer, GPUTexture):
@@ -771,9 +811,11 @@ class ImageCanvas(QWidget):
                     buffer = np.ascontiguousarray(readback[:, :, :3]) if readback.ndim == 3 and readback.shape[2] >= 3 else readback
                 except Exception:
                     logger.exception("Failed to read back GPU preview for canvas display")
+                    self._drop_preserved_edit()
                     return
             self._last_buffer = buffer
             self.overlay.update_buffer(buffer, color_space, content_rect, monitor_icc_bytes=monitor_icc_bytes, proof=proof)
+            self._drop_preserved_edit()
             self.overlay.show()
             self.overlay.raise_()
         self._raise_floating_widgets()
@@ -788,9 +830,12 @@ class ImageCanvas(QWidget):
 
         turns = direction % 4
         buf = getattr(self, "_last_buffer", None)
-        if not turns or buf is None:
+        gpu_before = buf is None and isinstance(getattr(self.state, "compare_before", None), GPUTexture)
+        if not turns or (buf is None and not gpu_before):
             return
-        if self.state.gpu_enabled and not self.state.gpu_viewport_failed and isinstance(buf, GPUTexture):
+        if self.state.gpu_enabled and not self.state.gpu_viewport_failed and (isinstance(buf, GPUTexture) or gpu_before):
+            if isinstance(buf, GPUTexture):
+                self._detach_gpu_display_pool()
             self.gpu_widget.rotate_display(turns)
         elif isinstance(buf, np.ndarray):
             self._last_buffer = np.rot90(buf, k=turns)
@@ -803,9 +848,12 @@ class ImageCanvas(QWidget):
         import numpy as np
 
         buf = getattr(self, "_last_buffer", None)
-        if buf is None:
+        gpu_before = buf is None and isinstance(getattr(self.state, "compare_before", None), GPUTexture)
+        if buf is None and not gpu_before:
             return
-        if self.state.gpu_enabled and not self.state.gpu_viewport_failed and isinstance(buf, GPUTexture):
+        if self.state.gpu_enabled and not self.state.gpu_viewport_failed and (isinstance(buf, GPUTexture) or gpu_before):
+            if isinstance(buf, GPUTexture):
+                self._detach_gpu_display_pool()
             self.gpu_widget.flip_display(horizontal)
         elif isinstance(buf, np.ndarray):
             self._last_buffer = np.fliplr(buf) if horizontal else np.flipud(buf)

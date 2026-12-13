@@ -222,14 +222,14 @@ class GPUCanvasWidget(QWidget):
             self.display_rotation = (self.display_rotation - turns) % 4
         else:
             self.display_rotation = (self.display_rotation + turns) % 4
-        if self.current_texture_view:
+        if self._has_drawable_texture() if hasattr(self, "_has_drawable_texture") else (self.current_texture_view is not None):
             self.canvas.request_draw(self._draw_frame)
 
     def flip_display(self, horizontal: bool) -> None:
         if not horizontal:
             self.display_rotation = (self.display_rotation + 2) % 4
         self.display_flip_h = not self.display_flip_h
-        if self.current_texture_view:
+        if self._has_drawable_texture() if hasattr(self, "_has_drawable_texture") else (self.current_texture_view is not None):
             self.canvas.request_draw(self._draw_frame)
 
     def set_background_color(self, r: float, g: float, b: float) -> None:

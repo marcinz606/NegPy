@@ -701,6 +701,105 @@ class TestFlipRouting(unittest.TestCase):
         AppController.flip_active_display(ctrl_stub, True)
         self.assertIsNone(state.export_view)
 
+    def test_slider_updates_run_toolbar_ui_state_once_and_turns_detach_gpu_pool(self):
+        import tempfile
+        from dataclasses import replace
+
+        from PyQt6.QtCore import QThread, QTimer
+
+        from negpy.desktop.controller import AppController
+        from negpy.desktop.session import DesktopSessionManager
+        from negpy.desktop.view.canvas.widget import ImageCanvas
+        from negpy.infrastructure.gpu.resources import GPUTexture
+        from negpy.infrastructure.storage.repository import StorageRepository
+        from negpy.services.rendering.preview_manager import PreviewManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = StorageRepository(f"{tmp}/edits.db", f"{tmp}/settings.db")
+            repo.initialize()
+            session = DesktopSessionManager(repo)
+            session.state.uploaded_files = [
+                {"name": "f0.arw", "path": "/tmp/f0.arw", "hash": "h0"},
+                {"name": "f1.arw", "path": "/tmp/f1.arw", "hash": "h1"},
+            ]
+            session.state.selected_file_idx, session.state.current_file_hash = 0, "h0"
+            with (
+                patch("negpy.desktop.controller.RenderWorker", return_value=MagicMock()),
+                patch("negpy.desktop.controller.PreviewManager", return_value=MagicMock(spec=PreviewManager)),
+            ):
+                ctrl = AppController(session)
+
+            tb = canvas = None
+            try:
+                tb = ActionToolbar(ctrl)
+                tb._item_ids = list(dict.fromkeys([*tb._item_ids, "reset_to_roll", "average"]))
+                calls: list[int] = []
+                orig_revert = ctrl.can_revert_frame_to_roll
+                ctrl.can_revert_frame_to_roll = lambda: (calls.append(1), orig_revert())[1]
+
+                # Slider tick runs _update_ui_state once; history-only update runs 0 DB queries; standalone config_updated runs once.
+                session.update_config(
+                    replace(session.state.config, exposure=replace(session.state.config.exposure, density=1.2)),
+                    persist=False,
+                    render=True,
+                )
+                self.assertEqual(len(calls), 1)
+                calls.clear()
+                session.update_config(
+                    replace(session.state.config, exposure=replace(session.state.config.exposure, density=1.3)),
+                    persist=True,
+                    render=False,
+                )
+                self.assertEqual(len(calls), 0)
+                self.assertTrue(tb.btn_undo.isEnabled() and tb.btn_tool_undo.isEnabled())
+                ctrl.config_updated.emit()
+                self.assertEqual(len(calls), 1)
+
+                # Multi-selection excluding active frame restores checkable btn_flip_* to active frame's geometry.
+                session.state.selected_indices = {1}
+                tb.btn_flip_h.setChecked(True)
+                tb.flip("horizontal")
+                self.assertFalse(tb.btn_flip_h.isChecked())
+
+                # GPU display turn/flip clones off the engine pool once and destroys the clone when superseded or cleared.
+                session.state.gpu_enabled, session.state.gpu_viewport_failed = True, ""
+                with patch("negpy.desktop.view.canvas.widget.GPUDevice") as mock_dev:
+                    mock_dev.get.return_value.is_available = False
+                    canvas = ImageCanvas(session.state)
+                pool_tex, cloned_tex, next_tex = (GPUTexture.__new__(GPUTexture) for _ in range(3))
+                for t in (pool_tex, cloned_tex, next_tex):
+                    t.width, t.height, t.view = 64, 64, object()
+                cloned_tex.destroy = MagicMock()
+                pool_tex.clone_gpu = MagicMock(return_value=cloned_tex)
+                canvas._last_buffer = pool_tex
+                canvas.rotate_display(1)
+                canvas.flip_display(True)
+                pool_tex.clone_gpu.assert_called_once()
+                self.assertIs(canvas._last_buffer, cloned_tex)
+                canvas.update_buffer(next_tex, "sRGB")
+                cloned_tex.destroy.assert_called_once()
+
+                # Hold-to-compare awaiting edit (_last_buffer is None) still rotates/flips display across D4.
+                session.state.compare_before = next_tex
+                canvas._last_buffer, canvas.overlay._current_size = None, None
+                canvas.gpu_widget._has_drawable_texture = lambda: True
+                canvas.gpu_widget.canvas.request_draw = MagicMock()
+                canvas.rotate_display(1)
+                canvas.flip_display(True)
+                canvas.rotate_display(1)
+                self.assertEqual((canvas.gpu_widget.display_rotation, canvas.gpu_widget.display_flip_h), (0, True))
+            finally:
+                session.state.compare_before = None
+                for w_obj in (tb, canvas):
+                    if w_obj is not None:
+                        w_obj.close()
+                for val in vars(ctrl).values():
+                    if isinstance(val, QTimer):
+                        val.stop()
+                    elif isinstance(val, QThread) and val.isRunning():
+                        val.quit()
+                        val.wait()
+
 
 if __name__ == "__main__":
     unittest.main()

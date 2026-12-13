@@ -904,6 +904,14 @@ class CanvasOverlay(QWidget):
         elif self._current_size is not None:
             cur_w, cur_h = self._current_size
         if cur_w <= 0 or cur_h <= 0:
+            if getattr(self.state, "compare_before", None) is not None and self._qimage is None:
+                self._display_rotation = (self._display_rotation + turns) % 4
+                if self._gpu_display_flip_h:
+                    self._gpu_display_rotation = (self._gpu_display_rotation - turns) % 4
+                else:
+                    self._gpu_display_rotation = (self._gpu_display_rotation + turns) % 4
+                self._clear_display_caches_after_transform()
+                self.update()
             return
         self._display_rotation = (self._display_rotation + turns) % 4
         if self._content_rect is not None:
@@ -938,6 +946,12 @@ class CanvasOverlay(QWidget):
         elif self._current_size is not None:
             cur_w, cur_h = self._current_size
         if cur_w <= 0 or cur_h <= 0:
+            if getattr(self.state, "compare_before", None) is not None and self._qimage is None:
+                if not horizontal:
+                    self._gpu_display_rotation = (self._gpu_display_rotation + 2) % 4
+                self._gpu_display_flip_h = not self._gpu_display_flip_h
+                self._clear_display_caches_after_transform()
+                self.update()
             return
         if self._content_rect is not None:
             x, y, rw, rh = self._content_rect
