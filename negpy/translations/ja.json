@@ -1981,6 +1981,7 @@
   "No source chosen": "ソースが未選択",
   "No stable film base color was found": "安定したフィルムベースの色が見つかりません",
   "No stain found to remove.": "除去するしみが見つかりません。",
+  "No subject found": "主体: 見つかりません",
   "No supported RAW image plane; rendered images are not corrected again.": "対応する RAW 画像プレーンがありません。レンダリング済みの画像は再補正されません。",
   "No supported assets found": "サポートされているアセットが見つかりません",
   "No triplets found": "トリプレットが見つかりません",

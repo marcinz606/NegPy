@@ -154,16 +154,17 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
 **Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:ai src:86ec1401 -->
+<!-- panel:ai src:7989cfed -->
 ## KI-gjenkjenning: hva som er i bildet
 
 Datamaskinen ser på bildet og sier hva den finner.
 
 - **KI-gjenkjenning**: gjenkjenner bildet på arbeidsflaten nå. Det leses slik det vises, så svaret stemmer med utskriften. Bryteren hører til dette bildet, så den beholder sitt eget svar.
 - **Vis eller skjul konturene** (øyet): viser eller skjuler konturene på arbeidsflaten. Analysen beholder svaret, så det koster ingen ny analyse å vise dem igjen.
-- **Ansikt**: hvert ansikt analysen fant, med en ramme tegnet på arbeidsflaten. Tallet viser hvor sikker modellen er, og ordene sier hvilken vei ansiktet vender. Rammen ligger tett på selve ansiktet, så den er et bedre målereferanse enn konturen av personen.
+- **Motiv**: objektet analysen fant i bildet, med konturen tegnet på arbeidsflaten. Mennesker kommer først. Uten en person velger datamaskinen objektet som dekker mest av bildet, ligger nær midten og er tydeligst. Himmel, bakke og vann teller aldri.
+- **Ansikt**: hvert ansikt analysen fant, med en ramme tegnet på arbeidsflaten. Tallet viser hvor sikker modellen er, og ordene sier hvilken vei ansiktet vender. Rammen ligger tett på selve ansiktet, så den er et bedre målereferanse enn konturen.
 - **Scene**: hva slags bilde, for eksempel landskap, portrett eller gate. Analysen trenger CLIP-modellen, som Innstillinger-panelet laster ned for søk etter mening.
-- **KI-målingsområde**: måler området rundt motivet i stedet for hele bildet. Området inneholder ansiktene og motivet analysen fant. Det rekker aldri forbi området du tegnet eller det gjenkjente målevinduet, så målingen leser motivet inne i det området. Slår du det av, måles bare dette bildet i sin helhet.
+- **KI-målingsområde**: måler området rundt motivet i stedet for hele bildet. Området inneholder ansiktene og motivet analysen fant. Det rekker aldri forbi området du tegnet eller det gjenkjente målevinduet.
 - **Utbredelse av målingsområde** (fold): hvor langt målingsområdet strekker seg ut fra motivet, som andel av bildets korte side. Ved 0 inneholder området bare motivet.
 
 Analysen melder hva den finner. Den endrer utskriften bare når KI-målingsområdet er på.

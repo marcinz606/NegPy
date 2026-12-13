@@ -2927,7 +2927,7 @@ class CanvasOverlay(QWidget):
         # A face can be found in a frame the segmentation found no object in, so the two
         # marks are drawn independently.
         if analysis.objects:
-            draw_subjects(painter, analysis.objects, self._norm_to_screen)
+            draw_subjects(painter, analysis.objects, self._norm_to_screen, analysis.subject)
         if analysis.faces:
             draw_faces(painter, analysis.faces, self._norm_to_screen)
         # The region the meters read, when the AI Metering Region is on.

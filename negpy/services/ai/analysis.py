@@ -15,6 +15,7 @@ from typing import List
 import numpy as np
 
 from negpy.kernel.system.logging import get_logger
+from negpy.kernel.system.i18n import tr
 from negpy.services.ai import scene as scene_service
 from negpy.services.ai.models import runtime_library_path, segment_model_path
 from negpy.services.ai.face import DetectedFace, faces_from_detections, turn_back as faces_turn_back
@@ -253,6 +254,6 @@ def analyze(image: np.ndarray) -> FrameAnalysis:
 def subject_label(subject: List[DetectedObject]) -> str:
     """The subject of a frame, as the panel shows it."""
     if not subject:
-        return "No subject found"
+        return tr("No subject found")
     labels = sorted({display_label(obj.class_name) for obj in subject})
     return ", ".join(labels)

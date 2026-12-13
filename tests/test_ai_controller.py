@@ -241,6 +241,52 @@ def test_the_outline_is_drawn_on_the_canvas() -> None:
     assert painted > 0, "the outline must reach the canvas"
 
 
+def test_the_subject_is_drawn_thicker_than_the_other_detections() -> None:
+    """The subject reads apart from the other outlines by weight, not by hue."""
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtGui import QImage, QPainter, QPen
+
+    from negpy.desktop.view.canvas.ai_overlay import draw_subjects
+    from negpy.services.ai.subject import DetectedObject
+
+    def _box(left: float) -> DetectedObject:
+        outer = np.array([[left, 0.0], [left + 10.0, 0.0], [left + 10.0, 10.0], [left, 10.0]])
+        return DetectedObject(
+            class_name="teddy bear",
+            confidence=0.9,
+            bounds=(left, 0.0, 10.0, 10.0),
+            outer=outer,
+            holes=[],
+            coverage=0.2,
+            frame_size=(100, 10),
+        )
+
+    subject = _box(20.0)
+    other = _box(60.0)
+    widths: list[int] = []
+    original = QPainter.setPen
+
+    image = QImage(100, 100, QImage.Format.Format_RGB888)
+    image.fill(0)
+    painter = QPainter(image)
+
+    def _record(pen) -> None:
+        if not isinstance(pen, QPen):
+            original(painter, pen)
+            return
+        widths.append(pen.widthF())
+        original(painter, pen)
+
+    painter.setPen = _record  # type: ignore[method-assign]
+    draw_subjects(painter, [subject, other], lambda nx, ny: QPointF(nx * 100.0, ny * 100.0), [subject])
+    painter.end()
+
+    assert widths, "the outlines must be drawn"
+    subject_widths = widths[0:2]
+    other_widths = widths[2:]
+    assert max(subject_widths) > max(other_widths), "the subject's outline must be the thicker one"
+
+
 def test_the_metering_region_is_drawn_on_the_canvas() -> None:
     """The region the meters read reaches the canvas as a marked edge."""
     from PyQt6.QtCore import QPointF

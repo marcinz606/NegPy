@@ -1,16 +1,23 @@
 """Which detections count as the subject of a frame.
 
-Only things with a metering meaning can be the subject: people, animals and large
-man-made objects. Sky, ground, grass, water and mountains are the background. They
-cover the most area and score high, so a rule that takes the largest reliable
-detection would always pick the background and meter the picture by its brightness.
+The subject is the thing the photographer meant to shoot, so it is the thing the
+meters read. Any detected object can be it: a toy on a table is as much a subject
+as a person. A frame with people in it is metered by the people, because a face
+and its skin are the metering reference a camera uses.
 
 Three rules decide:
 
-1. a class allowlist,
-2. people win over anything else, because a face and its skin are the metering
-   reference a camera uses,
-3. a minimum area, so a confident cup does not pull the metering onto itself.
+1. the background never counts. Sky, ground, grass and water cover the most area
+   and score high, so a rule that took the largest reliable detection would
+   always pick the background and meter the picture by its brightness,
+2. people win over anything else,
+3. a detection needs a minimum confidence and a minimum area, so a confident cup
+   does not pull the metering onto itself.
+
+Without a person the object that scores highest becomes the subject. The score
+weighs how much of the frame it covers, how sure the model is and how near the
+center of the frame it sits, because that is where the subject of a picture
+usually is.
 
 When nothing qualifies there is no subject. The caller falls back to the whole
 frame rather than passing the background off as the subject.
@@ -23,29 +30,31 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
-# The classes that can be the subject of a frame (a subset of the COCO 80).
+# The classes that are never the subject of a frame: the background.
 #
-# People and animals are what the photographer meant to shoot. Large man-made
-# objects (a car, a bus, a boat) cover enough of the frame to carry their own
-# tone. Sky, ground, grass, water and mountains are not subjects: they are the
-# background, and metering by them either crushes the subject or blows it out.
-#
-# Buildings are missing because the COCO 80 has no building class; the ADE20K
-# semantic model has one, but this model does not.
-SUBJECT_CLASSES = frozenset(
+# The model predicts the COCO 80, and none of them is a landscape class, so this
+# list is a guard rather than a filter that runs on every frame. It names the
+# classes a segmentation of any kind may report, so a background that reaches
+# the pipeline by another route still cannot be metered by.
+BACKGROUND_CLASSES = frozenset(
     {
-        "person",
-        "cat",
-        "dog",
-        "horse",
-        "sheep",
-        "cow",
-        "elephant",
-        "bear",
-        "zebra",
-        "giraffe",
-        "car",
-        "bus",
+        "sky",
+        "ground",
+        "grass",
+        "water",
+        "mountain",
+        "sea",
+        "river",
+        "snow",
+        "sand",
+        "field",
+        "road",
+        "street",
+        "tree",
+        "forest",
+        "wall",
+        "floor",
+        "building",
     }
 )
 
@@ -78,14 +87,42 @@ class DetectedObject:
     frame_size: Tuple[int, int] = (0, 0)
 
     @property
-    def is_subject_class(self) -> bool:
-        """The class is on the allowlist."""
-        return self.class_name in SUBJECT_CLASSES
+    def is_background(self) -> bool:
+        """The class is the background of the frame."""
+        return self.class_name in BACKGROUND_CLASSES
 
     @property
     def is_subject(self) -> bool:
         """The detection can act as the subject."""
-        return self.is_subject_class and self.confidence >= MIN_CONFIDENCE and self.coverage >= MIN_COVERAGE
+        return not self.is_background and self.confidence >= MIN_CONFIDENCE and self.coverage >= MIN_COVERAGE
+
+    @property
+    def center_distance(self) -> float:
+        """How far the object's center sits from the center of the frame.
+
+        The distance runs from 0 for an object in the middle of the frame to
+        about 0.71 for one in a corner. The frame size is the picture the
+        analysis read, so the distance is the same whatever size that picture
+        had.
+        """
+        width, height = self.frame_size
+        if width <= 0 or height <= 0:
+            return 0.0
+        left, top, box_width, box_height = self.bounds
+        center_x = (left + box_width * 0.5) / width
+        center_y = (top + box_height * 0.5) / height
+        return float(np.hypot(center_x - 0.5, center_y - 0.5))
+
+    @property
+    def score(self) -> float:
+        """How well the object fits as the subject of the frame.
+
+        The score weighs three things: how much of the frame the object covers,
+        how sure the model is that it is there, and how near the center of the
+        frame it sits. The center carries the least weight of the three, because
+        the size of the object says more about the subject than its place does.
+        """
+        return self.coverage * self.confidence / (1.0 + self.center_distance)
 
 
 def objects_from_instances(instances: Sequence[dict]) -> List[DetectedObject]:
@@ -120,9 +157,9 @@ def select_subject(objects: Sequence[DetectedObject]) -> Optional[List[DetectedO
     people = [obj for obj in candidates if obj.class_name == "person"]
     if people:
         return people
-    # Without a person the largest candidate wins: the allowlist already keeps
-    # the background out, so this cannot pick the sky or the ground.
-    best = max(candidates, key=lambda obj: obj.coverage * obj.confidence)
+    # Without a person the best-scoring candidate wins. The background is out, so
+    # this cannot pick the sky or the ground.
+    best = max(candidates, key=lambda obj: obj.score)
     return [best]
 
 

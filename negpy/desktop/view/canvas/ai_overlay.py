@@ -100,13 +100,16 @@ def draw_subjects(
     painter: QPainter,
     objects: Sequence,
     to_screen: Callable[[float, float], QPointF],
+    subjects: Sequence = (),
 ) -> None:
     """Draws the outline of every detection over the picture.
 
     `to_screen` maps a normalized point to a screen point. The outlines arrive in
     the analyzed picture's pixels, so each one is normalized by the size of the
-    picture it was found in.
+    picture it was found in. The objects in `subjects` are drawn as the subject of
+    the frame, with a thicker line than the other detections.
     """
+    subject_ids = {id(obj) for obj in subjects}
     for obj in objects:
         width, height = obj.frame_size
         if width <= 0 or height <= 0:
@@ -125,7 +128,7 @@ def draw_subjects(
             if hole_path is not None:
                 path.setFillRule(Qt.FillRule.OddEvenFill)
                 path.addPath(hole_path)
-        is_subject = obj.is_subject
+        is_subject = id(obj) in subject_ids
         if is_subject:
             # The dark edge first, the white line over it.
             painter.setPen(QPen(QColor(with_alpha(_SUBJECT_EDGE, 170)), _SUBJECT_WIDTH + 1.5))

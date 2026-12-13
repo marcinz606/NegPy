@@ -326,16 +326,17 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
 
 **Punto del bianco** e **Punto del nero** si trovano nel riquadro **Misurazione** della scheda Rullino ([§10.3](#103-misurazione-negativo--positivo)).
 
-<!-- panel:ai src:86ec1401 -->
+<!-- panel:ai src:7989cfed -->
 ## Riconoscimento AI: cosa c'è nel fotogramma
 
 Il computer guarda il fotogramma e dice cosa trova.
 
 - **Riconoscimento AI**: riconosce ora il fotogramma sulla tela. Viene letto come è mostrato, quindi la risposta corrisponde alla stampa. L'interruttore appartiene a questo fotogramma, quindi mantiene la sua risposta.
 - **Mostra o nascondi i contorni** (l'occhio): mostra o nasconde i contorni sulla tela. L'analisi conserva la sua risposta, quindi mostrarli di nuovo non costa un'altra analisi.
-- **Volto**: ogni volto che l'analisi ha trovato, con un riquadro disegnato sulla tela. Il numero dice quanto è sicuro il modello, le parole dicono verso dove guarda il volto. Il riquadro aderisce al volto stesso, quindi è un riferimento di misura migliore del contorno della persona.
+- **Soggetto**: l'oggetto che l'analisi ha trovato nel fotogramma, con il suo contorno disegnato sulla tela. Le persone vengono prima. Senza persone, il computero sceglie l'oggetto che copre più fotogramma, sta vicino al centro ed è più nitido. Cielo, terra e acqua non contano mai.
+- **Volto**: ogni volto che l'analisi ha trovato, con un riquadro disegnato sulla tela. Il numero dice quanto è sicuro il modello, le parole dicono verso dove guarda il volto. Il riquadro aderisce al volto stesso, quindi è un riferimento di misura migliore del contorno.
 - **Scena**: il tipo di foto, per esempio paesaggio, ritratto o strada. L'analisi richiede il modello CLIP, che il pannello Preferenze scarica per la ricerca per significato.
-- **Area di misurazione AI**: misura l'area attorno al soggetto invece dell'intera immagine. L'area contiene i volti e il soggetto che l'analisi ha trovato. Non supera mai l'area che hai disegnato o la finestra di misurazione riconosciuta, quindi la misura legge il soggetto dentro quell'area. Se la disattivi, solo questo fotogramma viene misurato per intero.
+- **Area di misurazione AI**: misura l'area attorno al soggetto invece dell'intera immagine. L'area contiene i volti e il soggetto che l'analisi ha trovato. Non supera mai l'area che hai disegnato o la finestra di misurazione riconosciuta.
 - **Estensione area di misurazione** (piega): quanto l'area si estende dal soggetto verso l'esterno, come quota del lato corto dell'immagine. A 0 l'area contiene solo il soggetto.
 
 L'analisi riporta ciò che trova. Cambia la stampa solo quando l'area di misurazione AI è attiva.
