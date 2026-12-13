@@ -786,7 +786,7 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
     # What the AI found in the frame, and where the meters read it. Its own card, so a frame
     # that turns the metering region off locks only this card and keeps following the roll
     # on the auto metering and the insets.
-    "ai": ("process", ("ai_metering_region", "ai_metering_expand")),
+    "ai": ("process", ("ai_metering_region", "ai_metering_expand", "ai_face_priority", "ai_face_weight")),
     # Which baseline this frame's bounds come from -- the roll's shared meter or its own
     # analysis. locked_floors/locked_ceils themselves stay Roll Analysis's own job to
     # spread (a metering run, not an edit).

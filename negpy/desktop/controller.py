@@ -552,6 +552,8 @@ _AI_ANSWER_UNHASHED_FIELDS = frozenset(
     {
         "ai_metering_region",
         "ai_metering_expand",
+        "ai_face_priority",
+        "ai_face_weight",
         "local_floors",
         "local_ceils",
         # The region the meters read, and the window they find on their own. These say
@@ -2208,14 +2210,16 @@ class AppController(QObject):
         metadata: Optional[dict] = None,
         ai_recognition: bool = True,
         ai_metering: bool = True,
+        ai_face_priority: bool = False,
     ) -> Optional[str]:
         """Make a new album from a folder of scans or from picked files, and open it.
 
         A folder album follows that folder, so new files in it join the album. A
         picked-file album holds a fixed list of frames. *metadata* holds the album's
         film, camera, lens and capture date, which every frame of it carries.
-        *ai_recognition* turns the album's own recognition on, and *ai_metering* lets
-        its frames measure around the subject the AI found.
+        *ai_recognition* turns the album's own recognition on, *ai_metering* lets
+        its frames measure around the subject the AI found, and *ai_face_priority* lets
+        the faces weigh in on the reading of every frame.
         """
 
         name = name.strip()
@@ -2232,7 +2236,7 @@ class AppController(QObject):
             return None
         if metadata:
             rolls.set_roll_defaults(self.session.repo, roll_id, **metadata)
-        rolls.set_roll_defaults(self.session.repo, roll_id, ai_metering_region=bool(ai_metering))
+        rolls.set_roll_defaults(self.session.repo, roll_id, ai_metering_region=bool(ai_metering), ai_face_priority=bool(ai_face_priority))
         rolls.set_roll_ai_recognition(self.session.repo, roll_id, bool(ai_recognition))
         self.set_status(tr("Created the album “{name}”", name=name), 3000)
         self.library_cleared.emit()
@@ -2245,6 +2249,7 @@ class AppController(QObject):
         metadata: Optional[dict] = None,
         ai_recognition: bool = True,
         ai_metering: bool = True,
+        ai_face_priority: bool = False,
     ) -> bool:
         """Rename an album and set its gear, the way a new album is made.
 
@@ -2263,7 +2268,7 @@ class AppController(QObject):
         self.request_rename_roll(roll_id, name, False)
         if metadata:
             rolls.set_roll_defaults(self.session.repo, roll_id, **metadata)
-        rolls.set_roll_defaults(self.session.repo, roll_id, ai_metering_region=bool(ai_metering))
+        rolls.set_roll_defaults(self.session.repo, roll_id, ai_metering_region=bool(ai_metering), ai_face_priority=bool(ai_face_priority))
         rolls.set_roll_ai_recognition(self.session.repo, roll_id, bool(ai_recognition))
         self._roll_defaults_changed(roll_id, {"metadata_gear", "metadata_capture"})
         self.set_status(tr("Saved the album “{name}”", name=name), 3000)
@@ -4511,13 +4516,14 @@ class AppController(QObject):
 
     def clear_ai_analysis(self) -> None:
         """Forget the analysis of the frame on the canvas."""
-        if self.state.ai_analysis is None and self.state.ai_metering_mask is None:
+        if self.state.ai_analysis is None and self.state.ai_metering_mask is None and self.state.ai_face_mask is None:
             return
         self.state.ai_analysis = None
         self._ai_analysis_shape = ""
         # The metering region belongs to the analysis it came from.
         self.state.ai_metering_mask = None
         self.state.ai_metering_mask_hash = None
+        self.state.ai_face_mask = None
         self._refresh_ai_panel()
 
     def set_ai_recognition(self, enabled: bool) -> None:
@@ -4592,9 +4598,10 @@ class AppController(QObject):
             return
         ai_recognition.set_frame_recognition(self.session.repo, rolls.unforked_hash(file_hash), enabled)
         if enabled:
-            # The album's own run reads this frame too, so it needs no separate analysis.
-            if not self.state.ai_recognition_enabled:
-                self.analyze_frame()
+            # The switch came back on, so the answer it dropped is read again. The album's
+            # own run reads this frame too, but it only runs in the background: waiting for
+            # it would leave the canvas without outlines until it reaches this frame.
+            self.analyze_frame()
         else:
             self.clear_ai_analysis()
         self._refresh_ai_panel()
@@ -4860,14 +4867,29 @@ class AppController(QObject):
             _analysis_frame_size(analysis),
         )
 
+    def ai_face_mask_for(self, analysis: Any) -> Optional[np.ndarray]:
+        """The faces the AI analysis found, or None when it found none.
+
+        The mask holds each face's own box, in the analyzed picture's pixels: the picture
+        the analysis read.
+        """
+        if analysis is None or getattr(analysis, "reason", ""):
+            return None
+        from negpy.services.ai.metering import face_mask
+
+        return face_mask(analysis.faces, _analysis_frame_size(analysis))
+
     def refresh_ai_metering_mask(self) -> None:
-        """Rebuild the metering region and re-meter the frame when it changed."""
+        """Rebuild the metering region and the faces, and re-meter the frame when they changed."""
         mask = self.ai_metering_mask_for(self.state.ai_analysis)
+        faces = self.ai_face_mask_for(self.state.ai_analysis)
         frame = self.state.current_file_hash
-        if frame == self.state.ai_metering_mask_hash and _same_mask(mask, self.state.ai_metering_mask):
+        faces_changed = not _same_mask(faces, self.state.ai_face_mask)
+        if frame == self.state.ai_metering_mask_hash and _same_mask(mask, self.state.ai_metering_mask) and not faces_changed:
             return
         self.state.ai_metering_mask = mask
         self.state.ai_metering_mask_hash = frame
+        self.state.ai_face_mask = faces
         if self.state.config.process.ai_metering_region and mask is not None:
             # The bounds belong to the region that measured them, so a different region
             # drops them and the frame measures again.
@@ -4887,6 +4909,12 @@ class AppController(QObject):
         if not proc.ai_metering_region:
             return None
         return self.state.ai_metering_mask
+
+    def _render_face_mask(self) -> Optional[np.ndarray]:
+        """The faces this render weighs in, or None when it measures without them."""
+        if not self.state.config.process.ai_face_priority:
+            return None
+        return self.state.ai_face_mask
 
     def toggle_paper_strip(self, force: Optional[bool] = None) -> None:
         """Print (or clear) the paper test strip: a band of the frame per print stock."""
@@ -9433,6 +9461,7 @@ class AppController(QObject):
             # The metering region the AI analysis found. The meters read it when its
             # switch is on and no region was drawn by hand.
             ai_metering_mask=self._render_ai_mask(),
+            ai_face_mask=self._render_face_mask(),
             diptych=dip[1] if dip is not None else None,
             split_x=dip[0]["split_x"] if dip is not None else 0.5,
             gutter_thickness=dip[0]["gutter_thickness"] if dip is not None else 0.0,
@@ -9927,6 +9956,7 @@ class AppController(QObject):
             bounds_override=bounds_override,
             diptych=diptych,
             ai_metering_mask=self._render_ai_mask(),
+            ai_face_mask=self._render_face_mask(),
         )
         return (file_info.get("hash"), file_info.get("half"), params, export_conf, diptych, st.gpu_enabled), task
 
@@ -10190,6 +10220,7 @@ class AppController(QObject):
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
                     ai_metering_mask=self._render_ai_mask(),
+                    ai_face_mask=self._render_face_mask(),
                 )
             )
         return tasks
@@ -10446,6 +10477,7 @@ class AppController(QObject):
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
                     ai_metering_mask=self.state.ai_metering_mask,
+                    ai_face_mask=self.state.ai_face_mask,
                 )
             ]
         )
@@ -10526,6 +10558,7 @@ class AppController(QObject):
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
                     ai_metering_mask=self.state.ai_metering_mask,
+                    ai_face_mask=self.state.ai_face_mask,
                 )
             )
 
@@ -11316,6 +11349,7 @@ class AppController(QObject):
         # The metering region belongs to the analysis it came from.
         self.state.ai_metering_mask = None
         self.state.ai_metering_mask_hash = None
+        self.state.ai_face_mask = None
         self._refresh_ai_panel()
 
     def _measured_fade_white(self, metrics: Dict[str, Any]) -> Dict[str, Any]:

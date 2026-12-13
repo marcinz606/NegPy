@@ -5,6 +5,7 @@ the same way, so the print does not change with the hardware.
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
 from negpy.domain.models import WorkspaceConfig
 from negpy.services.rendering.gpu_engine import GPUDevice
@@ -144,3 +145,43 @@ def test_the_hardware_and_the_cpu_read_the_same_region_under_a_turn() -> None:
             atol=2e-3,
             err_msg=f"the region reads differently on the hardware under a {turn * 90} degree turn",
         )
+
+
+def test_the_hardware_and_the_cpu_weigh_the_faces_the_same_way() -> None:
+    """The faces pull the reading by the same weight on both engines."""
+    if not GPUDevice.get().is_available:
+        return
+
+    rng = np.random.default_rng(11)
+    image = np.ascontiguousarray(rng.random((240, 320, 3), dtype=np.float32) * 0.6 + 0.2)
+    # The faces sit on a darker patch, so their reading differs from the region's.
+    image[100:120, 140:170, :] *= 0.55
+    faces = np.zeros((240, 320), dtype=np.uint8)
+    faces[100:120, 140:170] = 1
+
+    settings = replace(
+        WorkspaceConfig(),
+        process=replace(WorkspaceConfig().process, ai_face_priority=True, ai_face_weight=60.0),
+    )
+
+    measured = {}
+    for name, use_gpu in (("cpu", False), ("gpu", True)):
+        processor = ImageProcessor(use_gpu=use_gpu)
+        try:
+            _out, metrics = processor.run_pipeline(
+                image,
+                settings,
+                f"face-priority-{name}",
+                render_size_ref=320.0,
+                prefer_gpu=use_gpu,
+                readback_metrics=True,
+                wants_uv_grid=False,
+                cache_stages=False,
+                ai_face_mask=faces,
+            )
+        finally:
+            processor.destroy_all()
+        measured[name] = {key: float(metrics[key]) for key in ("metered_anchor", "textural_range", "shadow_point", "highlight_point")}
+
+    for key, cpu_value in measured["cpu"].items():
+        assert measured["gpu"][key] == pytest.approx(cpu_value, abs=2e-3), f"{key} reads differently on the hardware"

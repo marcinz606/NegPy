@@ -59,6 +59,13 @@ def _ai_mask_key(context: PipelineContext) -> str:
     return mask_fingerprint(context.metrics.get("ai_metering_mask"))
 
 
+def _ai_face_key(context: PipelineContext) -> str:
+    """The faces' identity, for the cache key of the measurement they take part in."""
+    from negpy.services.ai.metering import mask_fingerprint
+
+    return mask_fingerprint(context.metrics.get("ai_face_mask"))
+
+
 def base_processor(settings: WorkspaceConfig) -> Any:
     """The base stage's normalization: the negative's measured stretch, or a slide's fixed window."""
     if render_path(settings.process) is RenderPath.PRINT:
@@ -240,6 +247,10 @@ class DarkroomEngine:
             settings.process.ai_metering_region,
             settings.process.ai_metering_expand,
             _ai_mask_key(context),
+            # The faces change what the meters read too.
+            settings.process.ai_face_priority,
+            settings.process.ai_face_weight,
+            _ai_face_key(context),
             settings.process.luma_range_clip,
             settings.process.color_range_clip,
             settings.process.use_luma_average,

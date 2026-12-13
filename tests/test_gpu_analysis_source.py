@@ -48,5 +48,5 @@ class TestBuildAnalysisSource(unittest.TestCase):
     def test_output_shape_matches_the_cap_regardless_of_warp_order(self):
         img = np.zeros((800, 400, 3), dtype=np.float32)
         geometry = replace(self.geometry, fine_rotation=3.0, converge_h=4.0)
-        out, _buffer, _mask = _build_analysis_source(img, geometry, None, 1.0, None, False, 200)
+        out, _buffer, _mask, _faces, _face_source = _build_analysis_source(img, geometry, None, 1.0, None, False, 200)
         self.assertLessEqual(max(out.shape[:2]), 200)

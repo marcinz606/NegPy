@@ -98,6 +98,36 @@ def _region_shapes(subjects: Sequence[DetectedObject], faces: Sequence) -> List[
     return shapes
 
 
+def face_mask(
+    faces: Sequence,
+    frame_size: Optional[Tuple[int, int]] = None,
+) -> Optional[np.ndarray]:
+    """The faces of a frame as a mask in the analyzed picture's pixels.
+
+    The mask holds each face's box alone: no subject outline and no expansion, because the
+    faces are a reading beside the region the meters read, not a region of their own. It
+    carries no smallest-region floor either: a face too small for the meters' region
+    threshold is still the reference a camera meters by.
+
+    None when the frame holds no face.
+    """
+    width, height = _frame_size([], faces, frame_size)
+    if width <= 0 or height <= 0:
+        return None
+
+    shapes = _region_shapes([], faces)
+    if not shapes:
+        return None
+
+    mask = np.zeros((height, width), dtype=np.uint8)
+    for points in shapes:
+        filled = negpy_core.fill_poly((height, width), np.ascontiguousarray(points, dtype=np.int32))
+        np.maximum(mask, filled, out=mask)
+    if not mask.any():
+        return None
+    return mask
+
+
 def _face_box(face) -> Optional[np.ndarray]:
     """A face's box as a rectangle polygon."""
     width, height = face.frame_size

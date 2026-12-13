@@ -132,6 +132,8 @@
    "masks": "[]"
   },
   "process": {
+   "ai_face_priority": "false",
+   "ai_face_weight": "50.0",
    "ai_metering_expand": "3.0",
    "ai_metering_region": "false",
    "analysis_buffer": "0.05",
@@ -229,5 +231,5 @@
    "vanadium_strength": "0.0"
   }
  },
- "render_version": 45
+ "render_version": 46
 }

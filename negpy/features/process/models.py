@@ -210,6 +210,13 @@ class ProcessConfig:
     ai_metering_region: bool = False
     # How far that region grows past the subject, as a percent of the picture's short edge.
     ai_metering_expand: float = 3.0
+    # Whether the faces the analysis found weigh in on the meters' reading, beside the
+    # region they read. The faces are the reference a camera meters by, so a face can pull
+    # the reading toward the tone it sits in without replacing the region.
+    ai_face_priority: bool = False
+    # The share of the reading the faces hold, as a percent. The region keeps the rest, so
+    # 0 reads the region alone and 100 reads the faces alone.
+    ai_face_weight: float = 50.0
     # The clear film base picked on this frame with no roll open, as per-channel raw log10
     # transmittance; a roll's picked base (rolls.roll_film_base) wins inside that roll. Only the
     # preview's base readouts use it.

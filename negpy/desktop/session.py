@@ -248,6 +248,9 @@ class AppState:
     # The frame the metering region was found in. Two frames of one burst can have the
     # same region, so the frame tells them apart.
     ai_metering_mask_hash: Optional[str] = None
+    # The faces the AI analysis found, in the analyzed picture's pixels. They weigh in on
+    # the meters' reading when the Face Priority switch is on.
+    ai_face_mask: Optional[Any] = None
 
     # High Quality / Full Resoluiton Preview Toggle
     hq_preview: bool = False

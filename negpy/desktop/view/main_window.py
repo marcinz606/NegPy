@@ -554,6 +554,7 @@ class MainWindow(QMainWindow):
             defaults=rolls.roll_defaults(repo, roll_id),
             ai_recognition=rolls.roll_ai_recognition(repo, roll_id),
             ai_metering=bool(rolls.roll_defaults(repo, roll_id).get("ai_metering_region")),
+            ai_face_priority=bool(rolls.roll_defaults(repo, roll_id).get("ai_face_priority")),
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
@@ -563,6 +564,7 @@ class MainWindow(QMainWindow):
             dialog.album_metadata(),
             ai_recognition=dialog.ai_recognition_enabled(),
             ai_metering=dialog.ai_metering_enabled(),
+            ai_face_priority=dialog.ai_face_priority_enabled(),
         ):
             self.refresh_albums()
 
@@ -598,6 +600,7 @@ class MainWindow(QMainWindow):
             dialog.album_metadata(),
             ai_recognition=dialog.ai_recognition_enabled(),
             ai_metering=dialog.ai_metering_enabled(),
+            ai_face_priority=dialog.ai_face_priority_enabled(),
         )
         if roll_id is None:
             return

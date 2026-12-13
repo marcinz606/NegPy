@@ -32,18 +32,27 @@ from negpy.features.exposure.placement import limited_mask_params
 from negpy.features.exposure.normalization import (
     LogNegativeBounds,
     _crop_mask,
+    _clip_mask,
     analyze_log_exposure_bounds_from_log,
+    blend_bounds,
+    blend_reading,
     blend_neutral_axis,
     density_above_base,
+    face_anchor_from_log,
+    face_bounds_from_grid,
+    face_point_from_log,
+    face_reading_grid,
+    face_textural_range_from_log,
     luma_source_bounds,
     luminance_density_range,
-    measure_anchor_from_log,
+    measure_anchor_median_from_log,
     measure_highlight_point_from_log,
     measure_clip_fractions,
     measure_neutral_axis_from_log,
     measure_shadow_point_from_log,
     measure_textural_range_from_log,
     normalize_log_image,
+    place_anchor,
     prefilter_log_grid,
     resolve_analysis_region,
     resolve_bounds_detailed,
@@ -97,6 +106,16 @@ class NormalizationProcessor:
         # hand-drawn one or the recognized window.
         if ai_mask is not None:
             ai_mask = _crop_mask(ai_mask, an_roi, an_buffer)
+        # The faces weigh in beside the region the meters read, and they outrank it: a face is
+        # the reference a camera meters by, so the AI region does not cut it short. The
+        # hand-drawn region and the recognized window still do: they outrank the AI region,
+        # so they outrank the faces too.
+        face_mask = context.metrics.get("ai_face_mask")
+        if face_mask is not None:
+            face_mask = _clip_mask(face_mask, an_roi)
+        if not self.config.ai_face_priority:
+            face_mask = None
+        face_share = float(self.config.ai_face_weight) / 100.0
         region = (
             self.config.analysis_rect,
             self.config.meter_rect,
@@ -111,6 +130,12 @@ class NormalizationProcessor:
         unmix = effective_crosstalk_matrix(self.config, context.process_mode)
         img_log = unmix_log_image(img_log, unmix)
         prefiltered = unmix_log_image(prefiltered, unmix)
+        # The faces read the picture cropped to the box they cover, so a face weighs in as a
+        # hand-drawn region over the same face does.
+        face_grid = face_reading_grid(image, face_mask)
+        if face_grid is not None:
+            face_grid = unmix_log_image(face_grid, unmix)
+        face_bounds = face_bounds_from_grid(face_grid, self.config.luma_range_clip, self.config.color_range_clip)
 
         def analyze_base() -> LogNegativeBounds:
             cached_buffer = context.metrics.get("log_bounds_buffer_val")
@@ -144,6 +169,10 @@ class NormalizationProcessor:
                 color_clip=self.config.color_range_clip,
                 mask=ai_mask,
             )
+            # The faces move the black and white points too, so a frame that gives the
+            # faces the whole share prints as it does when the region is drawn on the
+            # face by hand.
+            analyzed = blend_bounds(analyzed, face_bounds, face_share)
             context.metrics["log_bounds"] = analyzed
             context.metrics["log_bounds_buffer_val"] = self.config.analysis_buffer
             context.metrics["log_bounds_rect_val"] = region
@@ -184,7 +213,10 @@ class NormalizationProcessor:
         # as the GPU does, so a merged metrics dict drops the last colour render's axis.
         context.metrics["neutral_axis_refs"] = None
         if context.process_mode != ProcessMode.BW:
-            own = measure_neutral_axis_from_log(prefiltered, pre_trim_bounds, None, 0.0)
+            # The axis reads the faces' own grid when they hold the whole share, so the
+            # gray balance comes from the face the region would have been drawn on.
+            axis_grid = face_grid if face_grid is not None and face_share >= 1.0 else prefiltered
+            own = measure_neutral_axis_from_log(axis_grid, pre_trim_bounds, None, 0.0)
             pooled = pooled_neutral_axis(self.config)
             context.metrics["neutral_axis_refs"] = blend_neutral_axis(own, pooled) if pooled is not None else own
 
@@ -192,10 +224,30 @@ class NormalizationProcessor:
         # normalized with. Stored unconditionally, since the block grid is cheap.
         # PhotometricProcessor uses it only when auto_exposure is on.
         anchor_bounds = luma_source_bounds(self.config, base_bounds)
-        context.metrics["metered_anchor"] = measure_anchor_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask)
-        context.metrics["textural_range"] = measure_textural_range_from_log(prefiltered, None, 0.0, mask=ai_mask)
-        context.metrics["shadow_point"] = measure_shadow_point_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask)
-        context.metrics["highlight_point"] = measure_highlight_point_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask)
+        context.metrics["metered_anchor"] = place_anchor(
+            blend_reading(
+                measure_anchor_median_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask),
+                face_anchor_from_log(face_grid, anchor_bounds),
+                face_share,
+            )
+        )
+        context.metrics["textural_range"] = blend_reading(
+            measure_textural_range_from_log(prefiltered, None, 0.0, mask=ai_mask),
+            face_textural_range_from_log(face_grid),
+            face_share,
+        )
+        shadow_pct = float(EXPOSURE_CONSTANTS["shadow_reach_percentile"])
+        highlight_pct = float(EXPOSURE_CONSTANTS["highlight_hold_percentile"])
+        context.metrics["shadow_point"] = blend_reading(
+            measure_shadow_point_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask),
+            face_point_from_log(face_grid, anchor_bounds, shadow_pct),
+            face_share,
+        )
+        context.metrics["highlight_point"] = blend_reading(
+            measure_highlight_point_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask),
+            face_point_from_log(face_grid, anchor_bounds, highlight_pct),
+            face_share,
+        )
 
         context.metrics["final_bounds"] = bounds
         context.metrics["pre_trim_bounds"] = pre_trim_bounds

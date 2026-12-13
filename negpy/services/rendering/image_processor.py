@@ -885,6 +885,7 @@ class ImageProcessor:
         film_base: Optional[tuple] = None,
         wants_fade_grid: bool = False,
         ai_metering_mask: Optional[np.ndarray] = None,
+        ai_face_mask: Optional[np.ndarray] = None,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. ``source_baked``:
         *img* already holds the painted heals. ``skip_flatfield``: *img* is already flat-fielded.
@@ -1011,6 +1012,8 @@ class ImageProcessor:
         # The metering region the AI analysis found, on the frame the meters read.
         frame_mask = _ai_mask_on_frame(img, settings, ai_metering_mask)
         context.metrics["ai_metering_mask"] = frame_mask
+        # The faces the AI analysis found, on the same frame.
+        context.metrics["ai_face_mask"] = _ai_mask_on_frame(img, settings, ai_face_mask)
         # Overlay data, written even when empty: the controller merges metrics into the last
         # frame's, so an absent key keeps the previous frame's marks.
         dust_mask = detected_dust < 1.0 if detected_dust is not None else None
@@ -1052,6 +1055,7 @@ class ImageProcessor:
                             source_base_log=source_base,
                             recognized_regions=recognized,
                             ai_mask=frame_mask,
+                            face_mask=context.metrics.get("ai_face_mask"),
                             memory_bounded=True,
                             render_size_ref=render_size_ref,
                         )
@@ -1071,6 +1075,7 @@ class ImageProcessor:
                             source_base_log=source_base,
                             recognized_regions=recognized,
                             ai_mask=frame_mask,
+                            face_mask=context.metrics.get("ai_face_mask"),
                             full_frame=crop_preview_full,
                         )
                 context.metrics.update(gpu_metrics)
@@ -1578,6 +1583,7 @@ class ImageProcessor:
         prefer_gpu: bool = True,
         bounds_override: Optional[Any] = None,
         ai_metering_mask: Optional[np.ndarray] = None,
+        ai_face_mask: Optional[np.ndarray] = None,
         half: int = 0,
         split_x: float = 0.5,
         crop_rect: Optional[tuple[float, float, float, float]] = None,
@@ -1637,6 +1643,7 @@ class ImageProcessor:
                     scale_factor=export_scale,
                     bounds_override=bounds_override,
                     ai_mask=ai_metering_mask,
+                    face_mask=ai_face_mask,
                     readback_metrics=False,
                     cam_xyz=cam_xyz,
                     camera_wb=camera_wb,
@@ -1655,6 +1662,7 @@ class ImageProcessor:
                 wants_uv_grid=False,
                 cache_stages=False,
                 ai_metering_mask=ai_metering_mask,
+                ai_face_mask=ai_face_mask,
                 skip_flatfield=True,  # f32_buffer already flat-fielded by _load_source_f32
                 source_baked=True,
                 cam_xyz=cam_xyz,
@@ -1714,6 +1722,7 @@ class ImageProcessor:
         split_axis: str = "x",
         diptych: Optional[Tuple[WorkspaceConfig, WorkspaceConfig]] = None,
         ai_metering_mask: Optional[np.ndarray] = None,
+        ai_face_mask: Optional[np.ndarray] = None,
     ) -> Tuple[Optional[np.ndarray], str]:
         """Full-res export render; returns (float buffer, its color space) or (None, error).
 
@@ -1738,6 +1747,7 @@ class ImageProcessor:
                 split_axis,
                 diptych,
                 ai_metering_mask,
+                ai_face_mask,
             )
         logger.info("export-timing render %s | %s", timing.summary(times), os.path.basename(file_path))
         return result
@@ -1757,6 +1767,7 @@ class ImageProcessor:
         split_axis: str = "x",
         diptych: Optional[Tuple[WorkspaceConfig, WorkspaceConfig]] = None,
         ai_metering_mask: Optional[np.ndarray] = None,
+        ai_face_mask: Optional[np.ndarray] = None,
     ) -> Tuple[np.ndarray, Optional[Tuple[int, int, int, int]]]:
         """The export render of one frame, still in the working space, and the rect its picture
         fills inside the mat (None for a diptych). Raises on failure."""
@@ -1773,6 +1784,7 @@ class ImageProcessor:
                 split_axis=split_axis,
                 diptych=diptych,
                 ai_metering_mask=ai_metering_mask,
+                ai_face_mask=ai_face_mask,
             )
             if buffer is None:
                 raise RuntimeError(status)
@@ -1785,6 +1797,7 @@ class ImageProcessor:
             prefer_gpu=prefer_gpu,
             bounds_override=bounds_override,
             ai_metering_mask=ai_metering_mask,
+            ai_face_mask=ai_face_mask,
             half=half,
             split_x=split_x,
             crop_rect=crop_rect,
@@ -1809,6 +1822,7 @@ class ImageProcessor:
         split_axis: str,
         diptych: Optional[Tuple[WorkspaceConfig, WorkspaceConfig]],
         ai_metering_mask: Optional[np.ndarray],
+        ai_face_mask: Optional[np.ndarray],
     ) -> Tuple[Optional[np.ndarray], str]:
         try:
             if diptych is not None:
@@ -1827,6 +1841,7 @@ class ImageProcessor:
                         gutter_thickness=gutter_thickness,
                         split_axis=split_axis,
                         ai_metering_mask=ai_metering_mask,
+                        ai_face_mask=ai_face_mask,
                     )
                     for n, cfg in ((1, diptych[0]), (2, diptych[1]))
                 ]
@@ -1843,6 +1858,7 @@ class ImageProcessor:
                     prefer_gpu=prefer_gpu,
                     bounds_override=bounds_override,
                     ai_metering_mask=ai_metering_mask,
+                    ai_face_mask=ai_face_mask,
                     half=half,
                     split_x=split_x,
                     crop_rect=crop_rect,

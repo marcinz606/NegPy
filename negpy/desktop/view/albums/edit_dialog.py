@@ -53,6 +53,7 @@ class EditAlbumDialog(QDialog):
         defaults: Optional[dict] = None,
         ai_recognition: bool = False,
         ai_metering: bool = False,
+        ai_face_priority: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Edit Album"))
@@ -121,6 +122,13 @@ class EditAlbumDialog(QDialog):
             tr("Measure the area around the subject the AI found, instead of the whole picture."),
         )
         root.addWidget(self.ai_metering_toggle)
+        self.ai_face_toggle = labeled_toggle(
+            "fa5s.user",
+            tr("Face Priority"),
+            ai_face_priority,
+            tr("Let the faces the AI found weigh in on the reading, for every frame of the album."),
+        )
+        root.addWidget(self.ai_face_toggle)
         self.ai_recognition_toggle.toggled.connect(self._sync_ai_metering)
         self._sync_ai_metering(ai_recognition)
 
@@ -155,6 +163,7 @@ class EditAlbumDialog(QDialog):
     def _sync_ai_metering(self, recognized: bool) -> None:
         """The metering region needs a subject, so it waits on the recognition."""
         self.ai_metering_toggle.setEnabled(recognized)
+        self.ai_face_toggle.setEnabled(recognized)
 
     def album_name(self) -> str:
         return self.name_edit.text().strip()
@@ -198,3 +207,6 @@ class EditAlbumDialog(QDialog):
 
     def ai_metering_enabled(self) -> bool:
         return self.ai_metering_toggle.isChecked()
+
+    def ai_face_priority_enabled(self) -> bool:
+        return self.ai_face_toggle.isChecked()

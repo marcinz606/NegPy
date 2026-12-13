@@ -24,7 +24,14 @@ class AiSidebar(BaseSidebar):
 
     def block_signals(self, blocked: bool) -> None:
         """Hold the panel's own signals, so reading the settings back is not an edit."""
-        for widget in (self.recognize_action, self.outline_action, self.metering_action, self.expand_slider):
+        for widget in (
+            self.recognize_action,
+            self.outline_action,
+            self.metering_action,
+            self.expand_slider,
+            self.face_action,
+            self.face_slider,
+        ):
             widget.blockSignals(blocked)
 
     def _init_ui(self) -> None:
@@ -63,6 +70,24 @@ class AiSidebar(BaseSidebar):
         self.expand_slider.setToolTip(wrap_tooltip(tr("How far the metering region reaches out from the subject")))
         # The spread folds under the switch that owns it.
         self.expand_row, self.expand_fold = group_fold("ai_metering_expand", tr("Metering Region Spread"), self.expand_slider)
+        self.face_action = self._labeled_toggle(
+            "fa5s.user",
+            tr("Face Priority"),
+            False,
+            tr("Let the faces the AI found weigh in on the reading, beside the region the meters read."),
+        )
+        self.face_slider = CompactSlider(
+            tr("Face Weight"),
+            0.0,
+            100.0,
+            50.0,
+            value=50.0,
+            step=1.0,
+            precision=0,
+            unit="%",
+        )
+        self.face_slider.setToolTip(wrap_tooltip(tr("How much of the reading the faces hold")))
+        self.face_hint = hint_label("")
         self.metering_hint = hint_label("")
         self.subject_label = hint_label("")
         self.face_label = hint_label("")
@@ -74,6 +99,9 @@ class AiSidebar(BaseSidebar):
         # The hint and the spread belong to the switch above them, so a rail ties the
         # three together and the user reads them as one answer.
         self.layout.addWidget(SliderGroup(self.metering_hint, self.expand_row, self.expand_fold))
+        self.layout.addWidget(self.face_action)
+        # The weight and the hint belong to the switch above them, so a rail ties them to it.
+        self.layout.addWidget(SliderGroup(self.face_hint, self.face_slider))
         self.layout.addWidget(self.subject_label)
         self.layout.addWidget(self.face_label)
         self.layout.addWidget(self.scene_label)
@@ -87,6 +115,9 @@ class AiSidebar(BaseSidebar):
         self.metering_action.toggled.connect(self._on_metering_toggled)
         self.expand_slider.valueChanged.connect(lambda v: self._on_expand_changed(v, persist=False))
         self.expand_slider.valueCommitted.connect(lambda v: self._on_expand_changed(v, persist=True))
+        self.face_action.toggled.connect(self._on_face_toggled)
+        self.face_slider.valueChanged.connect(lambda v: self._on_face_weight_changed(v, persist=False))
+        self.face_slider.valueCommitted.connect(lambda v: self._on_face_weight_changed(v, persist=True))
 
     def _on_recognize_toggled(self, checked: bool) -> None:
         """This frame is recognized on its own, or it follows the album again."""
@@ -118,6 +149,28 @@ class AiSidebar(BaseSidebar):
         self.controller.refresh_ai_metering_mask()
         self.sync_ui()
 
+    def _on_face_toggled(self, checked: bool) -> None:
+        """The faces weigh in on the reading beside the region the meters read."""
+        self.controller.set_roll_default(
+            "ai",
+            persist=True,
+            readback_metrics=True,
+            ai_face_priority=bool(checked),
+        )
+        self.controller.refresh_ai_metering_mask()
+        self.sync_ui()
+
+    def _on_face_weight_changed(self, value: float, persist: bool) -> None:
+        """The faces hold this share of the reading; the region keeps the rest."""
+        self.controller.set_roll_default(
+            "ai",
+            persist=persist,
+            readback_metrics=persist,
+            ai_face_weight=float(value),
+        )
+        self.controller.refresh_ai_metering_mask()
+        self.sync_ui()
+
     def sync_ui(self) -> None:
         analysis = self.state.ai_analysis
         # The panel reads the settings, so setting them back must not read as an edit.
@@ -129,7 +182,11 @@ class AiSidebar(BaseSidebar):
             self.metering_action.setChecked(proc.ai_metering_region)
             self.expand_slider.setValue(proc.ai_metering_expand)
             self.expand_slider.setEnabled(proc.ai_metering_region)
+            self.face_action.setChecked(proc.ai_face_priority)
+            self.face_slider.setValue(proc.ai_face_weight)
+            self.face_slider.setEnabled(proc.ai_face_priority)
             self._sync_metering_hint(proc, analysis)
+            self._sync_face_hint(proc, analysis)
             self.recognize_action.setEnabled(not self.state.ai_analysis_running)
             self.recognize_action.setText(tr("Recognizing…") if self.state.ai_analysis_running else tr("AI Recognition"))
         finally:
@@ -195,3 +252,16 @@ class AiSidebar(BaseSidebar):
             return
         self.metering_hint.setText(tr("The area around the subject is measured."))
         set_hint_kind(self.metering_hint, "success")
+
+    def _sync_face_hint(self, proc, analysis) -> None:
+        """What the faces do to the reading right now, as the panel says it."""
+        if not proc.ai_face_priority:
+            self.face_hint.setText(tr("Off: the region alone is measured."))
+            set_hint_kind(self.face_hint, "muted")
+            return
+        if analysis is None or analysis.reason or not analysis.faces:
+            self.face_hint.setText(tr("No face found: the region alone is measured."))
+            set_hint_kind(self.face_hint, "warning")
+            return
+        self.face_hint.setText(tr("The faces hold {value}% of the reading.", value=int(round(proc.ai_face_weight))))
+        set_hint_kind(self.face_hint, "success")

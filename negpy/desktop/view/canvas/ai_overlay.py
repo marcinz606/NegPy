@@ -145,12 +145,17 @@ def draw_faces(
     painter: QPainter,
     faces: Sequence,
     to_screen: Callable[[float, float], QPointF],
+    metered: bool = False,
 ) -> None:
     """Draws a box around every face the analysis found, with how sure it is.
 
     The boxes arrive in the analyzed picture's pixels, so each one is normalized by
     the size of the picture it was found in.
+
+    `metered` marks the faces the meters weigh in on: the box takes the chosen-item edge
+    and a heavier line, so the source of the reading shows on the picture.
     """
+    color = THEME.border_checked if metered else _FACE_COLOR
     for face in faces:
         width, height = face.frame_size
         if width <= 0 or height <= 0:
@@ -164,7 +169,7 @@ def draw_faces(
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(with_alpha(_SUBJECT_EDGE, 170)), _FACE_WIDTH + 1.5))
         painter.drawRect(box)
-        painter.setPen(QPen(QColor(_FACE_COLOR), _FACE_WIDTH))
+        painter.setPen(QPen(QColor(color), _FACE_WIDTH + (1.0 if metered else 0.0)))
         painter.drawRect(box)
         _draw_text(painter, box.topLeft(), f"{face.confidence:.0%}")
 

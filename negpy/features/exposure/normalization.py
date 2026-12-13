@@ -151,6 +151,125 @@ def _masked_grid_cells(mask: Optional[np.ndarray], grid: ImageBuffer) -> Optiona
     return cells
 
 
+def face_region_roi(mask: Optional[np.ndarray]) -> Optional[tuple[int, int, int, int]]:
+    """The pixel box the faces cover, as a crop ROI, or None when the mask is empty.
+
+    The faces are read as a region of their own: the box they cover is the region the
+    meters read, so a face weighs in as a hand-drawn region over it does.
+    """
+    if mask is None:
+        return None
+    rows, cols = np.nonzero(mask)
+    if rows.size == 0:
+        return None
+    return (int(rows.min()), int(rows.max()) + 1, int(cols.min()), int(cols.max()) + 1)
+
+
+def face_reading_grid(image: ImageBuffer, mask: Optional[np.ndarray]) -> Optional[ImageBuffer]:
+    """The grid the faces read: the picture cropped to the box the faces cover.
+
+    The crop is the region's own, with no centered buffer, as a hand-drawn region's is.
+    The crop comes before the log, so the faces cost a log of their own box only.
+    """
+    roi = face_region_roi(mask)
+    if roi is None:
+        return None
+    y1, y2, x1, x2 = roi
+    return _block_median_grid(to_log_density(np.ascontiguousarray(image[y1:y2, x1:x2], dtype=np.float32)))
+
+
+def face_bounds_from_grid(grid: Optional[ImageBuffer], percentile_clip: float, color_clip: float) -> Optional[LogNegativeBounds]:
+    """The bounds the faces alone measure, or None when the frame has no face.
+
+    The faces are read as a region of their own, so their bounds are the bounds of that
+    region, as a hand-drawn region's are.
+    """
+    if grid is None:
+        return None
+    return analyze_log_exposure_bounds_from_log(grid, None, 0.0, percentile_clip=percentile_clip, color_clip=color_clip)
+
+
+def face_anchor_from_log(
+    grid: Optional[ImageBuffer],
+    bounds: LogNegativeBounds,
+) -> Optional[float]:
+    """The exposure anchor the faces alone measure, or None when the frame has no face.
+
+    The reading is the anchor meter's own, so a face weighs in as a hand-drawn region over
+    the same face does. The placement against the assumed anchor is the caller's, after
+    the readings are blended, so the clamp holds the blended answer.
+    """
+    from negpy.features.exposure.models import EXPOSURE_CONSTANTS
+
+    if grid is None:
+        return None
+    return float(
+        negpy_core.textured_anchor(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"]))
+    )
+
+
+def place_anchor(measured: float, assumed: Optional[float] = None) -> float:
+    """`measured` placed against the assumed anchor, as the anchor meter places its reading."""
+    from negpy.features.exposure.models import EXPOSURE_CONSTANTS
+
+    a = float(EXPOSURE_CONSTANTS["assumed_anchor"]) if assumed is None else float(assumed)
+    strength = float(EXPOSURE_CONSTANTS["anchor_meter_strength"])
+    band = float(EXPOSURE_CONSTANTS["anchor_meter_band"])
+    anchor = a + strength * (measured - a)
+    return float(min(max(anchor, a - band), a + band))
+
+
+def face_textural_range_from_log(grid: Optional[ImageBuffer]) -> Optional[float]:
+    """The textural density range the faces alone read, or None without a face."""
+    from negpy.features.exposure.models import EXPOSURE_CONSTANTS
+
+    if grid is None:
+        return None
+    return float(negpy_core.textured_range(grid, _activity_gate(), float(EXPOSURE_CONSTANTS["textural_range_clip"])))
+
+
+def face_point_from_log(
+    grid: Optional[ImageBuffer],
+    bounds: LogNegativeBounds,
+    percentile: float,
+) -> Optional[float]:
+    """One normalized luma percentile the faces alone read, or None without a face."""
+    if grid is None:
+        return None
+    return float(negpy_core.textured_percentile(grid, _meter_norm(bounds), _activity_gate(), float(percentile)))
+
+
+def blend_reading(region: float, faces: Optional[float], weight: float) -> float:
+    """The region's reading pulled toward the faces' by `weight`, a share of 0 to 1.
+
+    A reading without faces stays the region's own, so a frame the analysis found no face
+    in prints as it did before.
+    """
+    if faces is None:
+        return region
+    share = min(max(float(weight), 0.0), 1.0)
+    return (1.0 - share) * float(region) + share * float(faces)
+
+
+def blend_bounds(
+    region: LogNegativeBounds,
+    faces: Optional[LogNegativeBounds],
+    weight: float,
+) -> LogNegativeBounds:
+    """The region's bounds pulled toward the faces' by `weight`, a share of 0 to 1.
+
+    The bounds are the black and white points of the print, so the faces move them the
+    same way they move the readings: at a full share the frame prints as it does when
+    the region is drawn on the face by hand.
+    """
+    if faces is None:
+        return region
+    share = min(max(float(weight), 0.0), 1.0)
+    floors = tuple((1.0 - share) * float(r) + share * float(f) for r, f in zip(region.floors, faces.floors))
+    ceils = tuple((1.0 - share) * float(r) + share * float(f) for r, f in zip(region.ceils, faces.ceils))
+    return LogNegativeBounds(floors, ceils)
+
+
 def _masked_grid(grid: ImageBuffer, mask: Optional[np.ndarray]) -> ImageBuffer:
     """The grid with the cells the mask does not hold taken out.
 
@@ -186,6 +305,23 @@ def _crop_mask(
     if analysis_buffer > 0:
         cropped = get_analysis_crop(cropped, analysis_buffer)
     return cropped
+
+
+def _clip_mask(
+    mask: Optional[np.ndarray],
+    roi: Optional[tuple[int, int, int, int]],
+) -> Optional[np.ndarray]:
+    """The mask with everything outside the ROI cleared, at its own size.
+
+    The mask keeps its place on the picture, so a caller that reads it in the picture's
+    own pixels still finds it there.
+    """
+    if mask is None or roi is None:
+        return mask
+    clipped = np.zeros_like(mask)
+    y1, y2, x1, x2 = roi
+    clipped[y1:y2, x1:x2] = mask[y1:y2, x1:x2]
+    return clipped
 
 
 def _trim_symmetric(img: ImageBuffer, b: int, axis: int) -> ImageBuffer:
@@ -559,6 +695,20 @@ def measure_anchor_from_log(
     fixed rather than adaptive, so its expected anchor position is a different
     number (transfer_assumed_anchor) in the same [0, 1] units; pass it explicitly.
     """
+    return place_anchor(measure_anchor_median_from_log(img_log, bounds, roi, analysis_buffer, mask), assumed)
+
+
+def measure_anchor_median_from_log(
+    img_log: ImageBuffer,
+    bounds: LogNegativeBounds,
+    roi: Optional[tuple[int, int, int, int]] = None,
+    analysis_buffer: float = 0.0,
+    mask: Optional[np.ndarray] = None,
+) -> float:
+    """The anchor meter's own measurement, before it is placed against the assumed anchor.
+
+    A caller that blends two readings places the blend, so each reading stays a measurement.
+    """
     from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 
     cells_mask = _crop_mask(mask, roi, analysis_buffer)
@@ -571,17 +721,12 @@ def measure_anchor_from_log(
     grid = np.ascontiguousarray(_block_median_grid(img_log), dtype=np.float32)
     cells = _masked_grid_cells(cells_mask, grid)
     if cells is not None:
-        measured = negpy_core.masked_textured_anchor(
-            grid, cells, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"])
+        return float(
+            negpy_core.masked_textured_anchor(
+                grid, cells, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"])
+            )
         )
-    else:
-        measured = negpy_core.textured_anchor(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"]))
-
-    a = float(EXPOSURE_CONSTANTS["assumed_anchor"]) if assumed is None else float(assumed)
-    strength = float(EXPOSURE_CONSTANTS["anchor_meter_strength"])
-    band = float(EXPOSURE_CONSTANTS["anchor_meter_band"])
-    anchor = a + strength * (measured - a)
-    return float(min(max(anchor, a - band), a + band))
+    return float(negpy_core.textured_anchor(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"])))
 
 
 def measure_anchor(

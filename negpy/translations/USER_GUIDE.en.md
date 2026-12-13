@@ -331,13 +331,15 @@ How light or dark the print is, and how much contrast it has.
 
 The computer looks at the frame and says what it finds.
 
-*   **AI Recognition**: recognizes the frame on the canvas now. It is read as it is shown, so the answer matches the print. The switch belongs to this frame, so it keeps its own answer.
-*   **Show or hide the outlines** (the eye): shows or hides the outlines on the canvas. The analysis keeps its answer, so showing them again costs no analysis.
-*   **Subject**: the object the analysis found in the frame, with its outline drawn on the canvas. People come first. Without a person, the computer picks the object that covers most of the frame, sits near its center and is clearest. Sky, ground and water never count.
-*   **Face**: each face the analysis found, with a box drawn on the canvas. The number is how sure the model is, and the words say which way the face points. The box is tight on the face, so it beats the outline as a metering reference.
-*   **Scene**: the kind of picture, such as Landscape, Portrait or Street. The analysis needs the CLIP model, which the Preferences panel downloads for search by meaning.
-*   **AI Metering Region**: measures the area around the subject instead of the whole picture. The region holds the faces and the subject the analysis found. It never reaches past the region you drew by hand or the recognized metering window.
+*   **AI Recognition**: recognizes the frame on the canvas now. The switch belongs to this frame.
+*   **Show or hide the outlines** (the eye): shows or hides the outlines on the canvas. The analysis keeps its answer.
+*   **Subject**: the object the analysis found, with its outline drawn on the canvas. People come first. Without a person, the computer picks the largest, clearest object near the center. Sky, ground and water never count.
+*   **Face**: each face the analysis found, with a box drawn on the canvas. The number is how sure the model is.
+*   **Scene**: the kind of picture, such as Landscape, Portrait or Street. The analysis needs the CLIP model, which the Preferences panel downloads.
+*   **AI Metering Region**: measures the area around the subject instead of the whole picture. It never reaches past the region you drew by hand or the recognized metering window.
 *   **Metering Region Spread** (fold): how far the region reaches out from the subject, as a share of the picture's short edge. At 0 the region holds the subject alone.
+*   **Face Priority**: lets the faces weigh in on the reading. The faces outrank the AI Metering Region. A region you drew by hand or the recognized window still wins.
+*   **Face Weight**: the share of the reading the faces hold; the region keeps the rest. At 100 the frame prints as it does when you draw the region on the face by hand.
 
 The analysis reports what it finds. It changes the print only when the AI Metering Region is on.
 

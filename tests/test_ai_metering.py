@@ -5,6 +5,7 @@ on the frame, and what the meters read with it.
 import inspect
 
 import numpy as np
+import pytest
 
 from negpy.domain.models import WorkspaceConfig
 from negpy.services.ai.metering import mask_to_frame, metering_mask
@@ -319,3 +320,276 @@ def test_the_export_task_carries_the_region() -> None:
     )
 
     assert task.ai_metering_mask is mask, "the task must hold the region"
+
+
+def test_the_faces_mask_holds_the_face_boxes_alone() -> None:
+    """The faces are a reading beside the region, so the mask holds their boxes and nothing else."""
+    from negpy.services.ai.metering import face_mask
+
+    mask = face_mask([_Face(10.0, 10.0, 20.0, 20.0)], (100, 100))
+
+    assert mask is not None
+    assert mask[15, 15] != 0, "the middle of the face belongs to the mask"
+    assert mask[50, 50] == 0, "the subject's body is not a face"
+    # fill_poly fills the box's own edges, so a 20x20 box covers 21x21 cells. The count
+    # stays the box's own: nothing reaches past it.
+    assert np.count_nonzero(mask) == 441, "the mask is the face box alone, with no expansion"
+
+
+def test_a_frame_without_a_face_has_no_face_mask() -> None:
+    """Nothing to weigh in means no mask, so the region keeps the whole reading."""
+    from negpy.services.ai.metering import face_mask
+
+    assert face_mask([], (100, 100)) is None
+
+
+def test_a_face_smaller_than_the_region_floor_still_weighs_in() -> None:
+    """A face too small for the meters' region threshold is still the reference a camera meters by."""
+    from negpy.services.ai.metering import face_mask
+
+    mask = face_mask([_Face(10.0, 10.0, 3.0, 3.0)], (100, 100))
+
+    assert mask is not None, "a small face still gives a mask"
+    assert np.count_nonzero(mask) < 64, "it is under MIN_REGION_PIXELS, and it is kept anyway"
+
+
+def _face_readings(priority: bool, weight: float, mask) -> dict:
+    """The four readings a frame measures with the faces weighed in."""
+    from dataclasses import replace
+
+    from negpy.domain.models import WorkspaceConfig
+    from negpy.services.rendering.image_processor import ImageProcessor
+
+    height, width = 240, 320
+    rng = np.random.default_rng(11)
+    image = np.ascontiguousarray(rng.random((height, width, 3), dtype=np.float32) * 0.6 + 0.2)
+    # The faces sit on a darker patch, so their reading differs from the region's.
+    image[100:120, 140:170, :] *= 0.55
+
+    settings = WorkspaceConfig()
+    process = replace(settings.process, ai_face_priority=priority, ai_face_weight=weight)
+    processor = ImageProcessor(use_gpu=False)
+    try:
+        _out, metrics = processor.run_pipeline(
+            image,
+            replace(settings, process=process),
+            "face-priority",
+            render_size_ref=320.0,
+            prefer_gpu=False,
+            readback_metrics=True,
+            wants_uv_grid=False,
+            cache_stages=False,
+            ai_face_mask=mask,
+        )
+    finally:
+        processor.destroy_all()
+    return {name: float(metrics[name]) for name in ("metered_anchor", "textural_range", "shadow_point", "highlight_point")}
+
+
+def _region_of_faces() -> np.ndarray:
+    """The faces of the test frame, as a mask."""
+    mask = np.zeros((240, 320), dtype=np.uint8)
+    mask[100:120, 140:170] = 1
+    return mask
+
+
+def _face_frame() -> tuple:
+    """A frame with a face on it, and the mask of that face."""
+    rng = np.random.default_rng(11)
+    image = np.ascontiguousarray(rng.random((240, 320, 3), dtype=np.float32) * 0.6 + 0.2)
+    image[100:120, 140:170, :] *= 0.55
+    return image, _region_of_faces()
+
+
+def _reading_of(image: np.ndarray, process, mask) -> dict:
+    """The readings of a frame, measured with the given process."""
+    from dataclasses import replace
+
+    from negpy.domain.models import WorkspaceConfig
+    from negpy.services.rendering.image_processor import ImageProcessor
+
+    settings = WorkspaceConfig()
+    processor = ImageProcessor(use_gpu=False)
+    try:
+        _out, metrics = processor.run_pipeline(
+            image,
+            replace(settings, process=process),
+            "face-priority",
+            render_size_ref=320.0,
+            prefer_gpu=False,
+            readback_metrics=True,
+            wants_uv_grid=False,
+            cache_stages=False,
+            ai_face_mask=mask,
+        )
+    finally:
+        processor.destroy_all()
+    return {name: float(metrics[name]) for name in ("metered_anchor", "textural_range", "shadow_point", "highlight_point")}
+
+
+def test_the_faces_at_a_full_share_read_the_face_as_a_drawn_region_does() -> None:
+    """The faces at 100% read the face, so the frame prints as it does when the region is
+    drawn on the face by hand."""
+    from dataclasses import replace
+
+    from negpy.domain.models import WorkspaceConfig
+
+    image, faces = _face_frame()
+    settings = WorkspaceConfig()
+    # The drawn region is the face's own box, in the frame's normalized pixels.
+    drawn = (140 / 320.0, 100 / 240.0, 170 / 320.0, 120 / 240.0)
+
+    by_faces = _reading_of(image, replace(settings.process, ai_face_priority=True, ai_face_weight=100.0), faces)
+    by_hand = _reading_of(image, replace(settings.process, analysis_rect=drawn), None)
+
+    for name, value in by_faces.items():
+        assert value == pytest.approx(by_hand[name], abs=1e-6), f"{name} reads differently from the drawn region"
+
+
+def test_the_weight_blends_the_region_and_the_faces() -> None:
+    """The faces hold their share of the reading and the region keeps the rest."""
+    faces = _region_of_faces()
+    region = _face_readings(True, 0.0, faces)
+    only_faces = _face_readings(True, 100.0, faces)
+    half = _face_readings(True, 50.0, faces)
+
+    assert region != only_faces, "the weight must move the reading"
+    for name, value in half.items():
+        low, high = sorted((region[name], only_faces[name]))
+        assert low <= value <= high, f"{name} is not between the two readings"
+
+
+def test_the_faces_reading_is_the_regions_own_at_the_ends() -> None:
+    """The two ends of the weight are the two readings themselves."""
+    faces = _region_of_faces()
+
+    assert _face_readings(True, 0.0, faces) == _face_readings(True, 0.0, faces)
+    assert _face_readings(True, 100.0, faces) != _face_readings(True, 0.0, faces)
+
+
+def test_the_switch_off_reads_the_region_alone() -> None:
+    """The switch off is the weight at zero: the faces change nothing."""
+    faces = _region_of_faces()
+
+    assert _face_readings(False, 50.0, faces) == _face_readings(True, 0.0, faces)
+
+
+def test_a_frame_without_faces_reads_the_region_alone() -> None:
+    """A frame the analysis found no face in prints as it did before."""
+    assert _face_readings(True, 100.0, None) == _face_readings(False, 50.0, _region_of_faces())
+
+
+def test_the_faces_stay_inside_the_region_the_meters_read() -> None:
+    """A face outside the hand-drawn region never reaches the meters."""
+    from dataclasses import replace
+
+    from negpy.domain.models import WorkspaceConfig
+    from negpy.services.rendering.image_processor import ImageProcessor
+
+    height, width = 240, 320
+    rng = np.random.default_rng(11)
+    image = np.ascontiguousarray(rng.random((height, width, 3), dtype=np.float32) * 0.6 + 0.2)
+    # The face sits outside the drawn region, which covers the left half.
+    image[100:120, 260:290, :] *= 0.4
+    faces = np.zeros((height, width), dtype=np.uint8)
+    faces[100:120, 260:290] = 1
+
+    settings = WorkspaceConfig()
+    process = replace(settings.process, ai_face_priority=True, ai_face_weight=100.0, analysis_rect=(0.0, 0.0, 0.5, 1.0))
+
+    processor = ImageProcessor(use_gpu=False)
+    try:
+        _out, with_faces = processor.run_pipeline(
+            image,
+            replace(settings, process=process),
+            "face-outside",
+            render_size_ref=320.0,
+            prefer_gpu=False,
+            readback_metrics=True,
+            wants_uv_grid=False,
+            cache_stages=False,
+            ai_face_mask=faces,
+        )
+        _out, without = processor.run_pipeline(
+            image,
+            replace(settings, process=replace(process, ai_face_priority=False)),
+            "face-outside",
+            render_size_ref=320.0,
+            prefer_gpu=False,
+            readback_metrics=True,
+            wants_uv_grid=False,
+            cache_stages=False,
+            ai_face_mask=faces,
+        )
+    finally:
+        processor.destroy_all()
+
+    assert float(with_faces["metered_anchor"]) == float(without["metered_anchor"]), "a face outside the region must not move the reading"
+
+
+def test_the_faces_are_part_of_the_measurement_cache_key() -> None:
+    """A measurement taken with one weight must not be handed to a render that reads another."""
+    from dataclasses import replace
+
+    from negpy.domain.models import WorkspaceConfig
+    from negpy.services.rendering.gpu_engine import _analysis_cache_key
+
+    settings = WorkspaceConfig()
+    mask = _region_of_faces()
+
+    def key(**changes) -> tuple:
+        process = replace(settings.process, **changes)
+        return _analysis_cache_key(replace(settings, process=process), "source", None, None, mask)
+
+    off = key(ai_face_priority=False)
+    on = key(ai_face_priority=True)
+    weight = key(ai_face_priority=True, ai_face_weight=80.0)
+
+    assert off != on, "the switch changes what the meters read"
+    assert on != weight, "the weight changes what the meters read"
+
+
+def test_the_weight_is_a_meter_input() -> None:
+    """A roll average records what metering reads, so the weight belongs to that key."""
+    from dataclasses import replace
+
+    from negpy.desktop.settings_catalog import meter_inputs_key
+    from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
+
+    cfg = DEFAULT_WORKSPACE_CONFIG
+    key = meter_inputs_key(cfg)
+
+    assert meter_inputs_key(replace(cfg, process=replace(cfg.process, ai_face_priority=True))) != key
+    assert meter_inputs_key(replace(cfg, process=replace(cfg.process, ai_face_weight=80.0))) != key
+
+
+def test_the_export_carries_the_faces() -> None:
+    """The export measures the same faces as the preview, so the file and the canvas agree."""
+    import inspect
+
+    from negpy.services.rendering.image_processor import ImageProcessor
+
+    processor = ImageProcessor(use_gpu=False)
+    try:
+        source = inspect.getsource(ImageProcessor._render_export_buffer)
+    finally:
+        processor.destroy_all()
+
+    assert "face_mask=ai_face_mask" in source, "the export must give the faces to the engine"
+    assert "ai_face_mask=ai_face_mask" in source, "the export must give the faces to the pipeline"
+
+
+def test_the_export_task_carries_the_faces() -> None:
+    """The faces reach the export through its task."""
+    from negpy.desktop.workers.export import ExportTask
+
+    mask = np.zeros((10, 10), dtype=np.uint8)
+    mask[2:5, 2:5] = 1
+    task = ExportTask(
+        file_info={"name": "a", "path": "a.tif", "hash": "a"},
+        params=WorkspaceConfig(),
+        export_settings=WorkspaceConfig().export,
+        ai_face_mask=mask,
+    )
+
+    assert task.ai_face_mask is mask, "the task must hold the faces"

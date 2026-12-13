@@ -154,18 +154,20 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
 **Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:ai src:7989cfed -->
+<!-- panel:ai src:79acdaa4 -->
 ## KI-gjenkjenning: hva som er i bildet
 
 Datamaskinen ser på bildet og sier hva den finner.
 
-- **KI-gjenkjenning**: gjenkjenner bildet på arbeidsflaten nå. Det leses slik det vises, så svaret stemmer med utskriften. Bryteren hører til dette bildet, så den beholder sitt eget svar.
-- **Vis eller skjul konturene** (øyet): viser eller skjuler konturene på arbeidsflaten. Analysen beholder svaret, så det koster ingen ny analyse å vise dem igjen.
-- **Motiv**: objektet analysen fant i bildet, med konturen tegnet på arbeidsflaten. Mennesker kommer først. Uten en person velger datamaskinen objektet som dekker mest av bildet, ligger nær midten og er tydeligst. Himmel, bakke og vann teller aldri.
-- **Ansikt**: hvert ansikt analysen fant, med en ramme tegnet på arbeidsflaten. Tallet viser hvor sikker modellen er, og ordene sier hvilken vei ansiktet vender. Rammen ligger tett på selve ansiktet, så den er et bedre målereferanse enn konturen.
-- **Scene**: hva slags bilde, for eksempel landskap, portrett eller gate. Analysen trenger CLIP-modellen, som Innstillinger-panelet laster ned for søk etter mening.
-- **KI-målingsområde**: måler området rundt motivet i stedet for hele bildet. Området inneholder ansiktene og motivet analysen fant. Det rekker aldri forbi området du tegnet eller det gjenkjente målevinduet.
+- **KI-gjenkjenning**: gjenkjenner bildet på arbeidsflaten nå. Bryteren hører til dette bildet.
+- **Vis eller skjul konturene** (øyet): viser eller skjuler konturene på arbeidsflaten. Analysen beholder svaret.
+- **Motiv**: objektet analysen fant i bildet, med konturen tegnet på arbeidsflaten. Mennesker kommer først. Uten en person velger datamaskinen det største, tydeligste objektet nær midten. Himmel, bakke og vann teller aldri.
+- **Ansikt**: hvert ansikt analysen fant, med en ramme tegnet på arbeidsflaten. Tallet viser hvor sikker modellen er.
+- **Scene**: hva slags bilde, for eksempel landskap, portrett eller gate. Analysen trenger CLIP-modellen, som Innstillinger-panelet laster ned.
+- **KI-målingsområde**: måler området rundt motivet i stedet for hele bildet. Det rekker aldri forbi området du tegnet eller det gjenkjente målevinduet.
 - **Utbredelse av målingsområde** (fold): hvor langt målingsområdet strekker seg ut fra motivet, som andel av bildets korte side. Ved 0 inneholder området bare motivet.
+- **Ansiktsprioritet**: lar ansiktene telle med i målingen. Ansiktene går foran KI-målingsområdet. Et område du har tegnet selv eller det gjenkjente målevinduet går fortsatt foran.
+- **Ansiktsvekt**: andelen av målingen ansiktene holder; området beholder resten. På 100 skriver bildet ut som om du hadde tegnet området på ansiktet selv.
 
 Analysen melder hva den finner. Den endrer utskriften bare når KI-målingsområdet er på.
 

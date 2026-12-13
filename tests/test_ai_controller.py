@@ -988,6 +988,24 @@ def test_turning_the_switch_off_stops_the_roll_run() -> None:
         _stop(controller)
 
 
+def test_the_recognition_switch_comes_back_with_the_frame_it_left() -> None:
+    """Switching the recognition off drops the answer, so switching it on reads the
+    frame again. The album's own run reads the frame in the background, so waiting for
+    it would leave the canvas without outlines until it reaches this frame."""
+    controller = _controller()
+    try:
+        controller.state.current_file_hash = "frame-1"
+        # The album recognizes every frame of it, so the album's run is on.
+        controller.state.ai_recognition_enabled = True
+
+        with patch.object(controller, "analyze_frame") as recognize:
+            controller.set_frame_ai_recognition(True)
+
+        recognize.assert_called_once()
+    finally:
+        _stop(controller)
+
+
 def test_the_switch_keeps_the_analysis_when_it_goes_off() -> None:
     """Turning the switch off drops the frame's own answer, so nothing keeps reading
     a picture the frame no longer asks for."""
@@ -1684,3 +1702,39 @@ def test_the_outlines_wait_for_their_own_frame_s_pixels(qapp) -> None:
         overlay._draw_ai_subjects(_Painter())
 
     assert drawn, "the outlines were not drawn over their own frame's pixels"
+
+
+def test_the_face_boxes_take_the_chosen_edge_while_the_faces_weigh_in(qapp) -> None:
+    """The box marks a face the meters weigh in on, so it carries the chosen-item edge."""
+    from negpy.desktop.session import AppState
+    from negpy.desktop.view.styles.theme import THEME
+
+    state = AppState()
+    state.current_file_hash = "b"
+    state.last_metrics["source_hash"] = "b"
+    state.ai_outlines_visible = True
+    analysis = MagicMock()
+    analysis.objects = []
+    analysis.faces = [MagicMock(frame_size=(100, 100), bounds=(10.0, 10.0, 20.0, 20.0), confidence=0.8)]
+    state.ai_analysis = analysis
+    overlay = _overlay_over(state)
+
+    class _Painter:
+        def __getattr__(self, name: str):
+            return lambda *args, **kwargs: None
+
+    import negpy.desktop.view.canvas.overlay as overlay_module
+
+    calls = []
+
+    def _record(*args, **kwargs):
+        calls.append(kwargs)
+
+    with patch.object(overlay_module, "draw_faces", _record):
+        state.config = replace(state.config, process=replace(state.config.process, ai_face_priority=False))
+        overlay._draw_ai_subjects(_Painter())
+        state.config = replace(state.config, process=replace(state.config.process, ai_face_priority=True))
+        overlay._draw_ai_subjects(_Painter())
+
+    assert [call.get("metered") for call in calls] == [False, True], "the box ignores the switch that weighs the faces in"
+    assert THEME.border_checked != THEME.mark_photo, "the metered box would read as any other face"

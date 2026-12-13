@@ -263,6 +263,13 @@ class CreateAlbumDialog(QDialog):
             tr("Measure the area around the subject the AI found, instead of the whole picture."),
         )
         info.addWidget(self.ai_metering_toggle)
+        self.ai_face_toggle = labeled_toggle(
+            "fa5s.user",
+            tr("Face Priority"),
+            False,
+            tr("Let the faces the AI found weigh in on the reading, for every frame of the album."),
+        )
+        info.addWidget(self.ai_face_toggle)
         self.ai_recognition_toggle.toggled.connect(self._sync_ai_metering)
         self.ai_metering_toggle.toggled.connect(self._remember_ai_metering)
         self._ai_metering_wanted = True
@@ -390,6 +397,7 @@ class CreateAlbumDialog(QDialog):
         self._syncing_ai_metering = True
         self.ai_metering_toggle.setEnabled(recognized)
         self.ai_metering_toggle.setChecked(recognized and self._ai_metering_wanted)
+        self.ai_face_toggle.setEnabled(recognized)
         self._syncing_ai_metering = False
 
     def _remember_ai_metering(self, checked: bool) -> None:
@@ -533,6 +541,10 @@ class CreateAlbumDialog(QDialog):
     def ai_metering_enabled(self) -> bool:
         """Whether the album measures around the subject the AI found."""
         return self.ai_metering_toggle.isChecked()
+
+    def ai_face_priority_enabled(self) -> bool:
+        """Whether the album lets the faces weigh in on the reading."""
+        return self.ai_face_toggle.isChecked()
 
     def files(self) -> list[str]:
         """The picked scans of the album."""

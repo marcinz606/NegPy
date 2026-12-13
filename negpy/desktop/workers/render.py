@@ -144,6 +144,9 @@ class RenderTask:
     # The metering region the AI analysis found, as a mask over the picture the meters
     # read. None leaves the meters on the region they read without it.
     ai_metering_mask: Optional[np.ndarray] = None
+    # The faces the AI analysis found, as a mask over the same picture. None leaves the
+    # meters on the region alone.
+    ai_face_mask: Optional[np.ndarray] = None
 
 
 @dataclass(frozen=True)
@@ -485,6 +488,7 @@ class RenderWorker(QObject):
                         source_orientation=task.source_orientation,
                         film_base=task.film_base,
                         ai_metering_mask=task.ai_metering_mask,
+                        ai_face_mask=task.ai_face_mask,
                     )
 
                 # CPU renders have no in-shader histogram; bin the float output here.

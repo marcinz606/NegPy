@@ -201,6 +201,49 @@ def test_a_blank_frame_has_no_faces() -> None:
     assert not result.faces
 
 
+def test_the_faces_are_read_in_the_turn_that_shows_them() -> None:
+    """The face model reads every turn, not only the segmentation's own.
+
+    The segmentation picks the turn whose detections carry the most confidence, and
+    a turned picture can score higher on a subject it reads as something else. A face
+    that is plain in another turn is then missed, so the model reads all four and the
+    turn it is surest of wins.
+    """
+    from unittest.mock import patch
+
+    from negpy.services.ai.analysis import _faces, _rotate_clockwise
+    from negpy.services.ai.models import face_model_ready
+
+    if not face_model_ready():
+        pytest.skip("the face model is not on disk")
+
+    image = _fixture_image()
+    turns_read = []
+
+    def _detect(rotated, model, library, threshold):
+        turns_read.append(rotated)
+        return []
+
+    with patch("negpy_core.detect_faces", _detect):
+        _faces(image, 0)
+
+    assert len(turns_read) == 4, "the model reads every turn"
+    wanted = np.ascontiguousarray(_rotate_clockwise(np.asarray(image, dtype=np.float32), 2))
+    assert any(np.array_equal(seen, wanted) for seen in turns_read), "the picture is read in every turn"
+
+    # A face the model finds in one turn only must still be found.
+    def _detect_one(rotated, model, library, threshold):
+        if np.array_equal(rotated, wanted):
+            return [{"confidence": 0.8, "bounds": (1.0, 2.0, 3.0, 4.0), "facing": "front", "frame_size": (10, 10), "keypoints": []}]
+        return []
+
+    with patch("negpy_core.detect_faces", _detect_one):
+        found = _faces(image, 0)
+
+    assert len(found) == 1, "a face in another turn is still found"
+    assert found[0].confidence == 0.8
+
+
 def test_a_face_turns_back_into_the_pictures_own_orientation() -> None:
     """A face found in a turned picture comes back in that picture's pixels."""
     from negpy.services.ai.face import DetectedFace, FaceKeypoint, turn_back

@@ -146,11 +146,15 @@ def _segment(image: np.ndarray) -> tuple:
 
 
 def _faces(image: np.ndarray, turns: int) -> List[DetectedFace]:
-    """The faces of a picture, read in the quarter turn the segmentation chose.
+    """The faces of a picture, read in the quarter turn that shows them best.
 
     The face model reads an upright face far better than the same face turned a
-    quarter, so it runs on the picture already turned to the winning orientation
-    and its boxes are turned back from there.
+    quarter, so it runs on the turned picture and its boxes are turned back from
+    there. The segmentation's own turn is not the one that shows a face best: it
+    picks the turn whose detections carry the most confidence, and a turned picture
+    can score higher on a subject it reads as something else. So every turn is read
+    and the one whose face the model is surest of wins, with `turns` breaking a tie
+    in favour of the segmentation's answer.
     """
     import negpy_core
 
@@ -162,12 +166,23 @@ def _faces(image: np.ndarray, turns: int) -> List[DetectedFace]:
         raise AnalysisUnavailable(REASON_MODEL_MISSING)
     pixels = np.ascontiguousarray(np.asarray(image, dtype=np.float32))
     height, width = pixels.shape[:2]
-    rotated = _rotate_clockwise(pixels, turns)
-    try:
-        detections = negpy_core.detect_faces(rotated, model, library, CONFIDENCE_THRESHOLD)
-    except RuntimeError as error:
-        raise AnalysisUnavailable(REASON_MODEL_MISSING) from error
-    return faces_turn_back(faces_from_detections(detections), turns, width, height)
+    best: List[DetectedFace] = []
+    best_score = -1.0
+    for turn in (turns, (turns + 1) % 4, (turns + 2) % 4, (turns + 3) % 4):
+        rotated = _rotate_clockwise(pixels, turn)
+        try:
+            detections = negpy_core.detect_faces(rotated, model, library, CONFIDENCE_THRESHOLD)
+        except RuntimeError as error:
+            raise AnalysisUnavailable(REASON_MODEL_MISSING) from error
+        if not detections:
+            continue
+        # The surest face decides the turn: a picture with a face in it outranks one
+        # the model is unsure about, whatever else it holds.
+        score = max(float(found["confidence"]) for found in detections)
+        if score > best_score:
+            best_score = score
+            best = faces_turn_back(faces_from_detections(detections), turn, width, height)
+    return best
 
 
 def _rotate_clockwise(image: np.ndarray, turns: int) -> np.ndarray:
