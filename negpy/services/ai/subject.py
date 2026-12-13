@@ -14,6 +14,9 @@ Three rules decide:
 3. a detection needs a minimum confidence and a minimum area, so a confident cup
    does not pull the metering onto itself.
 
+The area rule does not apply to the only person in a frame: a person alone in a
+wide shot is what the photographer came for, so its size does not decide.
+
 Without a person the object that scores highest becomes the subject. The score
 weighs how much of the frame it covers, how sure the model is and how near the
 center of the frame it sits, because that is where the subject of a picture
@@ -150,13 +153,19 @@ def select_subject(objects: Sequence[DetectedObject]) -> Optional[List[DetectedO
 
     `None` when the frame has no subject (a landscape, say): the caller then
     meters the whole frame rather than passing the background off as the subject.
+
+    The only person in a frame is its subject whatever its size. In a crowd every
+    person has to pass the area rule, so a small figure at the back stays out.
     """
+    people = [obj for obj in objects if obj.class_name == "person" and obj.confidence >= MIN_CONFIDENCE]
+    if len(people) == 1:
+        return people
+    people = [obj for obj in people if obj.coverage >= MIN_COVERAGE]
+    if people:
+        return people
     candidates = [obj for obj in objects if obj.is_subject]
     if not candidates:
         return None
-    people = [obj for obj in candidates if obj.class_name == "person"]
-    if people:
-        return people
     # Without a person the best-scoring candidate wins. The background is out, so
     # this cannot pick the sky or the ground.
     best = max(candidates, key=lambda obj: obj.score)

@@ -99,11 +99,29 @@ def test_a_person_wins_over_a_bigger_object() -> None:
     assert [obj.class_name for obj in subject] == ["person"]
 
 
-def test_a_person_too_small_to_measure_leaves_another_object_as_the_subject() -> None:
-    """A person far in the background does not carry the exposure of the frame."""
+def test_the_only_person_is_the_subject_however_small() -> None:
+    """A person alone in a wide shot is what the photographer came for, so its size
+    does not keep it out."""
+    subject = select_subject([_object("person", 0.6, 0.01), _object("teddy bear", 0.9, 0.2)])
+    assert subject is not None
+    assert [obj.class_name for obj in subject] == ["person"]
+
+
+def test_a_person_too_small_to_measure_leaves_the_other_person_as_the_subject() -> None:
+    """A person far in the background of a group does not carry the exposure of the frame."""
     small_person = _object("person", 0.6, 0.01, bounds=(45.0, 45.0, 5.0, 5.0))
+    other_person = _object("person", 0.9, 0.2, bounds=(45.0, 45.0, 10.0, 10.0))
+    subject = select_subject([small_person, other_person])
+    assert subject is not None
+    assert [obj.coverage for obj in subject] == [0.2]
+
+
+def test_a_crowd_of_small_people_leaves_another_object_as_the_subject() -> None:
+    """Every person of a group has to pass the area rule, so two small ones stay out."""
+    small_person = _object("person", 0.6, 0.01, bounds=(45.0, 45.0, 5.0, 5.0))
+    other_small_person = _object("person", 0.9, 0.02, bounds=(50.0, 50.0, 5.0, 5.0))
     teddy = _object("teddy bear", 0.9, 0.2, bounds=(45.0, 45.0, 10.0, 10.0))
-    subject = select_subject([small_person, teddy])
+    subject = select_subject([small_person, other_small_person, teddy])
     assert subject is not None
     assert [obj.class_name for obj in subject] == ["teddy bear"]
 
