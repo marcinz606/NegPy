@@ -770,11 +770,12 @@ class TestFlipRouting(unittest.TestCase):
                 for t in (pool_tex, cloned_tex, next_tex):
                     t.width, t.height, t.view = 64, 64, object()
                 cloned_tex.destroy = MagicMock()
-                pool_tex.clone_gpu = MagicMock(return_value=cloned_tex)
-                canvas._last_buffer = pool_tex
-                canvas.rotate_display(1)
-                canvas.flip_display(True)
-                pool_tex.clone_gpu.assert_called_once()
+                # autospec, so the test fails if GPUTexture loses clone_gpu and the detach silently does nothing.
+                with patch.object(GPUTexture, "clone_gpu", autospec=True, return_value=cloned_tex) as clone_gpu:
+                    canvas._last_buffer = pool_tex
+                    canvas.rotate_display(1)
+                    canvas.flip_display(True)
+                clone_gpu.assert_called_once_with(pool_tex)
                 self.assertIs(canvas._last_buffer, cloned_tex)
                 canvas.update_buffer(next_tex, "sRGB")
                 cloned_tex.destroy.assert_called_once()
