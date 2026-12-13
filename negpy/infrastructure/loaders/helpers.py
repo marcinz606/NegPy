@@ -15,6 +15,7 @@ from negpy.domain.models import ColorSpace
 from negpy.features.process.capture_color import is_source_profile
 from negpy.features.process.models import DemosaicMode
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
+from negpy.infrastructure.loaders.xtrans import xtrans_third
 from negpy.kernel.image.logic import apply_exif_orientation, ensure_rgb, uint16_to_float32
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
@@ -797,6 +798,27 @@ def is_xtrans(raw: Any) -> bool:
         return raw.raw_pattern.shape[0] == 6
     except (AttributeError, ValueError):
         return False
+
+
+def fast_postprocess(raw: Any, **kwargs: Any) -> np.ndarray:
+    """`raw.postprocess(**kwargs)` at a reduced size, for a decode that needs no fine detail: a
+    Bayer CFA bins 2x2 (`half_size`) and X-Trans bins 3x3 (`xtrans_third`), both with no demosaic.
+
+    half_size aliases the X-Trans CFA into a channel-ratio cast, and bounds metered on it carry that
+    cast into the export. Highlight reconstruction runs only in libraw, so there X-Trans decodes at full
+    size, with PPG: libraw's spelling of 1-pass Markesteijn, which tracks the 3-pass render at half its cost.
+    The caller asks for a linear, sensor-native decode (`gamma=(1, 1)`, `ColorSpace.raw`) in 16 bits.
+    """
+    if isinstance(raw, NonStandardFileWrapper):
+        return raw.postprocess(**kwargs)
+    if not is_xtrans(raw):
+        return raw.postprocess(**kwargs, half_size=True)
+    if not kwargs.get("highlight_mode"):
+        wb = raw.camera_whitebalance if kwargs.get("use_camera_wb") else kwargs.get("user_wb")
+        binned = xtrans_third(raw, wb, kwargs.get("user_sat"))
+        if binned is not None:
+            return binned
+    return raw.postprocess(**{**kwargs, "demosaic_algorithm": rawpy.DemosaicAlgorithm.PPG})
 
 
 def camera_xyz_matrix(raw: Any) -> Optional[Sequence]:
