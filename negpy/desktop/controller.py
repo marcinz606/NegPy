@@ -63,6 +63,7 @@ from negpy.desktop.workers.render import (
     PickBetterTask,
     PreviewLoadTask,
     PreviewLoadState,
+    _task_decode_sig,
     PreviewLoadWorker,
     RenderTask,
     RenderWorker,
@@ -1005,7 +1006,9 @@ class AppController(QObject):
         self._prefetch_in_flight_generation: Optional[int] = None
         self._prefetch_in_flight_count: int = 0
         self._prefetch_active_generations: dict[int, int] = {}
-        self._prefetch_max_slots: int = max(1, APP_CONFIG.max_workers // 2)
+        self._prefetch_heavy_in_flight: list[tuple[int, str]] = []
+        self._prefetch_paths_in_flight: set[str] = set()
+        self._prefetch_max_slots: int = min(2, max(1, APP_CONFIG.max_workers // 4))
         self._thumbnail_queue_active = False
         self._thumbnails_paused_for_foreground = False
 
@@ -3371,35 +3374,37 @@ class AppController(QObject):
                 # half 0: cropped to the rect, still whole. The render worker splits it, so
                 # both halves come off one decode.
                 half_info = self._half_slice_for_diptych(dip[0])
-        self.preview_load_requested.emit(
-            PreviewLoadTask(
-                file_path=file_path,
-                workspace_color_space=self.state.workspace_color_space,
-                use_camera_wb=not effective_linear_raw(self.state.config.process),
-                generation=self._prefetch_gen,
-                positive_decode=positive_decode(self.state.config.process),
-                highlight_mode=effective_highlight_reconstruction(self.state.config.process),
-                bake_camera_wb=highlight_reconstruction_bakes_wb(self.state.config.process),
-                full_resolution=self.state.hq_preview,
-                # The half suffix distinguishes the two halves' preview caches now
-                # that the slice happens pre-downsample (each half is its own buffer).
-                file_hash=self._file_hash_for_path(file_path),
-                # A reload or memo hit keeps the rendered frame until its replacement is ready.
-                use_splash=memo is None and not keep_preview,
-                detect_mode=pending_import is not None and pending_import.detect_mode,
-                detect_source=self.state.config.process.source_color is None,
-                # Whole, not flattened: the worker gates on the same predicates the decode
-                # paths use, so a disabled section needs no blanking here.
-                rgbscan=rgbscan,
-                stitch=stitch,
-                hdr=hdr,
-                flatfield_profile_id=flatfield.profile_id if (stitch.stitch_enabled and flatfield.apply) else "",
-                half_slice=half_info,
-                demosaic=self.state.config.process.demosaic_preview,
-                lens_corrections=metadata_lens_corrections(self.state.config),
-                lens_flatfield=self.state.config.flatfield,
-            )
+        fg_task = PreviewLoadTask(
+            file_path=file_path,
+            workspace_color_space=self.state.workspace_color_space,
+            use_camera_wb=not effective_linear_raw(self.state.config.process),
+            generation=self._prefetch_gen,
+            positive_decode=positive_decode(self.state.config.process),
+            highlight_mode=effective_highlight_reconstruction(self.state.config.process),
+            bake_camera_wb=highlight_reconstruction_bakes_wb(self.state.config.process),
+            full_resolution=self.state.hq_preview,
+            # The half suffix distinguishes the two halves' preview caches now
+            # that the slice happens pre-downsample (each half is its own buffer).
+            file_hash=self._file_hash_for_path(file_path),
+            # A reload or memo hit keeps the rendered frame until its replacement is ready.
+            use_splash=memo is None and not keep_preview,
+            detect_mode=pending_import is not None and pending_import.detect_mode,
+            detect_source=self.state.config.process.source_color is None,
+            # Whole, not flattened: the worker gates on the same predicates the decode
+            # paths use, so a disabled section needs no blanking here.
+            rgbscan=rgbscan,
+            stitch=stitch,
+            hdr=hdr,
+            flatfield_profile_id=flatfield.profile_id if (stitch.stitch_enabled and flatfield.apply) else "",
+            half_slice=half_info,
+            demosaic=self.state.config.process.demosaic_preview,
+            lens_corrections=metadata_lens_corrections(self.state.config),
+            lens_flatfield=self.state.config.flatfield,
         )
+        set_sig = getattr(self.preview_load_state, "set_foreground_sig", None)
+        if callable(set_sig):
+            set_sig(self._prefetch_gen, _task_decode_sig(fg_task))
+        self.preview_load_requested.emit(fg_task)
 
     def _is_stale_preview(self, generation: Optional[int]) -> bool:
         """A decode requested before the latest load_file. Both halves of a scan share a
@@ -3581,16 +3586,23 @@ class AppController(QObject):
         file_hash = asset.get("hash")
         if not file_hash:
             return None
-        saved = self.session.repo.load_file_settings(file_hash)
         try:
             integrated_gpu = bool(self.state.gpu_enabled and GPUDevice.get().is_integrated)
         except Exception:
             integrated_gpu = False
         half_slice = None if is_composite(asset) else self._half_slice_for_asset(asset["path"], file_hash)
-        config = self.session.config_for_asset(asset) if (half_slice is None or is_composite(asset)) else None
-        effective_cfg = saved if isinstance(saved, WorkspaceConfig) else (config if isinstance(config, WorkspaceConfig) else None)
+        if half_slice is None and not is_composite(asset) and hasattr(self, "_diptych_task"):
+            dip_info, dip_pair = self._diptych_task(asset)
+            if dip_pair is not None:
+                half_slice = self._half_slice_for_diptych(dip_info)
+        config = self.session.config_for_asset(asset)
+        if isinstance(config, WorkspaceConfig):
+            effective_cfg: Optional[WorkspaceConfig] = config
+        else:
+            saved = self.session.repo.load_file_settings(file_hash)
+            effective_cfg = saved if isinstance(saved, WorkspaceConfig) else None
         linear_raw = effective_linear_raw(effective_cfg.process) if effective_cfg is not None else False
-        rgbscan = config.rgbscan if isinstance(config, WorkspaceConfig) else WorkspaceConfig().rgbscan
+        rgbscan = effective_cfg.rgbscan if effective_cfg is not None else WorkspaceConfig().rgbscan
         # The render reads the base only for a whole negative frame on a roll with no picked base.
         base_settings = None
         if half_slice is None and isinstance(config, WorkspaceConfig):
@@ -3687,18 +3699,49 @@ class AppController(QObject):
             if in_flight == 0:
                 AppController._resume_background_thumbnails(self)
             return
+        from negpy.features.rgbscan.models import is_rgb_triplet
+
+        heavy_list = getattr(self, "_prefetch_heavy_in_flight", None)
+        paths_in_flight = getattr(self, "_prefetch_paths_in_flight", None)
         while self._neighbor_prefetch_queue and in_flight < max_slots:
-            task = self._neighbor_prefetch_queue.pop(0)
+            if isinstance(heavy_list, list) and heavy_list:
+                break
+            pick_idx = 0
+            if isinstance(paths_in_flight, set) and paths_in_flight:
+                found_idx = next(
+                    (idx for idx, cand in enumerate(self._neighbor_prefetch_queue) if cand.file_path not in paths_in_flight),
+                    None,
+                )
+                if found_idx is None:
+                    break
+                pick_idx = found_idx
+            nxt_task = self._neighbor_prefetch_queue[pick_idx]
+            heavy = bool(nxt_task.full_resolution or is_rgb_triplet(nxt_task.rgbscan))
+            if heavy and in_flight > 0:
+                break
+            task = self._neighbor_prefetch_queue.pop(pick_idx)
             in_flight += 1
             self._prefetch_in_flight_count = in_flight
             if isinstance(active_gens, dict):
                 active_gens[task.generation] = active_gens.get(task.generation, 0) + 1
+            if isinstance(paths_in_flight, set) and task.file_path:
+                paths_in_flight.add(task.file_path)
+            if heavy and isinstance(heavy_list, list):
+                heavy_list.append((task.generation, task.file_path))
             if isinstance(wave_tasks, list) and task.generation == getattr(self, "_prefetch_gen", None):
                 wave_tasks.append((task, AppController._is_neighbor_task_warm(self, task)))
             self._prefetch_in_flight_generation = task.generation
             self.prefetch_load_requested.emit(task)
+            if heavy:
+                break
 
     def _on_neighbor_prefetch_finished(self, generation: int, _file_path: str) -> None:
+        heavy_list = getattr(self, "_prefetch_heavy_in_flight", None)
+        if isinstance(heavy_list, list) and (generation, _file_path) in heavy_list:
+            heavy_list.remove((generation, _file_path))
+        paths_in_flight = getattr(self, "_prefetch_paths_in_flight", None)
+        if isinstance(paths_in_flight, set) and _file_path:
+            paths_in_flight.discard(_file_path)
         active_gens = getattr(self, "_prefetch_active_generations", None)
         if isinstance(active_gens, dict) and generation in active_gens:
             remaining = active_gens[generation] - 1
@@ -3716,6 +3759,11 @@ class AppController(QObject):
                 self._prefetch_in_flight_count = 0
             if self._prefetch_in_flight_count == 0:
                 self._prefetch_in_flight_generation = None
+        if getattr(self, "_prefetch_in_flight_count", 0) == 0:
+            if isinstance(heavy_list, list):
+                heavy_list.clear()
+            if isinstance(paths_in_flight, set):
+                paths_in_flight.clear()
         # No early return for a stale generation: a mid-decode click rebuilt the queue,
         # and only this finish frees the slot that queue waits for.
         if self._foreground_work_active():

@@ -417,6 +417,7 @@ class PreviewManager:
                 should_cancel=should_cancel,
                 cache_protected_file_hashes=protected_hashes,
                 cache_preserve_full_resolution=not full_resolution,
+                parallel_channels=False,
             )
             return True
 
@@ -953,6 +954,7 @@ class PreviewManager:
         should_cancel: Optional[Callable[[], bool]] = None,
         cache_protected_file_hashes: frozenset[str] = frozenset(),
         cache_preserve_full_resolution: bool = False,
+        parallel_channels: bool = True,
     ) -> Tuple[ImageBuffer, Dimensions, dict]:
         """Merge a narrowband R/G/B triplet into one linear preview: red channel from the
         red shot, green from green, blue from blue. The merged result is cached, so re-visiting
