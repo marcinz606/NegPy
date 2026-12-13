@@ -221,7 +221,7 @@ class NormalizationTask:
     workspace_color_space: str
     # Detect Scenes: the same per-frame pass, grouped by light instead of pooled into a baseline.
     detect: bool = False
-    # One frame at a time on the background core pool, so the live preview keeps the CPU.
+    # Bounded concurrency on negpy_core's background core pool, so the live preview keeps three quarters of the CPU.
     background: bool = False
 
 
@@ -667,62 +667,37 @@ class ThumbnailWorker(QObject):
         from negpy.services.assets.thumbnails import asset_thumbnail_key, get_thumbnail_worker
 
         f_info = self._files[self._current]
-        batch: list[dict] = [f_info]
-        if f_info.get("green_path") and f_info.get("blue_path"):
-            limit = _scaled_worker_limit(available_system_memory_bytes(), _THUMB_BATCH_SLOT_BYTES, _THUMB_TRIPLET_WORKERS, 1)
-            idx = self._current + 1
-            while idx < len(self._files) and len(batch) < limit:
-                cand = self._files[idx]
-                if not (cand.get("green_path") and cand.get("blue_path")):
-                    break
-                batch.append(cand)
-                idx += 1
-
-        def _safe_thumb_for(item: dict):
-            try:
-                return get_thumbnail_worker(
-                    item["path"],
-                    item["hash"],
+        key = asset_thumbnail_key(f_info)
+        self.activity.emit(key)
+        thumb = None
+        try:
+            with _DECODE_MEMORY_GATE.hold("thumbnail", abandoned=self._cancel_requested.is_set) as entered:
+                if not entered or self._cancel_requested.is_set():
+                    self._finish()
+                    return
+                thumb = get_thumbnail_worker(
+                    f_info["path"],
+                    f_info["hash"],
                     self._store,
-                    int(item.get("half") or 0),
-                    float(item.get("split_x") or 0.5),
-                    item.get("green_path") or "",
-                    item.get("blue_path") or "",
-                    tuple(item["crop_rect"]) if item.get("crop_rect") else None,
-                    float(item.get("gutter_thickness") or 0.0),
-                    str(item.get("process_mode") or ""),
-                    split_axis=str(item.get("split_axis") or "x"),
+                    int(f_info.get("half") or 0),
+                    float(f_info.get("split_x") or 0.5),
+                    f_info.get("green_path") or "",
+                    f_info.get("blue_path") or "",
+                    tuple(f_info["crop_rect"]) if f_info.get("crop_rect") else None,
+                    float(f_info.get("gutter_thickness") or 0.0),
+                    str(f_info.get("process_mode") or ""),
+                    split_axis=str(f_info.get("split_axis") or "x"),
                     fast_only=not self._slow_phase,
                     should_cancel=self._cancel_requested.is_set,
                 )
-            except Exception as e:
-                logger.error(f"Thumbnail generation failure: {e}")
-                return None
-
-        first_key = asset_thumbnail_key(batch[0])
-        self.activity.emit(first_key)
-        with _DECODE_MEMORY_GATE.hold("thumbnail", abandoned=self._cancel_requested.is_set) as entered:
-            if not entered or self._cancel_requested.is_set():
-                self._finish()
-                return
-            if len(batch) == 1:
-                results = [(first_key, batch[0], _safe_thumb_for(batch[0]))]
-            else:
-                with ThreadPoolExecutor(max_workers=len(batch)) as pool:
-                    futs = [(asset_thumbnail_key(item), item, pool.submit(_safe_thumb_for, item)) for item in batch]
-                    results = [(key, item, fut.result()) for key, item, fut in futs]
-
-        for idx_in_batch, (key, item, thumb) in enumerate(results):
-            if idx_in_batch > 0:
-                if self._cancel_requested.is_set():
-                    self._finish()
-                    return
-                self.activity.emit(key)
             if thumb is not None:
                 self.partial.emit({key: thumb})
             elif not self._slow_phase:
-                self._slow_files.append(item)
-            self._current += 1
+                self._slow_files.append(f_info)
+        except Exception as e:
+            logger.error(f"Thumbnail generation failure: {e}")
+
+        self._current += 1
         if self._cancel_requested.is_set():
             self._finish()
             return
@@ -783,12 +758,15 @@ def _safe_call(fn: Callable[[str], Any], path: str) -> Any:
 
 # Seek-bound: each hash costs many seeks, so cpu_count() concurrent readers thrash a
 # spinning disk.
-_HASH_WORKERS = max(1, APP_CONFIG.max_workers)
-# Real decodes; halved for memory headroom, as NormalizationWorker does.
-_DECODE_WORKERS = max(1, APP_CONFIG.max_workers // 2)
-_THUMB_TRIPLET_WORKERS = max(1, APP_CONFIG.max_workers // 3)
-_THUMB_BATCH_SLOT_BYTES = 128 * 1024 * 1024
-_PREVIEW_BATCH_SLOT_BYTES = 256 * 1024 * 1024
+_HASH_WORKERS = min(8, APP_CONFIG.max_workers)
+# Real decodes; halved for memory headroom and capped at 8 so spinning disks and NAS shares do not thrash.
+_DECODE_WORKERS = min(8, max(1, APP_CONFIG.max_workers // 2))
+_PREVIEW_BATCH_SLOT_BYTES = 384 * 1024 * 1024
+
+
+def _init_background_worker() -> None:
+    negpy_core.set_background_thread(True)
+    setattr(threading.current_thread(), "_negpy_background", True)
 
 
 def _scaled_worker_limit(avail: Optional[int], per_worker_bytes: int, max_slots: int, fallback: int) -> int:
@@ -1909,19 +1887,19 @@ class BatchAutoCropWorker(QObject):
         generation = int(task.generation)
         with self._cancel_lock:
             self._active_generation = generation
-        if self._emit_cancelled_if_requested(generation):
-            return
-        total = len(task.frames)
-
-        def _name(index: int) -> str:
-            info = task.frames[index].file_info
-            return str(info.get("name") or info.get("path") or index + 1)
-
         try:
+            if self._emit_cancelled_if_requested(generation):
+                return
+            total = len(task.frames)
+
+            def _name(index: int) -> str:
+                info = task.frames[index].file_info
+                return str(info.get("name") or info.get("path") or index + 1)
+
             cap = _scaled_worker_limit(
                 available_system_memory_bytes(),
                 _PREVIEW_BATCH_SLOT_BYTES,
-                APP_CONFIG.max_workers,
+                min(8, APP_CONFIG.max_workers),
                 _DECODE_WORKERS,
             )
             workers = max(1, min(cap, total))
@@ -1971,9 +1949,13 @@ class BatchAutoCropWorker(QObject):
                     self._active_generation = None
             logger.exception("Auto-crop all frames worker failure")
             self.error.emit(str(exc))
+        finally:
+            cache = getattr(self._preview_service, "_cache", None)
+            if hasattr(cache, "clear"):
+                cache.clear()
 
 
-_THUMBNAIL_WORKERS = max(2, APP_CONFIG.max_workers // 3)
+_THUMBNAIL_WORKERS = min(4, max(2, APP_CONFIG.max_workers // 3))
 
 
 def _frame_working_bytes(frame: ThumbnailRenderInput) -> Optional[int]:
@@ -2135,29 +2117,29 @@ class ThumbnailRenderWorker(QObject):
         generation = int(task.generation)
         with self._cancel_lock:
             self._active_generation = generation
-        if self._emit_cancelled_if_requested(generation):
-            return
-        total = len(task.frames)
-        rendered_count = 0
-        pending: deque[tuple[int, str, ThumbnailRenderInput, Future]] = deque()
-
-        def _can_admit_next(nxt_frame: ThumbnailRenderInput) -> bool:
-            if not pending:
-                return True
-            if len(pending) >= _THUMBNAIL_WORKERS:
-                return False
-            in_flight_bytes = 0
-            for _d, _n, p_frame, _fut in pending:
-                p_bytes = _frame_working_bytes(p_frame)
-                if p_bytes is None:
-                    return False
-                in_flight_bytes += p_bytes
-            if _room_for_another_frame is _DEFAULT_ROOM_FOR_ANOTHER_FRAME:
-                return _room_for_another_frame(nxt_frame, in_flight_bytes)
-            return _room_for_another_frame(nxt_frame)
-
         try:
-            with ThreadPoolExecutor(_THUMBNAIL_WORKERS, initializer=negpy_core.set_background_thread, initargs=(True,)) as pool:
+            if self._emit_cancelled_if_requested(generation):
+                return
+            total = len(task.frames)
+            rendered_count = 0
+            pending: deque[tuple[int, str, ThumbnailRenderInput, Future]] = deque()
+
+            def _can_admit_next(nxt_frame: ThumbnailRenderInput) -> bool:
+                if not pending:
+                    return True
+                if len(pending) >= _THUMBNAIL_WORKERS:
+                    return False
+                in_flight_bytes = 0
+                for _d, _n, p_frame, _fut in pending:
+                    p_bytes = _frame_working_bytes(p_frame)
+                    if p_bytes is None:
+                        return False
+                    in_flight_bytes += p_bytes
+                if _room_for_another_frame is _DEFAULT_ROOM_FOR_ANOTHER_FRAME:
+                    return _room_for_another_frame(nxt_frame, in_flight_bytes)
+                return _room_for_another_frame(nxt_frame)
+
+            with ThreadPoolExecutor(_THUMBNAIL_WORKERS, initializer=_init_background_worker) as pool:
                 frames = iter(enumerate(task.frames, 1))
                 nxt = next(frames, None)
                 while nxt is not None or pending:
@@ -2191,6 +2173,10 @@ class ThumbnailRenderWorker(QObject):
                     self._active_generation = None
             logger.exception("Background thumbnail refresh worker failure")
             self.error.emit(str(exc))
+        finally:
+            cache = getattr(self._preview_service, "_cache", None)
+            if hasattr(cache, "clear"):
+                cache.clear()
 
     def _render_one(self, frame: ThumbnailRenderInput, color_space: str, generation: int) -> tuple[Optional[np.ndarray], float, float]:
         """Decode and render one frame on a pool thread: the RGB result (None when skipped or
@@ -2296,9 +2282,9 @@ class NormalizationWorker(QObject):
         total = len(task.frames)
         avail = available_system_memory_bytes()
         if task.background:
-            limit = _scaled_worker_limit(avail, _PREVIEW_BATCH_SLOT_BYTES, max(1, APP_CONFIG.max_workers // 3), 1)
+            limit = _scaled_worker_limit(avail, _PREVIEW_BATCH_SLOT_BYTES, min(3, max(1, APP_CONFIG.max_workers // 3)), 1)
         else:
-            limit = _scaled_worker_limit(avail, _PREVIEW_BATCH_SLOT_BYTES, APP_CONFIG.max_workers, _DECODE_WORKERS)
+            limit = _scaled_worker_limit(avail, _PREVIEW_BATCH_SLOT_BYTES, min(8, APP_CONFIG.max_workers), _DECODE_WORKERS)
         limit = max(1, min(limit, max(1, total)))
         semaphore = asyncio.Semaphore(limit)
         lock = asyncio.Lock()
@@ -2410,7 +2396,7 @@ class NormalizationWorker(QObject):
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             if task.background:
-                loop.set_default_executor(ThreadPoolExecutor(limit, initializer=negpy_core.set_background_thread, initargs=(True,)))
+                loop.set_default_executor(ThreadPoolExecutor(limit, initializer=_init_background_worker))
             else:
                 loop.set_default_executor(ThreadPoolExecutor(limit))
             try:

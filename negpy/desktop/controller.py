@@ -1494,7 +1494,7 @@ class AppController(QObject):
         was_active = self._thumbnail_queue_active
         self._thumbnail_queue_active = bool(key)
         self.thumbnail_activity_changed.emit(key)
-        if was_active and not key:
+        if was_active and not key and not getattr(self, "_thumbnails_paused_for_foreground", False):
             # Thumbnails first: each file's preview is on disk by now, so the embedding
             # pass reuses it instead of decoding the RAW a second time.
             self.generate_missing_embeddings()
@@ -1654,6 +1654,10 @@ class AppController(QObject):
             return
         self._thumbnails_paused_for_foreground = False
         self.generate_missing_thumbnails()
+        if not self._thumbnail_queue_active:
+            self.generate_missing_embeddings()
+            if getattr(self, "_dotted_refresh_waiting", False):
+                self._refresh_dotted_thumbnails()
 
     def _continue_background_work(self) -> None:
         """Resume deferred work after the selected frame becomes idle."""
