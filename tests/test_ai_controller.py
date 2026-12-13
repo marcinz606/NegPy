@@ -186,6 +186,36 @@ def test_clearing_the_analysis_empties_the_panel() -> None:
         _stop(controller)
 
 
+def test_the_panel_shows_the_answer_as_soon_as_the_analysis_lands() -> None:
+    """The card reads the answer when it lands, not on the next frame's sync."""
+    from negpy.desktop.view.sidebar.ai import AiSidebar
+    from negpy.services.ai.analysis import FrameAnalysis
+    from negpy.services.ai.subject import DetectedObject
+
+    controller = _controller()
+    try:
+        sidebar = AiSidebar(controller)
+        controller.state.current_file_hash = "frame-a"
+        controller._ai_analysis_hash = "frame-a"
+        controller._ai_analysis_identity = controller._ai_picture_identity(controller.state.config)
+        controller._ai_analysis_shape = controller._ai_picture_shape(controller.state.config)
+        subject = DetectedObject(
+            class_name="person",
+            confidence=0.9,
+            bounds=(30.0, 30.0, 40.0, 40.0),
+            outer=np.array([[30.0, 30.0], [70.0, 30.0], [70.0, 70.0], [30.0, 70.0]]),
+            holes=[],
+            coverage=0.16,
+            frame_size=(100, 100),
+        )
+
+        controller._on_ai_analysis_finished(FrameAnalysis(objects=[subject], subject=[subject]))
+
+        assert sidebar.subject_label.text() == "Subject: Person", "the card names the subject the analysis found"
+    finally:
+        _stop(controller)
+
+
 def test_leaving_the_frame_drops_the_outlines_of_the_frame_before_it() -> None:
     """An outline belongs to the picture it was found in, so opening another frame
     must not leave it drawn over the new one."""
@@ -961,6 +991,7 @@ def test_turning_the_switch_off_stops_the_roll_run() -> None:
 def test_the_switch_keeps_the_analysis_when_it_goes_off() -> None:
     """Turning the switch off drops the frame's own answer, so nothing keeps reading
     a picture the frame no longer asks for."""
+    from negpy.services.ai.analysis import FrameAnalysis
     from negpy.desktop.view.sidebar.ai import AiSidebar
 
     controller = _controller()
@@ -970,7 +1001,9 @@ def test_the_switch_keeps_the_analysis_when_it_goes_off() -> None:
         controller.state.current_file_hash = "frame-1"
         with patch.object(controller, "analyze_frame"):
             sidebar.recognize_action.setChecked(True)
-        controller.state.ai_analysis = MagicMock()
+        # The card reads the answer when the switch changes it, so the state holds what
+        # the app holds: an analysis.
+        controller.state.ai_analysis = FrameAnalysis()
 
         with patch.object(controller, "clear_ai_analysis") as clear:
             sidebar.recognize_action.setChecked(False)

@@ -742,6 +742,7 @@ class AppController(QObject):
     embedding_requested = pyqtSignal(list)
     thumbnail_activity_changed = pyqtSignal(str)
     tool_sync_requested = pyqtSignal()
+    ai_panel_sync_requested = pyqtSignal()  # the AI Recognition card re-reads the analysis
     config_updated = pyqtSignal()
     monitor_profile_changed = pyqtSignal()
     compare_changed = pyqtSignal(bool)
@@ -4836,10 +4837,7 @@ class AppController(QObject):
 
     def _refresh_ai_panel(self) -> None:
         """Let the panel show the analysis, and the canvas draw the outlines."""
-        controls = getattr(self, "controls", None)
-        sidebar = getattr(controls, "ai_sidebar", None) if controls is not None else None
-        if sidebar is not None:
-            sidebar.sync_ui()
+        self.ai_panel_sync_requested.emit()
         self.image_updated.emit()
 
     def ai_metering_mask_for(self, analysis: Any) -> Optional[np.ndarray]:

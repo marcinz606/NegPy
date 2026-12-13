@@ -80,6 +80,8 @@ class AiSidebar(BaseSidebar):
         self.layout.addWidget(self.status_label)
 
     def _connect_signals(self) -> None:
+        # The answer lands off the GUI thread, so the card reads it when the controller says it is there.
+        self.controller.ai_panel_sync_requested.connect(self.sync_ui)
         self.recognize_action.toggled.connect(self._on_recognize_toggled)
         self.outline_action.toggled.connect(self._on_outline_toggled)
         self.metering_action.toggled.connect(self._on_metering_toggled)
