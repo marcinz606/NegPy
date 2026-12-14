@@ -432,13 +432,13 @@ Su una stampa lith funzionano solo Selenio e Oro. Su una cianotipia non funziona
 
 ## 7. Scheda Finitura
 
-<!-- panel:retouch src:69eb5e9a -->
+<!-- panel:retouch src:f9ca818f -->
 ### 7.1 Ritocco: polvere, peli, graffi
 
 Rimuove polvere, peli e graffi. Ogni riparazione viene ricostruita dalla pellicola pulita circostante.
 
 *   **Sovrapposizione**: **Contrassegnati** mostra cosa ha trovato la rimozione della polvere, **IR** il canale infrarosso della scansione.
-*   **Rimozione ottica** (anche sulla barra della scheda Finitura): trova da sola polvere e peli. **Soglia delle macchie** e **Soglia dei peli**: più basso ne trova di più ma può rimuovere dettagli reali; 1 è disattivato. **Dimensioni**: la polvere più grande da rimuovere. Per proteggere un'area, trascina con il tasto destro sopra di essa o fai clic destro su un segno; il pulsante del cursore salta il menu del clic destro.
+*   **Rimozione ottica** (anche sulla barra della scheda Finitura): trova da sola polvere e peli. **Metodo**: **Standard** usa un rapido contrasto locale; **ML** usa un rilevatore neurale (scaricato al primo utilizzo) che trova anche graffi deboli e microfori. **Soglia delle macchie** e **Soglia dei peli**: più basso ne trova di più ma può rimuovere dettagli reali; 1 è disattivato. **Dimensioni** (solo **Standard**): la polvere più grande da rimuovere. Per proteggere un'area, trascina con il tasto destro sopra di essa o fai clic destro su un segno; il pulsante del cursore salta il menu del clic destro.
 *   **Rimozione IR** (scansioni con un canale infrarosso, anche sulla barra della scheda Finitura): trova la polvere nell'infrarosso, dove l'immagine non compare. **Soglia IR**: più basso ne trova di più. B/N e Kodachrome vengono saltate: la loro immagine compare anche nell'infrarosso. Il canale proviene da scansioni TIFF e DNG a 4 canali oppure da un file `_IR.tif` accanto alla scansione.
 *   **Correttivo**: fai clic su un segno, o dipingi sopra un pelo o un graffio, per ripararlo. NegPy ricostruisce l'area sotto il pennello con pellicola simile vicina, grana compresa. Tieni il pennello vicino al difetto.
 *   **Graffio**: fai clic su alcuni punti lungo un graffio o un pelo, poi premi Invio.

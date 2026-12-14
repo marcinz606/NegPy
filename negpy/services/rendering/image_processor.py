@@ -52,6 +52,7 @@ from negpy.features.retouch.logic import (
     apply_score_repair,
     compute_dust_stats,
     detect_luma_score,
+    detect_ml_score,
     drop_exclusions,
     exclusion_token,
     film_scale,
@@ -71,6 +72,15 @@ from negpy.features.retouch.logic import (
     repair_coverage,
     route_wide_defects,
 )
+from negpy.features.retouch.defect_model import (
+    apply_ml_hair_heal,
+    apply_ml_translucent_spot_unmix,
+    defect_model_ready,
+    extract_ml_halo_avoid,
+    ml_detect_max,
+    ml_runtime_token,
+)
+from negpy.features.retouch.models import DustDetector
 from negpy.features.retouch.clone import apply_clone_strokes, clone_token
 from negpy.features.retouch.heal import apply_heal_strokes
 from negpy.features.rgbscan.logic import merge_rgb_triplet, rgbscan_token
@@ -139,8 +149,8 @@ _CMS_STRIPS = 16
 
 # Busy-toast labels for the dust bakes. With an exclusion in play the pass is re-deciding
 # what to repair, so the plain "repairing dust" would contradict the click that started it.
-_DUST_STEP = "repairing dust"
-_DUST_STEP_EXCLUDED = "updating dust removal"
+_DUST_STEP = tr("repairing dust")
+_DUST_STEP_EXCLUDED = tr("updating dust removal")
 
 
 def _dust_step_label(retouch) -> str:
@@ -450,9 +460,14 @@ class ImageProcessor:
         # source-normalized, and resolution is out so an export reuses the preview regions.
         self._retouch_detect_key: Optional[tuple] = None
         self._retouch_detect_value: Optional[tuple] = None
+        self._retouch_detect_ml_aux: Optional[Tuple[Optional[Tuple], Optional[np.ndarray]]] = None
         # Threshold-independent stat maps: they survive threshold-slider drags.
         self._dust_stats_key: Optional[tuple] = None
         self._dust_stats_value: Optional[tuple] = None
+        # ML probability planes across preview, proxy and diptych shapes.
+        self._ml_probs_cache: Dict[tuple, Tuple] = {}
+        self._ml_halo_avoid: Optional[np.ndarray] = None
+        self._ml_last_probs: Optional[Tuple] = None
         # IR ratio + gain map at detection scale, keyed on source only so it survives
         # threshold drags. Shared by the attenuation bake and IR detection.
         self._ir_ratio_key: Optional[tuple] = None
@@ -527,6 +542,11 @@ class ImageProcessor:
         if self.on_slow_step is not None:
             self.on_slow_step(label)
 
+    def _slow_pct(self, label: str, pct: int) -> None:
+        if self.on_slow_step is not None:
+            p = max(0, min(100, int(pct)))
+            self.on_slow_step(tr("{label} ({pct}%)", label=label, pct=p))
+
     def _ir_ratio_terms(self, ir_buffer: np.ndarray, img: np.ndarray, source_key: str) -> tuple:
         """Cached (ratio_det, img_det, degenerate, gammas) at detection scale."""
         # Detection follows the buffer it will repair (capped). The score is upsampled onto
@@ -583,18 +603,64 @@ class ImageProcessor:
             self._ir_recon_value = (out, routed)
         return out, (ratio_det < onset), False, routed
 
-    def _hair_inpaint(self, img: np.ndarray, hair_masks: List[np.ndarray], cache_key: str, label: str = _DUST_STEP) -> np.ndarray:
-        """Structure-following inpaint of detected hairs, baked into the source before
-        the engine (like _ir_bake; the GPU re-uploads source each frame, so it reaches
+    def _hair_inpaint(
+        self,
+        img: np.ndarray,
+        hair_masks: List[np.ndarray],
+        cache_key: str,
+        label: str = _DUST_STEP,
+        *,
+        patchmatch: bool = False,
+        halo_avoid: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
+        """Structure-following repair of detected hairs and scratches, baked into the source
+        before the engine (like _ir_bake; the GPU re-uploads source each frame, so it reaches
         both paths parity-free). Cached per (source+params, resolution)."""
-        ckey = (cache_key, img.shape)
+        ckey = (cache_key, img.shape, patchmatch, halo_avoid is not None)
         if ckey == self._hair_key and self._hair_value is not None:
             return self._hair_value
-        self._slow_step(label)
-        out = apply_hair_inpaint(img, hair_masks)
+        if patchmatch:
+            out = np.asarray(apply_ml_hair_heal(img, hair_masks, halo_avoid=halo_avoid, on_pct=lambda p: self._slow_pct(label, p)))
+            self._slow_pct(label, 100)
+        else:
+            self._slow_step(label)
+            out = apply_hair_inpaint(img, hair_masks)
         self._hair_key = ckey
         self._hair_value = out
         return out
+
+    def _auto_hair_bake(
+        self,
+        img: np.ndarray,
+        hair_masks: List[np.ndarray],
+        ir_routed: Optional[np.ndarray],
+        retouch,
+        cache_key: str,
+        label: str = _DUST_STEP,
+    ) -> np.ndarray:
+        use_ml = bool(
+            retouch.dust_remove and getattr(retouch, "dust_detector", DustDetector.STANDARD) == DustDetector.ML and defect_model_ready()
+        )
+        if not hair_masks and ir_routed is None:
+            return img
+        if use_ml:
+            halo = self._ml_halo_avoid if hair_masks else None
+            ckey = (cache_key, img.shape, True, bool(hair_masks), ir_routed is not None, halo is not None)
+            if ckey == self._hair_key and self._hair_value is not None:
+                return self._hair_value
+            out = img
+            if hair_masks:
+                out = np.asarray(apply_ml_hair_heal(out, hair_masks, halo_avoid=halo, on_pct=lambda p: self._slow_pct(label, p)))
+                self._slow_pct(label, 100)
+            if ir_routed is not None:
+                if not hair_masks:
+                    self._slow_step(label)
+                out = apply_hair_inpaint(out, [ir_routed])
+            self._hair_key = ckey
+            self._hair_value = out
+            return out
+        auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
+        return self._hair_inpaint(img, auto_hairs, cache_key, label)
 
     def _detect_luma(
         self,
@@ -602,17 +668,114 @@ class ImageProcessor:
         img: np.ndarray,
         source_key: str,
         detect_buffer: Optional[np.ndarray] = None,
+        *,
+        raw_unmodified: bool = False,
+        det_source_key: Optional[str] = None,
     ) -> Tuple[Optional[np.ndarray], List[np.ndarray]]:
         """Source-space luma dust detection → ``(detection-scale score, hair masks)``.
         ``detect_buffer`` is a min-pooled plane prepared at load for a preview buffer that
         arrives area-averaged; a full-resolution buffer min-pools itself."""
         ret = settings.retouch
         if self._is_flat(settings) or not ret.dust_remove:
+            self._ml_halo_avoid = None
+            self._ml_last_probs = None
             return None, []
+
+        pmode = settings.process.process_mode
+        if det_source_key is None:
+            luma_tok = luma_bake_token(ret, pmode)
+            det_source_key = source_key.replace(luma_tok, "", 1) if luma_tok else source_key
+        is_ml = getattr(ret, "dust_detector", DustDetector.STANDARD) == DustDetector.ML and defect_model_ready()
+
+        if is_ml:
+            try:
+                target = min(ml_detect_max(), max(img.shape[:2]))
+                key = (
+                    det_source_key,
+                    DustDetector.ML.value,
+                    round(float(ret.dust_threshold), 6),
+                    round(float(ret.dust_hair_threshold), 6),
+                    exclusion_token(ret),
+                    pmode,
+                    img.shape[:2],
+                    target,
+                )
+                ml_key = (det_source_key, pmode, img.shape[:2], target)
+                if key == self._retouch_detect_key and self._retouch_detect_value is not None:
+                    sc_c, hm_c = self._retouch_detect_value
+                    if self._retouch_detect_ml_aux is not None:
+                        cached_p, halo_c = self._retouch_detect_ml_aux
+                        if cached_p is not None and ml_key not in self._ml_probs_cache:
+                            if len(self._ml_probs_cache) >= 4:
+                                self._ml_probs_cache.pop(next(iter(self._ml_probs_cache)))
+                            self._ml_probs_cache[ml_key] = cached_p
+                    else:
+                        cached_p = self._ml_probs_cache.get(ml_key)
+                        halo_c = extract_ml_halo_avoid(cached_p, sc_c, hm_c[0] if hm_c else None)
+                    self._ml_last_probs = cached_p
+                    self._ml_halo_avoid = halo_c
+                    return self._retouch_detect_value
+
+                step_label = _dust_step_label(ret)
+                probs = self._ml_probs_cache.get(ml_key)
+                if probs is None:
+                    mp = detect_buffer if raw_unmodified else None
+                    score, hair_luma, probs = detect_ml_score(
+                        img,
+                        ret.dust_threshold,
+                        ret.dust_hair_threshold,
+                        target_long_edge=target,
+                        min_pooled_rgb=mp,
+                        process_mode=pmode,
+                        on_pct=lambda p: self._slow_pct(step_label, p),
+                    )
+                    self._slow_pct(step_label, 80)
+                    eff_target = min(ml_detect_max(), max(img.shape[:2]))
+                    if eff_target != target:
+                        target = eff_target
+                        key = (
+                            det_source_key,
+                            DustDetector.ML.value,
+                            round(float(ret.dust_threshold), 6),
+                            round(float(ret.dust_hair_threshold), 6),
+                            exclusion_token(ret),
+                            pmode,
+                            img.shape[:2],
+                            target,
+                        )
+                        ml_key = (det_source_key, pmode, img.shape[:2], target)
+                    if len(self._ml_probs_cache) >= 4:
+                        self._ml_probs_cache.pop(next(iter(self._ml_probs_cache)))
+                    self._ml_probs_cache[ml_key] = probs
+                else:
+                    self._slow_pct(step_label, 78)
+                    score, hair_luma, _ = detect_ml_score(
+                        img,
+                        ret.dust_threshold,
+                        ret.dust_hair_threshold,
+                        probs=probs,
+                        process_mode=pmode,
+                    )
+                score, hair_luma = drop_exclusions(score, hair_luma, ret.dust_exclusion_strokes)
+                halo = extract_ml_halo_avoid(probs, score, hair_luma)
+                self._ml_last_probs = probs
+                self._ml_halo_avoid = halo
+                value = (score, [hair_luma] if hair_luma is not None else [])
+                self._retouch_detect_key = key
+                self._retouch_detect_value = value
+                self._retouch_detect_ml_aux = (probs, halo)
+                return value
+            except Exception as exc:
+                logger.warning("ML optical defect detection failed, falling back to Standard: %s", exc)
+
+        self._ml_halo_avoid = None
+        self._ml_last_probs = None
+        self._retouch_detect_ml_aux = None
 
         small = detect_buffer if detect_buffer is not None else _detection_downsample(img)
         key = (
-            source_key,
+            det_source_key,
+            DustDetector.STANDARD.value,
             round(float(ret.dust_threshold), 6),
             round(float(ret.dust_hair_threshold), 6),
             int(ret.dust_size),
@@ -623,7 +786,7 @@ class ImageProcessor:
         if key == self._retouch_detect_key and self._retouch_detect_value is not None:
             return self._retouch_detect_value
 
-        stats_key = (source_key, int(ret.dust_size), small.shape)
+        stats_key = (det_source_key, int(ret.dust_size), small.shape)
         if stats_key == self._dust_stats_key and self._dust_stats_value is not None:
             stats = self._dust_stats_value
         else:
@@ -637,16 +800,31 @@ class ImageProcessor:
         self._retouch_detect_value = value
         return value
 
-    def _luma_bake(self, img: np.ndarray, score: Optional[np.ndarray], cache_key: str, label: str = _DUST_STEP) -> np.ndarray:
+    def _luma_bake(
+        self,
+        img: np.ndarray,
+        score: Optional[np.ndarray],
+        cache_key: str,
+        label: str = _DUST_STEP,
+        *,
+        floor: bool = True,
+    ) -> np.ndarray:
         """Detected specks repaired into the linear source, ahead of the meters (mirrors
         _ir_bake). Cached per (source+detection params, resolution)."""
         if score is None:
             return img
-        ckey = (cache_key, img.shape)
+        ckey = (cache_key, img.shape, floor)
         if ckey == self._luma_key and self._luma_value is not None:
             return self._luma_value
-        self._slow_step(label)
-        out = np.asarray(repair_components(img, score))
+        if floor:
+            self._slow_step(label)
+        else:
+            self._slow_pct(label, 83)
+        raw_out = repair_components(img, score, floor=floor)
+        if not floor and self._ml_last_probs is not None:
+            out = np.asarray(apply_ml_translucent_spot_unmix(img, raw_out, score, self._ml_last_probs, in_place=(raw_out is not img)))
+        else:
+            out = np.asarray(raw_out)
         self._luma_key = ckey
         self._luma_value = out
         return out
@@ -777,6 +955,7 @@ class ImageProcessor:
         # per-part flat-fielded, because correcting the composite canvas as one frame would
         # stretch the gain map across the seam. Shape is in the key: HQ re-decodes the same
         # file larger under an unchanged source_hash.
+        raw_input = img
         pre_key = precorrect_key(source_hash, img.shape, settings, skip_flatfield, gain_slices, source_orientation)
         if self._precorrect_key == pre_key and self._precorrect_value is not None:
             img = self._precorrect_value
@@ -799,7 +978,9 @@ class ImageProcessor:
         # at full resolution with unchanged settings, so without this the engine cache
         # reports "nothing changed" and returns the stale low-res render.
         heal_token = manual_bake_token(settings.retouch)
-        base_hash = (
+        clone_tok = clone_token(settings.retouch)
+        pmode_pipe = settings.process.process_mode
+        pre_luma_hash = (
             source_hash
             + flatfield_token(settings.flatfield)
             + lens_decode_token(metadata_lens_corrections(settings), settings.flatfield)
@@ -812,14 +993,14 @@ class ImageProcessor:
             + sensor_token(settings.process)
             + demosaic_token(settings.process.demosaic_preview)
             + ir_bake_token(settings.retouch, ir_buffer is not None)
-            + heal_token
-            + luma_bake_token(settings.retouch)
         )
-        # Each bake keys only on what runs ahead of it, so a heal or clone stroke re-runs only its own pass.
-        auto_hash = base_hash.replace(heal_token, "", 1) if heal_token else base_hash
-        clone_tok = clone_token(settings.retouch)
-        base_hash += clone_tok
-        repair_hash = base_hash[: len(base_hash) - len(clone_tok)]
+        ml_rt = (
+            ml_runtime_token()
+            if (settings.retouch.dust_remove and getattr(settings.retouch, "dust_detector", DustDetector.STANDARD) == DustDetector.ML)
+            else ""
+        )
+        luma_tok = luma_bake_token(settings.retouch, pmode_pipe, ml_rt=ml_rt)
+        auto_hash = pre_luma_hash + luma_tok
 
         # Bake the IR correction before detection so meters/stats see the corrected buffer.
         # Gated: the bake caches are single-slot and the export prefetch bakes on a helper thread.
@@ -834,19 +1015,43 @@ class ImageProcessor:
             timing.lap("IR repair")
 
             orig_ret = settings.retouch
-            detected_dust, hair_masks = self._detect_luma(settings, img, auto_hash, detect_buffer)
+            detected_dust, hair_masks = self._detect_luma(
+                settings,
+                img,
+                auto_hash,
+                detect_buffer,
+                raw_unmodified=(img is raw_input),
+                det_source_key=pre_luma_hash,
+            )
+            # Re-freeze ml_rt if hardware fell back or ONNX session creation fell back to Standard during _detect_luma.
+            eff_ml_rt = (
+                ml_runtime_token()
+                if (
+                    orig_ret.dust_remove
+                    and getattr(orig_ret, "dust_detector", DustDetector.STANDARD) == DustDetector.ML
+                    and self._ml_last_probs is not None
+                )
+                else ""
+            )
+            if eff_ml_rt != ml_rt:
+                ml_rt = eff_ml_rt
+                luma_tok = luma_bake_token(orig_ret, pmode_pipe, ml_rt=ml_rt)
+                auto_hash = pre_luma_hash + luma_tok
+            repair_hash = pre_luma_hash + heal_token + luma_tok
+            base_hash = repair_hash + clone_tok
             if ir_corrected_mask is not None and (detected_dust is not None or hair_masks):
                 # What IR already repaired is not repaired again from the visible.
                 detected_dust, hair_masks = _without_ir(detected_dust, hair_masks, ir_corrected_mask)
             dust_label = _dust_step_label(orig_ret)
             timing.lap("dust detect")
+            use_floor = not bool(ml_rt)
+            h_tok_pipe = hair_bake_token(orig_ret, pmode_pipe, ml_rt=ml_rt)
             auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
             manual_routed: List[np.ndarray] = []
             if not source_baked:
-                img = self._luma_bake(img, detected_dust, auto_hash + hair_bake_token(orig_ret), dust_label)
+                img = self._luma_bake(img, detected_dust, auto_hash + h_tok_pipe, dust_label, floor=use_floor)
                 timing.lap("dust repair")
-                if auto_hairs:
-                    img = self._hair_inpaint(img, auto_hairs, auto_hash + hair_bake_token(orig_ret), dust_label)
+                img = self._auto_hair_bake(img, hair_masks, ir_routed, orig_ret, auto_hash + h_tok_pipe, dust_label)
                 timing.lap("hair repair")
                 img, manual_routed = self._manual_bake(img, settings, repair_hash)
                 timing.lap("heal")
@@ -854,7 +1059,7 @@ class ImageProcessor:
                 timing.lap("clone")
             if ir_routed is not None or manual_routed:
                 hair_masks = auto_hairs + manual_routed  # never mutate the cached list
-            hair_token = hair_bake_token(orig_ret) if hair_masks else ""
+            hair_token = h_tok_pipe if hair_masks else ""
 
         source_hash = base_hash + hair_token + f"|res{w_cols}x{h_orig}" + _camera_token(cam_xyz, camera_wb)
 
@@ -1371,7 +1576,10 @@ class ImageProcessor:
         timing.lap("half slice")
         # Same shape as run_pipeline's base_hash, so an export of a frame previewed at full
         # resolution with the same demosaic finds every bake already in the caches.
-        detect_key = (
+        heal_tok = manual_bake_token(params.retouch)
+        clone_tok = clone_token(params.retouch)
+        pmode_exp = params.process.process_mode
+        pre_luma_exp = (
             source_hash
             + flatfield_token(params.flatfield)
             + lens_decode_token(metadata_lens_corrections(params), params.flatfield)
@@ -1384,32 +1592,49 @@ class ImageProcessor:
             + sensor_token(params.process)
             + demosaic_token(params.process.demosaic_export)
             + ir_bake_token(params.retouch, ir_full is not None)
-            + manual_bake_token(params.retouch)
-            + luma_bake_token(params.retouch)
-            + clone_token(params.retouch)
         )
-        heal_tok = manual_bake_token(params.retouch)
-        clone_tok = clone_token(params.retouch)
-        auto_key = detect_key.replace(heal_tok, "", 1) if heal_tok else detect_key
-        auto_key = auto_key.replace(clone_tok, "", 1) if clone_tok else auto_key
-        f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
-        timing.lap("IR repair")
         orig_ret = params.retouch
-        detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key)
+        ml_rt_exp = (
+            ml_runtime_token()
+            if (orig_ret.dust_remove and getattr(orig_ret, "dust_detector", DustDetector.STANDARD) == DustDetector.ML)
+            else ""
+        )
+        luma_tok_exp = luma_bake_token(orig_ret, pmode_exp, ml_rt=ml_rt_exp)
+        auto_key = pre_luma_exp + luma_tok_exp
+        f32_buffer, ir_corrected_mask, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
+        timing.lap("IR repair")
+        detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key, det_source_key=pre_luma_exp)
+        eff_rt_exp = (
+            ml_runtime_token()
+            if (
+                orig_ret.dust_remove
+                and getattr(orig_ret, "dust_detector", DustDetector.STANDARD) == DustDetector.ML
+                and self._ml_last_probs is not None
+            )
+            else ""
+        )
+        if eff_rt_exp != ml_rt_exp:
+            ml_rt_exp = eff_rt_exp
+            luma_tok_exp = luma_bake_token(orig_ret, pmode_exp, ml_rt=ml_rt_exp)
+            auto_key = pre_luma_exp + luma_tok_exp
+        repair_key = pre_luma_exp + heal_tok + luma_tok_exp
+        detect_key = repair_key + clone_tok
+        if ir_corrected_mask is not None and (detected is not None or hair_masks):
+            detected, hair_masks = _without_ir(detected, hair_masks, ir_corrected_mask)
         timing.lap("dust detect")
         dust_label = _dust_step_label(orig_ret)
-        f32_buffer = self._luma_bake(f32_buffer, detected, auto_key + hair_bake_token(orig_ret), dust_label)
+        use_floor = not bool(ml_rt_exp)
+        h_tok_exp = hair_bake_token(orig_ret, pmode_exp, ml_rt=ml_rt_exp)
+        f32_buffer = self._luma_bake(f32_buffer, detected, auto_key + h_tok_exp, dust_label, floor=use_floor)
         timing.lap("dust repair")
         auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
-        if auto_hairs:
-            f32_buffer = self._hair_inpaint(f32_buffer, auto_hairs, auto_key + hair_bake_token(orig_ret), dust_label)
+        f32_buffer = self._auto_hair_bake(f32_buffer, hair_masks, ir_routed, orig_ret, auto_key + h_tok_exp, dust_label)
         timing.lap("hair repair")
-        repair_key = detect_key[: len(detect_key) - len(clone_tok)]
         f32_buffer, manual_routed = self._manual_bake(f32_buffer, params, repair_key)
         timing.lap("heal")
         f32_buffer = self._clone_bake(f32_buffer, params)
         timing.lap("clone")
-        export_token = detect_key + (hair_bake_token(orig_ret) if (auto_hairs or manual_routed) else "")
+        export_token = detect_key + (h_tok_exp if (auto_hairs or manual_routed) else "")
         return f32_buffer, source_cs, export_token
 
     def prefetch_export_source(
@@ -2005,7 +2230,9 @@ class ImageProcessor:
             h_raw, w_raw = f32_buffer.shape[:2]
             scale_factor = max(1.0, max(h_raw, w_raw) / float(target_long_px))
 
-            detect_key = (
+            heal_tok = manual_bake_token(params.retouch)
+            pmode_disp = params.process.process_mode
+            pre_luma_disp = (
                 source_hash
                 + flatfield_token(params.flatfield)
                 + lens_decode_token(metadata_lens_corrections(params), params.flatfield)
@@ -2017,22 +2244,37 @@ class ImageProcessor:
                 + highlight_reconstruction_bakes_wb_token(params.process)
                 + sensor_token(params.process)
                 + ir_bake_token(params.retouch, ir_full is not None)
-                + manual_bake_token(params.retouch)
-                + luma_bake_token(params.retouch)
-                + clone_token(params.retouch)
             )
-            heal_tok = manual_bake_token(params.retouch)
-            clone_tok = clone_token(params.retouch)
-            auto_key = detect_key.replace(heal_tok, "", 1) if heal_tok else detect_key
-            auto_key = auto_key.replace(clone_tok, "", 1) if clone_tok else auto_key
-            f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
             orig_ret = params.retouch
-            detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key)
-            f32_buffer = self._luma_bake(f32_buffer, detected, auto_key + hair_bake_token(orig_ret))
-            auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
-            if auto_hairs:
-                f32_buffer = self._hair_inpaint(f32_buffer, auto_hairs, auto_key + hair_bake_token(orig_ret))
-            repair_key = detect_key[: len(detect_key) - len(clone_tok)]
+            ml_rt_disp = (
+                ml_runtime_token()
+                if (orig_ret.dust_remove and getattr(orig_ret, "dust_detector", DustDetector.STANDARD) == DustDetector.ML)
+                else ""
+            )
+            luma_tok_disp = luma_bake_token(orig_ret, pmode_disp, ml_rt=ml_rt_disp)
+            auto_key = pre_luma_disp + luma_tok_disp
+            f32_buffer, ir_corrected_mask, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
+            detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key, det_source_key=pre_luma_disp)
+            eff_rt_disp = (
+                ml_runtime_token()
+                if (
+                    orig_ret.dust_remove
+                    and getattr(orig_ret, "dust_detector", DustDetector.STANDARD) == DustDetector.ML
+                    and self._ml_last_probs is not None
+                )
+                else ""
+            )
+            if eff_rt_disp != ml_rt_disp:
+                ml_rt_disp = eff_rt_disp
+                luma_tok_disp = luma_bake_token(orig_ret, pmode_disp, ml_rt=ml_rt_disp)
+                auto_key = pre_luma_disp + luma_tok_disp
+            if ir_corrected_mask is not None and (detected is not None or hair_masks):
+                detected, hair_masks = _without_ir(detected, hair_masks, ir_corrected_mask)
+            use_floor = not bool(ml_rt_disp)
+            h_tok_t = hair_bake_token(orig_ret, pmode_disp, ml_rt=ml_rt_disp)
+            f32_buffer = self._luma_bake(f32_buffer, detected, auto_key + h_tok_t, floor=use_floor)
+            f32_buffer = self._auto_hair_bake(f32_buffer, hair_masks, ir_routed, orig_ret, auto_key + h_tok_t)
+            repair_key = pre_luma_disp + heal_tok + luma_tok_disp
             f32_buffer, _manual_routed = self._manual_bake(f32_buffer, params, repair_key)
             f32_buffer = self._clone_bake(f32_buffer, params)
 
@@ -2590,6 +2832,10 @@ class ImageProcessor:
         self._precorrect_key = None
         self._precorrect_value = None
         self._prepare_slot = None
+        self._ml_probs_cache.clear()
+        self._retouch_detect_ml_aux = None
+        self._ml_last_probs = None
+        self._ml_halo_avoid = None
 
     def cleanup(self, release_source_cache: bool = True, collect: bool = True, retain: Any = None) -> None:
         """Evacuates transient GPU resources; ``retain`` survives the teardown."""

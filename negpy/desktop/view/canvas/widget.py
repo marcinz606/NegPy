@@ -267,6 +267,8 @@ class ImageCanvas(QWidget):
         """Current rendered image size as (width, height), or None if nothing is shown."""
         buf = self.state.canvas_value("base_positive")
         if buf is None:
+            buf = self._last_buffer
+        if buf is None:
             return None
         import numpy as np
 
@@ -435,7 +437,8 @@ class ImageCanvas(QWidget):
         The canvas samples pooled stage textures directly, so a frame drawn after the
         pool is freed fails validation. Zoom and pan survive.
         """
-        self._last_buffer = None
+        if isinstance(self._last_buffer, GPUTexture):
+            self._last_buffer = None
         self.gpu_widget.clear()
         self.overlay.drop_gpu_texture()
 
