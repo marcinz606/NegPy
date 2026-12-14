@@ -206,3 +206,31 @@ class ResumedQueue(unittest.TestCase):
 
         self.assertEqual(len(_emitted(controller)), 3)
         self.assertEqual(controller.session.stored_process_mode.call_count, 3)
+
+    def test_disk_cached_thumbnails_emit_up_front_before_cancel(self):
+        from PIL import Image
+        from negpy.desktop.workers.render import ThumbnailWorker
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        cached_img = Image.new("RGB", (120, 120), (128, 128, 128))
+        store = MagicMock()
+        store.get_thumbnail.side_effect = lambda key: cached_img if key == asset_thumbnail_key(SLIDE) else None
+
+        worker = ThumbnailWorker(store)
+        emitted = []
+        worker.partial.connect(emitted.append)
+        worker.generate([dict(SLIDE), dict(FRESH)])
+        worker.cancel()
+
+        self.assertEqual(emitted, [{asset_thumbnail_key(SLIDE): cached_img}])
+        self.assertFalse(worker._active)
+
+    def test_slow_render_busy_resumes_paused_thumbnails_once_decode_finishes(self):
+        controller = MagicMock()
+        controller._thumbnails_paused_for_foreground = True
+        controller._foreground_preview_generation = None
+
+        AppController._on_render_busy(controller, "repairing dust (0%)")
+
+        self.assertFalse(controller._thumbnails_paused_for_foreground)
+        controller.generate_missing_thumbnails.assert_called_once_with(reuse_stamps=True)

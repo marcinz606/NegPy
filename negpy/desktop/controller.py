@@ -240,7 +240,7 @@ from negpy.services.assets.thumbnail_fingerprint import (
 )
 from negpy.services.assets import semantic_model
 from negpy.features.retouch.logic import downsample_ir, trace_scratch
-from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
+from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN, DustDetector, RetouchConfig
 from negpy.features.pickbetter.logic import (
     apply_pick,
     current_pair,
@@ -270,7 +270,7 @@ logger = get_logger(__name__)
 
 # Busy toasts are cleared when the frame lands; the timeout is only a backstop for a
 # render that dies without reaching _on_render_finished.
-_BUSY_TOAST_MS = 30000
+_BUSY_TOAST_MS = 120000
 # Batch owners that share norm_thread (and its CPU) with the background thumbnail
 # refresh — the only ones a running refresh actually needs to get out of the way of.
 _NORM_THREAD_BATCH_OWNERS = frozenset({"autocrop", "normalization", "fade_roll"})
@@ -942,6 +942,7 @@ class AppController(QObject):
         self.canvas: Any = None
         self._is_rendering = False
         self._busy_toast = False
+        self._pending_first_paint: Any = None
         self._pending_render_task: Any = None
 
         # Correction states share the bounded cache, so toggling back can paint immediately.
@@ -1663,6 +1664,7 @@ class AppController(QObject):
         if (
             getattr(self, "_foreground_preview_generation", None) is not None
             or getattr(self, "_is_rendering", False)
+            or isinstance(getattr(self, "_pending_first_paint", None), RenderTask)
             or getattr(self, "_pending_render_task", None) is not None
         ):
             return
@@ -1686,6 +1688,7 @@ class AppController(QObject):
         return bool(
             getattr(self, "_foreground_preview_generation", None) is not None
             or getattr(self, "_is_rendering", False)
+            or isinstance(getattr(self, "_pending_first_paint", None), RenderTask)
             or getattr(self, "_pending_render_task", None) is not None
             or getattr(self, "_active_batch", None) is not None
         )
@@ -3126,8 +3129,14 @@ class AppController(QObject):
         import json
 
         config = self.state.config if config is None else config
+        ml_rt = ""
+        if config.retouch.dust_remove and config.retouch.dust_detector == DustDetector.ML:
+            from negpy.features.retouch.defect_model import ml_runtime_token
+
+            ml_rt = ml_runtime_token()
         parts = (
             json.dumps(config.to_dict(), sort_keys=True, default=str),
+            ml_rt,
             self.state.hq_preview,
             self.state.workspace_color_space,
             self.state.gpu_enabled,
@@ -3234,6 +3243,8 @@ class AppController(QObject):
             self.flat_peek_changed.emit(False)
         if self.state.active_tool != ToolMode.NONE and self.active_diptych() is not None:
             self.set_active_tool(ToolMode.NONE)
+        self._pending_first_paint = None
+        self._ephemeral_target = None
         if not keep_preview:
             self.state.clone_source = None
             self.state.clone_offset = None
@@ -3516,8 +3527,33 @@ class AppController(QObject):
         if self.state.average_peek:
             self._carry_average_peek()
         else:
+            if self._needs_unretouched_first_paint():
+                self.request_render(
+                    readback_metrics=False,
+                    config_override=replace(self.state.config, retouch=RetouchConfig()),
+                    ephemeral=True,
+                )
             self.request_render()
         self._neighbor_prefetch_generation = self._prefetch_gen
+
+    def _needs_unretouched_first_paint(self) -> bool:
+        """True when the frame has an active retouch bake and no rendered positive on screen."""
+        ret = self.state.config.retouch
+        has_retouch_bake = bool(
+            ret.dust_remove
+            or (ret.ir_dust_remove and self.state.has_ir)
+            or ret.manual_heal_strokes
+            or ret.manual_dust_spots
+            or ret.scratch_lines
+            or ret.clone_strokes
+        )
+        if not has_retouch_bake:
+            return False
+        with self.state.metrics_lock:
+            shown = self.state.last_metrics.get("base_positive")
+            is_splash = bool(self.state.last_metrics.get("splash"))
+            shown_hash = self.state.last_metrics.get("source_hash")
+        return shown is None or is_splash or shown_hash != self.state.current_file_hash
 
     def _schedule_prefetch_neighbors(self) -> None:
         generation = self._prefetch_gen
@@ -8762,11 +8798,20 @@ class AppController(QObject):
         )
 
         self._cancel_neighbor_prefetch()
+        if ephemeral:
+            self._ephemeral_target = (self._prefetch_gen, self.state.config)
+        else:
+            tgt = getattr(self, "_ephemeral_target", None)
+            if tgt is not None and tgt != (self._prefetch_gen, self.state.config):
+                self._pending_first_paint = None
         if config_override is None and not ephemeral:
             self._dispatched_render_state = self._render_state()
 
         if self._is_rendering:
-            self._pending_render_task = task
+            if ephemeral:
+                self._pending_first_paint = task
+            else:
+                self._pending_render_task = task
             return
 
         self._is_rendering = True
@@ -10428,6 +10473,10 @@ class AppController(QObject):
         """Slow uncached render step (IR bake, inpaint) — hold a toast until the frame lands."""
         self._busy_toast = True
         self.set_status(label, _BUSY_TOAST_MS)
+        # Foreground RAW decode is done; quick Film-Strip previews run no pipeline or ML sessions.
+        if getattr(self, "_thumbnails_paused_for_foreground", False) and getattr(self, "_foreground_preview_generation", None) is None:
+            self._thumbnails_paused_for_foreground = False
+            self.generate_missing_thumbnails(reuse_stamps=True)
 
     def _clear_busy_toast(self) -> None:
         if self._busy_toast:
@@ -10438,13 +10487,18 @@ class AppController(QObject):
         """Reject pixels and measurements for a different file or superseded edit."""
         src = metrics.get("source_hash")
         key = metrics.get("memo_key")
-        return (src is not None and src != (self.state.current_file_hash or "preview")) or bool(
-            key and self._expected_render_key and key != self._expected_render_key
-        )
+        if src is not None and src != (self.state.current_file_hash or "preview"):
+            return True
+        if metrics.get("ephemeral"):
+            tgt = getattr(self, "_ephemeral_target", None)
+            if tgt is not None and tgt != (self._prefetch_gen, self.state.config):
+                return True
+        return bool(key and self._expected_render_key and key != self._expected_render_key)
 
     def _on_render_finished(self, _result: Any, metrics: Dict[str, Any]) -> None:
         self._is_rendering = False
-        self._clear_busy_toast()
+        if not metrics.get("ephemeral"):
+            self._clear_busy_toast()
 
         # The queue still drains — only the frame this render produced is unusable.
         if self._renders_another_frame(metrics):
@@ -10490,9 +10544,10 @@ class AppController(QObject):
             _stamp_render_serial(self.state.last_metrics, metrics)
             self.state.last_metrics["splash"] = False
 
-        self._freeze_resolved_auto_crop(metrics)
-        self._freeze_resolved_meter(metrics)
-        record_meters(self.state.auto_meters, self.state.current_file_hash or "", metrics)
+        if not metrics.get("ephemeral"):
+            self._freeze_resolved_auto_crop(metrics)
+            self._freeze_resolved_meter(metrics)
+            record_meters(self.state.auto_meters, self.state.current_file_hash or "", metrics)
 
         result = metrics.get("base_positive")
         memoizable = bool(metrics.get("memo_key")) and metrics.get("source_hash") == self.state.current_file_hash
@@ -10656,6 +10711,12 @@ class AppController(QObject):
 
     def _dispatch_pending_render(self) -> None:
         """Start the render queued while the last one was running, if any."""
+        first = getattr(self, "_pending_first_paint", None)
+        if isinstance(first, RenderTask):
+            self._pending_first_paint = None
+            self._is_rendering = True
+            self.render_requested.emit(first)
+            return
         if self._pending_render_task:
             task = self._pending_render_task
             self._pending_render_task = None

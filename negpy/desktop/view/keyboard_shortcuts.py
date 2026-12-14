@@ -747,6 +747,8 @@ class ShortcutManager:
             "toggle_hq": controller.toggle_hq_preview,
             # Button clicks, so the shortcut runs the same gating and toast the mouse gets.
             "toggle_optical_removal": controls.retouch_sidebar.auto_dust_btn.click,
+            "optical_method_standard": lambda: controls.retouch_sidebar.detector_btn.setCurrentIndex(0),
+            "optical_method_ml": lambda: controls.retouch_sidebar.detector_btn.setCurrentIndex(1),
             "toggle_right_click_excludes": controls.retouch_sidebar.right_click_btn.click,
             "toggle_ir_removal": controls.retouch_sidebar.ir_dust_btn.click,
             "toggle_flat_field": controls.flatfield_sidebar.enable_btn.click,
