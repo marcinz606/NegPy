@@ -35,6 +35,12 @@ def _make_nkscan() -> ScannerBackend:
     return NkscanBackend()
 
 
+def _make_optiscan() -> ScannerBackend:
+    from negpy.infrastructure.scanners.optiscan_backend import OptiscanBackend
+
+    return OptiscanBackend()
+
+
 def _make_pieusb() -> ScannerBackend:
     from negpy.infrastructure.scanners.pieusb_backend import PieusbBackend
 
@@ -55,6 +61,7 @@ BACKENDS: dict[str, tuple[str, Callable[[], ScannerBackend]]] = {
     "nkscan": ("Nikon Coolscan (nkscan)", _make_nkscan),
     "plustek": ("pyOpticfilm (Plustek)", _make_plustek),
     "pieusb": ("PIEUSB", _make_pieusb),
+    "optiscan": ("OptiScan 135 (Plustek OpticFilm 135)", _make_optiscan),
 }
 if sys.platform != "win32":
     BACKENDS = {
