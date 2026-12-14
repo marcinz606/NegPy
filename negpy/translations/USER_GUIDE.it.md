@@ -347,7 +347,7 @@ L'area di misurazione è disegnata sulla tela con una linea tratteggiata.
 
 Ogni fotogramma mantiene il proprio interruttore, e l'interruttore **Riconoscimento AI** dell'album agisce su tutti insieme. Un album creato con **Riconoscimento AI** attivo dà a ogni fotogramma la risposta attiva, quindi l'album li riconosce tutti in background. Un album creato con il riconoscimento disattivato dà a ogni fotogramma la risposta disattivata. Un fotogramma da solo lascia gli altri come sono.
 
-<!-- panel:paper src:1e3bc30a -->
+<!-- panel:paper src:8d2b402b -->
 ### 5.3 Risposta della carta: la carta
 
 La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in toni dal nero al bianco.
@@ -357,6 +357,7 @@ La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in
 *   **Separazione dei coloranti**: intensità del colore nella stampa. 1 è invariato. **Smorzamento della separazione** applica più modifica ai colori spenti e meno a quelli intensi. **Croma** nella scheda Aspetto cambia invece tutti i colori in modo uniforme.
 *   **Bianco carta**: mostra il bianco di una carta reale, un po' più scuro del bianco puro.
 *   **Nero carta**: mostra il nero di una carta reale, un po' più chiaro del nero puro.
+*   **Compensazione del nero**: quanta parte della base pellicola rimuove la stampa. **Disattivato** lascia il grigio della base. **Dalla base pellicola** stampa la base come il nero della carta e richiede una base pellicola misurata. **Dallo spessore minimo** stampa il tono più sottile della finestra come il nero della carta.
 *   **Forma della curva** (sezione ripiegabile):
     *   **Incisività**: contrasto dei mezzitoni. Il nero e il bianco non si spostano.
     *   **Piede**: modella il passaggio delle ombre al nero. Positivo lo ammorbidisce e apre le ombre, negativo lo rende più duro. Il nero non si sposta.
@@ -517,19 +518,19 @@ Ogni modifica che hai fatto, la più recente in alto (le ultime 100). **Ora** in
 
 Questi riquadri contengono ciò che i fotogrammi di un rullino condividono: la pellicola, come è stata scansionata e le misurazioni del rullino. Ogni riquadro ha la coppia Fotogramma / Rullino ([§1](#fotogramma-o-rullino)). La riga sopra i riquadri elenca i riquadri che questo fotogramma modifica per conto proprio.
 
-<!-- panel:film src:60044f56 -->
+<!-- panel:film src:73826e33 -->
 ### 10.1 Configurazione
 
-Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri e controlli compaiono.
+Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri compaiono.
 
 *   **Colore / B/N / Diapositiva**: negativo a colori (C-41), una stampa in bianco e nero, oppure diapositiva (E-6 e simili). B/N stampa qualsiasi negativo in bianco e nero. Su un negativo a colori, il riquadro Filtratura offre allora un Filtro di contrasto.
-*   **Positivo** (solo Diapositiva): per un file che è già un positivo, come una stampa scansionata o l'esportazione di un'altra app. NegPy salta allora inversione e misurazione. Una diapositiva che non è un RAW di fotocamera, come una scansione TIFF, JPEG, JXL, DNG di scanner o Pakon, Noritsu, Coolscan o Flextight, parte come Positivo. Disattivalo per dare a una scansione sbiadita la curva tonale delle diapositive.
+*   **Positivo** (solo Diapositiva): per un file che è già un positivo, come una stampa scansionata o l'esportazione di un'altra app. NegPy salta allora inversione e misurazione. Una diapositiva che non è un RAW di fotocamera, come una scansione TIFF, JPEG, DNG di scanner o Pakon, Noritsu, Coolscan o Flextight, parte come Positivo. Disattivalo per dare a una scansione sbiadita la curva tonale delle diapositive.
 *   **Diapositiva B/N** (solo Diapositiva): rende la diapositiva in bianco e nero, per pellicole invertibili B/N come la Scala. Una diapositiva a colori riceve allora il Filtro.
-*   **Codifica** (TIFF positivo): come i campioni codificano la luce. **Auto** legge il profilo ICC del file, altrimenti presuppone lineare sopra gli 8 bit e sRGB a 8 bit. **Lineare** è l'uscita lineare di uno scanner, come Nikon Scan con la gestione del colore disattivata. **2,2** è una gamma 2,2 con primari Adobe RGB. Scegli Lineare o 2,2 in base al software dello scanner.
-*   **Fotocamera / Scanner per pellicola**: con cosa hai eseguito la scansione. NegPy lo legge da ogni file (un RAW di fotocamera è una fotocamera) finché non ne scegli uno. La tua scelta vale per ogni fotogramma e imposta lo scanner della scheda Scansione.
+*   **Codifica** (TIFF positivo): come i campioni codificano la luce. **Auto** legge il profilo ICC del file, altrimenti presuppone lineare sopra gli 8 bit e sRGB a 8 bit. **Lineare** è l'uscita lineare di uno scanner, come Nikon Scan con la gestione del colore disattivata. **2,2** è una gamma 2,2 con primari Adobe RGB. Scegli Lineare o 2,2 in base al tuo scanner.
+*   **Fotocamera / Scanner per pellicola**: con cosa hai eseguito la scansione. NegPy lo legge da ogni file (un RAW di fotocamera è una fotocamera) finché non ne scegli uno. La tua scelta vale per ogni fotogramma.
 *   **Luce bianca / Luce a banda stretta** (non per un negativo B/N): la luce dietro il negativo. La luce bianca è un visore luminoso o un pannello LED. La banda stretta è una luce con rosso, verde e blu puri, come uno Scanlight.
 
-Le scelte di scansione sono un'unica impostazione per tutta l'app. L'elenco sotto di esse mostra che cosa NegPy ha letto dal file e quale supporto di stampa viene usato.
+Le scelte di scansione sono un'unica impostazione per tutta l'app. Un album con una scansione propria usa quella. L'elenco sotto di esse mostra che cosa NegPy ha letto dal file e quale supporto di stampa viene usato.
 
 Una fotocamera mostra i riquadri Decodifica RAW e Ottica. Una fotocamera con luce a banda stretta mostra anche Tricromia e Calibrazione. Una modifica aggiorna ogni fotogramma aperto (Ctrl+Z la annulla fotogramma per fotogramma), ma un supporto di stampa che hai scelto tu resta. Una Scansione con fotocamera imposta la decodifica e il supporto di stampa di ogni fotogramma in base alla propria luce.
 

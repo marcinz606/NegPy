@@ -685,6 +685,7 @@ _ROLL_SETTINGS_KEYS = (
     "scenes",
     "film_base",
     "fade_crossover_source",
+    "scan_setup",
 )
 
 
@@ -739,6 +740,9 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
     # though a roll being one film type, scanned one way, means the common case is
     # every frame following it.
     "film": ("process", ("process_mode", "positive_source", "slide_bw", "source_encoding")),
+    # The print stock the rig's light chooses. It describes the rig, so it belongs
+    # here, apart from the density and grade choices that vary shot to shot.
+    "scan": ("exposure", ("paper_profile",)),
     "sensor": (
         "process",
         (
@@ -923,6 +927,8 @@ def copy_roll_settings(repo: Any, from_id: str, to_id: str, file_hashes: Collect
     for key in ("defaults", "frame_seed"):
         if source.get(key):
             target[key] = copy.deepcopy(source[key])
+    if source.get("scan_setup"):
+        target["scan_setup"] = copy.deepcopy(source["scan_setup"])
     if source.get("ai_recognition"):
         target["ai_recognition"] = True
     locks = {h: list(cards) for h, cards in source.get("frame_overrides", {}).items() if h in file_hashes and cards}
@@ -1041,6 +1047,35 @@ def set_roll_ai_recognition(repo: Any, roll_id: str, enabled: bool) -> None:
     if entry is None:
         return
     entry["ai_recognition"] = bool(enabled)
+    _write(repo, store)
+
+
+# --- The scanning rig --------------------------------------------------------------
+
+
+def roll_scan_setup(repo: Any, roll_id: str) -> Optional[Tuple[str, str]]:
+    """(capture, light) of the rig this album was digitized on, or None when the album
+    names no rig and the app's own setup applies."""
+    entry = roll_for_id(repo, roll_id)
+    if not entry:
+        return None
+    saved = entry.get("scan_setup")
+    if not isinstance(saved, dict):
+        return None
+    capture, light = str(saved.get("capture", "")), str(saved.get("light", ""))
+    if capture not in ("camera", "scanner") or light not in ("white", "narrowband"):
+        return None
+    return capture, light
+
+
+def set_roll_scan_setup(repo: Any, roll_id: str, capture: str, light: str) -> None:
+    """Records the rig this album was digitized on, so every frame of it decodes under
+    the same light. No-op for an unknown roll id."""
+    store = _read(repo)
+    entry = store.get(roll_id)
+    if entry is None:
+        return
+    entry["scan_setup"] = {"capture": capture, "light": light}
     _write(repo, store)
 
 

@@ -601,6 +601,7 @@ class MainWindow(QMainWindow):
             ai_recognition=dialog.ai_recognition_enabled(),
             ai_metering=dialog.ai_metering_enabled(),
             ai_face_priority=dialog.ai_face_priority_enabled(),
+            scan_setup=dialog.scan_setup(),
         )
         if roll_id is None:
             return

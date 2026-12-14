@@ -39,13 +39,15 @@ from negpy.desktop.view.albums.page import pil_to_qimage
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.desktop.view.widgets.searchable_gear_combo import SearchableGearCombo
-from negpy.desktop.view.widgets.step_combo import StepCombo
+from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
+from negpy.desktop.view.sidebar.process import _MODES
 from negpy.desktop.workers.album_cover import AlbumCoverPreview, AlbumCoverTask
+from negpy.features.exposure.papers import resolve_paper
 from negpy.features.metadata.capture import parse_capture_date
 from negpy.features.metadata.carton import family_chip, format_label, process_label
 from negpy.features.metadata.gear_logic import metadata_from_gear
 from negpy.features.metadata.models import MetadataConfig
-from negpy.features.process.models import scan_setup_values
+from negpy.features.process.models import ProcessMode, scan_setup_values
 from negpy.infrastructure.loaders.helpers import get_supported_raw_wildcards
 from negpy.kernel.system.i18n import tr
 from negpy.kernel.system.text import count_of
@@ -204,8 +206,34 @@ class CreateAlbumDialog(QDialog):
         self.film_summary.hide()
         info.addWidget(self.film_summary)
 
-        date_light = QHBoxLayout()
-        date_light.setSpacing(THEME.space_md)
+        # The film's type and the rig that digitized it: the Setup card's choices,
+        # asked here so every frame of the new album starts from them.
+        info.addWidget(section_subheader(tr("FILM AND SCANNING")))
+        self.mode_btn = SegmentedChoice(
+            tuple(("mdi6.film", label, color) for _mode, label, color, _tip in _MODES),
+            tr("Film process"),
+        )
+        for i, (*_rest, tip) in enumerate(_MODES):
+            self.mode_btn.set_choice_tooltip(i, tip)
+        info.addWidget(self.mode_btn)
+
+        self.capture_btn = SegmentedChoice(
+            (("fa5s.camera", tr("Camera")), ("fa5s.camera-retro", tr("Film Scanner"))),
+            tr("What you scanned with, which NegPy reads from the file until you pick one."),
+            data=("camera", "scanner"),
+        )
+        info.addWidget(self.capture_btn)
+
+        self.light_btn = SegmentedChoice(
+            (("mdi6.lightbulb-outline", tr("White Light")), ("mdi6.led-on", tr("Narrowband Light"))),
+            tr("The light behind the negative"),
+            data=("white", "narrowband"),
+        )
+        info.addWidget(self.light_btn)
+
+        self.rig_hint = hint_label("")
+        info.addWidget(self.rig_hint)
+
         date_col = QVBoxLayout()
         date_col.setSpacing(THEME.space_xs)
         date_col.addWidget(field_label(tr("Capture date")))
@@ -213,19 +241,7 @@ class CreateAlbumDialog(QDialog):
         self.capture_date_edit.setPlaceholderText(tr("YYYY-MM-DD"))
         self.capture_date_edit.setToolTip(wrap_tooltip(tr("When the frames were taken: a year, a month, a date, or a date and time.")))
         date_col.addWidget(self.capture_date_edit)
-        date_light.addLayout(date_col, 1)
-
-        light_col = QVBoxLayout()
-        light_col.setSpacing(THEME.space_xs)
-        light_col.addWidget(field_label(tr("Capture light")))
-        self.light_combo = StepCombo.of(
-            [tr("Automatic"), tr("Standard White"), tr("RGB Narrowband")],
-            tr("The light the film was digitized under"),
-            data=("automatic", "white", "narrowband"),
-        )
-        light_col.addWidget(self.light_combo)
-        date_light.addLayout(light_col, 1)
-        info.addLayout(date_light)
+        info.addLayout(date_col)
 
         gear = QHBoxLayout()
         gear.setSpacing(THEME.space_md)
@@ -305,6 +321,10 @@ class CreateAlbumDialog(QDialog):
         self.covers.cover_ready.connect(self._on_cover_ready)
         self._build_film_cards()
         self.name_edit.textChanged.connect(lambda _text: self._sync_badge())
+        self.mode_btn.currentChanged.connect(lambda _i: self._sync_rig_hint())
+        self.capture_btn.currentChanged.connect(lambda _i: self._sync_rig_hint())
+        self.light_btn.currentChanged.connect(lambda _i: self._sync_rig_hint())
+        self._sync_rig_hint()
         self._sync_badge()
         self.name_edit.setFocus()
         remember_dialog_geometry(self, repo, "create_album")
@@ -399,6 +419,25 @@ class CreateAlbumDialog(QDialog):
         self.ai_metering_toggle.setChecked(recognized and self._ai_metering_wanted)
         self.ai_face_toggle.setEnabled(recognized)
         self._syncing_ai_metering = False
+
+    def _sync_rig_hint(self) -> None:
+        """The line under the rig: what the light decides for every frame of the album."""
+        mode = self.process_mode()
+        bw = mode == ProcessMode.BW
+        # A B&W negative prints the same under either light, so the choice hides and keeps its value.
+        self.light_btn.setVisible(not bw)
+        capture = self.capture_btn.currentData()
+        light = self.light_btn.currentData()
+        linear_raw, paper = scan_setup_values(capture, light)
+        rows = []
+        if not bw:
+            rows.append(tr("Decodes the scan as {value}.", value=tr("Linear RAW" if linear_raw else "Camera WB")))
+        rows.append(
+            tr("Prints on {stock}.", stock=tr(resolve_paper(paper).label))
+            if mode == ProcessMode.C41
+            else tr("Keeps the print stock you picked.")
+        )
+        self.rig_hint.setText(" ".join(rows))
 
     def _remember_ai_metering(self, checked: bool) -> None:
         """The region the user asked for, kept while the recognition is off."""
@@ -522,13 +561,22 @@ class CreateAlbumDialog(QDialog):
         parsed = parse_capture_date(date_text)
         if parsed is not None:
             defaults["capture_date"] = parsed.xmp_text()
-        # The light the frames were digitized under decides the decode: a camera under
+        # The film type and the rig the frames were digitized under: a camera under
         # narrowband light takes the as-shot white balance, white light does not.
-        light = self.light_combo.currentData()
-        if light in ("white", "narrowband"):
-            linear_raw, _paper = scan_setup_values("camera", light)
-            defaults["linear_raw"] = linear_raw
+        defaults["process_mode"] = self.process_mode()
+        linear_raw, paper = scan_setup_values(self.capture_btn.currentData(), self.light_btn.currentData())
+        defaults["linear_raw"] = linear_raw
+        if self.process_mode() == ProcessMode.C41:
+            defaults["paper_profile"] = paper
         return {name: value for name, value in defaults.items() if value not in ("", None)}
+
+    def process_mode(self) -> str:
+        """The film's type: a color negative, a black-and-white print or a slide."""
+        return str(_MODES[self.mode_btn.currentIndex()][0])
+
+    def scan_setup(self) -> tuple[str, str]:
+        """(capture, light) of the rig the album was digitized on."""
+        return str(self.capture_btn.currentData()), str(self.light_btn.currentData())
 
     def folder(self) -> str:
         """The folder of scans the album follows; empty when the album holds picked files."""

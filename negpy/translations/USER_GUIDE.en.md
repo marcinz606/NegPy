@@ -26,7 +26,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### Screen layout
 
-*   **Albums** (start screen): one card per roll, with the first frames, the film and the camera. Double-click a card to open that roll in the Light Table. The **⋯** button on a card opens its actions: **Edit Album…** changes the album's name, film, camera, lens and capture date, and **Delete…** forgets the album. **New Album** starts one from a folder of scans or from files you pick; the search box narrows the list. The **AI Recognition** switch in the new album's card gives every frame of that album the answer on or off, and the **AI Metering Region** switch lets its frames measure around the subject the computer found. The **Albums** button at the bar's right end brings this page back.
+*   **Albums** (start screen): one card per roll, with the first frames, the film and the camera. Double-click a card to open that roll in the Light Table. The **⋯** button on a card opens its actions: **Edit Album…** changes the album's name, film, camera, lens and capture date, and **Delete…** forgets the album. **New Album** starts one from a folder of scans or from files you pick; the search box narrows the list. The **Film and Scanning** card of the new album sets the film type, the rig and the light, so every frame of that album starts from them. That album then keeps its own rig, and the Setup card shows it while the album is open. The **AI Recognition** switch in the new album's card gives every frame of that album the answer on or off, and the **AI Metering Region** switch lets its frames measure around the subject the computer found. The **Albums** button at the bar's right end brings this page back.
 *   **Canvas** (center): the picture. Scroll or pinch to zoom, drag to pan, and double-click to switch between fit and 100%. Right-click for view options, copy and paste of settings, resets and **Unload**.
 *   **Film Strip** (under the canvas): the open frames in one row. Drag its top edge to resize it; `Ctrl+[` folds it away.
 *   **Toolbar** (bottom): **Photo** holds navigation, zoom, rotate, **Tools** (crop, pickers, masks, retouching), undo, the **Print** menu (Before / After and the peeks), **Roll Average**, **Export** and **Overlays**. **Export** does what the Export panel's button does, and its chevron picks the frames. **Roll** holds the Film Strip's import, filter, sort and roll actions. The **⋯** menu holds every action, **Preferences…** included.
@@ -357,6 +357,7 @@ The paper the picture prints on, and how it turns light into tones from black to
 *   **Dye Separation**: color strength in the print. 1 is unchanged. **Separation Damping** puts more of the change on dull colors and less on strong ones. **Chroma** on the Look tab changes all colors evenly instead.
 *   **Paper White**: shows the white of real paper, a little darker than pure white.
 *   **Paper Black**: shows the black of real paper, a little lighter than pure black.
+*   **Black Compensation**: how much of the film base the print removes. **Off** keeps the base's gray. **By Film Base** prints the base as the paper's black, and needs a measured film base. **By Window Thin End** prints the thinnest tone in the window as the paper's black.
 *   **Curve Shape** (fold):
     *   **Snap**: midtone contrast. Black and white do not move.
     *   **Toe**: shapes how the shadows reach black. Positive makes the change softer and opens the shadows, negative makes it harder. Black does not move.
@@ -520,18 +521,18 @@ These cards hold what the frames of a roll share: the film, how it was scanned a
 <!-- panel:film -->
 ### 10.1 Setup
 
-What the film is and how you scanned it. These choices decide which cards and controls show.
+What the film is and how you scanned it. These choices decide which cards show.
 
 *   **Color / B&W / Slide**: color negative (C-41), a black-and-white print, or slide (E-6 and similar). B&W prints any negative in black and white. On a color negative, the Filtration card then gives a contrast Filter.
-*   **Positive** (Slide only): for a file that is already a positive, such as a scanned print or another app's export. NegPy then skips inversion and metering. A Slide that is not a camera RAW, such as a TIFF, JPEG, JXL, scanner DNG or Pakon, Noritsu, Coolscan or Flextight scan, starts Positive. Turn it off to give a faded scan the slide tone curve.
+*   **Positive** (Slide only): for a file that is already a positive, such as a scanned print or another app's export. NegPy then skips inversion and metering. A Slide that is not a camera RAW, such as a TIFF, JPEG, scanner DNG or a Pakon, Noritsu, Coolscan or Flextight scan, starts Positive. Turn it off to give a faded scan the slide tone curve.
 *   **B&W Slide** (Slide only): renders the slide in black and white, for B&W reversal film such as Scala. A color slide then gets the Filter.
-*   **Encoding** (Positive TIFF): how the samples encode light. **Auto** reads the file's ICC profile, else takes linear above 8 bits and sRGB at 8 bits. **Linear** is a scanner's linear output, such as Nikon Scan with color management off. **2.2** is a 2.2 gamma in Adobe RGB primaries. Pick Linear or 2.2 to match the scanner software.
-*   **Camera / Film Scanner**: what you scanned with. NegPy reads it from each file (a camera RAW is a camera) until you pick one. Your pick holds for every frame and sets the Scan tab's scanner.
+*   **Encoding** (Positive TIFF): how the samples encode light. **Auto** reads the file's ICC profile, else takes linear above 8 bits and sRGB at 8 bits. **Linear** is a scanner's linear output, such as Nikon Scan with color management off. **2.2** is a 2.2 gamma in Adobe RGB primaries. Pick Linear or 2.2 to match your scanner.
+*   **Camera / Film Scanner**: what you scanned with. NegPy reads it from each file (a camera RAW is a camera) until you pick one. Your pick holds for every frame.
 *   **White Light / Narrowband Light** (not for a B&W negative): the light behind the negative. White light is a lightbox or LED panel. Narrowband is a light with pure red, green and blue, such as a Scanlight.
 
 The scanning choices are one setting for the whole app. The list under them shows what NegPy read from the file and which print stock is used.
 
-A camera shows the Raw Decode and Optics cards. A camera with narrowband light also shows Trichrome and Calibration. A change updates every open frame (Ctrl+Z undoes it per frame), but a print stock you picked yourself stays. A camera Scan sets the decode and the print stock for each frame from its own light.
+A camera shows the Raw Decode and Optics cards. A camera with narrowband light also shows Trichrome and Calibration. A change updates every open frame (Ctrl+Z undoes it per frame), but a print stock you picked yourself stays. A camera Scan sets the decode and the print stock per frame from its own light.
 
 <!-- panel:baseline -->
 ### 10.2 Roll Analysis

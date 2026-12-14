@@ -2211,6 +2211,7 @@ class AppController(QObject):
         ai_recognition: bool = True,
         ai_metering: bool = True,
         ai_face_priority: bool = False,
+        scan_setup: Optional[tuple] = None,
     ) -> Optional[str]:
         """Make a new album from a folder of scans or from picked files, and open it.
 
@@ -2219,7 +2220,8 @@ class AppController(QObject):
         film, camera, lens and capture date, which every frame of it carries.
         *ai_recognition* turns the album's own recognition on, *ai_metering* lets
         its frames measure around the subject the AI found, and *ai_face_priority* lets
-        the faces weigh in on the reading of every frame.
+        the faces weigh in on the reading of every frame. *scan_setup* is the
+        (capture, light) rig the album was digitized on.
         """
 
         name = name.strip()
@@ -2238,6 +2240,8 @@ class AppController(QObject):
             rolls.set_roll_defaults(self.session.repo, roll_id, **metadata)
         rolls.set_roll_defaults(self.session.repo, roll_id, ai_metering_region=bool(ai_metering), ai_face_priority=bool(ai_face_priority))
         rolls.set_roll_ai_recognition(self.session.repo, roll_id, bool(ai_recognition))
+        if scan_setup:
+            rolls.set_roll_scan_setup(self.session.repo, roll_id, str(scan_setup[0]), str(scan_setup[1]))
         self.set_status(tr("Created the album “{name}”", name=name), 3000)
         self.library_cleared.emit()
         return roll_id
@@ -2689,6 +2693,20 @@ class AppController(QObject):
             )
             self.session.settings_saved.emit()
             self.session.frames_edited_offscreen.emit(changed_hashes)
+
+    def apply_roll_scan_setup(self, roll_id: str, capture: str, light: str) -> None:
+        """Apply the Scanning Setup card's rig to one album: it keeps its own rig, and
+        Linear RAW and the print stock follow it, as for the app's own setup."""
+        linear_raw, paper = scan_setup_values(capture, light)
+        rolls.set_roll_scan_setup(self.session.repo, roll_id, capture, light)
+        repo = self.session.repo
+        defaults = rolls.roll_defaults(repo, roll_id)
+        if "linear_raw" in defaults:
+            self._set_roll_cards(roll_id, self.state.config, linear_raw=linear_raw)
+        if "paper_profile" in defaults:
+            self._set_roll_cards(roll_id, self.state.config, paper_profile=paper)
+        self.config_updated.emit()
+        self.request_render()
 
     _HALF_FRAME_MODE_BY_ROLL_KEY = "half_frame_mode_by_roll"
     _RGB_SCAN_MODE_BY_ROLL_KEY = "rgbscan_mode_by_roll"
@@ -4261,6 +4279,20 @@ class AppController(QObject):
         files = self.state.uploaded_files
         asset = files[idx] if 0 <= idx < len(files) else {}
         return self.film_base_for(asset, self.state.config.process)
+
+    def measured_film_base(self) -> Optional[tuple]:
+        """The film's base the frame knows, by the order the sources outrank each other.
+
+        The hand-picked Dmin wins, then the recognized film base, then the picked clear
+        base. None when the frame knows no base.
+        """
+        process = self.state.config.process
+        if process.manual_dmin is not None:
+            return tuple(process.manual_dmin)
+        regions = self.state.last_metrics.get("recognized_regions")
+        if regions is not None and regions.base_log is not None:
+            return tuple(regions.base_log)
+        return self.film_base()
 
     def _set_frame_film_base(self, base: Optional[tuple]) -> None:
         conf = self.state.config
@@ -7419,6 +7451,7 @@ class AppController(QObject):
 
     _ROLL_CARDS = (
         "film",
+        "scan",
         "sensor",
         "fade",
         "process",
@@ -11503,6 +11536,17 @@ class AppController(QObject):
         changes.update(self._measured_fade_crossover(metrics, replace(proc, **changes)))
         if bounds and not (proc.use_luma_average and proc.use_color_average):
             if not proc.lock_bounds and (bounds.floors != proc.local_floors or bounds.ceils != proc.local_ceils):
+                logger.info(
+                    "BOUNDS WRITE: stored %s -> new %s",
+                    (
+                        tuple(round(float(v), 4) for v in proc.local_floors),
+                        tuple(round(float(v), 4) for v in proc.local_ceils),
+                    ),
+                    (
+                        tuple(round(float(v), 4) for v in bounds.floors),
+                        tuple(round(float(v), 4) for v in bounds.ceils),
+                    ),
+                )
                 changes["local_floors"] = bounds.floors
                 changes["local_ceils"] = bounds.ceils
 

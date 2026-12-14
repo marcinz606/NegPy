@@ -8,6 +8,7 @@ from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.session import camera_raw_preview
 from negpy.features.exposure.papers import resolve_paper
 from negpy.features.process.models import SCAN_SETUP_PAPERS, ProcessMode, scan_setup_rig, scan_setup_values
+from negpy.services.assets import rolls
 
 _LIGHT_HINT = {
     "camera": {
@@ -29,7 +30,11 @@ def detected_capture(state) -> str:
 
 
 def resolved_rig(repo, state) -> tuple[str, str]:
-    """(capture, light) of the scanning setup, Auto resolved against the open frame."""
+    """(capture, light) of the scanning setup: the open album's own rig, else the app's
+    setup with Auto resolved against the open frame."""
+    album_rig = rolls.roll_scan_setup(repo, state.active_roll_id) if state.active_roll_id else None
+    if album_rig is not None:
+        return album_rig
     capture, light = scan_setup_rig(repo.get_global_setting("scan_setup"))
     return (detected_capture(state) if capture == "auto" else capture), light
 
@@ -61,19 +66,41 @@ class ScanSetupSidebar(BaseSidebar):
         self.capture_btn.currentChanged.connect(lambda _i: self._apply(self.capture_btn.currentData()))
         self.capture_btn.currentChanged.connect(lambda _i: self.capture_picked.emit(self.capture_btn.currentData()))
         # A light change keeps a capture still read from the file.
-        self.light_btn.currentChanged.connect(lambda _i: self._apply(self._saved()[0]))
+        self.light_btn.currentChanged.connect(lambda _i: self._apply(self._light_change_capture()))
 
     def _saved(self) -> tuple[str, str]:
         return scan_setup_rig(self.controller.session.repo.get_global_setting("scan_setup"))
 
+    def _rig(self) -> tuple[str, str]:
+        """The rig the card shows: the open album's own, else the app's setup."""
+        return resolved_rig(self.controller.session.repo, self.state)
+
+    def _light_change_capture(self) -> str:
+        """The capture a light change keeps: the album's own, else the saved one, which
+        may still be Auto, so the file keeps deciding it."""
+        roll_id = self.state.active_roll_id
+        album_rig = rolls.roll_scan_setup(self.controller.session.repo, roll_id) if roll_id is not None else None
+        if album_rig is not None:
+            return album_rig[0]
+        return self._saved()[0]
+
     def _apply(self, capture: str) -> None:
-        self.controller.apply_scan_setup(capture, self.light_btn.currentData())
+        light = self.light_btn.currentData()
+        # An album that names its own rig keeps it: the pick goes to that album, so the
+        # card shows what the album's frames decode under.
+        roll_id = self.state.active_roll_id
+        if roll_id is not None and rolls.roll_scan_setup(self.controller.session.repo, roll_id) is not None:
+            self.controller.apply_roll_scan_setup(roll_id, capture, light)
+            return
+        self.controller.apply_scan_setup(capture, light)
         # With no frame open nothing re-syncs the panel, and the cards follow the setup.
         self.controller.config_updated.emit()
 
     def sync_ui(self) -> None:
-        capture, light = self._saved()
-        resolved = detected_capture(self.state) if capture == "auto" else capture
+        capture, _light = self._saved()
+        resolved, light = self._rig()
+        # An album that names its own rig shows that one, so the file no longer decides the capture.
+        album_rig = rolls.roll_scan_setup(self.controller.session.repo, self.state.active_roll_id) if self.state.active_roll_id else None
         for btn, value in ((self.capture_btn, resolved), (self.light_btn, light)):
             btn.blockSignals(True)
             btn.setCurrentIndex(btn.findData(value))
@@ -84,7 +111,7 @@ class ScanSetupSidebar(BaseSidebar):
         self.light_btn.setVisible(not bw)
         detected = (
             (tr("A camera RAW, so a camera.") if resolved == "camera" else tr("Not a camera RAW, so a film scanner."))
-            if capture == "auto" and self.state.current_file_hash
+            if capture == "auto" and album_rig is None and self.state.current_file_hash
             else ""
         )
         # apply_scan_setup moves only a Color frame on one of these stocks.
