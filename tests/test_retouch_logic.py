@@ -880,10 +880,8 @@ def test_heal_sanitizes_non_finite_and_extreme_inputs():
         negpy_core.heal_stroke(buf, (0, 0, 32, 32), np.array([16, 16, 17], dtype=np.int32), 4)
 
 
-def test_heal_long_diagonal_scratch_partitions_bounded_at_export_scale():
-    """A full-frame diagonal scratch at 2400x3600 subdivides into tight crops instead of allocating a full-frame bbox."""
-    import time
-
+def test_heal_long_diagonal_scratch_at_export_scale():
+    """A full-frame diagonal scratch at 2400x3600 heals along its length; heal.rs tests that its crops stay bounded."""
     h, w = 2400, 3600
     img = np.full((h, w, 3), 0.42, dtype=np.float32)
     xs = np.linspace(180, w - 180, 1200).astype(np.int32)
@@ -892,13 +890,10 @@ def test_heal_long_diagonal_scratch_partitions_bounded_at_export_scale():
         for dx in range(-1, 2):
             img[np.clip(ys + dy, 0, h - 1), np.clip(xs + dx, 0, w - 1)] = 0.95
 
-    t0 = time.perf_counter()
     out = apply_heal_strokes(img, [([[180.0 / w, 120.0 / h], [(w - 180.0) / w, (h - 120.0) / h]], 5.0, 0.0, 0.0)])
-    elapsed = time.perf_counter() - t0
 
     mid_vals = out[ys[100:-100], xs[100:-100]]
     assert abs(float(mid_vals.mean()) - 0.42) < 0.02, "diagonal scratch not healed"
-    assert elapsed < 1.5, f"diagonal scratch took {elapsed:.2f}s (subdivision regression)"
 
 
 def test_heal_continues_curved_line_across_perpendicular_scratch():

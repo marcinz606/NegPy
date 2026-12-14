@@ -165,6 +165,23 @@ class TestManualBake:
         with patch.object(ImageProcessor, "_manual_bake", side_effect=AssertionError("baked twice")):
             proc.run_pipeline(img, settings, "src", render_size_ref=240, prefer_gpu=False, readback_metrics=False, source_baked=True)
 
+    def test_a_baked_source_renders_as_baked_when_the_bake_caches_match(self):
+        """The CPU export renders its baked buffer under the keys it baked with: no cached stage replaces it."""
+        img, strokes = _scene()
+        img[60:63, 180:183] = 0.04  # a dark speck for the automatic dust repair
+        base = _config(strokes)
+        settings = replace(base, retouch=replace(base.retouch, dust_remove=True))
+        proc = ImageProcessor()
+        proc.engine_gpu = None
+        kw = dict(render_size_ref=240, prefer_gpu=False, readback_metrics=False)
+
+        want, _ = proc.run_pipeline(img, settings, "src", **kw)
+        assert proc._luma_value is not None, "the speck repair must run for this test to mean anything"
+        baked = proc._manual_value[0]
+        proc.engine_cpu.cache.clear()
+        got, _ = proc.run_pipeline(baked, settings, "src", skip_flatfield=True, source_baked=True, cache_stages=False, **kw)
+        np.testing.assert_array_equal(np.asarray(got), np.asarray(want))
+
     def test_auto_hairs_inpaint_once_before_manual_heals(self):
         """Auto-detected hairs heal before PatchMatch runs and stay cached across manual clicks."""
         img = _grainy(240, 240, level=0.5, sigma=0.01, seed=11)
@@ -217,7 +234,6 @@ class TestManualBake:
     def test_appending_heal_stroke_invalidates_downstream_clone_cache(self):
         """Clone sits downstream of manual heal and must re-bake when a new heal stroke lands under its source."""
         img, strokes = _scene()
-        clone = ([[0.75, 0.75]], 18.0, -61.5 / 240 + 0.75, -191.5 / 240 + 0.75, 1.0, 0.3, False)
         # Note: clone stroke tuple is (points, size, dx, dy, strength, feather, match_tone) where source = dest + (dx, dy)
         clone_from_speck = ([[0.75, 0.75]], 18.0, (61.5 / 240) - 0.75, (191.5 / 240) - 0.75, 1.0, 0.2, False)
         proc = ImageProcessor()
@@ -232,13 +248,12 @@ class TestManualBake:
         proc.run_pipeline(img, cfg2, "src", render_size_ref=240, prefer_gpu=False, readback_metrics=False)
         after_clone = proc._clone_out.copy()
         assert not np.array_equal(before_clone, after_clone), "clone cache served stale unhealed source"
-        _ = clone
 
     def test_wide_scratch_line_inpaints_before_manual_heal_and_caches_across_renders(self):
         """Wide scratch cores hair-inpaint ahead of PatchMatch heals and stay cached across slider drags."""
         img = _grainy(320, 640, level=0.42, sigma=0.01, seed=31)
-        # Wide bright scratch band (14 px thick -> Chebyshev radius >= 5 -> routed to apply_hair_inpaint)
-        # plus a dark manual defect spot right on top of the wide scratch at x=320.
+        # Wide bright scratch band (14 px thick -> Chebyshev radius >= 5 -> routed to apply_hair_inpaint),
+        # with a heal stroke on top of it at x=320.
         img[153:167, 40:600] = 0.92
         line = (40.0 / 640, 160.0 / 320, 600.0 / 640, 160.0 / 320, _size_at_ref(20.0, img.shape[:2]))
         touchup = _stroke(320.5 / 640, 160.0 / 320, img.shape[:2], diameter_px=18.0)

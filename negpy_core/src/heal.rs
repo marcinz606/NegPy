@@ -587,8 +587,7 @@ fn catmull_weights(t: f32) -> [f32; 4] {
     ]
 }
 
-/// Monotonic `4x4` Catmull-Rom bicubic sampler clamped to the `2x2` cell bounds so rotated curved
-/// edges stay razor-sharp without ringing halos while retaining `~95%+` of 4K dye-cloud grain.
+/// Monotonic `4x4` Catmull-Rom sampler, clamped to the `2x2` cell bounds so rotated edges do not ring.
 #[inline]
 fn catmull_rom_rgb(buf: &[[f32; 3]], (h, w): (usize, usize), sx_q8: i32, sy_q8: i32) -> [f32; 3] {
     let ix = (sx_q8 >> 8) as isize;
@@ -746,12 +745,9 @@ fn sample_donor_step_smooth(
     }
 }
 
-/// Exterior-only paired wide tent collar shift at Dirichlet rim pixel `np = (nx, ny)` relative to
-/// stepped donor `de_ext = de_p.step_target(dx, dy)`: compares ONLY clean exterior film on both
-/// sides (`clean_src == true`, `cover == 0`) over `±rad_ext` so:
-/// 1. Poisson's interior hole blur never attenuates thin curves, wires, or sharp step edges;
-/// 2. Sub-pixel flank offsets across narrow `2-5 px` curves cancel out symmetrically (`9x9` `ref_d`);
-/// 3. `3-12 px` dye-cloud clumps and bokeh along the collar are not subtracted out of `copied`.
+/// Tone shift at Dirichlet rim pixel `(nx, ny)` against the stepped donor `de_ext`, compared only
+/// over clean exterior film (`clean_src`) within `±rad_ext`. The hole's Poisson blur never biases it,
+/// so thin curves and step edges keep their contrast; a `9x9` reference cancels sub-pixel flank offsets.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn exterior_collar_shift(
@@ -863,13 +859,10 @@ fn exterior_collar_shift(
     }
 }
 
-/// Scale-invariant Screened-Poisson shading solver for `phi = u - copied` on `CELL_INTERIOR`:
-/// 1. Inside every coherent NNF island (`entries_coherent == true`), `Delta phi = 0`, preserving
-///    `100%` of native grain, dye-cloud clumping, and crisp donor edges/curves across any format;
-/// 2. Across incoherent internal NNF seams, `Delta phi` cancels `copied[n] - copied[p]` while
-///    retaining macro scene transitions (`finest_img[n] - finest_img[p]`) and donor high-pass steps;
-/// 3. Screening `lambda_shade` and `macro_rad` scale dimensionlessly with `hole_depth`, while
-///    `exterior_collar_shift` anchors rims purely on clean exterior film without interior blur bias.
+/// Screened-Poisson shading `phi = u - copied` on `CELL_INTERIOR`: `Delta phi = 0` inside coherent
+/// NNF islands, so donor grain and edges copy intact; across incoherent seams it cancels the donor
+/// jump and keeps the scene's own transition. `lambda_shade` and `macro_rad` scale with `hole_depth`,
+/// and `exterior_collar_shift` anchors the rim on clean exterior film.
 #[allow(clippy::too_many_arguments)]
 #[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 fn solve_donor_shading(
@@ -1291,10 +1284,9 @@ struct Level {
 }
 
 /// Exterior 4-neighbours of `hole` form the Dirichlet boundary; interior hole pixels are solved.
-/// A minority extreme collar outlier (`> 6.5 sigma` and `> 0.55` log jump, < 25% of collar) is
-/// released to `NEUMANN` ONLY if no clean film `5..14 px` outside `hole` shares its tone — which
-/// drops a clipped dust crescent sticking `1-4 px` outside the brush while keeping every real 1D
-/// line, curve, wire or highlight that continues into the surrounding scene anchored on both sides.
+/// A rare extreme collar outlier (`> 6.5 sigma` and `> 0.55` log jump, under 25% of the collar) is
+/// released to `NEUMANN` only when no clean film `5..14 px` outside `hole` shares its tone, so a dust
+/// crescent past the brush drops out and a line that continues into the scene stays anchored.
 fn build_boundary_state(
     img: &[[f32; 3]],
     hole: &[u8],
@@ -1468,11 +1460,10 @@ fn detect_point_specks(
         .collect()
 }
 
-/// Measure clean exterior grain power at the current pyramid resolution across three bands:
-/// `(s_floor, g_floor, tone_floor)` = `(||img - s5||^2, ||grad - grad_s5||^2, ||s5 - s15||^2)`.
-/// Measuring directly on each downsampled level (rather than scaling by `0.25`) tracks spatially
-/// correlated `4-9 px` film dye clouds accurately and dead-zones `5x5` patch-mean fluctuations
-/// inside smooth Poisson holes so PatchMatch copies intact multi-pixel dye-cloud sheets.
+/// Clean exterior grain power at this level, `(s_floor, g_floor, tone_floor, xform_pen)`, from
+/// `||img - s5||^2`, `||grad - grad_s5||^2` and `||s5 - s_bg||^2`. Each level measures its own,
+/// because dye clouds are spatially correlated; the floors dead-zone patch-mean noise so PatchMatch
+/// copies whole dye-cloud clumps.
 fn measure_grain_floor(
     img: &[[f32; 3]],
     hard_bad: &[u8],
@@ -4419,5 +4410,32 @@ mod tests {
             h_l1 / h_l4,
             c_l1 / c_l4
         );
+    }
+
+    #[test]
+    fn long_diagonal_stroke_splits_into_bounded_crops() {
+        // A full-frame diagonal at export scale: every crop stays near the brush, never the bbox.
+        let (h, w) = (2400usize, 3600usize);
+        let path = [(180i64, 120i64), (3420, 2280)];
+        let stroke = HealStroke {
+            rect: (0, 0, w, h),
+            path: &path,
+            brush: 6,
+            avoid: None,
+        };
+        let subs = subdivide_long_stroke(&stroke, (h, w)).expect("a long stroke subdivides");
+        assert!(subs.len() >= 8, "only {} sub-strokes", subs.len());
+        let mut total = 0usize;
+        for sub in &subs {
+            let (x0, y0, x1, y1) = sub.rect;
+            assert!(
+                x1 - x0 <= 512 && y1 - y0 <= 512,
+                "crop {:?} grows with the stroke",
+                sub.rect
+            );
+            assert!(!sub.path.is_empty());
+            total += (x1 - x0) * (y1 - y0);
+        }
+        assert!(total * 4 < h * w, "sub-crops cover {total} of {} px", h * w);
     }
 }

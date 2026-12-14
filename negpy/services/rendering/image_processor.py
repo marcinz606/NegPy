@@ -769,7 +769,7 @@ class ImageProcessor:
         wants_fade_grid: bool = False,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. ``source_baked``:
-        *img* already holds the painted heals. ``skip_flatfield``: *img* is already flat-fielded.
+        *img* already holds every source repair. ``skip_flatfield``: *img* is already flat-fielded.
         ``gain_slices`` and ``source_orientation``: the ``slice_half`` cuts and the EXIF orientation
         of *img*, for the flat-field gain."""
         # Flat-field is a source pre-correction, before geometry and crop. Folding its token
@@ -826,7 +826,11 @@ class ImageProcessor:
         want_ir = settings.retouch.ir_dust_remove and ir_buffer is not None and not self._is_flat(settings)
         with self._prepare_gate:
             timing.lap("wait for prefetch")
-            img, ir_corrected_mask, ir_degenerate, ir_routed = self._ir_bake(img, ir_buffer, settings, auto_hash)
+            # The bake caches key on settings, not on the buffer: on a baked source a lookup can hit
+            # the export's own entry and return a stage from before the heals, so no bake runs.
+            ir_corrected_mask, ir_degenerate, ir_routed = None, False, None
+            if not source_baked:
+                img, ir_corrected_mask, ir_degenerate, ir_routed = self._ir_bake(img, ir_buffer, settings, auto_hash)
             timing.lap("IR repair")
 
             orig_ret = settings.retouch
@@ -836,21 +840,21 @@ class ImageProcessor:
                 detected_dust, hair_masks = _without_ir(detected_dust, hair_masks, ir_corrected_mask)
             dust_label = _dust_step_label(orig_ret)
             timing.lap("dust detect")
-            img = self._luma_bake(img, detected_dust, auto_hash + hair_bake_token(orig_ret), dust_label)
-            timing.lap("dust repair")
             auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
-            if auto_hairs:
-                img = self._hair_inpaint(img, auto_hairs, auto_hash + hair_bake_token(orig_ret), dust_label)
-            timing.lap("hair repair")
             manual_routed: List[np.ndarray] = []
             if not source_baked:
+                img = self._luma_bake(img, detected_dust, auto_hash + hair_bake_token(orig_ret), dust_label)
+                timing.lap("dust repair")
+                if auto_hairs:
+                    img = self._hair_inpaint(img, auto_hairs, auto_hash + hair_bake_token(orig_ret), dust_label)
+                timing.lap("hair repair")
                 img, manual_routed = self._manual_bake(img, settings, repair_hash)
-            timing.lap("heal")
+                timing.lap("heal")
+                img = self._clone_bake(img, settings)
+                timing.lap("clone")
             if ir_routed is not None or manual_routed:
                 hair_masks = auto_hairs + manual_routed  # never mutate the cached list
             hair_token = hair_bake_token(orig_ret) if hair_masks else ""
-            img = self._clone_bake(img, settings)
-            timing.lap("clone")
 
         source_hash = base_hash + hair_token + f"|res{w_cols}x{h_orig}" + _camera_token(cam_xyz, camera_wb)
 
