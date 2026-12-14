@@ -438,3 +438,24 @@ def test_a_value_column_button_leaves_the_field_the_whole_track(qapp):
     track_right = slider.x() + slider.slider.geometry().right()
     assert combo.geometry().right() == track_right
     assert track_right < button.x() and button.geometry().right() <= card.width()
+
+
+def test_first_drag_step_arms_zero_delay_and_skips_redundant_label_qss(qapp, monkeypatch):
+    from negpy.desktop.view.widgets.sliders import _MAX_WAIT_MS
+
+    slider = CompactSlider("Print Density", 0.0, 2.0, 1.0)
+    qss_calls = []
+    real_set_qss = slider.label.setStyleSheet
+    monkeypatch.setattr(slider.label, "setStyleSheet", lambda s: (qss_calls.append(s), real_set_qss(s)))
+
+    slider.slider.setValue(slider._to_int(1.1))
+    assert slider.max_wait.interval() == 0
+    slider.max_wait.timeout.emit()
+    slider.max_wait.stop()
+
+    slider.slider.setValue(slider._to_int(1.2))
+    assert slider.max_wait.interval() == _MAX_WAIT_MS
+    slider.slider.setValue(slider._to_int(1.3))
+    assert qss_calls == []
+    slider.timer.stop()
+    slider.max_wait.stop()

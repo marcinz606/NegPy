@@ -177,6 +177,9 @@ class PhotometricCurveWidget(QWidget):
     def set_density_histogram(self, bins: Any) -> None:
         """(4, DENSITY_HIST_BINS) [R, G, B, L] negative-density occupancy along the curve's
         exposure axis; None clears."""
+        if bins is not None and bins is getattr(self, "_density_bins_src", None):
+            return
+        self._density_bins_src = bins
         if bins is not None:
             bins = np.asarray(bins, dtype=float)
             if bins.ndim != 2 or bins.shape[0] != 4 or bins.shape[1] < 2 or float(bins.max()) <= 0.0:
@@ -855,6 +858,10 @@ class WaveformWidget(QWidget):
     def set_data(self, counts: Any, color: Any = None) -> None:
         """(bins, cols) counts, bin 0 = black, and optional (3, bins, cols) R, G, B sums of
         each cell; on a parade, (3, bins, cols) channel counts. None counts clears."""
+        if counts is not None and counts is getattr(self, "_counts_src", None) and color is getattr(self, "_color_src", None):
+            return
+        self._counts_src = counts
+        self._color_src = color
         if counts is not None:
             counts = np.asarray(counts, dtype=float)
             if counts.ndim != (3 if self._parade else 2) or float(counts.max()) <= 0.0:
@@ -1069,6 +1076,9 @@ class VectorscopeWidget(QWidget):
 
     def set_data(self, counts: Any) -> None:
         """(hue, chroma) polar counts; None clears."""
+        if counts is not None and counts is getattr(self, "_counts_src", None):
+            return
+        self._counts_src = counts
         if counts is not None:
             counts = np.asarray(counts, dtype=float)
             if counts.ndim != 2 or float(counts.max()) <= 0.0:

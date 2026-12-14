@@ -281,6 +281,7 @@ class RightPanel(QWidget):
         # Restored before the handler connects: it reaches widgets built further down.
         saved_view = self.view_btn.findData(repo.get_global_setting("analysis_view", "curve"))
         self.view_btn.setCurrentIndex(max(0, saved_view))
+        self.controller.state.active_analysis_view = str(self.view_btn.currentData() or "curve")
         self.view_btn.currentChanged.connect(self._on_analysis_view)
         self.chart_stack.setCurrentIndex(self.view_btn.currentIndex())
         self._sync_scale_btn()
@@ -623,9 +624,12 @@ class RightPanel(QWidget):
 
     def _on_analysis_view(self, index: int) -> None:
         self.chart_stack.setCurrentIndex(index)
+        view_key = str(self.view_btn.currentData() or "curve")
+        self.controller.state.active_analysis_view = view_key
         self.controller.session.repo.save_global_setting("analysis_view", self.view_btn.currentData())
         self._sync_parade_tools()
         self._sync_scale_btn()
+        self.controller.refresh_analysis_scopes()
 
     def cycle_analysis_view(self) -> None:
         self.view_btn.setCurrentIndex((self.view_btn.currentIndex() + 1) % self.view_btn.count())
@@ -1149,12 +1153,23 @@ class RightPanel(QWidget):
         """Share of the frame the proofed output profile cannot print, or None when
         nothing is being proofed to. The engine measures the frame's colors and knows
         nothing about profiles; the gamut mask is built here, where the ICC lives."""
+        hist_color = metrics.get("histogram_color")
+        if hist_color is None:
+            return None
         from negpy.features.exposure.analysis import gamut_fraction
         from negpy.infrastructure.display.color_mgmt import get_gamut_lut
 
         _display_cs, _monitor, proof = self.controller.display_transform_params()
-        lut = get_gamut_lut(self.controller.state.workspace_color_space, proof)
-        return gamut_fraction(metrics.get("histogram_color"), lut)
+        if proof is None:
+            return None
+        ws_cs = self.controller.state.workspace_color_space
+        cached = getattr(self, "_gamut_frac_cache", None)
+        if cached is not None and cached[0] is hist_color and cached[1] == (ws_cs, proof):
+            return cached[2]
+        lut = get_gamut_lut(ws_cs, proof)
+        frac = gamut_fraction(hist_color, lut)
+        self._gamut_frac_cache = (hist_color, (ws_cs, proof), frac)
+        return frac
 
     def _update_step_wedge(self, config: Any, process_mode: Any, slope: float, pivot: float, metrics: Dict[str, Any]) -> None:
         """21 known log exposures through the same curve the chart just plotted, then the
