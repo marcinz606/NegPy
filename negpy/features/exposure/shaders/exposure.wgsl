@@ -68,6 +68,8 @@ struct ExposureUniforms {
     lut: vec4<f32>,
     // B&W collapse weights on the normalized log channels (collapse_weights); w is a pad.
     bw: vec4<f32>,
+    // The film's base transmittance to remove, per channel; w = enable (0 = off).
+    black_base: vec4<f32>,
 };
 
 @group(0) @binding(0) var input_tex: texture_2d<f32>;
@@ -406,6 +408,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // oetf_encode clamps the tail to 0.
         let tb = pow(10.0, -params.d_max);
         transmittance = (transmittance - vec3<f32>(tb)) / (1.0 - tb);
+    }
+    // The film's base: its transmittance on the print curve, removed so the base prints
+    // as the paper's black. Mirrors the CPU kernel's black_base branch.
+    if (params.black_base.w != 0.0) {
+        let bb = params.black_base.xyz;
+        transmittance = (transmittance - bb) / (1.0 - bb);
     }
 
     // B&W: re-collapse after the curve — per-channel trims must not tint a

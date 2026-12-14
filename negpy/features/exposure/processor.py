@@ -8,6 +8,7 @@ from negpy.domain.types import ImageBuffer
 from negpy.features.exposure.analysis import density_histogram, density_parade, scan_full_scale_columns
 from negpy.features.exposure.logic import (
     black_hold_taper,
+    resolve_black_base,
     apply_characteristic_curve,
     apply_flat_curve,
     cast_solve_inputs,
@@ -25,6 +26,7 @@ from negpy.features.exposure.logic import (
     shadow_hold_offset,
     per_channel_curve_params,
 )
+from negpy.features.exposure.priority import resolve_film_base
 from negpy.features.exposure.bw_filter import BW_FILTER_WEIGHTS, collapse_matrix
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, BwFilter, ExposureConfig, RenderIntent
 from negpy.features.exposure.papers import effective_paper_profile, resolve_flat_matrix
@@ -273,10 +275,12 @@ class PhotometricProcessor:
         config: ExposureConfig,
         local_config: Optional[LocalAdjustmentsConfig] = None,
         bw_weights: tuple[float, float, float] = BW_FILTER_WEIGHTS[BwFilter.NONE],
+        process_config: Optional[ProcessConfig] = None,
     ):
         self.config = config
         self.local_config = local_config
         self.bw_weights = bw_weights
+        self.process_config = process_config or ProcessConfig()
 
     def _build_local_maps(self, image: ImageBuffer, context: PipelineContext) -> Optional[np.ndarray]:
         if self.local_config is None or not self.local_config.masks:
@@ -391,6 +395,36 @@ class PhotometricProcessor:
             ),
         )
 
+        # The film's base against the paper's black. The base is the hand-picked Dmin,
+        # the recognized film base, or the picked clear base, in that order.
+        recognized = context.metrics.get("recognized_regions")
+        base = resolve_film_base(
+            self.process_config.manual_dmin,
+            recognized.base_log if recognized is not None else None,
+            context.metrics.get("film_base"),
+        )
+        black_base = resolve_black_base(
+            self.config.black_compensation,
+            base,
+            final_bounds,
+            slopes,
+            pivots,
+            curvatures,
+            toe=toe3[1],
+            shoulder=sh3[1],
+            toe_trims=(toe3[0] - toe3[1], 0.0, toe3[2] - toe3[1]),
+            shoulder_trims=(sh3[0] - sh3[1], 0.0, sh3[2] - sh3[1]),
+            knee_stretch=(ts3, ss3),
+            d_min=d_min,
+            midtone_gamma=effective_midtone_gamma(paper, self.config.midtone_gamma),
+            paper=paper,
+            shadow_density=self.config.shadow_density + sh_auto,
+            highlight_density=self.config.highlight_density + hl_auto,
+            shadow_grade_deltas=sg_deltas,
+            highlight_grade_deltas=hg_deltas,
+        )
+        context.metrics["black_base_source"] = base.source
+
         if context.process_mode == ProcessMode.BW:
             # Collapse to a single density before the curve, so the curve shapes one channel
             # instead of mixing three.
@@ -462,6 +496,7 @@ class PhotometricProcessor:
             ev_scale=local_ev_scale(final_bounds),
             grade_map=grade_map,
             bpc=not self.config.paper_black,
+            black_base=black_base,
             black_hold=black_hold_taper(self.config, paper),
             snap_trims=(
                 self.config.midtone_gamma_trim_red,

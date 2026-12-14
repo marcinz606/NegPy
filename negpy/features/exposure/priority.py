@@ -16,6 +16,12 @@ DMIN_AUTO = "auto"
 DMIN_MANUAL = "manual"
 DMIN_FALLBACK = "fallback"
 
+# Where the film's base came from.
+BASE_MANUAL_DMIN = "manual_dmin"
+BASE_AUTO = "auto_base"
+BASE_PICKED = "picked"
+BASE_NONE = ""
+
 
 @dataclass(frozen=True)
 class MeteringChoice:
@@ -37,6 +43,17 @@ class DminChoice:
 
     source: str = DMIN_FALLBACK
     """Which answer won."""
+
+
+@dataclass(frozen=True)
+class FilmBaseChoice:
+    """Where the film's base comes from."""
+
+    value: Optional[Tuple[float, float, float]] = None
+    """The per-channel log10 transmittance, or None when no base is known."""
+
+    source: str = BASE_NONE
+    """Which answer won: "manual_dmin", "auto_base" or "picked"."""
 
 
 def resolve_metering_choice(
@@ -80,3 +97,22 @@ def resolve_dmin_choice(
     if auto_film_base_dmin and recognized_base_log is not None:
         return DminChoice(recognized_base_log, DMIN_AUTO)
     return DminChoice(None, DMIN_FALLBACK)
+
+
+def resolve_film_base(
+    manual_dmin: Optional[Tuple[float, float, float]],
+    recognized_base_log: Optional[Tuple[float, float, float]],
+    picked_base: Optional[Tuple[float, float, float]],
+) -> FilmBaseChoice:
+    """The film's base, by the order the sources outrank each other.
+
+    The hand-picked Dmin wins: the user picked it, so it is the one they meant. The
+    recognized film base comes next, and the picked clear base last.
+    """
+    if manual_dmin is not None:
+        return FilmBaseChoice(tuple(float(v) for v in manual_dmin), BASE_MANUAL_DMIN)
+    if recognized_base_log is not None:
+        return FilmBaseChoice(tuple(float(v) for v in recognized_base_log), BASE_AUTO)
+    if picked_base is not None:
+        return FilmBaseChoice(tuple(float(v) for v in picked_base), BASE_PICKED)
+    return FilmBaseChoice(None, BASE_NONE)

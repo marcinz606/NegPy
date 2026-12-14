@@ -77,7 +77,10 @@ def exposure_processor(settings: WorkspaceConfig, white_space: str = "") -> Any:
     """The exposure stage's curve: the print or a slide's transfer, or the Flat master on either base."""
     if settings.exposure.render_intent == RenderIntent.FLAT or render_path(settings.process) is RenderPath.PRINT:
         return PhotometricProcessor(
-            printed_exposure(settings.process, settings.exposure), settings.local, collapse_weights(settings.process, settings.exposure)
+            printed_exposure(settings.process, settings.exposure),
+            settings.local,
+            collapse_weights(settings.process, settings.exposure),
+            settings.process,
         )
     return TransferProcessor(
         slide_exposure(settings.process, settings.exposure),

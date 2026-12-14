@@ -483,7 +483,7 @@ class GPUEngine:
         self._uniform_sizes = {
             "geometry": 64,
             "normalization": 1264,
-            "exposure": 480,
+            "exposure": 496,
             "transfer": 208,
             "clahe_u": 32,
             "lab": 96,
@@ -1198,9 +1198,7 @@ class GPUEngine:
         if needs_shadow and meter_grid is not None:
             shadow_point = blend_reading(
                 measure_shadow_point_from_log(meter_grid, meter_bounds, None, 0.0, mask=grid_mask),
-                face_point_from_log(
-                    meter_face_grid, meter_bounds, float(EXPOSURE_CONSTANTS["shadow_reach_percentile"])
-                ),
+                face_point_from_log(meter_face_grid, meter_bounds, float(EXPOSURE_CONSTANTS["shadow_reach_percentile"])),
                 face_share,
             )
 
@@ -1208,9 +1206,7 @@ class GPUEngine:
         if needs_highlight and meter_grid is not None:
             highlight_point = blend_reading(
                 measure_highlight_point_from_log(meter_grid, meter_bounds, None, 0.0, mask=grid_mask),
-                face_point_from_log(
-                    meter_face_grid, meter_bounds, float(EXPOSURE_CONSTANTS["highlight_hold_percentile"])
-                ),
+                face_point_from_log(meter_face_grid, meter_bounds, float(EXPOSURE_CONSTANTS["highlight_hold_percentile"])),
                 face_share,
             )
 
@@ -1382,6 +1378,8 @@ class GPUEngine:
             else line_sigma_px(settings.altproc.sabattier_agitation, (h_rot, w_rot)),
             plane_rect=plane_rect,
             diffusion_mix=diffusion_mix(settings.exposure.diffusion) if diff_plane is not None else 0.0,
+            recognized_regions=recognized_regions,
+            film_base=film_base,
         )
         if clahe_cdf_override is not None:
             self._buffers["clahe_c"].upload(clahe_cdf_override)
@@ -2111,6 +2109,8 @@ class GPUEngine:
         sabattier_sigma: float = 0.0,
         plane_rect: Optional[Tuple[float, float, float, float]] = None,
         diffusion_mix: float = 0.0,
+        recognized_regions: Any = None,
+        film_base: Optional[tuple] = None,
     ) -> None:
         """Packs and uploads all pipeline parameters to the unified UBO."""
         # scale_s uses the post-rotation dims the geometry pass emits. Zeroed for tiled
@@ -2203,10 +2203,12 @@ class GPUEngine:
             effective_midtone_gamma,
             per_channel_midtone_gamma,
             preflash_params,
+            resolve_black_base,
             split_grade_deltas,
         )
         from negpy.features.exposure.models import EXPOSURE_CONSTANTS
         from negpy.features.exposure.normalization import LogNegativeBounds, luminance_density_range
+        from negpy.features.exposure.priority import resolve_film_base
 
         # Transparency transfer params (mirrors transparency/logic.py; inert on the print path).
         tc = TRANSFER_CONSTANTS
@@ -2372,6 +2374,36 @@ class GPUEngine:
             shadow_trims=(exp.shadow_grade_trim_red, exp.shadow_grade_trim_green, exp.shadow_grade_trim_blue),
             highlight_trims=(exp.highlight_grade_trim_red, exp.highlight_grade_trim_green, exp.highlight_grade_trim_blue),
         )
+        # The film's base against the paper's black. The base is the hand-picked Dmin,
+        # the recognized film base, or the picked clear base, in that order. Mirrors
+        # features/exposure/processor.py.
+        recognized_base_log = recognized_regions.base_log if recognized_regions is not None else None
+        _base = resolve_film_base(
+            settings.process.manual_dmin,
+            recognized_base_log,
+            film_base,
+        )
+        _black_base = resolve_black_base(
+            exp.black_compensation,
+            _base,
+            LogNegativeBounds(adj_floors, adj_ceils),
+            slopes,
+            pivots,
+            curvatures,
+            toe=_toe3[1],
+            shoulder=_sh3[1],
+            toe_trims=(_toe3[0] - _toe3[1], 0.0, _toe3[2] - _toe3[1]),
+            shoulder_trims=(_sh3[0] - _sh3[1], 0.0, _sh3[2] - _sh3[1]),
+            knee_stretch=(_tw3, _sw3),
+            d_min=d_min,
+            midtone_gamma=mg,
+            paper=paper,
+            shadow_density=exp.shadow_density + sh_auto,
+            highlight_density=exp.highlight_density + hl_auto,
+            shadow_grade_deltas=_sg3,
+            highlight_grade_deltas=_hg3,
+        )
+        black_base_row = (0.0, 0.0, 0.0, 0.0) if _black_base is None else (*_black_base, 1.0)
         # Per-channel effective toe/shoulder, pre-scaled. The uniform block is full at
         # 256B, so these ride the vec4 w-lanes.
         _ts_k = float(EXPOSURE_CONSTANTS["toe_shoulder_strength"])
@@ -2535,6 +2567,8 @@ class GPUEngine:
             # Print-stock LUT: xyz = e_max (0 = no LUT), w = the black that BPC maps to 0.
             + struct.pack("ffff", *lut_row)
             + struct.pack("ffff", *collapse_weights(settings.process, exp), 0.0)
+            # The film's base transmittance to remove, per channel; w = enable (0 = off).
+            + struct.pack("ffff", *black_base_row)
         )
 
         cls = float(settings.lab.clahe_strength)

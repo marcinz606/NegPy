@@ -203,9 +203,7 @@ def face_anchor_from_log(
 
     if grid is None:
         return None
-    return float(
-        negpy_core.textured_anchor(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"]))
-    )
+    return float(negpy_core.textured_anchor(grid, _meter_norm(bounds), _activity_gate(), float(EXPOSURE_CONSTANTS["anchor_trim_clip"])))
 
 
 def place_anchor(measured: float, assumed: Optional[float] = None) -> float:
