@@ -336,6 +336,41 @@ fn area_rows_into(
     Ok(())
 }
 
+type Plane<'py> = Bound<'py, numpy::PyArray3<f32>>;
+
+/// The preview and the min-pooled detection plane of a uint16 HxWx3 decode, as float32 arrays of
+/// `dsize` = (width, height): `resize_area` of the decode over 65535, and of that eroded by a
+/// `k` x `k` ellipse, whose rows take `area_rows_into`'s weights with `blocks`. None where an
+/// axis grows.
+#[pyfunction]
+fn preview_planes<'py>(
+    py: Python<'py>,
+    src: numpy::PyReadonlyArray3<'py, u16>,
+    dsize: (usize, usize),
+    k: usize,
+    blocks: bool,
+) -> PyResult<Option<[Plane<'py>; 2]>> {
+    let (h, w, cn) = src.as_array().dim();
+    let (dw, dh) = dsize;
+    if cn != 3 || k.is_multiple_of(2) {
+        return Err(PyValueError::new_err(
+            "preview_planes needs an HxWx3 array and an odd k",
+        ));
+    }
+    let data = src
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("needs a contiguous array"))?;
+    let [area, low] = [(); 2].map(|_| numpy::PyArray3::<f32>::zeros(py, [dh, dw, 3], false));
+    let done = {
+        let (mut a, mut l) = (area.readwrite(), low.readwrite());
+        let (a, l) = (a.as_slice_mut()?, l.as_slice_mut()?);
+        super::detach(py, data.len(), || {
+            crate::preview_planes::preview_planes(data, (h, w), (dh, dw), k, blocks, a, l)
+        })
+    };
+    Ok(done.map(|()| [area, low]))
+}
+
 fn box_into<T: numpy::Element + Copy + Into<u32>>(
     py: Python<'_>,
     src: &PyReadonlyArrayDyn<'_, T>,
@@ -413,6 +448,7 @@ fn box_into_u8(
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(box_into_u8, m)?)?;
     m.add_function(wrap_pyfunction!(area_rows_into, m)?)?;
+    m.add_function(wrap_pyfunction!(preview_planes, m)?)?;
     m.add_function(wrap_pyfunction!(resize_rows_linear, m)?)?;
     m.add_function(wrap_pyfunction!(resize_u8, m)?)?;
     m.add_function(wrap_pyfunction!(resize_kernel, m)?)?;

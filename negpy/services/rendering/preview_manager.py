@@ -30,7 +30,7 @@ from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.features.lens.models import LensCorrections
 from negpy.services.rendering.lens import lens_decode_token, prepare_lens_source
-from negpy.features.retouch.logic import downsample_ir
+from negpy.features.retouch.logic import downsample_ir, preview_planes
 from negpy.features.hdr.logic import apply_render_exposure, merge_providers, resolve_anchor
 from negpy.features.hdr.models import HdrConfig, hdr_merge_token
 from negpy.features.rgbscan.logic import assemble_rgb, rgbscan_token
@@ -105,6 +105,25 @@ def _linear_preview_key(
         highlight_mode=highlight_mode,
         bake_camera_wb=bake_camera_wb,
     )
+
+
+def _preview_dims(h: int, w: int, full_resolution: bool) -> tuple[Optional[tuple[int, int]], Optional[int]]:
+    """``((width, height) to shrink an h x w decode to, or None to keep it; the GPU cap that
+    asked for it, if one did)``."""
+    if not full_resolution:
+        long_edge, cap = APP_CONFIG.preview_render_size, None
+    else:
+        # A full-resolution (HQ) load skips the preview_render_size cap, but the decoded
+        # buffer still has to land in a GPU texture. On an integrated GPU sharing VRAM with
+        # system RAM, an uncapped multi-thousand-pixel buffer can exceed what the driver can
+        # actually submit -- radv/amdgpu reports "not enough memory for command submission" and
+        # wgpu-native aborts the process (a Rust panic across the FFI boundary, not a catchable
+        # Python exception). Cap the HQ load too, so this degrades to a smaller preview instead.
+        long_edge = cap = effective_max_texture_size(APP_CONFIG, GPUDevice.get())
+    if long_edge is None or max(h, w) <= long_edge:
+        return None, None
+    scale = long_edge / max(h, w)
+    return (int(w * scale), int(h * scale)), cap
 
 
 class PreviewManager:
@@ -410,9 +429,12 @@ class PreviewManager:
 
         # Bake EXIF orientation into the buffer (postprocess runs with user_flip=0).
         orientation = metadata.get("orientation", 1)
-        full_linear = apply_exif_orientation(uint16_to_float32(np.ascontiguousarray(rgb)), orientation)
         if lens_corrections:
+            full_linear = apply_exif_orientation(uint16_to_float32(np.ascontiguousarray(rgb)), orientation)
             full_linear = prepare_lens_source(full_linear, metadata, lens_flatfield, lens_corrections)
+        else:
+            # As decoded, uint16 from a raw: nothing before the downsample needs it in float32.
+            full_linear = apply_exif_orientation(np.ascontiguousarray(rgb), orientation)
         del rgb  # release the decode buffer before the resize/copy peak
         if should_cancel is not None and should_cancel():
             raise InterruptedError("preview load cancelled")
@@ -447,31 +469,21 @@ class PreviewManager:
                 )
             h_p, w_p = full_linear.shape[:2]
         t_resize0 = time.perf_counter()
-        max_res = APP_CONFIG.preview_render_size
-        # A full-resolution (HQ) load skips the preview_render_size cap above, but the decoded
-        # buffer still has to land in a GPU texture. On an integrated GPU sharing VRAM with
-        # system RAM, an uncapped multi-thousand-pixel buffer can exceed what the driver can
-        # actually submit -- radv/amdgpu reports "not enough memory for command submission" and
-        # wgpu-native aborts the process (a Rust panic across the FFI boundary, not a catchable
-        # Python exception). Cap the HQ load too, so this degrades to a smaller preview instead.
-        vram_cap = effective_max_texture_size(APP_CONFIG, GPUDevice.get()) if full_resolution else None
-        if vram_cap is not None and max(h_p, w_p) > vram_cap:
-            scale = vram_cap / max(h_p, w_p)
-            target_w = int(w_p * scale)
-            target_h = int(h_p * scale)
-            preview_raw = ensure_image(negpy_core.resize_area(np.ascontiguousarray(full_linear, dtype=np.float32), (target_w, target_h)))
+        small_dims, vram_cap = _preview_dims(h_p, w_p, full_resolution)
+        if vram_cap is not None:
             metadata["vram_capped_long_edge"] = vram_cap
-            log("preview vram_cap applied: %dx%d -> %dx%d", w_p, h_p, target_w, target_h)
-        elif max(h_p, w_p) > max_res and not full_resolution:
-            scale = max_res / max(h_p, w_p)
-            target_w = int(w_p * scale)
-            target_h = int(h_p * scale)
-            preview_raw = ensure_image(negpy_core.resize_area(np.ascontiguousarray(full_linear, dtype=np.float32), (target_w, target_h)))
+            log("preview vram_cap applied: %dx%d -> %dx%d", w_p, h_p, *small_dims)
+        # Both planes straight from the uint16 decode where that gives the same values, or else
+        # from the whole frame in float32.
+        planes = preview_planes(full_linear, small_dims) if small_dims is not None else None
+        if planes is not None:
+            preview_raw = planes[0]
         else:
+            full_linear = uint16_to_float32(full_linear)
             # Full-res, or already preview-sized: hand the decoded buffer through as it is. A
             # defensive copy doubles peak RSS on HQ loads of large scans for no benefit, since
             # preview buffers are read-only downstream.
-            preview_raw = full_linear
+            preview_raw = full_linear if small_dims is None else ensure_image(negpy_core.resize_area(full_linear, small_dims))
         log("load-timing decode.resize %.0fms", (time.perf_counter() - t_resize0) * 1000)
 
         # The IR channel travels with the preview, so resize it to the final preview dims.
@@ -493,9 +505,12 @@ class PreviewManager:
         # only here does the full-res visible exist to pool from. None when the preview is
         # the decoded buffer itself: the pipeline pools that on its own.
         ph, pw = preview_raw.shape[:2]
-        metadata["detect_preview"] = (
-            downsample_ir(full_linear, APP_CONFIG.preview_render_size, dims=(pw, ph)) if (ph, pw) != (h_p, w_p) else None
-        )
+        if planes is not None:
+            metadata["detect_preview"] = planes[1]
+        else:
+            metadata["detect_preview"] = (
+                downsample_ir(full_linear, APP_CONFIG.preview_render_size, dims=(pw, ph)) if (ph, pw) != (h_p, w_p) else None
+            )
         del full_linear  # in the resize branch this frees the full-res buffer early
 
         out = ensure_image(preview_raw)

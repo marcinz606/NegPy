@@ -686,6 +686,21 @@ def _erode_resize_bounded(plane: np.ndarray, dims: Tuple[int, int], kernel: np.n
     return output
 
 
+def _pool_size(long_edge: int, target_long_edge: int) -> int:
+    return max(1, int(round(long_edge / target_long_edge)) | 1)
+
+
+def preview_planes(rgb: np.ndarray, dims: Tuple[int, int]) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """``(resize_area(x, dims), downsample_ir(x, dims=dims))`` of ``x = uint16_to_float32(rgb)``,
+    the same arrays, without making ``x``. None for another kind of image or where
+    an axis grows: the caller then takes those steps."""
+    if rgb.dtype != np.uint16 or rgb.ndim != 3 or rgb.shape[2] != 3:
+        return None
+    k = _pool_size(max(rgb.shape[:2]), max(dims))
+    blocks = k > 1 and rgb.size * 4 > _IR_DOWNSAMPLE_WORK_BYTES  # downsample_ir's float32 test
+    return negpy_core.preview_planes(np.ascontiguousarray(rgb), dims, k, blocks)
+
+
 def downsample_ir(plane: np.ndarray, target_long_edge: int, dims: Optional[Tuple[int, int]] = None) -> np.ndarray:
     """Min-preserving IR downsample to ``target_long_edge`` (no-op if already smaller).
     ``dims`` (w, h) overrides the computed target for callers that must land on an
@@ -712,7 +727,7 @@ def downsample_ir(plane: np.ndarray, target_long_edge: int, dims: Optional[Tuple
     if plane.ndim == 3 and plane.shape[2] == 1:
         plane = plane[:, :, 0]
     # Erode by the resample footprint: a 1.25x downsample must not fatten by a 4.5x kernel.
-    k = max(1, int(round(long_edge / max(dims))) | 1)
+    k = _pool_size(long_edge, max(dims))
     if k > 1:
         kernel = negpy_core.ellipse_kernel((k, k))
         if plane.nbytes > _IR_DOWNSAMPLE_WORK_BYTES:
