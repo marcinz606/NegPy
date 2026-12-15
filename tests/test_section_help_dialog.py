@@ -32,6 +32,7 @@ GUIDED_KEYS = (
     "optics",
     "color",
     "tone",
+    "ai",
     "paper",
     "local",
     "lab",

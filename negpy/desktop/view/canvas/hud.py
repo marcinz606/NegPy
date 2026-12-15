@@ -69,9 +69,9 @@ def frame_info(level: int, config: Any, filename: str, res: str, recipe: List[st
 
 class CanvasHud(QWidget):
     """
-    Opaque strip docked above the canvas: frame info at the sides, the latest message or job
-    in the middle, and job progress as a bar along its bottom edge. It hides when it has
-    nothing to show, so Frame Info Off gives the canvas its full height at rest.
+    Opaque strip docked above the canvas: the return button, frame info at the sides, the
+    latest message or job in the middle, and job progress as a bar along its bottom edge.
+    The return button stays visible, and the other controls hide when they have nothing to show.
     """
 
     abort_requested = pyqtSignal()
@@ -87,8 +87,8 @@ class CanvasHud(QWidget):
         layout.setContentsMargins(THEME.space_xl, THEME.space_sm, THEME.space_xl, THEME.space_sm + _BAR_HEIGHT)
         layout.setSpacing(THEME.space_xl)
 
-        # The way back to the Library, the app's front door.
-        self.albums_button = icon_button("fa5s.images", tr("Open the Library tab"))
+        # The way back to the album page, which is the app's front door.
+        self.albums_button = icon_button("fa5s.images", tr("Back to the album page"))
         self.albums_button.clicked.connect(self.albums_requested.emit)
         layout.addWidget(self.albums_button)
 

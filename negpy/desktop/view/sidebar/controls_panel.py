@@ -52,6 +52,7 @@ from negpy.desktop.view.sidebar.sensor import SensorSidebar
 from negpy.desktop.view.sidebar.fade import FadeSidebar
 from negpy.desktop.view.sidebar.color import ColorSidebar
 from negpy.desktop.view.sidebar.tone import ToneSidebar
+from negpy.desktop.view.sidebar.ai import AiSidebar
 from negpy.desktop.view.sidebar.paper import PaperSidebar
 from negpy.desktop.view.sidebar.geometry import GeometrySidebar
 from negpy.desktop.view.sidebar.autocrop import AutocropSidebar
@@ -96,6 +97,10 @@ _FILM_FIELDS = (
 )
 _METERING_FIELDS = (
     "analysis_buffer",
+    "auto_metering",
+    "meter_inset_percent",
+    "auto_film_base_dmin",
+    "base_inset_px",
     "analysis_rect",
     "manual_dmin",
     "manual_dmax",
@@ -340,6 +345,16 @@ class ControlsPanel(QWidget):
             background_widget=self.tone_histogram,
         )
 
+        # The AI analysis lives with the metering: it reads the same frame the
+        # meters read.
+        self.ai_sidebar = AiSidebar(self.controller)
+        self.ai_section = self._make_section(
+            tr("AI Recognition"),
+            "ai",
+            self.ai_sidebar,
+            icon_name="fa5s.robot",
+        )
+
         self.paper_sidebar = PaperSidebar(self.controller)
         self.paper_curve = MiniCurveWidget()
         self.paper_section = self._make_section(
@@ -412,10 +427,10 @@ class ControlsPanel(QWidget):
             ),
             (
                 "tone",
-                tr("Exposure: Filtration, Tone, Paper Response, Dodge & Burn"),
+                tr("Exposure: Filtration, Tone, AI Recognition, Paper Response, Dodge & Burn"),
                 tr("Exposure"),
-                [self.color_section, self.tone_section, self.paper_section, self.local_section],
-                ["color_section", "tone_section", "paper_section", "local_section"],
+                [self.color_section, self.tone_section, self.ai_section, self.paper_section, self.local_section],
+                ["color_section", "tone_section", "ai_section", "paper_section", "local_section"],
             ),
             (
                 "color",
@@ -637,6 +652,8 @@ class ControlsPanel(QWidget):
             (self.autocrop_sidebar.auto_crop_all_btn, "batch_autocrop"),
             (self.tone_sidebar.auto_density_action, "toggle_auto_density"),
             (self.tone_sidebar.auto_grade_action, "toggle_auto_grade"),
+            (self.process_sidebar.auto_metering_btn, "toggle_auto_metering"),
+            (self.process_sidebar.auto_base_dmin_btn, "toggle_auto_film_base_dmin"),
             (self.tone_sidebar.auto_both_action, "toggle_auto_both"),
             (self.tone_sidebar.hold_black_action, "toggle_hold_black"),
             (self.presets_sidebar.apply_btn, "preset_apply"),
@@ -1066,6 +1083,7 @@ class ControlsPanel(QWidget):
         self.lens_sidebar.sync_ui()
         self.trichrome_sidebar.sync_ui()
         self.half_frame_sidebar.sync_ui()
+        self.ai_sidebar.sync_ui()
         self.sensor_sidebar.sync_ui()
         self.fade_sidebar.sync_ui()
         self.demosaic_sidebar.sync_ui()

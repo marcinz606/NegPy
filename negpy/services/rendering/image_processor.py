@@ -43,7 +43,14 @@ from negpy.features.exposure.models import RenderIntent
 from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.lab.logic import apply_resize_sharpening
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections, prepare_lens_source
-from negpy.features.geometry.logic import autocrop_detection_key, meter_detection_key, resolve_autocrop_rect, resolve_meter_rect
+from negpy.features.geometry.logic import (
+    autocrop_detection_key,
+    get_manual_rect_coords,
+    meter_detection_key,
+    resolve_autocrop_rect,
+    resolve_meter_rect,
+)
+from negpy.features.exposure.recognize import recognize_regions
 from negpy.features.geometry.models import crops_frame, squares_on_arm
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.retouch.logic import (
@@ -294,9 +301,67 @@ def _camera_token(cam_xyz: Optional[list], camera_wb: Optional[list]) -> str:
     return "|cam" + hashlib.md5(repr((rows, is_source_profile(cam_xyz), camera_wb)).encode()).hexdigest()[:12]
 
 
+def _recognize_regions(
+    img: np.ndarray,
+    settings: WorkspaceConfig,
+    memo: Optional[Dict[Tuple[str, str], Any]] = None,
+    source_key: str = "",
+) -> Any:
+    """The recognized regions of a frame, or None when the recognition is off.
+
+    The chain measures a bounded, transformed copy of the source. Results are memoized
+    by source, geometry and inset settings.
+    """
+    proc = settings.process
+    if render_path(proc) is not RenderPath.PRINT or not (proc.auto_metering or proc.auto_film_base_dmin):
+        return None
+    key = f"{meter_detection_key(settings.geometry, img.shape)}|{proc.meter_inset_percent:.2f}|{proc.base_inset_px:.2f}"
+    if memo is not None and (source_key, key) in memo:
+        return memo[(source_key, key)]
+    regions = recognize_regions(
+        img,
+        settings.geometry,
+        meter_inset_percent=proc.meter_inset_percent,
+        base_inset_px=proc.base_inset_px,
+    )
+    if memo is not None:
+        if len(memo) >= _METER_MEMO_SIZE:
+            memo.pop(next(iter(memo)))
+        memo[(source_key, key)] = regions
+    return regions
+
+
 def _use_half_size_decode(raw: Any) -> bool:
     """half_size aliases the X-Trans 6x6 CFA; must match the PreviewManager fast path."""
     return not isinstance(raw, NonStandardFileWrapper) and not is_xtrans(raw)
+
+
+def _ai_mask_on_frame(img: np.ndarray, settings: WorkspaceConfig, ai_mask: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    """The AI's metering region on the transformed frame the meters read.
+
+    The analysis reads the printed picture, so its region sits in that picture's pixels:
+    the frame the crop left. The meters read the whole transformed frame, so the region
+    is placed back on it by the crop's own box.
+
+    The region belongs on the frame the meters read, which is the frame the geometry
+    turned. A quarter turn swaps the frame's width and height, so the region's own box
+    is taken from the turned frame, not from the picture the analysis read.
+    """
+    from negpy.services.ai.metering import mask_to_frame
+
+    if ai_mask is None:
+        return None
+    geom = settings.geometry
+    height, width = img.shape[:2]
+    rotation = geom.rotation % 4
+    if rotation % 2:
+        height, width = width, height
+    analysis_height, analysis_width = ai_mask.shape[:2]
+    crop_roi = None
+    if crops_frame(geom) and geom.crop_rect is not None:
+        roi = get_manual_rect_coords((height, width), geom.crop_rect)
+        crop_roi = roi
+    return mask_to_frame(ai_mask, (analysis_width, analysis_height), (width, height), crop_roi)
 
 
 _DERIVE_RESOLUTION: Any = object()
@@ -445,6 +510,8 @@ class ImageProcessor:
         self._precorrect_key: Optional[tuple] = None
         self._precorrect_value: Optional[np.ndarray] = None
         self._meter_memo: Dict[Tuple[str, str], Any] = {}
+        # Recognized regions by source, geometry and inset settings.
+        self._recognize_memo: Dict[Tuple[str, str], Any] = {}
 
         # Source-space dust detection cache. Geometry is out of the key because strokes are
         # source-normalized, and resolution is out so an export reuses the preview regions.
@@ -821,6 +888,8 @@ class ImageProcessor:
         source_orientation: int = 1,
         film_base: Optional[tuple] = None,
         wants_fade_grid: bool = False,
+        ai_metering_mask: Optional[np.ndarray] = None,
+        ai_face_mask: Optional[np.ndarray] = None,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. ``source_baked``:
         *img* already holds the painted heals. ``skip_flatfield``: *img* is already flat-fielded.
@@ -916,6 +985,8 @@ class ImageProcessor:
         settings, resolved_crop = _resolve_armed_autocrop(img, settings)
         settings, resolved_meter = _resolve_meter_rect(img, settings, self._meter_memo, source_hash)
         timing.lap("auto crop/meter area")
+        recognized = _recognize_regions(img, settings, getattr(self, "_recognize_memo", None), source_hash)
+        timing.lap("auto recognition")
 
         context = PipelineContext(
             scale_factor=scale_factor,
@@ -941,6 +1012,12 @@ class ImageProcessor:
             context.metrics["autocrop_resolved"] = resolved_crop
         if resolved_meter is not None:
             context.metrics["meter_resolved"] = resolved_meter
+        context.metrics["recognized_regions"] = recognized
+        # The metering region the AI analysis found, on the frame the meters read.
+        frame_mask = _ai_mask_on_frame(img, settings, ai_metering_mask)
+        context.metrics["ai_metering_mask"] = frame_mask
+        # The faces the AI analysis found, on the same frame.
+        context.metrics["ai_face_mask"] = _ai_mask_on_frame(img, settings, ai_face_mask)
         # Overlay data, written even when empty: the controller merges metrics into the last
         # frame's, so an absent key keeps the previous frame's marks.
         dust_mask = detected_dust < 1.0 if detected_dust is not None else None
@@ -980,6 +1057,9 @@ class ImageProcessor:
                             camera_wb=camera_wb,
                             film_base=film_base,
                             source_base_log=source_base,
+                            recognized_regions=recognized,
+                            ai_mask=frame_mask,
+                            face_mask=context.metrics.get("ai_face_mask"),
                             memory_bounded=True,
                             render_size_ref=render_size_ref,
                         )
@@ -997,6 +1077,9 @@ class ImageProcessor:
                             camera_wb=camera_wb,
                             film_base=film_base,
                             source_base_log=source_base,
+                            recognized_regions=recognized,
+                            ai_mask=frame_mask,
+                            face_mask=context.metrics.get("ai_face_mask"),
                             full_frame=crop_preview_full,
                         )
                 context.metrics.update(gpu_metrics)
@@ -1503,6 +1586,8 @@ class ImageProcessor:
         metrics: Optional[Dict[str, Any]] = None,
         prefer_gpu: bool = True,
         bounds_override: Optional[Any] = None,
+        ai_metering_mask: Optional[np.ndarray] = None,
+        ai_face_mask: Optional[np.ndarray] = None,
         half: int = 0,
         split_x: float = 0.5,
         crop_rect: Optional[tuple[float, float, float, float]] = None,
@@ -1561,6 +1646,8 @@ class ImageProcessor:
                     render_params,
                     scale_factor=export_scale,
                     bounds_override=bounds_override,
+                    ai_mask=ai_metering_mask,
+                    face_mask=ai_face_mask,
                     readback_metrics=False,
                     cam_xyz=cam_xyz,
                     camera_wb=camera_wb,
@@ -1578,6 +1665,8 @@ class ImageProcessor:
                 prefer_gpu=False,
                 wants_uv_grid=False,
                 cache_stages=False,
+                ai_metering_mask=ai_metering_mask,
+                ai_face_mask=ai_face_mask,
                 skip_flatfield=True,  # f32_buffer already flat-fielded by _load_source_f32
                 source_baked=True,
                 cam_xyz=cam_xyz,
@@ -1636,6 +1725,8 @@ class ImageProcessor:
         gutter_thickness: float = 0.0,
         split_axis: str = "x",
         diptych: Optional[Tuple[WorkspaceConfig, WorkspaceConfig]] = None,
+        ai_metering_mask: Optional[np.ndarray] = None,
+        ai_face_mask: Optional[np.ndarray] = None,
     ) -> Tuple[Optional[np.ndarray], str]:
         """Full-res export render; returns (float buffer, its color space) or (None, error).
 
@@ -1659,6 +1750,8 @@ class ImageProcessor:
                 gutter_thickness,
                 split_axis,
                 diptych,
+                ai_metering_mask,
+                ai_face_mask,
             )
         logger.info("export-timing render %s | %s", timing.summary(times), os.path.basename(file_path))
         return result
@@ -1677,6 +1770,8 @@ class ImageProcessor:
         gutter_thickness: float = 0.0,
         split_axis: str = "x",
         diptych: Optional[Tuple[WorkspaceConfig, WorkspaceConfig]] = None,
+        ai_metering_mask: Optional[np.ndarray] = None,
+        ai_face_mask: Optional[np.ndarray] = None,
     ) -> Tuple[np.ndarray, Optional[Tuple[int, int, int, int]]]:
         """The export render of one frame, still in the working space, and the rect its picture
         fills inside the mat (None for a diptych). Raises on failure."""
@@ -1692,6 +1787,8 @@ class ImageProcessor:
                 gutter_thickness=gutter_thickness,
                 split_axis=split_axis,
                 diptych=diptych,
+                ai_metering_mask=ai_metering_mask,
+                ai_face_mask=ai_face_mask,
             )
             if buffer is None:
                 raise RuntimeError(status)
@@ -1703,6 +1800,8 @@ class ImageProcessor:
             source_hash,
             prefer_gpu=prefer_gpu,
             bounds_override=bounds_override,
+            ai_metering_mask=ai_metering_mask,
+            ai_face_mask=ai_face_mask,
             half=half,
             split_x=split_x,
             crop_rect=crop_rect,
@@ -1726,6 +1825,8 @@ class ImageProcessor:
         gutter_thickness: float,
         split_axis: str,
         diptych: Optional[Tuple[WorkspaceConfig, WorkspaceConfig]],
+        ai_metering_mask: Optional[np.ndarray],
+        ai_face_mask: Optional[np.ndarray],
     ) -> Tuple[Optional[np.ndarray], str]:
         try:
             if diptych is not None:
@@ -1743,6 +1844,8 @@ class ImageProcessor:
                         crop_rect=crop_rect,
                         gutter_thickness=gutter_thickness,
                         split_axis=split_axis,
+                        ai_metering_mask=ai_metering_mask,
+                        ai_face_mask=ai_face_mask,
                     )
                     for n, cfg in ((1, diptych[0]), (2, diptych[1]))
                 ]
@@ -1758,6 +1861,8 @@ class ImageProcessor:
                     metrics=metrics,
                     prefer_gpu=prefer_gpu,
                     bounds_override=bounds_override,
+                    ai_metering_mask=ai_metering_mask,
+                    ai_face_mask=ai_face_mask,
                     half=half,
                     split_x=split_x,
                     crop_rect=crop_rect,

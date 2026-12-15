@@ -8,6 +8,7 @@ from negpy.domain.types import ImageBuffer
 from negpy.features.exposure.analysis import density_histogram, density_parade, scan_full_scale_columns
 from negpy.features.exposure.logic import (
     black_hold_taper,
+    resolve_black_base,
     apply_characteristic_curve,
     apply_flat_curve,
     cast_solve_inputs,
@@ -25,24 +26,35 @@ from negpy.features.exposure.logic import (
     shadow_hold_offset,
     per_channel_curve_params,
 )
+from negpy.features.exposure.priority import resolve_film_base
 from negpy.features.exposure.bw_filter import BW_FILTER_WEIGHTS, collapse_matrix
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, BwFilter, ExposureConfig, RenderIntent
 from negpy.features.exposure.papers import effective_paper_profile, resolve_flat_matrix
 from negpy.features.exposure.placement import limited_mask_params
 from negpy.features.exposure.normalization import (
     LogNegativeBounds,
+    _crop_mask,
+    _clip_mask,
     analyze_log_exposure_bounds_from_log,
+    blend_bounds,
+    blend_reading,
     blend_neutral_axis,
     density_above_base,
+    face_anchor_from_log,
+    face_bounds_from_grid,
+    face_point_from_log,
+    face_reading_grid,
+    face_textural_range_from_log,
     luma_source_bounds,
     luminance_density_range,
-    measure_anchor_from_log,
+    measure_anchor_median_from_log,
     measure_highlight_point_from_log,
     measure_clip_fractions,
     measure_neutral_axis_from_log,
     measure_shadow_point_from_log,
     measure_textural_range_from_log,
     normalize_log_image,
+    place_anchor,
     prefilter_log_grid,
     resolve_analysis_region,
     resolve_bounds_detailed,
@@ -72,12 +84,46 @@ class NormalizationProcessor:
         # No upper clamp, mirroring normalization.wgsl, which clamps only the low side. Values
         # above 1.0 occur only with flat-field gain and must match the GPU.
         img_log = negpy_core.log_density_open(np.ascontiguousarray(image, dtype=np.float32))
+        # The recognized regions, when the recognition is on. The picture metering window
+        # outranks a hand-drawn region when its switch is on; the measured film base sets
+        # the thin end when its switch is on.
+        recognized = context.metrics.get("recognized_regions")
+        recognized_metering = recognized.metering if recognized is not None else None
+        recognized_base_log = recognized.base_log if recognized is not None else None
+        # The metering region the AI analysis found. It holds the subject and the faces,
+        # grown outwards.
+        ai_mask = context.metrics.get("ai_metering_mask")
         # Shared prefilter, once for all five meters, with the ROI and buffer applied here. A
         # freehand analysis_rect overrides the crop ROI and centered buffer for the metered region.
         an_roi, an_buffer = resolve_analysis_region(
-            image.shape, context.active_roi, self.config.analysis_buffer, self.config.analysis_rect, self.config.meter_rect
+            image.shape,
+            context.active_roi,
+            self.config.analysis_buffer,
+            self.config.analysis_rect,
+            self.config.meter_rect,
+            recognized_metering,
+            self.config.auto_metering,
         )
-        region = (self.config.analysis_rect, self.config.meter_rect)
+        # The AI region stays inside the region the meters read: it never reaches past the
+        # hand-drawn one or the recognized window.
+        if ai_mask is not None:
+            ai_mask = _crop_mask(ai_mask, an_roi, an_buffer)
+        # The faces weigh in beside the region the meters read, and they outrank it: a face is
+        # the reference a camera meters by, so the AI region does not cut it short. The
+        # hand-drawn region and the recognized window still do: they outrank the AI region,
+        # so they outrank the faces too.
+        face_mask = context.metrics.get("ai_face_mask")
+        if face_mask is not None:
+            face_mask = _clip_mask(face_mask, an_roi)
+        if not self.config.ai_face_priority:
+            face_mask = None
+        face_share = float(self.config.ai_face_weight) / 100.0
+        region = (
+            self.config.analysis_rect,
+            self.config.meter_rect,
+            recognized_metering if self.config.auto_metering else None,
+            ai_mask is not None,
+        )
         prefiltered = prefilter_log_grid(image, an_roi, an_buffer)
         context.metrics["scan_clip_fractions"] = measure_clip_fractions(image, an_roi, an_buffer)
 
@@ -86,6 +132,12 @@ class NormalizationProcessor:
         unmix = effective_crosstalk_matrix(self.config, context.process_mode)
         img_log = unmix_log_image(img_log, unmix)
         prefiltered = unmix_log_image(prefiltered, unmix)
+        # The faces read the picture cropped to the box they cover, so a face weighs in as a
+        # hand-drawn region over the same face does.
+        face_grid = face_reading_grid(image, face_mask)
+        if face_grid is not None:
+            face_grid = unmix_log_image(face_grid, unmix)
+        face_bounds = face_bounds_from_grid(face_grid, self.config.luma_range_clip, self.config.color_range_clip)
 
         def analyze_base() -> LogNegativeBounds:
             cached_buffer = context.metrics.get("log_bounds_buffer_val")
@@ -117,7 +169,12 @@ class NormalizationProcessor:
                 0.0,
                 percentile_clip=self.config.luma_range_clip,
                 color_clip=self.config.color_range_clip,
+                mask=ai_mask,
             )
+            # The faces move the black and white points too, so a frame that gives the
+            # faces the whole share prints as it does when the region is drawn on the
+            # face by hand.
+            analyzed = blend_bounds(analyzed, face_bounds, face_share)
             context.metrics["log_bounds"] = analyzed
             context.metrics["log_bounds_buffer_val"] = self.config.analysis_buffer
             context.metrics["log_bounds_rect_val"] = region
@@ -127,7 +184,7 @@ class NormalizationProcessor:
             context.metrics["log_bounds_crosstalk_val"] = self._unmix_key()
             return analyzed
 
-        bounds, base_bounds = resolve_bounds_detailed(self.config, analyze_base)
+        bounds, base_bounds = resolve_bounds_detailed(self.config, analyze_base, recognized_base_log, unmix)
         context.metrics["log_bounds_base"] = base_bounds
         # Cast Removal analyses the film's inherent cast, a source property. The neutral axis
         # below uses the pre-trim bounds, so creative WP/BP trims do not perturb it. Mirrors the
@@ -158,7 +215,10 @@ class NormalizationProcessor:
         # as the GPU does, so a merged metrics dict drops the last colour render's axis.
         context.metrics["neutral_axis_refs"] = None
         if context.process_mode != ProcessMode.BW:
-            own = measure_neutral_axis_from_log(prefiltered, pre_trim_bounds, None, 0.0)
+            # The axis reads the faces' own grid when they hold the whole share, so the
+            # gray balance comes from the face the region would have been drawn on.
+            axis_grid = face_grid if face_grid is not None and face_share >= 1.0 else prefiltered
+            own = measure_neutral_axis_from_log(axis_grid, pre_trim_bounds, None, 0.0)
             pooled = pooled_neutral_axis(self.config)
             context.metrics["neutral_axis_refs"] = blend_neutral_axis(own, pooled) if pooled is not None else own
 
@@ -166,10 +226,30 @@ class NormalizationProcessor:
         # normalized with. Stored unconditionally, since the block grid is cheap.
         # PhotometricProcessor uses it only when auto_exposure is on.
         anchor_bounds = luma_source_bounds(self.config, base_bounds)
-        context.metrics["metered_anchor"] = measure_anchor_from_log(prefiltered, anchor_bounds, None, 0.0)
-        context.metrics["textural_range"] = measure_textural_range_from_log(prefiltered, None, 0.0)
-        context.metrics["shadow_point"] = measure_shadow_point_from_log(prefiltered, anchor_bounds, None, 0.0)
-        context.metrics["highlight_point"] = measure_highlight_point_from_log(prefiltered, anchor_bounds, None, 0.0)
+        context.metrics["metered_anchor"] = place_anchor(
+            blend_reading(
+                measure_anchor_median_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask),
+                face_anchor_from_log(face_grid, anchor_bounds),
+                face_share,
+            )
+        )
+        context.metrics["textural_range"] = blend_reading(
+            measure_textural_range_from_log(prefiltered, None, 0.0, mask=ai_mask),
+            face_textural_range_from_log(face_grid),
+            face_share,
+        )
+        shadow_pct = float(EXPOSURE_CONSTANTS["shadow_reach_percentile"])
+        highlight_pct = float(EXPOSURE_CONSTANTS["highlight_hold_percentile"])
+        context.metrics["shadow_point"] = blend_reading(
+            measure_shadow_point_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask),
+            face_point_from_log(face_grid, anchor_bounds, shadow_pct),
+            face_share,
+        )
+        context.metrics["highlight_point"] = blend_reading(
+            measure_highlight_point_from_log(prefiltered, anchor_bounds, None, 0.0, mask=ai_mask),
+            face_point_from_log(face_grid, anchor_bounds, highlight_pct),
+            face_share,
+        )
 
         context.metrics["final_bounds"] = bounds
         context.metrics["pre_trim_bounds"] = pre_trim_bounds
@@ -195,10 +275,12 @@ class PhotometricProcessor:
         config: ExposureConfig,
         local_config: Optional[LocalAdjustmentsConfig] = None,
         bw_weights: tuple[float, float, float] = BW_FILTER_WEIGHTS[BwFilter.NONE],
+        process_config: Optional[ProcessConfig] = None,
     ):
         self.config = config
         self.local_config = local_config
         self.bw_weights = bw_weights
+        self.process_config = process_config or ProcessConfig()
 
     def _build_local_maps(self, image: ImageBuffer, context: PipelineContext) -> Optional[np.ndarray]:
         if self.local_config is None or not self.local_config.masks:
@@ -313,6 +395,36 @@ class PhotometricProcessor:
             ),
         )
 
+        # The film's base against the paper's black. The base is the hand-picked Dmin,
+        # the recognized film base, or the picked clear base, in that order.
+        recognized = context.metrics.get("recognized_regions")
+        base = resolve_film_base(
+            self.process_config.manual_dmin,
+            recognized.base_log if recognized is not None else None,
+            context.metrics.get("film_base"),
+        )
+        black_base = resolve_black_base(
+            self.config.black_compensation,
+            base,
+            final_bounds,
+            slopes,
+            pivots,
+            curvatures,
+            toe=toe3[1],
+            shoulder=sh3[1],
+            toe_trims=(toe3[0] - toe3[1], 0.0, toe3[2] - toe3[1]),
+            shoulder_trims=(sh3[0] - sh3[1], 0.0, sh3[2] - sh3[1]),
+            knee_stretch=(ts3, ss3),
+            d_min=d_min,
+            midtone_gamma=effective_midtone_gamma(paper, self.config.midtone_gamma),
+            paper=paper,
+            shadow_density=self.config.shadow_density + sh_auto,
+            highlight_density=self.config.highlight_density + hl_auto,
+            shadow_grade_deltas=sg_deltas,
+            highlight_grade_deltas=hg_deltas,
+        )
+        context.metrics["black_base_source"] = base.source
+
         if context.process_mode == ProcessMode.BW:
             # Collapse to a single density before the curve, so the curve shapes one channel
             # instead of mixing three.
@@ -384,6 +496,7 @@ class PhotometricProcessor:
             ev_scale=local_ev_scale(final_bounds),
             grade_map=grade_map,
             bpc=not self.config.paper_black,
+            black_base=black_base,
             black_hold=black_hold_taper(self.config, paper),
             snap_trims=(
                 self.config.midtone_gamma_trim_red,

@@ -104,6 +104,12 @@ run-sim:
 	@echo "Starting NegPy Desktop with simulated hardware..."
 	@NEGPY_SIMULATE_HARDWARE=1 $(UV) python desktop.py
 
+# A thin .app bundle that starts the working tree, so Computer Use can bind to
+# the current code without a PyInstaller build.
+.PHONY: cua-launcher
+cua-launcher:
+	@$(UV) python scripts/cua_launcher.py
+
 # Delete the development user directory, so the next run starts with no saved edits
 # and no caches. Refuses to run against the default directory: that is the real
 # install. Set NEGPY_USER_DIR (see .env.local) to a scratch path first.

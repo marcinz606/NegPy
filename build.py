@@ -108,6 +108,7 @@ params = [
     "--add-data=negpy/features/transparency/shaders:negpy/features/transparency/shaders",
     "--add-data=negpy/desktop/view/styles:negpy/desktop/view/styles",
     "--add-data=negpy/translations:negpy/translations",
+    "--add-data=negpy/models:negpy/models",
     "--add-data=icc:icc",
     "--add-data=media:media",
     "--add-data=crosstalk:crosstalk",

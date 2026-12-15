@@ -93,6 +93,11 @@ class ExportTask:
     # The two halves' own edits, for a whole-frame scan that was worked on split.
     # Set means one file holding both frames; `params` is then only a naming/metadata carrier.
     diptych: Optional[tuple[WorkspaceConfig, WorkspaceConfig]] = None
+    # The AI metering region, as a mask over the picture the meters read. The export
+    # measures the same region as the preview, so the file and the canvas agree.
+    ai_metering_mask: Optional[np.ndarray] = None
+    # The faces the AI analysis found, over the same picture.
+    ai_face_mask: Optional[np.ndarray] = None
 
 
 @dataclass(frozen=True)
@@ -383,6 +388,8 @@ class ExportWorker(QObject):
                         gutter_thickness=float(task.file_info.get("gutter_thickness") or 0.0),
                         split_axis=str(task.file_info.get("split_axis") or "x"),
                         diptych=task.diptych,
+                        ai_metering_mask=task.ai_metering_mask,
+                        ai_face_mask=task.ai_face_mask,
                     )
                     if prefetch_next and i == 0:
                         self._submit_prefetch(prefetcher, nxt)

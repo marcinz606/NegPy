@@ -11,6 +11,8 @@ from negpy.desktop.view.styles.templates import (
     PAPER_STRIP_SWEEP,
     field_row,
     gradient_icon,
+    hint_label,
+    set_hint_kind,
     wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
@@ -18,6 +20,7 @@ from negpy.desktop.view.widgets.fold import group_fold, rail_fold
 from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.exposure.logic import per_channel_dye_separation
+from negpy.features.exposure.models import BlackCompensation
 from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, profiles_for_mode
 
 # Each PaperProfile.medium's (icon, header) in the Print stock list.
@@ -87,6 +90,22 @@ class PaperSidebar(BaseSidebar):
         self.paper_label = paper_row.itemAt(0).widget()
         self.layout.addLayout(paper_row)
 
+        # The film's base against the paper's black: the print removes the base's
+        # residual transmittance, so the base prints as the paper's black.
+        self.black_compensation_combo = StepCombo.of(
+            [tr("Off"), tr("By Film Base"), tr("By Window Thin End")],
+            tr("Black Compensation: remove the film base's residual transmittance, so the base prints as the paper's black."),
+            [str(BlackCompensation.OFF), str(BlackCompensation.FILM_BASE), str(BlackCompensation.WINDOW_THIN_END)],
+        )
+        idx = self.black_compensation_combo.findData(str(conf.black_compensation))
+        if idx >= 0:
+            self.black_compensation_combo.setCurrentIndex(idx)
+        black_comp_row = field_row(tr("Black Compensation"), self.black_compensation_combo)
+        self.black_compensation_label = black_comp_row.itemAt(0).widget()
+        self.layout.addLayout(black_comp_row)
+        self.black_compensation_hint = hint_label("")
+        self.layout.addWidget(self.black_compensation_hint)
+
         # Density-domain saturation on the dye amounts, before the stock's dyes, not a Lab a*/b* step.
         self.dye_separation_slider = CompactSlider(
             tr("Dye Separation"), 0.5, 1.5, default.dye_separation, value=conf.dye_separation, has_neutral=True
@@ -122,7 +141,7 @@ class PaperSidebar(BaseSidebar):
 
         # Global-only controls, grayed while a channel page is active. The Paper Test Strip button
         # is one too, synced with the proof in _sync_paper_strip_btn.
-        self._global_only = (self.paper_dmin_btn, self.paper_black_btn, self.paper_combo)
+        self._global_only = (self.paper_dmin_btn, self.paper_black_btn, self.paper_combo, self.black_compensation_combo)
 
     def _channel_index(self) -> int:
         return self.ch_btn.currentIndex()
@@ -239,6 +258,18 @@ class PaperSidebar(BaseSidebar):
                 )
             )
 
+        self.black_compensation_combo.activated.connect(lambda _i: self._on_black_compensation())
+
+    def _on_black_compensation(self) -> None:
+        value = BlackCompensation(str(self.black_compensation_combo.currentData()))
+        self.update_config_section(
+            "exposure",
+            render=True,
+            persist=True,
+            readback_metrics=True,
+            black_compensation=value,
+        )
+
     def sync_ui(self) -> None:
         conf = self.state.config.exposure
         self.block_signals(True)
@@ -299,8 +330,28 @@ class PaperSidebar(BaseSidebar):
 
             self.paper_dmin_btn.setChecked(conf.paper_dmin)
             self.paper_black_btn.setChecked(conf.paper_black)
+            self._sync_black_compensation(conf)
         finally:
             self.block_signals(False)
+
+    def _sync_black_compensation(self, conf) -> None:
+        """Show the chosen compensation and gray the one that needs a measured base.
+
+        The film base's compensation needs a measured base. Without one the choice is
+        grayed and the reason is written out, so the panel never shows a chosen state
+        that cannot be applied.
+        """
+        idx = self.black_compensation_combo.findData(str(conf.black_compensation))
+        if idx >= 0 and idx != self.black_compensation_combo.currentIndex():
+            self.black_compensation_combo.setCurrentIndex(idx)
+        has_base = self.controller.measured_film_base() is not None
+        base_idx = self.black_compensation_combo.findData(str(BlackCompensation.FILM_BASE))
+        self.black_compensation_combo.set_item_enabled(base_idx, has_base)
+        if conf.black_compensation == BlackCompensation.FILM_BASE and not has_base:
+            self.black_compensation_hint.setText(tr("This needs a measured film base: pick the film base or turn on Auto Film Base Dmin."))
+            set_hint_kind(self.black_compensation_hint, "warning")
+        else:
+            self.black_compensation_hint.setText("")
 
     def _sync_damping_rail(self) -> None:
         # It redistributes Dye Separation's push and does nothing on its own, so it is dead at 1.0
@@ -328,5 +379,6 @@ class PaperSidebar(BaseSidebar):
             self.separation_damping_slider,
             self.paper_dmin_btn,
             self.paper_black_btn,
+            self.black_compensation_combo,
         ):
             w.blockSignals(blocked)

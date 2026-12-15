@@ -2,14 +2,14 @@
 
 NegPy ist eine virtuelle Dunkelkammer, die Filmscans zu fertigen Bildern macht. Deine Originaldateien bleiben unverändert. NegPy speichert deine Bearbeitungen in einer lokalen Datenbank. Wähle die Sprache unter Einstellungen → Oberfläche → Sprache und starte NegPy neu. Die Option „Systemstandard“ folgt der Systemsprache und nutzt Englisch, wenn NegPy diese Sprache nicht kennt. Fehlt eine Übersetzung für einen Bereich, zeigt NegPy den englischen Text.
 
-<!-- panel:library src:97062c46 -->
+<!-- panel:library src:2aee9f6a -->
 ### Bibliothek
 
 Der Tab **Bibliothek** (`Ctrl+L`) listet deine **Rollen**. Eine Rolle ist eine benannte Gruppe von Bildern, meist ein Film: eine **Ordnerrolle** oder eine **virtuelle Rolle**. Beim Import merkt sich NegPy den Ordner. NegPy verschiebt, benennt oder löscht deine Dateien nie.
 
 *   **+**: **Ordner als Rolle importieren…** macht aus einem Ordner eine Rolle und öffnet sie. **Unterordner als Rollen importieren…** macht aus jedem Unterordner mit Bildern eine Rolle. Auf die Bibliothek gezogene Ordner werden ebenfalls importiert.
 *   **Doppelklicke** auf eine Rolle (oder drücke Enter), um sie zu öffnen.
-*   **⋮** oder Rechtsklick auf eine Rolle: **Öffnen**, **Alle entladen…** (die geöffnete Rolle), **Rollenanalyse**, **Umbenennen…**, **Ordner suchen…**, **Fehlende Bilder entfernen…**, **In Ordnerrolle speichern**, **Entfernte Bilder wiederherstellen…**, **Rolle zurücksetzen…** (mit ihren Bildern) und **Löschen…**. Entfernte Bilder wiederherstellen holt Bilder zurück, die Aus Rolle entfernen herausgenommen hat. Löschen behält die Dateien und ihre gemeinsamen Bearbeitungen und vergisst den Rest. Aktualisieren fügt eine gelöschte Ordnerrolle nicht wieder hinzu.
+*   **⋮** oder Rechtsklick auf eine Rolle: **Öffnen**, **Alle entladen…** (die geöffnete Rolle), **Rollenanalyse**, **Album bearbeiten…**, **Umbenennen…**, **Ordner suchen…**, **Fehlende Bilder entfernen…**, **In Ordnerrolle speichern**, **Entfernte Bilder wiederherstellen…**, **Rolle zurücksetzen…** (mit ihren Bildern) und **Löschen…**. Löschen behält die Dateien und ihre gemeinsamen Bearbeitungen und vergisst den Rest. Aktualisieren fügt eine gelöschte Ordnerrolle nicht wieder hinzu.**Album bearbeiten…** ändert Name, Film, Kamera, Linse und Aufnahmedatum des Albums.
 *   **Rollen filtern…** und **Sortieren** helfen dir beim Finden einer Rolle. **⋮ → Aktualisieren** findet neue Unterordner und zählt die Bilder neu. **⋮ → Suchfilter…** listet Ordnernamen, die übersprungen werden (zuerst `export`). Ein Filter blendet eine Rolle aus, die er überspringt, und ihre Einstellungen bleiben erhalten.
 
 Eine Rolle, deren Ordner oder Bilder außerhalb von NegPy verschoben wurden, zeigt **Ordner fehlt** oder **Dateien fehlen**. **Ordner suchen…** findet den neuen Ordner. Passt ein Ordnername zu deiner Ausrüstung ("penf" für "Pen F"), öffnen sich die Rolleneinstellungen schon ausgefüllt.
@@ -154,7 +154,29 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
 
 **Weißpunkt** und **Schwarzpunkt** findest du auf der Karte **Messung** im Tab Rolle ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:paper src:1e3bc30a -->
+<!-- panel:ai src:9a08b74b -->
+## KI-Erkennung: was im Bild ist
+
+Der Computer sieht sich das Bild an und sagt, was er findet.
+
+- **KI-Erkennung**: erkennt das Bild auf der Arbeitsfläche jetzt. Der Schalter gehört zu diesem Bild.
+- **Konturen anzeigen oder ausblenden** (das Auge): zeigt die Konturen auf der Arbeitsfläche an oder blendet sie aus. Die Analyse behält ihre Antwort.
+- **Auto aufrichten**: dreht das Bild in die von der KI gefundene Richtung. Ein Klick richtet es auf, ein zweiter bringt es zurück.
+- **Hauptmotiv**: das Objekt, das die Analyse im Bild gefunden hat, mit seiner Kontur auf der Arbeitsfläche. Menschen kommen zuerst. Ohne Person nimmt der Computer das größte, deutlichste Objekt nahe der Mitte. Himmel, Boden und Wasser zählen nie.
+- **Gesicht**: jedes Gesicht, das die Analyse gefunden hat, mit einem Rahmen auf der Arbeitsfläche. Die Zahl zeigt, wie sicher das Modell ist.
+- **Szene**: die Art des Bildes, etwa Landschaft, Porträt oder Straße. Die Analyse braucht das CLIP-Modell, das das Einstellungsfenster herunterlädt.
+- **KI-Messbereich**: misst den Bereich um das Hauptmotiv statt des ganzen Bildes. Er reicht nie über den von dir gezeichneten Bereich oder das erkannte Messfenster hinaus.
+- **Ausdehnung des Messbereichs** (Faltung): wie weit der Messbereich vom Hauptmotiv nach außen reicht, als Anteil der kurzen Bildkante. Bei 0 umfasst der Bereich nur das Hauptmotiv.
+- **Gesichtspriorität**: lässt die Gesichter in die Messung einfließen. Die Gesichter stehen über dem KI-Messbereich. Ein von dir gezeichneter Bereich oder das erkannte Messfenster steht weiterhin darüber.
+- **Gesichtsgewichtung**: der Anteil der Messung, den die Gesichter halten; der Bereich behält den Rest. Bei 100 druckt das Bild so, als hättest du den Bereich von Hand auf das Gesicht gezeichnet.
+
+Die Analyse meldet, was sie findet. Sie ändert den Abzug nur, wenn der KI-Messbereich eingeschaltet ist.
+
+Der Messbereich ist auf der Arbeitsfläche mit einer gestrichelten Linie gezeichnet.
+
+Jedes Bild behält seinen eigenen Schalter, und der Schalter **KI-Erkennung** des Albums wirkt auf alle zugleich. Ein mit **KI-Erkennung** an angelegtes Album gibt jedem Bild die Antwort an, sodass es alle im Hintergrund erkennt. Ein mit ausgeschalteter Erkennung angelegtes Album gibt jedem Bild die Antwort aus. Ein einzelnes Bild bleibt für sich, die übrigen bleiben, wie sie waren.
+
+<!-- panel:paper src:1d083090 -->
 ### 5.3 Papierverhalten: das Papier
 
 Das Papier, auf das das Bild abgezogen wird, und wie es Licht in Tonwerte von Schwarz bis Weiß umsetzt.
@@ -164,6 +186,7 @@ Das Papier, auf das das Bild abgezogen wird, und wie es Licht in Tonwerte von Sc
 *   **Farbstofftrennung**: Farbstärke im Abzug. 1 ist unverändert. **Trennungsdämpfung** legt mehr von der Änderung auf matte Farben und weniger auf kräftige. **Chroma** im Tab Look ändert stattdessen alle Farben gleichmäßig.
 *   **Papierweiß**: zeigt das Weiß von echtem Papier, etwas dunkler als reines Weiß.
 *   **Papierschwarz**: zeigt das Schwarz von echtem Papier, etwas heller als reines Schwarz.
+*   **Schwarzkompensation**: wie viel von der Filmbasis der Druck entfernt. **Aus** behält das Grau der Basis. **Nach Filmbasis** druckt die Basis als Schwarz des Papiers und braucht eine gemessene Filmbasis. **Nach dünnster Fensterstelle** druckt den dünnsten Ton im Fenster als Schwarz des Papiers. Der Schalter des Albums stellt dies für jedes Bild im Album ein. In einem neuen Album ist er eingeschaltet.
 *   **Kurvenform** (Falte):
     *   **Snap**: Kontrast der Mitteltöne. Schwarz und Weiß bewegen sich nicht.
     *   **Fuß**: formt, wie die Schatten ins Schwarz übergehen. Positiv macht den Übergang weicher und öffnet die Schatten, negativ macht ihn härter. Schwarz bleibt, wo es ist.
@@ -298,19 +321,19 @@ Ein **Arbeitsabzug** ist eine Version dieses Bildes, die du unter einem Namen be
 
 Jede Änderung, die du gemacht hast, die neueste oben (die letzten 100). **Jetzt** markiert den aktuellen Stand. Nach einem Rückgängig erscheinen spätere Schritte als **Rückgängig gemacht**, bis zu deiner nächsten Bearbeitung. Klicke auf einen Schritt, um dorthin zurückzugehen. **⋮** oder Rechtsklick → **Diese Version exportieren…** exportiert einen früheren Stand. **Mit diesem Schritt vergleichen** öffnet **Vorher / Nachher** mit diesem Schritt links, auf deinem aktuellen Zuschnitt. Drücke `\`, um den Vergleich zu schließen.
 
-<!-- panel:film src:60044f56 -->
+<!-- panel:film src:73826e33 -->
 ### 10.1 Einrichtung
 
-Was der Film ist und wie du ihn gescannt hast. Diese Angaben bestimmen, welche Karten und Regler erscheinen.
+Was der Film ist und wie du ihn gescannt hast. Diese Angaben bestimmen, welche Karten erscheinen.
 
 *   **Farbe / S/W / Dia**: Farbnegativ (C-41), ein Schwarzweißabzug oder Dia (E-6 und ähnlich). S/W druckt jedes Negativ in Schwarzweiß. Bei einem Farbnegativ bietet die Karte Filterung dann einen Kontrast-Filter.
-*   **Positiv** (nur Dia): für eine Datei, die schon ein Positiv ist, etwa ein gescannter Abzug oder der Export einer anderen App. NegPy überspringt dann Inversion und Messung. Ein Dia, das keine Kamera-RAW ist, etwa ein TIFF, JPEG, JXL, ein Scanner-DNG oder ein Pakon-, Noritsu-, Coolscan- oder Flextight-Scan, startet als Positiv. Schalte es aus, um einem verblassten Scan die Dia-Tonkurve zu geben.
+*   **Positiv** (nur Dia): für eine Datei, die schon ein Positiv ist, etwa ein gescannter Abzug oder der Export einer anderen App. NegPy überspringt dann Inversion und Messung. Ein Dia, das keine Kamera-RAW ist, etwa ein TIFF, JPEG, ein Scanner-DNG oder ein Pakon-, Noritsu-, Coolscan- oder Flextight-Scan, startet als Positiv. Schalte es aus, um einem verblassten Scan die Dia-Tonkurve zu geben.
 *   **S/W-Dia** (nur Dia): zeigt das Dia in Schwarzweiß, für S/W-Umkehrfilm wie Scala. Ein Farbdia bekommt dann den Filter.
-*   **Kodierung** (Positiv, TIFF): wie die Werte das Licht kodieren. **Auto** liest das ICC-Profil der Datei, sonst gilt linear über 8 Bit und sRGB bei 8 Bit. **Linear** ist die lineare Ausgabe eines Scanners, etwa Nikon Scan mit ausgeschaltetem Farbmanagement. **2.2** ist ein Gamma von 2,2 in Adobe-RGB-Primärfarben. Wähle Linear oder 2.2 passend zur Scansoftware.
-*   **Kamera / Filmscanner**: womit du gescannt hast. NegPy liest das aus jeder Datei (eine Kamera-RAW-Datei ist eine Kamera), bis du eine Wahl triffst. Deine Wahl gilt für jedes Bild und legt den Scanner im Scan-Reiter fest.
+*   **Kodierung** (Positiv, TIFF): wie die Werte das Licht kodieren. **Auto** liest das ICC-Profil der Datei, sonst gilt linear über 8 Bit und sRGB bei 8 Bit. **Linear** ist die lineare Ausgabe eines Scanners, etwa Nikon Scan mit ausgeschaltetem Farbmanagement. **2.2** ist ein Gamma von 2,2 in Adobe-RGB-Primärfarben. Wähle Linear oder 2.2 passend zu deinem Scanner.
+*   **Kamera / Filmscanner**: womit du gescannt hast. NegPy liest das aus jeder Datei (eine Kamera-RAW-Datei ist eine Kamera), bis du eine Wahl triffst. Deine Wahl gilt für jedes Bild.
 *   **Weißlicht / Schmalbandlicht** (nicht für ein S/W-Negativ): das Licht hinter dem Negativ. Weißlicht ist ein Leuchtkasten oder LED-Panel. Schmalband ist ein Licht mit reinem Rot, Grün und Blau, etwa ein Scanlight.
 
-Die Scan-Angaben sind eine Einstellung für die ganze App. Die Liste darunter zeigt, was NegPy aus der Datei gelesen hat und welches Papier verwendet wird.
+Die Scan-Angaben sind eine Einstellung für die ganze App. Ein Album mit eigener Scann-Einstellung nutzt diese. Die Liste darunter zeigt, was NegPy aus der Datei gelesen hat und welches Papier verwendet wird.
 
 Eine Kamera zeigt die Karten Raw-Dekodierung und Optik. Eine Kamera mit Schmalbandlicht zeigt auch Trichrom und Kalibrierung. Eine Änderung aktualisiert jedes geöffnete Bild (Ctrl+Z macht sie pro Bild rückgängig), aber ein Papier, das du selbst gewählt hast, bleibt. Ein Kamera-Scan legt Dekodierung und Papier für jedes Bild aus seinem eigenen Licht fest.
 
@@ -327,13 +350,13 @@ Misst die ganze Rolle einmal und teilt das Ergebnis, damit die Bilder eines Film
 *   **Szenen**: Gruppen von Bildern mit eigener Basislinie, zum Beispiel ein Motiv unter einem Licht ([Szenen](#scenes)). **Analysieren** misst die Szene, **Auswählen** wählt ihre Bilder aus und **Löschen** entfernt die Gruppe.
 *   **Erkennen**: findet die Gruppen von Bildern unter anderem Licht als die Rolle, in beliebiger Bildreihenfolge, und zeigt sie auf dem Leuchttisch. Jede Gruppe wartet unter **Gefunden**. Um eine Gruppe zu ändern, ziehe Bilder auf eine andere Gruppe oder auf ein Bild ohne Szene, um sie auszuschließen. Rechtsklick › **Szene** macht dasselbe. Gib ihr einen Namen und **Übernehme** sie als Szene mit eigener Basislinie, oder **Verwirf** sie.
 
-<!-- panel:process src:2c179de9 -->
+<!-- panel:process src:2ec121a5 -->
 ### 10.3 Messung: Negativ → Positiv
 
 Um ein Negativ in ein Positiv umzuwandeln, misst NegPy die dunkelsten und hellsten Stellen (Schwarz- und Weißpunkt) und die Farbe des Films. Diese Regler bestimmen, was NegPy misst.
 
 *   **Allein messen**: nimmt dieses Bild oder jedes ausgewählte Bild vom Mittelwert der Rolle oder Szene und misst es allein, aus seinem aktuellen Zuschnitt.
-*   **Region zeichnen**: Zeichne einen Bereich, dann misst NegPy nur diesen Bereich. Doppelklicke hinein oder drücke `Enter` zum Bestätigen. `Esc` stellt die vorherige Region wieder her. **×** löscht sie.
+*   **Region zeichnen**: Zeichne einen Bereich, dann misst NegPy nur diesen Bereich. Doppelklicke hinein oder drücke `Enter` zum Bestätigen. `Esc` stellt die vorherige Region wieder her. **×** löscht sie. Der **Zauberstab** daneben misst stattdessen das erkannte Bildformat, und sein **Messbereich Einzug** (Klappbereich) bewegt diesen Bereich nach innen. Dein gezeichneter Bereich hat Vorrang; bei einer fehlgeschlagenen Erkennung wird er gemessen.
 *   **Analysepuffer**: ignoriert beim Messen einen Rand um das Bild, damit Filmkanten und Halter nicht zählen.
 *   **Beschneidung**: wie viel des Abzugs reines Schwarz oder reines Weiß ist.
 *   **Grenzen sperren**: behält Schwarz- und Weißpunkt dieses Bildes, auch wenn sich der Zuschnitt oder die Rollenanalyse ändert.
@@ -543,7 +566,6 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 *   **Vorgabe**: ein gespeichertes Setup aus Drucker und Papier.
 *   **Profil**: das Drucker- oder Papierprofil. Es folgt dem Exportprofil, bis du eines wählst. Ein Graustufenprofil macht die Vorschau grau, darum zeigt ein Farbbild dann über dem Foto eine gelbe Warnung.
 *   **Umsetzung**: **Relativ farbmetrisch** behält druckbare Farben genau und beschneidet den Rest. **Wahrnehmung** staucht alle Farben und passt zu sehr bunten Bildern. **Sättigung** ist für Diagramme und Grafiken.
-*   **Schwarzpunktkompensation**: bildet den dunkelsten Ton auf das Schwarz des Papiers ab.
 *   **Papierweiß simulieren** und **Tintenschwarz simulieren**: zeigen das echte Weiß und Schwarz des Papiers.
 *   **Gamutwarnung**: zeigt Farben, die der Drucker nicht drucken kann, in Grau.
 *   **Anzeige**: das Profil deines Monitors, automatisch erkannt.

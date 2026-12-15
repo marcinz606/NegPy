@@ -28,7 +28,7 @@ Per la matematica dietro ogni passaggio, leggi [PIPELINE.md](PIPELINE.md).
 
 *   **Area di lavoro** (al centro): l'immagine. Scorri o pizzica per lo zoom, trascina per spostarti e fai doppio clic per passare da adatta a 100%. Il clic destro offre opzioni di visualizzazione, copia e incolla delle impostazioni, reimpostazioni e **Chiudi**.
 *   **Striscia pellicola** (sotto l'area di lavoro): i fotogrammi aperti in una riga. Trascinane il bordo superiore per ridimensionarla; `Ctrl+[` la ripiega.
-*   **Barra degli strumenti** (in basso): **Foto** contiene navigazione, zoom, rotazione, **Strumenti** (ritaglio, prelievi, maschere, ritocco), annulla, il menu **Stampa** (Prima / Dopo e le sbirciate), **Media del rullino**, **Esporta** e **Sovrapposizioni**. **Esporta** fa ciò che fa il pulsante del pannello Esporta, e la sua freccia sceglie i fotogrammi. **Rullino** contiene importazione, filtro, ordinamento e azioni del rullino della Striscia pellicola. Il menu **⋯** contiene tutte le azioni, comprese le **Preferenze…**.
+*   **Barra degli strumenti** (in basso): **Foto** contiene navigazione, zoom, rotazione, **Strumenti** (ritaglio, prelievi, maschere, ritocco), annulla, il menu **Stampa** (Prima / Dopo e le sbirciate), **Media del rullino**, **Esporta** e **Sovrapposizioni**. **Esporta** fa ciò che fa il pulsante del pannello Esporta, e la sua freccia sceglie i fotogrammi. **Rullino** contiene importazione, filtro, ordinamento e azioni del rullino della Striscia pellicola. Il menu **⋯** contiene tutte le azioni, comprese le **Preferenze…**. In fondo a destra il pulsante **Album** torna alla pagina degli album, accanto alla griglia del Light Table e ai comandi dei pannelli.
 *   **Controlli** (a destra): le schede **Libreria**, **Rullino**, **Fotogramma**, **Metadati**, **Esporta** e **Scansione**. Solo Rullino e Fotogramma cambiano l'immagine. Trascina il pannello dal bordo superiore per renderlo mobile.
 *   **Info fotogramma** (`I`): la striscia sopra l'area di lavoro. Mostra a sinistra nome file, pellicola e dimensioni, a destra la ricetta di stampa e al centro i messaggi. Un'operazione in corso riempie la barra lungo il bordo inferiore, un segmento per fotogramma per un lotto breve; **Interrompi** la ferma.
 
@@ -142,14 +142,14 @@ Per un fotogramma di questo tipo, la scheda Esporta nasconde le impostazioni fis
 
 ## 2. Libreria e Striscia pellicola
 
-<!-- panel:library src:97062c46 -->
+<!-- panel:library src:2aee9f6a -->
 ### Libreria
 
 La scheda **Libreria** (`Ctrl+L`) elenca i tuoi **rullini**. Un rullino è un gruppo di fotogrammi con un nome, di solito una pellicola: un **rullino-cartella** o un **rullino virtuale**. L'importazione registra la cartella; NegPy non sposta, rinomina né elimina mai i tuoi file.
 
 *   **+**: **Importa cartella come rullino…** crea un rullino da una cartella e lo apre. **Importa sottocartelle come rullini…** crea un rullino da ogni sottocartella che contiene immagini. Anche trascinare delle cartelle sulla Libreria le importa.
 *   **Fai doppio clic** su un rullino (o premi Invio) per aprirlo.
-*   **⋮** o clic destro su un rullino: **Apri**, **Chiudi tutti…** (il rullino aperto), **Analisi del rullino**, **Rinomina…**, **Individua cartella…**, **Rimuovi fotogrammi mancanti…**, **Salva nel rullino-cartella**, **Ripristina fotogrammi rimossi…**, **Reimposta rullino…** (con i suoi fotogrammi) ed **Elimina…**. Ripristina fotogrammi rimossi riporta i fotogrammi che Rimuovi dal rullino ha tolto. Elimina conserva i file e le modifiche condivise e dimentica il resto; Aggiorna non aggiunge di nuovo un rullino-cartella eliminato.
+*   **⋮** o clic destro su un rullino: **Apri**, **Chiudi tutti…** (il rullino aperto), **Analisi del rullino**, **Modifica album…**, **Rinomina…**, **Individua cartella…**, **Rimuovi fotogrammi mancanti…**, **Salva nel rullino-cartella**, **Ripristina fotogrammi rimossi…**, **Reimposta rullino…** (con i suoi fotogrammi) ed **Elimina…**. Elimina conserva i file e le modifiche condivise e dimentica il resto; Aggiorna non aggiunge di nuovo un rullino-cartella eliminato.**Modifica album…** cambia nome, pellicola, fotocamera, obiettivo e data di scatto dell'album.
 *   **Filtra i rullini…** e **Ordina** ti aiutano a trovare un rullino. **⋮ → Aggiorna** trova nuove sottocartelle e riconta i fotogrammi. **⋮ → Filtri di ricerca…** elenca i nomi di cartella da saltare (inizialmente `export`). Un filtro nasconde un rullino che salta, e le sue impostazioni restano.
 
 Un rullino la cui cartella o i cui fotogrammi sono stati spostati fuori da NegPy mostra **cartella mancante** o **file mancanti**. **Individua cartella…** trova la nuova cartella. Un nome di cartella che corrisponde alla tua attrezzatura ("penf" per "Pen F") apre le Impostazioni del rullino già compilate.
@@ -326,7 +326,29 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
 
 **Punto del bianco** e **Punto del nero** si trovano nel riquadro **Misurazione** della scheda Rullino ([§10.3](#103-misurazione-negativo--positivo)).
 
-<!-- panel:paper src:1e3bc30a -->
+<!-- panel:ai src:9a08b74b -->
+## Riconoscimento AI: cosa c'è nel fotogramma
+
+Il computer guarda il fotogramma e dice cosa trova.
+
+- **Riconoscimento AI**: riconosce ora il fotogramma sulla tela. L'interruttore appartiene a questo fotogramma.
+- **Mostra o nascondi i contorni** (l'occhio): mostra o nasconde i contorni sulla tela. L'analisi conserva la sua risposta.
+- **Raddrizza automaticamente**: ruota il fotogramma nella direzione trovata dall'IA. Un clic lo mette in piedi, un altro lo riporta indietro.
+- **Soggetto**: l'oggetto che l'analisi ha trovato nel fotogramma, con il suo contorno disegnato sulla tela. Le persone vengono prima. Senza persone, il computer sceglie l'oggetto più grande e più nitido vicino al centro. Cielo, terra e acqua non contano mai.
+- **Volto**: ogni volto che l'analisi ha trovato, con un riquadro disegnato sulla tela. Il numero dice quanto è sicuro il modello.
+- **Scena**: il tipo di foto, per esempio paesaggio, ritratto o strada. L'analisi richiede il modello CLIP, che il pannello Preferenze scarica.
+- **Area di misurazione AI**: misura l'area attorno al soggetto invece dell'intera immagine. Non supera mai l'area che hai disegnato o la finestra di misurazione riconosciuta.
+- **Estensione area di misurazione** (piega): quanto l'area si estende dal soggetto verso l'esterno, come quota del lato corto dell'immagine. A 0 l'area contiene solo il soggetto.
+- **Priorità volti**: i volti pesano sulla lettura. I volti hanno la precedenza sull'area di misurazione AI. L'area che hai disegnato a mano o la finestra riconosciuta hanno la precedenza su tutti.
+- **Peso dei volti**: la quota della lettura che i volti tengono; l'area conserva il resto. A 100 il fotogramma stampa come se avessi disegnato l'area sul volto a mano.
+
+L'analisi riporta ciò che trova. Cambia la stampa solo quando l'area di misurazione AI è attiva.
+
+L'area di misurazione è disegnata sulla tela con una linea tratteggiata.
+
+Ogni fotogramma mantiene il proprio interruttore, e l'interruttore **Riconoscimento AI** dell'album agisce su tutti insieme. Un album creato con **Riconoscimento AI** attivo dà a ogni fotogramma la risposta attiva, quindi l'album li riconosce tutti in background. Un album creato con il riconoscimento disattivato dà a ogni fotogramma la risposta disattivata. Un fotogramma da solo lascia gli altri come sono.
+
+<!-- panel:paper src:1d083090 -->
 ### 5.3 Risposta della carta: la carta
 
 La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in toni dal nero al bianco.
@@ -336,6 +358,7 @@ La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in
 *   **Separazione dei coloranti**: intensità del colore nella stampa. 1 è invariato. **Smorzamento della separazione** applica più modifica ai colori spenti e meno a quelli intensi. **Croma** nella scheda Aspetto cambia invece tutti i colori in modo uniforme.
 *   **Bianco carta**: mostra il bianco di una carta reale, un po' più scuro del bianco puro.
 *   **Nero carta**: mostra il nero di una carta reale, un po' più chiaro del nero puro.
+*   **Compensazione del nero**: quanta parte della base pellicola rimuove la stampa. **Disattivato** lascia il grigio della base. **Dalla base pellicola** stampa la base come il nero della carta e richiede una base pellicola misurata. **Dallo spessore minimo** stampa il tono più sottile della finestra come il nero della carta. L'interruttore dell'album imposta questo valore per ogni fotogramma dell'album. In un nuovo album è attivo.
 *   **Forma della curva** (sezione ripiegabile):
     *   **Incisività**: contrasto dei mezzitoni. Il nero e il bianco non si spostano.
     *   **Piede**: modella il passaggio delle ombre al nero. Positivo lo ammorbidisce e apre le ombre, negativo lo rende più duro. Il nero non si sposta.
@@ -496,19 +519,19 @@ Ogni modifica che hai fatto, la più recente in alto (le ultime 100). **Ora** in
 
 Questi riquadri contengono ciò che i fotogrammi di un rullino condividono: la pellicola, come è stata scansionata e le misurazioni del rullino. Ogni riquadro ha la coppia Fotogramma / Rullino ([§1](#fotogramma-o-rullino)). La riga sopra i riquadri elenca i riquadri che questo fotogramma modifica per conto proprio.
 
-<!-- panel:film src:60044f56 -->
+<!-- panel:film src:73826e33 -->
 ### 10.1 Configurazione
 
-Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri e controlli compaiono.
+Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri compaiono.
 
 *   **Colore / B/N / Diapositiva**: negativo a colori (C-41), una stampa in bianco e nero, oppure diapositiva (E-6 e simili). B/N stampa qualsiasi negativo in bianco e nero. Su un negativo a colori, il riquadro Filtratura offre allora un Filtro di contrasto.
-*   **Positivo** (solo Diapositiva): per un file che è già un positivo, come una stampa scansionata o l'esportazione di un'altra app. NegPy salta allora inversione e misurazione. Una diapositiva che non è un RAW di fotocamera, come una scansione TIFF, JPEG, JXL, DNG di scanner o Pakon, Noritsu, Coolscan o Flextight, parte come Positivo. Disattivalo per dare a una scansione sbiadita la curva tonale delle diapositive.
+*   **Positivo** (solo Diapositiva): per un file che è già un positivo, come una stampa scansionata o l'esportazione di un'altra app. NegPy salta allora inversione e misurazione. Una diapositiva che non è un RAW di fotocamera, come una scansione TIFF, JPEG, DNG di scanner o Pakon, Noritsu, Coolscan o Flextight, parte come Positivo. Disattivalo per dare a una scansione sbiadita la curva tonale delle diapositive.
 *   **Diapositiva B/N** (solo Diapositiva): rende la diapositiva in bianco e nero, per pellicole invertibili B/N come la Scala. Una diapositiva a colori riceve allora il Filtro.
-*   **Codifica** (TIFF positivo): come i campioni codificano la luce. **Auto** legge il profilo ICC del file, altrimenti presuppone lineare sopra gli 8 bit e sRGB a 8 bit. **Lineare** è l'uscita lineare di uno scanner, come Nikon Scan con la gestione del colore disattivata. **2,2** è una gamma 2,2 con primari Adobe RGB. Scegli Lineare o 2,2 in base al software dello scanner.
-*   **Fotocamera / Scanner per pellicola**: con cosa hai eseguito la scansione. NegPy lo legge da ogni file (un RAW di fotocamera è una fotocamera) finché non ne scegli uno. La tua scelta vale per ogni fotogramma e imposta lo scanner della scheda Scansione.
+*   **Codifica** (TIFF positivo): come i campioni codificano la luce. **Auto** legge il profilo ICC del file, altrimenti presuppone lineare sopra gli 8 bit e sRGB a 8 bit. **Lineare** è l'uscita lineare di uno scanner, come Nikon Scan con la gestione del colore disattivata. **2,2** è una gamma 2,2 con primari Adobe RGB. Scegli Lineare o 2,2 in base al tuo scanner.
+*   **Fotocamera / Scanner per pellicola**: con cosa hai eseguito la scansione. NegPy lo legge da ogni file (un RAW di fotocamera è una fotocamera) finché non ne scegli uno. La tua scelta vale per ogni fotogramma.
 *   **Luce bianca / Luce a banda stretta** (non per un negativo B/N): la luce dietro il negativo. La luce bianca è un visore luminoso o un pannello LED. La banda stretta è una luce con rosso, verde e blu puri, come uno Scanlight.
 
-Le scelte di scansione sono un'unica impostazione per tutta l'app. L'elenco sotto di esse mostra che cosa NegPy ha letto dal file e quale supporto di stampa viene usato.
+Le scelte di scansione sono un'unica impostazione per tutta l'app. Un album con una scansione propria usa quella. L'elenco sotto di esse mostra che cosa NegPy ha letto dal file e quale supporto di stampa viene usato.
 
 Una fotocamera mostra i riquadri Decodifica RAW e Ottica. Una fotocamera con luce a banda stretta mostra anche Tricromia e Calibrazione. Una modifica aggiorna ogni fotogramma aperto (Ctrl+Z la annulla fotogramma per fotogramma), ma un supporto di stampa che hai scelto tu resta. Una Scansione con fotocamera imposta la decodifica e il supporto di stampa di ogni fotogramma in base alla propria luce.
 
@@ -525,13 +548,13 @@ Misura l'intero rullino una volta e condivide il risultato, così i fotogrammi d
 *   **Scene**: gruppi di fotogrammi con un riferimento proprio, come un soggetto sotto una certa luce ([Scene](#scene)). **Analizza** misura la scena, **Seleziona** ne seleziona i fotogrammi ed **Elimina** rimuove il gruppo.
 *   **Rileva**: trova i gruppi di fotogrammi sotto una luce diversa da quella del rullino, in qualsiasi ordine di fotogrammi, e li mostra sul Tavolo luminoso. Ogni gruppo resta in attesa sotto **Trovati**. Per cambiare un gruppo, trascina i fotogrammi su un altro gruppo, oppure su un fotogramma senza scena per escluderli; clic destro › **Scena** fa lo stesso. Dagli un nome, poi **Accettalo** come scena con un riferimento proprio, oppure **Scartalo**.
 
-<!-- panel:process src:2c179de9 -->
+<!-- panel:process src:2ec121a5 -->
 ### 10.3 Misurazione: negativo → positivo
 
 Per trasformare un negativo in un positivo, NegPy ne misura le parti più scure e più chiare (i punti del nero e del bianco) e il colore della pellicola. Questi controlli stabiliscono cosa misura.
 
 *   **Misura da solo**: toglie questo fotogramma, o ogni fotogramma selezionato, dalla media del rullino o della scena e lo misura da solo, dal suo ritaglio attuale.
-*   **Disegna regione**: disegna un'area, e NegPy misura solo quell'area. Fai doppio clic al suo interno o premi `Invio` per confermare, e `Esc` ripristina la regione precedente. **×** la cancella.
+*   **Disegna regione**: disegna un'area, e NegPy misura solo quell'area. Fai doppio clic al suo interno o premi `Invio` per confermare, e `Esc` ripristina la regione precedente. **×** la cancella. La **bacchetta** accanto misura invece l'area dell'immagine riconosciuta, e il suo **Rientro area di misurazione** (sezione) sposta quell'area verso l'interno. La tua area ha la precedenza; se il riconoscimento non riesce, viene misurata.
 *   **Margine di analisi**: ignora un bordo attorno al fotogramma durante la misurazione, così i bordi della pellicola e i supporti non contano.
 *   **Tosatura**: quanta parte della stampa è nero puro o bianco puro.
 *   **Blocca limiti**: mantiene i punti del nero e del bianco di questo fotogramma, anche quando cambiano il ritaglio o l'Analisi del rullino.

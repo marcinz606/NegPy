@@ -13,6 +13,7 @@ from negpy.features.process.models import ProcessMode
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.services.assets.rolls import (
     add_to_scene,
+    card_fields,
     baseline_label,
     create_scene,
     delete_scene,
@@ -1258,3 +1259,22 @@ def test_a_roll_red_with_no_trim_reads_as_no_trim():
     other = create_virtual_roll(repo, "Negatives", ["/n/a.tif"])
     set_roll_defaults(repo, other, film_stock_id="portra400")
     assert "fade_red_trim" not in roll_defaults(repo, other)
+
+
+def test_the_face_priority_fields_sit_on_the_ai_card():
+    """The switch and its weight travel with the AI card, so a frame that turns one off
+    locks only this card and keeps following the roll on the metering region."""
+    assert "ai_face_priority" in card_fields("ai")
+    assert "ai_face_weight" in card_fields("ai")
+
+
+def test_an_album_writes_the_face_priority_default_for_its_frames():
+    """The album's switch is a batch: it sets the roll's default, and each frame keeps its own."""
+    repo = _repo()
+    roll_id = create_virtual_roll(repo, "Portra", [])
+    set_roll_defaults(repo, roll_id, ai_face_priority=True, ai_face_weight=70.0)
+
+    defaults = roll_defaults(repo, roll_id)
+
+    assert defaults["ai_face_priority"] is True
+    assert defaults["ai_face_weight"] == 70.0

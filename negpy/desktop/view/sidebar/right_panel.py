@@ -144,13 +144,8 @@ class RightPanel(QWidget):
         self.scanlight_sidebar = ScanlightSidebar(self.controller, self.scan_output)
         self.scan_page = self._build_scan_page()
 
-        library_page = make_section(
-            self.controller.session.repo, tr("Library"), "library", self.library_tree, "mdi6.bookshelf", collapsible=False
-        )
-
         # (key, label, content_widget)
         group_specs = [
-            ("library", tr("Library"), library_page),
             ("roll", tr("Roll"), roll_page),
             ("frame", tr("Frame"), frame_page),
             ("metadata", tr("Metadata"), self.metadata_sidebar),
@@ -176,7 +171,7 @@ class RightPanel(QWidget):
             self.group_switcher.add_button(btn, tooltip)
 
             # These pages scroll inside, beside a pinned part; every other page scrolls whole.
-            page = content if key in ("library", "frame", "metadata", "export", "scan") else wrap_scroll(content)
+            page = content if key in ("frame", "metadata", "export", "scan") else wrap_scroll(content)
             self.group_stack.addWidget(page)
             self._group_buttons.append(btn)
             self._group_keys.append(key)
@@ -582,7 +577,7 @@ class RightPanel(QWidget):
         for btn, key, base in zip(self._tab_buttons, self._tab_keys, self._tab_tooltips):
             btn.setToolTip(tooltip_with_shortcut(base, f"tab_{key}"))
         for btn, key, base in zip(self._group_buttons, self._group_keys, self._group_tooltips):
-            btn.setToolTip(tooltip_with_shortcut(base, "show_library" if key == "library" else f"tab_{key}"))
+            btn.setToolTip(tooltip_with_shortcut(base, f"tab_{key}"))
         self._refresh_zone_strip_hint()
         self._sync_parade_overlay()
         self.scan_base_btn.setToolTip(tooltip_with_shortcut(_SCAN_BASE_TIP, "toggle_scan_parade_base"))

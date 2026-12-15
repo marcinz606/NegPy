@@ -4,7 +4,7 @@ import math
 import os
 import time
 from collections import Counter
-from dataclasses import dataclass, fields, replace
+from dataclasses import asdict, dataclass, fields, replace
 from typing import Any, Callable, Collection, Dict, List, NamedTuple, Optional, Set, Tuple, Union
 
 import negpy_core
@@ -60,6 +60,9 @@ from negpy.desktop.workers.render import (
     NormalizationInput,
     NormalizationTask,
     NormalizationWorker,
+    RollRecognitionInput,
+    RollRecognitionTask,
+    RollRecognitionWorker,
     PickBetterTask,
     PreviewLoadTask,
     PreviewLoadState,
@@ -74,6 +77,7 @@ from negpy.desktop.workers.render import (
     ThumbnailWorker,
 )
 from negpy.desktop.workers.embedding import EmbeddingWorker
+from negpy.desktop.workers.ai_analysis import AiAnalysisWorker
 from negpy.desktop.workers.export_view import ExportViewWorker
 from negpy.desktop.workers.scan_worker import BatchRequest, MeterRequest, PrescanRequest, RollPreviewRequest, ScanRequest, ScanWorker
 from negpy.desktop.workers.library import LibrarySearchTask, LibrarySearchWorker
@@ -120,6 +124,7 @@ from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mo
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
 from negpy.services.assets.triplets import applied_triplets, forget_triplets, saved_triplets
 from negpy.services.assets import rolls
+from negpy.services.ai import recognition as ai_recognition
 from negpy.services.assets.rehome import (
     folder_roll_missing,
     gone_member_paths,
@@ -178,6 +183,7 @@ from negpy.features.exposure.analysis import (
     strip_overrides,
 )
 from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, profiles_for_mode
+from negpy.features.exposure.models import BlackCompensation
 from negpy.features.exposure.logic import (
     calculate_wb_shifts,
     calculate_wb_shifts_from_log,
@@ -192,6 +198,7 @@ from negpy.features.geometry.logic import (
     detect_closest_aspect_ratio,
     enforce_roi_aspect_ratio,
     has_manual_crop,
+    rotate_geometry_and_analysis,
     solve_keystone_from_edges,
 )
 from negpy.features.geometry.models import (
@@ -533,6 +540,79 @@ SCENES_NEED_A_ROLL = tr("Open or save a roll to use scenes.")
 
 _AVERAGE_FIELDS = ("use_luma_average", "use_color_average", "use_cast_average")
 
+# The sections that never change what the picture holds. An answer belongs to the
+# picture the user looks at, so a change to the file that comes out (the export
+# section) or to the text written beside it (the metadata section) leaves the subject
+# and the faces where they were.
+_AI_ANSWER_UNHASHED_SECTIONS = ("export", "metadata")
+
+# The fields that hold a measurement of the frame, not the picture it makes. The AI
+# metering switch reads the answer, and the measured bounds are the meters' own output,
+# so neither belongs in the answer's identity: a field that changes the identity of an
+# answer drops the answer it belongs to.
+_AI_ANSWER_UNHASHED_FIELDS = frozenset(
+    {
+        "ai_metering_region",
+        "ai_metering_expand",
+        "ai_face_priority",
+        "ai_face_weight",
+        "local_floors",
+        "local_ceils",
+        # The region the meters read, and the window they find on their own. These say
+        # where to measure, not what the picture holds.
+        "analysis_rect",
+        "analysis_buffer",
+        "meter_rect",
+        "auto_metering",
+        # The print's light and its curves. These move the tones of the picture, so the
+        # subject and the faces stay where the analysis found them.
+        "density",
+        "grade",
+        "grade_trim_red",
+        "grade_trim_green",
+        "grade_trim_blue",
+        "shadow_grade",
+        "highlight_grade",
+        "shadow_grade_trim_red",
+        "shadow_grade_trim_green",
+        "shadow_grade_trim_blue",
+        "highlight_grade_trim_red",
+        "highlight_grade_trim_green",
+        "highlight_grade_trim_blue",
+        "shadow_density",
+        "highlight_density",
+        "toe",
+        "shoulder",
+        "toe_trim_red",
+        "toe_trim_green",
+        "toe_trim_blue",
+        "shoulder_trim_red",
+        "shoulder_trim_green",
+        "shoulder_trim_blue",
+        "midtone_gamma",
+        "midtone_gamma_trim_red",
+        "midtone_gamma_trim_green",
+        "midtone_gamma_trim_blue",
+        "wb_cyan",
+        "wb_magenta",
+        "wb_yellow",
+        "shadow_cyan",
+        "shadow_magenta",
+        "shadow_yellow",
+        "highlight_cyan",
+        "highlight_magenta",
+        "highlight_yellow",
+        "paper_dmin",
+        "paper_black",
+        "preflash",
+        "contrast_mask_strength",
+        "diffusion",
+        "hold_black",
+        "render_intent",
+        "paper_profile",
+    }
+)
+
 
 def _kept_own_exposure(count: int) -> str:
     locked = count_of(count, "locked frame")
@@ -553,6 +633,23 @@ def _stamp_render_serial(last_metrics: Dict[str, Any], metrics: Dict[str, Any]) 
     identity cannot tell one render's content from the next."""
     if "normalized_log" in metrics:
         last_metrics["render_serial"] = next(_RENDER_SERIALS)
+
+
+def _analysis_frame_size(analysis: Any) -> Optional[tuple[int, int]]:
+    """The size of the picture the AI analysis read, as (width, height)."""
+    for source in (getattr(analysis, "faces", None) or [], getattr(analysis, "subject", None) or []):
+        for item in source:
+            size = getattr(item, "frame_size", (0, 0))
+            if size[0] > 0 and size[1] > 0:
+                return int(size[0]), int(size[1])
+    return None
+
+
+def _same_mask(left: Optional[np.ndarray], right: Optional[np.ndarray]) -> bool:
+    """Whether two metering regions are the same one."""
+    if left is None or right is None:
+        return left is right
+    return left.shape == right.shape and bool(np.array_equal(left, right))
 
 
 #: A Film Base patch whose log luminance varies more than this across its pixels is not flat film.
@@ -589,6 +686,11 @@ class AppController(QObject):
     export_finished = pyqtSignal(float, list, str)  # elapsed seconds, the failed files' messages, the one folder written to
     render_requested = pyqtSignal(RenderTask)
     preview_load_requested = pyqtSignal(PreviewLoadTask)
+    # The analysis runs on its own thread, so it is asked for through a signal: a direct
+    # call would run the inference on the caller's thread and freeze the canvas.
+    analysis_requested = pyqtSignal(object)
+    # The roll-wide run recognizes every frame of a roll in the background.
+    roll_recognition_requested = pyqtSignal(object)
     prefetch_load_requested = pyqtSignal(PreviewLoadTask)
     normalization_requested = pyqtSignal(NormalizationTask)
     background_normalization_requested = pyqtSignal(NormalizationTask)
@@ -644,6 +746,7 @@ class AppController(QObject):
     embedding_requested = pyqtSignal(list)
     thumbnail_activity_changed = pyqtSignal(str)
     tool_sync_requested = pyqtSignal()
+    ai_panel_sync_requested = pyqtSignal()  # the AI Recognition card re-reads the analysis
     config_updated = pyqtSignal()
     monitor_profile_changed = pyqtSignal()
     compare_changed = pyqtSignal(bool)
@@ -890,6 +993,44 @@ class AppController(QObject):
         self.norm_thread = QThread()
         self.norm_worker = NormalizationWorker(self.preview_service)
         self.norm_worker.moveToThread(self.norm_thread)
+        # The AI analysis is an inference on the whole frame, so it gets its own
+        # thread: the canvas keeps painting while it runs.
+        # The roll-wide run prints and recognizes every frame, so it gets its own thread.
+        self.roll_ai_thread = QThread()
+        self.roll_ai_worker = RollRecognitionWorker(self.preview_service)
+        self.roll_ai_worker.moveToThread(self.roll_ai_thread)
+        self.roll_recognition_requested.connect(self.roll_ai_worker.process)
+        self.roll_ai_worker.recognized.connect(self._on_frame_recognized)
+        self.roll_ai_worker.progress.connect(self._on_roll_recognition_progress)
+        self.roll_ai_worker.finished.connect(self._on_roll_recognition_finished)
+        self.roll_ai_worker.cancelled.connect(self._on_roll_recognition_ended)
+        self.roll_ai_worker.error.connect(self._on_roll_recognition_ended)
+        self._roll_ai_thread_started = False
+        self._roll_ai_running = False
+        # Hashes the roll-wide run already tried, so a frame it cannot print is not reprinted
+        # every time another frame lands.
+        self._roll_ai_tried: set[str] = set()
+        # The manual analysis's frame and the picture it was read from, so a late answer is
+        # filed with the frame it belongs to.
+        self._ai_analysis_hash: Optional[str] = None
+        self._ai_analysis_identity: str = ""
+        # The shape of the picture the answer on the canvas was read from. A shape change
+        # (a rotation, a flip, a crop) moves the pixels the outlines stand on, so the
+        # frame is read again. A tonal change keeps the shape, so the answer stays.
+        self._ai_analysis_shape: str = ""
+        # An edit during a recognition: the running one reads the old picture, so the new
+        # picture is recognized once it lands.
+        self._ai_analysis_pending: bool = False
+        self.ai_thread = QThread()
+        self.ai_worker = AiAnalysisWorker()
+        self.ai_worker.moveToThread(self.ai_thread)
+        self.analysis_requested.connect(self.ai_worker.analyze)
+        self.ai_worker.finished.connect(self._on_ai_analysis_finished)
+        self.ai_worker.error.connect(self._on_ai_analysis_error)
+        # Started lazily on the first analysis (_ensure_ai_thread). A *running* QThread
+        # aborts if destroyed without quit(), and controller unit tests never analyze, so an
+        # unstarted thread stays invisible to their teardown loops.
+        self._ai_thread_started = False
         self.bg_norm_worker = NormalizationWorker(self.preview_service)
         self.bg_norm_worker.moveToThread(self.norm_thread)
         self.batch_autocrop_worker = BatchAutoCropWorker(self.batch_autocrop_preview_service)
@@ -1333,6 +1474,11 @@ class AppController(QObject):
         self.session.file_selected.connect(self._on_file_selected_load)
         self.session.state_changed.connect(self.config_updated.emit)
         self.session.state_changed.connect(self._render_if_state_moved)
+        # A roll that has just been loaded is recognized as a whole, so a frame shows its
+        # answer as soon as it is opened. An empty session has nothing left to recognize.
+        self.session.files_changed.connect(self.request_roll_recognition)
+        self.session.frames_edited_offscreen.connect(self._on_frames_edited_ai)
+        self.session.session_emptied.connect(self._on_session_emptied_ai)
 
     def _render_state(self) -> tuple:
         return (self.state.config, self.state.preview_raw, self.state.gpu_enabled, self.state.hq_preview)
@@ -2034,6 +2180,120 @@ class AppController(QObject):
     def has_rolls(self) -> bool:
         return bool(rolls.all_rolls_sorted(self.session.repo))
 
+    def album_summaries(self) -> list:
+        """Every roll as an album card: name, frame count, film and camera."""
+        from negpy.services.assets import albums
+
+        try:
+            library = self.load_gear_library()
+        except Exception:
+            library = None
+        return albums.album_summaries(
+            self.session.repo,
+            library=library,
+            trichrome_mode_for=self.rgb_scan_mode_for_roll,
+            configs_by_path=self.session.repo.load_settings_by_path(),
+        )
+
+    def album_cover_paths(self, roll_id: str) -> List[str]:
+        """The frames an album card shows, for its cover strip."""
+        from negpy.services.assets import albums
+
+        entry = rolls.roll_for_id(self.session.repo, roll_id)
+        if entry is None:
+            return []
+        return albums.album_cover_paths(self.session.repo, roll_id, entry)
+
+    def create_album(
+        self,
+        name: str,
+        folder: str = "",
+        files: Optional[List[str]] = None,
+        metadata: Optional[dict] = None,
+        ai_recognition: bool = True,
+        ai_metering: bool = True,
+        ai_face_priority: bool = False,
+        black_compensation: bool = True,
+        scan_setup: Optional[tuple] = None,
+    ) -> Optional[str]:
+        """Make a new album from a folder of scans or from picked files, and open it.
+
+        A folder album follows that folder, so new files in it join the album. A
+        picked-file album holds a fixed list of frames. *metadata* holds the album's
+        film, camera, lens and capture date, which every frame of it carries.
+        *ai_recognition* turns the album's own recognition on, *ai_metering* lets
+        its frames measure around the subject the AI found, and *ai_face_priority* lets
+        the faces weigh in on the reading of every frame. *black_compensation* prints
+        the film base as the paper's black on every frame. *scan_setup* is the
+        (capture, light) rig the album was digitized on.
+        """
+
+        name = name.strip()
+        if not name:
+            self.set_status(tr("The album needs a name"), 3000, kind="warning")
+            return None
+        if folder:
+            roll_id = rolls.recognize_folder(self.session.repo, folder, name)
+            self._register_library_roots([folder])
+        elif files:
+            roll_id = rolls.create_virtual_roll(self.session.repo, name, list(files))
+        else:
+            self.set_status(tr("Choose the scans of the new album"), 3000, kind="warning")
+            return None
+        if metadata:
+            rolls.set_roll_defaults(self.session.repo, roll_id, **metadata)
+        rolls.set_roll_defaults(self.session.repo, roll_id, ai_metering_region=bool(ai_metering), ai_face_priority=bool(ai_face_priority))
+        rolls.set_roll_defaults(
+            self.session.repo,
+            roll_id,
+            black_compensation=BlackCompensation.FILM_BASE if black_compensation else BlackCompensation.OFF,
+        )
+        rolls.set_roll_ai_recognition(self.session.repo, roll_id, bool(ai_recognition))
+        if scan_setup:
+            rolls.set_roll_scan_setup(self.session.repo, roll_id, str(scan_setup[0]), str(scan_setup[1]))
+        self.set_status(tr("Created the album “{name}”", name=name), 3000)
+        self.library_cleared.emit()
+        return roll_id
+
+    def update_album(
+        self,
+        roll_id: str,
+        name: str,
+        metadata: Optional[dict] = None,
+        ai_recognition: bool = True,
+        ai_metering: bool = True,
+        ai_face_priority: bool = False,
+        black_compensation: bool = True,
+    ) -> bool:
+        """Rename an album and set its gear, the way a new album is made.
+
+        The name is the roll's own label, and the gear is the roll's defaults, so
+        every frame of the album picks the new values up. The frames' own edits
+        stay as they are.
+        """
+        name = name.strip()
+        if not name:
+            self.set_status(tr("The album needs a name"), 3000, kind="warning")
+            return False
+        entry = rolls.roll_for_id(self.session.repo, roll_id)
+        if entry is None:
+            self.set_status(tr("That roll no longer exists"), 3000)
+            return False
+        self.request_rename_roll(roll_id, name, False)
+        if metadata:
+            rolls.set_roll_defaults(self.session.repo, roll_id, **metadata)
+        rolls.set_roll_defaults(self.session.repo, roll_id, ai_metering_region=bool(ai_metering), ai_face_priority=bool(ai_face_priority))
+        rolls.set_roll_defaults(
+            self.session.repo,
+            roll_id,
+            black_compensation=BlackCompensation.FILM_BASE if black_compensation else BlackCompensation.OFF,
+        )
+        rolls.set_roll_ai_recognition(self.session.repo, roll_id, bool(ai_recognition))
+        self._roll_defaults_changed(roll_id, {"metadata_gear", "metadata_capture"})
+        self.set_status(tr("Saved the album “{name}”", name=name), 3000)
+        self.library_cleared.emit()
+        return True
+
     def import_subfolders_as_rolls(self, parent_path: str) -> List[str]:
         """Recognize every roll folder under *parent_path* as its own roll, and
         register it as a search root -- nothing is opened or loaded."""
@@ -2449,12 +2709,40 @@ class AppController(QObject):
             self.session.settings_saved.emit()
             self.session.frames_edited_offscreen.emit(changed_hashes)
 
+    def apply_roll_scan_setup(self, roll_id: str, capture: str, light: str) -> None:
+        """Apply the Scanning Setup card's rig to one album: it keeps its own rig, and
+        Linear RAW and the print stock follow it, as for the app's own setup."""
+        linear_raw, paper = scan_setup_values(capture, light)
+        rolls.set_roll_scan_setup(self.session.repo, roll_id, capture, light)
+        repo = self.session.repo
+        defaults = rolls.roll_defaults(repo, roll_id)
+        if "linear_raw" in defaults:
+            self._set_roll_cards(roll_id, self.state.config, linear_raw=linear_raw)
+        if "paper_profile" in defaults:
+            self._set_roll_cards(roll_id, self.state.config, paper_profile=paper)
+        self.config_updated.emit()
+        self.request_render()
+
     _HALF_FRAME_MODE_BY_ROLL_KEY = "half_frame_mode_by_roll"
     _RGB_SCAN_MODE_BY_ROLL_KEY = "rgbscan_mode_by_roll"
 
     def _announce_roll_modes(self, roll_id: Optional[str]) -> None:
         self.half_frame_mode_changed.emit(self.half_frame_mode_for_roll(roll_id))
         self.rgb_scan_mode_changed.emit(self.rgb_scan_mode_for_roll(roll_id))
+        self._follow_roll_ai_recognition(roll_id)
+
+    def _follow_roll_ai_recognition(self, roll_id: Optional[str]) -> None:
+        """The album's recognition answer becomes this session's, so the open album
+        decides whether its frames are read. The run follows the change."""
+        enabled = self.ai_recognition_for_roll(roll_id)
+        if enabled == self.state.ai_recognition_enabled:
+            return
+        self.state.ai_recognition_enabled = enabled
+        if enabled:
+            self.request_roll_recognition()
+        else:
+            self.cancel_roll_recognition()
+        self._refresh_ai_panel()
 
     def rgb_scan_mode_for_roll(self, roll_id: Optional[str]) -> bool:
         """A roll with no entry, or no roll, reads the mode last chosen anywhere."""
@@ -3224,6 +3512,9 @@ class AppController(QObject):
         self._sync_launch_recipe(file_path)
         # The memo fast path below repaints without request_render, so the state tied to the frame
         # the user leaves goes here: test strip, zone pins, compare split, flat peek, Keystone Lines.
+        # The outlines the AI found belong to the picture they were found in, so leaving the
+        # frame drops them too.
+        self.clear_ai_analysis()
         self._clear_test_strip()
         self._drop_zone_pins()
         self.exit_compare()
@@ -3242,6 +3533,18 @@ class AppController(QObject):
         # shaped it has changed, since select_file already hydrated its config. Paint it
         # now, with no spinner and no toasts, and let the real render refresh the metrics.
         target_hash = self._file_hash_for_path(file_path)
+        # The frame being opened shows the answer the roll-wide run already found, so it is
+        # there without a click. A picture that was edited since has no answer yet.
+        target_asset = next((f for f in self.state.uploaded_files if f.get("hash") == target_hash), None)
+        if target_hash and self.frame_ai_recognition(target_hash, target_asset):
+            answer = self._ai_answer(target_hash)
+            if answer is not None:
+                identity, analysis = answer
+                if analysis is not None and identity == self._ai_picture_identity(self.state.config):
+                    self.state.ai_analysis = analysis
+                    self._ai_analysis_shape = self._ai_picture_shape(self.state.config)
+                    self.refresh_ai_metering_mask()
+                    self._refresh_ai_panel()
         self._expected_render_key = self._render_memo_key()
         # An uncropped-preview tool and the average peek skip the memo: it holds the frame's own cropped print.
         memo = (
@@ -3992,6 +4295,20 @@ class AppController(QObject):
         asset = files[idx] if 0 <= idx < len(files) else {}
         return self.film_base_for(asset, self.state.config.process)
 
+    def measured_film_base(self) -> Optional[tuple]:
+        """The film's base the frame knows, by the order the sources outrank each other.
+
+        The hand-picked Dmin wins, then the recognized film base, then the picked clear
+        base. None when the frame knows no base.
+        """
+        process = self.state.config.process
+        if process.manual_dmin is not None:
+            return tuple(process.manual_dmin)
+        regions = self.state.last_metrics.get("recognized_regions")
+        if regions is not None and regions.base_log is not None:
+            return tuple(regions.base_log)
+        return self.film_base()
+
     def _set_frame_film_base(self, base: Optional[tuple]) -> None:
         conf = self.state.config
         self.apply_config(replace(conf, process=replace(conf.process, film_base=base)), persist=True)
@@ -4215,6 +4532,436 @@ class AppController(QObject):
     def toggle_ring_around(self, force: Optional[bool] = None) -> None:
         """Print (or clear) the color ring-around — the M/Y filtration proof."""
         self.toggle_test_strip(force, kind="color")
+
+    def analyze_frame(self) -> None:
+        """Run the AI analysis on the frame on the canvas, now.
+
+        The analysis reads the displayed frame, so it sees the print as it is shown: the
+        same picture the user looks at.
+        """
+        if self.state.ai_analysis_running:
+            return
+        buffer = self._canvas_analysis_buffer()
+        if buffer is None:
+            logger.warning("The AI analysis has no frame to read; the canvas holds no image.")
+            return
+        self._ensure_ai_thread()
+        self.state.ai_analysis_running = True
+        self.state.ai_analysis = None
+        self._ai_analysis_hash = self.state.current_file_hash
+        self._ai_analysis_identity = self._ai_picture_identity(self.state.config)
+        self._ai_analysis_shape = self._ai_picture_shape(self.state.config)
+        self._refresh_ai_panel()
+        self.ai_worker.arm()
+        self.analysis_requested.emit(buffer)
+
+    def _ensure_ai_thread(self) -> None:
+        """Start the analysis worker's thread on first use (lazy)."""
+        if not self._ai_thread_started:
+            self.ai_thread.start()
+            self._ai_thread_started = True
+
+    def clear_ai_analysis(self) -> None:
+        """Forget the analysis of the frame on the canvas."""
+        if self.state.ai_analysis is None and self.state.ai_metering_mask is None and self.state.ai_face_mask is None:
+            return
+        self.state.ai_analysis = None
+        self._ai_analysis_shape = ""
+        # The metering region belongs to the analysis it came from.
+        self.state.ai_metering_mask = None
+        self.state.ai_metering_mask_hash = None
+        self.state.ai_face_mask = None
+        self._refresh_ai_panel()
+
+    def set_ai_recognition(self, enabled: bool) -> None:
+        """Turn the recognition of every frame of the open album on or off.
+
+        The album's switch is a batch over the switches of the frames it holds, so
+        each frame of it ends up with that answer of its own. Turning it on
+        recognizes every loaded frame in the background, so a frame shows its answer
+        as soon as it is opened. Turning it off stops the run and keeps the answers
+        that were found.
+        """
+        roll_id = self.state.active_roll_id
+        if roll_id is not None:
+            rolls.set_roll_ai_recognition(self.session.repo, roll_id, enabled)
+            self._set_album_frames_recognition(enabled)
+        self.state.ai_recognition_enabled = enabled
+        if enabled:
+            self.request_roll_recognition()
+        else:
+            self.cancel_roll_recognition()
+        self._refresh_ai_panel()
+
+    def _set_album_frames_recognition(self, enabled: bool) -> None:
+        """Gives every frame of the open album the album's own answer, so each frame
+        keeps it when the user comes back to it."""
+        for asset in self.state.uploaded_files:
+            file_hash = asset.get("hash")
+            if not file_hash:
+                continue
+            if self._frame_roll(file_hash, asset) != self.state.active_roll_id:
+                continue
+            ai_recognition.set_frame_recognition(self.session.repo, rolls.unforked_hash(file_hash), enabled)
+
+    def ai_recognition_for_roll(self, roll_id: Optional[str]) -> bool:
+        """The album's own answer, which it gives to the frames it holds. With no album
+        open the session's own choice answers, so a frame in no album follows it."""
+        if roll_id is None:
+            return self.state.ai_recognition_enabled
+        return bool(rolls.roll_ai_recognition(self.session.repo, roll_id))
+
+    def frame_ai_recognition(self, file_hash: Optional[str] = None, asset: Optional[dict] = None) -> bool:
+        """Whether this frame is recognized: its own answer, else the album's.
+        A frame that never answered takes the album's answer."""
+        file_hash = file_hash or self.state.current_file_hash
+        if file_hash:
+            own = ai_recognition.frame_recognition(self.session.repo, rolls.unforked_hash(file_hash))
+            if own is not None:
+                return own
+        roll_id = self._frame_roll(file_hash, asset)
+        return self.ai_recognition_for_roll(roll_id)
+
+    def _frame_roll(self, file_hash: Optional[str], asset: Optional[dict] = None) -> Optional[str]:
+        """The album a frame belongs to: the open one, else the one its folder makes."""
+        if self.state.active_roll_id is not None:
+            return self.state.active_roll_id
+        if asset is None:
+            return None
+        return rolls.frame_roll(self.session.repo, None, asset)
+
+    def _current_asset(self) -> dict:
+        """The frame on the canvas, as the Film Strip holds it."""
+        idx = self.state.selected_file_idx
+        files = self.state.uploaded_files
+        return files[idx] if 0 <= idx < len(files) else {}
+
+    def set_frame_ai_recognition(self, enabled: bool) -> None:
+        """Keeps this frame's own answer to the recognition question, so it can be
+        recognized on its own or left out of the album's run. The album keeps its own
+        answer, so one frame never changes the others."""
+        file_hash = self.state.current_file_hash
+        if not file_hash:
+            return
+        ai_recognition.set_frame_recognition(self.session.repo, rolls.unforked_hash(file_hash), enabled)
+        if enabled:
+            # The switch came back on, so the answer it dropped is read again. The album's
+            # own run reads this frame too, but it only runs in the background: waiting for
+            # it would leave the canvas without outlines until it reaches this frame.
+            self.analyze_frame()
+        else:
+            self.clear_ai_analysis()
+        self._refresh_ai_panel()
+
+    def request_roll_recognition(self) -> None:
+        """Recognize every frame of the roll in the background.
+
+        A frame whose picture already has an answer is left alone, so opening a roll again
+        costs no inference. The run prints each frame itself, so it never waits for the canvas.
+        """
+        if not self.state.ai_recognition_enabled or self._roll_ai_running:
+            return
+        self._dispatch_roll_recognition(self._roll_recognition_frames())
+
+    def cancel_roll_recognition(self) -> None:
+        """Stop the roll-wide run at its next frame."""
+        if self._roll_ai_running:
+            self.roll_ai_worker.cancel()
+
+    def _on_frames_edited_ai(self, hashes: List[str]) -> None:
+        """Frames a bulk edit changed without a render: their answers belong to the old
+        picture, so they are dropped and the roll-wide run reads them again."""
+        for file_hash in hashes:
+            self.state.ai_analyses.pop(file_hash, None)
+        if self.state.ai_analysis is not None and self.state.current_file_hash in hashes:
+            self.clear_ai_analysis()
+        self.request_roll_recognition()
+
+    def _on_session_emptied_ai(self) -> None:
+        """Nothing is loaded, so no frame has an answer and no run should keep going."""
+        self.cancel_roll_recognition()
+        self._roll_ai_tried.clear()
+        self.state.ai_analyses.clear()
+        self.state.ai_analysis = None
+        self._ai_analysis_shape = ""
+
+    def _ai_picture_identity(self, config: WorkspaceConfig) -> str:
+        """The settings that decide which picture a frame prints.
+
+        An answer stays with the picture it was read from, so an edit that changes what
+        the picture holds (a crop, a rotation, the process) drops it, and an edit that
+        only changes its light keeps it: the subject and the faces are where they were.
+
+        The AI metering switch, its spread and the measured bounds are left out: they
+        read the answer and hold a measurement of it, so they cannot also decide which
+        picture the answer belongs to. The export and metadata sections are left out for
+        the same reason: they are written beside the picture, not into it.
+        """
+        import hashlib
+        import json
+
+        data = {}
+        for section, values in asdict(config).items():
+            if section in _AI_ANSWER_UNHASHED_SECTIONS:
+                continue
+            for name, value in values.items():
+                if name not in _AI_ANSWER_UNHASHED_FIELDS:
+                    data[name] = value
+        parts = (
+            json.dumps(data, sort_keys=True, default=str),
+            self.state.hq_preview,
+            self.state.workspace_color_space,
+            self.state.gpu_enabled,
+            self.state.soft_proof_enabled,
+            self.proof_profiles(),
+            hashlib.md5(self.state.monitor_icc_bytes).hexdigest() if self.state.monitor_icc_bytes else "",
+        )
+        return hashlib.md5(repr(parts).encode()).hexdigest()
+
+    def _ai_picture_shape(self, config: WorkspaceConfig) -> str:
+        """The shape of the picture a frame prints: where its pixels sit.
+
+        An answer's outlines stand on the pixels it was read from, so a change of shape
+        (a rotation, a flip, a crop, a tilt) leaves them in the wrong place. A change of
+        tone keeps the shape, so the outlines stay where they belong.
+        """
+        import hashlib
+        import json
+
+        geometry = config.geometry
+        parts = (
+            geometry.rotation,
+            geometry.fine_rotation,
+            geometry.flip_horizontal,
+            geometry.flip_vertical,
+            geometry.converge_v,
+            geometry.converge_h,
+            geometry.distortion_k1,
+            geometry.crop_rect,
+        )
+        return hashlib.md5(repr(json.dumps(parts, default=str)).encode()).hexdigest()
+
+    def _ai_answer(self, file_hash: Optional[str]) -> Optional[tuple]:
+        """A frame's stored answer, or None when it has none.
+
+        The answer is the picture it was read from and the analysis itself. An entry that
+        is missing or does not carry both is no answer, so a caller never unpacks a value
+        it cannot trust.
+        """
+        if not file_hash:
+            return None
+        entry = self.state.ai_analyses.get(file_hash)
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            return None
+        return entry
+
+    def _roll_recognition_frames(self) -> List[RollRecognitionInput]:
+        """The frames a roll-wide run reads: every loaded frame whose picture has no answer.
+
+        A diptych row is left out: its canvas render joins two half edits, and a whole-frame
+        print would not reproduce the picture the user sees. A frame that keeps its own
+        answer to the recognition question is left out too, so the album's run skips it.
+        """
+        frames: List[RollRecognitionInput] = []
+        icc_active = bool(self.effective_input_icc())
+        for asset in self.state.uploaded_files:
+            if self.diptych_pair(asset) is not None:
+                continue
+            if not self.frame_ai_recognition(asset.get("hash"), asset):
+                continue
+            config = self._config_for_batch_asset(asset)
+            answer = self._ai_answer(asset.get("hash"))
+            if answer is not None and answer[0] == self._ai_picture_identity(config):
+                continue
+            frames.append(RollRecognitionInput(file_info=asset, config=config, icc_input_active=icc_active))
+        return frames
+
+    def _dispatch_roll_recognition(self, frames: List[RollRecognitionInput]) -> None:
+        """Hand one roll-wide run to its worker."""
+        if not frames:
+            return
+        if not self._roll_ai_thread_started:
+            self.roll_ai_thread.start()
+            self._roll_ai_thread_started = True
+        self._roll_ai_running = True
+        self._roll_ai_tried |= {frame.file_info["hash"] for frame in frames}
+        self.roll_ai_worker.arm()
+        self.set_status(tr("Recognizing {value}…", value=count_of(len(frames), "frame")))
+        self.status_progress_requested.emit(0, len(frames))
+        self.roll_recognition_requested.emit(RollRecognitionTask(frames=frames, workspace_color_space=self.state.workspace_color_space))
+
+    def _on_frame_recognized(self, file_hash: str, analysis: Any) -> None:
+        """One frame's answer from the roll-wide run."""
+        asset = next((a for a in self.state.uploaded_files if a.get("hash") == file_hash), None)
+        if asset is None:
+            return  # unloaded while the run was under way
+        config = self._config_for_batch_asset(asset)
+        self.state.ai_analyses[file_hash] = (self._ai_picture_identity(config), analysis)
+        if file_hash != self.state.current_file_hash:
+            return
+        self.state.ai_analysis = analysis
+        self._ai_analysis_shape = self._ai_picture_shape(config)
+        self.refresh_ai_metering_mask()
+        self._refresh_ai_panel()
+
+    def _on_roll_recognition_progress(self, current: int, total: int, name: str) -> None:
+        self.set_status(tr("AI Recognition {current}/{total}: {name}", current=current, total=total, name=name))
+        self.status_progress_requested.emit(current, total)
+
+    def _on_roll_recognition_finished(self, count: int) -> None:
+        self._roll_ai_running = False
+        self.status_progress_requested.emit(0, 0)
+        self.set_status(tr("Recognized {value}", value=count_of(count, "frame")), 3000)
+        # Frames that landed while the run was under way are picked up now. A frame it
+        # already tried is left for the manual button, so a failed print does not loop.
+        if self.state.ai_recognition_enabled:
+            self._dispatch_roll_recognition(
+                [frame for frame in self._roll_recognition_frames() if frame.file_info["hash"] not in self._roll_ai_tried]
+            )
+
+    def _on_roll_recognition_ended(self, message: str = "") -> None:
+        """The run stopped early: the switch went off, or it failed."""
+        self._roll_ai_running = False
+        self.status_progress_requested.emit(0, 0)
+        if message:
+            self._report_worker_error(tr("AI Recognition"), message)
+
+    def _canvas_analysis_buffer(self) -> Optional[np.ndarray]:
+        """The frame on the canvas as an HxWx3 float32 array in 0 to 1."""
+        # The GPU path hands the canvas a texture that the engine later releases, so
+        # the engine keeps a small CPU copy of the frame for the analysis to read.
+        with self.state.metrics_lock:
+            frame = self.state.last_metrics.get("analysis_frame")
+        if isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] >= 3:
+            pixels = np.asarray(frame, dtype=np.float32)
+            if pixels.max() > 1.5:
+                pixels = pixels / 255.0
+            return np.ascontiguousarray(np.clip(pixels[:, :, :3], 0.0, 1.0))
+        if self.canvas is None:
+            return None
+        getter = getattr(self.canvas, "host_buffer_for_analysis", None)
+        if getter is None:
+            return None
+        buffer = getter()
+        if buffer is None:
+            return None
+        pixels = np.asarray(buffer, dtype=np.float32)
+        if pixels.ndim != 3 or pixels.shape[2] < 3:
+            return None
+        if pixels.max() > 1.5:
+            # The canvas buffer is in working space, 0 to 1; a display buffer is
+            # already scaled, so it needs no change.
+            pixels = pixels / 255.0
+        return np.ascontiguousarray(np.clip(pixels[:, :, :3], 0.0, 1.0))
+
+    def _on_ai_analysis_finished(self, result: Any) -> None:
+        self.state.ai_analysis_running = False
+        target = self._ai_analysis_hash
+        if target:
+            self.state.ai_analyses[target] = (self._ai_analysis_identity, result)
+        # The answer belongs to the frame it was read from, so one that lands after the
+        # user moved on is kept for that frame and not drawn over the new one. Its
+        # outlines stand on the pixels it was read from, so one that lands after the
+        # picture turned is kept for that frame but not drawn over the turned picture.
+        current = (
+            target == self.state.current_file_hash
+            and self._ai_analysis_shape == self._ai_picture_shape(self.state.config)
+            and self._ai_analysis_identity == self._ai_picture_identity(self.state.config)
+        )
+        if current:
+            self.state.ai_analysis = result
+        logger.info(
+            "The AI analysis found: %s",
+            [(obj.class_name, round(obj.confidence, 3)) for obj in result.objects],
+        )
+        if current:
+            self.refresh_ai_metering_mask()
+        self._refresh_ai_panel()
+        # An edit during the run left the picture it read behind, so the new one is read now.
+        if self._ai_analysis_pending:
+            self._ai_analysis_pending = False
+            self._analyze_frame_or_wait()
+
+    def _on_ai_analysis_error(self, message: str) -> None:
+        self.state.ai_analysis_running = False
+        self.state.ai_analysis = None
+        self._ai_analysis_shape = ""
+        self._refresh_ai_panel()
+        self._report_worker_error(tr("AI Recognition"), message)
+
+    def _refresh_ai_panel(self) -> None:
+        """Let the panel show the analysis, and the canvas draw the outlines."""
+        self.ai_panel_sync_requested.emit()
+        self.image_updated.emit()
+
+    def ai_metering_mask_for(self, analysis: Any) -> Optional[np.ndarray]:
+        """The metering region the AI analysis found, or None when there is none.
+
+        The region holds the faces and the subject the analysis found, grown outwards by
+        the expansion the user set. It is in the analyzed picture's pixels: the picture
+        the analysis read.
+        """
+        if analysis is None or getattr(analysis, "reason", ""):
+            return None
+        from negpy.services.ai.metering import metering_mask
+
+        # The setting is a percent of the short edge; the mask grows by a share of it.
+        expand = float(self.state.config.process.ai_metering_expand) / 100.0
+        return metering_mask(
+            analysis.subject,
+            analysis.faces,
+            expand,
+            _analysis_frame_size(analysis),
+        )
+
+    def ai_face_mask_for(self, analysis: Any) -> Optional[np.ndarray]:
+        """The faces the AI analysis found, or None when it found none.
+
+        The mask holds each face's own box, in the analyzed picture's pixels: the picture
+        the analysis read.
+        """
+        if analysis is None or getattr(analysis, "reason", ""):
+            return None
+        from negpy.services.ai.metering import face_mask
+
+        return face_mask(analysis.faces, _analysis_frame_size(analysis))
+
+    def refresh_ai_metering_mask(self) -> None:
+        """Rebuild the metering region and the faces, and re-meter the frame when they changed."""
+        mask = self.ai_metering_mask_for(self.state.ai_analysis)
+        faces = self.ai_face_mask_for(self.state.ai_analysis)
+        frame = self.state.current_file_hash
+        faces_changed = not _same_mask(faces, self.state.ai_face_mask)
+        if frame == self.state.ai_metering_mask_hash and _same_mask(mask, self.state.ai_metering_mask) and not faces_changed:
+            return
+        self.state.ai_metering_mask = mask
+        self.state.ai_metering_mask_hash = frame
+        self.state.ai_face_mask = faces
+        if self.state.config.process.ai_metering_region and mask is not None:
+            # The bounds belong to the region that measured them, so a different region
+            # drops them and the frame measures again.
+            proc = self.state.config.process
+            if proc.is_local_initialized:
+                new_process = replace(proc, **invalidate_local_bounds(proc))
+                self.session.update_config(
+                    replace(self.state.config, process=new_process),
+                    persist=False,
+                    record_history=False,
+                )
+            self.request_render()
+
+    def _render_ai_mask(self) -> Optional[np.ndarray]:
+        """The metering region this render measures, or None when it measures without it."""
+        proc = self.state.config.process
+        if not proc.ai_metering_region:
+            return None
+        return self.state.ai_metering_mask
+
+    def _render_face_mask(self) -> Optional[np.ndarray]:
+        """The faces this render weighs in, or None when it measures without them."""
+        if not self.state.config.process.ai_face_priority:
+            return None
+        return self.state.ai_face_mask
 
     def toggle_paper_strip(self, force: Optional[bool] = None) -> None:
         """Print (or clear) the paper test strip: a band of the frame per print stock."""
@@ -4661,6 +5408,78 @@ class AppController(QObject):
         self.set_active_tool(ToolMode.NONE)
         self.reset_all_peeks()
         self.request_render()
+
+    def auto_upright_frame(self) -> None:
+        """Turn this frame the way the AI found it, or put it back where it was.
+
+        The button is a switch. The first click stands the frame upright; the
+        second puts it back where Auto Upright found it. A frame the user turned
+        by hand is theirs, so it is left alone.
+        """
+        from negpy.features.geometry.auto_upright import (
+            apply_upright,
+            can_revert,
+            revert_upright,
+        )
+
+        config = self.state.config
+        geo = config.geometry
+        analysis = self.state.ai_analysis
+        orientation = getattr(analysis, "orientation", None) if analysis is not None else None
+
+        if orientation is None:
+            self.set_status(tr("This frame has no AI direction yet (run AI Recognition first)"), 3500, "warning")
+            return
+        if not orientation.is_reliable:
+            self.set_status(
+                tr("The AI is not sure which way is up (confidence {value}%)", value=int(round(orientation.confidence * 100))),
+                3500,
+                "warning",
+            )
+            return
+
+        if can_revert(geo):
+            new_geo = revert_upright(geo)
+            reverted = True
+        elif orientation.quarter_turns % 4 == 0:
+            self.set_status(tr("The direction the AI found is already the way up"), 3000)
+            return
+        else:
+            new_geo = apply_upright(geo, orientation.quarter_turns)
+            reverted = False
+
+        if new_geo.rotation == geo.rotation and new_geo.auto_upright_before == geo.auto_upright_before:
+            self.set_status(tr("The frame is already the way up"), 3000)
+            return
+
+        # The crop rect and the analysis rect turn with the picture, so they keep
+        # reading the same content. The turn is the pipeline's own: a mirror flips
+        # its handedness, so the screen turn is the delta with its sign reversed.
+        delta = (new_geo.rotation - geo.rotation) % 4
+        direction = delta if geo.flip_horizontal == geo.flip_vertical else -delta
+        turned_geo, turned_rect = rotate_geometry_and_analysis(
+            geo,
+            config.process.analysis_rect,
+            direction,
+        )
+        # The bookkeeping the criterion computed rides along with the turn.
+        turned_geo = replace(
+            turned_geo,
+            auto_upright_applied=new_geo.auto_upright_applied,
+            auto_upright_before=new_geo.auto_upright_before,
+        )
+        new_config = replace(config, geometry=turned_geo)
+        if config.process.analysis_rect is not None and turned_rect is not None:
+            new_config = replace(new_config, process=replace(config.process, analysis_rect=turned_rect))
+
+        self._crop_bounds_dirty = True
+        self.session.update_config(new_config, persist=True)
+        self.rotation_guide_requested.emit()
+        self.request_render()
+        if reverted:
+            self.set_status(tr("Auto Upright: the frame is back where it was"), 3000)
+        else:
+            self.set_status(tr("Auto Upright: the frame stands upright"), 3000)
 
     def auto_skew_frame(self) -> None:
         """Set Fine Rotation, and Tilt and Swing where measured, from the frame's own edges."""
@@ -6719,9 +7538,11 @@ class AppController(QObject):
 
     _ROLL_CARDS = (
         "film",
+        "scan",
         "sensor",
         "fade",
         "process",
+        "ai",
         "baseline",
         "demosaic",
         "lens",
@@ -8696,6 +9517,11 @@ class AppController(QObject):
         preview_raw = self.state.preview_raw
         if preview_raw is None:
             return
+        # The buffer belongs to the frame it was decoded for. A render that reads it for
+        # another frame measures the other frame's picture, so the frame comes back with
+        # a reading that is not its own. The frame's own buffer arrives with its decode.
+        if not ephemeral and self.state.current_file_path and self.state.preview_lens_path != self.state.current_file_path:
+            return
 
         # A drag passes readback_metrics=False, the release True. Interactive frames go
         # through the proxy, so full resolution arrives only once the gesture settles. The baseline
@@ -8752,6 +9578,10 @@ class AppController(QObject):
             ),
             cam_xyz=cam_xyz,
             camera_wb=camera_wb,
+            # The metering region the AI analysis found. The meters read it when its
+            # switch is on and no region was drawn by hand.
+            ai_metering_mask=self._render_ai_mask(),
+            ai_face_mask=self._render_face_mask(),
             diptych=dip[1] if dip is not None else None,
             split_x=dip[0]["split_x"] if dip is not None else 0.5,
             gutter_thickness=dip[0]["gutter_thickness"] if dip is not None else 0.0,
@@ -9245,6 +10075,8 @@ class AppController(QObject):
             gpu_enabled=st.gpu_enabled,
             bounds_override=bounds_override,
             diptych=diptych,
+            ai_metering_mask=self._render_ai_mask(),
+            ai_face_mask=self._render_face_mask(),
         )
         return (file_info.get("hash"), file_info.get("half"), params, export_conf, diptych, st.gpu_enabled), task
 
@@ -9507,6 +10339,8 @@ class AppController(QObject):
                     metadata_config=metadata_config,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    ai_metering_mask=self._render_ai_mask(),
+                    ai_face_mask=self._render_face_mask(),
                 )
             )
         return tasks
@@ -9762,6 +10596,8 @@ class AppController(QObject):
                     metadata_config=self.state.config.metadata,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    ai_metering_mask=self.state.ai_metering_mask,
+                    ai_face_mask=self.state.ai_face_mask,
                 )
             ]
         )
@@ -9841,6 +10677,8 @@ class AppController(QObject):
                     metadata_config=metadata_config,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    ai_metering_mask=self.state.ai_metering_mask,
+                    ai_face_mask=self.state.ai_face_mask,
                 )
             )
 
@@ -10548,7 +11386,91 @@ class AppController(QObject):
             return
 
         self._dispatch_pending_render()
+        self._recognize_frame_if_asked(metrics)
         AppController._continue_background_work(self)
+
+    def _recognize_frame_if_asked(self, metrics: Dict[str, Any]) -> None:
+        """Show the answer of the frame just painted, when the switch is on.
+
+        The roll-wide run reads every frame off the canvas, so painting never runs an
+        inference: it shows the answer the run already found, or nothing. A diptych joins
+        two half edits, so the whole-frame answer would not fit it.
+
+        An answer's outlines stand on the pixels it was read from. A rotation or a crop
+        moves those pixels, so the answer is dropped and the frame is recognized again:
+        the outlines then follow the picture instead of standing where it used to be. A
+        tonal change leaves the pixels where they are, so the answer stays.
+        """
+        if not self.frame_ai_recognition():
+            # A frame nobody asks for has no answer, and the one it had belongs to a
+            # picture it was not read from. The metering region goes with it.
+            self._drop_stale_analysis()
+            return
+        if metrics.get("diptych"):
+            return
+        file_hash = self.state.current_file_hash
+        if not file_hash:
+            return
+        if self.state.ai_analysis_running and self._ai_analysis_identity != self._ai_picture_identity(self.state.config):
+            # The running recognition read the picture as it was, and the picture has
+            # moved on since, so the new one is read after it lands.
+            self._ai_analysis_pending = True
+        answer = self._ai_answer(file_hash)
+        if answer is None:
+            # No answer to show, and none to drop.
+            self._drop_stale_analysis()
+            return
+        identity, analysis = answer
+        if analysis is None:
+            self._drop_stale_analysis()
+            return
+        shape = self._ai_picture_shape(self.state.config)
+        if self._ai_analysis_shape and self._ai_analysis_shape != shape:
+            # The picture turned under the answer, so the answer goes with it and the
+            # frame is read again, so the outlines land on the picture as it is now.
+            self._drop_stale_analysis()
+            self._analyze_frame_or_wait()
+            return
+        if identity != self._ai_picture_identity(self.state.config):
+            # The picture is another one, so the answer does not belong to it. The
+            # cache keeps it under the identity it was read from, so it is never drawn
+            # over a picture it was not read from, and it comes back when the picture
+            # returns to that one. The frame goes into the queue, so the answer on the
+            # canvas belongs to the picture the user looks at.
+            self._drop_stale_analysis()
+            self.request_roll_recognition()
+            return
+        if self.state.ai_analysis is analysis:
+            return
+        self.state.ai_analysis = analysis
+        self._ai_analysis_shape = shape
+        # The answer brings the metering region with it. A frame that comes back
+        # without its region measures the whole picture, so the picture changes.
+        self.refresh_ai_metering_mask()
+        self._refresh_ai_panel()
+
+    def _analyze_frame_or_wait(self) -> None:
+        """Recognizes the frame now, or when the running recognition lands.
+
+        An edit during a recognition leaves the running one reading the old picture, so
+        the new picture is recognized after it, never instead of it.
+        """
+        if self.state.ai_analysis_running:
+            self._ai_analysis_pending = True
+            return
+        self.analyze_frame()
+
+    def _drop_stale_analysis(self) -> None:
+        """Forgets the answer the canvas is showing, so no outline stands over the
+        picture it was not read from."""
+        if self.state.ai_analysis is None:
+            return
+        self.state.ai_analysis = None
+        # The metering region belongs to the analysis it came from.
+        self.state.ai_metering_mask = None
+        self.state.ai_metering_mask_hash = None
+        self.state.ai_face_mask = None
+        self._refresh_ai_panel()
 
     def _measured_fade_white(self, metrics: Dict[str, Any]) -> Dict[str, Any]:
         """The fade white fields a render measured for a stale one (`resolve_fade_white`), to store
@@ -10954,6 +11876,14 @@ class AppController(QObject):
             self.bg_norm_worker.cancel()
             self.norm_thread.quit()
             self.norm_thread.wait()
+        if self._ai_thread_started and self.ai_thread.isRunning():
+            self.ai_worker.cancel()
+            self.ai_thread.quit()
+            self.ai_thread.wait()
+        if self._roll_ai_thread_started and self.roll_ai_thread.isRunning():
+            self.roll_ai_worker.cancel()
+            self.roll_ai_thread.quit()
+            self.roll_ai_thread.wait()
         if self.discovery_thread.isRunning():
             self.discovery_thread.quit()
             self.discovery_thread.wait()

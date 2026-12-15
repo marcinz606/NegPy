@@ -56,6 +56,20 @@ def test_integer_slider_keyboard_step_is_unaffected(qapp):
     assert slider.slider.singleStep() == 5
 
 
+def test_a_whole_number_slider_keeps_a_track_to_drag(qapp):
+    """precision=0 means whole numbers, not no travel.
+
+    The track's ints are the value scaled by the precision, so a precision of 0
+    scaled the whole range to a single int and left the handle with nowhere to
+    go. The value could still change through the step arrows, which is how it
+    read as a slider that did not move."""
+    slider = CompactSlider("Metering Region Spread", 0.0, 50.0, 0.0, step=1.0, precision=0, unit="%")
+    assert (slider.slider.minimum(), slider.slider.maximum()) == (0, 50)
+
+    slider.slider.setValue(slider._to_int(25.0))
+    assert slider.value() == 25.0
+
+
 def test_label_scrub_debounces_value_changes(qapp):
     """The handle must never wait on a render.
 

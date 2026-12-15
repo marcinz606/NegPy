@@ -131,12 +131,12 @@ def build(window: "MainWindow") -> list[TutorialStep]:
         ),
         step(
             BASICS,
-            tr("The Library: Rolls"),
+            tr("The Album Page: Rolls"),
             tr(
-                "A <b>roll</b> is a group of frames, usually one film. <b>+</b> imports a folder as a roll. "
+                "A <b>roll</b> is a group of frames, usually one film. <b>Import</b> makes a folder a roll. "
                 "NegPy never moves or changes your files."
             ),
-            lambda w: rp(w).library_tree.tree,
+            lambda w: w.album_page,
             task=tr("Open a frame: double-click a roll, or load the demo negative."),
             watch=lambda w: w.state.current_file_path,
             guide=("library", "Library"),

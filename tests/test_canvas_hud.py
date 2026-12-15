@@ -56,7 +56,7 @@ def test_a_message_timer_survives_a_collection_on_another_thread():
     assert run.returncode == 0, run.stderr
 
 
-def test_an_empty_strip_keeps_the_library_button_visible(qapp):
+def test_an_empty_strip_keeps_the_albums_button_visible(qapp):
     hud = _hud()
     assert hud.albums_button.isVisibleTo(hud)
     assert not hud.isHidden()
@@ -66,7 +66,7 @@ def test_an_empty_strip_keeps_the_library_button_visible(qapp):
     assert hud.albums_button.isVisibleTo(hud)
 
 
-def test_the_library_button_stays_visible_when_frame_info_is_off(qapp):
+def test_the_albums_button_stays_visible_when_frame_info_is_off(qapp):
     hud = _hud()
     hud.update_info("", "")
     assert not hud.isHidden()
