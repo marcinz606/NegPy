@@ -18,6 +18,7 @@ def _controller():
     ctrl.state = MagicMock()
     ctrl._announce_roll_modes = MagicMock()
     ctrl._reselect_active_frame = MagicMock()
+    ctrl.invalidate_library_walk = MagicMock()
     ctrl.config_updated = MagicMock()
     return ctrl, repo
 
@@ -56,6 +57,15 @@ def test_deleting_another_roll_leaves_the_open_one():
     assert ctrl.state.active_roll_id == open_id
     assert ctrl.state.uploaded_files[0]["hash"] == rolls.roll_edit_hash("h1", open_id)
     repo.delete_file_settings.assert_not_called()
+
+
+def test_deleting_a_roll_drops_the_cached_library_file_walk():
+    ctrl, repo = _controller()
+    roll_id = rolls.create_virtual_roll(repo, "Picks", ["/a/1.tif"])
+
+    AppController.delete_rolls(ctrl, [roll_id])
+
+    ctrl.invalidate_library_walk.assert_called_once()
 
 
 def test_refresh_closes_an_open_roll_a_filter_hides_and_keeps_its_forks(tmp_path):

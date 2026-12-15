@@ -2326,6 +2326,7 @@ class AppController(QObject):
         save of its frames writes a fork back."""
         if self.state.active_roll_id in roll_ids:
             self._leave_open_roll()
+        self.invalidate_library_walk()
         for roll_id in roll_ids:
             for fork_hash in rolls.delete_roll(self.session.repo, roll_id):
                 self.session.repo.delete_file_settings(fork_hash)
