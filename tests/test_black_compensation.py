@@ -162,6 +162,66 @@ def test_a_thick_base_leaves_the_picture_alone():
     assert abs(np.median(compensated[picture]) - np.median(plain[picture])) < 0.05
 
 
+class _Repo:
+    """The repository the roll store keeps its defaults in."""
+
+    def __init__(self) -> None:
+        self.store: dict = {}
+
+    def get_global_setting(self, key, default=None):
+        return self.store.get(key, default)
+
+    read_global_setting = get_global_setting
+
+    def save_global_setting(self, key, value):
+        self.store[key] = value
+
+
+def test_the_album_carries_the_compensation_to_its_frames():
+    """The album's switch reaches every frame of it."""
+    from negpy.services.assets import rolls
+
+    repo = _Repo()
+    roll_id = rolls.create_virtual_roll(repo, "Album", ["/tmp/a.dng", "/tmp/b.dng"])
+    rolls.set_roll_defaults(repo, roll_id, black_compensation=BlackCompensation.FILM_BASE)
+
+    config = WorkspaceConfig()
+    assert config.exposure.black_compensation == BlackCompensation.OFF
+    applied = rolls.resolve_roll_config(repo, roll_id, "hash-a", config)
+    assert applied.exposure.black_compensation == BlackCompensation.FILM_BASE
+
+    rolls.set_roll_defaults(repo, roll_id, black_compensation=BlackCompensation.OFF)
+    applied = rolls.resolve_roll_config(repo, roll_id, "hash-a", config)
+    assert applied.exposure.black_compensation == BlackCompensation.OFF
+
+
+def test_a_frame_can_hold_its_own_compensation_away_from_the_album():
+    """A frame that changed the compensation keeps its own value, like every other card."""
+    from negpy.services.assets import rolls
+
+    repo = _Repo()
+    roll_id = rolls.create_virtual_roll(repo, "Album", ["/tmp/a.dng"])
+    rolls.set_roll_defaults(repo, roll_id, black_compensation=BlackCompensation.FILM_BASE)
+    rolls.set_frame_override(repo, roll_id, "hash-a", "scan", True, baseline={"black_compensation": BlackCompensation.OFF})
+
+    config = WorkspaceConfig()
+    applied = rolls.resolve_roll_config(repo, roll_id, "hash-a", config)
+    assert applied.exposure.black_compensation == BlackCompensation.OFF
+
+
+def test_the_new_album_asks_for_the_compensation(qapp) -> None:
+    """The dialog opens with the compensation on: a new album's base prints as the black."""
+    from negpy.desktop.view.albums.create_dialog import CreateAlbumDialog
+
+    dialog = CreateAlbumDialog()
+    try:
+        assert dialog.black_compensation_enabled() is True
+        dialog.black_compensation_toggle.setChecked(False)
+        assert dialog.black_compensation_enabled() is False
+    finally:
+        dialog.deleteLater()
+
+
 @pytest.mark.skipif(not _gpu_available(), reason="GPU not available")
 def test_the_gpu_matches_the_cpu():
     gpu = GPUEngine()

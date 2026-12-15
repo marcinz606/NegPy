@@ -175,7 +175,7 @@ Målingsområdet tegnes på arbeidsflaten med en stiplet linje.
 
 Hvert bilde beholder sin egen bryter, og albumets **KI-gjenkjenning**-bryter virker på alle dem samtidig. Et album laget med **KI-gjenkjenning** på gir hvert bilde svaret på, slik at albumet gjenkjenner dem alle i bakgrunnen. Et album laget med gjenkjenning av gir hvert bilde svaret av. Ett bilde alene blir som det er, de andre forblir som de var.
 
-<!-- panel:paper src:8d2b402b -->
+<!-- panel:paper src:1d083090 -->
 ### 5.3 Papirrespons: papiret
 
 Papiret bildet kopieres på, og hvordan det gjør lys om til toner fra svart til hvitt.
@@ -185,7 +185,7 @@ Papiret bildet kopieres på, og hvordan det gjør lys om til toner fra svart til
 *   **Fargestoffseparasjon**: fargestyrke i kopien. 1 er uendret. **Separasjonsdemping** legger mer av endringen på matte farger og mindre på sterke. **Kroma** i fanen Utseende endrer i stedet alle farger likt.
 *   **Papirhvitt**: viser hvitfargen til ekte papir, litt mørkere enn rent hvitt.
 *   **Papirsvart**: viser svarttonen til ekte papir, litt lysere enn rent svart.
-*   **Svartkompensasjon**: hvor mye av filmbasen trykket fjerner. **Av** beholder basens grå. **Etter filmbase** trykker basen som papirets svart og trenger en målt filmbase. **Etter tynneste vindu** trykker det tynneste tonet i vinduet som papirets svart.
+*   **Svartkompensasjon**: hvor mye av filmbasen trykket fjerner. **Av** beholder basens grå. **Etter filmbase** trykker basen som papirets svart og trenger en målt filmbase. **Etter tynneste vindu** trykker det tynneste tonet i vinduet som papirets svart. Albumets bryter setter dette for hvert bilde i albumet. I et nytt album er den på.
 *   **Kurveform** (fold):
     *   **Snap**: mellomtonekontrast. Svart og hvitt flytter seg ikke.
     *   **Tå**: former hvordan skyggene går over i svart. Positiv gjør overgangen mykere og åpner skyggene, negativ gjør den hardere. Svart flytter seg ikke.

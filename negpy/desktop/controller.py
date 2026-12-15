@@ -183,6 +183,7 @@ from negpy.features.exposure.analysis import (
     strip_overrides,
 )
 from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, profiles_for_mode
+from negpy.features.exposure.models import BlackCompensation
 from negpy.features.exposure.logic import (
     calculate_wb_shifts,
     calculate_wb_shifts_from_log,
@@ -2211,6 +2212,7 @@ class AppController(QObject):
         ai_recognition: bool = True,
         ai_metering: bool = True,
         ai_face_priority: bool = False,
+        black_compensation: bool = True,
         scan_setup: Optional[tuple] = None,
     ) -> Optional[str]:
         """Make a new album from a folder of scans or from picked files, and open it.
@@ -2220,7 +2222,8 @@ class AppController(QObject):
         film, camera, lens and capture date, which every frame of it carries.
         *ai_recognition* turns the album's own recognition on, *ai_metering* lets
         its frames measure around the subject the AI found, and *ai_face_priority* lets
-        the faces weigh in on the reading of every frame. *scan_setup* is the
+        the faces weigh in on the reading of every frame. *black_compensation* prints
+        the film base as the paper's black on every frame. *scan_setup* is the
         (capture, light) rig the album was digitized on.
         """
 
@@ -2239,6 +2242,11 @@ class AppController(QObject):
         if metadata:
             rolls.set_roll_defaults(self.session.repo, roll_id, **metadata)
         rolls.set_roll_defaults(self.session.repo, roll_id, ai_metering_region=bool(ai_metering), ai_face_priority=bool(ai_face_priority))
+        rolls.set_roll_defaults(
+            self.session.repo,
+            roll_id,
+            black_compensation=BlackCompensation.FILM_BASE if black_compensation else BlackCompensation.OFF,
+        )
         rolls.set_roll_ai_recognition(self.session.repo, roll_id, bool(ai_recognition))
         if scan_setup:
             rolls.set_roll_scan_setup(self.session.repo, roll_id, str(scan_setup[0]), str(scan_setup[1]))
@@ -2254,6 +2262,7 @@ class AppController(QObject):
         ai_recognition: bool = True,
         ai_metering: bool = True,
         ai_face_priority: bool = False,
+        black_compensation: bool = True,
     ) -> bool:
         """Rename an album and set its gear, the way a new album is made.
 
@@ -2273,6 +2282,11 @@ class AppController(QObject):
         if metadata:
             rolls.set_roll_defaults(self.session.repo, roll_id, **metadata)
         rolls.set_roll_defaults(self.session.repo, roll_id, ai_metering_region=bool(ai_metering), ai_face_priority=bool(ai_face_priority))
+        rolls.set_roll_defaults(
+            self.session.repo,
+            roll_id,
+            black_compensation=BlackCompensation.FILM_BASE if black_compensation else BlackCompensation.OFF,
+        )
         rolls.set_roll_ai_recognition(self.session.repo, roll_id, bool(ai_recognition))
         self._roll_defaults_changed(roll_id, {"metadata_gear", "metadata_capture"})
         self.set_status(tr("Saved the album “{name}”", name=name), 3000)

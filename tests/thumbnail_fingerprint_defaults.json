@@ -17,6 +17,7 @@
   "exposure": {
    "auto_exposure": "true",
    "auto_normalize_contrast": "true",
+   "black_compensation": "\"off\"",
    "bw_filter": "\"none\"",
    "cast_removal_strength": "0.5",
    "contrast_mask_strength": "0.0",
@@ -231,5 +232,5 @@
    "vanadium_strength": "0.0"
   }
  },
- "render_version": 46
+ "render_version": 47
 }

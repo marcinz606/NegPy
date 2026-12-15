@@ -347,7 +347,7 @@ L'area di misurazione è disegnata sulla tela con una linea tratteggiata.
 
 Ogni fotogramma mantiene il proprio interruttore, e l'interruttore **Riconoscimento AI** dell'album agisce su tutti insieme. Un album creato con **Riconoscimento AI** attivo dà a ogni fotogramma la risposta attiva, quindi l'album li riconosce tutti in background. Un album creato con il riconoscimento disattivato dà a ogni fotogramma la risposta disattivata. Un fotogramma da solo lascia gli altri come sono.
 
-<!-- panel:paper src:8d2b402b -->
+<!-- panel:paper src:1d083090 -->
 ### 5.3 Risposta della carta: la carta
 
 La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in toni dal nero al bianco.
@@ -357,7 +357,7 @@ La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in
 *   **Separazione dei coloranti**: intensità del colore nella stampa. 1 è invariato. **Smorzamento della separazione** applica più modifica ai colori spenti e meno a quelli intensi. **Croma** nella scheda Aspetto cambia invece tutti i colori in modo uniforme.
 *   **Bianco carta**: mostra il bianco di una carta reale, un po' più scuro del bianco puro.
 *   **Nero carta**: mostra il nero di una carta reale, un po' più chiaro del nero puro.
-*   **Compensazione del nero**: quanta parte della base pellicola rimuove la stampa. **Disattivato** lascia il grigio della base. **Dalla base pellicola** stampa la base come il nero della carta e richiede una base pellicola misurata. **Dallo spessore minimo** stampa il tono più sottile della finestra come il nero della carta.
+*   **Compensazione del nero**: quanta parte della base pellicola rimuove la stampa. **Disattivato** lascia il grigio della base. **Dalla base pellicola** stampa la base come il nero della carta e richiede una base pellicola misurata. **Dallo spessore minimo** stampa il tono più sottile della finestra come il nero della carta. L'interruttore dell'album imposta questo valore per ogni fotogramma dell'album. In un nuovo album è attivo.
 *   **Forma della curva** (sezione ripiegabile):
     *   **Incisività**: contrasto dei mezzitoni. Il nero e il bianco non si spostano.
     *   **Piede**: modella il passaggio delle ombre al nero. Positivo lo ammorbidisce e apre le ombre, negativo lo rende più duro. Il nero non si sposta.

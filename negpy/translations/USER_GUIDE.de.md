@@ -175,7 +175,7 @@ Der Messbereich ist auf der Arbeitsfläche mit einer gestrichelten Linie gezeich
 
 Jedes Bild behält seinen eigenen Schalter, und der Schalter **KI-Erkennung** des Albums wirkt auf alle zugleich. Ein mit **KI-Erkennung** an angelegtes Album gibt jedem Bild die Antwort an, sodass es alle im Hintergrund erkennt. Ein mit ausgeschalteter Erkennung angelegtes Album gibt jedem Bild die Antwort aus. Ein einzelnes Bild bleibt für sich, die übrigen bleiben, wie sie waren.
 
-<!-- panel:paper src:8d2b402b -->
+<!-- panel:paper src:1d083090 -->
 ### 5.3 Papierverhalten: das Papier
 
 Das Papier, auf das das Bild abgezogen wird, und wie es Licht in Tonwerte von Schwarz bis Weiß umsetzt.
@@ -185,7 +185,7 @@ Das Papier, auf das das Bild abgezogen wird, und wie es Licht in Tonwerte von Sc
 *   **Farbstofftrennung**: Farbstärke im Abzug. 1 ist unverändert. **Trennungsdämpfung** legt mehr von der Änderung auf matte Farben und weniger auf kräftige. **Chroma** im Tab Look ändert stattdessen alle Farben gleichmäßig.
 *   **Papierweiß**: zeigt das Weiß von echtem Papier, etwas dunkler als reines Weiß.
 *   **Papierschwarz**: zeigt das Schwarz von echtem Papier, etwas heller als reines Schwarz.
-*   **Schwarzkompensation**: wie viel von der Filmbasis der Druck entfernt. **Aus** behält das Grau der Basis. **Nach Filmbasis** druckt die Basis als Schwarz des Papiers und braucht eine gemessene Filmbasis. **Nach dünnster Fensterstelle** druckt den dünnsten Ton im Fenster als Schwarz des Papiers.
+*   **Schwarzkompensation**: wie viel von der Filmbasis der Druck entfernt. **Aus** behält das Grau der Basis. **Nach Filmbasis** druckt die Basis als Schwarz des Papiers und braucht eine gemessene Filmbasis. **Nach dünnster Fensterstelle** druckt den dünnsten Ton im Fenster als Schwarz des Papiers. Der Schalter des Albums stellt dies für jedes Bild im Album ein. In einem neuen Album ist er eingeschaltet.
 *   **Kurvenform** (Falte):
     *   **Snap**: Kontrast der Mitteltöne. Schwarz und Weiß bewegen sich nicht.
     *   **Fuß**: formt, wie die Schatten ins Schwarz übergehen. Positiv macht den Übergang weicher und öffnet die Schatten, negativ macht ihn härter. Schwarz bleibt, wo es ist.

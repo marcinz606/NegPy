@@ -291,6 +291,17 @@ class CreateAlbumDialog(QDialog):
         self._ai_metering_wanted = True
         self._syncing_ai_metering = False
         self._sync_ai_metering(True)
+
+        # The print removes the film base's residual transmittance, so the base prints as
+        # the paper's black. It belongs to the album: every frame of one film carries it.
+        info.addWidget(section_subheader(tr("PRINT")))
+        self.black_compensation_toggle = labeled_toggle(
+            "fa5s.adjust",
+            tr("Black Compensation"),
+            True,
+            tr("Print the film base as the paper's black, for every frame of the album."),
+        )
+        info.addWidget(self.black_compensation_toggle)
         info.addStretch(1)
         body.addWidget(info_card, 7)
         root.addLayout(body, 1)
@@ -593,6 +604,10 @@ class CreateAlbumDialog(QDialog):
     def ai_face_priority_enabled(self) -> bool:
         """Whether the album lets the faces weigh in on the reading."""
         return self.ai_face_toggle.isChecked()
+
+    def black_compensation_enabled(self) -> bool:
+        """Whether the album prints the film base as the paper's black."""
+        return self.black_compensation_toggle.isChecked()
 
     def files(self) -> list[str]:
         """The picked scans of the album."""

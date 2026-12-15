@@ -740,9 +740,10 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
     # though a roll being one film type, scanned one way, means the common case is
     # every frame following it.
     "film": ("process", ("process_mode", "positive_source", "slide_bw", "source_encoding")),
-    # The print stock the rig's light chooses. It describes the rig, so it belongs
-    # here, apart from the density and grade choices that vary shot to shot.
-    "scan": ("exposure", ("paper_profile",)),
+    # The print stock the rig's light chooses, and how the print removes the film's base.
+    # Both describe the rig, so they belong here, apart from the density and grade
+    # choices that vary shot to shot.
+    "scan": ("exposure", ("paper_profile", "black_compensation")),
     "sensor": (
         "process",
         (

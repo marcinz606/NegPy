@@ -54,6 +54,7 @@ class EditAlbumDialog(QDialog):
         ai_recognition: bool = False,
         ai_metering: bool = False,
         ai_face_priority: bool = False,
+        black_compensation: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Edit Album"))
@@ -131,6 +132,15 @@ class EditAlbumDialog(QDialog):
         root.addWidget(self.ai_face_toggle)
         self.ai_recognition_toggle.toggled.connect(self._sync_ai_metering)
         self._sync_ai_metering(ai_recognition)
+
+        root.addWidget(section_subheader(tr("PRINT")))
+        self.black_compensation_toggle = labeled_toggle(
+            "fa5s.adjust",
+            tr("Black Compensation"),
+            black_compensation,
+            tr("Print the film base as the paper's black, for every frame of the album."),
+        )
+        root.addWidget(self.black_compensation_toggle)
 
         self.status_label = hint_label("")
         root.addWidget(self.status_label)
@@ -210,3 +220,6 @@ class EditAlbumDialog(QDialog):
 
     def ai_face_priority_enabled(self) -> bool:
         return self.ai_face_toggle.isChecked()
+
+    def black_compensation_enabled(self) -> bool:
+        return self.black_compensation_toggle.isChecked()
