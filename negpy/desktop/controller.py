@@ -646,6 +646,9 @@ class AppController(QObject):
     tool_sync_requested = pyqtSignal()
     config_updated = pyqtSignal()
     monitor_profile_changed = pyqtSignal()
+    # The display transform moved: a soft proof setting or the display profile. Both ride the
+    # display LUT, so the canvas repaints the frame it shows at once (see repaint_display).
+    display_transform_changed = pyqtSignal()
     compare_changed = pyqtSignal(bool)
     compare_frame_ready = pyqtSignal()
     compare_hold_changed = pyqtSignal(bool)
@@ -943,6 +946,10 @@ class AppController(QObject):
         self._is_rendering = False
         self._busy_toast = False
         self._pending_render_task: Any = None
+        # The engine writes every render into one output texture. This is True while that texture
+        # holds the frame last merged into last_metrics; a compare capture, a test strip, Pick
+        # Better and a dropped frame write it too.
+        self._pool_shows_edit = False
 
         # Correction states share the bounded cache, so toggling back can paint immediately.
         self._render_memo = RenderMemo(keep_variants=True)
@@ -4270,6 +4277,7 @@ class AppController(QObject):
         self.set_status(toast, 2500)
         self.status_progress_requested.emit(0, len(overrides))
         cam_xyz, camera_wb = self._effective_cam_xyz()
+        self._pool_shows_edit = False
         self.strip_requested.emit(
             TestStripTask(
                 buffer=self.state.preview_raw,
@@ -4456,6 +4464,7 @@ class AppController(QObject):
         self.state.pick_better_pending = True
         self.set_status(tr("Printing Pick Better…"), 2500)
         self.status_progress_requested.emit(0, 2)
+        self._pool_shows_edit = False
         self.pick_better_requested.emit(
             PickBetterTask(
                 buffer=self.state.preview_raw,
@@ -8525,6 +8534,7 @@ class AppController(QObject):
         setattr(self.state, name, value)
         self.session.save_icc_prefs()
         self.request_render()
+        self.repaint_display()
 
     def save_proof_condition(self, name: str) -> None:
         """Store the current proof settings under `name`, replacing a condition of the
@@ -8567,6 +8577,7 @@ class AppController(QObject):
         self.session.save_icc_prefs()
         self.config_updated.emit()
         self.request_render()
+        self.repaint_display()
 
     def apply_proof_condition(self, name: str) -> None:
         """Load a saved preset. The gamut warning is deliberately not part of one: it is
@@ -8584,6 +8595,7 @@ class AppController(QObject):
         self.session.save_icc_prefs()
         self.config_updated.emit()
         self.request_render()
+        self.repaint_display()
 
     def gray_proof_profile(self) -> str:
         """While a color frame previews through a gray profile: the proof profile's file name, or the
@@ -8610,6 +8622,15 @@ class AppController(QObject):
         self.session.save_icc_prefs()
         self.config_updated.emit()
         self.request_render()
+        self.repaint_display()
+
+    def repaint_display(self) -> None:
+        """Repaint the frame on screen through the current display transform, before the render
+        that follows lands. Skipped while the shared GPU output texture holds another render."""
+        shown = self.state.canvas_value("base_positive")
+        if isinstance(shown, GPUTexture) and not self._pool_shows_edit:
+            return
+        self.display_transform_changed.emit()
 
     def _apply_monitor_profile(self) -> None:
         """Resolve the effective display profile (override else detected), push it to
@@ -8622,6 +8643,7 @@ class AppController(QObject):
         if self.canvas is not None:
             self.canvas.set_monitor_profile(effective)
         self.request_render()
+        self.repaint_display()
         self.monitor_profile_changed.emit()
 
     def set_monitor_detected(self, detected_bytes: Optional[bytes]) -> None:
@@ -8765,6 +8787,9 @@ class AppController(QObject):
         if config_override is None and not ephemeral:
             self._dispatched_render_state = self._render_state()
 
+        if compare_capture:
+            # Its output lands in the shared texture but never on screen.
+            self._pool_shows_edit = False
         if self._is_rendering:
             self._pending_render_task = task
             return
@@ -10448,6 +10473,7 @@ class AppController(QObject):
 
         # The queue still drains — only the frame this render produced is unusable.
         if self._renders_another_frame(metrics):
+            self._pool_shows_edit = False
             self._dispatch_pending_render()
             AppController._continue_background_work(self)
             return
@@ -10455,6 +10481,7 @@ class AppController(QObject):
         # The baseline half of the split is stashed, never displayed: it must not reach
         # last_metrics, the memo, the thumbnail or the canvas.
         if metrics.get("compare"):
+            self._pool_shows_edit = False
             if self.state.compare_mode or self.state.compare_hold:
                 self._capture_compare_before(metrics)
             if self._pending_render_task is not None:
@@ -10489,6 +10516,7 @@ class AppController(QObject):
             self.state.last_metrics.update(metrics)
             _stamp_render_serial(self.state.last_metrics, metrics)
             self.state.last_metrics["splash"] = False
+        self._pool_shows_edit = True
 
         self._freeze_resolved_auto_crop(metrics)
         self._freeze_resolved_meter(metrics)

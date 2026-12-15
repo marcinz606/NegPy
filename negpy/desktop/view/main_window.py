@@ -704,6 +704,7 @@ class MainWindow(QMainWindow):
         self.toolbar.btn_toggle_strip.clicked.connect(self.toggle_film_strip)
         self.toolbar.btn_toggle_right.clicked.connect(self.toggle_controls_dock)
         self.controller.image_updated.connect(self._on_image_updated)
+        self.controller.display_transform_changed.connect(self._on_display_transform_changed)
         self.controller.preview_loaded.connect(self._refresh_image_info)
         self.controller.loading_started.connect(self._on_loading_started)
         self.controller.gpu_textures_released.connect(self.canvas.release_gpu_texture)
@@ -964,9 +965,19 @@ class MainWindow(QMainWindow):
         self.canvas.update_buffer(buffer, display_cs, content_rect=content_rect, monitor_icc_bytes=monitor_bytes, proof=proof)
         # An export frame of a new size opens at 100%: Export Size is for judging pixels. An edit
         # that keeps the size keeps the zoom and pan.
-        if shown("export_view") and buffer.shape[:2] != self._export_size_shape:
+        # The export frame stays the peek until the next render lands, so the view must be on too.
+        if shown("export_view") and self.state.export_size_view and buffer.shape[:2] != self._export_size_shape:
             self._export_size_shape = buffer.shape[:2]
             self.canvas.zoom_to_percent(100.0)
+
+    def _on_display_transform_changed(self) -> None:
+        """Repaint the frame on screen through the new display LUT, before the render the
+        controller also starts. The loading spinner is not touched: no new frame came in."""
+        # A cleared canvas (a failed load) stays clear, although last_metrics keeps the old frame.
+        if self.canvas.display_size() is None or self.state.canvas_value("base_positive") is None:
+            return
+        self._on_image_updated()
+        self._refresh_image_info()
 
     def _refresh_image_info(self) -> None:
         """Updates the frame info in the canvas strip."""
