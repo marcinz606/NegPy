@@ -12,6 +12,7 @@ from PIL import Image
 
 from negpy.desktop.view.albums.page import AlbumPage, AlbumCard
 from negpy.desktop.view.canvas.toolbar import ActionToolbar
+from negpy.infrastructure.gpu.device import GPUDevice
 
 from negpy.services.assets import albums, rolls
 from tests.conftest import FakeRepo
@@ -198,12 +199,20 @@ def test_the_album_button_asks_the_window_for_the_album_page(qapp, monkeypatch):
 
 
 @pytest.fixture
-def window(tmp_path):
+def window(tmp_path, monkeypatch):
     """A main window on a real repository, with a roll the album page can show."""
     from negpy.desktop.controller import AppController
     from negpy.desktop.session import DesktopSessionManager
     from negpy.desktop.view.main_window import MainWindow
     from negpy.infrastructure.storage.repository import StorageRepository
+
+    monkeypatch.setattr(
+        GPUDevice,
+        "get",
+        classmethod(
+            lambda cls: SimpleNamespace(is_available=False, is_integrated=False, device=None, adapter=None)
+        ),
+    )
 
     repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
     repo.initialize()
