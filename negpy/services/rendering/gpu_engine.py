@@ -125,6 +125,7 @@ from negpy.features.process.fade import (
 )
 from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure
 from negpy.features.process.models import FADE_METER_FIELDS, FADE_RENDER_FIELDS, ProcessMode, per_channel_point_offsets, pooled_neutral_axis
+from negpy.features.process.logic import linear_raw_token
 from negpy.features.process.path import RenderPath, is_mono, render_path
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.infrastructure.gpu.resources import GPUBuffer, GPUTexture
@@ -323,6 +324,9 @@ def _analysis_cache_key(
     g = settings.geometry
     return (
         analysis_source_hash,
+        # The decode the analysis reads. A narrowband decode and a white-light decode of
+        # the same file measure different densities, so one analysis cannot serve both.
+        linear_raw_token(p),
         film_base,
         p.process_mode,
         p.positive_source,
@@ -1014,6 +1018,10 @@ class GPUEngine:
             prefilter_key = (
                 (
                     analysis_source_hash,
+                    # The decode the grid was read from. The same file under a narrowband
+                    # light and under a white light gives different densities, so the grid
+                    # of one must not serve the other.
+                    linear_raw_token(p),
                     # roi already reflects rotation/crop_rect/autocrop_offset; flips and the
                     # warps move pixels without changing it.
                     settings.geometry.flip_horizontal,

@@ -10,16 +10,17 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import List
+from typing import List, Optional
 
 import numpy as np
 
 from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.i18n import tr
 from negpy.services.ai import scene as scene_service
-from negpy.services.ai.models import runtime_library_path, segment_model_path
+from negpy.services.ai.models import orientation_model_path, runtime_library_path, segment_model_path
 from negpy.services.ai.face import DetectedFace, faces_from_detections, turn_back as faces_turn_back
 from negpy.services.ai.models import face_model_path, set_coreml_cache_dir
+from negpy.services.ai.orientation import Orientation
 from negpy.services.ai.subject import DetectedObject, display_label, objects_from_instances, select_subject
 
 logger = get_logger(__name__)
@@ -85,6 +86,8 @@ class FrameAnalysis:
     subject: List[DetectedObject] = field(default_factory=list)
     # The faces in the frame, empty when it has none.
     faces: List[DetectedFace] = field(default_factory=list)
+    # How far the frame leans off upright, empty when the model could not tell.
+    orientation: Optional[Orientation] = None
     # The scene of the frame.
     scene: scene_service.SceneAssessment = field(default_factory=scene_service.SceneAssessment)
     # Why the analysis could not run, empty when it ran.
@@ -190,6 +193,35 @@ def _rotate_clockwise(image: np.ndarray, turns: int) -> np.ndarray:
     return np.ascontiguousarray(np.rot90(image, -turns % 4))
 
 
+def _orientation(image: np.ndarray) -> Optional[Orientation]:
+    """How far the picture leans off upright, or None when the model cannot say.
+
+    The orientation model was trained for exactly this, so it answers in one pass
+    and gives a real confidence. It is read on the picture as it is shown, so its
+    answer already accounts for the rotation the frame carries.
+    """
+    import negpy_core
+
+    library = runtime_library_path()
+    if library is None:
+        return None
+    model = orientation_model_path()
+    if not os.path.isfile(model):
+        return None
+    # The model reads 0…255, the same scale the engine hands the picture over in.
+    pixels = np.ascontiguousarray(np.asarray(image, dtype=np.float32) * 255.0)
+    try:
+        found = negpy_core.detect_orientation(pixels, model, library)
+    except RuntimeError as error:
+        logger.warning(f"The orientation model failed: {error}")
+        return None
+    return Orientation(
+        content_angle=float(found["content_angle"]),
+        confidence=float(found["confidence"]),
+        quarter_turns=int(found["quarter_turns"]),
+    )
+
+
 def _turn_back(objects: List[DetectedObject], turns: int, width: int, height: int) -> List[DetectedObject]:
     """The objects of a turned picture, in the picture's own orientation."""
     if turns % 4 == 0:
@@ -254,6 +286,10 @@ def analyze(image: np.ndarray) -> FrameAnalysis:
         return FrameAnalysis(reason=str(error))
     subject = select_subject(objects)
     result = FrameAnalysis(objects=objects, subject=subject or [])
+    try:
+        result.orientation = _orientation(pixels)
+    except Exception as error:  # The direction is extra; the objects still stand.
+        logger.warning(f"Orientation detection failed: {error}")
     try:
         result.faces = _faces(pixels, turns)
     except Exception as error:  # The faces are extra; the objects still stand.

@@ -50,6 +50,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     ),
     "rotate_cw": ShortcutEntry("]", tr("Rotate 90° CW"), tr("Geometry")),
     "rotate_ccw": ShortcutEntry("[", tr("Rotate 90° CCW"), tr("Geometry")),
+    "auto_upright": ShortcutEntry("Alt+Shift+A", tr("Auto Upright: turn the frame upright, as the AI found it"), tr("Geometry")),
     "flip_h": ShortcutEntry("H", tr("Flip horizontal"), tr("Geometry")),
     "flip_v": ShortcutEntry("V", tr("Flip vertical"), tr("Geometry")),
     "offset_dec": ShortcutEntry("Z", tr("Crop offset down"), tr("Geometry")),

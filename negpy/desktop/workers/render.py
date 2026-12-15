@@ -32,12 +32,7 @@ from negpy.features.hdr.models import HdrConfig, hdr_active
 from negpy.features.geometry.batch_autocrop import CropEvidence, detect_crop_candidate, resolve_roll_crops
 from negpy.features.process.capture_color import wb_only_cam_xyz
 from negpy.features.process.sensor import apply_sensor_correction, effective_sensor_matrix
-from negpy.features.process.logic import (
-    effective_highlight_reconstruction,
-    effective_linear_raw,
-    highlight_reconstruction_bakes_wb,
-    linear_raw_token,
-)
+from negpy.features.process.logic import effective_highlight_reconstruction, effective_linear_raw, highlight_reconstruction_bakes_wb
 from negpy.features.process.path import positive_decode
 from negpy.features.process.models import DemosaicMode
 from negpy.infrastructure.loaders.factory import loader_factory
@@ -528,18 +523,6 @@ class RenderWorker(QObject):
             metrics["render_long_edge"] = int(max(task.buffer.shape[:2])) if isinstance(task.buffer, np.ndarray) else 0
             # Render identity, so the controller can reject stale/ephemeral bounds writeback.
             metrics["source_hash"] = task.source_hash
-            # The decode this render measured on. The bounds are log densities, so they mean
-            # nothing on another decode; the controller needs this to tell a stale measurement
-            # from a current one.
-            metrics["decode_token"] = linear_raw_token(task.config.process)
-            # The bounds this render measured, beside the decode they belong to. The
-            # controller compares them against the config that receives them.
-            _bounds = metrics.get("log_bounds_base") or metrics.get("log_bounds")
-            if _bounds is not None:
-                metrics["measured_bounds"] = (
-                    tuple(round(float(v), 4) for v in _bounds.floors),
-                    tuple(round(float(v), 4) for v in _bounds.ceils),
-                )
             # The config these pixels ran on, so the thumbnail fingerprints what ran, not a later edit.
             # A crop-tool render shows the uncropped frame, which no config describes.
             metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, task.config)

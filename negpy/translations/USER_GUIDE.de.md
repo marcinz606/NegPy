@@ -154,13 +154,14 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
 
 **Weißpunkt** und **Schwarzpunkt** findest du auf der Karte **Messung** im Tab Rolle ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:ai src:79acdaa4 -->
+<!-- panel:ai src:9a08b74b -->
 ## KI-Erkennung: was im Bild ist
 
 Der Computer sieht sich das Bild an und sagt, was er findet.
 
 - **KI-Erkennung**: erkennt das Bild auf der Arbeitsfläche jetzt. Der Schalter gehört zu diesem Bild.
 - **Konturen anzeigen oder ausblenden** (das Auge): zeigt die Konturen auf der Arbeitsfläche an oder blendet sie aus. Die Analyse behält ihre Antwort.
+- **Auto aufrichten**: dreht das Bild in die von der KI gefundene Richtung. Ein Klick richtet es auf, ein zweiter bringt es zurück.
 - **Hauptmotiv**: das Objekt, das die Analyse im Bild gefunden hat, mit seiner Kontur auf der Arbeitsfläche. Menschen kommen zuerst. Ohne Person nimmt der Computer das größte, deutlichste Objekt nahe der Mitte. Himmel, Boden und Wasser zählen nie.
 - **Gesicht**: jedes Gesicht, das die Analyse gefunden hat, mit einem Rahmen auf der Arbeitsfläche. Die Zahl zeigt, wie sicher das Modell ist.
 - **Szene**: die Art des Bildes, etwa Landschaft, Porträt oder Straße. Die Analyse braucht das CLIP-Modell, das das Einstellungsfenster herunterlädt.

@@ -198,6 +198,7 @@ from negpy.features.geometry.logic import (
     detect_closest_aspect_ratio,
     enforce_roi_aspect_ratio,
     has_manual_crop,
+    rotate_geometry_and_analysis,
     solve_keystone_from_edges,
 )
 from negpy.features.geometry.models import (
@@ -5407,6 +5408,78 @@ class AppController(QObject):
         self.set_active_tool(ToolMode.NONE)
         self.reset_all_peeks()
         self.request_render()
+
+    def auto_upright_frame(self) -> None:
+        """Turn this frame the way the AI found it, or put it back where it was.
+
+        The button is a switch. The first click stands the frame upright; the
+        second puts it back where Auto Upright found it. A frame the user turned
+        by hand is theirs, so it is left alone.
+        """
+        from negpy.features.geometry.auto_upright import (
+            apply_upright,
+            can_revert,
+            revert_upright,
+        )
+
+        config = self.state.config
+        geo = config.geometry
+        analysis = self.state.ai_analysis
+        orientation = getattr(analysis, "orientation", None) if analysis is not None else None
+
+        if orientation is None:
+            self.set_status(tr("This frame has no AI direction yet (run AI Recognition first)"), 3500, "warning")
+            return
+        if not orientation.is_reliable:
+            self.set_status(
+                tr("The AI is not sure which way is up (confidence {value}%)", value=int(round(orientation.confidence * 100))),
+                3500,
+                "warning",
+            )
+            return
+
+        if can_revert(geo):
+            new_geo = revert_upright(geo)
+            reverted = True
+        elif orientation.quarter_turns % 4 == 0:
+            self.set_status(tr("The direction the AI found is already the way up"), 3000)
+            return
+        else:
+            new_geo = apply_upright(geo, orientation.quarter_turns)
+            reverted = False
+
+        if new_geo.rotation == geo.rotation and new_geo.auto_upright_before == geo.auto_upright_before:
+            self.set_status(tr("The frame is already the way up"), 3000)
+            return
+
+        # The crop rect and the analysis rect turn with the picture, so they keep
+        # reading the same content. The turn is the pipeline's own: a mirror flips
+        # its handedness, so the screen turn is the delta with its sign reversed.
+        delta = (new_geo.rotation - geo.rotation) % 4
+        direction = delta if geo.flip_horizontal == geo.flip_vertical else -delta
+        turned_geo, turned_rect = rotate_geometry_and_analysis(
+            geo,
+            config.process.analysis_rect,
+            direction,
+        )
+        # The bookkeeping the criterion computed rides along with the turn.
+        turned_geo = replace(
+            turned_geo,
+            auto_upright_applied=new_geo.auto_upright_applied,
+            auto_upright_before=new_geo.auto_upright_before,
+        )
+        new_config = replace(config, geometry=turned_geo)
+        if config.process.analysis_rect is not None and turned_rect is not None:
+            new_config = replace(new_config, process=replace(config.process, analysis_rect=turned_rect))
+
+        self._crop_bounds_dirty = True
+        self.session.update_config(new_config, persist=True)
+        self.rotation_guide_requested.emit()
+        self.request_render()
+        if reverted:
+            self.set_status(tr("Auto Upright: the frame is back where it was"), 3000)
+        else:
+            self.set_status(tr("Auto Upright: the frame stands upright"), 3000)
 
     def auto_skew_frame(self) -> None:
         """Set Fine Rotation, and Tilt and Swing where measured, from the frame's own edges."""
@@ -11550,17 +11623,6 @@ class AppController(QObject):
         changes.update(self._measured_fade_crossover(metrics, replace(proc, **changes)))
         if bounds and not (proc.use_luma_average and proc.use_color_average):
             if not proc.lock_bounds and (bounds.floors != proc.local_floors or bounds.ceils != proc.local_ceils):
-                logger.info(
-                    "BOUNDS WRITE: stored %s -> new %s",
-                    (
-                        tuple(round(float(v), 4) for v in proc.local_floors),
-                        tuple(round(float(v), 4) for v in proc.local_ceils),
-                    ),
-                    (
-                        tuple(round(float(v), 4) for v in bounds.floors),
-                        tuple(round(float(v), 4) for v in bounds.ceils),
-                    ),
-                )
                 changes["local_floors"] = bounds.floors
                 changes["local_ceils"] = bounds.ceils
 

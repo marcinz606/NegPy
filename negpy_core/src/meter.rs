@@ -78,7 +78,14 @@ pub fn textured_cells_masked(
     mask: Option<&[u8]>,
 ) -> Vec<f32> {
     let b = a.block;
-    let (hs, ws) = ((h / (2 * b)) * 2 * b, (w / (2 * b)) * 2 * b);
+    // The sectors take the middle of the grid, so the strip the meters read stays the
+    // same strip when the picture is turned: the leftover the sectors leave goes to
+    // the two ends alike, and a grid whose leftover cannot be split alike is read whole.
+    let (row_start, row_len, col_start, col_len) = match centered_sectors(h, w, b) {
+        Some(parts) => parts,
+        None => return lum.to_vec(),
+    };
+    let (hs, ws) = (row_len, col_len);
     if hs == 0 || ws == 0 {
         return lum.to_vec();
     }
@@ -91,14 +98,20 @@ pub fn textured_cells_masked(
         let (by, bx) = (i / bw, i % bw);
         let mut sum = 0f32;
         for y in by * b..(by + 1) * b {
-            sum += pairwise_sum_f32(&lum[y * w + bx * b..y * w + (bx + 1) * b]);
+            let row = (y + row_start) * w;
+            sum += pairwise_sum_f32(&lum[row + col_start + bx * b..row + col_start + (bx + 1) * b]);
         }
         *m = sum / (b * b) as f32;
         if let Some(mask) = mask {
             let mut inside = 0usize;
             for y in by * b..(by + 1) * b {
                 for x in bx * b..(bx + 1) * b {
-                    if mask.get(y * w + x).copied().unwrap_or(0) != 0 {
+                    if mask
+                        .get((y + row_start) * w + col_start + x)
+                        .copied()
+                        .unwrap_or(0)
+                        != 0
+                    {
                         inside += 1;
                     }
                 }
@@ -134,7 +147,7 @@ pub fn textured_cells_masked(
         for x in 0..ws {
             let bx = x / b;
             if held[by * bw + bx] && active[(by / 2) * sw + (bx / 2)] {
-                out.push(lum[y * w + x]);
+                out.push(lum[(y + row_start) * w + col_start + x]);
             }
         }
     }
@@ -145,6 +158,27 @@ pub fn textured_cells_masked(
         return lum.to_vec();
     }
     out
+}
+
+/// The whole sectors of a grid, taken from the middle: `(row_start, row_len, col_start,
+/// col_len)`.
+///
+/// The sectors leave a leftover the grid's length does not fill. The leftover goes to
+/// the two ends alike, so the part the meters read is the same part when the picture is
+/// turned: a quarter turn swaps the ends, and a leftover split alike survives the swap.
+/// A leftover that cannot be split alike is read whole, since no centered strip of it
+/// would be the same strip after a turn.
+fn centered_sectors(h: usize, w: usize, b: usize) -> Option<(usize, usize, usize, usize)> {
+    let align = 2 * b;
+    let (row_len, col_len) = ((h / align) * align, (w / align) * align);
+    if row_len == 0 || col_len == 0 {
+        return None;
+    }
+    let (row_leftover, col_leftover) = (h - row_len, w - col_len);
+    if row_leftover % 2 != 0 || col_leftover % 2 != 0 {
+        return None;
+    }
+    Some((row_leftover / 2, row_len, col_leftover / 2, col_len))
 }
 
 /// np.min / np.max with NaN propagation.

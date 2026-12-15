@@ -342,6 +342,10 @@ def _ai_mask_on_frame(img: np.ndarray, settings: WorkspaceConfig, ai_mask: Optio
     The analysis reads the printed picture, so its region sits in that picture's pixels:
     the frame the crop left. The meters read the whole transformed frame, so the region
     is placed back on it by the crop's own box.
+
+    The region belongs on the frame the meters read, which is the frame the geometry
+    turned. A quarter turn swaps the frame's width and height, so the region's own box
+    is taken from the turned frame, not from the picture the analysis read.
     """
     from negpy.services.ai.metering import mask_to_frame
 

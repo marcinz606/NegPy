@@ -107,6 +107,30 @@ pub struct Model {
 impl Model {
     /// Loads a model file, or takes the session already built for it.
     pub fn load(library_path: &Path, model_path: &Path, threads: usize) -> Result<Self, AiError> {
+        Self::load_with(library_path, model_path, threads, true)
+    }
+
+    /// Loads a model file on the CPU only, or takes the session already built for it.
+    ///
+    /// Some models are better off without the accelerator: a transformer whose
+    /// attention has unbounded dimensions makes CoreML spend seconds failing to
+    /// compile it, over and over, while the CPU runs the same graph in
+    /// milliseconds. The orientation model is one of those.
+    pub fn load_on_cpu(
+        library_path: &Path,
+        model_path: &Path,
+        threads: usize,
+    ) -> Result<Self, AiError> {
+        Self::load_with(library_path, model_path, threads, false)
+    }
+
+    /// Loads a model file, choosing the execution provider.
+    fn load_with(
+        library_path: &Path,
+        model_path: &Path,
+        threads: usize,
+        accelerated: bool,
+    ) -> Result<Self, AiError> {
         let environment = environment(library_path)?;
         let cache = SESSIONS.get_or_init(|| Mutex::new(BTreeMap::new()));
         let key = model_path.to_path_buf();
@@ -124,12 +148,15 @@ impl Model {
             .map_err(|error| AiError::new(format!("cannot set the graph level: {error}")))?
             .with_intra_threads(threads)
             .map_err(|error| AiError::new(format!("cannot set the thread count: {error}")))?;
-        let session = with_hardware_acceleration(built, model_path)
-            .map_err(|error| AiError::new(format!("cannot set the execution provider: {error}")))?
-            .commit_from_file(model_path)
-            .map_err(|error| {
-                AiError::new(format!("cannot load {}: {error}", model_path.display()))
-            })?;
+        let session = if accelerated {
+            with_hardware_acceleration(built, model_path).map_err(|error| {
+                AiError::new(format!("cannot set the execution provider: {error}"))
+            })?
+        } else {
+            built
+        }
+        .commit_from_file(model_path)
+        .map_err(|error| AiError::new(format!("cannot load {}: {error}", model_path.display())))?;
         let mut sessions = cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -29,6 +29,43 @@ uv run pytest tests/test_exposure_logic.py::test_name -v
 
 All commands run through `uv run`; never invoke pytest/ruff/ty directly. `uv run` compiles `negpy_core` again after a Rust file changes (`tool.uv.cache-keys`). Run `make format` before committing; if it reformats unrelated files, commit those as lint fixes.
 
+## GUI testing with Computer Use
+
+Computer Use binds to a process with a bundle identifier. `uv run python desktop.py` has none, so CUA cannot reach it. Two ways to get a bindable app:
+
+```bash
+make cua-launcher                    # writes build/cua/NegPyCUA.app, bundle id com.negpy.cualauncher
+open build/cua/NegPyCUA.app          # starts the working tree, no PyInstaller build
+open dist/NegPy.app                  # the packaged build, bundle id NegPy
+```
+
+The launcher bundle runs the current source, so a GUI test needs no rebuild. The packaged app needs `make build` after every source change.
+
+Drive it through Codex CUA, the `mcp__cua_repl__js` tool:
+
+```javascript
+const app = await cua.getApp("com.negpy.cualauncher");  // bundle id, display name, or app path
+await app.getAXState();                                 // AX tree with element indices
+await app.click(8);                                     // click the element with index 8
+await app.click([1200, 700]);                           // or click a coordinate
+await app.setValue(49, "My album");                     // type into the field with index 49
+await app.getAXState();                                 // re-read the tree after every action
+```
+
+The element indices come from the last `getAXState()` call. Read the tree again after each action, because an action renumbers the elements. An index from before the action fails with `N is an invalid element ID`.
+
+CUA moves a virtual cursor. It never takes over the real mouse pointer, so the user keeps working while a test runs. Never drive the mouse with System Events, osascript, or CGEvent, and never take `screencapture` screenshots in place of CUA. Both move or cover the user's screen and put the test's input on their pointer.
+
+A conclusion about the screen needs the AX tree or a CUA screenshot. Reading a picture by eye mistakes a zoom change for a rotation.
+
+`cua.getApp(...)` launches the app in the background when it is not running.
+
+Three traps:
+
+- `cua.getApp("NegPy")` starts `dist/NegPy.app` when it is not running, and the packaged app then takes over the single-instance socket. Kill it before testing the working tree, or the test runs the packaged build.
+- NegPy is single instance. A second launch hands its paths to the open window and exits with code 0, so a running process does not prove a new instance started. Kill the old process and confirm it is gone before restarting.
+- `cua.getApp` and `cua.listApps` exist only when `CUA_REPL_ENABLED_SURFACES` contains `computer`. When it holds `browser` alone, `cua.getState().apps` is empty and `cua.getApp` is undefined, which reads as "CUA cannot drive native apps". The `unified-computer-use` plugin ships `browser` alone; add `computer` and the `sky` trusted service to that plugin's `.mcp.json`, then restart the codex app-server so it re-reads the file.
+
 ## Architecture
 
 NegPy is a film-negative processing desktop app (PyQt6 + WebGPU). Images flow through a multi-stage pipeline implemented twice, CPU (numpy and `negpy_core`) and GPU (WGSL via `wgpu`), which must stay in numerical parity.

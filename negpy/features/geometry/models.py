@@ -140,6 +140,21 @@ class GeometryConfig:
     # This arm's squaring has run, found an angle or not; a new arm (with_auto_crop) clears it.
     autocrop_squared: bool = False
 
+    # The rotation Auto Upright applied, in quarter turns (counter-clockwise), or
+    # None when it never applied one.
+    #
+    # Why it must be stored: "did the user change the orientation since" is "the
+    # current angle is not this one". Without storing it, a frame whose angle the
+    # AI set cannot be told from one the user set, so Auto Upright would eat the
+    # user's own turn.
+    auto_upright_applied: Optional[int] = None
+    # The rotation the frame carried before Auto Upright applied one.
+    #
+    # Why it must be stored: "click again to restore" means "go back to where it
+    # was", and the angle Auto Upright reached does not tell which angle it came
+    # from (270 to 0 is a turn of +90 or of -270; the two cannot be told apart).
+    auto_upright_before: Optional[int] = None
+
     # One normalized rect in transformed-image space, auto or manual. `crop_from_auto`
     # doubles as Auto Crop's armed state:
     #   None + False  no crop

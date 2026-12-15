@@ -19,6 +19,10 @@ SEGMENT_MODEL_NAME = "yolo11s-seg.onnx"
 # The face detection model, exported from the community yolov8n-face weights.
 FACE_MODEL_NAME = "yolov8n-face.onnx"
 
+# The orientation model: how far a frame leans off upright. From the RightWayUp
+# weights (Apache-2.0), the `fast` tier at 224 pixels.
+ORIENTATION_MODEL_NAME = "fast-s224-fp32.onnx"
+
 # The ONNX Runtime library file names, without the version the wheel puts in them.
 LIBRARY_PREFIXES = ("libonnxruntime", "onnxruntime")
 
@@ -69,6 +73,16 @@ def face_model_path() -> str:
 def face_model_ready() -> bool:
     """The face detection model is on disk."""
     return os.path.isfile(face_model_path())
+
+
+def orientation_model_path() -> str:
+    """The path of the orientation model."""
+    return get_resource_path(os.path.join("negpy", "models", ORIENTATION_MODEL_NAME))
+
+
+def orientation_model_ready() -> bool:
+    """The orientation model is on disk."""
+    return os.path.isfile(orientation_model_path())
 
 
 def runtime_library_path() -> Optional[str]:

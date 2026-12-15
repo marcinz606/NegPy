@@ -559,6 +559,7 @@ class ShortcutManager:
             "toggle_compare": controller.toggle_compare,
             "rotate_ccw": lambda: toolbar.rotate(1),
             "rotate_cw": lambda: toolbar.rotate(-1),
+            "auto_upright": lambda: controller.auto_upright_frame(),
             "flip_h": lambda: toolbar.flip("horizontal"),
             "flip_v": lambda: toolbar.flip("vertical"),
             "lock_bounds_toggle": lambda: controls.process_sidebar.lock_bounds_btn.toggle(),

@@ -5,7 +5,7 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
 use crate::ai::runtime::Model;
-use crate::ai::{contour, face, segment};
+use crate::ai::{contour, face, orientation, segment};
 
 /// The instance contours of one image, as Python lists.
 struct Instance {
@@ -224,7 +224,69 @@ fn facing_name(facing: face::Facing) -> &'static str {
     }
 }
 
+/// The input edge the orientation model reads.
+const ORIENTATION_INPUT_SIZE: usize = 224;
+
+/// How far a frame leans off upright, as the orientation model sees it.
+///
+/// The image is a HxWx3 float32 array in 0…255 (the model's own scale: its
+/// letterbox divides by 255 and normalizes).
+#[pyfunction]
+fn detect_orientation(
+    py: Python<'_>,
+    image: PyReadonlyArrayDyn<'_, f32>,
+    model_path: PathBuf,
+    library_path: PathBuf,
+) -> PyResult<Py<PyAny>> {
+    if image.ndim() != 3 || image.shape()[2] != 3 {
+        return Err(PyValueError::new_err("needs an HxWx3 array"));
+    }
+    let data = image
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("needs a contiguous array"))?;
+    let height = image.shape()[0];
+    let width = image.shape()[1];
+    if height < 32 || width < 32 {
+        return Err(PyValueError::new_err("the image is too small"));
+    }
+    let boxed = orientation::letterbox_tensor(data, width, height, ORIENTATION_INPUT_SIZE)
+        .ok_or_else(|| PyValueError::new_err("cannot letterbox the image"))?;
+    let outputs = super::detach(py, data.len(), || {
+        // ⚠️ **CPU only**: the model's attention has unbounded dimensions, so CoreML
+        // spends seconds failing to compile it on every load, while the CPU runs the
+        // same graph in milliseconds.
+        let mut model =
+            Model::load_on_cpu(&library_path, &model_path, 4).map_err(|error| error.reason)?;
+        model
+            .run(
+                vec![1, 3, ORIENTATION_INPUT_SIZE, ORIENTATION_INPUT_SIZE],
+                &boxed,
+            )
+            .map_err(|error| error.reason)
+    });
+    let outputs = outputs.map_err(PyRuntimeError::new_err)?;
+    let Some((_, values)) = outputs.first() else {
+        return Err(PyRuntimeError::new_err(
+            "the orientation model has no output",
+        ));
+    };
+    let probabilities: Vec<f64> = values.iter().map(|value| *value as f64).collect();
+    let decoded = orientation::decode(&probabilities)
+        .ok_or_else(|| PyRuntimeError::new_err("the orientation model gave no 360 bins"))?;
+    // The correction is how far the picture leans off upright; the quarter turns are
+    // that correction snapped to the four whole turns the geometry can apply.
+    let correction = orientation::correction_clockwise(decoded.content_angle_clockwise);
+    let quarter_turns = orientation::snapped_quarter_turns(correction);
+    let dict = pyo3::types::PyDict::new(py);
+    dict.set_item("content_angle", decoded.content_angle_clockwise)?;
+    dict.set_item("confidence", decoded.confidence)?;
+    dict.set_item("correction_clockwise", correction)?;
+    dict.set_item("quarter_turns", quarter_turns)?;
+    Ok(dict.unbind().into_any())
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(segment_instances, m)?)?;
-    m.add_function(wrap_pyfunction!(detect_faces, m)?)
+    m.add_function(wrap_pyfunction!(detect_faces, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_orientation, m)?)
 }

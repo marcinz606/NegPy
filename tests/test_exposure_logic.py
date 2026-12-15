@@ -296,7 +296,7 @@ def test_block_median_b2_fast_path_matches_np_median():
     import numpy as np
 
     from negpy.features.exposure.models import EXPOSURE_CONSTANTS
-    from negpy.features.exposure.normalization import _block_median_grid
+    from negpy.features.exposure.normalization import _block_median_grid, _trim_symmetric
 
     grid = int(EXPOSURE_CONSTANTS["analysis_grid"])
     rng = np.random.default_rng(9)
@@ -305,9 +305,10 @@ def test_block_median_b2_fast_path_matches_np_median():
 
     out = _block_median_grid(img)
 
-    h, w = img.shape[:2]
-    hb, wb = (h // 2) * 2, (w // 2) * 2
-    ref = np.median(img[:hb, :wb].reshape(hb // 2, 2, wb // 2, 2, 3), axis=(1, 3))
+    b = int(np.ceil(max(img.shape[:2]) / grid))
+    trimmed = _trim_symmetric(_trim_symmetric(img, b, 0), b, 1)
+    h, w = trimmed.shape[:2]
+    ref = np.median(trimmed[: h // b * b, : w // b * b].reshape(h // b, b, w // b, b, 3), axis=(1, 3))
     np.testing.assert_allclose(out, ref, atol=1e-6)
 
 

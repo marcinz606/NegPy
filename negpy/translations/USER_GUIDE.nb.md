@@ -154,13 +154,14 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
 **Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:ai src:79acdaa4 -->
+<!-- panel:ai src:9a08b74b -->
 ## KI-gjenkjenning: hva som er i bildet
 
 Datamaskinen ser på bildet og sier hva den finner.
 
 - **KI-gjenkjenning**: gjenkjenner bildet på arbeidsflaten nå. Bryteren hører til dette bildet.
 - **Vis eller skjul konturene** (øyet): viser eller skjuler konturene på arbeidsflaten. Analysen beholder svaret.
+- **Rett opp automatisk**: dreier bildet i den retningen KI fant. Ett klikk retter det opp, et nytt bringer det tilbake.
 - **Motiv**: objektet analysen fant i bildet, med konturen tegnet på arbeidsflaten. Mennesker kommer først. Uten en person velger datamaskinen det største, tydeligste objektet nær midten. Himmel, bakke og vann teller aldri.
 - **Ansikt**: hvert ansikt analysen fant, med en ramme tegnet på arbeidsflaten. Tallet viser hvor sikker modellen er.
 - **Scene**: hva slags bilde, for eksempel landskap, portrett eller gate. Analysen trenger CLIP-modellen, som Innstillinger-panelet laster ned.

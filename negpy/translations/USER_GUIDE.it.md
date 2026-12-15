@@ -326,13 +326,14 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
 
 **Punto del bianco** e **Punto del nero** si trovano nel riquadro **Misurazione** della scheda Rullino ([§10.3](#103-misurazione-negativo--positivo)).
 
-<!-- panel:ai src:79acdaa4 -->
+<!-- panel:ai src:9a08b74b -->
 ## Riconoscimento AI: cosa c'è nel fotogramma
 
 Il computer guarda il fotogramma e dice cosa trova.
 
 - **Riconoscimento AI**: riconosce ora il fotogramma sulla tela. L'interruttore appartiene a questo fotogramma.
 - **Mostra o nascondi i contorni** (l'occhio): mostra o nasconde i contorni sulla tela. L'analisi conserva la sua risposta.
+- **Raddrizza automaticamente**: ruota il fotogramma nella direzione trovata dall'IA. Un clic lo mette in piedi, un altro lo riporta indietro.
 - **Soggetto**: l'oggetto che l'analisi ha trovato nel fotogramma, con il suo contorno disegnato sulla tela. Le persone vengono prima. Senza persone, il computer sceglie l'oggetto più grande e più nitido vicino al centro. Cielo, terra e acqua non contano mai.
 - **Volto**: ogni volto che l'analisi ha trovato, con un riquadro disegnato sulla tela. Il numero dice quanto è sicuro il modello.
 - **Scena**: il tipo di foto, per esempio paesaggio, ritratto o strada. L'analisi richiede il modello CLIP, che il pannello Preferenze scarica.

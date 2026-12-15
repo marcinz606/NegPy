@@ -19,6 +19,22 @@ _REASONS = {
 }
 
 
+def _turn_label(quarter_turns: int) -> str:
+    """Which way to turn, in the nearest direction.
+
+    A turn of three quarters is 270° clockwise, which is 90° anticlockwise:
+    saying "270°" makes the user do three times the work.
+    """
+    turns = quarter_turns % 4
+    if turns == 0:
+        return tr("no turn")
+    if turns == 1:
+        return tr("90° clockwise")
+    if turns == 2:
+        return tr("180°")
+    return tr("90° anticlockwise")
+
+
 class AiSidebar(BaseSidebar):
     """Recognizes frames, and shows what it found."""
 
@@ -31,6 +47,7 @@ class AiSidebar(BaseSidebar):
             self.expand_slider,
             self.face_action,
             self.face_slider,
+            self.upright_action,
         ):
             widget.blockSignals(blocked)
 
@@ -50,6 +67,12 @@ class AiSidebar(BaseSidebar):
         self.outline_action.setFixedWidth(ICON_BUTTON_WIDTH)
         row = QHBoxLayout()
         row.addWidget(self.outline_action)
+        self.upright_action = self._labeled_action(
+            "fa5s.sitemap",
+            tr("Auto Upright"),
+            tr("Turn this frame the way the AI found it. Click again to turn it back."),
+        )
+        row.addWidget(self.upright_action)
         row.addStretch(1)
         self.metering_action = self._labeled_toggle(
             "fa5s.magic",
@@ -112,6 +135,7 @@ class AiSidebar(BaseSidebar):
         self.controller.ai_panel_sync_requested.connect(self.sync_ui)
         self.recognize_action.toggled.connect(self._on_recognize_toggled)
         self.outline_action.toggled.connect(self._on_outline_toggled)
+        self.upright_action.clicked.connect(self._on_upright_clicked)
         self.metering_action.toggled.connect(self._on_metering_toggled)
         self.expand_slider.valueChanged.connect(lambda v: self._on_expand_changed(v, persist=False))
         self.expand_slider.valueCommitted.connect(lambda v: self._on_expand_changed(v, persist=True))
@@ -126,6 +150,10 @@ class AiSidebar(BaseSidebar):
     def _on_outline_toggled(self, checked: bool) -> None:
         self.state.ai_outlines_visible = checked
         self.controller.image_updated.emit()
+
+    def _on_upright_clicked(self) -> None:
+        """Turn the frame the way the AI found it, or put it back where it was."""
+        self.controller.auto_upright_frame()
 
     def _on_metering_toggled(self, checked: bool) -> None:
         """The metering region reads the subject instead of the whole picture."""
@@ -189,6 +217,7 @@ class AiSidebar(BaseSidebar):
             self._sync_face_hint(proc, analysis)
             self.recognize_action.setEnabled(not self.state.ai_analysis_running)
             self.recognize_action.setText(tr("Recognizing…") if self.state.ai_analysis_running else tr("AI Recognition"))
+            self._sync_upright(analysis)
         finally:
             self.block_signals(False)
         if analysis is None:
@@ -214,6 +243,46 @@ class AiSidebar(BaseSidebar):
         else:
             self.scene_label.setText(tr("Scene: unknown"))
             self.status_label.setText(self._scene_problem())
+
+    def _sync_upright(self, analysis) -> None:
+        """What the Auto Upright button can do right now, as the panel says it."""
+        from negpy.features.geometry.auto_upright import can_revert
+        from negpy.services.ai.orientation import MINIMUM_CONFIDENCE
+
+        geometry = self.state.config.geometry
+        orientation = getattr(analysis, "orientation", None) if analysis is not None else None
+        if orientation is None:
+            self.upright_action.setEnabled(False)
+            self.upright_action.setToolTip(wrap_tooltip(tr("This frame has no AI direction yet.")))
+            return
+        if not orientation.is_reliable:
+            self.upright_action.setEnabled(False)
+            self.upright_action.setToolTip(
+                wrap_tooltip(
+                    tr(
+                        "The AI is not sure which way is up (confidence {value}%, needs {needed}%).",
+                        value=int(round(orientation.confidence * 100)),
+                        needed=int(MINIMUM_CONFIDENCE * 100),
+                    )
+                )
+            )
+            return
+        self.upright_action.setEnabled(True)
+        if can_revert(geometry):
+            self.upright_action.setToolTip(wrap_tooltip(tr("The frame is back where it was. Click to turn it upright again.")))
+            return
+        if orientation.quarter_turns % 4 == 0:
+            self.upright_action.setToolTip(wrap_tooltip(tr("The direction the AI found is already the way up.")))
+            return
+        self.upright_action.setToolTip(
+            wrap_tooltip(
+                tr(
+                    "The AI found: {direction} to stand upright (confidence {value}%).",
+                    direction=_turn_label(orientation.quarter_turns),
+                    value=int(round(orientation.confidence * 100)),
+                )
+            )
+        )
 
     def _face_text(self, faces: list) -> str:
         """The faces of the frame, with how sure the model is and the way each one points."""

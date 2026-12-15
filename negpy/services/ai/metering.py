@@ -236,10 +236,29 @@ def mask_fingerprint(mask: Optional[np.ndarray]) -> str:
 
 
 def _resize_mask(mask: np.ndarray, scale_x: float, scale_y: float) -> Optional[np.ndarray]:
-    """The mask at a new size, nearest neighbour so a region's edge stays sharp."""
+    """The mask at a new size.
+
+    The area of each source pixel is shared out over the target pixels that cover it, so
+    a region's edge follows the picture's own geometry. Nearest neighbour cannot do
+    that: its target pixels pick their source by rounding, so a quarter turn moves the
+    region's edge onto different content, and the metering region reads a different
+    part of the picture than it did before the turn.
+    """
     height, width = mask.shape[:2]
     target_height = max(1, int(round(height * scale_y)))
     target_width = max(1, int(round(width * scale_x)))
-    rows = np.clip(((np.arange(target_height, dtype=np.float32) + 0.5) / scale_y).astype(np.int64), 0, height - 1)
-    cols = np.clip(((np.arange(target_width, dtype=np.float32) + 0.5) / scale_x).astype(np.int64), 0, width - 1)
-    return np.ascontiguousarray(mask[rows[:, None], cols[None, :]])
+    if target_height == height and target_width == width:
+        return np.ascontiguousarray(mask)
+    rows = (np.arange(target_height, dtype=np.float32) + 0.5) / scale_y - 0.5
+    cols = (np.arange(target_width, dtype=np.float32) + 0.5) / scale_x - 0.5
+    row0 = np.floor(rows).astype(np.int64)
+    col0 = np.floor(cols).astype(np.int64)
+    row_frac = (rows - row0)[:, None]
+    col_frac = (cols - col0)[None, :]
+    row0 = np.clip(row0, 0, height - 1)
+    row1 = np.clip(row0 + 1, 0, height - 1)
+    col0 = np.clip(col0, 0, width - 1)
+    col1 = np.clip(col0 + 1, 0, width - 1)
+    top = mask[row0[:, None], col0[None, :]] * (1.0 - col_frac) + mask[row0[:, None], col1[None, :]] * col_frac
+    bottom = mask[row1[:, None], col0[None, :]] * (1.0 - col_frac) + mask[row1[:, None], col1[None, :]] * col_frac
+    return np.ascontiguousarray(((top * (1.0 - row_frac) + bottom * row_frac) >= 0.5).astype(np.uint8))

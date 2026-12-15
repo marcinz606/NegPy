@@ -26,3 +26,20 @@ with NegPy's GPL-3.0. The exported file keeps the Ultralytics metadata, so the t
 The model is a pose head: its output is `[1, 20, 8400]`, which is 4 box values, 1 class score and
 5 facial keypoints (left eye, right eye, nose, left mouth corner, right mouth corner) with their
 confidence. NegPy uses the keypoints to tell which way a face points.
+
+## fast-s224-fp32.onnx
+
+Orientation, from the [RightWayUp](https://huggingface.co/ortusai/rightwayup) weights
+(the `fast` tier, input 224x224, one image).
+
+Licensed under [Apache-2.0](https://huggingface.co/ortusai/rightwayup), which is compatible
+with NegPy's GPL-3.0.
+
+The model was trained for rotation, so it answers how far a picture leans off upright
+instead of guessing from object confidences: its output is `[1, 360]`, one probability per
+degree of rotation. NegPy uses it to turn a frame upright.
+
+⚠️ **The preprocessing is a contract.** The letterbox fills the padding with
+RGB(124,116,104) and normalizes with the ImageNet mean and standard deviation, exactly as
+the model's `tiers.json` says. A different fill colour makes the model output a flat
+distribution, which looks like a broken model.

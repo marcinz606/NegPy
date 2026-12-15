@@ -333,13 +333,14 @@ The computer looks at the frame and says what it finds.
 
 *   **AI Recognition**: recognizes the frame on the canvas now. The switch belongs to this frame.
 *   **Show or hide the outlines** (the eye): shows or hides the outlines on the canvas. The analysis keeps its answer.
+*   **Auto Upright**: turns the frame the way the AI found it. Click it once and the frame stands upright; click it again and it goes back to where it was.
 *   **Subject**: the object the analysis found, with its outline drawn on the canvas. People come first. Without a person, the computer picks the largest, clearest object near the center. Sky, ground and water never count.
-*   **Face**: each face the analysis found, with a box drawn on the canvas. The number is how sure the model is.
-*   **Scene**: the kind of picture, such as Landscape, Portrait or Street. The analysis needs the CLIP model, which the Preferences panel downloads.
+*   **Face**: each face the analysis found, with a box on the canvas. The number is how sure the model is.
+*   **Scene**: the kind of picture, such as Landscape, Portrait or Street. The analysis needs the CLIP model, which Preferences downloads.
 *   **AI Metering Region**: measures the area around the subject instead of the whole picture. It never reaches past the region you drew by hand or the recognized metering window.
-*   **Metering Region Spread** (fold): how far the region reaches out from the subject, as a share of the picture's short edge. At 0 the region holds the subject alone.
-*   **Face Priority**: lets the faces weigh in on the reading. The faces outrank the AI Metering Region. A region you drew by hand or the recognized window still wins.
-*   **Face Weight**: the share of the reading the faces hold; the region keeps the rest. At 100 the frame prints as it does when you draw the region on the face by hand.
+*   **Metering Region Spread** (fold): how far the region reaches out from the subject, as a share of the short edge. At 0 it holds the subject alone.
+*   **Face Priority**: lets the faces weigh in on the reading. The faces outrank the AI Metering Region. A region you drew by hand still wins.
+*   **Face Weight**: the share of the reading the faces hold; the region keeps the rest. At 100 the frame prints as it does with the region drawn on the face by hand.
 
 The analysis reports what it finds. It changes the print only when the AI Metering Region is on.
 
