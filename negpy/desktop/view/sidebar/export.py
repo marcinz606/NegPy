@@ -1277,6 +1277,8 @@ class ExportSidebar(BaseSidebar):
     def _persist_all_export_settings(self) -> None:
         """Collects all UI values and performs a single debounced config update."""
         vals = self.form.values()
+        proof_before = self.controller.proof_profiles()
+        input_before = self.state.icc_input_path
 
         # ICC paths live in AppState (injected at export time), not the config.
         self.state.icc_input_path = vals["icc_input_path"]
@@ -1312,6 +1314,10 @@ class ExportSidebar(BaseSidebar):
             overwrite=vals["overwrite"],
             export_sidecars_enabled=self.sidecars_enabled_btn.isChecked(),
         )
+        # Until a proof profile is picked, the proof follows the export profile. An Input ICC
+        # also moves the rendered pixels, so a change to it waits for the render.
+        if self.state.icc_input_path == input_before and self.controller.proof_profiles() != proof_before:
+            self.controller.repaint_display()
 
     def _on_display_changed(self, index: int) -> None:
         self.controller.set_monitor_override(self.display_map[index])
