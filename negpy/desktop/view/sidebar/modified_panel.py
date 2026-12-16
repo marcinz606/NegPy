@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 
 from negpy.domain.models import WorkspaceConfig
@@ -20,7 +20,7 @@ class ModifiedPanel(BaseSidebar):
 
     SIDE_MARGIN = THEME.space_xl
 
-    def __init__(self, controller: AppController, right_panel, controls):
+    def __init__(self, controller: AppController, right_panel, controls, parent=None):
         self.right_panel = right_panel
         self.controls = controls
         self._refresh_timer = QTimer()
@@ -29,6 +29,8 @@ class ModifiedPanel(BaseSidebar):
         self._refresh_timer.timeout.connect(self._rebuild)
         self._widgets: list[QWidget] = []
         super().__init__(controller)
+        self.setParent(parent)
+        self.setWindowFlags(Qt.WindowType.Widget)
 
     def _init_layout(self) -> None:
         super()._init_layout()

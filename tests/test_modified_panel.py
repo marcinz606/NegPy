@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QLabel, QPushButton, QSplitter, QWidget
 
 from conftest import FakeController, FakeRepo
@@ -33,6 +34,26 @@ def _panel(controls, right_panel):
 
 
 _PANELS: list[ModifiedPanel] = []
+
+
+def test_the_panel_is_a_fixed_splitter_pane_not_a_window(controls, right_panel, qapp):
+    splitter = QSplitter()
+    splitter.addWidget(QWidget())
+    splitter.addWidget(QWidget())
+    panel = ModifiedPanel(controls.controller, right_panel, controls, parent=splitter)
+    splitter.insertWidget(0, panel)
+    splitter.show()
+    panel.show()
+    qapp.processEvents()
+
+    assert splitter.widget(0) is panel
+    assert splitter.widget(1) is not panel
+    assert splitter.widget(2) is not panel
+    assert panel.parent() is splitter
+    assert panel.window() is splitter.window()
+    assert not panel.isWindow()
+    forbidden = Qt.WindowType.Window | Qt.WindowType.Tool | Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint
+    assert not (panel.windowFlags() & forbidden)
 
 
 def _wait(qapp, panel):
