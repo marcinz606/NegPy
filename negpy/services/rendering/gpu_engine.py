@@ -2903,6 +2903,9 @@ class GPUEngine:
         transient_tiles = memory_bounded or APP_CONFIG.low_vram_export_tiling
 
         if transient_tiles:
+            # The canvas can still sample the last preview's output: it is freed with its last reference.
+            for key in [k for k in self._tex_cache if k[3].startswith("output_encoded")]:
+                del self._tex_cache[key]
             self._release_texture_pool()
 
         # Tiles apply geometry on the CPU (shader uniform zeroed), so distortion too.

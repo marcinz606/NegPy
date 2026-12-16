@@ -1,0 +1,150 @@
+"""The canvas samples the render worker's texture, so the worker must not free it under a draw."""
+
+import threading
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+import pytest
+
+from negpy.desktop.session import AppState
+from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
+from negpy.desktop.view.canvas.widget import ImageCanvas
+from negpy.domain.models import WorkspaceConfig
+from negpy.infrastructure.gpu.device import GPUDevice
+from negpy.infrastructure.gpu.resources import GPUTexture
+
+
+def _texture() -> GPUTexture:
+    device = MagicMock()
+    with patch("negpy.infrastructure.gpu.resources.GPUDevice.get", return_value=MagicMock(device=device)):
+        return GPUTexture(4, 3)
+
+
+def _drawable_widget() -> GPUCanvasWidget:
+    widget = GPUCanvasWidget()
+    widget.canvas = MagicMock()
+    widget.device = MagicMock()
+    widget.context = MagicMock()
+    widget.context.get_current_texture.return_value = MagicMock(width=40, height=30)
+    widget.render_pipeline = MagicMock()
+    widget.bind_group_layout = MagicMock()
+    return widget
+
+
+def test_a_destroy_during_a_draw_waits_for_the_submit(qapp):
+    widget = _drawable_widget()
+    texture = _texture()
+    hardware = texture.texture
+    widget.update_texture(texture)
+    worker = threading.Thread(target=texture.destroy)
+    freed_at_submit = []
+
+    def bind(**_):
+        worker.start()
+        worker.join(timeout=0.2)
+
+    widget.device.create_bind_group.side_effect = bind
+    widget.device.queue.submit.side_effect = lambda _: freed_at_submit.append(hardware.destroy.called)
+
+    widget._draw_frame()
+    worker.join(timeout=30)
+
+    assert freed_at_submit == [False]
+    hardware.destroy.assert_called_once()
+
+
+def test_a_draw_does_not_wait_for_a_readback(qapp):
+    widget = _drawable_widget()
+    texture = _texture()
+    widget.update_texture(texture)
+
+    with texture._lock:
+        draw = threading.Thread(target=widget._draw_frame)
+        draw.start()
+        draw.join(timeout=30)
+        assert not draw.is_alive()
+
+    widget.device.queue.submit.assert_called_once()
+
+
+def test_a_failed_draw_leaves_the_texture_free_to_destroy(qapp):
+    widget = _drawable_widget()
+    texture = _texture()
+    widget.update_texture(texture)
+    widget.device.queue.submit.side_effect = RuntimeError("device lost")
+
+    with pytest.raises(RuntimeError):
+        widget._draw_frame()
+
+    assert not texture.draw_lock.locked()
+
+
+def _canvas() -> ImageCanvas:
+    state = AppState()
+    with (
+        patch("negpy.desktop.view.canvas.widget.GPUDevice.get", return_value=MagicMock(is_available=True)),
+        patch("negpy.desktop.view.canvas.widget.GPUCanvasWidget.initialize_gpu"),
+    ):
+        canvas = ImageCanvas(state)
+    state.gpu_enabled = True
+    state.current_file_hash = "photo a"
+    canvas.gpu_widget.canvas.request_draw = MagicMock()
+    canvas.gpu_widget._draw_now = MagicMock()
+    return canvas
+
+
+def _host_frame(canvas: ImageCanvas) -> None:
+    canvas.update_buffer(np.zeros((3, 4, 3), dtype=np.float32), "Adobe RGB")
+
+
+def test_a_host_frame_releases_the_texture_and_keeps_the_bitmap(qapp):
+    canvas = _canvas()
+    canvas.update_buffer(_texture(), "Adobe RGB")
+    canvas.gpu_widget.canvas.request_draw.reset_mock()
+
+    _host_frame(canvas)
+
+    assert canvas.gpu_widget._current_texture is None
+    assert canvas.gpu_widget.current_texture_view is None
+    # A draw without a texture would blank the bitmap that the next drag paints first.
+    canvas.gpu_widget.canvas.request_draw.assert_not_called()
+
+
+def test_a_canvas_shown_again_for_another_photo_draws_before_it_paints(qapp):
+    canvas = _canvas()
+    canvas.update_buffer(_texture(), "Adobe RGB")
+    _host_frame(canvas)
+    canvas.gpu_widget._draw_now.reset_mock()
+
+    canvas.update_buffer(_texture(), "Adobe RGB")
+    canvas.gpu_widget._draw_now.assert_not_called()
+
+    _host_frame(canvas)
+    canvas.state.current_file_hash = "photo b"
+    texture = _texture()
+    drawn = []
+    canvas.gpu_widget._draw_now.side_effect = lambda: drawn.append(canvas.gpu_widget._current_texture)
+    canvas.update_buffer(texture, "Adobe RGB")
+    canvas.update_buffer(texture, "Adobe RGB")  # on screen already: the scheduled draw is enough
+
+    assert drawn == [texture]
+
+
+@pytest.mark.skipif(not GPUDevice.get().is_available, reason="GPU not available")
+def test_a_tiled_preview_keeps_the_frame_on_screen():
+    from negpy.services.rendering.gpu_engine import GPUEngine
+
+    img = np.random.default_rng(0).uniform(0.2, 0.6, (120, 200, 3)).astype(np.float32)
+    engine = GPUEngine()
+    try:
+        engine._init_resources()
+        shown, metrics = engine.process_to_texture(img, WorkspaceConfig())
+        before = shown.readback()
+
+        engine._process_tiled(img, WorkspaceConfig(), scale_factor=1.0, memory_bounded=True)
+
+        assert shown.texture is not None
+        np.testing.assert_array_equal(shown.readback(), before)
+        assert metrics["normalized_log"].texture is None
+    finally:
+        engine.destroy_all()
