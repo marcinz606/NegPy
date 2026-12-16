@@ -293,6 +293,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_film_strip": ShortcutEntry("Ctrl+[", tr("Collapse or expand the Film Strip"), tr("View")),
     "toggle_toolbar_mode": ShortcutEntry("", tr("Switch the toolbar between the photo's tools and the roll's"), tr("View")),
     "toggle_right_panel": ShortcutEntry("Ctrl+]", tr("Toggle controls panel (re-docks when floating)"), tr("View")),
+    "toggle_modified_panel": ShortcutEntry("", tr("Toggle modified parameters panel"), tr("View")),
     "reset_panel_layout": ShortcutEntry("Ctrl+Shift+L", tr("Dock the controls panel and expand the Film Strip"), tr("View")),
     "toggle_side_panels": ShortcutEntry(
         "Shift+H", tr("Hide the controls panel and collapse the Film Strip, or bring both back"), tr("View")

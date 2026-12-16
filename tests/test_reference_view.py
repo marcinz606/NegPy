@@ -22,6 +22,7 @@ def _window(metrics, path="/roll/frame_07.tif"):
     win = SimpleNamespace(
         reference_pane=pane,
         central_splitter=splitter,
+        modified_panel=QWidget(),
         state=AppState(current_file_path=path, last_metrics=metrics),
         controller=MagicMock(),
         canvas=MagicMock(),

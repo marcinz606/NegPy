@@ -675,6 +675,7 @@ class ShortcutManager:
             "toggle_film_strip": self.window.toggle_film_strip,
             "toggle_toolbar_mode": self.window.toolbar.toggle_mode,
             "toggle_right_panel": self.window.toggle_controls_dock,
+            "toggle_modified_panel": self.window.toggle_modified_panel,
             "reset_panel_layout": self.window.reset_panel_layout,
             "edit_toolbar": toolbar.open_toolbar_editor,
             "tab_favourites": lambda: right.show_tab_by_key("favourites"),

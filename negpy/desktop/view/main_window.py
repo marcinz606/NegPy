@@ -38,6 +38,7 @@ from negpy.desktop.view.sidebar.custom_routing_dialog import CustomRoutingDialog
 from negpy.desktop.view.sidebar.pick_better_window import PickBetterWindow
 from negpy.desktop.view.sidebar.right_panel import RightPanel
 from negpy.desktop.view.sidebar.files import FileBrowser, table_color
+from negpy.desktop.view.sidebar.modified_panel import ModifiedPanel
 from negpy.desktop.view.update_notice import UpdateNotice
 from negpy.desktop.view.styles.templates import choice_label, hint_label, labeled_action
 from negpy.desktop.view.styles.theme import THEME
@@ -356,9 +357,14 @@ class MainWindow(QMainWindow):
         column.addWidget(self.canvas.hud)
         column.addWidget(self.central_stack, 1)
         self.central_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.modified_panel = ModifiedPanel(self.controller, None, None)
+        self.modified_panel.hide()
+        self.modified_panel.setMinimumWidth(220)
         self.central_splitter.addWidget(self.reference_pane)
         self.central_splitter.addWidget(self.central_column)
+        self.central_splitter.setCollapsible(0, False)
         self.central_splitter.setCollapsible(1, False)
+        self.central_splitter.setCollapsible(2, False)
         # The Film Strip under the canvas, the toolbar at the window's bottom: the splitter sets the
         # strip's height, the toolbar's chevron collapses it.
         self.file_browser = FileBrowser(self.controller)
@@ -407,6 +413,9 @@ class MainWindow(QMainWindow):
         self.right_panel = RightPanel(self.controller, library_tree=self.file_browser.library_tree)
         # Back-compat alias: tutorial, keyboard shortcuts, and _sync_tool_buttons reach feature sidebars here.
         self.controls_panel = self.right_panel.controls_panel
+        self.modified_panel.controls = self.controls_panel
+        self.modified_panel.right_panel = self.right_panel
+        self.modified_panel._refresh_timer.start()
         geo = self.controls_panel.geometry_sidebar
         geo.rot_l_btn.clicked.connect(lambda: self.toolbar.rotate(1))
         geo.rot_r_btn.clicked.connect(lambda: self.toolbar.rotate(-1))
@@ -434,6 +443,10 @@ class MainWindow(QMainWindow):
             self.restoreState(QByteArray.fromBase64(saved_docks.encode("ascii")))
         # The visibility keys are what the toggles write, so they win over the dock snapshot.
         self.drawer.setVisible(repo.get_global_setting("panel_right_visible", True))
+        self.modified_panel.setVisible(bool(repo.get_global_setting("panel_modified_visible", False)))
+        saved_modified = repo.get_global_setting("modified_splitter_sizes")
+        if isinstance(saved_modified, list) and len(saved_modified) == 3:
+            self.central_splitter.setSizes([int(size) for size in saved_modified])
         saved_strip = repo.get_global_setting("film_strip_splitter_sizes")
         if isinstance(saved_strip, list) and len(saved_strip) == 2:
             self.strip_splitter.setSizes([int(s) for s in saved_strip])
@@ -713,6 +726,14 @@ class MainWindow(QMainWindow):
         self.drawer.setVisible(visible)
         self.controller.session.repo.save_global_setting("panel_right_visible", visible)
 
+    def toggle_modified_panel(self) -> None:
+        visible = not self.modified_panel.isVisible()
+        self.modified_panel.setVisible(visible)
+        if visible:
+            width = max(self.modified_panel.minimumWidth(), self.modified_panel.sizeHint().width())
+            self.central_splitter.setSizes([width, self.reference_pane.width(), self.central_splitter.width() - width])
+        self.controller.session.repo.save_global_setting("panel_modified_visible", visible)
+
     def toggle_side_panels(self) -> None:
         """Hide the controls panel and collapse the Film Strip together, or bring both back."""
         show = not (self.film_strip_expanded() or self.drawer.isVisible())
@@ -732,7 +753,8 @@ class MainWindow(QMainWindow):
         self.reference_pane.set_reference(image, os.path.basename(self.state.current_file_path))
         self.reference_pane.show()
         half = self.central_splitter.width() // 2
-        self.central_splitter.setSizes([half, self.central_splitter.width() - half])
+        left = self.modified_panel.width() if self.modified_panel.isVisible() else 0
+        self.central_splitter.setSizes([left, half, self.central_splitter.width() - half])
 
     def close_reference(self) -> None:
         self.reference_pane.hide()
@@ -858,6 +880,10 @@ class MainWindow(QMainWindow):
         # persist in the toggle methods instead and the saved state survives exit.
         self.toolbar.btn_toggle_strip.clicked.connect(self.toggle_film_strip)
         self.toolbar.btn_toggle_right.clicked.connect(self.toggle_controls_dock)
+        self.toolbar.btn_toggle_left.clicked.connect(self.toggle_modified_panel)
+        self.central_splitter.splitterMoved.connect(
+            lambda *_args: self.controller.session.repo.save_global_setting("modified_splitter_sizes", self.central_splitter.sizes())
+        )
         self.controller.image_updated.connect(self._on_image_updated)
         self.controller.preview_loaded.connect(self._refresh_image_info)
         self.controller.loading_started.connect(self._on_loading_started)
