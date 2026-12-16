@@ -1281,6 +1281,7 @@ pub fn scratch_slope_search(
         return None;
     }
     let img = Image {
+        first: 0,
         data: z,
         h,
         w,

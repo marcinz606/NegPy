@@ -31,6 +31,7 @@ pub mod morph;
 pub mod orient;
 pub mod phase;
 pub mod png;
+pub mod preview_planes;
 pub mod print_curve;
 pub mod process;
 pub mod register;
