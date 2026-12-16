@@ -1,16 +1,26 @@
 from dataclasses import replace
 from unittest.mock import MagicMock
 
+from PyQt6.QtCore import QObject, pyqtSignal
+
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.features.process.models import ProcessMode
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 
 
+class _AiSignals(QObject):
+    ai_panel_sync_requested = pyqtSignal()
+
+
 def _panel():
     controller = MagicMock()
     controller.refuse_crop_edit.return_value = False
     controller.crop_edits_blocked.return_value = False
+    controller.frame_ai_recognition.return_value = False
+    signals = _AiSignals()
+    controller.ai_panel_sync_requested = signals.ai_panel_sync_requested
+    controller._ai_signals = signals
     controller.state = AppState()
     controller.state.config = DEFAULT_WORKSPACE_CONFIG
     return controller, ControlsPanel(controller)
@@ -81,6 +91,57 @@ def test_ai_edits_light_their_own_section(qapp):
 
     assert panel.ai_section.modified_count == 4
     assert panel.process_section.modified_count == 0
+
+
+def test_ai_recognition_switch_counts_by_itself(qapp):
+    controller, panel = _panel()
+    controller.frame_ai_recognition.return_value = True
+    panel._sync_modified_dots()
+    assert panel.ai_section.modified_count == 1
+
+    controller.frame_ai_recognition.return_value = False
+    panel._sync_modified_dots()
+    assert panel.ai_section.modified_count == 0
+
+
+def test_ai_recognition_switch_adds_to_child_edits(qapp):
+    controller, panel = _panel()
+    cfg = controller.state.config
+    controller.state.config = replace(
+        cfg,
+        process=replace(
+            cfg.process,
+            ai_metering_expand=12.0,
+            ai_face_weight=70.0,
+        ),
+    )
+    controller.frame_ai_recognition.return_value = False
+    panel._sync_modified_dots()
+    assert panel.ai_section.modified_count == 2
+
+    controller.frame_ai_recognition.return_value = True
+    panel._sync_modified_dots()
+    assert panel.ai_section.modified_count == 3
+
+
+def test_ai_panel_sync_recomputes_the_switch_count(qapp):
+    controller, panel = _panel()
+    controller.frame_ai_recognition.return_value = True
+    controller._ai_signals.ai_panel_sync_requested.emit()
+    assert panel.ai_section.modified_count == 1
+
+    controller.frame_ai_recognition.return_value = False
+    controller._ai_signals.ai_panel_sync_requested.emit()
+    assert panel.ai_section.modified_count == 0
+
+
+def test_ai_card_reset_clears_the_recognition_switch(qapp):
+    controller, panel = _panel()
+    controller.frame_ai_recognition.return_value = True
+
+    panel.ai_section.reset_requested.emit()
+
+    controller.set_frame_ai_recognition.assert_called_once_with(False)
 
 
 def test_calibration_reset_button_restores_its_fields(qapp):

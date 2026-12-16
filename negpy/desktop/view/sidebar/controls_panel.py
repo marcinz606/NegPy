@@ -34,6 +34,7 @@ from negpy.desktop.settings_catalog import (
     GEOMETRY_FIELDS,
     PAPER_FIELDS,
     TONE_FIELDS,
+    ai_modified_count,
     frame_card_rows,
     roll_card_rows,
     unused_in_mode,
@@ -118,7 +119,6 @@ _METERING_FIELDS = (
     "black_point_trim_green",
     "black_point_trim_blue",
 )
-_AI_FIELDS = ("ai_metering_region", "ai_metering_expand", "ai_face_priority", "ai_face_weight")
 _BASELINE_FIELDS = (
     "use_luma_average",
     "use_color_average",
@@ -567,6 +567,7 @@ class ControlsPanel(QWidget):
         self._sync_debounce.setInterval(150)
         self._sync_debounce.timeout.connect(self._sync_all_sidebars)
         self.controller.config_updated.connect(self._sync_debounce.start)
+        self.controller.ai_panel_sync_requested.connect(self._sync_modified_dots)
         self.controller.tool_sync_requested.connect(self._sync_tool_buttons)
         # The histogram only changes on render completion, so refresh there, not on every resync.
         self.controller.image_updated.connect(self._update_histogram)
@@ -583,7 +584,7 @@ class ControlsPanel(QWidget):
         self.autocrop_section.reset_requested.connect(self._reset_crop_card)
         self.optics_section.reset_requested.connect(self._reset_optics)
         self.process_section.reset_requested.connect(lambda: self._reset_process_fields(_METERING_FIELDS, ("process",)))
-        self.ai_section.reset_requested.connect(lambda: self._reset_card_fields("ai"))
+        self.ai_section.reset_requested.connect(self._reset_ai_card)
         self.baseline_section.reset_requested.connect(lambda: self._reset_process_fields(_BASELINE_FIELDS, ("baseline",)))
         self.retouch_section.reset_requested.connect(lambda: self.controller.session.reset_section("retouch"))
         self.local_section.reset_requested.connect(lambda: self.controller.session.reset_section("local"))
@@ -1296,6 +1297,11 @@ class ControlsPanel(QWidget):
         default = getattr(_DEFAULT_CONFIG, section)
         self.controller.set_roll_default(card_key, **{f: getattr(default, f) for f in fields})
 
+    def _reset_ai_card(self) -> None:
+        self._reset_card_fields("ai")
+        if self.controller.frame_ai_recognition():
+            self.controller.set_frame_ai_recognition(False)
+
     def _reset_exposure_fields(self, fields) -> None:
         """Reset only the given ExposureConfig fields to defaults (scoped section reset).
         A reset means the value the frame's own defaulting rules would carry, not the
@@ -1392,7 +1398,7 @@ class ControlsPanel(QWidget):
         proc = cfg.process
         film_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _FILM_FIELDS)
         process_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _METERING_FIELDS if not f.endswith("_at"))
-        ai_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _AI_FIELDS)
+        ai_count = ai_modified_count(cfg, bool(self.controller.frame_ai_recognition()))
         demosaic_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _DEMOSAIC_FIELDS)
         sensor_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _SENSOR_FIELDS)
         fade_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _FADE_FIELDS)

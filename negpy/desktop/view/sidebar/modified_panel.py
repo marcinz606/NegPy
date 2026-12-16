@@ -60,6 +60,7 @@ class ModifiedPanel(BaseSidebar):
         self.controller.config_updated.connect(self._refresh_timer.start)
         self.controller.image_updated.connect(self._refresh_timer.start)
         self.controller.session.file_selected.connect(self._refresh_timer.start)
+        self.controller.ai_panel_sync_requested.connect(self._refresh_timer.start)
 
     def _rebuild(self) -> None:
         while self._layout.count():
@@ -69,7 +70,12 @@ class ModifiedPanel(BaseSidebar):
                 widget.deleteLater()
         self._widgets.clear()
 
-        entries = [(title, *entry) for title, rows in catalog_sections(self.state.config) for entry in rows if entry[2]]
+        entries = [
+            (title, *entry)
+            for title, rows in catalog_sections(self.state.config, bool(self.controller.frame_ai_recognition()))
+            for entry in rows
+            if entry[2]
+        ]
         sections: dict[str, list[QWidget]] = {}
         for title, row, value, _edited in entries:
             section_items = self._slider_widgets(row)

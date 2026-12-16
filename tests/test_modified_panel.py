@@ -17,7 +17,9 @@ from negpy.desktop.view.styles.theme import THEME
 
 @pytest.fixture(scope="module")
 def controls(qapp):
-    return ControlsPanel(FakeController(FakeRepo()))
+    controller = FakeController(FakeRepo())
+    controller.frame_ai_recognition.return_value = False
+    return ControlsPanel(controller)
 
 
 @pytest.fixture
@@ -70,6 +72,84 @@ def test_the_panel_is_empty_by_default(controls, right_panel, qapp):
     _wait(qapp, panel)
     assert panel.empty_hint.isVisible()
     assert all(panel._layout.itemAt(index).widget() is None for index in range(panel._layout.count()))
+
+
+def test_ai_recognition_enabled_shows_its_card_and_status(controls, right_panel, qapp):
+    original = CollapsibleSection("AI Recognition")
+    right_panel._sections.append(original)
+    controls.controller.frame_ai_recognition.return_value = True
+    panel = _panel(controls, right_panel)
+    panel.show()
+    _wait(qapp, panel)
+
+    cards = [
+        widget
+        for index in range(panel._layout.count())
+        if (widget := panel._layout.itemAt(index).widget()) is not None
+        and isinstance(widget, CollapsibleSection)
+        and widget.title_label.text().startswith("AI Recognition")
+    ]
+    assert [card.modified_count for card in cards] == [1]
+    buttons = [button for button in panel._body.findChildren(QPushButton) if button.text() == "AI Recognition: On"]
+    assert buttons
+    buttons[0].click()
+    assert right_panel.revealed == [original]
+
+    controls.controller.frame_ai_recognition.return_value = False
+    _wait(qapp, panel)
+    cards = [
+        widget
+        for index in range(panel._layout.count())
+        if (widget := panel._layout.itemAt(index).widget()) is not None
+        and isinstance(widget, CollapsibleSection)
+        and widget.title_label.text().startswith("AI Recognition")
+    ]
+    assert not cards
+    controls.controller.frame_ai_recognition.return_value = False
+
+
+def test_ai_recognition_status_stays_beside_modified_children(controls, right_panel, qapp):
+    original = CollapsibleSection("AI Recognition")
+    right_panel._sections.append(original)
+    previous = controls.controller.state.config
+    controls.controller.state.config = replace(
+        previous,
+        process=replace(previous.process, ai_face_priority=True),
+    )
+    controls.controller.frame_ai_recognition.return_value = True
+    try:
+        panel = _panel(controls, right_panel)
+        panel.show()
+        _wait(qapp, panel)
+
+        cards = [
+            widget
+            for index in range(panel._layout.count())
+            if (widget := panel._layout.itemAt(index).widget()) is not None
+            and isinstance(widget, CollapsibleSection)
+            and widget.title_label.text().startswith("AI Recognition")
+        ]
+        assert [card.modified_count for card in cards] == [2]
+        labels = [button.text() for button in cards[0].findChildren(QPushButton)]
+        assert "AI Recognition: On" in labels
+        assert "Face Priority: On" in labels
+
+        controls.controller.frame_ai_recognition.return_value = False
+        _wait(qapp, panel)
+        cards = [
+            widget
+            for index in range(panel._layout.count())
+            if (widget := panel._layout.itemAt(index).widget()) is not None
+            and isinstance(widget, CollapsibleSection)
+            and widget.title_label.text().startswith("AI Recognition")
+        ]
+        assert [card.modified_count for card in cards] == [1]
+        labels = [button.text() for button in cards[0].findChildren(QPushButton)]
+        assert "AI Recognition: On" not in labels
+        assert "Face Priority: On" in labels
+    finally:
+        controls.controller.state.config = previous
+        controls.controller.frame_ai_recognition.return_value = False
 
 
 def test_a_modified_slider_appears_and_drives_the_original(controls, right_panel, qapp):
