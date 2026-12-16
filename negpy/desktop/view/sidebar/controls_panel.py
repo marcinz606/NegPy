@@ -118,6 +118,7 @@ _METERING_FIELDS = (
     "black_point_trim_green",
     "black_point_trim_blue",
 )
+_AI_FIELDS = ("ai_metering_region", "ai_metering_expand", "ai_face_priority", "ai_face_weight")
 _BASELINE_FIELDS = (
     "use_luma_average",
     "use_color_average",
@@ -582,6 +583,7 @@ class ControlsPanel(QWidget):
         self.autocrop_section.reset_requested.connect(self._reset_crop_card)
         self.optics_section.reset_requested.connect(self._reset_optics)
         self.process_section.reset_requested.connect(lambda: self._reset_process_fields(_METERING_FIELDS, ("process",)))
+        self.ai_section.reset_requested.connect(lambda: self._reset_card_fields("ai"))
         self.baseline_section.reset_requested.connect(lambda: self._reset_process_fields(_BASELINE_FIELDS, ("baseline",)))
         self.retouch_section.reset_requested.connect(lambda: self.controller.session.reset_section("retouch"))
         self.local_section.reset_requested.connect(lambda: self.controller.session.reset_section("local"))
@@ -1135,6 +1137,7 @@ class ControlsPanel(QWidget):
             ("sensor", self.sensor_section),
             ("fade", self.fade_section),
             ("process", self.process_section),
+            ("ai", self.ai_section),
             ("baseline", self.baseline_section),
         )
 
@@ -1389,6 +1392,7 @@ class ControlsPanel(QWidget):
         proc = cfg.process
         film_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _FILM_FIELDS)
         process_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _METERING_FIELDS if not f.endswith("_at"))
+        ai_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _AI_FIELDS)
         demosaic_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _DEMOSAIC_FIELDS)
         sensor_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _SENSOR_FIELDS)
         fade_count = sum(getattr(proc, f) != getattr(_proc, f) for f in _FADE_FIELDS)
@@ -1455,6 +1459,7 @@ class ControlsPanel(QWidget):
         self.autocrop_section.set_modified(autocrop_count)
         self.optics_section.set_modified(lens_count + flatfield_count)
         self.process_section.set_modified(process_count)
+        self.ai_section.set_modified(ai_count)
         # The picked roll counts against Roll Analysis, the card it sits on.
         self.baseline_section.set_modified(
             sum(getattr(proc, f) != getattr(_proc, f) for f in _BASELINE_FIELDS) + (proc.roll_name is not None)

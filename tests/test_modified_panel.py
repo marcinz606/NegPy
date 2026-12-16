@@ -4,13 +4,15 @@ from unittest.mock import MagicMock
 
 import pytest
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QLabel, QPushButton, QSplitter, QWidget
+from PyQt6.QtWidgets import QPushButton, QSplitter, QWidget
 
 from conftest import FakeController, FakeRepo
 from negpy.desktop.view.main_window import MainWindow
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.desktop.view.sidebar.modified_panel import ModifiedPanel
+from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.styles.theme import THEME
 
 
 @pytest.fixture(scope="module")
@@ -67,7 +69,7 @@ def test_the_panel_is_empty_by_default(controls, right_panel, qapp):
     panel.show()
     _wait(qapp, panel)
     assert panel.empty_hint.isVisible()
-    assert not panel._layout.count()
+    assert all(panel._layout.itemAt(index).widget() is None for index in range(panel._layout.count()))
 
 
 def test_a_modified_slider_appears_and_drives_the_original(controls, right_panel, qapp):
@@ -80,6 +82,9 @@ def test_a_modified_slider_appears_and_drives_the_original(controls, right_panel
 
     mirrors = panel.findChildren(CompactSlider)
     assert [mirror.label.text() for mirror in mirrors] == ["Print Density"]
+    cards = [card for card in panel.findChildren(CollapsibleSection) if card.title_label.text().startswith("Tone")]
+    assert [card.modified_count for card in cards] == [1]
+    assert cards[0].content_area.isAncestorOf(mirrors[0])
     assert mirrors[0].value() == pytest.approx(1.4)
 
     committed = []
@@ -116,8 +121,7 @@ def test_paged_trim_sliders_show_non_current_pages(controls, right_panel, qapp):
 
 
 def test_a_non_slider_change_shows_and_jumps_to_its_card(controls, right_panel, qapp):
-    section = QWidget()
-    section.title_label = QLabel("Raw Decode")
+    section = CollapsibleSection("Raw Decode")
     right_panel._sections.append(section)
     controls.controller.state.config = replace(
         controls.controller.state.config,
@@ -141,7 +145,9 @@ def test_panel_visibility_is_persisted(qapp):
     for widget in (modified, reference, canvas):
         splitter.addWidget(widget)
     modified.hide()
-    modified.setMinimumWidth(220)
+    reference.hide()
+    modified.setMinimumWidth(ModifiedPanel.MIN_WIDTH)
+    modified.setMaximumWidth(ModifiedPanel.MAX_WIDTH)
     splitter.show()
     splitter.resize(900, 100)
     qapp.processEvents()
@@ -156,8 +162,129 @@ def test_panel_visibility_is_persisted(qapp):
 
     assert modified.isVisibleTo(splitter)
     assert splitter.sizes()[0] > 0
+    assert modified.maximumWidth() == ModifiedPanel.MAX_WIDTH
+    assert splitter.sizes()[0] == ModifiedPanel.DEFAULT_WIDTH
     stub.controller.session.repo.save_global_setting.assert_any_call("panel_modified_visible", True)
 
     MainWindow.toggle_modified_panel(stub)
     assert not modified.isVisibleTo(splitter)
     stub.controller.session.repo.save_global_setting.assert_any_call("panel_modified_visible", False)
+
+
+def test_a_card_reset_drives_the_original(controls, right_panel, qapp):
+    original = CollapsibleSection("Metering")
+    right_panel._sections.append(original)
+    controls.controller.state.config = replace(
+        controls.controller.state.config,
+        process=replace(controls.controller.state.config.process, luma_range_clip=20),
+    )
+    panel = _panel(controls, right_panel)
+    panel.show()
+    _wait(qapp, panel)
+
+    cards = [card for card in panel.findChildren(CollapsibleSection) if card.title_label.text().startswith("Metering")]
+    assert [card.modified_count for card in cards] == [1]
+    resets = []
+    original.reset_requested.connect(lambda: resets.append(True))
+    cards[0].reset_requested.emit()
+    assert resets == [True]
+
+
+def test_a_card_toggle_syncs_the_original(controls, right_panel, qapp):
+    original = CollapsibleSection("Metering", expanded=False)
+    right_panel._sections.append(original)
+    controls.controller.state.config = replace(
+        controls.controller.state.config,
+        process=replace(controls.controller.state.config.process, luma_range_clip=20),
+    )
+    panel = _panel(controls, right_panel)
+    panel.show()
+    _wait(qapp, panel)
+
+    cards = [card for card in panel.findChildren(CollapsibleSection) if card.title_label.text().startswith("Metering")]
+    cards[0].toggle_button.setChecked(True)
+    assert original.toggle_button.isChecked()
+
+
+def test_modified_cards_stack_compactly(controls, right_panel, qapp):
+    controls.controller.state.config = replace(
+        controls.controller.state.config,
+        exposure=replace(controls.controller.state.config.exposure, density=1.4),
+        process=replace(controls.controller.state.config.process, luma_range_clip=20),
+    )
+    panel = _panel(controls, right_panel)
+    panel.resize(280, 700)
+    panel.show()
+    _wait(qapp, panel)
+
+    cards = sorted(panel.findChildren(CollapsibleSection), key=lambda card: card.y())
+    card_indices = [panel._layout.indexOf(card) for card in cards]
+    assert len(card_indices) >= 2
+    assert panel._layout.spacing() == THEME.space_lg
+    assert all(panel._layout.stretch(index) == 0 for index in card_indices)
+    assert panel._layout.itemAt(panel._layout.count() - 1).spacerItem() is not None
+
+
+def test_ai_settings_show_on_their_card(controls, right_panel, qapp):
+    original = CollapsibleSection("AI Recognition")
+    right_panel._sections.append(original)
+    controls.controller.state.config = replace(
+        controls.controller.state.config,
+        process=replace(
+            controls.controller.state.config.process,
+            ai_metering_region=True,
+            ai_metering_expand=12.0,
+            ai_face_priority=True,
+            ai_face_weight=70.0,
+        ),
+    )
+    panel = _panel(controls, right_panel)
+    panel.show()
+    _wait(qapp, panel)
+
+    cards = [
+        widget
+        for index in range(panel._layout.count())
+        if (widget := panel._layout.itemAt(index).widget()) is not None
+        and isinstance(widget, CollapsibleSection)
+        and widget.title_label.text().startswith("AI Recognition")
+    ]
+    assert [card.modified_count for card in cards] == [4]
+    assert len(cards[0].findChildren(CompactSlider)) == 2
+
+    buttons = [button for button in panel._body.findChildren(QPushButton) if button.text().startswith("AI Metering Region")]
+    buttons[0].click()
+    assert right_panel.revealed == [original]
+
+    controls.controller.state.config = replace(
+        controls.controller.state.config,
+        process=replace(controls.controller.state.config.process, ai_metering_region=False),
+    )
+    _wait(qapp, panel)
+    cards = [
+        widget
+        for index in range(panel._layout.count())
+        if (widget := panel._layout.itemAt(index).widget()) is not None
+        and isinstance(widget, CollapsibleSection)
+        and widget.title_label.text().startswith("AI Recognition")
+    ]
+    assert [card.modified_count for card in cards] == [3]
+
+    controls.controller.state.config = replace(
+        controls.controller.state.config,
+        process=replace(
+            controls.controller.state.config.process,
+            ai_metering_expand=3.0,
+            ai_face_priority=False,
+            ai_face_weight=50.0,
+        ),
+    )
+    _wait(qapp, panel)
+    cards = [
+        widget
+        for index in range(panel._layout.count())
+        if (widget := panel._layout.itemAt(index).widget()) is not None
+        and isinstance(widget, CollapsibleSection)
+        and widget.title_label.text().startswith("AI Recognition")
+    ]
+    assert not cards

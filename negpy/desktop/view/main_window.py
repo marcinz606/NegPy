@@ -354,12 +354,12 @@ class MainWindow(QMainWindow):
         column = QVBoxLayout(self.central_column)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
-        column.addWidget(self.canvas.hud)
         column.addWidget(self.central_stack, 1)
         self.central_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.modified_panel = ModifiedPanel(self.controller, None, None, parent=self)
         self.modified_panel.hide()
-        self.modified_panel.setMinimumWidth(220)
+        self.modified_panel.setMinimumWidth(ModifiedPanel.MIN_WIDTH)
+        self.modified_panel.setMaximumWidth(ModifiedPanel.MAX_WIDTH)
         self.central_splitter.addWidget(self.modified_panel)
         self.central_splitter.addWidget(self.reference_pane)
         self.central_splitter.addWidget(self.central_column)
@@ -397,6 +397,7 @@ class MainWindow(QMainWindow):
         self.album_stack = QStackedWidget()
         self.album_stack.addWidget(self.album_page)
         self.album_stack.addWidget(self.strip_splitter)
+        self.central_layout.addWidget(self.canvas.hud)
         self.central_layout.addWidget(self.album_stack, stretch=1)
         self._strip_open_before_light_table = True
 
@@ -731,7 +732,7 @@ class MainWindow(QMainWindow):
         visible = not self.modified_panel.isVisible()
         self.modified_panel.setVisible(visible)
         if visible:
-            width = max(self.modified_panel.minimumWidth(), self.modified_panel.sizeHint().width())
+            width = max(self.modified_panel.minimumWidth(), min(ModifiedPanel.DEFAULT_WIDTH, self.modified_panel.maximumWidth()))
             self.central_splitter.setSizes([width, self.reference_pane.width(), self.central_splitter.width() - width])
         self.controller.session.repo.save_global_setting("panel_modified_visible", visible)
 

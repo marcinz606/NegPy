@@ -59,6 +59,30 @@ def test_calibration_fields_are_not_double_counted_in_process(qapp):
     assert panel.process_section.modified_count == 0
 
 
+def test_ai_edits_light_their_own_section(qapp):
+    """The AI card owns its four metering-window fields; they are not Metering edits."""
+    controller, panel = _panel()
+    panel._sync_modified_dots()
+    assert panel.ai_section.modified_count == 0
+    assert not panel.ai_section.reset_btn.isVisible()
+
+    cfg = controller.state.config
+    controller.state.config = replace(
+        cfg,
+        process=replace(
+            cfg.process,
+            ai_metering_region=True,
+            ai_metering_expand=12.0,
+            ai_face_priority=True,
+            ai_face_weight=70.0,
+        ),
+    )
+    panel._sync_modified_dots()
+
+    assert panel.ai_section.modified_count == 4
+    assert panel.process_section.modified_count == 0
+
+
 def test_calibration_reset_button_restores_its_fields(qapp):
     """The header's reset button was shown by the count above but never connected, so it
     was a control that did nothing."""

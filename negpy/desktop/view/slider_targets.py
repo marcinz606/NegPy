@@ -32,6 +32,8 @@ SLIDER_ATTRS: dict[str, str] = {
     "converge_v": "geometry_sidebar.converge_v_slider",
     "converge_h": "geometry_sidebar.converge_h_slider",
     "analysis_buffer": "process_sidebar.analysis_buffer_slider",
+    "ai_metering_expand": "ai_sidebar.expand_slider",
+    "ai_face_weight": "ai_sidebar.face_slider",
     "luma_range_clip": "process_sidebar.luma_range_clip_slider",
     "color_range_clip": "process_sidebar.color_range_clip_slider",
     "white_point": "process_sidebar.white_point_slider",

@@ -209,9 +209,7 @@ def window(tmp_path, monkeypatch):
     monkeypatch.setattr(
         GPUDevice,
         "get",
-        classmethod(
-            lambda cls: SimpleNamespace(is_available=False, is_integrated=False, device=None, adapter=None)
-        ),
+        classmethod(lambda cls: SimpleNamespace(is_available=False, is_integrated=False, device=None, adapter=None)),
     )
 
     repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
@@ -284,6 +282,17 @@ def test_the_canvas_carries_a_button_back_to_the_album_page(qapp, window):
     qapp.processEvents()
 
     assert window.album_stack.currentIndex() == 0
+
+
+def test_the_top_navigation_bar_spans_the_full_width(qapp, window):
+    """The album button and frame info stay above the left panel, canvas and right panel."""
+    window.show()
+    qapp.processEvents()
+    window._show_work_area()
+    qapp.processEvents()
+
+    assert window.canvas.hud.parent() is window.central_widget
+    assert window.canvas.hud.width() == window.central_widget.width()
 
 
 def test_the_panel_has_no_library_tab(qapp, window):
