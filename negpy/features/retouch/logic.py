@@ -1,5 +1,6 @@
 import hashlib
 import math
+from collections.abc import Iterable
 from typing import List, Optional, Tuple
 
 import negpy_core
@@ -692,13 +693,28 @@ def _pool_size(long_edge: int, target_long_edge: int) -> int:
 
 def preview_planes(rgb: np.ndarray, dims: Tuple[int, int]) -> Optional[Tuple[np.ndarray, np.ndarray]]:
     """``(resize_area(x, dims), downsample_ir(x, dims=dims))`` of ``x = uint16_to_float32(rgb)``,
-    the same arrays, without making ``x``. None for another kind of image or where
-    an axis grows: the caller then takes those steps."""
+    the same arrays, without making ``x``. None for another kind of image or where an axis grows:
+    the caller then takes those steps."""
     if rgb.dtype != np.uint16 or rgb.ndim != 3 or rgb.shape[2] != 3:
         return None
-    k = _pool_size(max(rgb.shape[:2]), max(dims))
-    blocks = k > 1 and rgb.size * 4 > _IR_DOWNSAMPLE_WORK_BYTES  # downsample_ir's float32 test
-    return negpy_core.preview_planes(np.ascontiguousarray(rgb), dims, k, blocks)
+    return preview_planes_of_rows([np.ascontiguousarray(rgb)], rgb.shape[:2], dims)
+
+
+def preview_planes_of_rows(
+    blocks: Iterable[np.ndarray], shape: Tuple[int, int], dims: Tuple[int, int]
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """``preview_planes`` of an image of ``shape`` from its rows: float32 blocks without NaN, in
+    order, or one whole uint16 image. Nothing is read from ``blocks`` when the result is None."""
+    h, w = shape
+    if not (0 < dims[0] <= w and 0 < dims[1] <= h):
+        return None
+    k = _pool_size(max(h, w), max(dims))
+    by_blocks = k > 1 and h * w * 3 * 4 > _IR_DOWNSAMPLE_WORK_BYTES  # downsample_ir's float32 test
+    planes = negpy_core.PreviewPlanes((w, h), dims, k, by_blocks)
+    for block in blocks:
+        planes.add(block)
+    area, low = planes.finish()
+    return area, low
 
 
 def downsample_ir(plane: np.ndarray, target_long_edge: int, dims: Optional[Tuple[int, int]] = None) -> np.ndarray:

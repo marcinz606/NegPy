@@ -1,7 +1,10 @@
-//! The two float32 planes a preview load makes from a uint16 RGB decode, in one pass over it:
+//! The two float32 planes a preview load makes from an RGB decode, in one pass over it:
 //! the area-averaged preview, and the min-pooled plane dust detection reads. Both equal the
 //! separate steps (`uint16_to_float32`, `morphology_ex`, `resize_area`, `area_rows`) to the bit,
-//! without the float32 copy of the full frame those need.
+//! without the float32 copy of the full frame those need. The frame can also come in blocks of
+//! float32 rows, as a lens correction makes them.
+
+use std::ops::Range;
 
 use multiversion::multiversion;
 use rayon::prelude::*;
@@ -25,96 +28,191 @@ enum Across {
     Whole(usize),
 }
 
-/// Fills `area` with `resize_area(float32(src))` and `low` with the same of `src` eroded by the
-/// `k` x `k` ellipse. `src` is `h` x `w` RGB; both outputs are `dh` x `dw` RGB. `blocks` gives
-/// `low` the passes of `_erode_resize_bounded`: each row across, then `resize::area_rows`.
-///
-/// None, with the outputs untouched, if an axis grows or is empty.
-pub fn preview_planes(
-    src: &[u16],
-    (h, w): (usize, usize),
-    (dh, dw): (usize, usize),
-    k: usize,
-    blocks: bool,
-    area: &mut [f32],
-    low: &mut [f32],
-) -> Option<()> {
-    if dh == 0 || dw == 0 || dh > h || dw > w {
-        return None;
-    }
-    let (len, out_len) = (w * 3, dw * 3);
-    assert!(src.len() == h * len && area.len() == dh * out_len && low.len() == area.len());
-    let taps = || Across::Taps(Taps::new(&resize::area_taps(w, dw), w));
-    let whole = (resize::whole_ratio(w, dw), resize::whole_ratio(h, dh));
-    let plain = || match whole {
-        (Some(sx), Some(sy)) => Shrink::Cells { sx, sy },
-        _ => Shrink::Rows {
-            down: resize::area_taps(h, dh),
-            across: taps(),
-        },
-    };
-    let area_shrink = plain();
-    let low_shrink = if blocks {
-        let scale = h as f64 / dh as f64;
-        Shrink::Rows {
-            down: (0..dh)
-                .map(|dy| resize::area_row_weights(dy, scale, h).collect())
-                .collect(),
-            across: whole.0.map_or_else(taps, Across::Whole),
-        }
-    } else {
-        plain()
-    };
-    let reach = (k / 2) as isize;
-    // The ellipse's cells as (row, column) offsets.
-    let cells: Vec<(isize, isize)> = morph::ellipse_kernel(k, k)
-        .iter()
-        .enumerate()
-        .filter(|&(_, &on)| on != 0)
-        .map(|(i, _)| ((i / k) as isize - reach, (i % k) as isize - reach))
-        .collect();
-    let row = |y: usize| &src[y * len..][..len];
-    let tall = |shrink: &Shrink| match shrink {
-        Shrink::Rows { .. } => 1,
-        Shrink::Cells { sy, .. } => *sy,
-    };
-    let rows_held = tall(&area_shrink).max(tall(&low_shrink));
+/// A source value: uint16 over 65535, or float32 without NaN.
+pub trait Sample: Copy + Send + Sync {
+    /// No value is above it.
+    const MAX: Self;
+    /// A row in float32.
+    fn to_float(src: &[Self], out: &mut [f32]);
+    /// `out[i] = min(out[i], src[i + shift])` where `src` has that value.
+    fn min_shifted(src: &[Self], shift: isize, out: &mut [Self]);
+}
 
-    // A block of output rows, so neighbours share the source row on their boundary.
-    let block = dh.div_ceil(4 * rayon::current_num_threads()).max(8);
-    area.par_chunks_mut(block * out_len)
-        .zip(low.par_chunks_mut(block * out_len))
-        .enumerate()
-        .for_each(|(b, (area, low))| {
-            // One value of padding lets `Taps::shrink` read four at a time.
-            let mut wide = vec![0f32; rows_held * len + 1];
-            let mut eroded = vec![0u16; len];
-            let mut last = [(); 2].map(|_| (usize::MAX, vec![0f32; out_len]));
-            let [last_area, last_low] = &mut last;
-            let rows = area
-                .chunks_exact_mut(out_len)
-                .zip(low.chunks_exact_mut(out_len));
-            for (i, (area, low)) in rows.enumerate() {
-                let dy = b * block + i;
-                area_shrink.row(dy, len, area, last_area, &mut wide, |y, out| {
-                    to_float(row(y), out);
-                });
-                low_shrink.row(dy, len, low, last_low, &mut wide, |y, out| {
-                    eroded.fill(u16::MAX);
-                    for &(dy, dx) in &cells {
-                        // Cells outside the image take no part.
-                        if let Some(y) = y.checked_add_signed(dy).filter(|&y| y < h) {
-                            min_shifted(row(y), dx * 3, &mut eroded);
-                        }
-                    }
-                    to_float(&eroded, out);
-                });
+impl Sample for u16 {
+    const MAX: u16 = u16::MAX;
+    fn to_float(src: &[u16], out: &mut [f32]) {
+        to_float(src, out);
+    }
+    fn min_shifted(src: &[u16], shift: isize, out: &mut [u16]) {
+        min_shifted(src, shift, out, u16::min);
+    }
+}
+
+impl Sample for f32 {
+    const MAX: f32 = f32::INFINITY;
+    fn to_float(src: &[f32], out: &mut [f32]) {
+        out.copy_from_slice(src);
+    }
+    fn min_shifted(src: &[f32], shift: isize, out: &mut [f32]) {
+        min_shifted(src, shift, out, |a, b| if b < a { b } else { a });
+    }
+}
+
+/// How an `h` x `w` RGB image becomes `dh` x `dw` planes.
+pub struct Plan {
+    size: (usize, usize),
+    /// (height, width) of the planes.
+    pub out: (usize, usize),
+    area: Shrink,
+    low: Shrink,
+    /// The ellipse's cells as (row, column) offsets, and the furthest row.
+    cells: Vec<(isize, isize)>,
+    reach: usize,
+}
+
+impl Plan {
+    /// For the `area` plane, `resize_area(float32(image))`, and `low`, the same of the image
+    /// eroded by the `k` x `k` ellipse. `blocks` gives `low` the passes of
+    /// `_erode_resize_bounded`: each row across, then `resize::area_rows`. None if an axis grows
+    /// or is empty.
+    pub fn new(
+        (h, w): (usize, usize),
+        (dh, dw): (usize, usize),
+        k: usize,
+        blocks: bool,
+    ) -> Option<Self> {
+        if dh == 0 || dw == 0 || dh > h || dw > w {
+            return None;
+        }
+        let taps = || Across::Taps(Taps::new(&resize::area_taps(w, dw), w));
+        let whole = (resize::whole_ratio(w, dw), resize::whole_ratio(h, dh));
+        let plain = || match whole {
+            (Some(sx), Some(sy)) => Shrink::Cells { sx, sy },
+            _ => Shrink::Rows {
+                down: resize::area_taps(h, dh),
+                across: taps(),
+            },
+        };
+        let low = if blocks {
+            let scale = h as f64 / dh as f64;
+            Shrink::Rows {
+                down: (0..dh)
+                    .map(|dy| resize::area_row_weights(dy, scale, h).collect())
+                    .collect(),
+                across: whole.0.map_or_else(taps, Across::Whole),
             }
-        });
-    Some(())
+        } else {
+            plain()
+        };
+        let reach = (k / 2) as isize;
+        let cells = morph::ellipse_kernel(k, k)
+            .iter()
+            .enumerate()
+            .filter(|&(_, &on)| on != 0)
+            .map(|(i, _)| ((i / k) as isize - reach, (i % k) as isize - reach))
+            .collect();
+        Some(Self {
+            size: (h, w),
+            out: (dh, dw),
+            area: plain(),
+            low,
+            cells,
+            reach: k / 2,
+        })
+    }
+
+    /// The image rows that output row `dy` reads.
+    pub fn reads(&self, dy: usize) -> Range<usize> {
+        let (a, l) = (self.area.reads(dy), self.low.reads(dy));
+        a.start.min(l.start.saturating_sub(self.reach))
+            ..a.end.max((l.end + self.reach).min(self.size.0))
+    }
+
+    /// Output rows from `top` on, as many as `area` and `low` hold, from the image rows in `src`,
+    /// two runs that follow on from each other. `first` is the first of them. They must hold all
+    /// the output reads.
+    pub fn rows<T: Sample>(
+        &self,
+        src: [&[T]; 2],
+        first: usize,
+        top: usize,
+        area: &mut [f32],
+        low: &mut [f32],
+    ) {
+        let ((h, w), (dh, dw)) = (self.size, self.out);
+        let (len, out_len) = (w * 3, dw * 3);
+        let rows = area.len() / out_len;
+        assert!(area.len() == rows * out_len && low.len() == area.len() && top + rows <= dh);
+        if rows == 0 {
+            return;
+        }
+        let next = first + src[0].len() / len;
+        let held = first..next + src[1].len() / len;
+        assert!(
+            held.start <= self.reads(top).start && held.end >= self.reads(top + rows - 1).end,
+            "source rows missing"
+        );
+        let row = |y: usize| match y.checked_sub(next) {
+            Some(y) => &src[1][y * len..][..len],
+            None => &src[0][(y - first) * len..][..len],
+        };
+        let rows_wide = self.area.tall().max(self.low.tall());
+
+        // A block of output rows, so neighbours share the source row on their boundary.
+        let block = rows.div_ceil(4 * rayon::current_num_threads()).max(8);
+        area.par_chunks_mut(block * out_len)
+            .zip(low.par_chunks_mut(block * out_len))
+            .enumerate()
+            .for_each(|(b, (area, low))| {
+                // One value of padding lets `shrink_row` read four at a time.
+                let mut wide = vec![0f32; rows_wide * len + 1];
+                let mut eroded = vec![T::MAX; len];
+                let mut last = [(); 2].map(|_| (usize::MAX, vec![0f32; out_len]));
+                let [last_area, last_low] = &mut last;
+                let rows = area
+                    .chunks_exact_mut(out_len)
+                    .zip(low.chunks_exact_mut(out_len));
+                for (i, (area, low)) in rows.enumerate() {
+                    let dy = top + b * block + i;
+                    self.area
+                        .row(dy, len, area, last_area, &mut wide, |y, out| {
+                            T::to_float(row(y), out);
+                        });
+                    self.low.row(dy, len, low, last_low, &mut wide, |y, out| {
+                        eroded.fill(T::MAX);
+                        for &(dy, dx) in &self.cells {
+                            // Cells outside the image take no part.
+                            if let Some(y) = y.checked_add_signed(dy).filter(|&y| y < h) {
+                                T::min_shifted(row(y), dx * 3, &mut eroded);
+                            }
+                        }
+                        T::to_float(&eroded, out);
+                    });
+                }
+            });
+    }
 }
 
 impl Shrink {
+    /// Source rows one output row holds at once.
+    fn tall(&self) -> usize {
+        match self {
+            Shrink::Rows { .. } => 1,
+            Shrink::Cells { sy, .. } => *sy,
+        }
+    }
+
+    /// The source rows of output row `dy`.
+    fn reads(&self, dy: usize) -> Range<usize> {
+        match self {
+            Shrink::Rows { down, .. } => {
+                let taps = &down[dy];
+                taps[0].0..taps[taps.len() - 1].0 + 1
+            }
+            Shrink::Cells { sy, .. } => dy * sy..(dy + 1) * sy,
+        }
+    }
+
     /// Output row `dy`, from the source rows `read` writes in float32 (`len` values each) into
     /// `wide`.
     fn row(
@@ -203,13 +301,13 @@ fn to_float(src: &[u16], out: &mut [f32]) {
     }
 }
 
-/// `out[i] = min(out[i], src[i + shift])` where `src` has that value.
+/// `Sample::min_shifted` by `min`.
 #[multiversion(targets(
     "x86_64+avx512f+avx512bw+avx512vl+avx512dq",
     "x86_64+avx2+fma",
     "aarch64+neon"
 ))]
-fn min_shifted(src: &[u16], shift: isize, out: &mut [u16]) {
+fn min_shifted<T: Copy>(src: &[T], shift: isize, out: &mut [T], min: impl Fn(T, T) -> T) {
     let n = shift.unsigned_abs().min(src.len());
     let (src, out) = if shift >= 0 {
         (&src[n..], out)
@@ -217,7 +315,7 @@ fn min_shifted(src: &[u16], shift: isize, out: &mut [u16]) {
         (src, &mut out[n..])
     };
     for (o, &v) in out.iter_mut().zip(src) {
-        *o = (*o).min(v);
+        *o = min(*o, v);
     }
 }
 
