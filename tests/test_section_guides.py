@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "negpy" / "desktop" / "view"
 
 # Keys built with an f-string (metadata cards), and the help buttons of the strip-preview and Contact Sheet dialogs and the Roll row.
+# "library" and "frames" are guide panels with no section header of their own: the tour's
+# Read More button opens them.
 DYNAMIC_KEYS = {
     "metadata_gear",
     "metadata_capture",
@@ -18,6 +20,7 @@ DYNAMIC_KEYS = {
     "metadata_preview",
     "scan_strip",
     "frames",
+    "library",
     "contact_sheet",
 }
 

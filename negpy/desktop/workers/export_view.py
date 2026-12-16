@@ -36,6 +36,8 @@ class ExportViewWorker(QObject):
                 gutter_thickness=float(info.get("gutter_thickness") or 0.0),
                 split_axis=str(info.get("split_axis") or "x"),
                 diptych=task.diptych,
+                ai_metering_mask=task.ai_metering_mask,
+                ai_face_mask=task.ai_face_mask,
             )
         except Exception:
             logger.exception("Export Size render failed for %s", info.get("path"))

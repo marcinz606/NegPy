@@ -231,6 +231,27 @@ class AppState:
     # file_hash -> L2-normalized embedding. Scoped to uploaded_files, like thumbnails.
     embeddings: Dict[str, Any] = field(default_factory=dict)
 
+    # AI Recognition. The switch asks for every frame the user opens, so it is off by
+    # default. The result belongs to the frame that was analyzed.
+    ai_recognition_enabled: bool = False
+    # Whether the outlines the analysis found are drawn on the canvas. The analysis
+    # still runs with them hidden, so showing them again costs no inference.
+    ai_outlines_visible: bool = True
+    ai_analysis_running: bool = False
+    ai_analysis: Optional[Any] = None
+    # Every frame's answer, file hash -> (the picture it was read from, the analysis). A frame
+    # opened later shows its own answer without a second inference.
+    ai_analyses: Dict[str, Any] = field(default_factory=dict)
+    # The metering region the AI analysis found, in the analyzed picture's pixels. The
+    # meters read it when the AI Metering Region switch is on.
+    ai_metering_mask: Optional[Any] = None
+    # The frame the metering region was found in. Two frames of one burst can have the
+    # same region, so the frame tells them apart.
+    ai_metering_mask_hash: Optional[str] = None
+    # The faces the AI analysis found, in the analyzed picture's pixels. They weigh in on
+    # the meters' reading when the Face Priority switch is on.
+    ai_face_mask: Optional[Any] = None
+
     # High Quality / Full Resoluiton Preview Toggle
     hq_preview: bool = False
 

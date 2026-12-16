@@ -890,6 +890,7 @@ class TestAppController(unittest.TestCase):
         self.controller.config_updated.connect(lambda: synced.append(self.controller.state.active_roll_id))
         with patch("negpy.desktop.controller.rolls") as mock_rolls:
             mock_rolls.create_virtual_roll.return_value = "new-roll"
+            mock_rolls.roll_ai_recognition.return_value = False
             roll_id = self.controller.create_roll_from_session("My Roll")
         self.assertEqual(roll_id, "new-roll")
         self.assertEqual(synced, ["new-roll"], "the cards resync to show the new roll")

@@ -13,6 +13,7 @@ from negpy.features.flatfield.logic import set_gain_provider
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.services.assets.migrations.bounds import migrate_stale_frame_bounds
 from negpy.services.assets.migrations.cast_removal import migrate_legacy_slide_cast_removal
+from negpy.services.assets.migrations.ai_recognition import migrate_ai_recognition_to_frames
 from negpy.services.assets.crosstalk import CrosstalkProfiles
 from negpy.services.assets.flatfield import FlatFieldProfiles
 from negpy.services.assets.migrations.flatfield import migrate_legacy_flatfield_profiles
@@ -322,6 +323,7 @@ def main() -> None:
         migrate_film_card_source_encoding(repo)
         migrate_stale_frame_bounds(repo)
         migrate_bw_source_color(repo)
+        migrate_ai_recognition_to_frames(repo)
 
         scale = float(repo.get_global_setting("ui_scale", 1.0) or 1.0)
         scale = max(0.8, min(1.2, scale))

@@ -242,6 +242,34 @@ class FilmEdge:
 
 
 @dataclass
+class Carton:
+    """A stock's 135 carton face, as the album picker draws it.
+
+    The colors are the carton's own printing, so they are data and not theme tokens.
+    A stock that names none takes the ones its film type prints.
+    """
+
+    face: str = ""
+    band: str = ""
+    brand: str = ""
+    model: str = ""
+
+    @classmethod
+    def from_dict(cls, data: Any) -> Optional["Carton"]:
+        if not isinstance(data, dict):
+            return None
+        return cls(
+            face=str(data.get("face") or ""),
+            band=str(data.get("band") or ""),
+            brand=str(data.get("brand") or ""),
+            model=str(data.get("model") or ""),
+        )
+
+    def to_dict(self) -> dict[str, str]:
+        return {"face": self.face, "band": self.band, "brand": self.brand, "model": self.model}
+
+
+@dataclass
 class FilmStock:
     id: str = field(default_factory=_new_id)
     manufacturer: str = ""
@@ -252,6 +280,7 @@ class FilmStock:
     color_type: FilmColorType = FilmColorType.COLOR_NEGATIVE
     notes: str = ""
     edge: Optional[FilmEdge] = None
+    carton: Optional[Carton] = None
     is_bundled: bool = False
 
     @property
@@ -279,6 +308,7 @@ class FilmStock:
             "colorType": self.color_type.to_storage(),
             "notes": self.notes or None,
             **({"edge": self.edge.to_dict()} if self.edge else {}),
+            **({"carton": self.carton.to_dict()} if self.carton else {}),
         }
 
     @classmethod
@@ -305,6 +335,7 @@ class FilmStock:
             color_type=ct,
             notes=str(data.get("notes") or ""),
             edge=FilmEdge.from_dict(data.get("edge")),
+            carton=Carton.from_dict(data.get("carton")),
         )
 
 

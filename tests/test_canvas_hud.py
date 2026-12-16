@@ -56,13 +56,26 @@ def test_a_message_timer_survives_a_collection_on_another_thread():
     assert run.returncode == 0, run.stderr
 
 
-def test_an_empty_strip_hides_so_the_canvas_keeps_its_height(qapp):
+def test_an_empty_strip_keeps_the_albums_button_visible(qapp):
     hud = _hud()
-    assert hud.isHidden()
+    assert hud.albums_button.isVisibleTo(hud)
+    assert not hud.isHidden()
     hud.update_info("roll.nef", "C-41")
     assert not hud.isHidden()
     hud.update_info("", "")
-    assert hud.isHidden()
+    assert hud.albums_button.isVisibleTo(hud)
+
+
+def test_the_albums_button_stays_visible_when_frame_info_is_off(qapp):
+    hud = _hud()
+    hud.update_info("", "")
+    assert not hud.isHidden()
+
+    requested = []
+    hud.albums_requested.connect(lambda: requested.append(True))
+    hud.albums_button.click()
+
+    assert requested == [True]
 
 
 def test_update_info_fills_both_sides(qapp):
@@ -108,7 +121,7 @@ def test_an_expired_message_hides_an_otherwise_empty_strip(qapp):
     hud.showMessage("Settings copied")
     hud._message_timer.timeout.emit()
     assert hud.message.isHidden()
-    assert hud.isHidden()
+    assert hud.albums_button.isVisibleTo(hud)
 
 
 def test_set_progress_show_hide(qapp):
@@ -156,12 +169,13 @@ def test_zoom_note_survives_a_metadata_refresh(qapp):
     assert hud.lbl_right.text() == "C-41 · preview res · HQ off"
 
 
-def test_zoom_note_alone_shows_the_strip(qapp):
+def test_zoom_note_alone_shows_the_zoom_readout(qapp):
     hud = _hud()
     hud.set_zoom_note("preview res · HQ off")
     assert not hud.isHidden()
+    assert hud.lbl_right.text() == "preview res · HQ off"
     hud.set_zoom_note("")
-    assert hud.isHidden()
+    assert hud.lbl_right.text() == ""
 
 
 def test_show_message_kind_colours_the_message(qapp):

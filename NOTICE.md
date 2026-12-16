@@ -106,3 +106,13 @@ detector and descriptor (sift.dispatch.cpp, sift.simd.hpp), its RANSAC
 similarity estimate and Levenberg-Marquardt refinement (ptsetreg.cpp,
 levmarq.cpp). OpenCV, Apache License 2.0. SIFT is by David G. Lowe; its patent
 expired in March 2020.
+
+negpy_core/src/ai/ runs ONNX Runtime through the `ort` crate (MIT OR Apache-2.0),
+ort-sys (MIT OR Apache-2.0) and its transitive dependencies the `libloading`,
+`smallvec`, `tracing`, `tracing-core` and `pin-project-lite` crates (MIT OR
+Apache-2.0). The runtime library itself comes from the `onnxruntime` Python
+wheel (MIT), which the app ships and the Rust core loads by path.
+
+negpy/models/yolo11s-seg.onnx is exported from the Ultralytics YOLO11 instance
+segmentation model. Ultralytics, AGPL-3.0. https://github.com/ultralytics/ultralytics
+The exported file keeps the Ultralytics metadata, so its terms travel with it.

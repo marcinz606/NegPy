@@ -52,6 +52,20 @@ from negpy.services.rendering.base_read import base_log_for
 logger = get_logger(__name__)
 
 
+def _ai_mask_key(context: PipelineContext) -> str:
+    """The AI metering region's identity, for the cache key of the measurement it takes part in."""
+    from negpy.services.ai.metering import mask_fingerprint
+
+    return mask_fingerprint(context.metrics.get("ai_metering_mask"))
+
+
+def _ai_face_key(context: PipelineContext) -> str:
+    """The faces' identity, for the cache key of the measurement they take part in."""
+    from negpy.services.ai.metering import mask_fingerprint
+
+    return mask_fingerprint(context.metrics.get("ai_face_mask"))
+
+
 def base_processor(settings: WorkspaceConfig) -> Any:
     """The base stage's normalization: the negative's measured stretch, or a slide's fixed window."""
     if render_path(settings.process) is RenderPath.PRINT:
@@ -63,7 +77,10 @@ def exposure_processor(settings: WorkspaceConfig, white_space: str = "") -> Any:
     """The exposure stage's curve: the print or a slide's transfer, or the Flat master on either base."""
     if settings.exposure.render_intent == RenderIntent.FLAT or render_path(settings.process) is RenderPath.PRINT:
         return PhotometricProcessor(
-            printed_exposure(settings.process, settings.exposure), settings.local, collapse_weights(settings.process, settings.exposure)
+            printed_exposure(settings.process, settings.exposure),
+            settings.local,
+            collapse_weights(settings.process, settings.exposure),
+            settings.process,
         )
     return TransferProcessor(
         slide_exposure(settings.process, settings.exposure),
@@ -223,6 +240,20 @@ class DarkroomEngine:
             settings.process.analysis_buffer,
             settings.process.analysis_rect,
             settings.process.meter_rect,
+            # The recognition changes what the meters read.
+            settings.process.auto_metering,
+            settings.process.auto_film_base_dmin,
+            settings.process.meter_inset_percent,
+            settings.process.base_inset_px,
+            # The AI region changes what the meters read, so a measurement taken with
+            # one region must not be handed to a render that reads another.
+            settings.process.ai_metering_region,
+            settings.process.ai_metering_expand,
+            _ai_mask_key(context),
+            # The faces change what the meters read too.
+            settings.process.ai_face_priority,
+            settings.process.ai_face_weight,
+            _ai_face_key(context),
             settings.process.luma_range_clip,
             settings.process.color_range_clip,
             settings.process.use_luma_average,

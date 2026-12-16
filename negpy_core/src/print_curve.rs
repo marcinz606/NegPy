@@ -106,6 +106,10 @@ pub struct PrintCurve<'a> {
     pub diffusion: Option<Diffusion<'a>>,
     pub lut: Option<Lut<'a>>,
     pub bpc: bool,
+    /// The film's base transmittance to remove, per channel. The print maps this
+    /// transmittance to black, so the base prints as the paper's black. None leaves the
+    /// paper's own black alone.
+    pub black_base: Option<[f64; 3]>,
     pub black_hold: f64,
 }
 
@@ -464,15 +468,24 @@ fn run(
                 if p.bpc {
                     t = (t - l.black) / (1.0 - l.black);
                 }
+                if let Some(bb) = &p.black_base {
+                    t = (t - bb[c]) / (1.0 - bb[c]);
+                }
                 t.clamp(0.0, 1.0) as f32
             });
         }
     } else {
         for c in 0..3 {
             let (black, bpc) = (b.bpc_black, p.bpc);
+            let black_base = p.black_base.map(|bb| bb[c]);
             for i in 0..n {
                 let t = exp10_f64(-dens[c][i]);
                 let t = if bpc { (t - black) / (1.0 - black) } else { t };
+                let t = if let Some(bb) = black_base {
+                    (t - bb) / (1.0 - bb)
+                } else {
+                    t
+                };
                 out[i][c] = t.clamp(0.0, 1.0) as f32;
             }
         }

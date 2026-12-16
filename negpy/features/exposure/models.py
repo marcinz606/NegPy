@@ -34,6 +34,26 @@ class BwFilter(StrEnum):
         return cls.NONE
 
 
+class BlackCompensation(StrEnum):
+    """How much of the film base's residual transmittance the print removes.
+
+    The paper's own black is one end of the print's range; the film's base is the other. A
+    negative's base prints as a light gray unless the print removes the base's residual
+    transmittance, so the picture's shadows never reach the paper's black.
+    """
+
+    OFF = "off"
+    FILM_BASE = "film_base"
+    """Remove the measured film base's transmittance, so the base prints as the paper's black."""
+
+    WINDOW_THIN_END = "window_thin_end"
+    """Remove the window's thinnest transmittance, so nothing in the window prints below black."""
+
+    @classmethod
+    def _missing_(cls, value: object) -> "BlackCompensation":
+        return cls.OFF
+
+
 @dataclass(frozen=True)
 class ExposureConfig:
     """
@@ -91,6 +111,8 @@ class ExposureConfig:
     # On shows the paper's natural Dmax as a lifted black. Consumed inverted as
     # bpc (= not paper_black), so the default keeps black point compensation on.
     paper_black: bool = False
+    # How much of the film base's residual transmittance the print removes.
+    black_compensation: BlackCompensation = BlackCompensation.OFF
     # Additive trim on the paper's variable midtone gamma (tanh S-curve).
     midtone_gamma: float = 0.0
     # Per-layer Snap trims on top of the global midtone gamma (midtone crossover).
@@ -127,6 +149,7 @@ class ExposureConfig:
         if isinstance(self.cast_removal_strength, bool):
             object.__setattr__(self, "cast_removal_strength", 1.0 if self.cast_removal_strength else 0.0)
         object.__setattr__(self, "bw_filter", BwFilter(self.bw_filter))
+        object.__setattr__(self, "black_compensation", BlackCompensation(self.black_compensation))
 
 
 EXPOSURE_CONSTANTS: Dict[str, Any] = {

@@ -1171,6 +1171,7 @@ def rotate_geometry_and_analysis(
     returns the two WorkspaceConfig fields separately, not the config itself: a
     WorkspaceConfig import here would be the only one under features/, and the
     reverse import already runs domain.models -> geometry.models.
+
     """
     pipeline_direction = -direction if geo.flip_horizontal != geo.flip_vertical else direction
     new_geo = replace(geo, rotation=(geo.rotation + pipeline_direction) % 4)
@@ -1217,6 +1218,7 @@ def flip_geometry_and_analysis(
     transformed-space like the crop rect toggle_flip already mirrors, so it keeps
     reading the same picture content. See rotate_geometry_and_analysis for why
     this takes the two fields separately rather than a WorkspaceConfig.
+
     """
     new_geo = toggle_flip(geo, horizontal)
     new_rect = mirror_normalized_rect(analysis_rect, horizontal) if analysis_rect is not None else None

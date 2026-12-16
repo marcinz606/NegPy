@@ -94,7 +94,9 @@ def test_the_overlay_is_wanted_only_while_the_card_is_out_of_view(qapp) -> None:
     panel.analysis_section.set_expanded(False)
     assert panel.analysis_overlay_wanted()
     panel.analysis_section.set_expanded(True)
-    panel._switch_group(panel._group_keys.index("library"))
+    # A group without the Analysis card (the card shows on the Roll and Frame groups only),
+    # so the overlay has the canvas to itself.
+    panel._switch_group(panel._group_keys.index("metadata"))
     assert panel.analysis_overlay_wanted()
 
 

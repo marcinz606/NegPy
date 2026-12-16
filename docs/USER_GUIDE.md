@@ -26,9 +26,11 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### Screen layout
 
+*   **Albums** (start screen): one card per roll, with the first frames, the film and the camera. Double-click a card to open that roll in the Light Table. The **⋯** button on a card opens its actions: **Edit Album…** changes the album's name, film, camera, lens and capture date, and **Delete…** forgets the album. **New Album** starts one from a folder of scans or from files you pick; the search box narrows the list. The **Film and Scanning** card of the new album sets the film type, the rig and the light, so every frame of that album starts from them. That album then keeps its own rig, and the Setup card shows it while the album is open. The **AI Recognition** switch in the new album's card gives every frame of that album the answer on or off, and the **AI Metering Region** switch lets its frames measure around the subject the computer found. The **Black Compensation** switch prints the film base as the paper's black on every frame of that album. It is on in a new album. The **Albums** button at the bar's right end brings this page back.
 *   **Canvas** (center): the picture. Scroll or pinch to zoom, drag to pan, and double-click to switch between fit and 100%. Right-click for view options, copy and paste of settings, resets and **Unload**.
 *   **Film Strip** (under the canvas): the open frames in one row. Drag its top edge to resize it; `Ctrl+[` folds it away.
 *   **Toolbar** (bottom): **Photo** holds navigation, zoom, rotate, **Tools** (crop, pickers, masks, retouching), undo, the **Print** menu (Before / After and the peeks), **Roll Average**, **Export** and **Overlays**. **Export** does what the Export panel's button does, and its chevron picks the frames. **Roll** holds the Film Strip's import, filter, sort and roll actions. The **⋯** menu holds every action, **Preferences…** included.
+*   **Modified** (left): shows only the settings this frame changed. Drag its edge to resize, and edit from the same mirror controls.
 *   **Controls** (right): the tabs **Library**, **Roll**, **Frame**, **Metadata**, **Export** and **Scan**. Only Roll and Frame change the picture. Drag the panel by its top edge to float it.
 *   **Frame Info** (`I`): the strip above the canvas. It shows the file name, film and size on the left, the print recipe on the right, and messages in the middle. A running job fills the bar along its bottom edge, one segment per frame for a short batch; **Abort** stops it.
 
@@ -36,7 +38,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### The workflow
 
-1.  On the **Library** tab, import a folder as a roll and open it.
+1.  On the **Albums** page, click **New Album** and pick a folder of scans, or on the **Library** tab import a folder as a roll and open it.
 2.  On the **Roll** tab, check **Setup** (film type and scanner).
 3.  On **Frame › Geometry**, crop and straighten. Then run **Roll Analysis** on the Roll tab, so the frames match.
 4.  On the other **Frame** tabs, set brightness, contrast and color (**Exposure**), the look (**Look**), and remove dust (**Finish**).
@@ -148,14 +150,12 @@ For such a frame, the Export tab hides the settings that the command set and lis
 
 The **Library** tab (`Ctrl+L`) lists your **rolls**. A roll is a named group of frames, usually one film: a **folder roll** or a **virtual roll**. Importing records the folder; NegPy never moves, renames or deletes your files.
 
-*   **+**: **Import Folder as a Roll…** makes one roll of a folder and opens it. **Import Subfolders as Rolls…** makes a roll of each subfolder that holds images. Dropping folders on the Library imports them too.
+*   **+**: **Import Folder as a Roll…** makes one roll of a folder and opens it. **Import Subfolders as Rolls…** makes a roll of each subfolder that holds images. Dropped folders import too.
 *   **Double-click** a roll (or press Enter) to open it.
-*   **⋮** or right-click a roll: **Open**, **Unload All…** (the open roll), **Roll Analysis**, **Rename…**, **Locate Folder…**, **Remove Missing Frames…**, **Save to Folder Roll**, **Restore Removed Frames…**, **Reset Roll…** (with its frames) and **Delete…**. Restore Removed Frames brings back frames that Remove from Roll took out. Delete keeps the files and shared edits and forgets the rest; Refresh does not add a deleted folder roll again.
+*   **⋮** or right-click a roll: **Open**, **Unload All…** (the open roll), **Roll Analysis**, **Edit Album…**, **Rename…**, **Locate Folder…**, **Remove Missing Frames…**, **Save to Folder Roll**, **Restore Removed Frames…**, **Reset Roll…** (with its frames) and **Delete…**. **Edit Album…** changes the album's name, film, camera, lens and capture date. Delete keeps the files and shared edits and forgets the rest; Refresh does not add a deleted folder roll again.
 *   **Filter rolls…** and **Sort** help you find a roll. **⋮ → Refresh** finds new subfolders and recounts the frames. **⋮ → Discovery Filters…** lists folder names to skip (`export` at first). A filter hides a roll it skips, with its settings kept.
 
-A roll whose folder or frames moved outside NegPy shows **folder missing** or **files missing**. **Locate Folder…** finds the new folder. A folder name that matches your gear ("penf" for "Pen F") opens Roll Settings filled in.
-
-A folder roll holds only the files in its folder. A file you add from another folder stays for this session only.
+A roll whose folder or frames moved outside NegPy shows **folder missing** or **files missing**. **Locate Folder…** finds the new folder. A folder name that matches your gear ("penf" for "Pen F") opens Roll Settings filled in. A folder roll holds only the files in its folder.
 
 To save the frames in the Film Strip as a roll, use the Film Strip. **Save to Folder Roll** makes frames that all come from one folder that folder's roll; its other files show as removed. **Save as Virtual Roll…** keeps exactly these frames, from any folders. Save to Folder Roll also turns a virtual roll of one folder into that folder's roll. The new roll starts with the open roll's settings, card locks and the edits made only in that roll. A frame has one edit in every roll that holds it; right-click → **Edit Independently in This Roll** gives it its own edit in one roll.
 
@@ -327,8 +327,30 @@ How light or dark the print is, and how much contrast it has.
 
 **White Point** and **Black Point** are on the Roll tab's **Metering** card ([§10.3](#103-metering-negative--positive)).
 
+<!-- panel:ai -->
+### 5.3 AI Recognition: what is in the frame
+
+The computer looks at the frame and says what it finds.
+
+*   **AI Recognition**: recognizes the frame on the canvas now. The switch belongs to this frame.
+*   **Show or hide the outlines** (the eye): shows or hides the outlines on the canvas. The analysis keeps its answer.
+*   **Auto Upright**: turns the frame the way the AI found it. Click it once and the frame stands upright; click it again and it goes back to where it was.
+*   **Subject**: the object the analysis found, with its outline drawn on the canvas. People come first. Without a person, the computer picks the largest, clearest object near the center. Sky, ground and water never count.
+*   **Face**: each face the analysis found, with a box on the canvas. The number is how sure the model is.
+*   **Scene**: the kind of picture, such as Landscape, Portrait or Street. The analysis needs the CLIP model, which Preferences downloads.
+*   **AI Metering Region**: measures the area around the subject instead of the whole picture. It never reaches past the region you drew by hand or the recognized metering window.
+*   **Metering Region Spread** (fold): how far the region reaches out from the subject, as a share of the short edge. At 0 it holds the subject alone.
+*   **Face Priority**: lets the faces weigh in on the reading. The faces outrank the AI Metering Region. A region you drew by hand still wins.
+*   **Face Weight**: the share of the reading the faces hold; the region keeps the rest. At 100 the frame prints as it does with the region drawn on the face by hand.
+
+The analysis reports what it finds. It changes the print only when the AI Metering Region is on.
+
+The metering region is drawn on the canvas with a dashed line.
+
+Each frame keeps its own switch, and the album's **AI Recognition** switch works on all of them at once. An album made with it on gives every frame the answer on, so it reads them all in the background. An album made with it off gives every frame the answer off. One frame alone leaves the others alone.
+
 <!-- panel:paper -->
-### 5.3 Paper Response: the paper
+### 5.4 Paper Response: the paper
 
 The paper the picture prints on, and how it turns light into tones from black to white.
 
@@ -337,6 +359,7 @@ The paper the picture prints on, and how it turns light into tones from black to
 *   **Dye Separation**: color strength in the print. 1 is unchanged. **Separation Damping** puts more of the change on dull colors and less on strong ones. **Chroma** on the Look tab changes all colors evenly instead.
 *   **Paper White**: shows the white of real paper, a little darker than pure white.
 *   **Paper Black**: shows the black of real paper, a little lighter than pure black.
+*   **Black Compensation**: how much of the film base the print removes. **Off** keeps the base's gray. **By Film Base** prints the base as the paper's black, and needs a measured film base. **By Window Thin End** prints the thinnest tone in the window as the paper's black. The album's own switch sets this on every frame of the album, and a new album starts with it on.
 *   **Curve Shape** (fold):
     *   **Snap**: midtone contrast. Black and white do not move.
     *   **Toe**: shapes how the shadows reach black. Positive makes the change softer and opens the shadows, negative makes it harder. Black does not move.
@@ -344,7 +367,7 @@ The paper the picture prints on, and how it turns light into tones from black to
 *   **Global / R / G / B**: R, G or B applies the curve controls to one color layer.
 
 <!-- panel:local -->
-### 5.4 Dodge & Burn: lighten or darken areas
+### 5.5 Dodge & Burn: lighten or darken areas
 
 Draw a shape, then make only that area lighter (dodge) or darker (burn). A slide does not use this card, but its masks stay.
 
@@ -500,18 +523,18 @@ These cards hold what the frames of a roll share: the film, how it was scanned a
 <!-- panel:film -->
 ### 10.1 Setup
 
-What the film is and how you scanned it. These choices decide which cards and controls show.
+What the film is and how you scanned it. These choices decide which cards show.
 
 *   **Color / B&W / Slide**: color negative (C-41), a black-and-white print, or slide (E-6 and similar). B&W prints any negative in black and white. On a color negative, the Filtration card then gives a contrast Filter.
-*   **Positive** (Slide only): for a file that is already a positive, such as a scanned print or another app's export. NegPy then skips inversion and metering. A Slide that is not a camera RAW, such as a TIFF, JPEG, JXL, scanner DNG or Pakon, Noritsu, Coolscan or Flextight scan, starts Positive. Turn it off to give a faded scan the slide tone curve.
+*   **Positive** (Slide only): for a file that is already a positive, such as a scanned print or another app's export. NegPy then skips inversion and metering. A Slide that is not a camera RAW, such as a TIFF, JPEG, scanner DNG or a Pakon, Noritsu, Coolscan or Flextight scan, starts Positive. Turn it off to give a faded scan the slide tone curve.
 *   **B&W Slide** (Slide only): renders the slide in black and white, for B&W reversal film such as Scala. A color slide then gets the Filter.
-*   **Encoding** (Positive TIFF): how the samples encode light. **Auto** reads the file's ICC profile, else takes linear above 8 bits and sRGB at 8 bits. **Linear** is a scanner's linear output, such as Nikon Scan with color management off. **2.2** is a 2.2 gamma in Adobe RGB primaries. Pick Linear or 2.2 to match the scanner software.
-*   **Camera / Film Scanner**: what you scanned with. NegPy reads it from each file (a camera RAW is a camera) until you pick one. Your pick holds for every frame and sets the Scan tab's scanner.
+*   **Encoding** (Positive TIFF): how the samples encode light. **Auto** reads the file's ICC profile, else takes linear above 8 bits and sRGB at 8 bits. **Linear** is a scanner's linear output, such as Nikon Scan with color management off. **2.2** is a 2.2 gamma in Adobe RGB primaries. Pick Linear or 2.2 to match your scanner.
+*   **Camera / Film Scanner**: what you scanned with. NegPy reads it from each file (a camera RAW is a camera) until you pick one. Your pick holds for every frame.
 *   **White Light / Narrowband Light** (not for a B&W negative): the light behind the negative. White light is a lightbox or LED panel. Narrowband is a light with pure red, green and blue, such as a Scanlight.
 
 The scanning choices are one setting for the whole app. The list under them shows what NegPy read from the file and which print stock is used.
 
-A camera shows the Raw Decode and Optics cards. A camera with narrowband light also shows Trichrome and Calibration. A change updates every open frame (Ctrl+Z undoes it per frame), but a print stock you picked yourself stays. A camera Scan sets the decode and the print stock for each frame from its own light.
+A camera shows the Raw Decode and Optics cards. A camera with narrowband light also shows Trichrome and Calibration. A change updates every open frame (Ctrl+Z undoes it per frame), but a print stock you picked yourself stays. A camera Scan sets the decode and the print stock per frame from its own light.
 
 <!-- panel:baseline -->
 ### 10.2 Roll Analysis
@@ -531,17 +554,17 @@ Measures the whole roll once and shares the result, so the frames of one film pr
 
 To turn a negative into a positive, NegPy measures its darkest and brightest parts (the black and white points) and the color of the film. These controls set what it measures.
 
-*   **Measure Alone**: takes this frame, or each selected frame, off the roll or scene average and measures it on its own, from its current crop.
-*   **Draw Region**: draw an area, and NegPy measures only that area. Double-click inside or press `Enter` to confirm, and `Esc` puts back the region you had before. **×** clears it.
+*   **Measure Alone**: takes this frame, or each selected frame, off the roll or scene average and measures it on its own.
+*   **Draw Region**: draw an area, and NegPy measures only that area. Double-click inside or press `Enter` to confirm, and `Esc` puts back the region you had before. **×** clears it. The **wand** beside it measures the recognized picture area instead, and its **Metering Inset** (fold) moves that area inward. Your region wins; when recognition fails, it is measured.
 *   **Analysis Buffer**: ignores a border around the frame when measuring, so film edges and holders do not count.
 *   **Clipping**: how much of the print is pure black or pure white.
 *   **Lock Bounds**: keeps this frame's black and white points, even when the crop or Roll Analysis changes.
 *   **Luma Range Clip** (fold): how tightly black and white are set. Positive gives more contrast, for dense or foggy negatives. Negative keeps more shadow and highlight detail.
 *   **Color Clip** (fold): how tightly the color balance is set.
-*   **Dmin** / **Dmax** (Pick by Hand fold): for a frame that NegPy measures badly. Click **Dmin**, then the film base or the deepest shadow, to set the black point. Click **Dmax**, then the brightest highlight, to set the white point. Each **×** clears its own point. Both are off while the frame prints on the roll average.
+*   **Dmin** / **Dmax** (Pick by Hand fold): click **Dmin**, then the film base, to set the black point. Click **Dmax**, then the brightest highlight, to set the white point. Each **×** clears its point. The **wand** beside **Dmin** sets the black point from the recognized film base, and its **Film Base Inset** (fold) keeps the reading away from the edge. Your point wins; when recognition fails, it is used.
 *   **White Point** / **Black Point** (fold): move the measured white and black points. A positive white point brightens the print; a positive black point lifts the blacks. **R / G / B** moves one color only.
 
-A **slide** needs no inversion: the tone controls shape the picture directly. Auto Density and Auto Grade start off; turn them on for a faded slide. On a slide, Draw Region sets the area that Estimate, Remove Stain, Cast Removal, Auto Density and Auto Grade measure. Draw it before you click Estimate. In Lightroom terms, Exposure is Print Density (lower is brighter), Contrast is ISO-R Grade, and Shadows and Highlights are Shadows and Highlights Density.
+A **slide** needs no inversion: the tone controls shape the picture directly. Auto Density and Auto Grade start off; turn them on for a faded slide. On a slide, Draw Region sets the area that Estimate, Remove Stain, Cast Removal, Auto Density and Auto Grade measure. Draw it before you click Estimate.
 
 <!-- panel:fade -->
 ### 10.4 Fade Restoration: faded slides

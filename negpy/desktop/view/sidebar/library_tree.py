@@ -260,6 +260,7 @@ class LibraryTree(QWidget):
 
     rolls_changed = pyqtSignal()  # a roll was imported, renamed or deleted
     folder_roll_created = pyqtSignal(str)  # a folder was recognized as a roll for the first time
+    roll_edit_requested = pyqtSignal(str)  # the user asked to edit a roll's name and gear
 
     def __init__(self, controller):
         super().__init__()
@@ -924,56 +925,73 @@ class LibraryTree(QWidget):
             if len(selection) > 1 and roll_id in dict(selection):
                 menu.addAction(tr("Delete {value} Rolls…", value=len(selection))).triggered.connect(lambda: self._delete_rolls(selection))
             else:
-                name = item.data(0, _NAME_ROLE)
-                menu.addAction(tr("Open")).triggered.connect(lambda: self.controller.open_roll(roll_id))
-                is_active = roll_id == self.controller.state.active_roll_id
-                if is_active:
-                    menu.addAction(label_with_shortcut(tr("Unload All…"), "close_roll")).triggered.connect(
-                        lambda: _unload_all(self, self.controller)
-                    )
-                analyze_action = menu.addAction(tr("Roll Analysis"))
-                analyze_action.setEnabled(is_active)
-                analyze_action.setToolTip(BATCH_ANALYSIS_TOOLTIP if is_active else BATCH_ANALYSIS_DISABLED_TOOLTIP)
-                analyze_action.triggered.connect(self.controller.request_batch_normalization)
-                menu.addAction(tr("Rename…")).triggered.connect(lambda: self._rename_roll(roll_id, name))
-                folders_gone, gone = _gone(item)
-                if folders_gone or folder_roll_missing(self.repo, roll_id):
-                    locate_action = menu.addAction(tr("Locate Folder…"))
-                    locate_action.setToolTip(
-                        tr("Point this roll at its folder after the folder was renamed or moved")
-                        if not folders_gone
-                        else tr("Point this roll's frames at the folders they were moved to")
-                    )
-                    locate_action.triggered.connect(lambda: self.locate_folder(roll_id))
-                if gone:
-                    missing_action = menu.addAction(label_with_shortcut(tr("Remove Missing Frames…"), "remove_missing_frames"))
-                    missing_action.setToolTip(tr("Take the frames whose files are not on disk out of this roll"))
-                    missing_action.triggered.connect(lambda: self._remove_missing(roll_id))
-                choice, reason = self.controller.save_choice(roll_id)
-                if choice != "hidden":
-                    # No shortcut label: the shortcut acts on the open roll, not the one clicked here.
-                    folder_action = menu.addAction(tr("Save to Folder Roll"))
-                    folder_action.setToolTip(reason or tr("Make this virtual roll the folder roll of its folder"))
-                    folder_action.setEnabled(choice == "ready")
-                    folder_action.triggered.connect(lambda: self._save_to_folder_roll(roll_id))
-                if (rolls.roll_for_id(self.repo, roll_id) or {}).get("kind") == "folder":
-                    restore_action = menu.addAction(label_with_shortcut(tr("Restore Removed Frames…"), "restore_removed_frames"))
-                    restore_action.setToolTip(tr("Bring back the frames that Remove from Roll took out of this roll"))
-                    restore_action.setEnabled(bool(self.controller.removed_frame_count(roll_id)))
-                    restore_action.triggered.connect(lambda: self._restore_removed(roll_id))
-                reset_action = menu.addAction(label_with_shortcut(tr("Reset Roll…"), "reset_open_roll"))
-                reset_action.setEnabled(is_active)
-                reset_action.setToolTip(
-                    tr("Reset the roll's settings, baseline and scenes, and every frame in it")
-                    if is_active
-                    else tr("Open this roll first, because Reset Roll resets the loaded frames.")
-                )
-                reset_action.triggered.connect(lambda: reset_open_roll(self, self.controller))
-                menu.addAction(tr("Delete…")).triggered.connect(lambda: self._delete_roll(roll_id, name))
+                self.add_roll_actions(menu, roll_id, item.data(0, _NAME_ROLE), folders_gone=_gone(item)[0], gone=_gone(item)[1])
             menu.addSeparator()
         menu.addAction(tr("Import Folder as a Roll…")).triggered.connect(self.prompt_import_folder)
         menu.addAction(tr("Import Subfolders as Rolls…")).triggered.connect(self.prompt_import_subfolders)
         menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def add_roll_actions(
+        self,
+        menu: QMenu,
+        roll_id: str,
+        name: str,
+        *,
+        folders_gone: bool = False,
+        gone: bool = False,
+    ) -> None:
+        """The actions on one roll: open it, rename it, reset it, delete it.
+
+        The album page shows the same menu on its cards, so both places offer one roll the
+        same choices.
+        """
+        menu.addAction(tr("Open")).triggered.connect(lambda: self.controller.open_roll(roll_id))
+        is_active = roll_id == self.controller.state.active_roll_id
+        if is_active:
+            menu.addAction(label_with_shortcut(tr("Unload All…"), "close_roll")).triggered.connect(
+                lambda: _unload_all(self, self.controller)
+            )
+        analyze_action = menu.addAction(tr("Roll Analysis"))
+        analyze_action.setEnabled(is_active)
+        analyze_action.setToolTip(BATCH_ANALYSIS_TOOLTIP if is_active else BATCH_ANALYSIS_DISABLED_TOOLTIP)
+        analyze_action.triggered.connect(self.controller.request_batch_normalization)
+        edit_action = menu.addAction(tr("Edit Album…"))
+        edit_action.setToolTip(tr("Change the album's name, film, camera and lens"))
+        edit_action.triggered.connect(lambda: self.roll_edit_requested.emit(roll_id))
+        menu.addAction(tr("Rename…")).triggered.connect(lambda: self._rename_roll(roll_id, name))
+        if folders_gone or folder_roll_missing(self.repo, roll_id):
+            locate_action = menu.addAction(tr("Locate Folder…"))
+            locate_action.setToolTip(
+                tr("Point this roll at its folder after the folder was renamed or moved")
+                if not folders_gone
+                else tr("Point this roll's frames at the folders they were moved to")
+            )
+            locate_action.triggered.connect(lambda: self.locate_folder(roll_id))
+        if gone:
+            missing_action = menu.addAction(label_with_shortcut(tr("Remove Missing Frames…"), "remove_missing_frames"))
+            missing_action.setToolTip(tr("Take the frames whose files are not on disk out of this roll"))
+            missing_action.triggered.connect(lambda: self._remove_missing(roll_id))
+        choice, reason = self.controller.save_choice(roll_id)
+        if choice != "hidden":
+            # No shortcut label: the shortcut acts on the open roll, not the one clicked here.
+            folder_action = menu.addAction(tr("Save to Folder Roll"))
+            folder_action.setToolTip(reason or tr("Make this virtual roll the folder roll of its folder"))
+            folder_action.setEnabled(choice == "ready")
+            folder_action.triggered.connect(lambda: self._save_to_folder_roll(roll_id))
+        if (rolls.roll_for_id(self.repo, roll_id) or {}).get("kind") == "folder":
+            restore_action = menu.addAction(label_with_shortcut(tr("Restore Removed Frames…"), "restore_removed_frames"))
+            restore_action.setToolTip(tr("Bring back the frames that Remove from Roll took out of this roll"))
+            restore_action.setEnabled(bool(self.controller.removed_frame_count(roll_id)))
+            restore_action.triggered.connect(lambda: self._restore_removed(roll_id))
+        reset_action = menu.addAction(label_with_shortcut(tr("Reset Roll…"), "reset_open_roll"))
+        reset_action.setEnabled(is_active)
+        reset_action.setToolTip(
+            tr("Reset the roll's settings, baseline and scenes, and every frame in it")
+            if is_active
+            else tr("Open this roll first, because Reset Roll resets the loaded frames.")
+        )
+        reset_action.triggered.connect(lambda: reset_open_roll(self, self.controller))
+        menu.addAction(tr("Delete…")).triggered.connect(lambda: self._delete_roll(roll_id, name))
 
     def locate_open_roll_folder(self) -> None:
         """The shortcut: locate the open roll's folder when it is gone."""

@@ -60,21 +60,64 @@ pub struct Activity {
 /// `_textured_cells(lum)` of an HxW luma plane: the cells of the voting sectors in row order,
 /// or every cell when fewer than `min_fraction` of the sectors vote.
 pub fn textured_cells(lum: Vec<f32>, h: usize, w: usize, a: Activity) -> Vec<f32> {
+    textured_cells_masked(&lum, h, w, a, None)
+}
+
+/// `_textured_cells(lum)` of an HxW luma plane, reading only the cells the mask holds.
+///
+/// The mask is the metering region the AI found. A block belongs to the region when the
+/// mask covers more than half of it, and a block outside the region never reaches the
+/// reading. A sector votes on the blocks the region holds, so a region that covers part
+/// of a sector still measures that part. `None` reads every cell, as the unmasked path
+/// does.
+pub fn textured_cells_masked(
+    lum: &[f32],
+    h: usize,
+    w: usize,
+    a: Activity,
+    mask: Option<&[u8]>,
+) -> Vec<f32> {
     let b = a.block;
-    let (hs, ws) = ((h / (2 * b)) * 2 * b, (w / (2 * b)) * 2 * b);
+    // The sectors take the middle of the grid, so the strip the meters read stays the
+    // same strip when the picture is turned: the leftover the sectors leave goes to
+    // the two ends alike, and a grid whose leftover cannot be split alike is read whole.
+    let (row_start, row_len, col_start, col_len) = match centered_sectors(h, w, b) {
+        Some(parts) => parts,
+        None => return lum.to_vec(),
+    };
+    let (hs, ws) = (row_len, col_len);
     if hs == 0 || ws == 0 {
-        return lum;
+        return lum.to_vec();
     }
     let (bh, bw) = (hs / b, ws / b);
     // NumPy's block mean: each row of the block summed pairwise, the rows added in order.
     let mut means = vec![0f32; bh * bw];
+    // The blocks the region holds.
+    let mut held = vec![true; bh * bw];
     for (i, m) in means.iter_mut().enumerate() {
         let (by, bx) = (i / bw, i % bw);
         let mut sum = 0f32;
         for y in by * b..(by + 1) * b {
-            sum += pairwise_sum_f32(&lum[y * w + bx * b..y * w + (bx + 1) * b]);
+            let row = (y + row_start) * w;
+            sum += pairwise_sum_f32(&lum[row + col_start + bx * b..row + col_start + (bx + 1) * b]);
         }
         *m = sum / (b * b) as f32;
+        if let Some(mask) = mask {
+            let mut inside = 0usize;
+            for y in by * b..(by + 1) * b {
+                for x in bx * b..(bx + 1) * b {
+                    if mask
+                        .get((y + row_start) * w + col_start + x)
+                        .copied()
+                        .unwrap_or(0)
+                        != 0
+                    {
+                        inside += 1;
+                    }
+                }
+            }
+            held[i] = inside * 2 > b * b;
+        }
     }
     let (sh, sw) = (bh / 2, bw / 2);
     let active: Vec<bool> = (0..sh * sw)
@@ -96,18 +139,46 @@ pub fn textured_cells(lum: Vec<f32>, h: usize, w: usize, a: Activity) -> Vec<f32
         .collect();
     let voting = active.iter().filter(|&&v| v).count();
     if (voting as f64 / active.len() as f64) < a.min_fraction {
-        return lum;
+        return lum.to_vec();
     }
     let mut out = Vec::with_capacity(voting * 4 * b * b);
     for y in 0..hs {
-        let sy = y / (2 * b);
+        let by = y / b;
         for x in 0..ws {
-            if active[sy * sw + x / (2 * b)] {
-                out.push(lum[y * w + x]);
+            let bx = x / b;
+            if held[by * bw + bx] && active[(by / 2) * sw + (bx / 2)] {
+                out.push(lum[(y + row_start) * w + col_start + x]);
             }
         }
     }
+    // A region that covers only flat ground collects no sample: no sector of it passes
+    // the activity gate. The whole grid is the reading then, as the unmasked path reads
+    // every cell when too few sectors vote.
+    if out.is_empty() && mask.is_some() {
+        return lum.to_vec();
+    }
     out
+}
+
+/// The whole sectors of a grid, taken from the middle: `(row_start, row_len, col_start,
+/// col_len)`.
+///
+/// The sectors leave a leftover the grid's length does not fill. The leftover goes to
+/// the two ends alike, so the part the meters read is the same part when the picture is
+/// turned: a quarter turn swaps the ends, and a leftover split alike survives the swap.
+/// A leftover that cannot be split alike is read whole, since no centered strip of it
+/// would be the same strip after a turn.
+fn centered_sectors(h: usize, w: usize, b: usize) -> Option<(usize, usize, usize, usize)> {
+    let align = 2 * b;
+    let (row_len, col_len) = ((h / align) * align, (w / align) * align);
+    if row_len == 0 || col_len == 0 {
+        return None;
+    }
+    let (row_leftover, col_leftover) = (h - row_len, w - col_len);
+    if row_leftover % 2 != 0 || col_leftover % 2 != 0 {
+        return None;
+    }
+    Some((row_leftover / 2, row_len, col_leftover / 2, col_len))
 }
 
 /// np.min / np.max with NaN propagation.
@@ -332,4 +403,32 @@ pub fn neutral_axis(
         highlight: highlight.map(|h| h.refs),
         confidence: (tight * size_term * agree * single).clamp(0.0, 1.0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gate() -> Activity {
+        Activity {
+            block: 1,
+            gate: 0.01,
+            min_fraction: 0.0,
+        }
+    }
+
+    #[test]
+    fn 掩膜外的格子不计入() {
+        let lum = vec![0.0, 1.0, 2.0, 3.0];
+        let mask = vec![1u8, 0, 0, 0];
+        let cells = textured_cells_masked(&lum, 2, 2, gate(), Some(&mask));
+        assert_eq!(cells, vec![0.0]);
+    }
+
+    #[test]
+    fn 没有掩膜时读全部格子() {
+        let lum = vec![0.0, 1.0, 2.0, 3.0];
+        let cells = textured_cells_masked(&lum, 2, 2, gate(), None);
+        assert_eq!(cells.len(), 4);
+    }
 }

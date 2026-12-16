@@ -396,6 +396,9 @@ class ActionToolbar(QWidget):
         self.btn_toggle_right = QToolButton()
         self.btn_toggle_right.setIcon(_icon("fa5s.sliders-h"))
         self._tip(self.btn_toggle_right, tr("Toggle Controls Panel"), "toggle_right_panel")
+        self.btn_toggle_left = QToolButton()
+        self.btn_toggle_left.setIcon(_icon("fa5s.sliders-h"))
+        self._tip(self.btn_toggle_left, tr("Toggle Modified Panel"), "toggle_modified_panel")
 
         self.btn_prev = QToolButton()
         self.btn_prev.setIcon(_icon("fa5s.chevron-left"))
@@ -587,6 +590,13 @@ class ActionToolbar(QWidget):
             self._toggle_light_table,
         )
         self.btn_light_table.setCheckable(True)
+        # The way back to the album page, which the menu alone would hide.
+        self.btn_albums = self._action_button(
+            _icon("fa5s.images"),
+            tr("Back to the album page"),
+            "show_albums",
+            self._show_albums,
+        )
         self.btn_copy = self._action_button(
             _icon("fa5s.copy"), tr("Copy this frame's settings to the clipboard"), "copy", self.session.copy_settings
         )
@@ -686,6 +696,8 @@ class ActionToolbar(QWidget):
         self._menu_tip(reference_action, tr("Reference view: pin this frame beside the canvas, to match others to it"), "toggle_reference")
         light_table_action = view_menu.addAction(tr("Light Table"), self._toggle_light_table)
         self._menu_tip(light_table_action, tr("Light Table: the whole roll in rows, in place of the canvas"), "toggle_light_table")
+        albums_action = view_menu.addAction(_icon("fa5s.images"), tr("Albums"), self._show_albums)
+        self._menu_tip(albums_action, tr("Back to the album page"), "show_albums")
         self._menu_section(view_menu, tr("Peek"))
         self._ov_flat_peek_action = view_menu.addAction(tr("Peek Flat Scan"))
         self._ov_flat_peek_action.setCheckable(True)
@@ -813,6 +825,7 @@ class ActionToolbar(QWidget):
             self.btn_redo,
             self.btn_reference,
             self.btn_light_table,
+            self.btn_albums,
             self.btn_average,
             self.btn_copy,
             self.btn_copy_bounds,
@@ -898,7 +911,14 @@ class ActionToolbar(QWidget):
         main_layout.addWidget(self._create_separator())
         main_layout.addWidget(self._rows, 1)
         main_layout.addWidget(self._create_separator())
-        for btn in (self.btn_light_table, self.btn_overflow, self.btn_toggle_right, self.btn_toggle_strip):
+        for btn in (
+            self.btn_light_table,
+            self.btn_albums,
+            self.btn_overflow,
+            self.btn_toggle_left,
+            self.btn_toggle_right,
+            self.btn_toggle_strip,
+        ):
             main_layout.addWidget(btn)
         self._adopt_row(self)
         self._sync_rows()
@@ -1705,6 +1725,13 @@ class ActionToolbar(QWidget):
         win = self.window()
         if isinstance(win, MainWindow):
             win.show_tutorial()
+
+    def _show_albums(self) -> None:
+        from negpy.desktop.view.main_window import MainWindow
+
+        win = self.window()
+        if isinstance(win, MainWindow):
+            win.show_albums()
 
     def set_update_available(self, version: str) -> None:
         if not hasattr(self, "_update_dot"):

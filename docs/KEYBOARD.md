@@ -22,7 +22,7 @@ Actions with no default key are not listed; every one of them can still be bound
 | `Right` | Next file |
 | `Home` | First file |
 | `End` | Last file |
-| `Ctrl + L` | Open the Library tab |
+| `Ctrl + L` | Open the album page |
 | `Ctrl + K` | Find a control, card or action |
 | `Ctrl + F` | Focus the Film Strip search box |
 | `Ctrl + Shift + F` | Search the whole library and load the matches |
@@ -63,6 +63,7 @@ Actions with no default key are not listed; every one of them can still be bound
 |-----|--------|
 | `]` | Rotate 90° CW |
 | `[` | Rotate 90° CCW |
+| `Alt + Shift + A` | Auto Upright: turn the frame upright, as the AI found it |
 | `H` | Flip horizontal |
 | `V` | Flip vertical |
 | `X` / `Z` | Increase / decrease **Crop Offset** (default step 1 px) |

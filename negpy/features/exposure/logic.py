@@ -357,6 +357,7 @@ def apply_characteristic_curve(
     diffusion_range: Tuple[float, float, float] = (1.0, 1.0, 1.0),
     black_hold: float = 0.0,
     knee_stretch: Optional[Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = None,
+    black_base: Optional[Tuple[float, float, float]] = None,
 ) -> ImageBuffer:
     """Applies the asymmetric H&D print curve per channel in log-density space.
 
@@ -488,8 +489,125 @@ def apply_characteristic_curve(
         use_lut=lut is not None,
         bpc=bool(bpc),
         black_hold=float(black_hold),
+        black_base=None if black_base is None else np.asarray(black_base, dtype=np.float64),
+        use_black_base=black_base is not None,
     )
     return ensure_image(res)
+
+
+def black_base_transmittance(
+    base_value: Tuple[float, float, float],
+    bounds: Any,
+    slopes: Tuple[float, float, float],
+    pivots: Tuple[float, float, float],
+    curvatures: Tuple[float, float, float],
+    paper_black: Optional[float] = None,
+    toe: float = 0.0,
+    shoulder: float = 0.0,
+    toe_trims: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    shoulder_trims: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    knee_stretch: Optional[Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = None,
+    d_min: float = 0.0,
+    midtone_gamma: Optional[float] = None,
+    paper: Optional[PaperProfile] = None,
+    shadow_density: float = 0.0,
+    highlight_density: float = 0.0,
+    shadow_grade_deltas: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    highlight_grade_deltas: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> Tuple[float, float, float]:
+    """The film's base transmittance on the print curve, per channel.
+
+    The base is a density on the film, so it needs the print curve to become a
+    transmittance. The curve the frame prints with is the one the pixels take, so the base
+    lands where the film base would land on the paper. The value is the transmittance
+    *before* the paper's own black point compensation, because that compensation maps the
+    paper's black to display black and the base is removed after it.
+
+    The achromatic curve is used: a film's base is nearly neutral, and the curve's color
+    terms move it by less than a percent of its transmittance.
+    """
+    c = effective_constants(paper)
+    ts = float(c["toe_shoulder_strength"])
+    toe3, sh3 = per_channel_toe_shoulder(toe, shoulder, toe_trims)
+    ts3, ss3 = knee_stretch or (((1.0,) * 3,) * 2)
+    floors = [float(v) for v in np.asarray(bounds.floors, dtype=np.float64)]
+    ceils = [float(v) for v in np.asarray(bounds.ceils, dtype=np.float64)]
+
+    out = []
+    for ch in range(3):
+        span = ceils[ch] - floors[ch]
+        # A span under 1e-9 divides by +-1e-9, by the span's sign.
+        if abs(span) < 1e-9:
+            span = 1e-9 if span >= 0 else -1e-9
+        # The base's place in the window's own scale, where 1.0 is the thin end.
+        u = (float(base_value[ch]) - floors[ch]) / span
+        curve = CharacteristicCurve(
+            contrast=float(slopes[ch]),
+            pivot=float(pivots[ch]),
+            d_min=float(d_min),
+            toe=toe3[ch] * ts,
+            toe_stretch=ts3[ch],
+            shoulder=sh3[ch] * ts,
+            shoulder_stretch=ss3[ch],
+            paper=paper,
+            midtone_gamma=midtone_gamma,
+            bpc=False,
+            shadow_density=shadow_density,
+            highlight_density=highlight_density,
+            shadow_grade_delta=shadow_grade_deltas[ch],
+            highlight_grade_delta=highlight_grade_deltas[ch],
+            curvature=float(curvatures[ch]),
+        )
+        d = float(curve(np.asarray([[[u, u, u]]], dtype=np.float32))[0, 0, 0])
+        t = 10.0**-d
+        if paper_black is not None:
+            # The black point cannot be darker than the paper's own black. A base that
+            # prints above the paper's black carries more transmittance than the paper
+            # does, and removing it would take the picture's shadows with it.
+            t = min(t, paper_black)
+        out.append(t)
+    return (out[0], out[1], out[2])
+
+
+def resolve_black_base(
+    compensation: Any,
+    base: Any,
+    bounds: Any,
+    slopes: Tuple[float, float, float],
+    pivots: Tuple[float, float, float],
+    curvatures: Tuple[float, float, float],
+    **curve_kwargs: Any,
+) -> Optional[Tuple[float, float, float]]:
+    """The transmittance the print removes for black point compensation, or None.
+
+    The film's base is removed when the compensation asks for it and the frame has a
+    measured base. The window's thin end is always available: it is the frame's own
+    measured end.
+    """
+    from negpy.features.exposure.models import BlackCompensation
+
+    if compensation == BlackCompensation.OFF:
+        return None
+    if compensation == BlackCompensation.FILM_BASE:
+        if base is None or base.value is None:
+            return None
+        value = base.value
+    else:
+        # The window's thin end: the ceiling is the thinnest density the print stretches.
+        value = tuple(float(v) for v in np.asarray(bounds.ceils, dtype=np.float64))
+    # The black point cannot be darker than the paper's own black.
+    paper = curve_kwargs.get("paper")
+    d_max = float(effective_constants(paper)["d_max"])
+    out = black_base_transmittance(
+        value,
+        bounds,
+        slopes,
+        pivots,
+        curvatures,
+        paper_black=10.0**-d_max,
+        **curve_kwargs,
+    )
+    return out
 
 
 def flat_curve_params() -> Tuple[float, float]:

@@ -62,7 +62,7 @@ class SettingRow:
     @property
     def id(self) -> str:
         """Stable identity for persistence. Unique because no field is listed twice."""
-        return f"{self.section}.{self.fields[0]}"
+        return f"{self.section}.{self.fields[0]}" if self.fields else f"{self.section}.{self.label}"
 
 
 def _fmt_scalar(v) -> str:
@@ -154,6 +154,9 @@ def _fmt_highlights(values: tuple) -> str:
     return HIGHLIGHT_LEVELS[highlight_bucket(values[0])][1]
 
 
+AI_RECOGNITION_SECTION = mark("AI Recognition")
+
+
 # fmt: off
 CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
     (mark("Setup"), (
@@ -164,12 +167,22 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
     )),
     (mark("Metering"), (
         _row(mark("Analysis Buffer"), "process", "analysis_buffer", sticky=True),
+        _row(mark("Auto Metering Region"), "process", "auto_metering", sticky=True),
+        _row(mark("Metering Inset"), "process", "meter_inset_percent", sticky=True),
+        _row(mark("Auto Film Base Dmin"), "process", "auto_film_base_dmin", sticky=True),
+        _row(mark("Film Base Inset"), "process", "base_inset_px", sticky=True),
         _row(mark("Luma Range Clip"), "process", "luma_range_clip", sticky=True),
         _row(mark("Color Clip"), "process", "color_range_clip", sticky=True),
         _row(mark("White Point"), "process", "white_point_offset"),
         _row(mark("White Point Trim"), "process", "white_point_trim_red", "white_point_trim_green", "white_point_trim_blue", channels="RGB"),
         _row(mark("Black Point"), "process", "black_point_offset"),
         _row(mark("Black Point Trim"), "process", "black_point_trim_red", "black_point_trim_green", "black_point_trim_blue", channels="RGB"),
+    )),
+    (AI_RECOGNITION_SECTION, (
+        _row(mark("AI Metering Region"), "process", "ai_metering_region", sticky=True),
+        _row(mark("Metering Region Spread"), "process", "ai_metering_expand", sticky=True),
+        _row(mark("Face Priority"), "process", "ai_face_priority", sticky=True),
+        _row(mark("Face Weight"), "process", "ai_face_weight", sticky=True),
     )),
     (mark("Roll Analysis"), (
         _row(mark("Use Average Luma"), "process", "use_luma_average"),
@@ -385,6 +398,15 @@ BOUNDS_INPUT_FIELDS = frozenset(
     {
         "process_mode",
         "analysis_buffer",
+        # The recognition changes what the meters read, so it re-measures.
+        "auto_metering",
+        "meter_inset_percent",
+        "auto_film_base_dmin",
+        "base_inset_px",
+        "ai_metering_region",
+        "ai_metering_expand",
+        "ai_face_priority",
+        "ai_face_weight",
         "luma_range_clip",
         "color_range_clip",
         "use_luma_average",
@@ -414,11 +436,13 @@ BOUNDS_INPUT_FIELDS = frozenset(
 # The Roll-tab card names a frame's locks are listed by.
 ROLL_CARD_LABELS = {
     "film": tr("Setup"),
+    "scan": tr("Setup"),
     "sensor": tr("Calibration"),
     "fade": tr("Fade Restoration"),
     "demosaic": tr("Raw Decode"),
     "baseline": tr("Roll Analysis"),
     "process": tr("Metering"),
+    "ai": tr("AI Recognition"),
     "lens": tr("Optics"),
     "flatfield": tr("Optics"),
     "metadata_gear": tr("Analog Gear"),
@@ -655,13 +679,39 @@ def _row_edited(row: SettingRow, cfg: WorkspaceConfig) -> bool:
     return any(getattr(src, f) != getattr(dfl, f) and not unused_in_mode(row.section, f, cfg) for f in row.fields)
 
 
-def catalog_sections(cfg: WorkspaceConfig) -> list[tuple[str, list[tuple[SettingRow, str, bool]]]]:
+def _ai_section_entries(
+    cfg: WorkspaceConfig,
+    recognition_enabled: bool,
+) -> list[tuple[SettingRow, str, bool]]:
+    rows = next(rows for title, rows in CATALOG if title == AI_RECOGNITION_SECTION)
+    entries: list[tuple[SettingRow, str, bool]] = []
+    if recognition_enabled:
+        enabled = _row(AI_RECOGNITION_SECTION, "", fmt=lambda _values: tr("On"))
+        entries.append((enabled, tr("On"), True))
+    for row in rows:
+        values = tuple(getattr(getattr(cfg, row.section), f) for f in row.fields)
+        entries.append((row, _format(row, values), _row_edited(row, cfg)))
+    return entries
+
+
+def ai_modified_count(cfg: WorkspaceConfig, recognition_enabled: bool) -> int:
+    """Count the AI Recognition card's edits, including an enabled recognition switch."""
+    return sum(edited for _row, _value, edited in _ai_section_entries(cfg, recognition_enabled))
+
+
+def catalog_sections(
+    cfg: WorkspaceConfig,
+    ai_recognition_enabled: bool = False,
+) -> list[tuple[str, list[tuple[SettingRow, str, bool]]]]:
     """Every display section with all its rows, each paired with a formatted value
     and whether it differs from default. Rows at their default are included so they
     can still be applied (resetting a roll back to a default value) — the picker
     hides them behind a toggle."""
     out: list[tuple[str, list[tuple[SettingRow, str, bool]]]] = []
     for title, rows in CATALOG:
+        if title == AI_RECOGNITION_SECTION:
+            out.append((title, _ai_section_entries(cfg, ai_recognition_enabled)))
+            continue
         entries = []
         for r in rows:
             values = tuple(getattr(getattr(cfg, r.section), f) for f in r.fields)

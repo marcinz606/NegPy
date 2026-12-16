@@ -30,23 +30,33 @@ from negpy.features.exposure.normalization import (
     diffusion_grid,
     diffusion_plane,
     geometry_kwargs,
+    get_analysis_crop,
     luma_source_bounds,
     normalized_roi,
     base_scan_density,
     density_above_base,
     luminance_density_range,
-    measure_anchor_from_log,
+    blend_reading,
+    blend_bounds,
+    face_anchor_from_log,
+    face_bounds_from_grid,
+    face_point_from_log,
+    face_reading_grid,
+    face_textural_range_from_log,
+    measure_anchor_median_from_log,
     measure_clip_fractions,
     measure_neutral_axis_from_log,
     unmix_log_image,
     measure_highlight_point_from_log,
     measure_shadow_point_from_log,
     measure_textural_range_from_log,
+    place_anchor,
     prefilter_log_grid,
     resolve_analysis_region,
     resolve_bounds_detailed,
     sorted_channel_grid,
 )
+from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 from negpy.features.geometry.logic import (
     apply_fine_rotation,
     apply_keystone,
@@ -115,6 +125,7 @@ from negpy.features.process.fade import (
 )
 from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure
 from negpy.features.process.models import FADE_METER_FIELDS, FADE_RENDER_FIELDS, ProcessMode, per_channel_point_offsets, pooled_neutral_axis
+from negpy.features.process.logic import linear_raw_token
 from negpy.features.process.path import RenderPath, is_mono, render_path
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.infrastructure.gpu.resources import GPUBuffer, GPUTexture
@@ -197,18 +208,45 @@ def _build_analysis_source(
     tiling_mode: bool,
     max_size: int,
     meter_rect: Optional[tuple] = None,
-) -> Tuple[np.ndarray, float]:
+    recognized_metering: Optional[tuple] = None,
+    auto_metering: bool = False,
+    ai_mask: Optional[np.ndarray] = None,
+    face_mask: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, float, Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray]]:
     """The shared meter grid's own buffer: oriented, downsampled (only a meter reads it), warped and sliced once for every
     meter reading it. The whole frame is warped before the ROI is cut, as on the CPU and in the print stage: a crop rotated
     about its own center is a different region."""
     analysis_source = apply_geometry_orientation(img, geometry.rotation, geometry.flip_horizontal, geometry.flip_vertical)
     full_h, full_w = analysis_source.shape[:2]
+    # The AI's metering region rides the same path: the mask covers the transformed frame,
+    # and it takes the same crop the grid takes.
+    mask = None
+    if ai_mask is not None:
+        # The mask arrives in the transformed frame's pixels, so it takes no orientation again.
+        mask = ai_mask
+        if mask.shape[:2] != analysis_source.shape[:2]:
+            mask = _resize_mask_nearest(mask, analysis_source.shape[1], analysis_source.shape[0])
+    # The faces ride the same path as the region, but they outrank it: the region the meters
+    # read must not cut them short, so they keep the whole picture's pixels.
+    faces = None
+    if face_mask is not None:
+        faces = face_mask
+        if faces.shape[:2] != analysis_source.shape[:2]:
+            faces = _resize_mask_nearest(faces, analysis_source.shape[1], analysis_source.shape[0])
     analysis_source = _downsample_for_analysis(np.ascontiguousarray(analysis_source), max_size)
+    if mask is not None:
+        mask = _resize_mask_nearest(mask, analysis_source.shape[1], analysis_source.shape[0])
+    if faces is not None:
+        faces = _resize_mask_nearest(faces, analysis_source.shape[1], analysis_source.shape[0])
     if geometry.fine_rotation != 0.0:
         analysis_source = apply_fine_rotation(analysis_source, geometry.fine_rotation)
     if geometry.distortion_k1 != 0.0:
         analysis_source = apply_radial_distortion(analysis_source, geometry.distortion_k1)
     analysis_source = apply_keystone(analysis_source, geometry.converge_v, geometry.converge_h)
+    # The faces read the whole picture, not the metered region: the region the meters read
+    # is the one the faces outrank, so it must not cut them short. Their grid is the whole
+    # picture's, so their mask keeps the whole picture's pixels too.
+    face_source = analysis_source if faces is not None else None
     # A freehand analysis_rect overrides the crop ROI and centered buffer, like the
     # CPU path. Tiled export uses explicit overrides, so it stays on the ROI.
     base_roi = None
@@ -223,11 +261,35 @@ def _build_analysis_source(
         analysis_buffer,
         analysis_rect if not tiling_mode else None,
         meter_rect,
+        recognized_metering if not tiling_mode else None,
+        auto_metering,
     )
     if analysis_roi is not None:
         ay1, ay2, ax1, ax2 = analysis_roi
         analysis_source = np.ascontiguousarray(analysis_source[ay1:ay2, ax1:ax2])
-    return analysis_source, an_buffer
+        if mask is not None:
+            mask = np.ascontiguousarray(mask[ay1:ay2, ax1:ax2])
+    # The grid takes the centered buffer after the ROI, so the mask takes it too.
+    if mask is not None and an_buffer > 0:
+        mask = np.ascontiguousarray(get_analysis_crop(mask, an_buffer))
+    return analysis_source, an_buffer, mask, faces, face_source
+
+
+def _mask_key(mask: Optional[np.ndarray]) -> str:
+    """The mask's identity, for the cache key of the grid it cuts."""
+    if mask is None:
+        return ""
+    import hashlib
+
+    return hashlib.md5(np.ascontiguousarray(mask).tobytes()).hexdigest()[:12]
+
+
+def _resize_mask_nearest(mask: np.ndarray, width: int, height: int) -> np.ndarray:
+    """The mask at a new size, nearest neighbour so a region's edge stays sharp."""
+    source_h, source_w = mask.shape[:2]
+    rows = np.clip(((np.arange(height, dtype=np.float32) + 0.5) * source_h / height).astype(np.int64), 0, source_h - 1)
+    cols = np.clip(((np.arange(width, dtype=np.float32) + 0.5) * source_w / width).astype(np.int64), 0, source_w - 1)
+    return np.ascontiguousarray(mask[rows[:, None], cols[None, :]])
 
 
 def _binding_identity(idx: int, res: Any) -> tuple:
@@ -247,7 +309,13 @@ def _keystone_inverse_bytes(converge_v: float, converge_h: float) -> bytes:
     return struct.pack("ffff", m[0, 0], m[0, 1], m[0, 2], m[1, 0]) + struct.pack("ffff", m[1, 1], m[1, 2], m[2, 0], m[2, 1])
 
 
-def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, film_base: Optional[tuple] = None) -> tuple:
+def _analysis_cache_key(
+    settings: WorkspaceConfig,
+    analysis_source_hash: str,
+    film_base: Optional[tuple] = None,
+    ai_mask: Optional[np.ndarray] = None,
+    face_mask: Optional[np.ndarray] = None,
+) -> tuple:
     """Identity of the auto-exposure analysis: only the fields the meter reads, including every geometry field that moves
     which pixels land in the metered region. White/black point offsets and trims apply downstream as uniforms and must not
     invalidate it. The roll's film base is in it because the cached densities are read above it."""
@@ -256,12 +324,28 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
     g = settings.geometry
     return (
         analysis_source_hash,
+        # The decode the analysis reads. A narrowband decode and a white-light decode of
+        # the same file measure different densities, so one analysis cannot serve both.
+        linear_raw_token(p),
         film_base,
         p.process_mode,
         p.positive_source,
         p.analysis_buffer,
         p.analysis_rect,
         p.meter_rect,
+        # The recognition changes what the meters read.
+        p.auto_metering,
+        p.auto_film_base_dmin,
+        p.meter_inset_percent,
+        p.base_inset_px,
+        # The AI region changes what the meters read, so a measurement taken with
+        # one region must not be handed to a render that reads another.
+        p.ai_metering_region,
+        p.ai_metering_expand,
+        _mask_key(ai_mask),
+        p.ai_face_priority,
+        p.ai_face_weight,
+        _mask_key(face_mask),
         p.luma_range_clip,
         p.color_range_clip,
         p.use_luma_average,
@@ -403,7 +487,7 @@ class GPUEngine:
         self._uniform_sizes = {
             "geometry": 64,
             "normalization": 1264,
-            "exposure": 480,
+            "exposure": 496,
             "transfer": 208,
             "clahe_u": 32,
             "lab": 96,
@@ -707,6 +791,9 @@ class GPUEngine:
         contrast_mask_override: Optional[Tuple[np.ndarray, float, Tuple[int, int, int, int]]] = None,
         film_base: Optional[tuple] = None,
         source_base_log: Any = NOT_READ,
+        recognized_regions: Any = None,
+        ai_mask: Optional[np.ndarray] = None,
+        face_mask: Optional[np.ndarray] = None,
         sabattier_sigma_override: Optional[float] = None,
         diffusion_override: Optional[Tuple[np.ndarray, Tuple[int, int, int, int]]] = None,
         # Crop tool preview: toning and finish span the whole rotated frame, with no border or
@@ -791,7 +878,10 @@ class GPUEngine:
         y1, y2, x1, x2 = (0, h_rot, 0, w_rot) if full_frame and not tiling_mode else roi
         crop_w, crop_h = max(1, x2 - x1), max(1, y2 - y1)
 
-        def _analysis_grid_source() -> Tuple[np.ndarray, float]:
+        recognized_metering = recognized_regions.metering if recognized_regions is not None else None
+        recognized_base_log = recognized_regions.base_log if recognized_regions is not None else None
+
+        def _analysis_grid_source() -> Tuple[np.ndarray, float, Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray]]:
             return _build_analysis_source(
                 img,
                 settings.geometry,
@@ -801,10 +891,14 @@ class GPUEngine:
                 tiling_mode,
                 APP_CONFIG.preview_render_size,
                 meter_rect=None if crops_frame(settings.geometry) else settings.process.meter_rect,
+                recognized_metering=recognized_metering,
+                auto_metering=settings.process.auto_metering,
+                ai_mask=ai_mask,
+                face_mask=face_mask,
             )
 
         def _white_grid() -> np.ndarray:
-            source, buffer = _analysis_grid_source()
+            source, buffer, _mask, _faces, _face_source = _analysis_grid_source()
             return fade_white_grid(settings.process, settings.process.process_mode, cam_xyz, camera_wb, source, None, buffer)
 
         # Before every key and matrix below, which read the white. A tile takes its export's white.
@@ -813,7 +907,16 @@ class GPUEngine:
         white_key = (
             None
             if analysis_source_hash is None or tiling_mode
-            else (analysis_source_hash, white_space, roi, settings.geometry, proc.analysis_buffer, proc.analysis_rect, proc.meter_rect)
+            else (
+                analysis_source_hash,
+                white_space,
+                roi,
+                settings.geometry,
+                proc.analysis_buffer,
+                proc.analysis_rect,
+                proc.meter_rect,
+                recognized_metering if proc.auto_metering else None,
+            )
             + (proc.process_mode, proc.positive_source, proc.linear_raw, proc.highlight_reconstruction)
         )
         measured_white = None
@@ -832,7 +935,7 @@ class GPUEngine:
         analysis_key = None
         density_above_base_value = None  # (Dmin, Dmed, Dmax) above the clear base; the cache keeps it across skipped analyses
         if analysis_source_hash is not None and not tiling_mode:
-            analysis_key = _analysis_cache_key(settings, analysis_source_hash, film_base)
+            analysis_key = _analysis_cache_key(settings, analysis_source_hash, film_base, ai_mask, face_mask)
             (
                 bounds_override,
                 metered_anchor_override,
@@ -872,9 +975,12 @@ class GPUEngine:
 
         prefiltered = None
         cam_prefiltered = None
+        face_prefiltered = None
         sorted_grid = None
         scan_clip_fractions = None
         analysis_source = None
+        grid_mask = None
+        grid_faces = None
         unmix_m, fade_anchor_m = fade_density(settings.process, settings.process.process_mode, white_space)
         # The transparency curve reads working space, so its meter must too: the same
         # camera matrices TransparencyBaseProcessor applies, on the grid.
@@ -887,7 +993,7 @@ class GPUEngine:
             crossover_key = None if white_key is None else white_key + (space, proc.fade_crossover_space)
 
             def _faded_grid() -> np.ndarray:
-                source, buffer = _analysis_grid_source()
+                source, buffer, _mask, _faces, _face_source = _analysis_grid_source()
                 return faded_stage_grid(slide_stage, source, None, buffer)
 
             cached = self._crossover_cache
@@ -912,6 +1018,10 @@ class GPUEngine:
             prefilter_key = (
                 (
                     analysis_source_hash,
+                    # The decode the grid was read from. The same file under a narrowband
+                    # light and under a white light gives different densities, so the grid
+                    # of one must not serve the other.
+                    linear_raw_token(p),
                     # roi already reflects rotation/crop_rect/autocrop_offset; flips and the
                     # warps move pixels without changing it.
                     settings.geometry.flip_horizontal,
@@ -924,6 +1034,11 @@ class GPUEngine:
                     p.analysis_buffer,
                     p.analysis_rect,
                     p.meter_rect,
+                    recognized_metering if p.auto_metering else None,
+                    _mask_key(ai_mask),
+                    _mask_key(face_mask),
+                    p.ai_face_priority,
+                    p.ai_face_weight,
                     p.crosstalk_strength,
                     p.crosstalk_matrix,
                     p.crosstalk_process,
@@ -942,9 +1057,12 @@ class GPUEngine:
                 prefiltered, scan_clip_fractions = self._prefilter_cache[1], self._prefilter_cache[2]
                 sorted_grid = self._prefilter_cache[3]
                 cam_prefiltered = self._prefilter_cache[4]
+                grid_mask = self._prefilter_cache[5]
+                grid_faces = self._prefilter_cache[6]
+                face_prefiltered = self._prefilter_cache[7]
             else:
                 # Use views to avoid copying the full-res image; crop to ROI first.
-                analysis_source, an_buffer = _build_analysis_source(
+                analysis_source, an_buffer, grid_mask, grid_faces, face_source = _build_analysis_source(
                     img,
                     settings.geometry,
                     roi,
@@ -953,16 +1071,34 @@ class GPUEngine:
                     tiling_mode,
                     APP_CONFIG.preview_render_size,
                     meter_rect=None if crops_frame(settings.geometry) else settings.process.meter_rect,
+                    recognized_metering=recognized_metering,
+                    auto_metering=settings.process.auto_metering,
+                    ai_mask=ai_mask,
+                    face_mask=face_mask,
                 )
                 # Shared prefilter, once for all five meters (ROI already applied).
                 # Unmixed like the CPU path so every meter reads the unmixed film.
                 log_grid = prefilter_log_grid(analysis_source, None, an_buffer)
                 prefiltered = unmix_log_image(log_grid, unmix_m)
+                # The faces read the picture cropped to the box they cover, so a face weighs
+                # in as a hand-drawn region over the same face does.
+                face_prefiltered = None
+                if face_source is not None and grid_faces is not None:
+                    face_prefiltered = unmix_log_image(face_reading_grid(face_source, grid_faces), unmix_m)
                 scan_clip_fractions = measure_clip_fractions(analysis_source, None, an_buffer)
                 if slide_stage is not None:
                     cam_prefiltered = density_stage_grid(slide_stage, analysis_source, None, an_buffer, lambda: log_grid, crossover)
                 if prefilter_key is not None:
-                    self._prefilter_cache = (prefilter_key, prefiltered, scan_clip_fractions, None, cam_prefiltered)
+                    self._prefilter_cache = (
+                        prefilter_key,
+                        prefiltered,
+                        scan_clip_fractions,
+                        None,
+                        cam_prefiltered,
+                        grid_mask,
+                        grid_faces,
+                        face_prefiltered,
+                    )
             if analysis_key is not None:
                 self._clip_cache = (analysis_key, scan_clip_fractions)
         elif analysis_key is not None and self._clip_cache is not None and self._clip_cache[0] == analysis_key:
@@ -977,24 +1113,35 @@ class GPUEngine:
                 sorted_grid = sorted_channel_grid(prefiltered)
                 cache = self._prefilter_cache
                 if cache is not None and cache[1] is prefiltered:
-                    self._prefilter_cache = (cache[0], cache[1], cache[2], sorted_grid, cache[4])
+                    self._prefilter_cache = (cache[0], cache[1], cache[2], sorted_grid, cache[4], cache[5], cache[6], cache[7])
             return sorted_grid
 
         def _analyze_bounds() -> LogNegativeBounds:
             assert prefiltered is not None
-            return analyze_log_exposure_bounds_from_log(
+            analyzed = analyze_log_exposure_bounds_from_log(
                 prefiltered,
                 None,
                 0.0,
                 percentile_clip=settings.process.luma_range_clip,
                 color_clip=settings.process.color_range_clip,
-                sorted_grid=_sorted(),
+                sorted_grid=_sorted() if grid_mask is None else None,
+                mask=grid_mask,
             )
+            # The faces move the black and white points too, so a frame that gives the
+            # faces the whole share prints as it does when the region is drawn on the
+            # face by hand.
+            face_bounds = face_bounds_from_grid(
+                face_prefiltered,
+                settings.process.luma_range_clip,
+                settings.process.color_range_clip,
+            )
+            face_share = float(settings.process.ai_face_weight) / 100.0 if settings.process.ai_face_priority else 0.0
+            return blend_bounds(analyzed, face_bounds, face_share)
 
         if bounds_override:
             bounds = base_bounds = anchor_bounds = bounds_override
         else:
-            bounds, base_bounds = resolve_bounds_detailed(settings.process, _analyze_bounds)
+            bounds, base_bounds = resolve_bounds_detailed(settings.process, _analyze_bounds, recognized_base_log, unmix_m)
             anchor_bounds = luma_source_bounds(settings.process, base_bounds)
         if prefiltered is not None and readback_metrics and not transfer and (density_above_base_value is None or needs_bounds_analysis):
             # Only a preview reads the densities, like the anchor's readback_metrics gate. A base
@@ -1015,6 +1162,11 @@ class GPUEngine:
             if transfer:
                 neutral_axis_refs = measure_transfer_neutral_axis(axis_grid, render_path(settings.process) is RenderPath.POSITIVE)
             else:
+                # The axis reads the faces' own grid when they hold the whole share, so the
+                # gray balance comes from the face the region would have been drawn on.
+                face_share = float(settings.process.ai_face_weight) / 100.0 if settings.process.ai_face_priority else 0.0
+                if face_share >= 1.0 and face_prefiltered is not None:
+                    axis_grid = face_prefiltered
                 neutral_axis_refs = measure_neutral_axis_from_log(axis_grid, bounds, None, 0.0)
             pooled_axis = pooled_neutral_axis(settings.process)
             if pooled_axis is not None:
@@ -1026,21 +1178,45 @@ class GPUEngine:
         meter_bounds = LogNegativeBounds(*transfer_bounds()) if transfer else anchor_bounds
         meter_assumed = transfer_assumed_anchor() if transfer else None
 
+        # The faces weigh in beside the region the meters read, as on the CPU.
+        face_share = float(settings.process.ai_face_weight) / 100.0 if settings.process.ai_face_priority else 0.0
+        # The faces read their own grid: the picture cropped to the box they cover.
+        meter_face_grid = face_prefiltered if settings.process.ai_face_priority else None
+
         metered_anchor = metered_anchor_override
         if needs_anchor and meter_grid is not None:
-            metered_anchor = measure_anchor_from_log(meter_grid, meter_bounds, None, 0.0, assumed=meter_assumed)
+            metered_anchor = place_anchor(
+                blend_reading(
+                    measure_anchor_median_from_log(meter_grid, meter_bounds, None, 0.0, mask=grid_mask),
+                    face_anchor_from_log(meter_face_grid, meter_bounds),
+                    face_share,
+                ),
+                meter_assumed,
+            )
 
         textural_range = textural_range_override
         if needs_textural and meter_grid is not None:
-            textural_range = measure_textural_range_from_log(meter_grid, None, 0.0)
+            textural_range = blend_reading(
+                measure_textural_range_from_log(meter_grid, None, 0.0, mask=grid_mask),
+                face_textural_range_from_log(meter_face_grid),
+                face_share,
+            )
 
         shadow_point = shadow_point_override
         if needs_shadow and meter_grid is not None:
-            shadow_point = measure_shadow_point_from_log(meter_grid, meter_bounds, None, 0.0)
+            shadow_point = blend_reading(
+                measure_shadow_point_from_log(meter_grid, meter_bounds, None, 0.0, mask=grid_mask),
+                face_point_from_log(meter_face_grid, meter_bounds, float(EXPOSURE_CONSTANTS["shadow_reach_percentile"])),
+                face_share,
+            )
 
         highlight_point = highlight_point_override
         if needs_highlight and meter_grid is not None:
-            highlight_point = measure_highlight_point_from_log(meter_grid, meter_bounds, None, 0.0)
+            highlight_point = blend_reading(
+                measure_highlight_point_from_log(meter_grid, meter_bounds, None, 0.0, mask=grid_mask),
+                face_point_from_log(meter_face_grid, meter_bounds, float(EXPOSURE_CONSTANTS["highlight_hold_percentile"])),
+                face_share,
+            )
 
         if analysis_key is not None:
             self._analysis_cache = _update_analysis_cache(
@@ -1210,6 +1386,8 @@ class GPUEngine:
             else line_sigma_px(settings.altproc.sabattier_agitation, (h_rot, w_rot)),
             plane_rect=plane_rect,
             diffusion_mix=diffusion_mix(settings.exposure.diffusion) if diff_plane is not None else 0.0,
+            recognized_regions=recognized_regions,
+            film_base=film_base,
         )
         if clahe_cdf_override is not None:
             self._buffers["clahe_c"].upload(clahe_cdf_override)
@@ -1897,6 +2075,14 @@ class GPUEngine:
         self._last_scale_factor = scale_factor
         self._last_render_size_ref = render_size_ref
         self._last_full_frame = full_frame
+        # The AI analysis reads the frame later, after the engine may have released
+        # this texture, so it takes its own small copy now. A tiled export calls this
+        # once per tile and owns its readback slots, so it gets no copy.
+        if not tiling_mode:
+            try:
+                metrics["analysis_frame"] = self._analysis_frame(tex_final)
+            except Exception:
+                logger.exception("Could not copy the rendered frame for the AI analysis")
         timing.lap("metrics")
         return tex_final, metrics
 
@@ -1931,6 +2117,8 @@ class GPUEngine:
         sabattier_sigma: float = 0.0,
         plane_rect: Optional[Tuple[float, float, float, float]] = None,
         diffusion_mix: float = 0.0,
+        recognized_regions: Any = None,
+        film_base: Optional[tuple] = None,
     ) -> None:
         """Packs and uploads all pipeline parameters to the unified UBO."""
         # scale_s uses the post-rotation dims the geometry pass emits. Zeroed for tiled
@@ -2023,10 +2211,12 @@ class GPUEngine:
             effective_midtone_gamma,
             per_channel_midtone_gamma,
             preflash_params,
+            resolve_black_base,
             split_grade_deltas,
         )
         from negpy.features.exposure.models import EXPOSURE_CONSTANTS
         from negpy.features.exposure.normalization import LogNegativeBounds, luminance_density_range
+        from negpy.features.exposure.priority import resolve_film_base
 
         # Transparency transfer params (mirrors transparency/logic.py; inert on the print path).
         tc = TRANSFER_CONSTANTS
@@ -2192,6 +2382,36 @@ class GPUEngine:
             shadow_trims=(exp.shadow_grade_trim_red, exp.shadow_grade_trim_green, exp.shadow_grade_trim_blue),
             highlight_trims=(exp.highlight_grade_trim_red, exp.highlight_grade_trim_green, exp.highlight_grade_trim_blue),
         )
+        # The film's base against the paper's black. The base is the hand-picked Dmin,
+        # the recognized film base, or the picked clear base, in that order. Mirrors
+        # features/exposure/processor.py.
+        recognized_base_log = recognized_regions.base_log if recognized_regions is not None else None
+        _base = resolve_film_base(
+            settings.process.manual_dmin,
+            recognized_base_log,
+            film_base,
+        )
+        _black_base = resolve_black_base(
+            exp.black_compensation,
+            _base,
+            LogNegativeBounds(adj_floors, adj_ceils),
+            slopes,
+            pivots,
+            curvatures,
+            toe=_toe3[1],
+            shoulder=_sh3[1],
+            toe_trims=(_toe3[0] - _toe3[1], 0.0, _toe3[2] - _toe3[1]),
+            shoulder_trims=(_sh3[0] - _sh3[1], 0.0, _sh3[2] - _sh3[1]),
+            knee_stretch=(_tw3, _sw3),
+            d_min=d_min,
+            midtone_gamma=mg,
+            paper=paper,
+            shadow_density=exp.shadow_density + sh_auto,
+            highlight_density=exp.highlight_density + hl_auto,
+            shadow_grade_deltas=_sg3,
+            highlight_grade_deltas=_hg3,
+        )
+        black_base_row = (0.0, 0.0, 0.0, 0.0) if _black_base is None else (*_black_base, 1.0)
         # Per-channel effective toe/shoulder, pre-scaled. The uniform block is full at
         # 256B, so these ride the vec4 w-lanes.
         _ts_k = float(EXPOSURE_CONSTANTS["toe_shoulder_strength"])
@@ -2355,6 +2575,8 @@ class GPUEngine:
             # Print-stock LUT: xyz = e_max (0 = no LUT), w = the black that BPC maps to 0.
             + struct.pack("ffff", *lut_row)
             + struct.pack("ffff", *collapse_weights(settings.process, exp), 0.0)
+            # The film's base transmittance to remove, per channel; w = enable (0 = off).
+            + struct.pack("ffff", *black_base_row)
         )
 
         cls = float(settings.lab.clahe_strength)
@@ -2767,6 +2989,19 @@ class GPUEngine:
         assert out is not None
         return out
 
+    def _analysis_frame(self, tex: GPUTexture) -> np.ndarray:
+        """A small CPU copy of the rendered frame, for the AI analysis to read.
+
+        The GPU path hands the canvas a texture, and the engine frees that texture
+        when its pool is released, so the analysis cannot read it later. This copy
+        is downsampled: the model sees the picture, not its pixels. The analysis
+        reads a frame at its own size, so the copy is already that size.
+        """
+        frame = self._readback_downsampled(tex)
+        from negpy.services.ai.analysis import read_size
+
+        return read_size(np.ascontiguousarray(frame, dtype=np.float32))
+
     def _dispatch_pass(self, encoder: Any, pipeline_name: str, bindings: list, w: int, h: int) -> None:
         """Configures and dispatches a compute pass."""
         pipeline = self._pipelines.get(pipeline_name)
@@ -2848,6 +3083,9 @@ class GPUEngine:
         render_size_ref: Optional[float] = None,
         film_base: Optional[tuple] = None,
         source_base_log: Any = NOT_READ,
+        recognized_regions: Any = None,
+        ai_mask: Optional[np.ndarray] = None,
+        face_mask: Optional[np.ndarray] = None,
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """High-level processing entry point with automatic tiling."""
         self._init_resources()
@@ -2865,6 +3103,9 @@ class GPUEngine:
                 render_size_ref=render_size_ref,
                 film_base=film_base,
                 source_base_log=source_base_log,
+                recognized_regions=recognized_regions,
+                ai_mask=ai_mask,
+                face_mask=face_mask,
             )
         tex_final, metrics = self.process_to_texture(
             img,
@@ -2879,6 +3120,9 @@ class GPUEngine:
             render_size_ref=render_size_ref,
             film_base=film_base,
             source_base_log=source_base_log,
+            recognized_regions=recognized_regions,
+            ai_mask=ai_mask,
+            face_mask=face_mask,
         )
         out = self._readback_downsampled(tex_final)
         timing.lap("GPU wait/readback")
@@ -2893,6 +3137,9 @@ class GPUEngine:
         cam_xyz: Optional[list] = None,
         camera_wb: Optional[list] = None,
         film_base: Optional[tuple] = None,
+        recognized_regions: Any = None,
+        ai_mask: Optional[np.ndarray] = None,
+        face_mask: Optional[np.ndarray] = None,
         readback_metrics: bool = True,
         memory_bounded: bool = False,
         render_size_ref: Optional[float] = None,
@@ -2958,6 +3205,7 @@ class GPUEngine:
                 apply_layout=False,
                 film_base=film_base,
                 source_base_log=source_base_log,
+                recognized_regions=recognized_regions,
             )
 
         global_cdfs = self._readback_clahe_cdf()
@@ -3000,14 +3248,30 @@ class GPUEngine:
         analysis_shape = (int(ah * a_scale), int(aw * a_scale))
         # Freehand analysis_rect wins over the crop ROI + centered buffer here too.
         meter_rect = None if crops_frame(settings.geometry) else settings.process.meter_rect
+        tiled_metering = recognized_regions.metering if recognized_regions is not None else None
         meter_roi, meter_buffer = resolve_analysis_region(
             analysis_shape,
             None if meter_rect is not None else analysis_roi,
             settings.process.analysis_buffer,
             settings.process.analysis_rect,
             meter_rect,
+            tiled_metering,
+            settings.process.auto_metering,
         )
         analysis_small: Optional[np.ndarray] = None
+        # The AI's metering region, on the frame the meters read. It takes the same
+        # crop as the grid.
+        tile_mask = None
+        if ai_mask is not None:
+            # The mask arrives in the transformed frame's pixels, so it takes no orientation again.
+            tile_mask = ai_mask
+            if tile_mask.shape[:2] != img_rot.shape[:2]:
+                tile_mask = _resize_mask_nearest(tile_mask, img_rot.shape[1], img_rot.shape[0])
+        tile_faces = None
+        if face_mask is not None:
+            tile_faces = face_mask
+            if tile_faces.shape[:2] != img_rot.shape[:2]:
+                tile_faces = _resize_mask_nearest(tile_faces, img_rot.shape[1], img_rot.shape[0])
 
         def _analysis_img() -> np.ndarray:
             nonlocal analysis_small
@@ -3033,11 +3297,48 @@ class GPUEngine:
                 log_grid_cache = prefilter_log_grid(_analysis_img(), meter_roi, meter_buffer)
             return log_grid_cache
 
+        def _tile_mask() -> Optional[np.ndarray]:
+            """The metering region on the grid's own cells."""
+            if tile_mask is None:
+                return None
+            small = _downsample_for_analysis(img_rot, APP_CONFIG.preview_render_size)
+            cropped = _resize_mask_nearest(tile_mask, small.shape[1], small.shape[0])
+            if meter_roi is not None:
+                ry1, ry2, rx1, rx2 = meter_roi
+                cropped = cropped[ry1:ry2, rx1:rx2]
+            if meter_buffer > 0:
+                cropped = get_analysis_crop(cropped, meter_buffer)
+            return cropped
+
+        def _tile_faces() -> Optional[np.ndarray]:
+            """The faces on the grid's own cells.
+
+            The faces read the whole picture, so the region the meters read does not cut
+            them short: they take no crop and no buffer.
+            """
+            if tile_faces is None:
+                return None
+            small = _downsample_for_analysis(img_rot, APP_CONFIG.preview_render_size)
+            cropped = _resize_mask_nearest(tile_faces, small.shape[1], small.shape[0])
+            return cropped
+
         def _prefiltered() -> np.ndarray:
             nonlocal prefiltered_cache
             if prefiltered_cache is None:
                 prefiltered_cache = unmix_log_image(_log_grid(), unmix_m)
             return prefiltered_cache
+
+        def _face_grid() -> Optional[np.ndarray]:
+            """The grid the faces read: the picture cropped to the box they cover.
+
+            The faces read their own crop, so the region the meters read does not cut
+            them short.
+            """
+            if tile_faces is None:
+                return None
+            small = _analysis_img()
+            faces = _resize_mask_nearest(tile_faces, small.shape[1], small.shape[0])
+            return unmix_log_image(face_reading_grid(small, faces), unmix_m)
 
         def _sorted() -> np.ndarray:
             nonlocal sorted_cache
@@ -3052,13 +3353,19 @@ class GPUEngine:
                 0.0,
                 percentile_clip=settings.process.luma_range_clip,
                 color_clip=settings.process.color_range_clip,
-                sorted_grid=_sorted(),
+                sorted_grid=_sorted() if _tile_mask() is None else None,
+                mask=_tile_mask(),
             )
 
         if bounds_override:
             global_bounds = global_anchor_bounds = bounds_override
         else:
-            global_bounds, global_base_bounds = resolve_bounds_detailed(settings.process, _analyze_global_bounds)
+            global_bounds, global_base_bounds = resolve_bounds_detailed(
+                settings.process,
+                _analyze_global_bounds,
+                recognized_regions.base_log if recognized_regions is not None else None,
+                unmix_m,
+            )
             global_anchor_bounds = luma_source_bounds(settings.process, global_base_bounds)
 
         # The meters follow process_to_texture's: the transfer curve reads working space
@@ -3077,29 +3384,53 @@ class GPUEngine:
 
         meter_bounds = LogNegativeBounds(*transfer_bounds()) if transfer else global_anchor_bounds
 
+        # The faces weigh in beside the region the meters read, as on the CPU.
+        face_share = float(settings.process.ai_face_weight) / 100.0 if settings.process.ai_face_priority else 0.0
+        meter_face_grid = _face_grid() if settings.process.ai_face_priority else None
+
         global_neutral_axis = None
         if settings.exposure.cast_removal_strength > 0.0 and not is_mono(settings.process):
             if transfer:
                 global_neutral_axis = measure_transfer_neutral_axis(_meter_grid(), render_path(settings.process) is RenderPath.POSITIVE)
             else:
-                global_neutral_axis = measure_neutral_axis_from_log(_meter_grid(), global_bounds, None, 0.0)
+                # The axis reads the faces' own grid when they hold the whole share, so the
+                # gray balance comes from the face the region would have been drawn on.
+                axis_grid = meter_face_grid if face_share >= 1.0 and meter_face_grid is not None else _meter_grid()
+                global_neutral_axis = measure_neutral_axis_from_log(axis_grid, global_bounds, None, 0.0)
             pooled_axis = pooled_neutral_axis(settings.process)
             if pooled_axis is not None:
                 global_neutral_axis = blend_neutral_axis(global_neutral_axis, pooled_axis)
 
         global_metered_anchor = None
         if settings.exposure.auto_exposure or (transfer and settings.exposure.auto_normalize_contrast):
-            global_metered_anchor = measure_anchor_from_log(
-                _meter_grid(), meter_bounds, None, 0.0, assumed=transfer_assumed_anchor() if transfer else None
+            global_metered_anchor = place_anchor(
+                blend_reading(
+                    measure_anchor_median_from_log(_meter_grid(), meter_bounds, None, 0.0, mask=_tile_mask()),
+                    face_anchor_from_log(meter_face_grid, meter_bounds),
+                    face_share,
+                ),
+                transfer_assumed_anchor() if transfer else None,
             )
 
         global_textural_range = None
         global_shadow_point = None
         global_highlight_point = None
         if settings.exposure.auto_normalize_contrast:
-            global_textural_range = measure_textural_range_from_log(_meter_grid(), None, 0.0)
-            global_shadow_point = measure_shadow_point_from_log(_meter_grid(), meter_bounds, None, 0.0)
-            global_highlight_point = measure_highlight_point_from_log(_meter_grid(), meter_bounds, None, 0.0)
+            global_textural_range = blend_reading(
+                measure_textural_range_from_log(_meter_grid(), None, 0.0, mask=_tile_mask()),
+                face_textural_range_from_log(meter_face_grid),
+                face_share,
+            )
+            global_shadow_point = blend_reading(
+                measure_shadow_point_from_log(_meter_grid(), meter_bounds, None, 0.0, mask=_tile_mask()),
+                face_point_from_log(meter_face_grid, meter_bounds, float(EXPOSURE_CONSTANTS["shadow_reach_percentile"])),
+                face_share,
+            )
+            global_highlight_point = blend_reading(
+                measure_highlight_point_from_log(_meter_grid(), meter_bounds, None, 0.0, mask=_tile_mask()),
+                face_point_from_log(meter_face_grid, meter_bounds, float(EXPOSURE_CONSTANTS["highlight_hold_percentile"])),
+                face_share,
+            )
 
         global_mask = None
         if settings.exposure.contrast_mask_strength > 0.0 and render_path(settings.process) is RenderPath.PRINT:
