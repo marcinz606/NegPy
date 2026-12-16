@@ -229,6 +229,12 @@ class TestDetectGutter:
         flat = (0.4 + 0.2 * rng.random((200, 400, 3))).astype(np.float32)
         assert detect_gutter(flat) == (0.5, 0.0)
 
+    def test_a_bright_feature_down_half_the_picture_is_not_a_gutter(self):
+        rng = np.random.default_rng(2)
+        scan = (0.3 + 0.3 * rng.random((200, 400, 3))).astype(np.float32)
+        scan[:100, 192:208] = 0.95
+        assert detect_gutter(scan) == (0.5, 0.0)
+
 
 class TestSliceHalf:
     @pytest.mark.parametrize("w", [100, 101])
@@ -996,6 +1002,42 @@ class TestDetectGutterAxis:
         scan[mid - 8 : mid + 8] = 0.95
         _, _, axis = detect_gutter_axis(scan)
         assert axis == "x"
+
+    @pytest.mark.parametrize("dark_edge", [0.0, 0.08])
+    def test_stacked_frames_between_holder_bands_pick_y(self, dark_edge):
+        split, thickness, axis = detect_gutter_axis(_stacked_pair_between_holder_bands(dark_edge))
+        assert axis == "y"
+        assert abs(split - 0.507) < 0.01
+        assert 0.015 < thickness < 0.05
+
+
+def _stacked_pair_between_holder_bands(dark_edge: float = 0.0, seed: int = 4) -> np.ndarray:
+    """Two frames stacked top and bottom with a bright gutter between, and a dark holder band down
+    each side as wide as a 35mm rebate. ``dark_edge`` darkens that width of picture beside the left band."""
+    rng = np.random.default_rng(seed)
+    h, w = 1024, 987
+    img = np.full((h, w, 3), 0.02, dtype=np.float32)
+    x0, x1 = int(w * 0.17), int(w * 0.83)
+    y0, y1 = int(h * 0.027), int(h * 0.975)
+    img[y0:y1, x0:x1] = 0.3 + 0.3 * rng.random((y1 - y0, x1 - x0, 3))
+    if dark_edge:
+        d = int(w * dark_edge)
+        img[y0:y1, x0 : x0 + d] = 0.02 + 0.01 * rng.random((y1 - y0, d, 3))
+    g = int(h * 0.507)
+    img[g - 15 : g + 15, x0:x1] = 0.95
+    return img
+
+
+def test_a_holder_scan_splits_top_and_bottom_from_its_file(tmp_path):
+    import tifffile
+    from negpy.services.assets.half_frame import detect_split_and_crop_for_file
+
+    path = tmp_path / "holder.tif"
+    tifffile.imwrite(path, (_stacked_pair_between_holder_bands() * 65535).astype(np.uint16), photometric="rgb")
+    split, thickness, _, axis = detect_split_and_crop_for_file(str(path))
+    assert axis == "y"
+    assert abs(split - 0.507) < 0.01
+    assert 0.015 < thickness < 0.05
 
 
 def test_slice_for_asset_reads_the_split_axis():
