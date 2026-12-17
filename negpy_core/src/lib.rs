@@ -1,3 +1,4 @@
+pub mod ahd;
 pub mod altprocess;
 pub mod analysis;
 pub mod autocrop;
@@ -71,6 +72,7 @@ fn negpy_core(m: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> 
     py::filter::register(m)?;
     py::morph::register(m)?;
     py::loaders::register(m)?;
+    py::ahd::register(m)?;
     py::process::register(m)?;
     py::phase::register(m)?;
     py::rgbscan::register(m)?;

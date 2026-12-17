@@ -96,6 +96,7 @@ from negpy.kernel.image.logic import (
     float_to_uint_luma,
     working_oetf_decode,
 )
+from negpy.infrastructure.loaders.ahd import postprocess
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import (
     NonStandardFileWrapper,
@@ -1099,7 +1100,9 @@ class ImageProcessor:
             post_kw: Dict[str, Any] = {"half_size": True} if fast and _use_half_size_decode(raw) else {}
             # NonStandardFileWrapper has no camera calibration to read; its postprocess ignores user_sat anyway.
             user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
-            rgb = raw.postprocess(
+            rgb = postprocess(
+                raw,
+                file_path,
                 gamma=(1, 1),
                 no_auto_bright=True,
                 adjust_maximum_thr=0.0,  # fixed white level, never the frame's own max
