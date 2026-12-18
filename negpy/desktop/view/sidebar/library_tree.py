@@ -567,10 +567,10 @@ class LibraryTree(QWidget):
 
         enabled = self.controller.state.semantic_search_enabled
         self.index_action.setVisible(enabled)
-        self.index_action.setEnabled(enabled and semantic_model.clip_model_ready())
-        # The open roll's mark follows the session, which never rebuilds the tree.
-        self.tree.viewport().update()
+        self.index_action.setEnabled(bool(enabled and semantic_model.clip_model_ready()))
         if self.controller.state.active_roll_id != self._shown_open_roll:
+            # The open roll's mark follows the session, which never rebuilds the tree.
+            self.tree.viewport().update()
             self._show_open_roll()
 
     def showEvent(self, event) -> None:  # noqa: N802

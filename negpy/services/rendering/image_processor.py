@@ -441,9 +441,11 @@ class ImageProcessor:
         self._cam_xyz_by_path: Dict[str, Tuple[Optional[list], Optional[list]]] = {}
 
         # Flat-field + sensor-unmix corrected source: full-buffer passes that no
-        # creative slider moves.
+        # creative slider moves. `_precorrect_alt` keeps the same frame's second
+        # preview resolution (proxy vs HQ full-res) warm across drag start/release.
         self._precorrect_key: Optional[tuple] = None
         self._precorrect_value: Optional[np.ndarray] = None
+        self._precorrect_alt: Optional[Tuple[tuple, np.ndarray]] = None
         self._meter_memo: Dict[Tuple[str, str], Any] = {}
 
         # Source-space dust detection cache. Geometry is out of the key because strokes are
@@ -461,17 +463,21 @@ class ImageProcessor:
         # so creative-slider drags reuse it instead of re-inpainting every frame.
         self._hair_key: Optional[tuple] = None
         self._hair_value: Optional[np.ndarray] = None
+        self._hair_alt: Optional[Tuple[tuple, np.ndarray]] = None
         # IR-baked source (division + score-weighted fill) and its routed mask, keyed
         # like _hair so creative-slider drags reuse the baked buffer.
         self._ir_recon_key: Optional[tuple] = None
         self._ir_recon_value: Optional[tuple] = None
+        self._ir_recon_alt: Optional[Tuple[tuple, tuple]] = None
         # Repaired source for detected specks and for painted strokes. Same keying as
         # _hair: a creative-slider drag reuses the buffer, a new stroke invalidates it
         # through the manual token in source_hash.
         self._luma_key: Optional[tuple] = None
         self._luma_value: Optional[np.ndarray] = None
+        self._luma_alt: Optional[Tuple[tuple, np.ndarray]] = None
         self._manual_key: Optional[tuple] = None
         self._manual_value: Optional[tuple] = None
+        self._manual_alt: Optional[Tuple[tuple, tuple]] = None
         # Incremental baseline for _manual_bake: the (score, out) reached by the strokes/
         # spots/lines baked so far, so painting one more stroke costs that stroke alone
         # rather than redoing every earlier one. Reset whenever the new state is not a
@@ -573,7 +579,14 @@ class ImageProcessor:
             return img, None, True, None
         key = (source_key, round(float(ret.ir_threshold), 6), bool(ret.ir_attenuation), img.shape)
         onset = ir_attenuation_onset(ret.ir_threshold)
+        if self._ir_recon_key is None:
+            self._ir_recon_alt = None
         if key == self._ir_recon_key and self._ir_recon_value is not None:
+            out, routed = self._ir_recon_value
+        elif self._ir_recon_alt is not None and key == self._ir_recon_alt[0]:
+            prev = (self._ir_recon_key, self._ir_recon_value)
+            self._ir_recon_key, self._ir_recon_value = self._ir_recon_alt
+            self._ir_recon_alt = prev if prev[0] is not None and prev[1] is not None else None
             out, routed = self._ir_recon_value
         else:
             self._slow_step("removing IR dust")
@@ -581,6 +594,10 @@ class ImageProcessor:
             out = apply_ir_attenuation(img, ir_gain(ratio_det, img_det, gammas, onset)) if ret.ir_attenuation else img
             out = apply_score_repair(out, score_det)
             routed = route_wide_defects(score_det)
+            if self._ir_recon_key is not None and self._ir_recon_value is not None and self._ir_recon_key[:-1] == key[:-1]:
+                self._ir_recon_alt = (self._ir_recon_key, self._ir_recon_value)
+            else:
+                self._ir_recon_alt = None
             self._ir_recon_key = key
             self._ir_recon_value = (out, routed)
         return out, (ratio_det < onset), False, routed
@@ -590,10 +607,21 @@ class ImageProcessor:
         the engine (like _ir_bake; the GPU re-uploads source each frame, so it reaches
         both paths parity-free). Cached per (source+params, resolution)."""
         ckey = (cache_key, img.shape)
+        if self._hair_key is None:
+            self._hair_alt = None
         if ckey == self._hair_key and self._hair_value is not None:
+            return self._hair_value
+        if self._hair_alt is not None and ckey == self._hair_alt[0]:
+            prev = (self._hair_key, self._hair_value)
+            self._hair_key, self._hair_value = self._hair_alt
+            self._hair_alt = prev if prev[0] is not None and prev[1] is not None else None
             return self._hair_value
         self._slow_step(label)
         out = apply_hair_inpaint(img, hair_masks)
+        if self._hair_key is not None and self._hair_value is not None and self._hair_key[0] == cache_key:
+            self._hair_alt = (self._hair_key, self._hair_value)
+        else:
+            self._hair_alt = None
         self._hair_key = ckey
         self._hair_value = out
         return out
@@ -645,10 +673,21 @@ class ImageProcessor:
         if score is None:
             return img
         ckey = (cache_key, img.shape)
+        if self._luma_key is None:
+            self._luma_alt = None
         if ckey == self._luma_key and self._luma_value is not None:
+            return self._luma_value
+        if self._luma_alt is not None and ckey == self._luma_alt[0]:
+            prev = (self._luma_key, self._luma_value)
+            self._luma_key, self._luma_value = self._luma_alt
+            self._luma_alt = prev if prev[0] is not None and prev[1] is not None else None
             return self._luma_value
         self._slow_step(label)
         out = np.asarray(repair_components(img, score))
+        if self._luma_key is not None and self._luma_value is not None and self._luma_key[0] == cache_key:
+            self._luma_alt = (self._luma_key, self._luma_value)
+        else:
+            self._luma_alt = None
         self._luma_key = ckey
         self._luma_value = out
         return out
@@ -690,13 +729,24 @@ class ImageProcessor:
         if self._is_flat(settings) or not (heal_strokes or dust_spots or lines):
             return img, []
         key = (source_key, img.shape)
+        if self._manual_key is None:
+            self._manual_alt = None
         if key == self._manual_key and self._manual_value is not None:
+            return self._manual_value
+        if self._manual_alt is not None and key == self._manual_alt[0]:
+            prev = (self._manual_key, self._manual_value)
+            self._manual_key, self._manual_value = self._manual_alt
+            self._manual_alt = prev if prev[0] is not None and prev[1] is not None else None
             return self._manual_value
 
         self._slow_step("repairing dust")
         score, out, hair = self._manual_bake_incremental(img, paint_planes, heal_strokes, dust_spots, lines, threshold)
         routed = route_wide_defects(score, budget=None) if score is not None else None
         value = (out, [m for m in (routed, hair) if m is not None])
+        if self._manual_key is not None and self._manual_value is not None and self._manual_key[0] == source_key:
+            self._manual_alt = (self._manual_key, self._manual_value)
+        else:
+            self._manual_alt = None
         self._manual_key = key
         self._manual_value = value
         return value
@@ -821,6 +871,8 @@ class ImageProcessor:
         source_orientation: int = 1,
         film_base: Optional[tuple] = None,
         wants_fade_grid: bool = False,
+        interactive_scopes: Optional[frozenset[str]] = None,
+        displayed_output: Any = None,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. ``source_baked``:
         *img* already holds the painted heals. ``skip_flatfield``: *img* is already flat-fielded.
@@ -832,7 +884,14 @@ class ImageProcessor:
         # stretch the gain map across the seam. Shape is in the key: HQ re-decodes the same
         # file larger under an unchanged source_hash.
         pre_key = precorrect_key(source_hash, img.shape, settings, skip_flatfield, gain_slices, source_orientation)
+        if self._precorrect_key is None:
+            self._precorrect_alt = None
         if self._precorrect_key == pre_key and self._precorrect_value is not None:
+            img = self._precorrect_value
+        elif self._precorrect_alt is not None and self._precorrect_alt[0] == pre_key:
+            prev_pre = (self._precorrect_key, self._precorrect_value)
+            self._precorrect_key, self._precorrect_value = self._precorrect_alt
+            self._precorrect_alt = prev_pre if prev_pre[0] is not None and prev_pre[1] is not None else None
             img = self._precorrect_value
         else:
             source = img
@@ -841,6 +900,13 @@ class ImageProcessor:
                 img = precorrect_source(img, settings, gain_slices, source_orientation)
             # Both no-op'd: caching would pin a second reference to the same buffer.
             if img is not source:
+                same_source = (
+                    self._precorrect_key is not None
+                    and self._precorrect_value is not None
+                    and self._precorrect_key[0] == pre_key[0]
+                    and self._precorrect_key[2:] == pre_key[2:]
+                )
+                self._precorrect_alt = (self._precorrect_key, self._precorrect_value) if same_source else None  # type: ignore[assignment]
                 self._precorrect_key = pre_key
                 self._precorrect_value = img
         timing.lap("flat-field/unmix")
@@ -998,6 +1064,8 @@ class ImageProcessor:
                             film_base=film_base,
                             source_base_log=source_base,
                             full_frame=crop_preview_full,
+                            interactive_scopes=interactive_scopes,
+                            displayed_output=displayed_output,
                         )
                 context.metrics.update(gpu_metrics)
                 return processed, context.metrics
@@ -2037,6 +2105,7 @@ class ImageProcessor:
                 self._source_cache_value = None
                 self._precorrect_key = None
                 self._precorrect_value = None
+                self._precorrect_alt = None
 
             # A Print/Target-px export setting sizes the paper from print_size x DPI, which
             # re-inflates the tile to full print resolution right after the downsample. Bound
@@ -2638,6 +2707,11 @@ class ImageProcessor:
         self._source_cache_value = None
         self._precorrect_key = None
         self._precorrect_value = None
+        self._precorrect_alt = None
+        self._hair_alt = None
+        self._ir_recon_alt = None
+        self._luma_alt = None
+        self._manual_alt = None
         self._prepare_slot = None
 
     def cleanup(self, release_source_cache: bool = True, collect: bool = True, retain: Any = None) -> None:

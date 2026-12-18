@@ -555,6 +555,14 @@ def _stamp_render_serial(last_metrics: Dict[str, Any], metrics: Dict[str, Any]) 
         last_metrics["render_serial"] = next(_RENDER_SERIALS)
 
 
+#: The scope passes a drag frame runs for each Analysis tab. A tab not listed draws only the histograms.
+_VIEW_SCOPES = {
+    "waveform": frozenset({"hist", "waveform"}),
+    "parade": frozenset({"hist", "waveform"}),
+    "vectorscope": frozenset({"hist", "vectorscope"}),
+}
+_HIST_ONLY = frozenset({"hist"})
+
 #: A Film Base patch whose log luminance varies more than this across its pixels is not flat film.
 _FILM_BASE_FLAT_DECADES = 0.02
 
@@ -3274,6 +3282,8 @@ class AppController(QObject):
         # The left frame's geometry: a click before the new render maps nowhere, not into it.
         self.state.last_metrics.pop("uv_grid", None)
         self.state.last_metrics.pop("active_roi", None)
+        # Which scopes the left frame's last drag skipped says nothing about the next frame.
+        self.state.last_metrics.pop("scope_subset", None)
 
         if memo is not None:
             with self.state.metrics_lock:
@@ -8725,6 +8735,7 @@ class AppController(QObject):
 
         dip = self.active_diptych()
         cam_xyz, camera_wb = self._effective_cam_xyz()
+        interactive_scopes = self._interactive_scopes() if interactive and config_override is None and not ephemeral else None
         task = RenderTask(
             buffer=preview_raw,
             config=config_override if config_override is not None else self.state.config,
@@ -8759,6 +8770,7 @@ class AppController(QObject):
             gain_slices=self._preview_gain_slices(dip),
             source_orientation=self.state.preview_orientation,
             film_base=self.film_base(),
+            interactive_scopes=interactive_scopes,
         )
 
         self._cancel_neighbor_prefetch()
@@ -8770,7 +8782,39 @@ class AppController(QObject):
             return
 
         self._is_rendering = True
+        self._emit_render(task)
+
+    def _emit_render(self, task: RenderTask) -> None:
+        """Start *task*. The texture on screen is read here, at dispatch, because a queued task
+        starts only after the frame before it is shown or dropped."""
+        with self.state.metrics_lock:
+            shown = self.state.last_metrics.get("base_positive")
+        shown = shown if isinstance(shown, GPUTexture) else None
+        if shown is not task.displayed_output:
+            task = replace(task, displayed_output=shown)
         self.render_requested.emit(task)
+
+    def _interactive_scopes(self) -> frozenset[str]:
+        """The scope passes a drag frame runs: those of the Analysis tab in front. The joint color
+        histogram joins them while the gamut read-out has an output profile."""
+        scopes = _VIEW_SCOPES.get(self.state.active_analysis_view, _HIST_ONLY)
+        proof = self.proof_profiles()
+        if proof is not None and proof.output_icc:
+            scopes = scopes | {"color_hist"}
+        return scopes
+
+    def refresh_analysis_scopes(self) -> None:
+        """Render again when the Analysis tab now in front needs a scope pass the last drag frame
+        skipped. A gesture that ends without a commit leaves no full render behind it."""
+        with self.state.metrics_lock:
+            ran = self.state.last_metrics.get("scope_subset")
+        if ran is None or self._interactive_scopes() <= ran:
+            return
+        st = self.state
+        # A plain render ends these peeks, and they show no scopes of the print.
+        if st.flat_peek or st.average_peek or st.negative_peek or st.embedded_peek or st.flatfield_peek:
+            return
+        self.request_render()
 
     def _baseline_compare_config(self) -> WorkspaceConfig:
         reference = self.state.compare_reference
@@ -10460,9 +10504,13 @@ class AppController(QObject):
             if self._pending_render_task is not None:
                 self._dispatch_pending_render()
             else:
-                # The engine pool hands every render the same output texture, so this one
-                # has just overwritten the edit the canvas is sampling. Print it again.
-                self.request_render()
+                with self.state.metrics_lock:
+                    shown = self.state.last_metrics.get("base_positive")
+                # An output larger than the preview has one pool texture, so the baseline can
+                # land in the edit the canvas is sampling. Print the edit again then. A smaller
+                # output went to the slot the canvas is not sampling.
+                if isinstance(shown, GPUTexture) and metrics.get("base_positive") is shown:
+                    self.request_render()
             AppController._continue_background_work(self)
             return
 
@@ -10660,7 +10708,7 @@ class AppController(QObject):
             task = self._pending_render_task
             self._pending_render_task = None
             self._is_rendering = True
-            self.render_requested.emit(task)
+            self._emit_render(task)
 
     def _on_metrics_updated(self, metrics: Dict[str, Any]) -> None:
         """

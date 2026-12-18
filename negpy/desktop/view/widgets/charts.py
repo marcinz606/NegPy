@@ -77,6 +77,8 @@ class PhotometricCurveWidget(QWidget):
         # Val-domain bins. DENSITY_HIST_RANGE mirrors _X_MIN/_X_MAX, so bin i maps to
         # plt_x = 1 - val_center(i).
         self._density_bins: np.ndarray | None = None
+        # The array set_density_histogram last received: the same one again returns early.
+        self._density_bins_src: Any = None
         self._output_counts: np.ndarray | None = None  # (4, 256) [R, G, B, L]
         # Per-channel density traces only while Peek Negative is up: the print's own output
         # histogram already carries color information the rest of the time.
@@ -177,6 +179,9 @@ class PhotometricCurveWidget(QWidget):
     def set_density_histogram(self, bins: Any) -> None:
         """(4, DENSITY_HIST_BINS) [R, G, B, L] negative-density occupancy along the curve's
         exposure axis; None clears."""
+        if bins is not None and bins is self._density_bins_src:
+            return
+        self._density_bins_src = bins
         if bins is not None:
             bins = np.asarray(bins, dtype=float)
             if bins.ndim != 2 or bins.shape[0] != 4 or bins.shape[1] < 2 or float(bins.max()) <= 0.0:
@@ -743,6 +748,9 @@ class WaveformWidget(QWidget):
         self._parade = parade
         self._counts: np.ndarray | None = None
         self._color: np.ndarray | None = None
+        # The arrays set_data last received: the same ones again return early.
+        self._counts_src: Any = None
+        self._color_src: Any = None
         self._log_scale = False
         self._images: list[QImage] | None = None
         self._marker: tuple[float, ...] | None = None
@@ -855,6 +863,10 @@ class WaveformWidget(QWidget):
     def set_data(self, counts: Any, color: Any = None) -> None:
         """(bins, cols) counts, bin 0 = black, and optional (3, bins, cols) R, G, B sums of
         each cell; on a parade, (3, bins, cols) channel counts. None counts clears."""
+        if counts is not None and counts is self._counts_src and color is self._color_src:
+            return
+        self._counts_src = counts
+        self._color_src = color
         if counts is not None:
             counts = np.asarray(counts, dtype=float)
             if counts.ndim != (3 if self._parade else 2) or float(counts.max()) <= 0.0:
@@ -1049,6 +1061,8 @@ class VectorscopeWidget(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumHeight(40)
         self._counts: np.ndarray | None = None
+        # The array set_data last received: the same one again returns early.
+        self._counts_src: Any = None
         self._log_scale = False
         self._image: QImage | None = None
         self._hues: dict[bool, np.ndarray] = {}
@@ -1069,6 +1083,9 @@ class VectorscopeWidget(QWidget):
 
     def set_data(self, counts: Any) -> None:
         """(hue, chroma) polar counts; None clears."""
+        if counts is not None and counts is self._counts_src:
+            return
+        self._counts_src = counts
         if counts is not None:
             counts = np.asarray(counts, dtype=float)
             if counts.ndim != 2 or float(counts.max()) <= 0.0:

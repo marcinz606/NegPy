@@ -141,6 +141,10 @@ class RenderTask:
     # The roll's clear film base set with the Film Base tool, per-channel log10 transmittance;
     # None lets the rebate reader stand in.
     film_base: Optional[tuple] = None
+    # Subset of scope passes to run during an interactive drag; None runs every scope pass.
+    interactive_scopes: Optional[frozenset[str]] = None
+    # The GPU texture the canvas shows when the task starts; a preview-size frame is written elsewhere.
+    displayed_output: Any = None
 
 
 @dataclass(frozen=True)
@@ -462,16 +466,25 @@ class RenderWorker(QObject):
                         gain_slices=task.gain_slices,
                         source_orientation=task.source_orientation,
                         film_base=task.film_base,
+                        interactive_scopes=task.interactive_scopes,
+                        displayed_output=task.displayed_output,
                     )
 
                 # CPU renders have no in-shader histogram; bin the float output here.
                 if task.readback_metrics and "histogram_raw" not in metrics and isinstance(result, np.ndarray):
+                    scopes = task.interactive_scopes
                     metrics["histogram_raw"] = output_histogram(result)
-                    metrics["histogram_color"] = color_histogram(result)
-                    metrics["waveform"] = waveform(result)
-                    metrics["waveform_color"] = waveform_color(result)
-                    metrics["waveform_parade"] = waveform_parade(result)
-                    metrics["vectorscope"] = vectorscope_histogram(result)
+                    if scopes is None or "color_hist" in scopes:
+                        metrics["histogram_color"] = color_histogram(result)
+                    if scopes is None or "waveform" in scopes:
+                        metrics["waveform"] = waveform(result)
+                        metrics["waveform_color"] = waveform_color(result)
+                        metrics["waveform_parade"] = waveform_parade(result)
+                    if scopes is None or "vectorscope" in scopes:
+                        metrics["vectorscope"] = vectorscope_histogram(result)
+                if task.readback_metrics:
+                    # The merged metrics keep a skipped scope's last values; this says which ran.
+                    metrics["scope_subset"] = task.interactive_scopes
                 timing.lap("histograms")
 
                 # The soft proof is not baked in: it rides the display LUT, so a GPU texture reaches
