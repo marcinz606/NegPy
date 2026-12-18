@@ -171,7 +171,7 @@ class LocationPickerDialog(QDialog):
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt override
         """Return in the search field searches; without this the dialog's OK button takes it."""
-        if obj is self.search_edit and event.type() == QEvent.Type.KeyPress:
+        if event.type() == QEvent.Type.KeyPress and obj is self.search_edit:
             if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not self._completer.popup().isVisible():
                 self._on_search()
                 return True

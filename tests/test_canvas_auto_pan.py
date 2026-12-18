@@ -504,3 +504,15 @@ def test_space_left_drag_pans_without_starting_active_tool(tool):
     )
     overlay.mouseReleaseEvent(release)
     assert not overlay.parent()._is_panning
+
+
+def test_space_filter_lets_events_pass_while_the_collector_tears_it_down(qapp):
+    # A collected filter loses its attributes before Qt destroys it, and it still sees
+    # WindowDeactivate. An exception here would make PyQt6 abort the process.
+    window = _ActiveWindow()
+    event_filter = SpacePanKeyFilter(window)
+    vars(event_filter).clear()
+
+    assert event_filter.eventFilter(window, QEvent(QEvent.Type.WindowDeactivate)) is False
+    space = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier, " ")
+    assert event_filter.eventFilter(window, space) is False
