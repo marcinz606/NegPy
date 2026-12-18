@@ -10397,9 +10397,13 @@ class AppController(QObject):
             if self._pending_render_task is not None:
                 self._dispatch_pending_render()
             else:
-                # An output larger than the preview has one pool texture, so this capture can
-                # overwrite the edit the canvas is sampling. Print it again.
-                self.request_render()
+                with self.state.metrics_lock:
+                    shown = self.state.last_metrics.get("base_positive")
+                # An output larger than the preview has one pool texture, so the baseline can
+                # land in the edit the canvas is sampling. Print the edit again then. A smaller
+                # output went to the slot the canvas is not sampling.
+                if isinstance(shown, GPUTexture) and metrics.get("base_positive") is shown:
+                    self.request_render()
             AppController._continue_background_work(self)
             return
 

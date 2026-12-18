@@ -112,6 +112,8 @@ class RightPanel(QWidget):
         self.library_tree = library_tree or LibraryTree(controller)
         # Heal/scratch tool suspended by leaving the Retouch tab; restored on return.
         self._suspended_retouch_tool = None
+        # (histogram_color, (workspace space, proof), fraction) of the last gamut read-out.
+        self._gamut_frac_cache: Optional[tuple] = None
 
         self._init_ui()
         self._connect_signals()
@@ -1163,7 +1165,7 @@ class RightPanel(QWidget):
         if proof is None:
             return None
         ws_cs = self.controller.state.workspace_color_space
-        cached = getattr(self, "_gamut_frac_cache", None)
+        cached = self._gamut_frac_cache
         if cached is not None and cached[0] is hist_color and cached[1] == (ws_cs, proof):
             return cached[2]
         lut = get_gamut_lut(ws_cs, proof)
