@@ -173,6 +173,8 @@ class BaseSlider(QWidget):
         parent=None,
     ):
         super().__init__(parent)
+        if precision <= 0:
+            raise ValueError(f"precision is the value-to-track scale and must be positive, not {precision}")
         self._min = min_val
         self._max = max_val
         self._default = default_val

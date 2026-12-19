@@ -1,6 +1,7 @@
 import time
 from unittest.mock import MagicMock
 
+import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 
@@ -438,3 +439,8 @@ def test_a_value_column_button_leaves_the_field_the_whole_track(qapp):
     track_right = slider.x() + slider.slider.geometry().right()
     assert combo.geometry().right() == track_right
     assert track_right < button.x() and button.geometry().right() <= card.width()
+
+
+def test_a_slider_rejects_a_scale_that_collapses_its_track(qapp):
+    with pytest.raises(ValueError):
+        CompactSlider("Strength", 0.0, 100.0, 50.0, step=1.0, precision=0)
