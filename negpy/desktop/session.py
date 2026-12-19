@@ -96,15 +96,15 @@ UNCROPPED_PREVIEW_TOOLS = frozenset(
 # Esc puts back what these changed since they opened: each adjusts one thing as often as it likes.
 REVERTIBLE_TOOLS = frozenset({ToolMode.CROP_MANUAL, ToolMode.ANALYSIS_DRAW})
 
-# Zone Overlay looks, by stored key and menu label.
 # Settings that describe a camera, which carry to camera frames only.
-# The sensor unmix and Hue Trim describe a camera's sensor under narrowband light, as the Calibration card does.
+# The sensor unmix describes the camera's sensor, and Hue Trim the narrowband light it scans under.
 _CAMERA_ONLY_FIELDS = frozenset(
     rolls.card_fields("lens")
     + rolls.card_fields("flatfield")
     + ("highlight_reconstruction", "sensor_profile", "sensor_matrix", "sensor_unmix", "hue_trim")
 )
 
+# Zone Overlay looks, by stored key and menu label.
 ZONE_STYLES = {"false_color": tr("Color"), "zone_map": tr("Grayscale"), "grid": tr("Grid")}
 
 
