@@ -9,6 +9,7 @@ from negpy.desktop.settings_catalog import (
     CATALOG,
     preset_config,
     preset_summary,
+    rows_for_keys,
     selected_flat_dict,
 )
 from negpy.desktop.view.confirm import confirm_delete_named
@@ -71,7 +72,10 @@ class PresetsSidebar(BaseSidebar):
 
     def _apply_preset(self) -> None:
         name = self._current_name()
-        if not name or not self.state.current_file_hash:
+        if not name:
+            return
+        if not self.state.current_file_hash:
+            self._apply_preset_to_carried(name)
             return
         preset_cfg = self._preset_config(name)
         if preset_cfg is None:
@@ -100,6 +104,37 @@ class PresetsSidebar(BaseSidebar):
             rows = list(_LOOK_ROWS) + rows
         if self.controller.session.apply_preset_fields(preset_cfg, rows, dlg.scope()):
             self.controller.request_render()
+
+    def _apply_preset_to_carried(self, name: str) -> None:
+        """With no frame open, a preset sets the carried settings: only rows that carry reach the next file."""
+        data = Presets.load_preset(name)
+        if not data:
+            return
+        session = self.controller.session
+        carried = {r.id for r in session.carried_rows()} & _PRESET_ROW_IDS
+        dlg = GranularSettingsDialog(
+            self,
+            preset_config(data),
+            name,
+            show_apply_mode=True,
+            exclude_sections=_PRESET_EXCLUDED_SECTIONS,
+            repo=session.repo,
+        )
+        dlg.limit_to_rows(carried)
+        dlg.setWindowTitle(tr("Apply Preset"))
+        if any(r.id not in carried for r in rows_for_keys(data)):
+            dlg.set_hint(
+                tr(
+                    "With no frame open, Apply sets only the settings that carry onto the next file you open. "
+                    "Persistent Settings chooses which settings carry."
+                )
+            )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        rows = dlg.selected()
+        if dlg.apply_mode() == "replace":
+            rows = [r for r in _LOOK_ROWS if r.id in carried] + rows
+        session.apply_preset_to_carried(preset_config(data), rows)
 
     def _preset_config(self, name: str) -> WorkspaceConfig | None:
         data = Presets.load_preset(name)

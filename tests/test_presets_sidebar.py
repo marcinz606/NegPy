@@ -205,6 +205,58 @@ def test_save_with_no_frame_open_stores_the_panel_settings(qapp, tmp_path, monke
     assert [sb.preset_list.item(i).text() for i in range(sb.preset_list.count())] == ["Carried"]
 
 
+def _empty_session(tmp_path, monkeypatch, carried_ids):
+    from negpy.desktop.sticky import STICKY_CONFIG_KEY, STICKY_ROWS_KEY
+
+    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path / "presets"))
+    repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
+    repo.initialize()
+    repo.save_global_setting(STICKY_ROWS_KEY, carried_ids)
+    repo.save_global_setting(STICKY_CONFIG_KEY, {"density": 1.0, "grade": 100.0})
+    return DesktopSessionManager(repo)
+
+
+def _apply_with_no_frame(qapp, mgr, monkeypatch, preset):
+    from negpy.desktop.view.styles.templates import _HintLabel
+    from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
+
+    Presets.save_preset("Scan", preset)
+    sb = PresetsSidebar(SimpleNamespace(state=mgr.state, session=mgr, request_render=MagicMock()))
+    sb.preset_list.setCurrentRow(0)
+    seen = {}
+
+    def accept(dlg):
+        seen["rows"] = {row.id for _box, row, edited, _line in dlg._checks if edited}
+        seen["hints"] = [w.text() for w in dlg.findChildren(_HintLabel) if w.text()]
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(GranularSettingsDialog, "exec", accept)
+    sb._apply_preset()
+    return seen
+
+
+def test_apply_with_no_frame_open_sets_the_carried_settings(qapp, tmp_path, monkeypatch):
+    from negpy.desktop.sticky import load_sticky_config
+
+    mgr = _empty_session(tmp_path, monkeypatch, ["exposure.density", "exposure.grade"])
+    seen = _apply_with_no_frame(qapp, mgr, monkeypatch, {"density": 1.7, "grade": 120.0})
+    assert seen["rows"] == {"exposure.density", "exposure.grade"}
+    assert seen["hints"] == []
+    assert (mgr.state.config.exposure.density, mgr.state.config.exposure.grade) == (1.7, 120.0)
+    carried = load_sticky_config(mgr.repo)
+    assert (carried.exposure.density, carried.exposure.grade) == (1.7, 120.0)
+    assert mgr._empty_session_config().exposure.density == 1.7
+
+
+def test_apply_with_no_frame_open_offers_only_carried_rows_and_says_why(qapp, tmp_path, monkeypatch):
+    mgr = _empty_session(tmp_path, monkeypatch, ["exposure.density"])
+    seen = _apply_with_no_frame(qapp, mgr, monkeypatch, {"density": 1.7, "grade": 120.0})
+    assert seen["rows"] == {"exposure.density"}
+    assert len(seen["hints"]) == 1 and "Persistent Settings" in seen["hints"][0]
+    assert mgr.state.config.exposure.density == 1.7
+    assert mgr._empty_session_config().exposure.grade == WorkspaceConfig().exposure.grade
+
+
 def test_a_rig_preset_round_trips_and_applies_to_the_roll(qapp, tmp_path, monkeypatch):
     from negpy.desktop.settings_catalog import preset_config, selected_flat_dict
 
