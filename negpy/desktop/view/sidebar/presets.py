@@ -4,12 +4,13 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
 )
 from negpy.desktop.settings_catalog import (
     CATALOG,
     preset_config,
     preset_summary,
-    rows_for_keys,
+    catalog_sections,
     selected_flat_dict,
 )
 from negpy.desktop.view.confirm import confirm_delete_named
@@ -28,6 +29,17 @@ _PRESET_ROW_IDS = frozenset(r.id for _title, rows in CATALOG for r in rows) - {"
 # metadata and export prefs stay; a reset decode mode would force a re-decode.
 _REPLACE_KEPT_SECTIONS = frozenset({"Crop", "Straighten", "Optics", "Raw Decode", "Metadata", "Export"})
 _LOOK_ROWS = tuple(r for title, rows in CATALOG if title not in _REPLACE_KEPT_SECTIONS for r in rows)
+# The rows an Apply dialog can offer; Description carries on its own key, never from a preset.
+_PRESET_OFFERED_IDS = (
+    frozenset(
+        r.id for title, rows in CATALOG if title not in _PRESET_EXCLUDED_SECTIONS for r in rows if "description_fields" not in r.fields
+    )
+    & _PRESET_ROW_IDS
+)
+
+
+def _unique(rows) -> list:
+    return list({r.id: r for r in rows}.values())
 
 
 class PresetsSidebar(BaseSidebar):
@@ -101,7 +113,7 @@ class PresetsSidebar(BaseSidebar):
             return
         rows = dlg.selected()
         if dlg.apply_mode() == "replace":
-            rows = list(_LOOK_ROWS) + rows
+            rows = _unique(list(_LOOK_ROWS) + rows)
         if self.controller.session.apply_preset_fields(preset_cfg, rows, dlg.scope()):
             self.controller.request_render()
 
@@ -111,6 +123,15 @@ class PresetsSidebar(BaseSidebar):
         if not data:
             return
         session = self.controller.session
+        if not session.state.sticky_settings_enabled:
+            QMessageBox.information(
+                self,
+                tr("Presets"),
+                tr(
+                    "Carry Settings Between Frames is off, so Apply needs an open frame. Turn it on in Preferences to apply a preset to the next file."
+                ),
+            )
+            return
         carried = {r.id for r in session.carried_rows()} & _PRESET_ROW_IDS
         dlg = GranularSettingsDialog(
             self,
@@ -122,7 +143,8 @@ class PresetsSidebar(BaseSidebar):
         )
         dlg.limit_to_rows(carried)
         dlg.setWindowTitle(tr("Apply Preset"))
-        if any(r.id not in carried for r in rows_for_keys(data)):
+        shown = {row.id for _title, rows in catalog_sections(preset_config(data)) for row, _value, edited in rows if edited}
+        if (shown & _PRESET_OFFERED_IDS) - carried:
             dlg.set_hint(
                 tr(
                     "With no frame open, Apply sets only the settings that carry onto the next file you open. "
@@ -133,7 +155,7 @@ class PresetsSidebar(BaseSidebar):
             return
         rows = dlg.selected()
         if dlg.apply_mode() == "replace":
-            rows = [r for r in _LOOK_ROWS if r.id in carried] + rows
+            rows = _unique([r for r in _LOOK_ROWS if r.id in carried] + rows)
         session.apply_preset_to_carried(preset_config(data), rows)
 
     def _preset_config(self, name: str) -> WorkspaceConfig | None:
@@ -176,8 +198,6 @@ class PresetsSidebar(BaseSidebar):
         self._refresh_presets(force=True)
 
     def _name_is_usable(self, name: str, replacing: str = "") -> bool:
-        from PyQt6.QtWidgets import QMessageBox
-
         if not is_valid_preset_name(name):
             QMessageBox.warning(self, tr("Preset Name"), tr('A preset name cannot contain / \\ : * ? " < > | or start or end with a dot.'))
             return False
