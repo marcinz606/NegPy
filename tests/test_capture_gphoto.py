@@ -1067,12 +1067,24 @@ def test_open_skips_a_phone_ahead_of_the_camera():
     camera.close()
 
 
-def test_open_refuses_a_phone_alone_on_the_bus():
+def test_open_refuses_a_phone_alone_on_the_bus(monkeypatch):
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto.time.sleep", lambda _s: None)
     fake = FakeGP(cameras=((_IPHONE, "usb:020,004"),), entries=_ENTRIES)
 
     with pytest.raises(GphotoError, match="cannot take photos"):
         _camera_on(fake).open()
     assert fake.init_attempts == 0 and fake.aimed_at == []
+
+
+def test_open_waits_for_a_camera_that_leaves_only_a_phone_on_the_bus(monkeypatch):
+    fake = FakeGP(cameras=((_IPHONE, "usb:020,004"),), entries=_ENTRIES)
+
+    def replug(_s):
+        fake._cameras = list(_PHONE_THEN_CAMERA)
+
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto.time.sleep", replug)
+    _camera_on(fake).open()
+    assert fake.aimed_at == ["usb:020,007"]
 
 
 def test_open_retries_at_the_address_a_returning_body_takes(monkeypatch):

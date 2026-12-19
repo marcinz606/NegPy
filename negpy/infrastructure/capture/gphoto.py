@@ -215,6 +215,10 @@ class LiveViewUnsupported(GphotoError):
     """
 
 
+class _NoScanningDevice(GphotoError):
+    """The bus holds devices, but each one is a phone or a media player."""
+
+
 class CameraClaimedError(GphotoError):
     """The body is on the bus but another program holds its USB claim (gphoto -53).
 
@@ -449,6 +453,11 @@ class GphotoCamera:
                     _aim(self._gp, camera, device)
                 camera.init()
                 break
+            except _NoScanningDevice:
+                # A body that drops off the bus during an open leaves only the phone behind.
+                if delay is None:
+                    raise
+                time.sleep(delay)
             except self._gp.GPhoto2Error as exc:
                 if getattr(exc, "code", None) == -53:
                     # Only one program may hold a PTP body. Typed (GP_ERROR_IO_USB_CLAIM) so the
@@ -484,7 +493,9 @@ class GphotoCamera:
         reports the error."""
         devices, usable = _detect(self._gp)
         if devices and not usable:
-            raise GphotoError(tr("{model} cannot take photos over USB. Connect a camera in PC Remote mode.", model=devices[0]["model"]))
+            raise _NoScanningDevice(
+                tr("{model} cannot take photos over USB. Connect a camera in PC Remote mode.", model=devices[0]["model"])
+            )
         return usable[0] if usable else None
 
     def _read_capabilities(self, camera: Any) -> CameraCapabilities:
