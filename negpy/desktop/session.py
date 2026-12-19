@@ -1927,6 +1927,30 @@ class DesktopSessionManager(QObject):
             self.frames_edited_offscreen.emit(changed_hashes)
         return count
 
+    def carried_rows(self) -> list:
+        """The catalog rows a fresh frame takes from the carried settings. Description fields
+        carry on their own key, which only the Description… dialog writes."""
+        if not self.state.sticky_settings_enabled:
+            return []
+        return [r for r in load_sticky_rows(self.repo) if "description_fields" not in r.fields]
+
+    def apply_preset_to_carried(self, source: WorkspaceConfig, rows) -> int:
+        """With no frame open, overlay a preset's carried rows onto the carried settings.
+        Returns the number of rows applied."""
+        carried = {r.id for r in self.carried_rows()}
+        rows = [r for r in rows if r.id in carried]
+        if not rows or self.state.current_file_hash:
+            return 0
+        self.update_config(apply_selected_fields(source, self.state.config, rows), persist=True)
+        self.settings_synced.emit(
+            tr(
+                "Preset applied: {n} {noun} for the next file you open",
+                n=len(rows),
+                noun=plural(len(rows), "setting"),
+            )
+        )
+        return len(rows)
+
     @_records_batch(mark("Apply Settings"))
     def apply_preset_fields(
         self,

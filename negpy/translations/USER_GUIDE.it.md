@@ -462,13 +462,13 @@ Come viene presentata la stampa. Gli altri cursori di ogni effetto compaiono qua
 
 I cursori che usi di più, in un unico posto. È vuota finché non la riempi: fai clic su **Modifica preferiti**, attiva i cursori a sinistra e trascinali nell'ordine voluto a destra, poi fai clic su **Applica**. Sono gli stessi controlli presenti nei loro riquadri.
 
-<!-- panel:presets src:32c2813a -->
+<!-- panel:presets src:eafbc437 -->
 ### Preimpostazioni
 
 Impostazioni salvate che puoi applicare ad altri fotogrammi.
 
-*   **Applica** (o doppio clic su una preimpostazione): applica la preimpostazione selezionata a questo fotogramma, ai fotogrammi selezionati o all'intero rullino.
-*   **Salva…**: scegli quali delle impostazioni attuali conservare come nuova preimpostazione. Una preimpostazione può contenere le impostazioni di Ritaglio e Ottica con il profilo di Campo piatto, ma mai il ritaglio, la rotazione o i riflessi di un singolo fotogramma.
+*   **Applica** (o doppio clic su una preimpostazione): applica la preimpostazione selezionata a questo fotogramma, ai fotogrammi selezionati o all'intero rullino. Senza un fotogramma aperto, imposta solo le impostazioni che passano al prossimo file che apri.
+*   **Salva…**: scegli quali delle impostazioni attuali conservare come nuova preimpostazione. Una preimpostazione può contenere le impostazioni di Ritaglio e Ottica con il profilo di Campo piatto, ma mai il ritaglio, la rotazione o i riflessi di un singolo fotogramma. Senza un fotogramma aperto, conserva le impostazioni che passano al prossimo file che apri.
 *   **Penna** e **Cestino**: modificano o eliminano la preimpostazione selezionata.
 
 ---
