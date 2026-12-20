@@ -718,8 +718,15 @@ fn sample_donor_step_l0(
         if sx < 0 || sx >= w as i32 || sy < 0 || sy >= h as i32 {
             return None;
         }
-        if !clean_src[sy as usize * w + sx as usize] {
-            return None;
+        let ix = (sx_q8 >> 8) as isize;
+        let iy = (sy_q8 >> 8) as isize;
+        for ky in -1..=2 {
+            let ry = reflect101(iy + ky, h) * w;
+            for kx in -1..=2 {
+                if !clean_src[ry + reflect101(ix + kx, w)] {
+                    return None;
+                }
+            }
         }
         Some(catmull_rom_rgb(l0, (h, w), sx_q8, sy_q8))
     }
@@ -2494,8 +2501,8 @@ fn solve_level(
                 };
                 if keep_rot {
                     let cand = NnfEntry {
-                        qx_q8: 2 * ce.qx_q8 + (ox * cs.a_q8 - oy * cs.b_q8) / 2,
-                        qy_q8: 2 * ce.qy_q8 + (ox * cs.b_q8 + oy * cs.a_q8) / 2,
+                        qx_q8: 2 * ce.qx_q8 + 128 + (ox * cs.a_q8 - oy * cs.b_q8) / 2,
+                        qy_q8: 2 * ce.qy_q8 + 128 + (ox * cs.b_q8 + oy * cs.a_q8) / 2,
                         rot: ce.rot,
                     };
                     if is_donor_valid(cand, &donor_ok, &donor_ok_rot, (h, w)) {
@@ -4437,5 +4444,48 @@ mod tests {
             total += (x1 - x0) * (y1 - y0);
         }
         assert!(total * 4 < h * w, "sub-crops cover {total} of {} px", h * w);
+    }
+
+    #[test]
+    fn upsamples_rotated_coarse_nnf_centered() {
+        // A 2x2 fine block upsampled from a rotated coarse donor must center at (2*cqx + 0.5, 2*cqy + 0.5),
+        // matching the unrotated `2*cqx + (px & 1)` lattice mean without a -0.5 px shift.
+        let (h, w) = (220usize, 220usize);
+        let (ch, cw) = (h / 2, w / 2);
+        let mut hole = vec![0u8; h * w];
+        let mut count = 0usize;
+        for y in 16..204 {
+            for x in 16..204 {
+                hole[y * w + x] = 1;
+                count += 1;
+            }
+        }
+        assert!(count > 32_768);
+        let mut lvl = Level {
+            h,
+            w,
+            img: vec![[0.4f32; 3]; h * w],
+            hole,
+            hard_bad: vec![0u8; h * w],
+            speck_bad: vec![0u8; h * w],
+            grain_floor: (0.0, 0.0, 0.0, 0.0),
+        };
+        let c_entry = NnfEntry::with_xform(4, 5, 9); // +30 deg at coarse (4, 5) -> fine center (8.5, 10.5)
+        let coarse_nnf = vec![c_entry; ch * cw];
+        let (nnf, _) = solve_level(&mut lvl, Some((&coarse_nnf, (ch, cw))), 0);
+
+        let mut sum_x = 0i32;
+        let mut sum_y = 0i32;
+        for py in 100..102 {
+            for px in 100..102 {
+                let e = nnf[py * w + px];
+                assert_eq!(e.rot, 9);
+                sum_x += e.qx_q8;
+                sum_y += e.qy_q8;
+            }
+        }
+        // Mean of 4 sub-pixels in Q8 must equal `256 * (2 * 4 + 0.5) = 2176` and `256 * (2 * 5 + 0.5) = 2688`.
+        assert!((sum_x - 4 * (8 * 256 + 128)).abs() <= 4, "sum_x={sum_x}");
+        assert!((sum_y - 4 * (10 * 256 + 128)).abs() <= 4, "sum_y={sum_y}");
     }
 }

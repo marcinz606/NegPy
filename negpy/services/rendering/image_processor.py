@@ -798,8 +798,7 @@ class ImageProcessor:
         # Fold the buffer resolution into source_hash: toggling HQ re-decodes the same file
         # at full resolution with unchanged settings, so without this the engine cache
         # reports "nothing changed" and returns the stale low-res render.
-        heal_token = manual_bake_token(settings.retouch)
-        base_hash = (
+        pre_hash = (
             source_hash
             + flatfield_token(settings.flatfield)
             + lens_decode_token(metadata_lens_corrections(settings), settings.flatfield)
@@ -812,14 +811,14 @@ class ImageProcessor:
             + sensor_token(settings.process)
             + demosaic_token(settings.process.demosaic_preview)
             + ir_bake_token(settings.retouch, ir_buffer is not None)
-            + heal_token
-            + luma_bake_token(settings.retouch)
         )
         # Each bake keys only on what runs ahead of it, so a heal or clone stroke re-runs only its own pass.
-        auto_hash = base_hash.replace(heal_token, "", 1) if heal_token else base_hash
+        luma_tok = luma_bake_token(settings.retouch)
+        heal_token = manual_bake_token(settings.retouch)
         clone_tok = clone_token(settings.retouch)
-        base_hash += clone_tok
-        repair_hash = base_hash[: len(base_hash) - len(clone_tok)]
+        auto_hash = pre_hash + luma_tok
+        repair_hash = pre_hash + heal_token + luma_tok
+        base_hash = repair_hash + clone_tok
 
         # Bake the IR correction before detection so meters/stats see the corrected buffer.
         # Gated: the bake caches are single-slot and the export prefetch bakes on a helper thread.
@@ -829,20 +828,20 @@ class ImageProcessor:
             # The bake caches key on settings, not on the buffer: on a baked source a lookup can hit
             # the export's own entry and return a stage from before the heals, so no bake runs.
             ir_corrected_mask, ir_degenerate, ir_routed = None, False, None
+            detected_dust: Optional[np.ndarray] = None
+            hair_masks: List[np.ndarray] = []
+            orig_ret = settings.retouch
             if not source_baked:
                 img, ir_corrected_mask, ir_degenerate, ir_routed = self._ir_bake(img, ir_buffer, settings, auto_hash)
-            timing.lap("IR repair")
+                timing.lap("IR repair")
 
-            orig_ret = settings.retouch
-            detected_dust, hair_masks = self._detect_luma(settings, img, auto_hash, detect_buffer)
-            if ir_corrected_mask is not None and (detected_dust is not None or hair_masks):
-                # What IR already repaired is not repaired again from the visible.
-                detected_dust, hair_masks = _without_ir(detected_dust, hair_masks, ir_corrected_mask)
-            dust_label = _dust_step_label(orig_ret)
-            timing.lap("dust detect")
-            auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
-            manual_routed: List[np.ndarray] = []
-            if not source_baked:
+                detected_dust, hair_masks = self._detect_luma(settings, img, auto_hash, detect_buffer)
+                if ir_corrected_mask is not None and (detected_dust is not None or hair_masks):
+                    # What IR already repaired is not repaired again from the visible.
+                    detected_dust, hair_masks = _without_ir(detected_dust, hair_masks, ir_corrected_mask)
+                dust_label = _dust_step_label(orig_ret)
+                timing.lap("dust detect")
+                auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
                 img = self._luma_bake(img, detected_dust, auto_hash + hair_bake_token(orig_ret), dust_label)
                 timing.lap("dust repair")
                 if auto_hairs:
@@ -852,8 +851,8 @@ class ImageProcessor:
                 timing.lap("heal")
                 img = self._clone_bake(img, settings)
                 timing.lap("clone")
-            if ir_routed is not None or manual_routed:
-                hair_masks = auto_hairs + manual_routed  # never mutate the cached list
+                if ir_routed is not None or manual_routed:
+                    hair_masks = auto_hairs + manual_routed  # never mutate the cached list
             hair_token = hair_bake_token(orig_ret) if hair_masks else ""
 
         source_hash = base_hash + hair_token + f"|res{w_cols}x{h_orig}" + _camera_token(cam_xyz, camera_wb)
@@ -1371,7 +1370,7 @@ class ImageProcessor:
         timing.lap("half slice")
         # Same shape as run_pipeline's base_hash, so an export of a frame previewed at full
         # resolution with the same demosaic finds every bake already in the caches.
-        detect_key = (
+        pre_key = (
             source_hash
             + flatfield_token(params.flatfield)
             + lens_decode_token(metadata_lens_corrections(params), params.flatfield)
@@ -1384,14 +1383,13 @@ class ImageProcessor:
             + sensor_token(params.process)
             + demosaic_token(params.process.demosaic_export)
             + ir_bake_token(params.retouch, ir_full is not None)
-            + manual_bake_token(params.retouch)
-            + luma_bake_token(params.retouch)
-            + clone_token(params.retouch)
         )
+        luma_tok = luma_bake_token(params.retouch)
         heal_tok = manual_bake_token(params.retouch)
         clone_tok = clone_token(params.retouch)
-        auto_key = detect_key.replace(heal_tok, "", 1) if heal_tok else detect_key
-        auto_key = auto_key.replace(clone_tok, "", 1) if clone_tok else auto_key
+        auto_key = pre_key + luma_tok
+        repair_key = pre_key + heal_tok + luma_tok
+        detect_key = repair_key + clone_tok
         f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
         timing.lap("IR repair")
         orig_ret = params.retouch
@@ -1404,7 +1402,6 @@ class ImageProcessor:
         if auto_hairs:
             f32_buffer = self._hair_inpaint(f32_buffer, auto_hairs, auto_key + hair_bake_token(orig_ret), dust_label)
         timing.lap("hair repair")
-        repair_key = detect_key[: len(detect_key) - len(clone_tok)]
         f32_buffer, manual_routed = self._manual_bake(f32_buffer, params, repair_key)
         timing.lap("heal")
         f32_buffer = self._clone_bake(f32_buffer, params)
@@ -2005,7 +2002,7 @@ class ImageProcessor:
             h_raw, w_raw = f32_buffer.shape[:2]
             scale_factor = max(1.0, max(h_raw, w_raw) / float(target_long_px))
 
-            detect_key = (
+            pre_key = (
                 source_hash
                 + flatfield_token(params.flatfield)
                 + lens_decode_token(metadata_lens_corrections(params), params.flatfield)
@@ -2017,14 +2014,11 @@ class ImageProcessor:
                 + highlight_reconstruction_bakes_wb_token(params.process)
                 + sensor_token(params.process)
                 + ir_bake_token(params.retouch, ir_full is not None)
-                + manual_bake_token(params.retouch)
-                + luma_bake_token(params.retouch)
-                + clone_token(params.retouch)
             )
+            luma_tok = luma_bake_token(params.retouch)
             heal_tok = manual_bake_token(params.retouch)
-            clone_tok = clone_token(params.retouch)
-            auto_key = detect_key.replace(heal_tok, "", 1) if heal_tok else detect_key
-            auto_key = auto_key.replace(clone_tok, "", 1) if clone_tok else auto_key
+            auto_key = pre_key + luma_tok
+            repair_key = pre_key + heal_tok + luma_tok
             f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
             orig_ret = params.retouch
             detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key)
@@ -2032,7 +2026,6 @@ class ImageProcessor:
             auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
             if auto_hairs:
                 f32_buffer = self._hair_inpaint(f32_buffer, auto_hairs, auto_key + hair_bake_token(orig_ret))
-            repair_key = detect_key[: len(detect_key) - len(clone_tok)]
             f32_buffer, _manual_routed = self._manual_bake(f32_buffer, params, repair_key)
             f32_buffer = self._clone_bake(f32_buffer, params)
 

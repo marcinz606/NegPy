@@ -178,8 +178,12 @@ class TestManualBake:
         want, _ = proc.run_pipeline(img, settings, "src", **kw)
         assert proc._luma_value is not None, "the speck repair must run for this test to mean anything"
         baked = proc._manual_value[0]
+        cached_detect = proc._retouch_detect_value
         proc.engine_cpu.cache.clear()
-        got, _ = proc.run_pipeline(baked, settings, "src", skip_flatfield=True, source_baked=True, cache_stages=False, **kw)
+        with patch.object(proc, "_detect_luma", wraps=proc._detect_luma) as spy:
+            got, _ = proc.run_pipeline(baked, settings, "src", skip_flatfield=True, source_baked=True, cache_stages=False, **kw)
+            spy.assert_not_called()
+        assert proc._retouch_detect_value is cached_detect
         np.testing.assert_array_equal(np.asarray(got), np.asarray(want))
 
     def test_auto_hairs_inpaint_once_before_manual_heals(self):

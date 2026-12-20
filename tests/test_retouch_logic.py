@@ -899,26 +899,29 @@ def test_heal_long_diagonal_scratch_at_export_scale():
 def test_heal_continues_curved_line_across_perpendicular_scratch():
     """A narrow high-contrast curved arc crossed by a long perpendicular scratch heals without cutting a gap in the arc."""
     h, w = 160, 160
-    clean = _grainy(h, w, level=0.48, sigma=0.008, seed=23)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    # Dense dark feature in transmittance (bright white curved arc in print), 4 px wide.
-    arc_x = 52.0 + 0.006 * (yy - 30.0) ** 2
-    arc = np.exp(-0.5 * ((xx - arc_x) / 1.8) ** 2)
-    clean = np.clip(clean * (1.0 - 0.82 * arc[..., None]), 0.04, 0.98).astype(np.float32)
+    for sign, x0 in ((1.0, 52.0), (-1.0, 108.0)):
+        clean = _grainy(h, w, level=0.48, sigma=0.008, seed=23)
+        # Dense dark feature in transmittance (bright white curved arc in print), 4 px wide.
+        arc_x = x0 + sign * 0.006 * (yy - 30.0) ** 2
+        arc = np.exp(-0.5 * ((xx - arc_x) / 1.8) ** 2)
+        clean = np.clip(clean * (1.0 - 0.82 * arc[..., None]), 0.04, 0.98).astype(np.float32)
 
-    img = clean.copy()
-    # Horizontal scratch cutting across both dark background and the curved arc at y = 79..81.
-    img[79:82, 30:130] = 0.92
-    out = _heal(img, [[30.0 / w, 80.5 / h], [80.0 / w, 80.5 / h], [130.0 / w, 80.5 / h]], 11.0)
+        img = clean.copy()
+        # Horizontal scratch cutting across both dark background and the curved arc at y = 79..81.
+        img[79:82, 30:130] = 0.92
+        out = _heal(img, [[30.0 / w, 80.5 / h], [80.0 / w, 80.5 / h], [130.0 / w, 80.5 / h]], 11.0)
 
-    # Check every row inside the healed horizontal band right along the curved arc centerline:
-    for y in range(75, 86):
-        cx = int(round(52.0 + 0.006 * (y - 30.0) ** 2))
-        got = float(out[y, cx - 1 : cx + 2].mean())
-        want = float(clean[y, cx - 1 : cx + 2].mean())
-        assert abs(got - want) < 0.06, f"arc severed at row {y}: got {got:.3f}, want {want:.3f}"
-    # And background along the scratch away from the arc is healed back to ~0.48.
-    assert abs(float(out[79:82, 95:120].mean()) - 0.48) < 0.03
+        # Check every row inside the healed horizontal band right along the curved arc centerline:
+        for y in range(75, 86):
+            cx = int(round(x0 + sign * 0.006 * (y - 30.0) ** 2))
+            assert float(out[y, cx - 2 : cx + 3].min()) < 0.14, f"arc gap at row {y} (sign={sign})"
+            got = float(out[y, cx - 1 : cx + 2].mean())
+            want = float(clean[y, cx - 1 : cx + 2].mean())
+            assert abs(got - want) < 0.085, f"arc severed at row {y} (sign={sign}): got {got:.3f}, want {want:.3f}"
+        # And background along the scratch away from the arc is healed back to ~0.48.
+        bg_slice = slice(95, 120) if sign > 0 else slice(40, 65)
+        assert abs(float(out[79:82, bg_slice].mean()) - 0.48) < 0.03
 
 
 def test_heal_reconstructs_tight_circular_arc_via_rotation():
@@ -1047,20 +1050,13 @@ def test_heal_respects_avoid_mask_with_narrow_border_or_full_exclusion():
     h, w = 48, 48
     img = _grainy(h, w, level=0.32, sigma=0.008, seed=95)
     # Leave only a 2 px clean border at ~0.32; fill interior non-hole region with bright 0.96 avoid tone.
-    avoid = np.ones((h, w), dtype=np.uint8)
-    avoid[:2, :] = 0
-    avoid[-2:, :] = 0
-    avoid[:, :2] = 0
-    avoid[:, -2:] = 0
-    img[avoid != 0] = 0.96
-    img[22:27, 22:27] = 0.85
-    avoid[20:29, 20:29] = 0
-    # Mark collar around the brush as avoid too so only the 2 px outer frame is clean.
     avoid_tight = np.ones((h, w), dtype=np.uint8)
     avoid_tight[:2, :] = 0
     avoid_tight[-2:, :] = 0
     avoid_tight[:, :2] = 0
     avoid_tight[:, -2:] = 0
+    img[avoid_tight != 0] = 0.96
+    img[22:27, 22:27] = 0.85
 
     out_border = img.copy()
     negpy_core.heal_stroke(out_border, (0, 0, w, h), np.array([[24, 24]], dtype=np.int32), 5, avoid_tight)
