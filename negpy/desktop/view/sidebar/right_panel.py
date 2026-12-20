@@ -110,8 +110,8 @@ class RightPanel(QWidget):
         super().__init__()
         self.controller = controller
         self.library_tree = library_tree or LibraryTree(controller)
-        # Heal/scratch tool suspended by leaving the Retouch tab; restored on return.
-        self._suspended_retouch_tool = None
+        # Canvas tool suspended by leaving its tab; restored on return.
+        self._suspended_tool = None
 
         self._init_ui()
         self._connect_signals()
@@ -828,14 +828,14 @@ class RightPanel(QWidget):
         hosts.update(dict.fromkeys((ToolMode.LOCAL_DRAW, ToolMode.LOCAL_OVAL, ToolMode.LOCAL_GRADIENT), "local_section"))
         state = self.controller.session.state
         host = hosts.get(state.active_tool)
-        suspended = self._suspended_retouch_tool
+        suspended = self._suspended_tool
         if host is not None and index != self._section_tab_index.get(host):
-            self._suspended_retouch_tool = state.active_tool
+            self._suspended_tool = state.active_tool
             self.controller.cancel_active_tool()
         elif suspended is not None and index == self._section_tab_index.get(hosts[suspended]):
             if state.active_tool == ToolMode.NONE:
                 self.controller.set_active_tool(suspended)
-            self._suspended_retouch_tool = None
+            self._suspended_tool = None
 
     def _switch_group(self, index: int) -> None:
         self._active_group = index
