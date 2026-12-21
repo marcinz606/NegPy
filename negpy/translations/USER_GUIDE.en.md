@@ -86,7 +86,7 @@ A new frame gets the roll's film type, and the crop, print stock and Lab setting
 *   **Roll Average** button (filmstrip icon on the toolbar): opens the **Roll Average** bar. It is lit while the frame uses an average. Right-click turns every average on or off at once, as one edit. An amber icon marks a frame far from the roll color.
 *   **Export Size** (**Print** menu): shows the frame as it exports, at the size the **Export** panel sets, at 100%. Use it to judge sharpening and grain. It updates a moment after each edit.
 *   **Grain Focuser** (`Shift+L`, **Overlays** menu): a magnifier at the pointer that shows the exported pixels at their true size, with a sharpness number.
-*   **Reference View** (`Shift+R`): pins this frame beside the canvas, to match other frames to it.
+*   **Reference View** (`Shift+R`): pins this frame beside the canvas, to match other frames to it. Scroll to zoom it at the pointer, drag to pan, and **Link** keeps it at the canvas view.
 *   **Probe at Cursor** (`Shift+I`, **Overlays** menu): shows the density and zone under the pointer.
 *   **Find** (`Ctrl+K`): finds any slider, card or action by name, or by another app's word (*contrast* finds **ISO-R Grade**).
 

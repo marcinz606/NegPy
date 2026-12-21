@@ -308,9 +308,11 @@ class ImageCanvas(QWidget):
         """HUD qualifier for a view the preview cannot supply pixels for: inspecting at
         100% or closer while the frame rendered against a downscaled buffer. Empty on HQ,
         where a settled frame carries every scan pixel and only a transient proxy does not."""
-        if self.state.hq_preview or self._source_scale() >= 1.0:
+        if self._source_scale() >= 1.0 or self.current_zoom_percent() < 100:
             return ""
-        return tr("preview res · HQ off") if self.current_zoom_percent() >= 100 else ""
+        if self.state.hq_preview:
+            return "" if self.state.hq_active else tr("preview res · HQ loading")
+        return tr("preview res · HQ off")
 
     def fit_to_window(self) -> None:
         """Fit the image to the viewport (zoom_level 1.0 is the shader's fit); reset pan."""
