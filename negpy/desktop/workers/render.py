@@ -1112,6 +1112,7 @@ class AssetDiscoveryWorker(QObject):
                         "stitch_sizes": tuple((int(s[0]), int(s[1])) for s in entry["sizes"]),
                         "stitch_triplets": tuple((str(t[0]), str(t[1])) for t in entry.get("triplets") or ()),
                         "stitch_align": bool(entry.get("align", True)),
+                        "stitch_k1": float(entry.get("k1", 0.0)),
                         "process_mode": entry.get("process_mode", ""),
                     }
                 )

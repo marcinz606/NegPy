@@ -84,6 +84,41 @@ fn resize_linear<'py>(
     Ok(out)
 }
 
+/// `img *= resize_linear(gain, img's size)` in place, for contiguous float32 HxWxC arrays of
+/// the same channel count.
+#[pyfunction]
+fn multiply_resized(
+    py: Python<'_>,
+    mut img: numpy::PyReadwriteArrayDyn<'_, f32>,
+    gain: PyReadonlyArrayDyn<'_, f32>,
+) -> PyResult<()> {
+    let dims = |shape: &[usize]| match shape {
+        [h, w] => Ok((*h, *w, 1)),
+        [h, w, c] => Ok((*h, *w, *c)),
+        _ => Err(PyValueError::new_err(
+            "multiply_resized needs 2-D or 3-D arrays",
+        )),
+    };
+    let (h, w, cn) = dims(img.shape())?;
+    let (gh, gw, gc) = dims(gain.shape())?;
+    if gc != cn {
+        return Err(PyValueError::new_err(
+            "multiply_resized needs equal channel counts",
+        ));
+    }
+    let g = gain
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("multiply_resized needs contiguous arrays"))?;
+    let data = img
+        .as_slice_mut()
+        .map_err(|_| PyValueError::new_err("multiply_resized needs contiguous arrays"))?;
+    let n = data.len();
+    super::detach(py, n, || {
+        resize::multiply_resized(data, (h, w, cn), g, (gh, gw))
+    })
+    .ok_or_else(|| PyValueError::new_err("multiply_resized needs non-empty arrays"))
+}
+
 /// `cv2.resize(src, dsize, interpolation=cv2.INTER_NEAREST)` of a contiguous uint8 image.
 #[pyfunction]
 fn resize_nearest<'py>(
@@ -418,6 +453,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resize_kernel, m)?)?;
     m.add_function(wrap_pyfunction!(expand_plane, m)?)?;
     m.add_function(wrap_pyfunction!(resize_nearest, m)?)?;
+    m.add_function(wrap_pyfunction!(multiply_resized, m)?)?;
     m.add_function(wrap_pyfunction!(resize_area, m)?)?;
     m.add_function(wrap_pyfunction!(resize_linear, m)?)
 }

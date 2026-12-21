@@ -494,7 +494,7 @@ def test_composite_solve_uses_unwarped_sources(monkeypatch, kind):
     def solve(buffers, *args, **kwargs):
         seen.extend(buffer.copy() for buffer in buffers)
         if kind == "stitch":
-            return [np.eye(2, 3), np.eye(2, 3)], (80, 60)
+            return [np.eye(2, 3), np.eye(2, 3)], (80, 60), 0.0
         return [1.0, 2.0]
 
     if kind == "stitch":

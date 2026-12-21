@@ -974,6 +974,7 @@ def resolve_asset_stitch(params: WorkspaceConfig, asset: dict) -> WorkspaceConfi
                 stitch_sizes=tuple((int(s[0]), int(s[1])) for s in asset.get("stitch_sizes") or ()),
                 stitch_triplets=tuple((str(t[0]), str(t[1])) for t in asset.get("stitch_triplets") or ()),
                 stitch_align=bool(asset.get("stitch_align", True)),
+                stitch_k1=float(asset.get("stitch_k1", 0.0)),
             ),
         )
     return replace(params, stitch=StitchConfig())

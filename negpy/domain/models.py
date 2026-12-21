@@ -493,6 +493,7 @@ class WorkspaceConfig:
                 stitch_sizes=tuple((int(s[0]), int(s[1])) for s in d.get("stitch_sizes", ())),
                 stitch_triplets=tuple((str(t[0]), str(t[1])) for t in d.get("stitch_triplets", ())),
                 stitch_align=bool(d.get("stitch_align", True)),
+                stitch_k1=float(d.get("stitch_k1", 0.0)),
             )
 
         def _build_hdr(d: Dict[str, Any]) -> HdrConfig:
