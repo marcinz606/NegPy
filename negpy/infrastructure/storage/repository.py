@@ -31,23 +31,55 @@ class StorageRepository(IRepository):
         self._edit_writes: set[str] = set()
         self._setting_writes: set[str] = set()
         # One open connection per thread and database: opening one costs more than most queries.
-        self._local = threading.local()
+        # Handles stay open between calls, so a caller that removes the database files closes first.
+        self._connections: dict[tuple[int, str], sqlite3.Connection] = {}
+        self._in_use: dict[sqlite3.Connection, int] = {}
+        self._conn_lock = threading.Lock()
+        self._close_idle = False
 
     @contextmanager
     def _connect(self, path: str):
         """The thread's connection to *path*; commits on success, rolls back on an error."""
-        conns = self._local.__dict__.setdefault("conns", {})
-        conn = conns.get(path)
-        if conn is None:
-            conn = conns[path] = sqlite3.connect(path)
-            # Under WAL, NORMAL cannot corrupt the database; a power loss can lose only the last commit.
-            conn.execute("PRAGMA synchronous=NORMAL")
+        key = (threading.get_ident(), path)
+        with self._conn_lock:
+            conn = self._connections.get(key)
+            if conn is None:
+                conn = sqlite3.connect(path)
+                # Under WAL, NORMAL cannot corrupt the database; a power loss can lose only the last commit.
+                conn.execute("PRAGMA synchronous=NORMAL")
+                self._connections[key] = conn
+            self._in_use[conn] = self._in_use.get(conn, 0) + 1
         try:
             yield conn
             conn.commit()
         except BaseException:
             conn.rollback()
             raise
+        finally:
+            self._release(conn, key)
+
+    def _release(self, conn: sqlite3.Connection, key: tuple[int, str]) -> None:
+        with self._conn_lock:
+            left = self._in_use.get(conn, 1) - 1
+            if left > 0:
+                self._in_use[conn] = left
+                return
+            self._in_use.pop(conn, None)
+            if self._close_idle or self._connections.get(key) is not conn:
+                self._connections.pop(key, None)
+                conn.close()
+
+    def close(self) -> None:
+        """Stop caching connections and close the open handles; a later call opens new ones.
+
+        A handle a call still uses closes when that call returns.
+        """
+        with self._conn_lock:
+            self._close_idle = True
+            for key, conn in list(self._connections.items()):
+                if conn not in self._in_use:
+                    self._connections.pop(key, None)
+                    conn.close()
 
     def initialize(self) -> None:
         """
