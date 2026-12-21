@@ -148,7 +148,7 @@ class PresetsSidebar(BaseSidebar):
             dlg.set_hint(
                 tr(
                     "With no frame open, Apply sets only the settings that carry onto the next file you open. "
-                    "Persistent Settings chooses which settings carry."
+                    "Persistent Settings in Preferences chooses which settings carry."
                 )
             )
         if dlg.exec() != QDialog.DialogCode.Accepted:

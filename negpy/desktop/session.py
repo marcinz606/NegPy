@@ -1959,7 +1959,9 @@ class DesktopSessionManager(QObject):
         self.state.config = self._empty_session_config()
         took = [r for r in rows if selected_flat_dict(self.state.config, [r]) == selected_flat_dict(source, [r])]
         kept = len(rows) - len(took)
-        if kept:
+        if not took:
+            msg = tr("The preset changed nothing. {kept} {kept_noun} kept the carried value.", kept=kept, kept_noun=plural(kept, "setting"))
+        elif kept:
             msg = tr(
                 "Preset applied: {n} {noun} for the next file you open. {kept} {kept_noun} kept the carried value.",
                 n=len(took),

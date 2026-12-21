@@ -293,6 +293,18 @@ def test_apply_with_no_frame_counts_only_the_settings_that_took(qapp, tmp_path, 
     assert mgr.messages[-1].startswith("Preset applied: 1 setting for the next file you open. 1 setting kept")
 
 
+def test_apply_with_no_frame_that_changes_nothing_says_so(qapp, tmp_path, monkeypatch):
+    mgr = _empty_session(
+        tmp_path,
+        monkeypatch,
+        ["process.process_mode", "lab.saturation"],
+        {"process_mode": "B&W Negative", "saturation": 1.0},
+    )
+    _apply_with_no_frame(qapp, mgr, monkeypatch, {"saturation": 1.4})
+    assert mgr.state.config.lab.saturation == 1.0
+    assert mgr.messages[-1] == "The preset changed nothing. 1 setting kept the carried value."
+
+
 def test_apply_with_no_frame_leaves_out_camera_rows_for_a_film_scanner(qapp, tmp_path, monkeypatch):
     mgr = _empty_session(
         tmp_path, monkeypatch, ["exposure.density", "geometry.distortion_k1"], scan_setup={"capture": "scanner", "light": "white"}
