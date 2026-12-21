@@ -1,13 +1,19 @@
 import hashlib
 import math
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 import negpy_core
 import numpy as np
 
 from negpy.domain.types import ImageBuffer
 from negpy.features.geometry.logic import smooth_polyline
-from negpy.features.retouch.models import HEAL_SIZE_REF
+from negpy.features.retouch.defect_model import (
+    _box_mean_2d,
+    _merge_roi_boxes,
+    _resize_linear_roi,
+    _sanitize_trans,
+)
+from negpy.features.retouch.models import HEAL_SIZE_REF, DustDetector
 from negpy.kernel.image.logic import get_luminance
 from negpy.kernel.image.validation import ensure_image
 from negpy.kernel.system.logging import get_logger
@@ -302,6 +308,258 @@ def detect_luma_score(
     hi_hair = hi if hair_threshold is None else detect_bar(hair_threshold)
     scale = film_scale(stats[0].shape)
     return _detect_from_stats(stats, hi, hi_hair, max(1.0, float(dust_size)) * scale, scale)
+
+
+def _compute_grain_free_scene_std(small_src: np.ndarray) -> np.ndarray:
+    """Local 25x25 normalized density contrast after a 9x9 box filter cancels film grain."""
+    from negpy.domain.types import LUMA_B, LUMA_G, LUMA_R
+
+    sub = _sanitize_trans(small_src)
+    dens = -np.log10(sub)
+    dy = dens[:, :, 0] * np.float32(LUMA_R) + dens[:, :, 1] * np.float32(LUMA_G) + dens[:, :, 2] * np.float32(LUMA_B)
+    p05, p95 = np.percentile(dy[::4, ::4], [5.0, 95.0])
+    inv_span = np.float32(1.0 / max(float(p95 - p05), 0.30))
+    dy_smooth = _box_mean_2d((dy - np.float32(p05)) * inv_span, r=4)
+    m1 = _box_mean_2d(dy_smooth, r=12)
+    m2 = _box_mean_2d(dy_smooth * dy_smooth, r=12)
+    return np.sqrt(np.maximum(m2 - m1 * m1, np.float32(0.0)))
+
+
+def detect_ml_score(
+    img: ImageBuffer,
+    dust_threshold: float,
+    hair_threshold: Optional[float] = None,
+    *,
+    probs: Optional[Tuple] = None,
+    target_long_edge: Optional[int] = None,
+    min_pooled_rgb: Optional[np.ndarray] = None,
+    process_mode: Optional[str] = None,
+    on_pct: Optional[Callable[[int], None]] = None,
+) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Tuple]:
+    """ML optical defect detection on the linear source → ``(score, hair_mask, probs)``."""
+    from negpy.features.retouch import defect_model as dm
+    from negpy.features.retouch.defect_model import (
+        ML_COARSE_HAIR_EDGE,
+        ML_DETECT_MAX,
+        ML_RADON_MIN_EDGE,
+        _mask_has_dino_input,
+        compute_dino_context_pair,
+        compute_frame_stats_vec,
+        detect_live_film_rois,
+        downsample_inp5,
+        ml_detect_max,
+        predict_defect_probabilities,
+        prepare_inp5,
+        threshold_ml_masks,
+        trace_ml_anchored_radon_scratches,
+    )
+
+    if probs is None:
+        if on_pct is not None:
+            on_pct(0)
+        cap = ml_detect_max()
+        tgt = cap if target_long_edge is None else min(ML_DETECT_MAX, int(target_long_edge))
+        started_hw = not dm._hw_fallback_forced and cap > dm.ML_DETECT_MAX_CPU
+        inp5 = prepare_inp5(img, target_long_edge=tgt, min_pooled_rgb=min_pooled_rgb)
+        dh, dw = inp5.shape[:2]
+        stats_roi, active_roi = detect_live_film_rois(inp5[:, :, :3])
+        ay0, ay1, ax0, ax1 = active_roi
+        is_sub_roi = (ay0, ay1, ax0, ax1) != (0, dh, 0, dw)
+        inp5_act = np.ascontiguousarray(inp5[ay0:ay1, ax0:ax1]) if is_sub_roi else inp5
+        sy0, sy1, sx0, sx1 = stats_roi
+        stats_sub_rgb = inp5[sy0:sy1, sx0:sx1, :3] if (sy0, sy1, sx0, sx1) != (0, dh, 0, dw) else None
+
+        svec_main = compute_frame_stats_vec(
+            inp5,
+            film_scale_val=film_scale(inp5_act.shape[:2]),
+            process_mode=process_mode,
+            stats_roi=stats_roi,
+        )
+        dino_pair = None
+        if _mask_has_dino_input():
+            dino_pair = compute_dino_context_pair(
+                inp5_act[:, :, :3],
+                polarity_code=float(svec_main[6]),
+                rot90_tta=True,
+                stats_rgb=stats_sub_rgb,
+            )
+        if on_pct is not None:
+            on_pct(6)
+
+        needs_coarse = max(inp5_act.shape[:2]) > 1800
+        main_end = 60 if needs_coarse else 72
+        main_cb = (lambda f: on_pct(6 + int(round((main_end - 6) * f)))) if on_pct is not None else None
+        pred = predict_defect_probabilities(
+            inp5_act,
+            film_scale(inp5_act.shape[:2]),
+            return_core=True,
+            process_mode=process_mode,
+            dino_ctx_pair=dino_pair,
+            return_dd=True,
+            on_fraction=main_cb,
+            svec_override=svec_main,
+        )
+        if started_hw and dm._hw_fallback_forced and tgt > dm.ML_DETECT_MAX_CPU and target_long_edge is None:
+            return detect_ml_score(
+                img,
+                dust_threshold,
+                hair_threshold,
+                target_long_edge=dm.ML_DETECT_MAX_CPU,
+                min_pooled_rgb=min_pooled_rgb,
+                process_mode=process_mode,
+                on_pct=on_pct,
+            )
+        dd_act = None
+        if len(pred) == 4:
+            ps_act, ph_act, pc_act, dd_act = pred
+        elif len(pred) == 3:
+            ps_act, ph_act, pc_act = pred
+        else:
+            ps_act, ph_act = pred
+            pc_act = ps_act
+
+        ph_coarse = None
+        radon_src: ImageBuffer = img
+        if needs_coarse:
+            inp_c_full = downsample_inp5(inp5, ML_COARSE_HAIR_EDGE)
+            ch_f, cw_f = inp_c_full.shape[:2]
+            radon_src = np.ascontiguousarray(inp_c_full[:, :, :3], dtype=np.float32)
+            if is_sub_roi:
+                cy0 = max(0, int(round(ay0 * ch_f / float(dh))))
+                cy1 = min(ch_f, max(cy0 + 16, int(round(ay1 * ch_f / float(dh)))))
+                cx0 = max(0, int(round(ax0 * cw_f / float(dw))))
+                cx1 = min(cw_f, max(cx0 + 16, int(round(ax1 * cw_f / float(dw)))))
+                inp_c_act = np.ascontiguousarray(inp_c_full[cy0:cy1, cx0:cx1])
+            else:
+                cy0, cy1, cx0, cx1 = 0, ch_f, 0, cw_f
+                inp_c_act = inp_c_full
+            svec_c = svec_main.copy()
+            svec_c[5] = float(np.clip(math.log2(max(float(film_scale(inp_c_act.shape[:2])), 0.25)), -2.0, 2.0))
+            coarse_cb = (lambda f: on_pct(60 + int(round(12 * f)))) if on_pct is not None else None
+            pred_c = predict_defect_probabilities(
+                inp_c_act,
+                film_scale(inp_c_act.shape[:2]),
+                tile_size=1408,
+                process_mode=process_mode,
+                dino_ctx_pair=dino_pair,
+                on_fraction=coarse_cb,
+                svec_override=svec_c,
+            )
+            ps_c_act, ph_c_act = pred_c[0], pred_c[1]
+            # Boost coarse spot detections only on pixels where the fine pass confirms the spine.
+            ah, aw = ps_act.shape[:2]
+            ps_c_up = (
+                ps_c_act
+                if ps_c_act.shape[:2] == (ah, aw)
+                else np.asarray(negpy_core.resize_linear(np.ascontiguousarray(ps_c_act, dtype=np.float32), (aw, ah)), dtype=np.float32)
+            )
+            fine_sup = np.maximum(ps_act, ph_act)
+            c_gate = (ps_c_up >= np.float32(0.55)) & ((ps_act >= np.float32(0.24)) | (ph_act >= np.float32(0.18)))
+            if c_gate.any():
+                ps_act = np.where(c_gate, np.maximum(ps_act, np.sqrt(ps_c_up * fine_sup)), ps_act).astype(np.float32)
+
+            if is_sub_roi:
+                ph_coarse = np.zeros((ch_f, cw_f), dtype=np.float32)
+                ph_coarse[cy0:cy1, cx0:cx1] = ph_c_act
+            else:
+                ph_coarse = ph_c_act
+        else:
+            radon_src = np.ascontiguousarray(inp5[:, :, :3], dtype=np.float32)
+
+        if is_sub_roi:
+            p_spot = np.zeros((dh, dw), dtype=np.float32)
+            p_hair = np.zeros((dh, dw), dtype=np.float32)
+            p_core = np.zeros((dh, dw), dtype=np.float32)
+            p_spot[ay0:ay1, ax0:ax1] = ps_act
+            p_hair[ay0:ay1, ax0:ax1] = ph_act
+            p_core[ay0:ay1, ax0:ax1] = pc_act
+            if dd_act is not None:
+                dd_hwc = np.zeros((dh, dw, dd_act.shape[2]), dtype=np.float32)
+                dd_hwc[ay0:ay1, ax0:ax1] = dd_act
+            else:
+                dd_hwc = None
+        else:
+            p_spot, p_hair, p_core, dd_hwc = ps_act, ph_act, pc_act, dd_act
+
+        small_src = (
+            min_pooled_rgb if min_pooled_rgb is not None else downsample_ir(img, ir_detect_target(max(img.shape[:2]), _IR_DETECT_REF))
+        )
+        dstats = compute_dust_stats(small_src, 4)
+        ph_s, pw_s = p_spot.shape[:2]
+        sstd = np.ascontiguousarray(_compute_grain_free_scene_std(small_src), dtype=np.float32)
+        sstd_up = sstd if sstd.shape[:2] == (ph_s, pw_s) else negpy_core.resize_linear(sstd, (pw_s, ph_s))
+        excess = np.maximum(np.asarray(sstd_up, dtype=np.float32) - np.float32(0.078), np.float32(0.0))
+        damp = np.float32(1.0) / (np.float32(1.0) + np.float32(4.2) * (excess * np.float32(12.0)) ** 2)
+        strong = (p_core >= np.float32(0.60)) | (p_spot >= np.float32(0.85))
+        if float(svec_main[6]) > 0.0:
+            strong = strong | ((p_core >= np.float32(0.42)) & (p_spot >= np.float32(0.68)))
+        damp = np.where(strong, np.maximum(damp, np.float32(0.92)), damp)
+        probs = (p_spot * damp, p_hair, dstats, ph_coarse, p_core, dd_hwc, radon_src)
+        if on_pct is not None:
+            on_pct(76)
+    else:
+        if len(probs) >= 7 and probs[6] is not None:
+            radon_src = probs[6]
+        else:
+            tgt = ml_detect_max() if target_long_edge is None else min(ML_DETECT_MAX, int(target_long_edge))
+            inp_tmp = prepare_inp5(img, target_long_edge=tgt, min_pooled_rgb=min_pooled_rgb)
+            if max(inp_tmp.shape[:2]) > 1800:
+                radon_src = np.ascontiguousarray(downsample_inp5(inp_tmp, ML_COARSE_HAIR_EDGE)[:, :, :3], dtype=np.float32)
+            else:
+                radon_src = np.ascontiguousarray(inp_tmp[:, :, :3], dtype=np.float32)
+    h_thr = dust_threshold if hair_threshold is None else hair_threshold
+    ph_c_cached = probs[3] if len(probs) >= 4 else None
+    only_spot, m_hair = threshold_ml_masks(probs[0], probs[1], dust_threshold, h_thr, p_hair_coarse=ph_c_cached, trans_rgb=img)
+    if float(h_thr) < 1.0 and max(img.shape[:2]) >= ML_RADON_MIN_EDGE:
+        radon_hair = trace_ml_anchored_radon_scratches(radon_src, m_hair, probs[1], ph_c_cached, float(h_thr), p_spot_fine=probs[0])
+        if radon_hair.any():
+            m_hair = m_hair | radon_hair
+            only_spot = ((only_spot > 0) & (m_hair == 0)).astype(np.uint8)
+    if len(probs) >= 3 and probs[2] is not None and float(h_thr) < 1.0:
+        _, hair_hi = detect_luma_score(img, 1.0, 4, stats=probs[2], hair_threshold=max(float(h_thr), 0.70))
+        if hair_hi is not None and hair_hi.any():
+            mh, mw = m_hair.shape[:2]
+            if hair_hi.shape[:2] == (mh, mw):
+                hh_up = (hair_hi > 0).astype(np.uint8)
+            else:
+                up = negpy_core.resize_linear(np.ascontiguousarray((hair_hi > 0).astype(np.float32)), (mw, mh))
+                hh_up = (np.asarray(up) >= 0.5).astype(np.uint8)
+            if hh_up.any():
+                p_union = np.maximum(probs[0], probs[1])
+                n_hh, hh_lbls, hh_st, _ = negpy_core.connected_components_with_stats(np.ascontiguousarray(hh_up), 8)
+                kept_any = False
+                for ci in range(1, n_hh):
+                    bx, by, bw, bh, _ = [int(v) for v in hh_st[ci]]
+                    sub_m = hh_lbls[by : by + bh, bx : bx + bw] == ci
+                    pv = p_union[by : by + bh, bx : bx + bw][sub_m]
+                    if float(pv.mean()) >= 0.35 and float(np.percentile(pv, 90.0)) >= 0.62:
+                        m_hair[by : by + bh, bx : bx + bw] |= sub_m.astype(np.uint8)
+                        kept_any = True
+                if kept_any:
+                    only_spot = ((only_spot > 0) & (m_hair == 0)).astype(np.uint8)
+    scale = film_scale(only_spot.shape)
+    score = _mask_to_score(only_spot, _DETECT_PAD_PX * scale) if only_spot.any() else None
+    hair_mask = m_hair if m_hair.any() else None
+    return score, hair_mask, probs
+
+
+def repair_ml_spots(
+    img: ImageBuffer,
+    score: Optional[np.ndarray],
+    probs: Optional[Tuple] = None,
+    *,
+    floor: bool = False,
+    factor: Optional[float] = None,
+) -> np.ndarray:
+    """Repair detected ML `0D` dust specks via spatial `repair_components` blended with
+    Beer-Lambert density unmixing on semi-transparent specks."""
+    if score is None:
+        return np.asarray(img)
+    from negpy.features.retouch.defect_model import apply_ml_translucent_spot_unmix
+
+    eff_factor = film_scale(score.shape) if factor is None else float(factor)
+    filled = repair_components(img, score, floor=floor, factor=eff_factor)
+    return np.asarray(apply_ml_translucent_spot_unmix(img, filled, score, probs, in_place=(filled is not img)))
 
 
 def exclusion_cover(strokes: List[Tuple], shape: Tuple[int, int]) -> np.ndarray:
@@ -734,20 +992,57 @@ def repair_components(
     crop repairs identically to the full frame.
     """
     h, w = img.shape[:2]
-    if score_det.shape[:2] == (h, w):
-        score = np.ascontiguousarray(score_det, dtype=np.float32)
-        factor = factor or 1.0
+    dh, dw = score_det.shape[:2]
+    if (dh, dw) == (h, w):
+        eff_factor = float(factor or 1.0)
     else:
-        factor = max(h / score_det.shape[0], w / score_det.shape[1])
+        eff_factor = float(max(h / dh, w / dw))
+    supports = _fill_supports(max(h, w), eff_factor)
+    constants = (_IR_SCORE_FLOOR, _IR_FILL_TAU, _IR_WRITE_HI, _IR_WRITE_HI - _IR_WRITE_LO)
+    max_sup = max(supports)
+    args = (list(supports), bool(floor), max(1.0, eff_factor), constants, max_sup, _REPAIR_MAX_COMPONENTS)
+
+    if (dh, dw) != (h, w) and h * w > 4_000_000:
+        act_det = np.ascontiguousarray((score_det < np.float32(1.0)).astype(np.uint8))
+        if not act_det.any():
+            return img
+        n_cc, _lbls, stats, _ = negpy_core.connected_components_with_stats(act_det, 8)
+        if 1 < n_cc <= _REPAIR_MAX_COMPONENTS + 1:
+            sx = w / float(dw)
+            sy = h / float(dh)
+            pad_px = max_sup + int(math.ceil(max(sx, sy) * 2.0)) + 2
+            raw_boxes: List[Tuple[int, int, int, int]] = []
+            for ci in range(1, n_cc):
+                dx0, dy0, dbw, dbh, _ = [int(v) for v in stats[ci]]
+                rx0 = max(0, int(math.floor((dx0 - 1) * sx)) - pad_px)
+                ry0 = max(0, int(math.floor((dy0 - 1) * sy)) - pad_px)
+                rx1 = min(w, int(math.ceil((dx0 + dbw + 1) * sx)) + pad_px)
+                ry1 = min(h, int(math.ceil((dy0 + dbh + 1) * sy)) + pad_px)
+                if rx1 > rx0 and ry1 > ry0:
+                    raw_boxes.append((rx0, ry0, rx1, ry1))
+            rois = _merge_roi_boxes(raw_boxes)
+            roi_area = sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in rois)
+            if rois and roi_area < int(0.45 * h * w):
+                out: Optional[np.ndarray] = None
+                for rx0, ry0, rx1, ry1 in rois:
+                    sc_roi = _resize_linear_roi(score_det, h, w, ry0, ry1, rx0, rx1)
+                    src_roi = np.ascontiguousarray(img[ry0:ry1, rx0:rx1], dtype=np.float32)
+                    out_roi = src_roi.copy()
+                    if negpy_core.repair_components(src_roi, sc_roi, out_roi, *args, None):
+                        if out is None:
+                            out = np.array(img, dtype=np.float32, copy=True, order="C")
+                        out[ry0:ry1, rx0:rx1] = out_roi
+                return img if out is None else ensure_image(out)
+
+    if (dh, dw) == (h, w):
+        score = np.ascontiguousarray(score_det, dtype=np.float32)
+    else:
         score = negpy_core.resize_linear(np.ascontiguousarray(score_det, dtype=np.float32), (w, h))
     src = np.ascontiguousarray(img, dtype=np.float32)
-    out = src.copy()
-    supports = _fill_supports(max(h, w), factor)
-    constants = (_IR_SCORE_FLOOR, _IR_FILL_TAU, _IR_WRITE_HI, _IR_WRITE_HI - _IR_WRITE_LO)
-    args = (list(supports), bool(floor), max(1.0, factor), constants, max(supports), _REPAIR_MAX_COMPONENTS)
-    if not negpy_core.repair_components(src, score, out, *args, None):
+    out_full = src.copy()
+    if not negpy_core.repair_components(src, score, out_full, *args, None):
         return img
-    return ensure_image(out)
+    return ensure_image(out_full)
 
 
 def route_wide_defects(score: np.ndarray, *, budget: Optional[float] = _IR_ROUTE_BUDGET) -> Optional[np.ndarray]:
@@ -888,15 +1183,30 @@ def apply_ir_attenuation(img: ImageBuffer, gain_det: np.ndarray) -> ImageBuffer:
     return ensure_image(negpy_core.multiply(np.ascontiguousarray(img, dtype=np.float32), np.ascontiguousarray(gain, dtype=np.float32)))
 
 
-def luma_bake_token(retouch) -> str:
+def _active_ml_tag(retouch, ml_rt: Optional[str] = None) -> str:
+    if getattr(retouch, "dust_detector", DustDetector.STANDARD) != DustDetector.ML:
+        return ""
+    if ml_rt is None:
+        from negpy.features.retouch.defect_model import ml_runtime_token
+
+        rt = ml_runtime_token()
+    else:
+        rt = ml_rt
+    return f"_ml_{rt}" if rt else ""
+
+
+def luma_bake_token(retouch, process_mode: Optional[str] = None, *, ml_rt: Optional[str] = None) -> str:
     """Config identity of the auto speck repair, folded into source_hash so the
     Dust Removal toggle invalidates the uploaded source (mirrors ir_bake_token).
     hair_bake_token cannot cover this: it joins the hash only when a hair was
     actually detected, and the speck fill runs regardless."""
     if not retouch.dust_remove:
         return ""
+    ml_tag = _active_ml_tag(retouch, ml_rt=ml_rt)
+    mode_tag = f"_{process_mode}" if (ml_tag and process_mode is not None) else ""
+    size_tag = "" if ml_tag else f"_{int(retouch.dust_size)}"
     return (
-        f"|dust{round(float(retouch.dust_threshold), 3)}_{round(float(retouch.dust_hair_threshold), 3)}_{int(retouch.dust_size)}"
+        f"|dust{ml_tag}{mode_tag}{round(float(retouch.dust_threshold), 3)}_{round(float(retouch.dust_hair_threshold), 3)}{size_tag}"
         + exclusion_token(retouch)
     )
 
@@ -952,12 +1262,15 @@ def apply_hair_inpaint(
     return out
 
 
-def hair_bake_token(retouch) -> str:
+def hair_bake_token(retouch, process_mode: Optional[str] = None, *, ml_rt: Optional[str] = None) -> str:
     """Detection-param identity for the hair inpaint (folded into source_hash when a
     hair is actually detected). Distinct params → distinct inpainted source."""
     r = retouch
+    ml_tag = _active_ml_tag(r, ml_rt=ml_rt)
+    mode_tag = f"_{process_mode}" if (ml_tag and process_mode is not None) else ""
+    size_tag = "" if ml_tag else f"_{int(r.dust_size)}"
     return (
-        f"|hair{int(r.dust_remove)}_{round(float(r.dust_threshold), 3)}_{round(float(r.dust_hair_threshold), 3)}_{int(r.dust_size)}_{int(r.ir_dust_remove)}_{round(float(r.ir_threshold), 3)}"
+        f"|hair{ml_tag}{mode_tag}{int(r.dust_remove)}_{round(float(r.dust_threshold), 3)}_{round(float(r.dust_hair_threshold), 3)}{size_tag}_{int(r.ir_dust_remove)}_{round(float(r.ir_threshold), 3)}"
         + exclusion_token(r)
     )
 

@@ -26,6 +26,7 @@ from negpy.features.exposure.analysis import (
     waveform_parade,
 )
 from negpy.features.flatfield.models import FlatFieldConfig
+from negpy.features.retouch.models import DustDetector
 from negpy.features.lens.models import LensCorrections
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections
 from negpy.features.hdr.models import HdrConfig, hdr_active
@@ -484,6 +485,10 @@ class RenderWorker(QObject):
                     np.ascontiguousarray(result.readback()[:, :, :3]) if task.wants_thumbnail and isinstance(result, GPUTexture) else None
                 )
                 timing.lap("thumbnail readback")
+            if task.ephemeral and isinstance(result, GPUTexture):
+                # Read back now: the queued follow-up render reuses the engine's pooled textures.
+                rb = result.readback()
+                result = np.ascontiguousarray(rb[:, :, :3]) if rb.ndim == 3 and rb.shape[2] >= 3 else rb
             h, w = task.buffer.shape[:2] if isinstance(task.buffer, np.ndarray) else (0, 0)
             # A drag renders many frames a second, so only a settled render logs at info.
             log = logger.info if task.readback_metrics and not task.interactive else logger.debug
@@ -644,11 +649,39 @@ class ThumbnailWorker(QObject):
 
     @pyqtSlot(list)
     def generate(self, files: list) -> None:
-        """Replace the low-priority queue and yield between every source file."""
+        """Replace the low-priority queue and serve disk-cached thumbnails before yielding."""
+        from PIL import Image
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
         timer = self._timer()
         timer.stop()
         self._cancel_requested.clear()
-        self._files = list(files)
+        uncached: list[dict] = []
+        if self._store is not None:
+            cached_batch: dict[str, Any] = {}
+            for f_info in files:
+                if self._cancel_requested.is_set():
+                    if cached_batch:
+                        self.partial.emit(cached_batch)
+                    self._files = []
+                    self._active = False
+                    self.activity.emit("")
+                    return
+                key = asset_thumbnail_key(f_info)
+                cached = self._store.get_thumbnail(key)
+                if isinstance(cached, Image.Image):
+                    cached_batch[key] = cached
+                    if len(cached_batch) >= 16:
+                        self.partial.emit(cached_batch)
+                        cached_batch = {}
+                else:
+                    uncached.append(f_info)
+            if cached_batch:
+                self.partial.emit(cached_batch)
+        else:
+            uncached = list(files)
+
+        self._files = uncached
         self._slow_files = []
         self._current = 0
         self._active = bool(self._files)
@@ -2013,7 +2046,13 @@ class ThumbnailRenderWorker(QObject):
         rendered_count = 0
         pending: deque[tuple[int, str, ThumbnailRenderInput, Future]] = deque()
         try:
-            with ThreadPoolExecutor(_THUMBNAIL_WORKERS, initializer=negpy_core.set_background_thread, initargs=(True,)) as pool:
+            from negpy.features.retouch.defect_model import set_background_ml_thread
+
+            def _init_bg() -> None:
+                negpy_core.set_background_thread(True)
+                set_background_ml_thread(True)
+
+            with ThreadPoolExecutor(_THUMBNAIL_WORKERS, initializer=_init_bg) as pool:
                 frames = iter(enumerate(task.frames, 1))
                 nxt = next(frames, None)
                 while nxt is not None or pending:
@@ -2069,9 +2108,12 @@ class ThumbnailRenderWorker(QObject):
             if self._cancel_requested(generation):
                 return None, decode_s, render_s
             started = time.perf_counter()
+            thumb_cfg = frame.config
+            if thumb_cfg.retouch.dust_remove and thumb_cfg.retouch.dust_detector == DustDetector.ML:
+                thumb_cfg = replace(thumb_cfg, retouch=replace(thumb_cfg.retouch, dust_detector=DustDetector.STANDARD))
             result, _metrics = processor.run_pipeline(
                 buffer,
-                frame.config,
+                thumb_cfg,
                 frame.file_info["hash"],
                 render_size_ref=float(APP_CONFIG.preview_render_size),
                 prefer_gpu=False,
@@ -2248,7 +2290,13 @@ class NormalizationWorker(QObject):
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             if task.background:
-                loop.set_default_executor(ThreadPoolExecutor(1, initializer=negpy_core.set_background_thread, initargs=(True,)))
+                from negpy.features.retouch.defect_model import set_background_ml_thread
+
+                def _init_norm_bg() -> None:
+                    negpy_core.set_background_thread(True)
+                    set_background_ml_thread(True)
+
+                loop.set_default_executor(ThreadPoolExecutor(1, initializer=_init_norm_bg))
             batch_results = loop.run_until_complete(_run_batch())
             try:
                 loop.close()

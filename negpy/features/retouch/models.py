@@ -1,5 +1,8 @@
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import List, Tuple
+
+from negpy.kernel.system.i18n import mark
 
 # Heal `size` is a diameter at this reference long edge (px). Pinned, so stored heals keep
 # their footprint when preview_render_size changes.
@@ -12,9 +15,21 @@ HEAL_SIZE_MIN = 2.0
 HEAL_SIZE_MAX = 64.0
 
 
+class DustDetector(StrEnum):
+    STANDARD = "standard"
+    ML = "ml"
+
+
+DUST_DETECTOR_LABELS: dict[DustDetector, str] = {
+    DustDetector.STANDARD: mark("Standard"),
+    DustDetector.ML: mark("ML"),
+}
+
+
 @dataclass(frozen=True)
 class RetouchConfig:
     dust_remove: bool = False
+    dust_detector: DustDetector = DustDetector.STANDARD
     dust_threshold: float = 0.66
     # Seed bar for hair-shaped detections, on the same scale as dust_threshold.
     dust_hair_threshold: float = 0.66
@@ -55,3 +70,10 @@ class RetouchConfig:
     # Tracks ir_dust_remove from the single "IR Removal" control. B&W and Kodachrome frames
     # are auto-skipped by the degenerate guard, not by this flag.
     ir_attenuation: bool = True
+
+    def __post_init__(self) -> None:
+        try:
+            det = DustDetector(self.dust_detector)
+        except ValueError:
+            det = DustDetector.STANDARD
+        object.__setattr__(self, "dust_detector", det)
