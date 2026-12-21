@@ -38,5 +38,3 @@ def test_base_is_untouched_when_an_exposure_is_unknown_or_equal():
     assert base_for_exposure(base, None, 56000) == base
     assert base_for_exposure(base, 56000, None) == base
     assert base_for_exposure(base, 56000, 56000) == base
-
-
