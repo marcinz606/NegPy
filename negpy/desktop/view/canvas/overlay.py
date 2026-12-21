@@ -393,6 +393,70 @@ def _distance_to_polyline(pos: QPointF, pts: List[QPointF]) -> float:
     return best
 
 
+def _segment_split_chord_gap(pos: QPointF, a: QPointF, b: QPointF, radius: float, split_x: float) -> Optional[float]:
+    """Distance from `pos` (`pos.x() >= split_x`) to segment `a -> b`'s capsule along `x == split_x`."""
+    vx, vy = b.x() - a.x(), b.y() - a.y()
+    if abs(vx) <= 1e-9:
+        dx_split = split_x - a.x()
+        if abs(dx_split) >= radius:
+            return None
+        h = math.sqrt(max(0.0, radius * radius - dx_split * dx_split))
+        y_lo = min(a.y(), b.y()) - h
+        y_hi = max(a.y(), b.y()) + h
+    else:
+        t_a = (split_x - radius - a.x()) / vx
+        t_b = (split_x + radius - a.x()) / vx
+        t0 = max(0.0, min(t_a, t_b))
+        t1 = min(1.0, max(t_a, t_b))
+        if t0 > t1:
+            return None
+        seg_len = math.hypot(vx, vy)
+        du = radius * vy / seg_len if seg_len > 1e-9 else 0.0
+        ts = [t0, t1]
+        for target_x in (split_x - du, split_x + du):
+            ts.append(min(t1, max(t0, (target_x - a.x()) / vx)))
+        y_lo, y_hi = float("inf"), float("-inf")
+        for t in ts:
+            xt = a.x() + t * vx
+            yt = a.y() + t * vy
+            h = math.sqrt(max(0.0, radius * radius - (split_x - xt) ** 2))
+            y_lo = min(y_lo, yt - h)
+            y_hi = max(y_hi, yt + h)
+    dy = 0.0 if y_lo <= pos.y() <= y_hi else min(abs(pos.y() - y_lo), abs(pos.y() - y_hi))
+    return math.hypot(pos.x() - split_x, dy)
+
+
+def _visible_capsule_score(pos: QPointF, pts: List[QPointF], radius: float, split_x: Optional[float]) -> Optional[Tuple[float, float]]:
+    """`(gap, spine_dist)` from `pos` to the visible `x >= split_x` half of a capsule, or `None` when covered."""
+    if not pts:
+        return None
+    if split_x is None or min(p.x() for p in pts) >= split_x:
+        d = _distance_to_polyline(pos, pts)
+        return (max(0.0, d - radius), d)
+    if max(p.x() for p in pts) + radius <= split_x:
+        return None
+    segments = [(pts[0], pts[0])] if len(pts) == 1 else list(zip(pts, pts[1:]))
+    best_gap = float("inf")
+    best_d = float("inf")
+    for a, b in segments:
+        if max(a.x(), b.x()) + radius <= split_x:
+            continue
+        abx, aby = b.x() - a.x(), b.y() - a.y()
+        denom = abx * abx + aby * aby
+        t = 0.0 if denom <= 1e-12 else max(0.0, min(1.0, ((pos.x() - a.x()) * abx + (pos.y() - a.y()) * aby) / denom))
+        cx, cy = a.x() + t * abx, a.y() + t * aby
+        d = math.hypot(pos.x() - cx, pos.y() - cy)
+        if d <= radius:
+            gap: Optional[float] = 0.0
+        elif cx >= split_x or cx + (radius / d) * (pos.x() - cx) >= split_x:
+            gap = d - radius
+        else:
+            gap = _segment_split_chord_gap(pos, a, b, radius, split_x)
+        if gap is not None and (gap, d) < (best_gap, best_d):
+            best_gap, best_d = gap, d
+    return None if best_gap == float("inf") else (best_gap, best_d)
+
+
 def feathered_mask_image(
     shape: MaskShape,
     local_pts: List[Tuple[float, float]],
@@ -647,6 +711,7 @@ class CanvasOverlay(QWidget):
         # per mouse-move, so it runs on a debounce and the last result is painted.
         self._line_hover: Optional[tuple] = None
         self._line_hover_pos: Optional[QPointF] = None
+        self._line_hover_source: Optional[tuple] = None
         self._line_hover_timer = QTimer(self)
         self._line_hover_timer.setSingleShot(True)
         self._line_hover_timer.timeout.connect(self._trace_line_hover)
@@ -695,6 +760,8 @@ class CanvasOverlay(QWidget):
         self.pan_x = px
         self.pan_y = py
         self._recalc_view_rect()
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
         self.update()
 
     def show_analysis_buffer(self, ratio: float) -> None:
@@ -754,6 +821,7 @@ class CanvasOverlay(QWidget):
     def set_tool_mode(self, mode: ToolMode) -> None:
         if mode != self._tool_mode:
             self._stop_auto_pan()
+            self._split_dragging = False
         self._tool_mode = mode
         if mode == ToolMode.CROP_MANUAL:
             self._crop_rect_norm = self.state.config.geometry.crop_rect
@@ -776,6 +844,8 @@ class CanvasOverlay(QWidget):
             self._shape_draw_p2 = None
         if mode != ToolMode.SCRATCH_PICK:
             self._scratch_pts = []
+        if mode != ToolMode.SCRATCH_LINE:
+            self._clear_line_hover()
         if mode not in _BRUSH_TOOLS:
             self._heal_drag_pts = []
         if mode != ToolMode.STRAIGHTEN:
@@ -787,6 +857,7 @@ class CanvasOverlay(QWidget):
             self._keystone_draw_p2 = None
         if mode != ToolMode.ZONE_PLACE:
             self._pin_drag_index = None
+        self._sync_tool_cursor()
         self._sync_heal_hover()
         self.update()
 
@@ -912,14 +983,35 @@ class CanvasOverlay(QWidget):
             self._analysis_rect_norm = self.state.config.process.analysis_rect
 
         self._recalc_view_rect()
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
         self.update()
 
     def refresh_compare(self) -> None:
         """Repaint the split after the stashed baseline frame changed (or went away)."""
         self._compare_qimage_cache = None
         self._split_dragging = False
-        if not self._compare_split_active() and self.cursor().shape() == Qt.CursorShape.SplitHCursor:
-            self.unsetCursor()
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
+        self.update()
+
+    def on_compare_hold_changed(self) -> None:
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
+        self.update()
+
+    def on_config_updated(self) -> None:
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
+        self.update()
+
+    def on_file_changed(self) -> None:
+        self._scratch_pts = []
+        self._heal_drag_pts = []
+        self._exclude_drag_pts = []
+        self._clear_line_hover()
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
         self.update()
 
     def drop_gpu_texture(self) -> None:
@@ -957,6 +1049,8 @@ class CanvasOverlay(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._recalc_view_rect()
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
         self.update()
 
     def _recalc_view_rect(self) -> None:
@@ -986,8 +1080,12 @@ class CanvasOverlay(QWidget):
         center_y = (h / 2) + (self.pan_y * h)
 
         self._view_rect = QRectF(center_x - (final_w / 2), center_y - (final_h / 2), final_w, final_h)
+        if not self._in_viewport(self._mouse_pos):
+            self._mouse_pos = self._parked_mouse_pos()
         if self._view_rect != old_rect:
             self._heal_hover_key = None
+            if self._tool_mode == ToolMode.SCRATCH_LINE:
+                self._clear_line_hover()
         self._remap_inflight_points(old_rect)
 
     def _remap_inflight_points(self, old: QRectF) -> None:
@@ -1251,6 +1349,9 @@ class CanvasOverlay(QWidget):
             and not self.state.flat_peek
             and not self.state.flatfield_peek
             and not self.state.embedded_peek
+            and not self._non_export_peek_up()
+            and not self.state.canvas_value("splash")
+            and not self.state.canvas_value("flat_intent")
         ):
             self._draw_dust_overlay(painter)
 
@@ -1283,16 +1384,24 @@ class CanvasOverlay(QWidget):
 
             _draw_dashed_frame(painter, inner)
 
-        if self._draws_exclusion_brush() and self._retouch_repairs_visible(self._mouse_pos):
+        pan_owned = self._pan_owned()
+        if not pan_owned and self._draws_exclusion_brush() and self._retouch_repairs_visible(self._mouse_pos):
             self._draw_brush(painter, THEME.warn_amber)
 
-        if self._tool_mode != ToolMode.NONE and visible_rect.contains(self._mouse_pos):
+        if (
+            not pan_owned
+            and self._tool_mode != ToolMode.NONE
+            and self._in_viewport(self._mouse_pos)
+            and visible_rect.contains(self._mouse_pos)
+        ):
             if self._tool_mode in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK) or (
                 self._tool_mode == ToolMode.CLONE and not self.state.clone_picking
             ):
-                if self._tool_mode not in RETOUCH_TOOLS or self._retouch_repairs_visible(self._mouse_pos):
+                if self._retouch_repairs_visible(self._mouse_pos):
                     self._draw_brush(painter)
-            elif self._tool_mode not in _SHAPE_FOR_TOOL:
+            elif self._tool_mode not in _SHAPE_FOR_TOOL and (
+                self._tool_mode not in RETOUCH_TOOLS or self._retouch_repairs_visible(self._mouse_pos)
+            ):
                 pen = QPen(with_alpha(THEME.mark_photo, 80), 1, Qt.PenStyle.DotLine)
                 pen.setCosmetic(True)
                 painter.setPen(pen)
@@ -1325,12 +1434,14 @@ class CanvasOverlay(QWidget):
             self._draw_clone_source(painter)
         # Committed patches show with the detection overlay or a retouch tool, where the
         # question "what is the detector doing here" is being asked; a drag always shows.
-        if self._exclude_drag_pts or (
-            self.state.config.retouch.dust_exclusion_strokes
-            and self._retouch_repairs_visible()
-            and (
-                self.state.dust_overlay_mode != "off"
-                or self._tool_mode in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.SCRATCH_LINE)
+        if self._retouch_repairs_visible() and (
+            self._exclude_drag_pts
+            or (
+                self.state.config.retouch.dust_exclusion_strokes
+                and (
+                    self.state.dust_overlay_mode != "off"
+                    or self._tool_mode in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.SCRATCH_LINE)
+                )
             )
         ):
             self._draw_dust_exclusions(painter)
@@ -1591,7 +1702,12 @@ class CanvasOverlay(QWidget):
     def _preview_curve_path(self, pts: List[QPointF]) -> QPainterPath:
         """Smoothed path through the placed points plus the live cursor."""
         scr = [(p.x(), p.y()) for p in pts]
-        if self._content_view_rect().contains(self._mouse_pos):
+        live = (
+            not self._pan_owned() and self._retouch_repairs_visible(self._mouse_pos)
+            if self._tool_mode == ToolMode.SCRATCH_PICK
+            else self._in_viewport(self._mouse_pos) and self._content_view_rect().contains(self._mouse_pos)
+        )
+        if live:
             scr.append((self._mouse_pos.x(), self._mouse_pos.y()))
         if len(scr) >= 3:
             scr = smooth_polyline(scr, closed=False)
@@ -1648,7 +1764,7 @@ class CanvasOverlay(QWidget):
     def _clone_source_screen(self) -> Optional[QPointF]:
         """The Clone source on screen: the cursor while picking, the picked source, or the brush plus the offset."""
         if self.state.clone_picking:
-            return self._mouse_pos if self._content_view_rect().contains(self._mouse_pos) else None
+            return self._mouse_pos if not self._pan_owned() and self._retouch_repairs_visible(self._mouse_pos) else None
         with self.state.metrics_lock:
             uv_grid = self.state.last_metrics.get("uv_grid")
         source, offset = self.state.clone_source, self.state.clone_offset
@@ -1662,6 +1778,8 @@ class CanvasOverlay(QWidget):
         if offset is None:
             assert source is not None
             return self._raw_to_screen(source[0], source[1], uv_grid)
+        if self._pan_owned() or not self._retouch_repairs_visible(self._mouse_pos):
+            return None
         here = self._map_to_image_coords(self._mouse_pos)
         if here is None:
             return None
@@ -2036,7 +2154,7 @@ class CanvasOverlay(QWidget):
         canvas frame at `_LOUPE_PREVIEW_MAG` and the badge says so.
         """
         rect = self._content_view_rect()
-        if rect.isEmpty() or not self._view_rect.contains(self._mouse_pos):
+        if rect.isEmpty() or not self._in_viewport(self._mouse_pos) or not self._view_rect.contains(self._mouse_pos):
             return
         mx, my = self._mouse_pos.x(), self._mouse_pos.y()
         export_side = 2.0 * _LOUPE_RADIUS_PX * self.devicePixelRatioF()
@@ -2139,7 +2257,8 @@ class CanvasOverlay(QWidget):
             self.setFocus()
         else:
             self._strip_cache = None
-            self.unsetCursor()
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
         self.update()
 
     def _strip_qimage(self) -> Optional[QImage]:
@@ -2389,9 +2508,6 @@ class CanvasOverlay(QWidget):
         self._heal_shape_cache = (key, norm, entries)
         return entries
 
-    def _placed_heal_shapes(self, conf: Any, uv_grid: np.ndarray) -> list:
-        return self._placed_heal_geometry(conf, uv_grid)
-
     def _draw_retouch_pin_badge(self, painter: QPainter, pin: QPointF, is_clone: bool, hovered: bool) -> None:
         scale = (_RETOUCH_PIN_SIZE_PX / 16.0) * (1.12 if hovered else 1.0)
         painter.save()
@@ -2411,13 +2527,13 @@ class CanvasOverlay(QWidget):
         painter.drawPath(_RETOUCH_NIB_PATH)
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(THEME.mark_edited) if hovered else with_alpha(THEME.mark_shadow, 185))
+        painter.setBrush(QColor(THEME.warn_amber) if hovered else with_alpha(THEME.mark_shadow, 185))
         painter.drawPath(_RETOUCH_CLONE_FERRULE_PATH if is_clone else _RETOUCH_FERRULE_PATH)
         painter.restore()
 
-    def _placed_heal_layer(self, entries: list) -> QPixmap:
+    def _placed_heal_layer(self, entries: list, min_pin_x: Optional[float] = None) -> QPixmap:
         dpr = self.devicePixelRatioF()
-        key = (self.width(), self.height(), dpr)
+        key = (self.width(), self.height(), dpr, min_pin_x)
         cached = self._heal_layer_cache
         if cached is not None and cached[0] is entries and cached[1] == key:
             return cached[2]
@@ -2428,12 +2544,37 @@ class CanvasOverlay(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         for kind, _i, pin, _pts, _radius in entries:
+            if min_pin_x is not None and pin.x() < min_pin_x:
+                continue
             self._draw_retouch_pin_badge(p, pin, kind == "clone", hovered=False)
         p.end()
         self._heal_layer_cache = (entries, key, pix)
         return pix
 
-    def _retouch_repairs_visible(self, pos: Optional[QPointF] = None) -> bool:
+    def _viewport_rect(self) -> QRectF:
+        if self.testAttribute(Qt.WidgetAttribute.WA_Resized) or self._view_rect.isEmpty():
+            return QRectF(self.rect())
+        return QRectF(self.rect()).united(QRectF(0.0, 0.0, max(0.0, self._view_rect.right()), max(0.0, self._view_rect.bottom())))
+
+    def _in_viewport(self, pos: QPointF) -> bool:
+        return self._viewport_rect().contains(pos)
+
+    def _parked_mouse_pos(self) -> QPointF:
+        return QPointF(min(-1.0, self._view_rect.left() - 1.0), min(-1.0, self._view_rect.top() - 1.0))
+
+    def _pan_owned(self) -> bool:
+        parent = self.parent()
+        if parent is None:
+            return False
+        if getattr(parent, "_is_panning", False):
+            return True
+        return bool(getattr(parent, "_space_pan_held", False) and not self.state.test_strip)
+
+    def _non_export_peek_up(self) -> bool:
+        peek = self.state.peek_frame
+        return peek is not None and not bool(peek.get("export_view"))
+
+    def _retouch_view_open(self, pos: Optional[QPointF] = None) -> bool:
         if (
             self.state.test_strip
             or self.state.compare_hold
@@ -2441,18 +2582,40 @@ class CanvasOverlay(QWidget):
             or self.state.flat_peek
             or self.state.flatfield_peek
             or self.state.embedded_peek
+            or self._non_export_peek_up()
+            or self.state.canvas_value("splash")
+            or self.state.canvas_value("flat_intent")
             or self.state.canvas_value("crop_preview_full")
         ):
+            return False
+        with self.state.metrics_lock:
+            has_frame = bool(self.state.current_file_path) or "base_positive" in self.state.last_metrics
+            uv_ready = self.state.last_metrics.get("uv_grid") is not None
+        if has_frame and not uv_ready:
+            return False
+        if self._compare_split_active():
+            if float(self.state.compare_split) >= 1.0 - 1e-6:
+                return False
+            if pos is not None and pos.x() < self._split_screen_x():
+                return False
+        return True
+
+    def _retouch_repairs_visible(self, pos: Optional[QPointF] = None) -> bool:
+        if not self._retouch_view_open(pos):
             return False
         rect = self._content_view_rect()
         if rect.isEmpty():
             return False
-        if pos is not None:
-            if not rect.contains(pos):
-                return False
-            if self._compare_split_active() and pos.x() < self._split_screen_x():
-                return False
-        return True
+        return pos is None or (self._in_viewport(pos) and rect.contains(pos))
+
+    def _editable_retouch_rect(self) -> QRectF:
+        rect = self._content_view_rect()
+        if rect.isEmpty() or not self._retouch_repairs_visible():
+            return QRectF()
+        if self._compare_split_active():
+            left = max(rect.left(), self._split_screen_x())
+            return QRectF(left, rect.top(), max(0.0, rect.right() - left), rect.height())
+        return rect
 
     def _draw_placed_heals(self, painter: QPainter) -> None:
         """Uniform pins at rest and a smooth capsule outline on hover while a retouch tool is active."""
@@ -2479,6 +2642,7 @@ class CanvasOverlay(QWidget):
             return
 
         entries = self._placed_heal_geometry(conf, uv_grid)
+        hover_pos = self._menu_pos if self._menu_pos is not None else self._mouse_pos
         hover_key = (
             id(entries),
             self._tool_mode,
@@ -2487,6 +2651,10 @@ class CanvasOverlay(QWidget):
             split_active,
             self.state.compare_split if split_active else 0.0,
             self._text_input_owns_keys(),
+            self._pan_owned(),
+            hover_pos.x(),
+            hover_pos.y(),
+            bool(self._heal_drag_pts or self._exclude_drag_pts or self._scratch_pts),
         )
         if self._heal_hover_key != hover_key:
             self._hovered_heal = self._current_heal_hover()
@@ -2495,14 +2663,17 @@ class CanvasOverlay(QWidget):
         if len(self._heal_drag_pts) >= 2 or len(self._exclude_drag_pts) >= 2 or self._scratch_pts:
             return
 
+        min_pin_x = clip_left if split_active else None
         painter.save()
         painter.setClipRect(QRectF(clip_left, rect.top(), rect.right() - clip_left, rect.height()))
-        painter.drawPixmap(0, 0, self._placed_heal_layer(entries))
+        painter.drawPixmap(0, 0, self._placed_heal_layer(entries, min_pin_x=min_pin_x))
         if self._hovered_heal is not None:
-            self._draw_hovered_heal(painter, conf, entries, self._hovered_heal)
+            self._draw_hovered_heal(painter, conf, entries, self._hovered_heal, min_pin_x=min_pin_x)
         painter.restore()
 
-    def _draw_hovered_heal(self, painter: QPainter, conf: Any, entries: list, hit: Tuple[str, int]) -> None:
+    def _draw_hovered_heal(
+        self, painter: QPainter, conf: Any, entries: list, hit: Tuple[str, int], min_pin_x: Optional[float] = None
+    ) -> None:
         """Reveals the hovered repair's smooth capsule outline and lights its pin."""
         kind, index = hit
         n_strokes = len(conf.manual_heal_strokes)
@@ -2544,14 +2715,21 @@ class CanvasOverlay(QWidget):
             painter.setPen(pen)
             painter.drawPath(outline)
 
-        self._draw_retouch_pin_badge(painter, pin, kind == "clone", hovered=True)
+        if min_pin_x is None or pin.x() >= min_pin_x:
+            self._draw_retouch_pin_badge(painter, pin, kind == "clone", hovered=True)
         painter.restore()
 
     def _trace_line_hover(self) -> None:
         """Trace the scratch under the cursor so the guide shows what a click would repair."""
         pos = self._line_hover_pos
         preview = self.state.preview_raw
-        if pos is None or preview is None or self._tool_mode != ToolMode.SCRATCH_LINE:
+        if (
+            pos is None
+            or preview is None
+            or self._tool_mode != ToolMode.SCRATCH_LINE
+            or self._pan_owned()
+            or not self._retouch_view_open(pos)
+        ):
             return
         with self.state.metrics_lock:
             uv_grid = self.state.last_metrics.get("uv_grid")
@@ -3350,7 +3528,19 @@ class CanvasOverlay(QWidget):
             return None
         return (screen_pos.x() - rect.x()) / rect.width(), (screen_pos.y() - rect.y()) / rect.height()
 
+    def _record_event_pos(self, pos: QPointF) -> bool:
+        next_pos = pos if self._in_viewport(pos) else self._parked_mouse_pos()
+        moved = next_pos != self._mouse_pos
+        self._mouse_pos = next_pos
+        if moved:
+            self._heal_hover_key = None
+        return moved
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._record_event_pos(event.position()):
+            self._sync_tool_cursor()
+            self._sync_heal_hover()
+            self.update()
         # While the strip is up the canvas is a picker: a click keeps a patch, and no tool or
         # pan gets the event.
         if event.button() == Qt.MouseButton.LeftButton and self.state.test_strip:
@@ -3369,6 +3559,7 @@ class CanvasOverlay(QWidget):
         if (
             event.button() == Qt.MouseButton.LeftButton
             and self._tool_mode == ToolMode.NONE
+            and not self._pan_owned()
             and self._try_start_vertex_edit(event.position())
         ):
             event.accept()
@@ -3376,28 +3567,36 @@ class CanvasOverlay(QWidget):
 
         # Before the pan branch: pan claims the left button whenever the view is zoomed in,
         # which would swallow every grab of the divider.
-        if event.button() == Qt.MouseButton.LeftButton and self._hit_compare_split(event.position()):
+        if event.button() == Qt.MouseButton.LeftButton and not self._pan_owned() and self._hit_compare_split(event.position()):
             self._split_dragging = True
             self.setCursor(Qt.CursorShape.SplitHCursor)
             event.accept()
             return
 
+        parent = self.parent()
+        space_pan = parent is not None and bool(getattr(parent, "_space_pan_held", False))
         if event.button() == Qt.MouseButton.MiddleButton or (
-            event.button() == Qt.MouseButton.LeftButton
-            and self.zoom_level > 1.0
-            and (self._tool_mode == ToolMode.NONE or self.parent()._space_pan_held)
+            event.button() == Qt.MouseButton.LeftButton and self.zoom_level > 1.0 and (self._tool_mode == ToolMode.NONE or space_pan)
         ):
-            self.parent()._is_panning = True
-            self.parent()._last_mouse_pos = event.position()
-            self.parent().setCursor(Qt.CursorShape.ClosedHandCursor)
+            if parent is not None:
+                parent._is_panning = True
+                parent._last_mouse_pos = event.position()
+                parent.setCursor(Qt.CursorShape.ClosedHandCursor)
             self._hovered_heal = None
+            self._sync_tool_cursor()
             self.update()
+            event.accept()
+            return
+        if event.button() == Qt.MouseButton.LeftButton and space_pan:
             event.accept()
             return
 
         # A right press over the frame arms an exclusion drag while Optical Removal is on.
         # It stays a press until the release says which it was: a drag paints, a click gets
         # the context menu the armed state held back.
+        if event.button() == Qt.MouseButton.RightButton and self._pan_owned():
+            event.accept()
+            return
         if (
             event.button() == Qt.MouseButton.RightButton
             and self.state.config.retouch.dust_remove
@@ -3609,7 +3808,7 @@ class CanvasOverlay(QWidget):
         self._crop_draw_p2 = QPointF(px, py)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        self._mouse_pos = event.position()
+        self._record_event_pos(event.position())
         self._track_auto_pan_pointer(event.position())
         if self.state.zones_overlay:
             self._update_zone_hover(event.position())
@@ -3618,15 +3817,17 @@ class CanvasOverlay(QWidget):
         # tool or a pan reading the same motion would act on it twice. Sampled at half the
         # brush radius, so the committed disks overlap into a band, and clamped to the frame.
         if self._exclude_drag_pts and event.buttons() & Qt.MouseButton.RightButton:
-            rect = self._content_view_rect()
-            pos = QPointF(
-                float(np.clip(event.position().x(), rect.left(), rect.right())),
-                float(np.clip(event.position().y(), rect.top(), rect.bottom())),
-            )
-            spacing = max(6.0, self._brush_screen_radius(self.state.config.retouch.manual_dust_size) * 0.5)
-            if (pos - self._exclude_drag_pts[-1]).manhattanLength() >= spacing:
-                self._exclude_drag_pts.append(pos)
-                self._hovered_heal = None
+            self._sync_tool_cursor()
+            rect = self._editable_retouch_rect()
+            if not rect.isEmpty():
+                pos = QPointF(
+                    float(np.clip(event.position().x(), rect.left(), rect.right())),
+                    float(np.clip(event.position().y(), rect.top(), rect.bottom())),
+                )
+                spacing = max(6.0, self._brush_screen_radius(self.state.config.retouch.manual_dust_size) * 0.5)
+                if (pos - self._exclude_drag_pts[-1]).manhattanLength() >= spacing:
+                    self._exclude_drag_pts.append(pos)
+                    self._hovered_heal = None
             self.update()
             event.accept()
             return
@@ -3640,63 +3841,26 @@ class CanvasOverlay(QWidget):
             event.accept()
             return
 
-        if self._compare_split_active():
-            if self._hit_compare_split(event.position()):
-                self.setCursor(Qt.CursorShape.SplitHCursor)
-            elif self.cursor().shape() == Qt.CursorShape.SplitHCursor:
-                self.unsetCursor()
-
         coords = self._map_to_image_coords(event.position())
         if coords is not None:
             self.cursor_moved.emit(*coords)
         else:
             self.cursor_left.emit()
 
-        if self.state.test_strip:
-            picking = coords is not None and self.state.test_strip_expanded is None
-            hover = self._strip_cell_at(*coords) if picking else None
-            if hover != self._strip_hover:
-                self._strip_hover = hover
-                self.update()
-            self.setCursor(Qt.CursorShape.PointingHandCursor if hover is not None else Qt.CursorShape.ArrowCursor)
+        if self._tool_mode == ToolMode.ZONE_PLACE and self._pin_drag_index is not None:
+            norm = self._clamped_content_norm(event.position())
+            if norm is not None:
+                self.zone_pin_moved.emit(self._pin_drag_index, norm[0], norm[1], False)
+            event.accept()
+            return
 
-        # Placement tools carry special cursors (blank brush, pen nib, WB picker) that read as
-        # broken over the empty canvas around the image. Fall back to the normal arrow there and
-        # restore the tool cursor over the image.
-        if self._tool_mode in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.WB_PICK, ToolMode.CLONE):
-            if coords is None:
-                self.setCursor(Qt.CursorShape.ArrowCursor)
-            else:
-                self.unsetCursor()
-
-        if self._tool_mode == ToolMode.SCRATCH_LINE:
-            self.setCursor(Qt.CursorShape.ArrowCursor if coords is None else Qt.CursorShape.CrossCursor)
-            self._line_hover_pos = event.position() if coords is not None else None
-            if coords is None:
-                if self._line_hover is not None:
-                    self._line_hover = None
-                    self.update()
-            else:
-                self._line_hover_timer.start(_LINE_HOVER_DEBOUNCE_MS)
-
-        if self._tool_mode == ToolMode.ZONE_PLACE:
-            if self._pin_drag_index is not None:
-                norm = self._clamped_content_norm(event.position())
-                if norm is not None:
-                    self.zone_pin_moved.emit(self._pin_drag_index, norm[0], norm[1], False)
-                event.accept()
-                return
-            # Unset over bare frame so the widget inherits the tool's crosshair.
-            if self._hit_zone_pin(event.position()) is not None:
-                self.setCursor(Qt.CursorShape.OpenHandCursor)
-            else:
-                self.unsetCursor()
-
-        if self.parent()._is_panning:
-            delta = event.position() - self.parent()._last_mouse_pos
-            self.parent()._last_mouse_pos = event.position()
-            self.parent().pan_offset += QPointF(delta.x() / self.width(), delta.y() / self.height())
-            self.parent()._sync_transform()
+        self._sync_tool_cursor()
+        parent = self.parent()
+        if parent is not None and getattr(parent, "_is_panning", False):
+            delta = event.position() - parent._last_mouse_pos
+            parent._last_mouse_pos = event.position()
+            parent.pan_offset += QPointF(delta.x() / self.width(), delta.y() / self.height())
+            parent._sync_transform()
             event.accept()
             return
 
@@ -3724,22 +3888,18 @@ class CanvasOverlay(QWidget):
         # long drags stay a reasonable number of capsule segments, and clamped to the image so
         # the stroke cannot run off into the border.
         if self._tool_mode in _BRUSH_TOOLS and self._heal_drag_pts and event.buttons() & Qt.MouseButton.LeftButton:
-            rect = self._content_view_rect()
-            pos = QPointF(
-                float(np.clip(event.position().x(), rect.left(), rect.right())),
-                float(np.clip(event.position().y(), rect.top(), rect.bottom())),
-            )
-            spacing = max(6.0, self._brush_screen_radius(self.state.config.retouch.manual_dust_size) * 0.5)
-            if (pos - self._heal_drag_pts[-1]).manhattanLength() >= spacing:
-                self._heal_drag_pts.append(pos)
+            rect = self._editable_retouch_rect()
+            if not rect.isEmpty():
+                pos = QPointF(
+                    float(np.clip(event.position().x(), rect.left(), rect.right())),
+                    float(np.clip(event.position().y(), rect.top(), rect.bottom())),
+                )
+                spacing = max(6.0, self._brush_screen_radius(self.state.config.retouch.manual_dust_size) * 0.5)
+                if (pos - self._heal_drag_pts[-1]).manhattanLength() >= spacing:
+                    self._heal_drag_pts.append(pos)
             self.update()
             event.accept()
             return
-
-        # Hovering the crop tool with no drag in progress: show the action under the cursor
-        # (rotate handle, corner resize, interior move, draw) right away.
-        if self._tool_mode == ToolMode.CROP_MANUAL and self._crop_drag_mode is None:
-            self._update_crop_hover_cursor(event.position())
 
         if self._analysis_drag_mode == "move" and self._analysis_press_norm is not None and self._analysis_orig_rect is not None:
             curr_norm = self._screen_to_norm(event.position())
@@ -3927,11 +4087,18 @@ class CanvasOverlay(QWidget):
             self._emit_mask(MaskShape.OVAL, self._oval_ctrl_from_drag(p1, p2))
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        if self._tool_mode == ToolMode.LOCAL_DRAW and self._lasso_drawing:
+        if self._record_event_pos(event.position()):
+            self._sync_tool_cursor()
+            self._sync_heal_hover()
+            self.update()
+        if self._pan_owned():
+            event.accept()
+            return
+        if self._tool_mode == ToolMode.LOCAL_DRAW and self._lasso_drawing and not self.state.test_strip:
             self._finish_lasso()
             event.accept()
             return
-        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts:
+        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts and self._retouch_repairs_visible(event.position()):
             self._finish_scratch()
             event.accept()
             return
@@ -3968,7 +4135,8 @@ class CanvasOverlay(QWidget):
         if self.state.test_strip and self.state.test_strip_expanded is not None:
             self.paper_strip_kept.emit()
         elif self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts:
-            self._finish_scratch()
+            if self._retouch_repairs_visible():
+                self._finish_scratch()
         elif self._tool_mode == ToolMode.LOCAL_DRAW and self._lasso_drawing and len(self._lasso_pts) >= 3:
             self._finish_lasso()
         elif self._tool_mode == ToolMode.CROP_MANUAL:
@@ -3990,12 +4158,12 @@ class CanvasOverlay(QWidget):
 
     def confirm_scratch(self) -> None:
         """Commit the in-progress scratch polyline (same as double-click / Enter)."""
-        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts:
+        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts and self._retouch_repairs_visible():
             self._finish_scratch()
 
     def undo_last_scratch_point(self) -> None:
         """Step back one click-point of the in-progress scratch polyline."""
-        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts:
+        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts and self._retouch_repairs_visible():
             self._scratch_pts.pop()
             if not self._scratch_pts:
                 self._sync_heal_hover()
@@ -4003,7 +4171,8 @@ class CanvasOverlay(QWidget):
 
     def handle_retouch_backspace(self) -> None:
         if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts:
-            self.undo_last_scratch_point()
+            if self._retouch_repairs_visible():
+                self.undo_last_scratch_point()
             return
         self.delete_hovered_heal()
 
@@ -4022,8 +4191,7 @@ class CanvasOverlay(QWidget):
             return None
         if self._tool_mode == ToolMode.CLONE and self.state.clone_picking:
             return None
-        parent = self.parent()
-        if parent is not None and (getattr(parent, "_is_panning", False) or getattr(parent, "_space_pan_held", False)):
+        if self._pan_owned():
             return None
         return self.heal_hit_test(pos)
 
@@ -4035,6 +4203,108 @@ class CanvasOverlay(QWidget):
             return None
         return self.retouch_hit_at(pos)
 
+    def _line_hover_source_key(self) -> tuple:
+        with self.state.metrics_lock:
+            uv_grid = self.state.last_metrics.get("uv_grid")
+        return (id(self.state.preview_raw), id(uv_grid), self.state.config.retouch.scratch_threshold)
+
+    def _clear_line_hover(self) -> bool:
+        self._line_hover_timer.stop()
+        self._line_hover_pos = None
+        self._line_hover_source = None
+        if self._line_hover is not None:
+            self._line_hover = None
+            return True
+        return False
+
+    def _sync_tool_cursor(self) -> None:
+        editable = self._editable_retouch_rect()
+        drop_heal = bool(self._heal_drag_pts) and (editable.isEmpty() or self._pan_owned() or self._heal_drag_pts[0].x() < editable.left())
+        drop_excl = bool(self._exclude_drag_pts) and (
+            editable.isEmpty() or self._pan_owned() or self._exclude_drag_pts[0].x() < editable.left()
+        )
+        if drop_heal or drop_excl:
+            if drop_heal:
+                self._heal_drag_pts = []
+            if drop_excl:
+                self._exclude_drag_pts = []
+            self.update()
+        parent = self.parent()
+        if parent is not None and getattr(parent, "_is_panning", False):
+            self._clear_line_hover()
+            self.unsetCursor()
+            return
+        if (
+            self._split_dragging
+            or self._pin_drag_index is not None
+            or self._crop_drag_mode is not None
+            or self._analysis_drag_mode is not None
+        ):
+            return
+        pos = self._mouse_pos
+        in_view = self._in_viewport(pos)
+        coords = self._map_to_image_coords(pos) if in_view else None
+        if self.state.test_strip:
+            if self._clear_line_hover():
+                self.update()
+            picking = coords is not None and self.state.test_strip_expanded is None
+            hover = self._strip_cell_at(*coords) if picking else None
+            if hover != self._strip_hover:
+                self._strip_hover = hover
+                self.update()
+            self.setCursor(Qt.CursorShape.PointingHandCursor if hover is not None else Qt.CursorShape.ArrowCursor)
+            return
+        if self._pan_owned():
+            if self._clear_line_hover():
+                self.update()
+            self.unsetCursor()
+            return
+        # Placement tools fall back to the arrow wherever the frame cannot take a pick or repair.
+        if self._tool_mode == ToolMode.WB_PICK:
+            if coords is None:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+            else:
+                self.unsetCursor()
+            return
+        if self._tool_mode in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.CLONE):
+            if self._retouch_repairs_visible(pos):
+                self.unsetCursor()
+            else:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        if self._tool_mode == ToolMode.SCRATCH_LINE:
+            if self._retouch_repairs_visible(pos):
+                self.setCursor(Qt.CursorShape.CrossCursor)
+                source_key = self._line_hover_source_key()
+                if self._line_hover_pos != pos or self._line_hover_source != source_key:
+                    if self._line_hover_source != source_key and self._line_hover is not None:
+                        self._line_hover = None
+                        self.update()
+                    self._line_hover_pos = pos
+                    self._line_hover_source = source_key
+                    self._line_hover_timer.start(_LINE_HOVER_DEBOUNCE_MS)
+            else:
+                if self._clear_line_hover():
+                    self.update()
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        if self._tool_mode == ToolMode.ZONE_PLACE:
+            if in_view and self._hit_zone_pin(pos) is not None:
+                self.setCursor(Qt.CursorShape.OpenHandCursor)
+            else:
+                self.unsetCursor()
+            return
+        if self._tool_mode == ToolMode.CROP_MANUAL:
+            if in_view:
+                self._update_crop_hover_cursor(pos)
+            else:
+                self.unsetCursor()
+            return
+        if in_view and self._compare_split_active() and self._hit_compare_split(pos):
+            self.setCursor(Qt.CursorShape.SplitHCursor)
+        else:
+            self.unsetCursor()
+
     def _sync_heal_hover(self) -> bool:
         hover = self._current_heal_hover()
         self._heal_hover_key = None
@@ -4044,14 +4314,19 @@ class CanvasOverlay(QWidget):
         return False
 
     def sync_retouch_hover(self) -> None:
-        if self._sync_heal_hover():
-            self.update()
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
+        self.update()
 
     def set_menu_pos(self, pos: Optional[QPointF]) -> None:
         self._menu_pos = pos
         if pos is None and self.isVisible():
-            local = QPointF(self.mapFromGlobal(QCursor.pos()))
-            self._mouse_pos = local if QRectF(self.rect()).contains(local) else QPointF(-1.0, -1.0)
+            global_pos = QCursor.pos()
+            if QApplication.widgetAt(global_pos) is self:
+                self._record_event_pos(QPointF(self.mapFromGlobal(global_pos)))
+            else:
+                self._mouse_pos = self._parked_mouse_pos()
+        self._sync_tool_cursor()
         self._sync_heal_hover()
         self.update()
 
@@ -4081,7 +4356,10 @@ class CanvasOverlay(QWidget):
         Mirrors the geometry `_draw_placed_heals` renders, hit as soon as the active brush circle touches it.
         """
         rect = self._content_view_rect()
-        if rect.isEmpty() or not rect.contains(pos):
+        if rect.isEmpty() or not self._in_viewport(pos) or not rect.contains(pos):
+            return None
+        split_x = self._split_screen_x() if self._compare_split_active() else None
+        if split_x is not None and (float(self.state.compare_split) >= 1.0 - 1e-6 or pos.x() < split_x):
             return None
         conf = self.state.config.retouch
         if not (conf.manual_heal_strokes or conf.manual_dust_spots or conf.scratch_lines or conf.clone_strokes):
@@ -4095,6 +4373,8 @@ class CanvasOverlay(QWidget):
         best_pin: Optional[Tuple[str, int]] = None
         best_pin_d = _RETOUCH_PIN_HIT_PX
         for kind, i, pin, _screen_pts, _radius in entries:
+            if split_x is not None and pin.x() < split_x:
+                continue
             d = math.hypot(pos.x() - pin.x(), pos.y() - pin.y())
             if d <= best_pin_d:
                 best_pin = (kind, i)
@@ -4106,13 +4386,10 @@ class CanvasOverlay(QWidget):
         best: Optional[Tuple[str, int]] = None
         best_score = (float("inf"), float("inf"))
         for kind, i, _pin, screen_pts, radius in entries:
-            d = _distance_to_polyline(pos, screen_pts)
-            gap = max(0.0, d - radius)
-            if gap <= reach:
-                score = (gap, d)
-                if score <= best_score:
-                    best = (kind, i)
-                    best_score = score
+            score = _visible_capsule_score(pos, screen_pts, radius, split_x)
+            if score is not None and score[0] <= reach and score <= best_score:
+                best = (kind, i)
+                best_score = score
         return best
 
     def _finish_scratch(self) -> None:
@@ -4155,16 +4432,19 @@ class CanvasOverlay(QWidget):
         event.ignore()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        moved = self._record_event_pos(event.position())
         if self._exclude_drag_pts and event.button() == Qt.MouseButton.RightButton:
             pts = self._exclude_drag_pts
             self._exclude_drag_pts = []
-            vertices = [c for c in (self._map_to_image_coords(p) for p in pts) if c is not None]
-            if len(vertices) > 1 or (vertices and self._right_click_excludes()):
-                self.dust_exclusion_painted.emit(vertices)
-            else:
-                # The press never moved and a click is not set to exclude, so it was the
-                # right-click it looked like, and the menu contextMenuEvent held back is owed.
-                self.parent().show_canvas_menu(event.position(), event.globalPosition().toPoint())
+            if self._retouch_repairs_visible():
+                vertices = [c for c in (self._map_to_image_coords(p) for p in pts) if c is not None]
+                if len(vertices) > 1 or (vertices and self._right_click_excludes()):
+                    self.dust_exclusion_painted.emit(vertices)
+                elif self.parent() is not None:
+                    # The press never moved and a click is not set to exclude, so it was the
+                    # right-click it looked like, and the menu contextMenuEvent held back is owed.
+                    self.parent().show_canvas_menu(event.position(), event.globalPosition().toPoint())
+            self._sync_tool_cursor()
             self._sync_heal_hover()
             self.update()
             event.accept()
@@ -4172,7 +4452,7 @@ class CanvasOverlay(QWidget):
 
         if self._split_dragging:
             self._split_dragging = False
-            self.unsetCursor()
+            self._sync_tool_cursor()
             self.update()
             event.accept()
             return
@@ -4182,14 +4462,15 @@ class CanvasOverlay(QWidget):
             norm = self._clamped_content_norm(event.position())
             if norm is not None:
                 self.zone_pin_moved.emit(index, norm[0], norm[1], True)
-            self.unsetCursor()
+            self._sync_tool_cursor()
             self.update()
             event.accept()
             return
 
-        if self.parent()._is_panning:
+        if self.parent() is not None and getattr(self.parent(), "_is_panning", False):
             self.parent()._is_panning = False
             self.parent().reset_tool_cursor()
+            self._sync_tool_cursor()
             self._sync_heal_hover()
             self.update()
             event.accept()
@@ -4198,22 +4479,24 @@ class CanvasOverlay(QWidget):
         if self._tool_mode in _BRUSH_TOOLS and self._heal_drag_pts and event.button() == Qt.MouseButton.LeftButton:
             pts = self._heal_drag_pts
             self._heal_drag_pts = []
-            rect = self._content_view_rect()
-            end = QPointF(
-                float(np.clip(event.position().x(), rect.left(), rect.right())),
-                float(np.clip(event.position().y(), rect.top(), rect.bottom())),
-            )
-            if (end - pts[-1]).manhattanLength() > 2.0:
-                pts.append(end)
-            vertices = [c for c in (self._map_to_image_coords(p) for p in pts) if c is not None]
-            if len(vertices) == 1:
-                # Plain click: the classic single-spot heal.
-                self.clicked.emit(*vertices[0])
-            elif len(vertices) > 1 and self._tool_mode == ToolMode.CLONE:
-                self.clone_stroke_completed.emit(vertices)
-            elif len(vertices) > 1:
-                # Drag: the painted path becomes one multi-point heal stroke.
-                self.scratch_completed.emit(vertices)
+            rect = self._editable_retouch_rect()
+            if not rect.isEmpty():
+                end = QPointF(
+                    float(np.clip(event.position().x(), rect.left(), rect.right())),
+                    float(np.clip(event.position().y(), rect.top(), rect.bottom())),
+                )
+                if (end - pts[-1]).manhattanLength() > 2.0:
+                    pts.append(end)
+                vertices = [c for c in (self._map_to_image_coords(p) for p in pts) if c is not None]
+                if len(vertices) == 1:
+                    # Plain click: the classic single-spot heal.
+                    self.clicked.emit(*vertices[0])
+                elif len(vertices) > 1 and self._tool_mode == ToolMode.CLONE:
+                    self.clone_stroke_completed.emit(vertices)
+                elif len(vertices) > 1:
+                    # Drag: the painted path becomes one multi-point heal stroke.
+                    self.scratch_completed.emit(vertices)
+            self._sync_tool_cursor()
             self._sync_heal_hover()
             self.update()
             event.accept()
@@ -4272,7 +4555,7 @@ class CanvasOverlay(QWidget):
             if self._rotate_current is not None:
                 self.crop_rotation_changed.emit(self._rotate_current, True)
             self._end_crop_drag()
-            self.unsetCursor()
+            self._sync_tool_cursor()
             event.accept()
             return
 
@@ -4280,7 +4563,7 @@ class CanvasOverlay(QWidget):
             if self._crop_rect_norm is not None:
                 self.crop_rect_changed.emit(*self._crop_rect_norm, True)
             self._end_crop_drag()
-            self.unsetCursor()
+            self._sync_tool_cursor()
             event.accept()
             return
 
@@ -4291,6 +4574,7 @@ class CanvasOverlay(QWidget):
                     self._crop_redraw_hint_shown = True
                     hud.showMessage(tr("Drag outside the box to redraw the crop"), timeout=2500)
                 self._end_crop_drag()
+                self._sync_tool_cursor()
                 self.update()
                 event.accept()
                 return
@@ -4303,13 +4587,16 @@ class CanvasOverlay(QWidget):
                 self._crop_rect_norm = rect
                 self.crop_rect_changed.emit(*rect, True)
             self._end_crop_drag()
+            self._sync_tool_cursor()
             self.update()
+            event.accept()
+            return
 
         if self._analysis_drag_mode == "move":
             if self._analysis_rect_norm is not None:
                 self.analysis_rect_changed.emit(*self._analysis_rect_norm, True)
             self._end_analysis_drag()
-            self.unsetCursor()
+            self._sync_tool_cursor()
             event.accept()
             return
 
@@ -4323,10 +4610,19 @@ class CanvasOverlay(QWidget):
                 self._analysis_rect_norm = rect
                 self.analysis_rect_changed.emit(*rect, True)
             self._end_analysis_drag()
+            self._sync_tool_cursor()
+            self.update()
+            event.accept()
+            return
+
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
+        if moved:
             self.update()
 
     def enterEvent(self, event) -> None:
-        self._mouse_pos = event.position()
+        self._record_event_pos(event.position())
+        self._sync_tool_cursor()
         self._sync_heal_hover()
         self.update()
         super().enterEvent(event)
@@ -4336,7 +4632,10 @@ class CanvasOverlay(QWidget):
         # Park the cursor outside the view. Every cursor-following overlay (crosshair, brush
         # ring, loupe) reads _mouse_pos in paint, so a stale value leaves them drawn at the last
         # position.
-        self._mouse_pos = QPointF(-1.0, -1.0)
+        self._mouse_pos = self._parked_mouse_pos()
+        self._strip_hover = None
+        self._clear_line_hover()
+        self._sync_tool_cursor()
         self._sync_heal_hover()
         self._set_zone_hover(None)
         self.update()

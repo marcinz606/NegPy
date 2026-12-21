@@ -243,7 +243,10 @@ class ImageCanvas(QWidget):
         self.analysis_plate.raise_()
 
     def set_tool_mode(self, mode: ToolMode) -> None:
-        self.setCursor(_cursor_for_tool(mode))
+        if self._is_panning or self._space_pan_held:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        else:
+            self.setCursor(_cursor_for_tool(mode))
         self.overlay.set_tool_mode(mode)
         # The crop handles reach the corner the plate sits in.
         self.analysis_plate.set_blocked(mode == ToolMode.CROP_MANUAL)
@@ -252,7 +255,10 @@ class ImageCanvas(QWidget):
         self.overlay.clear_keystone_lines()
 
     def reset_tool_cursor(self) -> None:
-        self.setCursor(_cursor_for_tool(self.state.active_tool))
+        if self._is_panning or self._space_pan_held:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        else:
+            self.setCursor(_cursor_for_tool(self.state.active_tool))
 
     def set_controller(self, controller: "AppController") -> None:
         self._controller = controller
@@ -427,6 +433,7 @@ class ImageCanvas(QWidget):
         self.pan_offset = QPointF(0, 0)
         self._last_buffer = None
         self.gpu_widget.clear()
+        self.overlay.on_file_changed()
         self.overlay.update_buffer(None, "sRGB", None)
         self.navigator.hide()
 
@@ -703,10 +710,7 @@ class ImageCanvas(QWidget):
         if self._space_pan_held == held:
             return
         self._space_pan_held = held
-        if held and self.underMouse():
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        elif not held:
-            self.reset_tool_cursor()
+        self.reset_tool_cursor()
         self.overlay.sync_retouch_hover()
 
     def _sync_transform(self) -> None:
@@ -825,7 +829,7 @@ class ImageCanvas(QWidget):
         self._add_merge_to_tiff_action(menu)
         act_unload = menu.addAction(tr("Unload…"))
         act_unload.triggered.connect(self._unload_current_file)
-        menu.exec(global_pos)
+        self._exec_pinned_menu(menu, pos, global_pos)
 
     def _add_merge_to_tiff_action(self, menu: QMenu) -> None:
         """Frame scope only: a selection-scoped item here would act on frames the user cannot see."""

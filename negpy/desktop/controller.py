@@ -178,6 +178,7 @@ from negpy.features.exposure.analysis import (
     strip_overrides,
 )
 from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, profiles_for_mode
+from negpy.features.exposure.models import RenderIntent
 from negpy.features.exposure.logic import (
     calculate_wb_shifts,
     calculate_wb_shifts_from_log,
@@ -3267,6 +3268,7 @@ class AppController(QObject):
                 self.state.last_metrics["content_rect"] = memo.get("content_rect")
                 self.state.last_metrics["render_long_edge"] = memo.get("render_long_edge", 0)
                 self.state.last_metrics["splash"] = False
+                self.state.last_metrics["flat_intent"] = False
                 self.state.last_metrics["proof"] = True
                 # A crop preview is never memoized.
                 self.state.last_metrics["crop_preview_full"] = False
@@ -9099,6 +9101,7 @@ class AppController(QObject):
             "crop_preview_full": crop_preview_full,
             "render_long_edge": int(max(buffer.shape[:2])),
             "splash": splash,
+            "flat_intent": False,
             "proof": False,
             "interactive": False,
             **keys,
@@ -9111,12 +9114,16 @@ class AppController(QObject):
         view = self.state.export_view
         if view is None:
             return
+        key = view.get("key")
+        params = key[2] if isinstance(key, tuple) and len(key) > 2 else None
+        flat_intent = getattr(getattr(params, "exposure", None), "render_intent", None) == RenderIntent.FLAT
         self._store_peek_frame(
             view["buffer"],
             splash=False,
             crop_preview_full=False,
             content_rect=view["content_rect"],
             render_long_edge=max(self.state.original_res or (0, 0)),
+            flat_intent=flat_intent,
             proof=True,
             export_view=True,
         )

@@ -14,6 +14,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
 
 from negpy.domain.interfaces import PipelineContext
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.exposure.models import RenderIntent
 from negpy.features.exposure.analysis import (
     color_histogram,
     output_histogram,
@@ -505,6 +506,7 @@ class RenderWorker(QObject):
             metrics["interactive"] = task.interactive
             metrics["crop_preview_full"] = task.crop_preview_full
             metrics["config_override"] = task.config_override
+            metrics["flat_intent"] = task.config.exposure.render_intent == RenderIntent.FLAT
 
             self.finished.emit(result, metrics)
             self.metrics_updated.emit(metrics)

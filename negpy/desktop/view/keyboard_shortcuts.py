@@ -211,8 +211,11 @@ def _toggle_tool_button(window, tab_key: str | None, button) -> None:
     """Reveal the tool's tab first: the tab-switch suspend/restore logic only runs
     on switches, so activating a tool while its tab is hidden would leave it live
     with its controls off-screen. None for a tool above the tabs."""
+    was_checked = button.isChecked()
     if tab_key is not None:
         window.right_panel.show_tab_by_key(tab_key)
+        if not was_checked and button.isChecked():
+            return
     # toggle() bypasses the enabled state: a gated tool must not arm, but an armed one always goes down.
     if button.isChecked() or (button.isEnabled() and not hidden_by_gating(button)):
         button.toggle()

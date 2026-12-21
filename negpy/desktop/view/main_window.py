@@ -103,6 +103,7 @@ class _EmptyStateOverlay(QWidget):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
         parent.installEventFilter(self)
 
         layout = QVBoxLayout(self)
@@ -631,6 +632,9 @@ class MainWindow(QMainWindow):
         self.toolbar.set_light_table(on)
         view = self.file_browser.light_table_view
         if on:
+            panel = getattr(self, "right_panel", None)
+            if panel is not None:
+                panel._suspended_retouch_tool = None
             self.controller.cancel_active_tool()
             self.controller.reset_all_peeks()
             self._strip_open_before_light_table = self.film_strip_expanded()
@@ -687,6 +691,7 @@ class MainWindow(QMainWindow):
             self.controller.flatfield_peek_changed,
         ):
             peek.connect(lambda on: on and self.set_light_table(False))
+            peek.connect(lambda _on: self.canvas.overlay.sync_retouch_hover())
         table = browser.light_table_view
         self.toolbar.frames_per_row.valueChanged.connect(lambda columns: table.set_columns(round(columns)))
         table.columns_changed.connect(self._sync_frames_per_row)
@@ -722,6 +727,8 @@ class MainWindow(QMainWindow):
         # Metadata updates only on persistent history changes or file selection
         self.controller.session.history_changed.connect(self._refresh_image_info)
         self.controller.session.file_selected.connect(lambda _: self._refresh_image_info())
+        self.controller.session.file_selected.connect(lambda _: self.canvas.overlay.on_file_changed())
+        self.controller.preview_load_requested.connect(lambda _: self.canvas.overlay.sync_retouch_hover())
         self.controller.session.asset_model.layoutChanged.connect(lambda *_: self._refresh_image_info())
         self.controller.session.session_emptied.connect(self._on_session_emptied)
 
@@ -754,7 +761,7 @@ class MainWindow(QMainWindow):
             signal.connect(self._leave_empty_light_table)
         self.controller.session.settings_synced.connect(lambda msg: self.canvas.hud.showMessage(msg, timeout=2500))
         self.controller.tool_sync_requested.connect(self._sync_tool_buttons)
-        self.controller.config_updated.connect(self.canvas.overlay.update)
+        self.controller.config_updated.connect(self.canvas.overlay.on_config_updated)
         self.controller.analysis_buffer_preview_requested.connect(self.canvas.overlay.show_analysis_buffer)
         self.controller.analysis_buffer_drag_changed.connect(self.canvas.overlay.set_analysis_buffer_dragging)
         self.controller.rotation_guide_requested.connect(self.canvas.overlay.show_rotation_grid)
@@ -780,7 +787,7 @@ class MainWindow(QMainWindow):
         self.controller.printing_notes_requested.connect(self._save_printing_notes)
         self.controller.compare_frame_ready.connect(self.canvas.refresh_compare)
         self.controller.compare_changed.connect(lambda _on: self.canvas.refresh_compare())
-        self.controller.compare_hold_changed.connect(lambda _on: self.canvas.overlay.update())
+        self.controller.compare_hold_changed.connect(lambda _on: self.canvas.overlay.on_compare_hold_changed())
         self.controller.test_strip_changed.connect(lambda _up: self.canvas.overlay.on_test_strip_changed())
         self.canvas.test_strip_picked.connect(self.controller.apply_test_strip_pick)
         self.canvas.paper_strip_kept.connect(self.controller.keep_paper_strip)

@@ -781,6 +781,7 @@ class RightPanel(QWidget):
         self.clear_film_base_btn.clicked.connect(self.controller.clear_film_base)
         self.controller.config_updated.connect(self._sync_film_base)
         self.controller.tool_sync_requested.connect(self._sync_film_base)
+        self.controller.tool_sync_requested.connect(self._on_tool_synced)
         self._sync_film_base()
 
     def _sync_film_base(self) -> None:
@@ -816,24 +817,7 @@ class RightPanel(QWidget):
             btn.setChecked(i == index)
         self.switcher.set_pinned(index)
         self._sync_local_masks()
-
-        # The heal and scratch tools live on the tab hosting the Retouch section. Navigating to
-        # another tab suspends the active one, so clicks on the canvas do not keep placing heals
-        # with their controls out of sight. Returning to the tab restores the suspended tool and
-        # its overlay, unless nothing was active when the user left or another tool has been
-        # picked up meanwhile.
-        from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
-
-        state = self.controller.session.state
-        retouch_tab = self._section_tab_index.get("retouch_section")
-        if index != retouch_tab:
-            if state.active_tool in RETOUCH_TOOLS:
-                self._suspended_retouch_tool = state.active_tool
-                self.controller.cancel_active_tool()
-        else:
-            if self._suspended_retouch_tool is not None and state.active_tool == ToolMode.NONE:
-                self.controller.set_active_tool(self._suspended_retouch_tool)
-            self._suspended_retouch_tool = None
+        self._sync_retouch_tool()
 
     def _switch_group(self, index: int) -> None:
         self._active_group = index
@@ -848,10 +832,52 @@ class RightPanel(QWidget):
             btn.setChecked(i == index)
         self.group_switcher.set_pinned(index)
         self._sync_local_masks()
+        self._sync_retouch_tool()
         self.analysis_overlay_changed.emit()
 
         if index == self._scan_group_index:
             self._active_scan_sidebar().on_activated()
+
+    def _on_tool_synced(self) -> None:
+        from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
+
+        tool = self.controller.session.state.active_tool
+        if tool != ToolMode.NONE:
+            self._suspended_retouch_tool = None
+        if tool in RETOUCH_TOOLS and getattr(self, "_group_keys", None):
+            win = self.window() if isinstance(self, QWidget) else None
+            on_light_table = isinstance(win, QWidget) and getattr(win, "light_table_active", lambda: False)() is True
+            on_retouch = self._group_keys[self._active_group] == "frame" and self._active_index == self._section_tab_index.get(
+                "retouch_section"
+            )
+            if not on_retouch and not on_light_table:
+                self.reveal_section("retouch_section")
+
+    def _sync_retouch_tool(self) -> None:
+        """Suspend an active retouch tool outside the Frame Finish tab and restore it on return."""
+        if not getattr(self, "_group_keys", None) or getattr(self, "_defer_retouch_sync", False) is True:
+            return
+        from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
+
+        state = self.controller.session.state
+        on_retouch = self._group_keys[self._active_group] == "frame" and self._active_index == self._section_tab_index.get(
+            "retouch_section"
+        )
+        win = self.window() if isinstance(self, QWidget) else None
+        on_light_table = isinstance(win, QWidget) and getattr(win, "light_table_active", lambda: False)() is True
+        if not on_retouch:
+            if state.active_tool in RETOUCH_TOOLS:
+                self._suspended_retouch_tool = state.active_tool
+                self.controller.cancel_active_tool()
+        else:
+            if (
+                self._suspended_retouch_tool is not None
+                and state.active_tool == ToolMode.NONE
+                and not on_light_table
+                and not isinstance(self.controller.active_diptych(), tuple)
+            ):
+                self.controller.set_active_tool(self._suspended_retouch_tool)
+            self._suspended_retouch_tool = None
 
     def _sync_local_masks(self) -> None:
         """Mask outlines show only while the Dodge & Burn tab shows."""
@@ -871,7 +897,11 @@ class RightPanel(QWidget):
             return
         idx = self._section_tab_index.get(section_attr)
         if idx is not None:
-            self._switch_group(self._group_keys.index("frame"))
+            self._defer_retouch_sync = True
+            try:
+                self._switch_group(self._group_keys.index("frame"))
+            finally:
+                self._defer_retouch_sync = False
             self._switch_tab(idx)
 
     def show_tab_by_key(self, key: str) -> None:
@@ -879,7 +909,11 @@ class RightPanel(QWidget):
             self._switch_group(self._group_keys.index(key))
             return
         if key in self._tab_keys:
-            self._switch_group(self._group_keys.index("frame"))
+            self._defer_retouch_sync = True
+            try:
+                self._switch_group(self._group_keys.index("frame"))
+            finally:
+                self._defer_retouch_sync = False
             self._switch_tab(self._tab_keys.index(key))
 
     def show_gear_section_by_key(self, key: str) -> None:
@@ -909,8 +943,13 @@ class RightPanel(QWidget):
         return [name for _switch, _i, name in self._pages_holding(widget)]
 
     def reveal_widget(self, widget: QWidget) -> None:
-        for switch, i, _name in self._pages_holding(widget):
-            switch(i)
+        pages = self._pages_holding(widget)
+        for step, (switch, i, _name) in enumerate(pages):
+            self._defer_retouch_sync = step + 1 < len(pages) and pages[step + 1][0] == self._switch_tab
+            try:
+                switch(i)
+            finally:
+                self._defer_retouch_sync = False
         parent = widget
         while parent is not None:
             if isinstance(parent, CollapsibleSection):
