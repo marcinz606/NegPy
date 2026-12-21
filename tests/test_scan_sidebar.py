@@ -1716,13 +1716,14 @@ def test_quality_hint_states_the_snr_gain():
 
 def test_quality_dropdown_lists_time_and_snr_for_each_preset_and_follows_dpi():
     sidebar, _ = _sidebar(PLUSTEK_DEVICE)
-    texts = [a.text() for a in sidebar.quality_btn.choice_menu.actions()]
+    tips = [str(sidebar.quality_btn.itemData(i, Qt.ItemDataRole.ToolTipRole) or "") for i in range(sidebar.quality_btn.count())]
 
-    assert any(t.startswith("Max quality") and "about 13 min" in t and "SNR about ×5-8" in t for t in texts)
-    assert sidebar.quality_btn.minimumWidth() < 260, "the closed button keeps the short names"
+    assert any(t.startswith("Max quality") and "about 13 min" in t and "SNR about ×5-8" in t for t in tips)
+    assert all(len(sidebar.quality_btn.itemText(i)) < 20 for i in range(sidebar.quality_btn.count())), "the face keeps the short names"
 
     sidebar.dpi_combo.setCurrentText("1800")
-    assert any(t.startswith("Max quality") and "about 6 min" in t for t in (a.text() for a in sidebar.quality_btn.choice_menu.actions()))
+    tips = [str(sidebar.quality_btn.itemData(i, Qt.ItemDataRole.ToolTipRole) or "") for i in range(sidebar.quality_btn.count())]
+    assert any(t.startswith("Max quality") and "about 6 min" in t for t in tips)
 
 
 # ── scanner button poll ──────────────────────────────
