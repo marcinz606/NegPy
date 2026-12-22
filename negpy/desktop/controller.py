@@ -191,6 +191,7 @@ from negpy.features.geometry.logic import (
     autocrop_detection_key,
     detect_closest_aspect_ratio,
     enforce_roi_aspect_ratio,
+    fit_roi_to_ratio,
     has_manual_crop,
     solve_keystone_from_edges,
 )
@@ -201,6 +202,7 @@ from negpy.features.geometry.models import (
     squares_on_arm,
     with_auto_crop,
 )
+from negpy.features.geometry.social import CropTemplate
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.geometry.processor import CropProcessor, GeometryProcessor
 from negpy.domain.interfaces import PipelineContext
@@ -4834,6 +4836,32 @@ class AppController(QObject):
         """Close the analysis-region tool (double-click inside the region)."""
         if self.state.active_tool == ToolMode.ANALYSIS_DRAW:
             self.set_active_tool(ToolMode.NONE)
+
+    def apply_crop_template(self, template: CropTemplate) -> None:
+        """Set a named manual crop. The template's ratio keeps its own orientation: a Story
+        9:16 stays portrait on a landscape scan. The current crop footprint, or the frame,
+        is the area the largest matching box is fitted into."""
+        if self.refuse_crop_edit():
+            return
+        img = self.state.preview_raw
+        if img is None:
+            return
+        geom = self.state.config.geometry
+        h, w = img.shape[:2]
+        if geom.rotation in (1, 3):
+            h, w = w, h
+        nx1, ny1, nx2, ny2 = geom.crop_rect or (0.0, 0.0, 1.0, 1.0)
+        roi = (round(ny1 * h), round(ny2 * h), round(nx1 * w), round(nx2 * w))
+        y1, y2, x1, x2 = fit_roi_to_ratio(roi, template.ratio)
+        new_geo = replace(
+            geom,
+            crop_rect=(x1 / w, y1 / h, x2 / w, y2 / h),
+            crop_from_auto=False,
+            crop_detect_key="",
+            autocrop_ratio=canonical_crop_ratio(template.ratio),
+        )
+        self.session.update_config(replace(self.state.config, geometry=new_geo), persist=True)
+        self._render_crop_change()
 
     def crop_edits_blocked(self) -> bool:
         """Auto-crop all frames reads and writes every frame's crop, so crop edits wait for it."""

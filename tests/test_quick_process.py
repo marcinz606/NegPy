@@ -108,6 +108,14 @@ def test_quick_cards_are_the_four_essentials(quick_env):
     assert [card._title_text for card in sidebar.quick_cards] == ["Crop", "Exposure", "Correct", "Finish"]
 
 
+def test_quick_crop_card_and_the_normal_crop_card_have_instagram_sizes(quick_env):
+    controller, controls = quick_env
+    sidebar, _calls, _controller = _sidebar(controller, controls)
+    assert sidebar.instagram_btn.text() == "Instagram sizes"
+    assert len(sidebar.instagram_btn.choice_menu.actions()) == 3
+    assert controls.autocrop_sidebar.instagram_btn.text() == "Instagram sizes"
+
+
 def test_quick_finish_shows_size_and_roundness_even_at_zero_burn(quick_env):
     controller, controls = quick_env
     sidebar, _calls, _controller = _sidebar(controller, controls)

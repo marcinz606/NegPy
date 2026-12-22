@@ -47,6 +47,7 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import make_section
+from negpy.desktop.view.widgets.crop_templates import instagram_crop_button
 from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, align_slider_columns, clone_slider
 from negpy.desktop.view.widgets.step_combo import StepCombo
@@ -267,6 +268,8 @@ class QuickProcessSidebar(BaseSidebar):
         self.detect_ratio_btn = self._icon_action("fa5s.crosshairs", tr("Detect closest aspect ratio from the film frame"))
         self.detect_ratio_btn.clicked.connect(self.controller.detect_aspect_ratio)
         layout.addLayout(field_row(tr("Ratio"), self.ratio_combo, self.detect_ratio_btn))
+        self.instagram_btn = instagram_crop_button(self.controller)
+        layout.addWidget(self.instagram_btn)
 
         self.crop_offset_slider = self._mirror(self.controls.autocrop_sidebar.offset_slider)
         self.fine_rot_slider = self._mirror(self.controls.geometry_sidebar.fine_rot_slider)
