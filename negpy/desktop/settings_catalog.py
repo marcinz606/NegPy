@@ -376,6 +376,20 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
 
 _DEFAULT = WorkspaceConfig()
 
+# Quick Process is a look layer, not a capture or conversion layer: these are the rows a
+# one-click preset may replace. Auto Density/Grade, Cast Removal and the other capture
+# decisions stay with the frame so switching looks does not silently re-meter a scan.
+_QUICK_LOOK_SECTION_TITLES = frozenset({"Tone", "Paper Response", "Filtration", "Toning"})
+_QUICK_LOOK_LAB_LABELS = frozenset({"Chroma", "Skin Protection", "Glow", "Halation"})
+_QUICK_LOOK_EXCLUDED_ROW_IDS = frozenset({"exposure.auto_exposure", "exposure.auto_normalize_contrast", "exposure.cast_removal_strength"})
+QUICK_LOOK_ROWS: tuple[SettingRow, ...] = tuple(
+    row
+    for title, rows in CATALOG
+    for row in rows
+    if row.id not in _QUICK_LOOK_EXCLUDED_ROW_IDS
+    and (title in _QUICK_LOOK_SECTION_TITLES or (title == "Lab" and row.label in _QUICK_LOOK_LAB_LABELS))
+)
+
 # Fields that decide how a frame is metered. Pasting one must drop the target's cached
 # per-frame bounds, or resolve_bounds_detailed keeps short-circuiting on them and the new
 # value never reaches the render. Mirrors what every sidebar handler for these already

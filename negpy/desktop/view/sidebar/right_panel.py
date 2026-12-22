@@ -21,6 +21,7 @@ from negpy.desktop.view.sidebar.favourites import FavouritesSidebar
 from negpy.desktop.view.sidebar.history import HistoryPanel
 from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.sidebar.metadata import MetadataSidebar
+from negpy.desktop.view.sidebar.quick_process import QuickProcessSidebar
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, clipping_sweep, gradient_icon, icon_button, tool_toggle
 from negpy.desktop.view.styles.theme import THEME
@@ -67,6 +68,7 @@ _TAB_ICONS = {
     "roll": "mdi6.filmstrip",
     "frame": "mdi6.image-outline",
     "metadata": "mdi6.tag-outline",
+    "quick": "mdi6.rocket-launch-outline",
     "export": "mdi6.export-variant",
     "scan": "mdi6.scanner",
     "geometry": "mdi6.crop",
@@ -143,6 +145,7 @@ class RightPanel(QWidget):
         self.scan_sidebar = ScanSidebar(self.controller, self.scan_output)
         self.scanlight_sidebar = ScanlightSidebar(self.controller, self.scan_output)
         self.scan_page = self._build_scan_page()
+        self.quick_process = QuickProcessSidebar(self.controller)
 
         library_page = make_section(
             self.controller.session.repo, tr("Library"), "library", self.library_tree, "mdi6.bookshelf", collapsible=False
@@ -153,6 +156,7 @@ class RightPanel(QWidget):
             ("library", tr("Library"), library_page),
             ("roll", tr("Roll"), roll_page),
             ("frame", tr("Frame"), frame_page),
+            ("quick", tr("Quick Process"), self.quick_process),
             ("metadata", tr("Metadata"), self.metadata_sidebar),
             ("export", tr("Export"), self.export_sidebar),
             ("scan", tr("Scan"), self.scan_page),
