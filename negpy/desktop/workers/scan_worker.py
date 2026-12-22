@@ -314,9 +314,9 @@ class ScanWorker(QObject):
                 if self._cancel_event.is_set():
                     outcome = ("cancelled", None)
                     break
-                # Join the frame before this one: its write ran during this scan.
-                if pending and not _collect():
-                    break
+                # Join the frame before this one: its write ran during this scan. A failed
+                # write stops the batch, but the frame just scanned is written first.
+                failed = bool(pending) and not _collect()
                 pending.append(
                     writer.submit(
                         service.write_result,
@@ -328,6 +328,8 @@ class ScanWorker(QObject):
                     )
                 )
                 pending_frames.append(frame)
+                if failed:
+                    break
         except Exception as error:
             logger.exception("Could not run scan batch")
             returned = error if isinstance(error, StripReturned) else None
