@@ -108,6 +108,8 @@ class PhotometricCurveWidget(QWidget):
         # Spot-densitometer tracking dot: hovered pixel's val (None = hidden).
         self._tracking_val: float | None = None
         self._view = "both"
+        # The plotted curve is the flat log master's, which prints nothing.
+        self._flat = False
         # Plot-x ends of the wedge's usable span; the density histogram outside it prints as paper black or white.
         self._usable_x: tuple[float, float] | None = None
         self._clip_colors: tuple[str, str] = palette_for("standard").pair
@@ -121,7 +123,7 @@ class PhotometricCurveWidget(QWidget):
 
     def view(self) -> str:
         """The view drawn: Peek Negative and a flat master have no print, so they draw the negative's."""
-        return self._view if self._show_print else "negative"
+        return self._view if self._show_print and not self._flat else "negative"
 
     def set_usable_span(self, span: tuple[int, int] | None, steps: int) -> None:
         """The step wedge's usable span (first, last step), on the wedge's own steps; None clears."""
@@ -276,6 +278,7 @@ class PhotometricCurveWidget(QWidget):
         )
         from negpy.features.exposure.papers import effective_paper_profile
 
+        self._flat = flat
         # process_mode None (e.g. flat-master peek) collapses to the neutral default.
         paper = effective_paper_profile(params.paper_profile, process_mode)
         d_min = paper.d_min if params.paper_dmin else 0.0

@@ -51,6 +51,19 @@ def test_a_peek_draws_the_negative_view(qapp) -> None:
     assert widget.view() == "both"
 
 
+def test_the_flat_master_draws_the_negative_view_with_its_curve(qapp) -> None:
+    from negpy.domain.models import WorkspaceConfig
+
+    widget = PhotometricCurveWidget()
+    widget.set_view("print")
+    params = WorkspaceConfig().exposure
+    widget.update_curve(params, slope=0.5, pivot=0.2, flat=True)
+    assert widget.view() == "negative"
+    assert widget.curves()[0]
+    widget.update_curve(params)
+    assert widget.view() == "print"
+
+
 @pytest.mark.parametrize("view", CURVE_VIEWS)
 def test_every_view_paints(qapp, view) -> None:
     widget = PhotometricCurveWidget()

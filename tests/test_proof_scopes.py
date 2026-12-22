@@ -8,6 +8,7 @@ import pytest
 
 from negpy.features.exposure.analysis import (
     OUTPUT_HIST_BINS,
+    PAPER_CLIP_TOLERANCE,
     clip_shares,
     output_clip_fractions,
     output_histogram,
@@ -28,11 +29,31 @@ def _paper_lut(n: int = 17) -> np.ndarray:
     return np.ascontiguousarray(0.08 + (tint - 0.08) * grid**1.1, dtype=np.float32)
 
 
-def test_paper_limits_are_the_lut_corners() -> None:
+def _crushing_paper_lut(n: int = 17) -> np.ndarray:
+    """_paper_lut with its ends crushed: every node at or below 0.25 prints paper black, and
+    every node at or above 0.75 paper white, so whole regions land exactly on the paper ends."""
+    axis = np.clip((np.linspace(0.0, 1.0, n, dtype=np.float32) - 0.25) * 2.0, 0.0, 1.0)
+    r, g, b = np.meshgrid(axis, axis, axis, indexing="ij")
+    grid = np.stack((r, g, b), axis=-1)
+    tint = np.array([0.92, 0.9, 0.86], dtype=np.float32)
+    return np.ascontiguousarray(0.08 + (tint - 0.08) * grid**1.1, dtype=np.float32)
+
+
+def test_paper_limits_are_the_lut_corners_moved_inward() -> None:
     black, white = paper_limits(_paper_lut())
-    np.testing.assert_allclose(black, [0.08, 0.08, 0.08], atol=1e-6)
-    np.testing.assert_allclose(white, [0.92, 0.9, 0.86], atol=1e-6)
+    np.testing.assert_allclose(black, 0.08 + PAPER_CLIP_TOLERANCE, atol=1e-6)
+    np.testing.assert_allclose(white, np.array([0.92, 0.9, 0.86]) - PAPER_CLIP_TOLERANCE, atol=1e-6)
     assert paper_limits(None) is None
+
+
+def test_shadows_a_code_above_paper_black_still_clip() -> None:
+    """Without Black Point Compensation crushed shadows print a code or two off the black node."""
+    img = np.full((10, 10, 3), 0.5, dtype=np.float32)
+    img[:5] = 0.08 + 1.5 / OUTPUT_HIST_BINS
+    img[5:] = 0.92 - 1.5 / OUTPUT_HIST_BINS
+    lo, hi = clip_shares(output_histogram(img), paper_limits(_paper_lut()))
+    np.testing.assert_allclose(lo, 0.5)
+    np.testing.assert_allclose(hi[0], 0.5)
 
 
 def test_clipping_counts_the_bins_at_the_paper_ends() -> None:
@@ -95,6 +116,30 @@ class TestScopeProofParity(unittest.TestCase):
         # The gamut and density bins read the render, never the proof.
         np.testing.assert_array_equal(gpu["histogram_color"], plain["histogram_color"])
         np.testing.assert_array_equal(gpu["histogram_density"], plain["histogram_density"])
+
+    def test_the_gpu_clips_at_the_paper_like_the_cpu(self):
+        """A print crushed onto paper black and white clips the same share on both engines."""
+        from negpy.domain.models import WorkspaceConfig
+        from negpy.services.rendering.image_processor import ImageProcessor
+
+        grad = np.linspace(0.02, 0.95, 300, dtype=np.float32)
+        img = np.ascontiguousarray(np.repeat(np.repeat(grad[None, :, None], 3, axis=2), 200, axis=0))
+        proc = ImageProcessor()
+        cfg = WorkspaceConfig()
+        lut = _crushing_paper_lut()
+        limits = paper_limits(lut)
+
+        cpu_out, _ = proc.run_pipeline(img, cfg, "clip|cpu", render_size_ref=300, prefer_gpu=False, readback_metrics=True)
+        _gpu, gpu = proc.run_pipeline(img, cfg, "clip|gpu", render_size_ref=300, prefer_gpu=True, readback_metrics=True, scope_lut=lut)
+        if gpu.get("histogram_raw") is None:
+            self.skipTest("render fell back to the CPU engine")
+
+        cpu_low, cpu_high = clip_shares(output_histogram(apply_lut_f32(np.asarray(cpu_out)[..., :3], lut)), limits)
+        gpu_low, gpu_high = clip_shares(gpu["histogram_raw"], limits)
+        self.assertGreater(cpu_low.min(), 0.05)
+        self.assertGreater(cpu_high.min(), 0.05)
+        np.testing.assert_allclose(gpu_low, cpu_low, atol=0.01)
+        np.testing.assert_allclose(gpu_high, cpu_high, atol=0.01)
 
 
 def test_the_scope_lut_lands_back_in_the_working_space() -> None:

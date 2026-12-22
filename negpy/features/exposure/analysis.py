@@ -190,13 +190,20 @@ def vectorscope_density(counts: Any, size: int, log: bool) -> np.ndarray:
     return negpy_core.vectorscope_density(flat, *_scope_lookup(size, log))
 
 
+# Codes above paper black and below paper white that still count as clipped: without Black
+# Point Compensation, crushed shadows print a code or two off the LUT's black corner.
+PAPER_CLIP_TOLERANCE = 2.0 / OUTPUT_HIST_BINS
+
+
 def paper_limits(scope_lut: Any) -> Optional[Tuple[np.ndarray, np.ndarray]]:
-    """(black, white) encoded R, G, B a proofed print reaches: the proof LUT's darkest and
-    brightest nodes. None when the scopes read the render, whose limits are 0 and 1."""
+    """(black, white) encoded R, G, B where a proofed print clips: the proof LUT's black and
+    white corners, moved PAPER_CLIP_TOLERANCE inward. None when the scopes read the render."""
     if not isinstance(scope_lut, np.ndarray) or scope_lut.ndim != 4:
         return None
     lut = np.asarray(scope_lut, dtype=np.float64)
-    return lut[0, 0, 0, :3].copy(), lut[-1, -1, -1, :3].copy()
+    black = np.clip(lut[0, 0, 0, :3] + PAPER_CLIP_TOLERANCE, 0.0, 1.0)
+    white = np.clip(lut[-1, -1, -1, :3] - PAPER_CLIP_TOLERANCE, 0.0, 1.0)
+    return black, np.maximum(white, black)
 
 
 def clip_shares(bins: np.ndarray, limits: Optional[Tuple[Any, Any]] = None) -> Tuple[np.ndarray, np.ndarray]:
