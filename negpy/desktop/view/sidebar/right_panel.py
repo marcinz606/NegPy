@@ -145,7 +145,7 @@ class RightPanel(QWidget):
         self.scan_sidebar = ScanSidebar(self.controller, self.scan_output)
         self.scanlight_sidebar = ScanlightSidebar(self.controller, self.scan_output)
         self.scan_page = self._build_scan_page()
-        self.quick_process = QuickProcessSidebar(self.controller)
+        self.quick_process = QuickProcessSidebar(self.controller, self.controls_panel)
 
         library_page = make_section(
             self.controller.session.repo, tr("Library"), "library", self.library_tree, "mdi6.bookshelf", collapsible=False

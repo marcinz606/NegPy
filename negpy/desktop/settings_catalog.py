@@ -389,6 +389,29 @@ QUICK_LOOK_ROWS: tuple[SettingRow, ...] = tuple(
     if row.id not in _QUICK_LOOK_EXCLUDED_ROW_IDS
     and (title in _QUICK_LOOK_SECTION_TITLES or (title == "Lab" and row.label in _QUICK_LOOK_LAB_LABELS))
 )
+_QUICK_LOOK_ROW_IDS = frozenset(row.id for row in QUICK_LOOK_ROWS)
+
+# A saved Quick Process recipe also carries the crop, metering choice and finishing controls
+# that the Quick Process cards expose. The film-stock cards above intentionally do not: a
+# look should not change the frame's crop or its Auto/Cast decisions.
+_QUICK_RECIPE_EXTRA_ROW_IDS = frozenset(
+    {
+        "exposure.auto_exposure",
+        "exposure.auto_normalize_contrast",
+        "exposure.cast_removal_strength",
+        "geometry.crop_from_auto",
+        "geometry.autocrop_ratio",
+        "geometry.autocrop_offset",
+        "geometry.fine_rotation",
+        "finish.vignette_stops",
+        "finish.vignette_size",
+        "finish.vignette_roundness",
+        "finish.border_size",
+    }
+)
+QUICK_RECIPE_ROWS: tuple[SettingRow, ...] = tuple(
+    row for _title, rows in CATALOG for row in rows if row.id in _QUICK_LOOK_ROW_IDS or row.id in _QUICK_RECIPE_EXTRA_ROW_IDS
+)
 
 # Fields that decide how a frame is metered. Pasting one must drop the target's cached
 # per-frame bounds, or resolve_bounds_detailed keeps short-circuiting on them and the new

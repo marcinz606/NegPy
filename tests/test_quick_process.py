@@ -1,16 +1,19 @@
-"""Quick Process: stock looks and saved presets as a one-click look layer."""
+"""Quick Process: stock looks, saved recipes and the condensed editing controls."""
 
 from dataclasses import replace
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from PyQt6.QtWidgets import QDialog
 
+from conftest import FakeController, FakeRepo
 from negpy.desktop.settings_catalog import (
     QUICK_LOOK_ROWS,
+    QUICK_RECIPE_ROWS,
     apply_selected_fields,
     selected_flat_dict,
 )
+from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.desktop.view.sidebar.quick_process import QuickProcessSidebar
 from negpy.desktop.view.sidebar.right_panel import _TAB_ICONS, saved_group_key
 from negpy.domain.models import WorkspaceConfig
@@ -23,13 +26,32 @@ from negpy.services.assets.presets import Presets
 
 
 def _row(label: str):
-    return next(row for row in QUICK_LOOK_ROWS if row.label == label)
+    return next(row for row in QUICK_RECIPE_ROWS if row.label == label)
 
 
-def test_quick_rows_are_a_look_layer_not_a_conversion_layer() -> None:
+def test_quick_look_rows_are_a_look_layer_not_a_conversion_layer() -> None:
     ids = {row.id for row in QUICK_LOOK_ROWS}
     assert {"exposure.density", "exposure.paper_profile", "lab.saturation", "lab.halation_strength"} <= ids
     assert {"exposure.auto_exposure", "exposure.auto_normalize_contrast", "exposure.cast_removal_strength"} & ids == set()
+    assert "process.process_mode" not in ids
+    assert "geometry.crop_rect" not in ids
+
+
+def test_quick_recipes_include_the_crop_metering_and_finish_cards() -> None:
+    ids = {row.id for row in QUICK_RECIPE_ROWS}
+    assert {
+        "exposure.auto_exposure",
+        "exposure.auto_normalize_contrast",
+        "exposure.cast_removal_strength",
+        "geometry.crop_from_auto",
+        "geometry.autocrop_ratio",
+        "geometry.autocrop_offset",
+        "geometry.fine_rotation",
+        "finish.vignette_stops",
+        "finish.vignette_size",
+        "finish.vignette_roundness",
+        "finish.border_size",
+    } <= ids
     assert "process.process_mode" not in ids
     assert "geometry.crop_rect" not in ids
 
@@ -65,21 +87,80 @@ def test_a_look_keeps_process_metering_and_sharpening() -> None:
     assert out.lab.saturation == look.fields["saturation"]
 
 
-def _sidebar(*, current_hash="h0"):
+@pytest.fixture
+def quick_env(qapp):
+    controller = FakeController(FakeRepo())
+    controls = ControlsPanel(controller)
+    return controller, controls
+
+
+def _sidebar(controller, controls, *, current_hash="h0"):
+    controller.state.current_file_hash = current_hash
     calls = []
-    session = MagicMock()
-    session.apply_preset_fields.side_effect = lambda cfg, rows, scope="current": calls.append((cfg, rows, scope)) or 1
-    controller = SimpleNamespace(
-        state=SimpleNamespace(config=WorkspaceConfig(), current_file_hash=current_hash),
-        session=session,
-        request_render=MagicMock(),
-    )
-    return QuickProcessSidebar(controller), calls, controller
+    controller.session.apply_preset_fields.side_effect = lambda cfg, rows, scope="current": calls.append((cfg, rows, scope)) or 1
+    controller.request_render.reset_mock()
+    return QuickProcessSidebar(controller, controls), calls, controller
 
 
-def test_film_look_card_applies_every_quick_row_to_the_current_frame(qapp, tmp_path, monkeypatch):
+def test_quick_cards_are_the_four_essentials(quick_env):
+    controller, controls = quick_env
+    sidebar, _calls, _controller = _sidebar(controller, controls)
+    assert [card._title_text for card in sidebar.quick_cards] == ["Crop", "Exposure", "Correct", "Finish"]
+
+
+def test_quick_finish_shows_size_and_roundness_even_at_zero_burn(quick_env):
+    controller, controls = quick_env
+    sidebar, _calls, _controller = _sidebar(controller, controls)
+    assert not sidebar.vignette_size_slider.isHidden()
+    assert not sidebar.vignette_roundness_slider.isHidden()
+
+
+def test_quick_density_mirror_moves_the_real_control(quick_env):
+    controller, controls = quick_env
+    sidebar, _calls, _controller = _sidebar(controller, controls)
+    source = controls.tone_sidebar.density_slider
+
+    sidebar.density_slider.mirror_value(1.4, commit=True)
+
+    assert source.value() == pytest.approx(1.4)
+
+
+def test_quick_auto_crop_button_calls_the_controller(quick_env):
+    controller, controls = quick_env
+    sidebar, _calls, _controller = _sidebar(controller, controls)
+
+    sidebar.auto_crop_btn.click()
+
+    controller.apply_auto_crop.assert_called_once()
+
+
+def test_quick_auto_density_checkbox_edits_exposure(quick_env):
+    controller, controls = quick_env
+    sidebar, _calls, _controller = _sidebar(controller, controls)
+
+    sidebar.auto_density_btn.click()
+
+    config = controller.apply_config.call_args.args[0]
+    assert config.exposure.auto_exposure is False
+
+
+def test_quick_print_stock_combo_edits_the_profile(quick_env):
+    controller, controls = quick_env
+    sidebar, _calls, _controller = _sidebar(controller, controls)
+    current = sidebar.paper_combo.currentIndex()
+    other = 1 if current == 0 else 0
+    key = sidebar.paper_combo.itemData(other)
+
+    sidebar.paper_combo.setCurrentIndex(other)
+
+    config = controller.apply_config.call_args.args[0]
+    assert config.exposure.paper_profile == key
+
+
+def test_film_look_card_applies_every_quick_look_row(qapp, tmp_path, quick_env, monkeypatch):
     monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
-    sidebar, calls, controller = _sidebar()
+    controller, controls = quick_env
+    sidebar, calls, controller = _sidebar(controller, controls)
     sidebar._apply_look(FILM_LOOKS[0])
 
     cfg, rows, scope = calls[0]
@@ -89,10 +170,14 @@ def test_film_look_card_applies_every_quick_row_to_the_current_frame(qapp, tmp_p
     controller.request_render.assert_called_once()
 
 
-def test_saved_presets_show_and_apply_only_their_quick_rows(qapp, tmp_path, monkeypatch):
+def test_saved_presets_show_and_apply_their_quick_recipe_rows(qapp, tmp_path, quick_env, monkeypatch):
     monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
-    Presets.save_preset("My look", {"density": 1.4, "saturation": 1.2, "distortion_k1": 0.01})
-    sidebar, calls, controller = _sidebar()
+    Presets.save_preset(
+        "My look",
+        {"density": 1.4, "saturation": 1.2, "vignette_stops": 0.4, "distortion_k1": 0.01},
+    )
+    controller, controls = quick_env
+    sidebar, calls, controller = _sidebar(controller, controls)
     sidebar.refresh()
 
     assert sidebar.presets_grid.count() == 1
@@ -102,26 +187,28 @@ def test_saved_presets_show_and_apply_only_their_quick_rows(qapp, tmp_path, monk
 
     cfg, rows, scope = calls[0]
     assert scope == "current"
-    assert {row.id for row in rows} == {"exposure.density", "lab.saturation"}
+    assert {row.id for row in rows} == {"exposure.density", "lab.saturation", "finish.vignette_stops"}
     assert cfg.exposure.density == 1.4
     assert cfg.lab.saturation == 1.2
     controller.request_render.assert_called_once()
 
 
-def test_a_preset_with_only_non_look_settings_is_not_shown(qapp, tmp_path, monkeypatch):
+def test_a_preset_with_only_non_quick_settings_is_not_shown(qapp, tmp_path, quick_env, monkeypatch):
     monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
-    Presets.save_preset("Crop only", {"distortion_k1": 0.01})
-    sidebar, _calls, _controller = _sidebar()
+    Presets.save_preset("Optics only", {"distortion_k1": 0.01})
+    controller, controls = quick_env
+    sidebar, _calls, _controller = _sidebar(controller, controls)
     sidebar.refresh()
 
     assert sidebar.presets_grid.count() == 0
     assert not sidebar.presets_empty.isHidden()
 
 
-def test_save_current_uses_the_quick_rows(qapp, tmp_path, monkeypatch):
+def test_save_current_uses_the_quick_recipe_rows(qapp, tmp_path, quick_env, monkeypatch):
     monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
     Presets.save_preset("Existing", {"density": 1.2})
-    sidebar, _calls, _controller = _sidebar()
+    controller, controls = quick_env
+    sidebar, _calls, _controller = _sidebar(controller, controls)
     density = _row("Print Density")
 
     dialog = MagicMock()
@@ -131,12 +218,14 @@ def test_save_current_uses_the_quick_rows(qapp, tmp_path, monkeypatch):
     with patch("negpy.desktop.view.sidebar.quick_process.GranularSettingsDialog", return_value=dialog):
         sidebar._save_current()
 
+    assert dialog.limit_to_rows.call_args.args[0] == QUICK_RECIPE_ROWS
     assert Presets.load_preset("Quick Look") == selected_flat_dict(sidebar.state.config, [density])
 
 
-def test_save_is_disabled_without_a_frame(qapp, tmp_path, monkeypatch):
+def test_save_is_disabled_without_a_frame(qapp, tmp_path, quick_env, monkeypatch):
     monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
-    sidebar, _calls, _controller = _sidebar(current_hash="")
+    controller, controls = quick_env
+    sidebar, _calls, _controller = _sidebar(controller, controls, current_hash="")
     sidebar.refresh()
     assert not sidebar.save_btn.isEnabled()
 
