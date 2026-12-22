@@ -8,9 +8,13 @@ look rows plus the crop, metering and finishing controls the cards expose.
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
+import os
+
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QDialog,
+    QFileDialog,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -61,6 +65,12 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.kernel.system.i18n import tr
 from negpy.services.assets.film_looks import FILM_LOOKS, FilmLook, build_look_config
 from negpy.services.assets.presets import Presets, is_valid_preset_name
+from negpy.services.assets.resolve_roundtrip import (
+    receive_denoised,
+    roundtrip_dir,
+    roundtrip_input_path,
+    roundtrip_root,
+)
 
 _QUICK_RECIPE_IDS = frozenset(row.id for row in QUICK_RECIPE_ROWS)
 
@@ -122,6 +132,7 @@ class QuickProcessSidebar(BaseSidebar):
         self.controls = controls
         self._quick_sliders: list[tuple[CompactSlider, object]] = []
         self.quick_cards = []
+        self._resolve_status_hash = ""
         super().__init__(controller)
         self._apply_cards()
 
@@ -192,6 +203,7 @@ class QuickProcessSidebar(BaseSidebar):
 
     def _sync_save_enabled(self, *_args) -> None:
         self.save_btn.setEnabled(bool(self.state.current_file_hash))
+        self._sync_resolve_buttons()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -201,6 +213,7 @@ class QuickProcessSidebar(BaseSidebar):
     def refresh(self) -> None:
         """Reload saved presets (they are files) and the current frame's action state."""
         self.save_btn.setEnabled(bool(self.state.current_file_hash))
+        self._sync_resolve_buttons()
         self._refresh_presets()
 
     # ------------------------------------------------------------------ quick controls
@@ -210,6 +223,7 @@ class QuickProcessSidebar(BaseSidebar):
         self._add_quick_card(tr("Exposure"), "quick_exposure", "mdi6.brightness-6", self._exposure_content())
         self._add_quick_card(tr("Correct"), "quick_correct", "fa5s.palette", self._correct_content())
         self._add_quick_card(tr("Finish"), "quick_finish", "fa5s.paint-brush", self._finish_content())
+        self._add_quick_card(tr("Resolve AI"), "quick_resolve", "fa5s.film", self._resolve_content())
 
     def _add_quick_card(self, title: str, key: str, icon_name: str, content: QWidget) -> None:
         section = make_section(self.controller.session.repo, title, key, content, icon_name, default_expanded=True)
@@ -364,6 +378,98 @@ class QuickProcessSidebar(BaseSidebar):
         align_slider_columns(widget)
         return widget
 
+    def _resolve_content(self) -> QWidget:
+        widget, layout = self._content()
+        layout.addWidget(
+            hint_label(
+                tr("Send a full-resolution TIFF to Resolve for AI UltraNR, then bring the exported TIFF back. Requires Resolve Studio.")
+            )
+        )
+        self.resolve_send_btn = self._labeled_action(
+            "fa5s.paper-plane",
+            tr("Send to Resolve"),
+            tr("Render this frame and add it to the current Resolve project."),
+        )
+        self.resolve_receive_btn = self._labeled_action(
+            "fa5s.file-download",
+            tr("Bring Back…"),
+            tr("Copy the TIFF exported from Resolve."),
+        )
+        self.resolve_folder_btn = self._icon_action("fa5s.folder-open", tr("Show the round-trip folder"))
+        self.resolve_send_btn.clicked.connect(self.controller.request_resolve_roundtrip)
+        self.resolve_receive_btn.clicked.connect(self._bring_back_from_resolve)
+        self.resolve_folder_btn.clicked.connect(self._open_roundtrip_folder)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(THEME.space_sm)
+        row.addWidget(self.resolve_send_btn, 1)
+        row.addWidget(self.resolve_receive_btn, 1)
+        row.addWidget(self.resolve_folder_btn, 0)
+        layout.addLayout(row)
+        self.resolve_status = hint_label("")
+        self.resolve_status.setVisible(False)
+        layout.addWidget(self.resolve_status)
+        return widget
+
+    def _sync_resolve_buttons(self) -> None:
+        has_frame = bool(self.state.current_file_hash and self.state.current_file_path)
+        self.resolve_send_btn.setEnabled(has_frame)
+        self.resolve_receive_btn.setEnabled(has_frame)
+        self.resolve_folder_btn.setEnabled(has_frame)
+        if self._resolve_status_hash != (self.state.current_file_hash or ""):
+            self._resolve_status_hash = self.state.current_file_hash or ""
+            self.resolve_status.setText("")
+            self.resolve_status.setVisible(False)
+
+    def _bring_back_from_resolve(self) -> None:
+        if not self.state.current_file_hash or not self.state.current_file_path:
+            return
+        folder = roundtrip_dir(self.state.current_file_hash)
+        start = folder if os.path.isdir(folder) else roundtrip_root()
+        if not os.path.isdir(start):
+            start = os.path.dirname(self.state.current_file_path) or os.path.expanduser("~")
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("Bring Back from Resolve"),
+            start,
+            tr("TIFF (*.tif *.tiff);;All files (*)"),
+        )
+        if not selected:
+            return
+        source = self.state.current_file_path
+        if os.path.abspath(selected) in (
+            os.path.abspath(source),
+            os.path.abspath(roundtrip_input_path(self.state.current_file_hash, source)),
+        ):
+            QMessageBox.warning(
+                self,
+                tr("Resolve AI"),
+                tr("Choose the Resolve-exported TIFF, not the NegPy input."),
+            )
+            return
+        try:
+            target = receive_denoised(selected, self.state.current_file_hash, source)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, tr("Resolve AI"), tr("Could not bring back the TIFF: {error}", error=exc))
+            return
+        name = os.path.basename(target)
+        self.resolve_status.setText(tr("Brought back: {name}", name=name))
+        self.resolve_status.setToolTip(target)
+        self.resolve_status.setVisible(True)
+        self.controller.set_status(tr("Brought back: {name}", name=name), 8000, kind="info")
+
+    def _open_roundtrip_folder(self) -> None:
+        if not self.state.current_file_hash:
+            return
+        folder = roundtrip_dir(self.state.current_file_hash)
+        if not os.path.isdir(folder):
+            folder = roundtrip_root()
+        if not os.path.isdir(folder):
+            self.resolve_status.setText(tr("No round-trip folder yet. Send this frame to Resolve first."))
+            self.resolve_status.setVisible(True)
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
     def _on_draw_toggled(self, checked: bool) -> None:
         self.controller.set_active_tool(ToolMode.CROP_MANUAL if checked else ToolMode.NONE)
 
@@ -455,6 +561,7 @@ class QuickProcessSidebar(BaseSidebar):
             clone.setVisible(True)
             clone.setEnabled(source.isEnabled())
         self._sync_quick_controls()
+        self._sync_resolve_buttons()
 
     # ------------------------------------------------------------------ presets and looks
 

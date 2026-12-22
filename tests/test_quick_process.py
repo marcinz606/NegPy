@@ -102,10 +102,20 @@ def _sidebar(controller, controls, *, current_hash="h0"):
     return QuickProcessSidebar(controller, controls), calls, controller
 
 
-def test_quick_cards_are_the_four_essentials(quick_env):
+def test_quick_cards_are_the_edit_groups_and_resolve(quick_env):
     controller, controls = quick_env
     sidebar, _calls, _controller = _sidebar(controller, controls)
-    assert [card._title_text for card in sidebar.quick_cards] == ["Crop", "Exposure", "Correct", "Finish"]
+    assert [card._title_text for card in sidebar.quick_cards] == ["Crop", "Exposure", "Correct", "Finish", "Resolve AI"]
+
+
+def test_quick_resolve_card_sends_the_frame(quick_env, tmp_path):
+    controller, controls = quick_env
+    controller.state.current_file_path = str(tmp_path / "scan.tif")
+    sidebar, _calls, _controller = _sidebar(controller, controls)
+    assert sidebar.resolve_send_btn.text().strip() == "Send to Resolve"
+    assert sidebar.resolve_receive_btn.text().strip() == "Bring Back…"
+    sidebar.resolve_send_btn.click()
+    controller.request_resolve_roundtrip.assert_called_once()
 
 
 def test_quick_crop_card_and_the_normal_crop_card_have_instagram_sizes(quick_env):

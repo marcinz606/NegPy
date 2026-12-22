@@ -42,6 +42,7 @@ from negpy.desktop.workers.export import (
     ExportWorker,
     LinearOutputTask,
     find_export_conflicts,
+    resolve_export_target_path,
     resolve_output_dir,
 )
 from negpy.desktop.workers.fade_roll import FadeRollResult, FadeRollTask, FadeRollWorker
@@ -100,6 +101,7 @@ from negpy.desktop.workers.capture_worker import (
 )
 from negpy.domain.models import (
     PROOF_INTENT_LABELS,
+    AspectRatio,
     ColorSpace,
     ExportConfig,
     ExportFormat,
@@ -129,6 +131,8 @@ from negpy.services.assets.rehome import (
     relink_folder_roll,
 )
 from negpy.services.assets.sensor import SensorProfiles
+from negpy.services.assets.resolve_bridge import import_still
+from negpy.services.assets.resolve_roundtrip import ensure_roundtrip_dir
 from negpy.services.export.contact_sheet_layout import ContactSheetSettings
 from negpy.services.export.contact_sheet_roll import (
     FrameFacts,
@@ -766,6 +770,8 @@ class AppController(QObject):
         self._export_start_time = 0.0
         self._export_errors: list[str] = []
         self._export_folder = ""
+        # (TIFF path, timeline stem) while a full-resolution render is going to Resolve.
+        self._resolve_roundtrip_pending: Optional[tuple[str, str]] = None
         # (roll id, pushing frame, pushed cards, their roll fields before the push)
         self._frame_merge_trash = True
         self._discovery_running = False
@@ -1778,6 +1784,7 @@ class AppController(QObject):
         self._end_batch(owner)
 
     def _on_export_batch_cancelled(self) -> None:
+        self._resolve_roundtrip_pending = None
         owner = self._active_batch if self._active_batch in ("export", "contact_sheet") else "export"
         self._on_batch_cancelled(owner)
 
@@ -9794,6 +9801,95 @@ class AppController(QObject):
             ]
         )
 
+    def request_resolve_roundtrip(self) -> None:
+        """Render the current frame to 16-bit TIFF and hand it to Resolve for AI UltraNR."""
+        if self._batch_busy("export"):
+            return
+        if not self.state.current_file_path or not self.state.current_file_hash:
+            return
+        file_info = next(
+            (f for f in self.state.uploaded_files if f.get("hash") == self.state.current_file_hash),
+            None,
+        )
+        if file_info is None:
+            file_info = {
+                "name": os.path.basename(self.state.current_file_path),
+                "path": self.state.current_file_path,
+                "hash": self.state.current_file_hash,
+            }
+        if self.state.bake_on_export:
+            self._bake_auto_density_grade_for_export([file_info])
+        file_info, diptych = self._diptych_task(file_info)
+        params = self.state.config
+        if self.state.flat_output:
+            params = flat_master_config(params)
+
+        roundtrip_dir = ensure_roundtrip_dir(self.state.current_file_hash)
+        export_conf = replace(
+            self.state.config.export,
+            export_path=roundtrip_dir,
+            export_fmt=ExportFormat.TIFF,
+            export_bit_depth=16,
+            export_resolution_mode=ExportResolutionMode.ORIGINAL,
+            paper_aspect_ratio=AspectRatio.ORIGINAL,
+            output_mode=ExportPresetOutputMode.ABSOLUTE,
+            output_subfolder="",
+            filename_pattern="{{ original_name }}_negpy",
+            overwrite=True,
+            export_sidecars_enabled=False,
+            icc_input_path=self.effective_input_icc(),
+            icc_output_path=self.state.icc_output_path,
+        )
+        bounds_override = None
+        if diptych is None and file_info.get("hash") == self.state.current_file_hash:
+            with self.state.metrics_lock:
+                bounds_override = self.state.last_metrics.get("log_bounds")
+        task = ExportTask(
+            file_info=file_info,
+            params=params,
+            export_settings=preset_from_export_config(export_conf),
+            gpu_enabled=self.state.gpu_enabled,
+            bounds_override=bounds_override,
+            source_exif=self.state.source_exif.get(self.state.current_file_hash or ""),
+            metadata_config=self.state.config.metadata,
+            working_color_space=self.state.workspace_color_space,
+            diptych=diptych,
+        )
+        path = resolve_export_target_path(task)
+        self._resolve_roundtrip_pending = (path, os.path.splitext(os.path.basename(self.state.current_file_path))[0])
+        self._run_export_tasks([task])
+
+    def _finish_resolve_roundtrip(self, path: str, stem: str) -> None:
+        """After the TIFF lands, add it to the current Resolve project and open the Color page."""
+        if not os.path.isfile(path):
+            QMessageBox.warning(
+                None,
+                tr("Resolve AI"),
+                tr("The rendered TIFF is missing:\n{path}", path=path),
+            )
+            return
+        result = import_still(path, stem)
+        if result.ok:
+            self.set_status(
+                tr(
+                    "Sent to Resolve: {project} / {timeline}. Apply AI UltraNR there, export a TIFF, then use Bring Back.",
+                    project=result.project,
+                    timeline=result.timeline,
+                ),
+                10000,
+                kind="info",
+            )
+        else:
+            QMessageBox.warning(
+                None,
+                tr("Resolve AI"),
+                tr(
+                    "Could not add the TIFF to Resolve: {detail}\n\nThe file is saved at:\n{path}",
+                    detail=result.detail,
+                    path=path,
+                ),
+            )
+
     def request_export_selected(self) -> None:
         """Batch-exports the currently selected files using the current export settings."""
         selected = [self.state.uploaded_files[i] for i in self.state.selected_indices if 0 <= i < len(self.state.uploaded_files)]
@@ -10817,6 +10913,10 @@ class AppController(QObject):
         self._end_batch(owner)
         folder, self._export_folder = self._export_folder, ""
         self.export_finished.emit(elapsed, list(self._export_errors), folder)
+        pending, self._resolve_roundtrip_pending = self._resolve_roundtrip_pending, None
+        if pending is not None and owner == "export" and not self._export_errors:
+            path, stem = pending
+            QTimer.singleShot(0, lambda p=path, s=stem: self._finish_resolve_roundtrip(p, s))
         quit_pending, self._launch_quit_pending = self._launch_quit_pending, None
         if quit_pending is not None and owner == "export" and not self._export_errors:
             self.launch_export_done.emit(quit_pending)
