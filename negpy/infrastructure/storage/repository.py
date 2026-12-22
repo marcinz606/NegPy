@@ -44,7 +44,9 @@ class StorageRepository(IRepository):
         with self._conn_lock:
             conn = self._connections.get(key)
             if conn is None:
-                conn = sqlite3.connect(path)
+                # check_same_thread=False: one connection per thread serves its own queries,
+                # but close() runs on whatever thread tears the repository down.
+                conn = sqlite3.connect(path, check_same_thread=False)
                 # Under WAL, NORMAL cannot corrupt the database; a power loss can lose only the last commit.
                 conn.execute("PRAGMA synchronous=NORMAL")
                 self._connections[key] = conn
