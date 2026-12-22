@@ -11,6 +11,7 @@ import rawpy
 from negpy.domain.types import Dimensions, ImageBuffer
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
+from negpy.infrastructure.loaders.ahd import postprocess_f32
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import (
     NonStandardFileWrapper,
@@ -374,7 +375,9 @@ class PreviewManager:
         user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
 
         t_pp = time.perf_counter()
-        rgb = raw.postprocess(
+        rgb = postprocess_f32(
+            raw,
+            file_path,
             gamma=(1, 1),
             no_auto_bright=True,
             adjust_maximum_thr=0.0,
@@ -678,7 +681,9 @@ class PreviewManager:
                 post_kw: dict = {} if (isinstance(raw, NonStandardFileWrapper) or is_xtrans(raw)) else {"half_size": True}
                 # NonStandardFileWrapper has no camera calibration to read; its postprocess ignores user_sat anyway.
                 user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
-                rgb = raw.postprocess(
+                rgb = postprocess_f32(
+                    raw,
+                    file_path,
                     gamma=(1, 1),
                     no_auto_bright=True,
                     adjust_maximum_thr=0.0,
@@ -691,7 +696,7 @@ class PreviewManager:
                     user_flip=0,
                     **post_kw,
                 )
-            return uint16_to_float32(ensure_rgb(rgb))
+            return rgb
         except Exception:
             logger.exception("detection decode failed: %s", file_path)
             return None
