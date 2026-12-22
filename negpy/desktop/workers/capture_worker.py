@@ -40,7 +40,7 @@ from negpy.services.capture.calibration import (
     scan_ladder,
     true_seconds,
 )
-from negpy.services.capture.service import CaptureError, CaptureService, capture_single
+from negpy.services.capture.service import CaptureError, CaptureService, capture_manual_channel, capture_single
 
 logger = get_logger(__name__)
 
@@ -95,6 +95,7 @@ class CaptureRequest:
     as_roll: bool = False
     single_capture: bool = False  # RGB preset shot as one exposure with all three LEDs lit
     blend_capture: bool = False  # triplet preset shot as one Bulb exposure, the LEDs lit in turn
+    manual_rgb: bool = False  # one externally lit R/G/B exposure; no Scanlight is driven
     bulb_release: BulbRelease = BulbRelease.USB  # what holds the Blend exposure's shutter open
     keep_bulb: bool = False  # a strip frame: leave the camera in Bulb for the next Blend frame
     sensor_profile: str = ""  # the single-capture preset's sensor profile, for the frame's roll
@@ -381,6 +382,29 @@ class CaptureWorker(QObject):
             # preview pauses for the second or two the body needs.
             camera = self._acquire_camera()
             logger.info("run_capture setup %.0f ms", (time.perf_counter() - _t0) * 1000)
+            if req.manual_rgb:
+                # Manually lit scanning: the operator changes the filter/light between Scans.
+                # Each Scan captures one channel; no LED or Scanlight is touched.
+                if len(req.channels) != 1:
+                    raise CaptureError(tr("Manual RGB captures one channel at a time."))
+                channel = next((ch for ch in CAPTURE_ORDER if ch.letter == req.channels[0]), None)
+                if channel is None:
+                    raise CaptureError(tr("Unknown RGB channel: {channel}", channel=req.channels[0]))
+                self._wait_before_capture(req.capture_delay_s)
+                self.channel.emit(channel.letter)
+                self.status.emit(tr("Capturing {channel} channel…", channel=channel.letter))
+                path = capture_manual_channel(
+                    camera,
+                    roll_name=req.roll_name,
+                    frame_number=req.frame_number,
+                    output_folder=req.output_folder,
+                    channel=channel,
+                    shutter=req.shutters[0].strip() or None,
+                    cancel=self._cancel,
+                )
+                self._finish_frame(req, [path])
+                self._report_clipping(path)
+                return True
 
             if not req.rgb_mode:
                 # Normal white-light scanning, with no Scanlight: one plain camera shot imported
@@ -768,8 +792,8 @@ class CaptureWorker(QObject):
         Skipped for white-light captures (a single frame is already complete, not a triplet)
         and for retakes (the frame existed complete; overwriting leaves three files in place).
         """
-        if req.white_mode or req.single_capture or req.blend_capture or req.is_retake or not req.rgb_mode:
-            return  # single-file captures (white / single RGB / normal) aren't triplets → nothing to keep aligned
+        if req.manual_rgb or req.white_mode or req.single_capture or req.blend_capture or req.is_retake or not req.rgb_mode:
+            return  # single-file captures (white / single RGB / normal) or manual channels are not a complete triplet
         prefix = f"{req.roll_name}_Frame{req.frame_number:03d}_"  # trailing _ → only channel files
         try:
             names = os.listdir(req.output_folder)

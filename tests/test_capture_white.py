@@ -5,10 +5,11 @@ import threading
 
 import pytest
 
-from negpy.infrastructure.capture.base import CaptureSettings
+from negpy.infrastructure.capture.base import CaptureSettings, Channel
 from negpy.services.capture.service import (
     CaptureError,
     CaptureService,
+    capture_manual_channel,
     capture_single,
     verify_raw_size,
 )
@@ -112,6 +113,21 @@ def test_capture_single_no_light(tmp_path):
     cam = FakeCamera()
     path = capture_single(cam, roll_name="Roll01", frame_number=7, output_folder=str(tmp_path), shutter="1/60")
     assert os.path.basename(path) == "Roll01_Frame007.ARW"  # single file, no _R/_G/_B suffix
+    assert os.path.exists(path)
+    assert cam.captured[0][1] == "1/60"
+
+
+def test_capture_manual_channel_names_the_frame_channel_without_a_light(tmp_path):
+    cam = FakeCamera()
+    path = capture_manual_channel(
+        cam,
+        roll_name="Roll01",
+        frame_number=7,
+        output_folder=str(tmp_path),
+        channel=Channel.GREEN,
+        shutter="1/60",
+    )
+    assert os.path.basename(path) == "Roll01_Frame007_G.ARW"
     assert os.path.exists(path)
     assert cam.captured[0][1] == "1/60"
 

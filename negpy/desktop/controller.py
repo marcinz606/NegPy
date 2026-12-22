@@ -8399,9 +8399,10 @@ class AppController(QObject):
         # A Blend frame is one RAW lit by all three LEDs, so it enters as a single capture does.
         single = bool(req is not None and (getattr(req, "single_capture", False) or getattr(req, "blend_capture", False)))
         channels = tuple(getattr(req, "channels", ("R", "G", "B")) or ()) if req is not None else ("R", "G", "B")
+        manual = bool(req is not None and getattr(req, "manual_rgb", False))
         if rgb and not white and single:
             record_capture_mode(self.session.repo, main[0], BLEND if getattr(req, "blend_capture", False) else SINGLE)
-        if rgb and not white and not single and channels != ("R", "G", "B"):
+        if rgb and not white and not single and (channels != ("R", "G", "B") or manual):
             # A subset of the frame's exposures. Once the frame's three visible files exist it
             # re-enters discovery as one triplet, with its saved record dropped first: a re-shot
             # channel changes a member's hash on purpose, and the record's hashes would refuse it.
@@ -8409,11 +8410,37 @@ class AppController(QObject):
             base, ext = os.path.splitext(main[0])
             siblings = [f"{base.rsplit('_', 1)[0]}_{letter}{ext}" for letter in ("R", "G", "B")]
             as_roll = bool(getattr(req, "as_roll", False))
+            capture_roll = getattr(req, "roll_name", "") if req is not None else ""
+            capture_frame = getattr(req, "frame_number", None) if req is not None else None
             if all(os.path.exists(p) for p in siblings):
+                if manual:
+                    folder = os.path.dirname(siblings[0])
+                    target_roll = (
+                        rolls.recognize_folder(self.session.repo, folder)
+                        if as_roll
+                        else rolls.folder_roll_id_for_path(self.session.repo, folder)
+                    )
+                    self._save_rgb_scan_mode(True, target_roll)
+                    self._pending_capture_imports[_capture_import_key(siblings[0])] = _PendingCaptureImport(
+                        process_mode=ProcessMode.C41,
+                        capture_roll=capture_roll,
+                        capture_frame=capture_frame,
+                        **_rig_fields("narrowband"),
+                    )
                 forget_triplets(self.session.repo, [siblings[0]])
                 extra = [p for p in paths if p not in siblings]
                 self._discover_scanned(siblings + extra, siblings[0], as_roll, {siblings[0]: siblings[1:]})
             else:
+                if manual:
+                    # Keep the channel as a normal C-41 frame until its two siblings arrive; the
+                    # completed RGB frame is regrouped below. The manual sequence can be paused
+                    # between shots, so the files are visible instead of hidden in staging.
+                    self._pending_capture_imports[_capture_import_key(main[0])] = _PendingCaptureImport(
+                        process_mode=ProcessMode.C41,
+                        capture_roll=capture_roll,
+                        capture_frame=capture_frame,
+                        **_rig_fields("narrowband"),
+                    )
                 self._discover_scanned(list(paths), main[0], as_roll, None, select=False)
             return
         # RGB-Scan (triplet merge) is on only for an RGB triplet. It belongs to the roll of the

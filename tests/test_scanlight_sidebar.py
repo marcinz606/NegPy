@@ -71,6 +71,48 @@ def test_sidebar_builds_with_all_controls():
         assert hasattr(w, attr), attr
 
 
+def test_manual_rgb_is_offered_only_without_a_scanlight(tmp_path):
+    w = _sidebar()
+    assert w.manual_rgb_btn.isHidden()  # automatic Scanlight path is on
+    w._set_rgb_mode(False)
+    assert not w.manual_rgb_btn.isHidden()
+    w._set_rgb_mode(True)
+    assert w.manual_rgb_btn.isHidden()
+
+
+def test_manual_rgb_scan_requests_one_channel_and_advances(tmp_path):
+    w = _sidebar()
+    w._set_rgb_mode(False)
+    w.output.folder_edit.setText(str(tmp_path))
+    w._camera_verified = True
+    w.manual_rgb_btn.setChecked(True)
+    assert w.scan_btn.isEnabled()
+    assert w.scan_btn.text().strip() == "Scan R"
+
+    w.scan_btn.click()
+    req = w.controller.start_capture.call_args.args[0]
+    assert req.manual_rgb is True
+    assert req.rgb_mode is True
+    assert req.channels == ("R",)
+    frame = w._manual_rgb_frame
+    assert frame is not None
+
+    w._on_finished([str(tmp_path / f"Roll001_Frame{frame:03d}_R.ARW")])
+    assert w.scan_btn.text().strip() == "Scan G"
+    w.scan_btn.click()
+    second = w.controller.start_capture.call_args.args[0]
+    assert (second.manual_rgb, second.channels, second.frame_number) == (True, ("G",), frame)
+
+    w._on_finished([str(tmp_path / f"Roll001_Frame{frame:03d}_G.ARW")])
+    w.scan_btn.click()
+    third = w.controller.start_capture.call_args.args[0]
+    assert (third.manual_rgb, third.channels, third.frame_number) == (True, ("B",), frame)
+
+    w._on_finished([str(tmp_path / f"Roll001_Frame{frame:03d}_B.ARW")])
+    assert w.scan_btn.text().strip() == "Scan R"  # next frame starts at red again
+    assert w._manual_rgb_frame is None
+
+
 def test_normal_mode_relaxes_gate_to_camera_and_folder(tmp_path):
     w = _sidebar()
     w.output.folder_edit.setText(str(tmp_path))
