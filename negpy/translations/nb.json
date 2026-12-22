@@ -3124,6 +3124,7 @@
   "The shape of the final print, or Original to keep the frame's shape.": "Formen på den ferdige kopien, eller Opprinnelig for å beholde bildets form.",
   "The source files and their sidecars go to the Trash. The edits stay in the database, so a restored file keeps its edit.": "Kildefilene og sidefilene deres flyttes til papirkurven. Redigeringene blir værende i databasen, så en gjenopprettet fil beholder redigeringen sin.",
   "The state or region where the frame was shot.": "Fylket eller regionen der bildet ble tatt.",
+  "The stitch corrects the lens distortion of each part.": "Sammensyingen korrigerer objektivforvrengningen i hver del.",
   "The strip stopped after {frames}. Move the film, then click Scan.": "Stripen stoppet etter {frames}. Flytt filmen, og klikk så Skann.",
   "The three frames do not seem to show the same picture. Use Edit Trichrome… to join them anyway.": "De tre bildene ser ikke ut til å vise samme motiv. Bruk Rediger Trichrome… for å slå dem sammen likevel.",
   "The three layers faded equally, so there is nothing to estimate.": "De tre lagene har falmet like mye, så det er ingenting å beregne.",

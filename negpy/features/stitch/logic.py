@@ -207,8 +207,10 @@ def register_parts(
             raise StitchCancelled("Cancelled")
         on_progress(i, len(parts) - 1, tr("Registering frame {value}", value=i + 1))
         ref, mov = proxies[i - 1][0], proxies[i][0]
+        # A pair that fails the inlier gate straight gets a second fit with the lens the
+        # other pairs measure: the bow pushes an overlap's ends past RANSAC's threshold.
         found = negpy_core.match_points(ref, mov)
-        if found is None or _fit_matches((found[0], found[1], mov.shape[::-1], ref.shape[::-1]), 0.0) is None:
+        if found is None:
             raise StitchError(tr(_NO_OVERLAP_MSG))
         pairs.append((found[0].astype(np.float64), found[1].astype(np.float64), mov.shape[::-1], ref.shape[::-1]))
     # One lens shot every part: the median of the pairs that can measure it.
@@ -283,10 +285,13 @@ _GAIN_PRIOR = 0.1
 _GAIN_LIMITS = (0.5, 2.0)
 
 
-def gain_compensate(ref: np.ndarray, ref_mask: np.ndarray, mov: np.ndarray, mov_mask: np.ndarray) -> np.ndarray:
+def gain_compensate(
+    ref: np.ndarray, ref_mask: np.ndarray, mov: np.ndarray, mov_mask: np.ndarray, part_edge: Optional[int] = None
+) -> np.ndarray:
     """Scale ``mov`` (in place) by a smooth per-channel gain map that matches it to ``ref``
     across their overlap: light drift between shots, and falloff that differs at each shot's
-    edge. No-op on a tiny overlap; the global gains alone when the map cannot be built."""
+    edge. ``part_edge`` is a part's long edge on the canvas (the canvas's own by default). No-op
+    on a tiny overlap; the global gains alone when the map cannot be built."""
     # The global gains are float64 means: a full-res overlap is tens of millions of rows, and a
     # float32 sum drifts per channel, so export gains would differ from the preview's.
     gains = negpy_core.compensation_gains(
@@ -302,7 +307,7 @@ def gain_compensate(ref: np.ndarray, ref_mask: np.ndarray, mov: np.ndarray, mov_
     # A channel at zero in the reference has no log ratio to map.
     if np.all(np.isfinite(gains)) and np.all(gains > 0):
         try:
-            negpy_core.multiply_resized(mov, gain_map(ref, ref_mask, mov, mov_mask, gains))
+            negpy_core.multiply_resized(mov, gain_map(ref, ref_mask, mov, mov_mask, gains, part_edge))
             return mov
         except MemoryError:
             pass
@@ -310,13 +315,16 @@ def gain_compensate(ref: np.ndarray, ref_mask: np.ndarray, mov: np.ndarray, mov_
     return mov
 
 
-def gain_map(ref: np.ndarray, ref_mask: np.ndarray, mov: np.ndarray, mov_mask: np.ndarray, gains: np.ndarray) -> np.ndarray:
-    """The per-channel ratio ``ref / mov`` at a fixed working size, from the median log ratio of
-    each block of the overlap, blurred over the block grid and settling on the global ``gains``
-    away from it. A median ignores the few pixels a slight misregistration puts on opposite
-    sides of an edge, which a mean would print into the map as the picture's own pattern."""
+def gain_map(
+    ref: np.ndarray, ref_mask: np.ndarray, mov: np.ndarray, mov_mask: np.ndarray, gains: np.ndarray, part_edge: Optional[int] = None
+) -> np.ndarray:
+    """The per-channel ratio ``ref / mov`` from the median log ratio of each block of the overlap,
+    blurred over the block grid and settling on the global ``gains`` away from it. A block is a
+    fixed share of the part, so the map reaches as far into a part on a long strip as on a pair.
+    A median ignores the few pixels a misregistration puts on opposite sides of an edge."""
     h, w = ref_mask.shape
-    scale = min(1.0, _GAIN_MAX_EDGE / max(w, h))
+    edge = max(w, h) if part_edge is None else min(max(int(part_edge), 1), max(w, h))
+    scale = min(1.0, _GAIN_MAX_EDGE / edge)
     size = (max(1, round(w * scale)), max(1, round(h * scale)))
     small_ref = negpy_core.resize_area(np.ascontiguousarray(ref, dtype=np.float32), size)
     small_mov = negpy_core.resize_area(np.ascontiguousarray(mov, dtype=np.float32), size)
@@ -333,18 +341,24 @@ def gain_map(ref: np.ndarray, ref_mask: np.ndarray, mov: np.ndarray, mov_mask: n
     log_ratio = np.log(np.maximum(small_ref, 1e-4) / np.maximum(small_mov, 1e-4))
     # Equal blocks that tile the working size on each axis, so the grid resized onto it puts
     # each cell's value on the block it measured.
-    grid_w = max(1, round(size[0] * _GAIN_BLOCKS / max(size)))
-    grid_h = max(1, round(size[1] * _GAIN_BLOCKS / max(size)))
+    block = edge * scale / _GAIN_BLOCKS
+    grid_w, grid_h = max(1, round(size[0] / block)), max(1, round(size[1] / block))
     grid = np.zeros((grid_h, grid_w, 3), np.float32)
     known = np.zeros((grid_h, grid_w), np.float32)
-    for by in range(grid_h):
-        rows = slice(by * size[1] // grid_h, (by + 1) * size[1] // grid_h)
-        for bx in range(grid_w):
-            cols = slice(bx * size[0] // grid_w, (bx + 1) * size[0] // grid_w)
-            sel = usable[rows, cols]
-            if sel.size and sel.mean() >= _GAIN_BLOCK_FILL:
-                grid[by, bx] = np.median(log_ratio[rows, cols][sel], axis=0)
-                known[by, bx] = 1.0
+    ys, xs = np.nonzero(usable.any(axis=1))[0], np.nonzero(usable.any(axis=0))[0]
+    if len(ys):
+        rows_of = [(by * size[1] // grid_h, (by + 1) * size[1] // grid_h) for by in range(grid_h)]
+        cols_of = [(bx * size[0] // grid_w, (bx + 1) * size[0] // grid_w) for bx in range(grid_w)]
+        for by, (r0, r1) in enumerate(rows_of):
+            if r1 <= ys[0] or r0 > ys[-1]:
+                continue
+            for bx, (c0, c1) in enumerate(cols_of):
+                if c1 <= xs[0] or c0 > xs[-1]:
+                    continue
+                sel = usable[r0:r1, c0:c1]
+                if sel.size and sel.mean() >= _GAIN_BLOCK_FILL:
+                    grid[by, bx] = np.median(log_ratio[r0:r1, c0:c1][sel], axis=0)
+                    known[by, bx] = 1.0
 
     def blur(x: np.ndarray, sigma: float) -> np.ndarray:
         return negpy_core.gaussian_blur(np.ascontiguousarray(x, dtype=np.float32), (0, 0), sigma, 0.0, negpy_core.BORDER_REFLECT_101)
@@ -643,10 +657,11 @@ def stitch_composite(
     # Unlit areas are judged on the parts as captured, so the gains come after.
     coverage = lit_coverage(warped, masks, canvas, decoded_scale)
     # Each part matches the first earlier part whose coverage overlaps its own, in order.
+    part_edge = round(max(max(s) for s in config.stitch_sizes) * decoded_scale) if config.stitch_sizes else None
     for i in range(1, len(warped)):
         for j in range(i):
             if negpy_core.mask_overlap(coverage[j], coverage[i]) >= _MIN_OVERLAP_PX:
-                gain_compensate(warped[j], coverage[j], warped[i], coverage[i])
+                gain_compensate(warped[j], coverage[j], warped[i], coverage[i], part_edge)
                 break
     seams = find_seams(warped, coverage, canvas)
     if seams is None:

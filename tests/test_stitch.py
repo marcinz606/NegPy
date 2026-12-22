@@ -1181,6 +1181,41 @@ def test_gain_of_a_reference_channel_at_zero_stays_finite():
     assert np.isfinite(mov).all()
 
 
+def test_gain_map_reaches_as_far_into_each_part_of_a_strip():
+    """Blocks are a share of the part: on a 1x3 strip the overlap's falloff stays out of the
+    middle of each part, as on a pair."""
+    h, pw, step = 600, 900, 700
+    scene = _scene(h=h, w=2 * step + pw)
+    yy, xx = np.mgrid[0:h, 0:pw].astype(np.float32)
+    r2 = ((xx - (pw - 1) / 2) ** 2 + (yy - (h - 1) / 2) ** 2) / ((pw / 2) ** 2 + (h / 2) ** 2)
+    vignette = (1 - 0.1 * r2)[..., None].astype(np.float32)
+    parts = [scene[:, x : x + pw] * vignette for x in (0, step, 2 * step)]
+    cfg = StitchConfig(
+        stitch_enabled=True,
+        stitch_paths=("/b", "/c"),
+        stitch_transforms=tuple((1.0, 0.0, float(x), 0.0, 1.0, 0.0) for x in (0, step, 2 * step)),
+        stitch_canvas=(2 * step + pw, h),
+        stitch_sizes=((pw, h),) * 3,
+    )
+    rgb, _ = stitch_composite([p.copy() for p in parts], [None] * 3, cfg)
+    for x in (step, 2 * step):
+        centre = (slice(h // 2 - 80, h // 2 + 80), slice(x + pw // 2 - 80, x + pw // 2 + 80))
+        assert np.median(rgb[centre][..., 1] / scene[centre][..., 1]) == pytest.approx(1.0, abs=0.004)
+
+
+def test_a_measured_stitch_drops_the_roll_distortion_correction():
+    from negpy.domain.models import WorkspaceConfig
+    from negpy.features.geometry.models import GeometryConfig
+
+    def config(k1):
+        stitch = StitchConfig(stitch_enabled=True, stitch_paths=("/b",), stitch_k1=k1)
+        return replace(WorkspaceConfig(), stitch=stitch, geometry=GeometryConfig(distortion_k1=0.02))
+
+    assert config(0.023).geometry.distortion_k1 == 0.0
+    # A stitch made before the lens was measured keeps the slider.
+    assert config(0.0).geometry.distortion_k1 == 0.02
+
+
 def _lens(straight, k1):
     """The part a lens with radial ``k1`` would capture of ``straight``: captured pixel q shows
     the straight image at the straightened position of q."""
@@ -1265,6 +1300,33 @@ def test_a_part_has_no_bright_rim():
         warped, mask = stitch_logic.warp_into_canvas(flat, shift, (330, 230), k1=k1)
         assert mask.sum() > 50_000
         assert np.abs(warped[mask] - 0.5).max() < 1e-3
+
+
+def test_a_pair_that_fails_straight_registers_with_the_other_pairs_lens(monkeypatch):
+    """The inlier gate runs again at the measured k1 before a pair is refused."""
+    k1 = 0.03
+    scene = _scene(w=2600)
+    parts = [_lens(scene[:, x : x + 1200].copy(), k1) for x in (0, 700, 1400)]
+    fit = stitch_logic._fit_matches
+    first = {}
+
+    def straight_fails_once(matches, k):
+        key = id(matches[0])
+        if k == 0.0 and not first:
+            first[key] = True
+        return None if k == 0.0 and key in first else fit(matches, k)
+
+    monkeypatch.setattr(stitch_logic, "_fit_matches", straight_fails_once)
+    transforms, _, found = register_parts(parts)
+    assert found == pytest.approx(k1, abs=0.003)
+    assert len(transforms) == 3
+
+
+def test_a_pair_that_fails_at_every_lens_is_refused(monkeypatch):
+    _, part0, part1, _ = _parts()
+    monkeypatch.setattr(stitch_logic, "_fit_matches", lambda matches, k: None)
+    with pytest.raises(StitchError):
+        register_parts([part0, part1])
 
 
 def test_register_parts_keeps_a_straight_lens_straight():

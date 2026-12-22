@@ -3124,6 +3124,7 @@
   "The shape of the final print, or Original to keep the frame's shape.": "La forma della stampa finale, oppure Originale per mantenere la forma del fotogramma.",
   "The source files and their sidecars go to the Trash. The edits stay in the database, so a restored file keeps its edit.": "I file sorgente e i loro file collaterali vanno nel Cestino. Le modifiche restano nel database, quindi un file ripristinato mantiene la sua modifica.",
   "The state or region where the frame was shot.": "La regione o lo stato in cui è stato scattato il fotogramma.",
+  "The stitch corrects the lens distortion of each part.": "L'unione corregge la distorsione dell'obiettivo di ogni parte.",
   "The strip stopped after {frames}. Move the film, then click Scan.": "La striscia si è fermata dopo {frames}. Sposta la pellicola, poi fai clic su Scansiona.",
   "The three frames do not seem to show the same picture. Use Edit Trichrome… to join them anyway.": "I tre fotogrammi non sembrano mostrare la stessa immagine. Usa Modifica tricromia… per unirli comunque.",
   "The three layers faded equally, so there is nothing to estimate.": "I tre strati sono sbiaditi in egual misura, quindi non c'è nulla da stimare.",
