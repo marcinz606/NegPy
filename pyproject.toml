@@ -11,6 +11,8 @@ dynamic = ["version"]
 requires-python = ">=3.13"
 dependencies = [
     "rawpy==0.27.0",
+    # Camera-scanning lens profiles. The wheels carry Lensfun and its lens database.
+    "lensfunpy==1.18.0",
     "tifffile==2026.6.1",
     "imagecodecs==2026.6.6",
     "imageio==2.37.3",

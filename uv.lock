@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
 
 [manifest]
@@ -254,6 +254,26 @@ wheels = [
 ]
 
 [[package]]
+name = "lensfunpy"
+version = "1.18.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2a/ba/c0794e12e13aaa181b761ecf5bdacafb5cfa1a600666799f681c22a4d75e/lensfunpy-1.18.0-cp313-cp313-macosx_13_0_x86_64.whl", hash = "sha256:56cc28d9f361c71e20179137d9bb65a0127f8860f9b0492c90b8c4c46a990fb5", size = 1660177, upload-time = "2026-01-26T01:37:59.743Z" },
+    { url = "https://files.pythonhosted.org/packages/1a/42/ed4ef4bbe9fa78ef6a90ab8eabe7ddc887e4fab6421a25f01a8ce81fcb64/lensfunpy-1.18.0-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:cc68439b423232611c023aca4a7036ddea1f9988975f773bec170ba7ab8d13b5", size = 1556075, upload-time = "2026-01-26T01:38:01.137Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/0d/181f7dcda2c2eadb4e3a11dcd4c4b3926355f76c39fb12ac4f5cb44b1e14/lensfunpy-1.18.0-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:7e8257ebe95dca1a5f417078bd729e6ea7e798cd7db949a0d920d56eea884ba0", size = 1570224, upload-time = "2026-01-26T01:38:03.149Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/02/b51eb9f3b0ab905043dc4c60e9526b838db9469690805a912fbf24cbc893/lensfunpy-1.18.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:018b0cca46028ff7f6509a25f2bbb5a11032dc1ed91cb4c55be7a45bb89a7c7c", size = 1584148, upload-time = "2026-01-26T01:38:04.668Z" },
+    { url = "https://files.pythonhosted.org/packages/53/a9/6d8b9ce87881c3e1b28256bb5c0aa82311c323c84a068ce16b0dce0e2959/lensfunpy-1.18.0-cp313-cp313-win_amd64.whl", hash = "sha256:09ade2b1c91407cba31a88b05f9050c286906057b085e590990f01fa7b90968a", size = 2273801, upload-time = "2026-01-26T01:38:06.673Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/c2/583381e83da51193a8dd955f23305569b1f5a53ae1dbef792690478f0948/lensfunpy-1.18.0-cp314-cp314-macosx_13_0_x86_64.whl", hash = "sha256:ab161ea6b4a1b2fcd4d8b7dc52c24bd4146a716b4c69bae9d16cfc18e0b5fc74", size = 1659860, upload-time = "2026-01-26T01:38:08.295Z" },
+    { url = "https://files.pythonhosted.org/packages/99/77/f905b50227f25047c1ed617886df763cf26d0848fe85aeaa1e910958a4a1/lensfunpy-1.18.0-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:fec6751b1fb8d63a36a3fbb428e882b0dccaa256b8771c42360a5350541bb324", size = 1555869, upload-time = "2026-01-26T01:38:09.642Z" },
+    { url = "https://files.pythonhosted.org/packages/b1/76/d778b67b76c8361200da9a571922ec895da949b90d6312ffea7a53c5c27b/lensfunpy-1.18.0-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:0e741a19a07eedb3f32f9afe06261f9717a3d8045e6fd2562f41d70cda661fc0", size = 1566364, upload-time = "2026-01-26T01:38:11.119Z" },
+    { url = "https://files.pythonhosted.org/packages/13/61/9ba55b21010198949411aff5445bd882ade7197dbe205ce321d9dabe5ee1/lensfunpy-1.18.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a929ae4366d25b9cc760ea7daf84d8a066c0a778cd02783e8dcae97819ec748b", size = 1574550, upload-time = "2026-01-26T01:38:12.606Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/85/5083fa63b528411ac7b14fd8e7c242877723c793c1ad1c64f8675bd3ceab/lensfunpy-1.18.0-cp314-cp314-win_amd64.whl", hash = "sha256:f7cea9548e5d78d346ab8e3a004e485a1bcabb5ab99b6936d34f1247268d6fc9", size = 2331410, upload-time = "2026-01-26T01:38:14.072Z" },
+]
+
+[[package]]
 name = "libusb-package"
 version = "1.0.30.0"
 source = { registry = "https://pypi.org/simple" }
@@ -351,6 +371,7 @@ dependencies = [
     { name = "imagecodecs" },
     { name = "imageio" },
     { name = "jinja2" },
+    { name = "lensfunpy" },
     { name = "negpy-core" },
     { name = "numpy" },
     { name = "onnxruntime" },
@@ -410,6 +431,7 @@ requires-dist = [
     { name = "imagecodecs", specifier = "==2026.6.6" },
     { name = "imageio", specifier = "==2.37.3" },
     { name = "jinja2", specifier = "==3.1.6" },
+    { name = "lensfunpy", specifier = "==1.18.0" },
     { name = "negpy-core", editable = "negpy_core" },
     { name = "nkscan", marker = "extra == 'nkscan'", specifier = ">=0.21" },
     { name = "numpy", specifier = "==2.4.4" },

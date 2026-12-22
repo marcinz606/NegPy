@@ -41,6 +41,8 @@ params = [
     "--noconfirm",
     # Hidden imports
     "--hidden-import=rawpy",
+    "--hidden-import=lensfunpy",
+    "--hidden-import=negpy.infrastructure.loaders.lensfun_profiles",
     "--hidden-import=numpy",
     "--hidden-import=PIL",
     "--hidden-import=PIL.Image",
@@ -94,6 +96,7 @@ params = [
     "--collect-all=rawpy",
     "--collect-all=imageio",
     "--collect-all=imagecodecs",
+    "--collect-all=lensfunpy",
     "--collect-all=onnxruntime",
     # Data files
     "--add-data=negpy/features/exposure/shaders:negpy/features/exposure/shaders",

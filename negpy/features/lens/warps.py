@@ -1,7 +1,8 @@
 """Inverse lens maps in unrotated sensor coordinates."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
+from typing import Any
 
 import negpy_core
 import numpy as np
@@ -94,6 +95,79 @@ class PanasonicWarp:
         # Ru -> Rd by fixed-point iteration; Rd/Ru is the source-sampling multiplier.
         model = (float(self.scale), float(self.a), float(self.b), float(self.c))
         return negpy_core.panasonic_map((int(shape[0]), int(shape[1])), (start, stop), model, float(lens.fill_scale))
+
+
+@dataclass(frozen=True)
+class LensfunWarp:
+    """Distortion and lateral CA from a Lensfun calibration.
+
+    Lensfun's Modifier also has its own automatic scale. It stays 1.0 here: the lens stage's
+    fill-scale search owns the final scale, as it does for every other embedded profile.
+    """
+
+    lens: Any = field(repr=False, compare=False, hash=False)
+    name: str
+    crop_factor: float
+    focal_length: float
+    aperture: float
+    distance: float = 1000.0
+    distortion: bool = True
+    ca: bool = True
+
+    @property
+    def has_distortion(self) -> bool:
+        return self.distortion
+
+    @property
+    def has_ca(self) -> bool:
+        return self.ca
+
+    def _modifier(self, shape: tuple[int, ...], use_distortion: bool, use_ca: bool) -> Any:
+        import lensfunpy
+
+        height, width = shape[:2]
+        modifier = lensfunpy.Modifier(self.lens, self.crop_factor, width, height)
+        flags = 0
+        if use_distortion:
+            flags |= int(lensfunpy.ModifyFlags.DISTORTION)
+        if use_ca:
+            flags |= int(lensfunpy.ModifyFlags.TCA)
+        modifier.initialize(self.focal_length, self.aperture, self.distance, scale=1.0, flags=flags)
+        return modifier
+
+    def remap(
+        self,
+        lens: LensMetadata,
+        shape: tuple[int, ...],
+        start: int,
+        stop: int,
+        channel: int,
+        corrections: LensCorrections = LensCorrections(True, True),
+    ) -> tuple[np.ndarray, np.ndarray]:
+        use_distortion = corrections.distortion and self.distortion
+        use_ca = corrections.ca and self.ca
+        height, width = shape[:2]
+        rows = stop - start
+        identity_y, identity_x = np.mgrid[start:stop, :width].astype(np.float32)
+        if not use_distortion and not use_ca:
+            return np.ascontiguousarray(identity_x), np.ascontiguousarray(identity_y)
+        try:
+            modifier = self._modifier(shape, use_distortion, use_ca)
+            if use_distortion and use_ca:
+                maps = modifier.apply_subpixel_geometry_distortion(0, start, width, rows)
+                if maps is not None:
+                    return np.ascontiguousarray(maps[..., channel, 0]), np.ascontiguousarray(maps[..., channel, 1])
+            elif use_distortion:
+                maps = modifier.apply_geometry_distortion(0, start, width, rows)
+                if maps is not None:
+                    return np.ascontiguousarray(maps[..., 0]), np.ascontiguousarray(maps[..., 1])
+            else:
+                maps = modifier.apply_subpixel_distortion(0, start, width, rows)
+                if maps is not None:
+                    return np.ascontiguousarray(maps[..., channel, 0]), np.ascontiguousarray(maps[..., channel, 1])
+        except Exception:  # a calibration the library cannot evaluate is left uncorrected
+            pass
+        return np.ascontiguousarray(identity_x), np.ascontiguousarray(identity_y)
 
 
 @dataclass(frozen=True)
