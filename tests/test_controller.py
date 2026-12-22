@@ -8414,7 +8414,7 @@ class TestLibrarySearch(unittest.TestCase):
         self.assertEqual(roll_for_id(self.controller.session.repo, roll_id)["name"], "Portra 400")
         self.controller.session.rehome_folder_paths.assert_not_called()
 
-    def test_request_rename_roll_also_renames_the_folder_when_not_active(self):
+    def test_request_rename_roll_repoints_open_frames_when_the_roll_is_not_active(self):
         self._dict_repo()
         from negpy.services.assets.rolls import recognize_folder, roll_for_id
 
@@ -8431,7 +8431,8 @@ class TestLibrarySearch(unittest.TestCase):
             self.assertTrue(os.path.isdir(new_path))
             self.assertEqual(roll_for_id(self.controller.session.repo, roll_id)["folder_path"], new_path)
             self.assertEqual(roll_for_id(self.controller.session.repo, roll_id)["name"], "roll_b")
-            self.controller.session.rehome_folder_paths.assert_not_called()
+            # A child roll or a virtual roll can hold open frames under the folder.
+            self.controller.session.rehome_folder_paths.assert_called_once_with(old_path, new_path)
 
     def test_request_rename_roll_rehomes_the_active_rolls_paths(self):
         self._dict_repo()
@@ -8558,7 +8559,7 @@ class TestLibrarySearch(unittest.TestCase):
         # Both the import and the rewalk walk the source in its normalized spelling.
         source = os.path.normpath("/scans")
         found = {source: ["/scans/roll_a"]}
-        with patch("negpy.services.assets.rolls.discover_roll_folders", side_effect=lambda p, _filters: found[p]):
+        with patch("negpy.services.assets.rolls.discover_roll_folders", side_effect=lambda p, _filters, _exports=(): found[p]):
             self.controller.import_subfolders_as_rolls("/scans")
             found[source] = ["/scans/roll_a", "/scans/roll_b"]
             new, dropped = self.controller.rediscover_rolls()

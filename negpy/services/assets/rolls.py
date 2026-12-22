@@ -19,10 +19,11 @@ import os
 import re
 import time
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Any, Callable, Collection, Dict, List, Optional, Sequence, Tuple
 
+from negpy.domain.models import ExportConfig, ExportPresetOutputMode
 from negpy.features.exposure.normalization import BOUNDS_VERSION
 from negpy.features.metadata.models import GEAR_FIELDS, PROCESS_FIELDS, SCANNING_FIELDS
 from negpy.features.process.models import FADE_CARD_FIELDS, neutral_axis_tuple, with_film_fields
@@ -209,13 +210,13 @@ def _strictly_under(path: str, sources: Sequence[str]) -> List[str]:
     return [s for s in sources if key != _folder_key(s) and _under(key, _folder_key(s))]
 
 
-def _covering(sources: Sequence[str], filters: Sequence[str], path: str, hidden: bool = True) -> List[str]:
+def _covering(sources: Sequence[str], skips: "FolderSkips", path: str, hidden: bool = True) -> List[str]:
     """The sources whose walk reaches *path*, outermost first: no folder below the source
-    matches a filter or, with *hidden*, starts with a dot. Names only, so an offline folder answers the same."""
+    is skipped or, with *hidden*, starts with a dot. Names only, so an offline folder answers the same."""
     reach = [
         s
         for s in _strictly_under(path, sources)
-        if not any((hidden and part.startswith(".")) or matches_discovery_filter(part, filters) for part in _parts_below(path, s))
+        if not any((hidden and part.startswith(".")) or skips(part) for part in _parts_below(path, s))
     ]
     return sorted(reach, key=lambda source: len(source))
 
@@ -226,7 +227,7 @@ def _sources(repo: Any) -> List[str]:
 
 def import_name(repo: Any, path: str) -> str:
     """*path* named from the parent of the outermost import source whose walk reaches it; "" when none does."""
-    covering = _covering(_sources(repo), discovery_filters(repo), path)
+    covering = _covering(_sources(repo), folder_skips(repo), path)
     return _name_from(covering[0], path) if covering else ""
 
 
@@ -240,7 +241,7 @@ def rename_auto_named_rolls(repo: Any, moved: Optional[Tuple[str, str]] = None) 
     carry the Library's collapsed folder rows with them; a name the user typed stays. *moved*
     is an (old, new) folder prefix a disk rename just applied: only rolls under it change, tested
     against their old path. Returns how many rolls it renamed."""
-    sources, filters = _sources(repo), discovery_filters(repo)
+    sources, skips = _sources(repo), folder_skips(repo)
 
     def before(path: str) -> str:
         if moved and _under(_folder_key(path), _folder_key(moved[1])):
@@ -257,10 +258,15 @@ def rename_auto_named_rolls(repo: Any, moved: Optional[Tuple[str, str]] = None) 
         if moved and not _under(_folder_key(path), _folder_key(moved[1])):
             continue
         name = entry.get("name", "")
-        if name not in _auto_names(old_sources, before(path)):
-            continue
-        covering = _covering(sources, filters, path)
+        auto = _auto_names(old_sources, before(path))
+        covering = _covering(sources, skips, path)
         target = _name_from(covering[0], path) if covering else _own_name(path)
+        if name not in auto:
+            # Rename… keeps the rows above and takes only the last part, so a NegPy prefix moves and the typed part stays.
+            prefix, _sep, typed = name.rpartition(ROLL_PATH_SEP)
+            if not prefix or prefix not in {a.rpartition(ROLL_PATH_SEP)[0] for a in auto}:
+                continue
+            target = ROLL_PATH_SEP.join(filter(None, [target.rpartition(ROLL_PATH_SEP)[0], typed]))
         if target != name:
             planned.append((roll_id, name, target))
     # A roll moves only onto a name no roll holds, so a blocked roll never shares the name it keeps.
@@ -324,6 +330,42 @@ def discovery_filters(repo: Any) -> List[str]:
     return [p for p in saved if isinstance(p, str)]
 
 
+# A carried export setting the user never changed is absent and takes ExportConfig's default.
+_STICKY_EXPORT_DEFAULTS = {"output_mode": ExportConfig.output_mode, "output_subfolder": ExportConfig.output_subfolder}
+
+
+def export_folder_names(repo: Any) -> frozenset:
+    """The folder names Subfolder of Source exports into, from the carried export settings and
+    every export preset; casefolded. A nested subfolder counts by its first folder."""
+    sticky = repo.get_global_setting("last_export_config", default=None)
+    presets = repo.get_global_setting("export_presets", default=None)
+    configs = [({**_STICKY_EXPORT_DEFAULTS, **sticky} if isinstance(sticky, dict) else _STICKY_EXPORT_DEFAULTS)]
+    configs += [p for p in presets if isinstance(p, dict)] if isinstance(presets, list) else []
+    names = set()
+    for conf in configs:
+        subfolder = conf.get("output_subfolder")
+        if conf.get("output_mode") == ExportPresetOutputMode.SUBFOLDER_OF_SOURCE and isinstance(subfolder, str):
+            first = os.path.normpath(subfolder.strip()).replace("\\", "/").split("/")[0] if subfolder.strip() else ""
+            if first not in ("", ".", ".."):
+                names.add(first.casefold())
+    return frozenset(names)
+
+
+@dataclass(frozen=True)
+class FolderSkips:
+    """The folder names discovery skips with their subfolders: the Discovery Filters, and the export folders by whole name."""
+
+    filters: Tuple[str, ...]
+    exports: frozenset = frozenset()
+
+    def __call__(self, name: str) -> bool:
+        return name.casefold() in self.exports or matches_discovery_filter(name, self.filters)
+
+
+def folder_skips(repo: Any) -> FolderSkips:
+    return FolderSkips(tuple(discovery_filters(repo)), export_folder_names(repo))
+
+
 def set_discovery_filters(repo: Any, filters: List[str]) -> None:
     repo.save_global_setting(DISCOVERY_FILTERS_KEY, [f.strip() for f in filters if f.strip()])
 
@@ -334,14 +376,15 @@ def matches_discovery_filter(name: str, filters: Sequence[str]) -> bool:
     return any(fnmatchcase(name, f.casefold()) if "*" in f else f.casefold() in name for f in filters)
 
 
-def discover_roll_folders(parent_path: str, filters: Sequence[str]) -> List[str]:
+def discover_roll_folders(parent_path: str, filters: Sequence[str], exports: Collection[str] = ()) -> List[str]:
     """Every folder at or under *parent_path* that holds images directly, roll folders' subfolders
-    included. Hidden folders and folders matching *filters* (export output) are skipped with their subfolders."""
+    included. Hidden folders, folders matching *filters* and export folders are skipped with their subfolders."""
+    skips = FolderSkips(tuple(filters), frozenset(name.casefold() for name in exports))
     found = []
     for dirpath, dirnames, _filenames in os.walk(os.path.normpath(parent_path)):
         if folder_counts(dirpath)[0]:
             found.append(dirpath)
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not matches_discovery_filter(d, filters))
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not skips(d))
     return found
 
 
@@ -354,7 +397,8 @@ def import_subfolders_as_rolls(repo: Any, parent_path: str, *, skip_dismissed: b
     *skip_dismissed* leaves out folders whose roll was deleted.
     """
     parent_path = os.path.normpath(parent_path)
-    paths = discover_roll_folders(parent_path, discovery_filters(repo))
+    skips = folder_skips(repo)
+    paths = discover_roll_folders(parent_path, skips.filters, skips.exports)
     if not paths:
         return []
     sources = import_sources(repo)
@@ -375,7 +419,7 @@ def prune_filtered_rolls(repo: Any) -> int:
     """Hide folder rolls under an import source that no source's walk reaches past a discovery
     filter; returns how many it hid. A source's own roll stays. A hidden roll keeps its settings,
     locks and forks, and a walk that finds its folder again shows it."""
-    filters = discovery_filters(repo)
+    skips = folder_skips(repo)
     sources = _sources(repo)
     source_keys = {_folder_key(s) for s in sources}
     store = _read(repo)
@@ -387,7 +431,7 @@ def prune_filtered_rolls(repo: Any) -> int:
         if _folder_key(path) in source_keys or not _strictly_under(path, sources):
             continue
         # A roll in a hidden folder was opened on purpose; only a filter hides it.
-        if not _covering(sources, filters, path, hidden=False):
+        if not _covering(sources, skips, path, hidden=False):
             dropped.append(roll_id)
     for roll_id in dropped:
         store[roll_id] = {**store[roll_id], FILTERED: True}

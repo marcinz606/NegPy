@@ -246,3 +246,65 @@ def test_a_source_moved_onto_another_source_is_kept_once(tmp_path):
     rolls.rehome_paths(repo, lambda p: new if p == old else p)
 
     assert rolls.import_sources(repo) == [new]
+
+
+def test_a_renamed_roll_moves_with_its_prefix_and_keeps_its_typed_part(tmp_path):
+    neg = _library(tmp_path)
+    repo = _repo()
+    import_subfolders_as_rolls(repo, str(neg / "2026" / "2026-11"))
+    wedding = folder_roll_id_for_path(repo, str(neg / "2026" / "2026-11" / "2026-11-04" / "Emily01"))
+    rolls.rename_roll(repo, wedding, "2026-11/2026-11-04/Wedding")
+
+    import_subfolders_as_rolls(repo, str(neg / "2026"))
+
+    assert roll_for_id(repo, wedding)["name"] == "2026/2026-11/2026-11-04/Wedding"
+
+
+def test_a_disk_rename_moves_a_renamed_child_rolls_prefix(tmp_path):
+    neg = _library(tmp_path)
+    repo = _repo()
+    import_subfolders_as_rolls(repo, str(neg / "2026"))
+    wedding = folder_roll_id_for_path(repo, str(neg / "2026" / "2026-11" / "2026-11-04" / "Emily01"))
+    rolls.rename_roll(repo, wedding, "2026/2026-11/2026-11-04/Wedding")
+
+    _rename_on_disk(repo, str(neg / "2026" / "2026-11"), str(neg / "2026" / "November"))
+
+    assert roll_for_id(repo, wedding)["name"] == "2026/November/2026-11-04/Wedding"
+
+
+def test_refresh_skips_the_folders_negpy_exports_into(tmp_path):
+    scans = tmp_path / "scans"
+    for folder in ("R1", "R1/TIFF", "R1/web", "R1/web/small", "R1/TIFF scans", "R1/print"):
+        _roll_dir(scans / folder)
+    repo = _repo()
+    repo.save_global_setting("last_export_config", {"output_mode": "subfolder_of_source", "output_subfolder": "TIFF"})
+    repo.save_global_setting(
+        "export_presets",
+        [
+            {"name": "Web", "output_mode": "subfolder_of_source", "output_subfolder": "web/small"},
+            {"name": "Print", "output_mode": "same_as_source", "output_subfolder": "print"},
+        ],
+    )
+
+    import_subfolders_as_rolls(repo, str(scans))
+
+    assert sorted(entry["name"] for entry in saved_rolls(repo).values()) == ["scans/R1", "scans/R1/TIFF scans", "scans/R1/print"]
+
+
+def test_an_untouched_carried_export_setting_skips_the_default_subfolder(tmp_path):
+    repo = _repo()
+    repo.save_global_setting("last_export_config", {"export_fmt": "JPEG"})
+
+    assert rolls.export_folder_names(repo) == frozenset({"export"})
+
+
+def test_prune_hides_a_roll_made_from_an_export_folder(tmp_path):
+    repo = _repo()
+    _roll_dir(tmp_path / "scans" / "R1")
+    import_subfolders_as_rolls(repo, str(tmp_path / "scans"))
+    exported = recognize_folder(repo, str(tmp_path / "scans" / "R1" / "TIFF"))
+    repo.save_global_setting("last_export_config", {"output_mode": "subfolder_of_source", "output_subfolder": "TIFF"})
+
+    assert prune_filtered_rolls(repo) == 1
+
+    assert saved_rolls(repo)[exported].get(FILTERED)
