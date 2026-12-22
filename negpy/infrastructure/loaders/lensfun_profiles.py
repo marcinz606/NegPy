@@ -1,6 +1,6 @@
 """Camera RAW lens profiles from the Lensfun database.
 
-The camera's own embedded correction comes first (Sony ARW/ARQ, DNG, Panasonic RW2).
+The camera's own embedded correction comes first (Sony ARW, DNG, Panasonic RW2).
 This is the fallback for a camera RAW that carries no such data: match the camera and
 lens named in EXIF, then let Lensfun's calibration supply distortion and lateral CA.
 """

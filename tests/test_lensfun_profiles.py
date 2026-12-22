@@ -3,27 +3,27 @@
 import shutil
 
 import numpy as np
+import piexif
+from PIL import Image
 
 from negpy.features.lens.logic import apply_lens
 from negpy.features.lens.models import LensCorrections, LensMetadata
 from negpy.features.lens.warps import LensfunWarp, SonyWarp
+from negpy.infrastructure.loaders import lens_metadata
 from negpy.infrastructure.loaders.lens_metadata import read_lens_metadata
-from negpy.services.capture.pixel_shift_dng import RawColor, write_linear_dng
-
-_BASE = dict(
-    black=(512.0, 512.0, 512.0),
-    white=16383,
-    color_matrix=(0.82, -0.2976, -0.0719, -0.4296, 1.2053, 0.2532, -0.0429, 0.1282, 0.5774),
-    as_shot_neutral=(0.4, 1.0, 0.6),
-    exposure_time=(1, 160),
-    f_number=(80, 10),
-    iso=50,
-)
 
 
-def _camera_dng(path, *, make, model, lens_model, focal, lens=None):
-    color = RawColor(make=make, model=model, lens_model=lens_model, focal_length=(focal, 1), lens=lens, **_BASE)
-    write_linear_dng(np.full((64, 96, 3), 2000, np.uint16), color, str(path), 4)
+def _camera_dng(path, *, make, model, lens_model, focal):
+    # A camera-raw extension with enough EXIF for Lensfun to match. The lens data is
+    # deliberately absent, so the fallback is what supplies it.
+    exif = {
+        "0th": {piexif.ImageIFD.Make: make.encode(), piexif.ImageIFD.Model: model.encode()},
+        "Exif": {piexif.ExifIFD.LensModel: lens_model.encode(), piexif.ExifIFD.FocalLength: (focal, 1)},
+        "GPS": {},
+        "1st": {},
+        "Interop": {},
+    }
+    Image.fromarray(np.zeros((64, 96, 3), dtype=np.uint8)).save(path, format="TIFF", exif=piexif.dump(exif))
     return str(path)
 
 
@@ -51,9 +51,10 @@ def test_camera_and_fuzzy_lens_names_still_match(tmp_path):
     assert lens.warps[0].focal_length == 105.0
 
 
-def test_embedded_correction_is_preferred_over_lensfun(tmp_path):
+def test_embedded_correction_is_preferred_over_lensfun(tmp_path, monkeypatch):
     embedded = LensMetadata(
-        "Sony ARW", (SonyWarp(distortion=(0.0, 0.0, 3.0, 6.0, 12.0, 19.0, 27.0, 36.0, 47.0, 58.0, 70.0, 84.0, 98.0, 112.0, 128.0, 144.0)),)
+        "DNG WarpRectilinear",
+        (SonyWarp(distortion=(0.0, 0.0, 3.0, 6.0, 12.0, 19.0, 27.0, 36.0, 47.0, 58.0, 70.0, 84.0, 98.0, 112.0, 128.0, 144.0)),),
     )
     path = _camera_dng(
         tmp_path / "embedded.dng",
@@ -61,8 +62,8 @@ def test_embedded_correction_is_preferred_over_lensfun(tmp_path):
         model="ILCE-1",
         lens_model="FE 90mm F2.8 Macro G OSS",
         focal=90,
-        lens=embedded,
     )
+    monkeypatch.setattr(lens_metadata, "_read_cached", lambda *_args, **_kwargs: embedded)
     lens = read_lens_metadata(path)
     assert lens.source == "DNG WarpRectilinear"
 
