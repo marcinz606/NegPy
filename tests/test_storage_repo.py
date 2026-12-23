@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 from dataclasses import replace
 
 import numpy as np
@@ -13,6 +14,26 @@ def _repo(tmp_path):
     repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
     repo.initialize()
     return repo
+
+
+def test_close_releases_a_connection_another_thread_opened(tmp_path):
+    repo = _repo(tmp_path)
+    errors: list[BaseException] = []
+
+    def save() -> None:
+        try:
+            repo.save_global_settings({"from_worker": 1})
+        except BaseException as error:  # noqa: BLE001
+            errors.append(error)
+
+    worker = threading.Thread(target=save)
+    worker.start()
+    worker.join(5)
+    assert errors == []
+
+    repo.close()
+    repo.save_global_settings({"after_close": 2})
+    assert repo.get_global_setting("after_close") == 2
 
 
 def test_save_global_settings_batch_round_trip(tmp_path):

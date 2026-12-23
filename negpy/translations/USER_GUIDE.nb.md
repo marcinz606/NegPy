@@ -2,15 +2,15 @@
 
 NegPy gjør skanninger av filmnegativer og dias til ferdige bilder. Originalfilene dine endres aldri. NegPy lagrer redigeringene dine i en lokal database. Velg språk under Innstillinger → Grensesnitt → Språk, og start NegPy på nytt. Systemstandard følger systemspråket og bruker engelsk når NegPy ikke har det språket. Når et panel mangler oversettelse, viser NegPy den engelske teksten.
 
-<!-- panel:library src:97062c46 -->
+<!-- panel:library src:2347a1c1 -->
 ### Bibliotek
 
 Fanen **Bibliotek** (`Ctrl+L`) viser **rullene** dine. En rull er en navngitt gruppe bilder, vanligvis én film: en **mapperull** eller en **virtuell rull**. Importen husker mappen. NegPy flytter, gir nytt navn til eller sletter aldri filene dine.
 
 *   **+**: **Importer mappe som rull…** gjør en mappe til én rull og åpner den. **Importer undermapper som ruller…** gjør hver undermappe med bilder til en rull. Mapper du slipper på Biblioteket, importeres også.
 *   **Dobbeltklikk** en rull (eller trykk Enter) for å åpne den.
-*   **⋮** eller høyreklikk en rull: **Åpne**, **Last ut alle…** (den åpne rullen), **Rullanalyse**, **Gi nytt navn…**, **Finn mappe…**, **Fjern manglende bilder…**, **Lagre i mapperull**, **Gjenopprett fjernede bilder…**, **Tilbakestill rull…** (med bildene i den) og **Slett…**. Gjenopprett fjernede bilder henter tilbake bilder som Fjern fra rull tok ut. Slett beholder filene og de delte redigeringene deres og glemmer resten. Oppdater legger ikke til en slettet mapperull igjen.
-*   **Filtrer ruller…** og **Sorter** hjelper deg å finne en rull. **⋮ → Oppdater** finner nye undermapper og teller bildene på nytt. **⋮ → Søkefiltre…** viser mappenavn som hoppes over (først `export`). Et filter skjuler en rull det hopper over, og innstillingene beholdes.
+*   **⋮** eller høyreklikk en rull: **Åpne**, **Last ut alle…** (den åpne rullen), **Rullanalyse**, **Gi nytt navn…**, **Finn mappe…**, **Fjern manglende bilder…**, **Lagre i mapperull**, **Gjenopprett fjernede bilder…**, **Tilbakestill rull…** (med bildene i den) og **Slett…**. Gjenopprett fjernede bilder angrer Fjern fra rull. Slett beholder filene og de delte redigeringene deres og glemmer resten. Oppdater legger ikke til en slettet mapperull igjen.
+*   **Filtrer ruller…** og **Sorter** hjelper deg å finne en rull. **⋮ → Oppdater** finner nye undermapper og teller bildene på nytt. **⋮ → Søkefiltre…** viser mappenavn som hoppes over (først `export`). Oppdater hopper over eksportundermappen din. Et filter skjuler en rull det hopper over, og innstillingene beholdes.
 
 En rull der mappen eller bildene er flyttet utenfor NegPy, viser **mappen mangler** eller **filer mangler**. **Finn mappe…** finner den nye mappen. Et mappenavn som samsvarer med utstyret ditt ("penf" for "Pen F"), åpner Rullinnstillinger ferdig utfylt.
 
@@ -250,7 +250,7 @@ På en lith-kopi virker bare Selen og Gull. På en cyanotypi virker ingen toner.
 
 **Delt toning** (alle kopier): **Skyggestyrke** og **Høylysstyrke** legger farge til skyggene og høylysene. **Skyggetone** og **Høylystone** velger fargen, og vises når styrken er over 0.
 
-<!-- panel:retouch src:85e58a6a -->
+<!-- panel:retouch src:fb1b923b -->
 ### 7.1 Retusj: støv, hår, riper
 
 Fjerner støv, hår og riper. Hver reparasjon bygges opp fra den rene filmen rundt den.
@@ -258,12 +258,12 @@ Fjerner støv, hår og riper. Hver reparasjon bygges opp fra den rene filmen run
 *   **Overlegg**: **Merket** viser hva støvfjerningen fant, **IR** skanningens infrarøde kanal.
 *   **Optisk fjerning** (også på linjen i fanen Etterarbeid): finner støv og hår selv. **Flekkterskel** og **Hårterskel**: lavere finner flere, men kan fjerne ekte detaljer; 1 er av. **Størrelse**: det største støvet som fjernes. For å beskytte et område høyredrar du over det eller høyreklikker et merke; pekerknappen hopper over høyreklikkmenyen.
 *   **IR-fjerning** (skanninger med en infrarød kanal, også på linjen i fanen Etterarbeid): finner støv i infrarødt, der bildet ikke vises. **IR-terskel**: lavere finner flere. S/H og Kodachrome hoppes over: bildet vises også i infrarødt. Kanalen kommer fra TIFF- og DNG-skanninger med fire kanaler eller en `_IR.tif`-fil ved siden av skanningen.
-*   **Lege**: klikk på et merke for å reparere det. Et klikk reparerer alltid. Mal over et område for å reparere bare merker som skiller seg ut, så mal romslig.
+*   **Lege**: klikk på et merke, eller mal over et hår eller en ripe, for å reparere det. NegPy bygger området under penselen opp på nytt fra lignende film i nærheten, med korn. Hold penselen nær feilen.
 *   **Ripe**: klikk punkter langs en ripe eller et hår, og trykk så Enter.
 *   **Linje**: klikk én gang på en lang, rett ripe, så finner og reparerer NegPy hele linjen. **Linjefølsomhet**: lavere finner svakere linjer.
 *   **Penselstørrelse**: også `Alt`+rulling på bildet.
 *   **Klon**: kopierer film fra et annet område over en feil som Lege ikke kan rette. Det første klikket (eller `Alt`-klikk) velger kilden; mal så. **Angi kilde** velger en ny. **Tilpass tone** henter lysheten og fargen rundt feilen. **Styrke** angir hvor mye den dekker, **Mykning** hvor myk kanten er.
-*   **Angre siste** og **Fjern alle** fjerner manuelle reparasjoner; høyreklikk en på bildet for å slette den.
+*   **Angre siste** og **Fjern alle** fjerner manuelle reparasjoner. Med et retusjverktøy på peker du på en og trykker `Delete` eller `Backspace`, eller høyreklikker den, for å slette den.
 
 <!-- panel:finish src:0e98fdde -->
 ### 7.2 Etterbehandling: vignett, negativholder, kant
@@ -274,13 +274,13 @@ Hvordan kopien presenteres. De andre glidebryterne for hver effekt vises når de
 *   **Filet negativholder**: **Bredde** tegner en grov svart ramme rundt bildet, slik en negativholder i mørkerommet som er filt bredere, gjør. **Ruhet**, **Lysspredning** (en grå glød utenfor rammen) og **Hjørner** former den.
 *   **Kant**: **Bredde** legger et passepartout rundt kopien. **Vekt nederst** gjør den nedre kanten bredere, som på et passepartout til innramming. **Farge**: **Papirhvitt** tilpasser seg papiret, **Egendefinert** bruker en farge du velger.
 
-<!-- panel:presets src:32c2813a -->
+<!-- panel:presets src:eafbc437 -->
 ### Forhåndsinnstillinger
 
 Lagrede innstillinger du kan bruke på andre bilder.
 
-*   **Bruk** (eller dobbeltklikk en forhåndsinnstilling): bruker den valgte forhåndsinnstillingen på dette bildet, de valgte bildene eller hele rullen.
-*   **Lagre…**: velg hvilke av de gjeldende innstillingene som skal beholdes som en ny forhåndsinnstilling. En forhåndsinnstilling kan inneholde innstillingene for Beskjæring og Optikk med flatfeltprofilen, men aldri beskjæringen, rotasjonen eller speilvendingen av ett bilde.
+*   **Bruk** (eller dobbeltklikk en forhåndsinnstilling): bruker den valgte forhåndsinnstillingen på dette bildet, de valgte bildene eller hele rullen. Uten et åpent bilde setter den bare innstillingene som følger med til neste fil du åpner.
+*   **Lagre…**: velg hvilke av de gjeldende innstillingene som skal beholdes som en ny forhåndsinnstilling. En forhåndsinnstilling kan inneholde innstillingene for Beskjæring og Optikk med flatfeltprofilen, men aldri beskjæringen, rotasjonen eller speilvendingen av ett bilde. Uten et åpent bilde beholder den innstillingene som følger med til neste fil du åpner.
 *   **Penn** og **Papirkurv**: rediger eller slett den valgte forhåndsinnstillingen.
 
 <!-- panel:work_prints src:6d4f4720 -->
@@ -298,13 +298,13 @@ En **arbeidskopi** er en versjon av dette bildet som du beholder under et navn, 
 
 Hver endring du har gjort, den nyeste øverst (de siste 100). **Nå** markerer den gjeldende tilstanden; etter en angring vises senere trinn som **Angret** til neste redigering. Klikk et trinn for å gå tilbake til det. **⋮** eller høyreklikk → **Eksporter denne versjonen…** eksporterer en tidligere tilstand. **Sammenlign med dette trinnet** åpner **Før / etter** med det trinnet til venstre, på den gjeldende beskjæringen din. Trykk `\` for å lukke den.
 
-<!-- panel:film src:60044f56 -->
+<!-- panel:film src:8a784cae -->
 ### 10.1 Oppsett
 
 Hva filmen er, og hvordan du skannet den. Disse valgene bestemmer hvilke kort og kontroller som vises.
 
 *   **Farge / S/H / Dias**: fargenegativ (C-41), en svart-hvitt-kopi, eller dias (E-6 og lignende). S/H kopierer ethvert negativ i svart-hvitt. For et fargenegativ gir kortet Filtrering da et kontrastfilter.
-*   **Positiv** (bare Dias): for en fil som allerede er et positiv, for eksempel en skannet kopi eller en eksport fra en annen app. NegPy hopper da over invertering og lysmåling. Et dias som ikke er en kamera-RAW, for eksempel en TIFF, JPEG, JXL, en skanner-DNG eller en skanning fra Pakon, Noritsu, Coolscan eller Flextight, starter som Positiv. Slå det av for å gi en falmet skanning diasets tonekurve.
+*   **Positiv** (bare Dias): for en fil som allerede er et positiv, for eksempel en skannet kopi eller en eksport fra en annen app. NegPy hopper da over invertering og lysmåling. Et dias som ikke er en kamera-RAW, for eksempel en TIFF, JPEG, JXL, en skanner-DNG eller en skanning fra Pakon, Noritsu, Coolscan eller Flextight, starter som Positiv. En HDR-sammenslåing eller sammensying av slike filer starter også som Positiv. For en falmet skanning bruker du kortet Fargegjenoppretting.
 *   **S/H-dias** (bare Dias): viser diaset i svart-hvitt, for svart-hvitt reversalfilm som Scala. Et fargedias får da filteret.
 *   **Koding** (positiv TIFF): hvordan verdiene koder lys. **Auto** leser filens ICC-profil, og ellers lineær over 8 bit og sRGB ved 8 bit. **Lineær** er lineære utdata fra en skanner, for eksempel Nikon Scan med fargestyring av. **2.2** er gamma 2,2 i Adobe RGB-primærfarger. Velg Lineær eller 2.2 for å passe skannerprogramvaren.
 *   **Kamera / Filmskanner**: hva du skannet med. NegPy leser det fra hver fil (en kamera-RAW er et kamera) til du velger noe. Valget ditt gjelder for hvert bilde og angir skanneren i fanen Skann.
@@ -459,12 +459,12 @@ Hvordan filmen ble fremkalt.
 *   **Tid** og **Temperatur (°C)**: tid som `9:30` eller i minutter.
 *   **Tøm**: tømmer prosessfeltene.
 
-<!-- panel:metadata_scanning src:eab4bcdf -->
+<!-- panel:metadata_scanning src:cd8a45a5 -->
 ### Skanning
 
 *   **Lagret oppsett**: et skanneoppsett fra Mitt utstyr.
 *   **Skanning**: hvordan du skannet, eller notater.
-*   **Rull / Bilde**: rullnavnet og bildenummeret. Filnavn kan bruke dem (`{{ roll }}`, `{{ frame }}`).
+*   **Rull / Bilde**: rullnavnet og bildenummeret. Filnavn kan bruke dem (`{{ roll }}`, `{{ frame }}`). En skanning med kamera eller filmskanner kan fylle dem ut. Når de er tomme, gir en fil med et navn som `Roll001_Frame012` rullen `Roll001` og bilde 12. Har filnavnet en annen form, bruker `{{ roll }}` navnet på rullen i biblioteket.
 *   **Sekvens…**: nummererer de valgte bildene, eller hele rullen, i filmrekkefølge. Angi start, trinn og retning; **Hopp over forkastede bilder** utelater forkastede.
 *   **Tøm**: tømmer oppsettet og notatet.
 
@@ -553,27 +553,30 @@ Fanen **Prøve** viser på skjermen hvordan bildet vil se ut når det skrives ut
 
 *   **Skanner**: **Filmskanner** for en egen filmskanner (kortene Enhet, Film og kvalitet og Innramming), eller **Kamera** for et kamera på et reprostativ (kortene Kamera og Forhåndsinnstilling).
 
-<!-- panel:scan_device src:a615f77c -->
+<!-- panel:scan_device src:2f27ee47 -->
 ### Enhet
 
 *   **Motor**: **SANE** (Linux og macOS), **Nikon Coolscan (nkscan)** eller **pyOpticfilm (Plustek)**. Kontrollene følger det skanneren rapporterer.
 *   **Enhet**: skanneren; pilene oppdaterer listen. Utmatingsmenyen har **Mat ut nå** og, på en stripemater, **Mat ut når ferdig**, som returnerer stripen etter en satsvis kjøring.
 *   **Feilsøkingslogg** (Coolscan): skriver `nkscan.log` i NegPy-mappen. For en feilrapport angir du **Trace**, gjentar problemet og legger ved filen.
+*   **Skanneknapp** (Plustek 8100 V2): starter en skanning med knappen på skanneren. En knapp som holdes inne, gjentar ikke skanningen.
 
 NegPy holder macOS og Windows våkne mens den skanner. På Linux slår du av automatisk hvilemodus før en lang rull.
 
 **Plustek**: OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 og 7600i v2 virker; for andre modeller kan du prøve SANE. På Windows setter du først opp USB-driveren ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: trenger ikke SANE. På Linux krever USB en udev-regel for leverandøren `04b0`.
 
-<!-- panel:scan_quality src:8a8dc1c2 -->
+<!-- panel:scan_quality src:97c47475 -->
 ### Film og kvalitet
 
 *   **Film**: fargenegativ, S/H-negativ, dias eller Kodachrome. Den styrer bildeoppdaging, lysmåling, og om infrarødt tilbys.
 *   **Filmformat**: bildelengden (135, 66, 645 og andre). **Auto** virker der holderen bestemmer den.
 *   **Oppløsning** og **Bitdybde**: skanningens dpi og bit per kanal.
 *   **Skannemodus** (Plustek): **Flerpassering** tar gjennomsnittet av flere skanninger for mindre støy; **Adaptiv multieksponering** kombinerer en kort og en lang eksponering for større omfang, med den lange eksponeringen angitt ut fra hvert bilde; **Fast multieksponering** bruker skannerens ene lange eksponering på hvert bilde, slik SilverFast gjør (8200i SE, 8100 V2 og 8300i SE). 7600i v2 og 8200i tilbyr adaptiv multieksponering, men ikke flerpassering.
-*   **Prøver** (Coolscan): leser hver linje flere ganger, for mindre støy i skyggene. Tregere.
+*   **Prøver** (Coolscan, Dimage Scan Dual IV): leser hver linje flere ganger, for mindre støy i skyggene. Tregere.
+*   **Kvalitetsprofil** (Plustek 8100 V2): velg en profil for fart, mindre støy eller flere detaljer i tett film. Hver profil setter skannemodus, passeringer, prøver og autoeksponering. En endring på en kontroll gir en egendefinert profil.
 *   **Infrarød**: **IR** skanner en infrarød kanal, for støvfjerning på kortet Retusj. **ICE** (Coolscan) fjerner i stedet støvet i skanneren. En skanner uten ICE viser én **IR**-bryter. Ikke for S/H eller Kodachrome.
 *   **Superfin** (Coolscan): skanner én linje per passering. Tregere.
+*   **Grain Dissolver** (DiMAGE Scan Elite 5400): flytter skannerens diffusor inn i lysbanen, for mykere korn og jevnere lys. Tregere. Forhåndsvisninger skannes uten den.
 *   **Autofokus**, **Autoeksponering** og **Eksponering**: fokus og eksponering på skanneren, før skanningen.
 *   **Analog forsterkning** (Coolscan): mer eller mindre skannereksponering enn den målte, i blendertrinn. Pilen åpner **Rød**, **Grønn** og **Blå**, én per kanal.
 

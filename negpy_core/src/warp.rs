@@ -6,10 +6,12 @@
 use multiversion::multiversion;
 use rayon::prelude::*;
 
-/// An HxWxC float32 image.
+/// An HxWxC float32 image, or the rows of one that a warp reads.
 #[derive(Clone, Copy)]
 pub struct Image<'a> {
     pub data: &'a [f32],
+    /// The image row `data` starts at.
+    pub first: usize,
     pub h: usize,
     pub w: usize,
     pub cn: usize,
@@ -81,7 +83,7 @@ fn linear<const CN: usize>(src: &Image, border: Border, x: i32, y: i32, out: &mu
     let row = src.w * cn;
     let s = src.data;
     if (ix as u32) < src.w as u32 - 1 && (iy as u32) < src.h as u32 - 1 {
-        let a = iy as usize * row + ix as usize * cn;
+        let a = (iy as usize - src.first) * row + ix as usize * cn;
         let (p, q) = (&s[a..][..2 * cn], &s[a + row..][..2 * cn]);
         for (k, o) in out[..cn].iter_mut().enumerate() {
             *o = p[k] * w0 + p[cn + k] * w1 + q[k] * w2 + q[cn + k] * w3;
@@ -96,7 +98,7 @@ fn linear<const CN: usize>(src: &Image, border: Border, x: i32, y: i32, out: &mu
     let (x0, x1) = (edge(ix, src.w, border), edge(ix + 1, src.w, border));
     let (y0, y1) = (edge(iy, src.h, border), edge(iy + 1, src.h, border));
     let at = |yy: Option<usize>, xx: Option<usize>, k: usize| match (yy, xx) {
-        (Some(yy), Some(xx)) => s[yy * row + xx * cn + k],
+        (Some(yy), Some(xx)) => s[(yy - src.first) * row + xx * cn + k],
         _ => 0.0,
     };
     for (k, o) in out[..cn].iter_mut().enumerate() {
@@ -105,7 +107,8 @@ fn linear<const CN: usize>(src: &Image, border: Border, x: i32, y: i32, out: &mu
 }
 
 /// The bicubic pixel at fixed-point source coordinates (x, y): rows of four summed, then added
-/// row by row; at the border every term is added in turn, as OpenCV does.
+/// row by row; at the border every term is added in turn, as OpenCV does. Only the channels that
+/// fit `out` are sampled.
 #[inline(always)]
 fn cubic<const CN: usize>(
     src: &Image,
@@ -123,9 +126,9 @@ fn cubic<const CN: usize>(
     if (sx as u32) < (src.w as u32).saturating_sub(3)
         && (sy as u32) < (src.h as u32).saturating_sub(3)
     {
-        let a = sy as usize * row + sx as usize * cn;
-        let p: [&[f32]; 4] = std::array::from_fn(|i| &s[a + i * row..][..4 * cn]);
-        for (k, o) in out[..cn].iter_mut().enumerate() {
+        let a = (sy as usize - src.first) * row + sx as usize * cn;
+        let p: [&[f32]; 4] = std::array::from_fn(|i| &s[a + i * row..][..3 * cn + out.len()]);
+        for (k, o) in out.iter_mut().enumerate() {
             let r = |i: usize| {
                 let (p, w) = (p[i], &w[i * 4..][..4]);
                 p[k] * w[0] + p[cn + k] * w[1] + p[2 * cn + k] * w[2] + p[3 * cn + k] * w[3]
@@ -140,18 +143,18 @@ fn cubic<const CN: usize>(
     }
     let (wi, hi) = (src.w as i32, src.h as i32);
     if border == Border::Constant && (sx >= wi || sx + 4 <= 0 || sy >= hi || sy + 4 <= 0) {
-        out[..cn].fill(0.0);
+        out.fill(0.0);
         return;
     }
     let xs: [Option<usize>; 4] = std::array::from_fn(|i| edge(sx + i as i32, src.w, border));
     let ys: [Option<usize>; 4] = std::array::from_fn(|i| edge(sy + i as i32, src.h, border));
-    for (k, o) in out[..cn].iter_mut().enumerate() {
+    for (k, o) in out.iter_mut().enumerate() {
         let mut sum = 0.0f32;
         for (i, yy) in ys.iter().enumerate() {
             let Some(yy) = yy else { continue };
             for (j, xx) in xs.iter().enumerate() {
                 if let Some(xx) = xx {
-                    sum += s[yy * row + xx * cn + k] * w[i * 4 + j];
+                    sum += s[(yy - src.first) * row + xx * cn + k] * w[i * 4 + j];
                 }
             }
         }
@@ -165,7 +168,8 @@ fn nearest<const CN: usize>(src: &Image, border: Border, x: i32, y: i32, out: &m
     let cn = if CN == 0 { src.cn } else { CN };
     let (ix, iy) = (x >> BITS, y >> BITS);
     if (ix as u32) < src.w as u32 && (iy as u32) < src.h as u32 {
-        out[..cn].copy_from_slice(&src.data[(iy as usize * src.w + ix as usize) * cn..][..cn]);
+        let at = ((iy as usize - src.first) * src.w + ix as usize) * cn;
+        out[..cn].copy_from_slice(&src.data[at..][..cn]);
         return;
     }
     match (
@@ -173,7 +177,7 @@ fn nearest<const CN: usize>(src: &Image, border: Border, x: i32, y: i32, out: &m
         edge(y >> BITS, src.h, border),
     ) {
         (Some(xx), Some(yy)) => {
-            out[..cn].copy_from_slice(&src.data[(yy * src.w + xx) * cn..][..cn]);
+            out[..cn].copy_from_slice(&src.data[((yy - src.first) * src.w + xx) * cn..][..cn]);
         }
         _ => out[..cn].fill(0.0),
     }
@@ -282,6 +286,79 @@ fn remap_coords(
         *x = round_i32(((a * scale) as f64).clamp(-far, far)) << shift;
         *y = round_i32(((b * scale) as f64).clamp(-far, far)) << shift;
     }
+}
+
+/// The maps of `remap_lens`: one for all three channels, or one for each.
+pub enum Maps<'a> {
+    One((&'a [f32], &'a [f32])),
+    Each([(&'a [f32], &'a [f32]); 3]),
+}
+
+/// The rows of an `h`-row image that bicubic reads at the map values `my` take, edges
+/// replicated.
+pub fn cubic_rows(my: &[&[f32]], h: usize) -> std::ops::Range<usize> {
+    let (lo, hi) = my
+        .par_iter()
+        .flat_map(|m| m.par_chunks(1 << 14))
+        .map(|m| {
+            m.iter()
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
+                    // NaN reaches neither comparison: it reads everything, below.
+                    if v.is_nan() {
+                        (f32::NEG_INFINITY, f32::INFINITY)
+                    } else {
+                        (lo.min(v), hi.max(v))
+                    }
+                })
+        })
+        .reduce(
+            || (f32::INFINITY, f32::NEG_INFINITY),
+            |a, b| (a.0.min(b.0), a.1.max(b.1)),
+        );
+    let last = h as f64 - 1.0;
+    // One row more than the kernel's own -1..=2, for the rounding to 1/32 px.
+    let lo = (lo as f64 - 2.0).floor().clamp(0.0, last) as usize;
+    let hi = (hi as f64 + 3.0).ceil().clamp(0.0, last) as usize;
+    lo..hi.max(lo) + 1
+}
+
+/// `np.maximum(remap(src, ..., Cubic, Replicate), 0)` of an RGB image: with a map for each
+/// channel, the three planes' remaps, interleaved.
+pub fn remap_lens(src: &Image, maps: &Maps, dw: usize, out: &mut [f32]) {
+    assert_eq!(src.cn, 3);
+    let tab = cubic_table();
+    let scale = ((1 << BITS) as f32, 0);
+    out.par_chunks_mut(dw * 3).enumerate().for_each_init(
+        || (vec![0i32; dw], vec![0i32; dw]),
+        |(xs, ys), (y, row)| {
+            let pixels = row.as_chunks_mut::<3>().0;
+            match maps {
+                Maps::One(map) => {
+                    let (mx, my) = map;
+                    remap_coords(&mx[y * dw..][..dw], &my[y * dw..][..dw], scale, xs, ys);
+                    for ((o, &x), &y) in pixels.iter_mut().zip(&*xs).zip(&*ys) {
+                        cubic::<3>(src, Border::Replicate, tab, x, y, o);
+                    }
+                }
+                Maps::Each(each) => {
+                    for (c, (mx, my)) in each.iter().enumerate() {
+                        remap_coords(&mx[y * dw..][..dw], &my[y * dw..][..dw], scale, xs, ys);
+                        // Channel c of the image is channel 0 of the data from c on.
+                        let plane = Image {
+                            data: &src.data[c..],
+                            ..*src
+                        };
+                        for ((o, &x), &y) in pixels.iter_mut().zip(&*xs).zip(&*ys) {
+                            cubic::<3>(&plane, Border::Replicate, tab, x, y, &mut o[c..=c]);
+                        }
+                    }
+                }
+            }
+            for v in row {
+                *v = if v.is_nan() || *v > 0.0 { *v } else { 0.0 };
+            }
+        },
+    );
 }
 
 /// The radial lens correction of a same-size image (`apply_radial_distortion`): the remap
@@ -629,12 +706,33 @@ mod tests {
             .collect()
     }
 
+    /// Every row the bicubic reads at a map value is in `cubic_rows`, and few others.
+    #[test]
+    fn cubic_rows_hold_what_the_kernel_reads() {
+        let h = 50;
+        for i in -320..=1920 {
+            // Steps of 1/64 px, so half of them round to the 1/32 px grid, some of those up.
+            let v = i as f32 / 64.0 + 7.0;
+            let (mut x, mut y) = ([0], [0]);
+            remap_coords(&[0.0], &[v], ((1 << BITS) as f32, 0), &mut x, &mut y);
+            let top = (y[0] >> BITS) - 1;
+            let rows = cubic_rows(&[&[v]], h);
+            for row in top..top + 4 {
+                let row = edge(row, h, Border::Replicate).unwrap();
+                assert!(rows.contains(&row), "{v} reads {row}, not in {rows:?}");
+            }
+            assert!(rows.len() <= 7);
+        }
+        assert_eq!(cubic_rows(&[&[3.0, f32::NAN]], h), 0..h);
+    }
+
     #[test]
     fn barrel_fold_reads_the_border() {
         let (h, w) = (20, 30);
         let src = vec![1.0f32; h * w];
         let img = Image {
             data: &src,
+            first: 0,
             h,
             w,
             cn: 1,
@@ -660,6 +758,7 @@ mod tests {
         let data = ramp(9, 13, 3);
         let src = Image {
             data: &data,
+            first: 0,
             h: 9,
             w: 13,
             cn: 3,
@@ -691,6 +790,7 @@ mod tests {
         let data = vec![0.0, 1.0, 2.0, 3.0];
         let src = Image {
             data: &data,
+            first: 0,
             h: 1,
             w: 4,
             cn: 1,

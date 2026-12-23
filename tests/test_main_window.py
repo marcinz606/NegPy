@@ -34,7 +34,7 @@ class TestCanvasBufferRouting(unittest.TestCase):
         from unittest.mock import MagicMock
 
         return SimpleNamespace(
-            state=SimpleNamespace(gpu_enabled=gpu_enabled, gpu_viewport_failed=""),
+            state=SimpleNamespace(gpu_enabled=gpu_enabled, gpu_viewport_failed="", current_file_hash="photo"),
             gpu_widget=MagicMock(),
             overlay=MagicMock(),
             _raise_floating_widgets=MagicMock(),
@@ -42,6 +42,7 @@ class TestCanvasBufferRouting(unittest.TestCase):
             zoom_changed=MagicMock(),
             zoom_level=1.0,
             _last_buffer=None,
+            _bitmap_photo=None,
         )
 
     def test_gpu_path_does_not_read_back(self):

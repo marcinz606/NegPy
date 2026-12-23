@@ -24,6 +24,7 @@ class TestWorkPrintStore(unittest.TestCase):
         self.repo.initialize()
 
     def tearDown(self):
+        self.repo.close()
         self._tmp.cleanup()
 
     def test_round_trip(self):
@@ -104,6 +105,7 @@ class TestWorkPrintController(unittest.TestCase):
         self.session.state.config = _variant(1.4)
 
     def tearDown(self):
+        self.repo.close()
         self._tmp.cleanup()
 
     def test_saving_names_the_next_work_print(self):
@@ -156,6 +158,7 @@ class TestWorkPrintRenameCollision(unittest.TestCase):
         self.repo.save_work_print("h", "b", _variant(1.5))
 
     def tearDown(self):
+        self.repo.close()
         self._tmp.cleanup()
 
     def test_rename_onto_an_existing_name_keeps_both_unless_replace_is_confirmed(self):
@@ -178,6 +181,7 @@ class TestWorkPrintApplyMetadata(unittest.TestCase):
         self.session.state.current_file_hash = "h"
 
     def tearDown(self):
+        self.repo.close()
         self._tmp.cleanup()
 
     def test_default_is_off(self):
