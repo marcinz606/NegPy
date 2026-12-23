@@ -274,13 +274,13 @@ Hvordan kopien presenteres. De andre glidebryterne for hver effekt vises når de
 *   **Filet negativholder**: **Bredde** tegner en grov svart ramme rundt bildet, slik en negativholder i mørkerommet som er filt bredere, gjør. **Ruhet**, **Lysspredning** (en grå glød utenfor rammen) og **Hjørner** former den.
 *   **Kant**: **Bredde** legger et passepartout rundt kopien. **Vekt nederst** gjør den nedre kanten bredere, som på et passepartout til innramming. **Farge**: **Papirhvitt** tilpasser seg papiret, **Egendefinert** bruker en farge du velger.
 
-<!-- panel:presets src:32c2813a -->
+<!-- panel:presets src:eafbc437 -->
 ### Forhåndsinnstillinger
 
 Lagrede innstillinger du kan bruke på andre bilder.
 
-*   **Bruk** (eller dobbeltklikk en forhåndsinnstilling): bruker den valgte forhåndsinnstillingen på dette bildet, de valgte bildene eller hele rullen.
-*   **Lagre…**: velg hvilke av de gjeldende innstillingene som skal beholdes som en ny forhåndsinnstilling. En forhåndsinnstilling kan inneholde innstillingene for Beskjæring og Optikk med flatfeltprofilen, men aldri beskjæringen, rotasjonen eller speilvendingen av ett bilde.
+*   **Bruk** (eller dobbeltklikk en forhåndsinnstilling): bruker den valgte forhåndsinnstillingen på dette bildet, de valgte bildene eller hele rullen. Uten et åpent bilde setter den bare innstillingene som følger med til neste fil du åpner.
+*   **Lagre…**: velg hvilke av de gjeldende innstillingene som skal beholdes som en ny forhåndsinnstilling. En forhåndsinnstilling kan inneholde innstillingene for Beskjæring og Optikk med flatfeltprofilen, men aldri beskjæringen, rotasjonen eller speilvendingen av ett bilde. Uten et åpent bilde beholder den innstillingene som følger med til neste fil du åpner.
 *   **Penn** og **Papirkurv**: rediger eller slett den valgte forhåndsinnstillingen.
 
 <!-- panel:work_prints src:6d4f4720 -->

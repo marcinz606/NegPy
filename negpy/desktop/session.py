@@ -12,7 +12,13 @@ from typing import Any, Callable, Collection, Dict, Iterable, Iterator, List, Op
 import numpy as np
 from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, Qt, pyqtSignal
 
-from negpy.desktop.settings_catalog import BW_UNUSED_LAB_FIELDS, GLOBAL_TIER_SECTIONS, ROLL_CARD_LABELS, apply_selected_fields
+from negpy.desktop.settings_catalog import (
+    BW_UNUSED_LAB_FIELDS,
+    GLOBAL_TIER_SECTIONS,
+    ROLL_CARD_LABELS,
+    apply_selected_fields,
+    selected_flat_dict,
+)
 from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN
 from negpy.services.capture.presets import PresetStore
 from negpy.desktop.sticky import (
@@ -1926,6 +1932,48 @@ class DesktopSessionManager(QObject):
             self.settings_saved.emit()
             self.frames_edited_offscreen.emit(changed_hashes)
         return count
+
+    def carried_rows(self) -> list:
+        """The catalog rows a fresh frame takes from the carried settings. Description fields
+        carry on their own key, which only the Description… dialog writes; a film scanner
+        setup carries no camera-only rows."""
+        if not self.state.sticky_settings_enabled:
+            return []
+        rows = [r for r in load_sticky_rows(self.repo) if "description_fields" not in r.fields]
+        if self.film_scanner_file(""):
+            rows = [r for r in rows if not _CAMERA_ONLY_FIELDS.intersection(r.fields)]
+        return rows
+
+    def apply_preset_to_carried(self, source: WorkspaceConfig, rows) -> int:
+        """With no frame open, overlay a preset's carried rows onto the carried settings.
+        The persist keeps some stored values (see _persist_sticky_settings), so the count is
+        read back from what the next file gets. Returns the number of rows that took."""
+        if self.state.current_file_hash:
+            self.settings_synced.emit(tr("A frame opened, so the preset did not apply. Apply it again."))
+            return 0
+        carried = {r.id for r in self.carried_rows()}
+        rows = list({r.id: r for r in rows if r.id in carried}.values())
+        if not rows:
+            return 0
+        self.update_config(apply_selected_fields(source, self.state.config, rows), persist=True, render=False)
+        self.state.config = self._empty_session_config()
+        took = [r for r in rows if selected_flat_dict(self.state.config, [r]) == selected_flat_dict(source, [r])]
+        kept = len(rows) - len(took)
+        if not took:
+            msg = tr("The preset changed nothing. {kept} {kept_noun} kept the carried value.", kept=kept, kept_noun=plural(kept, "setting"))
+        elif kept:
+            msg = tr(
+                "Preset applied: {n} {noun} for the next file you open. {kept} {kept_noun} kept the carried value.",
+                n=len(took),
+                noun=plural(len(took), "setting"),
+                kept=kept,
+                kept_noun=plural(kept, "setting"),
+            )
+        else:
+            msg = tr("Preset applied: {n} {noun} for the next file you open", n=len(took), noun=plural(len(took), "setting"))
+        self.settings_synced.emit(msg)
+        self.state_changed.emit()
+        return len(took)
 
     @_records_batch(mark("Apply Settings"))
     def apply_preset_fields(
