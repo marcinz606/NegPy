@@ -18,14 +18,17 @@ use super::{GS, MS, RS, RingTile, Sample, TW};
 // Every function here is `#[target_feature(enable = "neon")]`. NEON is part of the AArch64
 // baseline, so the callers in `super` may call them (`unsafe` only for that reason).
 
-/// NEON output store for 8 RGB pixels into `Sample` (`[u16; 3]` or unit `[f32; 3]`).
-pub(super) trait NeonStore: Sample {
+/// Pixels per block of `homo_row` and `combine_row`.
+pub(super) const BLOCK: usize = 8;
+
+/// Output store for 8 RGB pixels into `Sample` (`[u16; 3]` or unit `[f32; 3]`).
+pub(super) trait Store: Sample {
     /// # Safety
     /// `dst` must be valid for writing 8 `Self` elements.
     unsafe fn store_8(dst: *mut Self, r: uint16x8_t, g: uint16x8_t, b: uint16x8_t);
 }
 
-impl NeonStore for [u16; 3] {
+impl Store for [u16; 3] {
     #[inline]
     #[target_feature(enable = "neon")]
     unsafe fn store_8(dst: *mut Self, r: uint16x8_t, g: uint16x8_t, b: uint16x8_t) {
@@ -33,7 +36,7 @@ impl NeonStore for [u16; 3] {
     }
 }
 
-impl NeonStore for [f32; 3] {
+impl Store for [f32; 3] {
     /// `(v as f32 as f64 * (1.0 / 65535.0)) as f32`, matching `convert::uint16_to_float32` to the bit.
     #[inline]
     #[target_feature(enable = "neon")]
@@ -522,7 +525,7 @@ pub(super) fn homo_row(
 /// 0): the direction with the larger 3x3 homogeneity sum, or `(rgb0 + rgb1) >> 1` per channel on
 /// a tie. Sums are at most 36, so they stay in u8.
 #[target_feature(enable = "neon")]
-pub(super) fn combine_row<P: NeonStore>(
+pub(super) fn combine_row<P: Store>(
     rgb: &[u16],
     rgb_slot: usize,
     homo: &[u8],

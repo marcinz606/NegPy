@@ -331,7 +331,7 @@ fn ahd_from_cells_f32<'py>(
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("AHD_HAS_SIMD", ahd::HAS_SIMD)?;
+    m.add("AHD_HAS_SIMD", ahd::has_simd())?;
     m.add_function(wrap_pyfunction!(libraw_rgb_cam, m)?)?;
     m.add_function(wrap_pyfunction!(ahd_from_sensor, m)?)?;
     m.add_function(wrap_pyfunction!(ahd_from_sensor_f32, m)?)?;

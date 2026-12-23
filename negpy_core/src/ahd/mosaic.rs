@@ -38,7 +38,8 @@ pub fn gains(mut multipliers: [f32; 4], maximum: u32) -> [f32; 4] {
 /// `(above_black, scaled)`.
 ///
 /// On AArch64 `fcvtzs` saturates in hardware; elsewhere adding `2^23` in float32 avoids the
-/// saturating `as i32` cast that keeps LLVM from vectorizing x86 loops.
+/// saturating `as i32` cast that keeps LLVM from vectorizing x86 loops, and a product past an int
+/// gives 0, as it does in LibRaw there (`to_int`).
 #[inline(always)]
 #[allow(clippy::manual_clamp)] // max/min drop NaN to 0 without clamp's NaN branch
 pub(super) fn scale_one(v: u16, black: u16, gain: f32) -> (u16, u16) {
@@ -46,7 +47,11 @@ pub(super) fn scale_one(v: u16, black: u16, gain: f32) -> (u16, u16) {
     #[cfg(target_arch = "aarch64")]
     let scaled = (d as f32 * gain).min(65535.0) as i32 as u16;
     #[cfg(not(target_arch = "aarch64"))]
-    let scaled = ((d as f32 * gain).max(0.0).min(65535.0).trunc() + 8_388_608.0).to_bits() as u16;
+    let scaled = {
+        let v = d as f32 * gain;
+        let v = if v < 2_147_483_648.0 { v } else { 0.0 };
+        (v.max(0.0).min(65535.0).trunc() + 8_388_608.0).to_bits() as u16
+    };
     (d, scaled)
 }
 
@@ -380,14 +385,12 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::manual_clamp)]
-    fn x86_float_trunc_matches_saturating_cast() {
-        for g in [0.17f32, 1.0, 2.3456, 15.9999, 65535.0] {
+    fn scaling_truncates_and_clips_like_libraw() {
+        // The last gains push values past an int, where processors differ.
+        for g in [0.17f32, 1.0, 2.3456, 15.9999, 65535.0, 4e5, f32::MAX] {
             for d in (0u16..=65535).step_by(13) {
-                let want = (d as f32 * g).min(65535.0) as i32 as u16;
-                let got =
-                    ((d as f32 * g).max(0.0).min(65535.0).trunc() + 8_388_608.0).to_bits() as u16;
-                assert_eq!(got, want, "d={d} g={g}");
+                let want = super::super::clip(super::super::to_int(d as f32 * g)) as u16;
+                assert_eq!(scale_one(d, 0, g).1, want, "d={d} g={g}");
             }
         }
     }

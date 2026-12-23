@@ -23,8 +23,9 @@
 //!   plane stays in L1D cache on both performance and efficiency cores and no full-frame
 //!   intermediate mosaic is allocated.
 //!
-//! On AArch64, `neon` does the rows in blocks of 8 or 16 pixels, and the scalar code what is too
-//! narrow for a block. `neon_matches_scalar` checks that both give the same values.
+//! Where `has_simd`, `neon` (AArch64) or `avx2` (x86-64) does the rows in blocks of 8 or 16
+//! pixels, and the scalar code what is too narrow for a block. `simd_matches_scalar` checks that
+//! both give the same values.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -32,13 +33,29 @@ use std::ops::Range;
 
 use rayon::prelude::*;
 
+#[cfg(target_arch = "x86_64")]
+mod avx2;
 pub mod mosaic;
 #[cfg(target_arch = "aarch64")]
 mod neon;
 pub mod setup;
 
-/// True where `neon` runs. The scalar code alone is slower per core than LibRaw's.
-pub const HAS_SIMD: bool = cfg!(target_arch = "aarch64");
+#[cfg(target_arch = "x86_64")]
+use avx2 as simd;
+#[cfg(target_arch = "aarch64")]
+use neon as simd;
+
+/// True where `neon` or `avx2` runs. The scalar code alone is slower per core than LibRaw's.
+pub fn has_simd() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        is_x86_feature_detected!("avx2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        cfg!(target_arch = "aarch64")
+    }
+}
 
 /// Output pixel format of an AHD or half-size decode (`[u16; 3]` or unit `[f32; 3]`).
 pub trait Sample: Copy + Send + Sync + sealed::Sealed {}
@@ -46,8 +63,10 @@ pub trait Sample: Copy + Send + Sync + sealed::Sealed {}
 mod sealed {
     pub trait Sealed: Copy + Send + Sync {
         fn from_rgb(rgb: [u16; 3]) -> Self;
-        #[cfg(target_arch = "aarch64")]
-        fn combine_neon(
+        /// # Safety
+        /// Needs `has_simd()`.
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        unsafe fn combine_simd(
             rgb: &[u16],
             rgb_slot: usize,
             homo: &[u8],
@@ -64,9 +83,9 @@ impl sealed::Sealed for [u16; 3] {
     fn from_rgb(rgb: [u16; 3]) -> Self {
         rgb
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     #[inline(always)]
-    fn combine_neon(
+    unsafe fn combine_simd(
         rgb: &[u16],
         rgb_slot: usize,
         homo: &[u8],
@@ -75,8 +94,7 @@ impl sealed::Sealed for [u16; 3] {
         tclimit: usize,
         out: &mut [Self],
     ) -> usize {
-        // SAFETY: NEON is always present on AArch64.
-        unsafe { neon::combine_row(rgb, rgb_slot, homo, homo_rows, tc, tclimit, out) }
+        unsafe { simd::combine_row(rgb, rgb_slot, homo, homo_rows, tc, tclimit, out) }
     }
 }
 impl Sample for [u16; 3] {}
@@ -88,9 +106,9 @@ impl sealed::Sealed for [f32; 3] {
         const INV: f64 = 1.0 / 65535.0;
         rgb.map(|v| (v as f32 as f64 * INV) as f32)
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     #[inline(always)]
-    fn combine_neon(
+    unsafe fn combine_simd(
         rgb: &[u16],
         rgb_slot: usize,
         homo: &[u8],
@@ -99,8 +117,7 @@ impl sealed::Sealed for [f32; 3] {
         tclimit: usize,
         out: &mut [Self],
     ) -> usize {
-        // SAFETY: NEON is always present on AArch64.
-        unsafe { neon::combine_row(rgb, rgb_slot, homo, homo_rows, tc, tclimit, out) }
+        unsafe { simd::combine_row(rgb, rgb_slot, homo, homo_rows, tc, tclimit, out) }
     }
 }
 impl Sample for [f32; 3] {}
@@ -166,6 +183,22 @@ fn madd(a: f32, b: f32, c: f32) -> f32 {
     }
 }
 
+/// C's `(int)v` as LibRaw's compilers do it. Past an int, x86 gives INT_MIN, which CLIP turns
+/// into 0, where AArch64 and Rust's `as` saturate.
+#[inline(always)]
+fn to_int(v: f32) -> i32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::{_mm_cvttss_si32, _mm_set_ss};
+        // SAFETY: SSE is part of x86-64.
+        unsafe { _mm_cvttss_si32(_mm_set_ss(v)) }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        v as i32
+    }
+}
+
 /// LibRaw's CLIP: clamp to 0..65535.
 #[inline(always)]
 fn clip(x: i32) -> i32 {
@@ -188,18 +221,18 @@ fn cielab(rgb: [u16; 3], cbrt: &[f32], xyz_cam: &[[f32; 4]; 3]) -> [i16; 3] {
             xyz[k] = madd(xyz_cam[k][c], v, xyz[k]);
         }
     }
-    let x = cbrt[clip(xyz[0] as i32) as usize];
-    let y = cbrt[clip(xyz[1] as i32) as usize];
-    let z = cbrt[clip(xyz[2] as i32) as usize];
+    let x = cbrt[clip(to_int(xyz[0])) as usize];
+    let y = cbrt[clip(to_int(xyz[1])) as usize];
+    let z = cbrt[clip(to_int(xyz[2])) as usize];
     [
-        (64.0 * madd(116.0, y, -16.0)) as i32 as i16,
-        (32000.0 * (x - y)) as i32 as i16,
-        (12800.0 * (y - z)) as i32 as i16,
+        to_int(64.0 * madd(116.0, y, -16.0)) as i16,
+        to_int(32000.0 * (x - y)) as i16,
+        to_int(12800.0 * (y - z)) as i16,
     ]
 }
 
 /// Per-thread L1D circular buffers: 8 rows of scaled mosaic (`mr & 7`) and 4 rows each of
-/// `green`, `rgb`, `lab` and `homo` (`tr & 3`), with tail padding for full-vector NEON loads.
+/// `green`, `rgb`, `lab` and `homo` (`tr & 3`), with tail padding for full-vector loads.
 struct RingTile {
     mos: [u16; 8 * MS + 32],
     green: [u16; 4 * GS + 32],
@@ -348,8 +381,12 @@ struct Ctx<'a, S: MosaicSource> {
     filters: u32,
     cbrt: &'a [f32; 0x10000],
     xyz_cam: &'a [[f32; 4]; 3],
-    /// Use the NEON code (AArch64 only); false runs everything in scalar code.
-    #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+    /// Use `neon` or `avx2`; false runs everything in scalar code. Set only where `has_simd()`,
+    /// which is what makes the calls into them sound.
+    #[cfg_attr(
+        not(any(target_arch = "aarch64", target_arch = "x86_64")),
+        allow(dead_code)
+    )]
     simd: bool,
 }
 
@@ -396,7 +433,7 @@ impl<S: MosaicSource> Ctx<'_, S> {
         let gs_slot = (tr & 3) * GS;
         let first = self.fc(g_row, left) & 1;
         let mut tc = first;
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
         if self.simd {
             let m_rows = [
                 ((g_row - 2) & 7) * MS,
@@ -405,14 +442,14 @@ impl<S: MosaicSource> Ctx<'_, S> {
                 ((g_row + 1) & 7) * MS,
                 ((g_row + 2) & 7) * MS,
             ];
-            // SAFETY: NEON is always present on AArch64.
-            tc = unsafe { neon::green_row(&t.mos, m_rows, first, tclimit, gs_slot, &mut t.green) };
+            // SAFETY: `self.simd` is set only where `has_simd()`.
+            tc = unsafe { simd::green_row(&t.mos, m_rows, first, tclimit, gs_slot, &mut t.green) };
             if tc > first {
                 let last = tclimit.min(TW - 1) - 15;
                 let last = last - (last - first) % 2;
                 if last + 16 > tc {
                     tc = unsafe {
-                        neon::green_row(&t.mos, m_rows, last, tclimit, gs_slot, &mut t.green)
+                        simd::green_row(&t.mos, m_rows, last, tclimit, gs_slot, &mut t.green)
                     };
                 }
             }
@@ -435,7 +472,7 @@ impl<S: MosaicSource> Ctx<'_, S> {
         let out_slot = (rb_tr & 3) * RS;
         #[allow(unused_mut)]
         let mut start = 1usize;
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
         if self.simd {
             let m_rows = [
                 ((rb_r - 1) & 7) * MS,
@@ -448,11 +485,11 @@ impl<S: MosaicSource> Ctx<'_, S> {
                 ((rb_tr + 1) & 3) * GS,
             ];
             let mut run = |c: usize| {
-                // SAFETY: NEON is always present on AArch64.
+                // SAFETY: `self.simd` is set only where `has_simd()`.
                 unsafe {
                     if self.fc(rb_r, left + c) == 1 {
                         let f = self.fc(rb_r, left + c + 1);
-                        neon::rb_row::<0>(
+                        simd::rb_row::<0>(
                             f,
                             c,
                             tclimit,
@@ -465,7 +502,7 @@ impl<S: MosaicSource> Ctx<'_, S> {
                         )
                     } else {
                         let f = self.fc(rb_r, left + c);
-                        neon::rb_row::<1>(
+                        simd::rb_row::<1>(
                             f,
                             c,
                             tclimit,
@@ -539,23 +576,23 @@ impl<S: MosaicSource> Ctx<'_, S> {
         let homo_slot = (h_tr & 3) * GS;
         #[allow(unused_mut)]
         let mut start = 2usize;
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
         if self.simd {
             let lab_rows = [
                 ((h_tr - 1) & 3) * RS,
                 (h_tr & 3) * RS,
                 ((h_tr + 1) & 3) * RS,
             ];
-            // SAFETY: NEON is always present on AArch64.
-            start = unsafe { neon::homo_row(&t.lab, lab_rows, homo_slot, &mut t.homo, 2, tclimit) };
+            // SAFETY: `self.simd` is set only where `has_simd()`.
+            start = unsafe { simd::homo_row(&t.lab, lab_rows, homo_slot, &mut t.homo, 2, tclimit) };
             if start > 2 && start < tclimit {
                 start = unsafe {
-                    neon::homo_row(
+                    simd::homo_row(
                         &t.lab,
                         lab_rows,
                         homo_slot,
                         &mut t.homo,
-                        tclimit - 8,
+                        tclimit - simd::BLOCK,
                         tclimit,
                     )
                 };
@@ -610,32 +647,21 @@ impl<S: MosaicSource> Ctx<'_, S> {
         let rgb_slot = (c_tr & 3) * RS;
         #[allow(unused_mut)]
         let mut start = 3usize;
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
         if self.simd {
             let homo_rows = [
                 ((c_tr - 1) & 3) * GS,
                 (c_tr & 3) * GS,
                 ((c_tr + 1) & 3) * GS,
             ];
-            start = P::combine_neon(
-                &t.rgb,
-                rgb_slot,
-                &t.homo,
-                homo_rows,
-                3,
-                tclimit,
-                &mut row_out[left..],
-            );
+            let mut run = |c: usize| {
+                let out = &mut row_out[left..];
+                // SAFETY: `self.simd` is set only where `has_simd()`.
+                unsafe { P::combine_simd(&t.rgb, rgb_slot, &t.homo, homo_rows, c, tclimit, out) }
+            };
+            start = run(3);
             if start > 3 && start < tclimit {
-                start = P::combine_neon(
-                    &t.rgb,
-                    rgb_slot,
-                    &t.homo,
-                    homo_rows,
-                    tclimit - 8,
-                    tclimit,
-                    &mut row_out[left..],
-                );
+                start = run(tclimit - simd::BLOCK);
             }
         }
         for tc in start..tclimit {
@@ -685,7 +711,7 @@ pub fn demosaic(
         width,
         height,
     };
-    run(src, pattern, rgb_cam, out, true);
+    run(src, pattern, rgb_cam, out, has_simd());
 }
 
 /// Fused black-level subtraction, white-balance scaling and AHD demosaic directly from a raw
@@ -714,7 +740,7 @@ pub fn demosaic_sensor<P: Sample>(
         gains,
         reject_zero,
     };
-    run(src, pattern, rgb_cam, out, true)
+    run(src, pattern, rgb_cam, out, has_simd())
 }
 
 /// Fused 2x2 cell unpack and AHD demosaic into `out` (`[u16; 3]` or `[f32; 3]`), without
@@ -736,7 +762,7 @@ pub fn demosaic_cells<P: Sample>(
         cell_width,
         pattern,
     };
-    run(src, pattern, rgb_cam, out, true);
+    run(src, pattern, rgb_cam, out, has_simd());
 }
 
 /// LibRaw's `filters` for a 2x2 pattern once the second green counts as green, or None unless
@@ -767,6 +793,7 @@ fn run<S: MosaicSource, P: Sample>(
     let filters = cell_filters(pattern).expect("a standard Bayer pattern");
     let (w, h) = (src.width(), src.height());
     assert!(w >= MIN_SIDE && h >= MIN_SIDE && out.len() == w * h);
+    assert!(!simd || has_simd());
 
     let xyz_cam = setup::xyz_cam(rgb_cam);
     let ctx = Ctx {
@@ -897,6 +924,8 @@ mod tests {
 
     /// A camera matrix of typical size.
     const RGB_CAM: [[f32; 3]; 3] = [[1.8, -0.7, -0.1], [-0.2, 1.6, -0.4], [0.0, -0.6, 1.6]];
+    /// One that sends X and Y to opposite ends, so that Lab differences pass a signed short.
+    const WILD_CAM: [[f32; 3]; 3] = [[20.0, -20.0, 0.0], [-10.0, 10.0, 0.0], [0.0, 0.0, 1.0]];
 
     #[test]
     fn cell_patterns() {
@@ -930,7 +959,13 @@ mod tests {
             .collect()
     }
 
-    fn demosaiced(mosaic: &[u16], w: usize, pattern: [[u8; 2]; 2], simd: bool) -> Vec<[u16; 3]> {
+    fn demosaiced(
+        mosaic: &[u16],
+        w: usize,
+        pattern: [[u8; 2]; 2],
+        rgb_cam: &[[f32; 3]; 3],
+        simd: bool,
+    ) -> Vec<[u16; 3]> {
         let height = mosaic.len() / w;
         let mut out = vec![[0; 3]; mosaic.len()];
         let src = SliceSource {
@@ -938,7 +973,7 @@ mod tests {
             width: w,
             height,
         };
-        super::run(src, pattern, &RGB_CAM, &mut out, simd);
+        super::run(src, pattern, rgb_cam, &mut out, simd);
         out
     }
 
@@ -953,7 +988,7 @@ mod tests {
                 .num_threads(threads)
                 .build()
                 .unwrap();
-            pool.install(|| demosaiced(&mosaic, w, LAYOUTS[2], true))
+            pool.install(|| demosaiced(&mosaic, w, LAYOUTS[2], &RGB_CAM, has_simd()))
         };
         let one = run(1);
         for _ in 0..3 {
@@ -961,21 +996,32 @@ mod tests {
         }
     }
 
-    /// The NEON code against the scalar code, which other architectures run: all four layouts,
-    /// and widths and heights that leave every remainder after the blocks, strips and bands.
-    #[cfg(target_arch = "aarch64")]
+    /// The NEON or AVX2 code against the scalar code: all four layouts, and widths and heights
+    /// that leave every remainder after the blocks, strips and bands.
     #[test]
-    fn neon_matches_scalar() {
+    fn simd_matches_scalar() {
+        if !has_simd() {
+            // CI is where the AVX2 code meets a real x86 processor, so it must not skip this.
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "this CI runner lacks AVX2"
+            );
+            return;
+        }
         for pattern in LAYOUTS {
             for w in (MIN_SIDE..52)
                 .chain(TW - 4..TW + 24)
                 .chain([STEP_W * 2 + 11])
             {
-                for noise in [true, false] {
+                for (noise, cam) in [(true, &RGB_CAM), (false, &RGB_CAM), (true, &WILD_CAM)] {
+                    if cam == &WILD_CAM && w > 52 {
+                        continue;
+                    }
                     let h = MIN_SIDE + w % 37 + if w % 3 == 0 { BH + 10 } else { 0 };
                     let mosaic = input(w, h, noise);
-                    let [a, b] = [true, false].map(|simd| demosaiced(&mosaic, w, pattern, simd));
-                    assert!(a == b, "{pattern:?} {w}x{h} noise {noise}");
+                    let [a, b] =
+                        [true, false].map(|simd| demosaiced(&mosaic, w, pattern, cam, simd));
+                    assert!(a == b, "{pattern:?} {w}x{h} noise {noise} {cam:?}");
                 }
             }
         }
