@@ -449,7 +449,7 @@ class ScanSidebar(QWidget):
         framing.addWidget(self.exposure_lock_status)
         self._set_exposure_lock_visible(False)
 
-        # Prescan + crop (Plustek SE): low-DPI full window → interactive crop → scan_window.
+        # Prescan + crop (Plustek): low-DPI full window → interactive crop → scan_window.
         self.prescan_btn = labeled_action("fa5s.eye", tr("Prescan…"), tr("Scan a low-DPI preview and set the crop for the next scan"))
         self.prescan_clear_btn = labeled_action("fa5s.times", tr("Clear"), tr("Scan the full window instead of a crop"))
         self.prescan_widget = self._row_widget(field_row(tr("Crop"), self.prescan_btn, self.prescan_clear_btn))
@@ -1196,6 +1196,7 @@ class ScanSidebar(QWidget):
             self.controller,
             device,
             initial_window=self._settings.scan_window,
+            film_type=self._film_type(),
             parent=self,
             repo=self.controller.session.repo,
         )
@@ -1469,6 +1470,7 @@ class ScanSidebar(QWidget):
             self.status_strip.set_message(tr('Roll name must be a single safe name (not "." or "..", and no path separators).'))
             return
         as_roll = self.output.as_roll()
+        roll_name = self.output.roll_name() or ""
 
         from negpy.desktop.workers.scan_worker import BatchRequest, ScanRequest
         from negpy.infrastructure.scanners.params import ScanParams
@@ -1542,6 +1544,7 @@ class ScanSidebar(QWidget):
                         frame_offsets=self._settings.frame_offsets,
                         eject_when_done=self._settings.eject_after_batch,
                         as_roll=as_roll,
+                        roll_name=roll_name,
                     )
                 )
             else:
@@ -1553,6 +1556,7 @@ class ScanSidebar(QWidget):
                         filename_pattern=pattern,
                         output_format=fmt,
                         as_roll=as_roll,
+                        roll_name=roll_name,
                     )
                 )
         except RuntimeError as e:
@@ -1561,6 +1565,9 @@ class ScanSidebar(QWidget):
 
     @pyqtSlot(float, str)
     def _on_scan_progress(self, progress: float, phase_name: str = "Scanning") -> None:
+        # A Prescan or a roll preview reports in its own dialog, and the panel never sees it end.
+        if not self._scanning:
+            return
         phase_name = tr(phase_name)
         if phase_name in self._INDETERMINATE_SCAN_PHASES:
             self.status_strip.set_progress_indeterminate(f"{phase_name}…")

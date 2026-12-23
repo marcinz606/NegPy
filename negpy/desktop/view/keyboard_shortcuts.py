@@ -42,16 +42,6 @@ def _toggle_if_live(button) -> None:
         button.toggle()
 
 
-def _context_undo(controller) -> None:
-    """Undo the active retouch tool's last stroke, else the last edit."""
-    if controller.session.state.active_tool == ToolMode.CLONE:
-        controller.undo_last_clone()
-    elif controller.session.state.active_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.SCRATCH_LINE):
-        controller.undo_last_retouch()
-    else:
-        controller.session.undo()
-
-
 def _fire_tab_header(right, action: str) -> None:
     """The tab in front answers for its own cards; a tab that owns no settings has no
     header and nothing happens."""
@@ -301,7 +291,8 @@ class SpacePanKeyFilter(QObject):
             self._set_space_down(False)
 
     def eventFilter(self, watched, event) -> bool:
-        if self._replay_guard:
+        # A missing guard means the collector is tearing this filter down.
+        if getattr(self, "_replay_guard", True):
             return False
 
         event_type = event.type()
@@ -400,6 +391,9 @@ class KeyHold(QObject):
             callback()
 
     def eventFilter(self, watched, event) -> bool:
+        # The collector clears attributes before Qt destroys the filter, which still sees WindowDeactivate.
+        if not hasattr(self, "window"):
+            return False
         event_type = event.type()
         if event_type in (QEvent.Type.ApplicationDeactivate, QEvent.Type.WindowDeactivate):
             # The release lands in another window, or nowhere.
@@ -447,6 +441,9 @@ class KeyRepeat(QObject):
         self._count = 0
 
     def eventFilter(self, watched, event) -> bool:
+        # The collector clears attributes before Qt destroys the filter, which still sees WindowDeactivate.
+        if not hasattr(self, "window"):
+            return False
         event_type = event.type()
         if event_type in (QEvent.Type.ApplicationDeactivate, QEvent.Type.WindowDeactivate):
             # The release lands in another window, or nowhere.
@@ -731,7 +728,7 @@ class ShortcutManager:
             "open_preferences": lambda: _open_preferences(self.window, controller),
             "save_work_print": self.window.right_panel.history_panel.save_work_print,
             "apply_work_print_metadata": lambda: self.window.right_panel.history_panel.apply_metadata_btn.click(),
-            "undo": lambda: _context_undo(controller),
+            "undo": controller.session.undo,
             "redo": controller.session.redo,
             "show_shortcuts": lambda: _show_shortcuts(self.window),
             "show_tour": self.window.show_tutorial,

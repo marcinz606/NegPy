@@ -9,7 +9,14 @@ from conftest import FakeController, FakeRepo
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.desktop.view.widgets import command_palette
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
-from negpy.desktop.view.widgets.command_palette import SYNONYMS, CommandPalette, build_index, make_entry, rank
+from negpy.desktop.view.widgets.command_palette import (
+    SYNONYMS,
+    CommandPalette,
+    FindField,
+    build_index,
+    make_entry,
+    rank,
+)
 from negpy.desktop.view.widgets.sliders import CompactSlider
 
 
@@ -258,3 +265,13 @@ def test_the_tour_sees_find_open(qapp):
     assert tutorial_steps._palette_open(window)
     palette.reject()
     assert not tutorial_steps._palette_open(window)
+
+
+def test_the_find_field_filter_lets_events_pass_while_the_collector_tears_it_down(qapp):
+    # A collected widget loses its attributes before Qt destroys the children that still
+    # send it events. An exception here would make PyQt6 abort the process.
+    field = FindField(lambda: None)
+    box = field.box
+    vars(field).clear()
+
+    assert field.eventFilter(box, QEvent(QEvent.Type.Hide)) is False

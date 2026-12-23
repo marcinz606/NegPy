@@ -22,6 +22,7 @@ from negpy.infrastructure.capture.gphoto import (
     LiveViewUnsupported,
     _pin_locale,
     _safe_value,
+    list_cameras,
 )
 
 # ---- fake libgphoto2 --------------------------------------------------------
@@ -99,6 +100,9 @@ class _Camera:
     def exit(self):
         self._fake.opened = False
 
+    def set_port_info(self, port):
+        self._fake.aimed_at.append(port)
+
     def get_summary(self):
         return "Model: FAKE-1\nSerial: x"
 
@@ -124,6 +128,8 @@ class _Camera:
     def capture(self, _kind):
         if self._fake.undrained:
             raise _Err("[-1] unspecified error")
+        if "d01b" in self._fake.props and self._fake.props["d01b"].value != "1":
+            raise _Err("[-1] Unspecified error")  # the X-T5 takes no still while magnified
         if self._fake.object_capacity is not None and self._fake.stored_objects >= self._fake.object_capacity:
             # Fujifilm behaviour (issue #658): the tether buffer holds every un-deleted shot
             # and the body refuses the next trigger outright once it is full.
@@ -191,11 +197,35 @@ class _Abilities:
         self.model, self.operations = model, operations
 
 
+class _Entry:
+    """A driver entry in libgphoto2's abilities list."""
+
+    def __init__(self, model, device_type=0, usb_vendor=0):
+        self.model, self.device_type, self.usb_vendor = model, device_type, usb_vendor
+
+
+class _Lookup(list):
+    """A libgphoto2 port or abilities list: index by position, look up by key."""
+
+    def __init__(self, items, key):
+        super().__init__(items)
+        self._key = key
+
+    def load(self):
+        pass
+
+    def lookup_path(self, path):
+        return [self._key(i) for i in self].index(path)
+
+    lookup_model = lookup_path
+
+
 class FakeGP:
     GP_WIDGET_RADIO, GP_WIDGET_MENU, GP_WIDGET_TEXT = 5, 6, 2
     GP_CAPTURE_IMAGE, GP_FILE_TYPE_NORMAL = 0, 1
     GP_EVENT_TIMEOUT, GP_EVENT_FILE_ADDED, GP_EVENT_CAPTURE_COMPLETE = 0, 2, 3
     GP_OPERATION_CAPTURE_PREVIEW, GP_OPERATION_CONFIG = 8, 16
+    GP_DEVICE_AUDIO_PLAYER = 1
     GPhoto2Error = _Err
 
     def __init__(
@@ -205,11 +235,12 @@ class FakeGP:
         init_error=None,
         cameras=(("FAKE-1", "usb:1"),),
         raw_name="capt0001.ARW",
-        magnifier="sony",  # "sony" | "canon" | None
+        magnifier="sony",  # "sony" | "canon" | "fuji" | None
         aperture_name="f-number",
         capture_target="sdram",
         driver_model="USB PTP Class Camera",
         operations=25,  # CAPTURE_IMAGE | CAPTURE_PREVIEW | CONFIG, as the generic PTP entry reports
+        entries=(),  # driver entries by model; a model with none counts as a camera
     ):
         self.driver_model = driver_model
         self.operations = operations
@@ -250,8 +281,16 @@ class FakeGP:
             self.props["focusmagnifier"] = _Widget(self, "focusmagnifier", "Off,320,240", ["Off", "1", "6.9", "13.7"])
         elif magnifier == "canon":  # ratio only; choices[0] == "1" *is* off
             self.props["eoszoom"] = _Widget(self, "eoszoom", "1", ["1", "5", "10"])
+        elif magnifier == "fuji":  # a raw property number, aimed through the focus point
+            self.driver_model = "Fuji Fujifilm X-T5"
+            self.props["d01b"] = _Widget(self, "d01b", "1", ["1", "2", "4", "5", "17"])
+            self.props["focuspoint"] = _Widget(self, "focuspoint", "0,0,4", [], kind="text")
+            self.props["focuspoints"] = _Widget(self, "focuspoints", "117 Points (9x13)", ["117 Points (9x13)", "425 Points (17x25)"])
         self.Camera = lambda: _Camera(self)
         self.Camera.autodetect = lambda: _CameraList(self._cameras)
+        self.aimed_at: list[str] = []  # the port each open was pointed at
+        self.PortInfoList = lambda: _Lookup([port for _model, port in self._cameras], key=lambda p: p)
+        self.CameraAbilitiesList = lambda: _Lookup(list(entries), key=lambda e: e.model)
 
     def unplug(self):
         self.gone = True
@@ -623,6 +662,118 @@ def test_a_canon_style_magnifier_zooms_without_aiming(caplog):
     camera.close()
 
 
+@pytest.fixture
+def xt5():
+    return FakeGP(magnifier="fuji")
+
+
+@pytest.fixture
+def xt5_cam(xt5):
+    camera = GphotoCamera(gp_module=xt5, jpeg_path="/tmp/negpy_t.jpg", settings_path="/tmp/negpy_t.json")
+    camera.open()
+    yield camera
+    camera.close()
+
+
+def test_a_fujifilm_click_selects_the_deepest_step(xt5, xt5_cam):
+    assert xt5_cam._probe_magnifier() is not None
+    assert xt5_cam._magnifier_ratios == ("2", "17")  # choices[0] == "1" is full frame
+    xt5_cam.set_focus_magnifier(True)
+    assert xt5.writes[-1] == ("d01b", "17")
+    assert xt5_cam.read_settings()["magnifier"] == {"on": True}
+    xt5_cam.set_focus_magnifier(False)
+    assert xt5.writes[-1] == ("d01b", "1")
+
+
+def test_a_raw_property_number_is_a_magnifier_only_on_its_own_vendor():
+    fake = FakeGP(magnifier="fuji")
+    fake.driver_model = "Nikon DSC D610"  # 0xD01B is another control there
+    camera = GphotoCamera(gp_module=fake)
+    camera.open()
+    assert camera._probe_magnifier() is None
+    camera.set_focus_magnifier_at(320, 240)
+    assert _settings_writes(fake) == []
+    camera.close()
+
+
+@pytest.mark.parametrize(
+    ("click", "point"),
+    [
+        ((320, 240), "0,0,4"),  # the centre point
+        ((480, 120), "4,3,4"),  # right and up are positive
+        ((128, 336), "-4,-2,4"),
+        ((639, 0), "6,4,4"),  # the grid is 13 points wide and 9 high
+    ],
+)
+def test_a_fujifilm_click_moves_the_focus_point_before_it_zooms(xt5, xt5_cam, click, point):
+    xt5_cam.set_focus_magnifier_at(*click)
+    assert xt5.writes[-2:] == [("focuspoint", point), ("d01b", "17")]
+
+
+def test_a_fujifilm_click_follows_the_grid_the_body_reports(xt5, xt5_cam):
+    xt5.props["focuspoints"].value = "425 Points (17x25)"
+    xt5_cam.set_focus_magnifier_at(480, 120)
+    assert xt5.writes[-2] == ("focuspoint", "7,5,4")
+
+
+def test_an_unreadable_focus_point_still_zooms(xt5, xt5_cam):
+    xt5.props["focuspoint"].value = ""
+    xt5_cam.set_focus_magnifier_at(480, 120)
+    assert _settings_writes(xt5) == [("d01b", "17")]
+
+
+def test_a_still_returns_a_fujifilm_magnifier_to_full_frame_first(xt5, xt5_cam, tmp_path):
+    xt5_cam.set_focus_magnifier_at(320, 240)
+    xt5_cam.capture(str(tmp_path / "frame.raw"))  # the body refuses a still while magnified
+    assert xt5.props["d01b"].value == "1"
+    assert xt5.captures == 1
+
+
+def test_the_unzoom_before_a_still_is_a_plain_write(xt5, xt5_cam, tmp_path, monkeypatch):
+    # A verified write can restart the session on a Fujifilm body, and the body cannot end its
+    # session while it is magnified.
+    xt5_cam.set_focus_magnifier_at(320, 240)
+    verified: list[str] = []
+    real = xt5_cam._set_verified
+    monkeypatch.setattr(xt5_cam, "_set_verified", lambda name, *a, **k: verified.append(name) or real(name, *a, **k))
+    xt5_cam.capture(str(tmp_path / "frame.raw"), iso="200")
+    assert "d01b" not in verified
+    assert xt5.writes.index(("d01b", "1")) < xt5.writes.index(("iso", "200"))
+
+
+def test_a_still_releases_a_zoom_left_by_an_earlier_session(xt5, xt5_cam, tmp_path):
+    xt5.props["d01b"].value = "5"
+    xt5_cam.capture(str(tmp_path / "frame.raw"))
+    assert ("d01b", "1") in xt5.writes
+
+
+def test_a_still_at_full_frame_writes_no_zoom(xt5, xt5_cam, tmp_path):
+    xt5_cam.capture(str(tmp_path / "frame.raw"))
+    assert _settings_writes(xt5) == []
+
+
+def test_stopping_live_view_releases_a_fujifilm_zoom_and_its_focus_point(xt5, tmp_path):
+    camera = GphotoCamera(gp_module=xt5, jpeg_path=str(tmp_path / "lv.jpg"), settings_path=str(tmp_path / "lv.json"))
+    camera.start()
+    camera.set_focus_magnifier_at(480, 120)
+    camera.stop()
+    assert xt5.writes[-2:] == [("d01b", "1"), ("focuspoint", "0,0,4")]
+    xt5.writes.clear()
+    camera.stop()
+    assert xt5.writes == []  # nothing is left to put back
+    camera.close()
+
+
+def test_stopping_live_view_leaves_a_self_releasing_magnifier_alone(fake, tmp_path):
+    camera = GphotoCamera(gp_module=fake, jpeg_path=str(tmp_path / "lv.jpg"), settings_path=str(tmp_path / "lv.json"))
+    camera.start()
+    camera.set_focus_magnifier_at(320, 240)
+    writes = len(fake.writes)
+    camera.stop()
+    assert len(fake.writes) == writes
+    camera.close()
+
+
 def test_reopening_for_another_body_reprobes_the_magnifier():
     fake = FakeGP(magnifier="sony")
     camera = GphotoCamera(gp_module=fake)
@@ -854,11 +1005,21 @@ class _FujiCamera(_Camera):
         self._fake.props["prioritymode"].value = "Camera"
 
 
+def _use_fuji_camera(fake: FakeGP) -> None:
+    detect = fake.Camera.autodetect
+
+    def new_camera() -> _FujiCamera:
+        return _FujiCamera(fake)
+
+    new_camera.autodetect = detect  # ty: ignore[unresolved-attribute]
+    fake.Camera = new_camera
+
+
 @pytest.fixture
 def fuji_cam(tmp_path: Path) -> Iterator[tuple[FakeGP, GphotoCamera]]:
     fake = FakeGP(driver_model="Fuji Fujifilm X-T2", magnifier=None)
     fake.props["prioritymode"] = _Widget(fake, "prioritymode", "Camera", ["Camera", "USB"])
-    fake.Camera = lambda: _FujiCamera(fake)
+    _use_fuji_camera(fake)
     camera = GphotoCamera(gp_module=fake, jpeg_path=str(tmp_path / "lv.jpg"), settings_path=str(tmp_path / "lv.json"))
     camera.open()
     fake.writes.clear()
@@ -882,7 +1043,7 @@ def test_fuji_shutter_write_leaves_native_preview(fuji_cam: tuple[FakeGP, Gphoto
     camera.set_shutter(2)
 
     assert fake.props["shutterspeed"].value == "1/10"
-    assert camera._camera is handle
+    assert camera._camera is not handle  # init on a handle that has exited can crash in libusb
     assert handle.exits == 1 and fake.init_attempts == 2
     assert not camera._native_preview_active
     _preview_once(camera, monkeypatch)
@@ -927,6 +1088,7 @@ def test_fuji_restart_failure_keeps_session_dead(fuji_cam: tuple[FakeGP, GphotoC
     fake, camera = fuji_cam
     _preview_once(camera, monkeypatch)
     fake.init_error = "[-7] disconnected"
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto._OPEN_RETRY_DELAYS_S", (0.0,))
     died: list[str] = []
     camera._on_preview_died = died.append
     monkeypatch.setattr(camera, "is_running", lambda: True)
@@ -941,6 +1103,64 @@ def test_fuji_restart_failure_keeps_session_dead(fuji_cam: tuple[FakeGP, GphotoC
     camera._stop.clear()
     camera._preview_loop()
     assert fake.previews == before
+
+
+def test_fuji_restart_retries_a_new_handle(fuji_cam: tuple[FakeGP, GphotoCamera], monkeypatch: pytest.MonkeyPatch) -> None:
+    fake, camera = fuji_cam
+    _preview_once(camera, monkeypatch)
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto._OPEN_RETRY_DELAYS_S", (0.0,))
+    fake.init_codes = [-105]
+
+    assert camera._set_verified("shutterspeed", "1/10")
+    assert camera.is_open()
+
+
+def test_fuji_restart_survives_a_failed_exit(fuji_cam: tuple[FakeGP, GphotoCamera], monkeypatch: pytest.MonkeyPatch) -> None:
+    fake, camera = fuji_cam
+    _preview_once(camera, monkeypatch)
+
+    def refuse() -> None:
+        raise _Err("[-1] unspecified error", -1)
+
+    monkeypatch.setattr(camera._camera, "exit", refuse)
+
+    assert camera._set_verified("shutterspeed", "1/10")
+    assert camera.is_open()
+
+
+def test_fuji_restart_leaves_the_magnifier_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeGP(driver_model="Fuji Fujifilm X-T5", magnifier="fuji")
+    camera = GphotoCamera(gp_module=fake, jpeg_path=str(tmp_path / "lv.jpg"))
+    try:
+        camera.open()
+        _preview_once(camera, monkeypatch)
+        camera.set_focus_magnifier(True)
+        assert fake.props["d01b"].value != "1"
+        at_exit: list[str] = []
+        monkeypatch.setattr(camera._camera, "exit", lambda: at_exit.append(fake.props["d01b"].value))
+
+        camera.set_shutter(2)
+
+        assert at_exit == ["1"]
+        assert fake.props["shutterspeed"].value == "1/10"
+    finally:
+        camera.close()
+
+
+def test_fuji_capture_shoots_on_the_restarted_handle(
+    fuji_cam: tuple[FakeGP, GphotoCamera], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake, camera = fuji_cam
+    _preview_once(camera, monkeypatch)
+
+    def stale(kind: int) -> None:
+        raise AssertionError("capture on the handle that has exited")
+
+    monkeypatch.setattr(camera._camera, "capture", stale)
+
+    camera.capture(str(tmp_path / "a.ARW"), shutter="1/10")
+    camera._post_shot.join()
+    assert fake.captures == 1
 
 
 def test_fuji_readonly_priority_is_left_alone(fuji_cam: tuple[FakeGP, GphotoCamera]) -> None:
@@ -1212,6 +1432,80 @@ def test_open_never_retries_a_claim_conflict(fake, monkeypatch):
     with pytest.raises(CameraClaimedError):
         camera.open()
     assert fake.init_attempts == 1  # refused once, reported at once
+
+
+# ---- choosing the device to open ----------------------------------------------
+
+
+_IPHONE = "Apple iPhone 5 (PTP mode)"
+_ENTRIES = (
+    _Entry(_IPHONE, usb_vendor=0x05AC),  # a still camera to libgphoto2, but Apple's
+    _Entry("Samsung Galaxy models (MTP)", device_type=1),  # an MTP phone is an audio player
+    _Entry("Fuji Fujifilm X-T5", usb_vendor=0x04CB),
+)
+_PHONE_THEN_CAMERA = ((_IPHONE, "usb:020,004"), ("Fuji Fujifilm X-T5", "usb:020,007"))
+
+
+def _camera_on(fake):
+    return GphotoCamera(gp_module=fake, jpeg_path="/tmp/negpy_t.jpg", settings_path="/tmp/negpy_t.json")
+
+
+def test_open_skips_a_phone_ahead_of_the_camera():
+    fake = FakeGP(cameras=_PHONE_THEN_CAMERA, entries=_ENTRIES)
+    camera = _camera_on(fake)
+
+    camera.open()
+    assert fake.aimed_at == ["usb:020,007"]
+    camera.close()
+
+
+def test_open_refuses_a_phone_alone_on_the_bus(monkeypatch):
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto.time.sleep", lambda _s: None)
+    fake = FakeGP(cameras=((_IPHONE, "usb:020,004"),), entries=_ENTRIES)
+
+    with pytest.raises(GphotoError, match="cannot take photos"):
+        _camera_on(fake).open()
+    assert fake.init_attempts == 0 and fake.aimed_at == []
+
+
+def test_open_waits_for_a_camera_that_leaves_only_a_phone_on_the_bus(monkeypatch):
+    fake = FakeGP(cameras=((_IPHONE, "usb:020,004"),), entries=_ENTRIES)
+
+    def replug(_s):
+        fake._cameras = list(_PHONE_THEN_CAMERA)
+
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto.time.sleep", replug)
+    _camera_on(fake).open()
+    assert fake.aimed_at == ["usb:020,007"]
+
+
+def test_open_retries_at_the_address_a_returning_body_takes(monkeypatch):
+    fake = FakeGP(cameras=(("Fuji Fujifilm X-T5", "usb:020,007"),), entries=_ENTRIES)
+    fake.init_codes = [-7]
+
+    def replug(_s):
+        fake._cameras = [("Fuji Fujifilm X-T5", "usb:020,009")]
+
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto.time.sleep", replug)
+    _camera_on(fake).open()
+    assert fake.aimed_at == ["usb:020,007", "usb:020,009"]
+
+
+@pytest.mark.parametrize(
+    "bus, expected",
+    [
+        (_PHONE_THEN_CAMERA, ["Fuji Fujifilm X-T5"]),
+        ((("Samsung Galaxy models (MTP)", "usb:001,003"),), []),
+        # Most camera entries lack the capture flag, so the flag must not decide.
+        ((("Fuji Fujifilm X-S10", "usb:001,002"),), ["Fuji Fujifilm X-S10"]),
+        ((("Brand New Body", "usb:001,002"),), ["Brand New Body"]),
+    ],
+)
+def test_list_cameras_leaves_out_phones_only(monkeypatch, bus, expected):
+    fake = FakeGP(cameras=bus, entries=(*_ENTRIES, _Entry("Fuji Fujifilm X-S10", usb_vendor=0x04CB)))
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto._gp", lambda: fake)
+
+    assert [c["model"] for c in list_cameras()] == expected
 
 
 # ---- a magnifier that stops the stream ---------------------------------------
