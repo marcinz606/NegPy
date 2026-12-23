@@ -558,6 +558,9 @@ class TutorialOverlay(QWidget):
             super().keyPressEvent(a0)
 
     def eventFilter(self, a0: Optional[QObject], a1: Optional[QEvent]) -> bool:  # type: ignore[override]
+        # The collector clears attributes before Qt destroys the overlay, which still sees the window's events.
+        if not hasattr(self, "_win"):
+            return False
         if (
             a0 is self._win
             and a1 is not None

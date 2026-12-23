@@ -301,7 +301,8 @@ class SpacePanKeyFilter(QObject):
             self._set_space_down(False)
 
     def eventFilter(self, watched, event) -> bool:
-        if self._replay_guard:
+        # A missing guard means the collector is tearing this filter down.
+        if getattr(self, "_replay_guard", True):
             return False
 
         event_type = event.type()
@@ -400,6 +401,9 @@ class KeyHold(QObject):
             callback()
 
     def eventFilter(self, watched, event) -> bool:
+        # The collector clears attributes before Qt destroys the filter, which still sees WindowDeactivate.
+        if not hasattr(self, "window"):
+            return False
         event_type = event.type()
         if event_type in (QEvent.Type.ApplicationDeactivate, QEvent.Type.WindowDeactivate):
             # The release lands in another window, or nowhere.
@@ -447,6 +451,9 @@ class KeyRepeat(QObject):
         self._count = 0
 
     def eventFilter(self, watched, event) -> bool:
+        # The collector clears attributes before Qt destroys the filter, which still sees WindowDeactivate.
+        if not hasattr(self, "window"):
+            return False
         event_type = event.type()
         if event_type in (QEvent.Type.ApplicationDeactivate, QEvent.Type.WindowDeactivate):
             # The release lands in another window, or nowhere.
