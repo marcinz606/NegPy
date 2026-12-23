@@ -896,7 +896,7 @@ def test_heal_sanitizes_non_finite_and_extreme_inputs():
 
 
 def test_heal_long_diagonal_scratch_at_export_scale():
-    """A full-frame diagonal scratch at 2400x3600 heals along its length; heal.rs tests that its crops stay bounded."""
+    """A full-frame diagonal scratch at 2400x3600 heals along its length; heal/tests.rs checks that its crops stay bounded."""
     h, w = 2400, 3600
     img = np.full((h, w, 3), 0.42, dtype=np.float32)
     xs = np.linspace(180, w - 180, 1200).astype(np.int32)
