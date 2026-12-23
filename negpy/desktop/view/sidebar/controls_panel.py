@@ -24,6 +24,8 @@ from negpy.features.process.models import FADE_METER_FIELDS, auto_meter_for_mode
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.finish.models import FinishConfig
 from negpy.features.flatfield.models import FlatFieldConfig
+from negpy.features.retouch.defect_model import defect_model_ready
+from negpy.features.retouch.models import DustDetector
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.domain.models import WorkspaceConfig
 from negpy.services.assets.rolls import ROLL_DEFAULT_FIELDS
@@ -933,7 +935,7 @@ class ControlsPanel(QWidget):
 
         ret.pick_dust_btn.setToolTip(
             tooltip_with_shortcut(
-                tr("Heal: click or paint over dust to remove it, and clean film under the brush stays as it is."),
+                tr("Heal: click or paint over a defect, and NegPy rebuilds it from matching film nearby."),
                 "pick_dust",
             )
         )
@@ -1399,7 +1401,14 @@ class ControlsPanel(QWidget):
                 len(ret.dust_exclusion_strokes),
                 len(ret.clone_strokes),
                 *(
-                    (getattr(ret, f) != getattr(_ret, f) for f in ("dust_threshold", "dust_hair_threshold", "dust_size"))
+                    (
+                        getattr(ret, f) != getattr(_ret, f)
+                        for f in (
+                            ("dust_detector", "dust_threshold", "dust_hair_threshold")
+                            if (ret.dust_detector == DustDetector.ML and defect_model_ready())
+                            else ("dust_threshold", "dust_hair_threshold", "dust_size")
+                        )
+                    )
                     if ret.dust_remove
                     else ()
                 ),

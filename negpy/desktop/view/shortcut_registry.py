@@ -101,6 +101,8 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_hq": ShortcutEntry("", tr("Toggle high-quality (full-resolution) preview"), tr("View")),
     "toggle_export_size_view": ShortcutEntry("", tr("Show the frame at its export size, to judge sharpening and grain"), tr("View")),
     "toggle_optical_removal": ShortcutEntry("", tr("Toggle Optical Removal"), tr("Retouch")),
+    "optical_method_standard": ShortcutEntry("", tr("Method: Standard (Optical Removal)"), tr("Retouch")),
+    "optical_method_ml": ShortcutEntry("", tr("Method: ML (Optical Removal)"), tr("Retouch")),
     "toggle_right_click_excludes": ShortcutEntry("", tr("Toggle right-click excludes from Optical Removal"), tr("Retouch")),
     "toggle_ir_removal": ShortcutEntry("", tr("Toggle IR Removal"), tr("Retouch")),
     "toggle_flat_field": ShortcutEntry("", tr("Toggle Apply Flat Field"), tr("Geometry")),

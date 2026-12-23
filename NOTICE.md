@@ -106,3 +106,13 @@ detector and descriptor (sift.dispatch.cpp, sift.simd.hpp), its RANSAC
 similarity estimate and Levenberg-Marquardt refinement (ptsetreg.cpp,
 levmarq.cpp). OpenCV, Apache License 2.0. SIFT is by David G. Lowe; its patent
 expired in March 2020.
+
+NegPy bundles ONNX Runtime (`onnxruntime`), Copyright (c) Microsoft Corporation,
+MIT License. https://github.com/microsoft/onnxruntime
+
+The on-demand optical defect context encoder (`defect_dino_ctx_v0.1.0-alpha.onnx`)
+derives from DINOv2 (`dinov2_vits14_reg`), Copyright (c) Meta Platforms, Inc.
+and affiliates, Apache License 2.0. https://github.com/facebookresearch/dinov2
+The encoder stem of `defect_mask_v0.1.0-alpha.onnx` initializes from
+torchvision's ImageNet ResNet-34 weights, Copyright (c) Soumith Chintala and
+contributors, BSD 3-Clause License. https://github.com/pytorch/vision

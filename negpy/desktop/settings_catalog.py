@@ -31,6 +31,8 @@ from negpy.features.process.models import (
     invalidate_local_bounds,
     with_film_fields,
 )
+from negpy.features.retouch.defect_model import defect_model_ready
+from negpy.features.retouch.models import DUST_DETECTOR_LABELS, DustDetector
 from negpy.services.assets.flatfield import FlatFieldProfiles
 from negpy.services.assets.presets import preset_fields
 from negpy.services.assets.rolls import DECODE_WHITE_FIELDS, card_fields
@@ -93,6 +95,10 @@ def _row(label, section, *fields, channels="", fmt=None, sticky=False) -> Settin
 
 def _fmt_source_encoding(values: tuple) -> str:
     return tr(SOURCE_ENCODING_LABELS[SourceEncoding(values[0])])
+
+
+def _fmt_dust_detector(values: tuple) -> str:
+    return tr(DUST_DETECTOR_LABELS[DustDetector(values[0])])
 
 
 def _fmt_print_stock(values: tuple) -> str:
@@ -313,6 +319,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
     )),
     (mark("Retouch"), (
         _row(mark("Optical Removal"), "retouch", "dust_remove", sticky=True),
+        _row(mark("Optical Method"), "retouch", "dust_detector", fmt=_fmt_dust_detector),
         _row(mark("Optical Spot Threshold"), "retouch", "dust_threshold"),
         _row(mark("Optical Hair Threshold"), "retouch", "dust_hair_threshold"),
         _row(mark("Optical Size"), "retouch", "dust_size"),
@@ -646,6 +653,12 @@ def unused_in_mode(section: str, field: str, cfg: WorkspaceConfig) -> bool:
     mode = cfg.process.process_mode
     if section == "exposure" and field == "paper_profile":
         return effective_paper_profile(cfg.exposure.paper_profile, mode).kind == "default"
+    if section == "retouch":
+        ml_ready = defect_model_ready()
+        if field == "dust_size":
+            return cfg.retouch.dust_detector == DustDetector.ML and ml_ready
+        if field == "dust_detector":
+            return cfg.retouch.dust_detector == DustDetector.ML and not ml_ready
     return section == "lab" and field in BW_UNUSED_LAB_FIELDS and is_mono(cfg.process)
 
 
