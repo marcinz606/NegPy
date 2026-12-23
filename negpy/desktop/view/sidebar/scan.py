@@ -268,6 +268,7 @@ class ScanSidebar(QWidget):
         self._caps_auto_exposure = False
         self._caps_clean = False
         self._caps_superfine = False
+        self._caps_grain_dissolver = False
         self._caps_max_samples = 1
         self._caps_quality_presets = False
         self._caps_button_scan = False
@@ -470,7 +471,12 @@ class ScanSidebar(QWidget):
         self.autofocus_btn = tool_toggle("fa5s.bullseye", tr("Autofocus"), tr("Autofocus before scanning (film is rarely perfectly flat)"))
         self.autofocus_btn.setChecked(True)
         self.ae_btn = tool_toggle("fa5s.sun", tr("Auto-exposure"), tr("Meter exposure in hardware before the scan"))
-        for row_btns in ((self.ir_btn, self.superfine_btn), (self.autofocus_btn, self.ae_btn)):
+        self.grain_dissolver_btn = tool_toggle(
+            "fa5s.braille",
+            tr("Grain Dissolver"),
+            tr("Move the scanner's diffuser into the light: softer grain and an even light, slower. Previews scan without it."),
+        )
+        for row_btns in ((self.ir_btn, self.superfine_btn), (self.autofocus_btn, self.ae_btn, self.grain_dissolver_btn)):
             row = QHBoxLayout()
             for btn in row_btns:
                 btn.setVisible(False)
@@ -542,7 +548,7 @@ class ScanSidebar(QWidget):
         framing.addWidget(self.exposure_lock_status)
         self._set_exposure_lock_visible(False)
 
-        # Prescan + crop (Plustek SE): low-DPI full window → interactive crop → scan_window.
+        # Prescan + crop (Plustek): low-DPI full window → interactive crop → scan_window.
         self.prescan_btn = labeled_action("fa5s.eye", tr("Prescan…"), tr("Scan a low-DPI preview and set the crop for the next scan"))
         self.prescan_clear_btn = labeled_action("fa5s.times", tr("Clear"), tr("Scan the full window instead of a crop"))
         self.prescan_widget = self._row_widget(field_row(tr("Crop"), self.prescan_btn, self.prescan_clear_btn))
@@ -609,6 +615,7 @@ class ScanSidebar(QWidget):
         self.ae_btn.toggled.connect(lambda: self._on_ae_toggled())
         self.dust_btn.currentChanged.connect(lambda _i: self._on_ir_toggled(self.dust_btn.currentData() == "ir"))
         self.superfine_btn.toggled.connect(lambda: self._update_settings_from_ui())
+        self.grain_dissolver_btn.toggled.connect(lambda: self._update_settings_from_ui())
         self.button_btn.toggled.connect(lambda: self._update_settings_from_ui())
         self.samples_btn.currentIndexChanged.connect(lambda: self._update_settings_from_ui())
         self.quality_btn.currentIndexChanged.connect(self._on_quality_preset_chosen)
@@ -835,6 +842,7 @@ class ScanSidebar(QWidget):
             self.crop_label.setVisible(False)
             self.dust_widget.setVisible(False)
             self.superfine_btn.setVisible(False)
+            self.grain_dissolver_btn.setVisible(False)
             self.samples_widget.setVisible(False)
             self.quality_widget.setVisible(False)
             self.quality_hint.setVisible(False)
@@ -845,6 +853,7 @@ class ScanSidebar(QWidget):
             self._caps_auto_exposure = False
             self._caps_clean = False
             self._caps_superfine = False
+            self._caps_grain_dissolver = False
             self._caps_max_samples = 1
             self._caps_quality_presets = False
             self._caps_button_scan = False
@@ -991,6 +1000,12 @@ class ScanSidebar(QWidget):
         self.superfine_btn.setVisible(self._caps_superfine)
         self.superfine_btn.setChecked(self._caps_superfine and self._settings.superfine)
         self.superfine_btn.blockSignals(False)
+
+        self._caps_grain_dissolver = bool(caps.grain_dissolver)
+        self.grain_dissolver_btn.blockSignals(True)
+        self.grain_dissolver_btn.setVisible(self._caps_grain_dissolver)
+        self.grain_dissolver_btn.setChecked(self._caps_grain_dissolver and self._settings.grain_dissolver)
+        self.grain_dissolver_btn.blockSignals(False)
 
         self._caps_max_samples = int(caps.max_samples)
         self._caps_quality_presets = bool(caps.auto_exposure and caps.max_samples >= 2 and caps.max_n_passes >= 2 and caps.multi_exposure)
@@ -1294,6 +1309,9 @@ class ScanSidebar(QWidget):
             return 1
         return int(self.samples_btn.currentData() or 1)
 
+    def _grain_dissolver(self) -> bool:
+        return self._caps_grain_dissolver and self.grain_dissolver_btn.isChecked()
+
     def _film_format(self) -> str | None:
         return self.format_combo.currentData() if self._caps_film_formats else None
 
@@ -1408,6 +1426,7 @@ class ScanSidebar(QWidget):
             self.controller,
             device,
             initial_window=self._settings.scan_window,
+            film_type=self._film_type(),
             parent=self,
             repo=self.controller.session.repo,
         )
@@ -1630,6 +1649,8 @@ class ScanSidebar(QWidget):
         passes = [name for name, on in ((tr("IR"), capture_ir), (tr("ICE"), self._ice_on())) if on]
         if self._caps_superfine and self.superfine_btn.isChecked():
             passes.append(tr("Superfine"))
+        if self._grain_dissolver():
+            passes.append(tr("Grain Dissolver"))
         if self._samples() > 1:
             passes.append(tr("{count}× sampled", count=self._samples()))
         gain_ev, channel_gain_ev = self._analog_gain()
@@ -1681,6 +1702,7 @@ class ScanSidebar(QWidget):
             self.status_strip.set_message(tr('Roll name must be a single safe name (not "." or "..", and no path separators).'))
             return
         as_roll = self.output.as_roll()
+        roll_name = self.output.roll_name() or ""
 
         from negpy.desktop.workers.scan_worker import BatchRequest, ScanRequest
         from negpy.infrastructure.scanners.params import ScanParams
@@ -1728,6 +1750,7 @@ class ScanSidebar(QWidget):
             clean=self._ice_on(),
             samples=self._samples(),
             superfine=self._caps_superfine and self.superfine_btn.isChecked(),
+            grain_dissolver=self._grain_dissolver(),
             film_format=self._film_format(),
             film_type=self._film_type(),
             exposures=self._locked_exposures(device),
@@ -1754,6 +1777,7 @@ class ScanSidebar(QWidget):
                         frame_offsets=self._settings.frame_offsets,
                         eject_when_done=self._settings.eject_after_batch,
                         as_roll=as_roll,
+                        roll_name=roll_name,
                     )
                 )
             else:
@@ -1765,6 +1789,7 @@ class ScanSidebar(QWidget):
                         filename_pattern=pattern,
                         output_format=fmt,
                         as_roll=as_roll,
+                        roll_name=roll_name,
                     )
                 )
         except RuntimeError as e:
@@ -1773,6 +1798,9 @@ class ScanSidebar(QWidget):
 
     @pyqtSlot(float, str)
     def _on_scan_progress(self, progress: float, phase_name: str = "Scanning") -> None:
+        # A Prescan or a roll preview reports in its own dialog, and the panel never sees it end.
+        if not self._scanning:
+            return
         phase_name = tr(phase_name)
         if phase_name in self._INDETERMINATE_SCAN_PHASES:
             self.status_strip.set_progress_indeterminate(f"{phase_name}…")
@@ -1914,6 +1942,7 @@ class ScanSidebar(QWidget):
             clean=self._ice_on(),
             samples=self._samples(),
             superfine=self._caps_superfine and self.superfine_btn.isChecked(),
+            grain_dissolver=self._grain_dissolver(),
             button_scan=self._caps_button_scan and self.button_btn.isChecked(),
             film_format=self._film_format(),
             film_type=self._film_type(),
