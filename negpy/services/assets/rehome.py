@@ -136,6 +136,7 @@ def relink_folder_roll(repo: Any, roll_id: str, new_path: str) -> tuple[Optional
     default_name = bool(old_path) and entry.get("name") == rolls.folder_roll_name(repo, old_path)
     if old_path:
         rehome_path_prefix(repo, old_path, new_path)
+        rolls.rename_auto_named_rolls(repo, moved=(old_path, new_path))
     if default_name:
         rolls.rename_roll(repo, roll_id, rolls.folder_roll_name(repo, new_path))
     return old_path, ""

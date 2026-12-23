@@ -2385,7 +2385,9 @@ class AppController(QObject):
                 return False
             if old_path:
                 rehome_path_prefix(self.session.repo, old_path, new_path)
-            if old_path and roll_id == self.state.active_roll_id:
+                # The child rolls moved with the folder; their names follow it.
+                rolls.rename_auto_named_rolls(self.session.repo, moved=(old_path, new_path))
+                # Any open frame under the folder moved too: the roll itself, a child roll, a virtual roll's frame.
                 self.session.rehome_folder_paths(old_path, new_path)
         rolls.rename_roll(self.session.repo, roll_id, new_name)
         return True
