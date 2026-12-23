@@ -183,6 +183,8 @@ class ScanWindowLabel(QLabel):
                 painter.fillRect(draw_rect, QColor(THEME.bg_dark))
             painter.save()
             painter.setClipRect(draw_rect)
+            # Previews are shown larger than their pixels: interpolate, or pixel noise reads as blocks.
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
             painter.drawPixmap(content, self._pixmap)
             painter.restore()
             if self._rect is not None:
