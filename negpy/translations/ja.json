@@ -3685,6 +3685,7 @@
   "preset": "プリセット",
   "preview cancelled": "プレビューをキャンセルしました",
   "preview res": "プレビュー解像度",
+  "preview res · HQ loading": "プレビュー解像度・HQ 読み込み中",
   "preview res · HQ off": "プレビュー解像度・HQ オフ",
   "processes": "現像プロセス",
   "python-sane not importable. {value}": "python-sane を読み込めません。{value}",

@@ -3685,6 +3685,7 @@
   "preset": "thiết lập sẵn",
   "preview cancelled": "đã hủy xem trước",
   "preview res": "độ phân giải xem trước",
+  "preview res · HQ loading": "độ phân giải xem trước · đang tải HQ",
   "preview res · HQ off": "độ phân giải xem trước · HQ tắt",
   "processes": "quy trình",
   "python-sane not importable. {value}": "Không nhập được python-sane. {value}",

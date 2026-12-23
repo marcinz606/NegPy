@@ -3685,6 +3685,7 @@
   "preset": "사전 설정",
   "preview cancelled": "미리보기 취소됨",
   "preview res": "미리보기 해상도",
+  "preview res · HQ loading": "미리보기 해상도 · HQ 불러오는 중",
   "preview res · HQ off": "미리보기 해상도 · HQ 꺼짐",
   "processes": "프로세스",
   "python-sane not importable. {value}": "python-sane을 가져올 수 없습니다. {value}",

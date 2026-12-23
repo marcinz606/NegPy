@@ -294,6 +294,10 @@ class BackgroundBaseline(NamedTuple):
 # runs. This backstop arms it late, only if that decode is still in flight by then.
 _KEEP_PREVIEW_SPINNER_DELAY_MS = 400
 
+# A zoom check that fires on every wheel step waits this long first, so browsing and zoom
+# gestures do not each start a full-size render.
+_HQ_DWELL_MS = 250
+
 
 @dataclass(frozen=True)
 class _PendingCaptureImport:
@@ -1053,6 +1057,7 @@ class AppController(QObject):
         self.canvas = canvas
         self.zoom_requested.connect(self.canvas.set_zoom)
         self.canvas.zoom_changed.connect(self.zoom_changed.emit)
+        self.canvas.zoom_changed.connect(lambda _zoom: self._schedule_hq_check())
         self.canvas.cursor_position_changed.connect(self.on_cursor_moved)
         self.canvas.cursor_left_canvas.connect(self.on_cursor_left)
 
@@ -1424,7 +1429,7 @@ class AppController(QObject):
             self._forwarding_state_changed = False
 
     def _render_state(self) -> tuple:
-        return (self.state.config, self.state.preview_raw, self.state.gpu_enabled, self.state.hq_preview)
+        return (self.state.config, self.state.preview_raw, self.state.gpu_enabled, self.state.hq_full_res)
 
     def _render_if_state_moved(self) -> None:
         """Renders after a session change unless it left every render input as last dispatched:
@@ -3219,7 +3224,7 @@ class AppController(QObject):
         config = self.state.config if config is None else config
         parts = (
             json.dumps(config.to_dict(), sort_keys=True, default=str),
-            self.state.hq_preview,
+            self.state.hq_full_res,
             self.state.workspace_color_space,
             self.state.gpu_enabled,
             self.state.soft_proof_enabled,
@@ -3311,6 +3316,8 @@ class AppController(QObject):
         self._pause_background_thumbnails()
         self._preview_load_t0 = time.perf_counter()
         keep_preview = preserve_zoom and self._requested_file_path == file_path
+        if self._requested_file_path != file_path:
+            self.state.hq_active = False
         self._requested_file_path = file_path
         self._sync_launch_recipe(file_path)
         # The memo fast path below repaints without request_render, so the state tied to the frame
@@ -3460,7 +3467,7 @@ class AppController(QObject):
                 positive_decode=positive_decode(self.state.config.process),
                 highlight_mode=effective_highlight_reconstruction(self.state.config.process),
                 bake_camera_wb=highlight_reconstruction_bakes_wb(self.state.config.process),
-                full_resolution=self.state.hq_preview,
+                full_resolution=self.state.hq_full_res,
                 # The half suffix distinguishes the two halves' preview caches now
                 # that the slice happens pre-downsample (each half is its own buffer).
                 file_hash=self._file_hash_for_path(file_path),
@@ -3605,6 +3612,7 @@ class AppController(QObject):
             self._carry_average_peek()
         else:
             self.request_render()
+        self._schedule_hq_check()
         self._neighbor_prefetch_generation = self._prefetch_gen
 
     def _schedule_prefetch_neighbors(self) -> None:
@@ -3733,10 +3741,29 @@ class AppController(QObject):
         # Resolution is in the memo key: every entry is now a permanent miss holding a
         # full-size texture.
         self._render_memo.clear()
+        self.state.hq_active = False
         self.session.set_hq_preview(not self.state.hq_preview)
         self._render_memo.large_entries = self.state.hq_preview
         if self.state.current_file_path:
             self.load_file(self.state.current_file_path, preserve_zoom=True)
+
+    def _schedule_hq_check(self) -> None:
+        """After a short dwell, so browsing and zoom gestures do not each start a full-size render."""
+        if self.state.hq_preview and not self.state.hq_active:
+            generation = self._prefetch_gen
+            QTimer.singleShot(_HQ_DWELL_MS, lambda: self._maybe_upgrade_hq(generation))
+
+    def _maybe_upgrade_hq(self, generation: int) -> None:
+        """HQ Preview renders at preview size until the view shows more than the preview can supply, then the
+        frame reloads at full resolution, keeping the current picture on screen until it is ready."""
+        state = self.state
+        if generation != self._prefetch_gen or not state.hq_preview or state.hq_active or not state.current_file_path:
+            return
+        canvas = getattr(self, "canvas", None)
+        if canvas is None or not canvas.needs_full_res():
+            return
+        state.hq_active = True
+        self.load_file(state.current_file_path, preserve_zoom=True)
 
     def _diptych_blocks_canvas(self) -> bool:
         """The diptych view shows both halves of a whole-frame scan, each with its own edit,
@@ -8864,7 +8891,7 @@ class AppController(QObject):
             detect_buffer = self.state.preview_detect_proxy
 
         target_size = float(APP_CONFIG.preview_render_size)
-        if self.state.hq_preview:
+        if self.state.hq_full_res:
             target_size = float(max(preview_raw.shape[:2]))
 
         # Only a plain render of the saved edit is reproducible on navigate-back. Overrides,
