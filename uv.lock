@@ -153,6 +153,21 @@ wheels = [
 ]
 
 [[package]]
+name = "dimage5400"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "libusb-package", marker = "sys_platform == 'win32'" },
+    { name = "numpy" },
+    { name = "pyusb" },
+    { name = "tifffile" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7c/6b/f79852b37d1a57ba7a697b456cef5b7baf76ba8266c7f94efa82fc167e98/dimage5400-0.1.0.tar.gz", hash = "sha256:9d91e6de92bb29d803eebce9980ebb8214867df8b509547dab3684d691eeef56", size = 51390, upload-time = "2026-11-28T06:06:16.755Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/14/34/3d3c3cefed6d162f93158aba2c1f4ae832927ff89b2112c77ae647d11014/dimage5400-0.1.0-py3-none-any.whl", hash = "sha256:9da782e265c0f3248699930545124e4d0abd041ca218d7cffceb04346f575d37", size = 47132, upload-time = "2026-11-28T06:06:15.727Z" },
+]
+
+[[package]]
 name = "flatbuffers"
 version = "25.12.19"
 source = { registry = "https://pypi.org/simple" }
@@ -361,6 +376,7 @@ dependencies = [
     { name = "pyserial" },
     { name = "qtawesome" },
     { name = "rawpy" },
+    { name = "rendercanvas" },
     { name = "tifffile" },
     { name = "wgpu" },
 ]
@@ -368,6 +384,9 @@ dependencies = [
 [package.optional-dependencies]
 camera = [
     { name = "gphoto2", marker = "sys_platform != 'win32'" },
+]
+dimage5400 = [
+    { name = "dimage5400" },
 ]
 nkscan = [
     { name = "nkscan" },
@@ -391,6 +410,9 @@ dev = [
     { name = "ruff" },
     { name = "ty" },
 ]
+dimage5400 = [
+    { name = "dimage5400" },
+]
 nkscan = [
     { name = "nkscan" },
 ]
@@ -406,6 +428,7 @@ sane = [
 
 [package.metadata]
 requires-dist = [
+    { name = "dimage5400", marker = "extra == 'dimage5400'", specifier = "==0.1.0" },
     { name = "gphoto2", marker = "sys_platform != 'win32' and extra == 'camera'", specifier = ">=2.5" },
     { name = "imagecodecs", specifier = "==2026.6.6" },
     { name = "imageio", specifier = "==2.37.3" },
@@ -416,17 +439,18 @@ requires-dist = [
     { name = "onnxruntime", specifier = "==1.23.2" },
     { name = "piexif", specifier = "==1.1.3" },
     { name = "pillow", specifier = "==12.2.0" },
-    { name = "pyopticfilm", marker = "extra == 'plustek'", specifier = ">=1.3.11" },
+    { name = "pyopticfilm", marker = "extra == 'plustek'", specifier = ">=1.4" },
     { name = "pyqt6", specifier = "==6.11.0" },
     { name = "pyqt6-charts", specifier = "==6.11.0" },
     { name = "pyserial", specifier = ">=3.5" },
     { name = "python-sane", marker = "extra == 'sane'", specifier = ">=2.9" },
     { name = "qtawesome", specifier = "==1.4.2" },
     { name = "rawpy", specifier = "==0.27.0" },
+    { name = "rendercanvas", specifier = "==3.0.1" },
     { name = "tifffile", specifier = "==2026.6.1" },
     { name = "wgpu", specifier = "==0.31.1" },
 ]
-provides-extras = ["nkscan", "plustek", "sane", "camera"]
+provides-extras = ["nkscan", "dimage5400", "plustek", "sane", "camera"]
 
 [package.metadata.requires-dev]
 camera = [{ name = "gphoto2", marker = "sys_platform != 'win32'", specifier = ">=2.5" }]
@@ -438,9 +462,10 @@ dev = [
     { name = "ruff", specifier = "==0.14.10" },
     { name = "ty", specifier = ">=0.0.26" },
 ]
+dimage5400 = [{ name = "dimage5400", specifier = "==0.1.0" }]
 nkscan = [{ name = "nkscan", specifier = ">=0.21" }]
 pieusb = [{ name = "pieusb", specifier = ">=0.3.7" }]
-plustek = [{ name = "pyopticfilm", specifier = ">=1.3.11" }]
+plustek = [{ name = "pyopticfilm", specifier = ">=1.4" }]
 sane = [{ name = "python-sane", specifier = ">=2.9" }]
 
 [[package]]
@@ -740,16 +765,16 @@ wheels = [
 
 [[package]]
 name = "pyopticfilm"
-version = "1.3.11"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "libusb-package", marker = "sys_platform == 'win32'" },
     { name = "numpy" },
     { name = "pyusb" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d8/9d/7bf8b60ab408b82a8b48cb2be5538519558ce77199136bcad444d81f50db/pyopticfilm-1.3.11.tar.gz", hash = "sha256:2241fe7d0b2edce1e40528aef7f62e191cfa02b713053db43273d67bb1c8a8fe", size = 483557, upload-time = "2026-11-24T20:14:34.389Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/38/016ab36ddee01797b46325aa9a9d595389f91e76535a5b4b08f81d4ce3dc/pyopticfilm-1.4.0.tar.gz", hash = "sha256:e622c6e719788efd8ae0c8770c97ddc182191a1788eb63b730ff068666760c0f", size = 502318, upload-time = "2026-12-19T07:12:03.579Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c7/9a/eb8b9237b0cd173c89ca5ef2f2fb92e1b08338c9e4d40abbfebfd8ea6edb/pyopticfilm-1.3.11-py3-none-any.whl", hash = "sha256:816cf24ca2ba5549692348e2e32ee0689671f3699a92f523dc2235c6daa1be5b", size = 535404, upload-time = "2026-11-24T20:14:32.854Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/5b/3e44a95e429b3877f977003ba86cd2b5b5851e41486bcae63ef848dc1323/pyopticfilm-1.4.0-py3-none-any.whl", hash = "sha256:82ed2166056a9f58704dde0be962c4444ff815961562ee04162afc8ef6bde3d4", size = 563138, upload-time = "2026-12-19T07:12:02.228Z" },
 ]
 
 [[package]]
@@ -948,14 +973,14 @@ wheels = [
 
 [[package]]
 name = "rendercanvas"
-version = "2.6.3"
+version = "3.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dc/40/e162bd1eace4392d945fc8ffe90c9cceffeffd0eea227c4e60638a5f30d5/rendercanvas-2.6.3.tar.gz", hash = "sha256:c944ae7b6d89f7d25f2c72216d31cb28f0051f766ec49d049101bb961baaaaac", size = 90228, upload-time = "2026-03-12T13:43:10.272Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/61/6c799e0b2e213523123e067a1c667c5a40e1c0eb7e919fc9c8e5e3b78161/rendercanvas-3.0.1.tar.gz", hash = "sha256:3fe0d47edb3a8353f01b77edf1dcfd8fb55379efb77e3bff51c9111d14d6c301", size = 122886, upload-time = "2026-11-19T09:34:30.082Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c1/b2/b06d7d89eef452ab50ad3e752604c09ec08c8eaf49484641e566a0e5141d/rendercanvas-2.6.3-py3-none-any.whl", hash = "sha256:c2defd04e3e29dcdf94b794e827045882925677bc48b04084f3b9696fd469018", size = 105194, upload-time = "2026-03-12T13:43:08.965Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/c9/809e3c95a16597395a32e3efad3221d77fa36106473b290a95aa1f0306d1/rendercanvas-3.0.1-py3-none-any.whl", hash = "sha256:b574258ebe54e120304ba20702fee6d825a9ad701afa0c247b367d988d8cb40b", size = 143126, upload-time = "2026-11-19T09:34:28.501Z" },
 ]
 
 [[package]]

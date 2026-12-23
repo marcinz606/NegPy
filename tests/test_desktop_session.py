@@ -752,6 +752,40 @@ class TestDesktopSessionSync(unittest.TestCase):
                 self.assertEqual(config.geometry.distortion_k1, 0.0)
                 self.assertEqual(config.process.highlight_reconstruction, 0)
 
+    def _fresh_sensor_config(self, path):
+        """A first open of *path* with a camera rig's sensor profile and Hue Trim carried."""
+        settings = {
+            "sticky_config": {"sensor_profile": "Rig", "sensor_matrix": [1.0, -0.1, 0, 0, 1, 0, 0, 0, 1], "hue_trim": 4.0},
+        }
+        self.mock_repo.get_global_setting.side_effect = lambda key, default=None: settings.get(key, default)
+        self.session.state.active_roll_id = None
+        with (
+            patch("negpy.desktop.session.load_or_promote", return_value=None),
+            patch(
+                "negpy.desktop.session.load_sticky_rows",
+                return_value=[r for r in all_rows() if {"sensor_profile", "hue_trim"} & set(r.fields)],
+            ),
+            patch("negpy.desktop.session.is_scanned_positive_source", side_effect=lambda p: not p.endswith(".cr3")),
+        ):
+            return self.session.config_for_asset({"name": path, "path": path, "hash": "h"}).process
+
+    def test_a_new_camera_frame_takes_the_carried_sensor_profile(self):
+        process = self._fresh_sensor_config("/roll/a.cr3")
+        self.assertEqual((process.sensor_profile, process.hue_trim), ("Rig", 4.0))
+        self.assertIsNotNone(process.sensor_matrix)
+
+    def test_a_new_film_scanner_frame_takes_no_carried_sensor_profile(self):
+        default = WorkspaceConfig().process
+        for path, own in (("/roll/a.tif", None), ("/roll/a.cr3", ("scanner", "narrowband", True, "picked"))):
+            with self.subTest(path=path, own=own):
+                self.session._scan_setups.clear()
+                self.mock_repo.load_scan_setups.return_value = {"h": own} if own else {}
+                process = self._fresh_sensor_config(path)
+                self.assertEqual(
+                    (process.sensor_profile, process.sensor_matrix, process.hue_trim),
+                    (default.sensor_profile, None, default.hue_trim),
+                )
+
     def _reopened_tiff(self, path="/roll/a.tif"):
         """A saved frame with no profile, reopened while a legacy profile with a k1 is the last chosen."""
         settings = {"flatfield_active_profile": "ff-35"}
@@ -2391,6 +2425,7 @@ class TestRollActionRecoveryRoundTrip(unittest.TestCase):
         self.session.asset_model.refresh()
 
     def tearDown(self):
+        self.repo.close()
         self.tmp.cleanup()
 
     def test_hidden_masks_survive_restart(self):
@@ -2544,6 +2579,7 @@ class TestSearchFacts(unittest.TestCase):
         self.session.asset_model.refresh()
 
     def tearDown(self):
+        self.repo.close()
         self.tmp.cleanup()
 
     def _visible(self) -> set:
@@ -2596,6 +2632,7 @@ class ResetKeepsScanSetup(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.repo = StorageRepository(f"{self.tmp.name}/edits.db", f"{self.tmp.name}/settings.db")
         self.repo.initialize()
+        self.addCleanup(self.repo.close)
         self.session = DesktopSessionManager(self.repo)
         self.session.state.uploaded_files = [
             {"name": "a.raw", "path": f"{self.tmp.name}/a.raw", "hash": "hash1"},

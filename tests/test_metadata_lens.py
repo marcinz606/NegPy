@@ -494,7 +494,7 @@ def test_composite_solve_uses_unwarped_sources(monkeypatch, kind):
     def solve(buffers, *args, **kwargs):
         seen.extend(buffer.copy() for buffer in buffers)
         if kind == "stitch":
-            return [np.eye(2, 3), np.eye(2, 3)], (80, 60)
+            return [np.eye(2, 3), np.eye(2, 3)], (80, 60), 0.0
         return [1.0, 2.0]
 
     if kind == "stitch":
@@ -794,8 +794,8 @@ def test_registered_reader_and_structural_warp_use_shared_rendering(tmp_path, mo
     # Single-row reads are the fill-scale search; the render reads row blocks.
     renders = [call for call in calls if call[2] % 256 == 0 and call[3] == min(call[2] + 256, image.shape[0])]
     assert all(context is lens and shape == image.shape for context, shape, *_ in renders)
-    assert [(start, stop, channel) for _, _, start, stop, channel in renders] == [
-        (start, min(start + 256, 521), channel) for channel in range(3) for start in range(0, 521, 256)
+    assert sorted((start, stop, channel) for _, _, start, stop, channel in renders) == [
+        (start, min(start + 256, 521), channel) for start in range(0, 521, 256) for channel in range(3)
     ]
 
 

@@ -4,9 +4,10 @@ from typing import Optional
 
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeyEvent, QKeySequence, QShortcut
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QDockWidget, QWidget
 
-from negpy.desktop.session import ToolMode
+from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
+from negpy.desktop.view.styles.templates import is_text_input_focused
 from negpy.services.assets import rolls
 from negpy.services.assets.rehome import gone_member_paths
 from negpy.desktop.view.confirm import (
@@ -40,16 +41,6 @@ def _toggle_if_live(button) -> None:
     """Toggle a panel button only while it can be used: a grayed-out or gated one keeps its setting."""
     if button.isEnabled() and not hidden_by_gating(button):
         button.toggle()
-
-
-def _context_undo(controller) -> None:
-    """Undo the active retouch tool's last stroke, else the last edit."""
-    if controller.session.state.active_tool == ToolMode.CLONE:
-        controller.undo_last_clone()
-    elif controller.session.state.active_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.SCRATCH_LINE):
-        controller.undo_last_retouch()
-    else:
-        controller.session.undo()
 
 
 def _fire_tab_header(right, action: str) -> None:
@@ -189,6 +180,12 @@ def _context_cancel(controller, window) -> None:
     if controller.state.compare_mode:
         controller.toggle_compare()
         return
+    if getattr(controller.state, "compare_hold", False) is True:
+        if isinstance(getattr(controller, "_card_compare_saved", None), tuple):
+            controller.end_card_compare()
+        else:
+            controller.end_compare_hold()
+        return
     if controller.state.grain_focuser:
         controller.toggle_grain_focuser(force=False)
         return
@@ -210,8 +207,11 @@ def _toggle_tool_button(window, tab_key: str | None, button) -> None:
     """Reveal the tool's tab first: the tab-switch suspend/restore logic only runs
     on switches, so activating a tool while its tab is hidden would leave it live
     with its controls off-screen. None for a tool above the tabs."""
+    was_checked = button.isChecked()
     if tab_key is not None:
         window.right_panel.show_tab_by_key(tab_key)
+        if not was_checked and button.isChecked():
+            return
     # toggle() bypasses the enabled state: a gated tool must not arm, but an armed one always goes down.
     if button.isChecked() or (button.isEnabled() and not hidden_by_gating(button)):
         button.toggle()
@@ -301,7 +301,8 @@ class SpacePanKeyFilter(QObject):
             self._set_space_down(False)
 
     def eventFilter(self, watched, event) -> bool:
-        if self._replay_guard:
+        # A missing guard means the collector is tearing this filter down.
+        if getattr(self, "_replay_guard", True):
             return False
 
         event_type = event.type()
@@ -344,6 +345,72 @@ class SpacePanKeyFilter(QObject):
         self._clear_pending_space()
         self._set_space_down(False)
         self._space_consumed = False
+        self._app.removeEventFilter(self)
+        try:
+            self._app.focusChanged.disconnect(self._on_focus_changed)
+        except (TypeError, RuntimeError):
+            pass
+
+
+class RetouchDeleteKeyFilter(QObject):
+    """Route Delete and Backspace to the active retouch tool without stealing widget focus."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self._app = QApplication.instance()
+        if self._app is None:
+            raise RuntimeError("Retouch key filter requires an active QApplication")
+        self._installed = True
+        self._app.installEventFilter(self)
+        self._app.focusChanged.connect(self._on_focus_changed)
+        window.destroyed.connect(self.uninstall)
+        window.canvas.overlay.destroyed.connect(self.uninstall)
+
+    def _on_focus_changed(self, _old, _new) -> None:
+        try:
+            self.window.canvas.overlay.sync_retouch_hover()
+        except RuntimeError:
+            self.uninstall()
+
+    def _owns_key(self, event) -> bool:
+        if event.key() not in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete):
+            return False
+        if (event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier) != Qt.KeyboardModifier.NoModifier:
+            return False
+        try:
+            if self.window.state.active_tool not in RETOUCH_TOOLS:
+                return False
+            if not self.window.canvas.overlay.isVisible():
+                return False
+            if QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None:
+                return False
+            active = QApplication.activeWindow()
+            if not (active is self.window or (isinstance(active, QDockWidget) and active.parentWidget() is self.window)):
+                return False
+        except RuntimeError:
+            self.uninstall()
+            return False
+        return not is_text_input_focused()
+
+    def eventFilter(self, _watched, event) -> bool:
+        event_type = event.type()
+        if event_type not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            return False
+        if not self._owns_key(event):
+            return False
+        if event_type == QEvent.Type.KeyPress and not event.isAutoRepeat():
+            if event.key() == Qt.Key.Key_Backspace:
+                self.window.canvas.overlay.handle_retouch_backspace()
+            else:
+                self.window.canvas.overlay.delete_hovered_heal()
+        event.accept()
+        return True
+
+    def uninstall(self, *_args) -> None:
+        if not self._installed:
+            return
+        self._installed = False
         self._app.removeEventFilter(self)
         try:
             self._app.focusChanged.disconnect(self._on_focus_changed)
@@ -400,6 +467,9 @@ class KeyHold(QObject):
             callback()
 
     def eventFilter(self, watched, event) -> bool:
+        # The collector clears attributes before Qt destroys the filter, which still sees WindowDeactivate.
+        if not hasattr(self, "window"):
+            return False
         event_type = event.type()
         if event_type in (QEvent.Type.ApplicationDeactivate, QEvent.Type.WindowDeactivate):
             # The release lands in another window, or nowhere.
@@ -447,6 +517,9 @@ class KeyRepeat(QObject):
         self._count = 0
 
     def eventFilter(self, watched, event) -> bool:
+        # The collector clears attributes before Qt destroys the filter, which still sees WindowDeactivate.
+        if not hasattr(self, "window"):
+            return False
         event_type = event.type()
         if event_type in (QEvent.Type.ApplicationDeactivate, QEvent.Type.WindowDeactivate):
             # The release lands in another window, or nowhere.
@@ -579,6 +652,11 @@ class ShortcutManager:
             "scan_meter_frame": (
                 lambda: right.scan_sidebar.exposure_meter_btn.click() if getattr(right, "scan_sidebar", None) is not None else None
             ),
+            "scan_grain_dissolver": lambda: (
+                right.scan_sidebar.grain_dissolver_btn.toggle()
+                if getattr(right, "scan_sidebar", None) is not None and not right.scan_sidebar.grain_dissolver_btn.isHidden()
+                else None
+            ),
             "scan_as_roll": lambda: right.scan_output.as_roll_btn.toggle(),
             "scan_folder_as_roll": lambda: right.scan_output.folder_roll_btn.toggle(),
             "scan_new_roll": lambda: right.scan_output.new_roll_btn.click(),
@@ -641,6 +719,7 @@ class ShortcutManager:
             "toggle_clipping_overlay": controller.toggle_clipping_overlay,
             "toggle_zone_hover_highlight": controller.toggle_zone_hover_highlight,
             "toggle_analysis_overlay": right.analysis_overlay_btn.toggle,
+            "cycle_curve_view": right.cycle_curve_view,
             "toggle_parade_overlay": lambda: _toggle_if_live(right.parade_overlay_btn),
             "toggle_scan_parade_base": lambda: _toggle_if_live(right.scan_base_btn),
             "toggle_test_strip": controller.toggle_test_strip,
@@ -657,6 +736,7 @@ class ShortcutManager:
             "toggle_cursor_probe": controller.toggle_cursor_probe,
             "cycle_frame_info": controller.cycle_canvas_info,
             "toggle_soft_proof": lambda: controller.set_soft_proof(not controller.state.soft_proof_enabled),
+            "toggle_proof_scopes": controller.toggle_proof_scopes,
             "cancel_tool": lambda: _context_cancel(controller, self.window),
             "show_library": self.window.show_library,
             "focus_search": self.window.focus_search,
@@ -731,7 +811,7 @@ class ShortcutManager:
             "open_preferences": lambda: _open_preferences(self.window, controller),
             "save_work_print": self.window.right_panel.history_panel.save_work_print,
             "apply_work_print_metadata": lambda: self.window.right_panel.history_panel.apply_metadata_btn.click(),
-            "undo": lambda: _context_undo(controller),
+            "undo": controller.session.undo,
             "redo": controller.session.redo,
             "show_shortcuts": lambda: _show_shortcuts(self.window),
             "show_tour": self.window.show_tutorial,

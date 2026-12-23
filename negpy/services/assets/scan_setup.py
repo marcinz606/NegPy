@@ -48,6 +48,11 @@ def default_light(repo: Any) -> str:
     return scan_setup_rig(repo.get_global_setting("scan_setup"))[1]
 
 
+def next_capture(repo: Any) -> str:
+    """What the next scan comes from: the Scan tab's source."""
+    return SCANNER if repo.get_global_setting("scan_source", "camera") == "film" else CAMERA
+
+
 def capture_of(asset: dict) -> str:
     """Camera for a camera RAW, Film Scanner for anything else. Discovery reads it into
     `scanner_source`, off the main thread, since a Coolscan NEF or a DNG is told apart by opening it."""

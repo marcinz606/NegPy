@@ -50,7 +50,7 @@ def test_print_histogram_shares_the_bottom_band() -> None:
     h = widget.height()
     assert min(y for _, y in changed) >= h - widget._DENSITY_HIST_FRAC * h - 2
     peak_y = min(y for _, y in changed)
-    mid_x = widget._wx(128.5 / 256, widget.width())
+    mid_x = widget._wx(float(widget._zone_x(128.5 / 256)), widget.width())
     assert any(abs(x - mid_x) <= 2 for x, y in changed if y == peak_y)
 
 

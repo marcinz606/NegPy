@@ -53,7 +53,7 @@ class SensorSidebar(BaseSidebar):
         row = QHBoxLayout()
         self.sensor_label = field_label(tr("Profile"))
         self.sensor_combo = StepCombo()
-        self._fill_sensor_combo(SensorProfiles.list_profiles())
+        self._fill_sensor_combo(self._sensor_profile_names(conf))
         self.sensor_combo.setToolTip(
             tr(
                 "Sensor crosstalk profile: removes the color leak between channels in a single exposure under narrowband light; "
@@ -220,6 +220,14 @@ class SensorSidebar(BaseSidebar):
         return ("triplet" if triplet else "") or unmix_block_reason(
             config.process
         )  # the frame's own reason first: a decode change cannot lift it
+
+    @staticmethod
+    def _sensor_profile_names(conf) -> list:
+        """The saved profiles, plus the frame's own when its file is gone: its baked matrix still applies."""
+        profiles = SensorProfiles.list_profiles()
+        if conf.sensor_matrix is not None and conf.sensor_profile not in profiles:
+            profiles.append(conf.sensor_profile)
+        return profiles
 
     def _fill_sensor_combo(self, profiles: list) -> None:
         """Profile names as data; the built-in "None" entry shows translated."""
@@ -404,7 +412,7 @@ class SensorSidebar(BaseSidebar):
         conf = self.state.config.process
         self.block_signals(True)
         try:
-            profiles = SensorProfiles.list_profiles()
+            profiles = self._sensor_profile_names(conf)
             if profiles != [self.sensor_combo.itemData(i) for i in range(self.sensor_combo.count())]:
                 self.sensor_combo.clear()
                 self._fill_sensor_combo(profiles)

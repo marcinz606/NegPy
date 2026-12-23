@@ -93,6 +93,8 @@ class ExportTask:
     # The two halves' own edits, for a whole-frame scan that was worked on split.
     # Set means one file holding both frames; `params` is then only a naming/metadata carrier.
     diptych: Optional[tuple[WorkspaceConfig, WorkspaceConfig]] = None
+    # The Library roll name `{{ roll }}` falls back to; resolved on the GUI thread, which knows the open roll.
+    library_roll: str = ""
 
 
 @dataclass(frozen=True)
@@ -251,6 +253,7 @@ def resolve_export_naming(task: ExportTask) -> tuple[str, str, str]:
         half=int(task.file_info.get("half") or 0),
         metadata=task.metadata_config,
         composite="DIPTYCH" if task.diptych else ("HDR" if frames else ""),
+        library_roll=task.library_roll,
     )
     return out_dir, filename, ext
 
@@ -476,8 +479,10 @@ class ExportWorker(QObject):
         timing.lap("metadata")
 
         out_dir, filename, ext = resolve_export_naming(task)
-        os.makedirs(out_dir, exist_ok=True)
         path = os.path.join(out_dir, f"{filename}.{ext}")
+        # A slash in the filename pattern names a subfolder.
+        folder = os.path.dirname(path)
+        os.makedirs(folder, exist_ok=True)
 
         # Overwrite replaces files from before the batch, never another frame of it.
         counter = 2
@@ -495,7 +500,7 @@ class ExportWorker(QObject):
 
         tmp_path = None
         try:
-            with tempfile.NamedTemporaryFile(dir=out_dir, delete=False, suffix=".part") as tmp:
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False, suffix=".part") as tmp:
                 tmp_path = tmp.name
                 tmp.write(bits)
             apply_umask_mode(tmp_path)

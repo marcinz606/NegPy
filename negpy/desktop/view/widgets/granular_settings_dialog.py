@@ -398,6 +398,10 @@ class GranularSettingsDialog(QDialog):
         self._apply_visibility()
         self._update_apply_enabled()
 
+    def set_hint(self, text: str) -> None:
+        """An advisory line under the header."""
+        self.layout().insertWidget(1, hint_label(text, kind="warning"))
+
     def selected_ids(self) -> list[str]:
         return [row.id for row in self.selected()]
 

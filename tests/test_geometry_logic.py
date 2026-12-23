@@ -14,6 +14,7 @@ from negpy.features.geometry.logic import (
     get_autocrop_coords,
     get_manual_crop_coords,
     get_manual_rect_coords,
+    match_orientation,
     measure_film_border,
     measure_film_edges,
     rotate_geometry_and_analysis,
@@ -23,6 +24,7 @@ from negpy.features.geometry.logic import (
 from negpy.features.geometry.processor import CropProcessor, GeometryProcessor
 from negpy.features.geometry.models import GeometryConfig
 from negpy.domain.interfaces import PipelineContext
+from negpy.kernel.image.logic import apply_geometry_orientation
 from negpy.domain.models import CROP_RATIO_CHOICES, AspectRatio, canonical_crop_ratio
 
 
@@ -405,6 +407,30 @@ def test_rotate_rect_four_turns_is_identity():
 
     rect = (0.15, 0.2, 0.6, 0.55)
     assert rotate_normalized_rect(rect, 4) == approx(rect)
+
+
+def test_match_orientation_keeps_the_rect_on_the_same_pixels():
+    """Every orientation to every other, checked on the pixels the pipeline shows."""
+    source = np.arange(40 * 60, dtype=np.float32).reshape(40, 60)
+    orientations = [(k, h, v) for k in range(4) for h in (False, True) for v in (False, True)]
+
+    def content(orientation, rect):
+        shown = apply_geometry_orientation(source, *orientation)
+        height, width = shown.shape
+        x1, y1, x2, y2 = (round(c * n) for c, n in zip(rect, (width, height, width, height)))
+        return np.sort(shown[y1:y2, x1:x2], axis=None)
+
+    rect = (0.2, 0.15, 0.8, 0.5)
+    for start in orientations:
+        geo = GeometryConfig(rotation=start[0], flip_horizontal=start[1], flip_vertical=start[2], crop_rect=rect, fine_rotation=0.5)
+        for end in orientations:
+            target = GeometryConfig(rotation=end[0], flip_horizontal=end[1], flip_vertical=end[2])
+            turned, analysis_rect = match_orientation(geo, rect, target)
+            assert (turned.rotation, turned.flip_horizontal, turned.flip_vertical) == end
+            np.testing.assert_array_equal(content(end, turned.crop_rect), content(start, rect))
+            assert analysis_rect == turned.crop_rect
+            mirrored = (start[1] != start[2]) != (end[1] != end[2])
+            assert turned.fine_rotation == (-0.5 if mirrored else 0.5)
 
 
 def test_offset_only_insets_full_image():
@@ -1810,3 +1836,68 @@ def test_film_edges_on_a_box_too_small_for_a_border_walk_are_zero():
 
     lum = np.random.default_rng(0).random((16, 16)).astype(np.float32)
     assert measure_film_edges(lum, (0, 16, 0, 16)) == {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
+
+
+def test_resolved_autocrop_and_meter_keys_advance_across_quarter_turns_and_flips():
+    from dataclasses import replace
+
+    from negpy.domain.models import WorkspaceConfig
+    from negpy.features.geometry.logic import (
+        autocrop_detection_key,
+        meter_detection_key,
+        mirror_normalized_rect,
+        move_meter_rect_and_key,
+        rotate_geometry_and_analysis,
+        rotate_normalized_rect,
+        toggle_flip,
+    )
+    from negpy.services.rendering.image_processor import _resolve_armed_autocrop, _resolve_meter_rect
+
+    img = np.ones((400, 600, 3), dtype=np.float32)
+    img[40:360, 60:540] = 0.08
+
+    geo0 = GeometryConfig(crop_from_auto=True, crop_rect=(0.1, 0.2, 0.85, 0.9), autocrop_ratio="3:2")
+    geo0 = replace(geo0, crop_detect_key=autocrop_detection_key(geo0))
+    for direction in (-1, 1, 2):
+        turned, _ = rotate_geometry_and_analysis(geo0, None, direction)
+        assert turned.crop_detect_key == autocrop_detection_key(turned)
+        cfg, redetected = _resolve_armed_autocrop(img, replace(WorkspaceConfig(), geometry=turned))
+        assert redetected is None and cfg.geometry == turned
+
+    for horizontal in (True, False):
+        mirrored = toggle_flip(geo0, horizontal)
+        assert mirrored.crop_detect_key == autocrop_detection_key(mirrored)
+        cfg, redetected = _resolve_armed_autocrop(img, replace(WorkspaceConfig(), geometry=mirrored))
+        assert redetected is None and cfg.geometry == mirrored
+
+    # Armed-but-unresolved or stale keys remain stale so detection still runs.
+    stale = replace(geo0, crop_detect_key="stale")
+    turned_stale, _ = rotate_geometry_and_analysis(stale, None, -1)
+    assert turned_stale.crop_detect_key == "stale"
+
+    # Resolved meter_rect + meter_key advance without re-running resolve_meter_rect or dropping local bounds.
+    uncropped = GeometryConfig(crop_from_auto=False)
+    m_key0 = meter_detection_key(uncropped, img.shape)
+    proc0 = replace(
+        WorkspaceConfig().process,
+        meter_rect=(0.1, 0.15, 0.9, 0.85),
+        meter_key=m_key0,
+        local_floors=(-2.0, -2.0, -2.0),
+        local_ceils=(-0.5, -0.5, -0.5),
+    )
+    turned_uncropped, _ = rotate_geometry_and_analysis(uncropped, None, -1)
+    m_rect1, m_key1 = move_meter_rect_and_key(
+        proc0.meter_rect, proc0.meter_key, uncropped, turned_uncropped, lambda r: rotate_normalized_rect(r, -1)
+    )
+    cfg_m = replace(WorkspaceConfig(), geometry=turned_uncropped, process=replace(proc0, meter_rect=m_rect1, meter_key=m_key1))
+    resolved_m, box = _resolve_meter_rect(img, cfg_m)
+    assert box is None and resolved_m is cfg_m
+    assert resolved_m.process.is_local_initialized
+
+    mirrored_uncropped = toggle_flip(uncropped, True)
+    m_rect_f, m_key_f = move_meter_rect_and_key(
+        proc0.meter_rect, proc0.meter_key, uncropped, mirrored_uncropped, lambda r: mirror_normalized_rect(r, True)
+    )
+    cfg_mf = replace(WorkspaceConfig(), geometry=mirrored_uncropped, process=replace(proc0, meter_rect=m_rect_f, meter_key=m_key_f))
+    resolved_mf, box_f = _resolve_meter_rect(img, cfg_mf)
+    assert box_f is None and resolved_mf is cfg_mf

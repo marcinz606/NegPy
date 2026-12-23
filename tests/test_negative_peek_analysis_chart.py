@@ -26,7 +26,7 @@ def test_a_negative_peek_shows_only_the_density_histogram() -> None:
     panel.curve_widget.set_density_histogram.assert_called_once_with(metrics["histogram_density"])
     panel.curve_widget.set_output_histogram.assert_called_once_with(None)
     panel.curve_widget.set_show_print.assert_called_once_with(False)
-    panel.zone_strip.setVisible.assert_called_once_with(False)
+    panel._set_strips_available.assert_called_once_with(zones=False)
     assert panel._clip_fracs == (None, None)
 
 

@@ -24,7 +24,7 @@ def _window(metrics, path="/roll/frame_07.tif"):
         central_splitter=splitter,
         state=AppState(current_file_path=path, last_metrics=metrics),
         controller=MagicMock(),
-        canvas=MagicMock(),
+        canvas=MagicMock(_compare_awaiting_edit=False),
     )
     win.controller.display_transform_params.return_value = (WORKING_COLOR_SPACE, None, None)
     win._reference_snapshot = lambda: MainWindow._reference_snapshot(win)

@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QStyle,
     QVBoxLayout,
 )
-from PyQt6.QtGui import QPainter, QColor, QPen
+from PyQt6.QtGui import QPainter, QColor, QPen, QValidator
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QRectF, QEvent, QLocale, QSize
 from negpy.desktop.view.styles.theme import THEME
 from negpy.kernel.system.i18n import tr
@@ -35,9 +35,9 @@ from negpy.desktop.view.styles.templates import (
 _RESET_HINT = f'<div style="color:{THEME.text_secondary};">{tr("Double-click to reset")}</div>'
 
 # Quiet period after the last slider step before a render is asked for.
-_EMIT_INTERVAL_MS = 33
+_EMIT_INTERVAL_MS = 16
 # Longest a moving drag waits for a render: without it a steady drag renders only when it pauses.
-_MAX_WAIT_MS = 66
+_MAX_WAIT_MS = 16
 
 
 class _NoScrollSlider(QSlider):
@@ -128,10 +128,25 @@ class _NoScrollSpinBox(QDoubleSpinBox):
         self.setLocale(locale)
 
     def validate(self, text: str, pos: int):
-        return super().validate(text.replace(",", "."), pos)
+        state, text, pos = super().validate(text.replace(",", "."), pos)
+        if state == QValidator.State.Invalid:
+            # A number past an end may be typed; fixup then takes that end.
+            try:
+                float(text.removesuffix(self.suffix()).strip())
+                state = QValidator.State.Intermediate
+            except ValueError:
+                pass
+        return state, text, pos
 
     def valueFromText(self, text: str) -> float:
         return super().valueFromText(text.replace(",", "."))
+
+    def fixup(self, text: str) -> str:
+        try:
+            value = float(text.replace(",", ".").removesuffix(self.suffix()).strip())
+        except ValueError:
+            return super().fixup(text)
+        return self.textFromValue(min(max(value, self.minimum()), self.maximum()))
 
     # The inner line edit's text margins, both sides.
     _TEXT_PAD = 4
@@ -173,6 +188,8 @@ class BaseSlider(QWidget):
         parent=None,
     ):
         super().__init__(parent)
+        if precision <= 0:
+            raise ValueError(f"precision is the value-to-track scale and must be positive, not {precision}")
         self._min = min_val
         self._max = max_val
         self._default = default_val
@@ -268,9 +285,11 @@ class BaseSlider(QWidget):
 
     def _schedule_emit(self) -> None:
         """Trailing debounce, with at most one frame per `_MAX_WAIT_MS` while the drag moves.
-        A move never emits by itself: an emit per move puts the per-render UI work on the handle's thread."""
+        A move after a quiet period fires on the next event-loop tick. The drag renders at once,
+        and the move event itself does no render work."""
         if not self.max_wait.isActive():
-            self.max_wait.start()
+            first_step = not self.timer.isActive() and self._wait_emitted is None
+            self.max_wait.start(0 if first_step else _MAX_WAIT_MS)
         self.timer.start(_EMIT_INTERVAL_MS)
 
     def _on_max_wait(self) -> None:
@@ -364,11 +383,19 @@ class BaseSlider(QWidget):
         self._emit_value()
         self._on_committed()
 
+    def _torn_down(self) -> bool:
+        """The garbage collector clears a slider's attributes before Qt destroys its children,
+        and the children still send events to this filter in between."""
+        return "spin" not in self.__dict__
+
     def eventFilter(self, obj, event) -> bool:
+        if self._torn_down():
+            return False
         if event.type() == QEvent.Type.MouseButtonDblClick:
             self.mouseDoubleClickEvent(event)
             return True
-        if obj is self.slider and event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+        # The collector clears the attributes before Qt hides the children of a window it frees.
+        if obj is getattr(self, "slider", None) and event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
             # A window regaining focus keeps the edge it had.
             if event.type() == QEvent.Type.FocusIn and event.reason() != Qt.FocusReason.ActiveWindowFocusReason:
                 self._tab_focus = event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason)
@@ -409,13 +436,14 @@ class CompactSlider(BaseSlider):
         super().__init__(min_val, max_val, default_val, precision=precision, has_neutral=has_neutral, inverted=inverted, parent=parent)
 
         self._label_color = color if color else THEME.text_secondary
+        self._applied_label_color: Optional[str] = None
+        self._applied_edited_dot: Optional[bool] = None
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(THEME.space_xs, 0, THEME.space_xs, 0)
         layout.setSpacing(THEME.space_md)
 
         self.label = QLabel(tr(label))
-        self.label.setStyleSheet(slider_label_qss(self._label_color))
         self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.setToolTip(label)
 
@@ -424,6 +452,7 @@ class CompactSlider(BaseSlider):
         dot_policy = self._edited_dot.sizePolicy()
         dot_policy.setRetainSizeWhenHidden(True)
         self._edited_dot.setSizePolicy(dot_policy)
+        self._update_edited_state()
 
         self.spin.setSingleStep(step)
         # The slider's own arrow-key step lives in its internal precision-scaled int
@@ -597,15 +626,19 @@ class CompactSlider(BaseSlider):
         self._update_edited_state()
 
     def _update_edited_state(self) -> None:
-        if not self.isEnabled():
-            self.label.setStyleSheet(slider_label_qss(THEME.text_muted))
-            self._edited_dot.setVisible(False)
-            return
-        self.label.setStyleSheet(slider_label_qss(self._label_color))
-        self._edited_dot.setVisible(abs(self.spin.value() - self._default) > 1e-6)
+        target_color = self._label_color if self.isEnabled() else THEME.text_muted
+        dot_visible = self.isEnabled() and abs(self.spin.value() - self._default) > 1e-6
+        if target_color != self._applied_label_color:
+            self._applied_label_color = target_color
+            self.label.setStyleSheet(slider_label_qss(target_color))
+        if dot_visible != self._applied_edited_dot:
+            self._applied_edited_dot = dot_visible
+            self._edited_dot.setVisible(dot_visible)
 
     def eventFilter(self, obj, event) -> bool:
-        if obj is self.label:
+        if self._torn_down():
+            return False
+        if obj is getattr(self, "label", None):  # absent while the collector frees the window
             et = event.type()
             if et == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
                 if not self.isEnabled():
@@ -722,6 +755,7 @@ class HueSlider(CompactSlider):
     """
 
     def __init__(self, label: str, default_val: float = 0.0, value: float | None = None, parent=None):
+        self._applied_handle_color: Optional[str] = None
         super().__init__(label, 0.0, 360.0, default_val, step=1.0, precision=1, unit="°", value=value, parent=parent)
         self._apply_hue(self.value())
 
@@ -733,7 +767,9 @@ class HueSlider(CompactSlider):
         else:
             color = THEME.text_muted
         self._update_edited_state()
-        self.slider.setStyleSheet(slider_handle_qss(color))
+        if color != self._applied_handle_color:
+            self._applied_handle_color = color
+            self.slider.setStyleSheet(slider_handle_qss(color))
 
     def _on_slider_changed(self, value: int) -> None:
         super()._on_slider_changed(value)
@@ -769,6 +805,7 @@ class KelvinSlider(CompactSlider):
     """
 
     def __init__(self, label: str, parent=None):
+        self._applied_handle_color: Optional[str] = None
         super().__init__(label, 3000.0, 12000.0, 5500.0, step=50.0, precision=1, unit="K", parent=parent)
         self._apply_temp(5500.0)
 
@@ -781,7 +818,9 @@ class KelvinSlider(CompactSlider):
 
     def _apply_temp(self, kelvin: float) -> None:
         color = _kelvin_handle_color(kelvin).name() if self.isEnabled() else THEME.text_muted
-        self.slider.setStyleSheet(slider_handle_qss(color))
+        if color != self._applied_handle_color:
+            self._applied_handle_color = color
+            self.slider.setStyleSheet(slider_handle_qss(color))
 
     def _on_slider_changed(self, value: int) -> None:
         super()._on_slider_changed(value)

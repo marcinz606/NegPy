@@ -31,17 +31,12 @@ def frame_setup(session) -> Optional[scan_setups.ScanSetup]:
     return setup if isinstance(setup, scan_setups.ScanSetup) else None
 
 
-def next_capture(repo) -> str:
-    """What the next scan comes from: the Scan tab's source."""
-    return scan_setups.SCANNER if repo.get_global_setting("scan_source", "camera") == "film" else scan_setups.CAMERA
-
-
 def resolved_rig(session) -> tuple[str, str]:
     """(capture, light) of the open frame's Setup; with no frame open, the next scan's: the Scan tab's
     source under the default light."""
     setup = frame_setup(session)
     if setup is None:
-        return next_capture(session.repo), scan_setups.default_light(session.repo)
+        return scan_setups.next_capture(session.repo), scan_setups.default_light(session.repo)
     return setup.capture, setup.light
 
 

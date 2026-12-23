@@ -111,10 +111,11 @@ class ProcessSidebar(BaseSidebar):
     Panel for core film processing, normalization, and roll management.
     """
 
-    def set_clipping(self, clip_low: float | None, clip_high: float | None) -> None:
+    def set_clipping(self, clip_low: float | None, clip_high: float | None, proofed: bool = False) -> None:
         """Show the print's shadow and highlight clipping shares: the Analysis stats' Clipping row."""
-        row = clipping_row(clip_low, clip_high)
-        self.clipping_hint.setText(tr("{value}: {value1}", value=tr(row.name), value1=row.value))
+        row = clipping_row(clip_low, clip_high, proofed=proofed)
+        name = tr("Proof clipping") if proofed else tr(row.name)
+        self.clipping_hint.setText(tr("{value}: {value1}", value=name, value1=row.value))
         set_hint_kind(self.clipping_hint, "warning" if row.warn else "muted")
 
     def _init_ui(self) -> None:
@@ -585,7 +586,10 @@ class ProcessSidebar(BaseSidebar):
             has_roll = bool(self.controller.state.active_roll_id)
             self.use_luma_avg_btn.setEnabled(has_roll or conf.use_luma_average)
             self.use_color_avg_btn.setEnabled(has_roll or conf.use_color_average)
-            self.use_cast_avg_btn.setEnabled((has_roll and self._cast_baseline_ready(conf)) or conf.use_cast_average)
+            self.use_cast_avg_btn.setEnabled(
+                ((has_roll and self._cast_baseline_ready(conf)) or conf.use_cast_average)
+                and not self.flat_blocked("process", "use_cast_average")
+            )
             self._update_baseline_source_hint(conf, transfer)
 
             idx = self._channel_index()

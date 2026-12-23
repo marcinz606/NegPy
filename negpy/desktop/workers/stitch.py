@@ -33,7 +33,7 @@ class StitchWorker(QObject):
     """
 
     progress = pyqtSignal(int, int, str)  # current, total, label
-    registered = pyqtSignal(object)  # {"files", "transforms", "canvas", "sizes"}
+    registered = pyqtSignal(object)  # {"files", "transforms", "canvas", "sizes", "k1"}
     cancelled = pyqtSignal()
     error = pyqtSignal(str)
 
@@ -69,13 +69,14 @@ class StitchWorker(QObject):
                 f32, _, _ = self._processor._decode_oriented_f32(f["path"], params)
                 parts.append(f32)
             self.progress.emit(len(task.files), total, tr("Registering frames"))
-            transforms, canvas = register_parts(parts, is_cancelled=self._cancel.is_set)
+            transforms, canvas, k1 = register_parts(parts, is_cancelled=self._cancel.is_set)
             self.registered.emit(
                 {
                     "files": list(task.files),
                     "transforms": tuple(tuple(float(v) for v in m.ravel()) for m in transforms),
                     "canvas": (int(canvas[0]), int(canvas[1])),
                     "sizes": tuple((p.shape[1], p.shape[0]) for p in parts),
+                    "k1": k1,
                 }
             )
         except StitchCancelled:

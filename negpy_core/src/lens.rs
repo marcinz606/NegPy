@@ -77,6 +77,12 @@ fn centered(n: usize, start: usize, len: usize, fill: f32) -> Vec<f32> {
         .collect()
 }
 
+/// The larger of two, or NaN if either is.
+#[inline(always)]
+fn larger(p: f64, q: f64) -> f64 {
+    if q > p || q.is_nan() { q } else { p }
+}
+
 /// `PanasonicWarp.remap` with the distortion applied, for rows `rows` of an h x w frame:
 /// Ru -> Rd by fixed-point iteration over the whole block, stopping when no pixel moves 1e-7.
 pub fn panasonic_map(
@@ -90,33 +96,33 @@ pub fn panasonic_map(
     let xs = centered(w, 0, w, fill as f32);
     let ys = centered(h, rows.start, rows.len(), fill as f32);
     let half_diag = (w as f64 * 0.5).hypot(h as f64 * 0.5);
-    let ru: Vec<f64> = ys
-        .iter()
-        .flat_map(|&y| xs.iter().map(move |&x| hypotf(x, y) as f64 / half_diag))
-        .collect();
+    let mut ru = vec![0f64; rows.len() * w];
+    ru.par_chunks_mut(w).zip(&ys).for_each(|(ru, &y)| {
+        for (ru, &x) in ru.iter_mut().zip(&xs) {
+            *ru = hypotf(x, y) as f64 / half_diag;
+        }
+    });
     let mut rd = ru.clone();
+    let mut new = vec![0f64; ru.len()];
     for _ in 0..8 {
-        let new: Vec<f64> = rd
-            .par_iter()
-            .zip(&ru)
-            .map(|(&rd, &ru)| {
-                let r2 = rd * rd;
-                let f = 1.0 + scale * (a * r2 + b * r2 * r2 + c * r2 * r2 * r2);
-                ru / if f > 0.0 { f } else { 1.0 }
-            })
-            .collect();
         let moved = new
-            .par_iter()
-            .zip(&rd)
-            .map(|(&n, &r)| (n - r).abs())
-            .reduce(
-                || f64::NEG_INFINITY,
-                |p, q| if q > p || q.is_nan() { q } else { p },
-            );
+            .par_chunks_mut(w)
+            .zip(rd.par_chunks(w).zip(ru.par_chunks(w)))
+            .map(|(new, (rd, ru))| {
+                let mut moved = f64::NEG_INFINITY;
+                for ((new, &rd), &ru) in new.iter_mut().zip(rd).zip(ru) {
+                    let r2 = rd * rd;
+                    let f = 1.0 + scale * (a * r2 + b * r2 * r2 + c * r2 * r2 * r2);
+                    *new = ru / if f > 0.0 { f } else { 1.0 };
+                    moved = larger(moved, (*new - rd).abs());
+                }
+                moved
+            })
+            .reduce(|| f64::NEG_INFINITY, larger);
         if moved < 1e-7 {
             break;
         }
-        rd = new;
+        std::mem::swap(&mut rd, &mut new);
     }
     let (cx, cy) = (w as f64 * 0.5, h as f64 * 0.5);
     mx.par_chunks_mut(w)
@@ -133,8 +139,10 @@ pub fn panasonic_map(
         });
 }
 
-/// `np.interp(x, xp, fp)` of float64, with NumPy's rules at the anchors and its slope order.
-fn interp(x: f64, xp: &[f64], fp: &[f64], slopes: &[f64]) -> f64 {
+/// `np.interp(x, xp, fp)` of float64, with NumPy's rules at the anchors and its slope order. `at`
+/// is the interval the last call used: neighboring pixels mostly share it.
+#[inline(always)]
+fn interp(x: f64, xp: &[f64], fp: &[f64], slopes: &[f64], at: &mut usize) -> f64 {
     let n = xp.len();
     if x.is_nan() {
         return x;
@@ -145,7 +153,14 @@ fn interp(x: f64, xp: &[f64], fp: &[f64], slopes: &[f64]) -> f64 {
     if x > xp[n - 1] {
         return fp[n - 1];
     }
-    let j = xp.partition_point(|&v| v <= x) - 1;
+    let mut j = *at;
+    while xp[j] > x {
+        j -= 1;
+    }
+    while j + 1 < n && xp[j + 1] <= x {
+        j += 1;
+    }
+    *at = j;
     if j == n - 1 || xp[j] == x {
         return fp[j];
     }
@@ -184,9 +199,10 @@ pub fn sony_map(
         .enumerate()
         .for_each(|(r, (ox, oy))| {
             let y = ys[r];
+            let mut at = 0;
             for ((ox, oy), &x) in ox.iter_mut().zip(oy.iter_mut()).zip(&xs) {
                 let radius = hypotf(x, y) as f64 / half_diag;
-                let factor = interp(radius, &knots, factors, &slopes) as f32;
+                let factor = interp(radius, &knots, factors, &slopes, &mut at) as f32;
                 *ox = x * factor + cx;
                 *oy = y * factor + cy;
             }
