@@ -50,6 +50,7 @@ from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.memory import available_system_memory_bytes
 from negpy.kernel.system import timing
+from negpy.services.rendering.preview_manager import estimate_rgb_triplet_preview_memory
 from negpy.services.rendering.image_processor import ImageProcessor, preview_takes_unmix, read_source_base
 from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
 
@@ -68,11 +69,11 @@ class _DecodeGate:
         self._anon_seq = 0
 
     def _may_enter(self, kind: str, tokens: frozenset[str]) -> bool:
-        if kind == "prefetch":
-            return not self._exclusive and not (tokens & self._prefetch_paths)
-        if kind == "foreground":
-            return not self._exclusive and not (tokens & self._prefetch_paths)
-        return not self._exclusive and not self._prefetch_paths
+        if self._exclusive:
+            return False
+        if kind in ("prefetch", "foreground"):
+            return not (tokens & self._prefetch_paths)
+        return not self._prefetch_paths
 
     @contextmanager
     def hold(self, kind: str, path: Any = "", abandoned: Optional[Callable[[], bool]] = None) -> Iterator[bool]:
@@ -814,7 +815,7 @@ _DECODE_WORKERS = min(8, max(1, APP_CONFIG.max_workers // 2))
 _PREVIEW_BATCH_SLOT_BYTES = 384 * 1024 * 1024
 # Background neighbor warming keeps to at most two workers on negpy_core's background pool,
 # so mid-read decodes never starve live editing.
-_PREFETCH_WORKERS = min(2, max(1, APP_CONFIG.max_workers // 4))
+PREFETCH_WORKERS = min(2, max(1, APP_CONFIG.max_workers // 4))
 
 
 def _init_background_worker() -> None:
@@ -1338,37 +1339,59 @@ class AssetDiscoveryWorker(QObject):
         return result
 
 
-def _task_decode_paths(task: Any) -> tuple[str, ...]:
-    paths: list[str] = []
-    if getattr(task, "file_path", ""):
-        paths.append(task.file_path)
-    rgb = getattr(task, "rgbscan", None)
-    if rgb is not None and is_rgb_triplet(rgb):
-        paths.extend(p for p in (rgb.green_path, rgb.blue_path) if p)
-    st = getattr(task, "stitch", None)
-    if st is not None and stitch_active(st):
-        paths.extend(p for p in st.stitch_paths if p)
-        paths.extend(p for pair in getattr(st, "stitch_triplets", ()) for p in pair if p)
-    hdr = getattr(task, "hdr", None)
-    if hdr is not None and hdr_active(hdr):
-        paths.extend(p for p in hdr.hdr_paths if p)
-    return tuple(dict.fromkeys(paths))
+def _task_decode_paths(task: PreviewLoadTask) -> tuple[str, ...]:
+    paths = [task.file_path]
+    if is_rgb_triplet(task.rgbscan):
+        paths += [task.rgbscan.green_path, task.rgbscan.blue_path]
+    if stitch_active(task.stitch):
+        paths += task.stitch.stitch_paths
+        paths += (p for pair in task.stitch.stitch_triplets for p in pair)
+    if hdr_active(task.hdr):
+        paths += task.hdr.hdr_paths
+    return tuple(dict.fromkeys(p for p in paths if p))
 
 
-def _task_decode_sig(task: Any) -> tuple:
+def _task_decode_sig(task: PreviewLoadTask) -> tuple:
     return (
-        getattr(task, "file_path", ""),
-        getattr(task, "workspace_color_space", ""),
-        bool(getattr(task, "use_camera_wb", False)),
-        bool(getattr(task, "full_resolution", False)),
-        getattr(task, "half_slice", None),
-        getattr(task, "demosaic", ""),
-        getattr(task, "positive_decode", ""),
-        int(getattr(task, "highlight_mode", 0)),
-        bool(getattr(task, "bake_camera_wb", False)),
-        getattr(task, "lens_corrections", None),
-        getattr(task, "lens_flatfield", None),
-        getattr(task, "rgbscan", None),
+        task.file_path,
+        task.workspace_color_space,
+        task.use_camera_wb,
+        task.full_resolution,
+        task.half_slice,
+        task.demosaic,
+        task.positive_decode,
+        task.highlight_mode,
+        task.bake_camera_wb,
+        task.lens_corrections,
+        task.lens_flatfield,
+        task.rgbscan,
+    )
+
+
+def peek_preview_task(preview_service: Any, task: PreviewLoadTask) -> Optional[tuple]:
+    """The cached ``(buffer, dims, metadata)`` the prefetch of *task* leaves, or None. Never decodes."""
+    if is_rgb_triplet(task.rgbscan):
+        return preview_service.peek_linear_preview_rgb(
+            task.rgbscan,
+            task.workspace_color_space,
+            use_camera_wb=task.use_camera_wb,
+            file_hash=task.file_hash,
+            demosaic=task.demosaic,
+            full_resolution=task.full_resolution,
+        )
+    return preview_service.peek_linear_preview(
+        task.file_path,
+        task.workspace_color_space,
+        use_camera_wb=task.use_camera_wb,
+        file_hash=task.file_hash,
+        half_slice=task.half_slice,
+        demosaic=task.demosaic,
+        positive_decode=task.positive_decode,
+        highlight_mode=task.highlight_mode,
+        bake_camera_wb=task.bake_camera_wb,
+        lens_corrections=task.lens_corrections,
+        lens_flatfield=task.lens_flatfield,
+        full_resolution=task.full_resolution,
     )
 
 
@@ -1447,16 +1470,10 @@ class PreviewLoadWorker(QObject):
         return self._state.is_current(task.generation)
 
     def _prefetch_may_start(self, task: PreviewLoadTask) -> bool:
-        may_start = getattr(self._state, "prefetch_may_start", None)
-        if callable(may_start):
-            return bool(may_start(task.generation))
-        return self._prefetch_is_current(task)
+        return self._state.prefetch_may_start(task.generation)
 
     def _prefetch_is_current(self, task: PreviewLoadTask) -> bool:
-        try:
-            return self._state.prefetch_is_current(task.generation, task.file_path, _task_decode_sig(task))
-        except TypeError:
-            return self._state.prefetch_is_current(task.generation, task.file_path)
+        return self._state.prefetch_is_current(task.generation, task.file_path, _task_decode_sig(task))
 
     @pyqtSlot(PreviewLoadTask)
     def enqueue_prefetch(self, task: PreviewLoadTask) -> None:
@@ -1468,7 +1485,7 @@ class PreviewLoadWorker(QObject):
                     return
                 if self._prefetch_pool is None:
                     self._prefetch_pool = ThreadPoolExecutor(
-                        max_workers=_PREFETCH_WORKERS,
+                        max_workers=PREFETCH_WORKERS,
                         initializer=_init_background_worker,
                     )
                 self._prefetch_pool.submit(self._process_prefetch, task)
@@ -1492,9 +1509,7 @@ class PreviewLoadWorker(QObject):
             return
         if not self._is_current(task):
             return
-        set_sig = getattr(self._state, "set_foreground_sig", None)
-        if callable(set_sig):
-            set_sig(task.generation, _task_decode_sig(task))
+        self._state.set_foreground_sig(task.generation, _task_decode_sig(task))
         with _DECODE_MEMORY_GATE.hold("foreground", _task_decode_paths(task), abandoned=lambda: not self._is_current(task)) as entered:
             if entered and self._is_current(task):
                 self._process_locked(task)
@@ -1508,7 +1523,6 @@ class PreviewLoadWorker(QObject):
             ) as entered:
                 if not entered or not self._prefetch_may_start(task):
                     return
-                full_kw = {"full_resolution": True} if task.full_resolution else {}
                 if is_rgb_triplet(task.rgbscan):
                     self._preview_service.prefetch_linear_preview_rgb(
                         task.file_path,
@@ -1520,7 +1534,7 @@ class PreviewLoadWorker(QObject):
                         integrated_gpu=task.integrated_gpu,
                         protected_file_hashes=task.protected_file_hashes,
                         should_cancel=lambda: not self._prefetch_is_current(task),
-                        **full_kw,
+                        full_resolution=task.full_resolution,
                     )
                 else:
                     self._preview_service.prefetch_linear_preview(
@@ -1538,35 +1552,12 @@ class PreviewLoadWorker(QObject):
                         bake_camera_wb=task.bake_camera_wb,
                         lens_corrections=task.lens_corrections,
                         lens_flatfield=task.lens_flatfield,
-                        **full_kw,
+                        full_resolution=task.full_resolution,
                     )
             # Outside the memory gate: the read holds no decode memory, and a foreground decode
             # of this file must not wait on it.
             if task.base_settings is not None and self._prefetch_is_current(task):
-                full_kw = {"full_resolution": True} if task.full_resolution else {}
-                if is_rgb_triplet(task.rgbscan):
-                    cached = self._preview_service.peek_linear_preview_rgb(
-                        task.rgbscan,
-                        task.workspace_color_space,
-                        use_camera_wb=task.use_camera_wb,
-                        file_hash=task.file_hash,
-                        demosaic=task.demosaic,
-                        **full_kw,
-                    )
-                else:
-                    cached = self._preview_service.peek_linear_preview(
-                        task.file_path,
-                        task.workspace_color_space,
-                        use_camera_wb=task.use_camera_wb,
-                        file_hash=task.file_hash,
-                        demosaic=task.demosaic,
-                        positive_decode=task.positive_decode,
-                        highlight_mode=task.highlight_mode,
-                        bake_camera_wb=task.bake_camera_wb,
-                        lens_corrections=task.lens_corrections,
-                        lens_flatfield=task.lens_flatfield,
-                        **full_kw,
-                    )
+                cached = peek_preview_task(self._preview_service, task)
                 if cached is not None:
                     buffer, _dims, metadata = cached
                     read_source_base(buffer, task.base_settings, task.file_hash, metadata.get("orientation", 1))
@@ -1870,8 +1861,6 @@ def _peek_asset_preview_with_meta(
     if stitch_active(config.stitch) or hdr_active(config.hdr):
         return None
     if is_rgb_triplet(config.rgbscan):
-        if not hasattr(preview_service, "peek_linear_preview_rgb"):
-            return None
         hit = preview_service.peek_linear_preview_rgb(
             config.rgbscan,
             workspace_color_space,
@@ -1880,8 +1869,6 @@ def _peek_asset_preview_with_meta(
             demosaic=config.process.demosaic_preview,
         )
     else:
-        if not hasattr(preview_service, "peek_linear_preview"):
-            return None
         hit = preview_service.peek_linear_preview(
             file_info["path"],
             workspace_color_space,
@@ -2157,26 +2144,18 @@ _THUMBNAIL_WORKERS = min(4, max(2, APP_CONFIG.max_workers // 3))
 
 def _frame_working_bytes(frame: ThumbnailRenderInput) -> Optional[int]:
     """Estimated working RAM for one thumbnail preview decode, or None for stitch/HDR composites."""
-    from negpy.services.rendering import preview_manager
-
     config = frame.config
     if stitch_active(config.stitch) or hdr_active(config.hdr):
         return None
     if is_rgb_triplet(config.rgbscan):
-        triplet_est = getattr(preview_manager, "estimate_rgb_triplet_preview_memory", None)
-        if callable(triplet_est):
-            est = triplet_est(
-                frame.file_info["path"],
-                config.rgbscan.green_path,
-                config.rgbscan.blue_path,
-                APP_CONFIG.preview_render_size,
-                demosaic=config.process.demosaic_preview,
-            )
-            return est.cached_bytes + est.temporary_bytes
-        est_r = loader_factory.estimate_linear_preview_prefetch_memory(frame.file_info["path"], APP_CONFIG.preview_render_size)
-        est_g = loader_factory.estimate_linear_preview_prefetch_memory(config.rgbscan.green_path, APP_CONFIG.preview_render_size)
-        est_b = loader_factory.estimate_linear_preview_prefetch_memory(config.rgbscan.blue_path, APP_CONFIG.preview_render_size)
-        return est_r.cached_bytes + est_r.temporary_bytes + est_g.temporary_bytes + est_b.temporary_bytes
+        est = estimate_rgb_triplet_preview_memory(
+            frame.file_info["path"],
+            config.rgbscan.green_path,
+            config.rgbscan.blue_path,
+            APP_CONFIG.preview_render_size,
+            demosaic=config.process.demosaic_preview,
+        )
+        return est.cached_bytes + est.temporary_bytes
     estimate = loader_factory.estimate_linear_preview_prefetch_memory(frame.file_info["path"], APP_CONFIG.preview_render_size)
     return estimate.temporary_bytes + estimate.cached_bytes
 
@@ -2241,45 +2220,12 @@ class ThumbnailRenderWorker(QObject):
             return generation in self._cancelled_generations
 
     def _peek_live_preview(self, frame: ThumbnailRenderInput, workspace_color_space: str) -> Optional[tuple[np.ndarray, dict]]:
-        """Copy of a plain frame's decode from the navigation cache, or None; never writes or reorders it.
-
-        Keyed on the whole scan, as `_decode_asset_preview_with_meta` decodes it.
-        """
-        from negpy.services.assets.half_frame import base_hash, slice_for_asset
-
-        config = frame.config
-        if self._live_preview_service is None or stitch_active(config.stitch) or hdr_active(config.hdr):
+        """Copy of a plain frame's decode from the navigation cache, or None; never writes or reorders it."""
+        if self._live_preview_service is None:
             return None
-        if is_rgb_triplet(config.rgbscan):
-            if not hasattr(self._live_preview_service, "peek_linear_preview_rgb"):
-                return None
-            hit = self._live_preview_service.peek_linear_preview_rgb(
-                config.rgbscan,
-                workspace_color_space,
-                use_camera_wb=not effective_linear_raw(config.process),
-                file_hash=base_hash(frame.file_info.get("hash")),
-                demosaic=config.process.demosaic_preview,
-            )
-        else:
-            hit = self._live_preview_service.peek_linear_preview(
-                frame.file_info["path"],
-                workspace_color_space,
-                use_camera_wb=not effective_linear_raw(config.process),
-                file_hash=base_hash(frame.file_info.get("hash")),
-                demosaic=config.process.demosaic_preview,
-                positive_decode=positive_decode(config.process),
-                highlight_mode=effective_highlight_reconstruction(config.process),
-                bake_camera_wb=highlight_reconstruction_bakes_wb(config.process),
-                lens_corrections=metadata_lens_corrections(config),
-                lens_flatfield=config.flatfield,
-            )
+        hit = _peek_asset_preview_with_meta(self._live_preview_service, frame.file_info, frame.config, workspace_color_space)
         logger.debug("thumbnail refresh live cache %s: %s", "miss" if hit is None else "hit", frame.file_info["path"])
-        if hit is None:
-            return None
-        raw, _dims, meta = hit
-        # The navigation cache still serves these arrays, so the pipeline gets its own.
-        meta = {k: np.copy(v) if isinstance(v, np.ndarray) else v for k, v in meta.items()}
-        return slice_for_asset(np.copy(raw), frame.file_info), _slice_meta_planes(meta, frame.file_info)
+        return hit
 
     def _decode(self, frame: ThumbnailRenderInput, workspace_color_space: str) -> tuple[np.ndarray, dict]:
         hit = self._peek_live_preview(frame, workspace_color_space)

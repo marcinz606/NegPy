@@ -130,6 +130,8 @@ class RightPanel(QWidget):
         self.library_tree = library_tree or LibraryTree(controller)
         # Canvas tool suspended by leaving its tab; restored on return.
         self._suspended_tool = None
+        self._defer_tool_sync = False
+        self._group_keys: list[str] = []
         # (histogram_color, (workspace space, proof), fraction) of the last gamut read-out.
         self._gamut_frac_cache: Optional[tuple] = None
 
@@ -184,7 +186,6 @@ class RightPanel(QWidget):
         self.group_stack.setContentsMargins(0, 0, 0, 0)
 
         self._group_buttons: list[PanelTab] = []
-        self._group_keys: list[str] = []
         self._group_tooltips: list[str] = []
         self._active_group = 0
         self._scan_group_index = -1
@@ -944,13 +945,13 @@ class RightPanel(QWidget):
         tool = self.controller.session.state.active_tool
         if tool != ToolMode.NONE:
             self._suspended_tool = None
-        if tool in RETOUCH_TOOLS and getattr(self, "_group_keys", None):
+        if tool in RETOUCH_TOOLS and self._group_keys:
             if not self._tool_tab_shows(tool) and not self._on_light_table():
                 self.reveal_section("retouch_section")
 
     def _sync_suspended_tool(self) -> None:
         """Suspend an active retouch or Dodge & Burn tool while its tab is hidden and restore it on return."""
-        if not getattr(self, "_group_keys", None) or getattr(self, "_defer_tool_sync", False) is True:
+        if not self._group_keys or self._defer_tool_sync:
             return
         state = self.controller.session.state
         suspended = self._suspended_tool

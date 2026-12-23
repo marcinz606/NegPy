@@ -59,48 +59,25 @@ the Scan panel turns it on for scans; previews scan without it. It softens grain
 the light, and scans take longer. The driver keeps a separate calibration and film-path profile
 for each position, and uses the ones that match the scan.
 
-## What the driver corrects
-
-- **Shading.** Each scan is divided by the scanner's own white and dark reference, read at the
-  scan's exposure, so lamp fall-off and pixel-to-pixel sensitivity do not reach the image.
-- **Exposure.** Auto exposure meters the frame and sets each channel separately, up to the
-  scanner's limit. The result is film transmission, so it does not change with exposure.
-- **Film-path profile.** The light source gives an uneven pattern across the sensor that shows
-  only when film is in the light path. The driver removes it with a profile of your scanner (see
-  below).
-- **Infrared.** The scanner reads the infrared line through all three color rows. The driver
-  combines them into one IR channel for dust and scratch removal, weighted by the signal each row
-  gets.
-- **Orientation.** The 5400 reads across the film in the opposite direction to the 5400 II. The
-  driver flips its images, so both models give the same orientation.
-
 ## Measure the film-path profile
 
-Do this once per scanner, and on the 5400 once more with `--grain-dissolver`. Put a strip in the
-holder that has a clear frame on it (an unexposed frame or the leader) and leave one slot without
-film. A slot that the end of a short strip covers only in part also works.
+The light source gives an uneven pattern that shows only when film is in the light path. The driver
+removes it with a profile of your scanner. Do this once per scanner, and on the 5400 once more with
+`--grain-dissolver`.
 
-```bash
-uv run dimage5400 profile
-```
+1. Put a strip with a clear frame (an unexposed frame or the leader) in the holder. Leave one slot
+   without film.
+2. Run the command. It finds the clear frame and the open slot, and asks before it goes on.
 
-The driver scans every slot at low resolution, finds the clear frame and the open slot, and asks
-before it goes on. Give them with `--frame` and `--empty` to skip the search, and `--yes` to skip
-the question. Then eject the holder and turn the strip half a turn flat on the table, so that the
-other end goes in first. Keep the same side down. Insert it and run the same command again.
+   ```bash
+   uv run dimage5400 profile
+   ```
 
-The film's own density changes direction between the two scans and cancels; the part that
-belongs to the scanner stays. Nothing about the light is assumed: each color keeps the detail
-that repeats between the two scans and drops what does not, so the narrow streaks of a bare LED
-strip stay in the profile and a smooth, noisier lamp gives a smooth profile. The command prints
-the finest detail it kept in each color. `--smooth` sets a fixed smoothing instead.
+3. Eject the holder. Turn the strip half a turn flat on the table, so that the other end goes in
+   first. Keep the same side down.
+4. Insert the holder and run the same command again.
 
-The first pass without the Grain Dissolver also measures the scanner's exposure response: it
-scans the clear frame at nine exposures and finds where the signal stops rising. Lamps differ
-from unit to unit, and auto exposure uses the measured figures. `--keep-exposure` skips it.
-
-Everything is saved in `~/.local/share/dimage5400/` (`%LOCALAPPDATA%\dimage5400\` on Windows).
-`--rebuild` computes the profile again from the two stored passes without a new scan.
+`uv run dimage5400 profile --help` lists the options.
 
 ## Frame position
 

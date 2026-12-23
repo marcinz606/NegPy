@@ -20,10 +20,9 @@ class RetouchConfig:
     dust_hair_threshold: float = 0.66
     dust_size: int = 4
     manual_dust_spots: List[Tuple[float, float, float]] = field(default_factory=list)
-    # Each stroke: (points, size, src_dx, src_dy). points = [[nx, ny], ...] source-normalized,
-    # size = diameter at HEAL_SIZE_REF scale, and (src_dx, src_dy) = legacy (0.0, 0.0) tuple
-    # slots retained for serialized schema compatibility (Clone uses clone_strokes). A single-
-    # point stroke is a spot. manual_dust_spots is the legacy pre-stroke format.
+    # Each stroke: (points, size, 0.0, 0.0). points = [[nx, ny], ...] source-normalized, one point
+    # for a spot; size = diameter at HEAL_SIZE_REF scale; the zeros keep the saved format.
+    # manual_dust_spots is the pre-stroke format.
     manual_heal_strokes: List[Tuple] = field(default_factory=list)
     # Each line: (nx0, ny0, nx1, ny1, width), the source-normalized endpoints of a transport
     # scratch plus the width the guide drew, at HEAL_SIZE_REF scale. Traced from one click.

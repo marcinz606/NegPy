@@ -85,12 +85,8 @@ def _preview_dims(h: int, w: int, full_resolution: bool) -> tuple[Optional[tuple
     if not full_resolution:
         long_edge, cap = APP_CONFIG.preview_render_size, None
     else:
-        # A full-resolution (HQ) load skips the preview_render_size cap, but the decoded
-        # buffer still has to land in a GPU texture. On an integrated GPU sharing VRAM with
-        # system RAM, an uncapped multi-thousand-pixel buffer can exceed what the driver can
-        # actually submit -- radv/amdgpu reports "not enough memory for command submission" and
-        # wgpu-native aborts the process (a Rust panic across the FFI boundary, not a catchable
-        # Python exception). Cap the HQ load too, so this degrades to a smaller preview instead.
+        # An HQ load must still fit a GPU texture: past the driver's limit wgpu-native aborts
+        # the process, which Python cannot catch.
         long_edge = cap = effective_max_texture_size(APP_CONFIG, GPUDevice.get())
     if long_edge is None or max(h, w) <= long_edge:
         return None, None
@@ -162,22 +158,12 @@ def estimate_rgb_triplet_preview_memory(
     est_r = loader_factory.estimate_linear_preview_prefetch_memory(red_path, cap_edge)
     est_g = loader_factory.estimate_linear_preview_prefetch_memory(green_path, cap_edge)
     est_b = loader_factory.estimate_linear_preview_prefetch_memory(blue_path, cap_edge)
-    edge = max(1, int(max_edge))
     dims = est_r.source_dimensions
     if dims is not None and dims[0] > 0 and dims[1] > 0:
         w, h = dims
-        if full_resolution:
-            vram_cap = _safe_hq_vram_cap()
-            if vram_cap is not None and max(w, h) > vram_cap:
-                scale = vram_cap / max(w, h)
-                cw, ch = max(1, int(w * scale)), max(1, int(h * scale))
-                merged_cached = cw * ch * 24
-            else:
-                merged_cached = w * h * 12
-        else:
-            scale = min(1.0, edge / max(w, h))
-            cw, ch = max(1, round(w * scale)), max(1, round(h * scale))
-            merged_cached = cw * ch * (24 if (cw, ch) != (w, h) else 12)
+        scale = min(1.0, cap_edge / max(w, h))
+        cw, ch = max(1, round(w * scale)), max(1, round(h * scale))
+        merged_cached = cw * ch * (24 if scale < 1.0 else 12)
         cached_bytes = min(est_r.cached_bytes, merged_cached)
     elif full_resolution:
         try:
@@ -187,12 +173,9 @@ def estimate_rgb_triplet_preview_memory(
         hq_fallback = max(r_size * 10, 288 * 1024 * 1024)
         cached_bytes = min(est_r.cached_bytes, hq_fallback)
     else:
-        cached_bytes = min(est_r.cached_bytes, edge * edge * 24)
+        cached_bytes = min(est_r.cached_bytes, max_edge * max_edge * 24)
 
-    try:
-        fast_auto = (not full_resolution) and DemosaicMode(demosaic) == DemosaicMode.AUTO
-    except ValueError:
-        fast_auto = False
+    fast_auto = not full_resolution and demosaic == DemosaicMode.AUTO
 
     def _channel_temp(path: str, est: PreviewMemoryEstimate) -> int:
         if not fast_auto or loader_factory._select_loader(path) is not loader_factory._rawpy:

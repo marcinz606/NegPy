@@ -68,10 +68,12 @@ from negpy.features.exposure.densitometer import zone_roman
 from negpy.features.exposure.papers import profiles_for_mode
 from negpy.features.geometry.logic import (
     compute_geometry_crop_rect,
+    flip_pixel_rect,
     rotation_drag_angle,
     smooth_polyline,
     straighten_delta_degrees,
     translate_normalized_rect,
+    turn_pixel_rect,
 )
 from negpy.features.exposure.logic import tone_key_weight_np
 from negpy.features.exposure.placement import key_edges
@@ -766,9 +768,7 @@ class CanvasOverlay(QWidget):
         self.pan_x = px
         self.pan_y = py
         self._recalc_view_rect()
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def show_analysis_buffer(self, ratio: float) -> None:
         self._buffer_overlay_ratio = max(0.0, min(ratio, 0.3))
@@ -863,9 +863,7 @@ class CanvasOverlay(QWidget):
             self._keystone_draw_p2 = None
         if mode != ToolMode.ZONE_PLACE:
             self._pin_drag_index = None
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def clear_keystone_lines(self) -> None:
         self._keystone_lines.clear()
@@ -992,36 +990,26 @@ class CanvasOverlay(QWidget):
             self._analysis_rect_norm = self.state.config.process.analysis_rect
 
         self._recalc_view_rect()
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def refresh_compare(self) -> None:
         """Repaint the split after the stashed baseline frame changed (or went away)."""
         self._compare_qimage_cache = None
         self._split_dragging = False
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def on_compare_hold_changed(self) -> None:
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def on_config_updated(self) -> None:
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def on_file_changed(self) -> None:
         self._scratch_pts = []
         self._heal_drag_pts = []
         self._exclude_drag_pts = []
         self._clear_line_hover()
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def drop_gpu_texture(self) -> None:
         """Forget the displayed texture before the engine frees its pool."""
@@ -1054,7 +1042,7 @@ class CanvasOverlay(QWidget):
         elif self._current_size is not None:
             cur_w, cur_h = self._current_size
         if cur_w <= 0 or cur_h <= 0:
-            if getattr(self.state, "compare_before", None) is not None and self._qimage is None:
+            if self.state.compare_before is not None and self._qimage is None:
                 self._display_rotation = (self._display_rotation + turns) % 4
                 if self._gpu_display_flip_h:
                     self._gpu_display_rotation = (self._gpu_display_rotation - turns) % 4
@@ -1065,11 +1053,7 @@ class CanvasOverlay(QWidget):
             return
         self._display_rotation = (self._display_rotation + turns) % 4
         if self._content_rect is not None:
-            x, y, rw, rh = self._content_rect
-            w, h = cur_w, cur_h
-            for _ in range(turns):
-                x, y, rw, rh, w, h = y, w - (x + rw), rh, rw, h, w
-            self._content_rect = (x, y, rw, rh)
+            self._content_rect = turn_pixel_rect(self._content_rect, cur_w, cur_h, turns)
         if self._qimage is not None:
             self._qimage = self._qimage.transformed(QTransform().rotate(-90 * direction))
             self._current_size = (self._qimage.width(), self._qimage.height())
@@ -1096,7 +1080,7 @@ class CanvasOverlay(QWidget):
         elif self._current_size is not None:
             cur_w, cur_h = self._current_size
         if cur_w <= 0 or cur_h <= 0:
-            if getattr(self.state, "compare_before", None) is not None and self._qimage is None:
+            if self.state.compare_before is not None and self._qimage is None:
                 if not horizontal:
                     self._gpu_display_rotation = (self._gpu_display_rotation + 2) % 4
                 self._gpu_display_flip_h = not self._gpu_display_flip_h
@@ -1104,8 +1088,7 @@ class CanvasOverlay(QWidget):
                 self.update()
             return
         if self._content_rect is not None:
-            x, y, rw, rh = self._content_rect
-            self._content_rect = (cur_w - (x + rw), y, rw, rh) if horizontal else (x, cur_h - (y + rh), rw, rh)
+            self._content_rect = flip_pixel_rect(self._content_rect, cur_w, cur_h, horizontal)
         if self._qimage is not None:
             scale = QTransform().scale(-1.0, 1.0) if horizontal else QTransform().scale(1.0, -1.0)
             self._qimage = self._qimage.transformed(scale)
@@ -1132,7 +1115,7 @@ class CanvasOverlay(QWidget):
     def _host_buffer(self) -> Optional[np.ndarray]:
         """The displayed frame as NumPy, in working space. Reads the GPU texture back on
         first ask and holds it until the next frame replaces it."""
-        if self._display_buffer is None and self._gpu_texture is not None and not getattr(self.parent(), "_compare_awaiting_edit", False):
+        if self._display_buffer is None and self._gpu_texture is not None and not self._edit_pending():
             try:
                 rb = self._gpu_texture.readback()
             except Exception:
@@ -1140,10 +1123,10 @@ class CanvasOverlay(QWidget):
                 self._gpu_texture = None
                 return None
             buf = np.ascontiguousarray(rb[:, :, :3]) if rb.ndim == 3 and rb.shape[2] >= 3 else rb
-            rot = getattr(self, "_gpu_display_rotation", 0) % 4
+            rot = self._gpu_display_rotation % 4
             if rot:
                 buf = np.rot90(buf, k=rot)
-            if getattr(self, "_gpu_display_flip_h", False):
+            if self._gpu_display_flip_h:
                 buf = np.fliplr(buf)
             self._display_buffer = np.ascontiguousarray(buf)
         elif self._display_buffer is not None and not self._display_buffer.flags.c_contiguous:
@@ -1168,9 +1151,7 @@ class CanvasOverlay(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._recalc_view_rect()
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def _view_rect_for_size(self, img_w: int, img_h: int) -> QRectF:
         w, h = self.width(), self.height()
@@ -1710,8 +1691,8 @@ class CanvasOverlay(QWidget):
 
     def _gpu_display_orient(self) -> Tuple[int, bool]:
         gpu = getattr(self.parent(), "gpu_widget", None)
-        rot = int(getattr(gpu, "display_rotation", getattr(self, "_gpu_display_rotation", 0))) % 4
-        flip_h = bool(getattr(gpu, "display_flip_h", getattr(self, "_gpu_display_flip_h", False)))
+        rot = int(getattr(gpu, "display_rotation", self._gpu_display_rotation)) % 4
+        flip_h = bool(getattr(gpu, "display_flip_h", self._gpu_display_flip_h))
         return rot, flip_h
 
     def _compare_before_qimage(self) -> Optional[QImage]:
@@ -1760,26 +1741,26 @@ class CanvasOverlay(QWidget):
             return QRectF(float(off_x), float(off_y), float(cw), float(ch))
         return QRectF(0.0, 0.0, float(before.width()), float(before.height()))
 
+    def _edit_pending(self) -> bool:
+        """The displayed texture holds another render until the next edit frame lands."""
+        return bool(getattr(self.parent(), "_compare_awaiting_edit", False))
+
     def _compare_hold_active(self) -> bool:
         parent = self.parent()
         if parent is not None and hasattr(parent, "hold_latched"):
             return bool(parent.hold_latched())
-        return bool(getattr(self.state, "compare_hold", False))
+        return self.state.compare_hold
 
     def _gpu_compare_active(self) -> bool:
         parent = self.parent()
-        if getattr(parent, "_compare_awaiting_edit", False) and not self._compare_hold_active():
+        if self._edit_pending() and not self._compare_hold_active():
             return False
         gpu = getattr(parent, "gpu_widget", None)
-        return bool(gpu is not None and gpu.isVisible() and isinstance(getattr(self.state, "compare_before", None), GPUTexture))
+        return bool(gpu is not None and gpu.isVisible() and isinstance(self.state.compare_before, GPUTexture))
 
     def _compare_hold_target_rect(self) -> QRectF:
-        before = getattr(self.state, "compare_before", None)
-        if (
-            self._gpu_compare_active()
-            and isinstance(before, GPUTexture)
-            and (not self._current_size or getattr(self.parent(), "_compare_awaiting_edit", False))
-        ):
+        before = self.state.compare_before
+        if self._gpu_compare_active() and isinstance(before, GPUTexture) and (not self._current_size or self._edit_pending()):
             rot, flip_h = self._gpu_display_orient()
             bw, bh = before.width, before.height
             crect = self.state.compare_before_rect
@@ -1822,11 +1803,9 @@ class CanvasOverlay(QWidget):
         return rect.x() + float(np.clip(self.state.compare_split, 0.0, 1.0)) * rect.width()
 
     def _compare_split_active(self) -> bool:
-        if getattr(self.parent(), "_compare_awaiting_edit", False):
+        if self._edit_pending():
             return False
-        return bool(getattr(self.state, "compare_mode", False)) and isinstance(
-            getattr(self.state, "compare_before", None), (np.ndarray, GPUTexture)
-        )
+        return self.state.compare_mode and isinstance(self.state.compare_before, (np.ndarray, GPUTexture))
 
     def _draw_compare_split(self, painter: QPainter) -> None:
         """Baseline frame left of the divider, the edit right of it.
@@ -2514,9 +2493,7 @@ class CanvasOverlay(QWidget):
             self.setFocus()
         else:
             self._strip_cache = None
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def _strip_qimage(self) -> Optional[QImage]:
         """The mosaic, the paper grid or the paper shown full frame, under the canvas's own display
@@ -3795,9 +3772,7 @@ class CanvasOverlay(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if self._record_event_pos(event.position()):
-            self._sync_tool_cursor()
-            self._sync_heal_hover()
-            self.update()
+            self.sync_retouch_hover()
         # While the strip is up the canvas is a picker: a click keeps a patch, and no tool or
         # pan gets the event.
         if event.button() == Qt.MouseButton.LeftButton and self.state.test_strip:
@@ -4353,9 +4328,7 @@ class CanvasOverlay(QWidget):
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if self._record_event_pos(event.position()):
-            self._sync_tool_cursor()
-            self._sync_heal_hover()
-            self.update()
+            self.sync_retouch_hover()
         if self._pan_owned():
             event.accept()
             return
@@ -4579,6 +4552,7 @@ class CanvasOverlay(QWidget):
         return False
 
     def sync_retouch_hover(self) -> None:
+        """Bring the tool cursor and the hovered repair up to date, and repaint."""
         self._sync_tool_cursor()
         self._sync_heal_hover()
         self.update()
@@ -4591,9 +4565,7 @@ class CanvasOverlay(QWidget):
                 self._record_event_pos(QPointF(self.mapFromGlobal(global_pos)))
             else:
                 self._mouse_pos = self._parked_mouse_pos()
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def delete_hovered_heal(self) -> bool:
         """Delete the placed repair under the pointer while a retouch tool is active."""
@@ -4709,9 +4681,7 @@ class CanvasOverlay(QWidget):
                     # The press never moved and a click is not set to exclude, so it was the
                     # right-click it looked like, and the menu contextMenuEvent held back is owed.
                     self.parent().show_canvas_menu(event.position(), event.globalPosition().toPoint())
-            self._sync_tool_cursor()
-            self._sync_heal_hover()
-            self.update()
+            self.sync_retouch_hover()
             event.accept()
             return
 
@@ -4735,9 +4705,7 @@ class CanvasOverlay(QWidget):
         if self.parent() is not None and getattr(self.parent(), "_is_panning", False):
             self.parent()._is_panning = False
             self.parent().reset_tool_cursor()
-            self._sync_tool_cursor()
-            self._sync_heal_hover()
-            self.update()
+            self.sync_retouch_hover()
             event.accept()
             return
 
@@ -4761,9 +4729,7 @@ class CanvasOverlay(QWidget):
                 elif len(vertices) > 1:
                     # Drag: the painted path becomes one multi-point heal stroke.
                     self.scratch_completed.emit(vertices)
-            self._sync_tool_cursor()
-            self._sync_heal_hover()
-            self.update()
+            self.sync_retouch_hover()
             event.accept()
             return
 
@@ -4887,9 +4853,7 @@ class CanvasOverlay(QWidget):
 
     def enterEvent(self, event) -> None:
         self._record_event_pos(event.position())
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:

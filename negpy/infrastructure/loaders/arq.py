@@ -1,9 +1,7 @@
 """Sony Pixel Shift ARQ decoding.
 
-LibRaw identifies a Sony ARQ as four full-resolution color planes (LibRaw spells the
-layout ``RGBG``) and hands them to rawpy as a four-channel Stack image. NegPy's camera
-pipeline expects three camera-RGB channels, so this module averages the two green
-planes while forwarding every other LibRaw decode option unchanged.
+LibRaw gives an ARQ as four full-resolution planes (``RGBG``). The pipeline needs three, so
+the two green planes are averaged.
 """
 
 from __future__ import annotations

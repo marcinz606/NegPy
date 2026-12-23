@@ -1677,7 +1677,6 @@ PLUSTEK_CAPS = ScannerCapabilities(
     multi_exposure=True,
     max_n_passes=9,
     max_samples=2,
-    raw_capture=True,
 )
 PLUSTEK_DEVICE = ScannerDevice(id="plustek:1", vendor="Plustek", model="OpticFilm 8100", capabilities=PLUSTEK_CAPS)
 

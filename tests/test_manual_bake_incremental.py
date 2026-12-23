@@ -176,8 +176,8 @@ class TestManualBake:
         kw = dict(render_size_ref=240, prefer_gpu=False, readback_metrics=False)
 
         want, _ = proc.run_pipeline(img, settings, "src", **kw)
-        assert proc._luma_value is not None, "the speck repair must run for this test to mean anything"
-        baked = proc._manual_value[0]
+        assert proc._luma_cache._entries, "the speck repair must run for this test to mean anything"
+        baked = proc._manual_cache._entries[0][1][0]
         cached_detect = proc._retouch_detect_value
         proc.engine_cpu.cache.clear()
         with patch.object(proc, "_detect_luma", wraps=proc._detect_luma) as spy:
@@ -288,3 +288,17 @@ class TestManualBake:
         assert call_order == ["hair", "heal"], f"expected cached hair->heal order, got {call_order}"
         assert proc._manual_inc_routed is not None
         assert float(proc._manual_inc_out[156:164, 316:325].mean()) < 0.55
+
+
+def test_two_slot_cache_keeps_the_other_resolution_of_one_source_only():
+    from negpy.services.rendering.image_processor import _TwoSlotCache
+
+    cache = _TwoSlotCache()
+    cache.put(("a", (10, 10)), "proxy")
+    cache.put(("a", (40, 40)), "full")
+    assert cache.get(("a", (10, 10))) == "proxy"
+    assert cache.get(("a", (40, 40))) == "full"
+    cache.drop_older()
+    assert cache.get(("a", (10, 10))) is None
+    cache.put(("b", (40, 40)), "other")
+    assert cache.get(("a", (40, 40))) is None and cache.get(("b", (40, 40))) == "other"

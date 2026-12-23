@@ -14,6 +14,7 @@ def _controller(**state) -> MagicMock:
     ctrl = MagicMock()
     ctrl.state = AppState(preview_raw=np.zeros((2, 2, 3), np.float32), **state)
     ctrl._card_compare_saved = None
+    ctrl._zone_preview_shown = False
     ctrl._compare_before_key.return_value = "k"
     for name in ("begin_compare_hold", "end_compare_hold", "_restore_card_compare", "_drop_compare_before", "exit_compare"):
         setattr(ctrl, name, getattr(AppController, name).__get__(ctrl))
@@ -380,6 +381,7 @@ def test_gpu_fallback_during_compare_releases_dead_pool_textures_and_notifies():
     ctrl._in_flight_compare_key = "k"
     ctrl._last_render_identity = ("h", "m", None)
     ctrl._renders_another_frame.return_value = False
+    ctrl._render_state_unchanged.return_value = True
     setattr(ctrl, "_capture_compare_before", AppController._capture_compare_before.__get__(ctrl))
 
     old_gpu_before = _FakeGPUTex()

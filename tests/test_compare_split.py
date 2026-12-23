@@ -504,8 +504,10 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
         self.assertIsNone(self.controller.state.compare_before)
 
     def test_session_emptied_exits_compare_and_destroys_vram_baseline(self):
+        from negpy.infrastructure.gpu.resources import GPUTexture
+
         self.mock_session_manager.session_emptied.connect.assert_any_call(self.controller.exit_compare)
-        tex = MagicMock()
+        tex = MagicMock(spec=GPUTexture)
         self.controller.state.compare_mode = True
         self.controller.state.compare_before = tex
         self.controller.exit_compare()
@@ -564,18 +566,17 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
         self._finish(settle_task)
         self.assertTrue(self.tasks[-1].compare)
 
-        # Superseded GPU compare render clears _in_flight_compare_key and marks the GPU pool dirty.
+        # Superseded GPU compare render clears _in_flight_compare_key and leaves the pool texture marked as overwritten.
         class _FakeGPUTex:
             width, height, view = 64, 64, object()
 
         with patch("negpy.desktop.controller.GPUTexture", _FakeGPUTex):
-            self.controller._in_flight_compare_key = "in-flight-k"
+            self.assertEqual(self.controller._in_flight_compare_key, self.tasks[-1].compare_key)
             self.controller._last_render_identity = ("abc", "memo1", None)
-            self.controller._gpu_pool_dirty = False
             self.controller._on_render_finished(None, {"source_hash": "other", "compare": True, "base_positive": _FakeGPUTex()})
             self.assertEqual(self.controller._in_flight_compare_key, "")
             self.assertIsNone(self.controller._last_render_identity)
-            self.assertTrue(self.controller._gpu_pool_dirty)
+            self.assertTrue(self.controller._pool_overwritten())
 
 
 class TestGPUOverlayZOrderParity(unittest.TestCase):

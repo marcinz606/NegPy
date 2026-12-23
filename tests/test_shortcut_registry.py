@@ -177,18 +177,13 @@ def test_display_key_uses_the_platform_notation():
 
 def test_redo_uses_ctrl_shift_z_on_macos_and_ctrl_y_elsewhere():
     entry = REGISTRY["redo"]
-    assert entry.key_for_platform("darwin") == "Ctrl+Shift+Z"
-    assert entry.key_for_platform("linux") == "Ctrl+Y"
-    assert entry.key_for_platform("win32") == "Ctrl+Y"
+    assert entry.platform_keys == ("Ctrl+Y", "Ctrl+Shift+Z")
     expected_default = "Ctrl+Shift+Z" if sys.platform == "darwin" else "Ctrl+Y"
     assert entry.default_key == expected_default
     assert default_bindings()["redo"] == expected_default
-    for platform in ("darwin", "linux", "win32"):
-        keys = [
-            (clash_scope(action_id, e.key_for_platform(platform)), e.key_for_platform(platform))
-            for action_id, e in REGISTRY.items()
-            if e.key_for_platform(platform)
-        ]
+    for mac in (False, True):
+        platform_keys = {action_id: e.platform_keys[mac] if e.platform_keys else e.default_key for action_id, e in REGISTRY.items()}
+        keys = [(clash_scope(action_id, key), key) for action_id, key in platform_keys.items() if key]
         assert len(keys) == len(set(keys))
 
 

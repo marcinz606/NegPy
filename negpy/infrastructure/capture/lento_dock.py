@@ -142,8 +142,6 @@ class LentoDock:
     stops the reader thread, so the serial port releases.
     """
 
-    supports_jog = True
-
     def __init__(
         self,
         port: Optional[str] = None,
@@ -251,10 +249,7 @@ class LentoDock:
             self.off()
             return
         self._enter_continuous()
-        if self._white_mode:
-            self._command("IDLE AUTO", r"^(IDLE=|ERR)")
-            self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
-            self._white_mode = False
+        self._leave_white_mode()
         self._command(f"CONTRGB {duties[0]} {duties[1]} {duties[2]}", r"^(OK|CONTRGB|ERR)")
         if not self._light_on:
             self._command("CONTHOLD 1", r"^(OK|CONTHOLD|ERR)")
@@ -268,17 +263,12 @@ class LentoDock:
         duties = [to_duty(v) for v in (r, g, b)]
         if not (self._continuous and self._light_on):
             self._enter_continuous()
-            if self._white_mode:
-                self._command("IDLE AUTO", r"^(IDLE=|ERR)")
-                self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
-                self._white_mode = False
+            self._leave_white_mode()
             self._command("CONTHOLD 1", r"^(OK|CONTHOLD|ERR)")
             self._last_hold = time.monotonic()
             self._light_on = True  # the keep-alive refreshes the hold from here on
-        elif self._white_mode:
-            self._command("IDLE AUTO", r"^(IDLE=|ERR)")
-            self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
-            self._white_mode = False
+        else:
+            self._leave_white_mode()
         self._timed_light_at = time.monotonic()
         self._send(f"CONTRGB {duties[0]} {duties[1]} {duties[2]}")
 
@@ -294,68 +284,6 @@ class LentoDock:
             else:
                 self._command("CONTRGB 0 0 0", r"^(OK|CONTRGB|ERR)")
         self._light_on = False
-
-    def position_mm(self) -> Optional[float]:
-        """Current carriage position in millimeters from `POS?`, or None when unsupported."""
-        try:
-            reply = self._command("POS?", r"^(POS\b|ERR)")
-        except (TimeoutError, ValueError):
-            return None
-        raw_mm = parse_kv(reply).get("mm")
-        try:
-            return float(raw_mm) if raw_mm is not None else None
-        except ValueError:
-            return None
-
-    def prev_frame(self) -> Optional[int]:
-        """Move the film one frame backward; falls back to pitch JOG on an unindexed strip."""
-        self._enter_continuous()
-        self._wait_out_exposure()
-        self._command("STATE?", r"^STATE\b")
-        if self._state.get("film") == "0":
-            return None
-        pitch = PITCH_MM.get(self._state.get("fmt", ""))
-        if self._state.get("st") == "IDLE" and pitch is not None:
-            self.nudge_mm(-pitch)
-            self._pitch_frames = max(0, self._pitch_frames - 1)
-            return self._pitch_frames
-        self._last_frameat = ""
-        self._command(
-            "FRAME PREV",
-            r"^(OK|ERR)",
-            then=((r"^(FRAMEAT|END_OF_ROLL|ROLLEND)\b", ADVANCE_TIMEOUT_S),),
-        )
-        if not self._last_frameat:
-            return None
-        return int(parse_kv(self._last_frameat).get("idx", "-1"))
-
-    def goto_frame(self, frame_index: int) -> Optional[int]:
-        """Jump directly to an indexed frame (`FRAME GOTO <n>`)."""
-        self._enter_continuous()
-        self._wait_out_exposure()
-        self._last_frameat = ""
-        self._command(
-            f"FRAME GOTO {int(frame_index)}",
-            r"^(OK|ERR)",
-            then=((r"^(FRAMEAT|END_OF_ROLL|ROLLEND)\b", ADVANCE_TIMEOUT_S),),
-        )
-        if not self._last_frameat:
-            return None
-        return int(parse_kv(self._last_frameat).get("idx", "-1"))
-
-    def film_present(self) -> bool:
-        """True while the dock's film sensor reports film in the path."""
-        self._command("STATE?", r"^STATE\b")
-        return self._state.get("film") == "1"
-
-    def dock_format(self) -> str:
-        """Film format reported by the dock (e.g. 'FULL', 'HALF'), or empty when unreported."""
-        if "fmt" not in self._state:
-            try:
-                self._command("STATE?", r"^STATE\b")
-            except Exception:
-                pass
-        return self._state.get("fmt", "")
 
     def advance_frame(self) -> Optional[int]:
         """Move the film one frame and wait until the frame is in the window. Returns the dock's
@@ -478,6 +406,12 @@ class LentoDock:
         self._continuous = True
         self._set_buttons_to_jog()
         self._keep_awake()
+
+    def _leave_white_mode(self) -> None:
+        if self._white_mode:
+            self._command("IDLE AUTO", r"^(IDLE=|ERR)")
+            self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
+            self._white_mode = False
 
     def _keep_awake(self) -> None:
         """The dock sleeps after 90 s without work, and a sleeping dock answers nothing. NegPy turns

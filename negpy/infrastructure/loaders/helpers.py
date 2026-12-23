@@ -807,7 +807,7 @@ def fast_postprocess(raw: Any, path: str, **kwargs: Any) -> np.ndarray:
 
     half_size aliases the X-Trans CFA into a channel-ratio cast, and bounds metered on it carry that
     cast into the export. Highlight reconstruction runs only in libraw, so there X-Trans decodes at full
-    size, with PPG: libraw's spelling of 1-pass Markesteijn, which tracks the 3-pass render at half its cost.
+    size, with PPG: libraw's spelling of 1-pass Markesteijn.
     The caller asks for a linear, sensor-native decode (`gamma=(1, 1)`, `ColorSpace.raw`) in 16 bits.
     """
     if isinstance(raw, NonStandardFileWrapper):

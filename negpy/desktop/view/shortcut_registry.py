@@ -27,12 +27,6 @@ class ShortcutEntry:
     # `default_key` carries the active platform's key, while `keyboard_doc` lists both.
     platform_keys: tuple[str, str] | None = None
 
-    def key_for_platform(self, platform: str) -> str:
-        if self.platform_keys is not None:
-            other_key, mac_key = self.platform_keys
-            return mac_key if platform == "darwin" else other_key
-        return self.default_key
-
 
 def _platform_shortcut(
     other_key: str,

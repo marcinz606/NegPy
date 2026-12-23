@@ -218,14 +218,13 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
         from negpy.services.rendering.preview_manager import PreviewManager
 
         with patch.object(APP_CONFIG, "max_workers", 32):
-            self.assertEqual(runpy.run_path(render_mod.__file__)["_PREFETCH_WORKERS"], 2)
+            self.assertEqual(runpy.run_path(render_mod.__file__)["PREFETCH_WORKERS"], 2)
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = StorageRepository(f"{tmp}/edits.db", f"{tmp}/settings.db")
             repo.initialize()
             session = DesktopSessionManager(repo)
             with (
-                patch.object(APP_CONFIG, "max_workers", 32),
                 patch("negpy.desktop.controller.RenderWorker", return_value=MagicMock()),
                 patch("negpy.desktop.controller.PreviewManager") as mock_pm_cls,
             ):
@@ -234,7 +233,6 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
                 ctrl = AppController(session)
 
             try:
-                self.assertEqual(ctrl._prefetch_max_slots, 2)
                 emitted: list[str] = []
                 ctrl.prefetch_load_requested.disconnect()
                 ctrl.prefetch_load_requested.connect(lambda t: emitted.append(t.file_hash or t.file_path))

@@ -95,7 +95,6 @@ def _caps_for(model: Any) -> ScannerCapabilities:
         # Multi-Pass needs no long-exposure register; it is GL128-only in pyopticfilm.
         max_n_passes=MAX_N_PASSES if gl128 else MIN_N_PASSES,
         max_samples=_SAMPLE_BIN if gl128 else 1,
-        raw_capture=False,  # pyopticfilm has no raw-mode switch
         button_scan=gl128,
         multi_exposure_dpi=tuple(getattr(model, "multi_exposure_resolutions_dpi", ())) if multi_exposure else (),
         multi_pass_dpi=tuple(getattr(model, "multi_pass_resolutions_dpi", ())) if gl128 else (),

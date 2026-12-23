@@ -43,10 +43,11 @@ from negpy.features.process.capture_color import is_source_profile
 from negpy.features.process.path import is_mono
 from negpy.features.geometry.logic import (
     flip_geometry_and_analysis,
-    flip_meter_rect_and_key,
+    mirror_normalized_rect,
+    move_meter_rect_and_key,
     has_manual_crop,
     rotate_geometry_and_analysis,
-    rotate_meter_rect_and_key,
+    rotate_normalized_rect,
 )
 from negpy.features.process.models import (
     SCAN_SETUP_PAPERS,
@@ -470,6 +471,26 @@ class AppState:
         if peek is not None and key in peek:
             return peek[key]
         return self.last_metrics.get(key, default)
+
+
+def _with_turned_geometry(config: WorkspaceConfig, turned: tuple, move: Callable) -> WorkspaceConfig:
+    geometry, analysis_rect = turned
+    process = config.process
+    meter_rect, meter_key = move_meter_rect_and_key(process.meter_rect, process.meter_key, config.geometry, geometry, move)
+    process = replace(process, analysis_rect=analysis_rect, meter_rect=meter_rect, meter_key=meter_key)
+    return replace(config, geometry=geometry, process=process)
+
+
+def rotated_config(config: WorkspaceConfig, direction: int) -> WorkspaceConfig:
+    """The edit after a visual quarter-turn: its geometry, analysis rect and metered box."""
+    turned = rotate_geometry_and_analysis(config.geometry, config.process.analysis_rect, direction)
+    return _with_turned_geometry(config, turned, lambda rect: rotate_normalized_rect(rect, direction))
+
+
+def flipped_config(config: WorkspaceConfig, horizontal: bool) -> WorkspaceConfig:
+    """The edit after a mirror: its geometry, analysis rect and metered box."""
+    turned = flip_geometry_and_analysis(config.geometry, config.process.analysis_rect, horizontal)
+    return _with_turned_geometry(config, turned, lambda rect: mirror_normalized_rect(rect, horizontal))
 
 
 def _row_fields(rows: Iterable[Any]) -> frozenset:
@@ -2176,21 +2197,15 @@ class DesktopSessionManager(QObject):
                 self.frames_edited_offscreen.emit(changed_hashes)
         return count
 
-    def rotate_selected_frames(self, direction: int, active_included: bool = True) -> List[str]:
-        """Rotates every OTHER selected frame by its own current geometry, a quarter-turn
-        at a time. The active frame, if it is itself part of the selection, rotates
-        through the normal update_config path; this only fans the same turn out to the
-        rest of a multi-selection. `active_included` only affects the status message's
-        count, since the active frame is always excluded from this method's own loop.
+    def _turn_selected_frames(self, turn: Callable[[WorkspaceConfig], WorkspaceConfig]) -> List[str]:
+        """Applies *turn* to every selected frame but the open one, each from its own geometry.
         Returns the thumbnail keys touched, so the caller can invalidate them."""
         if self.selection_is_open_frame():
             return []
 
         touched_keys = []
-        # Two open paths sharing a content hash share an edit row; applying a relative
-        # turn to both would read-modify-write it twice and turn it 180 in one click.
+        # Two open paths sharing a content hash share an edit row, which must turn only once.
         seen_hashes = {self.state.current_file_hash}
-        count = 0
         for idx in self.state.selected_indices:
             if idx == self.state.selected_file_idx or not (0 <= idx < len(self.state.uploaded_files)):
                 continue
@@ -2200,68 +2215,27 @@ class DesktopSessionManager(QObject):
                 continue
             seen_hashes.add(target_hash)
             target_config = self.config_for_asset(asset)
-            new_geo, new_rect = rotate_geometry_and_analysis(target_config.geometry, target_config.process.analysis_rect, direction)
-            meter_rect, meter_key = rotate_meter_rect_and_key(
-                target_config.process.meter_rect, target_config.process.meter_key, target_config.geometry, new_geo, direction
-            )
-            proc_changes: dict = {}
-            if target_config.process.analysis_rect is not None:
-                proc_changes["analysis_rect"] = new_rect
-            if (meter_rect, meter_key) != (target_config.process.meter_rect, target_config.process.meter_key):
-                proc_changes["meter_rect"] = meter_rect
-                proc_changes["meter_key"] = meter_key
-            new_config = replace(target_config, geometry=new_geo)
-            if proc_changes:
-                new_config = replace(new_config, process=replace(target_config.process, **proc_changes))
+            new_config = turn(target_config)
             self.push_external_history(target_hash, target_config, new_config)
             self.repo.save_file_settings(target_hash, new_config, file_path=asset["path"])
             touched_keys.append(asset_thumbnail_key(asset))
-            count += 1
+        return touched_keys
 
-        if count:
-            total = count + int(active_included)
+    def rotate_selected_frames(self, direction: int, active_included: bool = True) -> List[str]:
+        """Rotates the other selected frames by a quarter-turn. `active_included` only affects the
+        count in the status message."""
+        touched_keys = self._turn_selected_frames(lambda config: rotated_config(config, direction))
+        if touched_keys:
+            total = len(touched_keys) + int(active_included)
             self.settings_synced.emit(tr("Rotated {total} {frame_word}", total=total, frame_word=plural(total, "frame")))
             self.settings_saved.emit()
         return touched_keys
 
     def flip_selected_frames(self, horizontal: bool, active_included: bool = True) -> List[str]:
-        """Mirrors every OTHER selected frame by its own current geometry. See
-        rotate_selected_frames — same active/other split, same reasoning."""
-        if self.selection_is_open_frame():
-            return []
-
-        touched_keys = []
-        seen_hashes = {self.state.current_file_hash}
-        count = 0
-        for idx in self.state.selected_indices:
-            if idx == self.state.selected_file_idx or not (0 <= idx < len(self.state.uploaded_files)):
-                continue
-            asset = self.state.uploaded_files[idx]
-            target_hash = asset["hash"]
-            if target_hash in seen_hashes:
-                continue
-            seen_hashes.add(target_hash)
-            target_config = self.config_for_asset(asset)
-            new_geo, new_rect = flip_geometry_and_analysis(target_config.geometry, target_config.process.analysis_rect, horizontal)
-            meter_rect, meter_key = flip_meter_rect_and_key(
-                target_config.process.meter_rect, target_config.process.meter_key, target_config.geometry, new_geo, horizontal
-            )
-            proc_changes: dict = {}
-            if target_config.process.analysis_rect is not None:
-                proc_changes["analysis_rect"] = new_rect
-            if (meter_rect, meter_key) != (target_config.process.meter_rect, target_config.process.meter_key):
-                proc_changes["meter_rect"] = meter_rect
-                proc_changes["meter_key"] = meter_key
-            new_config = replace(target_config, geometry=new_geo)
-            if proc_changes:
-                new_config = replace(new_config, process=replace(target_config.process, **proc_changes))
-            self.push_external_history(target_hash, target_config, new_config)
-            self.repo.save_file_settings(target_hash, new_config, file_path=asset["path"])
-            touched_keys.append(asset_thumbnail_key(asset))
-            count += 1
-
-        if count:
-            total = count + int(active_included)
+        """Mirrors the other selected frames. See rotate_selected_frames."""
+        touched_keys = self._turn_selected_frames(lambda config: flipped_config(config, horizontal))
+        if touched_keys:
+            total = len(touched_keys) + int(active_included)
             self.settings_synced.emit(tr("Flipped {total} {frame_word}", total=total, frame_word=plural(total, "frame")))
             self.settings_saved.emit()
         return touched_keys

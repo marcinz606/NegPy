@@ -2,7 +2,7 @@ from negpy.kernel.system.i18n import tr
 import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import negpy_core
 import numpy as np
@@ -1135,6 +1135,20 @@ def mirror_normalized_rect(
     return (x1, 1.0 - y2, x2, 1.0 - y1)
 
 
+def turn_pixel_rect(rect: Tuple[int, int, int, int], w: int, h: int, turns: int) -> Tuple[int, int, int, int]:
+    """An (x, y, width, height) rect in a w×h image, after `turns` quarter turns as `np.rot90` makes them."""
+    x, y, rw, rh = rect
+    for _ in range(turns % 4):
+        x, y, rw, rh, w, h = y, w - (x + rw), rh, rw, h, w
+    return x, y, rw, rh
+
+
+def flip_pixel_rect(rect: Tuple[int, int, int, int], w: int, h: int, horizontal: bool) -> Tuple[int, int, int, int]:
+    """An (x, y, width, height) rect in a w×h image, after a mirror."""
+    x, y, rw, rh = rect
+    return (w - (x + rw), y, rw, rh) if horizontal else (x, h - (y + rh), rw, rh)
+
+
 def rotate_normalized_rect(
     rect: Tuple[float, float, float, float],
     quarter_turns_ccw: int,
@@ -1217,34 +1231,19 @@ def toggle_flip(geo: GeometryConfig, horizontal: bool) -> GeometryConfig:
     return new_geo
 
 
-def rotate_meter_rect_and_key(
+def move_meter_rect_and_key(
     meter_rect: Optional[Tuple[float, float, float, float]],
     meter_key: str,
     old_geo: GeometryConfig,
     new_geo: GeometryConfig,
-    direction: int,
+    move: Callable[[Tuple[float, float, float, float]], Tuple[float, float, float, float]],
 ) -> Tuple[Optional[Tuple[float, float, float, float]], str]:
-    """Advance a resolved meter box across a visual quarter-turn without re-detecting."""
+    """Carries a resolved meter box across a quarter-turn or a mirror (*move*) without re-detecting."""
     prefix = f"{autocrop_detection_key(old_geo)}|"
     if not meter_key.startswith(prefix):
         return meter_rect, meter_key
-    turned_rect = rotate_normalized_rect(meter_rect, direction) if meter_rect is not None else None
-    return turned_rect, f"{autocrop_detection_key(new_geo)}|{meter_key[len(prefix) :]}"
-
-
-def flip_meter_rect_and_key(
-    meter_rect: Optional[Tuple[float, float, float, float]],
-    meter_key: str,
-    old_geo: GeometryConfig,
-    new_geo: GeometryConfig,
-    horizontal: bool,
-) -> Tuple[Optional[Tuple[float, float, float, float]], str]:
-    """Advance a resolved meter box across a mirror without re-detecting."""
-    prefix = f"{autocrop_detection_key(old_geo)}|"
-    if not meter_key.startswith(prefix):
-        return meter_rect, meter_key
-    mirrored_rect = mirror_normalized_rect(meter_rect, horizontal) if meter_rect is not None else None
-    return mirrored_rect, f"{autocrop_detection_key(new_geo)}|{meter_key[len(prefix) :]}"
+    moved = move(meter_rect) if meter_rect is not None else None
+    return moved, f"{autocrop_detection_key(new_geo)}|{meter_key[len(prefix) :]}"
 
 
 def flip_geometry_and_analysis(

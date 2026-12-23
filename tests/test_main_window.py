@@ -34,12 +34,13 @@ class TestCanvasBufferRouting(unittest.TestCase):
         from unittest.mock import MagicMock
 
         return SimpleNamespace(
-            state=SimpleNamespace(gpu_enabled=gpu_enabled, gpu_viewport_failed="", current_file_hash="photo"),
+            state=SimpleNamespace(gpu_enabled=gpu_enabled, gpu_viewport_failed="", current_file_hash="photo", compare_split=0.5),
             gpu_widget=MagicMock(),
             overlay=MagicMock(),
             _raise_floating_widgets=MagicMock(),
             _sync_navigator=MagicMock(),
             _drop_preserved_edit=MagicMock(),
+            _reset_compare_surface=MagicMock(),
             _sync_gpu_compare=MagicMock(),
             zoom_changed=MagicMock(),
             zoom_level=1.0,
