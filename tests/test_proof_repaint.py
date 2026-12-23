@@ -112,6 +112,7 @@ class TestSharedOutputTexture(_ControllerCase):
                 "memo_key": task.memo_key,
                 "compare": task.compare,
                 "pool_stamp": task.pool_stamp,
+                "turn_gen": task.turn_gen,
             },
         )
 
@@ -175,6 +176,27 @@ class TestSharedOutputTexture(_ControllerCase):
                 # Only an edit sent after the job overwrites it again.
                 self._land_edit()
                 self.assertTrue(self._repaints_now())
+
+    def test_a_turned_frame_waits_for_its_render(self):
+        turns = {
+            "rotate": lambda: self.controller.rotate_active_display(1),
+            "flip": lambda: self.controller.flip_active_display(True),
+            # Back the right way round, but the first flip's render may be in the texture.
+            "flip twice": lambda: (self.controller.flip_active_display(True), self.controller.flip_active_display(True)),
+        }
+        for shown in (self.shown, np.zeros((2, 3, 3), np.float32)):
+            self.shown = shown
+            for label, turn in turns.items():
+                with self.subTest(turn=label, buffer=type(shown).__name__):
+                    self._land_edit()
+                    self.assertTrue(self._repaints_now())
+                    in_flight = self._send_edit()
+                    turn()
+                    self.assertFalse(self._repaints_now())
+                    self._finish(in_flight)
+                    self.assertFalse(self._repaints_now(), "a render from before the turn is dropped")
+                    self._land_edit()
+                    self.assertTrue(self._repaints_now())
 
     def test_a_host_buffer_is_never_overwritten(self):
         self.state.last_metrics["base_positive"] = np.zeros((2, 2, 3), np.float32)

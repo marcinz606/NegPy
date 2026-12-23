@@ -165,6 +165,9 @@ class RenderTask:
     interactive_scopes: Optional[frozenset[str]] = None
     # The GPU texture the canvas shows when the task starts; a preview-size frame is written elsewhere.
     displayed_output: Any = None
+    # Monotonic quarter-turn epoch on the controller, echoed in metrics so an in-flight
+    # pre-rotation render with an empty memo_key cannot paint over a rotated viewport.
+    turn_gen: int = 0
 
 
 @dataclass(frozen=True)
@@ -540,6 +543,7 @@ class RenderWorker(QObject):
             metrics["config_override"] = task.config_override
             metrics["pool_stamp"] = task.pool_stamp
             metrics["flat_intent"] = task.config.exposure.render_intent == RenderIntent.FLAT
+            metrics["turn_gen"] = task.turn_gen
 
             self.finished.emit(result, metrics)
             self.metrics_updated.emit(metrics)

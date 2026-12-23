@@ -172,3 +172,22 @@ def test_a_tiled_preview_after_a_dropped_render_keeps_the_frame_on_screen():
         np.testing.assert_array_equal(shown.readback(), before)
     finally:
         engine.destroy_all()
+
+
+@pytest.mark.skipif(not GPUDevice.get().is_available, reason="GPU not available")
+@pytest.mark.parametrize("after", ["overwritten", "destroyed"])
+def test_a_clone_keeps_the_picture_when_its_source_goes_at_once(after):
+    rng = np.random.default_rng(0)
+    old, new = rng.random((2, 700, 900, 4), dtype=np.float32)
+    source = GPUTexture(900, 700)
+    source.upload(old)
+    clone = source.clone_gpu()
+    if after == "overwritten":
+        source.upload(new)
+    else:
+        source.destroy()
+    try:
+        np.testing.assert_array_equal(clone.readback(), old)
+    finally:
+        clone.destroy()
+        source.destroy()
