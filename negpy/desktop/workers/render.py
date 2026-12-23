@@ -69,11 +69,11 @@ class _DecodeGate:
         self._anon_seq = 0
 
     def _may_enter(self, kind: str, tokens: frozenset[str]) -> bool:
-        if kind == "prefetch":
-            return not self._exclusive and not (tokens & self._prefetch_paths)
-        if kind == "foreground":
-            return not self._exclusive and not (tokens & self._prefetch_paths)
-        return not self._exclusive and not self._prefetch_paths
+        if self._exclusive:
+            return False
+        if kind in ("prefetch", "foreground"):
+            return not (tokens & self._prefetch_paths)
+        return not self._prefetch_paths
 
     @contextmanager
     def hold(self, kind: str, path: Any = "", abandoned: Optional[Callable[[], bool]] = None) -> Iterator[bool]:
@@ -815,7 +815,7 @@ _DECODE_WORKERS = min(8, max(1, APP_CONFIG.max_workers // 2))
 _PREVIEW_BATCH_SLOT_BYTES = 384 * 1024 * 1024
 # Background neighbor warming keeps to at most two workers on negpy_core's background pool,
 # so mid-read decodes never starve live editing.
-_PREFETCH_WORKERS = min(2, max(1, APP_CONFIG.max_workers // 4))
+PREFETCH_WORKERS = min(2, max(1, APP_CONFIG.max_workers // 4))
 
 
 def _init_background_worker() -> None:
@@ -1485,7 +1485,7 @@ class PreviewLoadWorker(QObject):
                     return
                 if self._prefetch_pool is None:
                     self._prefetch_pool = ThreadPoolExecutor(
-                        max_workers=_PREFETCH_WORKERS,
+                        max_workers=PREFETCH_WORKERS,
                         initializer=_init_background_worker,
                     )
                 self._prefetch_pool.submit(self._process_prefetch, task)

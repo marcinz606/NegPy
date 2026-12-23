@@ -451,15 +451,19 @@ class ImageCanvas(QWidget):
                 self._last_buffer = None
             prev.destroy()
 
+    def _reset_compare_surface(self) -> None:
+        """No baseline is on the GPU surface, and the buffer holds the edit."""
+        self._compare_awaiting_edit = False
+        self._gpu_hold_drawn = False
+        self._gpu_surface_latched = False
+
     def clear(self) -> None:
         """Total viewport reset."""
         self.zoom_level = 1.0
         self.pan_offset = QPointF(0, 0)
         self._last_buffer = None
         self._last_content_rect = None
-        self._compare_awaiting_edit = False
-        self._gpu_hold_drawn = False
-        self._gpu_surface_latched = False
+        self._reset_compare_surface()
         self.gpu_widget.clear()
         self.overlay.on_file_changed()
         self.overlay.update_buffer(None, "sRGB", None)
@@ -473,9 +477,7 @@ class ImageCanvas(QWidget):
         pool is freed fails validation. Zoom and pan survive.
         """
         self._last_buffer = None
-        self._compare_awaiting_edit = False
-        self._gpu_hold_drawn = False
-        self._gpu_surface_latched = False
+        self._reset_compare_surface()
         self.gpu_widget.clear()
         self.overlay.drop_gpu_texture()
         self._drop_preserved_edit()
@@ -780,9 +782,7 @@ class ImageCanvas(QWidget):
         """
         self._last_buffer = buffer
         self._last_content_rect = content_rect
-        self._compare_awaiting_edit = False
-        self._gpu_hold_drawn = False
-        self._gpu_surface_latched = False
+        self._reset_compare_surface()
         if self.state.gpu_enabled and not self.state.gpu_viewport_failed and isinstance(buffer, GPUTexture):
             # A shown canvas paints its last bitmap first, which must not be another photo's.
             photo = self.state.current_file_hash

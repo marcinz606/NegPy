@@ -82,7 +82,7 @@ class TestSettleOnlyWorkIsSkipped(unittest.TestCase):
             _pending_render_task=None,
             _thumb_config=object(),
             _render_memo=MagicMock(),
-            _prefetch_in_flight_count=0,
+            _prefetch_in_flight=[],
             _prefetch_wave_tasks=[],
             _neighbor_prefetch_queue=[],
             _gpu_fallback_notified=True,

@@ -1153,7 +1153,8 @@ class TestAppController(unittest.TestCase):
         second = MagicMock(generation=4)
         controller = MagicMock()
         controller._foreground_work_active.return_value = False
-        controller._prefetch_in_flight_generation = None
+        controller._prefetch_in_flight = []
+        controller._prefetch_wave_tasks = []
         controller._neighbor_prefetch_queue = [first, second]
 
         AppController._start_next_neighbor_prefetch(controller)
@@ -1323,20 +1324,18 @@ class TestAppController(unittest.TestCase):
         t_gen2 = PreviewLoadTask(
             file_path="/tmp/g2.arw", workspace_color_space="Adobe RGB", use_camera_wb=True, generation=2, for_cache_warm=True
         )
-        self.controller._prefetch_max_slots = 2
         self.controller._foreground_preview_generation = None
         self.controller._is_rendering = False
         self.controller._pending_render_task = None
-        self.controller._neighbor_prefetch_queue = [t_gen1]
-        self.controller._start_next_neighbor_prefetch()
-        self.controller._neighbor_prefetch_queue = [t_gen2]
-        self.controller._start_next_neighbor_prefetch()
+        with patch("negpy.desktop.controller.PREFETCH_WORKERS", 2):
+            self.controller._neighbor_prefetch_queue = [t_gen1]
+            self.controller._start_next_neighbor_prefetch()
+            self.controller._neighbor_prefetch_queue = [t_gen2]
+            self.controller._start_next_neighbor_prefetch()
         self.controller._on_neighbor_prefetch_finished(2, "/tmp/g2.arw")
-        self.assertEqual(self.controller._prefetch_in_flight_count, 1)
-        self.assertEqual(self.controller._prefetch_in_flight_generation, 1)
+        self.assertEqual(self.controller._prefetch_in_flight, [(1, "/tmp/g1.arw", False)])
         self.controller._on_neighbor_prefetch_finished(1, "/tmp/g1.arw")
-        self.assertEqual(self.controller._prefetch_in_flight_count, 0)
-        self.assertIsNone(self.controller._prefetch_in_flight_generation)
+        self.assertEqual(self.controller._prefetch_in_flight, [])
 
     def test_render_does_not_wait_for_a_running_neighbor_prefetch(self):
         import numpy as np
@@ -1344,7 +1343,7 @@ class TestAppController(unittest.TestCase):
         emitted = []
         self.controller.render_requested.connect(emitted.append)
         self.controller.state.preview_raw = np.zeros((4, 4, 3), dtype=np.float32)
-        self.controller._prefetch_in_flight_generation = self.controller._prefetch_gen
+        self.controller._prefetch_in_flight = [(self.controller._prefetch_gen, "/tmp/neighbor.arw", False)]
 
         self.controller.request_render()
 
@@ -1381,7 +1380,7 @@ class TestAppController(unittest.TestCase):
             for_cache_warm=True,
         )
         self.controller._neighbor_prefetch_queue = [queued]
-        self.controller._prefetch_in_flight_generation = 3
+        self.controller._prefetch_in_flight = [(3, "/abandoned.dng", False)]
         self.controller._prefetch_gen = 5  # the click that rebuilt the queue bumped it
         self.controller._foreground_preview_generation = None
         self.controller._is_rendering = False
@@ -1392,7 +1391,7 @@ class TestAppController(unittest.TestCase):
         self.controller._on_neighbor_prefetch_finished(3, "/abandoned.dng")
 
         self.assertEqual(emitted, [queued])
-        self.assertEqual(self.controller._prefetch_in_flight_generation, 5)
+        self.assertEqual(self.controller._prefetch_in_flight, [(5, "/neighbor.dng", False)])
 
     def test_decode_failure_badges_file_and_success_clears_it(self):
         self.mock_session_manager.asset_model = MagicMock()
@@ -8852,6 +8851,7 @@ class TestSplashPreviewRaceGuard(unittest.TestCase):
         self.assertNotIn("base_positive", panel.state.last_metrics)
         panel.image_updated.emit.assert_not_called()
 
+    @patch("negpy.desktop.controller.PREFETCH_WORKERS", 2)
     def test_deferred_neighbor_wave_retries_when_in_flight_ram_clears_and_stops_when_stalled(self):
         from negpy.desktop.workers.render import PreviewLoadTask
 
@@ -8863,13 +8863,8 @@ class TestSplashPreviewRaceGuard(unittest.TestCase):
 
         ctrl = SimpleNamespace(
             _foreground_work_active=lambda: False,
-            _prefetch_max_slots=2,
             _prefetch_gen=7,
-            _prefetch_in_flight_count=0,
-            _prefetch_in_flight_generation=None,
-            _prefetch_active_generations={},
-            _prefetch_heavy_in_flight=[],
-            _prefetch_paths_in_flight=set(),
+            _prefetch_in_flight=[],
             _neighbor_prefetch_queue=[t1, t2],
             _prefetch_wave_tasks=[],
             _thumbnails_paused_for_foreground=False,

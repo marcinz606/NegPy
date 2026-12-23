@@ -38,7 +38,7 @@ def _stub(memo, **overrides):
         _last_render_identity=None,
         _expected_render_key="",
         _spared_texture=None,
-        _prefetch_in_flight_count=0,
+        _prefetch_in_flight=[],
         _prefetch_wave_tasks=[],
         _neighbor_prefetch_queue=[],
         _gpu_fallback_notified=True,

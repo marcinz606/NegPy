@@ -68,10 +68,12 @@ from negpy.features.exposure.densitometer import zone_roman
 from negpy.features.exposure.papers import profiles_for_mode
 from negpy.features.geometry.logic import (
     compute_geometry_crop_rect,
+    flip_pixel_rect,
     rotation_drag_angle,
     smooth_polyline,
     straighten_delta_degrees,
     translate_normalized_rect,
+    turn_pixel_rect,
 )
 from negpy.features.exposure.logic import tone_key_weight_np
 from negpy.features.exposure.placement import key_edges
@@ -1051,11 +1053,7 @@ class CanvasOverlay(QWidget):
             return
         self._display_rotation = (self._display_rotation + turns) % 4
         if self._content_rect is not None:
-            x, y, rw, rh = self._content_rect
-            w, h = cur_w, cur_h
-            for _ in range(turns):
-                x, y, rw, rh, w, h = y, w - (x + rw), rh, rw, h, w
-            self._content_rect = (x, y, rw, rh)
+            self._content_rect = turn_pixel_rect(self._content_rect, cur_w, cur_h, turns)
         if self._qimage is not None:
             self._qimage = self._qimage.transformed(QTransform().rotate(-90 * direction))
             self._current_size = (self._qimage.width(), self._qimage.height())
@@ -1090,8 +1088,7 @@ class CanvasOverlay(QWidget):
                 self.update()
             return
         if self._content_rect is not None:
-            x, y, rw, rh = self._content_rect
-            self._content_rect = (cur_w - (x + rw), y, rw, rh) if horizontal else (x, cur_h - (y + rh), rw, rh)
+            self._content_rect = flip_pixel_rect(self._content_rect, cur_w, cur_h, horizontal)
         if self._qimage is not None:
             scale = QTransform().scale(-1.0, 1.0) if horizontal else QTransform().scale(1.0, -1.0)
             self._qimage = self._qimage.transformed(scale)

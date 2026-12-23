@@ -607,8 +607,8 @@ class TestRotateRouting(unittest.TestCase):
         self.assertTrue(AppController._renders_another_frame(stub, {"memo_key": "", "turn_gen": 0}))
         self.assertFalse(AppController._renders_another_frame(stub, {"memo_key": "", "turn_gen": 1}))
 
-        # Splash preview for a newly opened frame clears any outgoing frame's display_turns.
-        state.last_metrics["display_turns"] = 3
+        # Splash preview for a newly opened frame clears any outgoing frame's display turn.
+        state.last_metrics["display_orient"] = (3, False)
         splash_stub = SimpleNamespace(
             state=state,
             _requested_file_path="/tmp/next.arw",
@@ -618,7 +618,7 @@ class TestRotateRouting(unittest.TestCase):
             image_updated=MagicMock(),
         )
         AppController._on_splash_preview(splash_stub, "/tmp/next.arw", buf, (20, 40), generation=1)
-        self.assertNotIn("display_turns", state.last_metrics)
+        self.assertNotIn("display_orient", state.last_metrics)
 
 
 class TestFlipRouting(unittest.TestCase):

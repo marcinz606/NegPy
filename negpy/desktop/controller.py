@@ -49,6 +49,7 @@ from negpy.desktop.workers.fade_roll import FadeRollResult, FadeRollTask, FadeRo
 from negpy.services.export.launch_recipe import LaunchRecipe, apply_recipe, recipe_intent, recipe_key
 import negpy.desktop.workers.render as _render_workers
 from negpy.desktop.workers.render import (
+    PREFETCH_WORKERS,
     AssetDiscoveryTask,
     AssetDiscoveryWorker,
     AutoDetectAllSplitsTask,
@@ -196,9 +197,11 @@ from negpy.features.geometry.logic import (
     autocrop_detection_key,
     detect_closest_aspect_ratio,
     enforce_roi_aspect_ratio,
+    flip_pixel_rect,
     has_manual_crop,
     match_orientation,
     solve_keystone_from_edges,
+    turn_pixel_rect,
 )
 from negpy.features.geometry.models import (
     FINE_ROTATION_LIMIT,
@@ -789,7 +792,6 @@ class AppController(QObject):
         self._card_compare_saved: Optional[Tuple[Optional[WorkspaceConfig], str]] = None
         self._in_flight_compare_key: str = ""
         self._compare_before_turn: tuple = ()  # _compare_turn() of the stashed baseline
-        self._gpu_pool_dirty: bool = False
         self._active_diptych_memo: tuple[str, Optional[tuple[dict, tuple[WorkspaceConfig, WorkspaceConfig]]]] = ("", None)
         # Halves already known to hold a real edit; spares _may_persist_measured_bounds a
         # repeat lookup per render. Only ever grows, since a row is never deleted mid-session.
@@ -979,7 +981,7 @@ class AppController(QObject):
         self._busy_toast = False
         self._pending_render_task: Any = None
         # Renders that never reach the screen (compare captures, test strips, Pick Better) but
-        # overwrite the engine's output texture. Every RenderTask carries the count it was made at.
+        # overwrite the engine's output texture. Every RenderTask carries the count it started at.
         self._pool_overwrites = 0
         # The count of the edit render on screen, or None. The texture still holds that edit only
         # while the two counts agree.
@@ -1055,12 +1057,8 @@ class AppController(QObject):
         self._neighbor_prefetch_generation: Optional[int] = None
         self._neighbor_prefetch_queue: list[PreviewLoadTask] = []
         self._prefetch_wave_tasks: list[tuple[PreviewLoadTask, bool]] = []
-        self._prefetch_in_flight_generation: Optional[int] = None
-        self._prefetch_in_flight_count: int = 0
-        self._prefetch_active_generations: dict[int, int] = {}
-        self._prefetch_heavy_in_flight: list[tuple[int, str]] = []
-        self._prefetch_paths_in_flight: set[str] = set()
-        self._prefetch_max_slots: int = min(2, max(1, APP_CONFIG.max_workers // 4))
+        # (generation, path, heavy) of every decode the prefetch worker still holds.
+        self._prefetch_in_flight: list[tuple[int, str, bool]] = []
         self._thumbnail_queue_active = False
         # The frame copies the thumbnail queue was last sent, with their stamped film process.
         self._thumbnail_backlog: List[dict] = []
@@ -1767,12 +1765,8 @@ class AppController(QObject):
             self._neighbor_prefetch_generation = None
             self._schedule_prefetch_neighbors()
             return
-        in_flight_active = self._prefetch_in_flight_count > 0
-        has_queued_prefetch = bool(self._neighbor_prefetch_queue or (self._prefetch_wave_tasks and not in_flight_active))
-        if has_queued_prefetch:
+        if self._neighbor_prefetch_queue or self._prefetch_wave_tasks or self._prefetch_in_flight:
             self._start_next_neighbor_prefetch()
-            return
-        if in_flight_active:
             return
         AppController._resume_background_thumbnails(self)
 
@@ -1789,10 +1783,7 @@ class AppController(QObject):
         self._neighbor_prefetch_generation = None
         self._neighbor_prefetch_queue.clear()
         self._prefetch_wave_tasks.clear()
-        generations = set(self._prefetch_active_generations)
-        if self._prefetch_in_flight_generation is not None:
-            generations.add(self._prefetch_in_flight_generation)
-        for generation in generations:
+        for generation in {generation for generation, _path, _heavy in self._prefetch_in_flight}:
             self.preview_load_state.cancel_prefetch(generation)
 
     # --- Batch progress popup -------------------------------------------------
@@ -3383,7 +3374,6 @@ class AppController(QObject):
         self.state.last_metrics.pop("active_roi", None)
         # Which scopes the left frame's last drag skipped says nothing about the next frame.
         self.state.last_metrics.pop("scope_subset", None)
-        self.state.last_metrics.pop("display_turns", None)
         self.state.last_metrics.pop("display_orient", None)
 
         if memo is not None:
@@ -3401,7 +3391,7 @@ class AppController(QObject):
                 # thumbnail refresh, which reads whatever last_metrics holds.
                 self.state.last_metrics["source_hash"] = target_hash
                 self.state.last_metrics["render_identity"] = (target_hash, self.state.config)
-            self._gpu_pool_dirty = False
+            self._shown_pool_stamp = self._pool_overwrites
             self.image_updated.emit()
 
         self.state.preview_raw = None
@@ -3538,7 +3528,6 @@ class AppController(QObject):
             self.state.last_metrics["base_positive"] = raw
             self.state.last_metrics["render_long_edge"] = int(max(raw.shape[:2])) if isinstance(raw, np.ndarray) else 0
             self.state.last_metrics["splash"] = True
-            self.state.last_metrics.pop("display_turns", None)
             self.state.last_metrics.pop("display_orient", None)
             # Every base_positive writer stamps this; the border gate reads it, not the live tool.
             self.state.last_metrics["crop_preview_full"] = self.state.active_tool in UNCROPPED_PREVIEW_TOOLS
@@ -3740,100 +3729,52 @@ class AppController(QObject):
     def _is_neighbor_task_warm(self, task: PreviewLoadTask) -> bool:
         return peek_preview_task(self.preview_service, task) is not None
 
+    def _prefetch_retries(self) -> list[PreviewLoadTask]:
+        """The tasks of the finished wave that are still cold. Empty when the wave warmed nothing,
+        because another try has no more memory than that one had."""
+        progressed = False
+        retry: list[PreviewLoadTask] = []
+        for task, was_warm in self._prefetch_wave_tasks:
+            if task.generation != self._prefetch_gen:
+                continue
+            if not AppController._is_neighbor_task_warm(self, task):
+                retry.append(task)
+            elif not was_warm:
+                progressed = True
+        self._prefetch_wave_tasks.clear()
+        return retry if progressed else []
+
     def _start_next_neighbor_prefetch(self) -> None:
-        if self._foreground_work_active():
-            return
-        max_slots = self._prefetch_max_slots
-        if not isinstance(max_slots, int):
-            max_slots = 1
-        active_gens = self._prefetch_active_generations
-        in_flight = self._prefetch_in_flight_count
-        if not isinstance(in_flight, int):
-            in_flight = 1 if self._prefetch_in_flight_generation is not None else 0
-        wave_tasks = self._prefetch_wave_tasks
-        if not self._neighbor_prefetch_queue and in_flight == 0 and isinstance(wave_tasks, list) and wave_tasks:
-            current_gen = self._prefetch_gen
-            current_wave = [(t, was_warm) for t, was_warm in wave_tasks if t.generation == current_gen]
-            wave_tasks.clear()
-            progressed = False
-            retry: list[PreviewLoadTask] = []
-            for t, was_warm in current_wave:
-                now_warm = AppController._is_neighbor_task_warm(self, t)
-                if now_warm and not was_warm:
-                    progressed = True
-                elif not now_warm:
-                    retry.append(t)
-            if progressed and retry:
-                self._neighbor_prefetch_queue.extend(retry)
-        if not self._neighbor_prefetch_queue:
-            if in_flight == 0:
-                AppController._resume_background_thumbnails(self)
-            return
+        """Fill the free prefetch slots. A full-resolution or trichrome decode runs alone, and one
+        file never decodes twice at a time."""
         from negpy.features.rgbscan.models import is_rgb_triplet
 
-        heavy_list = self._prefetch_heavy_in_flight
-        paths_in_flight = self._prefetch_paths_in_flight
-        while self._neighbor_prefetch_queue and in_flight < max_slots:
-            if isinstance(heavy_list, list) and heavy_list:
-                break
-            pick_idx = 0
-            if isinstance(paths_in_flight, set) and paths_in_flight:
-                found_idx = next(
-                    (idx for idx, cand in enumerate(self._neighbor_prefetch_queue) if cand.file_path not in paths_in_flight),
-                    None,
-                )
-                if found_idx is None:
-                    break
-                pick_idx = found_idx
-            nxt_task = self._neighbor_prefetch_queue[pick_idx]
-            heavy = bool(nxt_task.full_resolution or is_rgb_triplet(nxt_task.rgbscan))
-            if heavy and in_flight > 0:
-                break
-            task = self._neighbor_prefetch_queue.pop(pick_idx)
-            in_flight += 1
-            self._prefetch_in_flight_count = in_flight
-            if isinstance(active_gens, dict):
-                active_gens[task.generation] = active_gens.get(task.generation, 0) + 1
-            if isinstance(paths_in_flight, set) and task.file_path:
-                paths_in_flight.add(task.file_path)
-            if heavy and isinstance(heavy_list, list):
-                heavy_list.append((task.generation, task.file_path))
-            if isinstance(wave_tasks, list) and task.generation == self._prefetch_gen:
-                wave_tasks.append((task, AppController._is_neighbor_task_warm(self, task)))
-            self._prefetch_in_flight_generation = task.generation
+        if self._foreground_work_active():
+            return
+        queue, in_flight = self._neighbor_prefetch_queue, self._prefetch_in_flight
+        if not queue and not in_flight:
+            queue.extend(AppController._prefetch_retries(self))
+            if not queue:
+                AppController._resume_background_thumbnails(self)
+                return
+        while queue and len(in_flight) < PREFETCH_WORKERS and not any(heavy for _gen, _path, heavy in in_flight):
+            busy = {path for _gen, path, _heavy in in_flight}
+            index = next((i for i, task in enumerate(queue) if task.file_path not in busy), None)
+            if index is None:
+                return
+            heavy = bool(queue[index].full_resolution or is_rgb_triplet(queue[index].rgbscan))
+            if heavy and in_flight:
+                return
+            task = queue.pop(index)
+            in_flight.append((task.generation, task.file_path, heavy))
+            if task.generation == self._prefetch_gen:
+                self._prefetch_wave_tasks.append((task, AppController._is_neighbor_task_warm(self, task)))
             self.prefetch_load_requested.emit(task)
-            if heavy:
-                break
 
-    def _on_neighbor_prefetch_finished(self, generation: int, _file_path: str) -> None:
-        heavy_list = self._prefetch_heavy_in_flight
-        if isinstance(heavy_list, list) and (generation, _file_path) in heavy_list:
-            heavy_list.remove((generation, _file_path))
-        paths_in_flight = self._prefetch_paths_in_flight
-        if isinstance(paths_in_flight, set) and _file_path:
-            paths_in_flight.discard(_file_path)
-        active_gens = self._prefetch_active_generations
-        if isinstance(active_gens, dict) and generation in active_gens:
-            remaining = active_gens[generation] - 1
-            if remaining > 0:
-                active_gens[generation] = remaining
-            else:
-                active_gens.pop(generation, None)
-            self._prefetch_in_flight_count = sum(active_gens.values())
-            self._prefetch_in_flight_generation = max(active_gens) if active_gens else None
-        else:
-            in_flight = self._prefetch_in_flight_count
-            if isinstance(in_flight, int) and in_flight > 0:
-                self._prefetch_in_flight_count = in_flight - 1
-            else:
-                self._prefetch_in_flight_count = 0
-            if self._prefetch_in_flight_count == 0:
-                self._prefetch_in_flight_generation = None
-        if self._prefetch_in_flight_count == 0:
-            if isinstance(heavy_list, list):
-                heavy_list.clear()
-            if isinstance(paths_in_flight, set):
-                paths_in_flight.clear()
+    def _on_neighbor_prefetch_finished(self, generation: int, file_path: str) -> None:
+        done = next((entry for entry in self._prefetch_in_flight if entry[:2] == (generation, file_path)), None)
+        if done is not None:
+            self._prefetch_in_flight.remove(done)
         # No early return for a stale generation: a mid-decode click rebuilt the queue,
         # and only this finish frees the slot that queue waits for.
         if self._foreground_work_active():
@@ -4517,7 +4458,6 @@ class AppController(QObject):
         cam_xyz, camera_wb = self._effective_cam_xyz()
         self._pool_overwrites += 1
         self._last_render_identity = None
-        self._gpu_pool_dirty = True
         self.strip_requested.emit(
             TestStripTask(
                 buffer=self.state.preview_raw,
@@ -4706,7 +4646,6 @@ class AppController(QObject):
         self.status_progress_requested.emit(0, 2)
         self._pool_overwrites += 1
         self._last_render_identity = None
-        self._gpu_pool_dirty = True
         self.pick_better_requested.emit(
             PickBetterTask(
                 buffer=self.state.preview_raw,
@@ -6048,7 +5987,7 @@ class AppController(QObject):
         with self.state.metrics_lock:
             metrics = dict(self.state.last_metrics)
 
-        if metrics.get("display_orient") or metrics.get("display_turns"):
+        if metrics.get("display_orient"):
             return
 
         img = metrics.get("normalized_log")
@@ -8927,6 +8866,10 @@ class AppController(QObject):
         self.request_render()
         self.repaint_display()
 
+    def _pool_overwritten(self) -> bool:
+        """True while the shared GPU output texture holds, or will hold, another render than the edit on screen."""
+        return self._shown_pool_stamp != self._pool_overwrites
+
     def repaint_display(self) -> None:
         """Repaint the frame on screen through the current display transform, before the render
         that follows lands. Skipped while the shared GPU output texture holds another render, and
@@ -8934,7 +8877,7 @@ class AppController(QObject):
         if self.state.last_metrics.get("display_orient") is not None:
             return
         shown = self.state.canvas_value("base_positive")
-        if isinstance(shown, GPUTexture) and self._shown_pool_stamp != self._pool_overwrites:
+        if isinstance(shown, GPUTexture) and self._pool_overwritten():
             return
         self.display_transform_changed.emit()
 
@@ -9060,9 +9003,6 @@ class AppController(QObject):
             self._expected_render_key = memo_key
         compare_key = self._render_memo_key(config_override) if compare_capture and config_override is not None else ""
 
-        if compare_capture:
-            # Its output lands in the shared texture but never on screen.
-            self._pool_overwrites += 1
         dip = self.active_diptych()
         halves = dip[1] if dip is not None else None
         if halves is not None and flat_scan:
@@ -9104,7 +9044,6 @@ class AppController(QObject):
             gain_slices=self._preview_gain_slices(dip),
             source_orientation=self.state.preview_orientation,
             film_base=self.film_base(),
-            pool_stamp=self._pool_overwrites,
             interactive_scopes=interactive_scopes,
             turn_gen=self._geometry_turn_gen,
             scope_lut=self.scope_proof_lut(),
@@ -9144,11 +9083,11 @@ class AppController(QObject):
                     and not st.last_metrics.get("crop_preview_full")
                     and not st.last_metrics.get("splash")
                 )
-                can_clone = can_keep and not self._gpu_pool_dirty
+                can_clone = can_keep and not self._pool_overwritten()
                 self.compare_render_starting.emit(can_clone, can_keep)
             if task.gpu_enabled:
                 self._last_render_identity = None
-                self._gpu_pool_dirty = True
+                self._pool_overwrites += 1
         self._is_rendering = True
         self._emit_render(task)
 
@@ -9158,8 +9097,8 @@ class AppController(QObject):
         with self.state.metrics_lock:
             shown = self.state.last_metrics.get("base_positive")
         shown = shown if isinstance(shown, GPUTexture) else None
-        if shown is not task.displayed_output:
-            task = replace(task, displayed_output=shown)
+        if shown is not task.displayed_output or task.pool_stamp != self._pool_overwrites:
+            task = replace(task, displayed_output=shown, pool_stamp=self._pool_overwrites)
         self.render_requested.emit(task)
 
     def _interactive_scopes(self) -> frozenset[str]:
@@ -9467,21 +9406,15 @@ class AppController(QObject):
             if isinstance(uv, np.ndarray) and uv.ndim == 3:
                 st.last_metrics["uv_grid"] = np.ascontiguousarray(np.rot90(uv, k=turns))
             st.last_metrics.pop("normalized_log", None)
-            cur_turns, fh = st.last_metrics.get("display_orient", (int(st.last_metrics.get("display_turns", 0)) % 4, False))
+            cur_turns, fh = st.last_metrics.get("display_orient", (0, False))
             new_turns = (cur_turns - turns) % 4 if fh else (cur_turns + turns) % 4
             # Kept at (0, False) too, until a render lands: one in flight may have written a turn
             # into the shared output texture.
             st.last_metrics["display_orient"] = (new_turns, fh)
-            st.last_metrics["display_turns"] = new_turns
         before = st.compare_before
         if isinstance(before, np.ndarray) and before.ndim >= 2:
-            rect = st.compare_before_rect
-            if rect is not None:
-                x, y, rw, rh = rect
-                w, h = before.shape[1], before.shape[0]
-                for _ in range(turns):
-                    x, y, rw, rh, w, h = y, w - (x + rw), rh, rw, h, w
-                st.compare_before_rect = (x, y, rw, rh)
+            if st.compare_before_rect is not None:
+                st.compare_before_rect = turn_pixel_rect(st.compare_before_rect, before.shape[1], before.shape[0], turns)
             st.compare_before = np.ascontiguousarray(np.rot90(before, k=turns))
         canvas = self.canvas
         if canvas is not None:
@@ -9501,18 +9434,14 @@ class AppController(QObject):
             if isinstance(uv, np.ndarray) and uv.ndim == 3:
                 st.last_metrics["uv_grid"] = np.ascontiguousarray(np.fliplr(uv) if horizontal else np.flipud(uv))
             st.last_metrics.pop("normalized_log", None)
-            cur_turns, fh = st.last_metrics.get("display_orient", (int(st.last_metrics.get("display_turns", 0)) % 4, False))
+            cur_turns, fh = st.last_metrics.get("display_orient", (0, False))
             new_turns = cur_turns if horizontal else (cur_turns + 2) % 4
             new_fh = not fh
             st.last_metrics["display_orient"] = (new_turns, new_fh)
-            st.last_metrics["display_turns"] = new_turns
         before = st.compare_before
         if isinstance(before, np.ndarray) and before.ndim >= 2:
-            rect = st.compare_before_rect
-            if rect is not None:
-                x, y, rw, rh = rect
-                w, h = before.shape[1], before.shape[0]
-                st.compare_before_rect = (w - (x + rw), y, rw, rh) if horizontal else (x, h - (y + rh), rw, rh)
+            if st.compare_before_rect is not None:
+                st.compare_before_rect = flip_pixel_rect(st.compare_before_rect, before.shape[1], before.shape[0], horizontal)
             st.compare_before = np.ascontiguousarray(np.fliplr(before) if horizontal else np.flipud(before))
         canvas = self.canvas
         if canvas is not None:
@@ -11056,12 +10985,12 @@ class AppController(QObject):
 
         # The queue still drains — only the frame this render produced is unusable.
         if self._renders_another_frame(metrics):
-            self._shown_pool_stamp = None
             if metrics.get("compare"):
                 self._in_flight_compare_key = ""
                 if isinstance(metrics.get("base_positive"), GPUTexture) or metrics.get("gpu_fallback"):
                     self._last_render_identity = None
-                    self._gpu_pool_dirty = True
+            else:
+                self._shown_pool_stamp = None
             self._dispatch_pending_render()
             AppController._continue_background_work(self)
             return
@@ -11069,12 +10998,10 @@ class AppController(QObject):
         # The baseline half of the split is stashed, never displayed: it must not reach
         # last_metrics, the memo, the thumbnail or the canvas.
         if metrics.get("compare"):
-            self._shown_pool_stamp = None
             compare_key = self._in_flight_compare_key or metrics.get("compare_key") or ""
             self._in_flight_compare_key = ""
             if isinstance(metrics.get("base_positive"), GPUTexture) or metrics.get("gpu_fallback"):
                 self._last_render_identity = None
-                self._gpu_pool_dirty = True
             if metrics.get("gpu_fallback"):
                 if not self._gpu_fallback_notified:
                     self._gpu_fallback_notified = True
@@ -11110,13 +11037,7 @@ class AppController(QObject):
                 self._dispatch_pending_render()
             elif not self._is_rendering:
                 # The baseline can land in the texture that holds the edit. Print the edit again.
-                unchanged = self._render_state_unchanged()
-                if self.state.average_peek and unchanged:
-                    self._render_average_peek()
-                elif unchanged and self._zone_preview_shown:
-                    self._preview_zone_solution()
-                else:
-                    self.request_render(keep_overlays=unchanged)
+                AppController._reprint_view(self)
             AppController._continue_background_work(self)
             return
 
@@ -11140,7 +11061,6 @@ class AppController(QObject):
         )
 
         with self.state.metrics_lock:
-            self.state.last_metrics.pop("display_turns", None)
             self.state.last_metrics.pop("display_orient", None)
             self.state.last_metrics.update(metrics)
             _stamp_render_serial(self.state.last_metrics, metrics)
@@ -11152,8 +11072,6 @@ class AppController(QObject):
         record_meters(self.state.auto_meters, self.state.current_file_hash or "", metrics)
 
         result = metrics.get("base_positive")
-        if not metrics.get("ephemeral"):
-            self._gpu_pool_dirty = False
         memoizable = bool(metrics.get("memo_key")) and metrics.get("source_hash") == self.state.current_file_hash
         # The pool overwrites a GPU texture on the next frame, so only its identity is kept
         # here. load_file files the texture itself on the way out.
@@ -11330,6 +11248,16 @@ class AppController(QObject):
         if self._peek_shows(before):
             self._peek_sections = _peek_hidden_sections(self.state.config)
 
+    def _reprint_view(self) -> None:
+        """Print again what the canvas shows, after a baseline capture took its texture."""
+        unchanged = self._render_state_unchanged()
+        if self.state.average_peek and unchanged:
+            self._render_average_peek()
+        elif unchanged and self._zone_preview_shown:
+            self._preview_zone_solution()
+        else:
+            self.request_render(keep_overlays=unchanged)
+
     def _dispatch_pending_render(self) -> None:
         """Start the render queued while the last one was running, if any."""
         if self._pending_render_task:
@@ -11337,14 +11265,8 @@ class AppController(QObject):
             self._pending_render_task = None
             if task.compare:
                 if not (self.state.compare_mode or self.state.compare_hold):
-                    if not self._is_rendering and self._gpu_pool_dirty:
-                        unchanged = self._render_state_unchanged()
-                        if self.state.average_peek and unchanged:
-                            self._render_average_peek()
-                        elif unchanged and self._zone_preview_shown:
-                            self._preview_zone_solution()
-                        else:
-                            self.request_render(keep_overlays=unchanged)
+                    if not self._is_rendering and self._pool_overwritten():
+                        AppController._reprint_view(self)
                     return
                 if self.state.last_metrics.get("display_orient") is not None:
                     if not self._is_rendering:

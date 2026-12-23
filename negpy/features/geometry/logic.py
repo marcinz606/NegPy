@@ -1135,6 +1135,20 @@ def mirror_normalized_rect(
     return (x1, 1.0 - y2, x2, 1.0 - y1)
 
 
+def turn_pixel_rect(rect: Tuple[int, int, int, int], w: int, h: int, turns: int) -> Tuple[int, int, int, int]:
+    """An (x, y, width, height) rect in a w×h image, after `turns` quarter turns as `np.rot90` makes them."""
+    x, y, rw, rh = rect
+    for _ in range(turns % 4):
+        x, y, rw, rh, w, h = y, w - (x + rw), rh, rw, h, w
+    return x, y, rw, rh
+
+
+def flip_pixel_rect(rect: Tuple[int, int, int, int], w: int, h: int, horizontal: bool) -> Tuple[int, int, int, int]:
+    """An (x, y, width, height) rect in a w×h image, after a mirror."""
+    x, y, rw, rh = rect
+    return (w - (x + rw), y, rw, rh) if horizontal else (x, h - (y + rh), rw, rh)
+
+
 def rotate_normalized_rect(
     rect: Tuple[float, float, float, float],
     quarter_turns_ccw: int,
