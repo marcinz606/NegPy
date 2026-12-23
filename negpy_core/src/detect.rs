@@ -1136,6 +1136,7 @@ fn snap_film_bounds(roi: Roi, lum: &[f32], h: usize, w: usize) -> Roi {
         window_in: 0.02,
         min_dominance: 3.0,
         min_window_px: 16,
+        falling_inward: false,
     };
     let nx1 = snap_edge_to_gradient(&col, x1, true, snap);
     let nx2 = snap_edge_to_gradient(&col, x2, false, snap);

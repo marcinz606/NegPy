@@ -696,6 +696,13 @@ const EDGE_REBATE_REF: usize = 60;
 // depth, where a dense frame compresses every level.
 const EDGE_STEP_SHARE: f32 = 0.45;
 const EDGE_STEP_FLOOR: f32 = 0.06;
+// A side signs its steps only when most soft lines carry an inner tier on the far side of the
+// picture from the outer edge, at one level along the side. Film base is that uniform; picture
+// content touching the edge is not.
+const EDGE_TIER_SHARE: f64 = 0.65;
+const EDGE_TIER_SPREAD: f32 = 0.10;
+// A slide's rebate is near black. A brighter band past bare bed is picture.
+const EDGE_SLIDE_REBATE: f32 = 0.12;
 
 /// np.max with NaN propagation.
 fn np_max(a: f32, b: f32) -> f32 {
@@ -703,6 +710,59 @@ fn np_max(a: f32, b: f32) -> f32 {
         f32::NAN
     } else {
         a.max(b)
+    }
+}
+
+/// The sign of the boundary step on a side with a uniform inner tier: +1 for a bright tier past a
+/// dark edge (a negative's rebate in a holder), -1 for a near-black tier past bare bed (a slide's
+/// rebate). None when the side shows no such tier, or too few soft lines to judge.
+fn two_tier_direction(
+    lines: &[f32],
+    n: usize,
+    depth: &[i64],
+    soft: &[bool],
+    picture: &[f32],
+) -> Option<f32> {
+    let cols: Vec<usize> = (0..n).filter(|&c| soft[c] && depth[c] > 0).collect();
+    if cols.len() < 8 || (cols.len() as f64) < EDGE_MIN_SUPPORT * n as f64 {
+        return None;
+    }
+    let (mut up, mut down) = (Vec::new(), Vec::new());
+    for &c in &cols {
+        let (outer, pic) = (lines[c], picture[c]);
+        let run = (0..depth[c] as usize).map(|r| lines[r * n + c]);
+        let (mut tier, levels): (Vec<f32>, &mut Vec<f32>) = if outer < pic {
+            let bright = run
+                .filter(|&v| v > pic + EDGE_REBATE_MARGIN && v <= EDGE_BASE_LEVEL)
+                .collect();
+            (bright, &mut up)
+        } else if outer > EDGE_BASE_LEVEL && outer > pic {
+            let dark = run
+                .filter(|&v| v < pic - EDGE_SHADE_MARGIN && v >= EDGE_MASK_LEVEL)
+                .collect();
+            (dark, &mut down)
+        } else {
+            continue;
+        };
+        if tier.len() >= 2 {
+            let level = np_median(&mut tier);
+            if outer < pic || level <= EDGE_SLIDE_REBATE {
+                levels.push(level);
+            }
+        }
+    }
+    let uniform = |levels: &[f32]| {
+        let mid = np_median(&mut levels.to_vec());
+        np_median(&mut levels.iter().map(|v| (v - mid).abs()).collect::<Vec<_>>())
+            <= EDGE_TIER_SPREAD
+    };
+    let enough = |levels: &[f32]| levels.len() as f64 >= EDGE_TIER_SHARE * cols.len() as f64;
+    if enough(&up) {
+        uniform(&up).then_some(1.0)
+    } else if enough(&down) {
+        uniform(&down).then_some(-1.0)
+    } else {
+        None
     }
 }
 
@@ -763,15 +823,20 @@ pub fn walk_border_depth(
         }
     }
 
+    let toward = two_tier_direction(lines, n, &depth, &soft, &picture);
     let out = (0..n)
         .map(|c| {
-            // span[j] = |lines[j + 3] - lines[j]|, masked to -1 past the walk's depth.
+            // span[j] = |lines[j + 3] - lines[j]|, masked to -1 past the walk's depth. On a
+            // two-tier side the span is signed from the inner tier toward the picture, so the
+            // ramp from the outer edge into that tier, often the harder step, does not count.
             let masked: Vec<f32> = (0..limit)
                 .map(|j| {
-                    if (j as i64) < depth[c] {
-                        (at(j + 3, c) - at(j, c)).abs()
-                    } else {
+                    if (j as i64) >= depth[c] {
                         -1.0
+                    } else if let Some(toward) = toward {
+                        toward * (at(j, c) - at(j + 3, c))
+                    } else {
+                        (at(j + 3, c) - at(j, c)).abs()
                     }
                 })
                 .collect();
@@ -1268,6 +1333,9 @@ pub struct Snap {
     pub window_in: f64,
     pub min_dominance: f64,
     pub min_window_px: i64,
+    /// Only a step that drops moving inward counts: a box whose picture is darker than the
+    /// border outside it, where the ramp from a holder edge into that border climbs instead.
+    pub falling_inward: bool,
 }
 
 impl Default for Snap {
@@ -1277,6 +1345,7 @@ impl Default for Snap {
             window_in: 0.02,
             min_dominance: 2.0,
             min_window_px: 3,
+            falling_inward: false,
         }
     }
 }
@@ -1291,7 +1360,14 @@ pub fn snap_edge_to_gradient(profile: &[f32], idx: i64, is_start: bool, snap: Sn
     let Some(sm) = smooth_signal(profile, py_round(0.01 * n as f64).max(3) as usize) else {
         return idx;
     };
-    let grad: Vec<f32> = sm.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+    let grad: Vec<f32> = sm
+        .windows(2)
+        .map(|w| match (snap.falling_inward, is_start) {
+            (false, _) => (w[1] - w[0]).abs(),
+            (true, true) => (w[0] - w[1]).max(0.0),
+            (true, false) => (w[1] - w[0]).max(0.0),
+        })
+        .collect();
     let out_px = py_round(snap.window_out * n as f64).max(snap.min_window_px);
     let in_px = py_round(snap.window_in * n as f64).max(snap.min_window_px);
     let (lo, hi) = if is_start {
@@ -1304,7 +1380,13 @@ pub fn snap_edge_to_gradient(profile: &[f32], idx: i64, is_start: bool, snap: Sn
     }
     let window = &grad[lo as usize..hi as usize];
     let peak = window.iter().copied().fold(window[0], np_max);
-    let median = np_median(&mut window.to_vec());
+    // Dominance is over the unsigned steps, so a clipped window does not pass every dip.
+    let median = np_median(
+        &mut sm[lo as usize..=hi as usize]
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .collect::<Vec<_>>(),
+    );
     if (peak as f64) < snap.min_dominance * median as f64 + 1e-6 || peak.is_nan() || median.is_nan()
     {
         return idx;
@@ -1455,10 +1537,15 @@ pub fn refine_film_roi_by_tiers(
     let row_profile: Vec<f32> = (0..bh)
         .map(|r| pairwise_sum_f32(&boxed[r * bw + hlu..r * bw + hru]) / (hru - hlu) as f32)
         .collect();
-    let hl = snap_edge_to_gradient(&col_profile, hl, true, Snap::default());
-    let hr = snap_edge_to_gradient(&col_profile, hr, false, Snap::default());
-    let vt = snap_edge_to_gradient(&row_profile, vt, true, Snap::default());
-    let vb = snap_edge_to_gradient(&row_profile, vb, false, Snap::default());
+    // The picture is the tier below the rebate, so its edge is a drop moving inward.
+    let snap = Snap {
+        falling_inward: true,
+        ..Snap::default()
+    };
+    let hl = snap_edge_to_gradient(&col_profile, hl, true, snap);
+    let hr = snap_edge_to_gradient(&col_profile, hr, false, snap);
+    let vt = snap_edge_to_gradient(&row_profile, vt, true, snap);
+    let vb = snap_edge_to_gradient(&row_profile, vb, false, snap);
     let pad_y = py_round(0.004 * bh as f64).max(2);
     let pad_x = py_round(0.004 * bw as f64).max(2);
     let (vt, vb) = ((vt - pad_y).max(0), (vb + pad_y).min(bh as i64));

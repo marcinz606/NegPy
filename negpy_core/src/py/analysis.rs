@@ -281,6 +281,7 @@ fn snap_edge_to_gradient(
         window_in,
         min_dominance,
         min_window_px,
+        falling_inward: false,
     };
     Ok(super::detach(py, data.len(), || {
         analysis::snap_edge_to_gradient(data, idx, is_start, snap)
