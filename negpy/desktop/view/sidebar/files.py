@@ -1477,6 +1477,7 @@ class FileBrowser(QWidget):
         # session.state.selected_indices as of the start of the debounce currently pending —
         # lets sync_ui tell a stale echo of the in-flight click from a genuinely newer command.
         self._debounce_baseline_selected: List[int] = []
+        self._strip_viewport_key: Optional[tuple] = None
 
         self.filter_timer = QTimer(self)
         self.filter_timer.setSingleShot(True)
@@ -1889,6 +1890,7 @@ class FileBrowser(QWidget):
         if self.session.asset_model.sheet_filter != "all":
             self._prune_selection_to_visible()
         self._sync_sort_menu()
+        self._strip_viewport_key = None
         self.sync_ui()
 
     def _on_unload_clicked(self) -> None:
@@ -2005,10 +2007,17 @@ class FileBrowser(QWidget):
         }
         target_actual = set(self.session.state.selected_indices)
 
-        # The open frame's mat follows the session, not the selection.
-        self.list_view.viewport().update()
+        # The open frame's mat follows the session, not the selection; slider drags change neither.
         self._sync_film()
-        self.light_table_view.viewport().update()
+        viewport_key = (
+            self.session.state.current_file_hash,
+            self.session.state.selected_file_idx,
+            frozenset(self.session.state.stale_thumbnails),
+        )
+        if viewport_key != self._strip_viewport_key:
+            self._strip_viewport_key = viewport_key
+            self.list_view.viewport().update()
+            self.light_table_view.viewport().update()
 
         if current_actual == target_actual:
             return

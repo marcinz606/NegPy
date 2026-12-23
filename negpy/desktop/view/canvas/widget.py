@@ -440,7 +440,7 @@ class ImageCanvas(QWidget):
         if prev is not None and prev is not keep:
             prev_view = getattr(prev, "view", None)
             if prev_view is not None and self.gpu_widget.current_texture_view is prev_view:
-                self.gpu_widget.current_texture_view = None
+                self.gpu_widget.drop_texture()
             if self.overlay._gpu_texture is prev:
                 self.overlay.drop_gpu_texture()
             if self._last_buffer is prev:
@@ -463,7 +463,7 @@ class ImageCanvas(QWidget):
                 cloned = buf.clone_gpu()
                 self._preserved_edit_tex = cloned
                 self._last_buffer = cloned
-                self.gpu_widget.current_texture_view = cloned.view
+                self.gpu_widget.swap_texture(cloned)
                 self.overlay._gpu_texture = cloned
             except Exception:
                 logger.debug("Failed to clone GPU texture before display transform", exc_info=True)

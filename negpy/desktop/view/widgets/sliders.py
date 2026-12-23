@@ -35,9 +35,9 @@ from negpy.desktop.view.styles.templates import (
 _RESET_HINT = f'<div style="color:{THEME.text_secondary};">{tr("Double-click to reset")}</div>'
 
 # Quiet period after the last slider step before a render is asked for.
-_EMIT_INTERVAL_MS = 33
+_EMIT_INTERVAL_MS = 16
 # Longest a moving drag waits for a render: without it a steady drag renders only when it pauses.
-_MAX_WAIT_MS = 66
+_MAX_WAIT_MS = 16
 
 
 class _NoScrollSlider(QSlider):
@@ -285,9 +285,11 @@ class BaseSlider(QWidget):
 
     def _schedule_emit(self) -> None:
         """Trailing debounce, with at most one frame per `_MAX_WAIT_MS` while the drag moves.
-        A move never emits by itself: an emit per move puts the per-render UI work on the handle's thread."""
+        A move after a quiet period fires on the next event-loop tick. The drag renders at once,
+        and the move event itself does no render work."""
         if not self.max_wait.isActive():
-            self.max_wait.start()
+            first_step = not self.timer.isActive() and self._wait_emitted is None
+            self.max_wait.start(0 if first_step else _MAX_WAIT_MS)
         self.timer.start(_EMIT_INTERVAL_MS)
 
     def _on_max_wait(self) -> None:
@@ -434,13 +436,14 @@ class CompactSlider(BaseSlider):
         super().__init__(min_val, max_val, default_val, precision=precision, has_neutral=has_neutral, inverted=inverted, parent=parent)
 
         self._label_color = color if color else THEME.text_secondary
+        self._applied_label_color: Optional[str] = None
+        self._applied_edited_dot: Optional[bool] = None
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(THEME.space_xs, 0, THEME.space_xs, 0)
         layout.setSpacing(THEME.space_md)
 
         self.label = QLabel(tr(label))
-        self.label.setStyleSheet(slider_label_qss(self._label_color))
         self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.setToolTip(label)
 
@@ -449,6 +452,7 @@ class CompactSlider(BaseSlider):
         dot_policy = self._edited_dot.sizePolicy()
         dot_policy.setRetainSizeWhenHidden(True)
         self._edited_dot.setSizePolicy(dot_policy)
+        self._update_edited_state()
 
         self.spin.setSingleStep(step)
         # The slider's own arrow-key step lives in its internal precision-scaled int
@@ -622,12 +626,14 @@ class CompactSlider(BaseSlider):
         self._update_edited_state()
 
     def _update_edited_state(self) -> None:
-        if not self.isEnabled():
-            self.label.setStyleSheet(slider_label_qss(THEME.text_muted))
-            self._edited_dot.setVisible(False)
-            return
-        self.label.setStyleSheet(slider_label_qss(self._label_color))
-        self._edited_dot.setVisible(abs(self.spin.value() - self._default) > 1e-6)
+        target_color = self._label_color if self.isEnabled() else THEME.text_muted
+        dot_visible = self.isEnabled() and abs(self.spin.value() - self._default) > 1e-6
+        if target_color != self._applied_label_color:
+            self._applied_label_color = target_color
+            self.label.setStyleSheet(slider_label_qss(target_color))
+        if dot_visible != self._applied_edited_dot:
+            self._applied_edited_dot = dot_visible
+            self._edited_dot.setVisible(dot_visible)
 
     def eventFilter(self, obj, event) -> bool:
         if self._torn_down():
@@ -749,6 +755,7 @@ class HueSlider(CompactSlider):
     """
 
     def __init__(self, label: str, default_val: float = 0.0, value: float | None = None, parent=None):
+        self._applied_handle_color: Optional[str] = None
         super().__init__(label, 0.0, 360.0, default_val, step=1.0, precision=1, unit="°", value=value, parent=parent)
         self._apply_hue(self.value())
 
@@ -760,7 +767,9 @@ class HueSlider(CompactSlider):
         else:
             color = THEME.text_muted
         self._update_edited_state()
-        self.slider.setStyleSheet(slider_handle_qss(color))
+        if color != self._applied_handle_color:
+            self._applied_handle_color = color
+            self.slider.setStyleSheet(slider_handle_qss(color))
 
     def _on_slider_changed(self, value: int) -> None:
         super()._on_slider_changed(value)
@@ -796,6 +805,7 @@ class KelvinSlider(CompactSlider):
     """
 
     def __init__(self, label: str, parent=None):
+        self._applied_handle_color: Optional[str] = None
         super().__init__(label, 3000.0, 12000.0, 5500.0, step=50.0, precision=1, unit="K", parent=parent)
         self._apply_temp(5500.0)
 
@@ -808,7 +818,9 @@ class KelvinSlider(CompactSlider):
 
     def _apply_temp(self, kelvin: float) -> None:
         color = _kelvin_handle_color(kelvin).name() if self.isEnabled() else THEME.text_muted
-        self.slider.setStyleSheet(slider_handle_qss(color))
+        if color != self._applied_handle_color:
+            self._applied_handle_color = color
+            self.slider.setStyleSheet(slider_handle_qss(color))
 
     def _on_slider_changed(self, value: int) -> None:
         super()._on_slider_changed(value)

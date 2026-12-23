@@ -190,15 +190,37 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
         self.assertEqual(painted, [])
         self.assertNotIn("base_positive", self.controller.state.last_metrics)
 
-    def test_the_edit_is_printed_again_after_the_baseline_render(self):
-        """The engine pool hands every render the same output texture, so the baseline
-        render overwrites the edit the canvas samples — both halves would show the
-        baseline without a repaint."""
+    def test_the_edit_is_printed_again_when_the_baseline_lands_on_screen(self):
+        """An output larger than the preview has one pool texture, so the baseline render
+        overwrites the edit the canvas samples: both halves would show the baseline without
+        a repaint."""
+        from negpy.infrastructure.gpu.resources import GPUTexture
+
+        shown = MagicMock(spec=GPUTexture)
+        shown.readback.return_value = np.zeros((2, 2, 4), np.float32)
+        self.controller.state.last_metrics["base_positive"] = shown
         self.controller.toggle_compare()
-        self._finish(self.tasks[-1])
+        self._finish(self.tasks[-1], base_positive=shown)
 
         self.assertFalse(self.tasks[-1].compare)
         self.assertIs(self.tasks[-1].config, self.controller.state.config)
+
+    def test_a_baseline_beside_the_shown_frame_needs_no_repaint(self):
+        """A preview-size baseline goes to the slot the canvas is not sampling, and a CPU
+        baseline is an array of its own: the edit on screen is intact."""
+        from negpy.infrastructure.gpu.resources import GPUTexture
+
+        self.controller.state.last_metrics["base_positive"] = MagicMock(spec=GPUTexture)
+        other = MagicMock(spec=GPUTexture)
+        other.readback.return_value = np.zeros((2, 2, 4), np.float32)
+        for baseline in (other, np.zeros((2, 2, 3), np.float32)):
+            self.controller.exit_compare()
+            self.controller.toggle_compare()
+            n = len(self.tasks)
+            self._finish(self.tasks[-1], base_positive=baseline)
+
+            self.assertEqual(len(self.tasks), n)
+            self.assertIsInstance(self.controller.state.compare_before, np.ndarray)
 
     def test_an_edit_keeps_the_split_and_reuses_the_stashed_baseline(self):
         self.controller.toggle_compare()
@@ -216,7 +238,6 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
 
         self.controller.toggle_compare()
         self._finish(self.tasks[-1])
-        self._finish(self.tasks[-1])  # the repaint of the edit
 
         self.controller.state.config = replace(
             self.controller.state.config,
