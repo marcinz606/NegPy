@@ -173,6 +173,8 @@ class BaseSlider(QWidget):
         parent=None,
     ):
         super().__init__(parent)
+        if precision <= 0:
+            raise ValueError(f"precision is the value-to-track scale and must be positive, not {precision}")
         self._min = min_val
         self._max = max_val
         self._default = default_val
@@ -364,7 +366,14 @@ class BaseSlider(QWidget):
         self._emit_value()
         self._on_committed()
 
+    def _torn_down(self) -> bool:
+        """The garbage collector clears a slider's attributes before Qt destroys its children,
+        and the children still send events to this filter in between."""
+        return "spin" not in self.__dict__
+
     def eventFilter(self, obj, event) -> bool:
+        if self._torn_down():
+            return False
         if event.type() == QEvent.Type.MouseButtonDblClick:
             self.mouseDoubleClickEvent(event)
             return True
@@ -606,6 +615,8 @@ class CompactSlider(BaseSlider):
         self._edited_dot.setVisible(abs(self.spin.value() - self._default) > 1e-6)
 
     def eventFilter(self, obj, event) -> bool:
+        if self._torn_down():
+            return False
         if obj is getattr(self, "label", None):  # absent while the collector frees the window
             et = event.type()
             if et == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
