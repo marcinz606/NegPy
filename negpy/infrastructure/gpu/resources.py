@@ -42,6 +42,9 @@ class GPUTexture:
         # readout) while the render worker may destroy them on file switch. Destroying a mapped
         # staging buffer panics in wgpu-native, and that panic is uncatchable.
         self._lock = threading.Lock()
+        # Held by a canvas draw from bind to submit: wgpu-native aborts on a submit that names a destroyed
+        # texture. Apart from _lock, so a draw never waits for a readback.
+        self.draw_lock = threading.Lock()
 
     def upload(self, data: np.ndarray) -> None:
         """Transfers ndarray to VRAM."""
@@ -178,9 +181,8 @@ class GPUTexture:
                     {"texture": dst.texture},
                     (self.width, self.height, 1),
                 )
+                # No wait: the queue runs in order, so a later write or draw sees the finished copy.
                 gpu.device.queue.submit([enc.finish()])
-                if hasattr(gpu.device.queue, "on_submitted_work_done_sync"):
-                    gpu.device.queue.on_submitted_work_done_sync()
                 return dst
             except Exception:
                 dst.destroy()
@@ -188,7 +190,7 @@ class GPUTexture:
 
     def destroy(self) -> None:
         """Forces hardware resource release."""
-        with self._lock:
+        with self._lock, self.draw_lock:
             try:
                 self.view = None
                 if self.texture:

@@ -2,6 +2,7 @@
 
 import numpy as np
 import rawpy
+from xtrans_cfa import XTRANS_CFA
 
 from negpy.infrastructure.capture.raw_demosaic import linear_demosaic, raw_channel_clip_fraction
 
@@ -20,7 +21,7 @@ class _FakeRaw:
         pass
 
     def postprocess(self, **kwargs):
-        side = 4 if kwargs["half_size"] else 8
+        side = 4 if kwargs.get("half_size") else 8
         return np.zeros((side, side, 3), dtype=np.uint16)
 
 
@@ -72,12 +73,30 @@ class _FakeBayerFromValues:
         pass
 
 
-def test_linear_demosaic_disables_half_size_for_xtrans(monkeypatch):
-    monkeypatch.setattr(rawpy, "imread", lambda _path: _FakeRaw())
+class _FakeXTrans(_FakeRaw):
+    """An X-Trans body whose decode must bin the mosaic: LibRaw is not asked."""
 
+    raw_pattern = XTRANS_CFA
+    color_desc = b"RGBG"
+    raw_image_visible = np.full((12, 12), 16383, dtype=np.uint16)
+
+    def postprocess(self, **_kwargs):
+        raise AssertionError("an X-Trans probe ran a full demosaic")
+
+
+def test_linear_demosaic_bins_xtrans_to_one_third(monkeypatch):
+    monkeypatch.setattr(rawpy, "imread", lambda _path: _FakeXTrans())
     decoded = linear_demosaic("frame.RAF", half_size=True)
+    assert decoded.shape == (4, 4, 3)
+    assert np.all(decoded == 65535)  # a photosite at the white level still reads as clipped
 
-    assert decoded.shape == (8, 8, 3)
+
+def test_linear_demosaic_never_half_sizes_an_unknown_6x6_cfa(monkeypatch):
+    class _Unknown(_FakeRaw):
+        color_desc = b"RGBG"
+
+    monkeypatch.setattr(rawpy, "imread", lambda _path: _Unknown())
+    assert linear_demosaic("frame.RAF", half_size=True).shape == (8, 8, 3)
 
 
 def test_linear_demosaic_pins_the_scale_to_the_white_level(monkeypatch):

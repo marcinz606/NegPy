@@ -189,7 +189,7 @@ class ShortcutsOverlay(QDialog):
         self._navigate_to_target(target_id)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        if watched is self._search_edit and event.type() == QEvent.Type.KeyPress:
+        if event.type() == QEvent.Type.KeyPress and watched is self._search_edit:
             if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 popup = self._search_completer.popup()
                 if popup.isVisible():

@@ -128,7 +128,7 @@ Actions with no default key are not listed; every one of them can still be bound
 | `Ctrl + ,` | Open Preferences |
 | `Ctrl + Shift + S` | Save the current edit as a named work print |
 | `Ctrl + Z` | Undo |
-| `Ctrl + Y` | Redo |
+| `Ctrl + Y` (`Ctrl + Shift + Z` on macOS) | Redo |
 
 ## Process
 | Key | Action |
@@ -186,7 +186,7 @@ Actions with no default key are not listed; every one of them can still be bound
 | `?` | Show shortcuts |
 <!-- shortcuts:end -->
 
-While a test strip or ring-around is up, `[` and `]` turn that proof's ladder instead of the image. While the paper test strip is up, `←` and `→` step to the neighbor paper instead of the neighbor file, `Enter` keeps the paper shown full frame, and `Esc` goes back to the strip. The first `Esc` clears in-progress points; the second puts the tool down.
+While a test strip or ring-around is up, `[` and `]` turn that proof's ladder instead of the image. While the paper test strip is up, `←` and `→` step to the neighbor paper instead of the neighbor file, `Enter` keeps the paper shown full frame, and `Esc` goes back to the strip. The first `Esc` clears in-progress points; the second puts the tool down. While a retouch tool is active, `Delete` or `Backspace` deletes the repair under the pointer.
 
 ## Mouse
 | Input | Action |
@@ -204,7 +204,11 @@ NegPy has a menu bar on macOS: **Preferences…** sits in the application menu, 
 
 | Key | Action |
 |-----|--------|
+| `⌘ + H` | Hide NegPy |
+| `⌥ + ⌘ + H` | Hide other apps |
+| `⌘ + Q` | Quit NegPy |
 | `⌘ + M` | Minimize the front window |
+| `⌃ + ⌘ + F` | Enter or exit full screen |
 | `⌘ + W` | Close the front window (closing the main window quits NegPy) |
 
 Every other menu item uses the binding listed above for its action, and shows it only when that binding uses `⌘`. A shortcut bound to a plain key still works from the keyboard; the menu just does not print it, because macOS gives a menu key priority over everything and a plain `?` would fire while you type into a text box.

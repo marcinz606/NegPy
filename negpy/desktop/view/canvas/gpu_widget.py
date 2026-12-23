@@ -24,7 +24,7 @@ class GPUCanvasWidget(QWidget):
         self.setLayout(QVBoxLayout())
         self.layout().setContentsMargins(0, 0, 0, 0)
 
-        self.canvas = RenderCanvas(parent=self)
+        self.canvas = RenderCanvas(parent=self, max_fps=60.0)
         self.canvas.setStyleSheet(f"background-color: {THEME.canvas_bg_black};")
         self.layout().addWidget(self.canvas)
 
@@ -36,6 +36,7 @@ class GPUCanvasWidget(QWidget):
         self.device: Optional[Any] = None
         self.context: Optional[Any] = None
         self.render_pipeline: Optional[Any] = None
+        self._current_texture: Optional[Any] = None
         self.current_texture_view: Optional[Any] = None
         self.uniform_buffer: Optional[Any] = None
         self.image_size: Tuple[int, int] = (1, 1)
@@ -78,6 +79,7 @@ class GPUCanvasWidget(QWidget):
         self.resize_timer.setInterval(50)
         self.resize_timer.timeout.connect(self._perform_resize)
         self._force_drawing = False
+        self._needs_sync_present = True
 
     def _configure_context(self) -> None:
         """
@@ -222,7 +224,12 @@ class GPUCanvasWidget(QWidget):
         self.pan_y = py
         self.canvas.request_draw(self._draw_frame)
 
+    def hideEvent(self, event) -> None:
+        self._needs_sync_present = True
+        super().hideEvent(event)
+
     def update_texture(self, tex_wrapper: Any, content_rect: Optional[Tuple[int, int, int, int]] = None) -> None:
+        self._current_texture = tex_wrapper
         self.current_texture_view = tex_wrapper.view
         self.image_size = (tex_wrapper.width, tex_wrapper.height)
         self.after_content_rect = content_rect
@@ -230,6 +237,41 @@ class GPUCanvasWidget(QWidget):
         self.display_flip_h = False
         self._drawn_compare_mode = self.compare_mode_code
         self.canvas.request_draw(self._draw_frame)
+        sub = getattr(self.canvas, "_subwidget", None)
+        need_first_bitmap = (
+            not self.presents_to_screen() and sub is not None and (self._needs_sync_present or getattr(sub, "_last_image", None) is None)
+        )
+        self._needs_sync_present = False
+        if need_first_bitmap and self.device is not None and self.context is not None and not self._force_drawing:
+            self._force_drawing = True
+            try:
+                self._draw_now()
+            finally:
+                self._force_drawing = False
+            sub.update()
+
+    def swap_texture(self, tex_wrapper: Any) -> None:
+        """Draw from a copy of the texture on screen. The draw lock and the view must name one texture."""
+        self._current_texture = tex_wrapper
+        self.current_texture_view = tex_wrapper.view
+
+    def rotate_display(self, direction: int) -> None:
+        turns = direction % 4
+        if not turns:
+            return
+        if self.display_flip_h:
+            self.display_rotation = (self.display_rotation - turns) % 4
+        else:
+            self.display_rotation = (self.display_rotation + turns) % 4
+        if self.current_texture_view is not None:
+            self.canvas.request_draw(self._draw_frame)
+
+    def flip_display(self, horizontal: bool) -> None:
+        if not horizontal:
+            self.display_rotation = (self.display_rotation + 2) % 4
+        self.display_flip_h = not self.display_flip_h
+        if self.current_texture_view is not None:
+            self.canvas.request_draw(self._draw_frame)
 
     def set_compare_state(
         self,
@@ -271,6 +313,7 @@ class GPUCanvasWidget(QWidget):
         self.canvas.request_draw(self._draw_frame)
 
     def clear(self) -> None:
+        self._current_texture = None
         self.current_texture_view = None
         self.before_texture_view = None
         self.compare_mode_code = 0
@@ -278,6 +321,11 @@ class GPUCanvasWidget(QWidget):
         self.display_rotation = 0
         self.display_flip_h = False
         self.canvas.request_draw(self._draw_frame)
+
+    def drop_texture(self) -> None:
+        """Release the texture without a draw: the last bitmap stays, for the next show to paint."""
+        self._current_texture = None
+        self.current_texture_view = None
 
     def _has_drawable_texture(self) -> bool:
         return self.current_texture_view is not None or (self.compare_mode_code == 2 and self.before_texture_view is not None)
@@ -602,7 +650,13 @@ class GPUCanvasWidget(QWidget):
             and not (self.compare_mode_code == 2 and self.before_texture_view is not None)
         ):
             return
+        if self._current_texture is None:
+            self._encode_and_submit()
+            return
+        with self._current_texture.draw_lock:
+            self._encode_and_submit()
 
+    def _encode_and_submit(self) -> None:
         try:
             current_tex = self.context.get_current_texture()
         except (RuntimeError, wgpu.GPUError) as exc:
@@ -613,18 +667,7 @@ class GPUCanvasWidget(QWidget):
         if current_tex is None:
             return
 
-        enc = self.device.create_command_encoder()
-        pass_enc = enc.begin_render_pass(
-            color_attachments=[
-                {
-                    "view": current_tex.create_view(),
-                    "load_op": wgpu.LoadOp.clear,
-                    "store_op": wgpu.StoreOp.store,
-                    "clear_value": (*self._bg, 1),
-                }
-            ]
-        )
-
+        bind_group = None
         active_mode = float(self.compare_mode_code if self.before_texture_view is not None else 0)
         use_before_geom = active_mode > 1.5 and (
             self.current_texture_view is None or getattr(self.parent(), "_compare_awaiting_edit", False)
@@ -711,13 +754,26 @@ class GPUCanvasWidget(QWidget):
                     ],
                 )
             except (RuntimeError, wgpu.GPUError) as exc:
+                # Skip the whole render pass rather than submitting LoadOp.clear alone,
+                # which would overwrite the canvas with a single black frame.
                 logger.debug("stale texture view during draw: %s", exc)
-                bind_group = None
+                return
 
-            if bind_group is not None:
-                pass_enc.set_pipeline(self.render_pipeline)
-                pass_enc.set_bind_group(0, bind_group)
-                pass_enc.draw(4, 1, 0, 0)
+        enc = self.device.create_command_encoder()
+        pass_enc = enc.begin_render_pass(
+            color_attachments=[
+                {
+                    "view": current_tex.create_view(),
+                    "load_op": wgpu.LoadOp.clear,
+                    "store_op": wgpu.StoreOp.store,
+                    "clear_value": (*self._bg, 1),
+                }
+            ]
+        )
+        if bind_group is not None:
+            pass_enc.set_pipeline(self.render_pipeline)
+            pass_enc.set_bind_group(0, bind_group)
+            pass_enc.draw(4, 1, 0, 0)
 
         try:
             pass_enc.end()

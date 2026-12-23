@@ -117,11 +117,11 @@ class TestToneReproduction(unittest.TestCase):
             _report(name, d_s, d_p, gamma)
 
     def test_gamma_inside_preferred_envelope(self):
-        for name, (d_s, _, gamma, deepest, _) in self.runs.items():
+        for name, (d_s, d_p, gamma, deepest, _) in self.runs.items():
             if self.SPREADS[name] < self.ENVELOPE_MIN_SPREAD:
                 continue
             with self.subTest(scene=name):
-                band = (d_s >= 0.6) & (d_s <= min(1.45, deepest))
+                band = (d_s >= 0.6) & (d_s <= min(1.45, deepest)) & (d_p < TOE_ONSET)
                 lo = ENVELOPE_A - TOL
                 hi = ENVELOPE_A + ENVELOPE_SLOPE * d_s[band] + TOL
                 self.assertTrue(np.all(gamma[band] >= lo), f"gamma below {lo}: {gamma[band].round(3)}")

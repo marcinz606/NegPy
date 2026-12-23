@@ -77,6 +77,7 @@ class TestJumpToStep(unittest.TestCase):
         self.session.update_config(self.cfg_b, persist=True)
 
     def tearDown(self):
+        self.repo.close()
         self._tmp.cleanup()
 
     def test_history_recorded(self):

@@ -28,7 +28,7 @@ from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, frame_info
 from negpy.desktop.view.canvas.reference_pane import ReferencePane
 from negpy.desktop.view.canvas.toolbar import ActionToolbar, frame_position
 from negpy.desktop.view.canvas.widget import ImageCanvas
-from negpy.desktop.view.keyboard_shortcuts import SpacePanKeyFilter, setup_keyboard_shortcuts
+from negpy.desktop.view.keyboard_shortcuts import RetouchDeleteKeyFilter, SpacePanKeyFilter, setup_keyboard_shortcuts
 from negpy.desktop.view.mac_menu_bar import install_mac_menus
 from negpy.desktop.view.shortcut_hints import HINT_MS, ShortcutHints
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
@@ -103,6 +103,7 @@ class _EmptyStateOverlay(QWidget):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
         parent.installEventFilter(self)
 
         layout = QVBoxLayout(self)
@@ -175,6 +176,7 @@ class MainWindow(QMainWindow):
         self.shortcut_manager = setup_keyboard_shortcuts(self)
         self.space_pan_filter = SpacePanKeyFilter(self)
         self.space_pan_filter.space_held_changed.connect(self.canvas.set_space_pan_held)
+        self.retouch_delete_filter = RetouchDeleteKeyFilter(self)
         # macOS only: the global menu bar costs no window space, and elsewhere this is a
         # no-op. After the shortcut manager, whose actions the menu items dispatch through.
         self.mac_menus = install_mac_menus(self)
@@ -209,6 +211,9 @@ class MainWindow(QMainWindow):
         space_pan_filter = getattr(self, "space_pan_filter", None)
         if space_pan_filter is not None:
             space_pan_filter.uninstall()
+        retouch_delete_filter = getattr(self, "retouch_delete_filter", None)
+        if retouch_delete_filter is not None:
+            retouch_delete_filter.uninstall()
         try:
             geo = self.normalGeometry() if self.isMaximized() or self.isFullScreen() else self.geometry()
             self.controller.session.repo.save_global_settings(
@@ -437,6 +442,8 @@ class MainWindow(QMainWindow):
         ToolMode.WB_PICK: tr("WB Picker"),
         ToolMode.CROP_MANUAL: tr("Crop"),
         ToolMode.DUST_PICK: tr("Heal"),
+        ToolMode.SCRATCH_PICK: tr("Scratch"),
+        ToolMode.SCRATCH_LINE: tr("Line"),
         ToolMode.CLONE: tr("Clone"),
     }
 
@@ -630,6 +637,9 @@ class MainWindow(QMainWindow):
         self.toolbar.set_light_table(on)
         view = self.file_browser.light_table_view
         if on:
+            panel = getattr(self, "right_panel", None)
+            if panel is not None:
+                panel._suspended_tool = None
             self.controller.cancel_active_tool()
             self.controller.reset_all_peeks()
             self._strip_open_before_light_table = self.film_strip_expanded()
@@ -686,6 +696,7 @@ class MainWindow(QMainWindow):
             self.controller.flatfield_peek_changed,
         ):
             peek.connect(lambda on: on and self.set_light_table(False))
+            peek.connect(lambda _on: self.canvas.overlay.sync_retouch_hover())
         table = browser.light_table_view
         self.toolbar.frames_per_row.valueChanged.connect(lambda columns: table.set_columns(round(columns)))
         table.columns_changed.connect(self._sync_frames_per_row)
@@ -709,6 +720,7 @@ class MainWindow(QMainWindow):
         self.toolbar.btn_toggle_strip.clicked.connect(self.toggle_film_strip)
         self.toolbar.btn_toggle_right.clicked.connect(self.toggle_controls_dock)
         self.controller.image_updated.connect(self._on_image_updated)
+        self.controller.display_transform_changed.connect(self._on_display_transform_changed)
         self.controller.preview_loaded.connect(self._refresh_image_info)
         self.controller.loading_started.connect(self._on_loading_started)
         self.controller.gpu_textures_released.connect(self.canvas.release_gpu_texture)
@@ -721,6 +733,8 @@ class MainWindow(QMainWindow):
         # Metadata updates only on persistent history changes or file selection
         self.controller.session.history_changed.connect(self._refresh_image_info)
         self.controller.session.file_selected.connect(lambda _: self._refresh_image_info())
+        self.controller.session.file_selected.connect(lambda _: self.canvas.overlay.on_file_changed())
+        self.controller.preview_load_requested.connect(lambda _: self.canvas.overlay.sync_retouch_hover())
         self.controller.session.asset_model.layoutChanged.connect(lambda *_: self._refresh_image_info())
         self.controller.session.session_emptied.connect(self._on_session_emptied)
 
@@ -753,7 +767,7 @@ class MainWindow(QMainWindow):
             signal.connect(self._leave_empty_light_table)
         self.controller.session.settings_synced.connect(lambda msg: self.canvas.hud.showMessage(msg, timeout=2500))
         self.controller.tool_sync_requested.connect(self._sync_tool_buttons)
-        self.controller.config_updated.connect(self.canvas.overlay.update)
+        self.controller.config_updated.connect(self.canvas.overlay.on_config_updated)
         self.controller.analysis_buffer_preview_requested.connect(self.canvas.overlay.show_analysis_buffer)
         self.controller.analysis_buffer_drag_changed.connect(self.canvas.overlay.set_analysis_buffer_dragging)
         self.controller.rotation_guide_requested.connect(self.canvas.overlay.show_rotation_grid)
@@ -781,6 +795,7 @@ class MainWindow(QMainWindow):
         self.controller.compare_render_starting.connect(self.canvas.preserve_gpu_edit)
         self.controller.compare_before_staged.connect(self.canvas.stage_compare_before)
         self.controller.compare_changed.connect(lambda _on: self.canvas.refresh_compare())
+        self.controller.compare_hold_changed.connect(lambda _on: self.canvas.overlay.on_compare_hold_changed())
         self.controller.compare_hold_changed.connect(lambda _on: self.canvas.refresh_compare())
         self.controller.test_strip_changed.connect(lambda _up: self.canvas.overlay.on_test_strip_changed())
         self.canvas.test_strip_picked.connect(self.controller.apply_test_strip_pick)
@@ -971,9 +986,19 @@ class MainWindow(QMainWindow):
         self.canvas.update_buffer(buffer, display_cs, content_rect=content_rect, monitor_icc_bytes=monitor_bytes, proof=proof)
         # An export frame of a new size opens at 100%: Export Size is for judging pixels. An edit
         # that keeps the size keeps the zoom and pan.
-        if shown("export_view") and buffer.shape[:2] != self._export_size_shape:
+        # The export frame stays the peek until the next render lands, so the view must be on too.
+        if shown("export_view") and self.state.export_size_view and buffer.shape[:2] != self._export_size_shape:
             self._export_size_shape = buffer.shape[:2]
             self.canvas.zoom_to_percent(100.0)
+
+    def _on_display_transform_changed(self) -> None:
+        """Repaint the frame on screen through the new display LUT, before the render the
+        controller also starts. The loading spinner is not touched: no new frame came in."""
+        # A cleared canvas (a failed load) stays clear, although last_metrics keeps the old frame.
+        if self.canvas.display_size() is None or self.state.canvas_value("base_positive") is None:
+            return
+        self._on_image_updated()
+        self._refresh_image_info()
 
     def _refresh_image_info(self) -> None:
         """Updates the frame info in the canvas strip."""
@@ -984,7 +1009,7 @@ class MainWindow(QMainWindow):
             self.canvas.hud.update_info("", "")
             return
         self.canvas.hud.set_advisory(self._canvas_advisory())
-        w, h = st.original_res
+        h, w = st.original_res
         proof = ""
         if st.soft_proof_enabled:
             proof = os.path.splitext(os.path.basename(st.proof_icc_path))[0] if st.proof_icc_path else tr("Export profile")
@@ -993,7 +1018,7 @@ class MainWindow(QMainWindow):
                 st.canvas_info_level,
                 st.config,
                 os.path.basename(st.current_file_path),
-                f"{w} x {h} px",
+                f"{w} × {h} px",
                 self.canvas.overlay.recipe(brief=st.canvas_info_level == INFO_BASIC, with_frame=False),
                 frame_position(self.controller.session.asset_model, st.selected_file_idx),
                 proof,

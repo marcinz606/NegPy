@@ -6,6 +6,7 @@ the split only appears when those pixels exist, and the edit beside it keeps ren
 normally while the mode is on.
 """
 
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -195,12 +196,17 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
         self.assertEqual(painted, [])
         self.assertNotIn("base_positive", self.controller.state.last_metrics)
 
-    def test_the_edit_is_printed_again_after_the_baseline_render(self):
-        """The engine pool hands every render the same output texture, so the baseline
-        render overwrites the edit the canvas samples — both halves would show the
-        baseline without a repaint."""
+    def test_the_edit_is_printed_again_when_the_baseline_lands_on_screen(self):
+        """An output larger than the preview has one pool texture, so the baseline render
+        overwrites the edit the canvas samples: both halves would show the baseline without
+        a repaint."""
+        from negpy.infrastructure.gpu.resources import GPUTexture
+
+        shown = MagicMock(spec=GPUTexture)
+        shown.readback.return_value = np.zeros((2, 2, 4), np.float32)
+        self.controller.state.last_metrics["base_positive"] = shown
         self.controller.toggle_compare()
-        self._finish(self.tasks[-1])
+        self._finish(self.tasks[-1], base_positive=shown)
 
         self.assertFalse(self.tasks[-1].compare)
         self.assertIs(self.tasks[-1].config, self.controller.state.config)
@@ -721,6 +727,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
             edit_tex, before_tex = GPUTexture.__new__(GPUTexture), GPUTexture.__new__(GPUTexture)
             edit_tex.width, edit_tex.height, edit_tex.view = 400, 200, object()
             before_tex.width, before_tex.height, before_tex.view = 400, 200, object()
+            edit_tex.draw_lock = threading.Lock()
             for w in (canvas, canvas.gpu_widget, canvas.overlay):
                 w.resize(400, 400)
             gw = canvas.gpu_widget

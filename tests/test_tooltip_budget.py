@@ -44,6 +44,8 @@ def test_every_panel_tooltip_is_short_and_has_no_dash_aside(qapp):
     dashed = sorted(t for t in tips if "—" in t)
     assert not long, f"Tooltips over {MAX_WORDS} words; move the detail to docs/USER_GUIDE.md:\n" + "\n".join(long)
     assert not dashed, "Tooltips with an em dash; use a period, colon or comma:\n" + "\n".join(dashed)
+    heal_tip = _plain(panel.controls_panel.retouch_sidebar.pick_dust_btn.toolTip())
+    assert heal_tip == "Heal: click or paint over a defect, and NegPy rebuilds it from matching film nearby."
 
 
 def _tr_literals(node: ast.AST):

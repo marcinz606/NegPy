@@ -21,7 +21,10 @@ class LensWarp(Protocol):
     def has_distortion(self) -> bool: ...
 
     @property
-    def has_ca(self) -> bool: ...
+    def has_ca(self) -> bool:
+        """Whether the channels have maps of their own: without it, or with the correction off, one
+        channel's map serves all three."""
+        ...
 
     def remap(
         self,

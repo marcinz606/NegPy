@@ -13,6 +13,11 @@ const REPROJ_THRESHOLD: f64 = 3.0;
 const CONFIDENCE: f64 = 0.99;
 const MAX_ITERS: usize = 2000;
 const REFINE_ITERS: usize = 10;
+/// The cell-weighted refit after RANSAC: grid cells per side of the moving image, the match
+/// tolerance in proxy pixels, and its passes.
+const BALANCE_CELLS: usize = 16;
+const BALANCE_TOLERANCE: f64 = 8.0;
+const BALANCE_PASSES: usize = 5;
 
 /// The squared L2 distance of two descriptors; exact, as OpenCV's float32 sum of integers under
 /// 2^24 is.
@@ -293,14 +298,77 @@ pub fn estimate_affine_partial(
     Some((refine(&src, &dst, h), best_mask))
 }
 
-/// `register_pair`: the 2x3 similarity mapping `mov` coordinates to `ref_` coordinates and its
-/// RANSAC inlier count, or None when the pair has fewer than `min_inliers` good matches or
-/// inliers.
-pub fn register_pair(
-    ref_: (&[u8], usize, usize),
-    mov: (&[u8], usize, usize),
-    min_inliers: usize,
-) -> Option<([f64; 6], usize)> {
+/// The similarity that minimizes the squared error of the matches within `BALANCE_TOLERANCE` of
+/// `h`, each weighted by one over the match count of its grid cell in `from` (a `w` by `h_px`
+/// image), so every textured cell of the overlap counts once. Lens distortion bows the overlap
+/// differently in each shot, and an unweighted fit leans toward the densest texture.
+fn balanced_refit(
+    from: &[[f32; 2]],
+    to: &[[f32; 2]],
+    (w, h_px): (usize, usize),
+    mut h: [f64; 4],
+) -> [f64; 4] {
+    let cell = |p: &[f32; 2]| {
+        let cx = ((p[0] as f64 * BALANCE_CELLS as f64 / w as f64) as usize).min(BALANCE_CELLS - 1);
+        let cy =
+            ((p[1] as f64 * BALANCE_CELLS as f64 / h_px as f64) as usize).min(BALANCE_CELLS - 1);
+        cy * BALANCE_CELLS + cx
+    };
+    let cells: Vec<usize> = from.iter().map(cell).collect();
+    let tol2 = BALANCE_TOLERANCE * BALANCE_TOLERANCE;
+    for _ in 0..BALANCE_PASSES {
+        let near: Vec<bool> = from
+            .iter()
+            .zip(to)
+            .map(|(f, p)| {
+                let (x, y) = (f[0] as f64, f[1] as f64);
+                let ex = h[0] * x - h[1] * y + h[2] - p[0] as f64;
+                let ey = h[1] * x + h[0] * y + h[3] - p[1] as f64;
+                ex * ex + ey * ey <= tol2
+            })
+            .collect();
+        let mut counts = vec![0usize; BALANCE_CELLS * BALANCE_CELLS];
+        for (&c, _) in cells.iter().zip(&near).filter(|(_, n)| **n) {
+            counts[c] += 1;
+        }
+        if counts.iter().filter(|&&n| n > 0).count() < 2 {
+            break;
+        }
+        let (mut a, mut b) = ([[0f64; 4]; 4], [0f64; 4]);
+        for ((f, p), (&c, _)) in from
+            .iter()
+            .zip(to)
+            .zip(cells.iter().zip(&near))
+            .filter(|(_, (_, n))| **n)
+        {
+            let wt = 1.0 / counts[c] as f64;
+            let (x, y) = (f[0] as f64, f[1] as f64);
+            for (row, target) in [
+                ([x, -y, 1.0, 0.0], p[0] as f64),
+                ([y, x, 0.0, 1.0], p[1] as f64),
+            ] {
+                for r in 0..4 {
+                    for k in 0..4 {
+                        a[r][k] += wt * row[r] * row[k];
+                    }
+                    b[r] += wt * row[r] * target;
+                }
+            }
+        }
+        match solve4(a, b) {
+            Some(next) => h = next,
+            None => break,
+        }
+    }
+    h
+}
+
+/// Matched (moving, reference) point lists.
+pub type Matches = (Vec<[f32; 2]>, Vec<[f32; 2]>);
+
+/// The ratio-test matches of `mov` against `ref_` (each (data, h, w)) as point lists
+/// (`mov` points, `ref_` points), or None when either image has under two features.
+pub fn match_points(ref_: (&[u8], usize, usize), mov: (&[u8], usize, usize)) -> Option<Matches> {
     let ((ref_kp, ref_desc), (mov_kp, mov_desc)) = rayon::join(
         || sift::detect_and_compute(ref_.0, ref_.1, ref_.2, NFEATURES),
         || sift::detect_and_compute(mov.0, mov.1, mov.2, NFEATURES),
@@ -309,28 +377,68 @@ pub fn register_pair(
         return None;
     }
     let good = ratio_matches(&mov_desc, &ref_desc);
-    if good.len() < min_inliers {
+    Some(
+        good.iter()
+            .map(|&(q, t)| ([mov_kp[q].x, mov_kp[q].y], [ref_kp[t].x, ref_kp[t].y]))
+            .unzip(),
+    )
+}
+
+/// The similarity of matched points as `register_pair` fits it: RANSAC gates the pair on
+/// `min_inliers`, `balanced_refit` over a `w` by `h` moving image sets the matrix. Returns the
+/// 2x3 matrix and the RANSAC inlier count.
+pub fn fit_pair(
+    mov_pts: &[[f32; 2]],
+    ref_pts: &[[f32; 2]],
+    (w, h): (usize, usize),
+    min_inliers: usize,
+) -> Option<([f64; 6], usize)> {
+    if mov_pts.len() < min_inliers {
         return None;
     }
-    let mov_pts: Vec<[f32; 2]> = good
-        .iter()
-        .map(|&(q, _)| [mov_kp[q].x, mov_kp[q].y])
-        .collect();
-    let ref_pts: Vec<[f32; 2]> = good
-        .iter()
-        .map(|&(_, t)| [ref_kp[t].x, ref_kp[t].y])
-        .collect();
-    let (h, mask) = estimate_affine_partial(&mov_pts, &ref_pts)?;
-    let n = mask.iter().filter(|&&m| m).count();
+    let (m, mask) = estimate_affine_partial(mov_pts, ref_pts)?;
+    let n = mask.iter().filter(|&&v| v).count();
     if n < min_inliers {
         return None;
     }
-    Some(([h[0], -h[1], h[2], h[1], h[0], h[3]], n))
+    let m = balanced_refit(mov_pts, ref_pts, (w, h), m);
+    Some(([m[0], -m[1], m[2], m[1], m[0], m[3]], n))
+}
+
+/// `register_pair`: the 2x3 similarity mapping `mov` coordinates to `ref_` coordinates and its
+/// RANSAC inlier count, or None when the pair has fewer than `min_inliers` good matches or
+/// inliers. The RANSAC model gates the pair; `balanced_refit` sets the returned matrix.
+pub fn register_pair(
+    ref_: (&[u8], usize, usize),
+    mov: (&[u8], usize, usize),
+    min_inliers: usize,
+) -> Option<([f64; 6], usize)> {
+    let (mov_pts, ref_pts) = match_points(ref_, mov)?;
+    fit_pair(&mov_pts, &ref_pts, (mov.2, mov.1), min_inliers)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn balanced_refit_weighs_each_cell_once() {
+        // A dense cluster in the middle matches exactly; two sparse clusters at the edges sit
+        // 2 px lower, as a bowed overlap does. Each cell counts once, so ty lands near 2 * 2/3.
+        let (mut from, mut to) = (Vec::new(), Vec::new());
+        for (cx, n, dy) in [(800.0f32, 10, 0.0f32), (100.0, 2, 2.0), (1500.0, 2, 2.0)] {
+            for i in 0..n {
+                for j in 0..n {
+                    let p = [cx + 3.0 * i as f32, 500.0 + 3.0 * j as f32];
+                    from.push(p);
+                    to.push([p[0], p[1] + dy]);
+                }
+            }
+        }
+        let h = balanced_refit(&from, &to, (1600, 1000), [1.0, 0.0, 0.0, 0.0]);
+        assert!((h[3] - 4.0 / 3.0).abs() < 0.05, "{h:?}");
+        assert!(h[1].abs() < 1e-4 && (h[0] - 1.0).abs() < 1e-3, "{h:?}");
+    }
 
     #[test]
     fn rng_matches_opencv() {

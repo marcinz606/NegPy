@@ -70,9 +70,9 @@ from negpy.features.retouch.logic import (
     repair_components,
     repair_coverage,
     route_wide_defects,
-    paint_to_score,
 )
 from negpy.features.retouch.clone import apply_clone_strokes, clone_token
+from negpy.features.retouch.heal import apply_heal_strokes
 from negpy.features.rgbscan.logic import merge_rgb_triplet, rgbscan_token
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.stitch.logic import stitch_composite
@@ -96,14 +96,15 @@ from negpy.kernel.image.logic import (
     float_to_uint_luma,
     working_oetf_decode,
 )
+from negpy.infrastructure.loaders.ahd import postprocess, postprocess_f32
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import (
     NonStandardFileWrapper,
     camera_wb_multipliers,
     decodes_camera_wb,
     camera_xyz_matrix,
+    fast_postprocess,
     get_best_demosaic_algorithm,
-    is_xtrans,
 )
 from negpy.features.metadata.resolution import Resolution
 from negpy.services.export.print import PrintService
@@ -294,11 +295,6 @@ def _camera_token(cam_xyz: Optional[list], camera_wb: Optional[list]) -> str:
     return "|cam" + hashlib.md5(repr((rows, is_source_profile(cam_xyz), camera_wb)).encode()).hexdigest()[:12]
 
 
-def _use_half_size_decode(raw: Any) -> bool:
-    """half_size aliases the X-Trans 6x6 CFA; must match the PreviewManager fast path."""
-    return not isinstance(raw, NonStandardFileWrapper) and not is_xtrans(raw)
-
-
 _DERIVE_RESOLUTION: Any = object()
 
 
@@ -441,9 +437,11 @@ class ImageProcessor:
         self._cam_xyz_by_path: Dict[str, Tuple[Optional[list], Optional[list]]] = {}
 
         # Flat-field + sensor-unmix corrected source: full-buffer passes that no
-        # creative slider moves.
+        # creative slider moves. `_precorrect_alt` keeps the same frame's second
+        # preview resolution (proxy vs HQ full-res) warm across drag start/release.
         self._precorrect_key: Optional[tuple] = None
         self._precorrect_value: Optional[np.ndarray] = None
+        self._precorrect_alt: Optional[Tuple[tuple, np.ndarray]] = None
         self._meter_memo: Dict[Tuple[str, str], Any] = {}
 
         # Source-space dust detection cache. Geometry is out of the key because strokes are
@@ -461,17 +459,21 @@ class ImageProcessor:
         # so creative-slider drags reuse it instead of re-inpainting every frame.
         self._hair_key: Optional[tuple] = None
         self._hair_value: Optional[np.ndarray] = None
+        self._hair_alt: Optional[Tuple[tuple, np.ndarray]] = None
         # IR-baked source (division + score-weighted fill) and its routed mask, keyed
         # like _hair so creative-slider drags reuse the baked buffer.
         self._ir_recon_key: Optional[tuple] = None
         self._ir_recon_value: Optional[tuple] = None
+        self._ir_recon_alt: Optional[Tuple[tuple, tuple]] = None
         # Repaired source for detected specks and for painted strokes. Same keying as
         # _hair: a creative-slider drag reuses the buffer, a new stroke invalidates it
         # through the manual token in source_hash.
         self._luma_key: Optional[tuple] = None
         self._luma_value: Optional[np.ndarray] = None
+        self._luma_alt: Optional[Tuple[tuple, np.ndarray]] = None
         self._manual_key: Optional[tuple] = None
         self._manual_value: Optional[tuple] = None
+        self._manual_alt: Optional[Tuple[tuple, tuple]] = None
         # Incremental baseline for _manual_bake: the (score, out) reached by the strokes/
         # spots/lines baked so far, so painting one more stroke costs that stroke alone
         # rather than redoing every earlier one. Reset whenever the new state is not a
@@ -483,13 +485,11 @@ class ImageProcessor:
         # buffer object recurs across a painting session; identity is what to key on.
         self._manual_inc_img: Optional[np.ndarray] = None
         self._manual_inc_heal_strokes: tuple = ()
-        self._manual_inc_dust_spots: tuple = ()
         self._manual_inc_lines: tuple = ()
         self._manual_inc_threshold: Optional[float] = None
-        self._manual_inc_hair: Optional[np.ndarray] = None
-        self._paint_planes_src: Optional[tuple] = None
-        self._paint_planes: Optional[Tuple[np.ndarray, np.ndarray]] = None
         self._manual_inc_score: Optional[np.ndarray] = None
+        self._manual_inc_routed: Optional[np.ndarray] = None
+        self._manual_inc_lined: Optional[np.ndarray] = None
         self._manual_inc_out: Optional[np.ndarray] = None
         # Clone cache, keyed on input identity like the manual baseline; a strict append extends it.
         self._clone_img: Optional[np.ndarray] = None
@@ -573,7 +573,14 @@ class ImageProcessor:
             return img, None, True, None
         key = (source_key, round(float(ret.ir_threshold), 6), bool(ret.ir_attenuation), img.shape)
         onset = ir_attenuation_onset(ret.ir_threshold)
+        if self._ir_recon_key is None:
+            self._ir_recon_alt = None
         if key == self._ir_recon_key and self._ir_recon_value is not None:
+            out, routed = self._ir_recon_value
+        elif self._ir_recon_alt is not None and key == self._ir_recon_alt[0]:
+            prev = (self._ir_recon_key, self._ir_recon_value)
+            self._ir_recon_key, self._ir_recon_value = self._ir_recon_alt
+            self._ir_recon_alt = prev if prev[0] is not None and prev[1] is not None else None
             out, routed = self._ir_recon_value
         else:
             self._slow_step("removing IR dust")
@@ -581,6 +588,10 @@ class ImageProcessor:
             out = apply_ir_attenuation(img, ir_gain(ratio_det, img_det, gammas, onset)) if ret.ir_attenuation else img
             out = apply_score_repair(out, score_det)
             routed = route_wide_defects(score_det)
+            if self._ir_recon_key is not None and self._ir_recon_value is not None and self._ir_recon_key[:-1] == key[:-1]:
+                self._ir_recon_alt = (self._ir_recon_key, self._ir_recon_value)
+            else:
+                self._ir_recon_alt = None
             self._ir_recon_key = key
             self._ir_recon_value = (out, routed)
         return out, (ratio_det < onset), False, routed
@@ -590,10 +601,21 @@ class ImageProcessor:
         the engine (like _ir_bake; the GPU re-uploads source each frame, so it reaches
         both paths parity-free). Cached per (source+params, resolution)."""
         ckey = (cache_key, img.shape)
+        if self._hair_key is None:
+            self._hair_alt = None
         if ckey == self._hair_key and self._hair_value is not None:
+            return self._hair_value
+        if self._hair_alt is not None and ckey == self._hair_alt[0]:
+            prev = (self._hair_key, self._hair_value)
+            self._hair_key, self._hair_value = self._hair_alt
+            self._hair_alt = prev if prev[0] is not None and prev[1] is not None else None
             return self._hair_value
         self._slow_step(label)
         out = apply_hair_inpaint(img, hair_masks)
+        if self._hair_key is not None and self._hair_value is not None and self._hair_key[0] == cache_key:
+            self._hair_alt = (self._hair_key, self._hair_value)
+        else:
+            self._hair_alt = None
         self._hair_key = ckey
         self._hair_value = out
         return out
@@ -645,43 +667,35 @@ class ImageProcessor:
         if score is None:
             return img
         ckey = (cache_key, img.shape)
+        if self._luma_key is None:
+            self._luma_alt = None
         if ckey == self._luma_key and self._luma_value is not None:
+            return self._luma_value
+        if self._luma_alt is not None and ckey == self._luma_alt[0]:
+            prev = (self._luma_key, self._luma_value)
+            self._luma_key, self._luma_value = self._luma_alt
+            self._luma_alt = prev if prev[0] is not None and prev[1] is not None else None
             return self._luma_value
         self._slow_step(label)
         out = np.asarray(repair_components(img, score))
+        if self._luma_key is not None and self._luma_value is not None and self._luma_key[0] == cache_key:
+            self._luma_alt = (self._luma_key, self._luma_value)
+        else:
+            self._luma_alt = None
         self._luma_key = ckey
         self._luma_value = out
         return out
-
-    def _paint_plane(
-        self, img: np.ndarray, settings: WorkspaceConfig, detect_buffer: Optional[np.ndarray]
-    ) -> Optional[Tuple[np.ndarray, np.ndarray]]:
-        """The planes the painted heals gate on, ``(min-pooled, averaged)`` at one shape, or None
-        with nothing painted. Call it on the buffer no bake has touched: the preview's
-        ``detect_buffer`` is pooled from that state, so the export gates on the same image."""
-        ret = settings.retouch
-        if self._is_flat(settings) or not (ret.manual_heal_strokes or ret.manual_dust_spots):
-            return None
-        src = self._paint_planes_src
-        if src is not None and src[0] is img and src[1] is detect_buffer and self._paint_planes is not None:
-            return self._paint_planes
-        pooled = detect_buffer if detect_buffer is not None else _detection_downsample(img)
-        h, w = pooled.shape[:2]
-        averaged = img if img.shape[:2] == (h, w) else negpy_core.resize_area(np.ascontiguousarray(img, dtype=np.float32), (w, h))
-        self._paint_planes_src = (img, detect_buffer)
-        self._paint_planes = (pooled, averaged)
-        return self._paint_planes
 
     def _manual_bake(
         self,
         img: np.ndarray,
         settings: WorkspaceConfig,
         source_key: str,
-        paint_planes: Optional[Tuple[np.ndarray, np.ndarray]],
     ) -> Tuple[np.ndarray, List[np.ndarray]]:
-        """Painted strokes and traced scratch lines repaired into the linear source, by the fill
-        the IR and luma paths use. Both hold raw-frame coordinates, so this runs before geometry.
-        Returns the buffer and the masks the caller inpaints: defects too wide for the fill, and painted hairs."""
+        """Traced scratch lines and painted heals repaired into the linear source. Lines take the
+        score fill and wide-defect hair inpaint first; heal strokes then take the PatchMatch heal.
+        Both hold raw-frame coordinates, so this runs before geometry. Returns the repaired buffer
+        and any wide-line routed masks for hair_bake_token."""
         ret = settings.retouch
         lines = tuple(getattr(ret, "scratch_lines", []))
         heal_strokes = tuple(ret.manual_heal_strokes)
@@ -690,13 +704,23 @@ class ImageProcessor:
         if self._is_flat(settings) or not (heal_strokes or dust_spots or lines):
             return img, []
         key = (source_key, img.shape)
+        if self._manual_key is None:
+            self._manual_alt = None
         if key == self._manual_key and self._manual_value is not None:
+            return self._manual_value
+        if self._manual_alt is not None and key == self._manual_alt[0]:
+            prev = (self._manual_key, self._manual_value)
+            self._manual_key, self._manual_value = self._manual_alt
+            self._manual_alt = prev if prev[0] is not None and prev[1] is not None else None
             return self._manual_value
 
         self._slow_step("repairing dust")
-        score, out, hair = self._manual_bake_incremental(img, paint_planes, heal_strokes, dust_spots, lines, threshold)
-        routed = route_wide_defects(score, budget=None) if score is not None else None
-        value = (out, [m for m in (routed, hair) if m is not None])
+        routed, out = self._manual_bake_incremental(img, heal_strokes, dust_spots, lines, threshold)
+        value = (out, [routed] if routed is not None else [])
+        if self._manual_key is not None and self._manual_value is not None and self._manual_key[0] == source_key:
+            self._manual_alt = (self._manual_key, self._manual_value)
+        else:
+            self._manual_alt = None
         self._manual_key = key
         self._manual_value = value
         return value
@@ -720,84 +744,52 @@ class ImageProcessor:
     def _manual_bake_incremental(
         self,
         img: np.ndarray,
-        paint_planes: Optional[Tuple[np.ndarray, np.ndarray]],
         heal_strokes: tuple,
         dust_spots: tuple,
         lines: tuple,
         threshold: float,
-    ) -> Tuple[Optional[np.ndarray], np.ndarray, Optional[np.ndarray]]:
-        """(combined_score, filled_buffer, painted_hair_mask) for the current strokes, spots and lines.
-        When every list extends the last bake (same source, same scratch threshold), only the new
-        entries are detected and only the components they touch are filled again."""
-        can_extend = (
-            self._manual_inc_img is img
-            and threshold == self._manual_inc_threshold
-            and heal_strokes[: len(self._manual_inc_heal_strokes)] == self._manual_inc_heal_strokes
-            and dust_spots[: len(self._manual_inc_dust_spots)] == self._manual_inc_dust_spots
-            and lines[: len(self._manual_inc_lines)] == self._manual_inc_lines
-            and self._manual_inc_score is not None
+    ) -> Tuple[Optional[np.ndarray], np.ndarray]:
+        """(routed_mask, repaired_buffer) for the current lines, legacy spots and heal strokes.
+
+        Two stages, each keyed on input identity like the clone cache. Lines fill first with the
+        score repair and structure-following hair inpaint on wide cores. Heal strokes then run in
+        order on that clean buffer; strict stroke appends run only the new strokes."""
+        cached_lined = self._manual_inc_lined
+        lines_hit = (
+            cached_lined is not None
+            and self._manual_inc_img is img
+            and self._manual_inc_lines == lines
+            and self._manual_inc_threshold == threshold
         )
-        if can_extend:
-            new_strokes = heal_strokes[len(self._manual_inc_heal_strokes) :]
-            new_spots = dust_spots[len(self._manual_inc_dust_spots) :]
-            new_lines = lines[len(self._manual_inc_lines) :]
-            base_score = self._manual_inc_score
-            base_out = self._manual_inc_out
-            hair = self._manual_inc_hair
+        if lines_hit and cached_lined is not None:
+            score, routed, lined = self._manual_inc_score, self._manual_inc_routed, cached_lined
         else:
-            new_strokes, new_spots, new_lines = heal_strokes, dust_spots, lines
-            base_score, base_out, hair = None, None, None
+            score = lines_to_score(img, list(lines), threshold) if lines else None
+            # floor=False: a scratch has lost emulsion and reads brighter than the film around
+            # it, so its repair must be free to darken. Film-footprint supports: a line score
+            # arrives at buffer resolution, where the fine rungs sit at grain scale.
+            lined = img if score is None else np.asarray(repair_components(img, score, floor=False, factor=film_scale(img.shape[:2])))
+            routed = route_wide_defects(score, budget=None) if score is not None else None
+            if routed is not None:
+                lined = np.asarray(apply_hair_inpaint(lined, [routed]))
 
-        painted, new_hair = (
-            (None, None) if paint_planes is None else paint_to_score(paint_planes[0], new_strokes, new_spots, paint_planes[1])
-        )
-        if painted is not None and painted.shape[:2] != img.shape[:2]:
-            # The line score is at the buffer's resolution, so the painted one joins it there.
-            painted = negpy_core.resize_linear(painted, (img.shape[1], img.shape[0]))
-        if new_hair is not None:
-            hair = new_hair if hair is None else np.maximum(hair, new_hair)
-
-        # One pass for both hand-placed sources: whichever calls a pixel more damaged wins,
-        # and the fill sees every hole at once.
-        parts = [s for s in (painted, lines_to_score(img, new_lines, threshold)) if s is not None]
-        delta = parts[0] if len(parts) == 1 else (np.minimum(*parts) if parts else None)
-
-        if base_score is None:
-            score = delta
-            dirty = None  # nothing cached yet: repair_components fills every component
-        elif delta is None:
-            # The new entries alone found nothing worth repairing (clean film, or a stroke
-            # too faint) — the bake is unchanged from the cached baseline.
-            score, dirty = base_score, np.zeros(base_score.shape, dtype=bool)
+        # Legacy (nx, ny, size) spots run as one-point strokes, ahead of the strokes.
+        ordered = tuple(([[nx, ny]], size, 0.0, 0.0) for nx, ny, size in dust_spots) + heal_strokes
+        done = self._manual_inc_heal_strokes
+        if lines_hit and self._manual_inc_out is not None and ordered[: len(done)] == done:
+            out = self._manual_inc_out if len(ordered) == len(done) else apply_heal_strokes(self._manual_inc_out, ordered[len(done) :])
         else:
-            score = np.minimum(base_score, delta)
-            dirty = delta < 1.0
-
-        if score is None:
-            out = img
-        elif base_out is not None and not dirty.any():
-            out = base_out
-        else:
-            # floor=False: a scratch has lost emulsion and reads brighter than the film
-            # around it, so a painted repair must be free to darken as well as lighten.
-            # Film-footprint supports, not the buffer's own pixels: a painted score arrives
-            # at full buffer resolution, where the fill's fine rungs sit at grain scale,
-            # entirely inside the defect. Their candidate is then the defect's own value and
-            # the repair only half-lands. The IR path measures its score coarse instead.
-            # dirty=None here means "nothing cached to reuse", not "nothing changed" — the
-            # None-vs-empty-array distinction repair_components relies on to skip the whole
-            # incremental path when there is no base_out to reuse from.
-            out = np.asarray(repair_components(img, score, floor=False, factor=film_scale(img.shape[:2]), base_out=base_out, dirty=dirty))
+            out = apply_heal_strokes(lined, ordered) if ordered else lined
 
         self._manual_inc_img = img
-        self._manual_inc_heal_strokes = heal_strokes
-        self._manual_inc_dust_spots = dust_spots
         self._manual_inc_lines = lines
         self._manual_inc_threshold = threshold
         self._manual_inc_score = score
+        self._manual_inc_routed = routed
+        self._manual_inc_lined = lined
+        self._manual_inc_heal_strokes = ordered
         self._manual_inc_out = out
-        self._manual_inc_hair = hair
-        return score, out, hair
+        return routed, out
 
     def run_pipeline(
         self,
@@ -821,9 +813,11 @@ class ImageProcessor:
         source_orientation: int = 1,
         film_base: Optional[tuple] = None,
         wants_fade_grid: bool = False,
+        interactive_scopes: Optional[frozenset[str]] = None,
+        displayed_output: Any = None,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. ``source_baked``:
-        *img* already holds the painted heals. ``skip_flatfield``: *img* is already flat-fielded.
+        *img* already holds every source repair. ``skip_flatfield``: *img* is already flat-fielded.
         ``gain_slices`` and ``source_orientation``: the ``slice_half`` cuts and the EXIF orientation
         of *img*, for the flat-field gain."""
         # Flat-field is a source pre-correction, before geometry and crop. Folding its token
@@ -832,7 +826,14 @@ class ImageProcessor:
         # stretch the gain map across the seam. Shape is in the key: HQ re-decodes the same
         # file larger under an unchanged source_hash.
         pre_key = precorrect_key(source_hash, img.shape, settings, skip_flatfield, gain_slices, source_orientation)
+        if self._precorrect_key is None:
+            self._precorrect_alt = None
         if self._precorrect_key == pre_key and self._precorrect_value is not None:
+            img = self._precorrect_value
+        elif self._precorrect_alt is not None and self._precorrect_alt[0] == pre_key:
+            prev_pre = (self._precorrect_key, self._precorrect_value)
+            self._precorrect_key, self._precorrect_value = self._precorrect_alt
+            self._precorrect_alt = prev_pre if prev_pre[0] is not None and prev_pre[1] is not None else None
             img = self._precorrect_value
         else:
             source = img
@@ -841,6 +842,13 @@ class ImageProcessor:
                 img = precorrect_source(img, settings, gain_slices, source_orientation)
             # Both no-op'd: caching would pin a second reference to the same buffer.
             if img is not source:
+                same_source = (
+                    self._precorrect_key is not None
+                    and self._precorrect_value is not None
+                    and self._precorrect_key[0] == pre_key[0]
+                    and self._precorrect_key[2:] == pre_key[2:]
+                )
+                self._precorrect_alt = (self._precorrect_key, self._precorrect_value) if same_source else None  # type: ignore[assignment]
                 self._precorrect_key = pre_key
                 self._precorrect_value = img
         timing.lap("flat-field/unmix")
@@ -852,8 +860,7 @@ class ImageProcessor:
         # Fold the buffer resolution into source_hash: toggling HQ re-decodes the same file
         # at full resolution with unchanged settings, so without this the engine cache
         # reports "nothing changed" and returns the stale low-res render.
-        heal_token = manual_bake_token(settings.retouch)
-        base_hash = (
+        pre_hash = (
             source_hash
             + flatfield_token(settings.flatfield)
             + lens_decode_token(metadata_lens_corrections(settings), settings.flatfield)
@@ -866,48 +873,49 @@ class ImageProcessor:
             + sensor_token(settings.process)
             + demosaic_token(settings.process.demosaic_preview)
             + ir_bake_token(settings.retouch, ir_buffer is not None)
-            + heal_token
-            + luma_bake_token(settings.retouch)
         )
         # Each bake keys only on what runs ahead of it, so a heal or clone stroke re-runs only its own pass.
-        auto_hash = base_hash.replace(heal_token, "", 1) if heal_token else base_hash
+        luma_tok = luma_bake_token(settings.retouch)
+        heal_token = manual_bake_token(settings.retouch)
         clone_tok = clone_token(settings.retouch)
-        base_hash += clone_tok
-        repair_hash = base_hash[: len(base_hash) - len(clone_tok)]
+        auto_hash = pre_hash + luma_tok
+        repair_hash = pre_hash + heal_token + luma_tok
+        base_hash = repair_hash + clone_tok
 
         # Bake the IR correction before detection so meters/stats see the corrected buffer.
         # Gated: the bake caches are single-slot and the export prefetch bakes on a helper thread.
         want_ir = settings.retouch.ir_dust_remove and ir_buffer is not None and not self._is_flat(settings)
         with self._prepare_gate:
             timing.lap("wait for prefetch")
-            paint_planes = None if source_baked else self._paint_plane(img, settings, detect_buffer)
-            img, ir_corrected_mask, ir_degenerate, ir_routed = self._ir_bake(img, ir_buffer, settings, auto_hash)
-            timing.lap("IR repair")
-
+            # The bake caches key on settings, not on the buffer: on a baked source a lookup can hit
+            # the export's own entry and return a stage from before the heals, so no bake runs.
+            ir_corrected_mask, ir_degenerate, ir_routed = None, False, None
+            detected_dust: Optional[np.ndarray] = None
+            hair_masks: List[np.ndarray] = []
             orig_ret = settings.retouch
-            detected_dust, hair_masks = self._detect_luma(settings, img, auto_hash, detect_buffer)
-            if ir_corrected_mask is not None and (detected_dust is not None or hair_masks):
-                # What IR already repaired is not repaired again from the visible.
-                detected_dust, hair_masks = _without_ir(detected_dust, hair_masks, ir_corrected_mask)
-            dust_label = _dust_step_label(orig_ret)
-            timing.lap("dust detect")
-            img = self._luma_bake(img, detected_dust, auto_hash + hair_bake_token(orig_ret), dust_label)
-            timing.lap("dust repair")
-            manual_routed: List[np.ndarray] = []
             if not source_baked:
-                img, manual_routed = self._manual_bake(img, settings, repair_hash, paint_planes)
-            timing.lap("heal")
-            extra = ([] if ir_routed is None else [ir_routed]) + manual_routed
-            if extra:
-                hair_masks = hair_masks + extra  # never mutate the cached list
-            # Inpaint long/twisted hairs into the source, where both engines see it. The token
-            # invalidates the base stage when detection params change.
+                img, ir_corrected_mask, ir_degenerate, ir_routed = self._ir_bake(img, ir_buffer, settings, auto_hash)
+                timing.lap("IR repair")
+
+                detected_dust, hair_masks = self._detect_luma(settings, img, auto_hash, detect_buffer)
+                if ir_corrected_mask is not None and (detected_dust is not None or hair_masks):
+                    # What IR already repaired is not repaired again from the visible.
+                    detected_dust, hair_masks = _without_ir(detected_dust, hair_masks, ir_corrected_mask)
+                dust_label = _dust_step_label(orig_ret)
+                timing.lap("dust detect")
+                auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
+                img = self._luma_bake(img, detected_dust, auto_hash + hair_bake_token(orig_ret), dust_label)
+                timing.lap("dust repair")
+                if auto_hairs:
+                    img = self._hair_inpaint(img, auto_hairs, auto_hash + hair_bake_token(orig_ret), dust_label)
+                timing.lap("hair repair")
+                img, manual_routed = self._manual_bake(img, settings, repair_hash)
+                timing.lap("heal")
+                img = self._clone_bake(img, settings)
+                timing.lap("clone")
+                if ir_routed is not None or manual_routed:
+                    hair_masks = auto_hairs + manual_routed  # never mutate the cached list
             hair_token = hair_bake_token(orig_ret) if hair_masks else ""
-            if hair_masks:
-                img = self._hair_inpaint(img, hair_masks, repair_hash + hair_token, dust_label)
-            timing.lap("hair repair")
-            img = self._clone_bake(img, settings)
-            timing.lap("clone")
 
         source_hash = base_hash + hair_token + f"|res{w_cols}x{h_orig}" + _camera_token(cam_xyz, camera_wb)
 
@@ -998,6 +1006,8 @@ class ImageProcessor:
                             film_base=film_base,
                             source_base_log=source_base,
                             full_frame=crop_preview_full,
+                            interactive_scopes=interactive_scopes,
+                            displayed_output=displayed_output,
                         )
                 context.metrics.update(gpu_metrics)
                 return processed, context.metrics
@@ -1058,10 +1068,11 @@ class ImageProcessor:
         highlight_mode: int = 0,
         bake_camera_wb: bool = False,
         load_ir: bool = True,
+        as_float32: bool = False,
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """Decode one RAW to sensor-native (output_color=raw), linear RGB.
 
-        `fast` allows a half-size decode where it does not distort colors (`_use_half_size_decode`).
+        `fast` decodes at the reduced size of the PreviewManager fast path (`fast_postprocess`).
         `wb_override` decodes on another file's white balance: the frames of one bracket share a scale,
         and the as-shot multipliers differ per frame on a camera in auto white balance.
         `highlight_mode` is libraw's reconstruction level, resolved by the caller
@@ -1070,9 +1081,10 @@ class ImageProcessor:
         `bake_camera_wb` applies the file's white balance on a `linear_raw` decode
         (`highlight_reconstruction_bakes_wb`), because reconstruction's clip thresholds read the decode's
         multipliers. `wb_override` wins over it.
+        `as_float32` writes normalized float32 directly instead of an intermediate uint16 buffer.
 
-        Returns (rgb, loader_metadata): uint16 from a camera RAW or a linear 16-bit source, float32 in
-        [0, 1] from any other source.
+        Returns (rgb, loader_metadata): uint16 from a camera RAW or a linear 16-bit source (unless
+        `as_float32` is True), float32 in [0, 1] from any other source.
         """
         ctx_mgr, metadata = loader_factory.get_loader(file_path, linear_raw=linear_raw, positive_decode=positive_decode, load_ir=load_ir)
         with ctx_mgr as raw:
@@ -1096,10 +1108,12 @@ class ImageProcessor:
                 user_wb = [1, 1, 1, 1]
                 use_camera_wb_flag = False
                 wb_for_gain = None
-            post_kw: Dict[str, Any] = {"half_size": True} if fast and _use_half_size_decode(raw) else {}
+            decode = fast_postprocess if fast else postprocess_f32 if as_float32 else postprocess
             # NonStandardFileWrapper has no camera calibration to read; its postprocess ignores user_sat anyway.
             user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
-            rgb = raw.postprocess(
+            rgb = decode(
+                raw,
+                file_path,
                 gamma=(1, 1),
                 no_auto_bright=True,
                 adjust_maximum_thr=0.0,  # fixed white level, never the frame's own max
@@ -1112,9 +1126,10 @@ class ImageProcessor:
                 user_flip=0,
                 highlight_mode=highlight_mode,
                 bright=highlight_reconstruction_bright_gain(wb_for_gain, highlight_mode),
-                **post_kw,
             )
             rgb = ensure_rgb(rgb)
+            if as_float32:
+                rgb = uint16_to_float32(rgb)
             # Sensor-native decode leaves the buffer in camera primaries, and the
             # transparency transfer needs the matrix to reach the working space.
             metadata["cam_xyz"] = camera_xyz_matrix(raw)
@@ -1260,6 +1275,7 @@ class ImageProcessor:
                 highlight_mode=highlight_mode,
                 bake_camera_wb=bake_wb,
                 load_ir=params.retouch.ir_dust_remove,
+                as_float32=not hdr_active(params.hdr),
             )
         # No embedded profile (scanner-raw linear, sensor-native RAW) means the buffer is
         # already in the working space, so "Same as Source" exports without converting.
@@ -1424,7 +1440,7 @@ class ImageProcessor:
         timing.lap("half slice")
         # Same shape as run_pipeline's base_hash, so an export of a frame previewed at full
         # resolution with the same demosaic finds every bake already in the caches.
-        detect_key = (
+        pre_key = (
             source_hash
             + flatfield_token(params.flatfield)
             + lens_decode_token(metadata_lens_corrections(params), params.flatfield)
@@ -1437,30 +1453,30 @@ class ImageProcessor:
             + sensor_token(params.process)
             + demosaic_token(params.process.demosaic_export)
             + ir_bake_token(params.retouch, ir_full is not None)
-            + manual_bake_token(params.retouch)
-            + luma_bake_token(params.retouch)
-            + clone_token(params.retouch)
         )
-        paint_planes = self._paint_plane(f32_buffer, params, None)
-        f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, detect_key)
+        luma_tok = luma_bake_token(params.retouch)
+        heal_tok = manual_bake_token(params.retouch)
+        clone_tok = clone_token(params.retouch)
+        auto_key = pre_key + luma_tok
+        repair_key = pre_key + heal_tok + luma_tok
+        detect_key = repair_key + clone_tok
+        f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
         timing.lap("IR repair")
         orig_ret = params.retouch
-        detected, hair_masks = self._detect_luma(params, f32_buffer, detect_key)
+        detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key)
         timing.lap("dust detect")
         dust_label = _dust_step_label(orig_ret)
-        f32_buffer = self._luma_bake(f32_buffer, detected, detect_key + hair_bake_token(orig_ret), dust_label)
+        f32_buffer = self._luma_bake(f32_buffer, detected, auto_key + hair_bake_token(orig_ret), dust_label)
         timing.lap("dust repair")
-        f32_buffer, manual_routed = self._manual_bake(f32_buffer, params, detect_key, paint_planes)
-        timing.lap("heal")
-        extra = ([] if ir_routed is None else [ir_routed]) + manual_routed
-        if extra:
-            hair_masks = hair_masks + extra
-        if hair_masks:
-            f32_buffer = self._hair_inpaint(f32_buffer, hair_masks, detect_key + hair_bake_token(orig_ret), dust_label)
+        auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
+        if auto_hairs:
+            f32_buffer = self._hair_inpaint(f32_buffer, auto_hairs, auto_key + hair_bake_token(orig_ret), dust_label)
         timing.lap("hair repair")
+        f32_buffer, manual_routed = self._manual_bake(f32_buffer, params, repair_key)
+        timing.lap("heal")
         f32_buffer = self._clone_bake(f32_buffer, params)
         timing.lap("clone")
-        export_token = detect_key + (hair_bake_token(orig_ret) if hair_masks else "")
+        export_token = detect_key + (hair_bake_token(orig_ret) if (auto_hairs or manual_routed) else "")
         return f32_buffer, source_cs, export_token
 
     def prefetch_export_source(
@@ -2037,6 +2053,7 @@ class ImageProcessor:
                 self._source_cache_value = None
                 self._precorrect_key = None
                 self._precorrect_value = None
+                self._precorrect_alt = None
 
             # A Print/Target-px export setting sizes the paper from print_size x DPI, which
             # re-inflates the tile to full print resolution right after the downsample. Bound
@@ -2056,7 +2073,7 @@ class ImageProcessor:
             h_raw, w_raw = f32_buffer.shape[:2]
             scale_factor = max(1.0, max(h_raw, w_raw) / float(target_long_px))
 
-            detect_key = (
+            pre_key = (
                 source_hash
                 + flatfield_token(params.flatfield)
                 + lens_decode_token(metadata_lens_corrections(params), params.flatfield)
@@ -2068,21 +2085,19 @@ class ImageProcessor:
                 + highlight_reconstruction_bakes_wb_token(params.process)
                 + sensor_token(params.process)
                 + ir_bake_token(params.retouch, ir_full is not None)
-                + manual_bake_token(params.retouch)
-                + luma_bake_token(params.retouch)
-                + clone_token(params.retouch)
             )
-            paint_planes = self._paint_plane(f32_buffer, params, None)
-            f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, detect_key)
+            luma_tok = luma_bake_token(params.retouch)
+            heal_tok = manual_bake_token(params.retouch)
+            auto_key = pre_key + luma_tok
+            repair_key = pre_key + heal_tok + luma_tok
+            f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
             orig_ret = params.retouch
-            detected, hair_masks = self._detect_luma(params, f32_buffer, detect_key)
-            f32_buffer = self._luma_bake(f32_buffer, detected, detect_key + hair_bake_token(orig_ret))
-            f32_buffer, manual_routed = self._manual_bake(f32_buffer, params, detect_key, paint_planes)
-            extra = ([] if ir_routed is None else [ir_routed]) + manual_routed
-            if extra:
-                hair_masks = hair_masks + extra
-            if hair_masks:
-                f32_buffer = self._hair_inpaint(f32_buffer, hair_masks, detect_key + hair_bake_token(orig_ret))
+            detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key)
+            f32_buffer = self._luma_bake(f32_buffer, detected, auto_key + hair_bake_token(orig_ret))
+            auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
+            if auto_hairs:
+                f32_buffer = self._hair_inpaint(f32_buffer, auto_hairs, auto_key + hair_bake_token(orig_ret))
+            f32_buffer, _manual_routed = self._manual_bake(f32_buffer, params, repair_key)
             f32_buffer = self._clone_bake(f32_buffer, params)
 
             params, _ = _resolve_armed_autocrop(f32_buffer, params)
@@ -2638,6 +2653,11 @@ class ImageProcessor:
         self._source_cache_value = None
         self._precorrect_key = None
         self._precorrect_value = None
+        self._precorrect_alt = None
+        self._hair_alt = None
+        self._ir_recon_alt = None
+        self._luma_alt = None
+        self._manual_alt = None
         self._prepare_slot = None
 
     def cleanup(self, release_source_cache: bool = True, collect: bool = True, retain: Any = None) -> None:

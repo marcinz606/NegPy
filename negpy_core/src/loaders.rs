@@ -31,6 +31,81 @@ pub fn normalize_linear(lin: &[f32], c: usize, dst: &mut [f32]) {
         });
 }
 
+/// The photosite levels of one RAW in sensor counts, for each of red, green and blue.
+#[derive(Clone, Copy)]
+pub struct BinLevels {
+    /// The black level that comes off each photosite.
+    pub black: [f32; 3],
+    /// The highest count after the black level comes off, where a photosite clips.
+    pub ceiling: [f32; 3],
+    /// Output levels per count.
+    pub scale: [f32; 3],
+}
+
+/// One RGB pixel per 3x3 block of an X-Trans mosaic with rows of `w` photosites: the mean of the
+/// block's photosites of each color, rounded to uint16. `pattern` is the 6x6 CFA from the first
+/// photosite (R = 0, G = 1, B = 2), and each of its 3x3 blocks holds every color. Photosites past
+/// the last whole block are not read.
+pub fn xtrans_third(
+    mosaic: &[u16],
+    w: usize,
+    pattern: &[[u8; 6]; 6],
+    levels: BinLevels,
+    dst: &mut [u16],
+) {
+    let BinLevels {
+        black,
+        ceiling,
+        scale,
+    } = levels;
+    let cols = w / 3;
+    dst.par_chunks_mut(cols * 3)
+        .zip(mosaic.par_chunks(w * 3))
+        .enumerate()
+        .for_each_init(Vec::new, move |levels, (row, (d, block_rows))| {
+            let mut lines = block_rows.chunks_exact(w);
+            let (Some(a), Some(b), Some(c)) = (lines.next(), lines.next(), lines.next()) else {
+                return;
+            };
+            let top = row % 2 * 3;
+            // The colors and the output gain of the two blocks that alternate along this row.
+            let blocks = [0, 3].map(|left| {
+                let mut colors = [0usize; 9];
+                let mut count = [0f32; 3];
+                for (i, color) in colors.iter_mut().enumerate() {
+                    *color = pattern[top + i / 3][left + i % 3] as usize;
+                    count[*color] += 1.0;
+                }
+                let gain: [f32; 3] = std::array::from_fn(|k| scale[k] / count[k]);
+                (colors, gain)
+            });
+            levels.resize(d.len(), 0f32);
+            for (col, (((out, a), b), c)) in levels
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(a.as_chunks::<3>().0)
+                .zip(b.as_chunks::<3>().0)
+                .zip(c.as_chunks::<3>().0)
+                .enumerate()
+            {
+                let (colors, gain) = &blocks[col % 2];
+                let mut sum = [0f32; 3];
+                for (&v, &k) in a.iter().chain(b).chain(c).zip(colors) {
+                    sum[k] += (v as f32 - black[k]).clamp(0.0, ceiling[k]);
+                }
+                for k in 0..3 {
+                    out[k] = sum[k] * gain[k];
+                }
+            }
+            // A pass of its own, so that it vectorizes. Added to 2^23, a level rounds ties to even
+            // into the low mantissa bits.
+            for (out, &level) in d.iter_mut().zip(levels.iter()) {
+                *out = (level.clamp(0.0, 65535.0) + 8388608.0).to_bits() as u16;
+            }
+        });
+}
+
 /// `np.clip(px.astype(np.float32) * scale, 0, 1)` of 4-channel pixels, split into the RGB
 /// pixels and a plane of the fourth channel.
 pub fn split_rgb_ir<T: Copy + Into<f32> + Sync>(
@@ -329,6 +404,40 @@ mod tests {
         assert!(out.iter().skip(1).step_by(3).all(|&v| v == 0.0));
         assert_eq!(out[0], 0.0);
         assert_eq!(out[2997], 1.0);
+    }
+
+    #[test]
+    fn xtrans_blocks_average_each_color_and_skip_the_rest() {
+        let pattern = [
+            [1, 1, 0, 1, 1, 2],
+            [1, 1, 2, 1, 1, 0],
+            [2, 0, 1, 0, 2, 1],
+            [1, 1, 2, 1, 1, 0],
+            [1, 1, 0, 1, 1, 2],
+            [0, 2, 1, 2, 0, 1],
+        ];
+        let (w, h) = (8, 7);
+        // Red is over its ceiling and blue is below black. The photosites past the last whole block
+        // hold a value that no mean gives.
+        let mosaic: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let (y, x) = (i / w, i % w);
+                match pattern[y % 6][x % 6] {
+                    _ if y >= 6 || x >= 6 => 9999,
+                    0 => 5000,
+                    1 => 200,
+                    _ => 50,
+                }
+            })
+            .collect();
+        let levels = BinLevels {
+            black: [100.0; 3],
+            ceiling: [1000.0; 3],
+            scale: [10.0, 2.0, 1.0],
+        };
+        let mut out = vec![0u16; (h / 3) * (w / 3) * 3];
+        xtrans_third(&mosaic, w, &pattern, levels, &mut out);
+        assert_eq!(out, [10000, 200, 0].repeat(4));
     }
 
     #[test]

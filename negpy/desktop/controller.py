@@ -25,6 +25,7 @@ from negpy.desktop.session import (
     AppState,
     DesktopSessionManager,
     ToolMode,
+    PRINT_ONLY_TOOLS,
     REVERTIBLE_TOOLS,
     UNCROPPED_PREVIEW_TOOLS,
     can_edit_triplet,
@@ -46,8 +47,8 @@ from negpy.desktop.workers.export import (
 )
 from negpy.desktop.workers.fade_roll import FadeRollResult, FadeRollTask, FadeRollWorker
 from negpy.services.export.launch_recipe import LaunchRecipe, apply_recipe, recipe_intent, recipe_key
+import negpy.desktop.workers.render as _render_workers
 from negpy.desktop.workers.render import (
-    _THUMBNAIL_WORKERS,
     AssetDiscoveryTask,
     AssetDiscoveryWorker,
     AutoDetectAllSplitsTask,
@@ -63,6 +64,7 @@ from negpy.desktop.workers.render import (
     PickBetterTask,
     PreviewLoadTask,
     PreviewLoadState,
+    _task_decode_sig,
     PreviewLoadWorker,
     RenderTask,
     RenderWorker,
@@ -116,6 +118,7 @@ from negpy.domain.models import (
     preset_from_export_config,
     resolve_preset_export,
 )
+from negpy.services.assets.capture_facts import record_capture_facts
 from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mode
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
 from negpy.services.assets.triplets import applied_triplets, forget_triplets, saved_triplets
@@ -178,6 +181,7 @@ from negpy.features.exposure.analysis import (
     strip_overrides,
 )
 from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, profiles_for_mode
+from negpy.features.exposure.models import RenderIntent
 from negpy.features.exposure.logic import (
     calculate_wb_shifts,
     calculate_wb_shifts_from_log,
@@ -192,6 +196,7 @@ from negpy.features.geometry.logic import (
     detect_closest_aspect_ratio,
     enforce_roi_aspect_ratio,
     has_manual_crop,
+    match_orientation,
     solve_keystone_from_edges,
 )
 from negpy.features.geometry.models import (
@@ -555,19 +560,36 @@ def _stamp_render_serial(last_metrics: Dict[str, Any], metrics: Dict[str, Any]) 
         last_metrics["render_serial"] = next(_RENDER_SERIALS)
 
 
+#: The scope passes a drag frame runs for each Analysis tab. A tab not listed draws only the histograms.
+_VIEW_SCOPES = {
+    "waveform": frozenset({"hist", "waveform"}),
+    "parade": frozenset({"hist", "waveform"}),
+    "vectorscope": frozenset({"hist", "vectorscope"}),
+}
+_HIST_ONLY = frozenset({"hist"})
+
 #: A Film Base patch whose log luminance varies more than this across its pixels is not flat film.
 _FILM_BASE_FLAT_DECADES = 0.02
 
 
+def _same_rect(a: Optional[Tuple[float, ...]], b: Optional[Tuple[float, ...]]) -> bool:
+    """Equal but for the rounding that quarter-turns and mirrors add."""
+    if a is None or b is None:
+        return a is b
+    return all(math.isclose(x, y, abs_tol=1e-9) for x, y in zip(a, b))
+
+
 def _reverted_tool_config(tool: ToolMode, current: WorkspaceConfig, entry: WorkspaceConfig) -> WorkspaceConfig:
-    """*current* with the fields *tool* writes put back to *entry*; other edits made meanwhile stay."""
+    """*current* with the fields *tool* writes put back to *entry*, in *current*'s orientation;
+    other edits made meanwhile stay, turns and flips included."""
+    g, analysis_rect = match_orientation(entry.geometry, entry.process.analysis_rect, current.geometry)
     if tool == ToolMode.CROP_MANUAL:
-        g = entry.geometry
-        geo = replace(current.geometry, crop_rect=g.crop_rect, crop_from_auto=g.crop_from_auto, fine_rotation=g.fine_rotation)
+        crop_rect = current.geometry.crop_rect if _same_rect(current.geometry.crop_rect, g.crop_rect) else g.crop_rect
+        geo = replace(current.geometry, crop_rect=crop_rect, crop_from_auto=g.crop_from_auto, fine_rotation=g.fine_rotation)
         return replace(current, geometry=geo)
-    if current.process.analysis_rect == entry.process.analysis_rect:
+    if _same_rect(current.process.analysis_rect, analysis_rect):
         return current
-    proc = replace(current.process, analysis_rect=entry.process.analysis_rect)
+    proc = replace(current.process, analysis_rect=analysis_rect)
     return replace(current, process=replace(proc, **invalidate_local_bounds(proc)))
 
 
@@ -645,7 +667,11 @@ class AppController(QObject):
     thumbnail_activity_changed = pyqtSignal(str)
     tool_sync_requested = pyqtSignal()
     config_updated = pyqtSignal()
+    brush_size_changed = pyqtSignal(int)
     monitor_profile_changed = pyqtSignal()
+    # The display transform moved: a soft proof setting or the display profile. Both ride the
+    # display LUT, so the canvas repaints the frame it shows at once (see repaint_display).
+    display_transform_changed = pyqtSignal()
     compare_changed = pyqtSignal(bool)
     compare_frame_ready = pyqtSignal()
     compare_render_starting = pyqtSignal(bool, bool)
@@ -699,6 +725,8 @@ class AppController(QObject):
     scan_eject_requested = pyqtSignal(str)
     scan_media_poll_requested = pyqtSignal(str)
     scan_media_polled = pyqtSignal(str, object)  # device id; True, False, or None where the backend cannot tell
+    scan_button_poll_requested = pyqtSignal(str)
+    scan_button_polled = pyqtSignal(str, bool)  # device id; whether a scanner button is held
     scan_roll_preview_requested = pyqtSignal(RollPreviewRequest)
     scan_roll_preview_ready = pyqtSignal(object)  # one RollPreview per strip slot
     scan_roll_preview_finished = pyqtSignal()
@@ -787,6 +815,7 @@ class AppController(QObject):
         self._active_discovery_keys: frozenset[str] = frozenset()
         self._pending_scanned_file: Optional[str] = None
         self._scan_as_roll = False
+        self._scan_roll_name = ""
         self._batch_frame_selected = False
         self._gpu_fallback_notified = False
         self._cleaned_up = False
@@ -948,6 +977,13 @@ class AppController(QObject):
         self._is_rendering = False
         self._busy_toast = False
         self._pending_render_task: Any = None
+        # The render thread runs its jobs in order, and every one writes the engine's one output
+        # texture. Compare captures, test strips and Pick Better never reach the screen: each adds
+        # one here when requested, and every RenderTask carries the count it was made at.
+        self._pool_overwrites = 0
+        # The count stamped on the edit render on screen, or None after a render that was not
+        # shown. The texture still holds that edit only while the two counts agree.
+        self._shown_pool_stamp: Optional[int] = None
 
         # Correction states share the bounded cache, so toggling back can paint immediately.
         self._render_memo = RenderMemo(keep_variants=True)
@@ -983,6 +1019,7 @@ class AppController(QObject):
         self._export_view_worker: Optional[ExportViewWorker] = None
         self._export_view_busy = False
         self._dispatched_render_state: Optional[tuple] = None  # _render_state() of the last plain render
+        self._geometry_turn_gen: int = 0
 
         self._crop_bounds_dirty = False
         # (tool, file hash, config) when Crop or Draw Region opened: what Esc puts back.
@@ -997,6 +1034,13 @@ class AppController(QObject):
         self._cursor_readout_timer = QTimer()
         self._cursor_readout_timer.setSingleShot(True)
         self._cursor_readout_timer.setInterval(33)
+
+        self._brush_size_accum: float = 0.0
+        self._brush_size_dir: int = 0
+        self._brush_persist_timer = QTimer()
+        self._brush_persist_timer.setSingleShot(True)
+        self._brush_persist_timer.setInterval(200)
+        self._brush_persist_timer.timeout.connect(self._flush_brush_size)
         self._cursor_readout_timer.timeout.connect(self._emit_pixel_readout)
         self._pending_cursor_nx: Optional[float] = None
         self._pending_cursor_ny: Optional[float] = None
@@ -1010,7 +1054,13 @@ class AppController(QObject):
         self._foreground_preview_generation: Optional[int] = None
         self._neighbor_prefetch_generation: Optional[int] = None
         self._neighbor_prefetch_queue: list[PreviewLoadTask] = []
+        self._prefetch_wave_tasks: list[tuple[PreviewLoadTask, bool]] = []
         self._prefetch_in_flight_generation: Optional[int] = None
+        self._prefetch_in_flight_count: int = 0
+        self._prefetch_active_generations: dict[int, int] = {}
+        self._prefetch_heavy_in_flight: list[tuple[int, str]] = []
+        self._prefetch_paths_in_flight: set[str] = set()
+        self._prefetch_max_slots: int = min(2, max(1, APP_CONFIG.max_workers // 4))
         self._thumbnail_queue_active = False
         # The frame copies the thumbnail queue was last sent, with their stamped film process.
         self._thumbnail_backlog: List[dict] = []
@@ -1128,19 +1178,64 @@ class AppController(QObject):
         """kind: "info" | "warning" | "error" — the HUD colours the toast by it."""
         self.status_message_requested.emit(message, timeout, kind)
 
+    def _flush_brush_size(self) -> None:
+        """Persist a debounced wheel/pinch brush-size adjustment as one history and DB write."""
+        timer = getattr(self, "_brush_persist_timer", None)
+        if isinstance(timer, QTimer) and timer.isActive():
+            timer.stop()
+        commit = getattr(self.session, "commit_brush_size", None)
+        if callable(commit):
+            commit()
+
     def adjust_brush_size(self, delta: float) -> None:
         """Nudge the shared heal/scratch/exclusion brush diameter, clamped to its slider's
         range. The canvas routes here rather than to the widget: the slider is out of reach
         while an exclusion is painted with no tool active."""
-        conf = self.state.config.retouch
-        size = int(round(min(HEAL_SIZE_MAX, max(HEAL_SIZE_MIN, conf.manual_dust_size + delta))))
-        if size == conf.manual_dust_size:
+        if not math.isfinite(delta) or delta == 0.0:
             return
-        self.session.update_config(
-            replace(self.state.config, retouch=replace(conf, manual_dust_size=size)),
-            persist=True,
-            render=False,
-        )
+        conf = self.state.config.retouch
+        old_size = int(conf.manual_dust_size)
+        direction = 1 if delta > 0.0 else -1
+        raw_dir = getattr(self, "_brush_size_dir", 0)
+        last_dir = raw_dir if isinstance(raw_dir, int) else 0
+        raw_accum = getattr(self, "_brush_size_accum", 0.0)
+        base_accum = float(raw_accum) if isinstance(raw_accum, (int, float)) else 0.0
+        accum = 0.0 if (last_dir and direction != last_dir) else base_accum
+        self._brush_size_dir = direction
+        if (old_size >= HEAL_SIZE_MAX and delta > 0.0) or (old_size <= HEAL_SIZE_MIN and delta < 0.0):
+            self._brush_size_accum = 0.0
+            return
+        accum += delta
+        step = int(round(accum))
+        if step == 0:
+            self._brush_size_accum = accum
+            return
+        size = int(min(HEAL_SIZE_MAX, max(HEAL_SIZE_MIN, old_size + step)))
+        if size == old_size:
+            self._brush_size_accum = 0.0
+            return
+        self._brush_size_accum = 0.0 if size in (int(HEAL_SIZE_MIN), int(HEAL_SIZE_MAX)) else (accum - step)
+        timer = getattr(self, "_brush_persist_timer", None)
+        has_timer = isinstance(timer, QTimer)
+        if has_timer and isinstance(self.session, DesktopSessionManager):
+            self.session.preview_brush_size(size)
+            assert isinstance(timer, QTimer)
+            timer.start()
+        else:
+            self.session.update_config(
+                replace(self.state.config, retouch=replace(conf, manual_dust_size=size)),
+                persist=not has_timer,
+                render=False,
+            )
+            if has_timer:
+                assert isinstance(timer, QTimer)
+                timer.start()
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None:
+            canvas.overlay.refresh_brush_cursor(old_size)
+        brush_sig = getattr(self, "brush_size_changed", None)
+        if brush_sig is not None:
+            brush_sig.emit(size)
         self.set_status(tr("Brush Size {size} px", size=size), 1500)
 
     def _connect_signals(self) -> None:
@@ -1258,7 +1353,7 @@ class AppController(QObject):
         self.preview_load_worker.vram_capped.connect(self._on_hq_preview_vram_capped)
         self.preview_load_worker.error.connect(self._on_preview_load_error)
         self.preview_load_worker.load_failed.connect(self._on_preview_load_failed)
-        self.prefetch_load_requested.connect(self.prefetch_load_worker.process)
+        self.prefetch_load_requested.connect(self.prefetch_load_worker.enqueue_prefetch)
         self.prefetch_load_worker.prefetch_finished.connect(self._on_neighbor_prefetch_finished)
 
         self.scan_devices_requested.connect(self.scan_worker.list_devices)
@@ -1272,6 +1367,8 @@ class AppController(QObject):
         self.scan_eject_requested.connect(self.scan_worker.eject)
         self.scan_media_poll_requested.connect(self.scan_worker.poll_media)
         self.scan_worker.media_polled.connect(self.scan_media_polled.emit)
+        self.scan_button_poll_requested.connect(self.scan_worker.poll_button)
+        self.scan_worker.button_polled.connect(self.scan_button_polled.emit)
         self.scan_worker.cancelled.connect(self.scan_cancelled.emit)
         self.scan_worker.frame_done.connect(self._on_scan_frame_done)
         self.scan_worker.batch_finished.connect(self._on_scan_batch_finished)
@@ -1331,14 +1428,23 @@ class AppController(QObject):
         self.poll_light_temp_requested.connect(self.capture_worker.poll_light_temp)
         self.capture_worker.light_temp_polled.connect(self.light_temp_polled.emit)
 
+        self.session.active_file_changing.connect(self._flush_brush_size)
         self.session.active_file_changing.connect(self._update_thumbnail_from_state)
         self.session.frame_previews_ending.connect(self._previewed_meter_cards.clear)
         self.session.session_emptied.connect(self.exit_compare)
         self.session.session_emptied.connect(self._render_memo.clear)
         self.session.session_emptied.connect(self._strip_memo.clear)
+        self.session.session_emptied.connect(self._end_flat_scan)
         self.session.file_selected.connect(self._on_file_selected_load)
-        self.session.state_changed.connect(self.config_updated.emit)
+        self.session.state_changed.connect(self._forward_state_changed)
         self.session.state_changed.connect(self._render_if_state_moved)
+
+    def _forward_state_changed(self) -> None:
+        self._forwarding_state_changed = True
+        try:
+            self.config_updated.emit()
+        finally:
+            self._forwarding_state_changed = False
 
     def _render_state(self) -> tuple:
         return (self.state.config, self.state.preview_raw, self.state.gpu_enabled, self.state.hq_preview)
@@ -1518,7 +1624,7 @@ class AppController(QObject):
         was_active = self._thumbnail_queue_active
         self._thumbnail_queue_active = bool(key)
         self.thumbnail_activity_changed.emit(key)
-        if was_active and not key:
+        if was_active and not key and not getattr(self, "_thumbnails_paused_for_foreground", False):
             # Thumbnails first: each file's preview is on disk by now, so the embedding
             # pass reuses it instead of decoding the RAW a second time.
             self.generate_missing_embeddings()
@@ -1678,6 +1784,10 @@ class AppController(QObject):
             return
         self._thumbnails_paused_for_foreground = False
         self.generate_missing_thumbnails(reuse_stamps=True)
+        if not self._thumbnail_queue_active:
+            self.generate_missing_embeddings()
+            if getattr(self, "_dotted_refresh_waiting", False):
+                self._refresh_dotted_thumbnails()
 
     def _continue_background_work(self) -> None:
         """Resume deferred work after the selected frame becomes idle."""
@@ -1688,7 +1798,20 @@ class AppController(QObject):
             self._neighbor_prefetch_generation = None
             self._schedule_prefetch_neighbors()
             return
-        if getattr(self, "_prefetch_in_flight_generation", None) is not None or getattr(self, "_neighbor_prefetch_queue", []):
+        in_flight_count = getattr(self, "_prefetch_in_flight_count", 0)
+        in_flight_active = (isinstance(in_flight_count, int) and in_flight_count > 0) or (
+            getattr(self, "_prefetch_in_flight_generation", None) is not None
+            and not getattr(self, "_prefetch_active_generations", None)
+            and not isinstance(getattr(self, "_prefetch_in_flight_count", None), int)
+        )
+        wave_tasks = getattr(self, "_prefetch_wave_tasks", None)
+        has_queued_prefetch = bool(getattr(self, "_neighbor_prefetch_queue", [])) or (
+            not in_flight_active and isinstance(wave_tasks, list) and bool(wave_tasks)
+        )
+        if has_queued_prefetch and isinstance(self, AppController):
+            self._start_next_neighbor_prefetch()
+            return
+        if in_flight_active or has_queued_prefetch:
             return
         AppController._resume_background_thumbnails(self)
 
@@ -1704,8 +1827,13 @@ class AppController(QObject):
         """Fire-and-forget: the decode cannot stop mid-read, so nothing waits for it."""
         self._neighbor_prefetch_generation = None
         self._neighbor_prefetch_queue.clear()
-        generation = self._prefetch_in_flight_generation
-        if generation is not None:
+        wave_tasks = getattr(self, "_prefetch_wave_tasks", None)
+        if isinstance(wave_tasks, list):
+            wave_tasks.clear()
+        generations = set(getattr(self, "_prefetch_active_generations", ()))
+        if self._prefetch_in_flight_generation is not None:
+            generations.add(self._prefetch_in_flight_generation)
+        for generation in generations:
             self.preview_load_state.cancel_prefetch(generation)
 
     # --- Batch progress popup -------------------------------------------------
@@ -2312,7 +2440,9 @@ class AppController(QObject):
                 return False
             if old_path:
                 rehome_path_prefix(self.session.repo, old_path, new_path)
-            if old_path and roll_id == self.state.active_roll_id:
+                # The child rolls moved with the folder; their names follow it.
+                rolls.rename_auto_named_rolls(self.session.repo, moved=(old_path, new_path))
+                # Any open frame under the folder moved too: the roll itself, a child roll, a virtual roll's frame.
                 self.session.rehome_folder_paths(old_path, new_path)
         rolls.rename_roll(self.session.repo, roll_id, new_name)
         return True
@@ -2619,18 +2749,25 @@ class AppController(QObject):
             reselect_path=self.state.current_file_path,
         )
 
+    def _saved_half_geometry(self, file_hash: str) -> Optional[HalfGeometry]:
+        """This file's own override, else the roll's saved profile, else None."""
+        saved = self.half_frame_override(file_hash) or self.half_frame_profile()
+        if saved is None:
+            return None
+        return HalfGeometry(
+            crop_rect=saved_crop_rect(saved.get("crop_rect")),
+            split_x=float(saved.get("split_x") or 0.5),
+            gutter_thickness=float(saved.get("gutter_thickness") or 0.0),
+            split_axis=str(saved.get("split_axis") or "x"),
+        )
+
     def _half_frame_geometry_for(self, file_hash: str, file_path: str = "") -> HalfGeometry:
         """This file's currently effective half geometry: its own override, else the
         roll's saved profile, else — with no profile yet — the same per-file
         auto-detect discovery falls back to."""
-        saved = self.half_frame_override(file_hash) or self.half_frame_profile()
+        saved = self._saved_half_geometry(file_hash)
         if saved is not None:
-            return HalfGeometry(
-                crop_rect=saved_crop_rect(saved.get("crop_rect")),
-                split_x=float(saved.get("split_x") or 0.5),
-                gutter_thickness=float(saved.get("gutter_thickness") or 0.0),
-                split_axis=str(saved.get("split_axis") or "x"),
-            )
+            return saved
         if file_path:
             from negpy.services.assets.half_frame import detect_split_axis_for_file
 
@@ -3233,15 +3370,12 @@ class AppController(QObject):
         self._requested_file_path = file_path
         self._sync_launch_recipe(file_path)
         # The memo fast path below repaints without request_render, so the state tied to the frame
-        # the user leaves goes here: test strip, zone pins, compare split, flat peek, Keystone Lines.
+        # the user leaves goes here: test strip, zone pins, compare split, Keystone Lines.
         self._clear_test_strip()
         self._drop_zone_pins()
         self.exit_compare()
         self._keystone_lines = {}
         self.keystone_lines_cleared.emit()
-        if self.state.flat_peek:
-            self.state.flat_peek = False
-            self.flat_peek_changed.emit(False)
         if self.state.active_tool != ToolMode.NONE and self.active_diptych() is not None:
             self.set_active_tool(ToolMode.NONE)
         if not keep_preview:
@@ -3253,10 +3387,13 @@ class AppController(QObject):
         # now, with no spinner and no toasts, and let the real render refresh the metrics.
         target_hash = self._file_hash_for_path(file_path)
         self._expected_render_key = self._render_memo_key()
-        # An uncropped-preview tool and the average peek skip the memo: it holds the frame's own cropped print.
+        # An uncropped-preview tool, the average peek and Flat Scan skip the memo: it holds the frame's own cropped print.
         memo = (
             self._render_memo.get(target_hash, self._expected_render_key)
-            if target_hash and self.state.active_tool not in UNCROPPED_PREVIEW_TOOLS and not self.state.average_peek
+            if target_hash
+            and self.state.active_tool not in UNCROPPED_PREVIEW_TOOLS
+            and not self.state.average_peek
+            and not self.state.flat_peek
             else None
         )
 
@@ -3284,6 +3421,10 @@ class AppController(QObject):
         # The left frame's geometry: a click before the new render maps nowhere, not into it.
         self.state.last_metrics.pop("uv_grid", None)
         self.state.last_metrics.pop("active_roi", None)
+        # Which scopes the left frame's last drag skipped says nothing about the next frame.
+        self.state.last_metrics.pop("scope_subset", None)
+        self.state.last_metrics.pop("display_turns", None)
+        self.state.last_metrics.pop("display_orient", None)
 
         if memo is not None:
             with self.state.metrics_lock:
@@ -3291,6 +3432,7 @@ class AppController(QObject):
                 self.state.last_metrics["content_rect"] = memo.get("content_rect")
                 self.state.last_metrics["render_long_edge"] = memo.get("render_long_edge", 0)
                 self.state.last_metrics["splash"] = False
+                self.state.last_metrics["flat_intent"] = False
                 self.state.last_metrics["proof"] = True
                 # A crop preview is never memoized.
                 self.state.last_metrics["crop_preview_full"] = False
@@ -3310,9 +3452,6 @@ class AppController(QObject):
         self.state.export_view = None
         self.state.has_ir = False
         self.state.original_res = (0, 0)
-        if self.state.flat_peek:
-            self.state.flat_peek = False
-            self.flat_peek_changed.emit(False)
         if self.state.negative_peek:
             self.state.negative_peek = False
             self.negative_peek_changed.emit(False)
@@ -3374,35 +3513,37 @@ class AppController(QObject):
                 # half 0: cropped to the rect, still whole. The render worker splits it, so
                 # both halves come off one decode.
                 half_info = self._half_slice_for_diptych(dip[0])
-        self.preview_load_requested.emit(
-            PreviewLoadTask(
-                file_path=file_path,
-                workspace_color_space=self.state.workspace_color_space,
-                use_camera_wb=not effective_linear_raw(self.state.config.process),
-                generation=self._prefetch_gen,
-                positive_decode=positive_decode(self.state.config.process),
-                highlight_mode=effective_highlight_reconstruction(self.state.config.process),
-                bake_camera_wb=highlight_reconstruction_bakes_wb(self.state.config.process),
-                full_resolution=self.state.hq_preview,
-                # The half suffix distinguishes the two halves' preview caches now
-                # that the slice happens pre-downsample (each half is its own buffer).
-                file_hash=self._file_hash_for_path(file_path),
-                # A reload or memo hit keeps the rendered frame until its replacement is ready.
-                use_splash=memo is None and not keep_preview,
-                detect_mode=pending_import is not None and pending_import.detect_mode,
-                detect_source=self.state.config.process.source_color is None,
-                # Whole, not flattened: the worker gates on the same predicates the decode
-                # paths use, so a disabled section needs no blanking here.
-                rgbscan=rgbscan,
-                stitch=stitch,
-                hdr=hdr,
-                flatfield_profile_id=flatfield.profile_id if (stitch.stitch_enabled and flatfield.apply) else "",
-                half_slice=half_info,
-                demosaic=self.state.config.process.demosaic_preview,
-                lens_corrections=metadata_lens_corrections(self.state.config),
-                lens_flatfield=self.state.config.flatfield,
-            )
+        fg_task = PreviewLoadTask(
+            file_path=file_path,
+            workspace_color_space=self.state.workspace_color_space,
+            use_camera_wb=not effective_linear_raw(self.state.config.process),
+            generation=self._prefetch_gen,
+            positive_decode=positive_decode(self.state.config.process),
+            highlight_mode=effective_highlight_reconstruction(self.state.config.process),
+            bake_camera_wb=highlight_reconstruction_bakes_wb(self.state.config.process),
+            full_resolution=self.state.hq_preview,
+            # The half suffix distinguishes the two halves' preview caches now
+            # that the slice happens pre-downsample (each half is its own buffer).
+            file_hash=self._file_hash_for_path(file_path),
+            # A reload or memo hit keeps the rendered frame until its replacement is ready.
+            use_splash=memo is None and not keep_preview,
+            detect_mode=pending_import is not None and pending_import.detect_mode,
+            detect_source=self.state.config.process.source_color is None,
+            # Whole, not flattened: the worker gates on the same predicates the decode
+            # paths use, so a disabled section needs no blanking here.
+            rgbscan=rgbscan,
+            stitch=stitch,
+            hdr=hdr,
+            flatfield_profile_id=flatfield.profile_id if (stitch.stitch_enabled and flatfield.apply) else "",
+            half_slice=half_info,
+            demosaic=self.state.config.process.demosaic_preview,
+            lens_corrections=metadata_lens_corrections(self.state.config),
+            lens_flatfield=self.state.config.flatfield,
         )
+        set_sig = getattr(self.preview_load_state, "set_foreground_sig", None)
+        if callable(set_sig):
+            set_sig(self._prefetch_gen, _task_decode_sig(fg_task))
+        self.preview_load_requested.emit(fg_task)
 
     def _is_stale_preview(self, generation: Optional[int]) -> bool:
         """A decode requested before the latest load_file. Both halves of a scan share a
@@ -3439,6 +3580,8 @@ class AppController(QObject):
             self.state.last_metrics["base_positive"] = raw
             self.state.last_metrics["render_long_edge"] = int(max(raw.shape[:2])) if isinstance(raw, np.ndarray) else 0
             self.state.last_metrics["splash"] = True
+            self.state.last_metrics.pop("display_turns", None)
+            self.state.last_metrics.pop("display_orient", None)
             # Every base_positive writer stamps this; the border gate reads it, not the live tool.
             self.state.last_metrics["crop_preview_full"] = self.state.active_tool in UNCROPPED_PREVIEW_TOOLS
         self.image_updated.emit()
@@ -3548,15 +3691,33 @@ class AppController(QObject):
         display_order = self.session.asset_model.visible_actual_indices_ordered()
         selected_hash = files[index].get("hash")
         protected_file_hashes = [selected_hash] if selected_hash else []
+        hq_preview = bool(getattr(self.state, "hq_preview", False))
+        hq_prefetch = hq_preview and getattr(APP_CONFIG, "preview_cache_max_full_res_entries", 2) > 2
+        if hq_prefetch:
+            slot_budget = min(APP_CONFIG.preview_cache_max_entries, APP_CONFIG.preview_cache_max_full_res_entries)
+            max_protected = max(1, slot_budget - 1)
+            neighbor_budget = max(1, slot_budget - 1)
+        else:
+            max_protected = max(1, APP_CONFIG.preview_cache_max_entries - 1)
+            neighbor_budget = max(1, APP_CONFIG.preview_cache_max_entries - 2)
+        if hq_preview and not hq_prefetch:
+            # An HQ load reads only full-resolution entries, and at most two HQ slots (this frame
+            # and the one before it) leave none for a neighbor: a low-res warm would go unread.
+            candidates: list[dict] = []
+        else:
+            candidates = neighbor_assets(files, display_order, index, max_distance=neighbor_budget)[:neighbor_budget]
         tasks = []
-        for asset in neighbor_assets(files, display_order, index):
-            task = self._neighbor_prefetch_task(asset, generation, tuple(protected_file_hashes))
+        for asset in candidates:
+            task = self._neighbor_prefetch_task(asset, generation, tuple(protected_file_hashes), full_resolution=hq_prefetch)
             if task is None:
                 continue
             tasks.append(task)
-            if task.file_hash:
+            if task.file_hash and len(protected_file_hashes) < max_protected:
                 protected_file_hashes.append(task.file_hash)
         self._neighbor_prefetch_queue = [task for task in tasks if task is not None]
+        wave_tasks = getattr(self, "_prefetch_wave_tasks", None)
+        if isinstance(wave_tasks, list):
+            wave_tasks.clear()
         self._start_next_neighbor_prefetch()
 
     def _neighbor_prefetch_task(
@@ -3564,61 +3725,195 @@ class AppController(QObject):
         asset: dict,
         generation: int,
         protected_file_hashes: tuple[str, ...],
+        *,
+        full_resolution: bool = False,
     ) -> Optional[PreviewLoadTask]:
-        if is_composite(asset):
+        if asset.get("stitch_paths") or asset.get("hdr_paths"):
             return None
         file_hash = asset.get("hash")
         if not file_hash:
             return None
-        saved = self.session.repo.load_file_settings(file_hash)
-        linear_raw = effective_linear_raw(saved.process) if saved else False
         try:
             integrated_gpu = bool(self.state.gpu_enabled and GPUDevice.get().is_integrated)
         except Exception:
             integrated_gpu = False
-        half_slice = self._half_slice_for_asset(asset["path"], file_hash)
+        half_slice = None if is_composite(asset) else self._half_slice_for_asset(asset["path"], file_hash)
+        if half_slice is None and not is_composite(asset) and hasattr(self, "diptych_pair") and self.diptych_pair(asset) is not None:
+            geom = self._saved_half_geometry(file_hash)
+            if geom is None:
+                # Without a saved split, finding one decodes the scan, and this runs on the UI thread.
+                return None
+            # The whole-frame (half 0) slice, as `_half_slice_for_diptych` cuts it.
+            half_slice = (0, geom.split_x, geom.crop_rect, geom.gutter_thickness, geom.split_axis)
+        config = self.session.config_for_asset(asset)
+        if isinstance(config, WorkspaceConfig):
+            effective_cfg: Optional[WorkspaceConfig] = config
+        else:
+            saved = self.session.repo.load_file_settings(file_hash)
+            effective_cfg = saved if isinstance(saved, WorkspaceConfig) else None
+        linear_raw = effective_linear_raw(effective_cfg.process) if effective_cfg is not None else False
+        rgbscan = effective_cfg.rgbscan if effective_cfg is not None else WorkspaceConfig().rgbscan
         # The render reads the base only for a whole negative frame on a roll with no picked base.
         base_settings = None
-        if half_slice is None:
-            config = self.session.config_for_asset(asset)
+        if half_slice is None and isinstance(config, WorkspaceConfig):
             if self.film_base_for(asset, config.process) is None and render_path(config.process) is RenderPath.PRINT:
                 base_settings = config
+        lens_source = effective_cfg if effective_cfg is not None else self.state.config
         return PreviewLoadTask(
             file_path=asset["path"],
             workspace_color_space=self.state.workspace_color_space,
             use_camera_wb=not linear_raw,
             generation=generation,
-            positive_decode=positive_decode(saved.process) if saved else "",
-            highlight_mode=effective_highlight_reconstruction(saved.process) if saved else 0,
-            bake_camera_wb=(highlight_reconstruction_bakes_wb(saved.process) if saved else False),
-            full_resolution=False,
+            positive_decode=positive_decode(effective_cfg.process) if effective_cfg is not None else "",
+            highlight_mode=effective_highlight_reconstruction(effective_cfg.process) if effective_cfg is not None else 0,
+            bake_camera_wb=(highlight_reconstruction_bakes_wb(effective_cfg.process) if effective_cfg is not None else False),
+            full_resolution=full_resolution,
             file_hash=file_hash,
             use_splash=False,
             for_cache_warm=True,
             integrated_gpu=integrated_gpu,
             protected_file_hashes=protected_file_hashes,
+            rgbscan=rgbscan,
             half_slice=half_slice,
-            demosaic=saved.process.demosaic_preview if saved else self.state.config.process.demosaic_preview,
-            lens_corrections=metadata_lens_corrections(saved or self.state.config),
-            lens_flatfield=(saved or self.state.config).flatfield,
+            demosaic=(effective_cfg.process.demosaic_preview if effective_cfg is not None else self.state.config.process.demosaic_preview),
+            lens_corrections=metadata_lens_corrections(lens_source),
+            lens_flatfield=lens_source.flatfield,
             base_settings=base_settings,
         )
+
+    def _is_neighbor_task_warm(self, task: PreviewLoadTask) -> bool:
+        from negpy.features.rgbscan.models import is_rgb_triplet
+
+        svc = getattr(self, "preview_service", None)
+        if svc is None:
+            return False
+        full_kw = {"full_resolution": True} if task.full_resolution else {}
+        if is_rgb_triplet(task.rgbscan):
+            peek = getattr(svc, "peek_linear_preview_rgb", None)
+            if not callable(peek):
+                return False
+            hit = peek(
+                task.rgbscan,
+                task.workspace_color_space,
+                use_camera_wb=task.use_camera_wb,
+                file_hash=task.file_hash,
+                demosaic=task.demosaic,
+                **full_kw,
+            )
+            return isinstance(hit, tuple) and len(hit) == 3
+        peek = getattr(svc, "peek_linear_preview", None)
+        if not callable(peek):
+            return False
+        hit = peek(
+            task.file_path,
+            task.workspace_color_space,
+            use_camera_wb=task.use_camera_wb,
+            file_hash=task.file_hash,
+            half_slice=task.half_slice,
+            demosaic=task.demosaic,
+            positive_decode=task.positive_decode,
+            highlight_mode=task.highlight_mode,
+            bake_camera_wb=task.bake_camera_wb,
+            lens_corrections=task.lens_corrections,
+            lens_flatfield=task.lens_flatfield,
+            **full_kw,
+        )
+        return isinstance(hit, tuple) and len(hit) == 3
 
     def _start_next_neighbor_prefetch(self) -> None:
         if self._foreground_work_active():
             return
-        if self._prefetch_in_flight_generation is not None:
-            return
+        max_slots = getattr(self, "_prefetch_max_slots", 1)
+        if not isinstance(max_slots, int):
+            max_slots = 1
+        active_gens = getattr(self, "_prefetch_active_generations", None)
+        in_flight = getattr(self, "_prefetch_in_flight_count", None)
+        if not isinstance(in_flight, int):
+            in_flight = 1 if self._prefetch_in_flight_generation is not None else 0
+        wave_tasks = getattr(self, "_prefetch_wave_tasks", None)
+        if not self._neighbor_prefetch_queue and in_flight == 0 and isinstance(wave_tasks, list) and wave_tasks:
+            current_gen = getattr(self, "_prefetch_gen", None)
+            current_wave = [(t, was_warm) for t, was_warm in wave_tasks if t.generation == current_gen]
+            wave_tasks.clear()
+            progressed = False
+            retry: list[PreviewLoadTask] = []
+            for t, was_warm in current_wave:
+                now_warm = AppController._is_neighbor_task_warm(self, t)
+                if now_warm and not was_warm:
+                    progressed = True
+                elif not now_warm:
+                    retry.append(t)
+            if progressed and retry:
+                self._neighbor_prefetch_queue.extend(retry)
         if not self._neighbor_prefetch_queue:
-            AppController._resume_background_thumbnails(self)
+            if in_flight == 0:
+                AppController._resume_background_thumbnails(self)
             return
-        task = self._neighbor_prefetch_queue.pop(0)
-        self._prefetch_in_flight_generation = task.generation
-        self.prefetch_load_requested.emit(task)
+        from negpy.features.rgbscan.models import is_rgb_triplet
+
+        heavy_list = getattr(self, "_prefetch_heavy_in_flight", None)
+        paths_in_flight = getattr(self, "_prefetch_paths_in_flight", None)
+        while self._neighbor_prefetch_queue and in_flight < max_slots:
+            if isinstance(heavy_list, list) and heavy_list:
+                break
+            pick_idx = 0
+            if isinstance(paths_in_flight, set) and paths_in_flight:
+                found_idx = next(
+                    (idx for idx, cand in enumerate(self._neighbor_prefetch_queue) if cand.file_path not in paths_in_flight),
+                    None,
+                )
+                if found_idx is None:
+                    break
+                pick_idx = found_idx
+            nxt_task = self._neighbor_prefetch_queue[pick_idx]
+            heavy = bool(nxt_task.full_resolution or is_rgb_triplet(nxt_task.rgbscan))
+            if heavy and in_flight > 0:
+                break
+            task = self._neighbor_prefetch_queue.pop(pick_idx)
+            in_flight += 1
+            self._prefetch_in_flight_count = in_flight
+            if isinstance(active_gens, dict):
+                active_gens[task.generation] = active_gens.get(task.generation, 0) + 1
+            if isinstance(paths_in_flight, set) and task.file_path:
+                paths_in_flight.add(task.file_path)
+            if heavy and isinstance(heavy_list, list):
+                heavy_list.append((task.generation, task.file_path))
+            if isinstance(wave_tasks, list) and task.generation == getattr(self, "_prefetch_gen", None):
+                wave_tasks.append((task, AppController._is_neighbor_task_warm(self, task)))
+            self._prefetch_in_flight_generation = task.generation
+            self.prefetch_load_requested.emit(task)
+            if heavy:
+                break
 
     def _on_neighbor_prefetch_finished(self, generation: int, _file_path: str) -> None:
-        if self._prefetch_in_flight_generation == generation:
-            self._prefetch_in_flight_generation = None
+        heavy_list = getattr(self, "_prefetch_heavy_in_flight", None)
+        if isinstance(heavy_list, list) and (generation, _file_path) in heavy_list:
+            heavy_list.remove((generation, _file_path))
+        paths_in_flight = getattr(self, "_prefetch_paths_in_flight", None)
+        if isinstance(paths_in_flight, set) and _file_path:
+            paths_in_flight.discard(_file_path)
+        active_gens = getattr(self, "_prefetch_active_generations", None)
+        if isinstance(active_gens, dict) and generation in active_gens:
+            remaining = active_gens[generation] - 1
+            if remaining > 0:
+                active_gens[generation] = remaining
+            else:
+                active_gens.pop(generation, None)
+            self._prefetch_in_flight_count = sum(active_gens.values())
+            self._prefetch_in_flight_generation = max(active_gens) if active_gens else None
+        else:
+            in_flight = getattr(self, "_prefetch_in_flight_count", 0)
+            if isinstance(in_flight, int) and in_flight > 0:
+                self._prefetch_in_flight_count = in_flight - 1
+            else:
+                self._prefetch_in_flight_count = 0
+            if self._prefetch_in_flight_count == 0:
+                self._prefetch_in_flight_generation = None
+        if getattr(self, "_prefetch_in_flight_count", 0) == 0:
+            if isinstance(heavy_list, list):
+                heavy_list.clear()
+            if isinstance(paths_in_flight, set):
+                paths_in_flight.clear()
         # No early return for a stale generation: a mid-decode click rebuilt the queue,
         # and only this finish frees the slot that queue waits for.
         if self._foreground_work_active():
@@ -3695,6 +3990,10 @@ class AppController(QObject):
         if mode != ToolMode.NONE and self._diptych_blocks_canvas():
             self.tool_sync_requested.emit()
             return
+        if mode in PRINT_ONLY_TOOLS and self.state.flat_peek:
+            self.set_status(tr("Flat Scan is on. This tool changes only the print."), 4000, "warning")
+            self.tool_sync_requested.emit()
+            return
         if mode == ToolMode.CROP_MANUAL and self.state.active_tool != mode and self.refuse_crop_edit():
             self.tool_sync_requested.emit()
             return
@@ -3766,6 +4065,8 @@ class AppController(QObject):
     def toggle_zones_overlay(self, force: Optional[bool] = None) -> None:
         """Adams-zone box overlay. Repaint only — the boxes are carved from the frame
         the canvas already holds, so no re-render is needed."""
+        if self.state.flat_peek and force is not False:
+            return
         self.state.zones_overlay = (not self.state.zones_overlay) if force is None else bool(force)
         self.zones_overlay_changed.emit(self.state.zones_overlay)
 
@@ -3777,6 +4078,8 @@ class AppController(QObject):
 
     def toggle_clipping_overlay(self, force: Optional[bool] = None) -> None:
         """Marks paper black and paper white on the frame. Repaint only."""
+        if self.state.flat_peek and force is not False:
+            return
         self.state.clipping_overlay = (not self.state.clipping_overlay) if force is None else bool(force)
         self.clipping_overlay_changed.emit(self.state.clipping_overlay)
 
@@ -4246,6 +4549,10 @@ class AppController(QObject):
         if not target:
             self._clear_test_strip()
             return
+        if self.state.flat_peek:
+            self.set_status(tr("Flat Scan is on. This tool changes only the print."), 4000, "warning")
+            self.test_strip_changed.emit(False)
+            return
         if self.state.preview_raw is None:
             return
         # A slide or a Positive frame is rendered from the capture, so every band would match.
@@ -4281,6 +4588,7 @@ class AppController(QObject):
         self.set_status(toast, 2500)
         self.status_progress_requested.emit(0, len(overrides))
         cam_xyz, camera_wb = self._effective_cam_xyz()
+        self._pool_overwrites += 1
         self._last_render_identity = None
         self._gpu_pool_dirty = True
         self.strip_requested.emit(
@@ -4469,6 +4777,7 @@ class AppController(QObject):
         self.state.pick_better_pending = True
         self.set_status(tr("Printing Pick Better…"), 2500)
         self.status_progress_requested.emit(0, 2)
+        self._pool_overwrites += 1
         self._last_render_identity = None
         self._gpu_pool_dirty = True
         self.pick_better_requested.emit(
@@ -4499,6 +4808,10 @@ class AppController(QObject):
             self._clear_pick_better()
             return
         if self.state.preview_raw is None:
+            return
+        if self.state.flat_peek:
+            self.set_status(tr("Flat Scan is on. This tool changes only the print."), 4000, "warning")
+            self.pick_better_changed.emit(False)
             return
         self.exit_compare()
         self._pick_better_progress = start_pick_better(self.state.config)
@@ -4755,12 +5068,10 @@ class AppController(QObject):
         self.request_render()
 
     def reset_all_peeks(self) -> None:
+        """End the peeks that show something other than the edit. Flat Scan shows the edit, so it stays."""
         if self.state.average_peek:
             self.state.average_peek = False
             self.average_peek_changed.emit(False)
-        if self.state.flat_peek:
-            self.state.flat_peek = False
-            self.flat_peek_changed.emit(False)
         if self.state.negative_peek:
             self.state.negative_peek = False
             self.negative_peek_changed.emit(False)
@@ -5305,7 +5616,7 @@ class AppController(QObject):
             return
         self.thumbnail_refresh_progress.emit(
             thumbnail_refresh_progress_text(
-                index, total, *self._thumbnail_render_means(), in_flight=True, frames_at_once=_THUMBNAIL_WORKERS
+                index, total, *self._thumbnail_render_means(), in_flight=True, frames_at_once=_render_workers._THUMBNAIL_WORKERS
             )
         )
 
@@ -5318,7 +5629,9 @@ class AppController(QObject):
         timing[2] += 1
         self.status_progress_requested.emit(current, total)
         self.thumbnail_refresh_progress.emit(
-            thumbnail_refresh_progress_text(current, total, *self._thumbnail_render_means(), frames_at_once=_THUMBNAIL_WORKERS)
+            thumbnail_refresh_progress_text(
+                current, total, *self._thumbnail_render_means(), frames_at_once=_render_workers._THUMBNAIL_WORKERS
+            )
         )
 
     def _on_thumbnail_rendered(self, frame: ThumbnailRenderInput, buffer: np.ndarray) -> None:
@@ -5433,7 +5746,6 @@ class AppController(QObject):
         count = len(conf.manual_dust_spots) + len(conf.manual_heal_strokes) + len(conf.scratch_lines)
         if count == 0:
             return
-        # Wiping every heal is not step-recoverable like single-heal undo, so confirm.
         if not confirm_clear_heals(None, count):
             return
         self.session.update_config(
@@ -5468,28 +5780,42 @@ class AppController(QObject):
         )
         self.request_render()
 
+    def _undo_if_previous_step_matches(self, *targets: RetouchConfig) -> bool:
+        """Step history back when the previous step holds the repairs of one of *targets*, so
+        sidebar and context-menu Undo leave Redo available. Only the repair goes: a render, a
+        preference or a reopened frame changes other settings without a history step."""
+        import json
+
+        self.session._commit_preview()
+        if self.state.undo_index <= 0 or not self.state.current_file_hash:
+            return False
+        prev = self.session.repo.load_history_step(self.state.current_file_hash, self.state.undo_index - 1)
+        if not isinstance(prev, WorkspaceConfig):
+            return False
+
+        def repairs(conf: RetouchConfig) -> str:
+            # JSON, because a loaded step has lists where the live config has tuples.
+            return json.dumps([conf.manual_heal_strokes, conf.scratch_lines, conf.manual_dust_spots, conf.clone_strokes], default=str)
+
+        target = next((t for t in targets if repairs(t) == repairs(prev.retouch)), None)
+        if target is None:
+            return False
+        self.session.step_back_to(replace(self.state.config, retouch=target))
+        return True
+
     def undo_last_retouch(self) -> None:
-        """
-        Removes the most recently added heal (strokes first, then legacy spots).
-        """
-        strokes = list(self.state.config.retouch.manual_heal_strokes)
-        spots = list(self.state.config.retouch.manual_dust_spots)
-        lines = list(self.state.config.retouch.scratch_lines)
-        if lines:
-            lines.pop()
-        elif strokes:
-            strokes.pop()
-        elif spots:
-            spots.pop()
-        else:
+        """Remove the most recent manual repair, stepping history back when it was the last edit."""
+        conf = self.state.config.retouch
+        by_stroke = replace(conf, manual_heal_strokes=list(conf.manual_heal_strokes[:-1])) if conf.manual_heal_strokes else None
+        by_line = replace(conf, scratch_lines=list(conf.scratch_lines[:-1])) if conf.scratch_lines else None
+        by_spot = replace(conf, manual_dust_spots=list(conf.manual_dust_spots[:-1])) if conf.manual_dust_spots else None
+        ordered = (by_line, by_stroke, by_spot) if self.state.active_tool == ToolMode.SCRATCH_LINE else (by_stroke, by_line, by_spot)
+        candidates = [c for c in ordered if c is not None]
+        if not candidates:
             return
-        self.session.update_config(
-            replace(
-                self.state.config,
-                retouch=replace(self.state.config.retouch, manual_dust_spots=spots, manual_heal_strokes=strokes, scratch_lines=lines),
-            ),
-            persist=True,
-        )
+        if self._undo_if_previous_step_matches(*candidates):
+            return
+        self.session.update_config(replace(self.state.config, retouch=candidates[0]), persist=True)
         self.request_render()
 
     def _handle_dust_pick(self, nx: float, ny: float) -> None:
@@ -5585,8 +5911,12 @@ class AppController(QObject):
 
     def undo_last_clone(self) -> None:
         strokes = list(self.state.config.retouch.clone_strokes)
-        if strokes:
-            self._set_clone_strokes(strokes[:-1])
+        if not strokes:
+            return
+        target = replace(self.state.config.retouch, clone_strokes=strokes[:-1])
+        if self._undo_if_previous_step_matches(target):
+            return
+        self._set_clone_strokes(strokes[:-1])
 
     def delete_clone(self, index: int) -> None:
         strokes = list(self.state.config.retouch.clone_strokes)
@@ -5790,6 +6120,9 @@ class AppController(QObject):
         """
         with self.state.metrics_lock:
             metrics = dict(self.state.last_metrics)
+
+        if metrics.get("display_orient") or metrics.get("display_turns"):
+            return
 
         img = metrics.get("normalized_log")
         is_log = True
@@ -6545,6 +6878,7 @@ class AppController(QObject):
                 return
             self.exit_compare()
             self.reset_all_peeks()
+            self._end_flat_scan()
             self._clear_test_strip()
             axes = {f: bool(getattr(process, f)) for f in _AVERAGE_FIELDS}
             if not any(axes.values()):
@@ -7390,6 +7724,7 @@ class AppController(QObject):
         """Start a scan. The UI connects to scan signals for state updates."""
         self.scan_worker.prepare_scan()
         self._scan_as_roll = req.as_roll
+        self._scan_roll_name = req.roll_name
         self.scan_started.emit()
         self.scan_requested.emit(req)
 
@@ -7397,6 +7732,7 @@ class AppController(QObject):
         """Start a frame-range batch scan over a roll/strip feeder."""
         self.scan_worker.prepare_scan()
         self._scan_as_roll = req.as_roll
+        self._scan_roll_name = req.roll_name
         self._batch_frame_selected = False
         self.scan_started.emit()
         self.scan_batch_requested.emit(req)
@@ -7425,19 +7761,31 @@ class AppController(QObject):
         """Ask on the worker thread whether film is loaded (result via scan_media_polled)."""
         self.scan_media_poll_requested.emit(device_id)
 
+    def poll_scanner_button(self, device_id: str) -> None:
+        """Ask on the worker thread whether a scanner button is held (result via scan_button_polled)."""
+        self.scan_button_poll_requested.emit(device_id)
+
     def cancel_scan(self) -> None:
         self.scan_worker.cancel()
 
     def _on_scan_finished(self, path: str) -> None:
         """Auto-add scanned file to NegPy file list and select it."""
         self.scan_finished.emit(path)
+        self._record_scan_facts(path, None)
         self._discover_scanned([path], path, self._scan_as_roll)
 
     def _on_scan_frame_done(self, frame: int, path: str) -> None:
         """Only a batch's first frame takes the selection."""
         self.scan_frame_done.emit(frame, path)
+        self._record_scan_facts(path, frame)
         self._discover_scanned([path], path, self._scan_as_roll, select=not self._batch_frame_selected)
         self._batch_frame_selected = True
+
+    def _record_scan_facts(self, path: str, frame: Optional[int]) -> None:
+        """Record what a scanned file's name does not carry. A Scan as Roll frame takes the Library
+        roll's name at export, so it records no roll name, and a rename still reaches it."""
+        roll = "" if self._scan_as_roll else self._scan_roll_name
+        record_capture_facts(self.session.repo, path, roll, frame)
 
     def _on_scan_batch_finished(self, paths: list) -> None:
         self.scan_batch_finished.emit(paths)
@@ -7505,6 +7853,7 @@ class AppController(QObject):
             "stitch_sizes": payload["sizes"],
             "stitch_triplets": triplets,
             "stitch_align": bool(files[0].get("align", True)),
+            "stitch_k1": float(payload.get("k1", 0.0)),
             # Same inheritance as a merge: a composite's fresh hash would otherwise take
             # the stale sticky mode rather than the parts' own.
             "process_mode": self._composite_process_mode(files),
@@ -8540,6 +8889,7 @@ class AppController(QObject):
         setattr(self.state, name, value)
         self.session.save_icc_prefs()
         self.request_render()
+        self.repaint_display()
 
     def save_proof_condition(self, name: str) -> None:
         """Store the current proof settings under `name`, replacing a condition of the
@@ -8582,6 +8932,7 @@ class AppController(QObject):
         self.session.save_icc_prefs()
         self.config_updated.emit()
         self.request_render()
+        self.repaint_display()
 
     def apply_proof_condition(self, name: str) -> None:
         """Load a saved preset. The gamut warning is deliberately not part of one: it is
@@ -8599,6 +8950,7 @@ class AppController(QObject):
         self.session.save_icc_prefs()
         self.config_updated.emit()
         self.request_render()
+        self.repaint_display()
 
     def gray_proof_profile(self) -> str:
         """While a color frame previews through a gray profile: the proof profile's file name, or the
@@ -8625,6 +8977,18 @@ class AppController(QObject):
         self.session.save_icc_prefs()
         self.config_updated.emit()
         self.request_render()
+        self.repaint_display()
+
+    def repaint_display(self) -> None:
+        """Repaint the frame on screen through the current display transform, before the render
+        that follows lands. Skipped while the shared GPU output texture holds another render, and
+        after a turn or flip, when base_positive is still the frame from before it."""
+        if self.state.last_metrics.get("display_orient") is not None:
+            return
+        shown = self.state.canvas_value("base_positive")
+        if isinstance(shown, GPUTexture) and self._shown_pool_stamp != self._pool_overwrites:
+            return
+        self.display_transform_changed.emit()
 
     def _apply_monitor_profile(self) -> None:
         """Resolve the effective display profile (override else detected), push it to
@@ -8637,6 +9001,7 @@ class AppController(QObject):
         if self.canvas is not None:
             self.canvas.set_monitor_profile(effective)
         self.request_render()
+        self.repaint_display()
         self.monitor_profile_changed.emit()
 
     def set_monitor_detected(self, detected_bytes: Optional[bytes]) -> None:
@@ -8687,26 +9052,30 @@ class AppController(QObject):
             self.load_file(self.state.current_file_path, preserve_zoom=True)
             return
 
-        # A plain render paints the edit over the flat peek, so it ends the peek. The scan
-        # peeks repaint over a render, so only an edit since they opened ends them.
-        if config_override is None and not keep_overlays:
-            if self.state.flat_peek:
-                self.state.flat_peek = False
-                self.flat_peek_changed.emit(False)
-            if self.state.average_peek:
-                if self._average_peek_hash != self.state.current_file_hash:
-                    self._carry_average_peek()
-                    return
-                self.state.average_peek = False
-                self.average_peek_changed.emit(False)
-            if (self.state.negative_peek or self.state.embedded_peek) and not self._peek_shows(self.state.config):
-                self.reset_all_peeks()
+        # The scan peeks repaint over a render, so only an edit since they opened ends them.
+        plain = config_override is None
+        ends_overlays = plain and not keep_overlays
+        if ends_overlays and self.state.average_peek:
+            if self._average_peek_hash != self.state.current_file_hash:
+                self._carry_average_peek()
+                return
+            self.state.average_peek = False
+            self.average_peek_changed.emit(False)
+        if ends_overlays and (self.state.negative_peek or self.state.embedded_peek) and not self._peek_shows(self.state.config):
+            self.reset_all_peeks()
 
-            # The strip's patches were printed from the config as it stood, so once the edit
-            # moves they prove something else. Drop them, which also cancels a strip still
-            # building. Zone pins die the same way.
+        # The strip's patches were printed from the config as it stood, so once the edit
+        # moves they prove something else. Drop them, which also cancels a strip still
+        # building. Zone pins die the same way.
+        if ends_overlays:
             self._clear_test_strip()
             self._drop_zone_pins()
+
+        # Flat Scan follows the edit. From here on an override is tested as config_override,
+        # never as plain: a flat render filed under the print's memo key repaints as the print.
+        flat_scan = plain and not ephemeral and self.state.flat_peek
+        if flat_scan:
+            config_override = flat_master_config(self.state.config)
 
         if self.state.preview_raw is None:
             return
@@ -8743,8 +9112,15 @@ class AppController(QObject):
             self._expected_render_key = memo_key
         compare_key = self._render_memo_key(config_override) if compare_capture and config_override is not None else ""
 
+        if compare_capture:
+            # Its output lands in the shared texture but never on screen.
+            self._pool_overwrites += 1
         dip = self.active_diptych()
+        halves = dip[1] if dip is not None else None
+        if halves is not None and flat_scan:
+            halves = tuple(flat_master_config(half) for half in halves)
         cam_xyz, camera_wb = self._effective_cam_xyz()
+        interactive_scopes = self._interactive_scopes() if interactive and config_override is None and not ephemeral else None
         task = RenderTask(
             buffer=preview_raw,
             config=config_override if config_override is not None else self.state.config,
@@ -8773,17 +9149,20 @@ class AppController(QObject):
             ),
             cam_xyz=cam_xyz,
             camera_wb=camera_wb,
-            diptych=dip[1] if dip is not None else None,
+            diptych=halves,
             split_x=dip[0]["split_x"] if dip is not None else 0.5,
             gutter_thickness=dip[0]["gutter_thickness"] if dip is not None else 0.0,
             split_axis=str(dip[0].get("split_axis") or "x") if dip is not None else "x",
             gain_slices=self._preview_gain_slices(dip),
             source_orientation=self.state.preview_orientation,
             film_base=self.film_base(),
+            pool_stamp=self._pool_overwrites,
+            interactive_scopes=interactive_scopes,
+            turn_gen=self._geometry_turn_gen,
         )
 
         self._cancel_neighbor_prefetch()
-        if config_override is None and not ephemeral:
+        if plain and not ephemeral:
             self._dispatched_render_state = self._render_state()
 
         if self._is_rendering:
@@ -8822,7 +9201,39 @@ class AppController(QObject):
                 self._last_render_identity = None
                 self._gpu_pool_dirty = True
         self._is_rendering = True
+        self._emit_render(task)
+
+    def _emit_render(self, task: RenderTask) -> None:
+        """Start *task*. The texture on screen is read here, at dispatch, because a queued task
+        starts only after the frame before it is shown or dropped."""
+        with self.state.metrics_lock:
+            shown = self.state.last_metrics.get("base_positive")
+        shown = shown if isinstance(shown, GPUTexture) else None
+        if shown is not task.displayed_output:
+            task = replace(task, displayed_output=shown)
         self.render_requested.emit(task)
+
+    def _interactive_scopes(self) -> frozenset[str]:
+        """The scope passes a drag frame runs: those of the Analysis tab in front. The joint color
+        histogram joins them while the gamut read-out has an output profile."""
+        scopes = _VIEW_SCOPES.get(self.state.active_analysis_view, _HIST_ONLY)
+        proof = self.proof_profiles()
+        if proof is not None and proof.output_icc:
+            scopes = scopes | {"color_hist"}
+        return scopes
+
+    def refresh_analysis_scopes(self) -> None:
+        """Render again when the Analysis tab now in front needs a scope pass the last drag frame
+        skipped. A gesture that ends without a commit leaves no full render behind it."""
+        with self.state.metrics_lock:
+            ran = self.state.last_metrics.get("scope_subset")
+        if ran is None or self._interactive_scopes() <= ran:
+            return
+        st = self.state
+        # A plain render ends these peeks, and they show no scopes of the print.
+        if st.flat_peek or st.average_peek or st.negative_peek or st.embedded_peek or st.flatfield_peek:
+            return
+        self.request_render()
 
     def _baseline_compare_config(self) -> WorkspaceConfig:
         reference = self.state.compare_reference
@@ -9084,18 +9495,94 @@ class AppController(QObject):
             if need_baseline:
                 self._request_compare_baseline()
 
+    def _transform_active_thumbnail(self, xform: QTransform) -> None:
+        st = self.state
+        idx = st.selected_file_idx
+        if 0 <= idx < len(st.uploaded_files):
+            key = asset_thumbnail_key(st.uploaded_files[idx])
+            icon = st.thumbnails.get(key)
+            sizes = icon.availableSizes() if icon is not None else []
+            if sizes and icon is not None:
+                st.thumbnails[key] = QIcon(icon.pixmap(sizes[0]).transformed(xform))
+                self.session.asset_model.refresh_thumbnails([key])
+
+    def rotate_active_display(self, direction: int) -> None:
+        """Turn the active frame's displayed pixels, UV grid and filmstrip icon immediately
+        while the authoritative settle render runs in the background."""
+        turns = direction % 4
+        if not turns:
+            return
+        self._geometry_turn_gen += 1
+        self._transform_active_thumbnail(QTransform().rotate(-90 * direction))
+        st = self.state
+        if st.test_strip or st.negative_peek or st.embedded_peek or st.flatfield_peek or st.export_size_view:
+            return
+        st.export_view = None
+        with st.metrics_lock:
+            uv = st.last_metrics.get("uv_grid")
+            if isinstance(uv, np.ndarray) and uv.ndim == 3:
+                st.last_metrics["uv_grid"] = np.ascontiguousarray(np.rot90(uv, k=turns))
+            st.last_metrics.pop("normalized_log", None)
+            cur_turns, fh = st.last_metrics.get("display_orient", (int(st.last_metrics.get("display_turns", 0)) % 4, False))
+            new_turns = (cur_turns - turns) % 4 if fh else (cur_turns + turns) % 4
+            # Kept at (0, False) too, until a render lands: one in flight may have written a turn
+            # into the shared output texture.
+            st.last_metrics["display_orient"] = (new_turns, fh)
+            st.last_metrics["display_turns"] = new_turns
+        before = getattr(st, "compare_before", None)
+        if isinstance(before, np.ndarray) and before.ndim >= 2:
+            rect = getattr(st, "compare_before_rect", None)
+            if rect is not None:
+                x, y, rw, rh = rect
+                w, h = before.shape[1], before.shape[0]
+                for _ in range(turns):
+                    x, y, rw, rh, w, h = y, w - (x + rw), rh, rw, h, w
+                st.compare_before_rect = (x, y, rw, rh)
+            st.compare_before = np.ascontiguousarray(np.rot90(before, k=turns))
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None:
+            canvas.rotate_display(direction)
+
+    def flip_active_display(self, horizontal: bool) -> None:
+        """Mirror the active frame's displayed pixels, UV grid and filmstrip icon immediately
+        while the authoritative settle render runs in the background."""
+        self._geometry_turn_gen += 1
+        self._transform_active_thumbnail(QTransform().scale(-1.0, 1.0) if horizontal else QTransform().scale(1.0, -1.0))
+        st = self.state
+        if st.test_strip or st.negative_peek or st.embedded_peek or st.flatfield_peek or st.export_size_view:
+            return
+        st.export_view = None
+        with st.metrics_lock:
+            uv = st.last_metrics.get("uv_grid")
+            if isinstance(uv, np.ndarray) and uv.ndim == 3:
+                st.last_metrics["uv_grid"] = np.ascontiguousarray(np.fliplr(uv) if horizontal else np.flipud(uv))
+            st.last_metrics.pop("normalized_log", None)
+            cur_turns, fh = st.last_metrics.get("display_orient", (int(st.last_metrics.get("display_turns", 0)) % 4, False))
+            new_turns = cur_turns if horizontal else (cur_turns + 2) % 4
+            new_fh = not fh
+            st.last_metrics["display_orient"] = (new_turns, new_fh)
+            st.last_metrics["display_turns"] = new_turns
+        before = getattr(st, "compare_before", None)
+        if isinstance(before, np.ndarray) and before.ndim >= 2:
+            rect = getattr(st, "compare_before_rect", None)
+            if rect is not None:
+                x, y, rw, rh = rect
+                w, h = before.shape[1], before.shape[0]
+                st.compare_before_rect = (w - (x + rw), y, rw, rh) if horizontal else (x, h - (y + rh), rw, rh)
+            st.compare_before = np.ascontiguousarray(np.fliplr(before) if horizontal else np.flipud(before))
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None:
+            canvas.flip_display(horizontal)
+
     def rerender_active_view(self) -> None:
-        """Re-render after a rotate or flip. Keeps the flat peek, which a plain request_render()
-        would exit, and the compare split, whose baseline half re-captures on the key change.
-        A scan peek ends, as on every committed rotation."""
+        """Re-render after a rotate or flip. Keeps the compare split, whose baseline half
+        re-captures on the key change. A scan peek ends, as on every committed rotation."""
         if self.state.negative_peek or self.state.embedded_peek:
             self.reset_all_peeks()
         if self.state.flatfield_peek:
             self._paint_flatfield_peek()
         elif self.state.average_peek:
             self._render_average_peek()
-        elif self.state.flat_peek:
-            self.request_render(readback_metrics=False, config_override=flat_master_config(self.state.config))
         else:
             self.request_render()
 
@@ -9150,6 +9637,12 @@ class AppController(QObject):
         self.session.repo.save_global_setting("bake_on_export", enabled)
         self.bake_on_export_changed.emit(enabled)
 
+    def _end_flat_scan(self) -> None:
+        """End Flat Scan without a render, for a view that is about to take the canvas."""
+        if self.state.flat_peek:
+            self.state.flat_peek = False
+            self.flat_peek_changed.emit(False)
+
     def toggle_flat_peek(self, force: Optional[bool] = None) -> None:
         """Preview the flat master render in the canvas without changing the saved edit.
 
@@ -9175,14 +9668,13 @@ class AppController(QObject):
                 self.state.flatfield_peek = False
                 self.flatfield_peek_changed.emit(False)
             self._clear_test_strip()
+            self._clear_pick_better()
+            if self.state.active_tool in PRINT_ONLY_TOOLS:
+                self.set_active_tool(ToolMode.NONE)
 
         self.state.flat_peek = target
         self.flat_peek_changed.emit(target)
-
-        if target:
-            self.request_render(readback_metrics=False, config_override=flat_master_config(self.state.config))
-        else:
-            self.request_render()
+        self.request_render()
 
     def _peek_context(self, source: np.ndarray) -> PipelineContext:
         """A geometry-only context scaled from the buffer the peek crops, as the render scales its own."""
@@ -9319,6 +9811,7 @@ class AppController(QObject):
             "crop_preview_full": crop_preview_full,
             "render_long_edge": int(max(buffer.shape[:2])),
             "splash": splash,
+            "flat_intent": False,
             "proof": False,
             "interactive": False,
             **keys,
@@ -9331,12 +9824,16 @@ class AppController(QObject):
         view = self.state.export_view
         if view is None:
             return
+        key = view.get("key")
+        params = key[2] if isinstance(key, tuple) and len(key) > 2 else None
+        flat_intent = getattr(getattr(params, "exposure", None), "render_intent", None) == RenderIntent.FLAT
         self._store_peek_frame(
             view["buffer"],
             splash=False,
             crop_preview_full=False,
             content_rect=view["content_rect"],
             render_long_edge=max(self.state.original_res or (0, 0)),
+            flat_intent=flat_intent,
             proof=True,
             export_view=True,
         )
@@ -9353,6 +9850,7 @@ class AppController(QObject):
         if target:
             self.exit_compare()
             self.reset_all_peeks()
+            self._end_flat_scan()
             self._clear_test_strip()
         self.state.export_size_view = target
         self.export_size_view_changed.emit(target)
@@ -9604,7 +10102,10 @@ class AppController(QObject):
         elif self.session.repo.load_file_settings(f["hash"]) is not None:
             params = self.session.config_for_asset(f)
         else:
-            params = self.state.config
+            # The roll and frame number belong to the frame, never to the open one.
+            own = self.session.config_for_asset(f).metadata
+            meta = replace(self.state.config.metadata, capture_roll=own.capture_roll, capture_frame=own.capture_frame)
+            params = replace(self.state.config, metadata=meta)
         params = self._with_sibling_crosstalk(params, f)
         return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(params, f), f), f)
 
@@ -9632,6 +10133,9 @@ class AppController(QObject):
                 )
         return params
 
+    def _export_roll_name(self, file_info: dict) -> str:
+        return rolls.export_roll_name(self.session.repo, self.state.active_roll_id, file_info.get("path") or "")
+
     def _tasks_for_file(
         self,
         file_info: dict,
@@ -9644,6 +10148,7 @@ class AppController(QObject):
         file_info, diptych = self._diptych_task(file_info)
         if diptych is not None:
             bounds_override = None  # the active frame's bounds belong to a half, not to the pair
+        library_roll = self._export_roll_name(file_info)
         tasks = []
         for preset in presets:
             task_params, export_settings = resolve_preset_export(preset, params)
@@ -9659,6 +10164,7 @@ class AppController(QObject):
                     metadata_config=metadata_config,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    library_roll=library_roll,
                 )
             )
         return tasks
@@ -9812,6 +10318,7 @@ class AppController(QObject):
                 delivery,
                 metadata=params.metadata,
                 composite="HDR" if frames else "",
+                library_roll=self._export_roll_name(f),
             )
             # `_linear` always, on top of whatever the template rendered: without it a dump
             # written next to its source under the default pattern overwrites that source.
@@ -9914,6 +10421,7 @@ class AppController(QObject):
                     metadata_config=self.state.config.metadata,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    library_roll=self._export_roll_name(file_info),
                 )
             ]
         )
@@ -9993,6 +10501,7 @@ class AppController(QObject):
                     metadata_config=metadata_config,
                     working_color_space=self.state.workspace_color_space,
                     diptych=diptych,
+                    library_roll=self._export_roll_name(file_info),
                 )
             )
 
@@ -10590,8 +11099,12 @@ class AppController(QObject):
         """Reject pixels and measurements for a different file or superseded edit."""
         src = metrics.get("source_hash")
         key = metrics.get("memo_key")
-        return (src is not None and src != (self.state.current_file_hash or "preview")) or bool(
-            key and self._expected_render_key and key != self._expected_render_key
+        turn_gen = metrics.get("turn_gen")
+        expected_turn = getattr(self, "_geometry_turn_gen", 0)
+        return (
+            (src is not None and src != (self.state.current_file_hash or "preview"))
+            or (isinstance(turn_gen, int) and isinstance(expected_turn, int) and turn_gen != expected_turn)
+            or bool(key and self._expected_render_key and key != self._expected_render_key)
         )
 
     def _on_render_finished(self, _result: Any, metrics: Dict[str, Any]) -> None:
@@ -10600,6 +11113,7 @@ class AppController(QObject):
 
         # The queue still drains — only the frame this render produced is unusable.
         if self._renders_another_frame(metrics):
+            self._shown_pool_stamp = None
             if metrics.get("compare"):
                 self._in_flight_compare_key = ""
                 if isinstance(metrics.get("base_positive"), GPUTexture) or metrics.get("gpu_fallback"):
@@ -10612,6 +11126,7 @@ class AppController(QObject):
         # The baseline half of the split is stashed, never displayed: it must not reach
         # last_metrics, the memo, the thumbnail or the canvas.
         if metrics.get("compare"):
+            self._shown_pool_stamp = None
             in_flight_key = getattr(self, "_in_flight_compare_key", "")
             self._in_flight_compare_key = ""
             compare_key = in_flight_key if isinstance(in_flight_key, str) and in_flight_key else (metrics.get("compare_key") or "")
@@ -10652,8 +11167,7 @@ class AppController(QObject):
             if self._pending_render_task is not None:
                 self._dispatch_pending_render()
             elif not self._is_rendering:
-                # The engine pool hands every render the same output texture, so this one
-                # has just overwritten the edit the canvas is sampling. Print it again.
+                # The baseline can land in the texture that holds the edit. Print the edit again.
                 unchanged = bool(self._render_state_unchanged())
                 if self.state.average_peek and unchanged:
                     self._render_average_peek()
@@ -10684,9 +11198,12 @@ class AppController(QObject):
         )
 
         with self.state.metrics_lock:
+            self.state.last_metrics.pop("display_turns", None)
+            self.state.last_metrics.pop("display_orient", None)
             self.state.last_metrics.update(metrics)
             _stamp_render_serial(self.state.last_metrics, metrics)
             self.state.last_metrics["splash"] = False
+        self._shown_pool_stamp = metrics.get("pool_stamp")
 
         self._freeze_resolved_auto_crop(metrics)
         self._freeze_resolved_meter(metrics)
@@ -11006,6 +11523,9 @@ class AppController(QObject):
         self._foreground_preview_generation = None
         self._neighbor_prefetch_generation = None
         self._neighbor_prefetch_queue.clear()
+        wave_tasks = getattr(self, "_prefetch_wave_tasks", None)
+        if isinstance(wave_tasks, list):
+            wave_tasks.clear()
         logger.error(f"Preview load failure: {message}")
         self.set_status(tr("Failed to load file: {message}", message=message), 5000, kind="error")
         self.load_failed.emit()
@@ -11179,6 +11699,7 @@ class AppController(QObject):
         if self._cleaned_up:
             return
         self._cleaned_up = True
+        self._flush_brush_size()
         self._render_debounce.stop()
         self._cursor_readout_timer.stop()
         self._export_view_timer.stop()
@@ -11226,6 +11747,7 @@ class AppController(QObject):
         if self.prefetch_load_thread.isRunning():
             self.prefetch_load_thread.quit()
             self.prefetch_load_thread.wait()
+        self.prefetch_load_worker.shutdown()
         self.scan_worker.cancel()
         if self.scan_thread.isRunning():
             self.scan_thread.quit()
