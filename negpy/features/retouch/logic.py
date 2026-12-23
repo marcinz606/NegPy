@@ -1,5 +1,6 @@
 import hashlib
 import math
+from collections.abc import Iterable
 from typing import List, Optional, Tuple
 
 import negpy_core
@@ -686,6 +687,36 @@ def _erode_resize_bounded(plane: np.ndarray, dims: Tuple[int, int], kernel: np.n
     return output
 
 
+def _pool_size(long_edge: int, target_long_edge: int) -> int:
+    return max(1, int(round(long_edge / target_long_edge)) | 1)
+
+
+def preview_planes(rgb: np.ndarray, dims: Tuple[int, int]) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """``(resize_area(x, dims), downsample_ir(x, dims=dims))`` of ``x = uint16_to_float32(rgb)``,
+    the same arrays, without making ``x``. None for another kind of image or where an axis grows:
+    the caller then takes those steps."""
+    if rgb.dtype != np.uint16 or rgb.ndim != 3 or rgb.shape[2] != 3:
+        return None
+    return preview_planes_of_rows([np.ascontiguousarray(rgb)], rgb.shape[:2], dims)
+
+
+def preview_planes_of_rows(
+    blocks: Iterable[np.ndarray], shape: Tuple[int, int], dims: Tuple[int, int]
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """``preview_planes`` of an image of ``shape`` from its rows: float32 blocks without NaN, in
+    order, or one whole uint16 image. Nothing is read from ``blocks`` when the result is None."""
+    h, w = shape
+    if not (0 < dims[0] <= w and 0 < dims[1] <= h):
+        return None
+    k = _pool_size(max(h, w), max(dims))
+    by_blocks = k > 1 and h * w * 3 * 4 > _IR_DOWNSAMPLE_WORK_BYTES  # downsample_ir's float32 test
+    planes = negpy_core.PreviewPlanes((w, h), dims, k, by_blocks)
+    for block in blocks:
+        planes.add(block)
+    area, low = planes.finish()
+    return area, low
+
+
 def downsample_ir(plane: np.ndarray, target_long_edge: int, dims: Optional[Tuple[int, int]] = None) -> np.ndarray:
     """Min-preserving IR downsample to ``target_long_edge`` (no-op if already smaller).
     ``dims`` (w, h) overrides the computed target for callers that must land on an
@@ -712,7 +743,7 @@ def downsample_ir(plane: np.ndarray, target_long_edge: int, dims: Optional[Tuple
     if plane.ndim == 3 and plane.shape[2] == 1:
         plane = plane[:, :, 0]
     # Erode by the resample footprint: a 1.25x downsample must not fatten by a 4.5x kernel.
-    k = max(1, int(round(long_edge / max(dims))) | 1)
+    k = _pool_size(long_edge, max(dims))
     if k > 1:
         kernel = negpy_core.ellipse_kernel((k, k))
         if plane.nbytes > _IR_DOWNSAMPLE_WORK_BYTES:
@@ -1050,7 +1081,7 @@ def apply_hair_inpaint(
     )
     # Navier-Stokes propagates a smooth field, so the fill lands grainless. See
     # apply_score_repair, which fills the same kind of hole by a different route.
-    negpy_core.add_clean_grain(out, np.ascontiguousarray(src, dtype=np.float32), m == 0, max(1.0, factor))
+    negpy_core.add_clean_grain(out, src, m == 0, max(1.0, factor))
     return out
 
 

@@ -18,6 +18,7 @@ from negpy.infrastructure.loaders.helpers import (
     is_scanned_dng,
     read_orientation,
 )
+from negpy.infrastructure.loaders.arq import ArqRaw, is_arq
 from negpy.infrastructure.loaders.ir_planes import find_ir_plane
 from negpy.infrastructure.loaders.lens_metadata import bind_decode, read_lens_metadata
 from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
@@ -612,6 +613,8 @@ class RawpyLoader(IImageLoader):
                 return wrapper, metadata
         else:
             raw = rawpy.imread(file_path)
+            if is_arq(file_path):
+                raw = ArqRaw(raw)
             if should_cancel is not None and should_cancel():
                 raw.close()
                 raise InterruptedError("preview load cancelled")

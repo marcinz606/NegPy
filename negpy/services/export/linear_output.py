@@ -37,6 +37,7 @@ from negpy.features.stitch.logic import stitch_composite
 from negpy.features.stitch.models import StitchConfig, stitch_has_triplets
 from negpy.infrastructure.loaders.ahd import postprocess_f32
 from negpy.infrastructure.loaders.constants import SUPPORTED_JPEG_EXTENSIONS, SUPPORTED_RAW_EXTENSIONS, SUPPORTED_TIFF_EXTENSIONS
+from negpy.infrastructure.loaders.arq import ArqRaw, is_arq
 from negpy.infrastructure.loaders.lens_metadata import bind_decode, read_lens_metadata
 from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, read_orientation, resolve_demosaic
 from negpy.infrastructure.loaders.pakon_loader import PakonLoader
@@ -649,7 +650,9 @@ def _decode_camera_raw_buffer(file_path: str, demosaic: str = DemosaicMode.AUTO)
 
     Returns (f32, camera_wb, source_meta, lens); `lens` is bound to this decode's visible area.
     """
-    raw = rawpy.imread(file_path)
+    raw: Any = rawpy.imread(file_path)
+    if is_arq(file_path):
+        raw = ArqRaw(raw)
     wb = _CameraWB(
         as_shot=tuple(raw.camera_whitebalance),  # type: ignore[arg-type]
         daylight=tuple(raw.daylight_whitebalance),  # type: ignore[arg-type]

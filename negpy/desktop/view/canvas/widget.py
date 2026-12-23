@@ -51,6 +51,7 @@ _TOOL_CURSORS: dict[ToolMode, Qt.CursorShape] = {
     ToolMode.CROP_MANUAL: Qt.CursorShape.CrossCursor,
     ToolMode.DUST_PICK: Qt.CursorShape.BlankCursor,
     ToolMode.CLONE: Qt.CursorShape.BlankCursor,
+    ToolMode.SCRATCH_LINE: Qt.CursorShape.CrossCursor,
     ToolMode.LOCAL_DRAW: Qt.CursorShape.CrossCursor,
     ToolMode.LOCAL_OVAL: Qt.CursorShape.CrossCursor,
     ToolMode.LOCAL_GRADIENT: Qt.CursorShape.CrossCursor,
@@ -166,6 +167,7 @@ class ImageCanvas(QWidget):
         self._space_pan_held = False
         self._bg_color = QColor(THEME.canvas_bg_black)
         self._last_buffer: Any = None
+        self._bitmap_photo: Optional[str] = None  # content hash of the frame last given to the GPU canvas
 
         self.root_layout = QStackedLayout(self)
         self.root_layout.setStackingMode(QStackedLayout.StackingMode.StackAll)
@@ -731,9 +733,15 @@ class ImageCanvas(QWidget):
         """
         self._last_buffer = buffer
         if self.state.gpu_enabled and not self.state.gpu_viewport_failed and isinstance(buffer, GPUTexture):
+            # A shown canvas paints its last bitmap first, which must not be another photo's.
+            photo = self.state.current_file_hash
+            stale_bitmap = self.gpu_widget.isHidden() and photo != self._bitmap_photo
+            self._bitmap_photo = photo
             self.gpu_widget.show()
             self.gpu_widget.set_display_transform(color_space, monitor_icc_bytes, proof)
             self.gpu_widget.update_texture(buffer)
+            if stale_bitmap:
+                self.gpu_widget._draw_now()
             self.overlay.update_buffer(
                 None,
                 color_space,
@@ -748,6 +756,7 @@ class ImageCanvas(QWidget):
             self.overlay.update()
         else:
             self.gpu_widget.hide()
+            self.gpu_widget.drop_texture()
             # Only the CPU overlay needs host pixels; the GPU branch above never does.
             if isinstance(buffer, GPUTexture):
                 try:
@@ -783,7 +792,7 @@ class ImageCanvas(QWidget):
 
         # While a heal tool is live the menu serves that tool: the general settings menu would
         # be noise mid-retouch.
-        if self.state.active_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK):
+        if self.state.active_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.SCRATCH_LINE):
             self._exec_retouch_menu(pos, global_pos)
             return
         if self.state.active_tool == ToolMode.CLONE:
@@ -878,9 +887,12 @@ class ImageCanvas(QWidget):
             act_delete = menu.addAction(tr("Delete This Clone"))
             act_delete.triggered.connect(lambda _=False, i=hit[1]: controller.delete_clone(i))
             menu.addSeparator()
-        act_undo = menu.addAction(label_with_shortcut(tr("Undo Last Clone"), "undo"))
+        act_undo = menu.addAction(tr("Undo Last Clone"))
         act_undo.triggered.connect(controller.undo_last_clone)
         act_undo.setEnabled(count > 0)
+        act_redo = menu.addAction(label_with_shortcut(tr("Redo"), "redo"))
+        act_redo.triggered.connect(controller.session.redo)
+        act_redo.setEnabled(self.state.undo_index < self.state.max_history_index)
         act_clear = menu.addAction(tr("Clear All Clones…"))
         act_clear.triggered.connect(controller.clear_clones)
         act_clear.setEnabled(count > 0)
@@ -891,7 +903,7 @@ class ImageCanvas(QWidget):
         controller = self._controller
         assert controller is not None
         conf = self.state.config.retouch
-        num_heals = len(conf.manual_dust_spots) + len(conf.manual_heal_strokes)
+        num_heals = len(conf.manual_dust_spots) + len(conf.manual_heal_strokes) + len(conf.scratch_lines)
 
         menu = QMenu(self)
 
@@ -914,9 +926,12 @@ class ImageCanvas(QWidget):
             menu.addSeparator()
 
         self._add_exclude_action(menu, pos)
-        act_undo = menu.addAction(label_with_shortcut(tr("Undo Last Heal"), "undo"))
+        act_undo = menu.addAction(tr("Undo Last Heal"))
         act_undo.triggered.connect(controller.undo_last_retouch)
         act_undo.setEnabled(num_heals > 0)
+        act_redo = menu.addAction(label_with_shortcut(tr("Redo"), "redo"))
+        act_redo.triggered.connect(controller.session.redo)
+        act_redo.setEnabled(self.state.undo_index < self.state.max_history_index)
         act_clear = menu.addAction(tr("Clear All Heals…"))
         act_clear.triggered.connect(controller.clear_retouch)
         act_clear.setEnabled(num_heals > 0)
