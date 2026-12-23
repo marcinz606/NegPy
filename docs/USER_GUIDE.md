@@ -759,6 +759,9 @@ On the **File** tab, beside **Output Intent**. A contact sheet shows the whole r
 *   **Order**: by file name, by date, by roll and frame number, or by scene with a new strip or row for each scene.
 *   **Print**: **As Edited**, or **Straight Proof**: the whole roll at one exposure and normal contrast, so you see which negatives are thin or dense.
 *   **Pick Frames**: click a frame to leave it out or put it back. Rejects start out.
+*   **Mark Frames**: click a frame to add a yellow **Box** or **Circle** or a red **Cross**, as with a grease pencil. Click again to remove it. The photo and its Keep and Reject marks do not change. The × clears all marks.
+*   **Frame Crop**: double-click a frame to see it large, then drag the rectangle to set the crop lines. **Preview Crop** shows only the cropped picture. The photo itself is not cropped.
+*   **Pencil Marks**: off prints a clean sheet and keeps the marks.
 *   **Edge Print**: the film maker's markings along the edges, such as the film name, frame numbers and the colored lines a stock prints by its perforations.
 *   **Roll Label**: the roll name, film, camera and date above the strips. Type your own text in **Label text** to print it instead.
 *   **White Paper**: prints on white, which saves ink on a home printer.

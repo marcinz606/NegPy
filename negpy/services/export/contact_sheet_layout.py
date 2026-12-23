@@ -344,6 +344,7 @@ class ContactSheetSettings:
     order: str = "name"  # one of SHEET_ORDERS
     white_paper: bool = False
     film_edges: bool = True  # off prints the frames upright in rows, as the Light Table shows them
+    pencil_marks: bool = True  # off prints a clean sheet; the marks stay stored
 
     @classmethod
     def from_dict(cls, data: Optional[Mapping[str, Any]]) -> "ContactSheetSettings":
@@ -371,6 +372,7 @@ class ContactSheetSettings:
             order=data.get("order") if data.get("order") in SHEET_ORDERS else default.order,
             white_paper=flag("white_paper", default.white_paper),
             film_edges=flag("film_edges", default.film_edges),
+            pencil_marks=flag("pencil_marks", default.pencil_marks),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -383,4 +385,5 @@ class ContactSheetSettings:
             "order": self.order,
             "white_paper": self.white_paper,
             "film_edges": self.film_edges,
+            "pencil_marks": self.pencil_marks,
         }

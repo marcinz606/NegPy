@@ -51,3 +51,26 @@ def test_render_emits_one_tile_per_frame_and_stops_when_cancelled():
     worker.cancel(9)
     worker.render(ContactSheetPreviewTask(9, frames))
     assert tiles == []
+
+
+def test_a_frame_opened_large_goes_ahead_of_the_rest_of_the_roll():
+    worker = ContactSheetPreviewWorker()
+    worker._processor = MagicMock()
+    frames = tuple(SheetFrame({"path": f"/s/{i}.tif", "name": str(i), "hash": str(i)}, WorkspaceConfig()) for i in range(3))
+    worker._processor.render_display_array.return_value = np.zeros((20, 30, 3), np.uint8)
+    tiles = []
+
+    def ready(generation, index, _tile):
+        if not tiles:
+            worker.add_urgent(ContactSheetPreviewTask(9, (frames[2],), long_px=1600))
+        tiles.append((generation, index))
+
+    worker.tile_ready.connect(ready)
+    worker.render(ContactSheetPreviewTask(8, frames))
+    assert tiles == [(8, 0), (9, 0), (8, 1), (8, 2)]
+    assert [c.kwargs["target_long_px"] for c in worker._processor.render_display_array.call_args_list] == [320, 1600, 320, 320]
+
+    worker.add_urgent(ContactSheetPreviewTask(10, (frames[0],)))
+    worker.cancel(10)
+    worker.drain_urgent()
+    assert len(tiles) == 4

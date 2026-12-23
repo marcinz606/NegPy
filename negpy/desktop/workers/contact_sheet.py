@@ -1,10 +1,12 @@
 """Contact Sheet background work. Its own CPU-only ImageProcessor never contends with the live render's GPU pool."""
 
 import threading
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Optional
 
+import numpy as np
 from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
 
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
@@ -14,6 +16,8 @@ from negpy.services.rendering.image_processor import ImageProcessor
 # Header reads are I/O-bound; a few in flight leave the CPU to the app.
 _FACT_WORKERS = 4
 PREVIEW_TILE_PX = 320
+# One frame opened large.
+LARGE_TILE_PX = 1600
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,7 @@ class ContactSheetPreviewWorker(QObject):
         self._processor: Optional[ImageProcessor] = None
         self._lock = threading.Lock()
         self._cancelled: set[int] = set()
+        self._urgent: deque[ContactSheetPreviewTask] = deque()
 
     def cancel(self, generation: int) -> None:
         """Thread-safe: called from the GUI thread while a generation runs here."""
@@ -77,32 +82,58 @@ class ContactSheetPreviewWorker(QObject):
             return
         self.prepared.emit(generation, facts)
 
+    def _tile(self, task: ContactSheetPreviewTask, frame: SheetFrame, keep_source: bool = False) -> Optional[np.ndarray]:
+        if self._processor is None:
+            self._processor = ImageProcessor(use_gpu=False)
+        info = frame.asset
+        return self._processor.render_display_array(
+            info["path"],
+            tile_params(frame.config),
+            info["hash"],
+            target_long_px=task.long_px,
+            prefer_gpu=False,
+            working_color_space=task.working_color_space,
+            fast_decode=True,
+            half=int(info.get("half") or 0),
+            split_x=float(info.get("split_x") or 0.5),
+            crop_rect=tuple(info["crop_rect"]) if info.get("crop_rect") else None,
+            gutter_thickness=float(info.get("gutter_thickness") or 0.0),
+            keep_source=keep_source,
+        )
+
+    def add_urgent(self, task: ContactSheetPreviewTask) -> None:
+        """Thread-safe: a running roll renders *task* before its next frame."""
+        self._urgent.append(task)
+
+    def _render_urgent(self) -> bool:
+        ran = False
+        while self._urgent:
+            task = self._urgent.popleft()
+            generation = int(task.generation)
+            for index, frame in enumerate(task.frames):
+                if self._is_cancelled(generation):
+                    break
+                self.tile_ready.emit(generation, index, self._tile(task, frame))
+                ran = True
+            self._forget(generation)
+        return ran
+
+    @pyqtSlot()
+    def drain_urgent(self) -> None:
+        if self._render_urgent() and self._processor is not None:
+            self._processor.cleanup()
+
     @pyqtSlot(object)
     def render(self, task: ContactSheetPreviewTask) -> None:
         generation = int(task.generation)
-        if self._processor is None:
-            self._processor = ImageProcessor(use_gpu=False)
         try:
             frames = task.frames
             for index, frame in enumerate(frames):
                 if self._is_cancelled(generation):
                     return
-                info = frame.asset
+                self._render_urgent()
                 next_path = frames[index + 1].asset.get("path") if index + 1 < len(frames) else None
-                tile = self._processor.render_display_array(
-                    info["path"],
-                    tile_params(frame.config),
-                    info["hash"],
-                    target_long_px=task.long_px,
-                    prefer_gpu=False,
-                    working_color_space=task.working_color_space,
-                    fast_decode=True,
-                    half=int(info.get("half") or 0),
-                    split_x=float(info.get("split_x") or 0.5),
-                    crop_rect=tuple(info["crop_rect"]) if info.get("crop_rect") else None,
-                    gutter_thickness=float(info.get("gutter_thickness") or 0.0),
-                    keep_source=next_path == info.get("path"),
-                )
+                tile = self._tile(task, frame, keep_source=next_path == frame.asset.get("path"))
                 self.tile_ready.emit(generation, index, tile)
             if not self._is_cancelled(generation):
                 self.finished.emit(generation)
@@ -119,6 +150,7 @@ class ContactSheetPreview(QObject):
     tile_ready = pyqtSignal(int, int, object)
     _prepare_requested = pyqtSignal(object)
     _render_requested = pyqtSignal(object)
+    _urgent_added = pyqtSignal()
 
     def __init__(self, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
@@ -128,6 +160,7 @@ class ContactSheetPreview(QObject):
         self._worker.moveToThread(self._thread)
         self._prepare_requested.connect(self._worker.prepare)
         self._render_requested.connect(self._worker.render)
+        self._urgent_added.connect(self._worker.drain_urgent)
         self._worker.prepared.connect(self.prepared)
         self._worker.tile_ready.connect(self.tile_ready)
         self._generation = 0
@@ -146,6 +179,15 @@ class ContactSheetPreview(QObject):
     def render(self, frames: tuple[SheetFrame, ...], working_color_space: str = WORKING_COLOR_SPACE) -> int:
         generation = self._next_generation()
         self._render_requested.emit(ContactSheetPreviewTask(generation, tuple(frames), working_color_space=working_color_space))
+        return generation
+
+    def render_large(self, frame: SheetFrame, working_color_space: str = WORKING_COLOR_SPACE) -> int:
+        """One frame at LARGE_TILE_PX, ahead of a roll still in progress; its tile arrives as index 0."""
+        generation = self._next_generation()
+        self._worker.add_urgent(
+            ContactSheetPreviewTask(generation, (frame,), long_px=LARGE_TILE_PX, working_color_space=working_color_space)
+        )
+        self._urgent_added.emit()
         return generation
 
     def cancel(self, generation: int) -> None:

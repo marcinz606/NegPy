@@ -10,6 +10,7 @@ from negpy.desktop.session import AppState, DesktopSessionManager
 from negpy.domain.models import WorkspaceConfig
 from negpy.services.export.contact_sheet_layout import ContactSheetSettings
 from negpy.services.film_edge.geometry import SheetFormat
+from negpy.services.export.contact_sheet_marks import SheetMark
 from negpy.services.export.contact_sheet_roll import FrameFacts, SheetLook
 from negpy.services.rendering.preview_manager import PreviewManager
 
@@ -82,6 +83,7 @@ class TestContactSheetRequest(unittest.TestCase):
         dialog.kept_frames.side_effect = lambda: tuple(mock_cls.call_args.args[0])
         dialog.numbers.side_effect = lambda: tuple(range(len(mock_cls.call_args.args[0])))
         dialog.breaks.return_value = ()
+        dialog.marks.return_value = (SheetMark("box"), None)
         dialog.folder.return_value = ""
         mock_cls.return_value = dialog
         return mock_cls
@@ -115,6 +117,7 @@ class TestContactSheetRequest(unittest.TestCase):
         self.assertTrue(all(f.config.geometry.rotation == 0 for f in job.frames))
         self.assertEqual(job.out_dir, "/out")
         self.assertEqual(job.settings.dpi, 600)
+        self.assertEqual(job.marks, (SheetMark("box"), None))
         self.assertEqual(self.controller._active_batch, "contact_sheet")
         saved = [c.args for c in self.session.repo.save_global_setting.call_args_list if c.args[0] == "contact_sheet_settings"]
         self.assertEqual(saved[0][1]["dpi"], 600)

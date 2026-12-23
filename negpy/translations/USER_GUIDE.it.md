@@ -746,7 +746,7 @@ File aggiuntivi accanto alla stampa. Ognuno ha un interruttore a sinistra e un'a
 *   **Densità / gradazione automatica**: **Fissa all'esportazione** fissa la luminosità e il contrasto automatici di ogni fotogramma esportato, così non cambiano in seguito. **Fissa sul rullino** lo fa subito per ogni fotogramma visibile.
 *   **File collaterali di modifica**: **Salva all'esportazione** scrive accanto a ogni sorgente un file `.negpy` con la modifica. **Esporta file collaterali** li scrive per tutti i fotogrammi visibili. Clic destro su un fotogramma → **Carica modifica da file collaterale…** ne rilegge uno.
 
-<!-- panel:contact_sheet src:cc84fd86 -->
+<!-- panel:contact_sheet src:3e8d8ff6 -->
 ### Provino a contatto
 
 Nella scheda **File**, accanto a **Intento di uscita**. Un provino a contatto mostra l'intero rullino come strisce di pellicola su un unico foglio di carta, come fa una stampa a contatto in camera oscura.
@@ -757,6 +757,9 @@ Nella scheda **File**, accanto a **Intento di uscita**. Un provino a contatto mo
 *   **Ordine**: per nome file, per data, per rullino e numero di fotogramma, oppure per scena con una nuova striscia o riga per ogni scena.
 *   **Stampa**: **Come modificato**, oppure **Provino diretto**: l'intero rullino con un'unica esposizione e contrasto normale, così vedi quali negativi sono sottili o densi.
 *   **Scegli fotogrammi**: fai clic su un fotogramma per escluderlo o reinserirlo. Gli scartati partono esclusi.
+*   **Segna**: fai clic su un fotogramma per aggiungere un **Riquadro** o un **Cerchio** giallo o una **Croce** rossa, come con una matita grassa. Fai di nuovo clic per togliere il segno. La foto e la sua scelta tra tenuta e scartata non cambiano. La × cancella tutti i segni.
+*   **Ritaglio del fotogramma**: fai doppio clic su un fotogramma per vederlo in grande, poi trascina il rettangolo per impostare le linee di ritaglio. **Anteprima ritaglio** mostra solo l'immagine ritagliata. La foto in sé non viene ritagliata.
+*   **Segni a matita**: se disattivato, stampa un foglio pulito e conserva i segni.
 *   **Scritte del bordo**: le marcature del produttore lungo i bordi, come il nome della pellicola, i numeri dei fotogrammi e le linee colorate che una pellicola stampa accanto alle perforazioni.
 *   **Etichetta del rullino**: nome del rullino, pellicola, fotocamera e data sopra le strisce. Scrivi il tuo testo in **Testo dell'etichetta** per stamparlo al loro posto.
 *   **Carta bianca**: stampa su bianco, il che fa risparmiare inchiostro su una stampante domestica.

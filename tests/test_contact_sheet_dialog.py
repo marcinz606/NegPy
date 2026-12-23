@@ -4,11 +4,13 @@ import numpy as np
 import pytest
 from PyQt6.QtCore import QEvent, QObject, QPointF, Qt, pyqtSignal
 from PyQt6.QtGui import QKeyEvent, QMouseEvent
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QDialog
 
 from negpy.desktop.view.widgets.contact_sheet_dialog import ContactSheetDialog
+from negpy.desktop.view.widgets.frame_crop_dialog import FrameCropDialog
 from negpy.domain.models import WorkspaceConfig
 from negpy.services.export.contact_sheet_layout import DEFAULT_PAPER, ContactSheetSettings
+from negpy.services.export.contact_sheet_marks import BOX, CIRCLE, CROSS, MARKS_KEY, SheetMark
 from negpy.services.film_edge.geometry import SheetFormat
 from negpy.services.export.contact_sheet_roll import PROOF_GRADE, FrameFacts, SheetFrame, SheetLook, StraightProof, straight_proof_config
 
@@ -19,11 +21,16 @@ class FakeTiles(QObject):
     def __init__(self):
         super().__init__()
         self.requests = []
+        self.large = []
         self.cancelled = []
 
     def render(self, frames):
         self.requests.append(frames)
         return len(self.requests)
+
+    def render_large(self, frame):
+        self.large.append(frame)
+        return 100 + len(self.large)
 
     def cancel(self, generation):
         self.cancelled.append(generation)
@@ -55,6 +62,7 @@ def dialog():
         proof=None,
         scene_proof=None,
         frames=None,
+        repo=None,
     ):
         d = ContactSheetDialog(
             frames if frames is not None else _frames(n, rejected=rejected),
@@ -68,6 +76,7 @@ def dialog():
             lane_busy=lane_busy,
             proof=proof,
             scene_proof=scene_proof,
+            repo=repo,
         )
         d.resize(1000, 700)
         d.canvas.resize(600, 600)
@@ -419,3 +428,175 @@ def test_the_folder_field_starts_on_the_sheet_folder_and_trims_its_text(dialog):
     assert d.folder() == "/out"
     d.folder_edit.setText("  /elsewhere  ")
     assert d.folder() == "/elsewhere"
+
+
+class MarkRepo:
+    def __init__(self):
+        self.data = {MARKS_KEY: {"elsewhere": {"symbol": "box", "crop": None}}}
+
+    def get_global_setting(self, key, default=None):
+        return self.data.get(key, default)
+
+    def save_global_setting(self, key, value):
+        self.data[key] = value
+
+
+def _at(d, index, fx=0.5, fy=0.5):
+    d._render()
+    rect = d.canvas._frame_rect(dict(d.canvas._frames)[index])
+    return QPointF(rect.x() + fx * rect.width(), rect.y() + fy * rect.height())
+
+
+def _tool(d, tool):
+    d.mark_btn.setChecked(True)
+    d.symbol_btn.setCurrentIndex(d.symbol_btn.findData(tool))
+
+
+def _symbols(d):
+    return {i: mark.symbol for i, mark in enumerate(d.marks()) if mark}
+
+
+def test_a_click_adds_replaces_and_removes_a_mark(dialog):
+    d = dialog(4)
+    _tool(d, BOX)
+    _drag(d.canvas, _at(d, 1), _at(d, 1))
+    assert _symbols(d) == {1: BOX}
+    _tool(d, CROSS)
+    _drag(d.canvas, _at(d, 1), _at(d, 1))
+    assert _symbols(d) == {1: CROSS}
+    _drag(d.canvas, _at(d, 1), _at(d, 1))
+    assert _symbols(d) == {}
+    assert d.kept_frames() == d._frames
+
+
+def test_a_drag_draws_crop_lines_and_a_click_removes_them(dialog):
+    tiles = FakeTiles()
+    d = dialog(4, tiles=tiles)
+    _tool(d, "crop")
+    _drag(d.canvas, _at(d, 0, 0.2, 0.2), _at(d, 0, 0.6, 0.7))
+    assert not any(d.marks())
+    tiles.tile_ready.emit(1, 0, np.zeros((200, 300, 3), np.uint8))
+    _drag(d.canvas, _at(d, 0, 0.2, 0.2), _at(d, 0, 0.6, 0.7))
+    assert d.marks()[0].crop == pytest.approx((0.2, 0.2, 0.6, 0.7), abs=0.02)
+    _drag(d.canvas, _at(d, 0), _at(d, 0))
+    assert not any(d.marks())
+
+
+def test_a_crop_past_the_frame_stops_at_its_edge(dialog):
+    tiles = FakeTiles()
+    d = dialog(4, tiles=tiles)
+    tiles.tile_ready.emit(1, 0, np.zeros((200, 300, 3), np.uint8))
+    _tool(d, "crop")
+    _drag(d.canvas, _at(d, 0, 0.5, 0.5), _at(d, 0, 1.8, 1.8))
+    assert d.marks()[0].crop == pytest.approx((0.5, 0.5, 1.0, 1.0), abs=0.02)
+
+
+def test_picking_and_marking_exclude_each_other(dialog):
+    d = dialog(4)
+    d.pick_btn.setChecked(True)
+    d.mark_btn.setChecked(True)
+    assert not d.pick_btn.isChecked() and not d.symbol_rail.isHidden()
+    d.pick_btn.setChecked(True)
+    assert not d.mark_btn.isChecked() and d.symbol_rail.isHidden()
+
+
+def test_marks_follow_their_frame_into_another_order(dialog):
+    frames = [replace(f, facts=FrameFacts(capture_time=f"2026-01-0{3 - i} 00:00:00")) for i, f in enumerate(_frames(3))]
+    d = dialog(frames=frames)
+    _tool(d, CIRCLE)
+    d._on_frame_clicked(0)
+    d.order_btn.setCurrentIndex(1)
+    assert d.numbers() == (2, 1, 0)
+    assert _symbols(d) == {2: CIRCLE}
+
+
+def test_marks_return_after_cancel_and_leave_other_frames_and_rejects_alone(dialog):
+    repo = MarkRepo()
+    d = dialog(4, rejected=(3,), repo=repo)
+    _tool(d, BOX)
+    d._on_frame_clicked(2)
+    d.reject()
+    assert set(repo.data[MARKS_KEY]) == {"elsewhere", "2"}
+    again = dialog(4, rejected=(3,), repo=repo)
+    assert _symbols(again) == {2: BOX}
+    assert [f.asset["excluded"] for f in again._frames] == [False, False, False, True]
+
+
+def test_pencil_marks_off_prints_clean_and_keeps_the_marks(dialog):
+    repo = MarkRepo()
+    d = dialog(4, repo=repo)
+    _tool(d, BOX)
+    d._on_frame_clicked(0)
+    d.pencil_btn.setChecked(False)
+    assert d.marks() == () and not d.mark_btn.isEnabled() and not d.mark_btn.isChecked()
+    assert d.settings().pencil_marks is False
+    d.reject()
+    assert "0" in repo.data[MARKS_KEY]
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_clearing_the_marks_asks_first(dialog, monkeypatch, answer):
+    monkeypatch.setattr("negpy.desktop.view.widgets.contact_sheet_dialog.confirm_action", lambda *_a, **_k: answer)
+    d = dialog(4)
+    _tool(d, BOX)
+    d._on_frame_clicked(0)
+    d.mark_btn.clear_btn.click()
+    assert bool(_symbols(d)) is not answer
+    assert d.mark_btn.clear_btn.isHidden() is answer
+
+
+def _double_click(d, index):
+    pos = _at(d, index)
+    _drag(d.canvas, pos, pos)
+    d.canvas.mouseDoubleClickEvent(_mouse(QEvent.Type.MouseButtonDblClick, pos))
+    d.canvas.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, pos, Qt.MouseButton.NoButton))
+
+
+def _answer(monkeypatch, crop, code=QDialog.DialogCode.Accepted, seen=None):
+    def run(self):
+        if seen is not None:
+            seen.append(self)
+        self.canvas.set_crop(crop)
+        return code
+
+    monkeypatch.setattr(FrameCropDialog, "exec", run)
+
+
+@pytest.mark.parametrize("tool", [None, BOX, CROSS, "crop"])
+def test_a_double_click_sets_the_crop_and_keeps_the_symbol(dialog, monkeypatch, tool):
+    tiles = FakeTiles()
+    d = dialog(4, tiles=tiles)
+    d._set_mark(1, SheetMark(BOX))
+    if tool:
+        _tool(d, tool)
+    _answer(monkeypatch, (0.1, 0.2, 0.6, 0.7))
+    _double_click(d, 1)
+    assert d.marks()[1] == SheetMark(BOX, (0.1, 0.2, 0.6, 0.7))
+    assert tiles.large == [d._frames[1]] and tiles.cancelled == [101]
+
+
+def test_a_double_click_while_picking_leaves_the_frame_in(dialog, monkeypatch):
+    d = dialog(4)
+    d.pick_btn.setChecked(True)
+    _answer(monkeypatch, None)
+    _double_click(d, 1)
+    assert d.numbers() == (0, 1, 2, 3)
+
+
+def test_cancel_in_the_large_view_keeps_the_old_crop(dialog, monkeypatch):
+    d = dialog(4)
+    d._set_mark(1, SheetMark(crop=(0.1, 0.1, 0.5, 0.5)))
+    _answer(monkeypatch, None, QDialog.DialogCode.Rejected)
+    _double_click(d, 1)
+    assert d.marks()[1].crop == (0.1, 0.1, 0.5, 0.5)
+    _answer(monkeypatch, None)
+    _double_click(d, 1)
+    assert not any(d.marks())
+
+
+def test_a_new_crop_turns_the_pencil_marks_on(dialog, monkeypatch):
+    d = dialog(4)
+    d.pencil_btn.setChecked(False)
+    _answer(monkeypatch, (0.1, 0.1, 0.5, 0.5))
+    _double_click(d, 0)
+    assert d.marks()[0].crop == (0.1, 0.1, 0.5, 0.5)

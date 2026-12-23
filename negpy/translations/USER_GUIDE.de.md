@@ -515,7 +515,7 @@ Zusätzliche Dateien neben dem Abzug. Jede hat links einen Schalter und rechts e
 *   **Auto-Dichte / Gradation**: **Beim Export festschreiben** fixiert die automatische Helligkeit und den Kontrast jedes exportierten Bildes, damit sie sich später nicht ändern. **In Rolle festschreiben** tut das jetzt für jedes sichtbare Bild.
 *   **Bearbeitungs-Sidecar-Dateien**: **Beim Export speichern** schreibt neben jede Quelle eine `.negpy`-Datei mit der Bearbeitung. **Sidecar-Dateien exportieren** schreibt sie für alle sichtbaren Bilder. Rechtsklick auf ein Bild → **Bearbeitung aus Sidecar-Datei laden…** liest eine zurück.
 
-<!-- panel:contact_sheet src:cc84fd86 -->
+<!-- panel:contact_sheet src:3e8d8ff6 -->
 ### Kontaktbogen
 
 Auf dem Tab **Datei**, neben **Ausgabeziel**. Ein Kontaktbogen zeigt die ganze Rolle als Filmstreifen auf einem Blatt Papier, wie ein Kontaktabzug in der Dunkelkammer.
@@ -526,6 +526,9 @@ Auf dem Tab **Datei**, neben **Ausgabeziel**. Ein Kontaktbogen zeigt die ganze R
 *   **Reihenfolge**: nach Dateiname, nach Datum, nach Rolle und Bildnummer oder nach Szene, mit einem neuen Streifen oder einer neuen Zeile für jede Szene.
 *   **Abzug**: **Wie bearbeitet** oder **Reiner Probeabzug**: die ganze Rolle mit einer Belichtung und normalem Kontrast. So siehst du, welche Negative dünn oder dicht sind.
 *   **Bilder wählen**: Klicke auf ein Bild, um es auszulassen oder wieder aufzunehmen. Verworfene Bilder sind zu Beginn ausgelassen.
+*   **Markieren**: Klicke auf ein Bild, um wie mit einem Fettstift einen gelben **Rahmen** oder **Kreis** oder ein rotes **Kreuz** zu setzen. Klicke noch einmal, um die Markierung zu entfernen. Das Foto und seine Auswahl als behalten oder verworfen ändern sich nicht. Das × entfernt alle Markierungen.
+*   **Bildzuschnitt**: Doppelklicke auf ein Bild, um es groß zu sehen, und ziehe das Rechteck, um die Schnittlinien festzulegen. **Zuschnitt ansehen** zeigt nur den Ausschnitt. Das Foto selbst wird nicht zugeschnitten.
+*   **Fettstift**: Aus druckt einen sauberen Bogen und behält die Markierungen.
 *   **Randaufdruck**: die Markierungen des Filmherstellers am Rand, zum Beispiel Filmname, Bildnummern und die farbigen Linien, die ein Film neben seinen Perforationen druckt.
 *   **Rollenbeschriftung**: Rollenname, Film, Kamera und Datum über den Streifen. Gib in **Beschriftungstext** deinen eigenen Text ein, um ihn stattdessen zu drucken.
 *   **Weißes Papier**: druckt auf Weiß und spart so Tinte auf einem Heimdrucker.
