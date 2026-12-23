@@ -98,6 +98,14 @@ def test_a_reset_keeps_the_scan_facts(session):
     assert session._reset_frame({"path": "/scans/R7/a.tif"}).metadata.capture_frame == 5
 
 
+def test_a_roll_name_set_on_the_roll_wins_over_the_scan_facts(session):
+    record_capture_facts(session.repo, "/scans/R7/a.tif", "R7", 5)
+    session._overlay_roll_defaults = lambda c, asset, fresh=False: replace(c, metadata=replace(c.metadata, capture_roll="Trip"))
+    asset = {"hash": "a", "path": "/scans/R7/a.tif"}
+    fresh = session._hydrate_asset_config(asset).metadata
+    assert (fresh.capture_roll, fresh.capture_frame) == ("Trip", 5)
+
+
 def test_an_unedited_frame_exports_its_own_roll_and_frame_not_the_open_ones():
     open_config = WorkspaceConfig()
     open_config = replace(open_config, metadata=replace(open_config.metadata, capture_roll="Open", capture_frame=1, film="Portra"))

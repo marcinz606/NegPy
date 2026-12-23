@@ -19,6 +19,7 @@ SUPPORTED_RAW_EXTENSIONS: Set[str] = (
     {
         ".3fr",
         ".ari",
+        ".arq",
         ".arw",
         ".bay",
         ".braw",
