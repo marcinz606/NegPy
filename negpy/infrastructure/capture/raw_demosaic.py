@@ -77,11 +77,14 @@ def linear_demosaic(path: str, half_size: bool = False) -> np.ndarray:
     """
     import rawpy
 
+    from negpy.infrastructure.loaders.ahd import postprocess
     from negpy.infrastructure.loaders.helpers import get_best_demosaic_algorithm, is_xtrans
 
     with rawpy.imread(path) as raw:
         algo = get_best_demosaic_algorithm(raw)
-        rgb = raw.postprocess(
+        rgb = postprocess(
+            raw,
+            path,
             gamma=(1, 1),
             no_auto_bright=True,
             # Scale against the camera's white level ONLY, never the frame's own brightest pixel.

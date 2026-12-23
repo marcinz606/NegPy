@@ -35,6 +35,7 @@ from negpy.features.rgbscan.logic import merge_rgb_triplet
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.stitch.logic import stitch_composite
 from negpy.features.stitch.models import StitchConfig, stitch_has_triplets
+from negpy.infrastructure.loaders.ahd import postprocess_f32
 from negpy.infrastructure.loaders.constants import SUPPORTED_JPEG_EXTENSIONS, SUPPORTED_RAW_EXTENSIONS, SUPPORTED_TIFF_EXTENSIONS
 from negpy.infrastructure.loaders.arq import ArqRaw, is_arq
 from negpy.infrastructure.loaders.lens_metadata import bind_decode, read_lens_metadata
@@ -50,7 +51,7 @@ from negpy.infrastructure.loaders.rawpy_loader import (
     _peek_linear_dng_rgb,
     _peek_linearraw_4ch,
 )
-from negpy.kernel.image.logic import _to_uint16_jit, apply_exif_orientation, apply_geometry_orientation, ensure_rgb, uint16_to_float32
+from negpy.kernel.image.logic import _to_uint16_jit, apply_exif_orientation, apply_geometry_orientation
 
 
 @dataclass(frozen=True)
@@ -659,7 +660,10 @@ def _decode_camera_raw_buffer(file_path: str, demosaic: str = DemosaicMode.AUTO)
     ts = raw.other.timestamp
     dt_str = ts.strftime("%Y:%m:%d %H:%M:%S") if ts else None
     algo, label = resolve_demosaic(raw, demosaic)
-    rgb = raw.postprocess(
+    lens = bind_decode(read_lens_metadata(file_path), raw)
+    f32 = postprocess_f32(
+        raw,
+        file_path,
         gamma=(1, 1),
         no_auto_bright=True,
         user_wb=[1, 1, 1, 1],
@@ -669,10 +673,7 @@ def _decode_camera_raw_buffer(file_path: str, demosaic: str = DemosaicMode.AUTO)
         user_flip=0,
         adjust_maximum_thr=0.0,
     )
-    lens = bind_decode(read_lens_metadata(file_path), raw)
     raw.close()
-    rgb = ensure_rgb(rgb)
-    f32 = uint16_to_float32(rgb)
     orientation = read_orientation(file_path)
     f32 = apply_exif_orientation(f32, orientation)
     meta = _SourceMeta(datetime=dt_str, demosaic=label)
