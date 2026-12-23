@@ -85,12 +85,8 @@ def _preview_dims(h: int, w: int, full_resolution: bool) -> tuple[Optional[tuple
     if not full_resolution:
         long_edge, cap = APP_CONFIG.preview_render_size, None
     else:
-        # A full-resolution (HQ) load skips the preview_render_size cap, but the decoded
-        # buffer still has to land in a GPU texture. On an integrated GPU sharing VRAM with
-        # system RAM, an uncapped multi-thousand-pixel buffer can exceed what the driver can
-        # actually submit -- radv/amdgpu reports "not enough memory for command submission" and
-        # wgpu-native aborts the process (a Rust panic across the FFI boundary, not a catchable
-        # Python exception). Cap the HQ load too, so this degrades to a smaller preview instead.
+        # An HQ load must still fit a GPU texture: past the driver's limit wgpu-native aborts
+        # the process, which Python cannot catch.
         long_edge = cap = effective_max_texture_size(APP_CONFIG, GPUDevice.get())
     if long_edge is None or max(h, w) <= long_edge:
         return None, None

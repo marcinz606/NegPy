@@ -977,12 +977,11 @@ class AppController(QObject):
         self._is_rendering = False
         self._busy_toast = False
         self._pending_render_task: Any = None
-        # The render thread runs its jobs in order, and every one writes the engine's one output
-        # texture. Compare captures, test strips and Pick Better never reach the screen: each adds
-        # one here when requested, and every RenderTask carries the count it was made at.
+        # Renders that never reach the screen (compare captures, test strips, Pick Better) but
+        # overwrite the engine's output texture. Every RenderTask carries the count it was made at.
         self._pool_overwrites = 0
-        # The count stamped on the edit render on screen, or None after a render that was not
-        # shown. The texture still holds that edit only while the two counts agree.
+        # The count of the edit render on screen, or None. The texture still holds that edit only
+        # while the two counts agree.
         self._shown_pool_stamp: Optional[int] = None
 
         # Correction states share the bounded cache, so toggling back can paint immediately.
@@ -9315,9 +9314,8 @@ class AppController(QObject):
                     self.state.compare_before_rect = metrics.get("content_rect")
                     self.state.compare_before_key = self._compare_before_key()
                     self._compare_before_turn = self._compare_turn()
-                    # Stage the GPU baseline: the `compare=True` render just overwrote the shared
-                    # pool output texture that `tex` samples. Full-frame hold presents immediately;
-                    # split waits for the follow-up edit render to restore `tex`.
+                    # The compare render overwrote the pool texture the canvas samples: a hold presents
+                    # the baseline at once, a split waits for the next edit render.
                     self.compare_before_staged.emit(True)
                     destroy = getattr(prev, "destroy", None)
                     if callable(destroy):

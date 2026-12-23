@@ -761,10 +761,8 @@ def repair_components(
 ) -> ImageBuffer:
     """``apply_score_repair`` per defect, each in its own padded crop.
 
-    The fill runs four convolutions over its input buffer. Cropping per component avoids
-    filtering a full-frame export buffer to repair a handful of detected specks or traced
-    scratch lines. The support ladder and upsample factor come from the whole frame, so each
-    crop repairs identically to the full frame.
+    The support ladder and upsample factor come from the whole frame, so each crop repairs
+    identically to the full frame.
     """
     h, w = img.shape[:2]
     if score_det.shape[:2] == (h, w):

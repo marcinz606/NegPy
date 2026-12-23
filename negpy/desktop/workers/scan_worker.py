@@ -236,10 +236,8 @@ class ScanWorker(QObject):
     def run_batch(self, req: BatchRequest) -> None:
         """Scan a frame range, one SANE session per frame, frame-numbered output.
 
-        Each frame's file writes while the next frame scans: a batch writes several
-        gigabytes, and the scanner must not wait for the disk. A frame reports when its
-        file is on disk. Holds an idle-sleep assertion for the whole run — a 40-frame
-        SA-30 batch at 4000 dpi is a long unattended operation. `batch_finished` always
+        Each frame's file writes while the next frame scans, and the frame reports when its
+        file is on disk. The computer stays awake for the whole run. `batch_finished` always
         fires with the frames that completed, so a stop or error still imports them.
         """
 
@@ -297,9 +295,7 @@ class ScanWorker(QObject):
                 position = f"Frame {index + 1} of {total}"
 
                 def _progress(fraction: float, phase: str = "Scanning", _base: float = base, _at: str = position) -> None:
-                    # A finished write reports at the next tick, so the film strip fills while
-                    # the frame after it scans. Only a write that is already done is joined:
-                    # a block here would stall the device's read loop.
+                    # Join only a write that is already done: a block here stalls the device's read loop.
                     if pending and pending[0].done() and pending[0].exception() is None:
                         _collect()
                     self.progress.emit(_base + min(1.0, max(0.0, fraction)) / total, f"{_at} — {phase}")

@@ -17,11 +17,9 @@
 //!   On a standard Bayer layout every read is of a pixel's own colour, which those tiles write
 //!   back unchanged, so each band reads immutable input and writes disjoint output rows in
 //!   parallel, including its own 5-pixel outer border margins.
-//! - Within each horizontal strip (`TW = 256` pixels wide), the four AHD steps pipeline row by
-//!   row (`green(r)` → `r_and_b(r - 1)` → `homogeneity(r - 2)` → `combine(r - 3)`) through a
-//!   4-row circular buffer (`35 KB` total, reused per worker thread), so every intermediate
-//!   plane stays in L1D cache on both performance and efficiency cores and no full-frame
-//!   intermediate mosaic is allocated.
+//! - Within each strip (`TW` pixels wide), the four AHD steps pipeline row by row (`green(r)` →
+//!   `r_and_b(r - 1)` → `homogeneity(r - 2)` → `combine(r - 3)`) through a 4-row circular
+//!   buffer, so the intermediate planes stay in L1 cache.
 //!
 //! Where `has_simd`, `neon` (AArch64) or `avx2` (x86-64) does the rows in blocks of 8 or 16
 //! pixels, and the scalar code what is too narrow for a block. `simd_matches_scalar` checks that

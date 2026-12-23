@@ -9,9 +9,6 @@ These keys, plus AppKit's application-menu shortcuts (Cmd+H, Opt+Cmd+H, Cmd+Q), 
 key equivalent silently outranks a QShortcut — so a rebindable copy could only ever disagree
 with the menu. ``MENU_KEYS`` is here so a test can prove no registry default collides with one.
 
-Enter Full Screen lives here in the Window menu (as macOS Monterey+ places it) rather than in a
-View menu: AppKit injects a second Enter Full Screen item into any menu titled View.
-
 Qt maps the window states onto AppKit correctly, so nothing here needs Objective-C:
 ``showMaximized`` leaves the NSWindow ``isZoomed``.
 """

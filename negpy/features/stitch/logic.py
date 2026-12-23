@@ -95,13 +95,11 @@ def compute_canvas(
     return (int(hi[0] - lo[0]), int(hi[1] - lo[1])), shifted
 
 
-# Lens straightening. The k1 search range, its coarse step, the residual at which a match
-# stops counting against a k1, in proxy pixels, and the share of the straight fit's cost a k1
-# must reach to be kept: an overlap that cannot tell keeps the parts as they are.
+# Lens straightening: the k1 search range and its coarse step.
 _K1_RANGE = 0.08
 _K1_STEP = 0.01
-_K1_RESIDUAL = 8.0
-_K1_KEEP = 0.8
+_K1_RESIDUAL = 8.0  # cap on one match's residual, proxy px
+_K1_KEEP = 0.8  # a k1 stays only below this share of the straight fit's cost
 
 
 def straighten_points(pts: np.ndarray, size_wh: Tuple[int, int], k1: float) -> np.ndarray:
@@ -271,18 +269,15 @@ def warp_into_canvas(
 _MIN_OVERLAP_PX = 1000
 
 
-# The gain map: its working long edge; blocks per long edge; the share of a block the overlap
-# must fill for its median to count; the blur over the block grid, in blocks; the reach of the
-# fill past the overlap, in those blurs; and the map's limits, as multiples of the global gain.
-_GAIN_MAX_EDGE = 512
-_GAIN_BLOCKS = 32
-_GAIN_BLOCK_FILL = 0.3
-_GAIN_BLOCK_SIGMA = 0.7
-# Fill of the blocks the overlap misses: a Gaussian of this many blocks, against a prior of
-# the global gains, so the map holds the overlap's ratio a few blocks out and then settles.
+# The gain map.
+_GAIN_MAX_EDGE = 512  # working long edge
+_GAIN_BLOCKS = 32  # per long edge
+_GAIN_BLOCK_FILL = 0.3  # overlap share a block needs for its median to count
+_GAIN_BLOCK_SIGMA = 0.7  # blur over the block grid, in blocks
+# Blocks the overlap misses: a Gaussian fill of this many blocks against a prior of the global gains.
 _GAIN_REACH_BLOCKS = 2.0
 _GAIN_PRIOR = 0.1
-_GAIN_LIMITS = (0.5, 2.0)
+_GAIN_LIMITS = (0.5, 2.0)  # multiples of the global gain
 
 
 def gain_compensate(

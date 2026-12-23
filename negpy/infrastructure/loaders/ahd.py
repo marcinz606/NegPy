@@ -1,10 +1,8 @@
-"""LibRaw's AHD and half-size decodes run by negpy_core instead of LibRaw, with the same output.
+"""LibRaw's AHD and half-size decodes run by negpy_core, with the same output. rawpy unpacks the file.
 
-rawpy still unpacks the file. negpy_core does the rest in parallel: black level, white balance
-and AHD, or 2x2 binning. Where rawpy does not expose LibRaw's black levels in full, a half-size
-decode stays with LibRaw, and for AHD LibRaw subtracts them and applies the white balance itself:
-a `half_size`, `four_color_rgb` decode returns that mosaic before any interpolation, one pixel
-per 2x2 cell. It is that mosaic only if no black pattern is larger than the cell.
+Where rawpy does not expose LibRaw's black levels in full, a half-size decode stays with LibRaw,
+and AHD starts from a `half_size`, `four_color_rgb` decode: LibRaw's own balanced mosaic, one
+pixel per 2x2 cell, valid only if no black pattern is larger than the cell.
 """
 
 import struct
@@ -331,10 +329,8 @@ def libraw_rgb_cam(raw: Any, path: str, tags: Optional[_TiffTags] = None) -> Opt
     """LibRaw's camera to sRGB matrix (`imgdata.color.rgb_cam`), which rawpy does not expose and
     AHD chooses its direction with, or None where it cannot be told for certain.
 
-    LibRaw takes it from a DNG's own matrix (`color_matrix`), or computes it from
-    `rgb_xyz_matrix`. The computation also stores the daylight multipliers, so multipliers equal
-    to the ones recomputed here, to the last bit, show that the matrix came from it. Not when all
-    are 1: LibRaw starts from that, and an empty matrix gives it too."""
+    LibRaw takes it from a DNG's own matrix, or computes it from `rgb_xyz_matrix` with the
+    daylight multipliers: equal multipliers prove that source, unless all are 1, the default."""
     color_matrix = np.asarray(raw.color_matrix)[:, :3]
     if color_matrix[0, 0] > 0.125 and _is_dng(path, tags):
         return color_matrix.tolist()
