@@ -379,6 +379,37 @@ fn is_xtrans(pattern: markesteijn::Pattern) -> bool {
 fn xtrans<'py, T>(
     py: Python<'py>,
     dtype: &str,
+    source: markesteijn::Source,
+    (height, width): (usize, usize),
+    pattern: markesteijn::Pattern,
+    rgb_cam: Option<Mat3>,
+) -> PyResult<Bound<'py, PyArray3<T>>>
+where
+    T: numpy::Element + Send,
+    [T; 3]: ahd::Sample,
+{
+    if height.min(width) < markesteijn::MIN_SIDE {
+        return Err(PyValueError::new_err("the image is too small"));
+    }
+    if !markesteijn::is_xtrans(pattern) {
+        return Err(PyValueError::new_err("pattern is not an X-Trans cell"));
+    }
+    let out = empty3::<T>(py, [height, width, 3], dtype)?;
+    {
+        let mut rw = out.readwrite();
+        let dst = rw.as_slice_mut()?;
+        let n = dst.len();
+        super::detach(py, n, move || {
+            let (dst, _) = dst.as_chunks_mut::<3>();
+            markesteijn::demosaic(source, width, pattern, rgb_cam.as_ref(), dst);
+        });
+    }
+    Ok(out)
+}
+
+fn xtrans_linear<'py, T>(
+    py: Python<'py>,
+    dtype: &str,
     linear: PyReadonlyArray3<'py, u16>,
     pattern: markesteijn::Pattern,
     rgb_cam: Option<Mat3>,
@@ -390,27 +421,38 @@ where
     let &[height, width, 3] = linear.shape() else {
         return Err(PyValueError::new_err("linear needs 3 channels"));
     };
-    if height.min(width) < markesteijn::MIN_SIDE {
-        return Err(PyValueError::new_err("the image is too small"));
-    }
-    if !markesteijn::is_xtrans(pattern) {
-        return Err(PyValueError::new_err("pattern is not an X-Trans cell"));
-    }
     let linear = linear
         .as_slice()
         .map_err(|_| PyValueError::new_err("needs a contiguous array"))?;
-    let out = empty3::<T>(py, [height, width, 3], dtype)?;
-    {
-        let mut rw = out.readwrite();
-        let dst = rw.as_slice_mut()?;
-        let n = dst.len();
-        super::detach(py, n, move || {
-            let (src, _) = linear.as_chunks::<3>();
-            let (dst, _) = dst.as_chunks_mut::<3>();
-            markesteijn::demosaic(src, width, pattern, rgb_cam.as_ref(), dst);
-        });
-    }
-    Ok(out)
+    let source = markesteijn::Source::Linear(linear.as_chunks::<3>().0);
+    xtrans(py, dtype, source, (height, width), pattern, rgb_cam)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn xtrans_sensor<'py, T>(
+    py: Python<'py>,
+    dtype: &str,
+    sensor: PyReadonlyArray2<'py, u16>,
+    origin: (usize, usize),
+    size: (usize, usize),
+    pattern: markesteijn::Pattern,
+    black: [u16; 4],
+    multipliers: [f32; 4],
+    maximum: u32,
+) -> PyResult<Bound<'py, PyArray3<T>>>
+where
+    T: numpy::Element + Send,
+    [T; 3]: ahd::Sample,
+{
+    let (sensor, window) = visible(&sensor, origin, size)?;
+    let source = markesteijn::Source::Sensor {
+        sensor,
+        window,
+        black,
+        multipliers,
+        maximum,
+    };
+    xtrans(py, dtype, source, size, pattern, None)
 }
 
 /// NegPy's X-Trans demosaic of an HxWx3 uint16 image after black level and white balance, of
@@ -425,7 +467,7 @@ fn negpy_xtrans<'py>(
     pattern: markesteijn::Pattern,
     rgb_cam: Option<Mat3>,
 ) -> PyResult<Bound<'py, PyArray3<u16>>> {
-    xtrans(py, "uint16", linear, pattern, rgb_cam)
+    xtrans_linear(py, "uint16", linear, pattern, rgb_cam)
 }
 
 /// `negpy_xtrans` as unit float32, decoded from the log code without rounding to uint16.
@@ -435,7 +477,60 @@ fn negpy_xtrans_f32<'py>(
     linear: PyReadonlyArray3<'py, u16>,
     pattern: markesteijn::Pattern,
 ) -> PyResult<Bound<'py, PyArray3<f32>>> {
-    xtrans(py, "float32", linear, pattern, None)
+    xtrans_linear(py, "float32", linear, pattern, None)
+}
+
+/// `negpy_xtrans` from the sensor values: the visible `size` at `origin`, with the levels of
+/// `ahd_from_sensor`.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn negpy_xtrans_from_sensor<'py>(
+    py: Python<'py>,
+    sensor: PyReadonlyArray2<'py, u16>,
+    origin: (usize, usize),
+    size: (usize, usize),
+    pattern: markesteijn::Pattern,
+    black: [u16; 4],
+    multipliers: [f32; 4],
+    maximum: u32,
+) -> PyResult<Bound<'py, PyArray3<u16>>> {
+    xtrans_sensor(
+        py,
+        "uint16",
+        sensor,
+        origin,
+        size,
+        pattern,
+        black,
+        multipliers,
+        maximum,
+    )
+}
+
+/// `negpy_xtrans_from_sensor` as unit float32, as `negpy_xtrans_f32`.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn negpy_xtrans_from_sensor_f32<'py>(
+    py: Python<'py>,
+    sensor: PyReadonlyArray2<'py, u16>,
+    origin: (usize, usize),
+    size: (usize, usize),
+    pattern: markesteijn::Pattern,
+    black: [u16; 4],
+    multipliers: [f32; 4],
+    maximum: u32,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    xtrans_sensor(
+        py,
+        "float32",
+        sensor,
+        origin,
+        size,
+        pattern,
+        black,
+        multipliers,
+        maximum,
+    )
 }
 
 /// `ahd_from_cells` scaled directly to unit float32 (`uint16_to_float32` arithmetic).
@@ -464,5 +559,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("XTRANS_MIN_SIDE", markesteijn::MIN_SIDE)?;
     m.add_function(wrap_pyfunction!(is_xtrans, m)?)?;
     m.add_function(wrap_pyfunction!(negpy_xtrans, m)?)?;
+    m.add_function(wrap_pyfunction!(negpy_xtrans_from_sensor, m)?)?;
+    m.add_function(wrap_pyfunction!(negpy_xtrans_from_sensor_f32, m)?)?;
     m.add_function(wrap_pyfunction!(negpy_xtrans_f32, m)?)
 }

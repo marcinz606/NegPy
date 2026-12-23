@@ -1,6 +1,7 @@
 """NegPy's own demosaic: what it guarantees, its three sources, its fallbacks and where the app uses it."""
 
 import os
+import struct
 from dataclasses import replace
 from pathlib import Path
 
@@ -98,6 +99,41 @@ def test_xtrans_keeps_its_measured_samples(tmp_path, margins, size, mode):
     f32 = decode(path, dict(NEGPY, **kw), f32=True)
     assert f32.dtype == np.float32
     np.testing.assert_allclose(f32 * 65535, got, atol=0.51)
+
+
+@pytest.mark.parametrize("margins", [(0, 0), (4, 2), (0, 14)])
+@pytest.mark.parametrize("content", ["edges", "random", "black"])
+@pytest.mark.parametrize("balance", [{"use_camera_wb": True}, {"user_wb": [1, 1, 1, 1]}, {"user_wb": [1.7, 1, 2.3, 1], "user_sat": 9000}])
+def test_xtrans_is_the_same_from_the_sensor_and_from_linear(tmp_path, monkeypatch, margins, content, balance):
+    path = tmp_path / "s.dng"
+    data = np.zeros((301, 290), np.uint16) if content == "black" else mosaic(content, 301, 290)
+    write_xtrans_dng(path, data, margins)
+    taken = []
+    real = negpy_demosaic._xtrans_from_sensor
+    monkeypatch.setattr(negpy_demosaic, "_xtrans_from_sensor", lambda *a: taken.append(real(*a)) or taken[-1])
+    got = [decode(path, dict(NEGPY, **balance), f32=f32) for f32 in (False, True)]
+    assert len(taken) == 2 and all(rgb is not None for rgb in taken)
+    monkeypatch.setattr(negpy_demosaic, "_xtrans_from_sensor", lambda *a: None)
+    for f32, rgb in zip((False, True), got):
+        np.testing.assert_array_equal(rgb, decode(path, dict(NEGPY, **balance), f32=f32))
+
+
+def raf(tmp_path, black, tag=0xF00A):
+    """The parts of a RAF that hold its black levels."""
+    start = 160
+    ifd = struct.pack("<2sHI", b"II", 42, 8) + struct.pack("<HHHIII", 1, 0xF000, 13, 1, 26, 0)
+    ifd += struct.pack("<HHHIII", 1, tag, 4, len(black), 44, 0) + struct.pack(f"<{len(black)}I", *black)
+    path = tmp_path / "s.raf"
+    path.write_bytes(bytes(100) + struct.pack(">I", start) + bytes(start - 104) + ifd)
+    return str(path)
+
+
+def test_a_raf_needs_one_black_level(tmp_path):
+    assert ahd._raf_has_one_black(raf(tmp_path, [1022] * 36))
+    assert not ahd._raf_has_one_black(raf(tmp_path, [1022] * 35 + [1023]))
+    assert not ahd._raf_has_one_black(raf(tmp_path, [1022] * 36, tag=0xF00B))
+    (tmp_path / "s.raf").write_bytes(b"FUJIFILMCCD-RAW ")
+    assert not ahd._raf_has_one_black(str(tmp_path / "s.raf"))
 
 
 def test_xtrans_flat_color_stays_flat(tmp_path):
@@ -330,6 +366,9 @@ def test_camera_raws_keep_their_samples_from_every_source(monkeypatch):
         np.testing.assert_array_equal(own_samples(got, cfa), own_samples(linear, cfa), err_msg=p.name)
         checked += 1
         if xtrans:
+            with monkeypatch.context() as m:
+                m.setattr(negpy_demosaic, "_xtrans_from_sensor", lambda *a: None)
+                np.testing.assert_array_equal(got, decode(p, settings), err_msg=p.name)
             continue
         with monkeypatch.context() as m:
             m.setattr(ahd, "_sensor", lambda *_: None)

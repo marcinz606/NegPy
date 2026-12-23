@@ -1,9 +1,9 @@
 """NegPy's own demosaic: AHD, or Markesteijn on X-Trans, on a log code of the sensor values
 (`negpy_core/src/ahd/log_code.rs`).
 
-On Bayer the kernel takes LibRaw's mosaic after black level and white balance, from the first source that
-has it: the sensor values, a decode of 2x2 cells, or each photosite's own channel of a LINEAR
-decode, which bilinear interpolation leaves as measured. On X-Trans it always takes the last.
+The kernel takes LibRaw's mosaic after black level and white balance, from the first source that
+has it: the sensor values, a decode of 2x2 cells (Bayer), or each photosite's own channel of a
+LINEAR decode, which bilinear interpolation leaves as measured.
 """
 
 from typing import Any, Optional
@@ -42,8 +42,11 @@ def negpy_postprocess(raw: Any, path: str, settings: dict[str, Any], *, as_float
         return None
     cell = _xtrans_cell(raw)
     size, pattern = ahd._layout(raw)
-    if cell is None and ahd._is_plain(settings):
-        rgb = _from_unscaled(raw, path, size, pattern, settings, as_float32)
+    if ahd._is_plain(settings):
+        if cell is not None:
+            rgb = _xtrans_from_sensor(raw, path, cell, settings, as_float32)
+        else:
+            rgb = _from_unscaled(raw, path, size, pattern, settings, as_float32)
         if rgb is not None:
             return rgb
     linear = raw.postprocess(**{**settings, "demosaic_algorithm": rawpy.DemosaicAlgorithm.LINEAR})
@@ -61,11 +64,24 @@ def negpy_postprocess(raw: Any, path: str, settings: dict[str, Any], *, as_float
     return from_mosaic(mosaic, pattern)
 
 
+def _balance(settings: dict[str, Any]) -> tuple[bool, Any, Any]:
+    return settings.get("use_camera_wb", False), settings.get("user_wb"), settings.get("user_sat")
+
+
+def _xtrans_from_sensor(raw: Any, path: str, cell: list[list[int]], settings: dict[str, Any], as_float32: bool) -> Optional[np.ndarray]:
+    sensor = ahd._sensor(raw, path, *_balance(settings))
+    if sensor is None:
+        return None
+    values, origin, size, _, *levels, _ = sensor
+    from_sensor = negpy_core.negpy_xtrans_from_sensor_f32 if as_float32 else negpy_core.negpy_xtrans_from_sensor
+    return from_sensor(values, origin, size, cell, *levels)
+
+
 def _from_unscaled(
     raw: Any, path: str, size: tuple[int, int], pattern: list[list[int]], settings: dict[str, Any], as_float32: bool
 ) -> Optional[np.ndarray]:
     """The decode from the sensor values, else from 2x2 cells, else None."""
-    balance = (settings.get("use_camera_wb", False), settings.get("user_wb"), settings.get("user_sat"))
+    balance = _balance(settings)
     tags = ahd._read_tiff_tags(path)
     sensor = ahd._sensor(raw, path, *balance, tags)
     if sensor is not None:

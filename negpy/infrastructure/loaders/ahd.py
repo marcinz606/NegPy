@@ -32,6 +32,10 @@ _SUB_IFD_TAGS = {330, 34665}
 # (old headerless raws, CRW) have state rawpy does not show.
 _TIFF_RAWS = {".arw", ".cr2", ".dng", ".nef", ".orf", ".pef", ".rw2"}
 _KNOWN_RAWS = _TIFF_RAWS | {".cr3"}
+# A RAF header points to a TIFF with the sensor data, whose Fuji IFD holds the black levels.
+_RAF_CFA_OFFSET = 100
+_RAF_IFD_TAG = 0xF000
+_RAF_BLACK_TAG = 0xF00A
 
 
 class _TiffTags(NamedTuple):
@@ -262,9 +266,10 @@ def _levels(
     """The black levels, white balance multipliers and white level above black that LibRaw would
     use, or None where rawpy does not show all of them or LibRaw would do more than apply them."""
     suffix = Path(path).suffix.lower()
-    if suffix not in _KNOWN_RAWS:
-        return None
-    if not _without_black_pattern(path, tags):
+    if suffix == ".raf":
+        if not _raf_has_one_black(path):
+            return None
+    elif suffix not in _KNOWN_RAWS or not _without_black_pattern(path, tags):
         return None
     if use_camera_wb:
         multipliers = raw.camera_whitebalance
@@ -297,6 +302,33 @@ def _without_black_pattern(path: str, tags: Optional[_TiffTags] = None) -> bool:
     """True if `path` is a TIFF-like file and no IFD has a `_BLACK_PATTERN_TAGS` tag, or a CR3."""
     resolved = tags if tags is not None else _read_tiff_tags(path)
     return _is_cr3(path) if resolved is None else not (resolved.all & _BLACK_PATTERN_TAGS)
+
+
+def _raf_has_one_black(path: str) -> bool:
+    """True if the Fuji RAW holds the same black level for every photosite of its CFA cell. rawpy
+    shows one level per color, which LibRaw does not follow for a file with a level per photosite."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(_RAF_CFA_OFFSET)
+            start = struct.unpack(">I", f.read(4))[0]
+
+            def entries(at: int) -> dict[int, tuple[int, int, int]]:
+                f.seek(start + at)
+                count = min(struct.unpack("<H", f.read(2))[0], _MAX_IFD_ENTRIES)
+                return {tag: (kind, n, value) for tag, kind, n, value in struct.iter_unpack("<HHII", f.read(12 * count))}
+
+            f.seek(start)
+            order, magic, first = struct.unpack("<2sHI", f.read(8))
+            if (order, magic) != (b"II", 42):
+                return False
+            fuji = entries(entries(first)[_RAF_IFD_TAG][2])
+            kind, count, at = fuji[_RAF_BLACK_TAG]
+            if kind != 4 or not 1 < count <= 36:
+                return False
+            f.seek(start + at)
+            return len(set(struct.unpack(f"<{count}I", f.read(4 * count)))) == 1
+    except (OSError, KeyError, struct.error):
+        return False
 
 
 def _is_cr3(path: str) -> bool:
