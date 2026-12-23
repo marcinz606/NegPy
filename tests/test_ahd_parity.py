@@ -395,8 +395,8 @@ def test_the_app_decodes_match_rawpy(tmp_path, monkeypatch, black):
             ahd, name, lambda *a, real=real, name=name, **k: taken.append((name, k.get("as_float32", False))) or real(*a, **k)
         )
     got = decodes()
-    # (decode, straight to float32): the export and detection are; a preview shrinks the uint16 decode.
-    want = {("ahd_postprocess", True): 2, ("ahd_postprocess", False): 3, ("half_postprocess", True): 1, ("half_postprocess", False): 3}
+    # (decode, straight to float32): only the export is.
+    want = {("ahd_postprocess", True): 2, ("ahd_postprocess", False): 3, ("half_postprocess", False): 4}
     assert Counter(taken) == want
     for name in ("ahd_postprocess", "half_postprocess"):
         monkeypatch.setattr(ahd, name, lambda *a, **k: None)

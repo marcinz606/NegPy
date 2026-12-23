@@ -103,8 +103,8 @@ from negpy.infrastructure.loaders.helpers import (
     camera_wb_multipliers,
     decodes_camera_wb,
     camera_xyz_matrix,
+    fast_postprocess,
     get_best_demosaic_algorithm,
-    is_xtrans,
 )
 from negpy.features.metadata.resolution import Resolution
 from negpy.services.export.print import PrintService
@@ -293,11 +293,6 @@ def _camera_token(cam_xyz: Optional[list], camera_wb: Optional[list]) -> str:
         return ""
     rows = np.asarray(cam_xyz).tolist() if cam_xyz is not None else None
     return "|cam" + hashlib.md5(repr((rows, is_source_profile(cam_xyz), camera_wb)).encode()).hexdigest()[:12]
-
-
-def _use_half_size_decode(raw: Any) -> bool:
-    """half_size aliases the X-Trans 6x6 CFA; must match the PreviewManager fast path."""
-    return not isinstance(raw, NonStandardFileWrapper) and not is_xtrans(raw)
 
 
 _DERIVE_RESOLUTION: Any = object()
@@ -1063,7 +1058,7 @@ class ImageProcessor:
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """Decode one RAW to sensor-native (output_color=raw), linear RGB.
 
-        `fast` allows a half-size decode where it does not distort colors (`_use_half_size_decode`).
+        `fast` decodes at the reduced size of the PreviewManager fast path (`fast_postprocess`).
         `wb_override` decodes on another file's white balance: the frames of one bracket share a scale,
         and the as-shot multipliers differ per frame on a camera in auto white balance.
         `highlight_mode` is libraw's reconstruction level, resolved by the caller
@@ -1099,11 +1094,10 @@ class ImageProcessor:
                 user_wb = [1, 1, 1, 1]
                 use_camera_wb_flag = False
                 wb_for_gain = None
-            post_kw: Dict[str, Any] = {"half_size": True} if fast and _use_half_size_decode(raw) else {}
+            decode = fast_postprocess if fast else postprocess_f32 if as_float32 else postprocess
             # NonStandardFileWrapper has no camera calibration to read; its postprocess ignores user_sat anyway.
             user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
-            decode_fn = postprocess_f32 if as_float32 else postprocess
-            rgb = decode_fn(
+            rgb = decode(
                 raw,
                 file_path,
                 gamma=(1, 1),
@@ -1118,9 +1112,10 @@ class ImageProcessor:
                 user_flip=0,
                 highlight_mode=highlight_mode,
                 bright=highlight_reconstruction_bright_gain(wb_for_gain, highlight_mode),
-                **post_kw,
             )
             rgb = ensure_rgb(rgb)
+            if as_float32:
+                rgb = uint16_to_float32(rgb)
             # Sensor-native decode leaves the buffer in camera primaries, and the
             # transparency transfer needs the matrix to reach the working space.
             metadata["cam_xyz"] = camera_xyz_matrix(raw)
