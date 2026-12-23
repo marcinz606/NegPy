@@ -73,10 +73,24 @@ def test_a_failed_draw_leaves_the_texture_free_to_destroy(qapp):
     widget.update_texture(texture)
     widget.device.queue.submit.side_effect = RuntimeError("device lost")
 
-    with pytest.raises(RuntimeError):
-        widget._draw_frame()
+    widget._draw_frame()
 
+    widget.device.queue.submit.assert_called_once()
     assert not texture.draw_lock.locked()
+
+
+def test_a_swapped_copy_is_the_texture_the_draw_locks(qapp):
+    widget = _drawable_widget()
+    widget.update_texture(_texture())
+    copy = _texture()
+    held = []
+    widget.device.queue.submit.side_effect = lambda _cmds: held.append(copy.draw_lock.locked())
+
+    widget.swap_texture(copy)
+    widget._draw_frame()
+
+    assert widget.current_texture_view is copy.view
+    assert held == [True]
 
 
 def _canvas() -> ImageCanvas:

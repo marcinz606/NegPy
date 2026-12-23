@@ -140,6 +140,7 @@ class TestSharedOutputTexture(_ControllerCase):
         self.assertTrue(self._repaints_now())
 
     def test_a_compare_capture_queued_behind_an_edit_holds_the_texture(self):
+        self.state.compare_mode = True
         edit = self._send_edit()
         self._send_compare()
         self._finish(edit)
