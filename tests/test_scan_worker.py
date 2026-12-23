@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import dataclasses
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import pytest
+from PyQt6.QtCore import Qt
 
 from negpy.desktop.workers.scan_worker import BatchRequest, MeterRequest, RollPreviewRequest, ScanRequest, ScanWorker
 from negpy.infrastructure.scanners.base import ScannerCapabilities, ScannerDevice, ScannerUnavailable
@@ -67,8 +69,11 @@ class _ScanService:
 class _BatchService:
     """Records per-frame scans; returns a frame-numbered path from write_result."""
 
-    def __init__(self, *, fail_on: int | None = None, cancel_before: int | None = None, detected: int = 0) -> None:
+    def __init__(
+        self, *, fail_on: int | None = None, fail_write_on: int | None = None, cancel_before: int | None = None, detected: int = 0
+    ) -> None:
         self.fail_on = fail_on
+        self.fail_write_on = fail_write_on
         self.cancel_before = cancel_before
         self.detected = detected
         self.detect_calls: list[str | None] = []
@@ -100,6 +105,8 @@ class _BatchService:
 
     def write_result(self, *, result, output_folder, filename_pattern, output_format, seq) -> str:
         self.written_seqs.append(seq)
+        if self.fail_write_on is not None and seq == self.fail_write_on:
+            raise RuntimeError("write failed")
         return f"/tmp/frame_{seq:03d}.tif"
 
 
@@ -489,6 +496,152 @@ def test_run_batch_error_reports_error_and_keeps_prior_frames() -> None:
     assert frame_done == [2]
     assert batch_finished == [["/tmp/frame_002.tif"]]
     assert errors == ["frame failed"]
+
+
+class _PipelineService(_BatchService):
+    """Scans and writes that hold on events, so a test can see the pipeline's shape."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.scan_started: list[int] = []
+        self.write_started: list[int] = []
+        self.block_scan: int | None = None
+        self.block_write: int | None = None
+        self.scan_gate = threading.Event()
+        self.scan_gate.set()
+        self.write_gate = threading.Event()
+        self.write_gate.set()
+
+    def run_scan(self, device_id, params, progress, cancel):
+        self.scan_started.append(params.frame)
+        if params.frame == self.block_scan:
+            for _ in range(5000):
+                if progress:
+                    progress(0.5)
+                if self.scan_gate.wait(0.01):
+                    break
+        return super().run_scan(device_id, params, progress, cancel)
+
+    def write_result(self, **kwargs) -> str:
+        self.write_started.append(kwargs["seq"])
+        if kwargs["seq"] == self.block_write:
+            self.write_gate.wait(5)
+        return super().write_result(**kwargs)
+
+
+def _wait_for(condition: Callable[[], bool], timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return condition()
+
+
+def test_run_batch_writes_one_frame_while_the_next_scans() -> None:
+    worker = ScanWorker()
+    service = _PipelineService()
+    worker._service = service  # type: ignore[assignment]
+    service.block_scan = 3
+    service.block_write = 2
+    service.scan_gate.clear()
+    service.write_gate.clear()
+    frame_done: list[int] = []
+    worker.frame_done.connect(lambda frame, _path: frame_done.append(frame), Qt.ConnectionType.DirectConnection)
+
+    thread = threading.Thread(target=lambda: worker.run_batch(_batch_request((2, 3, 4))))
+    thread.start()
+    try:
+        # Frame 3 scans while frame 2's file is still writing.
+        assert _wait_for(lambda: service.scan_started == [2, 3])
+        assert _wait_for(lambda: service.write_started == [2])
+        assert service.written_seqs == []
+        assert frame_done == []
+    finally:
+        service.write_gate.set()
+        service.scan_gate.set()
+        thread.join(5)
+
+    assert not thread.is_alive()
+    assert service.written_seqs == [2, 3, 4]
+    assert frame_done == [2, 3, 4]
+
+
+def test_a_finished_write_reports_while_the_next_frame_still_scans() -> None:
+    worker = ScanWorker()
+    service = _PipelineService()
+    worker._service = service  # type: ignore[assignment]
+    service.block_scan = 3
+    service.block_write = 2
+    service.scan_gate.clear()
+    service.write_gate.clear()
+    frame_done: list[int] = []
+    worker.frame_done.connect(lambda frame, _path: frame_done.append(frame), Qt.ConnectionType.DirectConnection)
+
+    thread = threading.Thread(target=lambda: worker.run_batch(_batch_request((2, 3))))
+    thread.start()
+    try:
+        assert _wait_for(lambda: service.scan_started == [2, 3])
+        service.write_gate.set()  # frame 2's file lands mid-scan
+        assert _wait_for(lambda: frame_done == [2])
+        assert service.frames == [2], "frame 3 is still scanning when its predecessor reports"
+    finally:
+        service.scan_gate.set()
+        thread.join(5)
+
+    assert not thread.is_alive()
+    assert frame_done == [2, 3]
+
+
+def test_a_write_error_stops_the_batch_and_keeps_written_frames() -> None:
+    worker = ScanWorker()
+    service = _BatchService(fail_write_on=3)
+    worker._service = service  # type: ignore[assignment]
+    frame_done: list[int] = []
+    batch_finished: list[list[str]] = []
+    errors: list[str] = []
+    worker.frame_done.connect(lambda frame, _path: frame_done.append(frame))
+    worker.batch_finished.connect(batch_finished.append)
+    worker.error.connect(errors.append)
+
+    worker.run_batch(_batch_request((2, 3, 4, 5)))
+
+    assert 5 not in service.frames, "the batch stops at the failed write"
+    assert 2 in frame_done, "the frames written before the failure are kept"
+    assert set(frame_done) <= {2, 4}, "frame 4 appears only when it scanned before the failure surfaced"
+    assert errors == ["write failed"]
+
+
+def test_a_write_that_fails_mid_scan_still_writes_the_scanned_frame() -> None:
+    worker = ScanWorker()
+    service = _PipelineService(fail_write_on=3)
+    worker._service = service  # type: ignore[assignment]
+    service.block_scan = 4
+    service.block_write = 3
+    service.scan_gate.clear()
+    service.write_gate.clear()
+    frame_done: list[int] = []
+    batch_finished: list[list[str]] = []
+    errors: list[str] = []
+    worker.frame_done.connect(lambda frame, _path: frame_done.append(frame), Qt.ConnectionType.DirectConnection)
+    worker.batch_finished.connect(batch_finished.append, Qt.ConnectionType.DirectConnection)
+    worker.error.connect(errors.append, Qt.ConnectionType.DirectConnection)
+
+    thread = threading.Thread(target=lambda: worker.run_batch(_batch_request((2, 3, 4))))
+    thread.start()
+    try:
+        # Frame 4 scans while frame 3's write is open; that write then fails mid-scan.
+        assert _wait_for(lambda: service.scan_started == [2, 3, 4])
+        assert _wait_for(lambda: 3 in service.write_started)
+        service.write_gate.set()
+    finally:
+        service.scan_gate.set()
+        thread.join(5)
+
+    assert not thread.is_alive()
+    assert errors == ["write failed"]
+    assert frame_done == [2, 4], "the frame scanned during the failure is written, not dropped"
+    assert batch_finished == [["/tmp/frame_002.tif", "/tmp/frame_004.tif"]]
 
 
 def test_run_batch_auto_returns_film_after_a_clean_batch() -> None:
