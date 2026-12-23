@@ -73,7 +73,7 @@ Fai clic destro sull'intestazione di un riquadro per **Copia le impostazioni del
 
 ### Cosa passa al fotogramma successivo
 
-Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il supporto di stampa e le impostazioni Lab dell'ultimo fotogramma che hai modificato. L'aspetto (luminosità, colore, schermatura e bruciatura, viraggio) parte da zero. **Preferenze → Sessione e archiviazione → Impostazioni persistenti…** stabilisce cosa passa. Ottica e Recupero passano solo ai fotogrammi RAW di fotocamera.
+Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il supporto di stampa e le impostazioni Lab dell'ultimo fotogramma che hai modificato. L'aspetto (luminosità, colore, schermatura e bruciatura, viraggio) parte da zero. **Preferenze → Sessione e archiviazione → Impostazioni persistenti…** stabilisce cosa passa. Ottica, Recupero, il profilo del sensore e la Rifinitura della tinta passano solo ai fotogrammi RAW di fotocamera.
 
 **Reimposta impostazioni** riporta un fotogramma ai valori predefiniti. Non cambia le scelte di scansione del riquadro **Configurazione**.
 
