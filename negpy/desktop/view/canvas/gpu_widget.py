@@ -36,6 +36,7 @@ class GPUCanvasWidget(QWidget):
         self.device: Optional[Any] = None
         self.context: Optional[Any] = None
         self.render_pipeline: Optional[Any] = None
+        self._current_texture: Optional[Any] = None
         self.current_texture_view: Optional[Any] = None
         self.uniform_buffer: Optional[Any] = None
         self.image_size: Tuple[int, int] = (1, 1)
@@ -206,6 +207,7 @@ class GPUCanvasWidget(QWidget):
         self.canvas.request_draw(self._draw_frame)
 
     def update_texture(self, tex_wrapper: Any) -> None:
+        self._current_texture = tex_wrapper
         self.current_texture_view = tex_wrapper.view
         self.image_size = (tex_wrapper.width, tex_wrapper.height)
         self.canvas.request_draw(self._draw_frame)
@@ -220,8 +222,14 @@ class GPUCanvasWidget(QWidget):
         self.canvas.request_draw(self._draw_frame)
 
     def clear(self) -> None:
+        self._current_texture = None
         self.current_texture_view = None
         self.canvas.request_draw(self._draw_frame)
+
+    def drop_texture(self) -> None:
+        """Release the texture without a draw: the last bitmap stays, for the next show to paint."""
+        self._current_texture = None
+        self.current_texture_view = None
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -441,7 +449,13 @@ class GPUCanvasWidget(QWidget):
     def _draw_frame(self) -> None:
         if not self.render_pipeline or not self.context:
             return
+        if self._current_texture is None:
+            self._encode_and_submit()
+            return
+        with self._current_texture.draw_lock:
+            self._encode_and_submit()
 
+    def _encode_and_submit(self) -> None:
         try:
             current_tex = self.context.get_current_texture()
         except (RuntimeError, wgpu.GPUError) as exc:
