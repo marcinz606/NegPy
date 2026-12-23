@@ -1349,7 +1349,8 @@ def test_a_drop_outside_the_library_stays_with_the_window(widget, tree_dirs, dro
     _drop(host, host.filler, [QUrl.fromLocalFile(str(tree_dirs / "roll_a"))])
 
     assert dropped == []
-    assert host.drops == [[str(tree_dirs / "roll_a")]]
+    drop = [[QUrl.fromLocalFile(p) for p in row] for row in host.drops]
+    assert drop == [[QUrl.fromLocalFile(str(tree_dirs / "roll_a"))]]
 
 
 def test_a_dropped_parent_folder_makes_each_roll_folder_a_roll(widget, tree_dirs):

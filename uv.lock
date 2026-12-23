@@ -361,6 +361,7 @@ dependencies = [
     { name = "pyserial" },
     { name = "qtawesome" },
     { name = "rawpy" },
+    { name = "rendercanvas" },
     { name = "tifffile" },
     { name = "wgpu" },
 ]
@@ -423,6 +424,7 @@ requires-dist = [
     { name = "python-sane", marker = "extra == 'sane'", specifier = ">=2.9" },
     { name = "qtawesome", specifier = "==1.4.2" },
     { name = "rawpy", specifier = "==0.27.0" },
+    { name = "rendercanvas", specifier = "==3.0.1" },
     { name = "tifffile", specifier = "==2026.6.1" },
     { name = "wgpu", specifier = "==0.31.1" },
 ]
@@ -948,14 +950,14 @@ wheels = [
 
 [[package]]
 name = "rendercanvas"
-version = "2.6.3"
+version = "3.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dc/40/e162bd1eace4392d945fc8ffe90c9cceffeffd0eea227c4e60638a5f30d5/rendercanvas-2.6.3.tar.gz", hash = "sha256:c944ae7b6d89f7d25f2c72216d31cb28f0051f766ec49d049101bb961baaaaac", size = 90228, upload-time = "2026-03-12T13:43:10.272Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/61/6c799e0b2e213523123e067a1c667c5a40e1c0eb7e919fc9c8e5e3b78161/rendercanvas-3.0.1.tar.gz", hash = "sha256:3fe0d47edb3a8353f01b77edf1dcfd8fb55379efb77e3bff51c9111d14d6c301", size = 122886, upload-time = "2026-11-19T09:34:30.082Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c1/b2/b06d7d89eef452ab50ad3e752604c09ec08c8eaf49484641e566a0e5141d/rendercanvas-2.6.3-py3-none-any.whl", hash = "sha256:c2defd04e3e29dcdf94b794e827045882925677bc48b04084f3b9696fd469018", size = 105194, upload-time = "2026-03-12T13:43:08.965Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/c9/809e3c95a16597395a32e3efad3221d77fa36106473b290a95aa1f0306d1/rendercanvas-3.0.1-py3-none-any.whl", hash = "sha256:b574258ebe54e120304ba20702fee6d825a9ad701afa0c247b367d988d8cb40b", size = 143126, upload-time = "2026-11-19T09:34:28.501Z" },
 ]
 
 [[package]]

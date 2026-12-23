@@ -2851,7 +2851,8 @@ class GPUEngine:
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """High-level processing entry point with automatic tiling."""
         self._init_resources()
-        self.evict_stale_textures()
+        # A tiled preview follows frames the canvas may still sample.
+        self.evict_stale_textures(destroy=not memory_bounded)
         if self.requires_tiling(img, settings, render_size_ref):
             return self._process_tiled(
                 img,
@@ -2903,6 +2904,9 @@ class GPUEngine:
         transient_tiles = memory_bounded or APP_CONFIG.low_vram_export_tiling
 
         if transient_tiles:
+            # The canvas can still sample the last preview's output: it is freed with its last reference.
+            for key in [k for k in self._tex_cache if k[3].startswith("output_encoded")]:
+                del self._tex_cache[key]
             self._release_texture_pool()
 
         # Tiles apply geometry on the CPU (shader uniform zeroed), so distortion too.

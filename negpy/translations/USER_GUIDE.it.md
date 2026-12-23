@@ -73,7 +73,7 @@ Fai clic destro sull'intestazione di un riquadro per **Copia le impostazioni del
 
 ### Cosa passa al fotogramma successivo
 
-Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il supporto di stampa e le impostazioni Lab dell'ultimo fotogramma che hai modificato. L'aspetto (luminosità, colore, schermatura e bruciatura, viraggio) parte da zero. **Preferenze → Sessione e archiviazione → Impostazioni persistenti…** stabilisce cosa passa. Ottica e Recupero passano solo ai fotogrammi RAW di fotocamera.
+Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il supporto di stampa e le impostazioni Lab dell'ultimo fotogramma che hai modificato. L'aspetto (luminosità, colore, schermatura e bruciatura, viraggio) parte da zero. **Preferenze → Sessione e archiviazione → Impostazioni persistenti…** stabilisce cosa passa. Ottica, Recupero, il profilo del sensore e la Rifinitura della tinta passano solo ai fotogrammi RAW di fotocamera.
 
 **Reimposta impostazioni** riporta un fotogramma ai valori predefiniti. Non cambia le scelte di scansione del riquadro **Configurazione**.
 
@@ -462,13 +462,13 @@ Come viene presentata la stampa. Gli altri cursori di ogni effetto compaiono qua
 
 I cursori che usi di più, in un unico posto. È vuota finché non la riempi: fai clic su **Modifica preferiti**, attiva i cursori a sinistra e trascinali nell'ordine voluto a destra, poi fai clic su **Applica**. Sono gli stessi controlli presenti nei loro riquadri.
 
-<!-- panel:presets src:32c2813a -->
+<!-- panel:presets src:eafbc437 -->
 ### Preimpostazioni
 
 Impostazioni salvate che puoi applicare ad altri fotogrammi.
 
-*   **Applica** (o doppio clic su una preimpostazione): applica la preimpostazione selezionata a questo fotogramma, ai fotogrammi selezionati o all'intero rullino.
-*   **Salva…**: scegli quali delle impostazioni attuali conservare come nuova preimpostazione. Una preimpostazione può contenere le impostazioni di Ritaglio e Ottica con il profilo di Campo piatto, ma mai il ritaglio, la rotazione o i riflessi di un singolo fotogramma.
+*   **Applica** (o doppio clic su una preimpostazione): applica la preimpostazione selezionata a questo fotogramma, ai fotogrammi selezionati o all'intero rullino. Senza un fotogramma aperto, imposta solo le impostazioni che passano al prossimo file che apri.
+*   **Salva…**: scegli quali delle impostazioni attuali conservare come nuova preimpostazione. Una preimpostazione può contenere le impostazioni di Ritaglio e Ottica con il profilo di Campo piatto, ma mai il ritaglio, la rotazione o i riflessi di un singolo fotogramma. Senza un fotogramma aperto, conserva le impostazioni che passano al prossimo file che apri.
 *   **Penna** e **Cestino**: modificano o eliminano la preimpostazione selezionata.
 
 ---
@@ -496,13 +496,13 @@ Ogni modifica che hai fatto, la più recente in alto (le ultime 100). **Ora** in
 
 Questi riquadri contengono ciò che i fotogrammi di un rullino condividono: la pellicola, come è stata scansionata e le misurazioni del rullino. Ogni riquadro ha la coppia Fotogramma / Rullino ([§1](#fotogramma-o-rullino)). La riga sopra i riquadri elenca i riquadri che questo fotogramma modifica per conto proprio.
 
-<!-- panel:film src:60044f56 -->
+<!-- panel:film src:8a784cae -->
 ### 10.1 Configurazione
 
 Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri e controlli compaiono.
 
 *   **Colore / B/N / Diapositiva**: negativo a colori (C-41), una stampa in bianco e nero, oppure diapositiva (E-6 e simili). B/N stampa qualsiasi negativo in bianco e nero. Su un negativo a colori, il riquadro Filtratura offre allora un Filtro di contrasto.
-*   **Positivo** (solo Diapositiva): per un file che è già un positivo, come una stampa scansionata o l'esportazione di un'altra app. NegPy salta allora inversione e misurazione. Una diapositiva che non è un RAW di fotocamera, come una scansione TIFF, JPEG, JXL, DNG di scanner o Pakon, Noritsu, Coolscan o Flextight, parte come Positivo. Disattivalo per dare a una scansione sbiadita la curva tonale delle diapositive.
+*   **Positivo** (solo Diapositiva): per un file che è già un positivo, come una stampa scansionata o l'esportazione di un'altra app. NegPy salta allora inversione e misurazione. Una diapositiva che non è un RAW di fotocamera, come una scansione TIFF, JPEG, JXL, DNG di scanner o Pakon, Noritsu, Coolscan o Flextight, parte come Positivo. Anche una fusione HDR o un'unione di questi file parte come Positivo. Per una scansione sbiadita, usa il riquadro Ripristino dello sbiadimento.
 *   **Diapositiva B/N** (solo Diapositiva): rende la diapositiva in bianco e nero, per pellicole invertibili B/N come la Scala. Una diapositiva a colori riceve allora il Filtro.
 *   **Codifica** (TIFF positivo): come i campioni codificano la luce. **Auto** legge il profilo ICC del file, altrimenti presuppone lineare sopra gli 8 bit e sRGB a 8 bit. **Lineare** è l'uscita lineare di uno scanner, come Nikon Scan con la gestione del colore disattivata. **2,2** è una gamma 2,2 con primari Adobe RGB. Scegli Lineare o 2,2 in base al software dello scanner.
 *   **Fotocamera / Scanner per pellicola**: con cosa hai eseguito la scansione. NegPy lo legge da ogni file (un RAW di fotocamera è una fotocamera) finché non ne scegli uno. La tua scelta vale per ogni fotogramma e imposta lo scanner della scheda Scansione.
@@ -800,14 +800,14 @@ NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la 
 
 **Plustek**: funzionano OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 e 7600i v2; per altri modelli, prova SANE. Su Windows, installa prima il driver USB ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: non richiede SANE. Su Linux, l'USB richiede una regola udev per il produttore `04b0`.
 
-<!-- panel:scan_quality src:8a8dc1c2 -->
+<!-- panel:scan_quality src:9a35bbad -->
 ### Pellicola e qualità
 
 *   **Pellicola**: Negativo a colori, Negativo B/N, Diapositiva o Kodachrome. Stabilisce il rilevamento dei fotogrammi, la misurazione e se viene offerto l'infrarosso.
 *   **Formato della pellicola**: la lunghezza del fotogramma (135, 66, 645 e altri). **Auto** funziona dove la imposta il supporto.
 *   **Risoluzione** e **Profondità di bit**: i dpi della scansione e i bit per canale.
 *   **Modalità di scansione** (Plustek): **Multipassata** fa la media di più scansioni per meno rumore; **Multiesposizione adattiva** combina un'esposizione breve e una lunga per una gamma maggiore, con l'esposizione lunga impostata in base a ogni fotogramma; **Multiesposizione fissa** usa l'unica esposizione lunga dello scanner su ogni fotogramma, come fa SilverFast (8200i SE, 8100 V2 e 8300i SE). Il 7600i v2 e l'8200i offrono la Multiesposizione adattiva ma non la Multipassata.
-*   **Campioni** (Coolscan): legge ogni riga più volte, per meno rumore nelle ombre. Più lento.
+*   **Campioni** (Coolscan, Dimage Scan Dual IV): legge ogni riga più volte, per meno rumore nelle ombre. Più lento.
 *   **Infrarosso**: **IR** scansiona un canale infrarosso, per la rimozione della polvere nel riquadro Ritocco. **ICE** (Coolscan) rimuove invece la polvere nello scanner. Uno scanner senza ICE mostra un unico interruttore **IR**. Non per B/N o Kodachrome.
 *   **Superfine** (Coolscan): scansiona una riga per passata. Più lento.
 *   **Autofocus**, **Esposizione automatica** ed **Esposizione**: messa a fuoco ed esposizione sullo scanner, prima della scansione.

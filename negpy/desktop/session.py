@@ -12,7 +12,13 @@ from typing import Any, Callable, Collection, Dict, Iterable, Iterator, List, Op
 import numpy as np
 from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, Qt, pyqtSignal
 
-from negpy.desktop.settings_catalog import BW_UNUSED_LAB_FIELDS, GLOBAL_TIER_SECTIONS, ROLL_CARD_LABELS, apply_selected_fields
+from negpy.desktop.settings_catalog import (
+    BW_UNUSED_LAB_FIELDS,
+    GLOBAL_TIER_SECTIONS,
+    ROLL_CARD_LABELS,
+    apply_selected_fields,
+    selected_flat_dict,
+)
 from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN
 from negpy.services.capture.presets import PresetStore
 from negpy.desktop.sticky import (
@@ -93,13 +99,31 @@ class ToolMode(Enum):
 UNCROPPED_PREVIEW_TOOLS = frozenset(
     {ToolMode.CROP_MANUAL, ToolMode.ANALYSIS_DRAW, ToolMode.KEYSTONE_LINES, ToolMode.FILM_BASE, ToolMode.DMIN_PICK, ToolMode.DMAX_PICK}
 )
+# Tools whose marks change only the print: Flat Scan grays out the cards that own them.
+PRINT_ONLY_TOOLS = frozenset(
+    {
+        ToolMode.DUST_PICK,
+        ToolMode.SCRATCH_PICK,
+        ToolMode.SCRATCH_LINE,
+        ToolMode.CLONE,
+        ToolMode.LOCAL_DRAW,
+        ToolMode.LOCAL_OVAL,
+        ToolMode.LOCAL_GRADIENT,
+        ToolMode.ZONE_PLACE,
+    }
+)
 # Esc puts back what these changed since they opened: each adjusts one thing as often as it likes.
 REVERTIBLE_TOOLS = frozenset({ToolMode.CROP_MANUAL, ToolMode.ANALYSIS_DRAW})
 
-# Zone Overlay looks, by stored key and menu label.
 # Settings that describe a camera, which carry to camera frames only.
-_CAMERA_ONLY_FIELDS = frozenset(rolls.card_fields("lens") + rolls.card_fields("flatfield") + ("highlight_reconstruction",))
+# The sensor unmix describes the camera's sensor, and Hue Trim the narrowband light it scans under.
+_CAMERA_ONLY_FIELDS = frozenset(
+    rolls.card_fields("lens")
+    + rolls.card_fields("flatfield")
+    + ("highlight_reconstruction", "sensor_profile", "sensor_matrix", "sensor_unmix", "hue_trim")
+)
 
+# Zone Overlay looks, by stored key and menu label.
 ZONE_STYLES = {"false_color": tr("Color"), "zone_map": tr("Grayscale"), "grid": tr("Grid")}
 
 
@@ -1926,6 +1950,48 @@ class DesktopSessionManager(QObject):
             self.settings_saved.emit()
             self.frames_edited_offscreen.emit(changed_hashes)
         return count
+
+    def carried_rows(self) -> list:
+        """The catalog rows a fresh frame takes from the carried settings. Description fields
+        carry on their own key, which only the Description… dialog writes; a film scanner
+        setup carries no camera-only rows."""
+        if not self.state.sticky_settings_enabled:
+            return []
+        rows = [r for r in load_sticky_rows(self.repo) if "description_fields" not in r.fields]
+        if self.film_scanner_file(""):
+            rows = [r for r in rows if not _CAMERA_ONLY_FIELDS.intersection(r.fields)]
+        return rows
+
+    def apply_preset_to_carried(self, source: WorkspaceConfig, rows) -> int:
+        """With no frame open, overlay a preset's carried rows onto the carried settings.
+        The persist keeps some stored values (see _persist_sticky_settings), so the count is
+        read back from what the next file gets. Returns the number of rows that took."""
+        if self.state.current_file_hash:
+            self.settings_synced.emit(tr("A frame opened, so the preset did not apply. Apply it again."))
+            return 0
+        carried = {r.id for r in self.carried_rows()}
+        rows = list({r.id: r for r in rows if r.id in carried}.values())
+        if not rows:
+            return 0
+        self.update_config(apply_selected_fields(source, self.state.config, rows), persist=True, render=False)
+        self.state.config = self._empty_session_config()
+        took = [r for r in rows if selected_flat_dict(self.state.config, [r]) == selected_flat_dict(source, [r])]
+        kept = len(rows) - len(took)
+        if not took:
+            msg = tr("The preset changed nothing. {kept} {kept_noun} kept the carried value.", kept=kept, kept_noun=plural(kept, "setting"))
+        elif kept:
+            msg = tr(
+                "Preset applied: {n} {noun} for the next file you open. {kept} {kept_noun} kept the carried value.",
+                n=len(took),
+                noun=plural(len(took), "setting"),
+                kept=kept,
+                kept_noun=plural(kept, "setting"),
+            )
+        else:
+            msg = tr("Preset applied: {n} {noun} for the next file you open", n=len(took), noun=plural(len(took), "setting"))
+        self.settings_synced.emit(msg)
+        self.state_changed.emit()
+        return len(took)
 
     @_records_batch(mark("Apply Settings"))
     def apply_preset_fields(

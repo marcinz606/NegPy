@@ -51,6 +51,7 @@ _TOOL_CURSORS: dict[ToolMode, Qt.CursorShape] = {
     ToolMode.CROP_MANUAL: Qt.CursorShape.CrossCursor,
     ToolMode.DUST_PICK: Qt.CursorShape.BlankCursor,
     ToolMode.CLONE: Qt.CursorShape.BlankCursor,
+    ToolMode.SCRATCH_LINE: Qt.CursorShape.CrossCursor,
     ToolMode.LOCAL_DRAW: Qt.CursorShape.CrossCursor,
     ToolMode.LOCAL_OVAL: Qt.CursorShape.CrossCursor,
     ToolMode.LOCAL_GRADIENT: Qt.CursorShape.CrossCursor,
@@ -166,6 +167,7 @@ class ImageCanvas(QWidget):
         self._space_pan_held = False
         self._bg_color = QColor(THEME.canvas_bg_black)
         self._last_buffer: Any = None
+        self._bitmap_photo: Optional[str] = None  # content hash of the frame last given to the GPU canvas
 
         self.root_layout = QStackedLayout(self)
         self.root_layout.setStackingMode(QStackedLayout.StackingMode.StackAll)
@@ -731,9 +733,15 @@ class ImageCanvas(QWidget):
         """
         self._last_buffer = buffer
         if self.state.gpu_enabled and not self.state.gpu_viewport_failed and isinstance(buffer, GPUTexture):
+            # A shown canvas paints its last bitmap first, which must not be another photo's.
+            photo = self.state.current_file_hash
+            stale_bitmap = self.gpu_widget.isHidden() and photo != self._bitmap_photo
+            self._bitmap_photo = photo
             self.gpu_widget.show()
             self.gpu_widget.set_display_transform(color_space, monitor_icc_bytes, proof)
             self.gpu_widget.update_texture(buffer)
+            if stale_bitmap:
+                self.gpu_widget._draw_now()
             self.overlay.update_buffer(
                 None,
                 color_space,
@@ -748,6 +756,7 @@ class ImageCanvas(QWidget):
             self.overlay.update()
         else:
             self.gpu_widget.hide()
+            self.gpu_widget.drop_texture()
             # Only the CPU overlay needs host pixels; the GPU branch above never does.
             if isinstance(buffer, GPUTexture):
                 try:

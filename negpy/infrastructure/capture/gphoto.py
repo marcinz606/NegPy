@@ -21,13 +21,14 @@ Five behaviours of the library shape this module; each is guarded below:
   buffer fills — the X-T5 dies at exactly shot #13, ~1 GB. See the delete in `capture`.
 
 Vendors name the same control differently and expose different subsets of it, so every
-property is looked up rather than assumed — see `_PROPERTIES` and `_MAGNIFIERS`. Only Sony
-bodies have been tested.
+property is looked up rather than assumed — see `_PROPERTIES` and `_MAGNIFIERS`. Sony bodies
+have the most testing.
 """
 
 from __future__ import annotations
 
 from negpy.kernel.system.i18n import tr
+import functools
 import json
 import os
 import re
@@ -66,9 +67,9 @@ class _Magnifier:
     """How one vendor exposes its live-view magnifier.
 
     Sony packs the zoom ratio and the target position into a single `"ratio,x,y"` string;
-    Canon and Nikon split them across two properties. Only the packed form carries a
-    coordinate space we know (640x480), so aiming is Sony-only — elsewhere the magnifier
-    zooms wherever the body already points.
+    Canon and Nikon split them across two properties with an unknown coordinate space, so
+    their magnifier zooms wherever the body already points. Fujifilm zooms at its focus
+    point, which `point` moves.
     """
 
     ratio: str
@@ -76,17 +77,30 @@ class _Magnifier:
     #: list [1, 5, 10] where the first entry *is* off.
     skip_first_step: bool = False
     packed: bool = False
+    #: A raw PTP property number is another control on another vendor: match the driver name too.
+    driver: str = ""
+    #: The body keeps the zoom when the stream stops and into the next session, and it cannot
+    #: take a still while magnified.
+    sticky: bool = False
+    #: A click selects the last step, where film grain shows, instead of the first.
+    deepest: bool = False
+    #: The focus point config, `"column,row,size"` counted from the centre point with right and
+    #: up positive, and the config whose value names the grid as `"(rows x columns)"`.
+    point: str = ""
+    grid: str = ""
 
 
 #: Tried in order: the first whose ratio property exists wins. Most bodies have none, which
 #: is normal, and the feature disables itself instead of failing.
 #: Canon and Nikon keep the target point in a second property whose coordinate space is
 #: unknown here, so those bodies magnify wherever they already look. Fujifilm's `zoompos` is
-#: the *lens* zoom and read-only, and Olympus and Panasonic expose nothing.
+#: the *lens* zoom; its magnifier is ThroughImageZoom (0xD01B), which libgphoto2 lists only by
+#: number. Olympus and Panasonic expose nothing.
 _MAGNIFIERS = (
     _Magnifier(ratio="focusmagnifier", skip_first_step=True, packed=True),  # PTP_VENDOR_SONY
     _Magnifier(ratio="eoszoom"),  # PTP_VENDOR_CANON
     _Magnifier(ratio="liveviewimagezoomratio"),  # PTP_VENDOR_NIKON
+    _Magnifier(ratio="d01b", driver="fuji", sticky=True, deepest=True, point="focuspoint", grid="focuspoints"),  # PTP_VENDOR_FUJI
 )
 
 #: Driver entries whose magnifier stops the preview: the body answers every frame request "Device Busy"
@@ -102,6 +116,8 @@ _CAPTURE_TARGET = "capturetarget"
 #: instead of trusting the clamp.
 _GRID_W, _GRID_H = 640, 480
 _GRID_MARGIN = 8
+#: The share of the preview's width and height that a Fujifilm focus point grid covers.
+_POINT_GRID_SPAN = (0.92, 0.855)
 
 #: A property write is asynchronous; poll this long for the body to report it back.
 _WRITE_SETTLE_S = 3.0
@@ -214,6 +230,10 @@ class LiveViewUnsupported(GphotoError):
     """
 
 
+class _NoScanningDevice(GphotoError):
+    """The bus holds devices, but each one is a phone or a media player."""
+
+
 class CameraClaimedError(GphotoError):
     """The body is on the bus but another program holds its USB claim (gphoto -53).
 
@@ -302,11 +322,47 @@ def _choices(gp: Any, widget: Any) -> list[str]:
     return [widget.get_choice(i) for i in range(widget.count_choices())]
 
 
-def list_cameras() -> list[dict]:
-    """Every camera libgphoto2 can see, as `{"model", "port"}` dicts."""
-    gp = _gp()
+@functools.cache
+def _abilities_list(gp: Any) -> Any:
+    abilities = gp.CameraAbilitiesList()
+    abilities.load()
+    return abilities
+
+
+_APPLE_USB_VENDOR = 0x05AC
+
+
+def _can_scan(gp: Any, model: str) -> bool:
+    """Whether the driver entry for `model` is a camera, not a phone or a media player. The
+    capture flag cannot tell: most camera entries lack it, scanning bodies included. An MTP
+    phone is typed as an audio player; an iPhone or iPad is a still camera with Apple's USB
+    vendor. A failed lookup counts as a camera."""
+    try:
+        abilities = _abilities_list(gp)
+        entry = abilities[abilities.lookup_model(model)]
+        return entry.device_type != gp.GP_DEVICE_AUDIO_PLAYER and entry.usb_vendor != _APPLE_USB_VENDOR
+    except Exception:  # noqa: BLE001 — introspection is advisory, never load-bearing
+        return True
+
+
+def _detect(gp: Any) -> tuple[list[dict], list[dict]]:
+    """Every device on the bus, and the ones that can scan, as `{"model", "port"}` dicts."""
     found = gp.Camera.autodetect()
-    return [{"model": found.get_name(i), "port": found.get_value(i)} for i in range(found.count())]
+    devices = [{"model": found.get_name(i), "port": found.get_value(i)} for i in range(found.count())]
+    return devices, [d for d in devices if _can_scan(gp, d["model"])]
+
+
+def list_cameras() -> list[dict]:
+    """The cameras on the bus that can scan, as `{"model", "port"}` dicts."""
+    return _detect(_gp())[1]
+
+
+def _aim(gp: Any, camera: Any, device: dict) -> None:
+    """Point `camera` at `device`'s port. Without a port, init opens the first device on the
+    bus, which can be a phone; with one, init detects the model on that port."""
+    ports = gp.PortInfoList()
+    ports.load()
+    camera.set_port_info(ports[ports.lookup_path(device["port"])])
 
 
 def _model_name(camera: Any) -> str:
@@ -375,7 +431,9 @@ class GphotoCamera:
         self._drain_owed.clear()  # a fresh body owes nothing until it has taken a shot
         self._magnifier: Optional[_Magnifier] = None
         self._magnifier_ratios: Optional[tuple[str, str]] = None
+        self._magnifier_step = ""  # the choice a click selects
         self._magnifier_off = ""
+        self._point_home: Optional[str] = None  # the focus point to put back after aiming
         self._magnifier_unmagnified: tuple[str, ...] = ()  # choices that show the full frame
         self._magnifier_probed = False
         self._magnifier_engaged = False
@@ -404,10 +462,19 @@ class GphotoCamera:
             return
         self.close()  # drop a handle left behind by a body that went away
         for delay in (*_OPEN_RETRY_DELAYS_S, None):
-            camera = self._gp.Camera()
             try:
+                # Picked per attempt: a body that drops off the bus comes back at a new address.
+                device = self._pick_device()
+                camera = self._gp.Camera()
+                if device is not None:
+                    _aim(self._gp, camera, device)
                 camera.init()
                 break
+            except _NoScanningDevice:
+                # A body that drops off the bus during an open leaves only the phone behind.
+                if delay is None:
+                    raise
+                time.sleep(delay)
             except self._gp.GPhoto2Error as exc:
                 if getattr(exc, "code", None) == -53:
                     # Only one program may hold a PTP body. Typed (GP_ERROR_IO_USB_CLAIM) so the
@@ -437,6 +504,16 @@ class GphotoCamera:
             "yes" if self._capabilities.config else "NO",
         )
         self._prefer_memory_capture()
+
+    def _pick_device(self) -> Optional[dict]:
+        """The first device on the bus that can scan, or None for an empty bus, where init
+        reports the error."""
+        devices, usable = _detect(self._gp)
+        if devices and not usable:
+            raise _NoScanningDevice(
+                tr("{model} cannot take photos over USB. Connect a camera in PC Remote mode.", model=devices[0]["model"])
+            )
+        return usable[0] if usable else None
 
     def _read_capabilities(self, camera: Any) -> CameraCapabilities:
         """What the matched driver entry advertises. Any failure means "assume it all works":
@@ -675,7 +752,7 @@ class GphotoCamera:
     def _probe_magnifier(self) -> Optional[_Magnifier]:
         """Find this body's live-view magnifier, or None. Probed once per session.
 
-        Absence is the common case — only Sony, Canon and Nikon expose one at all — and it
+        Absence is the common case — only Sony, Canon, Nikon and Fujifilm expose one at all — and it
         must never raise: these calls arrive from a Qt slot, where an exception aborts the
         process.
         """
@@ -684,6 +761,8 @@ class GphotoCamera:
         self._magnifier_probed = True
         camera = self._require()
         for spec in _MAGNIFIERS:
+            if spec.driver not in self._capabilities.driver_model.lower():
+                continue
             try:
                 widget = camera.get_single_config(spec.ratio)
             except self._gp.GPhoto2Error:
@@ -702,6 +781,7 @@ class GphotoCamera:
             self._magnifier_off = choices[0]
             self._magnifier_unmagnified = tuple(choices[: len(choices) - len(steps)])
             self._magnifier_ratios = (steps[0], steps[-1])
+            self._magnifier_step = steps[-1] if spec.deepest else steps[0]
             logger.info("gphoto2: focus magnifier via %r, steps %s", spec.ratio, self._magnifier_ratios)
             return spec
         logger.info("gphoto2: this body has no focus magnifier")
@@ -748,17 +828,49 @@ class GphotoCamera:
         self._report_preview_stopped(self._on_magnifier_unusable, self._magnifier_refusal())
         return True
 
+    def _release_sticky_magnifier(self, *, verify: bool) -> None:
+        """Return a magnifier the body does not release itself to full frame.
+
+        The property is read, not the engaged flag: the zoom can come from an earlier session.
+        `verify` waits for the body to report full frame, which a still needs.
+        """
+        spec = self._probe_magnifier()
+        if spec is None or not spec.sticky:
+            return
+        camera = self._require()
+        try:
+            current = _safe_value(self._gp, camera.get_single_config(spec.ratio))
+        except self._gp.GPhoto2Error as exc:
+            logger.warning("gphoto2: could not read magnifier %r: %s", spec.ratio, exc)
+            return
+        if current is None or current in self._magnifier_unmagnified:
+            self._magnifier_engaged = False
+            return
+        # A plain write, not _set_verified: the body cannot end its session while it is magnified.
+        self._write_magnifier(self._magnifier_off)
+        deadline = time.monotonic() + (_WRITE_SETTLE_S if verify else 0.0)
+        while time.monotonic() < deadline:
+            try:
+                if _safe_value(self._gp, camera.get_single_config(spec.ratio)) in self._magnifier_unmagnified:
+                    return
+            except self._gp.GPhoto2Error as exc:
+                logger.warning("gphoto2: could not read magnifier %r: %s", spec.ratio, exc)
+                return
+            time.sleep(0.1)
+        if verify:
+            logger.warning("gphoto2: magnifier %r did not return to full frame", spec.ratio)
+
     def set_focus_magnifier(self, on: bool) -> None:
         with self._lock:
             if self._probe_magnifier() is None or self._magnifier_ratios is None:
                 return
-            self._write_magnifier(self._magnifier_ratios[0] if on else self._magnifier_off)
+            self._write_magnifier(self._magnifier_step if on else self._magnifier_off)
 
     def set_focus_magnifier_at(self, x: int, y: int) -> None:
         """Magnify at a point on the 640x480 preview grid.
 
-        Only Sony's property carries a coordinate space we know, so only there does the
-        point aim the magnifier; elsewhere it simply zooms wherever the body already looks.
+        Sony's property carries the point and Fujifilm takes it as a focus point; elsewhere
+        the magnifier zooms wherever the body already looks.
         The origin is never sent (the body reads (0, 0) as "switch off"), and a point near
         an edge is pulled back so the magnified box still fits in the frame.
         """
@@ -771,10 +883,45 @@ class GphotoCamera:
                 if self._magnifier_stalls:
                     self._report_preview_stopped(self._on_magnifier_unusable, self._magnifier_refusal())
                 return
-            if not spec.packed and not self._aim_warned:
+            if spec.point:
+                self._aim_focus_point(spec, x, y)
+            elif not spec.packed and not self._aim_warned:
                 self._aim_warned = True
                 logger.info("gphoto2: %r cannot be aimed; magnifying at the body's own position", spec.ratio)
-            self._write_magnifier(self._magnifier_ratios[0])
+            self._write_magnifier(self._magnifier_step)
+
+    def _aim_focus_point(self, spec: _Magnifier, x: int, y: int) -> None:
+        """Move the focus point to the grid cell under (x, y). On a failure the zoom stays
+        where the body looks."""
+        camera = self._require()
+        try:
+            grid = re.search(r"\((\d+)x(\d+)\)", _safe_value(self._gp, camera.get_single_config(spec.grid)) or "")
+            widget = camera.get_single_config(spec.point)
+            current = _safe_value(self._gp, widget) or ""
+            if grid is None or current.count(",") != 2:
+                logger.info("gphoto2: %r reads %r; magnifying at the body's own position", spec.point, current)
+                return
+            rows, columns = int(grid[1]), int(grid[2])
+            column = round((x / _GRID_W - 0.5) * columns / _POINT_GRID_SPAN[0])
+            row = round((0.5 - y / _GRID_H) * rows / _POINT_GRID_SPAN[1])
+            column = max(-(columns // 2), min(column, columns // 2))
+            row = max(-(rows // 2), min(row, rows // 2))
+            if self._point_home is None:
+                self._point_home = current
+            widget.set_value(f"{column},{row},{current.rsplit(',', 1)[1]}")
+            camera.set_single_config(spec.point, widget)
+        except self._gp.GPhoto2Error as exc:
+            logger.warning("gphoto2: could not aim %r: %s", spec.point, exc)
+
+    def _restore_focus_point(self) -> None:
+        """Put back the focus point the operator had before the first aimed click."""
+        spec, home, self._point_home = self._magnifier, self._point_home, None
+        if spec is None or home is None:
+            return
+        try:
+            self._write_action(self._require(), spec.point, home)
+        except self._gp.GPhoto2Error as exc:
+            logger.warning("gphoto2: could not restore %r: %s", spec.point, exc)
 
     # ----- capture ---------------------------------------------------------------
 
@@ -811,6 +958,7 @@ class GphotoCamera:
                 camera = self._require()
                 t0 = time.perf_counter()
                 self.release_bulb()  # a plain shot at a held Bulb would expose for as long as the shutter stays open
+                self._release_sticky_magnifier(verify=True)
                 if shutter:
                     name = self._property("shutter")
                     if name is None or not self._set_verified(name, shutter):
@@ -893,6 +1041,7 @@ class GphotoCamera:
                 release = self._bulb_release(camera) if usb_release else None
                 if usb_release and release is None:
                     raise GphotoError(tr("this camera has no bulb release over USB; use a release cable on the Scanlight"))
+                self._release_sticky_magnifier(verify=True)
                 for prop, value in (("iso", iso), ("aperture", aperture)):
                     if value:
                         prop_name = self._property(prop)
@@ -1095,6 +1244,13 @@ class GphotoCamera:
         thread, self._preview = self._preview, None
         if thread is not None and thread.is_alive():
             thread.join(timeout=3.0)
+        with self._lock:
+            if self._camera is not None and self._alive and self._magnifier is not None:
+                try:
+                    self._release_sticky_magnifier(verify=False)
+                    self._restore_focus_point()
+                except Exception as exc:  # noqa: BLE001 — teardown must not raise
+                    logger.warning("gphoto2: could not release the magnifier: %s", exc)
 
     def _preview_loop(self) -> None:
         next_settings = 0.0
