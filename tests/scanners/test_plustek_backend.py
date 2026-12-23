@@ -1193,6 +1193,21 @@ def test_backend_scan_refuses_while_session_held(monkeypatch):
         session.close()
 
 
+def test_auto_exposure_survives_pyopticfilm_without_a_meter_call(monkeypatch):
+    """pyopticfilm 1.4 removed `meter_film_exposure` and meters inside its session when no exposure
+    is forced. The scan must still work and the capture line carries the mode without a value."""
+    _patch_enum(monkeypatch)
+    scanner = _fake_scanner()
+    del scanner.meter_film_exposure  # a MagicMock invents attributes; 1.4 has none
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+
+    result = PlustekBackend().scan(_DEVICE_ID, _params(auto_exposure=True), lambda *_: None, threading.Event())
+
+    assert scanner.scan.call_args.kwargs.get("single_pass_exposure") is None
+    assert "auto-exposure" in result.capture_info
+    assert "auto-exposure " not in result.capture_info
+
+
 def _button_scanner(monkeypatch, raw_value: int, *, read_error: Exception | None = None) -> MagicMock:
     scanner = _fake_scanner()
 

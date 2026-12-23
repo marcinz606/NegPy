@@ -263,6 +263,8 @@ def _capture_info(params: ScanParams, *, dpi: int, film_exposure: int | None) ->
         parts.append(f"multi-sampling x{params.samples}")
     if film_exposure is not None:
         parts.append(f"auto-exposure {film_exposure}")
+    elif params.auto_exposure and params.multi_exposure_mode == MultiExposureMode.OFF:
+        parts.append("auto-exposure")
     parts.append("linear film-negative data")
     return "NegPy Plustek scan: " + ", ".join(parts)
 
@@ -544,31 +546,38 @@ class PlustekBackend:
 
             film_exposure = None
             if params.auto_exposure and not multi_exposure:
-                # Multi-Exposure meters each frame itself, so Auto-exposure only drives single exposures.
-                meter_geometry = self._default_scan_geometry(scanner, dpi=_METER_DPI, window=window)
-                self._ensure_colour_calib(
-                    scanner,
-                    dpi=_METER_DPI,
-                    window=window,
-                    geometry=meter_geometry,
-                    progress=progress,
-                    cancel=cancel,
-                )
-                _safe_progress(progress, 0.05, tr("Metering"))
-                film_exposure = scanner.meter_film_exposure(
-                    resolution=_METER_DPI,
-                    area=None if meter_geometry is not None else window,
-                    geometry=meter_geometry,
-                    cancel=cancel,
-                )
-                self._ensure_colour_calib(
-                    scanner,
-                    dpi=scan_dpi,
-                    window=window,
-                    geometry=geometry,
-                    progress=progress,
-                    cancel=cancel,
-                )
+                # Multi-Exposure meters each frame itself, so Auto-exposure only drives single
+                # exposures. pyopticfilm 1.3 meters here and returns the value; 1.4 removed that
+                # call and meters inside the session when no exposure is forced, so the capture
+                # line then carries the mode without a number.
+                meter = getattr(scanner, "meter_film_exposure", None)
+                if meter is None:
+                    meter_geometry = None
+                else:
+                    meter_geometry = self._default_scan_geometry(scanner, dpi=_METER_DPI, window=window)
+                    self._ensure_colour_calib(
+                        scanner,
+                        dpi=_METER_DPI,
+                        window=window,
+                        geometry=meter_geometry,
+                        progress=progress,
+                        cancel=cancel,
+                    )
+                    _safe_progress(progress, 0.05, tr("Metering"))
+                    film_exposure = meter(
+                        resolution=_METER_DPI,
+                        area=None if meter_geometry is not None else window,
+                        geometry=meter_geometry,
+                        cancel=cancel,
+                    )
+                    self._ensure_colour_calib(
+                        scanner,
+                        dpi=scan_dpi,
+                        window=window,
+                        geometry=geometry,
+                        progress=progress,
+                        cancel=cancel,
+                    )
 
             scan_progress = _make_scan_progress(
                 progress,
