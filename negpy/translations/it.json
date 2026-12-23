@@ -3631,6 +3631,7 @@
   "preset": "preimpostazione|preimpostazioni",
   "preview cancelled": "anteprima annullata",
   "preview res": "ris. anteprima",
+  "preview res · HQ loading": "ris. anteprima · HQ in caricamento",
   "preview res · HQ off": "ris. anteprima · HQ disattivato",
   "processes": "processi",
   "python-sane not importable. {value}": "impossibile importare python-sane. {value}",

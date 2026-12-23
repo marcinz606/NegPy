@@ -3631,6 +3631,7 @@
   "preset": "个预设",
   "preview cancelled": "预览已取消",
   "preview res": "预览分辨率",
+  "preview res · HQ loading": "预览分辨率 · 高质量加载中",
   "preview res · HQ off": "预览分辨率 · 高质量关闭",
   "processes": "工艺",
   "python-sane not importable. {value}": "无法导入 python-sane。{value}",

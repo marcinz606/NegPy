@@ -3631,6 +3631,7 @@
   "preset": "forhåndsinnstilling|forhåndsinnstillinger",
   "preview cancelled": "Forhåndsvisningen ble avbrutt",
   "preview res": "forhåndsvisningsoppl.",
+  "preview res · HQ loading": "forhåndsvisningsoppl. · HQ laster",
   "preview res · HQ off": "forhåndsvisningsoppl. · HQ av",
   "processes": "prosesser",
   "python-sane not importable. {value}": "python-sane kan ikke importeres. {value}",
