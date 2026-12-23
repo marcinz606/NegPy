@@ -464,3 +464,24 @@ def test_the_event_filter_lets_events_pass_while_the_collector_tears_the_slider_
 def test_a_slider_rejects_a_scale_that_collapses_its_track(qapp):
     with pytest.raises(ValueError):
         CompactSlider("Strength", 0.0, 100.0, 50.0, step=1.0, precision=0)
+
+
+def test_first_drag_step_arms_zero_delay_and_skips_redundant_label_qss(qapp, monkeypatch):
+    from negpy.desktop.view.widgets.sliders import _MAX_WAIT_MS
+
+    slider = CompactSlider("Print Density", 0.0, 2.0, 1.0)
+    qss_calls = []
+    real_set_qss = slider.label.setStyleSheet
+    monkeypatch.setattr(slider.label, "setStyleSheet", lambda s: (qss_calls.append(s), real_set_qss(s)))
+
+    slider.slider.setValue(slider._to_int(1.1))
+    assert slider.max_wait.interval() == 0
+    slider.max_wait.timeout.emit()
+    slider.max_wait.stop()
+
+    slider.slider.setValue(slider._to_int(1.2))
+    assert slider.max_wait.interval() == _MAX_WAIT_MS
+    slider.slider.setValue(slider._to_int(1.3))
+    assert qss_calls == []
+    slider.timer.stop()
+    slider.max_wait.stop()

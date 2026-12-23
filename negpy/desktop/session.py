@@ -395,6 +395,9 @@ class AppState:
     flat_output: bool = False
     # Transient: preview is currently peeking the flat render (not persisted).
     flat_peek: bool = False
+    # Transient: which Analysis chart tab is in front ("curve", "waveform", "parade", "vectorscope"),
+    # so mid-drag renders skip scope shaders that are not on screen.
+    active_analysis_view: str = "curve"
     # Transient: preview is showing the decoded source as loaded, un-inverted.
     negative_peek: bool = False
     # Transient: preview is printing the frame on the roll average, with average_peek_axes on.

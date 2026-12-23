@@ -24,7 +24,7 @@ class GPUCanvasWidget(QWidget):
         self.setLayout(QVBoxLayout())
         self.layout().setContentsMargins(0, 0, 0, 0)
 
-        self.canvas = RenderCanvas(parent=self)
+        self.canvas = RenderCanvas(parent=self, max_fps=60.0)
         self.canvas.setStyleSheet(f"background-color: {THEME.canvas_bg_black};")
         self.layout().addWidget(self.canvas)
 
@@ -68,6 +68,7 @@ class GPUCanvasWidget(QWidget):
         self.resize_timer.setInterval(50)
         self.resize_timer.timeout.connect(self._perform_resize)
         self._force_drawing = False
+        self._needs_sync_present = True
 
     def _configure_context(self) -> None:
         """
@@ -206,11 +207,27 @@ class GPUCanvasWidget(QWidget):
         self.pan_y = py
         self.canvas.request_draw(self._draw_frame)
 
+    def hideEvent(self, event) -> None:
+        self._needs_sync_present = True
+        super().hideEvent(event)
+
     def update_texture(self, tex_wrapper: Any) -> None:
         self._current_texture = tex_wrapper
         self.current_texture_view = tex_wrapper.view
         self.image_size = (tex_wrapper.width, tex_wrapper.height)
         self.canvas.request_draw(self._draw_frame)
+        sub = getattr(self.canvas, "_subwidget", None)
+        need_first_bitmap = (
+            not self.presents_to_screen() and sub is not None and (self._needs_sync_present or getattr(sub, "_last_image", None) is None)
+        )
+        self._needs_sync_present = False
+        if need_first_bitmap and self.device is not None and self.context is not None and not self._force_drawing:
+            self._force_drawing = True
+            try:
+                self._draw_now()
+            finally:
+                self._force_drawing = False
+            sub.update()
 
     def set_background_color(self, r: float, g: float, b: float) -> None:
         self._bg = (r, g, b)
@@ -466,18 +483,7 @@ class GPUCanvasWidget(QWidget):
         if current_tex is None:
             return
 
-        enc = self.device.create_command_encoder()
-        pass_enc = enc.begin_render_pass(
-            color_attachments=[
-                {
-                    "view": current_tex.create_view(),
-                    "load_op": wgpu.LoadOp.clear,
-                    "store_op": wgpu.StoreOp.store,
-                    "clear_value": (*self._bg, 1),
-                }
-            ]
-        )
-
+        bind_group = None
         if self.current_texture_view:
             ww, wh = float(current_tex.width), float(current_tex.height)
             iw, ih = float(self.image_size[0]), float(self.image_size[1])
@@ -529,19 +535,26 @@ class GPUCanvasWidget(QWidget):
                     ],
                 )
             except (RuntimeError, wgpu.GPUError) as exc:
-                # The engine's texture pool can destroy a size it no longer needs (e.g. a
-                # border/crop change resizes the paper texture) one render generation after
-                # update_texture() last handed this widget a view onto it. A stray repaint
-                # (resize/expose) landing in that window would otherwise raise here; skip
-                # this one frame like the swapchain-unavailable case above -- the next real
-                # frame calls update_texture() with a fresh view and self-heals.
+                # Skip the whole render pass rather than submitting LoadOp.clear alone,
+                # which would overwrite the canvas with a single black frame.
                 logger.debug("stale texture view during draw: %s", exc)
-                bind_group = None
+                return
 
-            if bind_group is not None:
-                pass_enc.set_pipeline(self.render_pipeline)
-                pass_enc.set_bind_group(0, bind_group)
-                pass_enc.draw(4, 1, 0, 0)
+        enc = self.device.create_command_encoder()
+        pass_enc = enc.begin_render_pass(
+            color_attachments=[
+                {
+                    "view": current_tex.create_view(),
+                    "load_op": wgpu.LoadOp.clear,
+                    "store_op": wgpu.StoreOp.store,
+                    "clear_value": (*self._bg, 1),
+                }
+            ]
+        )
+        if bind_group is not None:
+            pass_enc.set_pipeline(self.render_pipeline)
+            pass_enc.set_bind_group(0, bind_group)
+            pass_enc.draw(4, 1, 0, 0)
 
         pass_enc.end()
         self.device.queue.submit([enc.finish()])
