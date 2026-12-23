@@ -207,6 +207,8 @@ class SearchableGearCombo(QWidget):
         self._updating = True
         try:
             self._line.setText(self._committed_text())
+            # A long name shows its start, the maker, rather than its end.
+            self._line.setCursorPosition(0)
         finally:
             self._updating = False
 
@@ -268,7 +270,9 @@ class SearchableGearCombo(QWidget):
             QTimer.singleShot(0, self._finalize)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        if watched is self._line:
+        # The collector clears attributes before Qt destroys the field, which still sends FocusOut.
+        line = getattr(self, "_line", None)
+        if line is not None and watched is line:
             etype = event.type()
             if etype in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
                 # The face, not the borderless field, shows focus; QSS has no :focus-within.

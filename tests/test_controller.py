@@ -18,7 +18,7 @@ from negpy.desktop.controller import AppController, BackgroundBaseline
 from negpy.desktop.session import DesktopSessionManager, AppState, ToolMode
 from negpy.desktop.workers.export import ExportTask, resolve_export_target_path
 from negpy.services.rendering.image_processor import ArmedCrop, MeterBox
-from negpy.features.geometry.logic import autocrop_detection_key
+from negpy.features.geometry.logic import autocrop_detection_key, flip_geometry_and_analysis, rotate_geometry_and_analysis
 from negpy.domain.models import (
     ColorSpace,
     ExportConfig,
@@ -1215,6 +1215,128 @@ class TestAppController(unittest.TestCase):
         first, second = self.controller._neighbor_prefetch_queue
         self.assertEqual(first.protected_file_hashes, ("selected",))
         self.assertEqual(second.protected_file_hashes, ("selected", "previous"))
+
+    def test_hq_preview_without_a_spare_hq_slot_warms_no_neighbor(self):
+        from negpy.kernel.system.config import APP_CONFIG
+
+        state = self.controller.state
+        state.uploaded_files = [
+            {"path": "/tmp/previous.dng", "hash": "previous"},
+            {"path": "/tmp/selected.dng", "hash": "selected"},
+            {"path": "/tmp/next.dng", "hash": "next"},
+        ]
+        state.selected_file_idx = 1
+        self.controller._prefetch_gen = 4
+        self.controller.session.repo.load_file_settings.return_value = None
+        self.controller.session.asset_model = MagicMock()
+        self.controller.session.asset_model.visible_actual_indices_ordered.return_value = [0, 1, 2]
+        self.controller._half_slice_for_asset = MagicMock(return_value=None)
+        self.controller._start_next_neighbor_prefetch = MagicMock()
+
+        with (
+            patch("negpy.desktop.controller.GPUDevice.get", return_value=SimpleNamespace(is_integrated=False)),
+            patch.object(APP_CONFIG, "preview_cache_max_full_res_entries", 2),
+        ):
+            state.hq_preview = True
+            self.controller._prepare_neighbor_prefetch(4)
+            self.assertEqual(self.controller._neighbor_prefetch_queue, [])
+            self.controller._start_next_neighbor_prefetch.assert_called_once()
+
+            state.hq_preview = False
+            self.controller._prepare_neighbor_prefetch(4)
+            self.assertEqual([t.file_hash for t in self.controller._neighbor_prefetch_queue], ["previous", "next"])
+            self.assertFalse(any(t.full_resolution for t in self.controller._neighbor_prefetch_queue))
+
+        with (
+            patch("negpy.desktop.controller.GPUDevice.get", return_value=SimpleNamespace(is_integrated=False)),
+            patch.object(APP_CONFIG, "preview_cache_max_full_res_entries", 3),
+        ):
+            state.hq_preview = True
+            self.controller._prepare_neighbor_prefetch(4)
+            self.assertEqual([t.file_hash for t in self.controller._neighbor_prefetch_queue], ["previous", "next"])
+            self.assertTrue(all(t.full_resolution for t in self.controller._neighbor_prefetch_queue))
+
+    def test_neighbor_prefetch_skips_a_diptych_whose_split_is_not_saved(self):
+        from negpy.domain.models import WorkspaceConfig
+
+        cfg = WorkspaceConfig()
+        self.controller.session.repo.load_file_settings.return_value = None
+        self.controller.session.config_for_asset = MagicMock(return_value=cfg)
+        self.controller.film_base_for = MagicMock(return_value=None)
+        self.controller._half_slice_for_asset = MagicMock(return_value=None)
+        self.controller.diptych_pair = MagicMock(return_value=(cfg, cfg))
+        self.controller.half_frame_override = MagicMock(return_value=None)
+        self.controller.half_frame_profile = MagicMock(return_value=None)
+        asset = {"path": "/tmp/diptych.dng", "hash": "dip", "diptych": True}
+
+        with patch("negpy.services.assets.half_frame.detect_split_axis_for_file") as detect:
+            self.assertIsNone(self.controller._neighbor_prefetch_task(asset, generation=4, protected_file_hashes=()))
+            detect.assert_not_called()
+
+            # With the roll's profile saved, the neighbor warms the half-0 slice the foreground reads.
+            self.controller.half_frame_profile.return_value = {
+                "crop_rect": [0.1, 0.0, 0.9, 1.0],
+                "split_x": 0.4,
+                "gutter_thickness": 0.05,
+                "split_axis": "x",
+            }
+            task = self.controller._neighbor_prefetch_task(asset, generation=4, protected_file_hashes=())
+            detect.assert_not_called()
+
+        self.assertIsNotNone(task)
+        info, _pair = self.controller._diptych_task(asset)
+        self.assertEqual(task.half_slice, self.controller._half_slice_for_diptych(info))
+        self.assertEqual(task.half_slice, (0, 0.4, (0.1, 0.0, 0.9, 1.0), 0.05, "x"))
+
+    def test_neighbor_prefetch_admits_trichrome_triplets_and_skips_stitches(self):
+        from dataclasses import replace
+        from negpy.domain.models import WorkspaceConfig
+        from negpy.features.rgbscan.models import RgbScanConfig
+
+        rgb_cfg = RgbScanConfig(enabled=True, green_path="/tmp/g.arw", blue_path="/tmp/b.arw", align=True)
+        cfg = replace(WorkspaceConfig(), rgbscan=rgb_cfg)
+        self.controller.session.repo.load_file_settings.return_value = None
+        self.controller.session.config_for_asset = MagicMock(return_value=cfg)
+        self.controller.film_base_for = MagicMock(return_value=None)
+
+        triplet = {"path": "/tmp/r.arw", "hash": "trip", "green_path": "/tmp/g.arw", "blue_path": "/tmp/b.arw"}
+        task = self.controller._neighbor_prefetch_task(triplet, generation=2, protected_file_hashes=("sel",))
+        self.assertIsNotNone(task)
+        self.assertEqual(task.rgbscan, rgb_cfg)
+        self.assertIsNone(task.half_slice)
+
+        stitch = {"path": "/tmp/p1.arw", "hash": "st", "stitch_paths": ["/tmp/p1.arw", "/tmp/p2.arw"]}
+        self.assertIsNone(self.controller._neighbor_prefetch_task(stitch, generation=2, protected_file_hashes=()))
+
+        # Unvisited sticky-linear-raw triplet uses hydrated config's linear_raw so prefetch key matches foreground open.
+        linear_cfg = replace(cfg, process=replace(cfg.process, linear_raw=True))
+        self.controller.session.config_for_asset.return_value = linear_cfg
+        linear_task = self.controller._neighbor_prefetch_task(triplet, generation=3, protected_file_hashes=("sel",))
+        self.assertFalse(linear_task.use_camera_wb)
+
+        # Overlapping prefetch generations completing out of order clear in-flight state cleanly.
+        from negpy.desktop.workers.render import PreviewLoadTask
+
+        t_gen1 = PreviewLoadTask(
+            file_path="/tmp/g1.arw", workspace_color_space="Adobe RGB", use_camera_wb=True, generation=1, for_cache_warm=True
+        )
+        t_gen2 = PreviewLoadTask(
+            file_path="/tmp/g2.arw", workspace_color_space="Adobe RGB", use_camera_wb=True, generation=2, for_cache_warm=True
+        )
+        self.controller._prefetch_max_slots = 2
+        self.controller._foreground_preview_generation = None
+        self.controller._is_rendering = False
+        self.controller._pending_render_task = None
+        self.controller._neighbor_prefetch_queue = [t_gen1]
+        self.controller._start_next_neighbor_prefetch()
+        self.controller._neighbor_prefetch_queue = [t_gen2]
+        self.controller._start_next_neighbor_prefetch()
+        self.controller._on_neighbor_prefetch_finished(2, "/tmp/g2.arw")
+        self.assertEqual(self.controller._prefetch_in_flight_count, 1)
+        self.assertEqual(self.controller._prefetch_in_flight_generation, 1)
+        self.controller._on_neighbor_prefetch_finished(1, "/tmp/g1.arw")
+        self.assertEqual(self.controller._prefetch_in_flight_count, 0)
+        self.assertIsNone(self.controller._prefetch_in_flight_generation)
 
     def test_render_does_not_wait_for_a_running_neighbor_prefetch(self):
         import numpy as np
@@ -3292,6 +3414,111 @@ class TestAppController(unittest.TestCase):
         self.assertIsNone(self.controller.state.config.process.analysis_rect)
         self.assertEqual(self.controller.state.active_tool, ToolMode.NONE)
 
+    #: Rotate (+1 CCW, -1 CW) and flip ("h", "v") clicks, in order.
+    _TURNS = (
+        (-1,),
+        (1,),
+        ("h",),
+        ("v",),
+        (-1, -1),
+        (-1, "h"),
+        ("v", 1),
+        (1, "h", 1, "v", -1),
+        (-1, -1, -1, -1),
+        ("h", "h"),
+        ("h", "v", 1, 1),
+    )
+
+    @staticmethod
+    def _turned(config, turns):
+        """*config* after the toolbar's rotate and flip buttons."""
+        for turn in turns:
+            geo, rect = config.geometry, config.process.analysis_rect
+            if turn in ("h", "v"):
+                geo, rect = flip_geometry_and_analysis(geo, rect, turn == "h")
+            else:
+                geo, rect = rotate_geometry_and_analysis(geo, rect, turn)
+            config = replace(config, geometry=geo, process=replace(config.process, analysis_rect=rect))
+        return config
+
+    def _assert_same_rect(self, actual, expected):
+        self.assertIsNotNone(actual)
+        np.testing.assert_allclose(actual, expected, atol=1e-9)
+
+    def test_esc_puts_back_the_crop_in_the_turned_orientation(self):
+        self._apply_session_updates()
+        base = self.controller.state.config
+        for start in ((), (1,), ("h",), (-1, "v")):
+            for from_auto in (False, True):
+                geometry = replace(
+                    base.geometry, crop_rect=(0.2, 0.15, 0.8, 0.5), crop_from_auto=from_auto, fine_rotation=0.5, converge_v=2.0
+                )
+                entry = self._turned(replace(base, geometry=geometry), start)
+                for turns in self._TURNS:
+                    with self.subTest(start=start, from_auto=from_auto, turns=turns):
+                        self.controller.state.config = entry
+                        self.controller.set_active_tool(ToolMode.CROP_MANUAL)
+                        self.controller.handle_crop_rect_changed(0.1, 0.1, 0.6, 0.7, True)
+                        self.controller.handle_crop_rotation_changed(1.5, True)
+                        self.controller.state.config = self._turned(self.controller.state.config, turns)
+
+                        self.controller.revert_active_tool()
+
+                        geo, expected = self.controller.state.config.geometry, self._turned(entry, turns).geometry
+                        self._assert_same_rect(geo.crop_rect, expected.crop_rect)
+                        self.assertEqual(replace(geo, crop_rect=None), replace(expected, crop_rect=None))
+
+    def test_esc_after_rotate_cw_gives_the_turned_crop(self):
+        self._apply_session_updates()
+        geometry = replace(self.controller.state.config.geometry, crop_rect=(0.2, 0.15, 0.8, 0.5))
+        self.controller.state.config = replace(self.controller.state.config, geometry=geometry)
+        self.controller.set_active_tool(ToolMode.CROP_MANUAL)
+        self.controller.state.config = self._turned(self.controller.state.config, (-1,))
+
+        self.controller.revert_active_tool()
+
+        self._assert_same_rect(self.controller.state.config.geometry.crop_rect, (0.5, 0.2, 0.85, 0.8))
+        self.assertEqual(self.controller.state.config.geometry.rotation, 3)
+
+    def test_esc_puts_back_the_analysis_region_in_the_turned_orientation(self):
+        self._apply_session_updates()
+        base = self.controller.state.config
+        entry = replace(base, process=replace(base.process, analysis_rect=(0.2, 0.15, 0.8, 0.5)))
+        for turns in self._TURNS:
+            with self.subTest(turns=turns):
+                self.controller.state.config = entry
+                self.controller.set_active_tool(ToolMode.ANALYSIS_DRAW)
+                self.controller.handle_analysis_rect_changed(0.1, 0.1, 0.6, 0.7, True)
+                self.controller.state.config = self._turned(self.controller.state.config, turns)
+
+                self.controller.revert_active_tool()
+
+                expected = self._turned(entry, turns)
+                self._assert_same_rect(self.controller.state.config.process.analysis_rect, expected.process.analysis_rect)
+                self.assertEqual(self.controller.state.config.geometry, expected.geometry)
+
+    def test_esc_after_only_a_turn_writes_nothing(self):
+        """The crop and the region already turned with the frame, so Esc adds no undo step."""
+        self._apply_session_updates()
+        base = self.controller.state.config
+        entry = replace(
+            base,
+            geometry=replace(base.geometry, crop_rect=(0.23, 0.17, 0.81, 0.53), fine_rotation=0.5),
+            process=replace(base.process, analysis_rect=(0.23, 0.17, 0.81, 0.53)),
+        )
+        for tool in (ToolMode.CROP_MANUAL, ToolMode.ANALYSIS_DRAW):
+            for turns in self._TURNS:
+                with self.subTest(tool=tool, turns=turns):
+                    self.controller.state.config = entry
+                    self.controller.set_active_tool(tool)
+                    self.controller.state.config = turned = self._turned(entry, turns)
+                    self.mock_session_manager.update_config.reset_mock()
+
+                    self.controller.revert_active_tool()
+
+                    self.mock_session_manager.update_config.assert_not_called()
+                    self.assertEqual(self.controller.state.config, turned)
+
     def test_esc_on_another_frame_puts_nothing_back(self):
         self._apply_session_updates()
         self.controller.set_active_tool(ToolMode.CROP_MANUAL)
@@ -3546,7 +3773,9 @@ class TestBatchExportFiltering(unittest.TestCase):
         self.mock_session_manager.state = AppState()
         self.mock_session_manager.repo = MagicMock()
         self.mock_session_manager.repo.load_file_settings.return_value = None
-        self.mock_session_manager.config_for_asset.side_effect = lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"])
+        self.mock_session_manager.config_for_asset.side_effect = (
+            lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"]) or WorkspaceConfig()
+        )
 
         self.mock_session_manager.state.uploaded_files = [
             {"name": "IMG_0001.cr2", "path": "/tmp/IMG_0001.cr2", "hash": "h1"},
@@ -3707,7 +3936,9 @@ class TestLinearOutputExportCurrentFile(unittest.TestCase):
         self.mock_session_manager.state = AppState()
         self.mock_session_manager.repo = MagicMock()
         self.mock_session_manager.repo.load_file_settings.return_value = None
-        self.mock_session_manager.config_for_asset.side_effect = lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"])
+        self.mock_session_manager.config_for_asset.side_effect = (
+            lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"]) or WorkspaceConfig()
+        )
 
         self.mock_session_manager.state.uploaded_files = [
             {
@@ -3883,7 +4114,9 @@ class TestPresetExportCurrentFileTriplet(unittest.TestCase):
         self.mock_session_manager.state = AppState()
         self.mock_session_manager.repo = MagicMock()
         self.mock_session_manager.repo.load_file_settings.return_value = None
-        self.mock_session_manager.config_for_asset.side_effect = lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"])
+        self.mock_session_manager.config_for_asset.side_effect = (
+            lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"]) or WorkspaceConfig()
+        )
 
         self.mock_session_manager.state.uploaded_files = [
             {
@@ -3951,7 +4184,9 @@ class TestPresetBatchExport(unittest.TestCase):
         self.mock_session_manager.state = AppState()
         self.mock_session_manager.repo = MagicMock()
         self.mock_session_manager.repo.load_file_settings.return_value = None
-        self.mock_session_manager.config_for_asset.side_effect = lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"])
+        self.mock_session_manager.config_for_asset.side_effect = (
+            lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"]) or WorkspaceConfig()
+        )
 
         self.mock_session_manager.state.uploaded_files = [
             {"name": "IMG_0001.cr2", "path": "/tmp/IMG_0001.cr2", "hash": "h1"},
@@ -4279,7 +4514,7 @@ class TestPresetExportSelected(unittest.TestCase):
 
     def test_background_run_measures_a_new_frame_quietly(self):
         tasks = self._capture_background_runs()
-        self.controller._waits_for_auto_crop.side_effect = lambda f: f["hash"] == "h3"
+        self.controller._waits_for_auto_crop.side_effect = lambda f, config=None: f["hash"] == "h3"
 
         with patch.object(rolls, "roll_normalization", return_value={"frames": ("h1",)}):
             self.controller._run_background_baseline()
@@ -4313,6 +4548,68 @@ class TestPresetExportSelected(unittest.TestCase):
         for saved in ({"frames": ("h1", "h2", "h3", "h4")}, {"frames": None}):
             with patch.object(rolls, "roll_normalization", return_value=saved):
                 self.controller._run_background_baseline()
+        self.assertEqual(tasks, [])
+
+    def test_background_run_hydrates_each_frame_once(self):
+        self._capture_background_runs()
+        del self.controller._waits_for_auto_crop
+        self.mock_session_manager.state.current_file_hash = None
+        files = self.mock_session_manager.state.uploaded_files
+
+        with patch.object(rolls, "roll_normalization", return_value={"frames": None}):
+            self.controller._run_background_baseline()
+        self.assertEqual(self.mock_session_manager.config_for_asset.call_count, len(files))
+
+    def _after_a_check(self, edits: set, settings: set) -> None:
+        """A background check saw every frame; the next config_updated finds *edits* and *settings* written."""
+        self._capture_background_runs()
+        with patch.object(rolls, "roll_normalization", return_value={"frames": None}):
+            self.controller._run_background_baseline()
+        self.mock_session_manager.repo.take_edit_writes.return_value = edits
+        self.mock_session_manager.repo.take_setting_writes.return_value = settings
+        self.controller._background_baseline_timer.stop()
+
+    def _edit_open_frame(self, **process) -> bool:
+        """Edits the open frame's exposure (or *process* fields); True when the background check was scheduled."""
+        state = self.mock_session_manager.state
+        state.config = (
+            replace(state.config, process=replace(state.config.process, **process))
+            if process
+            else replace(state.config, exposure=replace(state.config.exposure, density=state.config.exposure.density + 0.1))
+        )
+        self.controller.config_updated.emit()
+        return self.controller._background_baseline_timer.isActive()
+
+    def test_an_edit_that_moves_no_meter_input_schedules_no_background_check(self):
+        self._after_a_check({"h2"}, {"sticky_config"})
+        self.assertFalse(self._edit_open_frame())
+
+    def test_a_metering_edit_schedules_the_background_check(self):
+        self._after_a_check({"h2"}, {"sticky_config"})
+        self.assertTrue(self._edit_open_frame(analysis_buffer=0.2))
+
+    def test_a_write_that_moves_another_frames_meter_inputs_schedules_the_background_check(self):
+        self._after_a_check({"h2", "h3"}, set())
+        self.assertFalse(self._edit_open_frame())
+
+        moved = replace(WorkspaceConfig(), process=replace(WorkspaceConfig().process, analysis_buffer=0.2))
+        self.mock_session_manager.config_for_asset.side_effect = lambda f: moved if f["hash"] == "h3" else WorkspaceConfig()
+        self.assertTrue(self._edit_open_frame())
+
+    def test_a_session_restore_setting_schedules_no_background_check(self):
+        self._after_a_check(set(), {"session_active_path", "session_files"})
+        self.assertFalse(self._edit_open_frame())
+
+    def test_a_changed_roll_schedules_the_background_check(self):
+        self._after_a_check(set(), {rolls.ROLLS_KEY})
+        self.assertTrue(self._edit_open_frame())
+
+    def test_turning_the_background_check_off_skips_it(self):
+        tasks = self._capture_background_runs()
+        self.mock_session_manager.state.auto_roll_average = False
+
+        with patch.object(rolls, "roll_normalization", return_value=None):
+            self.controller._run_background_baseline()
         self.assertEqual(tasks, [])
 
     def _slides(self, *hashes: str) -> None:
@@ -6728,17 +7025,8 @@ class TestCompareFlatPeekInteraction(unittest.TestCase):
         self.assertIsNone(kwargs.get("config_override"))
         self.assertTrue(self.controller.state.compare_mode)
 
-    def test_rerender_active_view_re_renders_the_flat_master(self):
-        from negpy.domain.models import flat_master_config
-
-        self.controller.state.flat_peek = True
-        with patch.object(self.controller, "request_render") as rr:
-            self.controller.rerender_active_view()
-        _, kwargs = rr.call_args
-        self.assertEqual(kwargs.get("config_override"), flat_master_config(self.controller.state.config))
-
-    def test_an_edit_ends_flat_peek(self):
-        """The render after an edit paints the print, so the badge and the toolbar button go off with it."""
+    def test_an_edit_shows_in_flat_peek(self):
+        """The render after an edit paints that edit as the flat master; the peek stays on."""
         from negpy.features.exposure.models import RenderIntent
 
         self.controller.state.flat_peek = True
@@ -6747,29 +7035,19 @@ class TestCompareFlatPeekInteraction(unittest.TestCase):
         dispatched: list = []
         self.controller.render_requested.connect(dispatched.append)
         self.controller.request_render()
-        self.assertFalse(self.controller.state.flat_peek)
-        self.assertEqual(seen, [False])
-        self.assertFalse(dispatched[-1].config_override)
-
-        self.controller._is_rendering = False
-        self.controller.toggle_flat_peek()
         self.assertTrue(self.controller.state.flat_peek)
+        self.assertEqual(seen, [])
+        self.assertTrue(dispatched[-1].config_override)
         self.assertEqual(dispatched[-1].config.exposure.render_intent, RenderIntent.FLAT)
 
-    def test_a_frame_switch_ends_flat_peek(self):
-        import numpy as np
-
+    def test_a_frame_switch_keeps_flat_peek(self):
         self.controller.preview_load_requested.disconnect(self.controller.preview_load_worker.process)
         self.controller.state.flat_peek = True
         seen: list = []
         self.controller.flat_peek_changed.connect(seen.append)
         self.controller.load_file("next.arw")
-        self.assertFalse(self.controller.state.flat_peek)
-        self.assertEqual(seen, [False])
-        # Once the new frame's decode lands, one press turns it back on.
-        self.controller.state.preview_raw = np.empty((8, 8, 3), dtype=np.float32)
-        self.controller.toggle_flat_peek()
         self.assertTrue(self.controller.state.flat_peek)
+        self.assertEqual(seen, [])
 
     def test_rerender_active_view_is_a_plain_render_when_no_overlay(self):
         with patch.object(self.controller, "request_render") as rr:
@@ -8352,7 +8630,7 @@ class TestLibrarySearch(unittest.TestCase):
         self.assertEqual(roll_for_id(self.controller.session.repo, roll_id)["name"], "Portra 400")
         self.controller.session.rehome_folder_paths.assert_not_called()
 
-    def test_request_rename_roll_also_renames_the_folder_when_not_active(self):
+    def test_request_rename_roll_repoints_open_frames_when_the_roll_is_not_active(self):
         self._dict_repo()
         from negpy.services.assets.rolls import recognize_folder, roll_for_id
 
@@ -8369,7 +8647,8 @@ class TestLibrarySearch(unittest.TestCase):
             self.assertTrue(os.path.isdir(new_path))
             self.assertEqual(roll_for_id(self.controller.session.repo, roll_id)["folder_path"], new_path)
             self.assertEqual(roll_for_id(self.controller.session.repo, roll_id)["name"], "roll_b")
-            self.controller.session.rehome_folder_paths.assert_not_called()
+            # A child roll or a virtual roll can hold open frames under the folder.
+            self.controller.session.rehome_folder_paths.assert_called_once_with(old_path, new_path)
 
     def test_request_rename_roll_rehomes_the_active_rolls_paths(self):
         self._dict_repo()
@@ -8496,7 +8775,7 @@ class TestLibrarySearch(unittest.TestCase):
         # Both the import and the rewalk walk the source in its normalized spelling.
         source = os.path.normpath("/scans")
         found = {source: ["/scans/roll_a"]}
-        with patch("negpy.services.assets.rolls.discover_roll_folders", side_effect=lambda p, _filters: found[p]):
+        with patch("negpy.services.assets.rolls.discover_roll_folders", side_effect=lambda p, _filters, _exports=(): found[p]):
             self.controller.import_subfolders_as_rolls("/scans")
             found[source] = ["/scans/roll_a", "/scans/roll_b"]
             new, dropped = self.controller.rediscover_rolls()
@@ -8572,3 +8851,45 @@ class TestSplashPreviewRaceGuard(unittest.TestCase):
 
         self.assertNotIn("base_positive", panel.state.last_metrics)
         panel.image_updated.emit.assert_not_called()
+
+    def test_deferred_neighbor_wave_retries_when_in_flight_ram_clears_and_stops_when_stalled(self):
+        from negpy.desktop.workers.render import PreviewLoadTask
+
+        # Share `/scan.arw` across two half-frame slices and complete out of order (h2 rejects before h1 warms).
+        t1 = PreviewLoadTask(file_path="/scan.arw", workspace_color_space="sRGB", use_camera_wb=False, generation=7, file_hash="s#1")
+        t2 = PreviewLoadTask(file_path="/scan.arw", workspace_color_space="sRGB", use_camera_wb=False, generation=7, file_hash="s#2")
+        warm_hashes: set[str] = set()
+        emitted: list[str] = []
+
+        ctrl = SimpleNamespace(
+            _foreground_work_active=lambda: False,
+            _prefetch_max_slots=2,
+            _prefetch_gen=7,
+            _prefetch_in_flight_count=0,
+            _prefetch_in_flight_generation=None,
+            _prefetch_active_generations={},
+            _neighbor_prefetch_queue=[t1, t2],
+            _prefetch_wave_tasks=[],
+            _thumbnails_paused_for_foreground=False,
+            preview_service=SimpleNamespace(
+                peek_linear_preview=lambda _p, _cs, *, file_hash=None, **_kw: (("BUF", (4, 4), {}) if file_hash in warm_hashes else None),
+            ),
+            prefetch_load_requested=SimpleNamespace(emit=lambda task: emitted.append(task.file_hash)),
+        )
+        ctrl._start_next_neighbor_prefetch = lambda: AppController._start_next_neighbor_prefetch(ctrl)
+
+        # Wave 1 dispatches both; t2 rejects early while t1 warms afterward.
+        AppController._start_next_neighbor_prefetch(ctrl)
+        self.assertEqual(emitted, ["s#1", "s#2"])
+
+        AppController._on_neighbor_prefetch_finished(ctrl, 7, "/scan.arw")  # t2 rejected first
+        warm_hashes.add("s#1")
+        AppController._on_neighbor_prefetch_finished(ctrl, 7, "/scan.arw")  # t1 warmed second
+
+        # Because Wave 1 warmed s#1, Wave 2 retries only s#2 in dispatch order.
+        self.assertEqual(emitted, ["s#1", "s#2", "s#2"])
+
+        # If Wave 2 warms 0 tasks (e.g. cache is genuinely full), Wave 3 is NOT scheduled.
+        AppController._on_neighbor_prefetch_finished(ctrl, 7, "/scan.arw")
+        self.assertEqual(emitted, ["s#1", "s#2", "s#2"])
+        self.assertEqual(ctrl._prefetch_wave_tasks, [])

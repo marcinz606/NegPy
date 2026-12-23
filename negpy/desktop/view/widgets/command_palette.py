@@ -292,7 +292,7 @@ class FindField(QWidget):
         self.box.setPlaceholderText(label_with_shortcut(tr("Find a control, card or action…"), "command_palette"))
 
     def eventFilter(self, obj, event) -> bool:
-        if obj is self.box and event.type() == QEvent.Type.MouseButtonPress:
+        if event.type() == QEvent.Type.MouseButtonPress and obj is self.box:
             self._open()
             return True
         return super().eventFilter(obj, event)
@@ -401,7 +401,7 @@ class CommandPalette(QDialog):
         return row, where
 
     def eventFilter(self, obj, event) -> bool:
-        if obj is self.query and event.type() == QEvent.Type.KeyPress:
+        if event.type() == QEvent.Type.KeyPress and obj is self.query:
             key = event.key()
             count = self.results.count()
             if key in (Qt.Key.Key_Down, Qt.Key.Key_Up) and count:

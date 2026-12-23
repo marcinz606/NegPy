@@ -942,20 +942,22 @@ def test_right_panel_group_switch_suspends_and_restores_retouch_tool(qapp) -> No
     panel._active_group = 2
     panel._active_index = 4
     panel._section_tab_index = {"retouch_section": 4, "local_section": 2}
-    panel._suspended_retouch_tool = None
-    panel._sync_retouch_tool = lambda: RightPanel._sync_retouch_tool(panel)
+    panel._suspended_tool = None
+    panel._sync_suspended_tool = lambda: RightPanel._sync_suspended_tool(panel)
+    panel._tool_tab_shows = lambda tool: RightPanel._tool_tab_shows(panel, tool)
+    panel._on_light_table = lambda: False
     panel.controller.cancel_active_tool.side_effect = lambda: setattr(state, "active_tool", ToolMode.NONE)
     panel.controller.set_active_tool.side_effect = lambda m: setattr(state, "active_tool", m)
 
     # Leaving Frame -> Library suspends DUST_PICK and clears active_tool to NONE.
     RightPanel._switch_group(panel, 0)
     assert state.active_tool == ToolMode.NONE
-    assert panel._suspended_retouch_tool == ToolMode.DUST_PICK
+    assert panel._suspended_tool == ToolMode.DUST_PICK
 
     # Returning Library -> Frame (still on Finish sub-tab) restores DUST_PICK.
     RightPanel._switch_group(panel, 2)
     assert state.active_tool == ToolMode.DUST_PICK
-    assert panel._suspended_retouch_tool is None
+    assert panel._suspended_tool is None
 
     # Pressing a suspended retouch tool's shortcut from another tab does not double-toggle it back off.
     btn = QPushButton("Heal")
@@ -966,12 +968,12 @@ def test_right_panel_group_switch_suspends_and_restores_retouch_tool(qapp) -> No
     assert btn.isChecked()
 
     # Whole-frame diptych does not auto-restore a suspended retouch tool or fire a warning on tab click.
-    panel._suspended_retouch_tool = ToolMode.DUST_PICK
+    panel._suspended_tool = ToolMode.DUST_PICK
     state.active_tool = ToolMode.NONE
     panel.controller.active_diptych.return_value = ({"path": "dip.raw"}, (state.config, state.config))
-    RightPanel._sync_retouch_tool(panel)
+    RightPanel._sync_suspended_tool(panel)
     assert state.active_tool == ToolMode.NONE
-    assert panel._suspended_retouch_tool is None
+    assert panel._suspended_tool is None
 
 
 def test_zoomed_in_parked_cursor_and_buffer_swap_never_draw_ghost_reticles_or_stale_line_hover(qapp) -> None:
@@ -1215,7 +1217,7 @@ def test_lingering_peek_frame_splash_split_nib_bleed_and_deferred_tab_jump_stay_
     overlay.sync_retouch_hover()
     assert overlay.cursor().shape() == Qt.CursorShape.BlankCursor
 
-    # 4. RightPanel.show_tab_by_key("tone") from Roll preserves _suspended_retouch_tool without flashing set_active_tool.
+    # 4. RightPanel.show_tab_by_key("tone") from Roll preserves _suspended_tool without flashing set_active_tool.
     panel = MagicMock()
     panel_state = AppState(active_tool=ToolMode.FILM_BASE)
     panel.controller.session.state = panel_state
@@ -1228,14 +1230,16 @@ def test_lingering_peek_frame_splash_split_nib_bleed_and_deferred_tab_jump_stay_
     panel._active_group = 0
     panel._active_index = 1  # left on Finish before visiting Roll
     panel._section_tab_index = {"retouch_section": 1, "local_section": 0}
-    panel._suspended_retouch_tool = ToolMode.DUST_PICK
-    panel._defer_retouch_sync = False
+    panel._suspended_tool = ToolMode.DUST_PICK
+    panel._defer_tool_sync = False
     panel._switch_group = lambda idx: RightPanel._switch_group(panel, idx)
     panel._switch_tab = lambda idx: RightPanel._switch_tab(panel, idx)
-    panel._sync_retouch_tool = lambda: RightPanel._sync_retouch_tool(panel)
+    panel._sync_suspended_tool = lambda: RightPanel._sync_suspended_tool(panel)
+    panel._tool_tab_shows = lambda tool: RightPanel._tool_tab_shows(panel, tool)
+    panel._on_light_table = lambda: False
 
     RightPanel.show_tab_by_key(panel, "tone")
-    assert panel._suspended_retouch_tool == ToolMode.DUST_PICK
+    assert panel._suspended_tool == ToolMode.DUST_PICK
     panel.controller.set_active_tool.assert_not_called()
 
 
@@ -1243,7 +1247,7 @@ def test_right_click_heal_flat_intent_buffers_and_tap_jumps_stay_consistent(qapp
     from negpy.desktop.view.sidebar.right_panel import RightPanel
 
     # 1. RightPanel._on_tool_synced reveals Frame > Finish when Heal is armed from another group
-    #    (e.g. canvas right-click menu) and drops any stale _suspended_retouch_tool on tool arming.
+    #    (e.g. canvas right-click menu) and drops any stale _suspended_tool on tool arming.
     panel = MagicMock()
     panel_state = AppState(active_tool=ToolMode.DUST_PICK)
     panel.controller.session.state = panel_state
@@ -1256,24 +1260,26 @@ def test_right_click_heal_flat_intent_buffers_and_tap_jumps_stay_consistent(qapp
     panel._active_group = 0
     panel._active_index = 0
     panel._section_tab_index = {"retouch_section": 1, "local_section": 0}
-    panel._suspended_retouch_tool = ToolMode.CLONE
-    panel._defer_retouch_sync = False
+    panel._suspended_tool = ToolMode.CLONE
+    panel._defer_tool_sync = False
     panel._switch_group = lambda idx: RightPanel._switch_group(panel, idx)
     panel._switch_tab = lambda idx: RightPanel._switch_tab(panel, idx)
-    panel._sync_retouch_tool = lambda: RightPanel._sync_retouch_tool(panel)
+    panel._sync_suspended_tool = lambda: RightPanel._sync_suspended_tool(panel)
+    panel._tool_tab_shows = lambda tool: RightPanel._tool_tab_shows(panel, tool)
+    panel._on_light_table = lambda: False
     panel.reveal_section = lambda attr: RightPanel.reveal_section(panel, attr)
 
     RightPanel._on_tool_synced(panel)
-    assert panel._suspended_retouch_tool is None
+    assert panel._suspended_tool is None
     assert panel._active_group == 1
     assert panel._active_index == 1
 
-    # Arming a non-retouch tool while away also clears _suspended_retouch_tool so it cannot resurrect later.
-    panel._suspended_retouch_tool = ToolMode.CLONE
+    # Arming a non-retouch tool while away also clears _suspended_tool so it cannot resurrect later.
+    panel._suspended_tool = ToolMode.CLONE
     panel._active_index = 0
     panel_state.active_tool = ToolMode.WB_PICK
     RightPanel._on_tool_synced(panel)
-    assert panel._suspended_retouch_tool is None
+    assert panel._suspended_tool is None
     panel_state.active_tool = ToolMode.NONE
     RightPanel._switch_tab(panel, 1)
     panel.controller.set_active_tool.assert_not_called()

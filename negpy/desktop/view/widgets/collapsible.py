@@ -24,6 +24,9 @@ import qtawesome as qta
 # control carries the reason once rather than each sidebar wording it again.
 NO_ROLL_SCOPE_HINT = tr("These frames are not one roll, so save them as a roll to give them a shared value.")
 
+# Shown under each tab that has a grayed control while Flat Scan is on.
+FLAT_SCAN_HINT = tr("Flat Scan is on. The grayed controls change only the print. Turn Flat Scan off to use them.")
+
 
 def roll_revert_icon(color: str, cutout: str = THEME.bg_header) -> QIcon:
     """Reset to Roll's icon, shared by the section headers and the frame-wide menu items:
@@ -129,6 +132,9 @@ class CollapsibleSection(QWidget):
             self.info_btn.clicked.connect(self.info_requested)
             btn_layout.addWidget(self.info_btn)
 
+        # Built by add_compare_button; shown with reset_btn.
+        self.compare_btn: Optional[QPushButton] = None
+
         self.reset_btn = header_button(_header_icon("fa5s.undo"), tr("Reset {title} to defaults", title=title))
         self.reset_btn.setVisible(False)
         self.reset_btn.clicked.connect(self._on_reset_clicked)
@@ -208,6 +214,8 @@ class CollapsibleSection(QWidget):
         self.modified_count = count
         visible = count > 0
         self.reset_btn.setVisible(visible)
+        if self.compare_btn is not None:
+            self.compare_btn.setVisible(visible)
         self.title_label.setText(f"{self._title_text} · {count}" if visible else self._title_text)
         self._refresh_scope_stripe()
 
@@ -251,6 +259,14 @@ class CollapsibleSection(QWidget):
         btn = header_button(_header_icon(icon_name), tooltip)
         btn.setCheckable(True)
         self._header_row.insertWidget(self._header_row.count() - 1, btn)
+        return btn
+
+    def add_compare_button(self, tooltip: str) -> QPushButton:
+        """The eye left of Reset: held, the canvas shows the frame without this card."""
+        btn = header_button(_header_icon("fa5s.eye"), tooltip)
+        btn.setVisible(self.modified_count > 0)
+        self._header_row.insertWidget(self._header_row.indexOf(self.reset_btn), btn)
+        self.compare_btn = btn
         return btn
 
     def add_header_button(self, icon_name: str, tooltip: str) -> QPushButton:

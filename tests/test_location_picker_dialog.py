@@ -5,7 +5,8 @@ import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QModelIndex, Qt  # noqa: E402
+from PyQt6.QtCore import QEvent, QModelIndex, Qt  # noqa: E402
+from PyQt6.QtGui import QFocusEvent  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
@@ -237,3 +238,13 @@ def test_the_map_requests_tiles_again_after_hide_and_show(monkeypatch) -> None:
     while len(started) < 2 and time.monotonic() < deadline:
         time.sleep(0.01)
     assert started == [(3, 1, 1), (3, 1, 1)]
+
+
+def test_the_search_filter_lets_events_pass_while_the_collector_tears_the_dialog_down(monkeypatch):
+    # A collected dialog loses its attributes before Qt destroys the children that still
+    # send it events. An exception here would make PyQt6 abort the process.
+    dlg = _dialog(monkeypatch)
+    edit = dlg.search_edit
+    vars(dlg).clear()
+
+    assert dlg.eventFilter(edit, QFocusEvent(QEvent.Type.FocusOut)) is False

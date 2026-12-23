@@ -15,7 +15,15 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 
 from negpy.kernel.system.logging import get_logger
-from negpy.services.export.launch_recipe import INTENTS, LaunchRecipe, parse_color_space, parse_format, parse_ratio
+from negpy.services.export.launch_recipe import (
+    FILM_MODE_AUTO,
+    FILM_MODES,
+    INTENTS,
+    LaunchRecipe,
+    parse_color_space,
+    parse_format,
+    parse_ratio,
+)
 
 logger = get_logger(__name__)
 
@@ -89,6 +97,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-overwrite", dest="overwrite", action="store_false")
     parser.add_argument("--quit-after-export", action="store_true")
     parser.add_argument("--auto-crop", action="store_true")
+    parser.add_argument("--film-mode", choices=(*FILM_MODES, FILM_MODE_AUTO))
     parser.add_argument("--render", action="store_true")
     parser.add_argument("paths", nargs="*")
     return parser

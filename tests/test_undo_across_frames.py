@@ -9,15 +9,16 @@ from negpy.infrastructure.storage.repository import StorageRepository
 class TestUndoAcrossFrameSwitch(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        repo = StorageRepository(f"{self._tmp.name}/edits.db", f"{self._tmp.name}/settings.db")
-        repo.initialize()
-        self.session = DesktopSessionManager(repo)
+        self.repo = StorageRepository(f"{self._tmp.name}/edits.db", f"{self._tmp.name}/settings.db")
+        self.repo.initialize()
+        self.session = DesktopSessionManager(self.repo)
         self.session.state.uploaded_files = [
             {"name": "a.tif", "path": f"{self._tmp.name}/a.tif", "hash": "ha"},
             {"name": "b.tif", "path": f"{self._tmp.name}/b.tif", "hash": "hb"},
         ]
 
     def tearDown(self):
+        self.repo.close()
         self._tmp.cleanup()
 
     def _edit(self, density: float) -> None:
