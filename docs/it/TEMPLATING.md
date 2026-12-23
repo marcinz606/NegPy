@@ -42,6 +42,8 @@ Le schede **Esporta** e **Scansione** danno il nome ai file con modelli Jinja2.
 
 I valori di attrezzatura e processo provengono dal pannello **Metadati**, oppure dai metadati salvati di ogni file in un lotto. NegPy ne toglie i caratteri non sicuri per un percorso.
 
+Una `/` nel modello crea una sottocartella: `Roll1/{{ original_name }}` scrive `Roll1/DSC0123.jpg` nella cartella di esportazione.
+
 ### Esempi
 
 | Modello | Risultato |
