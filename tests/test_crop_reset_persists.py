@@ -47,6 +47,7 @@ def test_esc_after_a_turn_is_saved_and_undoable(ctrl):
     ctrl._render_debounce = MagicMock()
     ctrl._diptych_blocks_canvas = ctrl.refuse_crop_edit = ctrl.crop_edits_blocked = lambda: False
     ctrl.reset_all_peeks = ctrl._carry_peek = ctrl.rerender_active_view = ctrl.thumbnail_turn_snapshot = MagicMock()
+    ctrl.rotate_active_display = ctrl.config_updated = MagicMock()
     ctrl.rotate_test_strip = lambda _direction: False
     toolbar = SimpleNamespace(session=ctrl.session, controller=ctrl)
     entry = replace(ctrl.state.config.geometry, crop_rect=(0.1, 0.2, 0.7, 0.6))
