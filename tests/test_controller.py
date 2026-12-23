@@ -18,7 +18,7 @@ from negpy.desktop.controller import AppController, BackgroundBaseline
 from negpy.desktop.session import DesktopSessionManager, AppState, ToolMode
 from negpy.desktop.workers.export import ExportTask, resolve_export_target_path
 from negpy.services.rendering.image_processor import ArmedCrop, MeterBox
-from negpy.features.geometry.logic import autocrop_detection_key
+from negpy.features.geometry.logic import autocrop_detection_key, flip_geometry_and_analysis, rotate_geometry_and_analysis
 from negpy.domain.models import (
     ColorSpace,
     ExportConfig,
@@ -3291,6 +3291,111 @@ class TestAppController(unittest.TestCase):
 
         self.assertIsNone(self.controller.state.config.process.analysis_rect)
         self.assertEqual(self.controller.state.active_tool, ToolMode.NONE)
+
+    #: Rotate (+1 CCW, -1 CW) and flip ("h", "v") clicks, in order.
+    _TURNS = (
+        (-1,),
+        (1,),
+        ("h",),
+        ("v",),
+        (-1, -1),
+        (-1, "h"),
+        ("v", 1),
+        (1, "h", 1, "v", -1),
+        (-1, -1, -1, -1),
+        ("h", "h"),
+        ("h", "v", 1, 1),
+    )
+
+    @staticmethod
+    def _turned(config, turns):
+        """*config* after the toolbar's rotate and flip buttons."""
+        for turn in turns:
+            geo, rect = config.geometry, config.process.analysis_rect
+            if turn in ("h", "v"):
+                geo, rect = flip_geometry_and_analysis(geo, rect, turn == "h")
+            else:
+                geo, rect = rotate_geometry_and_analysis(geo, rect, turn)
+            config = replace(config, geometry=geo, process=replace(config.process, analysis_rect=rect))
+        return config
+
+    def _assert_same_rect(self, actual, expected):
+        self.assertIsNotNone(actual)
+        np.testing.assert_allclose(actual, expected, atol=1e-9)
+
+    def test_esc_puts_back_the_crop_in_the_turned_orientation(self):
+        self._apply_session_updates()
+        base = self.controller.state.config
+        for start in ((), (1,), ("h",), (-1, "v")):
+            for from_auto in (False, True):
+                geometry = replace(
+                    base.geometry, crop_rect=(0.2, 0.15, 0.8, 0.5), crop_from_auto=from_auto, fine_rotation=0.5, converge_v=2.0
+                )
+                entry = self._turned(replace(base, geometry=geometry), start)
+                for turns in self._TURNS:
+                    with self.subTest(start=start, from_auto=from_auto, turns=turns):
+                        self.controller.state.config = entry
+                        self.controller.set_active_tool(ToolMode.CROP_MANUAL)
+                        self.controller.handle_crop_rect_changed(0.1, 0.1, 0.6, 0.7, True)
+                        self.controller.handle_crop_rotation_changed(1.5, True)
+                        self.controller.state.config = self._turned(self.controller.state.config, turns)
+
+                        self.controller.revert_active_tool()
+
+                        geo, expected = self.controller.state.config.geometry, self._turned(entry, turns).geometry
+                        self._assert_same_rect(geo.crop_rect, expected.crop_rect)
+                        self.assertEqual(replace(geo, crop_rect=None), replace(expected, crop_rect=None))
+
+    def test_esc_after_rotate_cw_gives_the_turned_crop(self):
+        self._apply_session_updates()
+        geometry = replace(self.controller.state.config.geometry, crop_rect=(0.2, 0.15, 0.8, 0.5))
+        self.controller.state.config = replace(self.controller.state.config, geometry=geometry)
+        self.controller.set_active_tool(ToolMode.CROP_MANUAL)
+        self.controller.state.config = self._turned(self.controller.state.config, (-1,))
+
+        self.controller.revert_active_tool()
+
+        self._assert_same_rect(self.controller.state.config.geometry.crop_rect, (0.5, 0.2, 0.85, 0.8))
+        self.assertEqual(self.controller.state.config.geometry.rotation, 3)
+
+    def test_esc_puts_back_the_analysis_region_in_the_turned_orientation(self):
+        self._apply_session_updates()
+        base = self.controller.state.config
+        entry = replace(base, process=replace(base.process, analysis_rect=(0.2, 0.15, 0.8, 0.5)))
+        for turns in self._TURNS:
+            with self.subTest(turns=turns):
+                self.controller.state.config = entry
+                self.controller.set_active_tool(ToolMode.ANALYSIS_DRAW)
+                self.controller.handle_analysis_rect_changed(0.1, 0.1, 0.6, 0.7, True)
+                self.controller.state.config = self._turned(self.controller.state.config, turns)
+
+                self.controller.revert_active_tool()
+
+                expected = self._turned(entry, turns)
+                self._assert_same_rect(self.controller.state.config.process.analysis_rect, expected.process.analysis_rect)
+                self.assertEqual(self.controller.state.config.geometry, expected.geometry)
+
+    def test_esc_after_only_a_turn_writes_nothing(self):
+        """The crop and the region already turned with the frame, so Esc adds no undo step."""
+        self._apply_session_updates()
+        base = self.controller.state.config
+        entry = replace(
+            base,
+            geometry=replace(base.geometry, crop_rect=(0.23, 0.17, 0.81, 0.53), fine_rotation=0.5),
+            process=replace(base.process, analysis_rect=(0.23, 0.17, 0.81, 0.53)),
+        )
+        for tool in (ToolMode.CROP_MANUAL, ToolMode.ANALYSIS_DRAW):
+            for turns in self._TURNS:
+                with self.subTest(tool=tool, turns=turns):
+                    self.controller.state.config = entry
+                    self.controller.set_active_tool(tool)
+                    self.controller.state.config = turned = self._turned(entry, turns)
+                    self.mock_session_manager.update_config.reset_mock()
+
+                    self.controller.revert_active_tool()
+
+                    self.mock_session_manager.update_config.assert_not_called()
+                    self.assertEqual(self.controller.state.config, turned)
 
     def test_esc_on_another_frame_puts_nothing_back(self):
         self._apply_session_updates()

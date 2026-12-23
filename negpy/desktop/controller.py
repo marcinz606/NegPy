@@ -192,6 +192,7 @@ from negpy.features.geometry.logic import (
     detect_closest_aspect_ratio,
     enforce_roi_aspect_ratio,
     has_manual_crop,
+    match_orientation,
     solve_keystone_from_edges,
 )
 from negpy.features.geometry.models import (
@@ -559,15 +560,24 @@ def _stamp_render_serial(last_metrics: Dict[str, Any], metrics: Dict[str, Any]) 
 _FILM_BASE_FLAT_DECADES = 0.02
 
 
+def _same_rect(a: Optional[Tuple[float, ...]], b: Optional[Tuple[float, ...]]) -> bool:
+    """Equal but for the rounding that quarter-turns and mirrors add."""
+    if a is None or b is None:
+        return a is b
+    return all(math.isclose(x, y, abs_tol=1e-9) for x, y in zip(a, b))
+
+
 def _reverted_tool_config(tool: ToolMode, current: WorkspaceConfig, entry: WorkspaceConfig) -> WorkspaceConfig:
-    """*current* with the fields *tool* writes put back to *entry*; other edits made meanwhile stay."""
+    """*current* with the fields *tool* writes put back to *entry*, in *current*'s orientation;
+    other edits made meanwhile stay, turns and flips included."""
+    g, analysis_rect = match_orientation(entry.geometry, entry.process.analysis_rect, current.geometry)
     if tool == ToolMode.CROP_MANUAL:
-        g = entry.geometry
-        geo = replace(current.geometry, crop_rect=g.crop_rect, crop_from_auto=g.crop_from_auto, fine_rotation=g.fine_rotation)
+        crop_rect = current.geometry.crop_rect if _same_rect(current.geometry.crop_rect, g.crop_rect) else g.crop_rect
+        geo = replace(current.geometry, crop_rect=crop_rect, crop_from_auto=g.crop_from_auto, fine_rotation=g.fine_rotation)
         return replace(current, geometry=geo)
-    if current.process.analysis_rect == entry.process.analysis_rect:
+    if _same_rect(current.process.analysis_rect, analysis_rect):
         return current
-    proc = replace(current.process, analysis_rect=entry.process.analysis_rect)
+    proc = replace(current.process, analysis_rect=analysis_rect)
     return replace(current, process=replace(proc, **invalidate_local_bounds(proc)))
 
 
