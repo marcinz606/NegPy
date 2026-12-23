@@ -2520,6 +2520,16 @@ class DesktopSessionManager(QObject):
                 self.state_changed.emit()
                 self.history_changed.emit()
 
+    def step_back_to(self, config: WorkspaceConfig) -> None:
+        """Undo the last step, but take *config* instead of the stored one. Redo returns to the live edit."""
+        if self.state.undo_index <= 0 or not self.state.current_file_hash:
+            return
+        if self.state.undo_index == self.state.max_history_index:
+            self.repo.save_history_step(self.state.current_file_hash, self.state.undo_index, self.state.config)
+        self.state.undo_index -= 1
+        self.update_config(config, persist=True, record_history=False)
+        self.history_changed.emit()
+
     def redo(self) -> None:
         self._commit_preview()
         if self.state.undo_index < self.state.max_history_index and self.state.current_file_hash:
