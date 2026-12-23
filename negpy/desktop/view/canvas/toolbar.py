@@ -1294,7 +1294,8 @@ class ActionToolbar(QWidget):
             self.btn_tool_undo.setEnabled(state.undo_index > 0)
             self.btn_tool_redo.setEnabled(state.undo_index < state.max_history_index)
         # After the texts: the bar measures them.
-        if mode != self._shown_tool:
+        swapped = mode != self._shown_tool
+        if swapped:
             self._shown_tool = mode
             self._swap_tool_slider(spec[2] if spec else "")
         # An armed tool outranks the paper strip, which outranks the Zone Overlay, which outranks
@@ -1317,6 +1318,10 @@ class ActionToolbar(QWidget):
             self._sync_rows()
         if self._tool_slider is not None:
             self._tool_slider.setEnabled(self._tool_slider_source.isEnabled())
+            if not swapped:
+                manual_dust_size = state.config.retouch.manual_dust_size
+                if isinstance(manual_dust_size, int | float) and not isinstance(manual_dust_size, bool):
+                    self._sync_brush_tool_slider(int(manual_dust_size))
 
     def _find_widget(self, path: str):
         from negpy.desktop.view.main_window import MainWindow
@@ -1362,6 +1367,10 @@ class ActionToolbar(QWidget):
     def _sync_tool_slider(self) -> None:
         if self._tool_slider is not None:
             self._tool_slider.setValue(self._tool_slider_source.value())
+
+    def _sync_brush_tool_slider(self, size: int) -> None:
+        if self._tool_slider is not None and self._shown_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.CLONE):
+            self._tool_slider.setValue(float(size))
 
     @staticmethod
     def _menu_section(menu: QMenu, text: str) -> None:
@@ -1574,10 +1583,12 @@ class ActionToolbar(QWidget):
         controller.zoom_changed.connect(self._on_zoom_changed)
 
         self.session.state_changed.connect(self._update_ui_state)
-        controller.config_updated.connect(lambda: "average" in self._item_ids and self._sync_average_button())
+        self.session.history_changed.connect(self._sync_history_buttons)
+        controller.config_updated.connect(self._on_config_updated)
         self.session.asset_model.layoutChanged.connect(self._update_ui_state)
         self.session.files_changed.connect(self._sync_light_table_row)
         controller.tool_sync_requested.connect(self._sync_tool_row)
+        controller.brush_size_changed.connect(self._sync_brush_tool_slider)
         controller.zones_overlay_changed.connect(lambda _on: self._sync_tool_row())
         controller.average_peek_changed.connect(lambda _on: self._sync_tool_row())
         controller.test_strip_changed.connect(lambda _up: self._sync_tool_row())
@@ -1792,10 +1803,7 @@ class ActionToolbar(QWidget):
         self.btn_flip_h.setChecked(geo.flip_horizontal)
         self.btn_flip_v.setChecked(geo.flip_vertical)
 
-        self.btn_undo.setEnabled(state.undo_index > 0)
-        self.btn_redo.setEnabled(state.undo_index < state.max_history_index)
-        self._ov_undo_action.setEnabled(state.undo_index > 0)
-        self._ov_redo_action.setEnabled(state.undo_index < state.max_history_index)
+        self._sync_history_buttons()
         self._action_paste.setEnabled(state.clipboard is not None)
         self.btn_paste.setEnabled(state.clipboard is not None)
         # A roll lookup on every state change, so only while the button is on the row.
@@ -1803,6 +1811,21 @@ class ActionToolbar(QWidget):
             self.btn_reset_to_roll.setEnabled(bool(self.controller.can_revert_frame_to_roll()))
         if "average" in self._item_ids:
             self._sync_average_button()
+
+    def _on_config_updated(self) -> None:
+        if getattr(self.controller, "_forwarding_state_changed", False) is not True:
+            self._update_ui_state()
+
+    def _sync_history_buttons(self) -> None:
+        state = self.session.state
+        can_undo = state.undo_index > 0
+        can_redo = state.undo_index < state.max_history_index
+        self.btn_undo.setEnabled(can_undo)
+        self.btn_redo.setEnabled(can_redo)
+        self.btn_tool_undo.setEnabled(can_undo)
+        self.btn_tool_redo.setEnabled(can_redo)
+        self._ov_undo_action.setEnabled(can_undo)
+        self._ov_redo_action.setEnabled(can_redo)
 
     def _on_average_clicked(self) -> None:
         self.controller.toggle_average_peek(force=True)
