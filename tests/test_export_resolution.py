@@ -530,3 +530,11 @@ def test_protect_invents_nothing_for_a_source_without_resolution(proc, tmp_path,
     out = preserve_source_metadata(bits, path, None, resolution=res)
 
     assert _exif_dpi(out, fmt) is None
+
+
+def test_a_stored_free_paper_ratio_keeps_the_frame_shape() -> None:
+    from negpy.domain.models import ExportPreset
+    from negpy.features.geometry.models import AspectRatio
+
+    assert ExportConfig(paper_aspect_ratio="Free").paper_aspect_ratio == AspectRatio.ORIGINAL
+    assert ExportPreset(paper_aspect_ratio="Free").paper_aspect_ratio == AspectRatio.ORIGINAL

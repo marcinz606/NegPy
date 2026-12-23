@@ -1,6 +1,8 @@
 from negpy.kernel.system.i18n import tr
 import dataclasses
 import threading
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
@@ -22,6 +24,7 @@ class ScanRequest:
     filename_pattern: str
     output_format: str  # one of settings.OUTPUT_FORMATS
     as_roll: bool = False
+    roll_name: str = ""  # the frame's capture roll, for {{ roll }} in export file names
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,7 @@ class BatchRequest:
     frame_offsets: dict[int, float] = field(default_factory=dict)
     eject_when_done: bool = True
     as_roll: bool = False
+    roll_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,6 +102,7 @@ class ScanWorker(QObject):
     ejected = pyqtSignal(bool)
     eject_error = pyqtSignal(str)
     media_polled = pyqtSignal(str, object)  # device id; True, False, or None where the backend cannot tell
+    button_polled = pyqtSignal(str, bool)  # device id; whether a scanner button is held
     # Emitted after the operation's own error, so a listener that clears the frame state has the last word.
     strip_returned = pyqtSignal(bool)  # the strip is back in the holder
     roll_preview_ready = pyqtSignal(object)  # roll preview: one RollPreview per slot
@@ -231,9 +236,11 @@ class ScanWorker(QObject):
     def run_batch(self, req: BatchRequest) -> None:
         """Scan a frame range, one SANE session per frame, frame-numbered output.
 
-        Holds an idle-sleep assertion for the whole run — a 40-frame SA-30 batch
-        at 4000 dpi is a long unattended operation. `batch_finished` always fires
-        with the frames that completed, so a stop or error still imports them.
+        Each frame's file writes while the next frame scans: a batch writes several
+        gigabytes, and the scanner must not wait for the disk. A frame reports when its
+        file is on disk. Holds an idle-sleep assertion for the whole run — a 40-frame
+        SA-30 batch at 4000 dpi is a long unattended operation. `batch_finished` always
+        fires with the frames that completed, so a stop or error still imports them.
         """
 
         with self._state_lock:
@@ -246,6 +253,26 @@ class ScanWorker(QObject):
         paths: list[str] = []
         outcome: tuple[str, str | None] = ("finished", None)
         returned: StripReturned | None = None
+        writer = ThreadPoolExecutor(max_workers=1)
+        pending: deque[Future] = deque()
+        pending_frames: deque[int] = deque()
+
+        def _collect() -> bool:
+            """Report the oldest written frame. False when its write failed."""
+            nonlocal outcome
+            future = pending.popleft()
+            frame_no = pending_frames.popleft()
+            try:
+                path = future.result()
+            except Exception as error:
+                logger.exception("Could not write batch frame %s", frame_no)
+                if outcome[0] == "finished":
+                    outcome = ("error", str(error))
+                return False
+            paths.append(path)
+            self.frame_done.emit(frame_no, path)
+            return True
+
         try:
             service = self._ensure_service()
             frames = list(req.frames) or self._whole_strip(service, req)
@@ -253,6 +280,9 @@ class ScanWorker(QObject):
             for index, frame in enumerate(frames):
                 if self._cancel_event.is_set():
                     outcome = ("cancelled", None)
+                    break
+                # A write that already failed stops the batch before the next scan starts.
+                if pending and pending[0].done() and not _collect():
                     break
                 window = req.frame_windows.get(frame, req.params.window)
                 # No floor here: a transport that cannot back up clamps in its own backend, and
@@ -267,6 +297,11 @@ class ScanWorker(QObject):
                 position = f"Frame {index + 1} of {total}"
 
                 def _progress(fraction: float, phase: str = "Scanning", _base: float = base, _at: str = position) -> None:
+                    # A finished write reports at the next tick, so the film strip fills while
+                    # the frame after it scans. Only a write that is already done is joined:
+                    # a block here would stall the device's read loop.
+                    if pending and pending[0].done() and pending[0].exception() is None:
+                        _collect()
                     self.progress.emit(_base + min(1.0, max(0.0, fraction)) / total, f"{_at} — {phase}")
 
                 try:
@@ -282,25 +317,31 @@ class ScanWorker(QObject):
                 if self._cancel_event.is_set():
                     outcome = ("cancelled", None)
                     break
-                try:
-                    path = service.write_result(
+                # Join the frame before this one: its write ran during this scan. A failed
+                # write stops the batch, but the frame just scanned is written first.
+                failed = bool(pending) and not _collect()
+                pending.append(
+                    writer.submit(
+                        service.write_result,
                         result=result,
                         output_folder=req.output_folder,
                         filename_pattern=req.filename_pattern,
                         output_format=req.output_format,
                         seq=frame,
                     )
-                except Exception as error:
-                    logger.exception("Could not write batch frame %s", frame)
-                    outcome = ("error", str(error))
+                )
+                pending_frames.append(frame)
+                if failed:
                     break
-                paths.append(path)
-                self.frame_done.emit(frame, path)
         except Exception as error:
             logger.exception("Could not run scan batch")
             returned = error if isinstance(error, StripReturned) else None
             outcome = ("error", str(error))
         finally:
+            # The last write lands even on a stop: its frame is scanned and complete.
+            while pending:
+                _collect()
+            writer.shutdown(wait=True)
             assertion.release()
             with self._state_lock:
                 self._scanning = False
@@ -403,6 +444,7 @@ class ScanWorker(QObject):
                     autofocus=False,
                     auto_exposure=False,
                     window=None,
+                    prescan=True,
                 )
                 result = service.run_scan(
                     req.device_id,
@@ -500,6 +542,16 @@ class ScanWorker(QObject):
             logger.debug("Film poll of %s failed: %s", device_id, error)
             loaded = None
         self.media_polled.emit(device_id, loaded)
+
+    @pyqtSlot(str)
+    def poll_button(self, device_id: str) -> None:
+        """Whether a scanner button is held. Always emits button_polled, False if the poll failed."""
+        try:
+            pressed = bool(self._ensure_service().button_pressed(device_id))
+        except Exception as error:
+            logger.debug("Button poll of %s failed: %s", device_id, error)
+            pressed = False
+        self.button_polled.emit(device_id, pressed)
 
     @pyqtSlot(str)
     def eject(self, device_id: str) -> None:

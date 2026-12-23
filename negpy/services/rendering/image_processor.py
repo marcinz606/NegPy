@@ -9,7 +9,7 @@ import negpy_core
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace as dc_replace
-from functools import lru_cache, partial
+from functools import lru_cache
 from PIL import Image, ImageCms
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 from negpy.kernel.system.logging import get_logger
@@ -96,6 +96,7 @@ from negpy.kernel.image.logic import (
     float_to_uint_luma,
     working_oetf_decode,
 )
+from negpy.infrastructure.loaders.ahd import postprocess, postprocess_f32
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import (
     NonStandardFileWrapper,
@@ -1053,6 +1054,7 @@ class ImageProcessor:
         highlight_mode: int = 0,
         bake_camera_wb: bool = False,
         load_ir: bool = True,
+        as_float32: bool = False,
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """Decode one RAW to sensor-native (output_color=raw), linear RGB.
 
@@ -1065,9 +1067,10 @@ class ImageProcessor:
         `bake_camera_wb` applies the file's white balance on a `linear_raw` decode
         (`highlight_reconstruction_bakes_wb`), because reconstruction's clip thresholds read the decode's
         multipliers. `wb_override` wins over it.
+        `as_float32` writes normalized float32 directly instead of an intermediate uint16 buffer.
 
-        Returns (rgb, loader_metadata): uint16 from a camera RAW or a linear 16-bit source, float32 in
-        [0, 1] from any other source.
+        Returns (rgb, loader_metadata): uint16 from a camera RAW or a linear 16-bit source (unless
+        `as_float32` is True), float32 in [0, 1] from any other source.
         """
         ctx_mgr, metadata = loader_factory.get_loader(file_path, linear_raw=linear_raw, positive_decode=positive_decode, load_ir=load_ir)
         with ctx_mgr as raw:
@@ -1091,10 +1094,12 @@ class ImageProcessor:
                 user_wb = [1, 1, 1, 1]
                 use_camera_wb_flag = False
                 wb_for_gain = None
-            decode = partial(fast_postprocess, raw) if fast else raw.postprocess
+            decode = fast_postprocess if fast else postprocess_f32 if as_float32 else postprocess
             # NonStandardFileWrapper has no camera calibration to read; its postprocess ignores user_sat anyway.
             user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
             rgb = decode(
+                raw,
+                file_path,
                 gamma=(1, 1),
                 no_auto_bright=True,
                 adjust_maximum_thr=0.0,  # fixed white level, never the frame's own max
@@ -1109,6 +1114,8 @@ class ImageProcessor:
                 bright=highlight_reconstruction_bright_gain(wb_for_gain, highlight_mode),
             )
             rgb = ensure_rgb(rgb)
+            if as_float32:
+                rgb = uint16_to_float32(rgb)
             # Sensor-native decode leaves the buffer in camera primaries, and the
             # transparency transfer needs the matrix to reach the working space.
             metadata["cam_xyz"] = camera_xyz_matrix(raw)
@@ -1254,6 +1261,7 @@ class ImageProcessor:
                 highlight_mode=highlight_mode,
                 bake_camera_wb=bake_wb,
                 load_ir=params.retouch.ir_dust_remove,
+                as_float32=not hdr_active(params.hdr),
             )
         # No embedded profile (scanner-raw linear, sensor-native RAW) means the buffer is
         # already in the working space, so "Same as Source" exports without converting.

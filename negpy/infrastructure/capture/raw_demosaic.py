@@ -15,7 +15,6 @@ LibRaw's generic ADC ceiling.
 
 from __future__ import annotations
 
-from functools import partial
 from typing import Optional, Sequence
 
 import negpy_core
@@ -77,12 +76,15 @@ def linear_demosaic(path: str, half_size: bool = False) -> np.ndarray:
     """
     import rawpy
 
+    from negpy.infrastructure.loaders.ahd import postprocess
     from negpy.infrastructure.loaders.helpers import fast_postprocess, get_best_demosaic_algorithm
 
     with rawpy.imread(path) as raw:
         algo = get_best_demosaic_algorithm(raw)
-        decode = partial(fast_postprocess, raw) if half_size else raw.postprocess
+        decode = fast_postprocess if half_size else postprocess
         rgb = decode(
+            raw,
+            path,
             gamma=(1, 1),
             no_auto_bright=True,
             # Scale against the camera's white level ONLY, never the frame's own brightest pixel.

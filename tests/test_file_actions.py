@@ -34,6 +34,7 @@ def test_windows_never_trashes_on_a_drive_without_a_recycle_bin(tmp_path, monkey
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
 def test_other_platforms_report_the_qt_error(tmp_path, monkeypatch, platform):
     monkeypatch.setattr(file_manager.sys, "platform", platform)
+    monkeypatch.setattr(file_manager.os, "getuid", lambda: 4242, raising=False)
     monkeypatch.setattr(file_manager, "QFile", _qt_refuses("Permission denied"))
     assert file_manager.move_to_trash(_file(tmp_path)) == "Permission denied"
 
@@ -70,7 +71,7 @@ def test_linux_falls_back_to_the_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(file_manager, "_linux_show_items", lambda p: False)
     monkeypatch.setattr(file_manager.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
     assert file_manager.show_in_folder(path) is True
-    assert opened == [str(tmp_path)]
+    assert [os.path.normpath(p) for p in opened] == [os.path.normpath(str(tmp_path))]
 
 
 def test_show_in_folder_reports_a_missing_folder(tmp_path):

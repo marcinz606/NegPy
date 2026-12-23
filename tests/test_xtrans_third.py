@@ -133,7 +133,7 @@ _AHD = {"demosaic_algorithm": rawpy.DemosaicAlgorithm.AHD}
 
 def test_fast_decode_of_bayer_is_half_size() -> None:
     raw = _Libraw(np.array([[0, 1], [1, 2]], dtype=np.uint8))
-    assert fast_postprocess(raw, **_AHD) == "libraw"
+    assert fast_postprocess(raw, "/x.raf", **_AHD) == "libraw"
     assert raw.decoded == [{**_AHD, "half_size": True}]
 
 
@@ -147,7 +147,7 @@ def test_fast_decode_of_bayer_is_half_size() -> None:
 )
 def test_fast_decode_of_xtrans_bins_with_the_white_balance_asked_for(wb_args: dict, gains: list) -> None:
     raw = _Libraw(XTRANS_CFA)
-    out = fast_postprocess(raw, highlight_mode=0, **wb_args, **_AHD)
+    out = fast_postprocess(raw, "/x.raf", highlight_mode=0, **wb_args, **_AHD)
     assert not raw.decoded
     expected = np.array([1000, 4000, 2000]) * gains * 65535.0 / (_WHITE - _BLACK)
     assert np.all(np.abs(out.astype(np.int64) - np.rint(expected)) <= 1)
@@ -160,10 +160,10 @@ def test_fast_decode_of_xtrans_bins_with_the_white_balance_asked_for(wb_args: di
 )
 def test_xtrans_that_cannot_bin_decodes_full_size_in_one_pass(pattern: np.ndarray, highlight_mode: int) -> None:
     raw = _Libraw(pattern)
-    assert fast_postprocess(raw, highlight_mode=highlight_mode, **_AHD) == "libraw"
+    assert fast_postprocess(raw, "/x.raf", highlight_mode=highlight_mode, **_AHD) == "libraw"
     assert raw.decoded == [{"highlight_mode": highlight_mode, "demosaic_algorithm": rawpy.DemosaicAlgorithm.PPG}]
 
 
 def test_fast_decode_leaves_a_decoded_source_at_full_size() -> None:
     wrapper = NonStandardFileWrapper(data=np.zeros((8, 6, 3), dtype=np.float32))
-    assert fast_postprocess(wrapper, gamma=(1, 1), output_bps=16).shape == (8, 6, 3)
+    assert fast_postprocess(wrapper, "/x.tif", gamma=(1, 1), output_bps=16).shape == (8, 6, 3)

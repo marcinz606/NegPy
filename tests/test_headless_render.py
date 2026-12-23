@@ -9,7 +9,7 @@ import negpy.desktop.headless as headless
 from negpy.desktop.launch import LaunchArgsError, parse_launch_args
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.geometry.models import GeometryConfig
-from negpy.features.process.models import ProcessConfig
+from negpy.features.process.models import ProcessConfig, ProcessMode, with_process_mode
 from negpy.services.export.launch_recipe import LaunchRecipe
 
 
@@ -37,18 +37,48 @@ def test_a_saved_edit_is_used_and_keeps_its_film_fact():
 
 
 def test_defaults_take_the_first_open_film_check():
-    config = headless.render_config(None, LaunchRecipe(), lambda: False)
+    config = headless.render_config(None, LaunchRecipe(), lambda: (ProcessMode.BW, False))
     assert config.process.source_color is False
+    assert config.process.process_mode == ProcessMode.C41  # only --film-mode changes the mode
     assert config.geometry == WorkspaceConfig().geometry
 
 
 def test_auto_crop_arms_only_a_frame_without_a_crop():
-    armed = headless.render_config(None, LaunchRecipe(auto_crop=True), lambda: True)
+    armed = headless.render_config(None, LaunchRecipe(auto_crop=True), lambda: (ProcessMode.C41, True))
     assert armed.geometry.crop_from_auto is True
     cropped = WorkspaceConfig(geometry=GeometryConfig(crop_rect=(0.1, 0.1, 0.9, 0.9)))
-    kept = headless.render_config(cropped, LaunchRecipe(auto_crop=True), lambda: True)
+    kept = headless.render_config(cropped, LaunchRecipe(auto_crop=True), lambda: (ProcessMode.C41, True))
     assert kept.geometry.crop_rect == (0.1, 0.1, 0.9, 0.9)
     assert kept.geometry.crop_from_auto is False
+
+
+@pytest.mark.parametrize(
+    ("film_mode", "mode"),
+    [("color", ProcessMode.C41), ("bw", ProcessMode.BW), ("slide", ProcessMode.E6), ("auto", ProcessMode.BW)],
+)
+def test_film_mode_sets_a_scan_with_no_saved_edit(film_mode, mode):
+    request = parse_launch_args(["--render", "a.tif", "--film-mode", film_mode])
+    config = headless.render_config(None, request.recipe, lambda: (ProcessMode.BW, False), "a.tif")
+    assert config.process.source_color is False
+    assert config.process.positive_source is (mode == ProcessMode.E6)  # a scanned slide starts Positive
+    expected = with_process_mode(WorkspaceConfig(), mode)
+    assert config.process.process_mode == mode
+    assert config.exposure == expected.exposure
+
+
+def test_film_mode_keeps_a_saved_edit():
+    saved = WorkspaceConfig(process=ProcessConfig(process_mode=ProcessMode.E6, source_color=True))
+    assert headless.render_config(saved, LaunchRecipe(film_mode="bw"), pytest.fail) is saved
+
+
+def test_auto_film_mode_keeps_the_default_when_the_scan_does_not_decode():
+    config = headless.render_config(None, LaunchRecipe(film_mode="auto"), lambda: None)
+    assert config == WorkspaceConfig()
+
+
+def test_film_mode_rejects_an_unknown_value():
+    with pytest.raises(LaunchArgsError):
+        parse_launch_args(["--render", "a.tif", "--film-mode", "sepia"])
 
 
 def test_folders_expand_to_their_supported_files(tmp_path):

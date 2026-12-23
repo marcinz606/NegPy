@@ -1253,7 +1253,10 @@ class CanvasOverlay(QWidget):
         # question "what is the detector doing here" is being asked; a drag always shows.
         if self._exclude_drag_pts or (
             self.state.config.retouch.dust_exclusion_strokes
-            and (self.state.dust_overlay_mode != "off" or self._tool_mode in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK))
+            and (
+                self.state.dust_overlay_mode != "off"
+                or self._tool_mode in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.SCRATCH_LINE)
+            )
         ):
             self._draw_dust_exclusions(painter)
         if self._tool_mode == ToolMode.STRAIGHTEN:
@@ -1475,6 +1478,21 @@ class CanvasOverlay(QWidget):
         if rect.isEmpty():
             return
         draw_view_badge(painter, text, rect.left() + THEME.space_xl, rect.top() + THEME.space_xl)
+
+    def refresh_brush_cursor(self, previous_size: Optional[float] = None) -> None:
+        """Repaint only the cursor brush footprint (and clone reticle) unless a stroke is live."""
+        if self._scratch_pts or self._heal_drag_pts or self._exclude_drag_pts:
+            self.update()
+            return
+        r = self._brush_screen_radius(self.state.config.retouch.manual_dust_size)
+        if previous_size is not None:
+            r = max(r, self._brush_screen_radius(previous_size))
+        pad = r + 4.0
+        self.update(QRectF(self._mouse_pos.x() - pad, self._mouse_pos.y() - pad, pad * 2.0, pad * 2.0).toAlignedRect())
+        if self._tool_mode == ToolMode.CLONE:
+            src_pt = self._clone_source_screen()
+            if src_pt is not None:
+                self.update(QRectF(src_pt.x() - pad, src_pt.y() - pad, pad * 2.0, pad * 2.0).toAlignedRect())
 
     def _draw_brush(self, painter: QPainter, fill: Optional[str] = None) -> None:
         radius = self._brush_screen_radius(self.state.config.retouch.manual_dust_size)
@@ -3862,7 +3880,12 @@ class CanvasOverlay(QWidget):
     def _right_click_excludes(self) -> bool:
         """Whether a plain right-click excludes instead of opening the menu. The heal and
         scratch tools keep theirs: right-click is how a heal is deleted while one is live."""
-        return self.state.right_click_excludes and self._tool_mode not in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.CLONE)
+        return self.state.right_click_excludes and self._tool_mode not in (
+            ToolMode.DUST_PICK,
+            ToolMode.SCRATCH_PICK,
+            ToolMode.SCRATCH_LINE,
+            ToolMode.CLONE,
+        )
 
     def contextMenuEvent(self, event) -> None:
         # An armed right press may still become an exclusion drag, so the menu waits for the

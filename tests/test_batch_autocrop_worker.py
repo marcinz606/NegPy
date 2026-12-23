@@ -58,10 +58,12 @@ class _PreviewService:
         full_resolution,
         file_hash,
         demosaic="Auto",  # noqa: ARG002 (accepted, not asserted on)
+        parallel_channels=True,
     ):
         self.rgb_calls.append(
             {
                 "red_path": red_path,
+                "parallel_channels": parallel_channels,
                 "green_path": rgbscan.green_path,
                 "blue_path": rgbscan.blue_path,
                 "color_space": color_space,
@@ -106,7 +108,10 @@ def test_batch_autocrop_decodes_with_render_white_balance(qapp, monkeypatch) -> 
 
     worker.process(_task(_input("camera", camera_wb), _input("flat", flat_wb)))
 
-    assert [call["use_camera_wb"] for call in preview.linear_calls] == [True, False]
+    assert {call["file_hash"]: call["use_camera_wb"] for call in preview.linear_calls} == {
+        "hash-camera": True,
+        "hash-flat": False,
+    }
     assert all(call["color_space"] == "Display P3" for call in preview.linear_calls)
     assert all(call["full_resolution"] is False for call in preview.linear_calls)
 
@@ -132,6 +137,7 @@ def test_batch_autocrop_uses_asset_rgb_triplet_paths(qapp, monkeypatch) -> None:
             "full_resolution": False,
             "file_hash": "hash-red",
             "align": False,
+            "parallel_channels": False,
         }
     ]
 

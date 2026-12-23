@@ -14,6 +14,7 @@ from PIL import Image, ImageCms
 from negpy.domain.models import ColorSpace
 from negpy.features.process.capture_color import is_source_profile
 from negpy.features.process.models import DemosaicMode
+from negpy.infrastructure.loaders.ahd import postprocess
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
 from negpy.infrastructure.loaders.xtrans import xtrans_third
 from negpy.kernel.image.logic import apply_exif_orientation, ensure_rgb, uint16_to_float32
@@ -800,7 +801,7 @@ def is_xtrans(raw: Any) -> bool:
         return False
 
 
-def fast_postprocess(raw: Any, **kwargs: Any) -> np.ndarray:
+def fast_postprocess(raw: Any, path: str, **kwargs: Any) -> np.ndarray:
     """`raw.postprocess(**kwargs)` at a reduced size, for a decode that needs no fine detail: a
     Bayer CFA bins 2x2 (`half_size`) and X-Trans bins 3x3 (`xtrans_third`), both with no demosaic.
 
@@ -812,7 +813,7 @@ def fast_postprocess(raw: Any, **kwargs: Any) -> np.ndarray:
     if isinstance(raw, NonStandardFileWrapper):
         return raw.postprocess(**kwargs)
     if not is_xtrans(raw):
-        return raw.postprocess(**kwargs, half_size=True)
+        return postprocess(raw, path, **kwargs, half_size=True)
     if not kwargs.get("highlight_mode"):
         wb = raw.camera_whitebalance if kwargs.get("use_camera_wb") else kwargs.get("user_wb")
         binned = xtrans_third(raw, wb, kwargs.get("user_sat"))
