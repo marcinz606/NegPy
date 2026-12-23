@@ -20,9 +20,11 @@ from negpy.domain.models import (
     preset_from_export_config,
 )
 from negpy.features.geometry.models import crops_frame, with_auto_crop
+from negpy.features.process.models import ProcessMode, with_process_mode
+from negpy.infrastructure.loaders.source_kind import with_scanner_positive_default
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
-from negpy.services.export.launch_recipe import LaunchRecipe, apply_recipe, recipe_intent
+from negpy.services.export.launch_recipe import FILM_MODE_AUTO, FILM_MODES, LaunchRecipe, apply_recipe, recipe_intent
 
 logger = get_logger(__name__)
 
@@ -87,26 +89,35 @@ def expand_inputs(paths: tuple[str, ...]) -> tuple[List[str], List[str]]:
     return scans, missing
 
 
-def _detect_source_color(path: str) -> Optional[bool]:
-    from negpy.features.process.logic import detect_source_color
+def _detect_film(path: str) -> Optional[tuple[ProcessMode, bool]]:
+    """(Film Mode, source is color film) measured from the scan, or None when it does not decode."""
+    from negpy.features.process.logic import detect_process_and_source
     from negpy.services.rendering.preview_manager import PreviewManager
 
     scan = PreviewManager().decode_for_detection(path)
-    return detect_source_color(scan) if scan is not None else None
+    return detect_process_and_source(scan) if scan is not None else None
 
 
 def render_config(
     saved: Optional[WorkspaceConfig],
     recipe: LaunchRecipe,
-    detect: Callable[[], Optional[bool]],
+    detect: Callable[[], Optional[tuple[ProcessMode, bool]]],
+    path: str = "",
 ) -> WorkspaceConfig:
     """The edit a preview renders with: the saved one or the defaults, with the film check of a
-    first open and, for ``--auto-crop``, Auto Crop armed on a frame that has no crop of its own."""
+    first open. ``--film-mode`` sets the Film Mode of a scan with no saved edit, and ``--auto-crop``
+    arms Auto Crop on a frame that has no crop of its own."""
     config = saved if saved is not None else WorkspaceConfig()
+    mode = FILM_MODES.get(recipe.film_mode or "")
     if config.process.source_color is None:
-        source_color = detect()
-        if source_color is not None:
+        film = detect()
+        if film is not None:
+            detected, source_color = film
             config = replace(config, process=replace(config.process, source_color=source_color))
+            if recipe.film_mode == FILM_MODE_AUTO:
+                mode = detected
+    if saved is None and mode is not None:
+        config = with_scanner_positive_default(with_process_mode(config, mode), path)
     if recipe.auto_crop and not crops_frame(config.geometry) and not config.geometry.crop_from_auto:
         config = with_auto_crop(config, True)
     return config
@@ -134,7 +145,7 @@ def run_render(request: LaunchRequest, emit: Callable[[str], None] = lambda m: p
     for path in scans:
         try:
             file_hash = calculate_file_hash(path)
-            config = render_config(edits.edit_for(file_hash, path), recipe, lambda p=path: _detect_source_color(p))
+            config = render_config(edits.edit_for(file_hash, path), recipe, lambda p=path: _detect_film(p), path)
             export = flat_export_config(delivery) if flat else delivery
             params = replace(flat_master_config(config) if flat else config, export=export)
             tasks.append(

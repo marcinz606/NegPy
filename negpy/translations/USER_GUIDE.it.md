@@ -134,6 +134,7 @@ Per un fotogramma di questo tipo, la scheda Esporta nasconde le impostazioni fis
 `NegPy --render <file or folder>… --format jpeg --long-edge 1600 --output-dir <folder>` scrive un positivo di ogni scansione ed esce. Una cartella fornisce tutte le sue scansioni, escluse le sottocartelle. Usa le opzioni di esportazione indicate sopra, tranne `--intent linear` e `--quit-after-export`.
 
 *   Una scansione che hai modificato in NegPy usa la sua modifica. Le altre scansioni usano le impostazioni standard.
+*   `--film-mode` imposta la modalità pellicola di una scansione senza una modifica salvata: `color`, `bw`, `slide` o `auto`. `auto` la misura dalla scansione. Senza questa opzione, la scansione viene resa come negativo a colori.
 *   `--auto-crop` ritaglia sull'immagine una scansione che non ha un ritaglio. Usalo per le scansioni che mostrano il supporto o la sorgente luminosa.
 *   Il codice di uscita è 0 quando tutti i file vengono scritti, 1 quando un file non riesce e 2 per un'opzione errata.
 *   Questo comando non cambia la tua libreria NegPy né le tue modifiche. Funziona anche mentre NegPy è aperto.

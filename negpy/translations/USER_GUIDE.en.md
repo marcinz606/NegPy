@@ -136,6 +136,7 @@ For such a frame, the Export tab hides the settings that the command set and lis
 `NegPy --render <file or folder>… --format jpeg --long-edge 1600 --output-dir <folder>` writes a positive of each scan and exits. A folder gives all of its scans, without its subfolders. Use the export flags above, except `--intent linear` and `--quit-after-export`.
 
 *   A scan you edited in NegPy uses its edit. Another scan uses the standard settings.
+*   `--film-mode` sets the Film Mode of a scan with no saved edit: `color`, `bw`, `slide` or `auto`. `auto` measures it from the scan. Without this flag, such a scan renders as a color negative.
 *   `--auto-crop` crops to the picture a scan that has no crop. Use it for scans that show the holder or the light source.
 *   The exit code is 0 when all files are written, 1 when a file fails and 2 for a bad flag.
 *   This command does not change your NegPy library or edits. It works while NegPy is open.
