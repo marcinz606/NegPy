@@ -7,8 +7,8 @@ settings JSON to the same paths the previous helper used, so the UI polls them u
 
 Five behaviours of the library shape this module; each is guarded below:
 
-* Reading a value off a choice widget that has **no** choices dereferences a NULL and
-  kills the process with SIGSEGV — no `except` can catch it. See `_safe_value`.
+* Reading an unset string value dereferences NULL and kills the process with SIGSEGV.
+  Choices can still be present. See `_safe_value`.
 * Property writes are asynchronous. The body needs ~1-2 s before it reports a new value
   back, so a write is confirmed by polling, never assumed. See `_set_verified`.
 * After a still, the event queue must be drained or the *next* capture fails with a bare
@@ -28,6 +28,7 @@ have the most testing.
 from __future__ import annotations
 
 from negpy.kernel.system.i18n import tr
+import ctypes
 import functools
 import json
 import os
@@ -36,6 +37,8 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from functools import cache
+from importlib import import_module
 from typing import Any, Callable, Optional
 
 from negpy.infrastructure import simulated
@@ -50,7 +53,7 @@ logger = get_logger(__name__)
 
 #: libgphoto2 property names behind the settings the scan window exposes, in the order they
 #: are tried. `iso` and `shutterspeed` are the same everywhere, but the aperture is not: the
-#: generic name is `f-number` (Sony, Panasonic) while Canon, Nikon, Fujifilm, Olympus and
+#: generic name is `f-number` (Sony, Panasonic, Fujifilm) while Canon, Nikon, Olympus and
 #: Sigma expose `aperture`. No body offers both.
 #:
 #: There is no white balance here: NegPy decodes with a fixed neutral WB, so the camera's
@@ -137,6 +140,8 @@ _FUJI_DRAIN_BUDGET_S = 2.0
 #: transport codes was rejected as the alternative — it could only ever name the bodies already
 #: seen, and the next body's hiccup would arrive under a code nobody has reported yet.
 _OPEN_RETRY_DELAYS_S = (0.5, 1.5)
+#: How long a Fujifilm control-priority write may take to read back as USB.
+_PRIORITY_SETTLE_S = 1.0
 
 _PREVIEW_INTERVAL_S = 0.05  # the body tops out near 24 fps; this leaves headroom
 _SETTINGS_INTERVAL_S = 2.0
@@ -283,35 +288,37 @@ def default_settings_path() -> str:
     return os.path.join(tempfile.gettempdir(), name)
 
 
-def _safe_value(gp: Any, widget: Any) -> Optional[str]:
-    """A widget's value, or None when reading it would crash the process.
+@cache
+def _widget_value_library() -> Optional[ctypes.CDLL]:
+    """Keep the widget library and its configured string reader alive."""
+    try:
+        module = import_module("gphoto2._widget")
+        library = ctypes.CDLL(module.__file__)
+        reader = library.gp_widget_get_value
+        reader.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        reader.restype = ctypes.c_int
+    except (ImportError, OSError, AttributeError) as exc:
+        logger.warning("gphoto2: cannot check widget string values; reading them through the binding: %s", exc)
+        return None
+    return library
 
-    A choice widget with zero choices — `f-number` on a lens with no electronic
-    aperture, which is exactly the kind of lens used for film scanning — makes
-    libgphoto2 hand back a NULL string that the binding then dereferences. That is a
-    SIGSEGV, not an exception, so the only defence is not to ask.
-    """
+
+def _safe_value(gp: Any, widget: Any) -> Optional[str]:
+    """Read a value without passing an unset native string to the binding."""
     kind = widget.get_type()
     if kind in (gp.GP_WIDGET_RADIO, gp.GP_WIDGET_MENU) and widget.count_choices() == 0:
         return None
-
-    # Even if there are choices, the current value might be unset / NULL pointer.
-    try:
-        import ctypes
-
-        lib = ctypes.CDLL(None)
-        get_val = getattr(lib, "gp_widget_get_value", None)
-        if get_val and hasattr(widget, "this"):
-            get_val.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-            get_val.restype = ctypes.c_int
-            ptr = ctypes.c_void_p()
-            res = get_val(int(widget.this), ctypes.byref(ptr))
-            if res == 0 and not ptr:
-                logger.debug("gphoto2: widget %r returned a NULL pointer; safely returning None", widget.get_name())
-                return None
-    except Exception:
-        pass
-
+    if kind in (gp.GP_WIDGET_RADIO, gp.GP_WIDGET_MENU, gp.GP_WIDGET_TEXT) and hasattr(widget, "this"):
+        library = _widget_value_library()
+        if library is None:
+            return widget.get_value()
+        pointer = ctypes.c_void_p()
+        result = library.gp_widget_get_value(int(widget.this), ctypes.byref(pointer))
+        if result != 0:
+            raise gp.GPhoto2Error(result)
+        if pointer.value is None:
+            logger.debug("gphoto2: widget %r has no current string value", widget.get_name())
+            return None
     return widget.get_value()
 
 
@@ -423,6 +430,8 @@ class GphotoCamera:
     def _reset_body_state(self) -> None:
         """Forget controls whose names and semantics belong to one camera body."""
         self._capabilities = CameraCapabilities(driver_model="")
+        self._fuji_control = False
+        self._native_preview_active = False
         # Set once a stream has failed on a body that is otherwise fine, so nothing restarts it.
         # Retrying walks a Fujifilm off the USB bus entirely (issue #658).
         self._preview_broken = False
@@ -461,6 +470,26 @@ class GphotoCamera:
         if self.is_open():
             return
         self.close()  # drop a handle left behind by a body that went away
+        camera = self._connect()
+        self._camera = camera
+        self._model = _model_name(camera)
+        self._alive = True
+        self._capabilities = self._read_capabilities(camera)
+        self._fuji_control = "fuji" in self._capabilities.driver_model.lower()
+        if self._fuji_control:
+            self._drain_silence_ms = _FUJI_DRAIN_SILENCE_MS
+            self._drain_budget_s = _FUJI_DRAIN_BUDGET_S
+        logger.info(
+            "gphoto2 session open: %s (driver %r, live view %s, settings %s)",
+            self._model,
+            self._capabilities.driver_model,
+            "yes" if self._capabilities.preview else "NO",
+            "yes" if self._capabilities.config else "NO",
+        )
+        self._prefer_memory_capture()
+
+    def _connect(self) -> Any:
+        """A new, initialized handle for the first scanning device, retried while the body settles."""
         for delay in (*_OPEN_RETRY_DELAYS_S, None):
             try:
                 # Picked per attempt: a body that drops off the bus comes back at a new address.
@@ -469,7 +498,7 @@ class GphotoCamera:
                 if device is not None:
                     _aim(self._gp, camera, device)
                 camera.init()
-                break
+                return camera
             except _NoScanningDevice:
                 # A body that drops off the bus during an open leaves only the phone behind.
                 if delay is None:
@@ -489,21 +518,7 @@ class GphotoCamera:
                 if delay is None:
                     raise GphotoError(tr("could not open the camera: {value}", value=exc)) from exc
                 time.sleep(delay)
-        self._camera = camera
-        self._model = _model_name(camera)
-        self._alive = True
-        self._capabilities = self._read_capabilities(camera)
-        if "fuji" in self._capabilities.driver_model.lower():
-            self._drain_silence_ms = _FUJI_DRAIN_SILENCE_MS
-            self._drain_budget_s = _FUJI_DRAIN_BUDGET_S
-        logger.info(
-            "gphoto2 session open: %s (driver %r, live view %s, settings %s)",
-            self._model,
-            self._capabilities.driver_model,
-            "yes" if self._capabilities.preview else "NO",
-            "yes" if self._capabilities.config else "NO",
-        )
-        self._prefer_memory_capture()
+        raise AssertionError("unreachable")
 
     def _pick_device(self) -> Optional[dict]:
         """The first device on the bus that can scan, or None for an empty bus, where init
@@ -564,6 +579,62 @@ class GphotoCamera:
 
     # ----- properties ------------------------------------------------------------
 
+    def _prepare_fuji_control(self) -> Any:
+        """Leave native preview and select USB control before Fujifilm writes. Returns the session's
+        handle, which a restart replaces: a handle taken before this call can be stale."""
+        camera = self._require()
+        if not self._fuji_control:
+            return camera
+        if self._native_preview_active:
+            camera = self._restart_session()
+        self._select_usb_control(camera)
+        return camera
+
+    def _restart_session(self) -> Any:
+        """Stopping the Python worker leaves native open capture active, and the public Fujifilm API has
+        no viewfinder toggle, so only a session restart ends it. The restart takes a new handle: init on
+        a handle that has just exited can crash inside libusb."""
+        self._release_sticky_magnifier(verify=True)  # the body cannot end its session while it is magnified
+        self._alive = False
+        camera, self._camera = self._camera, None
+        try:
+            camera.exit()
+        except self._gp.GPhoto2Error as exc:
+            logger.warning("gphoto2: Fujifilm session did not end cleanly: %s", exc)
+        del camera
+        self._native_preview_active = False
+        self._drain_owed.clear()
+        try:
+            self._camera = self._connect()
+        except GphotoError as exc:
+            logger.error("gphoto2: Fujifilm session did not restart for exposure control; reconnect the camera: %s", exc)
+            if self.is_running():
+                self._report_preview_stopped(self._on_preview_died, str(exc))
+            raise
+        self._alive = True
+        logger.info("gphoto2: restarted Fujifilm session for exposure control")
+        return self._camera
+
+    def _select_usb_control(self, camera: Any) -> None:
+        """Best effort: a body that refuses USB priority still reports its own write or preview error."""
+        try:
+            widget = camera.get_single_config("prioritymode")
+            if widget.get_readonly() or "USB" not in _choices(self._gp, widget) or _safe_value(self._gp, widget) == "USB":
+                return
+            widget.set_value("USB")
+            camera.set_single_config("prioritymode", widget)
+            deadline = time.monotonic() + _PRIORITY_SETTLE_S
+            while _safe_value(self._gp, camera.get_single_config("prioritymode")) != "USB":
+                if time.monotonic() >= deadline:
+                    logger.warning("gphoto2: Fujifilm control priority did not settle on USB; continuing")
+                    return
+                time.sleep(0.1)
+        except self._gp.GPhoto2Error as exc:
+            if getattr(exc, "code", None) not in (-2, -6):
+                logger.warning("gphoto2: could not set Fujifilm control priority to USB; continuing: %s", exc)
+            return
+        logger.info("gphoto2: Fujifilm control priority set to USB")
+
     def _set_verified(
         self,
         name: str,
@@ -577,10 +648,10 @@ class GphotoCamera:
         equality. The magnifier needs its own test, because the body echoes a position
         alongside the ratio and clamps that position to keep the box inside the frame.
         """
-        camera = self._require()
         accepts = match or (lambda got: got == value)
 
         try:
+            camera = self._prepare_fuji_control()
             # Written every time: the driver's cached read-back does not follow the dial, so a
             # value that reads as set may not be what the body exposes at.
             widget = camera.get_single_config(name)
@@ -725,6 +796,8 @@ class GphotoCamera:
                             # Fire-and-forget: the next settings read confirms it.
                             lowest = min(fixed, key=lambda o: int(o["label"]))
                             try:
+                                camera = self._prepare_fuji_control()
+                                widget = camera.get_single_config(name)
                                 widget.set_value(choices[lowest["raw"]])
                                 camera.set_single_config(name, widget)
                                 cur = lowest["raw"]
@@ -955,7 +1028,7 @@ class GphotoCamera:
         drained_async = False
         try:
             with self._lock:
-                camera = self._require()
+                self._require()
                 t0 = time.perf_counter()
                 self.release_bulb()  # a plain shot at a held Bulb would expose for as long as the shutter stays open
                 self._release_sticky_magnifier(verify=True)
@@ -972,6 +1045,8 @@ class GphotoCamera:
                             logger.warning("gphoto2: could not lock %s to %r for the scan; using the current setting", prop, value)
                 t_assert = time.perf_counter()
                 try:
+                    self._native_preview_active = False
+                    camera = self._require()  # an exposure write above can have replaced the handle
                     path = camera.capture(self._gp.GP_CAPTURE_IMAGE)
                     t_shot = time.perf_counter()
                     _require_raw(path.name)
@@ -1028,7 +1103,7 @@ class GphotoCamera:
         drained_async = False
         try:
             with self._lock:
-                camera = self._require()
+                camera = self._prepare_fuji_control()
                 held, self._bulb_held = self._bulb_held, None
                 if held is not None:
                     name, bulb, before = held
@@ -1267,12 +1342,15 @@ class GphotoCamera:
                 continue
             try:
                 with self._lock:
-                    if self._camera is None:
+                    if self._camera is None or not self._alive:
                         return
                     if self._drain_owed.is_set():
                         self._drain_owed.clear()
                         saw_capture = True
                         self._drain_events()
+                    if not self._native_preview_active:
+                        self._prepare_fuji_control()
+                    self._native_preview_active = True
                     frame = self._camera.capture_preview()
                     data = bytes(memoryview(frame.get_data_and_size()))
                 if not data and self._release_stalled_magnifier():
