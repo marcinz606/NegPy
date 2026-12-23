@@ -42,6 +42,8 @@ The **Export** and **Scan** tabs name files with Jinja2 templates.
 
 Gear and process values come from the **Metadata** panel, or from each file's saved metadata in a batch. NegPy strips path-unsafe characters from them.
 
+A `/` in the pattern makes a subfolder: `Roll1/{{ original_name }}` writes `Roll1/DSC0123.jpg` in the export folder.
+
 ### Examples
 
 | Pattern | Result |
