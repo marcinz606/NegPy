@@ -8855,9 +8855,9 @@ class TestSplashPreviewRaceGuard(unittest.TestCase):
     def test_deferred_neighbor_wave_retries_when_in_flight_ram_clears_and_stops_when_stalled(self):
         from negpy.desktop.workers.render import PreviewLoadTask
 
-        # Share `/scan.arw` across two half-frame slices and complete out of order (h2 rejects before h1 warms).
+        # The second task is rejected before the first one warms.
         t1 = PreviewLoadTask(file_path="/scan.arw", workspace_color_space="sRGB", use_camera_wb=False, generation=7, file_hash="s#1")
-        t2 = PreviewLoadTask(file_path="/scan.arw", workspace_color_space="sRGB", use_camera_wb=False, generation=7, file_hash="s#2")
+        t2 = PreviewLoadTask(file_path="/scan2.arw", workspace_color_space="sRGB", use_camera_wb=False, generation=7, file_hash="s#2")
         warm_hashes: set[str] = set()
         emitted: list[str] = []
 
@@ -8868,6 +8868,8 @@ class TestSplashPreviewRaceGuard(unittest.TestCase):
             _prefetch_in_flight_count=0,
             _prefetch_in_flight_generation=None,
             _prefetch_active_generations={},
+            _prefetch_heavy_in_flight=[],
+            _prefetch_paths_in_flight=set(),
             _neighbor_prefetch_queue=[t1, t2],
             _prefetch_wave_tasks=[],
             _thumbnails_paused_for_foreground=False,
@@ -8882,7 +8884,7 @@ class TestSplashPreviewRaceGuard(unittest.TestCase):
         AppController._start_next_neighbor_prefetch(ctrl)
         self.assertEqual(emitted, ["s#1", "s#2"])
 
-        AppController._on_neighbor_prefetch_finished(ctrl, 7, "/scan.arw")  # t2 rejected first
+        AppController._on_neighbor_prefetch_finished(ctrl, 7, "/scan2.arw")  # t2 rejected first
         warm_hashes.add("s#1")
         AppController._on_neighbor_prefetch_finished(ctrl, 7, "/scan.arw")  # t1 warmed second
 
@@ -8890,6 +8892,6 @@ class TestSplashPreviewRaceGuard(unittest.TestCase):
         self.assertEqual(emitted, ["s#1", "s#2", "s#2"])
 
         # If Wave 2 warms 0 tasks (e.g. cache is genuinely full), Wave 3 is NOT scheduled.
-        AppController._on_neighbor_prefetch_finished(ctrl, 7, "/scan.arw")
+        AppController._on_neighbor_prefetch_finished(ctrl, 7, "/scan2.arw")
         self.assertEqual(emitted, ["s#1", "s#2", "s#2"])
         self.assertEqual(ctrl._prefetch_wave_tasks, [])

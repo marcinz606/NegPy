@@ -504,8 +504,10 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
         self.assertIsNone(self.controller.state.compare_before)
 
     def test_session_emptied_exits_compare_and_destroys_vram_baseline(self):
+        from negpy.infrastructure.gpu.resources import GPUTexture
+
         self.mock_session_manager.session_emptied.connect.assert_any_call(self.controller.exit_compare)
-        tex = MagicMock()
+        tex = MagicMock(spec=GPUTexture)
         self.controller.state.compare_mode = True
         self.controller.state.compare_before = tex
         self.controller.exit_compare()

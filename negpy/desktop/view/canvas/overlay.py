@@ -1040,7 +1040,7 @@ class CanvasOverlay(QWidget):
         elif self._current_size is not None:
             cur_w, cur_h = self._current_size
         if cur_w <= 0 or cur_h <= 0:
-            if getattr(self.state, "compare_before", None) is not None and self._qimage is None:
+            if self.state.compare_before is not None and self._qimage is None:
                 self._display_rotation = (self._display_rotation + turns) % 4
                 if self._gpu_display_flip_h:
                     self._gpu_display_rotation = (self._gpu_display_rotation - turns) % 4
@@ -1082,7 +1082,7 @@ class CanvasOverlay(QWidget):
         elif self._current_size is not None:
             cur_w, cur_h = self._current_size
         if cur_w <= 0 or cur_h <= 0:
-            if getattr(self.state, "compare_before", None) is not None and self._qimage is None:
+            if self.state.compare_before is not None and self._qimage is None:
                 if not horizontal:
                     self._gpu_display_rotation = (self._gpu_display_rotation + 2) % 4
                 self._gpu_display_flip_h = not self._gpu_display_flip_h
@@ -1118,7 +1118,7 @@ class CanvasOverlay(QWidget):
     def _host_buffer(self) -> Optional[np.ndarray]:
         """The displayed frame as NumPy, in working space. Reads the GPU texture back on
         first ask and holds it until the next frame replaces it."""
-        if self._display_buffer is None and self._gpu_texture is not None and not getattr(self.parent(), "_compare_awaiting_edit", False):
+        if self._display_buffer is None and self._gpu_texture is not None and not self._edit_pending():
             try:
                 rb = self._gpu_texture.readback()
             except Exception:
@@ -1126,10 +1126,10 @@ class CanvasOverlay(QWidget):
                 self._gpu_texture = None
                 return None
             buf = np.ascontiguousarray(rb[:, :, :3]) if rb.ndim == 3 and rb.shape[2] >= 3 else rb
-            rot = getattr(self, "_gpu_display_rotation", 0) % 4
+            rot = self._gpu_display_rotation % 4
             if rot:
                 buf = np.rot90(buf, k=rot)
-            if getattr(self, "_gpu_display_flip_h", False):
+            if self._gpu_display_flip_h:
                 buf = np.fliplr(buf)
             self._display_buffer = np.ascontiguousarray(buf)
         elif self._display_buffer is not None and not self._display_buffer.flags.c_contiguous:
@@ -1694,8 +1694,8 @@ class CanvasOverlay(QWidget):
 
     def _gpu_display_orient(self) -> Tuple[int, bool]:
         gpu = getattr(self.parent(), "gpu_widget", None)
-        rot = int(getattr(gpu, "display_rotation", getattr(self, "_gpu_display_rotation", 0))) % 4
-        flip_h = bool(getattr(gpu, "display_flip_h", getattr(self, "_gpu_display_flip_h", False)))
+        rot = int(getattr(gpu, "display_rotation", self._gpu_display_rotation)) % 4
+        flip_h = bool(getattr(gpu, "display_flip_h", self._gpu_display_flip_h))
         return rot, flip_h
 
     def _compare_before_qimage(self) -> Optional[QImage]:
@@ -1744,26 +1744,26 @@ class CanvasOverlay(QWidget):
             return QRectF(float(off_x), float(off_y), float(cw), float(ch))
         return QRectF(0.0, 0.0, float(before.width()), float(before.height()))
 
+    def _edit_pending(self) -> bool:
+        """The displayed texture holds another render until the next edit frame lands."""
+        return bool(getattr(self.parent(), "_compare_awaiting_edit", False))
+
     def _compare_hold_active(self) -> bool:
         parent = self.parent()
         if parent is not None and hasattr(parent, "hold_latched"):
             return bool(parent.hold_latched())
-        return bool(getattr(self.state, "compare_hold", False))
+        return self.state.compare_hold
 
     def _gpu_compare_active(self) -> bool:
         parent = self.parent()
-        if getattr(parent, "_compare_awaiting_edit", False) and not self._compare_hold_active():
+        if self._edit_pending() and not self._compare_hold_active():
             return False
         gpu = getattr(parent, "gpu_widget", None)
-        return bool(gpu is not None and gpu.isVisible() and isinstance(getattr(self.state, "compare_before", None), GPUTexture))
+        return bool(gpu is not None and gpu.isVisible() and isinstance(self.state.compare_before, GPUTexture))
 
     def _compare_hold_target_rect(self) -> QRectF:
-        before = getattr(self.state, "compare_before", None)
-        if (
-            self._gpu_compare_active()
-            and isinstance(before, GPUTexture)
-            and (not self._current_size or getattr(self.parent(), "_compare_awaiting_edit", False))
-        ):
+        before = self.state.compare_before
+        if self._gpu_compare_active() and isinstance(before, GPUTexture) and (not self._current_size or self._edit_pending()):
             rot, flip_h = self._gpu_display_orient()
             bw, bh = before.width, before.height
             crect = self.state.compare_before_rect
@@ -1806,11 +1806,9 @@ class CanvasOverlay(QWidget):
         return rect.x() + float(np.clip(self.state.compare_split, 0.0, 1.0)) * rect.width()
 
     def _compare_split_active(self) -> bool:
-        if getattr(self.parent(), "_compare_awaiting_edit", False):
+        if self._edit_pending():
             return False
-        return bool(getattr(self.state, "compare_mode", False)) and isinstance(
-            getattr(self.state, "compare_before", None), (np.ndarray, GPUTexture)
-        )
+        return self.state.compare_mode and isinstance(self.state.compare_before, (np.ndarray, GPUTexture))
 
     def _draw_compare_split(self, painter: QPainter) -> None:
         """Baseline frame left of the divider, the edit right of it.

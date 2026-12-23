@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QNativeGestureEvent, QPointingDevice, QWheelEvent
 
-from negpy.desktop.session import AppState, ToolMode
+from negpy.desktop.session import AppState, DesktopSessionManager, ToolMode
 from negpy.desktop.view.canvas.widget import ImageCanvas
 from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN
 
@@ -88,26 +88,53 @@ def test_alt_wheel_sizes_both_ways(qapp):
     assert up > 0 > down
 
 
-def test_the_size_clamps_to_the_sliders_range(qapp):
-    """The canvas and the slider read one range, so neither can leave the other's bounds."""
+def _brush_controller(size: int):
+    """A controller stub on a real session, with the persist timer the wheel restarts."""
+    from types import SimpleNamespace
+
+    from PyQt6.QtCore import QTimer
+
     from negpy.desktop.controller import AppController
 
-    state = AppState()
-    controller = MagicMock()
-    controller.state = state
-    controller.session = MagicMock()
+    session = DesktopSessionManager(MagicMock())
+    session.state.config = replace(session.state.config, retouch=replace(session.state.config.retouch, manual_dust_size=size))
+    timer = QTimer()
+    timer.setSingleShot(True)
+    stub = SimpleNamespace(
+        state=session.state,
+        session=session,
+        canvas=None,
+        brush_size_changed=MagicMock(),
+        set_status=MagicMock(),
+        _brush_size_accum=0.0,
+        _brush_size_dir=0,
+        _brush_persist_timer=timer,
+    )
+    stub.adjust = lambda delta: AppController.adjust_brush_size(stub, delta)
+    stub.size = lambda: session.state.config.retouch.manual_dust_size
+    return stub
 
-    state.config = replace(state.config, retouch=replace(state.config.retouch, manual_dust_size=int(HEAL_SIZE_MAX)))
-    AppController.adjust_brush_size(controller, 10.0)
-    controller.session.update_config.assert_not_called()
 
-    state.config = replace(state.config, retouch=replace(state.config.retouch, manual_dust_size=int(HEAL_SIZE_MIN)))
-    AppController.adjust_brush_size(controller, -10.0)
-    controller.session.update_config.assert_not_called()
+def test_the_size_clamps_to_the_sliders_range(qapp):
+    """The canvas and the slider read one range, so neither can leave the other's bounds."""
+    ctrl = _brush_controller(int(HEAL_SIZE_MAX))
+    ctrl.adjust(10.0)
+    ctrl.brush_size_changed.emit.assert_not_called()
 
-    AppController.adjust_brush_size(controller, 3.0)
-    applied = controller.session.update_config.call_args[0][0]
-    assert applied.retouch.manual_dust_size == int(HEAL_SIZE_MIN) + 3
+    ctrl = _brush_controller(int(HEAL_SIZE_MIN))
+    ctrl.adjust(-10.0)
+    ctrl.brush_size_changed.emit.assert_not_called()
+    ctrl.adjust(3.0)
+    assert ctrl.size() == int(HEAL_SIZE_MIN) + 3
+
+
+def test_small_steps_leave_a_limit(qapp):
+    ctrl = _brush_controller(int(HEAL_SIZE_MAX))
+    for _ in range(3):
+        ctrl.adjust(0.4)
+    for _ in range(3):
+        ctrl.adjust(-0.4)
+    assert ctrl.size() == int(HEAL_SIZE_MAX) - 1
 
 
 def test_reversed_scroll_reverses_the_brush_too(qapp):

@@ -64,6 +64,7 @@ def _window():
         drawer=_Dock(),
         toolbar=SimpleNamespace(btn_light_table=button),
         file_browser=SimpleNamespace(light_table_view=grid),
+        right_panel=None,
         strip_open=True,
         _strip_open_before_light_table=True,
         controller=MagicMock(),

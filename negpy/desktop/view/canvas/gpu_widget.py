@@ -637,8 +637,8 @@ class GPUCanvasWidget(QWidget):
         tex_view = self.before_texture_view if use_before_geom else self.current_texture_view
         if tex_view is not None:
             ww, wh = float(current_tex.width), float(current_tex.height)
-            rot = int(getattr(self, "display_rotation", 0)) % 4
-            flip_h = bool(getattr(self, "display_flip_h", False))
+            rot = self.display_rotation % 4
+            flip_h = self.display_flip_h
             orient = float(rot + (4 if flip_h else 0))
             geom_size = self.before_image_size if use_before_geom else self.image_size
             geom_rect = self.before_content_rect if use_before_geom else self.after_content_rect

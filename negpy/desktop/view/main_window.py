@@ -211,7 +211,7 @@ class MainWindow(QMainWindow):
         space_pan_filter = getattr(self, "space_pan_filter", None)
         if space_pan_filter is not None:
             space_pan_filter.uninstall()
-        retouch_delete_filter = getattr(self, "retouch_delete_filter", None)
+        retouch_delete_filter = self.retouch_delete_filter
         if retouch_delete_filter is not None:
             retouch_delete_filter.uninstall()
         try:
@@ -604,9 +604,9 @@ class MainWindow(QMainWindow):
         shown = self.state.canvas_value
         buffer = shown("base_positive")
         if self.state.peek_frame is None:
-            if getattr(self.canvas, "_compare_awaiting_edit", False):
+            if self.canvas._compare_awaiting_edit:
                 return None
-            if isinstance(getattr(self.canvas, "_last_buffer", None), GPUTexture):
+            if isinstance(self.canvas._last_buffer, GPUTexture):
                 buffer = self.canvas._last_buffer
         if not self.state.current_file_path or buffer is None or shown("splash"):
             return None
@@ -637,7 +637,7 @@ class MainWindow(QMainWindow):
         self.toolbar.set_light_table(on)
         view = self.file_browser.light_table_view
         if on:
-            panel = getattr(self, "right_panel", None)
+            panel = self.right_panel
             if panel is not None:
                 panel._suspended_tool = None
             self.controller.cancel_active_tool()

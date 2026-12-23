@@ -255,7 +255,7 @@ class ImageCanvas(QWidget):
         else:
             self.setCursor(_cursor_for_tool(mode))
         self.overlay.set_tool_mode(mode)
-        self._sync_gpu_compare(redraw=not getattr(self, "_compare_awaiting_edit", False))
+        self._sync_gpu_compare(redraw=not self._compare_awaiting_edit)
         # The crop handles reach the corner the plate sits in.
         self.analysis_plate.set_blocked(mode == ToolMode.CROP_MANUAL)
 
@@ -292,7 +292,7 @@ class ImageCanvas(QWidget):
             dims = int(buf.width), int(buf.height)
         if dims is None:
             return None
-        turns = getattr(self.overlay, "_display_rotation", 0) % 4
+        turns = self.overlay._display_rotation % 4
         return (dims[1], dims[0]) if turns % 2 == 1 else dims
 
     def _fit_scale(self) -> Optional[float]:
@@ -440,19 +440,16 @@ class ImageCanvas(QWidget):
             painter.fillRect(event.rect(), self._bg_color)
 
     def _drop_preserved_edit(self, keep: Any = None) -> None:
-        prev = getattr(self, "_preserved_edit_tex", None)
+        prev = self._preserved_edit_tex
         self._preserved_edit_tex = None
         if prev is not None and prev is not keep:
-            prev_view = getattr(prev, "view", None)
-            if prev_view is not None and self.gpu_widget.current_texture_view is prev_view:
+            if self.gpu_widget.current_texture_view is prev.view:
                 self.gpu_widget.drop_texture()
             if self.overlay._gpu_texture is prev:
                 self.overlay.drop_gpu_texture()
             if self._last_buffer is prev:
                 self._last_buffer = None
-            destroy = getattr(prev, "destroy", None)
-            if callable(destroy):
-                destroy()
+            prev.destroy()
 
     def clear(self) -> None:
         """Total viewport reset."""
@@ -494,7 +491,7 @@ class ImageCanvas(QWidget):
         buf = self._last_buffer
         if isinstance(buf, GPUTexture):
             use_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed
-            rot = (getattr(self.gpu_widget, "display_rotation", 0) if use_gpu else getattr(self.overlay, "_display_rotation", 0)) % 4
+            rot = (self.gpu_widget.display_rotation if use_gpu else self.overlay._display_rotation) % 4
             return (buf.height, buf.width) if rot % 2 == 1 else (buf.width, buf.height)
         if isinstance(buf, np.ndarray):
             return (buf.shape[1], buf.shape[0])
@@ -505,7 +502,7 @@ class ImageCanvas(QWidget):
         import numpy as np
 
         buf = self._last_buffer
-        if buf is None or getattr(self, "_compare_awaiting_edit", False):
+        if buf is None or self._compare_awaiting_edit:
             return None
         rect = self.content_rect()
 
@@ -519,10 +516,8 @@ class ImageCanvas(QWidget):
 
         if isinstance(buf, GPUTexture):
             use_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed
-            rot = (getattr(self.gpu_widget, "display_rotation", 0) if use_gpu else getattr(self.overlay, "_gpu_display_rotation", 0)) % 4
-            flip_h = bool(
-                getattr(self.gpu_widget, "display_flip_h", False) if use_gpu else getattr(self.overlay, "_gpu_display_flip_h", False)
-            )
+            rot = (self.gpu_widget.display_rotation if use_gpu else self.overlay._gpu_display_rotation) % 4
+            flip_h = self.gpu_widget.display_flip_h if use_gpu else self.overlay._gpu_display_flip_h
             dw, dh = (buf.height, buf.width) if rot % 2 == 1 else (buf.width, buf.height)
             x, y = _xy(dw, dh)
             if flip_h:
@@ -818,7 +813,7 @@ class ImageCanvas(QWidget):
         else:
             self.gpu_widget.display_rotation = 0
             self.gpu_widget.display_flip_h = False
-            self.gpu_widget.set_compare_state(None, None, None, getattr(self.state, "compare_split", 0.5), 0, redraw=False)
+            self.gpu_widget.set_compare_state(None, None, None, self.state.compare_split, 0, redraw=False)
             self.gpu_widget.hide()
             self.gpu_widget.drop_texture()
             # Only the CPU overlay needs host pixels; the GPU branch above never does.
@@ -847,8 +842,8 @@ class ImageCanvas(QWidget):
         import numpy as np
 
         turns = direction % 4
-        buf = getattr(self, "_last_buffer", None)
-        gpu_before = buf is None and isinstance(getattr(self.state, "compare_before", None), GPUTexture)
+        buf = self._last_buffer
+        gpu_before = buf is None and isinstance(self.state.compare_before, GPUTexture)
         if not turns or (buf is None and not gpu_before):
             return
         if self.state.gpu_enabled and not self.state.gpu_viewport_failed and (isinstance(buf, GPUTexture) or gpu_before):
@@ -865,8 +860,8 @@ class ImageCanvas(QWidget):
         """Mirror the live viewport buffer immediately while the settle render runs."""
         import numpy as np
 
-        buf = getattr(self, "_last_buffer", None)
-        gpu_before = buf is None and isinstance(getattr(self.state, "compare_before", None), GPUTexture)
+        buf = self._last_buffer
+        gpu_before = buf is None and isinstance(self.state.compare_before, GPUTexture)
         if buf is None and not gpu_before:
             return
         if self.state.gpu_enabled and not self.state.gpu_viewport_failed and (isinstance(buf, GPUTexture) or gpu_before):
@@ -881,25 +876,17 @@ class ImageCanvas(QWidget):
     def hold_latched(self) -> bool:
         """True while hold is pressed, or after hold painted BEFORE onto the GPU surface
         while the shared pool texture still awaits the follow-up edit render."""
-        return bool(
-            getattr(self.state, "compare_hold", False)
-            or (getattr(self, "_compare_awaiting_edit", False) and getattr(self, "_gpu_hold_drawn", False))
-        )
+        return bool(self.state.compare_hold or (self._compare_awaiting_edit and self._gpu_hold_drawn))
 
     def _sync_gpu_compare(self, *, redraw: bool = True) -> None:
-        before = getattr(self.state, "compare_before", None)
-        aligned = self.overlay.content_aligned() and not getattr(self.state, "test_strip", None)
+        before = self.state.compare_before
+        aligned = self.overlay.content_aligned() and not self.state.test_strip
         if not isinstance(before, GPUTexture):
             self._gpu_hold_drawn = False
-        latched = self.hold_latched() if hasattr(self, "hold_latched") else False
+        latched = self.hold_latched()
         if aligned and latched and isinstance(before, GPUTexture):
             mode_code = 2
-        elif (
-            aligned
-            and not getattr(self, "_compare_awaiting_edit", False)
-            and getattr(self.state, "compare_mode", False)
-            and isinstance(before, GPUTexture)
-        ):
+        elif aligned and not self._compare_awaiting_edit and self.state.compare_mode and isinstance(before, GPUTexture):
             mode_code = 1
         else:
             mode_code = 0
@@ -911,9 +898,9 @@ class ImageCanvas(QWidget):
             self._gpu_surface_latched = False
         self.gpu_widget.set_compare_state(
             before if mode_code else None,
-            getattr(self.state, "compare_before_rect", None),
-            getattr(self, "_last_content_rect", None),
-            getattr(self.state, "compare_split", 0.5),
+            self.state.compare_before_rect,
+            self._last_content_rect,
+            self.state.compare_split,
             mode_code,
             redraw=redraw,
         )
@@ -926,7 +913,7 @@ class ImageCanvas(QWidget):
         mark_awaiting_on_fail: bool = True,
     ) -> None:
         """Clone the displayed GPU pool texture before a compare render overwrites it."""
-        if getattr(self, "_preserved_edit_tex", None) is not None:
+        if self._preserved_edit_tex is not None:
             if not can_keep_preserved:
                 self._compare_awaiting_edit = True
             return
@@ -937,7 +924,6 @@ class ImageCanvas(QWidget):
             and self.state.gpu_enabled
             and not self.state.gpu_viewport_failed
             and isinstance(buf, GPUTexture)
-            and hasattr(buf, "clone_gpu")
         ):
             try:
                 cloned = buf.clone_gpu()
@@ -954,7 +940,7 @@ class ImageCanvas(QWidget):
     def stage_compare_before(self, pool_overwritten: bool = False) -> None:
         """Stage a GPU baseline (or drop one). Full-frame hold can draw immediately; split waits
         for the follow-up edit render only if the displayed pool texture was not preserved."""
-        if pool_overwritten and getattr(self, "_preserved_edit_tex", None) is None:
+        if pool_overwritten and self._preserved_edit_tex is None:
             self._compare_awaiting_edit = True
         is_gpu = isinstance(self.state.compare_before, GPUTexture)
         if not is_gpu:

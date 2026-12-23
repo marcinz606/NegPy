@@ -19,6 +19,9 @@ class _FakePreviewService:
     def __init__(self) -> None:
         self.calls: dict[str, bool] = {}
 
+    def peek_linear_preview(self, *_args, **_kwargs):
+        return None
+
     def load_linear_preview(
         self,
         path,

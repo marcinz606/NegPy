@@ -938,6 +938,7 @@ def test_right_panel_group_switch_suspends_and_restores_retouch_tool(qapp) -> No
     panel.controller.session.state = state
     panel._group_keys = ["library", "roll", "frame", "export"]
     panel._group_buttons = [MagicMock() for _ in panel._group_keys]
+    panel._defer_tool_sync = False
     panel._scan_group_index = -1
     panel._active_group = 2
     panel._active_index = 4
