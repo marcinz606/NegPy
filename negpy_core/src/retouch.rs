@@ -1904,6 +1904,14 @@ mod tests {
                 }
             }
             masks.push(diag_and_blob);
+            // Solid block across tile edges, so its tiles need a halo wider than GRAIN_HALO.
+            let mut across_tiles = vec![true; n];
+            for y in 60..156.min(h) {
+                for x in 60..156.min(w) {
+                    across_tiles[y * w + x] = false;
+                }
+            }
+            masks.push(across_tiles);
 
             for clean in &masks {
                 for sigma in [1.0, 2.3, 0.0, -1.0, f64::NAN, f64::INFINITY] {
