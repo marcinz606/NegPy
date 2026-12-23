@@ -28,7 +28,7 @@ from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, frame_info
 from negpy.desktop.view.canvas.reference_pane import ReferencePane
 from negpy.desktop.view.canvas.toolbar import ActionToolbar, frame_position
 from negpy.desktop.view.canvas.widget import ImageCanvas
-from negpy.desktop.view.keyboard_shortcuts import SpacePanKeyFilter, setup_keyboard_shortcuts
+from negpy.desktop.view.keyboard_shortcuts import RetouchDeleteKeyFilter, SpacePanKeyFilter, setup_keyboard_shortcuts
 from negpy.desktop.view.mac_menu_bar import install_mac_menus
 from negpy.desktop.view.shortcut_hints import HINT_MS, ShortcutHints
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
@@ -103,6 +103,7 @@ class _EmptyStateOverlay(QWidget):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
         parent.installEventFilter(self)
 
         layout = QVBoxLayout(self)
@@ -175,6 +176,7 @@ class MainWindow(QMainWindow):
         self.shortcut_manager = setup_keyboard_shortcuts(self)
         self.space_pan_filter = SpacePanKeyFilter(self)
         self.space_pan_filter.space_held_changed.connect(self.canvas.set_space_pan_held)
+        self.retouch_delete_filter = RetouchDeleteKeyFilter(self)
         # macOS only: the global menu bar costs no window space, and elsewhere this is a
         # no-op. After the shortcut manager, whose actions the menu items dispatch through.
         self.mac_menus = install_mac_menus(self)
@@ -209,6 +211,9 @@ class MainWindow(QMainWindow):
         space_pan_filter = getattr(self, "space_pan_filter", None)
         if space_pan_filter is not None:
             space_pan_filter.uninstall()
+        retouch_delete_filter = getattr(self, "retouch_delete_filter", None)
+        if retouch_delete_filter is not None:
+            retouch_delete_filter.uninstall()
         try:
             geo = self.normalGeometry() if self.isMaximized() or self.isFullScreen() else self.geometry()
             self.controller.session.repo.save_global_settings(
@@ -437,6 +442,8 @@ class MainWindow(QMainWindow):
         ToolMode.WB_PICK: tr("WB Picker"),
         ToolMode.CROP_MANUAL: tr("Crop"),
         ToolMode.DUST_PICK: tr("Heal"),
+        ToolMode.SCRATCH_PICK: tr("Scratch"),
+        ToolMode.SCRATCH_LINE: tr("Line"),
         ToolMode.CLONE: tr("Clone"),
     }
 
@@ -625,6 +632,9 @@ class MainWindow(QMainWindow):
         self.toolbar.set_light_table(on)
         view = self.file_browser.light_table_view
         if on:
+            panel = getattr(self, "right_panel", None)
+            if panel is not None:
+                panel._suspended_tool = None
             self.controller.cancel_active_tool()
             self.controller.reset_all_peeks()
             self._strip_open_before_light_table = self.film_strip_expanded()
@@ -681,6 +691,7 @@ class MainWindow(QMainWindow):
             self.controller.flatfield_peek_changed,
         ):
             peek.connect(lambda on: on and self.set_light_table(False))
+            peek.connect(lambda _on: self.canvas.overlay.sync_retouch_hover())
         table = browser.light_table_view
         self.toolbar.frames_per_row.valueChanged.connect(lambda columns: table.set_columns(round(columns)))
         table.columns_changed.connect(self._sync_frames_per_row)
@@ -717,6 +728,8 @@ class MainWindow(QMainWindow):
         # Metadata updates only on persistent history changes or file selection
         self.controller.session.history_changed.connect(self._refresh_image_info)
         self.controller.session.file_selected.connect(lambda _: self._refresh_image_info())
+        self.controller.session.file_selected.connect(lambda _: self.canvas.overlay.on_file_changed())
+        self.controller.preview_load_requested.connect(lambda _: self.canvas.overlay.sync_retouch_hover())
         self.controller.session.asset_model.layoutChanged.connect(lambda *_: self._refresh_image_info())
         self.controller.session.session_emptied.connect(self._on_session_emptied)
 
@@ -749,7 +762,7 @@ class MainWindow(QMainWindow):
             signal.connect(self._leave_empty_light_table)
         self.controller.session.settings_synced.connect(lambda msg: self.canvas.hud.showMessage(msg, timeout=2500))
         self.controller.tool_sync_requested.connect(self._sync_tool_buttons)
-        self.controller.config_updated.connect(self.canvas.overlay.update)
+        self.controller.config_updated.connect(self.canvas.overlay.on_config_updated)
         self.controller.analysis_buffer_preview_requested.connect(self.canvas.overlay.show_analysis_buffer)
         self.controller.analysis_buffer_drag_changed.connect(self.canvas.overlay.set_analysis_buffer_dragging)
         self.controller.rotation_guide_requested.connect(self.canvas.overlay.show_rotation_grid)
@@ -775,7 +788,7 @@ class MainWindow(QMainWindow):
         self.controller.printing_notes_requested.connect(self._save_printing_notes)
         self.controller.compare_frame_ready.connect(self.canvas.refresh_compare)
         self.controller.compare_changed.connect(lambda _on: self.canvas.refresh_compare())
-        self.controller.compare_hold_changed.connect(lambda _on: self.canvas.overlay.update())
+        self.controller.compare_hold_changed.connect(lambda _on: self.canvas.overlay.on_compare_hold_changed())
         self.controller.test_strip_changed.connect(lambda _up: self.canvas.overlay.on_test_strip_changed())
         self.canvas.test_strip_picked.connect(self.controller.apply_test_strip_pick)
         self.canvas.paper_strip_kept.connect(self.controller.keep_paper_strip)

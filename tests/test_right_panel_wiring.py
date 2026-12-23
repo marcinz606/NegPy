@@ -341,6 +341,7 @@ def test_a_line_or_mask_tool_waits_while_another_tab_shows(qapp) -> None:
 
     right = RightPanel(FakeController(FakeRepo()))
     controller = right.controller
+    right._switch_group(right._group_keys.index("frame"))
     for tool, section in ((ToolMode.SCRATCH_LINE, "retouch_section"), (ToolMode.LOCAL_OVAL, "local_section")):
         home = right._section_tab_index[section]
         other = next(i for i in range(len(right._tab_keys)) if i != home)
@@ -352,3 +353,10 @@ def test_a_line_or_mask_tool_waits_while_another_tab_shows(qapp) -> None:
         controller.state.active_tool = ToolMode.NONE
         right._switch_tab(home)
         controller.set_active_tool.assert_called_with(tool)
+        controller.state.active_tool = tool
+        controller.cancel_active_tool.reset_mock()
+        right._switch_group(right._group_keys.index("roll"))
+        controller.cancel_active_tool.assert_called_once()
+        controller.state.active_tool = ToolMode.NONE
+        right._switch_group(right._group_keys.index("frame"))
+        assert right._suspended_tool is None
