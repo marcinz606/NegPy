@@ -1,6 +1,7 @@
 import time
 from unittest.mock import MagicMock
 
+import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 
@@ -449,3 +450,8 @@ def test_the_event_filter_lets_events_pass_while_the_collector_tears_the_slider_
 
     assert slider.eventFilter(label, QEvent(QEvent.Type.Hide)) is False
     assert slider.eventFilter(spin, _label_event(QEvent.Type.MouseButtonDblClick, 4.0)) is False
+
+
+def test_a_slider_rejects_a_scale_that_collapses_its_track(qapp):
+    with pytest.raises(ValueError):
+        CompactSlider("Strength", 0.0, 100.0, 50.0, step=1.0, precision=0)
