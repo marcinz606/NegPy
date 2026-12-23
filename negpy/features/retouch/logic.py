@@ -778,7 +778,7 @@ def repair_components(
     supports = _fill_supports(max(h, w), factor)
     constants = (_IR_SCORE_FLOOR, _IR_FILL_TAU, _IR_WRITE_HI, _IR_WRITE_HI - _IR_WRITE_LO)
     args = (list(supports), bool(floor), max(1.0, factor), constants, max(supports), _REPAIR_MAX_COMPONENTS)
-    if not negpy_core.repair_components(src, score, out, *args, None):
+    if not negpy_core.repair_components(src, score, out, *args):
         return img
     return ensure_image(out)
 

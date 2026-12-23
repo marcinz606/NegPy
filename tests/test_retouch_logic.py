@@ -33,7 +33,7 @@ from negpy.features.retouch.logic import (
     scratch_detect_bar,
     trace_scratch,
 )
-from negpy.features.retouch.heal import apply_heal_stroke, apply_heal_strokes
+from negpy.features.retouch.heal import apply_heal_strokes
 from negpy.features.retouch.models import HEAL_SIZE_REF, RetouchConfig
 
 
@@ -151,9 +151,9 @@ def test_heal_is_deterministic_and_the_batch_matches_one_stroke_at_a_time():
     strokes = [([[(cx + 0.5) / 240, (cy + 0.5) / 240]], _size_at_ref(14.0, img.shape[:2]), 0.0, 0.0) for cx, cy in centres]
 
     batch = apply_heal_strokes(img, strokes)
-    seq = img.copy()
-    for points, size, _, _ in strokes:
-        apply_heal_stroke(seq, points, size)
+    seq = img
+    for stroke in strokes:
+        seq = apply_heal_strokes(seq, [stroke])
     assert np.array_equal(batch, seq)
     assert np.array_equal(batch, apply_heal_strokes(img, strokes))
 
@@ -834,26 +834,6 @@ def test_trace_scratch_follows_a_steep_line_across_a_wide_hq_buffer():
     assert abs(fitted - slope) < 0.002
 
 
-def test_heal_stroke_respects_avoid_mask():
-    """Pixels flagged in ``avoid`` are excluded from the PatchMatch donor pool."""
-    import negpy_core
-
-    img = _grainy(96, 96, level=0.35, sigma=0.01, seed=17)
-    # Contaminate the upper half with bright green; leave the lower half clean at 0.35.
-    img[:44, :, :] = 0.35
-    img[:44, :, 1] = 0.90
-    img[46:51, 46:51] = 0.98
-
-    avoid = np.zeros((96, 96), dtype=np.uint8)
-    avoid[:45, :] = 1
-    path = np.array([[48, 48]], dtype=np.int32)
-    out = img.copy()
-    negpy_core.heal_stroke(out, (0, 0, 96, 96), path, 5, avoid=avoid)
-
-    core = out[46:51, 46:51]
-    assert abs(float(core[:, :, 1].mean()) - 0.35) < 0.04, "donor came from avoided region"
-
-
 def test_heal_vignette_gradient_has_no_internal_step_seam():
     """Across a strong tonal gradient, donor patches carry their DC shift so interior seams stay smooth."""
     rng = np.random.default_rng(42)
@@ -908,11 +888,11 @@ def test_heal_sanitizes_non_finite_and_extreme_inputs():
     # Invalid brush radii and malformed path shapes raise ValueError cleanly.
     buf = _grainy(32, 32)
     with pytest.raises(ValueError):
-        negpy_core.heal_stroke(buf, (0, 0, 32, 32), np.array([[16, 16]], dtype=np.int32), 0)
+        negpy_core.heal_strokes(buf, [((0, 0, 32, 32), np.array([[16, 16]], dtype=np.int32), 0)])
     with pytest.raises(ValueError):
-        negpy_core.heal_stroke(buf, (0, 0, 32, 32), np.array([[16, 16]], dtype=np.int32), 100_000)
+        negpy_core.heal_strokes(buf, [((0, 0, 32, 32), np.array([[16, 16]], dtype=np.int32), 100_000)])
     with pytest.raises(ValueError):
-        negpy_core.heal_stroke(buf, (0, 0, 32, 32), np.array([16, 16, 17], dtype=np.int32), 4)
+        negpy_core.heal_strokes(buf, [((0, 0, 32, 32), np.array([16, 16, 17], dtype=np.int32), 4)])
 
 
 def test_heal_long_diagonal_scratch_at_export_scale():
@@ -1029,21 +1009,12 @@ def test_heal_preserves_clumpy_multi_pixel_dye_clouds():
 
 
 def test_heal_rejects_fortran_ordered_arrays():
-    """PyO3 and Python heal entry points reject Fortran-ordered image, path and avoid arrays."""
+    """The heal binding rejects Fortran-ordered image and path arrays."""
     c_img = np.full((32, 40, 3), 0.4, dtype=np.float32, order="C")
     f_img = np.asfortranarray(c_img)
     c_path = np.array([[10, 10], [20, 15]], dtype=np.int32, order="C")
     f_path = np.asfortranarray(c_path)
-    f_avoid = np.asfortranarray(np.zeros((32, 40), dtype=np.uint8))
 
-    with pytest.raises(ValueError, match="C-contiguous"):
-        apply_heal_stroke(f_img, [[0.5, 0.5]], 8.0)
-    with pytest.raises(ValueError, match="C-contiguous"):
-        negpy_core.heal_stroke(f_img, (0, 0, 40, 32), c_path, 4)
-    with pytest.raises(ValueError, match="C-contiguous"):
-        negpy_core.heal_stroke(c_img, (0, 0, 40, 32), f_path, 4)
-    with pytest.raises(ValueError, match="C-contiguous"):
-        negpy_core.heal_stroke(c_img, (0, 0, 40, 32), c_path, 4, f_avoid)
     with pytest.raises(ValueError, match="C-contiguous"):
         negpy_core.heal_strokes(f_img, [((0, 0, 40, 32), c_path, 4)])
     with pytest.raises(ValueError, match="C-contiguous"):
@@ -1057,7 +1028,7 @@ def test_heal_handles_extreme_i32_coordinates_and_dense_scribbles():
 
     extreme = np.array([[-2_147_483_648, -2_147_483_648], [280, 280], [2_147_483_647, 2_147_483_647]], dtype=np.int32)
     out_ext = img.copy()
-    negpy_core.heal_stroke(out_ext, (0, 0, 560, 560), extreme, 6)
+    negpy_core.heal_strokes(out_ext, [((0, 0, 560, 560), extreme, 6)])
     assert np.isfinite(out_ext).all()
     assert float(out_ext[278:282, 278:282].mean()) < 0.52
 
@@ -1067,7 +1038,7 @@ def test_heal_handles_extreme_i32_coordinates_and_dense_scribbles():
     sy = 260 + ((t // 2) % 40)
     scribble = np.ascontiguousarray(np.stack([sx, sy], axis=1), dtype=np.int32)
     out_scr = img.copy()
-    negpy_core.heal_stroke(out_scr, (0, 0, 560, 560), scribble, 5)
+    negpy_core.heal_strokes(out_scr, [((0, 0, 560, 560), scribble, 5)])
     assert np.isfinite(out_scr).all()
     assert abs(float(out_scr[278:282, 278:282].mean()) - 0.40) < 0.04
 
@@ -1076,39 +1047,14 @@ def test_heal_handles_fully_covered_crop_without_overflow():
     """Brushes covering 100% or 98% of `rect` complete with finite values and zero overflow."""
     img = _grainy(32, 32, level=0.42, sigma=0.01, seed=93)
     orig = img.copy()
-    negpy_core.heal_stroke(img, (0, 0, 32, 32), np.array([[16, 16]], dtype=np.int32), 48)
+    negpy_core.heal_strokes(img, [((0, 0, 32, 32), np.array([[16, 16]], dtype=np.int32), 48)])
     assert np.isfinite(img).all()
     np.testing.assert_array_equal(img, orig)
 
     nearly_full = orig.copy()
-    negpy_core.heal_stroke(nearly_full, (0, 0, 32, 32), np.array([[16, 16]], dtype=np.int32), 21)
+    negpy_core.heal_strokes(nearly_full, [((0, 0, 32, 32), np.array([[16, 16]], dtype=np.int32), 21)])
     assert np.isfinite(nearly_full).all()
     assert abs(float(nearly_full.mean()) - 0.42) < 0.03
-
-
-def test_heal_respects_avoid_mask_with_narrow_border_or_full_exclusion():
-    """`avoid` is never relaxed to copy excluded pixels, even when only a 2 px border or 0 px remain."""
-    h, w = 48, 48
-    img = _grainy(h, w, level=0.32, sigma=0.008, seed=95)
-    # Leave only a 2 px clean border at ~0.32; fill interior non-hole region with bright 0.96 avoid tone.
-    avoid_tight = np.ones((h, w), dtype=np.uint8)
-    avoid_tight[:2, :] = 0
-    avoid_tight[-2:, :] = 0
-    avoid_tight[:, :2] = 0
-    avoid_tight[:, -2:] = 0
-    img[avoid_tight != 0] = 0.96
-    img[22:27, 22:27] = 0.85
-
-    out_border = img.copy()
-    negpy_core.heal_stroke(out_border, (0, 0, w, h), np.array([[24, 24]], dtype=np.int32), 5, avoid_tight)
-    assert float(out_border[23:26, 23:26].mean()) < 0.42, "avoid pixels leaked when only 2 px border was clean"
-
-    # 100% exterior masked by avoid: hole must not absorb 0.98 avoid tones.
-    full_avoid = np.ones((h, w), dtype=np.uint8)
-    out_none = np.full((h, w, 3), 0.98, dtype=np.float32)
-    out_none[20:29, 20:29] = 0.25
-    negpy_core.heal_stroke(out_none, (0, 0, w, h), np.array([[24, 24]], dtype=np.int32), 3, full_avoid)
-    assert float(out_none[24, 24].mean()) < 0.35, "100% avoid exterior leaked into hole"
 
 
 def test_heal_subdivides_hooked_stroke_and_matches_batch_bits():
@@ -1124,7 +1070,7 @@ def test_heal_subdivides_hooked_stroke_and_matches_batch_bits():
 
     out_single = img.copy()
     out_batch = img.copy()
-    negpy_core.heal_stroke(out_single, (0, 0, w, h), path, 5)
+    negpy_core.heal_strokes(out_single, [((0, 0, w, h), path, 5)])
     negpy_core.heal_strokes(out_batch, [((0, 0, w, h), path, 5)])
     np.testing.assert_array_equal(out_single, out_batch)
     assert float(out_single[120:480, 79:82].max()) < 0.50, "returning unhealed leg leaked into outgoing sub-stroke"
@@ -1141,7 +1087,7 @@ def test_heal_dodges_wide_multiscale_neighbour_dust_blob():
         img[cy - 6 : cy + 7, cx - 6 : cx + 7] = 0.96
 
     out = img.copy()
-    negpy_core.heal_stroke(out, (10, 10, 170, 170), np.array([[80, 80]], dtype=np.int32), 8)
+    negpy_core.heal_strokes(out, [((10, 10, 170, 170), np.array([[80, 80]], dtype=np.int32), 8)])
     assert float(out[86:95, 86:95].max()) < 0.50, "wide neighbour dust blob copied into healed spot"
 
 
@@ -1150,6 +1096,6 @@ def test_heal_tightens_oversized_full_frame_rect():
     img = _grainy(900, 1200, level=0.38, sigma=0.01, seed=101)
     img[448:453, 598:603] = 0.94
     out = img.copy()
-    negpy_core.heal_stroke(out, (0, 0, 1200, 900), np.array([[600, 450]], dtype=np.int32), 6)
+    negpy_core.heal_strokes(out, [((0, 0, 1200, 900), np.array([[600, 450]], dtype=np.int32), 6)])
     assert abs(float(out[448:453, 598:603].mean()) - 0.38) < 0.04
     assert np.array_equal(out[:200, :200], img[:200, :200])

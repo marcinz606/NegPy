@@ -304,7 +304,6 @@ fn apply_score_repair<'py>(
 /// component cap; returns False, leaving `out`, when the score holds no defect.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (img, score, out, supports, floor, sigma, constants, pad, max_components, dirty=None))]
 fn repair_components(
     py: Python<'_>,
     img: PyReadonlyArrayDyn<'_, f32>,
@@ -316,12 +315,10 @@ fn repair_components(
     constants: (f32, f32, f32, f32),
     pad: usize,
     max_components: usize,
-    dirty: Option<PyReadonlyArrayDyn<'_, bool>>,
 ) -> PyResult<bool> {
     let (src, dims) = image3(&img)?;
     let n = dims.0 * dims.1;
     let sc = plane(&score, n)?;
-    let dirty = dirty.as_ref().map(|d| mask(d, n)).transpose()?;
     if out.shape() != img.shape() {
         return Err(PyValueError::new_err("needs a matching out"));
     }
@@ -346,7 +343,6 @@ fn repair_components(
             &c,
             pad,
             max_components,
-            dirty,
             o,
         )
     })
@@ -649,65 +645,6 @@ fn clone_stroke(
     .ok_or_else(|| PyValueError::new_err("invalid clone stroke"))
 }
 
-/// `apply_heal_stroke` in place on an HxWx3 linear image: the crop `(x0, y0, x1, y1)`, the
-/// smoothed path in crop pixels, the integer brush radius and an optional `ch x cw` uint8 mask
-/// of pixels to exclude from the PatchMatch donor pool.
-#[pyfunction]
-#[pyo3(signature = (out, rect, path, brush, avoid=None))]
-fn heal_stroke(
-    py: Python<'_>,
-    mut out: PyReadwriteArrayDyn<'_, f32>,
-    rect: (usize, usize, usize, usize),
-    path: numpy::PyReadonlyArrayDyn<'_, i32>,
-    brush: i64,
-    avoid: Option<numpy::PyReadonlyArray2<'_, u8>>,
-) -> PyResult<()> {
-    use numpy::PyUntypedArrayMethods;
-    let [h, w, 3] = out.shape()[..] else {
-        return Err(PyValueError::new_err("needs an HxWx3 image"));
-    };
-    if !out.is_c_contiguous() {
-        return Err(PyValueError::new_err("needs a C-contiguous image"));
-    }
-    if !(1..=crate::heal::MAX_HEAL_BRUSH).contains(&brush) {
-        return Err(PyValueError::new_err("brush radius out of range"));
-    }
-    let (x0, y0, x1, y1) = rect;
-    if x1 > w || y1 > h || x0 >= x1 || y0 >= y1 {
-        return Err(PyValueError::new_err("crop outside the image"));
-    }
-    let (ch, cw) = (y1 - y0, x1 - x0);
-    let avoid_slice = match &avoid {
-        Some(a) => {
-            if a.shape() != [ch, cw] {
-                return Err(PyValueError::new_err("needs a crop-shaped avoid mask"));
-            }
-            if !a.is_c_contiguous() {
-                return Err(PyValueError::new_err("needs a C-contiguous avoid mask"));
-            }
-            Some(
-                a.as_slice()
-                    .map_err(|_| PyValueError::new_err("needs a C-contiguous avoid mask"))?,
-            )
-        }
-        None => None,
-    };
-    let path = path_points(&path)?;
-    let s = crate::heal::HealStroke {
-        rect,
-        path: &path,
-        brush,
-        avoid: avoid_slice,
-    };
-    let o = out
-        .as_slice_mut()
-        .map_err(|_| PyValueError::new_err("needs a C-contiguous image"))?;
-    super::detach(py, ch.saturating_mul(cw), || {
-        crate::heal::heal_stroke(o, (h, w), &s)
-    })
-    .ok_or_else(|| PyValueError::new_err("invalid heal stroke"))
-}
-
 type RawHealBatch<'py> = Vec<(
     (usize, usize, usize, usize),
     numpy::PyReadonlyArrayDyn<'py, i32>,
@@ -916,7 +853,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ir_gain, m)?)?;
     m.add_function(wrap_pyfunction!(release_score, m)?)?;
     m.add_function(wrap_pyfunction!(clone_stroke, m)?)?;
-    m.add_function(wrap_pyfunction!(heal_stroke, m)?)?;
     m.add_function(wrap_pyfunction!(heal_strokes, m)?)?;
     m.add_function(wrap_pyfunction!(scratch_ridge, m)?)?;
     m.add_function(wrap_pyfunction!(scratch_slope_search, m)?)?;

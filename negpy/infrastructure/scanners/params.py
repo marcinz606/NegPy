@@ -72,8 +72,6 @@ class ScanParams:
     # Move the diffuser into the light path: softer grain and an even light, slower. Requires
     # ScannerCapabilities.grain_dissolver.
     grain_dissolver: bool = False
-    # Linear sensor data: no driver sharpening, film-base stretch or border clamp.
-    raw_capture: bool = False
     # Film format the transport cannot measure itself ("135", "66", ...). None = let it decide.
     film_format: str | None = None
     # What is on the film. Reversal stock reads the opposite way against the unexposed film

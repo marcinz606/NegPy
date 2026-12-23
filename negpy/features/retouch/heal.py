@@ -51,19 +51,6 @@ def _prepare_stroke(points, size: float, w: int, h: int) -> Optional[Tuple[Tuple
     return (x0, y0, x1, y1), path, brush
 
 
-def apply_heal_stroke(out: np.ndarray, points, size: float) -> None:
-    """One stroke in place on ``out``: multi-scale PatchMatch + screened-Poisson image melding
-    inside the brush footprint, preserving unaveraged film grain from clean donor patches."""
-    if out.ndim != 3 or out.shape[2] != 3 or out.dtype != np.float32 or not out.flags.c_contiguous:
-        raise ValueError("needs a C-contiguous float32 HxWx3 image")
-    h, w = out.shape[:2]
-    prep = _prepare_stroke(points, size, w, h)
-    if prep is None:
-        return
-    rect, path, brush = prep
-    negpy_core.heal_stroke(out, rect, path, brush)
-
-
 def apply_heal_strokes(
     img: np.ndarray,
     strokes: Iterable[Tuple],

@@ -3913,30 +3913,6 @@ fn subdivide_long_stroke(s: &HealStroke, (h, w): (usize, usize)) -> Option<Vec<S
     if subs.len() >= 2 { Some(subs) } else { None }
 }
 
-/// Apply one multi-scale PatchMatch + Image Melding stroke in place on an `HxWx3` linear image.
-pub fn heal_stroke(out: &mut [f32], (h, w): (usize, usize), s: &HealStroke) -> Option<()> {
-    if !valid_rgb_buf(out, (h, w)) || s.brush < 1 || s.brush > MAX_HEAL_BRUSH {
-        return None;
-    }
-    if let Some(subs) = subdivide_long_stroke(s, (h, w)) {
-        let refs: Vec<HealStroke<'_>> = subs
-            .iter()
-            .map(|sub| HealStroke {
-                rect: sub.rect,
-                path: &sub.path,
-                brush: sub.brush,
-                avoid: sub.avoid.as_deref(),
-            })
-            .collect();
-        return heal_strokes_flat(out, (h, w), &refs);
-    }
-    let writes = compute_heal_patch(out, (h, w), s)?;
-    for (p, px) in writes {
-        out[3 * p..3 * p + 3].copy_from_slice(&px);
-    }
-    Some(())
-}
-
 #[inline]
 fn rects_overlap(a: (usize, usize, usize, usize), b: (usize, usize, usize, usize)) -> bool {
     a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
@@ -4152,15 +4128,15 @@ mod tests {
             }
         }
         let orig = img.clone();
-        heal_stroke(
+        heal_strokes(
             &mut img,
             (h, w),
-            &HealStroke {
+            &[HealStroke {
                 rect: (20, 20, 100, 100),
                 path: &[(40, 40)],
                 brush: 8,
                 avoid: None,
-            },
+            }],
         )
         .unwrap();
 
@@ -4183,6 +4159,77 @@ mod tests {
 
         // Outside the brush radius (8 px) must stay byte-identical.
         assert_eq!(img[3 * (60 * w + 76)], orig[3 * (60 * w + 76)]);
+    }
+
+    #[test]
+    fn takes_no_donor_from_the_avoid_mask() {
+        let (h, w) = (96, 96);
+        let mut img = synthetic_grain(h, w, 0.35);
+        let mut avoid = vec![0u8; h * w];
+        for y in 0..45 {
+            avoid[y * w..(y + 1) * w].fill(1);
+        }
+        for y in 0..44 {
+            for x in 0..w {
+                img[3 * (y * w + x) + 1] = 0.90;
+            }
+        }
+        for y in 46..51 {
+            img[3 * (y * w + 46)..3 * (y * w + 51)].fill(0.98);
+        }
+        let stroke = HealStroke {
+            rect: (0, 0, w, h),
+            path: &[(48, 48)],
+            brush: 5,
+            avoid: Some(&avoid),
+        };
+        heal_strokes(&mut img, (h, w), &[stroke]).unwrap();
+        let green: f32 = (46..51)
+            .flat_map(|y| (46..51).map(move |x| 3 * (y * w + x) + 1))
+            .map(|i| img[i])
+            .sum::<f32>()
+            / 25.0;
+        assert!((green - 0.35).abs() < 0.04, "green={green}");
+    }
+
+    #[test]
+    fn never_relaxes_the_avoid_mask() {
+        let (h, w) = (48, 48);
+        let at = |y: usize, x: usize| 3 * (y * w + x);
+        let heal = |img: &mut [f32], brush: i64, avoid: &[u8]| {
+            let stroke = HealStroke {
+                rect: (0, 0, w, h),
+                path: &[(24, 24)],
+                brush,
+                avoid: Some(avoid),
+            };
+            heal_strokes(img, (h, w), &[stroke]).unwrap();
+        };
+
+        // Only a 2 px border is clean.
+        let mut img = synthetic_grain(h, w, 0.32);
+        let mut avoid = vec![0u8; h * w];
+        for y in 2..h - 2 {
+            avoid[y * w + 2..(y + 1) * w - 2].fill(1);
+            img[at(y, 2)..at(y, w - 2)].fill(0.96);
+        }
+        for y in 22..27 {
+            img[at(y, 22)..at(y, 27)].fill(0.85);
+        }
+        heal(&mut img, 5, &avoid);
+        let core: f32 = (23..26)
+            .map(|y| img[at(y, 23)..at(y, 26)].iter().sum::<f32>())
+            .sum::<f32>()
+            / 27.0;
+        assert!(core < 0.42, "core={core}");
+
+        // Nothing is clean: the hole keeps out of the masked tone.
+        let mut img = vec![0.98f32; 3 * h * w];
+        for y in 20..29 {
+            img[at(y, 20)..at(y, 29)].fill(0.25);
+        }
+        heal(&mut img, 3, &vec![1u8; h * w]);
+        assert!(img[at(24, 24)] < 0.35, "hole={}", img[at(24, 24)]);
     }
 
     #[test]
@@ -4213,15 +4260,15 @@ mod tests {
             }
         }
 
-        heal_stroke(
+        heal_strokes(
             &mut img,
             (h, w),
-            &HealStroke {
+            &[HealStroke {
                 rect: (40, 10, 150, 130),
                 path: &path,
                 brush: 5,
                 avoid: None,
-            },
+            }],
         )
         .unwrap();
 
@@ -4265,15 +4312,15 @@ mod tests {
                 img[i..i + 3].fill(0.04);
             }
         }
-        heal_stroke(
+        heal_strokes(
             &mut img,
             (h, w),
-            &HealStroke {
+            &[HealStroke {
                 rect: (12, 10, 108, 56),
                 path: &path,
                 brush: 5,
                 avoid: None,
-            },
+            }],
         )
         .unwrap();
 
@@ -4315,15 +4362,15 @@ mod tests {
                 img[i..i + 3].fill(0.04);
             }
         }
-        heal_stroke(
+        heal_strokes(
             &mut img,
             (h, w),
-            &HealStroke {
+            &[HealStroke {
                 rect: (20, 20, 100, 96),
                 path: &path,
                 brush: 4,
                 avoid: None,
-            },
+            }],
         )
         .unwrap();
 
@@ -4366,15 +4413,15 @@ mod tests {
                 img[i..i + 3].fill(0.95);
             }
         }
-        heal_stroke(
+        heal_strokes(
             &mut img,
             (h, w),
-            &HealStroke {
+            &[HealStroke {
                 rect: (20, 10, 140, 150),
                 path: &path,
                 brush: 8,
                 avoid: None,
-            },
+            }],
         )
         .unwrap();
 

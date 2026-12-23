@@ -900,9 +900,8 @@ type Patch = Vec<(usize, [f32; 3])>;
 
 /// `repair_components`: `apply_score_repair` per 8-connected defect (score < 1), each in its
 /// own crop padded by `pad`, written back on that defect's pixels only. `out` holds the base
-/// to write into. With `dirty`, a defect holding no dirty pixel keeps `out` as it is. Past
-/// `max_components` the whole frame is repaired at once and `dirty` is ignored. Returns false,
-/// with `out` untouched, when the score holds no defect.
+/// to write into. Past `max_components` the whole frame is repaired at once. Returns
+/// false, with `out` untouched, when the score holds no defect.
 #[allow(clippy::too_many_arguments)]
 pub fn repair_components(
     src: &[f32],
@@ -914,7 +913,6 @@ pub fn repair_components(
     c: &ScoreRepair,
     pad: usize,
     max_components: usize,
-    dirty: Option<&[bool]>,
     out: &mut [f32],
 ) -> Option<bool> {
     let m: Vec<u8> = score.par_iter().map(|&s| (s < 1.0) as u8).collect();
@@ -932,13 +930,6 @@ pub fn repair_components(
         .map(|i| {
             let [bx, by, bw, bh, _] = cc.stats[i].map(|v| v as usize);
             let own = |y: usize, x: usize| labels[y * w + x] == i as i32;
-            if let Some(d) = dirty {
-                let touched =
-                    (by..by + bh).any(|y| (bx..bx + bw).any(|x| own(y, x) && d[y * w + x]));
-                if !touched {
-                    return Some(Vec::new());
-                }
-            }
             let (x0, y0) = (bx.saturating_sub(pad), by.saturating_sub(pad));
             let (x1, y1) = ((bx + bw + pad).min(w), (by + bh + pad).min(h));
             let (cw, ch) = (x1 - x0, y1 - y0);

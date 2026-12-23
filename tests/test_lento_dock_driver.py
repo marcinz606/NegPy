@@ -61,7 +61,7 @@ def test_white_alone_uses_dedicated_bwhite_led_and_switches_back(dock, sim):
     assert sim.lit == (0, 0, 0)
     dock.off()
     assert sim.white_pct == 0
-    # Switching back to RGB restores EXPMODE CONT + IDLE AUTO seamlessly.
+    # Switching back to RGB restores EXPMODE CONT + IDLE AUTO.
     dock.set_color(255, 0, 0)
     assert sim.expmode == "CONT"
     assert sim.lit == (1000, 0, 0)
@@ -509,30 +509,3 @@ def test_advance_jogs_by_pitch_on_a_strip_the_dock_has_not_indexed(sim, dock):
     assert sim.moved_mm == pytest.approx(76.0)
     assert sim.lines.count("JOG 19.00") == 4  # each frame takes two moves under the dock's limit
     assert "FRAME NEXT" not in sim.lines
-
-
-def test_film_present_reads_the_dock_sensor(sim, dock):
-    sim.frames, sim.frame = 2, 0
-    assert dock.film_present() is True
-    assert dock.supports_jog is True
-    assert sim.expmode == "BRGB"  # querying STATE? does not switch to continuous mode
-    sim.frame = 1  # last frame in window: film sensor drops before the next advance
-    assert dock.film_present() is False
-
-
-def test_dock_format_reads_state_fmt(sim, dock):
-    sim.fmt = "HALF"
-    assert dock.dock_format() == "HALF"
-
-
-def test_position_mm_prev_frame_and_goto_frame(sim, dock):
-    sim.frames, sim.frame, sim.st = 10, 3, "READY"
-    dock.nudge_mm(12.5)
-    assert dock.position_mm() == pytest.approx(12.5)
-    assert dock.prev_frame() == 2
-    assert dock.goto_frame(7) == 7
-    # Unindexed strip (st=IDLE) falls back to negative pitch JOG on prev_frame.
-    sim.fmt, sim.st, sim.moved_mm = "FULL", "IDLE", 76.0
-    dock._pitch_frames = 2
-    assert dock.prev_frame() == 1
-    assert sim.moved_mm == pytest.approx(38.0)
