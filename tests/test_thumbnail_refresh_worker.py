@@ -71,6 +71,7 @@ class _PreviewService:
         full_resolution,
         file_hash,
         demosaic="Auto",  # noqa: ARG002 (accepted, not asserted on)
+        parallel_channels=True,
     ):
         self.rgb_calls.append({"red_path": red_path, "file_hash": file_hash})
         raw = np.full((4, 6, 3), 0.25, dtype=np.float32)

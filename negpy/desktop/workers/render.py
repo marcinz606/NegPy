@@ -141,6 +141,9 @@ class RenderTask:
     # The roll's clear film base set with the Film Base tool, per-channel log10 transmittance;
     # None lets the rebate reader stand in.
     film_base: Optional[tuple] = None
+    # The controller's count of shared output texture writes that never reach the screen, as it
+    # stood when this task was made. Echoed in metrics.
+    pool_stamp: int = 0
 
 
 @dataclass(frozen=True)
@@ -505,6 +508,7 @@ class RenderWorker(QObject):
             metrics["interactive"] = task.interactive
             metrics["crop_preview_full"] = task.crop_preview_full
             metrics["config_override"] = task.config_override
+            metrics["pool_stamp"] = task.pool_stamp
 
             self.finished.emit(result, metrics)
             self.metrics_updated.emit(metrics)
@@ -1172,6 +1176,7 @@ class AssetDiscoveryWorker(QObject):
 
         from negpy.features.rgbscan.logic import (
             capture_ordered,
+            capture_seconds,
             capture_timestamp,
             classify_channel,
             group_triplets,
@@ -1224,7 +1229,10 @@ class AssetDiscoveryWorker(QObject):
         result = list(assembled)
         grouped = set()
         incomplete = mismatched = 0
-        for t in group_triplets(items, signatures):
+        seconds = None
+        if by_time:
+            seconds = {p: sec for p, t in times.items() if (sec := capture_seconds(t)) is not None}
+        for t in group_triplets(items, signatures, seconds=seconds):
             if not t.ok:
                 # Which test it failed separates "this folder does not hold whole
                 # triplets" from "these could not be put into the order they were shot".
@@ -1710,7 +1718,10 @@ def _decode_asset_preview_with_meta(
     elif rgbscan.enabled and rgbscan.green_path and rgbscan.blue_path:
         # Narrowband triplet: no highlight_mode param, same reasoning as the decode path —
         # a single raw channel per exposure has no "highlight color" to reconstruct.
-        raw, _, meta = preview_service.load_linear_preview_rgb(file_info["path"], rgbscan, workspace_color_space, **common)
+        # Batches run several frames at once, each budgeted for one decode at a time.
+        raw, _, meta = preview_service.load_linear_preview_rgb(
+            file_info["path"], rgbscan, workspace_color_space, parallel_channels=False, **common
+        )
     else:
         raw, _, meta = preview_service.load_linear_preview(
             file_info["path"],
