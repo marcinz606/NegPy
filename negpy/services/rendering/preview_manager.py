@@ -706,6 +706,7 @@ class PreviewManager:
         file_hash: str | None = None,
         demosaic: str = DemosaicMode.AUTO,
         should_cancel: Optional[Callable[[], bool]] = None,
+        parallel_channels: bool = True,
     ) -> Tuple[ImageBuffer, Dimensions, dict]:
         """Merge a narrowband R/G/B triplet into one linear preview: red channel from the
         red shot, green from green, blue from blue. The merged result is cached, so re-visiting
@@ -734,15 +735,20 @@ class PreviewManager:
             if hit is not None:
                 return hit  # cache hit — caller must not mutate this buffer
 
-        red_out, dims, meta = self.load_linear_preview(
-            red_path, color_space, False, full_resolution, file_hash, demosaic=demosaic, should_cancel=should_cancel
-        )
-        green_out, _, _ = self.load_linear_preview(
-            green_path, color_space, False, full_resolution, None, demosaic=demosaic, should_cancel=should_cancel
-        )
-        blue_out, _, _ = self.load_linear_preview(
-            blue_path, color_space, False, full_resolution, None, demosaic=demosaic, should_cancel=should_cancel
-        )
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+
+        def _decode_channel(path: str) -> Tuple[ImageBuffer, Dimensions, dict]:
+            return self.load_linear_preview(path, color_space, False, full_resolution, None, demosaic=demosaic, should_cancel=should_cancel)
+
+        if parallel_channels and not getattr(threading.current_thread(), "_negpy_background", False):
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                futs = [pool.submit(_decode_channel, p) for p in (red_path, green_path, blue_path)]
+                (red_out, dims, meta), (green_out, _, _), (blue_out, _, _) = (f.result() for f in futs)
+        else:
+            red_out, dims, meta = _decode_channel(red_path)
+            green_out, _, _ = _decode_channel(green_path)
+            blue_out, _, _ = _decode_channel(blue_path)
 
         red = np.asarray(red_out, dtype=np.float32)
 
