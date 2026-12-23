@@ -1223,6 +1223,27 @@ def flip_geometry_and_analysis(
     return new_geo, new_rect
 
 
+def match_orientation(
+    geo: GeometryConfig,
+    analysis_rect: Optional[Tuple[float, float, float, float]],
+    target: GeometryConfig,
+) -> Tuple[GeometryConfig, Optional[Tuple[float, float, float, float]]]:
+    """
+    Turns and mirrors a frame's geometry and analysis rect to *target*'s quarter-turn
+    and flips. The flips go first: they act after the stored rotation, so the turn that
+    is left is the difference between the two rotations.
+    """
+    if geo.flip_horizontal != target.flip_horizontal:
+        geo, analysis_rect = flip_geometry_and_analysis(geo, analysis_rect, horizontal=True)
+    if geo.flip_vertical != target.flip_vertical:
+        geo, analysis_rect = flip_geometry_and_analysis(geo, analysis_rect, horizontal=False)
+    turns = (target.rotation - geo.rotation) % 4
+    if turns:
+        direction = -turns if geo.flip_horizontal != geo.flip_vertical else turns
+        geo, analysis_rect = rotate_geometry_and_analysis(geo, analysis_rect, direction)
+    return geo, analysis_rect
+
+
 def straighten_delta_degrees(dx: float, dy: float) -> float:
     """
     Fine-rotation delta (stored convention: positive = CCW on screen) that levels a

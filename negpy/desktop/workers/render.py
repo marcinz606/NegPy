@@ -157,6 +157,9 @@ class RenderTask:
     # The roll's clear film base set with the Film Base tool, per-channel log10 transmittance;
     # None lets the rebate reader stand in.
     film_base: Optional[tuple] = None
+    # The controller's count of shared output texture writes that never reach the screen, as it
+    # stood when this task was made. Echoed in metrics.
+    pool_stamp: int = 0
 
 
 @dataclass(frozen=True)
@@ -521,6 +524,7 @@ class RenderWorker(QObject):
             metrics["interactive"] = task.interactive
             metrics["crop_preview_full"] = task.crop_preview_full
             metrics["config_override"] = task.config_override
+            metrics["pool_stamp"] = task.pool_stamp
 
             self.finished.emit(result, metrics)
             self.metrics_updated.emit(metrics)
@@ -776,6 +780,11 @@ _DECODE_WORKERS = max(1, APP_CONFIG.max_workers // 2)
 # Background neighbor warming keeps to at most two workers on negpy_core's background pool,
 # so mid-read decodes never starve live editing.
 _PREFETCH_WORKERS = min(2, max(1, APP_CONFIG.max_workers // 4))
+
+
+def _init_background_worker() -> None:
+    negpy_core.set_background_thread(True)
+    setattr(threading.current_thread(), "_negpy_background", True)
 
 
 def _init_background_worker() -> None:
@@ -1191,6 +1200,7 @@ class AssetDiscoveryWorker(QObject):
 
         from negpy.features.rgbscan.logic import (
             capture_ordered,
+            capture_seconds,
             capture_timestamp,
             classify_channel,
             group_triplets,
@@ -1210,22 +1220,43 @@ class AssetDiscoveryWorker(QObject):
         by_path = {a["path"]: a for a in assets}
         ordered = sorted(by_path, key=lambda p: os.path.basename(p).lower())
 
-        stamps = self._map_files(ordered, capture_timestamp, lambda p: f"Time {os.path.basename(p)}", _HASH_WORKERS)
-        times = {p: t for p, t in zip(ordered, stamps) if t}
+        def _stamp_and_probe(path: str) -> tuple[str, Any]:
+            try:
+                stamp = capture_timestamp(path)
+            except Exception:
+                logger.exception("Asset timestamp read failed for %s", path)
+                stamp = ""
+            if os.path.splitext(os.path.basename(path))[0].lower().endswith("_ir"):
+                return stamp, None
+            try:
+                probe = probe_frame(path)
+            except Exception:
+                logger.exception("RGB probe failed for %s", path)
+                probe = None
+            return stamp, probe
+
+        # Bounded like hashing: more concurrent readers thrash spinning disks and NAS shares.
+        probe_workers = _HASH_WORKERS
+        combined = self._map_files(ordered, _stamp_and_probe, lambda p: f"RGB {os.path.basename(p)}", probe_workers)
+        times = {p: pair[0] for p, pair in zip(ordered, combined) if pair is not None and pair[0]}
+        probes_by_path = {p: pair[1] for p, pair in zip(ordered, combined) if pair is not None and pair[1] is not None}
         by_time = len(times) == len(ordered)
         ordered = capture_ordered(ordered, times)
 
         # An infrared exposure shot beside a triplet (`_IR`) stays its own frame: gray, it would
         # classify as a channel and shift every chunk after it.
         candidates = [p for p in ordered if not os.path.splitext(os.path.basename(p))[0].lower().endswith("_ir")]
-        probes = self._map_files(candidates, probe_frame, lambda p: f"RGB {os.path.basename(p)}", _DECODE_WORKERS)
+        probes = [probes_by_path.get(p) for p in candidates]
         items = [(p, classify_channel(pr.means)) for p, pr in zip(candidates, probes) if pr is not None]
         signatures = {p: pr.signature for p, pr in zip(candidates, probes) if pr is not None}
 
         result = list(assembled)
         grouped = set()
         incomplete = mismatched = 0
-        for t in group_triplets(items, signatures):
+        seconds = None
+        if by_time:
+            seconds = {p: sec for p, t in times.items() if (sec := capture_seconds(t)) is not None}
+        for t in group_triplets(items, signatures, seconds=seconds):
             if not t.ok:
                 # Which test it failed separates "this folder does not hold whole
                 # triplets" from "these could not be put into the order they were shot".
@@ -1829,7 +1860,10 @@ def _decode_asset_preview_with_meta(
     elif rgbscan.enabled and rgbscan.green_path and rgbscan.blue_path:
         # Narrowband triplet: no highlight_mode param, same reasoning as the decode path —
         # a single raw channel per exposure has no "highlight color" to reconstruct.
-        raw, _, meta = preview_service.load_linear_preview_rgb(file_info["path"], rgbscan, workspace_color_space, **common)
+        # Batches run several frames at once, each budgeted for one decode at a time.
+        raw, _, meta = preview_service.load_linear_preview_rgb(
+            file_info["path"], rgbscan, workspace_color_space, parallel_channels=False, **common
+        )
     else:
         raw, _, meta = preview_service.load_linear_preview(
             file_info["path"],
@@ -2151,7 +2185,7 @@ class ThumbnailRenderWorker(QObject):
         rendered_count = 0
         pending: deque[tuple[int, str, ThumbnailRenderInput, Future]] = deque()
         try:
-            with ThreadPoolExecutor(_THUMBNAIL_WORKERS, initializer=negpy_core.set_background_thread, initargs=(True,)) as pool:
+            with ThreadPoolExecutor(_THUMBNAIL_WORKERS, initializer=_init_background_worker) as pool:
                 frames = iter(enumerate(task.frames, 1))
                 nxt = next(frames, None)
                 while nxt is not None or pending:
@@ -2386,7 +2420,7 @@ class NormalizationWorker(QObject):
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             if task.background:
-                loop.set_default_executor(ThreadPoolExecutor(1, initializer=negpy_core.set_background_thread, initargs=(True,)))
+                loop.set_default_executor(ThreadPoolExecutor(1, initializer=_init_background_worker))
             batch_results = loop.run_until_complete(_run_batch())
             try:
                 loop.close()
