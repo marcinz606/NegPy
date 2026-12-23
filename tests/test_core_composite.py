@@ -34,8 +34,22 @@ def test_extract_channel_matches_numpy():
 def test_proxy_stretch_matches_numpy():
     gray = _img(6, (600, 900))
     lo, hi = np.percentile(gray, (1.0, 99.0))
-    want = (np.clip((gray - lo) / max(hi - lo, 1e-9), 0.0, 1.0) ** (1.0 / 2.2) * 255.0).astype(np.uint8)
+    t = np.clip((gray - lo) / max(hi - lo, 1e-9), 0.0, 1.0).astype(np.float32)
+    sigma = 900 * negpy_core.PROXY_SIGMA_FRACTION
+    d = t - negpy_core.gaussian_blur(t, (0, 0), sigma, 0.0, 4)
+    var = negpy_core.gaussian_blur(d * d, (0, 0), sigma, 0.0, 4)
+    z = d / np.sqrt(np.maximum(var, 0.0) + np.float32(negpy_core.PROXY_SPREAD_FLOOR) ** 2)
+    want = (np.clip(z / 6.0 + 0.5, 0.0, 1.0) * 255.0).astype(np.uint8)
     np.testing.assert_array_equal(negpy_core.proxy_stretch(gray), want)
+
+
+@pytest.mark.parametrize("shape", [(300, 411, 3), (257, 190, 1), (40, 60, 3)])
+def test_multiply_resized_matches_resize_then_multiply(shape):
+    img = _img(12, shape)
+    gain = _img(13, (shape[0] // 7 + 1, shape[1] // 5 + 1, shape[2]))
+    want = img * negpy_core.resize_linear(gain, (shape[1], shape[0])).reshape(shape)
+    negpy_core.multiply_resized(img, gain)
+    np.testing.assert_array_equal(img, want)
 
 
 @pytest.mark.parametrize("take_max", [True, False])
@@ -81,3 +95,31 @@ def test_channel_means_match_numpy():
 def test_build_proxy_keeps_its_contract():
     proxy, scale = stitch.build_proxy(_img(11, (2000, 3000, 3)))
     assert proxy.dtype == np.uint8 and max(proxy.shape) == stitch.PROXY_MAX_EDGE and scale < 1.0
+
+
+@pytest.mark.parametrize("k1", [0.0, 0.023, -0.04])
+def test_warp_affine_radial_is_the_remap_of_its_model(k1):
+    """Output pixel x reads the source at c + d f, d = m^-1 x - c, f = 1 + k1 |d|^2 / half-diagonal^2."""
+    h, w = 90, 130
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = np.stack([np.sin(xx / 7) * np.cos(yy / 9), xx / w, yy / h], -1).astype(np.float32)
+    m = np.array([[0.998, 0.061, 7.1], [-0.061, 0.998, 4.2]])
+    dw, dh = 150, 112
+    inv = np.linalg.inv(np.vstack([m, [0, 0, 1]]))[:2]
+    oy, ox = np.mgrid[0:dh, 0:dw].astype(np.float64)
+    c = np.array([(w - 1) / 2, (h - 1) / 2])
+    dx, dy = inv[0, 0] * ox + inv[0, 1] * oy + inv[0, 2] - c[0], inv[1, 0] * ox + inv[1, 1] * oy + inv[1, 2] - c[1]
+    f = 1 + k1 * (dx * dx + dy * dy) * 4 / (w * w + h * h)
+    want = negpy_core.remap(img, (c[0] + dx * f).astype(np.float32), (c[1] + dy * f).astype(np.float32), "cubic", "constant")
+    got = negpy_core.warp_affine_radial(img, m, (dw, dh), k1)
+    # The remap's float32 map can round a coordinate to the neighbouring 1/32 px, which at the
+    # zero border moves a whole tap, so only samples clear of it are held to a bound.
+    sx, sy = c[0] + dx * f, c[1] + dy * f
+    inside = (sx > 2) & (sx < w - 3) & (sy > 2) & (sy < h - 3)
+    assert inside.sum() > 5000
+    assert np.mean(got == want) > 0.98
+    assert np.abs(got - want)[inside].max() < 0.01
+    if k1 == 0.0:
+        plain = negpy_core.warp_affine(img, m, (dw, dh), interpolation="cubic", border="constant")
+        assert np.mean(got == plain) > 0.98
+        assert np.abs(got - plain)[inside].max() < 0.01

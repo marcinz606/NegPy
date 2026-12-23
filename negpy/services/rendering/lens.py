@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, Optional
 from negpy.domain.types import ImageBuffer
 from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.flatfield.models import FlatFieldConfig
-from negpy.features.lens.logic import apply_lens
+from negpy.features.lens.logic import apply_lens, lens_applies
 from negpy.features.lens.models import LensCorrections, LensMetadata
 from negpy.features.hdr.models import hdr_active
 from negpy.features.rgbscan.models import is_rgb_triplet
@@ -49,7 +49,13 @@ def prepare_lens_source(
 ) -> ImageBuffer:
     """Flat-field in sensor positions before a lens warp moves the samples."""
     img = apply_flatfield(img, flatfield, orientation=metadata.get("orientation", 1))
+    lens = embedded_lens(metadata, img.shape, corrections)
+    return img if lens is None else apply_lens(img, lens, metadata.get("orientation", 1), corrections)
+
+
+def embedded_lens(metadata: dict, shape: tuple[int, ...], corrections: LensCorrections) -> Optional[LensMetadata]:
+    """The lens data `prepare_lens_source` warps a decode of ``shape`` with, or None if it does not."""
     lens = metadata.get("lens_correction")
-    if isinstance(lens, LensMetadata) and metadata.get("ir") is None:
-        img = apply_lens(img, lens, metadata.get("orientation", 1), corrections)
-    return img
+    if not isinstance(lens, LensMetadata) or metadata.get("ir") is not None or not lens_applies(lens, shape, corrections):
+        return None
+    return lens

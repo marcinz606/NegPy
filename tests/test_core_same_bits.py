@@ -42,6 +42,18 @@ def _filled(fill):
     return out
 
 
+def _healed():
+    """Two disjoint strokes, one overlapping wave, and a subdivided long hooked stroke."""
+    out = np.ascontiguousarray(_IMG3.copy())
+    dot = np.array([[20, 20]], np.int32)
+    drag = np.array([[10, 30], [24, 34], [38, 30]], np.int32)
+    negpy_core.heal_strokes(out, [((0, 0, 50, 50), dot, 4), ((70, 40, 131, 97), drag, 3), ((10, 10, 90, 80), drag, 5)])
+    big = np.ascontiguousarray(np.tile(_IMG3, (5, 4, 1)))
+    hook = np.array([[40, 40], [420, 220], [430, 250], [60, 260]], np.int32)
+    negpy_core.heal_strokes(big, [((0, 0, big.shape[1], big.shape[0]), hook, 4)])
+    return np.concatenate([out.ravel(), big[::8, ::8].ravel()])
+
+
 _LAB = (_IMG3 * np.array([100.0, 160.0, 160.0], np.float32) - np.array([0.0, 80.0, 80.0], np.float32)).astype(np.float32)
 
 _CASES = {
@@ -133,6 +145,16 @@ _CASES = {
         [60000.0, 255.0, 1e-6],
         lut=np.ascontiguousarray(_RAMP[0] * np.float32(65535)),
     ),
+    "xtrans_third": lambda: negpy_core.xtrans_third(
+        np.ascontiguousarray((_IMG3[..., 0] * 16383).astype(np.uint16)),
+        np.array(
+            [[1, 1, 0, 1, 1, 2], [1, 1, 2, 1, 1, 0], [2, 0, 1, 0, 2, 1], [1, 1, 2, 1, 1, 0], [1, 1, 0, 1, 1, 2], [0, 2, 1, 2, 0, 1]],
+            np.uint8,
+        ),
+        [1020.0, 1022.0, 1019.0],
+        [6177.5, 15363.0, 10942.2],
+        [10.6086, 4.2658, 5.9892],
+    ),
     "display_decode": lambda: negpy_core.display_decode(_IMG3 * np.float32(1.2) - np.float32(0.1), (1.3, 1.0, 0.8), True, 16),
     "usm_sharpen": lambda: negpy_core.usm_sharpen(
         _IMG3, np.float32(2.0), 0.4, np.array([0.0625, 0.25, 0.375, 0.25, 0.0625], np.float32), *WORKING_LAB
@@ -174,6 +196,10 @@ _CASES = {
         _IMG1, *np.meshgrid(np.arange(70, dtype=np.float32) * 0.9 - 2, np.arange(90, dtype=np.float32) * 0.95 - 1), "nearest", "constant"
     ),
     "remap_radial": lambda: negpy_core.remap_radial(_IMG3, (65.0, 48.0), 0.93, -0.05, 1.0 / 6600.0),
+    "heal_strokes": lambda: _healed(),
+    "warp_affine_radial": lambda: negpy_core.warp_affine_radial(
+        _IMG3, np.array([[0.998, 0.061, 7.1], [-0.061, 0.998, 4.2]]), (150, 112), 0.023
+    ),
     "uv_grid_fine_rotation": lambda: negpy_core.affine_uv_grid(
         301, 457, np.array([[0.998, 0.047, -10.5], [-0.047, 0.998, 11.25]]), (0.0, 1.0), (0.0021, -0.0001), (0.0003, -0.0033)
     ),
@@ -221,6 +247,7 @@ _HASHES = {
     "vignette": "dea377797d6b0852a8dec1665c95aa87c9ab2b6a8e03f808e27140bc4b6566c6",
     "flat_curve": "e47f6084a58e19119c6e3364ebf017dfc7f039ec6c73e0eea8e942519021bf0b",
     "transfer_curve": "afdb5891162dca5abe4530bd098469b26a0be16a41df32f4f2928ddb8d37b943",
+    "xtrans_third": "757439a31c419b9cbf39839b740e2fe31d7cf51e4a197f391c0c75243f38e349",
     "tile_levels": "3343c71aec5faec418a4ce80983dc1f6a485fc688e046c1201cb84cb14d81b78",
     "display_decode": "82f9d9b69137763a2405fb4e099cce8398caeb1e47d02dbf25b535caa499368a",
     "usm_sharpen": "7267d2a3976c9381eadde01fe11ea60d46345b4747283e6ac68a2aa4a025d0a8",
@@ -234,6 +261,8 @@ _HASHES = {
     "remap_nearest": "16ebb2a1c29640f25e4a490f6edd8817d8dc1f652b6aa001f72aa2ca34d33ac0",
     "uv_grid_fine_rotation": "9a648b4385ec386b2d190169b4ee3619d9b9ac54f8bb7cf4903f7f94b99fa762",
     "remap_radial": "a23f3b21f15cb5d9db26cc532ec920dc8b194d73515a786d9febc93ae17370e0",
+    "heal_strokes": "a715c4629ed8f1dd2e2bebf253a6babdfbbca20149bab5160584762a67727ba8",
+    "warp_affine_radial": "81cd074c4f4caf46a373e5cb893c7ed455a866b8fb6f389541f214df796e1a3f",
 }
 
 

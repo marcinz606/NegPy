@@ -137,16 +137,62 @@ pub fn seam_blend(
     })
 }
 
-/// `build_proxy`'s stretch of a float32 plane: its 1st and 99th percentiles (float64, as for a
-/// sequence of q) onto 0..1, clipped, raised to 1 / 2.2 and scaled to uint8 by truncation.
-pub fn proxy_stretch(gray: &[f32], dst: &mut [u8]) {
+/// Gaussian sigma of `proxy_stretch`'s local normalization, as a fraction of the long edge.
+pub const PROXY_SIGMA_FRACTION: f64 = 1.0 / 50.0;
+/// Local spread floor on the 0..1 scale: flat areas (bare backlight, rebate) stay flat
+/// instead of noise stretched to full range.
+pub const PROXY_SPREAD_FLOOR: f32 = 0.02;
+
+/// `build_proxy`'s stretch of an `(h, w)` float32 plane to uint8 for SIFT: the 1st..99th
+/// percentiles (float64) clipped to 0..1, then each pixel's distance from the Gaussian local
+/// mean over the local spread, so a faint overlap clears SIFT's absolute contrast threshold.
+/// +-3 spreads fill 0..255, truncated; float32 after the percentiles, reflect-101 borders.
+pub fn proxy_stretch(gray: &[f32], dst: &mut [u8], (h, w): (usize, usize)) {
+    use crate::filter::{Border, gaussian_blur};
     let p = crate::stats::np_percentiles_f64(gray, &[1.0, 99.0]);
     let (lo, hi) = (p[0], p[1]);
     let span = (hi - lo).max(1e-9);
-    crate::par_zip(dst, gray, move |d, &v| {
-        let t = ((v as f64 - lo) / span).clamp(0.0, 1.0);
-        // NaN casts to 0, as NumPy's float to uint8 cast does on x86.
-        *d = (libm::pow(t, 1.0 / 2.2) * 255.0) as u8;
+    let mut t = vec![0f32; gray.len()];
+    crate::par_zip(&mut t, gray, move |d, &v| {
+        // NaN becomes 0 here, so it cannot spread through the blurs.
+        let u = ((v as f64 - lo) / span).clamp(0.0, 1.0);
+        *d = if u.is_nan() { 0.0 } else { u as f32 };
+    });
+    let sigma = h.max(w) as f64 * PROXY_SIGMA_FRACTION;
+    let mut mean = vec![0f32; gray.len()];
+    if gaussian_blur(
+        &t,
+        &mut mean,
+        (h, w, 1),
+        (0, 0),
+        (sigma, sigma),
+        Border::Reflect101,
+    )
+    .is_none()
+    {
+        mean.copy_from_slice(&t);
+    }
+    crate::par_zip(&mut t, &mean, move |d, &m| *d -= m);
+    let mut sq = vec![0f32; gray.len()];
+    crate::par_zip(&mut sq, &t, move |d, &v| *d = v * v);
+    let mut var = mean;
+    if gaussian_blur(
+        &sq,
+        &mut var,
+        (h, w, 1),
+        (0, 0),
+        (sigma, sigma),
+        Border::Reflect101,
+    )
+    .is_none()
+    {
+        var.copy_from_slice(&sq);
+    }
+    let floor = PROXY_SPREAD_FLOOR * PROXY_SPREAD_FLOOR;
+    crate::par_zip(&mut sq, &var, move |d, &v| *d = (v.max(0.0) + floor).sqrt());
+    crate::par_zip(&mut t, &sq, move |d, &s| *d /= s);
+    crate::par_zip(dst, &t, move |d, &z| {
+        *d = crate::convert::trunc_bits(f64::from((z / 6.0 + 0.5).clamp(0.0, 1.0) * 255.0)) as u8;
     });
 }
 

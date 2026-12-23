@@ -108,9 +108,6 @@ def _gone(item: QTreeWidgetItem) -> tuple[bool, int]:
     return item.data(0, _GONE_ROLE) or (False, 0)
 
 
-# The roll-name prefixes of the folder rows the user collapsed, kept across sessions.
-_COLLAPSED_KEY = "library_collapsed_folders"
-
 _ROLL_ROW = 46
 _FOLDER_ROW = 30
 
@@ -270,8 +267,7 @@ class LibraryTree(QWidget):
         # True while the tree opens folders on its own, so the saved state ignores those expands.
         self._auto_expanding = False
         self._shown_open_roll = None
-        saved = self.repo.get_global_setting(_COLLAPSED_KEY, [])
-        self._collapsed = {key for key in saved if isinstance(key, str)} if isinstance(saved, list) else set()
+        self._collapsed: set[str] = set()
         self._init_ui()
         self._pending_drop: list[str] = []
         self.setAcceptDrops(True)
@@ -635,12 +631,21 @@ class LibraryTree(QWidget):
         found, dropped = self.controller.rediscover_rolls()
         self.reload()
         if found or dropped:
-            new, gone = count_of(found, "new roll"), count_of(dropped, "filtered roll")
+            new, hidden = count_of(found, "roll"), count_of(dropped, "roll")
             if found and dropped:
-                message = tr("Found {value}, removed {value1}", value=new, value1=gone)
+                message = tr(
+                    "Found {value}. Discovery Filters hid {value1}. A hidden roll keeps its settings and shows again when you remove its filter.",
+                    value=new,
+                    value1=hidden,
+                )
+            elif dropped:
+                message = tr(
+                    "Discovery Filters hid {value}. A hidden roll keeps its settings and shows again when you remove its filter.",
+                    value=hidden,
+                )
             else:
-                message = tr("Found {value}", value=new) if found else tr("Removed {value}", value=gone)
-            self.controller.set_status(message, 3000)
+                message = tr("Found {value}", value=new)
+            self.controller.set_status(message, 6000 if dropped else 3000)
             self.rolls_changed.emit()
 
     def reload(self) -> None:
@@ -671,6 +676,9 @@ class LibraryTree(QWidget):
 
     def _rebuild(self) -> None:
         selected = self._selected_roll_id()
+        # Read each time: a rename in rolls.py carries the saved rows to their new names.
+        saved = self.repo.get_global_setting(rolls.COLLAPSED_FOLDERS_KEY, [])
+        self._collapsed = {key for key in saved if isinstance(key, str)} if isinstance(saved, list) else set()
         self.tree.clear()
         entries = self._sorted(rolls.all_rolls_sorted(self.repo))
         self.empty_label.setVisible(not entries)
@@ -686,7 +694,7 @@ class LibraryTree(QWidget):
             parent = self.tree.invisibleRootItem()
             for depth in range(1, len(parts)):
                 key = rolls.ROLL_PATH_SEP.join(parts[:depth])
-                folder_path = entry.get("folder_path", "")
+                folder_path = entry.get("folder_path", "").rstrip("/\\")
                 for _ in range(len(parts) - depth):
                     folder_path = os.path.dirname(folder_path)
                 if key not in folders:
@@ -696,6 +704,7 @@ class LibraryTree(QWidget):
                 self._add_folder_path(folders[key], folder_path)
                 parent = folders[key]
             parent.addChild(self._make_item(roll_id, entry, parts[-1]))
+        self._nest_parent_rolls(folders)
         for item in folders.values():
             item.setData(0, _DETAIL_ROLE, count_of(self._leaf_count(item), "roll"))
             item.setExpanded(item.data(0, _PREFIX_ROLE) not in self._collapsed)
@@ -708,9 +717,46 @@ class LibraryTree(QWidget):
         if selected:
             self._select_roll(selected)
 
+    def _nest_parent_rolls(self, folders: dict[str, QTreeWidgetItem]) -> None:
+        """Move each folder roll whose folder is a folder row's folder to the top of that row,
+        found by path, so a roll renamed by label stays in its row. A row beside its roll
+        takes the roll's place in the sort."""
+        rows: dict[str, list[tuple[str, QTreeWidgetItem]]] = {}
+        for prefix, row in folders.items():
+            for path in row.data(0, _FOLDER_ROLE):
+                rows.setdefault(os.path.normcase(os.path.normpath(path)), []).append((prefix, row))
+        root = self.tree.invisibleRootItem()
+        for item in self._roll_items():
+            path = item.data(0, _PATH_ROLE)
+            row = self._row_for(item, rows.get(os.path.normcase(os.path.normpath(path)), [])) if isinstance(path, str) and path else None
+            parent = item.parent() or root
+            if row is None or row is parent:
+                continue
+            index = parent.indexOfChild(item)
+            parent.takeChild(index)
+            if (row.parent() or root) is parent and parent.indexOfChild(row) > index:
+                parent.insertChild(index, parent.takeChild(parent.indexOfChild(row)))
+            row.insertChild(0, item)
+        # A row whose only roll moved into another row holds nothing; deepest first, so its parent follows.
+        for key in sorted(folders, key=lambda prefix: prefix.count(rolls.ROLL_PATH_SEP), reverse=True):
+            if not folders[key].childCount():
+                (folders[key].parent() or root).removeChild(folders.pop(key))
+
+    @staticmethod
+    def _row_for(item: QTreeWidgetItem, candidates: list[tuple[str, QTreeWidgetItem]]) -> QTreeWidgetItem | None:
+        """Of the rows that hold the roll's folder, the one whose prefix starts the roll's name, else the deepest."""
+        name = item.data(0, _NAME_ROLE) or ""
+        matching = [c for c in candidates if name.startswith(c[0] + rolls.ROLL_PATH_SEP)] or candidates
+        return max(matching, key=lambda c: c[0].count(rolls.ROLL_PATH_SEP))[1] if matching else None
+
     def _remember_folder(self, item: QTreeWidgetItem, collapsed: bool) -> None:
         key = item.data(0, _PREFIX_ROLE)
-        if self._auto_expanding or not key or (key in self._collapsed) == collapsed:
+        if self._auto_expanding or not key:
+            return
+        # A rename in rolls.py may have carried saved rows since the last rebuild.
+        saved = self.repo.get_global_setting(rolls.COLLAPSED_FOLDERS_KEY, [])
+        self._collapsed |= {k for k in saved if isinstance(k, str)} if isinstance(saved, list) else set()
+        if (key in self._collapsed) == collapsed:
             return
         if collapsed:
             self._collapsed.add(key)
@@ -719,7 +765,7 @@ class LibraryTree(QWidget):
         self._save_collapsed()
 
     def _save_collapsed(self) -> None:
-        self.repo.save_global_setting(_COLLAPSED_KEY, sorted(self._collapsed))
+        self.repo.save_global_setting(rolls.COLLAPSED_FOLDERS_KEY, sorted(self._collapsed))
 
     @staticmethod
     def _make_folder_item(name: str) -> QTreeWidgetItem:
@@ -1091,26 +1137,39 @@ class LibraryTree(QWidget):
     def _delete_roll(self, roll_id: str, name: str) -> None:
         is_folder = (rolls.roll_for_id(self.repo, roll_id) or {}).get("kind") == "folder"
         if confirm_delete_named(self, tr("Roll"), name, informative=_DELETE_FOLDER_ROLL if is_folder else _DELETE_SET_ROLL):
-            rolls.delete_roll(self.repo, roll_id)
+            self.controller.delete_rolls([roll_id])
             self.reload()
             self.rolls_changed.emit()
 
     def _delete_folder(self, item: QTreeWidgetItem) -> None:
         """Forget the rolls the row shows, not every roll under its folders: a roll opened
-        on its own, or one the filter hides, can sit in one of them."""
-        if confirm_delete_named(self, tr("Folder"), item.text(0), informative=_DELETE_FOLDER_ROW):
-            for roll_id in self._leaf_roll_ids(item):
-                rolls.delete_roll(self.repo, roll_id)
-            rolls.forget_import_sources(self.repo, item.data(0, _FOLDER_ROLE))
+        on its own, or one the filter hides, can sit in one of them. The confirmation names
+        the row's parent roll, because it can be a roll the user imported and named on its own."""
+        informative = " ".join(
+            [_DELETE_FOLDER_ROW, *(tr("This also deletes the roll “{name}”.", name=name) for name in self._parent_roll_names(item))]
+        )
+        if confirm_delete_named(self, tr("Folder"), item.text(0), informative=informative):
+            folders = item.data(0, _FOLDER_ROLE)
+            self.controller.delete_rolls([*self._leaf_roll_ids(item), *rolls.hidden_rolls_under(self.repo, folders)])
+            rolls.forget_import_sources(self.repo, folders)
             self.reload()
             self.rolls_changed.emit()
+
+    def _parent_roll_names(self, row: QTreeWidgetItem) -> list[str]:
+        folders = {os.path.normcase(os.path.normpath(path)) for path in row.data(0, _FOLDER_ROLE) or ()}
+        names = []
+        for index in range(row.childCount()):
+            child = row.child(index)
+            path = child.data(0, _PATH_ROLE)
+            if not child.isHidden() and isinstance(path, str) and path and os.path.normcase(os.path.normpath(path)) in folders:
+                names.append((rolls.roll_for_id(self.repo, child.data(0, _ROLL_ID_ROLE)) or {}).get("name") or child.text(0))
+        return names
 
     def _delete_rolls(self, selection: list[tuple]) -> None:
         names = [name for _roll_id, name in selection]
         sets = any((rolls.roll_for_id(self.repo, roll_id) or {}).get("kind") != "folder" for roll_id, _name in selection)
         informative = f"{_DELETE_SEVERAL} {_DELETE_SEVERAL_SETS}" if sets else _DELETE_SEVERAL
         if confirm_delete_several(self, tr("Rolls"), names, informative=informative):
-            for roll_id, _name in selection:
-                rolls.delete_roll(self.repo, roll_id)
+            self.controller.delete_rolls([roll_id for roll_id, _name in selection])
             self.reload()
             self.rolls_changed.emit()

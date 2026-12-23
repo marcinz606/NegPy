@@ -68,6 +68,22 @@ class TestColorLumaSplit(unittest.TestCase):
             self.assertAlmostEqual(a.ceils[ch], b.ceils[ch], places=6)
             self.assertAlmostEqual(a.floors[ch], a.floors[0], places=6)
 
+    def test_asymmetric_channel_gains_do_not_shift_window(self):
+        """Scaling channels by asymmetric linear gains (e.g. R >> G == B on a scanner
+        whose LED balance matches G and B) must shift each channel's bounds by its own
+        log gain only, never drifting the normalized window."""
+        base = _mono_image()
+        gains = np.array([1.0, 0.2, 0.2], dtype=np.float32)
+        skewed = base * gains
+
+        b_base = analyze_log_exposure_bounds(base, percentile_clip=0.0, color_clip=1.0)
+        b_skew = analyze_log_exposure_bounds(skewed, percentile_clip=0.0, color_clip=1.0)
+        log_gains = np.log10(gains)
+        for ch in range(3):
+            self.assertAlmostEqual(b_skew.floors[ch], b_base.floors[ch] + float(log_gains[ch]), places=5)
+            self.assertAlmostEqual(b_skew.ceils[ch], b_base.ceils[ch] + float(log_gains[ch]), places=5)
+            self.assertLessEqual(b_skew.ceils[ch], 0.0 + 1e-6)
+
 
 class TestResolveBounds(unittest.TestCase):
     """The roll baseline can be applied per axis: luma (span) and color (cast)

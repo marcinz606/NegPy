@@ -67,6 +67,7 @@ def composite_entry(asset: dict) -> Optional[dict]:
             "sizes": [list(s) for s in asset["stitch_sizes"]],
             "triplets": [list(t) for t in asset.get("stitch_triplets") or ()],
             "align": bool(asset.get("stitch_align", True)),
+            "k1": float(asset.get("stitch_k1", 0.0)),
             "hash": unforked_hash(asset["hash"]),
             "process_mode": asset.get("process_mode", ""),
         }
