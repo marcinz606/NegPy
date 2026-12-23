@@ -27,6 +27,7 @@ from negpy.features.exposure.analysis import (
     waveform_parade,
 )
 from negpy.features.flatfield.models import FlatFieldConfig
+from negpy.infrastructure.display.icc_lut import apply_lut_f32
 from negpy.features.lens.models import LensCorrections
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections
 from negpy.features.hdr.models import HdrConfig, hdr_active
@@ -157,6 +158,8 @@ class RenderTask:
     gain_slices: tuple = ()
     # EXIF orientation the decode baked into `buffer`, for the flat-field gain to take first.
     source_orientation: int = 1
+    # The soft proof, working space in and out, that the scopes bin through; None bins the render.
+    scope_lut: Optional[np.ndarray] = None
     # The roll's clear film base set with the Film Base tool, per-channel log10 transmittance;
     # None lets the rebate reader stand in.
     film_base: Optional[tuple] = None
@@ -493,23 +496,28 @@ class RenderWorker(QObject):
                         film_base=task.film_base,
                         interactive_scopes=task.interactive_scopes,
                         displayed_output=task.displayed_output,
+                        scope_lut=task.scope_lut,
                     )
 
                 # CPU renders have no in-shader histogram; bin the float output here.
                 if task.readback_metrics and "histogram_raw" not in metrics and isinstance(result, np.ndarray):
                     scopes = task.interactive_scopes
-                    metrics["histogram_raw"] = output_histogram(result)
+                    scoped = result if task.scope_lut is None else apply_lut_f32(result[..., :3], task.scope_lut)
+                    metrics["histogram_raw"] = output_histogram(scoped)
                     if scopes is None or "color_hist" in scopes:
                         metrics["histogram_color"] = color_histogram(result)
                     if scopes is None or "waveform" in scopes:
-                        metrics["waveform"] = waveform(result)
-                        metrics["waveform_color"] = waveform_color(result)
-                        metrics["waveform_parade"] = waveform_parade(result)
+                        metrics["waveform"] = waveform(scoped)
+                        metrics["waveform_color"] = waveform_color(scoped)
+                        metrics["waveform_parade"] = waveform_parade(scoped)
                     if scopes is None or "vectorscope" in scopes:
-                        metrics["vectorscope"] = vectorscope_histogram(result)
+                        metrics["vectorscope"] = vectorscope_histogram(scoped)
                 if task.readback_metrics:
                     # The merged metrics keep a skipped scope's last values; this says which ran.
                     metrics["scope_subset"] = task.interactive_scopes
+                    # The proof these scopes were binned through, so the panel reads their clipping
+                    # at the same paper's black and white. Always assigned, like the bins themselves.
+                    metrics["scope_lut"] = task.scope_lut
                 timing.lap("histograms")
 
                 # The soft proof is not baked in: it rides the display LUT, so a GPU texture reaches
