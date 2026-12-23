@@ -89,6 +89,8 @@ class ScannerCapabilities:
     superfine: bool = False  # one line per pass, slower, owes the host no registration
     #: A diffuser the transport can move into the light path (Minolta's Grain Dissolver).
     grain_dissolver: bool = False
+    raw_capture: bool = False  # can skip the driver's own sharpening and film-base stretch
+    button_scan: bool = False  # front-panel buttons the backend can poll (`poll_button`)
     #: One metered exposure can be reused for every later scan (`ScanParams.exposures`).
     exposure_lock: bool = False
     #: The metered exposure can be scaled per channel before the pass (`ScanParams.analog_gain_ev`).

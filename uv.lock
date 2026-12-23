@@ -439,7 +439,7 @@ requires-dist = [
     { name = "onnxruntime", specifier = "==1.23.2" },
     { name = "piexif", specifier = "==1.1.3" },
     { name = "pillow", specifier = "==12.2.0" },
-    { name = "pyopticfilm", marker = "extra == 'plustek'", specifier = ">=1.3.11" },
+    { name = "pyopticfilm", marker = "extra == 'plustek'", specifier = ">=1.4" },
     { name = "pyqt6", specifier = "==6.11.0" },
     { name = "pyqt6-charts", specifier = "==6.11.0" },
     { name = "pyserial", specifier = ">=3.5" },
@@ -465,7 +465,7 @@ dev = [
 dimage5400 = [{ name = "dimage5400", specifier = "==0.1.0" }]
 nkscan = [{ name = "nkscan", specifier = ">=0.21" }]
 pieusb = [{ name = "pieusb", specifier = ">=0.3.7" }]
-plustek = [{ name = "pyopticfilm", specifier = ">=1.3.11" }]
+plustek = [{ name = "pyopticfilm", specifier = ">=1.4" }]
 sane = [{ name = "python-sane", specifier = ">=2.9" }]
 
 [[package]]
@@ -765,16 +765,16 @@ wheels = [
 
 [[package]]
 name = "pyopticfilm"
-version = "1.3.11"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "libusb-package", marker = "sys_platform == 'win32'" },
     { name = "numpy" },
     { name = "pyusb" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d8/9d/7bf8b60ab408b82a8b48cb2be5538519558ce77199136bcad444d81f50db/pyopticfilm-1.3.11.tar.gz", hash = "sha256:2241fe7d0b2edce1e40528aef7f62e191cfa02b713053db43273d67bb1c8a8fe", size = 483557, upload-time = "2026-11-24T20:14:34.389Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/38/016ab36ddee01797b46325aa9a9d595389f91e76535a5b4b08f81d4ce3dc/pyopticfilm-1.4.0.tar.gz", hash = "sha256:e622c6e719788efd8ae0c8770c97ddc182191a1788eb63b730ff068666760c0f", size = 502318, upload-time = "2026-12-19T07:12:03.579Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c7/9a/eb8b9237b0cd173c89ca5ef2f2fb92e1b08338c9e4d40abbfebfd8ea6edb/pyopticfilm-1.3.11-py3-none-any.whl", hash = "sha256:816cf24ca2ba5549692348e2e32ee0689671f3699a92f523dc2235c6daa1be5b", size = 535404, upload-time = "2026-11-24T20:14:32.854Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/5b/3e44a95e429b3877f977003ba86cd2b5b5851e41486bcae63ef848dc1323/pyopticfilm-1.4.0-py3-none-any.whl", hash = "sha256:82ed2166056a9f58704dde0be962c4444ff815961562ee04162afc8ef6bde3d4", size = 563138, upload-time = "2026-12-19T07:12:02.228Z" },
 ]
 
 [[package]]
