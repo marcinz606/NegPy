@@ -326,6 +326,10 @@ def _sanitize_exif(exif_dict: dict) -> dict:
                 # A TIFF-based RAW's XMP packet. The export writes XMP in its own slot,
                 # so a copy here is a second, contradicting packet.
                 continue
+            if ifd_name == "0th" and tag == piexif.ImageIFD.InterColorProfile:
+                # A source profile describes the source's encoding; the export's
+                # pixels carry the format's own color tag.
+                continue
             if ifd_name == "Exif" and tag in _RAW_CAPTURE_EXIF_TAGS:
                 continue
             if ifd_name == "Exif" and tag == piexif.ExifIFD.ColorSpace:
