@@ -25,6 +25,7 @@ from negpy.desktop.session import (
     AppState,
     DesktopSessionManager,
     ToolMode,
+    PRINT_ONLY_TOOLS,
     REVERTIBLE_TOOLS,
     UNCROPPED_PREVIEW_TOOLS,
     can_edit_triplet,
@@ -192,6 +193,7 @@ from negpy.features.geometry.logic import (
     detect_closest_aspect_ratio,
     enforce_roi_aspect_ratio,
     has_manual_crop,
+    match_orientation,
     solve_keystone_from_edges,
 )
 from negpy.features.geometry.models import (
@@ -559,15 +561,24 @@ def _stamp_render_serial(last_metrics: Dict[str, Any], metrics: Dict[str, Any]) 
 _FILM_BASE_FLAT_DECADES = 0.02
 
 
+def _same_rect(a: Optional[Tuple[float, ...]], b: Optional[Tuple[float, ...]]) -> bool:
+    """Equal but for the rounding that quarter-turns and mirrors add."""
+    if a is None or b is None:
+        return a is b
+    return all(math.isclose(x, y, abs_tol=1e-9) for x, y in zip(a, b))
+
+
 def _reverted_tool_config(tool: ToolMode, current: WorkspaceConfig, entry: WorkspaceConfig) -> WorkspaceConfig:
-    """*current* with the fields *tool* writes put back to *entry*; other edits made meanwhile stay."""
+    """*current* with the fields *tool* writes put back to *entry*, in *current*'s orientation;
+    other edits made meanwhile stay, turns and flips included."""
+    g, analysis_rect = match_orientation(entry.geometry, entry.process.analysis_rect, current.geometry)
     if tool == ToolMode.CROP_MANUAL:
-        g = entry.geometry
-        geo = replace(current.geometry, crop_rect=g.crop_rect, crop_from_auto=g.crop_from_auto, fine_rotation=g.fine_rotation)
+        crop_rect = current.geometry.crop_rect if _same_rect(current.geometry.crop_rect, g.crop_rect) else g.crop_rect
+        geo = replace(current.geometry, crop_rect=crop_rect, crop_from_auto=g.crop_from_auto, fine_rotation=g.fine_rotation)
         return replace(current, geometry=geo)
-    if current.process.analysis_rect == entry.process.analysis_rect:
+    if _same_rect(current.process.analysis_rect, analysis_rect):
         return current
-    proc = replace(current.process, analysis_rect=entry.process.analysis_rect)
+    proc = replace(current.process, analysis_rect=analysis_rect)
     return replace(current, process=replace(proc, **invalidate_local_bounds(proc)))
 
 
@@ -755,6 +766,8 @@ class AppController(QObject):
         self.session = session_manager
         self.state: AppState = session_manager.state
         self._thumb_config: Optional[WorkspaceConfig] = None
+        # The compare reference and label a held card eye borrowed (begin_card_compare).
+        self._card_compare_saved: Optional[Tuple[Optional[WorkspaceConfig], str]] = None
         self._active_diptych_memo: tuple[str, Optional[tuple[dict, tuple[WorkspaceConfig, WorkspaceConfig]]]] = ("", None)
         # Halves already known to hold a real edit; spares _may_persist_measured_bounds a
         # repeat lookup per render. Only ever grows, since a row is never deleted mid-session.
@@ -799,6 +812,8 @@ class AppController(QObject):
         self._background_baseline_timer.setSingleShot(True)
         self._background_baseline_timer.setInterval(2000)
         self._background_baseline_timer.timeout.connect(self._run_background_baseline)
+        # Per frame hash, what the last background check read: (render path, waits for Auto Crop, meter inputs).
+        self._baseline_seen: Dict[str, tuple] = {}
         # True while a hot-folder-triggered discovery owns the batch lane. Thumbnail
         # loading is an independent background queue and never owns this state.
         self._hot_folder_sequence_active = False
@@ -1011,6 +1026,8 @@ class AppController(QObject):
         self._neighbor_prefetch_queue: list[PreviewLoadTask] = []
         self._prefetch_in_flight_generation: Optional[int] = None
         self._thumbnail_queue_active = False
+        # The frame copies the thumbnail queue was last sent, with their stamped film process.
+        self._thumbnail_backlog: List[dict] = []
         self._thumbnails_paused_for_foreground = False
 
         self._connect_signals()
@@ -1188,8 +1205,7 @@ class AppController(QObject):
     def _connect_signals(self) -> None:
         # A lock moves with an edit, a push, a paste or a reset; each ends in config_updated.
         self.config_updated.connect(self.session.refresh_own_marks)
-        # A crop or Metering edit can leave the roll average out of date; the run checks each frame's inputs.
-        self.config_updated.connect(self._background_baseline_timer.start)
+        self.config_updated.connect(self._schedule_baseline_after_edit)
         self.render_requested.connect(self.render_worker.process)
         self.strip_requested.connect(self.render_worker.build_strip)
         self.pick_better_requested.connect(self.render_worker.build_pick_better)
@@ -1279,6 +1295,7 @@ class AppController(QObject):
         self.thumbnail_render_worker.error.connect(self._on_thumbnail_render_error)
         self.session.frames_edited_offscreen.connect(self._on_frames_edited_offscreen)
         self.session.auto_thumbnail_refresh_changed.connect(self._on_auto_thumbnail_refresh_changed)
+        self.session.auto_roll_average_changed.connect(self._on_auto_roll_average_changed)
 
         self.asset_discovery_requested.connect(self.discovery_worker.process)
         self.discovery_worker.progress.connect(self._on_discovery_progress)
@@ -1378,6 +1395,7 @@ class AppController(QObject):
         self.session.frame_previews_ending.connect(self._previewed_meter_cards.clear)
         self.session.session_emptied.connect(self._render_memo.clear)
         self.session.session_emptied.connect(self._strip_memo.clear)
+        self.session.session_emptied.connect(self._end_flat_scan)
         self.session.file_selected.connect(self._on_file_selected_load)
         self.session.state_changed.connect(self._forward_state_changed)
         self.session.state_changed.connect(self._render_if_state_moved)
@@ -1400,16 +1418,24 @@ class AppController(QObject):
             return
         self._render_debounce.start()
 
-    def generate_missing_thumbnails(self) -> None:
+    def generate_missing_thumbnails(self, *, reuse_stamps: bool = False) -> None:
+        """Queues every frame without a thumbnail. *reuse_stamps* resends the last request's copies
+        when they cover every missing frame: the open frame pauses the queue on each render."""
         missing = [f for f in self.state.uploaded_files if asset_thumbnail_key(f) not in self.state.thumbnails]
-        if missing:
-            self._thumbnail_queue_active = True
-            self.thumb_worker.cancel_pending()
+        if not missing:
+            return
+        self._thumbnail_queue_active = True
+        self.thumb_worker.cancel_pending()
+        keys = [asset_thumbnail_key(f) for f in missing]
+        stamped = {asset_thumbnail_key(f): f for f in self._thumbnail_backlog} if reuse_stamps else {}
+        if not all(k in stamped for k in keys):
             # Copies, carrying each frame's stored film process. The source decode cannot
             # tell a slide from a negative reliably, and inverting a positive is what put
             # negatives in the filmstrip. They are copies because these dicts cross to a
             # worker thread and uploaded_files must not grow a stale mode.
-            self.thumbnail_requested.emit([{**f, "process_mode": self.session.stored_process_mode(f)} for f in missing])
+            stamped = {k: {**f, "process_mode": self.session.stored_process_mode(f)} for k, f in zip(keys, missing)}
+        self._thumbnail_backlog = [stamped[k] for k in keys]
+        self.thumbnail_requested.emit(list(self._thumbnail_backlog))
 
     def thumbnail_turn_snapshot(self) -> dict[str, Optional[bool]]:
         """Per selected frame but the active one: whether its stored thumbnail shows its settings,
@@ -1714,7 +1740,7 @@ class AppController(QObject):
         ):
             return
         self._thumbnails_paused_for_foreground = False
-        self.generate_missing_thumbnails()
+        self.generate_missing_thumbnails(reuse_stamps=True)
 
     def _continue_background_work(self) -> None:
         """Resume deferred work after the selected frame becomes idle."""
@@ -3270,15 +3296,12 @@ class AppController(QObject):
         self._requested_file_path = file_path
         self._sync_launch_recipe(file_path)
         # The memo fast path below repaints without request_render, so the state tied to the frame
-        # the user leaves goes here: test strip, zone pins, compare split, flat peek, Keystone Lines.
+        # the user leaves goes here: test strip, zone pins, compare split, Keystone Lines.
         self._clear_test_strip()
         self._drop_zone_pins()
         self.exit_compare()
         self._keystone_lines = {}
         self.keystone_lines_cleared.emit()
-        if self.state.flat_peek:
-            self.state.flat_peek = False
-            self.flat_peek_changed.emit(False)
         if self.state.active_tool != ToolMode.NONE and self.active_diptych() is not None:
             self.set_active_tool(ToolMode.NONE)
         if not keep_preview:
@@ -3290,10 +3313,13 @@ class AppController(QObject):
         # now, with no spinner and no toasts, and let the real render refresh the metrics.
         target_hash = self._file_hash_for_path(file_path)
         self._expected_render_key = self._render_memo_key()
-        # An uncropped-preview tool and the average peek skip the memo: it holds the frame's own cropped print.
+        # An uncropped-preview tool, the average peek and Flat Scan skip the memo: it holds the frame's own cropped print.
         memo = (
             self._render_memo.get(target_hash, self._expected_render_key)
-            if target_hash and self.state.active_tool not in UNCROPPED_PREVIEW_TOOLS and not self.state.average_peek
+            if target_hash
+            and self.state.active_tool not in UNCROPPED_PREVIEW_TOOLS
+            and not self.state.average_peek
+            and not self.state.flat_peek
             else None
         )
 
@@ -3346,9 +3372,6 @@ class AppController(QObject):
         self.state.export_view = None
         self.state.has_ir = False
         self.state.original_res = (0, 0)
-        if self.state.flat_peek:
-            self.state.flat_peek = False
-            self.flat_peek_changed.emit(False)
         if self.state.negative_peek:
             self.state.negative_peek = False
             self.negative_peek_changed.emit(False)
@@ -3731,6 +3754,10 @@ class AppController(QObject):
         if mode != ToolMode.NONE and self._diptych_blocks_canvas():
             self.tool_sync_requested.emit()
             return
+        if mode in PRINT_ONLY_TOOLS and self.state.flat_peek:
+            self.set_status(tr("Flat Scan is on. This tool changes only the print."), 4000, "warning")
+            self.tool_sync_requested.emit()
+            return
         if mode == ToolMode.CROP_MANUAL and self.state.active_tool != mode and self.refuse_crop_edit():
             self.tool_sync_requested.emit()
             return
@@ -3802,6 +3829,8 @@ class AppController(QObject):
     def toggle_zones_overlay(self, force: Optional[bool] = None) -> None:
         """Adams-zone box overlay. Repaint only — the boxes are carved from the frame
         the canvas already holds, so no re-render is needed."""
+        if self.state.flat_peek and force is not False:
+            return
         self.state.zones_overlay = (not self.state.zones_overlay) if force is None else bool(force)
         self.zones_overlay_changed.emit(self.state.zones_overlay)
 
@@ -3813,6 +3842,8 @@ class AppController(QObject):
 
     def toggle_clipping_overlay(self, force: Optional[bool] = None) -> None:
         """Marks paper black and paper white on the frame. Repaint only."""
+        if self.state.flat_peek and force is not False:
+            return
         self.state.clipping_overlay = (not self.state.clipping_overlay) if force is None else bool(force)
         self.clipping_overlay_changed.emit(self.state.clipping_overlay)
 
@@ -4282,6 +4313,10 @@ class AppController(QObject):
         if not target:
             self._clear_test_strip()
             return
+        if self.state.flat_peek:
+            self.set_status(tr("Flat Scan is on. This tool changes only the print."), 4000, "warning")
+            self.test_strip_changed.emit(False)
+            return
         if self.state.preview_raw is None:
             return
         # A slide or a Positive frame is rendered from the capture, so every band would match.
@@ -4531,6 +4566,10 @@ class AppController(QObject):
             self._clear_pick_better()
             return
         if self.state.preview_raw is None:
+            return
+        if self.state.flat_peek:
+            self.set_status(tr("Flat Scan is on. This tool changes only the print."), 4000, "warning")
+            self.pick_better_changed.emit(False)
             return
         self.exit_compare()
         self._pick_better_progress = start_pick_better(self.state.config)
@@ -4787,12 +4826,10 @@ class AppController(QObject):
         self.request_render()
 
     def reset_all_peeks(self) -> None:
+        """End the peeks that show something other than the edit. Flat Scan shows the edit, so it stays."""
         if self.state.average_peek:
             self.state.average_peek = False
             self.average_peek_changed.emit(False)
-        if self.state.flat_peek:
-            self.state.flat_peek = False
-            self.flat_peek_changed.emit(False)
         if self.state.negative_peek:
             self.state.negative_peek = False
             self.negative_peek_changed.emit(False)
@@ -4991,9 +5028,9 @@ class AppController(QObject):
         )
         return True
 
-    def _waits_for_auto_crop(self, asset: dict) -> bool:
+    def _waits_for_auto_crop(self, asset: dict, config: Optional[WorkspaceConfig] = None) -> bool:
         """Auto Crop is on, and no crop was found under the current settings (_resolve_armed_autocrop)."""
-        geometry = self._config_for_batch_asset(asset).geometry
+        geometry = (config or self._config_for_batch_asset(asset)).geometry
         found = geometry.crop_rect is not None and geometry.crop_detect_key == autocrop_detection_key(geometry)
         return geometry.crop_from_auto and geometry.autocrop_mode == AutocropMode.IMAGE and not found
 
@@ -5465,7 +5502,6 @@ class AppController(QObject):
         count = len(conf.manual_dust_spots) + len(conf.manual_heal_strokes) + len(conf.scratch_lines)
         if count == 0:
             return
-        # Wiping every heal is not step-recoverable like single-heal undo, so confirm.
         if not confirm_clear_heals(None, count):
             return
         self.session.update_config(
@@ -5500,28 +5536,42 @@ class AppController(QObject):
         )
         self.request_render()
 
+    def _undo_if_previous_step_matches(self, *targets: RetouchConfig) -> bool:
+        """Step history back when the previous step holds the repairs of one of *targets*, so
+        sidebar and context-menu Undo leave Redo available. Only the repair goes: a render, a
+        preference or a reopened frame changes other settings without a history step."""
+        import json
+
+        self.session._commit_preview()
+        if self.state.undo_index <= 0 or not self.state.current_file_hash:
+            return False
+        prev = self.session.repo.load_history_step(self.state.current_file_hash, self.state.undo_index - 1)
+        if not isinstance(prev, WorkspaceConfig):
+            return False
+
+        def repairs(conf: RetouchConfig) -> str:
+            # JSON, because a loaded step has lists where the live config has tuples.
+            return json.dumps([conf.manual_heal_strokes, conf.scratch_lines, conf.manual_dust_spots, conf.clone_strokes], default=str)
+
+        target = next((t for t in targets if repairs(t) == repairs(prev.retouch)), None)
+        if target is None:
+            return False
+        self.session.step_back_to(replace(self.state.config, retouch=target))
+        return True
+
     def undo_last_retouch(self) -> None:
-        """
-        Removes the most recently added heal (strokes first, then legacy spots).
-        """
-        strokes = list(self.state.config.retouch.manual_heal_strokes)
-        spots = list(self.state.config.retouch.manual_dust_spots)
-        lines = list(self.state.config.retouch.scratch_lines)
-        if lines:
-            lines.pop()
-        elif strokes:
-            strokes.pop()
-        elif spots:
-            spots.pop()
-        else:
+        """Remove the most recent manual repair, stepping history back when it was the last edit."""
+        conf = self.state.config.retouch
+        by_stroke = replace(conf, manual_heal_strokes=list(conf.manual_heal_strokes[:-1])) if conf.manual_heal_strokes else None
+        by_line = replace(conf, scratch_lines=list(conf.scratch_lines[:-1])) if conf.scratch_lines else None
+        by_spot = replace(conf, manual_dust_spots=list(conf.manual_dust_spots[:-1])) if conf.manual_dust_spots else None
+        ordered = (by_line, by_stroke, by_spot) if self.state.active_tool == ToolMode.SCRATCH_LINE else (by_stroke, by_line, by_spot)
+        candidates = [c for c in ordered if c is not None]
+        if not candidates:
             return
-        self.session.update_config(
-            replace(
-                self.state.config,
-                retouch=replace(self.state.config.retouch, manual_dust_spots=spots, manual_heal_strokes=strokes, scratch_lines=lines),
-            ),
-            persist=True,
-        )
+        if self._undo_if_previous_step_matches(*candidates):
+            return
+        self.session.update_config(replace(self.state.config, retouch=candidates[0]), persist=True)
         self.request_render()
 
     def _handle_dust_pick(self, nx: float, ny: float) -> None:
@@ -5617,8 +5667,12 @@ class AppController(QObject):
 
     def undo_last_clone(self) -> None:
         strokes = list(self.state.config.retouch.clone_strokes)
-        if strokes:
-            self._set_clone_strokes(strokes[:-1])
+        if not strokes:
+            return
+        target = replace(self.state.config.retouch, clone_strokes=strokes[:-1])
+        if self._undo_if_previous_step_matches(target):
+            return
+        self._set_clone_strokes(strokes[:-1])
 
     def delete_clone(self, index: int) -> None:
         strokes = list(self.state.config.retouch.clone_strokes)
@@ -6329,18 +6383,20 @@ class AppController(QObject):
         stays until Roll or Scene Analysis runs. A slide never prints on an average, so the run
         leaves slide frames out."""
         roll_id = self.state.active_roll_id
-        if roll_id is None or self._active_batch is not None or self._background_baseline is not None:
+        if roll_id is None or not self.state.auto_roll_average or self._active_batch is not None or self._background_baseline is not None:
             return
         repo = self.session.repo
         for scene_id in [None, *(sid for sid, _entry in rolls.roll_scenes(repo, roll_id))]:
-            targets = [f for f in self._normalization_targets(scene_id) if not self._waits_for_auto_crop(f)]
-            configs = {f["hash"]: self._config_for_batch_asset(f) for f in targets}
-            frames = [f for f in targets if render_path(configs[f["hash"]].process) is RenderPath.PRINT]
+            candidates = self._normalization_targets(scene_id)
+            configs = {f["hash"]: self._config_for_batch_asset(f) for f in candidates}
+            seen = {f["hash"]: self._baseline_inputs(f, configs[f["hash"]]) for f in candidates}
+            self._baseline_seen.update(seen)
+            frames = [f for f in candidates if not seen[f["hash"]][1] and seen[f["hash"]][0] is RenderPath.PRINT]
             hashes = tuple(f["hash"] for f in frames)
             saved = rolls.scene_normalization(repo, roll_id, scene_id) if scene_id else rolls.roll_normalization(repo, roll_id)
             if len(frames) < 2 or (saved and saved["frames"] is None):
                 continue
-            inputs = {h: meter_inputs_key(configs[h]) for h in hashes}
+            inputs = {h: seen[h][2] for h in hashes}
             if not saved or not set(hashes) <= set(saved["frames"]) or self._inputs_changed(saved, inputs):
                 break
         else:
@@ -6356,6 +6412,29 @@ class AppController(QObject):
             )
         )
         self.config_updated.emit()
+
+    def _baseline_inputs(self, asset: dict, config: WorkspaceConfig) -> tuple:
+        """What the background check reads from a frame: render path, whether it waits for Auto Crop, meter inputs."""
+        return render_path(config.process), self._waits_for_auto_crop(asset, config=config), meter_inputs_key(config)
+
+    def _schedule_baseline_after_edit(self) -> None:
+        """Schedules the background check when an edit can have moved a frame it reads: the open or
+        a written frame's inputs differ from the last check's, or a setting hydration reads changed.
+        The sticky snapshot copies the open frame, and only Restore Session reads the session_* keys."""
+        repo = self.session.repo
+        edits = set(repo.take_edit_writes())
+        settings = {k for k in repo.take_setting_writes() if k != STICKY_CONFIG_KEY and not k.startswith("session_")}
+        if "*" in edits or settings:
+            self._background_baseline_timer.start()
+            return
+        edits.add(self.state.current_file_hash or "")
+        frames = (f for f in self.state.uploaded_files if f.get("hash") in edits)
+        if any(self._baseline_seen.get(f["hash"]) != self._baseline_inputs(f, self._config_for_batch_asset(f)) for f in frames):
+            self._background_baseline_timer.start()
+
+    def _on_auto_roll_average_changed(self, on: bool) -> None:
+        if on:
+            self._background_baseline_timer.start()
 
     def _meter_inputs(self, frames: List[dict]) -> Dict[str, str]:
         return {f["hash"]: meter_inputs_key(self._config_for_batch_asset(f)) for f in frames}
@@ -6552,6 +6631,7 @@ class AppController(QObject):
                 return
             self.exit_compare()
             self.reset_all_peeks()
+            self._end_flat_scan()
             self._clear_test_strip()
             axes = {f: bool(getattr(process, f)) for f in _AVERAGE_FIELDS}
             if not any(axes.values()):
@@ -8691,26 +8771,29 @@ class AppController(QObject):
             self.load_file(self.state.current_file_path, preserve_zoom=True)
             return
 
-        # A plain render paints the edit over the flat peek, so it ends the peek. The scan
-        # peeks repaint over a render, so only an edit since they opened ends them.
-        if config_override is None and self.state.flat_peek:
-            self.state.flat_peek = False
-            self.flat_peek_changed.emit(False)
-        if config_override is None and self.state.average_peek:
+        # The scan peeks repaint over a render, so only an edit since they opened ends them.
+        plain = config_override is None
+        if plain and self.state.average_peek:
             if self._average_peek_hash != self.state.current_file_hash:
                 self._carry_average_peek()
                 return
             self.state.average_peek = False
             self.average_peek_changed.emit(False)
-        if config_override is None and (self.state.negative_peek or self.state.embedded_peek) and not self._peek_shows(self.state.config):
+        if plain and (self.state.negative_peek or self.state.embedded_peek) and not self._peek_shows(self.state.config):
             self.reset_all_peeks()
 
         # The strip's patches were printed from the config as it stood, so once the edit
         # moves they prove something else. Drop them, which also cancels a strip still
         # building. Zone pins die the same way.
-        if config_override is None:
+        if plain:
             self._clear_test_strip()
             self._drop_zone_pins()
+
+        # Flat Scan follows the edit. From here on an override is tested as config_override,
+        # never as plain: a flat render filed under the print's memo key repaints as the print.
+        flat_scan = plain and not ephemeral and self.state.flat_peek
+        if flat_scan:
+            config_override = flat_master_config(self.state.config)
 
         if self.state.preview_raw is None:
             return
@@ -8746,6 +8829,9 @@ class AppController(QObject):
         self._expected_render_key = memo_key
 
         dip = self.active_diptych()
+        halves = dip[1] if dip is not None else None
+        if halves is not None and flat_scan:
+            halves = tuple(flat_master_config(half) for half in halves)
         cam_xyz, camera_wb = self._effective_cam_xyz()
         task = RenderTask(
             buffer=preview_raw,
@@ -8774,7 +8860,7 @@ class AppController(QObject):
             ),
             cam_xyz=cam_xyz,
             camera_wb=camera_wb,
-            diptych=dip[1] if dip is not None else None,
+            diptych=halves,
             split_x=dip[0]["split_x"] if dip is not None else 0.5,
             gutter_thickness=dip[0]["gutter_thickness"] if dip is not None else 0.0,
             split_axis=str(dip[0].get("split_axis") or "x") if dip is not None else "x",
@@ -8784,7 +8870,7 @@ class AppController(QObject):
         )
 
         self._cancel_neighbor_prefetch()
-        if config_override is None and not ephemeral:
+        if plain and not ephemeral:
             self._dispatched_render_state = self._render_state()
 
         if self._is_rendering:
@@ -8895,6 +8981,35 @@ class AppController(QObject):
             self.state.compare_hold = False
             self.compare_hold_changed.emit(False)
 
+    def begin_card_compare(self, config: WorkspaceConfig, label: str) -> None:
+        """Hold *config* (the edit with one card at its defaults) over the picture until
+        end_card_compare. It borrows the compare reference, which end_card_compare gives back."""
+        st = self.state
+        if st.compare_hold:
+            return
+        self._card_compare_saved = (st.compare_reference, st.compare_reference_label)
+        st.compare_reference, st.compare_reference_label = config, label
+        self.begin_compare_hold()
+        if not st.compare_hold:
+            self._restore_card_compare()
+
+    def end_card_compare(self) -> None:
+        if self._card_compare_saved is None:
+            return
+        self.end_compare_hold()
+        self._restore_card_compare()
+
+    def _restore_card_compare(self) -> None:
+        st = self.state
+        st.compare_reference, st.compare_reference_label = self._card_compare_saved
+        self._card_compare_saved = None
+        # The stash holds the card's pixels, never the split's baseline.
+        st.compare_before = None
+        st.compare_before_key = ""
+        if st.compare_mode:
+            self.compare_frame_ready.emit()
+            self._request_compare_baseline()
+
     def toggle_compare(self) -> None:
         """Toggle the before/after split between the edit and the auto baseline, or the
         history step or work print set by _compare_with."""
@@ -8926,17 +9041,14 @@ class AppController(QObject):
             self._request_compare_baseline()
 
     def rerender_active_view(self) -> None:
-        """Re-render after a rotate or flip. Keeps the flat peek, which a plain request_render()
-        would exit, and the compare split, whose baseline half re-captures on the key change.
-        A scan peek ends, as on every committed rotation."""
+        """Re-render after a rotate or flip. Keeps the compare split, whose baseline half
+        re-captures on the key change. A scan peek ends, as on every committed rotation."""
         if self.state.negative_peek or self.state.embedded_peek:
             self.reset_all_peeks()
         if self.state.flatfield_peek:
             self._paint_flatfield_peek()
         elif self.state.average_peek:
             self._render_average_peek()
-        elif self.state.flat_peek:
-            self.request_render(readback_metrics=False, config_override=flat_master_config(self.state.config))
         else:
             self.request_render()
 
@@ -8991,6 +9103,12 @@ class AppController(QObject):
         self.session.repo.save_global_setting("bake_on_export", enabled)
         self.bake_on_export_changed.emit(enabled)
 
+    def _end_flat_scan(self) -> None:
+        """End Flat Scan without a render, for a view that is about to take the canvas."""
+        if self.state.flat_peek:
+            self.state.flat_peek = False
+            self.flat_peek_changed.emit(False)
+
     def toggle_flat_peek(self, force: Optional[bool] = None) -> None:
         """Preview the flat master render in the canvas without changing the saved edit.
 
@@ -9016,14 +9134,13 @@ class AppController(QObject):
                 self.state.flatfield_peek = False
                 self.flatfield_peek_changed.emit(False)
             self._clear_test_strip()
+            self._clear_pick_better()
+            if self.state.active_tool in PRINT_ONLY_TOOLS:
+                self.set_active_tool(ToolMode.NONE)
 
         self.state.flat_peek = target
         self.flat_peek_changed.emit(target)
-
-        if target:
-            self.request_render(readback_metrics=False, config_override=flat_master_config(self.state.config))
-        else:
-            self.request_render()
+        self.request_render()
 
     def _peek_context(self, source: np.ndarray) -> PipelineContext:
         """A geometry-only context scaled from the buffer the peek crops, as the render scales its own."""
@@ -9194,6 +9311,7 @@ class AppController(QObject):
         if target:
             self.exit_compare()
             self.reset_all_peeks()
+            self._end_flat_scan()
             self._clear_test_strip()
         self.state.export_size_view = target
         self.export_size_view_changed.emit(target)

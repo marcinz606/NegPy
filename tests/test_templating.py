@@ -308,3 +308,14 @@ def test_capture_date_vars():
 def test_capture_date_vars_empty_when_unset():
     conf = ExportConfig(filename_pattern="{{ capture_year }}_{{ original_name }}")
     assert render_export_filename("shot.tif", conf, metadata=MetadataConfig()) == "shot"
+
+
+def test_a_slash_in_the_pattern_names_a_folder():
+    conf = ExportConfig(filename_pattern="Roll1/{{ original_name }}")
+    assert render_export_filename("/scans/roll_02.tif", conf) == "Roll1/roll_02"
+
+
+def test_a_slash_in_a_metadata_value_names_no_folder():
+    conf = ExportConfig(filename_pattern="{{ film }}_{{ film_format }}_{{ original_name }}")
+    meta = MetadataConfig(film="Tri-X/400", format="Other", format_other="6/7")
+    assert "/" not in render_export_filename("/scans/roll_02.tif", conf, metadata=meta)

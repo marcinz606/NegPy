@@ -134,13 +134,13 @@ class RetouchSidebar(BaseSidebar):
         self.clone_hint = hint_label()
         self.layout.addWidget(self.clone_hint)
         self.clone_strength_slider = CompactSlider(
-            tr("Strength"), 0.0, 100.0, default.clone_strength * 100.0, value=conf.clone_strength * 100.0, step=1.0, precision=0, unit="%"
+            tr("Strength"), 0.0, 100.0, default.clone_strength * 100.0, value=conf.clone_strength * 100.0, step=1.0, precision=1, unit="%"
         )
         self.clone_strength_slider.setToolTip(
             wrap_tooltip(tr("How much of the source covers the destination, where lower lets the original show through"))
         )
         self.clone_feather_slider = CompactSlider(
-            tr("Feather"), 0.0, 100.0, default.clone_feather * 100.0, value=conf.clone_feather * 100.0, step=1.0, precision=0, unit="%"
+            tr("Feather"), 0.0, 100.0, default.clone_feather * 100.0, value=conf.clone_feather * 100.0, step=1.0, precision=1, unit="%"
         )
         self.clone_feather_slider.setToolTip(wrap_tooltip(tr("Softness of the brush edge. 0 is a hard edge.")))
         self.clone_rail = SliderGroup(self.clone_strength_slider, self.clone_feather_slider)

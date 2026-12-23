@@ -662,6 +662,16 @@
     }
   },
   {
+    "id": "film-harman-phoenix-200",
+    "displayName": "Harman Phoenix 200",
+    "manufacturer": "Harman",
+    "stockName": "Phoenix 200",
+    "iso": 200,
+    "format": "35mm",
+    "colorType": "ColorNegative",
+    "notes": "Experimental first color negative by Harman; no masking dyes and little antihalation, so a nearly clear base, strong grain, high contrast and halation around bright lights."
+  },
+  {
     "id": "film-harman-phoenix-ii-200",
     "displayName": "Harman Phoenix II 200",
     "manufacturer": "Harman",

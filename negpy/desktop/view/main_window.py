@@ -977,7 +977,7 @@ class MainWindow(QMainWindow):
             self.canvas.hud.update_info("", "")
             return
         self.canvas.hud.set_advisory(self._canvas_advisory())
-        w, h = st.original_res
+        h, w = st.original_res
         proof = ""
         if st.soft_proof_enabled:
             proof = os.path.splitext(os.path.basename(st.proof_icc_path))[0] if st.proof_icc_path else tr("Export profile")
@@ -986,7 +986,7 @@ class MainWindow(QMainWindow):
                 st.canvas_info_level,
                 st.config,
                 os.path.basename(st.current_file_path),
-                f"{w} x {h} px",
+                f"{w} × {h} px",
                 self.canvas.overlay.recipe(brief=st.canvas_info_level == INFO_BASIC, with_frame=False),
                 frame_position(self.controller.session.asset_model, st.selected_file_idx),
                 proof,

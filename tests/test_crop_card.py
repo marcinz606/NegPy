@@ -99,3 +99,17 @@ def test_the_auto_crop_shortcut_toggles_the_crop_cards_wand():
     manager._build_actions()["auto_crop"]()
 
     manager.window.controls_panel.autocrop_sidebar.auto_frame_btn.toggle.assert_called_once_with()
+
+
+def test_draw_unchecked_by_another_tool_leaves_that_tool_on(qapp):
+    controller, panel = _panel()
+    draw = panel.autocrop_sidebar.manual_crop_btn
+    draw.setChecked(True)
+    controller.state.active_tool = ToolMode.STRAIGHTEN
+    controller.set_active_tool.reset_mock()
+    draw.setChecked(False)
+    controller.set_active_tool.assert_not_called()
+    draw.setChecked(True)
+    controller.state.active_tool = ToolMode.CROP_MANUAL
+    draw.setChecked(False)
+    controller.set_active_tool.assert_called_with(ToolMode.NONE)

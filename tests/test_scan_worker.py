@@ -862,3 +862,24 @@ def test_a_refused_prescan_does_not_leave_a_request_prepared() -> None:
     worker.prepare_scan()
     worker.run_prescan(PrescanRequest(device_id="dev", prescan_dpi=0))
     worker.prepare_scan()  # raises while a stale request is still prepared
+
+
+def test_prescan_asks_the_backend_for_a_prescan() -> None:
+    from negpy.desktop.workers.scan_worker import PrescanRequest
+
+    seen: list[ScanParams] = []
+
+    class _PrescanService:
+        def run_scan(self, device_id, params, progress, cancel):
+            seen.append(params)
+            return object()
+
+    worker = ScanWorker()
+    worker._service = _PrescanService()  # type: ignore[assignment]
+    worker.run_prescan(PrescanRequest(device_id="dev", prescan_dpi=900))
+
+    assert len(seen) == 1
+    assert seen[0].prescan is True
+    assert seen[0].dpi == 900
+    assert seen[0].window is None
+    assert seen[0].capture_ir is False

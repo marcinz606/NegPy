@@ -24,7 +24,6 @@ from negpy.desktop.session import ZONE_STYLES, ToolMode
 from negpy.desktop.view.canvas.hud import INFO_LEVEL_LABELS
 from negpy.desktop.view.canvas.overlay import zone_colors
 from negpy.desktop.view.canvas.zone_legend import ZoneLegend
-from negpy.desktop.view.keyboard_shortcuts import _context_undo
 from negpy.desktop.view.widgets.granular_settings_dialog import open_paste_dialog, open_sync_bounds_dialog
 from negpy.desktop.view.shortcut_registry import label_with_shortcut, tooltip_with_shortcut
 from negpy.desktop.view.widgets.segmented_choice import MenuButton, RightClickToggleAll, SegmentedChoice, ToggleMenuButton
@@ -691,7 +690,7 @@ class ActionToolbar(QWidget):
         self._ov_flat_peek_action.setCheckable(True)
         self._menu_tip(
             self._ov_flat_peek_action,
-            tr("Peek flat scan: show the flat master for a moment, with no change to your edit"),
+            tr("Peek flat scan: show the flat master, with no change to your edit"),
             "toggle_flat_peek",
         )
         self._ov_negative_peek_action = view_menu.addAction(tr("Peek Negative"))
@@ -926,7 +925,7 @@ class ActionToolbar(QWidget):
         self.btn_tool_undo = QToolButton()
         self.btn_tool_undo.setIcon(_icon("mdi.undo"))
         self._tip(self.btn_tool_undo, tr("Undo"), "undo")
-        self.btn_tool_undo.clicked.connect(lambda: _context_undo(self.controller))
+        self.btn_tool_undo.clicked.connect(self.session.undo)
         self.btn_tool_redo = QToolButton()
         self.btn_tool_redo.setIcon(_icon("mdi.redo"))
         self._tip(self.btn_tool_redo, tr("Redo"), "redo")
@@ -1341,6 +1340,9 @@ class ActionToolbar(QWidget):
 
         if self._tool_slider is not None:
             self._tool_slider_source.valueChanged.disconnect(self._tool_slider.setValue)
+            panel = self._find_widget("controls_panel")
+            if panel is not None:
+                panel.modified_synced.disconnect(self._sync_tool_slider)
             self._tool_slider.setParent(None)
             self._tool_slider.deleteLater()
             self._tool_slider = self._tool_slider_source = None
@@ -1355,8 +1357,16 @@ class ActionToolbar(QWidget):
         mirror.valueCommitted.connect(lambda v, s=source: s.mirror_value(v, commit=True))
         # setValue does not emit, so the two never echo.
         source.valueChanged.connect(mirror.setValue)
+        # A panel resync sets the source with its signals blocked, as on another frame.
+        panel = self._find_widget("controls_panel")
+        if panel is not None:
+            panel.modified_synced.connect(self._sync_tool_slider)
         self._tool_layout.insertWidget(self._tool_slider_index, mirror)
         self._tool_slider, self._tool_slider_source = mirror, source
+
+    def _sync_tool_slider(self) -> None:
+        if self._tool_slider is not None:
+            self._tool_slider.setValue(self._tool_slider_source.value())
 
     def _sync_brush_tool_slider(self, size: int) -> None:
         if self._tool_slider is not None and self._shown_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.CLONE):
@@ -1474,6 +1484,10 @@ class ActionToolbar(QWidget):
         for flag, action in self._ov_view_actions.items():
             action.setChecked(bool(getattr(state, flag)))
         self._info_actions[state.canvas_info_level].setChecked(True)
+        # The flat view draws neither overlay, so their toggles wait for the print.
+        for flag in ("zones_overlay", "clipping_overlay"):
+            self._overlay_actions[flag].setEnabled(not state.flat_peek)
+            self._ov_view_actions[flag].setEnabled(not state.flat_peek)
 
     def _show_source(self, index: int) -> None:
         _flag, icon, label, _key, _tip = _VIEW_SOURCES[index]
@@ -1527,8 +1541,7 @@ class ActionToolbar(QWidget):
         self.btn_flip_h.clicked.connect(lambda: self.flip("horizontal"))
         self.btn_flip_v.clicked.connect(lambda: self.flip("vertical"))
 
-        # Same context routing as Ctrl+Z: heal-undo while a heal tool is in hand.
-        self.btn_undo.clicked.connect(lambda: _context_undo(self.controller))
+        self.btn_undo.clicked.connect(self.session.undo)
         self.btn_redo.clicked.connect(self.session.redo)
 
         controller = self.controller
@@ -1601,7 +1614,7 @@ class ActionToolbar(QWidget):
             ("cursor_probe", controller.toggle_cursor_probe),
         ):
             self._ov_view_actions[flag].triggered.connect(lambda checked, toggle=toggle: toggle(force=checked))
-        self._ov_undo_action.triggered.connect(lambda: _context_undo(controller))
+        self._ov_undo_action.triggered.connect(self.session.undo)
         self._ov_redo_action.triggered.connect(self.session.redo)
 
     def _on_overflow_unload(self) -> None:
