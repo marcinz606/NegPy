@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QStyle,
     QVBoxLayout,
 )
-from PyQt6.QtGui import QPainter, QColor, QPen
+from PyQt6.QtGui import QPainter, QColor, QPen, QValidator
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QRectF, QEvent, QLocale, QSize
 from negpy.desktop.view.styles.theme import THEME
 from negpy.kernel.system.i18n import tr
@@ -128,10 +128,25 @@ class _NoScrollSpinBox(QDoubleSpinBox):
         self.setLocale(locale)
 
     def validate(self, text: str, pos: int):
-        return super().validate(text.replace(",", "."), pos)
+        state, text, pos = super().validate(text.replace(",", "."), pos)
+        if state == QValidator.State.Invalid:
+            # A number past an end may be typed; fixup then takes that end.
+            try:
+                float(text.removesuffix(self.suffix()).strip())
+                state = QValidator.State.Intermediate
+            except ValueError:
+                pass
+        return state, text, pos
 
     def valueFromText(self, text: str) -> float:
         return super().valueFromText(text.replace(",", "."))
+
+    def fixup(self, text: str) -> str:
+        try:
+            value = float(text.replace(",", ".").removesuffix(self.suffix()).strip())
+        except ValueError:
+            return super().fixup(text)
+        return self.textFromValue(min(max(value, self.minimum()), self.maximum()))
 
     # The inner line edit's text margins, both sides.
     _TEXT_PAD = 4
