@@ -306,9 +306,7 @@ def test_apply_with_no_frame_that_changes_nothing_says_so(qapp, tmp_path, monkey
 
 
 def test_apply_with_no_frame_leaves_out_camera_rows_for_a_film_scanner(qapp, tmp_path, monkeypatch):
-    mgr = _empty_session(
-        tmp_path, monkeypatch, ["exposure.density", "geometry.distortion_k1"], scan_setup={"capture": "scanner", "light": "white"}
-    )
+    mgr = _empty_session(tmp_path, monkeypatch, ["exposure.density", "geometry.distortion_k1"], scan_source="film")
     seen = _apply_with_no_frame(qapp, mgr, monkeypatch, {"density": 1.7, "distortion_k1": 0.05})
     assert seen["rows"] == {"exposure.density"}
     assert len(seen["hints"]) == 1

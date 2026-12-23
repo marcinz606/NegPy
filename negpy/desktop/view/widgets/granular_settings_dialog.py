@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from negpy.desktop.settings_catalog import CATALOG, SettingRow, catalog_sections
+from negpy.desktop.settings_catalog import CATALOG, WHITE_BALANCE_ROW_ID, SettingRow, catalog_sections
 from negpy.desktop.view.styles.templates import (
     field_label,
     hint_label,
@@ -242,7 +242,9 @@ class GranularSettingsDialog(QDialog):
         for row, value, edited in rows:
             label = tr(row.label)
             box = tool_toggle("", label, tr("Include {value}", value=label), align_left=True)
-            box.setChecked(row.id in self._preselect_ids if self._preselect_ids is not None else edited)
+            box.setChecked(
+                row.id != WHITE_BALANCE_ROW_ID and (row.id in self._preselect_ids if self._preselect_ids is not None else edited)
+            )
             box.toggled.connect(self._update_apply_enabled)
             box.toggled.connect(self._refresh_section_states)
             # One widget per row (not a grid) so an unchanged row hides as a unit.

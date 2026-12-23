@@ -68,7 +68,7 @@ def session(monkeypatch):
     s = DesktopSessionManager.__new__(DesktopSessionManager)
     s.state = AppState()
     s.repo = _Repo()
-    s._apply_sticky_settings = lambda c, only_global=False, path="": c
+    s._apply_sticky_settings = lambda c, only_global=False, path="", asset=None: c
     s._overlay_roll_defaults = lambda c, asset, fresh=False: c
     s._roll_sets_positive = lambda asset: True
     saved = {}
@@ -94,7 +94,7 @@ def test_a_saved_edit_keeps_what_the_user_typed(session):
 def test_a_reset_keeps_the_scan_facts(session):
     record_capture_facts(session.repo, "/scans/R7/a.tif", "", 5)
     session._with_brush_size = lambda c: c
-    session._with_scan_setup = lambda c: c
+    session._with_scan_setup = lambda c, asset=None: c
     assert session._reset_frame({"path": "/scans/R7/a.tif"}).metadata.capture_frame == 5
 
 
@@ -114,6 +114,7 @@ def test_an_unedited_frame_exports_its_own_roll_and_frame_not_the_open_ones():
         state=SimpleNamespace(current_file_hash="open", config=open_config),
         session=SimpleNamespace(repo=MagicMock(load_file_settings=lambda h: None), config_for_asset=lambda f: own),
         _with_sibling_crosstalk=lambda params, f: params,
+        _with_frame_setup=lambda params, f: params,
     )
     meta = AppController._batch_params_for(ctrl, {"hash": "b", "path": "/scans/R7/b.tif"}).metadata  # ty: ignore[invalid-argument-type]
     assert (meta.capture_roll, meta.capture_frame, meta.film) == ("", 7, "Portra")

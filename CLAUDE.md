@@ -47,6 +47,8 @@ Edits persist in SQLite (`edits.db`, keyed by content hash), optionally mirrored
 
 **Rolls** (`services/assets/rolls.py`): a Roll is the Library's only unit; folders are an import mechanism, not a live view. A roll holds defaults for some cards (`ROLL_DEFAULT_FIELDS`, one `(config section, fields)` pair per card; `controls_panel._SECTION_CARDS` for a section that drives two cards). A frame that diverges is locked on that card until Roll pushes it back out. A card holds the roll's or the rig's values, never one frame's crop or placement: the crop and its settings, rotation, easel movements and capture frame number stay per-frame.
 
+**Scan Setup** (`services/assets/scan_setup.py`): how a scan was made (capture, light, White Balance) is the scan's own, stored per `base_hash` in `scan_setups`, so every roll, fork and half of it shares one. It is never a roll card or a carried setting: a roll can mix rigs. Discovery reads the source kind off the main thread; `store_scan_setups` writes a record for each new frame before its first thumbnail, and `config_for_asset` only reads.
+
 **Roll-scoped edit fork**: a photo in more than one Roll has one edit, unless a per-frame fork gives it its own edit for one Roll. A fork is the content hash suffixed `#roll:<id>` (`roll_edit_hash`), like a half-frame's `#N`. Triage marks and legacy-hash migration strip the suffix (`unforked_hash`), because they belong to the physical scan.
 
 **Film edge print** (`services/film_edge/`): a stock's own marks, DX number and respool source (`prints_as`) are the `edge` object in `gear/film_stocks.json`, and each entry names its `source`. The `edge-print-from-photo` skill adds a stock from a photo of the film.

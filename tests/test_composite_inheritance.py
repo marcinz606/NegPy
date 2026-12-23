@@ -37,9 +37,10 @@ class TestHydration(unittest.TestCase):
 
         session = DesktopSessionManager.__new__(DesktopSessionManager)
         session.state = AppState()
+        session._scan_setups, session.pending_scan_setups = {}, {}
         session.repo = MagicMock()
         session.repo.get_global_setting.side_effect = lambda k, default=None: {"last_process_mode": sticky_mode}.get(k, default)
-        session._apply_sticky_settings = lambda c, only_global=False, path="": (
+        session._apply_sticky_settings = lambda c, only_global=False, path="", asset=None: (
             c if only_global else replace(c, process=replace(c.process, process_mode=sticky_mode))
         )
         import negpy.desktop.session as mod
@@ -245,9 +246,10 @@ class TestHdrSeedHydration(unittest.TestCase):
 
         session = DesktopSessionManager.__new__(DesktopSessionManager)
         session.state = AppState()
+        session._scan_setups, session.pending_scan_setups = {}, {}
         session.repo = MagicMock()
         session.repo.get_global_setting.side_effect = lambda k, default=None: default
-        session._apply_sticky_settings = lambda c, only_global=False, path="": c
+        session._apply_sticky_settings = lambda c, only_global=False, path="", asset=None: c
         import negpy.desktop.session as mod
 
         orig = mod.load_or_promote
@@ -298,6 +300,7 @@ class TestResetSettingsOnAComposite(unittest.TestCase):
         s.repo = MagicMock()
         s.repo.get_global_setting.side_effect = lambda k, default=None: default
         s.state = MagicMock()
+        s._scan_setups, s.pending_scan_setups = {}, {}
         s.state.active_roll_id = None  # no roll here; a MagicMock default reads as truthy
         s.state.selected_file_idx = 0
         s.state.uploaded_files = [
@@ -353,7 +356,7 @@ class TestResetSettingsOnAComposite(unittest.TestCase):
         orig = mod.load_or_promote
         mod.load_or_promote = lambda *a, **k: None
         try:
-            session._apply_sticky_settings = lambda c, only_global=False, path="": c
+            session._apply_sticky_settings = lambda c, only_global=False, path="", asset=None: c
             fresh = session._hydrate_asset_config(asset)
         finally:
             mod.load_or_promote = orig
@@ -430,9 +433,10 @@ class TestStitchGetsTheSameTreatment(unittest.TestCase):
 
         session = DesktopSessionManager.__new__(DesktopSessionManager)
         session.state = AppState()
+        session._scan_setups, session.pending_scan_setups = {}, {}
         session.repo = MagicMock()
         session.repo.get_global_setting.side_effect = lambda k, default=None: default
-        session._apply_sticky_settings = lambda c, only_global=False, path="": (
+        session._apply_sticky_settings = lambda c, only_global=False, path="", asset=None: (
             c if only_global else replace(c, process=replace(c.process, process_mode=sticky_mode))
         )
         import negpy.desktop.session as mod
