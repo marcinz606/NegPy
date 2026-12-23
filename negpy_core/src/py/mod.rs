@@ -1,3 +1,4 @@
+pub mod ahd;
 pub mod altprocess;
 pub mod analysis;
 pub mod autocrop;

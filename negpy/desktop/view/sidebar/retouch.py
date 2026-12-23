@@ -75,7 +75,7 @@ class RetouchSidebar(BaseSidebar):
         self.pick_dust_btn = self._tool_toggle(
             "fa5s.eye-dropper",
             tr("Heal"),
-            tr("Heal: click or paint over dust to remove it, and clean film under the brush stays as it is."),
+            tr("Heal: click or paint over a defect, and NegPy rebuilds it from matching film nearby."),
         )
         self.pick_scratch_btn = self._tool_toggle(
             "fa5s.pen-nib",
@@ -134,13 +134,13 @@ class RetouchSidebar(BaseSidebar):
         self.clone_hint = hint_label()
         self.layout.addWidget(self.clone_hint)
         self.clone_strength_slider = CompactSlider(
-            tr("Strength"), 0.0, 100.0, default.clone_strength * 100.0, value=conf.clone_strength * 100.0, step=1.0, precision=0, unit="%"
+            tr("Strength"), 0.0, 100.0, default.clone_strength * 100.0, value=conf.clone_strength * 100.0, step=1.0, precision=1, unit="%"
         )
         self.clone_strength_slider.setToolTip(
             wrap_tooltip(tr("How much of the source covers the destination, where lower lets the original show through"))
         )
         self.clone_feather_slider = CompactSlider(
-            tr("Feather"), 0.0, 100.0, default.clone_feather * 100.0, value=conf.clone_feather * 100.0, step=1.0, precision=0, unit="%"
+            tr("Feather"), 0.0, 100.0, default.clone_feather * 100.0, value=conf.clone_feather * 100.0, step=1.0, precision=1, unit="%"
         )
         self.clone_feather_slider.setToolTip(wrap_tooltip(tr("Softness of the brush edge. 0 is a hard edge.")))
         self.clone_rail = SliderGroup(self.clone_strength_slider, self.clone_feather_slider)
@@ -177,6 +177,7 @@ class RetouchSidebar(BaseSidebar):
         self.manual_size_slider.valueCommitted.connect(
             lambda v: self.update_config_section("retouch", render=False, persist=True, manual_dust_size=int(v))
         )
+        self.controller.brush_size_changed.connect(lambda v: self.manual_size_slider.setValue(float(v)))
         self.clone_btn.toggled.connect(self._on_clone_toggled)
         self.clone_source_btn.toggled.connect(self.controller.arm_clone_source)
         self.clone_match_btn.toggled.connect(

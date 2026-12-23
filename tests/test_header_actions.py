@@ -14,10 +14,12 @@ def test_actions_take_a_quarter_of_the_row_each(qapp, count):
     host.resize(400, 80)
     host.show()
     qapp.processEvents()
+    # A quarter of the row each, never narrower than the longest label (see header_actions).
+    quarter = host.width() / 4
     for btn in buttons:
-        assert btn.width() == pytest.approx(100, abs=8)
-        assert btn.geometry().right() <= 400
-    assert buttons[-1].geometry().right() == pytest.approx(399, abs=2)
+        assert btn.width() == pytest.approx(max(quarter, btn.minimumWidth()), abs=8)
+        assert btn.geometry().right() <= host.width()
+    assert buttons[-1].geometry().right() == pytest.approx(host.width() - 1, abs=2)
 
 
 def test_a_narrow_row_keeps_every_label(qapp):

@@ -45,6 +45,23 @@ fn area_tab(ssize: usize, dsize: usize, scale: f64) -> Vec<Tap> {
     tab
 }
 
+/// The whole number an axis shrinks by, where `resize_area` takes it as one.
+pub fn whole_ratio(ssize: usize, dsize: usize) -> Option<usize> {
+    let scale = 1.0 / (dsize as f64 / ssize as f64);
+    ((scale - scale.round()).abs() < f64::EPSILON).then_some(scale.round() as usize)
+}
+
+/// `resize_area`'s taps along one axis, as (source index, weight) for each output index. `dsize`
+/// must not be above `ssize`.
+pub fn area_taps(ssize: usize, dsize: usize) -> Vec<Vec<(usize, f32)>> {
+    let scale = 1.0 / (dsize as f64 / ssize as f64);
+    let mut out = vec![Vec::new(); dsize];
+    for t in area_tab(ssize, dsize, scale) {
+        out[t.di].push((t.si, t.alpha));
+    }
+    out
+}
+
 /// `cv2.resize(src, (dw, dh), interpolation=cv2.INTER_AREA)` of a float32 image. `src` is
 /// row-major with `cn` channels interleaved. An axis that grows makes it OpenCV's bilinear
 /// variant. None for a 2x2 two-channel image.
@@ -1014,6 +1031,26 @@ pub fn expand_plane(
     Some(())
 }
 
+/// `area_rows`' source rows and weights for output row `dy`.
+pub fn area_row_weights(
+    dy: usize,
+    scale_y: f64,
+    full_h: usize,
+) -> impl Iterator<Item = (usize, f32)> {
+    let start = dy as f64 * scale_y;
+    let end = start + scale_y;
+    let first = start.floor() as usize;
+    let last = (end.ceil() as usize).min(full_h);
+    let norm = scale_y.min(full_h as f64 - start);
+    (first..last).map(move |i| {
+        let overlap = ((i + 1) as f64).min(end) - (i as f64).max(start);
+        (
+            i,
+            ((if overlap > 1e-3 { overlap } else { 0.0 }) / norm) as f32,
+        )
+    })
+}
+
 /// The vertical INTER_AREA pass of `retouch.logic._erode_resize_bounded` on one block: output
 /// rows `top..top + dst rows` of a `full_h`-row image shrunk by `scale_y`, from the block's
 /// horizontally resized rows `src` (row `source_top` first, `len` floats per row). Weights in
@@ -1030,15 +1067,8 @@ pub fn area_rows(
     use rayon::prelude::*;
     let src_rows = src.len() / len;
     dst.par_chunks_mut(len).enumerate().for_each(|(r, out)| {
-        let start = (top + r) as f64 * scale_y;
-        let end = start + scale_y;
-        let first = start.floor() as usize;
-        let last = (end.ceil() as usize).min(full_h);
-        let norm = scale_y.min(full_h as f64 - start);
         out.fill(0.0);
-        for (k, i) in (first..last).enumerate() {
-            let overlap = ((i + 1) as f64).min(end) - (i as f64).max(start);
-            let w = ((if overlap > 1e-3 { overlap } else { 0.0 }) / norm) as f32;
+        for (k, (i, w)) in area_row_weights(top + r, scale_y, full_h).enumerate() {
             let row = i - source_top;
             debug_assert!(row < src_rows);
             let vals = &src[row * len..(row + 1) * len];

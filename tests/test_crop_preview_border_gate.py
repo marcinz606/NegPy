@@ -120,7 +120,10 @@ class TestExportSizeOpensEachSizeAt100(unittest.TestCase):
 
         self.window = MainWindow
         self.stub = SimpleNamespace(
-            state=AppState(uploaded_files=[{"hash": "h1"}], last_metrics={}, gpu_enabled=False, config=WorkspaceConfig()),
+            # An export frame is painted only while the view is on (_paint_export_view).
+            state=AppState(
+                uploaded_files=[{"hash": "h1"}], last_metrics={}, gpu_enabled=False, config=WorkspaceConfig(), export_size_view=True
+            ),
             empty_state=MagicMock(),
             controller=MagicMock(display_transform_params=MagicMock(return_value=("sRGB", None, False))),
             canvas=MagicMock(),

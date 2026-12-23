@@ -106,7 +106,7 @@ def test_the_current_dropdown_row_takes_the_chip_and_lightens_on_hover(qapp):
         option = QStyleOptionViewItem()
         option.rect = QRect(0, 0, 200, 24)
         option.state = QStyle.StateFlag.State_Enabled | state
-        return _paint(200, 24, lambda p: delegate.paint(p, option, combo.model().index(1, 0))).pixelColor(3, 12).name()
+        return _paint(200, 24, lambda p: delegate.paint(p, option, combo.model().index(1, 0))).pixelColor(100, 12).name()
 
     assert fill(QStyle.StateFlag.State_None) == QColor(THEME.bg_checked).name()
     assert fill(QStyle.StateFlag.State_Selected) == QColor(THEME.bg_checked_hover).name()

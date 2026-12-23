@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 from dataclasses import replace
 
 import numpy as np
@@ -13,6 +14,26 @@ def _repo(tmp_path):
     repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
     repo.initialize()
     return repo
+
+
+def test_close_releases_a_connection_another_thread_opened(tmp_path):
+    repo = _repo(tmp_path)
+    errors: list[BaseException] = []
+
+    def save() -> None:
+        try:
+            repo.save_global_settings({"from_worker": 1})
+        except BaseException as error:  # noqa: BLE001
+            errors.append(error)
+
+    worker = threading.Thread(target=save)
+    worker.start()
+    worker.join(5)
+    assert errors == []
+
+    repo.close()
+    repo.save_global_settings({"after_close": 2})
+    assert repo.get_global_setting("after_close") == 2
 
 
 def test_save_global_settings_batch_round_trip(tmp_path):
@@ -289,3 +310,22 @@ def test_an_error_inside_a_connection_rolls_its_writes_back(tmp_path):
         pass
 
     assert repo.load_file_settings("h") is None
+
+
+def test_take_writes_reports_each_written_edit_and_changed_setting_once(tmp_path):
+    repo = _repo(tmp_path)
+    repo.take_edit_writes(), repo.take_setting_writes()
+
+    repo.save_file_settings("h1", WorkspaceConfig(), "/a.tif")
+    repo.rehome_file_settings("h1", "h2", "/a.tif")
+    repo.delete_file_settings("h3")
+    repo.save_global_settings({"same": 1, "moved": 1})
+    repo.take_setting_writes()
+    repo.save_global_settings({"same": 1, "moved": 2})
+
+    assert repo.take_edit_writes() == {"h1", "h2", "h3"}
+    assert repo.take_setting_writes() == {"moved"}
+    assert repo.take_edit_writes() == set() and repo.take_setting_writes() == set()
+
+    repo.clear_saved_edits()
+    assert repo.take_edit_writes() == {"*"}

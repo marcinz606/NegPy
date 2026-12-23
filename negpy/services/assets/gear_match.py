@@ -71,6 +71,13 @@ def _squash(text: str) -> str:
     return "".join(_TOKEN_RE.findall(text.lower()))
 
 
+def _in_run(token: str, squashed: str) -> bool:
+    """A digit at either end of the token must not continue into more digits: "phoenix2" is not in "phoenix200"."""
+    head = r"(?<!\d)" if token[0].isdigit() else ""
+    tail = r"(?!\d)" if token[-1].isdigit() else ""
+    return re.search(head + re.escape(token) + tail, squashed) is not None
+
+
 def _match_strength(folder_tokens: set, folder_squashed: str, name_parts: list) -> tuple[int, int]:
     """(score, specificity). Score 2 for a folder token that carries a digit (portra400, hp5) or the
     whole name as a run (penf); 1 for a shared word; 0 for none. Specificity counts the shared folder
@@ -81,7 +88,7 @@ def _match_strength(folder_tokens: set, folder_squashed: str, name_parts: list) 
     candidate_tokens = _tokens(name)
     candidate_squashed = _squash(name)
     shared = folder_tokens & candidate_tokens
-    runs = {t for t in folder_tokens if len(t) >= 3 and t in candidate_squashed}
+    runs = {t for t in folder_tokens if len(t) >= 3 and _in_run(t, candidate_squashed)}
     specificity = len(shared | runs)
     if any(any(c.isdigit() for c in t) for t in shared | runs):
         return (2, specificity)

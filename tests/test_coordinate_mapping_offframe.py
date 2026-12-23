@@ -137,21 +137,20 @@ def test_panoramic_distorted_grid_round_trips_between_rows() -> None:
 
 
 def test_bottom_right_retouch_tools_align_with_displayed_pixels() -> None:
-    """paint_to_score, apply_clone_strokes, and trace_scratch align at (w - 1, h - 1) without 1-px drift."""
+    """apply_heal_strokes, apply_clone_strokes, and trace_scratch align at (w - 1, h - 1) without 1-px drift."""
     from negpy.features.retouch.clone import apply_clone_strokes
-    from negpy.features.retouch.logic import lines_to_score, paint_to_score, trace_scratch
+    from negpy.features.retouch.heal import _prepare_stroke
+    from negpy.features.retouch.logic import lines_to_score, trace_scratch
 
     h, w = 64, 80
     grid = CoordinateMapping.create_uv_grid(h, w, 0, 0.0)
 
-    # 1. paint_to_score at bottom-right pixel (w - 1, h - 1).
-    nx_br, ny_br = (w - 0.5) / w, (h - 0.5) / h
-    rx_br, ry_br = CoordinateMapping.map_click_to_raw(nx_br, ny_br, grid)
-    plane = np.full((h, w, 3), 0.25, dtype=np.float32)
-    score, _ = paint_to_score(plane, [([[rx_br, ry_br]], 1.0)], [])
-    assert score is not None
-    assert np.unravel_index(int(np.argmin(score)), score.shape) == (h - 1, w - 1)
-    assert float(score[h - 1, w - 1]) < 0.2
+    # 1. A heal stroke at bottom-right pixel (w - 1, h - 1).
+    rx_br, ry_br = CoordinateMapping.map_click_to_raw((w - 0.5) / w, (h - 0.5) / h, grid)
+    prepared = _prepare_stroke([[rx_br, ry_br]], 1.0, w, h)
+    assert prepared is not None
+    (x0, y0, _, _), path, _ = prepared
+    assert (x0 + path[0][0], y0 + path[0][1]) == (w - 1, h - 1)
 
     # 2. apply_clone_strokes copying a bright pixel from (2, 3) to (w - 2, h - 2).
     nx_src, ny_src = 2.5 / w, 3.5 / h

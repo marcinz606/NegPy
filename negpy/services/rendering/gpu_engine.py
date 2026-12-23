@@ -2851,7 +2851,8 @@ class GPUEngine:
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """High-level processing entry point with automatic tiling."""
         self._init_resources()
-        self.evict_stale_textures()
+        # A tiled preview follows frames the canvas may still sample.
+        self.evict_stale_textures(destroy=not memory_bounded)
         if self.requires_tiling(img, settings, render_size_ref):
             return self._process_tiled(
                 img,
@@ -2903,6 +2904,9 @@ class GPUEngine:
         transient_tiles = memory_bounded or APP_CONFIG.low_vram_export_tiling
 
         if transient_tiles:
+            # The canvas can still sample the last preview's output: it is freed with its last reference.
+            for key in [k for k in self._tex_cache if k[3].startswith("output_encoded")]:
+                del self._tex_cache[key]
             self._release_texture_pool()
 
         # Tiles apply geometry on the CPU (shader uniform zeroed), so distortion too.
@@ -3056,7 +3060,7 @@ class GPUEngine:
             )
 
         if bounds_override:
-            global_bounds = global_anchor_bounds = bounds_override
+            global_bounds = global_base_bounds = global_anchor_bounds = bounds_override
         else:
             global_bounds, global_base_bounds = resolve_bounds_detailed(settings.process, _analyze_global_bounds)
             global_anchor_bounds = luma_source_bounds(settings.process, global_base_bounds)
@@ -3101,6 +3105,30 @@ class GPUEngine:
             global_shadow_point = measure_shadow_point_from_log(_meter_grid(), meter_bounds, None, 0.0)
             global_highlight_point = measure_highlight_point_from_log(_meter_grid(), meter_bounds, None, 0.0)
 
+        # The readings the tiles print with replace the reference pass's own, which meters another
+        # downsample: the bounds reported here are saved and print the frame's next render.
+        wp3, bp3 = per_channel_point_offsets(settings.process)
+        trimmed_bounds = LogNegativeBounds(
+            tuple(global_bounds.floors[ch] + wp3[ch] for ch in range(3)), tuple(global_bounds.ceils[ch] + bp3[ch] for ch in range(3))
+        )
+        metrics_ref.update(
+            log_bounds=global_bounds,
+            log_bounds_base=global_base_bounds,
+            norm_density_range=luminance_density_range(global_bounds),
+            textural_range=global_textural_range,
+            shadow_point=global_shadow_point,
+            highlight_point=global_highlight_point,
+            neutral_axis_refs=global_neutral_axis,
+        )
+        if not transfer:  # a slide prints through the fixed window
+            metrics_ref["final_bounds"] = trimmed_bounds
+        if global_metered_anchor is not None:
+            metrics_ref["metered_anchor"] = global_metered_anchor
+        base_log = source_base_log if film_base is None else film_base
+        # Not worth a meter grid of its own: with none built, the reference pass read the same set bounds.
+        if metrics_ref.get("density_above_base") is not None and base_log is not NOT_READ and prefiltered_cache is not None:
+            metrics_ref["density_above_base"] = density_above_base(base_log, global_bounds, prefiltered_cache, unmix_m)
+
         global_mask = None
         if settings.exposure.contrast_mask_strength > 0.0 and render_path(settings.process) is RenderPath.PRINT:
             global_mask = (
@@ -3114,21 +3142,18 @@ class GPUEngine:
                 ),
                 (x1, y1, crop_w, crop_h),
             )
+            metrics_ref["contrast_mask_centre"] = global_mask[1]
             # One plane serves every tile; the first upload wins.
             self._mask_tex_key = None
         global_diffusion = None
         if settings.exposure.diffusion > 0.0 and render_path(settings.process) is RenderPath.PRINT:
-            wp3, bp3 = per_channel_point_offsets(settings.process)
-            trimmed = LogNegativeBounds(
-                tuple(global_bounds.floors[ch] + wp3[ch] for ch in range(3)), tuple(global_bounds.ceils[ch] + bp3[ch] for ch in range(3))
-            )
             grid = diffusion_grid(
                 img,
                 unmix_m,
                 roi_norm=normalized_roi(roi, (h_rot, w_rot)),
                 **geometry_kwargs(settings.geometry, k1_eff),
             )
-            plane = diffusion_plane(grid, trimmed, plane_weights(settings.process, settings.exposure))
+            plane = diffusion_plane(grid, trimmed_bounds, plane_weights(settings.process, settings.exposure))
             global_diffusion = None if plane is None else (plane, (x1, y1, crop_w, crop_h))
             self._mask_tex_key = None
 

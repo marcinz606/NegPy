@@ -8,11 +8,16 @@ import qtawesome as qta
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
 from PyQt6.QtGui import QColor, QIcon, QIconEngine, QImage, QLinearGradient, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialogButtonBox,
     QHBoxLayout,
+    QKeySequenceEdit,
     QLabel,
+    QLineEdit,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSizePolicy,
@@ -20,6 +25,7 @@ from PyQt6.QtWidgets import (
     QStyle,
     QStyleOptionButton,
     QStylePainter,
+    QTextEdit,
     QWidget,
 )
 
@@ -427,6 +433,30 @@ def header_button(icon: QIcon, tooltip: str) -> QPushButton:
     return btn
 
 
+STEP_ARROW_WIDTH = 14
+
+
+def step_arrow(up: bool, tooltip: str) -> QPushButton:
+    """Half of a slider's step pair: a flat chevron, half a row tall, that repeats while held.
+    It takes no focus, so the value field keeps its own."""
+    btn = QPushButton()
+    btn.setIcon(
+        qta.icon(
+            "fa5s.chevron-up" if up else "fa5s.chevron-down",
+            color=THEME.text_hint,
+            color_active=THEME.text_primary,
+            color_disabled=THEME.text_muted,
+        )
+    )
+    btn.setFixedSize(STEP_ARROW_WIDTH, HEADER_BUTTON_SIZE // 2 - 2)
+    btn.setIconSize(QSize(8, 8))
+    btn.setObjectName("collapsible_reset_btn")
+    btn.setAutoRepeat(True)
+    btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    btn.setToolTip(wrap_tooltip(tooltip))
+    return btn
+
+
 def wrap_tooltip(text: str, footer: str = "") -> str:
     """Plain-text tooltips never word-wrap in Qt; rich text does. Wrap in <qt> so
     long tooltips break into lines instead of spanning the screen. Text that
@@ -724,7 +754,6 @@ def slider_value_qss(color: str = THEME.text_primary) -> str:
     return (
         f"QDoubleSpinBox {{font-size: {THEME.font_size_base}px; color: {color}; background: transparent;"
         " border: none; border-bottom: 1px solid transparent; padding: 0px;}"
-        f"QDoubleSpinBox:hover {{border-bottom: 1px solid {THEME.border_hover};}}"
         f"QDoubleSpinBox:focus {{border-bottom: 1px solid {THEME.border_focus};}}"
         f"QDoubleSpinBox:disabled {{color: {THEME.text_muted};}}"
     )
@@ -733,3 +762,10 @@ def slider_value_qss(color: str = THEME.text_primary) -> str:
 def slider_handle_qss(color: str) -> str:
     """Recolors the handle only; geometry cascades from the app-wide QSlider style."""
     return f"QSlider::handle:horizontal {{background: {color};}}"
+
+
+def is_text_input_focused() -> bool:
+    fw = QApplication.focusWidget()
+    return isinstance(fw, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QKeySequenceEdit)) or (
+        isinstance(fw, QComboBox) and fw.isEditable()
+    )
