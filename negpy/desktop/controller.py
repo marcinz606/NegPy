@@ -65,6 +65,7 @@ from negpy.desktop.workers.render import (
     PreviewLoadTask,
     PreviewLoadState,
     _task_decode_sig,
+    peek_preview_task,
     PreviewLoadWorker,
     RenderTask,
     RenderWorker,
@@ -3782,43 +3783,7 @@ class AppController(QObject):
         )
 
     def _is_neighbor_task_warm(self, task: PreviewLoadTask) -> bool:
-        from negpy.features.rgbscan.models import is_rgb_triplet
-
-        svc = getattr(self, "preview_service", None)
-        if svc is None:
-            return False
-        full_kw = {"full_resolution": True} if task.full_resolution else {}
-        if is_rgb_triplet(task.rgbscan):
-            peek = getattr(svc, "peek_linear_preview_rgb", None)
-            if not callable(peek):
-                return False
-            hit = peek(
-                task.rgbscan,
-                task.workspace_color_space,
-                use_camera_wb=task.use_camera_wb,
-                file_hash=task.file_hash,
-                demosaic=task.demosaic,
-                **full_kw,
-            )
-            return isinstance(hit, tuple) and len(hit) == 3
-        peek = getattr(svc, "peek_linear_preview", None)
-        if not callable(peek):
-            return False
-        hit = peek(
-            task.file_path,
-            task.workspace_color_space,
-            use_camera_wb=task.use_camera_wb,
-            file_hash=task.file_hash,
-            half_slice=task.half_slice,
-            demosaic=task.demosaic,
-            positive_decode=task.positive_decode,
-            highlight_mode=task.highlight_mode,
-            bake_camera_wb=task.bake_camera_wb,
-            lens_corrections=task.lens_corrections,
-            lens_flatfield=task.lens_flatfield,
-            **full_kw,
-        )
-        return isinstance(hit, tuple) and len(hit) == 3
+        return peek_preview_task(self.preview_service, task) is not None
 
     def _start_next_neighbor_prefetch(self) -> None:
         if self._foreground_work_active():
@@ -3986,12 +3951,15 @@ class AppController(QObject):
         elif self.state.active_tool == ToolMode.DMAX_PICK:
             self._handle_bounds_pick(nx, ny, "manual_dmax")
 
+    def _refuse_flat_scan(self) -> None:
+        self.set_status(tr("Flat Scan is on. This tool changes only the print."), 4000, "warning")
+
     def set_active_tool(self, mode: ToolMode) -> None:
         if mode != ToolMode.NONE and self._diptych_blocks_canvas():
             self.tool_sync_requested.emit()
             return
         if mode in PRINT_ONLY_TOOLS and self.state.flat_peek:
-            self.set_status(tr("Flat Scan is on. This tool changes only the print."), 4000, "warning")
+            self._refuse_flat_scan()
             self.tool_sync_requested.emit()
             return
         if mode == ToolMode.CROP_MANUAL and self.state.active_tool != mode and self.refuse_crop_edit():
@@ -4554,7 +4522,7 @@ class AppController(QObject):
             self._clear_test_strip()
             return
         if self.state.flat_peek:
-            self.set_status(tr("Flat Scan is on. This tool changes only the print."), 4000, "warning")
+            self._refuse_flat_scan()
             self.test_strip_changed.emit(False)
             return
         if self.state.preview_raw is None:
@@ -4814,7 +4782,7 @@ class AppController(QObject):
         if self.state.preview_raw is None:
             return
         if self.state.flat_peek:
-            self.set_status(tr("Flat Scan is on. This tool changes only the print."), 4000, "warning")
+            self._refuse_flat_scan()
             self.pick_better_changed.emit(False)
             return
         self.exit_compare()

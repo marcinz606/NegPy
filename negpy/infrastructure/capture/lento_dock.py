@@ -249,10 +249,7 @@ class LentoDock:
             self.off()
             return
         self._enter_continuous()
-        if self._white_mode:
-            self._command("IDLE AUTO", r"^(IDLE=|ERR)")
-            self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
-            self._white_mode = False
+        self._leave_white_mode()
         self._command(f"CONTRGB {duties[0]} {duties[1]} {duties[2]}", r"^(OK|CONTRGB|ERR)")
         if not self._light_on:
             self._command("CONTHOLD 1", r"^(OK|CONTHOLD|ERR)")
@@ -266,17 +263,12 @@ class LentoDock:
         duties = [to_duty(v) for v in (r, g, b)]
         if not (self._continuous and self._light_on):
             self._enter_continuous()
-            if self._white_mode:
-                self._command("IDLE AUTO", r"^(IDLE=|ERR)")
-                self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
-                self._white_mode = False
+            self._leave_white_mode()
             self._command("CONTHOLD 1", r"^(OK|CONTHOLD|ERR)")
             self._last_hold = time.monotonic()
             self._light_on = True  # the keep-alive refreshes the hold from here on
-        elif self._white_mode:
-            self._command("IDLE AUTO", r"^(IDLE=|ERR)")
-            self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
-            self._white_mode = False
+        else:
+            self._leave_white_mode()
         self._timed_light_at = time.monotonic()
         self._send(f"CONTRGB {duties[0]} {duties[1]} {duties[2]}")
 
@@ -414,6 +406,12 @@ class LentoDock:
         self._continuous = True
         self._set_buttons_to_jog()
         self._keep_awake()
+
+    def _leave_white_mode(self) -> None:
+        if self._white_mode:
+            self._command("IDLE AUTO", r"^(IDLE=|ERR)")
+            self._command("EXPMODE CONT", r"^(EXPMODE=|ERR)")
+            self._white_mode = False
 
     def _keep_awake(self) -> None:
         """The dock sleeps after 90 s without work, and a sleeping dock answers nothing. NegPy turns

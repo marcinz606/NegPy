@@ -1844,10 +1844,11 @@ def test_resolved_autocrop_and_meter_keys_advance_across_quarter_turns_and_flips
     from negpy.domain.models import WorkspaceConfig
     from negpy.features.geometry.logic import (
         autocrop_detection_key,
-        flip_meter_rect_and_key,
         meter_detection_key,
+        mirror_normalized_rect,
+        move_meter_rect_and_key,
         rotate_geometry_and_analysis,
-        rotate_meter_rect_and_key,
+        rotate_normalized_rect,
         toggle_flip,
     )
     from negpy.services.rendering.image_processor import _resolve_armed_autocrop, _resolve_meter_rect
@@ -1885,14 +1886,18 @@ def test_resolved_autocrop_and_meter_keys_advance_across_quarter_turns_and_flips
         local_ceils=(-0.5, -0.5, -0.5),
     )
     turned_uncropped, _ = rotate_geometry_and_analysis(uncropped, None, -1)
-    m_rect1, m_key1 = rotate_meter_rect_and_key(proc0.meter_rect, proc0.meter_key, uncropped, turned_uncropped, -1)
+    m_rect1, m_key1 = move_meter_rect_and_key(
+        proc0.meter_rect, proc0.meter_key, uncropped, turned_uncropped, lambda r: rotate_normalized_rect(r, -1)
+    )
     cfg_m = replace(WorkspaceConfig(), geometry=turned_uncropped, process=replace(proc0, meter_rect=m_rect1, meter_key=m_key1))
     resolved_m, box = _resolve_meter_rect(img, cfg_m)
     assert box is None and resolved_m is cfg_m
     assert resolved_m.process.is_local_initialized
 
     mirrored_uncropped = toggle_flip(uncropped, True)
-    m_rect_f, m_key_f = flip_meter_rect_and_key(proc0.meter_rect, proc0.meter_key, uncropped, mirrored_uncropped, True)
+    m_rect_f, m_key_f = move_meter_rect_and_key(
+        proc0.meter_rect, proc0.meter_key, uncropped, mirrored_uncropped, lambda r: mirror_normalized_rect(r, True)
+    )
     cfg_mf = replace(WorkspaceConfig(), geometry=mirrored_uncropped, process=replace(proc0, meter_rect=m_rect_f, meter_key=m_key_f))
     resolved_mf, box_f = _resolve_meter_rect(img, cfg_mf)
     assert box_f is None and resolved_mf is cfg_mf

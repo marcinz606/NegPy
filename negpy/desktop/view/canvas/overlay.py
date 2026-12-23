@@ -766,9 +766,7 @@ class CanvasOverlay(QWidget):
         self.pan_x = px
         self.pan_y = py
         self._recalc_view_rect()
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def show_analysis_buffer(self, ratio: float) -> None:
         self._buffer_overlay_ratio = max(0.0, min(ratio, 0.3))
@@ -863,9 +861,7 @@ class CanvasOverlay(QWidget):
             self._keystone_draw_p2 = None
         if mode != ToolMode.ZONE_PLACE:
             self._pin_drag_index = None
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def clear_keystone_lines(self) -> None:
         self._keystone_lines.clear()
@@ -992,36 +988,26 @@ class CanvasOverlay(QWidget):
             self._analysis_rect_norm = self.state.config.process.analysis_rect
 
         self._recalc_view_rect()
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def refresh_compare(self) -> None:
         """Repaint the split after the stashed baseline frame changed (or went away)."""
         self._compare_qimage_cache = None
         self._split_dragging = False
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def on_compare_hold_changed(self) -> None:
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def on_config_updated(self) -> None:
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def on_file_changed(self) -> None:
         self._scratch_pts = []
         self._heal_drag_pts = []
         self._exclude_drag_pts = []
         self._clear_line_hover()
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def drop_gpu_texture(self) -> None:
         """Forget the displayed texture before the engine frees its pool."""
@@ -1168,9 +1154,7 @@ class CanvasOverlay(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._recalc_view_rect()
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def _view_rect_for_size(self, img_w: int, img_h: int) -> QRectF:
         w, h = self.width(), self.height()
@@ -2514,9 +2498,7 @@ class CanvasOverlay(QWidget):
             self.setFocus()
         else:
             self._strip_cache = None
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def _strip_qimage(self) -> Optional[QImage]:
         """The mosaic, the paper grid or the paper shown full frame, under the canvas's own display
@@ -3795,9 +3777,7 @@ class CanvasOverlay(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if self._record_event_pos(event.position()):
-            self._sync_tool_cursor()
-            self._sync_heal_hover()
-            self.update()
+            self.sync_retouch_hover()
         # While the strip is up the canvas is a picker: a click keeps a patch, and no tool or
         # pan gets the event.
         if event.button() == Qt.MouseButton.LeftButton and self.state.test_strip:
@@ -4353,9 +4333,7 @@ class CanvasOverlay(QWidget):
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if self._record_event_pos(event.position()):
-            self._sync_tool_cursor()
-            self._sync_heal_hover()
-            self.update()
+            self.sync_retouch_hover()
         if self._pan_owned():
             event.accept()
             return
@@ -4579,6 +4557,7 @@ class CanvasOverlay(QWidget):
         return False
 
     def sync_retouch_hover(self) -> None:
+        """Bring the tool cursor and the hovered repair up to date, and repaint."""
         self._sync_tool_cursor()
         self._sync_heal_hover()
         self.update()
@@ -4591,9 +4570,7 @@ class CanvasOverlay(QWidget):
                 self._record_event_pos(QPointF(self.mapFromGlobal(global_pos)))
             else:
                 self._mouse_pos = self._parked_mouse_pos()
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
 
     def delete_hovered_heal(self) -> bool:
         """Delete the placed repair under the pointer while a retouch tool is active."""
@@ -4709,9 +4686,7 @@ class CanvasOverlay(QWidget):
                     # The press never moved and a click is not set to exclude, so it was the
                     # right-click it looked like, and the menu contextMenuEvent held back is owed.
                     self.parent().show_canvas_menu(event.position(), event.globalPosition().toPoint())
-            self._sync_tool_cursor()
-            self._sync_heal_hover()
-            self.update()
+            self.sync_retouch_hover()
             event.accept()
             return
 
@@ -4735,9 +4710,7 @@ class CanvasOverlay(QWidget):
         if self.parent() is not None and getattr(self.parent(), "_is_panning", False):
             self.parent()._is_panning = False
             self.parent().reset_tool_cursor()
-            self._sync_tool_cursor()
-            self._sync_heal_hover()
-            self.update()
+            self.sync_retouch_hover()
             event.accept()
             return
 
@@ -4761,9 +4734,7 @@ class CanvasOverlay(QWidget):
                 elif len(vertices) > 1:
                     # Drag: the painted path becomes one multi-point heal stroke.
                     self.scratch_completed.emit(vertices)
-            self._sync_tool_cursor()
-            self._sync_heal_hover()
-            self.update()
+            self.sync_retouch_hover()
             event.accept()
             return
 
@@ -4887,9 +4858,7 @@ class CanvasOverlay(QWidget):
 
     def enterEvent(self, event) -> None:
         self._record_event_pos(event.position())
-        self._sync_tool_cursor()
-        self._sync_heal_hover()
-        self.update()
+        self.sync_retouch_hover()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:

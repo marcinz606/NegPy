@@ -2,7 +2,7 @@ from negpy.kernel.system.i18n import tr
 import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import negpy_core
 import numpy as np
@@ -1217,34 +1217,19 @@ def toggle_flip(geo: GeometryConfig, horizontal: bool) -> GeometryConfig:
     return new_geo
 
 
-def rotate_meter_rect_and_key(
+def move_meter_rect_and_key(
     meter_rect: Optional[Tuple[float, float, float, float]],
     meter_key: str,
     old_geo: GeometryConfig,
     new_geo: GeometryConfig,
-    direction: int,
+    move: Callable[[Tuple[float, float, float, float]], Tuple[float, float, float, float]],
 ) -> Tuple[Optional[Tuple[float, float, float, float]], str]:
-    """Advance a resolved meter box across a visual quarter-turn without re-detecting."""
+    """Carries a resolved meter box across a quarter-turn or a mirror (*move*) without re-detecting."""
     prefix = f"{autocrop_detection_key(old_geo)}|"
     if not meter_key.startswith(prefix):
         return meter_rect, meter_key
-    turned_rect = rotate_normalized_rect(meter_rect, direction) if meter_rect is not None else None
-    return turned_rect, f"{autocrop_detection_key(new_geo)}|{meter_key[len(prefix) :]}"
-
-
-def flip_meter_rect_and_key(
-    meter_rect: Optional[Tuple[float, float, float, float]],
-    meter_key: str,
-    old_geo: GeometryConfig,
-    new_geo: GeometryConfig,
-    horizontal: bool,
-) -> Tuple[Optional[Tuple[float, float, float, float]], str]:
-    """Advance a resolved meter box across a mirror without re-detecting."""
-    prefix = f"{autocrop_detection_key(old_geo)}|"
-    if not meter_key.startswith(prefix):
-        return meter_rect, meter_key
-    mirrored_rect = mirror_normalized_rect(meter_rect, horizontal) if meter_rect is not None else None
-    return mirrored_rect, f"{autocrop_detection_key(new_geo)}|{meter_key[len(prefix) :]}"
+    moved = move(meter_rect) if meter_rect is not None else None
+    return moved, f"{autocrop_detection_key(new_geo)}|{meter_key[len(prefix) :]}"
 
 
 def flip_geometry_and_analysis(

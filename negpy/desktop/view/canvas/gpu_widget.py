@@ -454,8 +454,8 @@ class GPUCanvasWidget(QWidget):
 
         // Minification path. Bicubic reads a 4x4 window of a much denser grid, so it
         // is no more correct than bilinear there and costs four times the taps.
-        fn sampleBilinearAfter(uv: vec2<f32>) -> vec4<f32> {
-            let dims = textureDimensions(tex);
+        fn sampleBilinear(src: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+            let dims = textureDimensions(src);
             let fdims = vec2<f32>(f32(dims.x), f32(dims.y));
             let pixel = uv * fdims - 0.5;
             let ipos = floor(pixel);
@@ -467,14 +467,14 @@ class GPUCanvasWidget(QWidget):
                     let coord = clamp(vec2<i32>(ipos + vec2<f32>(f32(x), f32(y))), vec2<i32>(0), vec2<i32>(dims) - 1);
                     let wx = select(1.0 - fpos.x, fpos.x, x == 1);
                     let wy = select(1.0 - fpos.y, fpos.y, y == 1);
-                    col += textureLoad(tex, coord, 0) * (wx * wy);
+                    col += textureLoad(src, coord, 0) * (wx * wy);
                 }
             }
             return col;
         }
 
-        fn sampleBicubicAfter(uv: vec2<f32>) -> vec4<f32> {
-            let dims = textureDimensions(tex);
+        fn sampleBicubic(src: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+            let dims = textureDimensions(src);
             let fdims = vec2<f32>(f32(dims.x), f32(dims.y));
             let pixel = uv * fdims - 0.5;
             let ipos = floor(pixel);
@@ -486,45 +486,7 @@ class GPUCanvasWidget(QWidget):
                     let offset = vec2<f32>(f32(x), f32(y));
                     let c = clamp(vec2<i32>(ipos + offset), vec2<i32>(0), vec2<i32>(dims) - 1);
                     let weight = cubic(f32(x) - fpos.x) * cubic(f32(y) - fpos.y);
-                    col += textureLoad(tex, c, 0) * weight;
-                }
-            }
-            return col;
-        }
-
-        fn sampleBilinearBefore(uv: vec2<f32>) -> vec4<f32> {
-            let dims = textureDimensions(before_tex);
-            let fdims = vec2<f32>(f32(dims.x), f32(dims.y));
-            let pixel = uv * fdims - 0.5;
-            let ipos = floor(pixel);
-            let fpos = fract(pixel);
-
-            var col = vec4<f32>(0.0);
-            for (var y = 0; y <= 1; y++) {
-                for (var x = 0; x <= 1; x++) {
-                    let coord = clamp(vec2<i32>(ipos + vec2<f32>(f32(x), f32(y))), vec2<i32>(0), vec2<i32>(dims) - 1);
-                    let wx = select(1.0 - fpos.x, fpos.x, x == 1);
-                    let wy = select(1.0 - fpos.y, fpos.y, y == 1);
-                    col += textureLoad(before_tex, coord, 0) * (wx * wy);
-                }
-            }
-            return col;
-        }
-
-        fn sampleBicubicBefore(uv: vec2<f32>) -> vec4<f32> {
-            let dims = textureDimensions(before_tex);
-            let fdims = vec2<f32>(f32(dims.x), f32(dims.y));
-            let pixel = uv * fdims - 0.5;
-            let ipos = floor(pixel);
-            let fpos = fract(pixel);
-
-            var col = vec4<f32>(0.0);
-            for (var y = -1; y <= 2; y++) {
-                for (var x = -1; x <= 2; x++) {
-                    let offset = vec2<f32>(f32(x), f32(y));
-                    let c = clamp(vec2<i32>(ipos + offset), vec2<i32>(0), vec2<i32>(dims) - 1);
-                    let weight = cubic(f32(x) - fpos.x) * cubic(f32(y) - fpos.y);
-                    col += textureLoad(before_tex, c, 0) * weight;
+                    col += textureLoad(src, c, 0) * weight;
                 }
             }
             return col;
@@ -561,15 +523,15 @@ class GPUCanvasWidget(QWidget):
             var col: vec4<f32>;
             if (use_before) {
                 if (params.filt.w >= 1.0) {
-                    col = sampleBicubicBefore(b_uv);
+                    col = sampleBicubic(before_tex, b_uv);
                 } else {
-                    col = sampleBilinearBefore(b_uv);
+                    col = sampleBilinear(before_tex, b_uv);
                 }
             } else {
                 if (params.filt.x >= 1.0) {
-                    col = sampleBicubicAfter(in.uv);
+                    col = sampleBicubic(tex, in.uv);
                 } else {
-                    col = sampleBilinearAfter(in.uv);
+                    col = sampleBilinear(tex, in.uv);
                 }
             }
             let n = params.transform.w;
