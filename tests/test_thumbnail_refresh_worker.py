@@ -26,7 +26,7 @@ def _one_worker(monkeypatch):
 
 def _two_workers(monkeypatch, room: bool = True) -> None:
     monkeypatch.setattr(render_workers, "_THUMBNAIL_WORKERS", 2)
-    monkeypatch.setattr(render_workers, "_room_for_another_frame", lambda _frame: room)
+    monkeypatch.setattr(render_workers, "_room_for_another_frame", lambda _frame, _in_flight=0: room)
 
 
 def _meta(tag: str) -> dict:
@@ -71,6 +71,7 @@ class _PreviewService:
         full_resolution,
         file_hash,
         demosaic="Auto",  # noqa: ARG002 (accepted, not asserted on)
+        parallel_channels=True,
     ):
         self.rgb_calls.append({"red_path": red_path, "file_hash": file_hash})
         raw = np.full((4, 6, 3), 0.25, dtype=np.float32)

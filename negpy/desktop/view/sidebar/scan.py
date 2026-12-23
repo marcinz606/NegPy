@@ -1,5 +1,6 @@
 from negpy.kernel.system.i18n import tr
 import os
+import time
 from enum import StrEnum
 
 import qtawesome as qta
@@ -145,6 +146,75 @@ def _valid_capture_mode(desired: ScanCaptureMode, *, has_me: bool, has_stack: bo
 
 _SAMPLE_COUNTS = (1, 2, 4, 8, 16)
 
+_QUALITY_PRESETS: tuple[tuple[str, str, str, float, tuple[ScanCaptureMode, int, int, bool]], ...] = (
+    (
+        "fast",
+        tr("Fast"),
+        tr("One normal exposure. Standard noise, with the shortest scan time."),
+        1.0,
+        (ScanCaptureMode.SINGLE_PASS, 1, 1, False),
+    ),
+    (
+        "quick",
+        tr("Quick low noise"),
+        tr("Averaging repeated line reads reduces shadow noise without changing sharpness."),
+        2.0,
+        (ScanCaptureMode.SINGLE_PASS, 1, 2, False),
+    ),
+    (
+        "clean",
+        tr("Clean"),
+        tr("Auto-exposure meters the film and uses a longer exposure where possible."),
+        4.5,
+        (ScanCaptureMode.SINGLE_PASS, 1, 1, True),
+    ),
+    (
+        "low_noise",
+        tr("Low noise"),
+        tr("Combines auto-exposure with repeated line reads to reduce shadow noise."),
+        7.0,
+        (ScanCaptureMode.SINGLE_PASS, 1, 2, True),
+    ),
+    (
+        "max",
+        tr("Max quality"),
+        tr("Combines auto-exposure, repeated line reads, and two stacked scans."),
+        13.0,
+        (ScanCaptureMode.MULTI_PASS, 2, 2, True),
+    ),
+    (
+        "dense",
+        tr("Dense film"),
+        tr("Combines short and long exposures to retain detail in dense areas."),
+        8.0,
+        (ScanCaptureMode.ADAPTIVE_ME, 1, 2, False),
+    ),
+    (
+        "dense_max",
+        tr("Dense film max"),
+        tr("Combines short and long exposures, repeated line reads, and two stacked scans."),
+        16.0,
+        (ScanCaptureMode.ADAPTIVE_MULTI_PASS, 2, 2, False),
+    ),
+)
+_QUALITY_SNR = {
+    "fast": tr("×1"),
+    "quick": tr("about ×2"),
+    "clean": tr("about ×2-3"),
+    "low_noise": tr("about ×4-6"),
+    "max": tr("about ×5-8"),
+    "dense": tr("about ×3 in dark areas"),
+    "dense_max": tr("about ×4 in dark areas"),
+}
+_QUALITY_CUSTOM = "custom"
+_REFERENCE_DPI = 3600
+
+
+def quality_minutes(base_minutes: float, dpi: int) -> str:
+    """Scale a profile's estimated time by resolution."""
+    minutes = base_minutes * max(int(dpi), 1) / _REFERENCE_DPI
+    return tr("under 1 min") if minutes < 1 else tr("about {minutes} min", minutes=round(minutes))
+
 
 def _reaches_a_strip(caps: ScannerCapabilities) -> bool:
     """Whether a device holds several frames: a feeder with a capacity, or a measured strip."""
@@ -175,8 +245,10 @@ class ScanSidebar(QWidget):
     """Scanner control panel — replaces the originally planned modal ScanDialog."""
 
     _INDETERMINATE_SCAN_PHASES = frozenset({tr("Preparing long exposure"), tr("Merging exposures")})
-    # How often the panel asks whether film is loaded. A unit that ejects without a command needs it.
-    _MEDIA_POLL_MS = 1500
+    # How often the panel asks whether film is loaded or the scanner button is held.
+    _POLL_MS = 1500
+    # One press starts one scan; a held button must not repeat it while this window runs.
+    _BUTTON_REARM_S = 2.5
 
     cards_changed = pyqtSignal()
 
@@ -190,11 +262,16 @@ class ScanSidebar(QWidget):
         self._devices_loaded = False
         self._media_loaded: bool | None = None  # the last poll for the selected device, None if unknown
         self._media_poll_pending = False
+        self._button_poll_pending = False
+        self._button_blocked_until = 0.0
         self._caps_autofocus = False
         self._caps_auto_exposure = False
         self._caps_clean = False
         self._caps_superfine = False
+        self._caps_grain_dissolver = False
         self._caps_max_samples = 1
+        self._caps_quality_presets = False
+        self._caps_button_scan = False
         self._caps_film_formats: tuple[str, ...] = ()
         self._caps_film_types: tuple[str, ...] = ()
         self._device_ir = False
@@ -296,6 +373,11 @@ class ScanSidebar(QWidget):
         self.debug_log_widget = self._row_widget(field_row(tr("Debug log"), self.debug_log_btn, self.debug_log_folder_btn))
         device.addWidget(self.debug_log_widget)
 
+        # The scanner's own front-panel button starts a scan, for units whose backend can poll it.
+        self.button_btn = tool_toggle("fa5s.hand-pointer", tr("Scan Button"), tr("Start a scan when the scanner's own button is pressed"))
+        self.button_btn.setVisible(False)
+        device.addWidget(self.button_btn)
+
         # The crop label shows only when there is a crop. This crop is the Prescan crop.
         self.crop_label = hint_label("")
         self.crop_label.setVisible(False)
@@ -358,6 +440,18 @@ class ScanSidebar(QWidget):
         self.samples_widget = self._row_widget(field_row(tr("Samples"), self.samples_btn))
         quality.addWidget(self.samples_widget)
 
+        self.quality_btn = StepCombo.of(
+            [label for _key, label, _description, _minutes, _state in _QUALITY_PRESETS] + [tr("Custom")],
+            tr("Choose a scan profile that sets scan mode, passes, samples, and auto-exposure."),
+            [key for key, *_rest in _QUALITY_PRESETS] + [_QUALITY_CUSTOM],
+        )
+        self.quality_widget = self._row_widget(field_row(tr("Quality profile"), self.quality_btn))
+        self.quality_hint = hint_label("")
+        self.quality_hint.setVisible(False)
+        quality.addWidget(self.quality_widget)
+        quality.addWidget(self.quality_hint)
+        self.quality_widget.setVisible(False)
+
         self.ir_btn = tool_toggle("mdi6.heat-wave", tr("IR"), tr("Scan a separate infrared channel for dust detection"))
         # IR and ICE read the same pass, and ICE bakes its repair into the file, so a raw IR
         # plane beside it would only have cleaned pixels to detect dust in: one choice of three.
@@ -377,7 +471,12 @@ class ScanSidebar(QWidget):
         self.autofocus_btn = tool_toggle("fa5s.bullseye", tr("Autofocus"), tr("Autofocus before scanning (film is rarely perfectly flat)"))
         self.autofocus_btn.setChecked(True)
         self.ae_btn = tool_toggle("fa5s.sun", tr("Auto-exposure"), tr("Meter exposure in hardware before the scan"))
-        for row_btns in ((self.ir_btn, self.superfine_btn), (self.autofocus_btn, self.ae_btn)):
+        self.grain_dissolver_btn = tool_toggle(
+            "fa5s.braille",
+            tr("Grain Dissolver"),
+            tr("Move the scanner's diffuser into the light: softer grain and an even light, slower. Previews scan without it."),
+        )
+        for row_btns in ((self.ir_btn, self.superfine_btn), (self.autofocus_btn, self.ae_btn, self.grain_dissolver_btn)):
             row = QHBoxLayout()
             for btn in row_btns:
                 btn.setVisible(False)
@@ -449,7 +548,7 @@ class ScanSidebar(QWidget):
         framing.addWidget(self.exposure_lock_status)
         self._set_exposure_lock_visible(False)
 
-        # Prescan + crop (Plustek SE): low-DPI full window → interactive crop → scan_window.
+        # Prescan + crop (Plustek): low-DPI full window → interactive crop → scan_window.
         self.prescan_btn = labeled_action("fa5s.eye", tr("Prescan…"), tr("Scan a low-DPI preview and set the crop for the next scan"))
         self.prescan_clear_btn = labeled_action("fa5s.times", tr("Clear"), tr("Scan the full window instead of a crop"))
         self.prescan_widget = self._row_widget(field_row(tr("Crop"), self.prescan_btn, self.prescan_clear_btn))
@@ -516,7 +615,10 @@ class ScanSidebar(QWidget):
         self.ae_btn.toggled.connect(lambda: self._on_ae_toggled())
         self.dust_btn.currentChanged.connect(lambda _i: self._on_ir_toggled(self.dust_btn.currentData() == "ir"))
         self.superfine_btn.toggled.connect(lambda: self._update_settings_from_ui())
+        self.grain_dissolver_btn.toggled.connect(lambda: self._update_settings_from_ui())
+        self.button_btn.toggled.connect(lambda: self._update_settings_from_ui())
         self.samples_btn.currentIndexChanged.connect(lambda: self._update_settings_from_ui())
+        self.quality_btn.currentIndexChanged.connect(self._on_quality_preset_chosen)
         self.format_combo.currentIndexChanged.connect(lambda: self._update_settings_from_ui())
         self.film_type_btn.currentIndexChanged.connect(lambda: self._on_film_type_changed())
         self.exposure_slider.valueChanged.connect(lambda _v: self._update_settings_from_ui())
@@ -543,10 +645,12 @@ class ScanSidebar(QWidget):
         self.controller.scan_eject_error.connect(self._on_eject_error)
         self.controller.scan_strip_returned.connect(self._on_strip_returned)
         self.controller.scan_media_polled.connect(self._on_media_polled)
-        self._media_timer = QTimer(self)
-        self._media_timer.setInterval(self._MEDIA_POLL_MS)
-        self._media_timer.timeout.connect(self._poll_media)
-        self._media_timer.start()
+        self.controller.scan_button_polled.connect(self._on_button_polled)
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(self._POLL_MS)
+        self._poll_timer.timeout.connect(self._poll_media)
+        self._poll_timer.timeout.connect(self._poll_button)
+        self._poll_timer.start()
         self.controller.scan_exposure_metered.connect(self._on_exposure_metered)
         self.controller.scan_meter_error.connect(self._on_meter_error)
 
@@ -676,6 +780,31 @@ class ScanSidebar(QWidget):
         stale = self._drop_strip_state()
         self.status_strip.set_message(tr("Film removed. Frame selection cleared.") if stale else tr("Film removed"))
 
+    def _poll_button(self) -> None:
+        """Ask whether the scanner's own button is held, while the unit is idle and the toggle is on."""
+        device = self._current_device()
+        if (
+            device is None
+            or not device.capabilities.button_scan
+            or not self.button_btn.isChecked()
+            or self._scanning
+            or self._button_poll_pending
+        ):
+            return
+        self._button_poll_pending = True
+        self.controller.poll_scanner_button(device.id)
+
+    @pyqtSlot(str, bool)
+    def _on_button_polled(self, device_id: str, pressed: bool) -> None:
+        self._button_poll_pending = False
+        device = self._current_device()
+        if device is None or device.id != device_id or not pressed or self._scanning:
+            return
+        if time.monotonic() < self._button_blocked_until:
+            return
+        self._button_blocked_until = time.monotonic() + self._BUTTON_REARM_S
+        self._on_scan()
+
     def _current_device(self) -> ScannerDevice | None:
         device_id = self.device_combo.currentData()
         if not device_id:
@@ -713,14 +842,21 @@ class ScanSidebar(QWidget):
             self.crop_label.setVisible(False)
             self.dust_widget.setVisible(False)
             self.superfine_btn.setVisible(False)
+            self.grain_dissolver_btn.setVisible(False)
             self.samples_widget.setVisible(False)
+            self.quality_widget.setVisible(False)
+            self.quality_hint.setVisible(False)
+            self.button_btn.setVisible(False)
             self.film_format_widget.setVisible(False)
             self.film_type_widget.setVisible(False)
             self._caps_autofocus = False
             self._caps_auto_exposure = False
             self._caps_clean = False
             self._caps_superfine = False
+            self._caps_grain_dissolver = False
             self._caps_max_samples = 1
+            self._caps_quality_presets = False
+            self._caps_button_scan = False
             self._caps_film_formats = ()
             self._caps_film_types = ()
             self._device_ir = False
@@ -865,7 +1001,14 @@ class ScanSidebar(QWidget):
         self.superfine_btn.setChecked(self._caps_superfine and self._settings.superfine)
         self.superfine_btn.blockSignals(False)
 
+        self._caps_grain_dissolver = bool(caps.grain_dissolver)
+        self.grain_dissolver_btn.blockSignals(True)
+        self.grain_dissolver_btn.setVisible(self._caps_grain_dissolver)
+        self.grain_dissolver_btn.setChecked(self._caps_grain_dissolver and self._settings.grain_dissolver)
+        self.grain_dissolver_btn.blockSignals(False)
+
         self._caps_max_samples = int(caps.max_samples)
+        self._caps_quality_presets = bool(caps.auto_exposure and caps.max_samples >= 2 and caps.max_n_passes >= 2 and caps.multi_exposure)
         self.samples_btn.blockSignals(True)
         show_samples = caps.max_samples > 1
         counts = tuple(count for count in _SAMPLE_COUNTS if show_samples and count <= caps.max_samples)
@@ -873,6 +1016,14 @@ class ScanSidebar(QWidget):
         self.samples_btn.setCurrentIndex(max(self.samples_btn.findData(self._settings.samples), 0))
         self.samples_widget.setVisible(show_samples)
         self.samples_btn.blockSignals(False)
+        self.quality_widget.setVisible(self._caps_quality_presets)
+        self._sync_quality_preset()
+
+        self._caps_button_scan = bool(caps.button_scan)
+        self.button_btn.blockSignals(True)
+        self.button_btn.setVisible(self._caps_button_scan)
+        self.button_btn.setChecked(self._caps_button_scan and self._settings.button_scan)
+        self.button_btn.blockSignals(False)
 
         self._caps_film_types = tuple(caps.film_types)
         self.film_type_btn.blockSignals(True)
@@ -1064,6 +1215,82 @@ class ScanSidebar(QWidget):
     def _sync_passes_visibility(self) -> None:
         self.passes_rail.setVisible(self.mode_btn.isEnabled() and self._capture_mode() in _STACKING_CAPTURE_MODES)
 
+    def _quality_state(self) -> tuple[ScanCaptureMode, int, int, bool]:
+        mode = self._capture_mode()
+        stacking = mode in _STACKING_CAPTURE_MODES
+        auto_exposure = bool(self._caps_auto_exposure and self.ae_btn.isChecked()) and mode not in _ME_CAPTURE_MODES
+        return mode, self._passes_slider_value() if stacking else 1, self._samples(), auto_exposure
+
+    def _sync_quality_preset(self) -> None:
+        if not self._caps_quality_presets:
+            return
+        dpi = self._dpi()
+        self._refresh_quality_tooltips(dpi)
+        state = self._quality_state()
+        key = _QUALITY_CUSTOM
+        hint = tr("Custom: the controls below do not match a profile.")
+        for preset_key, label, description, minutes, preset_state in _QUALITY_PRESETS:
+            if state == preset_state:
+                key = preset_key
+                hint = tr(
+                    "{label}: {time} per frame at {dpi} dpi. SNR {snr} vs Fast (estimate). {description}",
+                    label=label,
+                    time=quality_minutes(minutes, dpi),
+                    dpi=dpi,
+                    snr=_QUALITY_SNR[preset_key],
+                    description=description,
+                )
+                if dpi > _REFERENCE_DPI:
+                    hint += " " + tr("Higher resolution takes longer but adds no extra detail.")
+                break
+        self.quality_btn.blockSignals(True)
+        self.quality_btn.setCurrentIndex(max(self.quality_btn.findData(key), 0))
+        self.quality_btn.blockSignals(False)
+        self.quality_hint.setText(hint)
+        self.quality_hint.setVisible(True)
+
+    def _refresh_quality_tooltips(self, dpi: int) -> None:
+        for index, (key, label, description, minutes, _state) in enumerate(_QUALITY_PRESETS):
+            self.quality_btn.set_item_tooltip(
+                index,
+                tr(
+                    "{label}: {time}, SNR {snr} vs Fast. {description}",
+                    label=label,
+                    time=quality_minutes(minutes, dpi),
+                    snr=_QUALITY_SNR[key],
+                    description=description,
+                ),
+            )
+
+    def _on_quality_preset_chosen(self, _index: int = 0) -> None:
+        key = self.quality_btn.currentData()
+        preset = next((state for preset_key, _label, _description, _minutes, state in _QUALITY_PRESETS if preset_key == key), None)
+        if preset is None:
+            self._sync_quality_preset()
+            return
+        mode, passes, samples, auto_exposure = preset
+        self.samples_btn.blockSignals(True)
+        self.samples_btn.setCurrentIndex(max(self.samples_btn.findData(samples), 0))
+        self.samples_btn.blockSignals(False)
+        self.mode_btn.blockSignals(True)
+        self._wanted_capture_mode = mode
+        self._set_capture_mode(mode)
+        self.mode_btn.blockSignals(False)
+        self.passes_slider.blockSignals(True)
+        if mode in _STACKING_CAPTURE_MODES:
+            # Qt clamps the value to the range the device set on the slider.
+            self.passes_slider.setValue(float(passes))
+        self.passes_slider.blockSignals(False)
+        self.ae_btn.blockSignals(True)
+        self.ae_btn.setChecked(auto_exposure)
+        self.ae_btn.blockSignals(False)
+        self.exposure_slider.setEnabled(not auto_exposure)
+        self._sync_capture_modes()
+        self._sync_passes_visibility()
+        if mode in _STACKING_CAPTURE_MODES:
+            self._drop_ir()
+        self._update_settings_from_ui()
+
     def _set_capture_mode(self, mode: ScanCaptureMode) -> None:
         idx = self.mode_btn.findData(mode.value)
         if idx >= 0:
@@ -1081,6 +1308,9 @@ class ScanSidebar(QWidget):
         if self._caps_max_samples <= 1:
             return 1
         return int(self.samples_btn.currentData() or 1)
+
+    def _grain_dissolver(self) -> bool:
+        return self._caps_grain_dissolver and self.grain_dissolver_btn.isChecked()
 
     def _film_format(self) -> str | None:
         return self.format_combo.currentData() if self._caps_film_formats else None
@@ -1196,6 +1426,7 @@ class ScanSidebar(QWidget):
             self.controller,
             device,
             initial_window=self._settings.scan_window,
+            film_type=self._film_type(),
             parent=self,
             repo=self.controller.session.repo,
         )
@@ -1418,6 +1649,8 @@ class ScanSidebar(QWidget):
         passes = [name for name, on in ((tr("IR"), capture_ir), (tr("ICE"), self._ice_on())) if on]
         if self._caps_superfine and self.superfine_btn.isChecked():
             passes.append(tr("Superfine"))
+        if self._grain_dissolver():
+            passes.append(tr("Grain Dissolver"))
         if self._samples() > 1:
             passes.append(tr("{count}× sampled", count=self._samples()))
         gain_ev, channel_gain_ev = self._analog_gain()
@@ -1469,6 +1702,7 @@ class ScanSidebar(QWidget):
             self.status_strip.set_message(tr('Roll name must be a single safe name (not "." or "..", and no path separators).'))
             return
         as_roll = self.output.as_roll()
+        roll_name = self.output.roll_name() or ""
 
         from negpy.desktop.workers.scan_worker import BatchRequest, ScanRequest
         from negpy.infrastructure.scanners.params import ScanParams
@@ -1516,6 +1750,7 @@ class ScanSidebar(QWidget):
             clean=self._ice_on(),
             samples=self._samples(),
             superfine=self._caps_superfine and self.superfine_btn.isChecked(),
+            grain_dissolver=self._grain_dissolver(),
             film_format=self._film_format(),
             film_type=self._film_type(),
             exposures=self._locked_exposures(device),
@@ -1542,6 +1777,7 @@ class ScanSidebar(QWidget):
                         frame_offsets=self._settings.frame_offsets,
                         eject_when_done=self._settings.eject_after_batch,
                         as_roll=as_roll,
+                        roll_name=roll_name,
                     )
                 )
             else:
@@ -1553,6 +1789,7 @@ class ScanSidebar(QWidget):
                         filename_pattern=pattern,
                         output_format=fmt,
                         as_roll=as_roll,
+                        roll_name=roll_name,
                     )
                 )
         except RuntimeError as e:
@@ -1561,6 +1798,9 @@ class ScanSidebar(QWidget):
 
     @pyqtSlot(float, str)
     def _on_scan_progress(self, progress: float, phase_name: str = "Scanning") -> None:
+        # A Prescan or a roll preview reports in its own dialog, and the panel never sees it end.
+        if not self._scanning:
+            return
         phase_name = tr(phase_name)
         if phase_name in self._INDETERMINATE_SCAN_PHASES:
             self.status_strip.set_progress_indeterminate(f"{phase_name}…")
@@ -1702,6 +1942,8 @@ class ScanSidebar(QWidget):
             clean=self._ice_on(),
             samples=self._samples(),
             superfine=self._caps_superfine and self.superfine_btn.isChecked(),
+            grain_dissolver=self._grain_dissolver(),
+            button_scan=self._caps_button_scan and self.button_btn.isChecked(),
             film_format=self._film_format(),
             film_type=self._film_type(),
             selected_frames=(spec if (spec := self._frame_spec()) is not None else self._settings.selected_frames),
@@ -1711,4 +1953,5 @@ class ScanSidebar(QWidget):
             analog_gain_ev=analog_gain_ev,
             channel_gain_ev=channel_gain_ev,
         )
+        self._sync_quality_preset()
         self._update_summary()

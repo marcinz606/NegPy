@@ -247,41 +247,18 @@ def _info_135i() -> UsbDeviceInfo:
     return UsbDeviceInfo(vendor_id=VID_PLUSTEK, product_id=PID_OPTICFILM_135I, bus=6, address=2)
 
 
-def test_135i_is_listed_without_gl128_session_features(monkeypatch):
+def test_135i_is_listed_with_the_gl128_session_features(monkeypatch):
+    """pyopticfilm 1.4 unlocks the 135i (`scan_ready`), so it gets the session features like the 8100 V2."""
     _patch_enum(monkeypatch, [_info_135i()])
     device = PlustekBackend().list_devices()[0]
     caps = device.capabilities
     assert device.model == "OpticFilm 135i"
-    assert caps.prescan is False
-    assert caps.prescan_dpi == 0
-    assert caps.prescan_default_crop is None
-    assert caps.max_n_passes == 1
-    assert caps.multi_pass_dpi == ()
-    assert caps.multi_exposure is False
-
-
-@pytest.mark.parametrize("held", [False, True])
-def test_135i_scan_is_refused_before_any_device_move(monkeypatch, held):
-    from pyopticfilm.device.select import MODEL_135I
-
-    info = _info_135i()
-    _patch_enum(monkeypatch, [info])
-    scanner = _fake_scanner()
-    scanner.model = MODEL_135I
-    scanner.asic._initialized = False
-    scanner.asic.is_at_home.return_value = False
-    backend = PlustekBackend()
-    with pytest.raises(RuntimeError, match="cannot scan with pyOpticfilm"):
-        if held:
-            monkeypatch.setattr(f"{_BACKEND}.Scanner.open", lambda *a, **k: scanner)
-            backend.open_session(info.device_id)
-        else:
-            monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
-            backend.scan(info.device_id, _params(dpi=1200), lambda *_: None, threading.Event())
-    scanner.asic.init.assert_not_called()
-    scanner.home.assert_not_called()
-    scanner.scan.assert_not_called()
-    scanner.close.assert_called()
+    assert caps.prescan is True
+    assert caps.prescan_dpi > 0
+    assert caps.prescan_default_crop is not None
+    assert caps.max_n_passes > 1
+    assert caps.multi_exposure is True
+    assert caps.button_scan is True
 
 
 def test_7600i_v1_rejects_ir_at_unsupported_dpi():
@@ -318,7 +295,7 @@ def test_backend_list_devices_maps_caps(monkeypatch):
     assert dev.capabilities.can_eject is False
     assert dev.capabilities.exposure_time_us is None
     assert dev.capabilities.ir_channel is True
-    assert dev.capabilities.auto_exposure is False
+    assert dev.capabilities.auto_exposure is True  # GL128: film metering before the scan
     assert dev.capabilities.autofocus is False
     assert dev.capabilities.prescan is True
     assert dev.capabilities.prescan_dpi == 1200
@@ -367,6 +344,18 @@ def test_scan_returns_well_formed_result(monkeypatch):
     assert result.rgb.ndim == 3 and result.rgb.shape[2] == 3
     assert result.dpi == 1800
     assert result.device_model
+
+
+def test_samples_2_scans_at_twice_the_dpi_and_returns_the_averaged_blocks(monkeypatch):
+    _patch_enum(monkeypatch)
+    blocks = np.arange(4 * 4 * 3, dtype=np.uint16).reshape(4, 4, 3) * 100
+    noise = np.tile(np.array([[0, 2], [4, 6]], dtype=np.uint16), (4, 4))[:, :, None]
+    scanner = _fake_scanner(rgb=np.repeat(np.repeat(blocks, 2, axis=0), 2, axis=1) + noise)
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    result = PlustekBackend().scan(_DEVICE_ID, _params(samples=2, dpi=1800), lambda *_: None, threading.Event())
+    assert scanner.scan.call_args.kwargs["resolution"] == 3600
+    assert result.dpi == 1800
+    np.testing.assert_array_equal(result.rgb, blocks + 3)
 
 
 def test_scan_honours_pre_set_cancel(monkeypatch):
@@ -538,7 +527,6 @@ def test_7600i_v2_is_scan_ready_with_ir_and_adaptive_me(monkeypatch):
     assert caps.multi_exposure is True
     assert caps.multi_exposure_fixed is False
     assert caps.max_n_passes == 1
-    assert caps.prescan is False
     assert set(caps.supported_dpi) == {900, 1800, 3600, 7200}
     assert caps.dpi_fixed is True
     assert caps.multi_exposure_at(3600)
@@ -620,6 +608,198 @@ def test_7600i_v2_scan_skips_gl128_geometry_and_calibration(monkeypatch):
     assert kwargs["multi_exposure"] is True and kwargs["infrared"] is True
     assert kwargs["me_long_mode"] == "adaptive"
     scanner.calibrator.ensure_colour_asic_shading.assert_not_called()
+
+
+def _info_7600i_v2() -> UsbDeviceInfo:
+    from pyopticfilm.usb.device import PID_OPTICFILM_7600I
+
+    return UsbDeviceInfo(vendor_id=VID_PLUSTEK, product_id=PID_OPTICFILM_7600I, bus=5, address=4, bcd_device=0x0605)
+
+
+def _gl128_model(model_name: str):
+    import pyopticfilm.device.model_8100_v2 as v2
+    import pyopticfilm.device.model_8200i_se as se
+    import pyopticfilm.device.model_8300i_se as se3
+
+    return getattr({"MODEL_8200I_SE": se, "MODEL_8100_V2": v2, "MODEL_8300I_SE": se3}[model_name], model_name)
+
+
+def test_7600i_v2_offers_a_prescan_crop_at_its_lowest_dpi(monkeypatch):
+    _patch_enum(monkeypatch, [_info_7600i_v2()])
+    caps = PlustekBackend().list_devices()[0].capabilities
+    assert caps.prescan is True
+    assert caps.prescan_dpi == 900 == min(caps.supported_dpi)
+    # pyopticfilm takes this model's area in the same left-to-right order as its image, and the
+    # Prescan is shown mirrored, so the dialog's map flips X once.
+    assert caps.prescan_mirror_x is True
+    assert caps.prescan_default_crop is None
+    # The GL128-only modes stay off.
+    assert caps.max_n_passes == 1
+    assert caps.multi_pass_dpi == ()
+    assert caps.multi_exposure_fixed is False
+
+
+@pytest.mark.parametrize("model_name", ["MODEL_8200I_SE", "MODEL_8100_V2", "MODEL_8300I_SE"])
+def test_gl128_prescan_caps_are_unchanged(monkeypatch, model_name):
+    from negpy.infrastructure.scanners.params import MAX_N_PASSES
+    from pyopticfilm.scan.bringup import default_frame_crop_norm
+
+    model = _gl128_model(model_name)
+    _patch_enum(monkeypatch)
+    monkeypatch.setattr(f"{_BACKEND}.model_for_device", lambda *_a, **_k: model)
+    caps = PlustekBackend().list_devices()[0].capabilities
+    assert caps.prescan is True
+    assert caps.prescan_dpi == 1200
+    assert caps.prescan_mirror_x is True
+    assert caps.prescan_default_crop is not None
+    assert caps.prescan_default_crop == default_frame_crop_norm(model)
+    assert caps.max_n_passes == MAX_N_PASSES
+    assert caps.multi_exposure_fixed is True
+
+
+@pytest.mark.parametrize("model_name", ["MODEL_8200I_SE", "MODEL_8100_V2", "MODEL_8300I_SE", "MODEL_7600I_V2"])
+def test_prescan_crop_maps_to_the_area_pyopticfilm_expects(monkeypatch, model_name):
+    """The dialog's crop-to-window map agrees with pyopticfilm's own Prescan map on every Prescan model."""
+    from negpy.infrastructure.scanners.params import crop_to_scan_window
+    from pyopticfilm.device.select import MODEL_7600I_V2
+    from pyopticfilm.scan.bringup import image_crop_to_scan_area
+
+    model = MODEL_7600I_V2 if model_name == "MODEL_7600I_V2" else _gl128_model(model_name)
+    _patch_enum(monkeypatch)
+    monkeypatch.setattr(f"{_BACKEND}.model_for_device", lambda *_a, **_k: model)
+    caps = PlustekBackend().list_devices()[0].capabilities
+    drawn = (0.1, 0.2, 0.4, 0.9)
+    # The 7600i v2 Prescan is shown mirrored, so a rect drawn on it is the mirrored rect of the image.
+    on_image = (1 - drawn[2], drawn[1], 1 - drawn[0], drawn[3]) if model_name == "MODEL_7600I_V2" else drawn
+    assert crop_to_scan_window(drawn, mirror_x=caps.prescan_mirror_x) == pytest.approx(image_crop_to_scan_area(model, on_image))
+
+
+def test_7600i_v2_prescan_request_scans_the_full_window_at_900_uncalibrated(monkeypatch):
+    from negpy.infrastructure.scanners.plustek_backend import _validate_params
+    from pyopticfilm.device.select import MODEL_7600I_V2
+
+    info = _info_7600i_v2()
+    _patch_enum(monkeypatch, [info])
+    caps = PlustekBackend().list_devices()[0].capabilities
+    # The params that ScanWorker.run_prescan builds.
+    params = ScanParams(dpi=caps.prescan_dpi, depth=16, capture_ir=False, autofocus=False, auto_exposure=False, window=None, prescan=True)
+    _validate_params(params, model=MODEL_7600I_V2)
+    # The GL128 Prescan dpi is not a 7600i v2 resolution.
+    with pytest.raises(RuntimeError, match="Unsupported dpi=1200"):
+        _validate_params(_params(dpi=1200), model=MODEL_7600I_V2)
+
+    scanner = _fake_scanner()
+    scanner.model = MODEL_7600I_V2
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    result = PlustekBackend().scan(info.device_id, params, lambda *_: None, threading.Event())
+    kwargs = scanner.scan.call_args.kwargs
+    assert kwargs["resolution"] == 900
+    assert kwargs["area"] is None
+    assert kwargs["geometry"] is None
+    # Uncalibrated, so pyopticfilm also skips its auto-exposure pass.
+    assert kwargs["apply_calib"] is False
+    assert result.dpi == 900
+
+
+def test_7600i_v2_prescan_flat_fields_with_a_saved_calibration(monkeypatch):
+    """Uncalibrated, the preview shows the sensor's column stripes. A calibration saved by an earlier
+    session removes them without a calibration pass; a final scan still measures its own."""
+    from pyopticfilm.device.select import MODEL_7600I_V2
+
+    info = _info_7600i_v2()
+    _patch_enum(monkeypatch, [info])
+    scanner = _fake_scanner()
+    scanner.model = MODEL_7600I_V2
+    scanner.calibrator.find_for_scan.return_value = MagicMock(asic_shading=False)
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    prescan = ScanParams(dpi=900, depth=16, capture_ir=False, autofocus=False, window=None, prescan=True)
+
+    PlustekBackend().scan(info.device_id, prescan, lambda *_: None, threading.Event())
+
+    kwargs = scanner.scan.call_args.kwargs
+    assert scanner.calibrator.cache.reuse_saved is True
+    assert kwargs["apply_calib"] is True
+    assert kwargs["single_pass_exposure"] == 14000  # base exposure: no auto-exposure pass
+    lookup = scanner.calibrator.find_for_scan.call_args.kwargs
+    assert lookup["method"] == "transparency" and lookup["geometry"].pixels == 1286
+
+    final = _fake_scanner()
+    final.model = MODEL_7600I_V2
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(final))
+    PlustekBackend().scan(info.device_id, _params(dpi=900), lambda *_: None, threading.Event())
+    assert final.calibrator.cache.reuse_saved is not True
+    assert final.scan.call_args.kwargs["single_pass_exposure"] is None
+
+
+def test_gl128_prescan_keeps_its_calibration(monkeypatch):
+    _patch_enum(monkeypatch)
+    scanner = _fake_scanner()
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    PlustekBackend().scan(_DEVICE_ID, _params(dpi=1200, prescan=True), lambda *_: None, threading.Event())
+    assert scanner.scan.call_args.kwargs["apply_calib"] is True
+    scanner.calibrator.ensure_colour_asic_shading.assert_called_once()
+
+
+@pytest.mark.parametrize("capture_ir", [False, True])
+def test_7600i_v2_prescan_crop_reaches_scanner_scan_mirrored(monkeypatch, capture_ir):
+    """The 7600i v2 Prescan is shown mirrored: a crop on its left scans the right of the film window."""
+    from negpy.infrastructure.scanners.params import crop_to_scan_window
+    from pyopticfilm.device.select import MODEL_7600I_V2
+    from pyopticfilm.scan.geometry import compute_geometry
+
+    info = _info_7600i_v2()
+    _patch_enum(monkeypatch, [info])
+    caps = PlustekBackend().list_devices()[0].capabilities
+    drawn = (0.1, 0.2, 0.4, 0.9)
+    window = crop_to_scan_window(drawn, mirror_x=caps.prescan_mirror_x)
+    assert window == pytest.approx((0.6, 0.2, 0.9, 0.9))
+
+    scanner = _fake_scanner()
+    scanner.model = MODEL_7600I_V2
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    PlustekBackend().scan(info.device_id, _params(dpi=3600, capture_ir=capture_ir, window=window), lambda *_: None, threading.Event())
+    kwargs = scanner.scan.call_args.kwargs
+    assert kwargs["area"] == pytest.approx(window)
+    assert kwargs["geometry"] is None
+    assert kwargs["infrared"] is capture_ir
+    assert kwargs["apply_calib"] is True
+    scanner.calibrator.ensure_colour_asic_shading.assert_not_called()
+
+    # pyopticfilm starts that sensor window x1 of the way across the film window, counted from the
+    # left. The full frame is trimmed to a multiple of 16, so measure against the window itself.
+    full = compute_geometry(3600, model=MODEL_7600I_V2)
+    crop = compute_geometry(3600, model=MODEL_7600I_V2, area=kwargs["area"])
+    window_px = MODEL_7600I_V2.x_size_ta_mm * 3600 / 25.4
+    assert crop.startx - full.startx == pytest.approx(window[0] * window_px, abs=2)
+    assert crop.pixels == pytest.approx((window[2] - window[0]) * window_px, abs=16)
+
+
+def test_7600i_v2_prescan_image_is_mirrored_and_its_scans_are_not(monkeypatch):
+    from pyopticfilm.device.select import MODEL_7600I_V2
+
+    info = _info_7600i_v2()
+    _patch_enum(monkeypatch, [info])
+    rgb = np.arange(2 * 3 * 3, dtype=np.uint16).reshape(2, 3, 3)
+    scanner = _fake_scanner(rgb=rgb)
+    scanner.model = MODEL_7600I_V2
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    backend = PlustekBackend()
+
+    prescan = backend.scan(info.device_id, _params(dpi=900, prescan=True), lambda *_: None, threading.Event())
+    final = backend.scan(info.device_id, _params(dpi=900), lambda *_: None, threading.Event())
+
+    assert np.array_equal(prescan.rgb, rgb[:, ::-1])
+    assert np.array_equal(final.rgb, rgb)
+
+
+def test_gl128_prescan_image_is_not_mirrored(monkeypatch):
+    _patch_enum(monkeypatch)
+    rgb = np.arange(2 * 3 * 3, dtype=np.uint16).reshape(2, 3, 3)
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(_fake_scanner(rgb=rgb)))
+
+    result = PlustekBackend().scan(_DEVICE_ID, _params(dpi=1200, prescan=True), lambda *_: None, threading.Event())
+
+    assert np.array_equal(result.rgb, rgb)
 
 
 def test_n_passes_flows_through_to_scanner_scan(monkeypatch):
@@ -1011,3 +1191,98 @@ def test_backend_scan_refuses_while_session_held(monkeypatch):
             backend.scan(_DEVICE_ID, _params(), lambda *_: None, threading.Event())
     finally:
         session.close()
+
+
+def _button_scanner(monkeypatch, raw_value: int, *, read_error: Exception | None = None) -> MagicMock:
+    scanner = _fake_scanner()
+
+    def read_register(reg):
+        if read_error is not None:
+            raise read_error
+        return raw_value
+
+    scanner.asic.protocol.read_register.side_effect = read_register
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", _FakeOpen(scanner))
+    return scanner
+
+
+@pytest.mark.parametrize("raw,pressed", [(0xFE, False), (0xF6, True), (0xBE, True), (0xB6, True)])
+def test_poll_button_register_bits(monkeypatch, raw, pressed):
+    """0x31 idles at 0xFE; a press clears bit 3 (0xF6) or bit 6 (0xBE)."""
+    _patch_enum(monkeypatch)
+    scanner = _button_scanner(monkeypatch, raw)
+    assert PlustekBackend().poll_button(_DEVICE_ID) is pressed
+    scanner.asic.protocol.read_register.assert_called_once_with(0x31)
+
+
+def test_poll_button_read_failure_returns_false(monkeypatch):
+    _patch_enum(monkeypatch)
+    _button_scanner(monkeypatch, 0xFE, read_error=UsbError("register read failed"))
+    assert PlustekBackend().poll_button(_DEVICE_ID) is False
+
+
+def test_poll_button_refuses_held_device_without_opening(monkeypatch):
+    _patch_enum(monkeypatch)
+    scanner = _fake_scanner()
+    open_mock = MagicMock(side_effect=lambda *a, **k: _FakeOpen(scanner)(*a, **k))
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", open_mock)
+    backend = PlustekBackend()
+    backend._sessions[_DEVICE_ID] = object()
+    assert backend.poll_button(_DEVICE_ID) is False
+    open_mock.assert_not_called()
+
+
+def test_poll_button_refuses_when_lock_held_and_stays_held(monkeypatch):
+    _patch_enum(monkeypatch)
+    scanner = _fake_scanner()
+    open_mock = MagicMock(side_effect=lambda *a, **k: _FakeOpen(scanner)(*a, **k))
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", open_mock)
+    backend = PlustekBackend()
+    assert backend._usb_lock.acquire(blocking=True)
+    try:
+        assert backend.poll_button(_DEVICE_ID) is False
+        open_mock.assert_not_called()
+        assert backend._usb_lock.locked()
+    finally:
+        backend._usb_lock.release()
+
+
+def test_poll_button_frees_lock_after_poll(monkeypatch):
+    _patch_enum(monkeypatch)
+    _button_scanner(monkeypatch, 0xF6)
+    backend = PlustekBackend()
+    assert backend.poll_button(_DEVICE_ID) is True
+    assert not backend._usb_lock.locked()
+
+
+def test_8100_v2_caps_report_button_scan(monkeypatch):
+    from pyopticfilm.device.model_8100_v2 import MODEL_8100_V2
+    from pyopticfilm.usb.device import PID_OPTICFILM_8100_V2
+
+    info = UsbDeviceInfo(
+        vendor_id=VID_PLUSTEK,
+        product_id=PID_OPTICFILM_8100_V2,
+        bus=6,
+        address=1,
+    )
+    _patch_enum(monkeypatch, [info])
+    monkeypatch.setattr(f"{_BACKEND}.model_for_device", lambda *_a, **_k: MODEL_8100_V2)
+    caps = PlustekBackend().list_devices()[0].capabilities
+    assert caps.button_scan is True
+
+
+def test_7600i_v1_caps_report_no_button_scan(monkeypatch):
+    from pyopticfilm.device.model_7600i_v1 import MODEL_7600I_V1
+    from pyopticfilm.usb.device import PID_OPTICFILM_7600I
+
+    info = UsbDeviceInfo(
+        vendor_id=VID_PLUSTEK,
+        product_id=PID_OPTICFILM_7600I,
+        bus=7,
+        address=2,
+        bcd_device=0x0400,
+    )
+    _patch_enum(monkeypatch, [info])
+    monkeypatch.setattr(f"{_BACKEND}.model_for_device", lambda *_a, **_k: MODEL_7600I_V1)
+    caps = PlustekBackend().list_devices()[0].capabilities
+    assert caps.button_scan is False

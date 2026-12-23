@@ -58,10 +58,12 @@ class _PreviewService:
         full_resolution,
         file_hash,
         demosaic="Auto",  # noqa: ARG002 (accepted, not asserted on)
+        parallel_channels=True,
     ):
         self.rgb_calls.append(
             {
                 "red_path": red_path,
+                "parallel_channels": parallel_channels,
                 "green_path": rgbscan.green_path,
                 "blue_path": rgbscan.blue_path,
                 "color_space": color_space,
@@ -135,6 +137,7 @@ def test_batch_autocrop_uses_asset_rgb_triplet_paths(qapp, monkeypatch) -> None:
             "full_resolution": False,
             "file_hash": "hash-red",
             "align": False,
+            "parallel_channels": False,
         }
     ]
 
