@@ -62,7 +62,7 @@ pub fn xtrans_third(
     dst.par_chunks_mut(cols * 3)
         .zip(mosaic.par_chunks(w * 3))
         .enumerate()
-        .for_each(move |(row, (d, block_rows))| {
+        .for_each_init(Vec::new, move |levels, (row, (d, block_rows))| {
             let mut lines = block_rows.chunks_exact(w);
             let (Some(a), Some(b), Some(c)) = (lines.next(), lines.next(), lines.next()) else {
                 return;
@@ -79,7 +79,8 @@ pub fn xtrans_third(
                 let gain: [f32; 3] = std::array::from_fn(|k| scale[k] / count[k]);
                 (colors, gain)
             });
-            for (col, (((out, a), b), c)) in d
+            levels.resize(d.len(), 0f32);
+            for (col, (((out, a), b), c)) in levels
                 .as_chunks_mut::<3>()
                 .0
                 .iter_mut()
@@ -94,8 +95,13 @@ pub fn xtrans_third(
                     sum[k] += (v as f32 - black[k]).clamp(0.0, ceiling[k]);
                 }
                 for k in 0..3 {
-                    out[k] = (sum[k] * gain[k]).clamp(0.0, 65535.0).round_ties_even() as u16;
+                    out[k] = sum[k] * gain[k];
                 }
+            }
+            // A pass of its own, so that it vectorizes. Added to 2^23, a level rounds ties to even
+            // into the low mantissa bits.
+            for (out, &level) in d.iter_mut().zip(levels.iter()) {
+                *out = (level.clamp(0.0, 65535.0) + 8388608.0).to_bits() as u16;
             }
         });
 }
