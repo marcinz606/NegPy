@@ -745,6 +745,7 @@ class ShortcutManager:
             "command_palette": self.window.show_command_palette,
             "toggle_side_panels": self.window.toggle_side_panels,
             "toggle_reference": self.window.toggle_reference,
+            "toggle_filmstrip": self.window.toggle_filmstrip,
             "toggle_light_table": lambda: self.window.set_light_table(not self.window.light_table_active()),
             "light_table_zoom_in": lambda: _zoom_light_table(self.window, 1),
             "light_table_zoom_out": lambda: _zoom_light_table(self.window, -1),

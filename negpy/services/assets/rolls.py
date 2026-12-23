@@ -1212,14 +1212,23 @@ def roll_film_base(repo: Any, roll_id: Optional[str]) -> Optional[tuple]:
     return tuple(float(v) for v in saved) if saved else None
 
 
-def set_roll_film_base(repo: Any, roll_id: str, base_log: Optional[tuple]) -> bool:
-    """Records the roll's clear film base in raw log space; None clears it. False for an
-    unknown roll id."""
+def roll_film_base_exposure(repo: Any, roll_id: Optional[str]) -> Optional[int]:
+    """The sensor exposure the roll's film base was measured at (a scanned frame's own, from its capture
+    line), or None when unknown."""
+    entry = roll_for_id(repo, roll_id) if roll_id else None
+    saved = entry.get("film_base_exposure") if entry else None
+    return int(saved) if saved else None
+
+
+def set_roll_film_base(repo: Any, roll_id: str, base_log: Optional[tuple], exposure: Optional[int] = None) -> bool:
+    """Records the roll's clear film base in raw log space, with the exposure it was measured at; None
+    clears it. False for an unknown roll id."""
     store = _read(repo)
     entry = store.get(roll_id)
     if entry is None:
         return False
     entry["film_base"] = None if base_log is None else [float(v) for v in base_log]
+    entry["film_base_exposure"] = int(exposure) if base_log is not None and exposure else None
     _write(repo, store)
     return True
 

@@ -5,7 +5,7 @@ from typing import Optional
 
 import numpy as np
 from PIL import Image
-from PyQt6.QtCore import QByteArray, Qt, QEvent, QTimer, pyqtSignal
+from PyQt6.QtCore import QByteArray, QPointF, Qt, QEvent, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
@@ -345,6 +345,8 @@ class MainWindow(QMainWindow):
         self.central_stack.addWidget(self.canvas)
         self.reference_pane = ReferencePane(self.canvas.background_color)
         self.reference_pane.closed.connect(self.close_reference)
+        self.reference_pane.view_changed.connect(self._on_reference_view_changed)
+        self.canvas.zoom_changed.connect(self._sync_reference_view)
         self.reference_pane.hide()
         # The strip spans both pages, so a job started on the Light Table reports there too.
         self.central_column = QWidget()
@@ -585,12 +587,29 @@ class MainWindow(QMainWindow):
             return
         self.reference_pane.set_reference(image, os.path.basename(self.state.current_file_path))
         self.reference_pane.show()
+        self._sync_reference_view(self.canvas.zoom_level)
         half = self.central_splitter.width() // 2
         self.central_splitter.setSizes([half, self.central_splitter.width() - half])
 
     def close_reference(self) -> None:
         self.reference_pane.hide()
         self.reference_pane.set_reference(None)
+
+    def _sync_reference_view(self, zoom: float) -> None:
+        """The linked pane mirrors the canvas view."""
+        pane = self.reference_pane
+        if not pane.isVisible() or pane.image is None or not pane.link_btn.isChecked():
+            return
+        pan = self.canvas.pan_offset
+        pane.apply_view(zoom, (0.5 - pan.x()) * pane.image.width(), (0.5 - pan.y()) * pane.image.height())
+
+    def _on_reference_view_changed(self, zoom: float, x: float, y: float) -> None:
+        """The canvas follows a view the linked pane chose."""
+        image = self.reference_pane.image
+        if image is None:
+            return
+        self.canvas.pan_offset = QPointF(0.5 - x / image.width(), 0.5 - y / image.height())
+        self.canvas.set_zoom(zoom)
 
     def _reference_snapshot(self):
         """The frame on the canvas as displayed now; the pane keeps it until pinned again."""
