@@ -127,7 +127,7 @@ fn rw<'a, T: numpy::Element>(
         .map_err(|_| PyValueError::new_err("needs a contiguous array"))
 }
 
-/// `build_proxy`'s uint8 stretch of a float32 plane.
+/// `build_proxy`'s uint8 stretch of a 2-D float32 plane.
 #[pyfunction]
 fn proxy_stretch<'py>(
     py: Python<'py>,
@@ -135,12 +135,15 @@ fn proxy_stretch<'py>(
 ) -> PyResult<Bound<'py, numpy::PyArrayDyn<u8>>> {
     use numpy::{IntoPyArray, PyArrayMethods};
     let shape = gray.shape().to_vec();
+    let &[h, w] = shape.as_slice() else {
+        return Err(PyValueError::new_err("needs a 2-D array"));
+    };
     let src = gray
         .as_slice()
         .map_err(|_| PyValueError::new_err("needs a contiguous array"))?;
     let out = super::detach(py, src.len(), || {
         let mut d = vec![0u8; src.len()];
-        stitch::proxy_stretch(src, &mut d);
+        stitch::proxy_stretch(src, &mut d, (h, w));
         d
     });
     out.into_pyarray(py).reshape(shape)
@@ -213,6 +216,8 @@ fn clip_unit(py: Python<'_>, mut img: numpy::PyReadwriteArrayDyn<'_, f32>) -> Py
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(proxy_stretch, m)?)?;
+    m.add("PROXY_SIGMA_FRACTION", stitch::PROXY_SIGMA_FRACTION)?;
+    m.add("PROXY_SPREAD_FLOOR", stitch::PROXY_SPREAD_FLOOR)?;
     m.add_function(wrap_pyfunction!(ir_blend_into, m)?)?;
     m.add_function(wrap_pyfunction!(ir_finish, m)?)?;
     m.add_function(wrap_pyfunction!(mask_overlap, m)?)?;

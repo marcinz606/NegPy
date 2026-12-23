@@ -139,7 +139,8 @@ def test_edited_file_names_follow_the_platforms_case_rule(tmp_path, monkeypatch)
     repo.save_file_settings("ha", WorkspaceConfig(), file_path=stored)
     asked = os.path.join(str(tmp_path), "roll")
 
-    assert repo.edited_file_names_under(asked) == set()
+    case_insensitive = os.path.normcase("Roll") == os.path.normcase("roll")
+    assert repo.edited_file_names_under(asked) == ({"a.tif"} if case_insensitive else set())
     monkeypatch.setattr(os.path, "normcase", str.lower)
     assert repo.edited_file_names_under(asked) == {"a.tif"}
 

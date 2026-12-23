@@ -1,6 +1,9 @@
 from dataclasses import replace
 from unittest.mock import MagicMock
 
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
+
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.retouch import RetouchSidebar
 from negpy.features.retouch.models import RetouchConfig
@@ -184,3 +187,18 @@ def test_brush_and_clone_sliders_persist_once_per_drag(qapp):
         assert update.call_args.kwargs["persist"] is False
         slider.valueCommitted.emit(30.0)
         assert update.call_args.kwargs["persist"] is True
+
+
+def test_clone_sliders_follow_a_drag(qapp):
+    _, sb = _sidebar()
+    sb.resize(400, 900)
+    sb.show()
+    sb.clone_btn.setChecked(True)
+    qapp.processEvents()
+    for slider in (sb.clone_strength_slider, sb.clone_feather_slider):
+        track = slider.slider
+        y = track.height() // 2
+        QTest.mousePress(track, Qt.MouseButton.LeftButton, pos=QPoint(2, y))
+        QTest.mouseMove(track, QPoint(track.width() - 2, y))
+        QTest.mouseRelease(track, Qt.MouseButton.LeftButton, pos=QPoint(track.width() - 2, y))
+        assert slider.value() == 100.0, slider.label.text()

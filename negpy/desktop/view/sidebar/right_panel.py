@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.controller import AppController
+from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.desktop.view.sidebar.export import ExportSidebar
@@ -48,6 +49,12 @@ _FILM_BASE_TIP = tr(
     "Film Base: click the clear film between frames to set the base these readouts measure from, for the open roll or this frame."
 )
 _SCAN_BASE_TIP = tr("Base Relative: line up each channel at its film base, so the channels compare at one height.")
+
+# The section that hosts each canvas tool that works only while its tab shows.
+_TOOL_SECTIONS = {
+    **dict.fromkeys(RETOUCH_TOOLS, "retouch_section"),
+    **dict.fromkeys((ToolMode.LOCAL_DRAW, ToolMode.LOCAL_OVAL, ToolMode.LOCAL_GRADIENT), "local_section"),
+}
 
 # ControlsPanel sections built into the Roll tab (_build_roll_page): reveal_section routes them to the Roll group.
 _ROLL_SECTION_ATTRS = frozenset(
@@ -121,8 +128,10 @@ class RightPanel(QWidget):
         super().__init__()
         self.controller = controller
         self.library_tree = library_tree or LibraryTree(controller)
-        # Heal/scratch tool suspended by leaving the Retouch tab; restored on return.
-        self._suspended_retouch_tool = None
+        # Canvas tool suspended by leaving its tab; restored on return.
+        self._suspended_tool = None
+        # (histogram_color, (workspace space, proof), fraction) of the last gamut read-out.
+        self._gamut_frac_cache: Optional[tuple] = None
 
         self._init_ui()
         self._connect_signals()
@@ -293,6 +302,7 @@ class RightPanel(QWidget):
         # Restored before the handler connects: it reaches widgets built further down.
         saved_view = self.view_btn.findData(repo.get_global_setting("analysis_view", "curve"))
         self.view_btn.setCurrentIndex(max(0, saved_view))
+        self.controller.state.active_analysis_view = str(self.view_btn.currentData() or "curve")
         self.view_btn.currentChanged.connect(self._on_analysis_view)
         self.chart_stack.setCurrentIndex(self.view_btn.currentIndex())
         self._sync_scale_btn()
@@ -455,6 +465,7 @@ class RightPanel(QWidget):
         page_layout.addWidget(self.roll_tab_header)
 
         page_layout.addWidget(cp.roll_override_summary)
+        page_layout.addWidget(cp.roll_flat_scan_hint)
         for section in (
             cp.film_section,
             cp.baseline_section,
@@ -620,6 +631,11 @@ class RightPanel(QWidget):
         self.gear_panel.apply_shortcut_tooltips()
         self.scanlight_sidebar.lv_window.apply_shortcut_tooltips()
 
+    def _sync_flat_overlay_btns(self, flat: bool) -> None:
+        """The flat view draws neither overlay, so their toggles wait for the print."""
+        self.clipping_btn.setEnabled(not flat)
+        self.zone_highlight_btn.setEnabled(not flat)
+
     def _sync_clipping_btn(self, on: bool) -> None:
         self.clipping_btn.blockSignals(True)
         self.clipping_btn.setChecked(on)
@@ -660,10 +676,13 @@ class RightPanel(QWidget):
 
     def _on_analysis_view(self, index: int) -> None:
         self.chart_stack.setCurrentIndex(index)
+        view_key = str(self.view_btn.currentData() or "curve")
+        self.controller.state.active_analysis_view = view_key
         self.controller.session.repo.save_global_setting("analysis_view", self.view_btn.currentData())
         self._sync_parade_tools()
         self._sync_scale_btn()
         self._sync_curve_view()
+        self.controller.refresh_analysis_scopes()
 
     def _on_curve_view(self, _index: int) -> None:
         self.controller.session.repo.save_global_setting("analysis_curve_view", self.curve_view_btn.currentData())
@@ -834,6 +853,7 @@ class RightPanel(QWidget):
         self.controller.zone_arm_changed.connect(lambda zone: self.zone_strip.set_armed(None if zone is None else int(zone)))
         self.zone_strip.zone_double_clicked.connect(self.controller.toggle_zones_overlay)
         self.zone_strip.zone_hovered.connect(self.controller.set_zone_highlight)
+        self.controller.flat_peek_changed.connect(self._sync_flat_overlay_btns)
         self.controller.clipping_overlay_changed.connect(self._sync_clipping_btn)
         self.controller.zone_hover_highlight_changed.connect(self._sync_zone_highlight_btn)
         self.zone_placement.target_changed.connect(self.controller.set_zone_pin_target)
@@ -856,6 +876,7 @@ class RightPanel(QWidget):
         self.clear_film_base_btn.clicked.connect(self.controller.clear_film_base)
         self.controller.config_updated.connect(self._sync_film_base)
         self.controller.tool_sync_requested.connect(self._sync_film_base)
+        self.controller.tool_sync_requested.connect(self._on_tool_synced)
         self._sync_film_base()
 
     def _sync_film_base(self) -> None:
@@ -891,24 +912,7 @@ class RightPanel(QWidget):
             btn.setChecked(i == index)
         self.switcher.set_pinned(index)
         self._sync_local_masks()
-
-        # The heal and scratch tools live on the tab hosting the Retouch section. Navigating to
-        # another tab suspends the active one, so clicks on the canvas do not keep placing heals
-        # with their controls out of sight. Returning to the tab restores the suspended tool and
-        # its overlay, unless nothing was active when the user left or another tool has been
-        # picked up meanwhile.
-        from negpy.desktop.session import ToolMode
-
-        state = self.controller.session.state
-        retouch_tab = self._section_tab_index.get("retouch_section")
-        if index != retouch_tab:
-            if state.active_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.CLONE):
-                self._suspended_retouch_tool = state.active_tool
-                self.controller.cancel_active_tool()
-        else:
-            if self._suspended_retouch_tool is not None and state.active_tool == ToolMode.NONE:
-                self.controller.set_active_tool(self._suspended_retouch_tool)
-            self._suspended_retouch_tool = None
+        self._sync_suspended_tool()
 
     def _switch_group(self, index: int) -> None:
         self._active_group = index
@@ -923,10 +927,44 @@ class RightPanel(QWidget):
             btn.setChecked(i == index)
         self.group_switcher.set_pinned(index)
         self._sync_local_masks()
+        self._sync_suspended_tool()
         self.analysis_overlay_changed.emit()
 
         if index == self._scan_group_index:
             self._active_scan_sidebar().on_activated()
+
+    def _tool_tab_shows(self, tool: ToolMode) -> bool:
+        return self._group_keys[self._active_group] == "frame" and self._active_index == self._section_tab_index.get(_TOOL_SECTIONS[tool])
+
+    def _on_light_table(self) -> bool:
+        win = self.window() if isinstance(self, QWidget) else None
+        return isinstance(win, QWidget) and getattr(win, "light_table_active", lambda: False)() is True
+
+    def _on_tool_synced(self) -> None:
+        tool = self.controller.session.state.active_tool
+        if tool != ToolMode.NONE:
+            self._suspended_tool = None
+        if tool in RETOUCH_TOOLS and getattr(self, "_group_keys", None):
+            if not self._tool_tab_shows(tool) and not self._on_light_table():
+                self.reveal_section("retouch_section")
+
+    def _sync_suspended_tool(self) -> None:
+        """Suspend an active retouch or Dodge & Burn tool while its tab is hidden and restore it on return."""
+        if not getattr(self, "_group_keys", None) or getattr(self, "_defer_tool_sync", False) is True:
+            return
+        state = self.controller.session.state
+        suspended = self._suspended_tool
+        if state.active_tool in _TOOL_SECTIONS and not self._tool_tab_shows(state.active_tool):
+            self._suspended_tool = state.active_tool
+            self.controller.cancel_active_tool()
+        elif suspended is not None and self._tool_tab_shows(suspended):
+            if (
+                state.active_tool == ToolMode.NONE
+                and not self._on_light_table()
+                and not isinstance(self.controller.active_diptych(), tuple)
+            ):
+                self.controller.set_active_tool(suspended)
+            self._suspended_tool = None
 
     def _sync_local_masks(self) -> None:
         """Mask outlines show only while the Dodge & Burn tab shows."""
@@ -946,7 +984,11 @@ class RightPanel(QWidget):
             return
         idx = self._section_tab_index.get(section_attr)
         if idx is not None:
-            self._switch_group(self._group_keys.index("frame"))
+            self._defer_tool_sync = True
+            try:
+                self._switch_group(self._group_keys.index("frame"))
+            finally:
+                self._defer_tool_sync = False
             self._switch_tab(idx)
 
     def show_tab_by_key(self, key: str) -> None:
@@ -954,7 +996,11 @@ class RightPanel(QWidget):
             self._switch_group(self._group_keys.index(key))
             return
         if key in self._tab_keys:
-            self._switch_group(self._group_keys.index("frame"))
+            self._defer_tool_sync = True
+            try:
+                self._switch_group(self._group_keys.index("frame"))
+            finally:
+                self._defer_tool_sync = False
             self._switch_tab(self._tab_keys.index(key))
 
     def show_gear_section_by_key(self, key: str) -> None:
@@ -984,8 +1030,13 @@ class RightPanel(QWidget):
         return [name for _switch, _i, name in self._pages_holding(widget)]
 
     def reveal_widget(self, widget: QWidget) -> None:
-        for switch, i, _name in self._pages_holding(widget):
-            switch(i)
+        pages = self._pages_holding(widget)
+        for step, (switch, i, _name) in enumerate(pages):
+            self._defer_tool_sync = step + 1 < len(pages) and pages[step + 1][0] == self._switch_tab
+            try:
+                switch(i)
+            finally:
+                self._defer_tool_sync = False
         parent = widget
         while parent is not None:
             if isinstance(parent, CollapsibleSection):
@@ -1241,12 +1292,23 @@ class RightPanel(QWidget):
         """Share of the frame the proofed output profile cannot print, or None when
         nothing is being proofed to. The engine measures the frame's colors and knows
         nothing about profiles; the gamut mask is built here, where the ICC lives."""
+        hist_color = metrics.get("histogram_color")
+        if hist_color is None:
+            return None
         from negpy.features.exposure.analysis import gamut_fraction
         from negpy.infrastructure.display.color_mgmt import get_gamut_lut
 
         _display_cs, _monitor, proof = self.controller.display_transform_params()
-        lut = get_gamut_lut(self.controller.state.workspace_color_space, proof)
-        return gamut_fraction(metrics.get("histogram_color"), lut)
+        if proof is None:
+            return None
+        ws_cs = self.controller.state.workspace_color_space
+        cached = self._gamut_frac_cache
+        if cached is not None and cached[0] is hist_color and cached[1] == (ws_cs, proof):
+            return cached[2]
+        lut = get_gamut_lut(ws_cs, proof)
+        frac = gamut_fraction(hist_color, lut)
+        self._gamut_frac_cache = (hist_color, (ws_cs, proof), frac)
+        return frac
 
     def _update_step_wedge(self, config: Any, process_mode: Any, slope: float, pivot: float, metrics: Dict[str, Any]) -> None:
         """21 known log exposures through the same curve the chart just plotted, then the

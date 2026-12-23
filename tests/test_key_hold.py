@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QKeyEvent
 from PyQt6.QtTest import QTest
@@ -108,6 +109,7 @@ def _controller(**state) -> MagicMock:
     ctrl = MagicMock()
     ctrl.state = AppState(preview_raw=np.zeros((2, 2, 3), np.float32), **state)
     ctrl._compare_before_key.return_value = "k"
+    ctrl._card_compare_saved = None
     return ctrl
 
 
@@ -176,3 +178,14 @@ def test_slider_shortcut_scales_its_step_by_the_hold():
     ShortcutManager._slider_adjuster(manager, lambda: slider, "density_up")()
     slider.adjust_by.assert_called_once()
     assert abs(slider.adjust_by.call_args.args[0] - 0.05) < 1e-9
+
+
+@pytest.mark.parametrize("cls", [KeyHold, KeyRepeat])
+def test_the_filter_lets_events_pass_while_the_collector_tears_it_down(qapp, cls):
+    # A collected filter loses its attributes before Qt destroys it, and it still sees
+    # WindowDeactivate. An exception here would make PyQt6 abort the process.
+    window = QWidget()
+    event_filter = cls(window)
+    vars(event_filter).clear()
+
+    assert event_filter.eventFilter(window, QEvent(QEvent.Type.WindowDeactivate)) is False

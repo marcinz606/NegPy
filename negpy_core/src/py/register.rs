@@ -1,4 +1,4 @@
-use numpy::{PyArray2, PyReadonlyArray2, PyUntypedArrayMethods};
+use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -24,6 +24,56 @@ fn register_pair(
     let (r, m) = (gray(&ref_proxy)?, gray(&mov_proxy)?);
     Ok(super::detach(py, r.0.len() + m.0.len(), || {
         register::register_pair(r, m, min_inliers)
+    }))
+}
+
+type PointPair<'py> = (Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<f32>>);
+
+/// `register_pair`'s ratio-test matches: (moving points, reference points) as Nx2 float32
+/// arrays, or None when either proxy has under two features.
+#[pyfunction]
+fn match_points<'py>(
+    py: Python<'py>,
+    ref_proxy: PyReadonlyArray2<'py, u8>,
+    mov_proxy: PyReadonlyArray2<'py, u8>,
+) -> PyResult<Option<PointPair<'py>>> {
+    let (r, m) = (gray(&ref_proxy)?, gray(&mov_proxy)?);
+    let found = super::detach(py, r.0.len() + m.0.len(), || register::match_points(r, m));
+    let Some((mov_pts, ref_pts)) = found else {
+        return Ok(None);
+    };
+    let to_array = |pts: Vec<[f32; 2]>| {
+        let n = pts.len();
+        PyArray1::from_vec(py, pts.into_iter().flatten().collect::<Vec<f32>>()).reshape([n, 2])
+    };
+    Ok(Some((to_array(mov_pts)?, to_array(ref_pts)?)))
+}
+
+/// `register_pair`'s fit of matched points over a `(w, h)` moving proxy: (2x3 matrix as 6
+/// floats, RANSAC inliers), or None under `min_inliers`.
+#[pyfunction]
+fn fit_pair(
+    py: Python<'_>,
+    mov_pts: PyReadonlyArray2<'_, f32>,
+    ref_pts: PyReadonlyArray2<'_, f32>,
+    size: (usize, usize),
+    min_inliers: usize,
+) -> PyResult<Option<([f64; 6], usize)>> {
+    let points = |a: &PyReadonlyArray2<'_, f32>| -> PyResult<Vec<[f32; 2]>> {
+        if a.shape()[1] != 2 {
+            return Err(PyValueError::new_err("fit_pair needs Nx2 point arrays"));
+        }
+        let flat = a
+            .as_slice()
+            .map_err(|_| PyValueError::new_err("fit_pair needs contiguous arrays"))?;
+        Ok(flat.as_chunks::<2>().0.to_vec())
+    };
+    let (mv, rf) = (points(&mov_pts)?, points(&ref_pts)?);
+    if mv.len() != rf.len() {
+        return Err(PyValueError::new_err("fit_pair needs equal point counts"));
+    }
+    Ok(super::detach(py, mv.len(), || {
+        register::fit_pair(&mv, &rf, size, min_inliers)
     }))
 }
 
@@ -59,5 +109,7 @@ fn sift_detect<'py>(
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(register_pair, m)?)?;
+    m.add_function(wrap_pyfunction!(match_points, m)?)?;
+    m.add_function(wrap_pyfunction!(fit_pair, m)?)?;
     m.add_function(wrap_pyfunction!(sift_detect, m)?)
 }
