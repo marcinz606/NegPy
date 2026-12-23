@@ -49,10 +49,11 @@ class ScannerCapabilities:
     dpi_fixed: bool = False
     auto_exposure: bool = False
     autofocus: bool = False
-    #: Low-DPI full-window preview then interactive crop (Plustek SE).
+    #: Low-DPI full-window preview then interactive crop (Plustek).
     prescan: bool = False
     prescan_dpi: int = 0
-    #: Left–right mirrored sensor (sensor order flipped in pyopticfilm's assemble()).
+    #: The Prescan image is the scan `window` mirrored left to right, so the crop flips X
+    #: (a mirrored sensor whose `window` is in sensor space).
     prescan_mirror_x: bool = False
     prescan_default_crop: tuple[float, float, float, float] | None = None
     multi_exposure: bool = False

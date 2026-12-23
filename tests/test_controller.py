@@ -18,7 +18,7 @@ from negpy.desktop.controller import AppController, BackgroundBaseline
 from negpy.desktop.session import DesktopSessionManager, AppState, ToolMode
 from negpy.desktop.workers.export import ExportTask, resolve_export_target_path
 from negpy.services.rendering.image_processor import ArmedCrop, MeterBox
-from negpy.features.geometry.logic import autocrop_detection_key
+from negpy.features.geometry.logic import autocrop_detection_key, flip_geometry_and_analysis, rotate_geometry_and_analysis
 from negpy.domain.models import (
     ColorSpace,
     ExportConfig,
@@ -3292,6 +3292,111 @@ class TestAppController(unittest.TestCase):
         self.assertIsNone(self.controller.state.config.process.analysis_rect)
         self.assertEqual(self.controller.state.active_tool, ToolMode.NONE)
 
+    #: Rotate (+1 CCW, -1 CW) and flip ("h", "v") clicks, in order.
+    _TURNS = (
+        (-1,),
+        (1,),
+        ("h",),
+        ("v",),
+        (-1, -1),
+        (-1, "h"),
+        ("v", 1),
+        (1, "h", 1, "v", -1),
+        (-1, -1, -1, -1),
+        ("h", "h"),
+        ("h", "v", 1, 1),
+    )
+
+    @staticmethod
+    def _turned(config, turns):
+        """*config* after the toolbar's rotate and flip buttons."""
+        for turn in turns:
+            geo, rect = config.geometry, config.process.analysis_rect
+            if turn in ("h", "v"):
+                geo, rect = flip_geometry_and_analysis(geo, rect, turn == "h")
+            else:
+                geo, rect = rotate_geometry_and_analysis(geo, rect, turn)
+            config = replace(config, geometry=geo, process=replace(config.process, analysis_rect=rect))
+        return config
+
+    def _assert_same_rect(self, actual, expected):
+        self.assertIsNotNone(actual)
+        np.testing.assert_allclose(actual, expected, atol=1e-9)
+
+    def test_esc_puts_back_the_crop_in_the_turned_orientation(self):
+        self._apply_session_updates()
+        base = self.controller.state.config
+        for start in ((), (1,), ("h",), (-1, "v")):
+            for from_auto in (False, True):
+                geometry = replace(
+                    base.geometry, crop_rect=(0.2, 0.15, 0.8, 0.5), crop_from_auto=from_auto, fine_rotation=0.5, converge_v=2.0
+                )
+                entry = self._turned(replace(base, geometry=geometry), start)
+                for turns in self._TURNS:
+                    with self.subTest(start=start, from_auto=from_auto, turns=turns):
+                        self.controller.state.config = entry
+                        self.controller.set_active_tool(ToolMode.CROP_MANUAL)
+                        self.controller.handle_crop_rect_changed(0.1, 0.1, 0.6, 0.7, True)
+                        self.controller.handle_crop_rotation_changed(1.5, True)
+                        self.controller.state.config = self._turned(self.controller.state.config, turns)
+
+                        self.controller.revert_active_tool()
+
+                        geo, expected = self.controller.state.config.geometry, self._turned(entry, turns).geometry
+                        self._assert_same_rect(geo.crop_rect, expected.crop_rect)
+                        self.assertEqual(replace(geo, crop_rect=None), replace(expected, crop_rect=None))
+
+    def test_esc_after_rotate_cw_gives_the_turned_crop(self):
+        self._apply_session_updates()
+        geometry = replace(self.controller.state.config.geometry, crop_rect=(0.2, 0.15, 0.8, 0.5))
+        self.controller.state.config = replace(self.controller.state.config, geometry=geometry)
+        self.controller.set_active_tool(ToolMode.CROP_MANUAL)
+        self.controller.state.config = self._turned(self.controller.state.config, (-1,))
+
+        self.controller.revert_active_tool()
+
+        self._assert_same_rect(self.controller.state.config.geometry.crop_rect, (0.5, 0.2, 0.85, 0.8))
+        self.assertEqual(self.controller.state.config.geometry.rotation, 3)
+
+    def test_esc_puts_back_the_analysis_region_in_the_turned_orientation(self):
+        self._apply_session_updates()
+        base = self.controller.state.config
+        entry = replace(base, process=replace(base.process, analysis_rect=(0.2, 0.15, 0.8, 0.5)))
+        for turns in self._TURNS:
+            with self.subTest(turns=turns):
+                self.controller.state.config = entry
+                self.controller.set_active_tool(ToolMode.ANALYSIS_DRAW)
+                self.controller.handle_analysis_rect_changed(0.1, 0.1, 0.6, 0.7, True)
+                self.controller.state.config = self._turned(self.controller.state.config, turns)
+
+                self.controller.revert_active_tool()
+
+                expected = self._turned(entry, turns)
+                self._assert_same_rect(self.controller.state.config.process.analysis_rect, expected.process.analysis_rect)
+                self.assertEqual(self.controller.state.config.geometry, expected.geometry)
+
+    def test_esc_after_only_a_turn_writes_nothing(self):
+        """The crop and the region already turned with the frame, so Esc adds no undo step."""
+        self._apply_session_updates()
+        base = self.controller.state.config
+        entry = replace(
+            base,
+            geometry=replace(base.geometry, crop_rect=(0.23, 0.17, 0.81, 0.53), fine_rotation=0.5),
+            process=replace(base.process, analysis_rect=(0.23, 0.17, 0.81, 0.53)),
+        )
+        for tool in (ToolMode.CROP_MANUAL, ToolMode.ANALYSIS_DRAW):
+            for turns in self._TURNS:
+                with self.subTest(tool=tool, turns=turns):
+                    self.controller.state.config = entry
+                    self.controller.set_active_tool(tool)
+                    self.controller.state.config = turned = self._turned(entry, turns)
+                    self.mock_session_manager.update_config.reset_mock()
+
+                    self.controller.revert_active_tool()
+
+                    self.mock_session_manager.update_config.assert_not_called()
+                    self.assertEqual(self.controller.state.config, turned)
+
     def test_esc_on_another_frame_puts_nothing_back(self):
         self._apply_session_updates()
         self.controller.set_active_tool(ToolMode.CROP_MANUAL)
@@ -3546,7 +3651,9 @@ class TestBatchExportFiltering(unittest.TestCase):
         self.mock_session_manager.state = AppState()
         self.mock_session_manager.repo = MagicMock()
         self.mock_session_manager.repo.load_file_settings.return_value = None
-        self.mock_session_manager.config_for_asset.side_effect = lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"])
+        self.mock_session_manager.config_for_asset.side_effect = (
+            lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"]) or WorkspaceConfig()
+        )
 
         self.mock_session_manager.state.uploaded_files = [
             {"name": "IMG_0001.cr2", "path": "/tmp/IMG_0001.cr2", "hash": "h1"},
@@ -3707,7 +3814,9 @@ class TestLinearOutputExportCurrentFile(unittest.TestCase):
         self.mock_session_manager.state = AppState()
         self.mock_session_manager.repo = MagicMock()
         self.mock_session_manager.repo.load_file_settings.return_value = None
-        self.mock_session_manager.config_for_asset.side_effect = lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"])
+        self.mock_session_manager.config_for_asset.side_effect = (
+            lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"]) or WorkspaceConfig()
+        )
 
         self.mock_session_manager.state.uploaded_files = [
             {
@@ -3883,7 +3992,9 @@ class TestPresetExportCurrentFileTriplet(unittest.TestCase):
         self.mock_session_manager.state = AppState()
         self.mock_session_manager.repo = MagicMock()
         self.mock_session_manager.repo.load_file_settings.return_value = None
-        self.mock_session_manager.config_for_asset.side_effect = lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"])
+        self.mock_session_manager.config_for_asset.side_effect = (
+            lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"]) or WorkspaceConfig()
+        )
 
         self.mock_session_manager.state.uploaded_files = [
             {
@@ -3951,7 +4062,9 @@ class TestPresetBatchExport(unittest.TestCase):
         self.mock_session_manager.state = AppState()
         self.mock_session_manager.repo = MagicMock()
         self.mock_session_manager.repo.load_file_settings.return_value = None
-        self.mock_session_manager.config_for_asset.side_effect = lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"])
+        self.mock_session_manager.config_for_asset.side_effect = (
+            lambda f: self.mock_session_manager.repo.load_file_settings(f["hash"]) or WorkspaceConfig()
+        )
 
         self.mock_session_manager.state.uploaded_files = [
             {"name": "IMG_0001.cr2", "path": "/tmp/IMG_0001.cr2", "hash": "h1"},
@@ -6790,17 +6903,8 @@ class TestCompareFlatPeekInteraction(unittest.TestCase):
         self.assertIsNone(kwargs.get("config_override"))
         self.assertTrue(self.controller.state.compare_mode)
 
-    def test_rerender_active_view_re_renders_the_flat_master(self):
-        from negpy.domain.models import flat_master_config
-
-        self.controller.state.flat_peek = True
-        with patch.object(self.controller, "request_render") as rr:
-            self.controller.rerender_active_view()
-        _, kwargs = rr.call_args
-        self.assertEqual(kwargs.get("config_override"), flat_master_config(self.controller.state.config))
-
-    def test_an_edit_ends_flat_peek(self):
-        """The render after an edit paints the print, so the badge and the toolbar button go off with it."""
+    def test_an_edit_shows_in_flat_peek(self):
+        """The render after an edit paints that edit as the flat master; the peek stays on."""
         from negpy.features.exposure.models import RenderIntent
 
         self.controller.state.flat_peek = True
@@ -6809,29 +6913,19 @@ class TestCompareFlatPeekInteraction(unittest.TestCase):
         dispatched: list = []
         self.controller.render_requested.connect(dispatched.append)
         self.controller.request_render()
-        self.assertFalse(self.controller.state.flat_peek)
-        self.assertEqual(seen, [False])
-        self.assertFalse(dispatched[-1].config_override)
-
-        self.controller._is_rendering = False
-        self.controller.toggle_flat_peek()
         self.assertTrue(self.controller.state.flat_peek)
+        self.assertEqual(seen, [])
+        self.assertTrue(dispatched[-1].config_override)
         self.assertEqual(dispatched[-1].config.exposure.render_intent, RenderIntent.FLAT)
 
-    def test_a_frame_switch_ends_flat_peek(self):
-        import numpy as np
-
+    def test_a_frame_switch_keeps_flat_peek(self):
         self.controller.preview_load_requested.disconnect(self.controller.preview_load_worker.process)
         self.controller.state.flat_peek = True
         seen: list = []
         self.controller.flat_peek_changed.connect(seen.append)
         self.controller.load_file("next.arw")
-        self.assertFalse(self.controller.state.flat_peek)
-        self.assertEqual(seen, [False])
-        # Once the new frame's decode lands, one press turns it back on.
-        self.controller.state.preview_raw = np.empty((8, 8, 3), dtype=np.float32)
-        self.controller.toggle_flat_peek()
         self.assertTrue(self.controller.state.flat_peek)
+        self.assertEqual(seen, [])
 
     def test_rerender_active_view_is_a_plain_render_when_no_overlay(self):
         with patch.object(self.controller, "request_render") as rr:
@@ -8414,7 +8508,7 @@ class TestLibrarySearch(unittest.TestCase):
         self.assertEqual(roll_for_id(self.controller.session.repo, roll_id)["name"], "Portra 400")
         self.controller.session.rehome_folder_paths.assert_not_called()
 
-    def test_request_rename_roll_also_renames_the_folder_when_not_active(self):
+    def test_request_rename_roll_repoints_open_frames_when_the_roll_is_not_active(self):
         self._dict_repo()
         from negpy.services.assets.rolls import recognize_folder, roll_for_id
 
@@ -8431,7 +8525,8 @@ class TestLibrarySearch(unittest.TestCase):
             self.assertTrue(os.path.isdir(new_path))
             self.assertEqual(roll_for_id(self.controller.session.repo, roll_id)["folder_path"], new_path)
             self.assertEqual(roll_for_id(self.controller.session.repo, roll_id)["name"], "roll_b")
-            self.controller.session.rehome_folder_paths.assert_not_called()
+            # A child roll or a virtual roll can hold open frames under the folder.
+            self.controller.session.rehome_folder_paths.assert_called_once_with(old_path, new_path)
 
     def test_request_rename_roll_rehomes_the_active_rolls_paths(self):
         self._dict_repo()
@@ -8558,7 +8653,7 @@ class TestLibrarySearch(unittest.TestCase):
         # Both the import and the rewalk walk the source in its normalized spelling.
         source = os.path.normpath("/scans")
         found = {source: ["/scans/roll_a"]}
-        with patch("negpy.services.assets.rolls.discover_roll_folders", side_effect=lambda p, _filters: found[p]):
+        with patch("negpy.services.assets.rolls.discover_roll_folders", side_effect=lambda p, _filters, _exports=(): found[p]):
             self.controller.import_subfolders_as_rolls("/scans")
             found[source] = ["/scans/roll_a", "/scans/roll_b"]
             new, dropped = self.controller.rediscover_rolls()

@@ -141,6 +141,9 @@ class RenderTask:
     # The roll's clear film base set with the Film Base tool, per-channel log10 transmittance;
     # None lets the rebate reader stand in.
     film_base: Optional[tuple] = None
+    # The controller's count of shared output texture writes that never reach the screen, as it
+    # stood when this task was made. Echoed in metrics.
+    pool_stamp: int = 0
 
 
 @dataclass(frozen=True)
@@ -505,6 +508,7 @@ class RenderWorker(QObject):
             metrics["interactive"] = task.interactive
             metrics["crop_preview_full"] = task.crop_preview_full
             metrics["config_override"] = task.config_override
+            metrics["pool_stamp"] = task.pool_stamp
 
             self.finished.emit(result, metrics)
             self.metrics_updated.emit(metrics)

@@ -24,11 +24,12 @@ from negpy.infrastructure.scanners.base import (
 )
 from negpy.infrastructure.scanners.params import FilmType, ScanMode, ScanParams, film_passes_infrared
 from negpy.infrastructure.scanners.result import ScanResult
+from negpy.kernel.system.i18n import tr
 from negpy.kernel.system.logging import get_logger
 
 logger = get_logger(__name__)
 
-_INSTALL_HINT = (
+_INSTALL_HINT = tr(
     "The dimage5400 driver is not installed. Install it with: uv sync --group dimage5400. On Linux "
     "the scanner needs a udev rule for 132b:0012 (5400 II) or 0686:400e (5400) (see docs/DIMAGE5400.md)."
 )
@@ -120,7 +121,7 @@ class Dimage5400Session:
 
     def _require_open(self) -> None:
         if self._closed:
-            raise RuntimeError("Scanner session is closed")
+            raise RuntimeError(tr("Scanner session is closed"))
 
     def __enter__(self) -> Dimage5400Session:
         return self
@@ -193,7 +194,7 @@ class Dimage5400Backend:
     def open_session(self, device_id: str) -> ScannerSession:
         with self._lock:
             if self._session is not None:
-                raise RuntimeError(f"Device already held in a session: {device_id}")
+                raise RuntimeError(tr("Device already held in a session: {value}", value=device_id))
         from dimage5400.scanner import Scanner
 
         with self._mapped_errors():
@@ -235,13 +236,13 @@ class Dimage5400Backend:
         from dimage5400.workflow import load_profile, scan_frame
 
         if cancel.is_set():
-            raise RuntimeError("Scan cancelled")
+            raise RuntimeError(tr("Scan cancelled"))
         if params.capture_ir and not film_passes_infrared(params.film_type):
-            raise RuntimeError("This film blocks infrared, so an IR pass has nothing to read on it")
+            raise RuntimeError(tr("This film blocks infrared, so an IR pass has nothing to read on it"))
         if params.n_passes > 1:
-            raise RuntimeError("Multi-pass scanning is not supported on this scanner")
+            raise RuntimeError(tr("Multi-pass scanning is not supported on this scanner"))
         if params.grain_dissolver and not scanner.model.grain_dissolver:
-            raise RuntimeError(f"The {scanner.model.name} has no Grain Dissolver")
+            raise RuntimeError(tr("The {value} has no Grain Dissolver", value=scanner.model.name))
         exposure = None if params.auto_exposure else Exposure()
         dpi = _nearest_dpi(params.dpi)
         with self._mapped_errors():
@@ -296,21 +297,21 @@ class Dimage5400Backend:
         try:
             yield
         except HolderWaitStopped as exc:
-            raise RuntimeError("Scan cancelled") from exc
+            raise RuntimeError(tr("Scan cancelled")) from exc
         except InterruptedError as exc:
             # The driver ejects and recalibrates after a stop, so the holder can go straight back in.
-            raise RuntimeError("Scan cancelled. The holder was ejected and the scanner recalibrated: insert it again.") from exc
+            raise RuntimeError(tr("Scan cancelled. The holder was ejected and the scanner recalibrated: insert it again.")) from exc
         except HolderRequired as exc:
-            raise RuntimeError("No film holder in the scanner. Insert one and try again.") from exc
+            raise RuntimeError(tr("No film holder in the scanner. Insert one and try again.")) from exc
         except HolderPresent as exc:
             raise RuntimeError(
-                "The scanner must calibrate with the slot empty. Eject the holder, wait for the lamp to settle, then insert it again."
+                tr("The scanner must calibrate with the slot empty. Eject the holder, wait for the lamp to settle, then insert it again.")
             ) from exc
         except DeviceBusy as exc:
             raise TransientScanError(str(exc)) from exc
         except usb.core.USBTimeoutError as exc:
-            raise RuntimeError("The scanner stopped answering. Switch it off and on with the holder out, then try again.") from exc
+            raise RuntimeError(tr("The scanner stopped answering. Switch it off and on with the holder out, then try again.")) from exc
         except usb.core.USBError as exc:
-            raise TransientScanError(f"USB error: {exc}") from exc
+            raise TransientScanError(tr("USB error: {value}", value=exc)) from exc
         except ScannerError as exc:
             raise RuntimeError(str(exc)) from exc
