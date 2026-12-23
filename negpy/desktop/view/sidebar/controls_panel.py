@@ -958,7 +958,7 @@ class ControlsPanel(QWidget):
 
         ret.pick_dust_btn.setToolTip(
             tooltip_with_shortcut(
-                tr("Heal: click or paint over dust to remove it, and clean film under the brush stays as it is."),
+                tr("Heal: click or paint over a defect, and NegPy rebuilds it from matching film nearby."),
                 "pick_dust",
             )
         )
