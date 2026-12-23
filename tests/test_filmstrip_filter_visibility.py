@@ -8,7 +8,7 @@ import pytest
 
 from negpy.desktop.session import AssetListModel
 from negpy.desktop.view.sidebar.files import FileBrowser
-from negpy.services.assets.rolls import create_virtual_roll
+from negpy.services.assets.rolls import create_virtual_roll, recognize_folder
 
 from conftest import FakeController as _Controller, FakeRepo as _Repo
 
@@ -140,6 +140,30 @@ def test_the_active_rolls_name_leaves_no_collection_tooltip(qapp):
 
     browser._update_tally()
 
+    assert browser.roll_title.toolTip() == ""
+
+
+def test_a_folder_roll_shows_its_last_name_part_with_the_full_name_on_hover(qapp):
+    repo = _Repo()
+    roll_id = recognize_folder(repo, "/scans/Negatives/2026/Roll001", name="Negatives/2026/Roll001")
+    browser = _browser(qapp, repo=repo)
+    browser.controller.state.active_roll_id = roll_id
+
+    browser._update_tally()
+
+    assert browser.roll_name_label.text() == "Roll001"
+    assert browser.roll_title.toolTip() == "Negatives/2026/Roll001"
+
+
+def test_a_virtual_roll_name_with_a_slash_shows_whole(qapp):
+    repo = _Repo()
+    roll_id = create_virtual_roll(repo, "Portra 400/pushed", [])
+    browser = _browser(qapp, repo=repo)
+    browser.controller.state.active_roll_id = roll_id
+
+    browser._update_tally()
+
+    assert browser.roll_name_label.text() == "Portra 400/pushed"
     assert browser.roll_title.toolTip() == ""
 
 
