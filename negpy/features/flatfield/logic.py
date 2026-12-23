@@ -6,7 +6,7 @@ import numpy as np
 
 from negpy.domain.types import ImageBuffer
 from negpy.features.flatfield.models import FlatFieldConfig
-from negpy.kernel.image.logic import apply_exif_orientation
+from negpy.kernel.image.logic import apply_exif_orientation, uint16_to_float32
 from negpy.kernel.system.logging import get_logger
 
 logger = get_logger(__name__)
@@ -212,7 +212,8 @@ def apply_flatfield(
     *,
     orientation: Optional[int],
 ) -> ImageBuffer:
-    """Multiply the linear source by the reference gain map. No-op when inactive or unresolved.
+    """Multiply the linear source by the reference gain map, a uint16 one over 65535. No-op, also in
+    dtype, when inactive or unresolved.
     The sensor-layout gain takes *image*'s decode ``orientation`` first, then ``gain_crop`` cuts it
     to the part of the frame *image* holds (one half-frame); the gain is then resized to *image*."""
     if not config.apply or not config.profile_id:
@@ -225,4 +226,7 @@ def apply_flatfield(
         gain = gain_crop(gain)
     if gain.shape[:2] != image.shape[:2]:
         gain = negpy_core.resize_linear(np.ascontiguousarray(gain, dtype=np.float32), (image.shape[1], image.shape[0]))
-    return negpy_core.multiply(np.ascontiguousarray(image, dtype=np.float32), np.ascontiguousarray(gain, dtype=np.float32))
+    return negpy_core.multiply(
+        np.ascontiguousarray(uint16_to_float32(image) if image.dtype == np.uint16 else image, dtype=np.float32),
+        np.ascontiguousarray(gain, dtype=np.float32),
+    )

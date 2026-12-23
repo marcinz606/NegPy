@@ -929,10 +929,165 @@ def test_export_triplet_keeps_an_aligned_overshoot_saturated(tmp_path, monkeypat
 
     processor = ImageProcessor()
     processor._decode_sensor_rgb = lambda path, *a, **k: (np.full((4, 4, 3), 65535, dtype=np.uint16), {})
-    monkeypatch.setattr(logic, "_align_to", lambda ref, mov, ch, max_shift: np.asarray(mov, dtype=np.float32) * 1.004)
+    monkeypatch.setattr(logic, "_align_to", lambda ref, mov, ch, max_shift: np.asarray(mov[..., ch], dtype=np.float32) * 1.004)
 
     cfg = replace(WorkspaceConfig(), rgbscan=RgbScanConfig(enabled=True, green_path=green, blue_path=blue, align=True))
     f32, _ir, _cs = processor._decode_oriented_f32(red, cfg)
 
     assert f32.dtype == np.float32
     assert f32.min() >= 1.0
+
+
+def test_load_linear_preview_rgb_decodes_three_exposures_concurrently_without_double_caching_red(tmp_path):
+    """All three narrowband exposures enter load_linear_preview concurrently with file_hash=None,
+    so only the merged `(RGB)` entry occupies a preview cache slot."""
+    import threading
+    from negpy.services.rendering.preview_manager import PreviewManager
+
+    red, green, blue = (tmp_path / f"{c}.arw" for c in "rgb")
+    for p in (red, green, blue):
+        p.write_bytes(b"x")
+
+    barrier = threading.Barrier(3, timeout=3.0)
+    pm = PreviewManager()
+    file_hashes_seen: list = []
+
+    def concurrent_decode(path, color_space=None, use_camera_wb=False, full_resolution=False, file_hash=None, **_k):
+        barrier.wait()
+        file_hashes_seen.append(file_hash)
+        val = {str(red): 0.2, str(green): 0.5, str(blue): 0.8}[path]
+        return np.full((8, 8, 3), val, dtype=np.float32), (8, 8), {"color_space": "Adobe RGB"}
+
+    pm.load_linear_preview = concurrent_decode
+    rgbscan = RgbScanConfig(enabled=True, green_path=str(green), blue_path=str(blue), align=False)
+    merged, dims, _meta = pm.load_linear_preview_rgb(str(red), rgbscan, "Adobe RGB", file_hash="h1")
+
+    assert dims == (8, 8)
+    assert np.allclose(merged[..., 0], 0.2)
+    assert np.allclose(merged[..., 1], 0.5)
+    assert np.allclose(merged[..., 2], 0.8)
+    assert file_hashes_seen == [None, None, None]
+    assert pm._cache.usage().entries == 1
+
+
+def test_tile_channel_means_and_uint16_signature_match_float32_oracle():
+    """Direct uint16 mosaic probing must match the full float32 + raw_colors_visible path."""
+    from negpy.features.rgbscan.logic import _channel_means, _scene_signature, _tile_channel_means
+
+    rng = np.random.default_rng(19)
+    h, w = 513, 769  # odd dimensions so partial trailing CFA tiles are exercised too
+    u16 = rng.integers(300, 18000, size=(h, w), dtype=np.uint16)
+    tile = np.array([[0, 1], [3, 2]], dtype=np.uint8)
+    colors = np.tile(tile, (h // 2 + 1, w // 2 + 1))[:h, :w]
+    black = 512.0
+
+    f32 = u16.astype(np.float32)
+    assert _tile_channel_means(u16, tile, black) == pytest.approx(_channel_means(f32, colors, black), abs=1e-2)
+    sig_u16 = _scene_signature(u16, black)
+    sig_f32 = _scene_signature(f32, black)
+    assert frame_affinity(sig_u16, sig_f32) > 0.999999
+    assert np.allclose(sig_u16, sig_f32, atol=1e-4)
+
+
+def test_bounded_triplet_thumbnail_decodes_one_exposure_at_a_time(monkeypatch):
+    import threading
+    from PIL import Image
+    from negpy.services.assets import thumbnails
+
+    threads = set()
+
+    def bounded(path, max_edge, **_kw):
+        threads.add(threading.get_ident())
+        return Image.new("RGB", (16, 16), {"r.arw": (200, 10, 10), "g.arw": (10, 210, 10), "b.arw": (10, 10, 220)}[path])
+
+    monkeypatch.setattr(thumbnails.loader_factory, "load_bounded_preview", bounded)
+    out = thumbnails.decode_bounded_source_preview("r.arw", "g.arw", "b.arw", max_edge=64)
+    assert out is not None
+    assert tuple(np.asarray(out)[0, 0]) == (200, 210, 220)
+    assert threads == {threading.get_ident()}
+
+
+def test_assemble_rgb_aligns_on_the_calling_thread(monkeypatch):
+    """negpy_core's background mark is per thread, so a pool would take every core in a background decode."""
+    import threading
+    from negpy.features.rgbscan import logic
+
+    threads = []
+    real = logic.estimate_shift
+    monkeypatch.setattr(logic, "estimate_shift", lambda *a: (threads.append(threading.get_ident()), real(*a))[1])
+    frame = np.random.default_rng(0).random((64, 64, 3), dtype=np.float32)
+    assemble_rgb(frame, frame, frame, align=True)
+    assert threads == [threading.get_ident()] * 2
+
+
+def test_assemble_rgb_aligned_uint16_promotes_to_float32_without_integer_wrap():
+    """Bicubic shift on integer inputs can overshoot (<0 or >max); promoting to float32 prevents wraparound."""
+    g = np.zeros((64, 64, 3), dtype=np.uint16)
+    g[20:44, 20:44, GREEN] = 50000
+    r = np.zeros_like(g)
+    r[20:44, 22:46, RED] = 50000  # shifted +2px in x
+    b = np.zeros_like(g)
+    b[21:45, 20:44, BLUE] = 50000  # shifted +1px in y
+
+    merged = assemble_rgb(r, g, b, align=True)
+    assert merged.dtype == np.float32
+    assert float(merged.max()) < 60000.0, "negative bicubic ringing must not wrap to 65535"
+
+
+def test_load_linear_preview_rgb_sequential_on_background_workers_and_probe_cap():
+    from concurrent.futures import ThreadPoolExecutor
+    import runpy
+    import threading
+    from unittest.mock import patch
+
+    import negpy_core
+
+    from negpy.desktop.workers import render as render_workers
+    from negpy.desktop.workers.render import AssetDiscoveryWorker
+    from negpy.features.rgbscan.logic import FrameProbe
+    from negpy.features.rgbscan.models import RgbScanConfig
+    from negpy.kernel.system.config import APP_CONFIG
+    from negpy.services.rendering.preview_manager import PreviewManager
+
+    pm = PreviewManager()
+    vals = {"/r.arw": 0.2, "/g.arw": 0.5, "/b.arw": 0.8}
+    seen_bg: set[int] = set()
+    bg_cores: list[int] = []
+
+    def fake_decode(path, *_a, **_kw):
+        seen_bg.add(threading.get_ident())
+        bg_cores.append(negpy_core.pool_threads())
+        return np.full((8, 8, 3), vals[path], dtype=np.float32), (8, 8), {"color_space": "Adobe RGB"}
+
+    pm.load_linear_preview = fake_decode
+    rgb = RgbScanConfig(enabled=True, green_path="/g.arw", blue_path="/b.arw", align=False)
+    with ThreadPoolExecutor(max_workers=1, initializer=render_workers._init_background_worker) as bg_pool:
+        merged, _, _ = bg_pool.submit(pm.load_linear_preview_rgb, "/r.arw", rgb, "Adobe RGB").result()
+    fg = negpy_core.pool_threads()
+    assert len(seen_bg) == 1 and seen_bg != {threading.get_ident()}
+    assert bg_cores == [min(fg, max(2, fg // 4))] * 3
+    assert np.allclose(merged[0, 0], (0.2, 0.5, 0.8))
+
+    with patch.object(APP_CONFIG, "max_workers", 32):
+        assert runpy.run_path(render_workers.__file__)["_HASH_WORKERS"] == 8
+
+    worker = AssetDiscoveryWorker.__new__(AssetDiscoveryWorker)
+    worker.progress = worker.rgb_grouped = type("_Sig", (), {"emit": lambda self, *a: None})()
+    sig = _texture(64, 64).astype(np.float32)
+    probes = {
+        "/tmp/01_r.arw": FrameProbe((900.0, 80.0, 20.0), sig),
+        "/tmp/02_g.arw": FrameProbe((70.0, 850.0, 90.0), sig),
+        "/tmp/03_b.arw": FrameProbe((40.0, 90.0, 880.0), sig),
+    }
+    batch = [
+        {"name": "01_r.arw", "path": "/tmp/01_r.arw", "hash": "hr"},
+        {"name": "02_g.arw", "path": "/tmp/02_g.arw", "hash": "hg"},
+        {"name": "03_b.arw", "path": "/tmp/03_b.arw", "hash": "hb"},
+        {"name": "04_ir.arw", "path": "/tmp/04_ir.arw", "hash": "hir"},
+    ]
+    with (
+        patch("negpy.features.rgbscan.logic.capture_timestamp", side_effect=OSError("bad exif")),
+        patch("negpy.features.rgbscan.logic.probe_frame", side_effect=lambda p: probes[p]),
+    ):
+        grouped = worker._group_rgb_triplets(batch)
+    assert len(grouped) == 2 and grouped[0]["green_path"] == "/tmp/02_g.arw" and grouped[1]["path"] == "/tmp/04_ir.arw"

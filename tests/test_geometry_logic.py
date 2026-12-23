@@ -14,6 +14,7 @@ from negpy.features.geometry.logic import (
     get_autocrop_coords,
     get_manual_crop_coords,
     get_manual_rect_coords,
+    match_orientation,
     measure_film_border,
     measure_film_edges,
     rotate_geometry_and_analysis,
@@ -23,6 +24,7 @@ from negpy.features.geometry.logic import (
 from negpy.features.geometry.processor import CropProcessor, GeometryProcessor
 from negpy.features.geometry.models import GeometryConfig
 from negpy.domain.interfaces import PipelineContext
+from negpy.kernel.image.logic import apply_geometry_orientation
 from negpy.domain.models import CROP_RATIO_CHOICES, AspectRatio, canonical_crop_ratio
 
 
@@ -405,6 +407,30 @@ def test_rotate_rect_four_turns_is_identity():
 
     rect = (0.15, 0.2, 0.6, 0.55)
     assert rotate_normalized_rect(rect, 4) == approx(rect)
+
+
+def test_match_orientation_keeps_the_rect_on_the_same_pixels():
+    """Every orientation to every other, checked on the pixels the pipeline shows."""
+    source = np.arange(40 * 60, dtype=np.float32).reshape(40, 60)
+    orientations = [(k, h, v) for k in range(4) for h in (False, True) for v in (False, True)]
+
+    def content(orientation, rect):
+        shown = apply_geometry_orientation(source, *orientation)
+        height, width = shown.shape
+        x1, y1, x2, y2 = (round(c * n) for c, n in zip(rect, (width, height, width, height)))
+        return np.sort(shown[y1:y2, x1:x2], axis=None)
+
+    rect = (0.2, 0.15, 0.8, 0.5)
+    for start in orientations:
+        geo = GeometryConfig(rotation=start[0], flip_horizontal=start[1], flip_vertical=start[2], crop_rect=rect, fine_rotation=0.5)
+        for end in orientations:
+            target = GeometryConfig(rotation=end[0], flip_horizontal=end[1], flip_vertical=end[2])
+            turned, analysis_rect = match_orientation(geo, rect, target)
+            assert (turned.rotation, turned.flip_horizontal, turned.flip_vertical) == end
+            np.testing.assert_array_equal(content(end, turned.crop_rect), content(start, rect))
+            assert analysis_rect == turned.crop_rect
+            mirrored = (start[1] != start[2]) != (end[1] != end[2])
+            assert turned.fine_rotation == (-0.5 if mirrored else 0.5)
 
 
 def test_offset_only_insets_full_image():

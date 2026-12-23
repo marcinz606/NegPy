@@ -167,9 +167,20 @@ def slice_half(
     ``crop_rect`` is normalized x1,y1,x2,y2 (None = full frame); ``split_x`` and ``gutter_thickness`` are
     fractions of the cropped extent along ``split_axis`` ("x" cuts left/right, "y" top/bottom).
     """
-    h, w = buf.shape[:2]
-    y1, y2, x1, x2 = _slice_half_bounds(h, w, half, split_x, crop_rect, gutter_thickness, split_axis)
+    y1, y2, x1, x2 = slice_half_window(buf.shape[:2], half, split_x, crop_rect, gutter_thickness, split_axis)
     return buf[y1:y2, x1:x2]
+
+
+def slice_half_window(
+    shape: tuple[int, int],
+    half: int,
+    split_x: float,
+    crop_rect: Optional[tuple[float, float, float, float]] = None,
+    gutter_thickness: float = 0.0,
+    split_axis: str = "x",
+) -> tuple[int, int, int, int]:
+    """The (top, bottom, left, right) that ``slice_half`` cuts out of a buffer of ``shape``."""
+    return _slice_half_bounds(shape[0], shape[1], half, split_x, crop_rect, gutter_thickness, split_axis)
 
 
 def asset_slice(file_info: Dict[str, Any]) -> Optional[tuple]:
