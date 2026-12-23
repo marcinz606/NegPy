@@ -811,6 +811,7 @@ NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la 
 *   **Campioni** (Coolscan, Dimage Scan Dual IV): legge ogni riga più volte, per meno rumore nelle ombre. Più lento.
 *   **Infrarosso**: **IR** scansiona un canale infrarosso, per la rimozione della polvere nel riquadro Ritocco. **ICE** (Coolscan) rimuove invece la polvere nello scanner. Uno scanner senza ICE mostra un unico interruttore **IR**. Non per B/N o Kodachrome.
 *   **Superfine** (Coolscan): scansiona una riga per passata. Più lento.
+*   **Grain Dissolver** (DiMAGE Scan Elite 5400): porta il diffusore dello scanner nel percorso della luce, per una grana più morbida e una luce più uniforme. Più lento. Le anteprime vengono acquisite senza.
 *   **Autofocus**, **Esposizione automatica** ed **Esposizione**: messa a fuoco ed esposizione sullo scanner, prima della scansione.
 *   **Guadagno analogico** (Coolscan): più o meno esposizione dello scanner rispetto a quella misurata, in stop. La freccia apre **Rosso**, **Verde** e **Blu**, uno per canale.
 
