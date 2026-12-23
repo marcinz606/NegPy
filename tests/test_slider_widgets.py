@@ -441,6 +441,17 @@ def test_a_value_column_button_leaves_the_field_the_whole_track(qapp):
     assert track_right < button.x() and button.geometry().right() <= card.width()
 
 
+def test_the_event_filter_lets_events_pass_while_the_collector_tears_the_slider_down(qapp):
+    # A collected slider loses its attributes before Qt destroys the children that still
+    # send it events. An exception here would make PyQt6 abort the process.
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    label, spin = slider.label, slider.spin
+    vars(slider).clear()
+
+    assert slider.eventFilter(label, QEvent(QEvent.Type.Hide)) is False
+    assert slider.eventFilter(spin, _label_event(QEvent.Type.MouseButtonDblClick, 4.0)) is False
+
+
 def test_a_slider_rejects_a_scale_that_collapses_its_track(qapp):
     with pytest.raises(ValueError):
         CompactSlider("Strength", 0.0, 100.0, 50.0, step=1.0, precision=0)
