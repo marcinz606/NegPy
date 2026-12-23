@@ -2411,6 +2411,7 @@ class TestRollActionRecoveryRoundTrip(unittest.TestCase):
         self.session.asset_model.refresh()
 
     def tearDown(self):
+        self.repo.close()
         self.tmp.cleanup()
 
     def test_hidden_masks_survive_restart(self):
@@ -2564,6 +2565,7 @@ class TestSearchFacts(unittest.TestCase):
         self.session.asset_model.refresh()
 
     def tearDown(self):
+        self.repo.close()
         self.tmp.cleanup()
 
     def _visible(self) -> set:
@@ -2616,6 +2618,7 @@ class ResetKeepsScanSetup(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.repo = StorageRepository(f"{self.tmp.name}/edits.db", f"{self.tmp.name}/settings.db")
         self.repo.initialize()
+        self.addCleanup(self.repo.close)
         self.repo.save_global_settings({"last_linear_raw": True})
         self.session = DesktopSessionManager(self.repo)
         self.session.state.uploaded_files = [
