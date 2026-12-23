@@ -363,12 +363,12 @@ Gruppen Rull nederst på kortet virker på hvert bilde på rullen:
 *   **Beregn rull**: leser hvert dias på rullen, eller de valgte, og gir hvert bilde samme overlevelse og Gjenopprett tonevidde. Dias som leses ulikt, for eksempel i innelys, holdes utenfor målingen, men får resultatet. Hvert bilde beholder sin egen Crossover.
 *   **Del Crossover**: måler crossoveren i dette bildet og gir den til hvert bilde, med dette bildets styrke. Bruk et bilde med tydelige gråtoner i lyse og mørke områder, for eksempel en vei og hvite klær. Rullehintet kan foreslå ett.
 
-<!-- panel:demosaic src:7afe2974 -->
+<!-- panel:demosaic src:b8aa5bcb -->
 ### 10.5 RAW-dekoding
 
 Hvordan en kamera-RAW-fil gjøres om til piksler. Vises for et kamera.
 
-*   **Forhåndsvisning** / **Eksport**: demosaikkmetoden, som fyller inn fargene hver sensorpiksel ikke kan se. **Auto** er raskt på skjermen og bruker **AHD** ved eksport. **VNG** er jevn og **PPG** rask. **DCB** og **DHT** beholder flere fine detaljer, men kan gjøre korn om til mønstre. **AAHD** mykner kanter. Bare metodene i din LibRaw-versjon vises.
+*   **Forhåndsvisning** / **Eksport**: demosaikkmetoden, som fyller inn fargene hver sensorpiksel ikke kan se. **Auto** er raskt på skjermen og bruker **NegPy** ved eksport. **NegPy** er laget for filmskanninger og gir renere farge i kornet. **VNG** er jevn og **PPG** rask. **DCB** og **DHT** beholder flere fine detaljer, men kan gjøre korn om til mønstre. **AAHD** mykner kanter. Bare metodene i din LibRaw-versjon vises.
 *   **Gjenoppretting** (dias): gjenoppbygger utbrente høylys i en kamera-RAW. **Blanding** passer sol og himmel. **Rekonstruer** er sterkere, men kan gi feil farge. Et nytt bilde fra filmskanneren starter med Gjenoppretting av. En advarsel vises under Gjenoppretting når bildet har klippede høylys, som kan bli rosa.
 
 <!-- panel:optics src:33b2d330 -->

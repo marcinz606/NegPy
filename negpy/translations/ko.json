@@ -1444,7 +1444,7 @@
   "How strongly the matrix previews here, while Strength on the Calibration card applies it.": "여기서 매트릭스를 미리 보는 강도이며, 적용은 보정 카드의 강도로 합니다.",
   "How suddenly the shadows turn black.": "어두운 영역이 얼마나 갑자기 검게 되는지입니다.",
   "How the calibration is applied; run Roll Analysis again after a change.": "보정을 적용하는 방식입니다. 바꾼 뒤에는 롤 분석을 다시 실행하세요.",
-  "How the camera's raw data becomes pixels: Auto is fast on screen and uses AHD for export.": "카메라의 RAW 데이터를 픽셀로 바꾸는 방식: 자동은 화면에서 빠르고, 내보내기에는 AHD를 씁니다.",
+  "How the camera's raw data becomes pixels: Auto is fast on screen and uses NegPy, made for film scans, for export.": "카메라의 RAW 데이터를 픽셀로 바꾸는 방식: 자동은 화면에서 빠르고 내보내기에는 필름 스캔용인 NegPy를 씁니다.",
   "How the contact sheet is laid out": "밀착 인화 배치 방법",
   "How the film is digitized, for example a DSLR on a copy stand": "필름을 디지털화하는 방법(예: 복사대 위의 DSLR)",
   "How the film was digitized, for example a DSLR on a copy stand": "필름을 디지털화한 방법(예: 복사대 위의 DSLR)",

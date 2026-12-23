@@ -562,12 +562,12 @@ Il gruppo Rullino alla fine del riquadro agisce su ogni fotogramma del rullino:
 *   **Stima rullino**: legge ogni diapositiva del rullino, o quelle selezionate, e dà a ogni fotogramma le stesse Persistenze e lo stesso Ripristina intervallo. Le diapositive che si leggono in modo diverso, come con luce interna, restano fuori dalla lettura ma ricevono comunque il risultato. Ogni fotogramma mantiene il proprio Incrocio.
 *   **Condividi incrocio**: misura l'incrocio su questo fotogramma e lo dà a ogni fotogramma, con l'intensità di questo fotogramma. Usa un fotogramma con grigi netti nelle zone chiare e scure, come una strada e vestiti bianchi. Il suggerimento del rullino può proporne uno.
 
-<!-- panel:demosaic src:7afe2974 -->
+<!-- panel:demosaic src:b8aa5bcb -->
 ### 10.5 Decodifica RAW
 
 Come un file RAW di fotocamera viene trasformato in pixel. Compare per una fotocamera.
 
-*   **Anteprima** / **Esportazione**: il metodo di demosaicizzazione, che ricostruisce i colori che ogni pixel del sensore non vede. **Auto** è veloce a schermo e usa **AHD** per l'esportazione. **VNG** è morbido e **PPG** veloce. **DCB** e **DHT** conservano più dettaglio fine ma possono trasformare la grana in motivi. **AAHD** ammorbidisce i contorni. Sono elencati solo i metodi presenti nella tua versione di LibRaw.
+*   **Anteprima** / **Esportazione**: il metodo di demosaicizzazione, che ricostruisce i colori che ogni pixel del sensore non vede. **Auto** è veloce a schermo e usa **NegPy** per l'esportazione. **NegPy** è fatto per le scansioni di pellicola e dà alla grana colori più puliti. **VNG** è morbido e **PPG** veloce. **DCB** e **DHT** conservano più dettaglio fine ma possono trasformare la grana in motivi. **AAHD** ammorbidisce i contorni. Sono elencati solo i metodi presenti nella tua versione di LibRaw.
 *   **Recupero** (diapositive): ricostruisce le alte luci bruciate in un RAW di fotocamera. **Miscela** è adatto a sole e cielo. **Ricostruisci** è più forte ma può sbagliare il colore. Un nuovo fotogramma da scanner per pellicola parte con Recupero disattivato. Sotto Recupero compare un avviso quando il fotogramma ha alte luci tosate, che possono diventare rosa.
 
 <!-- panel:optics src:33b2d330 -->

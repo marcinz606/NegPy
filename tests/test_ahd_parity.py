@@ -8,6 +8,7 @@ so the test runs anywhere. Set NEGPY_RAW_CORPUS to a folder of camera raws to ch
 import os
 import struct
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal, Optional
@@ -376,14 +377,17 @@ def test_the_app_decodes_match_rawpy(tmp_path, monkeypatch, black):
     path = tmp_path / "s.dng"
     write_cfa_dng(path, mosaic("edges", 301, 402), CFA["RGGB"], black=black)
 
+    default = WorkspaceConfig()
+    config = replace(default, process=replace(default.process, demosaic_export="AHD"))
+
     def decodes():
-        rgb, meta = ImageProcessor()._decode_sensor_rgb(str(path), linear_raw=False)
-        export_f32, _, _ = ImageProcessor()._load_source_f32(str(path), WorkspaceConfig())
-        preview, dims, _ = PreviewManager().load_linear_preview(str(path), full_resolution=True)
+        rgb, meta = ImageProcessor()._decode_sensor_rgb(str(path), linear_raw=False, demosaic="AHD")
+        export_f32, _, _ = ImageProcessor()._load_source_f32(str(path), config)
+        preview, dims, _ = PreviewManager().load_linear_preview(str(path), full_resolution=True, demosaic="AHD")
         small, small_dims, _ = PreviewManager().load_linear_preview(str(path))
         detection = PreviewManager().decode_for_detection(str(path))
         fast, _ = ImageProcessor()._decode_sensor_rgb(str(path), linear_raw=True, fast=True)
-        linear, wb, _, lens = _decode_camera_raw_buffer(str(path))
+        linear, wb, _, lens = _decode_camera_raw_buffer(str(path), "AHD")
         capture = [linear_demosaic(str(path), half_size=h) for h in (False, True)]
         full = [rgb, export_f32, meta["cam_xyz"], meta["camera_wb"], preview, dims, linear, wb, lens]
         return [*full, small, small_dims, detection, fast, *capture]

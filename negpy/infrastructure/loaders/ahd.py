@@ -55,23 +55,42 @@ _OFF_KEYS = {"highlight_mode", "bright"}
 _FREE = {"use_camera_wb", "user_wb", "user_sat"}
 _METHOD = {"demosaic_algorithm", "half_size"}
 
+# The `demosaic_algorithm` that selects NegPy's own demosaic. It never reaches rawpy.
+NEGPY_ALGORITHM = object()
+
 
 def postprocess(raw: Any, path: str, **settings: Any) -> np.ndarray:
     """`raw.postprocess(**settings)`, the same array, by negpy_core where it can. `path` is the
     file `raw` was opened from.
 
     `raw.sizes` may or may not describe a half-size decode afterwards: read it before."""
-    rgb = _try_core(raw, path, settings, as_float32=False)
+    rgb = _try_negpy(raw, path, settings, as_float32=False)
+    if rgb is None:
+        rgb = _try_core(raw, path, settings, as_float32=False)
     return rgb if rgb is not None else raw.postprocess(**settings)
 
 
 def postprocess_f32(raw: Any, path: str, **settings: Any) -> np.ndarray:
     """`uint16_to_float32(ensure_rgb(raw.postprocess(**settings)))`, without allocating the
     intermediate uint16 buffer when negpy_core decodes the file."""
-    rgb = _try_core(raw, path, settings, as_float32=True)
+    rgb = _try_negpy(raw, path, settings, as_float32=True)
+    if rgb is None:
+        rgb = _try_core(raw, path, settings, as_float32=True)
     if rgb is not None:
         return rgb
     return uint16_to_float32(ensure_rgb(raw.postprocess(**settings)))
+
+
+def _try_negpy(raw: Any, path: str, settings: dict[str, Any], *, as_float32: bool) -> Optional[np.ndarray]:
+    """NegPy's demosaic where `settings` ask for it and it can run. Otherwise None, and AHD takes
+    its place in `settings`."""
+    if settings.get("demosaic_algorithm") is not NEGPY_ALGORITHM:
+        return None
+    from negpy.infrastructure.loaders.negpy_demosaic import negpy_postprocess
+
+    rgb = negpy_postprocess(raw, path, settings, as_float32=as_float32)
+    settings["demosaic_algorithm"] = rawpy.DemosaicAlgorithm.AHD
+    return rgb
 
 
 def _try_core(raw: Any, path: str, settings: dict[str, Any], *, as_float32: bool) -> Optional[np.ndarray]:
@@ -94,13 +113,14 @@ def _ahd_beats_libraw() -> bool:
     return negpy_core.AHD_HAS_SIMD or not (rawpy.flags or {}).get("OPENMP", False)
 
 
-def _is_plain(settings: dict[str, Any]) -> bool:
-    return (
-        settings.keys() <= _FIXED.keys() | _OFF_KEYS | _FREE | _METHOD
-        and all(k in settings and settings[k] == v for k, v in _FIXED.items())
-        and settings.get("highlight_mode", 0) in _CLIP_MODES
-        and settings.get("bright", 1.0) == 1.0
+def _is_linear(settings: dict[str, Any]) -> bool:
+    return settings.keys() <= _FIXED.keys() | _OFF_KEYS | _FREE | _METHOD and all(
+        k in settings and settings[k] == v for k, v in _FIXED.items()
     )
+
+
+def _is_plain(settings: dict[str, Any]) -> bool:
+    return _is_linear(settings) and settings.get("highlight_mode", 0) in _CLIP_MODES and settings.get("bright", 1.0) == 1.0
 
 
 def ahd_postprocess(
@@ -130,6 +150,24 @@ def ahd_postprocess(
         rgb = from_sensor(*sensor_args, rgb_cam, reject_zero)
         if rgb is not None:
             return rgb
+    cells = _cells(raw, path, size, use_camera_wb, user_wb, user_sat, tags)
+    if cells is None:
+        return None
+    from_cells = negpy_core.ahd_from_cells_f32 if as_float32 else negpy_core.ahd_from_cells
+    return from_cells(cells, size, pattern, rgb_cam)
+
+
+def _cells(
+    raw: Any,
+    path: str,
+    size: tuple[int, int],
+    use_camera_wb: bool,
+    user_wb: Optional[Sequence[float]],
+    user_sat: Optional[int],
+    tags: Optional[_TiffTags],
+) -> Optional[np.ndarray]:
+    """LibRaw's balanced mosaic, one pixel per 2x2 cell with a channel per color index, or None
+    where a black pattern is, or may be, larger than the cell."""
     # LibRaw applies a wider pattern to a half-size image per cell, not per pixel.
     if tags.wide_black if tags is not None else not _is_cr3(path):
         return None
@@ -147,10 +185,7 @@ def ahd_postprocess(
         user_sat=user_sat,
     )
     # A sensor LibRaw rotates (Fuji SuperCCD) comes back in another shape.
-    if cells.shape != ((size[0] + 1) // 2, (size[1] + 1) // 2, 4):
-        return None
-    from_cells = negpy_core.ahd_from_cells_f32 if as_float32 else negpy_core.ahd_from_cells
-    return from_cells(cells, size, pattern, rgb_cam)
+    return cells if cells.shape == ((size[0] + 1) // 2, (size[1] + 1) // 2, 4) else None
 
 
 def half_postprocess(

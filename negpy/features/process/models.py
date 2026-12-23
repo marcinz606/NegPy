@@ -51,6 +51,7 @@ class DemosaicMode(StrEnum):
     choice per path. Availability is asked of rawpy at runtime, never assumed here."""
 
     AUTO = "Auto"
+    NEGPY = "NegPy"
     LINEAR = "Linear"
     VNG = "VNG"
     PPG = "PPG"

@@ -1444,7 +1444,7 @@
   "How strongly the matrix previews here, while Strength on the Calibration card applies it.": "ここでマトリックスをプレビューする強さ。適用はキャリブレーションカードの「強さ」で行います。",
   "How suddenly the shadows turn black.": "シャドウがどれだけ急に黒くなるか。",
   "How the calibration is applied; run Roll Analysis again after a change.": "キャリブレーションの適用方法。変更後はロール解析をやり直してください。",
-  "How the camera's raw data becomes pixels: Auto is fast on screen and uses AHD for export.": "カメラの RAW データを画素に変える方法: 自動は画面表示で速く、書き出しでは AHD を使います。",
+  "How the camera's raw data becomes pixels: Auto is fast on screen and uses NegPy, made for film scans, for export.": "カメラの RAW データを画素に変える方法: 自動は画面表示で速く、書き出しではフィルムスキャン向けの NegPy を使います。",
   "How the contact sheet is laid out": "コンタクトシートのレイアウト方法",
   "How the film is digitized, for example a DSLR on a copy stand": "フィルムのデジタル化方法。例: 複写台に載せたデジタル一眼レフ",
   "How the film was digitized, for example a DSLR on a copy stand": "フィルムをデジタル化した方法。例: 複写台に載せたデジタル一眼レフ",

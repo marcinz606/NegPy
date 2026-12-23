@@ -1444,7 +1444,7 @@
   "How strongly the matrix previews here, while Strength on the Calibration card applies it.": "Wie stark die Matrix hier in der Vorschau wirkt, während Stärke auf der Karte Kalibrierung sie anwendet.",
   "How suddenly the shadows turn black.": "Wie abrupt die Schatten schwarz werden.",
   "How the calibration is applied; run Roll Analysis again after a change.": "Wie die Kalibrierung angewendet wird; führe nach einer Änderung die Rollenanalyse erneut aus.",
-  "How the camera's raw data becomes pixels: Auto is fast on screen and uses AHD for export.": "Wie die Raw-Daten der Kamera zu Pixeln werden: Auto ist auf dem Bildschirm schnell und nutzt für den Export AHD.",
+  "How the camera's raw data becomes pixels: Auto is fast on screen and uses NegPy, made for film scans, for export.": "Wie die Raw-Daten der Kamera zu Pixeln werden: Auto ist auf dem Bildschirm schnell und nutzt für den Export NegPy, das für Filmscans gemacht ist.",
   "How the contact sheet is laid out": "Wie der Kontaktbogen angeordnet wird",
   "How the film is digitized, for example a DSLR on a copy stand": "Wie der Film digitalisiert wird, zum Beispiel mit einer DSLR auf einem Reproständer",
   "How the film was digitized, for example a DSLR on a copy stand": "Wie der Film digitalisiert wurde, zum Beispiel mit einer DSLR auf einem Reproständer",

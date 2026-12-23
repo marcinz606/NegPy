@@ -12,7 +12,7 @@
 
 use std::arch::x86_64::*;
 
-use super::{RingTile, Sample, TW};
+use super::{Cielab, LogCode, RingTile, Sample, TW};
 
 /// Pixels per block of `homo_row` and `combine_row`.
 pub(super) const BLOCK: usize = 16;
@@ -62,6 +62,45 @@ fn unit(v: __m128i) -> __m256 {
         _mm256_mul_ps(v, _mm256_set1_ps(HI)),
         _mm256_mul_ps(v, _mm256_set1_ps(LO)),
     )
+}
+
+/// `Metric::triple` for 16 pixels.
+pub(crate) trait SimdMetric {
+    /// # Safety
+    /// Needs AVX2.
+    unsafe fn triple16(&self, rgb: [__m256i; 3]) -> [__m256i; 3];
+}
+
+impl SimdMetric for Cielab {
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn triple16(&self, rgb: [__m256i; 3]) -> [__m256i; 3] {
+        lab16(rgb, self.cbrt, &self.xyz_cam)
+    }
+}
+
+impl SimdMetric for LogCode {
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn triple16(&self, [r, g, b]: [__m256i; 3]) -> [__m256i; 3] {
+        let ones = _mm256_set1_epi16(-1);
+        let sign = _mm256_set1_epi16(i16::MIN);
+        // avg rounds up, so avg(x, !g) is ((x - g) >> 1) + 2^15.
+        let diff = |x| {
+            let half = _mm256_avg_epu16(x, _mm256_xor_si256(g, ones));
+            _mm256_srai_epi16::<1>(_mm256_xor_si256(half, sign))
+        };
+        let l = _mm256_srli_epi16::<1>(mean(mean(r, b), g));
+        [l, diff(r), diff(b)]
+    }
+}
+
+/// (a + b) >> 1 of unsigned shorts, without the 17th bit; _mm256_avg_epu16 would round up.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn mean(a: __m256i, b: __m256i) -> __m256i {
+    let half = _mm256_srli_epi16::<1>(_mm256_xor_si256(a, b));
+    _mm256_add_epi16(_mm256_and_si256(a, b), half)
 }
 
 // ---- 16 pixels as 8 even and 8 odd ones in 32-bit lanes ----
@@ -237,11 +276,11 @@ unsafe fn nb<const G: usize>(up: *const u16, p: *const u16, dn: *const u16) -> N
     }
 }
 
-/// Red/blue and CIELab for both directions from strip column `tc` up to `tclimit`; `G` is 0 when
+/// Red/blue and the metric for both directions from strip column `tc` up to `tclimit`; `G` is 0 when
 /// `tc` is a green pixel, 1 when it is red or blue, and `f` is this row's red or blue colour.
 #[allow(clippy::too_many_arguments)]
 #[target_feature(enable = "avx2")]
-pub(super) fn rb_row<const G: usize>(
+pub(super) fn rb_row<const G: usize, M: SimdMetric>(
     f: usize,
     mut tc: usize,
     tclimit: usize,
@@ -249,8 +288,7 @@ pub(super) fn rb_row<const G: usize>(
     g_rows: [usize; 3],
     out_slot: usize,
     t: &mut RingTile,
-    cbrt: &[f32; 0x10000],
-    xyz_cam: &[[f32; 4]; 3],
+    metric: &M,
 ) -> usize {
     if tc + 16 > tclimit {
         return tc;
@@ -294,7 +332,7 @@ pub(super) fn rb_row<const G: usize>(
                 } else {
                     [other, green, this]
                 };
-                let lab = lab16(rgb, cbrt, xyz_cam);
+                let lab = metric.triple16(rgb);
                 let at = out_slot + d * 3 * TW + tc;
                 for k in 0..3 {
                     store(t.rgb.as_mut_ptr().add(at + k * TW), rgb[k]);
@@ -552,10 +590,7 @@ pub(super) fn combine_row<P: Store>(
             let p = rgb.as_ptr().add(rgb_slot + tc);
             let pick = |k: usize| {
                 let (a, b) = (load(p.add(k * TW)), load(p.add((3 + k) * TW)));
-                // (a + b) >> 1 without the 17th bit; _mm256_avg_epu16 would round up.
-                let half = _mm256_srli_epi16::<1>(_mm256_xor_si256(a, b));
-                let mean = _mm256_add_epi16(_mm256_and_si256(a, b), half);
-                _mm256_blendv_epi8(_mm256_blendv_epi8(a, b, second), mean, tie)
+                _mm256_blendv_epi8(_mm256_blendv_epi8(a, b, second), mean(a, b), tie)
             };
             P::store_16(
                 out.as_mut_ptr().add(tc),

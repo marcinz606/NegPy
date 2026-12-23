@@ -3,6 +3,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::ahd::{self, mosaic};
+use crate::markesteijn;
 
 type Mat3 = [[f32; 3]; 3];
 type Pattern = [[u8; 2]; 2];
@@ -80,7 +81,7 @@ fn sensor_ahd<'py, T>(
     black: [u16; 4],
     multipliers: [f32; 4],
     maximum: u32,
-    rgb_cam: Mat3,
+    rgb_cam: Option<Mat3>,
     reject_zero: bool,
 ) -> PyResult<Option<Bound<'py, PyArray3<T>>>>
 where
@@ -104,7 +105,7 @@ where
                 black,
                 gains,
                 reject_zero,
-                &rgb_cam,
+                rgb_cam.as_ref(),
                 dst,
             )
         })
@@ -116,7 +117,7 @@ where
 /// of a uint16 sensor readout, as a height x width x 3 uint16 array. `pattern` is the 2x2
 /// pattern of colour indices (0 R, 1 G, 2 B, 3 second G), `black` and `multipliers` the black
 /// level and white balance of each index, `maximum` the white level above black and `rgb_cam`
-/// LibRaw's camera matrix. None if no pixel is above black, or if `reject_zero` is set and a
+/// LibRaw's camera matrix, or None for NegPy's own demosaic (`ahd::log_code`). None if no pixel is above black, or if `reject_zero` is set and a
 /// visible pixel is 0.
 #[pyfunction]
 #[pyo3(signature = (sensor, origin, size, pattern, black, multipliers, maximum, rgb_cam, reject_zero=false))]
@@ -130,7 +131,7 @@ fn ahd_from_sensor<'py>(
     black: [u16; 4],
     multipliers: [f32; 4],
     maximum: u32,
-    rgb_cam: Mat3,
+    rgb_cam: Option<Mat3>,
     reject_zero: bool,
 ) -> PyResult<Option<Bound<'py, PyArray3<u16>>>> {
     sensor_ahd(
@@ -162,7 +163,7 @@ fn ahd_from_sensor_f32<'py>(
     black: [u16; 4],
     multipliers: [f32; 4],
     maximum: u32,
-    rgb_cam: Mat3,
+    rgb_cam: Option<Mat3>,
     reject_zero: bool,
 ) -> PyResult<Option<Bound<'py, PyArray3<f32>>>> {
     sensor_ahd(
@@ -277,7 +278,7 @@ fn cells_ahd<'py, T>(
     cells: PyReadonlyArray3<'py, u16>,
     size: (usize, usize),
     pattern: Pattern,
-    rgb_cam: Mat3,
+    rgb_cam: Option<Mat3>,
 ) -> PyResult<Option<Bound<'py, PyArray3<T>>>>
 where
     T: numpy::Element + Send,
@@ -298,7 +299,7 @@ where
         super::detach(py, n, move || {
             let (cells, _) = cells.as_chunks::<4>();
             let (dst, _) = dst.as_chunks_mut::<3>();
-            ahd::demosaic_cells(cells, size.1, size.0, pattern, &rgb_cam, dst);
+            ahd::demosaic_cells(cells, size.1, size.0, pattern, rgb_cam.as_ref(), dst);
         });
     }
     Ok(Some(out))
@@ -313,9 +314,128 @@ fn ahd_from_cells<'py>(
     cells: PyReadonlyArray3<'py, u16>,
     size: (usize, usize),
     pattern: Pattern,
-    rgb_cam: Mat3,
+    rgb_cam: Option<Mat3>,
 ) -> PyResult<Option<Bound<'py, PyArray3<u16>>>> {
     cells_ahd(py, "uint16", cells, size, pattern, rgb_cam)
+}
+
+fn mosaic_negpy<'py, T>(
+    py: Python<'py>,
+    dtype: &str,
+    mosaic: PyReadonlyArray2<'py, u16>,
+    pattern: Pattern,
+) -> PyResult<Bound<'py, PyArray3<T>>>
+where
+    T: numpy::Element + Send,
+    [T; 3]: ahd::Sample,
+{
+    let &[height, width] = mosaic.shape() else {
+        return Err(PyValueError::new_err("mosaic needs 2 dimensions"));
+    };
+    check(height, width, pattern)?;
+    let mosaic = mosaic
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("needs a contiguous array"))?;
+    let out = empty3::<T>(py, [height, width, 3], dtype)?;
+    {
+        let mut rw = out.readwrite();
+        let dst = rw.as_slice_mut()?;
+        let n = dst.len();
+        super::detach(py, n, move || {
+            let (dst, _) = dst.as_chunks_mut::<3>();
+            ahd::demosaic(mosaic, width, pattern, None, dst);
+        });
+    }
+    Ok(out)
+}
+
+/// NegPy's demosaic of an HxW uint16 mosaic after black level and white balance, as an HxWx3
+/// uint16 array. `pattern` is as in `ahd_from_sensor`.
+#[pyfunction]
+fn negpy_from_mosaic<'py>(
+    py: Python<'py>,
+    mosaic: PyReadonlyArray2<'py, u16>,
+    pattern: Pattern,
+) -> PyResult<Bound<'py, PyArray3<u16>>> {
+    mosaic_negpy(py, "uint16", mosaic, pattern)
+}
+
+/// `negpy_from_mosaic` as unit float32, decoded from the log code without rounding to uint16.
+#[pyfunction]
+fn negpy_from_mosaic_f32<'py>(
+    py: Python<'py>,
+    mosaic: PyReadonlyArray2<'py, u16>,
+    pattern: Pattern,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    mosaic_negpy(py, "float32", mosaic, pattern)
+}
+
+/// True for the 6x6 X-Trans cell `negpy_xtrans` takes, as colour indices (0 R, 1 G, 2 B).
+#[pyfunction]
+fn is_xtrans(pattern: markesteijn::Pattern) -> bool {
+    markesteijn::is_xtrans(pattern)
+}
+
+fn xtrans<'py, T>(
+    py: Python<'py>,
+    dtype: &str,
+    linear: PyReadonlyArray3<'py, u16>,
+    pattern: markesteijn::Pattern,
+    rgb_cam: Option<Mat3>,
+) -> PyResult<Bound<'py, PyArray3<T>>>
+where
+    T: numpy::Element + Send,
+    [T; 3]: ahd::Sample,
+{
+    let &[height, width, 3] = linear.shape() else {
+        return Err(PyValueError::new_err("linear needs 3 channels"));
+    };
+    if height.min(width) < markesteijn::MIN_SIDE {
+        return Err(PyValueError::new_err("the image is too small"));
+    }
+    if !markesteijn::is_xtrans(pattern) {
+        return Err(PyValueError::new_err("pattern is not an X-Trans cell"));
+    }
+    let linear = linear
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("needs a contiguous array"))?;
+    let out = empty3::<T>(py, [height, width, 3], dtype)?;
+    {
+        let mut rw = out.readwrite();
+        let dst = rw.as_slice_mut()?;
+        let n = dst.len();
+        super::detach(py, n, move || {
+            let (src, _) = linear.as_chunks::<3>();
+            let (dst, _) = dst.as_chunks_mut::<3>();
+            markesteijn::demosaic(src, width, pattern, rgb_cam.as_ref(), dst);
+        });
+    }
+    Ok(out)
+}
+
+/// NegPy's X-Trans demosaic of an HxWx3 uint16 image after black level and white balance, of
+/// which each photosite's own channel is read, as an HxWx3 uint16 array. `pattern` is the 6x6
+/// cell of colour indices (0 R, 1 G, 2 B) from the first photosite. With LibRaw's camera matrix
+/// `rgb_cam` it is LibRaw's 3-pass Markesteijn instead: its reference in the tests.
+#[pyfunction]
+#[pyo3(signature = (linear, pattern, rgb_cam=None))]
+fn negpy_xtrans<'py>(
+    py: Python<'py>,
+    linear: PyReadonlyArray3<'py, u16>,
+    pattern: markesteijn::Pattern,
+    rgb_cam: Option<Mat3>,
+) -> PyResult<Bound<'py, PyArray3<u16>>> {
+    xtrans(py, "uint16", linear, pattern, rgb_cam)
+}
+
+/// `negpy_xtrans` as unit float32, decoded from the log code without rounding to uint16.
+#[pyfunction]
+fn negpy_xtrans_f32<'py>(
+    py: Python<'py>,
+    linear: PyReadonlyArray3<'py, u16>,
+    pattern: markesteijn::Pattern,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    xtrans(py, "float32", linear, pattern, None)
 }
 
 /// `ahd_from_cells` scaled directly to unit float32 (`uint16_to_float32` arithmetic).
@@ -325,7 +445,7 @@ fn ahd_from_cells_f32<'py>(
     cells: PyReadonlyArray3<'py, u16>,
     size: (usize, usize),
     pattern: Pattern,
-    rgb_cam: Mat3,
+    rgb_cam: Option<Mat3>,
 ) -> PyResult<Option<Bound<'py, PyArray3<f32>>>> {
     cells_ahd(py, "float32", cells, size, pattern, rgb_cam)
 }
@@ -338,5 +458,11 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(half_from_sensor, m)?)?;
     m.add_function(wrap_pyfunction!(half_from_sensor_f32, m)?)?;
     m.add_function(wrap_pyfunction!(ahd_from_cells, m)?)?;
-    m.add_function(wrap_pyfunction!(ahd_from_cells_f32, m)?)
+    m.add_function(wrap_pyfunction!(ahd_from_cells_f32, m)?)?;
+    m.add_function(wrap_pyfunction!(negpy_from_mosaic, m)?)?;
+    m.add_function(wrap_pyfunction!(negpy_from_mosaic_f32, m)?)?;
+    m.add("XTRANS_MIN_SIDE", markesteijn::MIN_SIDE)?;
+    m.add_function(wrap_pyfunction!(is_xtrans, m)?)?;
+    m.add_function(wrap_pyfunction!(negpy_xtrans, m)?)?;
+    m.add_function(wrap_pyfunction!(negpy_xtrans_f32, m)?)
 }

@@ -72,7 +72,7 @@ class TestRawHandlers(unittest.TestCase):
         self.assertIn(DemosaicMode.AUTO, modes)
         self.assertIn(DemosaicMode.AHD, modes)
         for mode in modes:
-            if mode is DemosaicMode.AUTO:
+            if mode in (DemosaicMode.AUTO, DemosaicMode.NEGPY):
                 continue
             self.assertTrue(getattr(rawpy.DemosaicAlgorithm, mode.name).isSupported, mode)
 
@@ -88,13 +88,15 @@ class TestRawHandlers(unittest.TestCase):
         self.assertEqual(label, "DCB")
 
     def test_resolve_demosaic_label_is_markesteijn_on_xtrans(self):
-        # The nominal algorithm never runs on a 6x6 CFA (see test_xtrans_stays_above_ppg_for_3_pass_markesteijn);
-        # the label must say what LibRaw actually did, not the requested mode.
+        # The label must say what LibRaw actually did, not the requested mode: on a 6x6 CFA only
+        # Linear and VNG run as named.
         raw = _FakeRaw(rawpy.RawType.Flat, block_size=6)
         _, above_ppg = resolve_demosaic(raw, DemosaicMode.DHT)
         self.assertEqual(above_ppg, "Markesteijn 3-pass")
-        _, at_or_below_ppg = resolve_demosaic(raw, DemosaicMode.LINEAR)
-        self.assertEqual(at_or_below_ppg, "Markesteijn 1-pass")
+        _, ppg = resolve_demosaic(raw, DemosaicMode.PPG)
+        self.assertEqual(ppg, "Markesteijn 1-pass")
+        self.assertEqual(resolve_demosaic(raw, DemosaicMode.LINEAR)[1], "LINEAR")
+        self.assertEqual(resolve_demosaic(raw, DemosaicMode.VNG)[1], "VNG")
 
     def test_resolve_demosaic_label_is_none_without_a_cfa(self):
         _, label = resolve_demosaic(_FakeRaw(rawpy.RawType.Stack, block_size=2), DemosaicMode.DHT)

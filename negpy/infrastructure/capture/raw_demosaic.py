@@ -76,11 +76,12 @@ def linear_demosaic(path: str, half_size: bool = False) -> np.ndarray:
     """
     import rawpy
 
+    from negpy.features.process.models import DemosaicMode
     from negpy.infrastructure.loaders.ahd import postprocess
     from negpy.infrastructure.loaders.helpers import fast_postprocess, get_best_demosaic_algorithm
 
     with rawpy.imread(path) as raw:
-        algo = get_best_demosaic_algorithm(raw)
+        algo = get_best_demosaic_algorithm(raw, DemosaicMode.AHD)
         decode = fast_postprocess if half_size else postprocess
         rgb = decode(
             raw,
@@ -137,9 +138,11 @@ def raw_channel_clip_fraction(path: str, channel_index: int, roi, saturation_mar
     G=1, B=2. Returns (0.0, 0.0) if the channel can't be resolved."""
     import rawpy
 
+    from negpy.infrastructure.loaders.helpers import is_xtrans
+    from negpy.infrastructure.loaders.xtrans import visible_pattern
+
     with rawpy.imread(path) as raw:
         img = raw.raw_image_visible
-        colors = raw.raw_colors_visible
         letter = "RGB"[channel_index]
         desc = raw.color_desc.decode("ascii", errors="ignore")  # e.g. "RGBG": 0=R,1=G,2=B,3=G
         wanted = [j for j, c in enumerate(desc) if c.upper() == letter]
@@ -147,11 +150,15 @@ def raw_channel_clip_fraction(path: str, channel_index: int, roi, saturation_mar
             return 0.0, 0.0
         h, w = img.shape[:2]
         x0, y0, x1, y1 = roi.pixels(w, h)
+        if is_xtrans(raw):
+            colors = visible_pattern(raw)[np.ix_(np.arange(y0, y1) % 6, np.arange(x0, x1) % 6)]
+        else:
+            colors = raw.raw_colors_visible[y0:y1, x0:x1]
         # raw_image_visible is absolute ADC counts (black not subtracted), matching the limit's scale.
         limit = _linearity_limit(raw, wanted)
         found = negpy_core.raw_clip_fractions(
             np.ascontiguousarray(img[y0:y1, x0:x1], dtype=np.uint16),
-            np.ascontiguousarray(colors[y0:y1, x0:x1], dtype=np.uint8),
+            np.ascontiguousarray(colors, dtype=np.uint8),
             wanted,
             max(0, limit - saturation_margin) if limit > 0 else None,
             int(raw.white_level or 0),

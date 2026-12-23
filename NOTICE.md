@@ -96,6 +96,8 @@ negpy_core/Cargo.lock lists the exact versions.
 negpy_core/src/ahd.rs and negpy_core/src/ahd/ port the AHD demosaic of LibRaw 0.22.1
 (https://www.libraw.org/), Copyright (C) 2008-2025 LibRaw LLC, used under the GNU
 LGPL version 2.1, with code from dcraw.c, Copyright 1997-2018 Dave Coffin.
+negpy_core/src/markesteijn.rs ports its X-Trans demosaic, by Frank Markesteijn, under
+the same terms.
 
 negpy_core/src/resize.rs and negpy_core/src/filter.rs port OpenCV's float32 area
 resize, separable filter engine and bit-exact Gaussian kernel (including its
