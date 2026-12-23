@@ -47,8 +47,8 @@ from negpy.desktop.workers.export import (
 )
 from negpy.desktop.workers.fade_roll import FadeRollResult, FadeRollTask, FadeRollWorker
 from negpy.services.export.launch_recipe import LaunchRecipe, apply_recipe, recipe_intent, recipe_key
+import negpy.desktop.workers.render as _render_workers
 from negpy.desktop.workers.render import (
-    _THUMBNAIL_WORKERS,
     AssetDiscoveryTask,
     AssetDiscoveryWorker,
     AutoDetectAllSplitsTask,
@@ -1604,7 +1604,7 @@ class AppController(QObject):
         was_active = self._thumbnail_queue_active
         self._thumbnail_queue_active = bool(key)
         self.thumbnail_activity_changed.emit(key)
-        if was_active and not key:
+        if was_active and not key and not getattr(self, "_thumbnails_paused_for_foreground", False):
             # Thumbnails first: each file's preview is on disk by now, so the embedding
             # pass reuses it instead of decoding the RAW a second time.
             self.generate_missing_embeddings()
@@ -1764,6 +1764,10 @@ class AppController(QObject):
             return
         self._thumbnails_paused_for_foreground = False
         self.generate_missing_thumbnails(reuse_stamps=True)
+        if not self._thumbnail_queue_active:
+            self.generate_missing_embeddings()
+            if getattr(self, "_dotted_refresh_waiting", False):
+                self._refresh_dotted_thumbnails()
 
     def _continue_background_work(self) -> None:
         """Resume deferred work after the selected frame becomes idle."""
@@ -5580,7 +5584,7 @@ class AppController(QObject):
             return
         self.thumbnail_refresh_progress.emit(
             thumbnail_refresh_progress_text(
-                index, total, *self._thumbnail_render_means(), in_flight=True, frames_at_once=_THUMBNAIL_WORKERS
+                index, total, *self._thumbnail_render_means(), in_flight=True, frames_at_once=_render_workers._THUMBNAIL_WORKERS
             )
         )
 
@@ -5593,7 +5597,9 @@ class AppController(QObject):
         timing[2] += 1
         self.status_progress_requested.emit(current, total)
         self.thumbnail_refresh_progress.emit(
-            thumbnail_refresh_progress_text(current, total, *self._thumbnail_render_means(), frames_at_once=_THUMBNAIL_WORKERS)
+            thumbnail_refresh_progress_text(
+                current, total, *self._thumbnail_render_means(), frames_at_once=_render_workers._THUMBNAIL_WORKERS
+            )
         )
 
     def _on_thumbnail_rendered(self, frame: ThumbnailRenderInput, buffer: np.ndarray) -> None:
