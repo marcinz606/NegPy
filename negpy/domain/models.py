@@ -23,7 +23,7 @@ from negpy.features.finish.models import FinishConfig
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.features.rgbscan.models import RgbScanConfig
 from negpy.features.hdr.models import HdrConfig, hdr_active
-from negpy.features.stitch.models import StitchConfig
+from negpy.features.stitch.models import StitchConfig, stitch_active
 from negpy.features.metadata.models import MetadataConfig
 from negpy.domain.migrations import migrate_export_fmt, migrate_flat_config, migrate_paper_ratio
 from negpy.kernel.system.i18n import mark, tr
@@ -388,6 +388,10 @@ class WorkspaceConfig:
         merge created now, a composite loaded from the DB, a `replace` that turns an ordinary
         frame into one.
         """
+        # A stitch with a measured lens straightens each part, so the roll's Distortion
+        # Correction would bend the canvas a second time, around a center no lens had.
+        if stitch_active(self.stitch) and self.stitch.stitch_k1 != 0.0 and self.geometry.distortion_k1 != 0.0:
+            object.__setattr__(self, "geometry", replace(self.geometry, distortion_k1=0.0))
         if not hdr_active(self.hdr):
             return
         if self.process.highlight_reconstruction:
@@ -495,6 +499,7 @@ class WorkspaceConfig:
                 stitch_sizes=tuple((int(s[0]), int(s[1])) for s in d.get("stitch_sizes", ())),
                 stitch_triplets=tuple((str(t[0]), str(t[1])) for t in d.get("stitch_triplets", ())),
                 stitch_align=bool(d.get("stitch_align", True)),
+                stitch_k1=float(d.get("stitch_k1", 0.0)),
             )
 
         def _build_hdr(d: Dict[str, Any]) -> HdrConfig:

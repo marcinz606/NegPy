@@ -197,6 +197,9 @@ _CASES = {
     ),
     "remap_radial": lambda: negpy_core.remap_radial(_IMG3, (65.0, 48.0), 0.93, -0.05, 1.0 / 6600.0),
     "heal_strokes": lambda: _healed(),
+    "warp_affine_radial": lambda: negpy_core.warp_affine_radial(
+        _IMG3, np.array([[0.998, 0.061, 7.1], [-0.061, 0.998, 4.2]]), (150, 112), 0.023
+    ),
     "uv_grid_fine_rotation": lambda: negpy_core.affine_uv_grid(
         301, 457, np.array([[0.998, 0.047, -10.5], [-0.047, 0.998, 11.25]]), (0.0, 1.0), (0.0021, -0.0001), (0.0003, -0.0033)
     ),
@@ -259,6 +262,7 @@ _HASHES = {
     "uv_grid_fine_rotation": "9a648b4385ec386b2d190169b4ee3619d9b9ac54f8bb7cf4903f7f94b99fa762",
     "remap_radial": "a23f3b21f15cb5d9db26cc532ec920dc8b194d73515a786d9febc93ae17370e0",
     "heal_strokes": "a715c4629ed8f1dd2e2bebf253a6babdfbbca20149bab5160584762a67727ba8",
+    "warp_affine_radial": "81cd074c4f4caf46a373e5cb893c7ed455a866b8fb6f389541f214df796e1a3f",
 }
 
 

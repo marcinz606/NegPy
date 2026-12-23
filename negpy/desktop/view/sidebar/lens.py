@@ -8,6 +8,7 @@ from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import field_label, hint_label, wrap_tooltip
 from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.features.lens.models import LensMetadata
+from negpy.features.stitch.models import stitch_active
 from negpy.infrastructure.loaders.lens_metadata import read_lens_metadata
 from negpy.services.rendering.lens import metadata_lens_corrections
 
@@ -93,9 +94,12 @@ class LensSidebar(BaseSidebar):
             button.setEnabled(available or enabled)
             button.edited_dot.set_active(enabled)
         text = lens.description if lens.available else tr("Unavailable: {reason}", reason=tr(lens.reason))
+        stitch_lens = stitch_active(config.stitch) and config.stitch.stitch_k1 != 0.0
+        if stitch_lens:
+            text = tr("The stitch corrects the lens distortion of each part.")
         self.lens_hint.setText(text)
         self.lens_hint.setVisible(bool(text))
-        self.distortion_slider.setEnabled(not config.geometry.lens_distortion_from_metadata)
+        self.distortion_slider.setEnabled(not config.geometry.lens_distortion_from_metadata and not stitch_lens)
 
     def sync_ui(self) -> None:
         self.block_signals(True)

@@ -471,6 +471,71 @@ fn invert3(s: [f64; 9]) -> Option<[f64; 9]> {
     ])
 }
 
+/// A radial lens model: its center, k1 and the inverse squared half-diagonal.
+#[derive(Clone, Copy)]
+pub struct Radial {
+    pub center: (f64, f64),
+    pub k1: f64,
+    pub inv_hd2: f64,
+}
+
+impl Radial {
+    /// The model of a `w` by `h` image, centered and normalized as `straighten_points` is.
+    pub fn for_size(w: usize, h: usize, k1: f64) -> Self {
+        let (w, h) = (w as f64, h as f64);
+        Radial {
+            center: ((w - 1.0) * 0.5, (h - 1.0) * 0.5),
+            k1,
+            inv_hd2: 4.0 / (w * w + h * h),
+        }
+    }
+}
+
+/// A part's lens straightening and its placement in one resample: output pixel x reads the
+/// source at c + d f, where p = m^-1 x in the straightened part, d = p - c and
+/// f = 1 + k1 |d|^2 inv_hd2, in float64. `m` maps the straightened part to the output. Past
+/// the radius where |d| f stops growing (k1 < 0) the map folds back, so it reads the border.
+pub fn warp_affine_radial(
+    src: &Image,
+    mode: (Interp, Border),
+    m: [f64; 6],
+    lens: Radial,
+    dw: usize,
+    out: &mut [f32],
+) {
+    let Radial {
+        center: (cx, cy),
+        k1,
+        inv_hd2,
+    } = lens;
+    let d = m[0] * m[4] - m[1] * m[3];
+    let d = if d != 0.0 { 1.0 / d } else { 0.0 };
+    let inv = [
+        m[4] * d,
+        -m[1] * d,
+        (m[1] * m[5] - m[4] * m[2]) * d,
+        -m[3] * d,
+        m[0] * d,
+        (m[3] * m[2] - m[0] * m[5]) * d,
+    ];
+    let scale = (1 << BITS) as f64;
+    warp(src, mode, dw, out, move |y, xs, ys| {
+        let (bx, by) = (inv[1] * y as f64 + inv[2], inv[4] * y as f64 + inv[5]);
+        for (i, (x, yv)) in xs.iter_mut().zip(ys.iter_mut()).enumerate() {
+            let (dx, dy) = (inv[0] * i as f64 + bx - cx, inv[3] * i as f64 + by - cy);
+            let q = k1 * (dx * dx + dy * dy) * inv_hd2;
+            if 1.0 + 3.0 * q <= 0.0 {
+                *x = round_i32(-FAR);
+                *yv = round_i32(-FAR);
+                continue;
+            }
+            let f = 1.0 + q;
+            *x = round_i32(((cx + dx * f) * scale).clamp(-FAR, FAR));
+            *yv = round_i32(((cy + dy * f) * scale).clamp(-FAR, FAR));
+        }
+    });
+}
+
 /// `cv2.warpPerspective(src, m, (dw, dh), interpolation, borderMode)`, bilinear or bicubic; `m`
 /// maps source to output unless `inverse_map`. A singular `m` inverts to zeros, as `cv::invert`
 /// leaves it.
@@ -659,6 +724,33 @@ mod tests {
             assert!(rows.len() <= 7);
         }
         assert_eq!(cubic_rows(&[&[3.0, f32::NAN]], h), 0..h);
+    }
+
+    #[test]
+    fn barrel_fold_reads_the_border() {
+        let (h, w) = (20, 30);
+        let src = vec![1.0f32; h * w];
+        let img = Image {
+            data: &src,
+            first: 0,
+            h,
+            w,
+            cn: 1,
+        };
+        let mut out = vec![0.0f32; h * w];
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mode = (Interp::Linear, Border::Constant);
+        warp_affine_radial(
+            &img,
+            mode,
+            identity,
+            Radial::for_size(w, h, -0.5),
+            w,
+            &mut out,
+        );
+        // q = -0.5 at the corner, past the fold at -1/3; the center reads the source.
+        assert_eq!(out[0], 0.0);
+        assert_eq!(out[(h / 2) * w + w / 2], 1.0);
     }
 
     #[test]

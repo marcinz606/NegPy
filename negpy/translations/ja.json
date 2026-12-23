@@ -3165,6 +3165,7 @@
   "The shape of the final print, or Original to keep the frame's shape.": "最終プリントの形。フレームの形のままにするには「オリジナル」を選びます。",
   "The source files and their sidecars go to the Trash. The edits stay in the database, so a restored file keeps its edit.": "ソース ファイルとそのサイドカーはゴミ箱に移動します。編集内容はデータベースに残るため、復元されたファイルには編集内容が保持されます。",
   "The state or region where the frame was shot.": "フレームを撮影した州または地域。",
+  "The stitch corrects the lens distortion of each part.": "ステッチは各パーツのレンズの歪みを補正します。",
   "The strip stopped after {frames}. Move the film, then click Scan.": "{frames}でストリップが停止しました。フィルムを動かしてから「スキャン」をクリックしてください。",
   "The three frames do not seem to show the same picture. Use Edit Trichrome… to join them anyway.": "3 つのフレームは同じ画像を写していないようです。それでも結合するには「トリクロームを編集…」を使ってください。",
   "The three layers faded equally, so there is nothing to estimate.": "3つの層は同じ程度に退色しているため、推定するものはありません。",

@@ -3165,6 +3165,7 @@
   "The shape of the final print, or Original to keep the frame's shape.": "최종 인화의 비율로, 원본을 고르면 프레임의 비율을 유지합니다.",
   "The source files and their sidecars go to the Trash. The edits stay in the database, so a restored file keeps its edit.": "소스 파일과 해당 사이드카는 휴지통으로 이동됩니다. 편집 내용은 데이터베이스에 유지되므로 복원된 파일에도 편집 내용이 유지됩니다.",
   "The state or region where the frame was shot.": "프레임을 찍은 시/도 또는 지역입니다.",
+  "The stitch corrects the lens distortion of each part.": "연결 시 각 부분의 렌즈 왜곡을 보정합니다.",
   "The strip stopped after {frames}. Move the film, then click Scan.": "{frames} 후 스트립이 멈췄습니다. 필름을 옮긴 다음 스캔을 클릭하세요.",
   "The three frames do not seem to show the same picture. Use Edit Trichrome… to join them anyway.": "세 프레임이 같은 사진이 아닌 것 같습니다. 그래도 합치려면 '삼색 편집…'을 쓰세요.",
   "The three layers faded equally, so there is nothing to estimate.": "세 층이 똑같이 퇴색해 추정할 것이 없습니다.",

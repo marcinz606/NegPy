@@ -3165,6 +3165,7 @@
   "The shape of the final print, or Original to keep the frame's shape.": "最终印相的形状，或选择“原始”保持画面形状。",
   "The source files and their sidecars go to the Trash. The edits stay in the database, so a restored file keeps its edit.": "源文件及附属文件将移到废纸篓。编辑保留在数据库，恢复文件后仍可使用。",
   "The state or region where the frame was shot.": "拍摄此画面的省份或地区。",
+  "The stitch corrects the lens distortion of each part.": "拼接会校正每个部分的镜头畸变。",
   "The strip stopped after {frames}. Move the film, then click Scan.": "胶片条在 {frames} 后停止。请移动胶片，然后点击“扫描”。",
   "The three frames do not seem to show the same picture. Use Edit Trichrome… to join them anyway.": "这三帧似乎不是同一画面。如仍要合并，请用“编辑三色扫描…”。",
   "The three layers faded equally, so there is nothing to estimate.": "三个层褪色程度相同，无需估算。",

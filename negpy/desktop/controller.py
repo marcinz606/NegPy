@@ -7820,6 +7820,7 @@ class AppController(QObject):
             "stitch_sizes": payload["sizes"],
             "stitch_triplets": triplets,
             "stitch_align": bool(files[0].get("align", True)),
+            "stitch_k1": float(payload.get("k1", 0.0)),
             # Same inheritance as a merge: a composite's fresh hash would otherwise take
             # the stale sticky mode rather than the parts' own.
             "process_mode": self._composite_process_mode(files),

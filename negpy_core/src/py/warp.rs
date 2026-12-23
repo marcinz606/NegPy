@@ -242,6 +242,28 @@ fn warp_affine<'py>(
     })
 }
 
+/// `warp_affine` of a part after its radial lens straightening, in one resample: `m` maps the
+/// straightened part to the output, and k1 is normalized to the part's half-diagonal.
+#[pyfunction]
+#[pyo3(signature = (src, m, dsize, k1, interpolation="cubic", border="constant"))]
+fn warp_affine_radial<'py>(
+    py: Python<'py>,
+    src: PyReadonlyArrayDyn<'py, f32>,
+    m: PyReadonlyArray2<'py, f64>,
+    dsize: (usize, usize),
+    k1: f64,
+    interpolation: &str,
+    border: &str,
+) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
+    let img = image(&src)?;
+    let mode = mode(interpolation, border, false)?;
+    let m = matrix::<6>(&m, 2)?;
+    let lens = warp::Radial::for_size(img.w, img.h, k1);
+    output(py, &src, dsize, |dst| {
+        warp::warp_affine_radial(&img, mode, m, lens, dsize.0, dst)
+    })
+}
+
 /// `cv2.warpPerspective(src, m, dsize, interpolation, borderMode)` of a float32 image, bilinear
 /// or bicubic; a constant border reads zero.
 #[pyfunction]
@@ -328,5 +350,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(remap, m)?)?;
     m.add_function(wrap_pyfunction!(remap_radial, m)?)?;
     m.add_function(wrap_pyfunction!(warp_affine, m)?)?;
+    m.add_function(wrap_pyfunction!(warp_affine_radial, m)?)?;
     m.add_function(wrap_pyfunction!(warp_perspective, m)?)
 }

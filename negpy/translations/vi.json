@@ -3165,6 +3165,7 @@
   "The shape of the final print, or Original to keep the frame's shape.": "Hình dạng của bản in cuối cùng, hoặc Gốc để giữ hình dạng của khung hình.",
   "The source files and their sidecars go to the Trash. The edits stay in the database, so a restored file keeps its edit.": "Các tệp nguồn và tệp đi kèm của chúng được chuyển vào Thùng rác. Chỉnh sửa vẫn nằm trong cơ sở dữ liệu, nên tệp được khôi phục sẽ giữ chỉnh sửa của nó.",
   "The state or region where the frame was shot.": "Tỉnh hoặc vùng nơi khung hình được chụp.",
+  "The stitch corrects the lens distortion of each part.": "Khi ghép, méo ống kính của từng phần được hiệu chỉnh.",
   "The strip stopped after {frames}. Move the film, then click Scan.": "Dải phim đã dừng sau {frames}. Hãy di chuyển phim, rồi bấm Quét.",
   "The three frames do not seem to show the same picture. Use Edit Trichrome… to join them anyway.": "Ba khung hình có vẻ không cùng một ảnh. Dùng Sửa Trichrome… để vẫn ghép chúng.",
   "The three layers faded equally, so there is nothing to estimate.": "Ba lớp phai đều nhau, nên không có gì để ước tính.",

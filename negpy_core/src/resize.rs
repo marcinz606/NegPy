@@ -228,6 +228,66 @@ pub fn resize_linear(
         dst.copy_from_slice(&resize_area(src, h, w, cn, dh, dw)?);
         return Some(());
     }
+    linear_blocks(
+        src,
+        (h, w, cn),
+        (dh, dw),
+        area,
+        dst,
+        false,
+        |r0, r1, b, o, _| blend_rows(r0, r1, b, o),
+    );
+    Some(())
+}
+
+/// `img *= resize_linear(gain, img's size)` for an HxWxC `img` and a smaller HxWxC `gain`,
+/// with the same float32 bits, one block of resized rows at a time instead of a full-size gain.
+pub fn multiply_resized(
+    img: &mut [f32],
+    (h, w, cn): (usize, usize, usize),
+    gain: &[f32],
+    (gh, gw): (usize, usize),
+) -> Option<()> {
+    if h == 0 || w == 0 || gh == 0 || gw == 0 || cn == 0 {
+        return None;
+    }
+    if img.len() != h * w * cn || gain.len() != gh * gw * cn {
+        return None;
+    }
+    if w * 2 == gw && h * 2 == gh {
+        let mut full = vec![0f32; img.len()];
+        resize_linear(gain, (gh, gw, cn), (h, w), false, &mut full)?;
+        crate::par_zip(img, &full, move |v, &g| *v *= g);
+        return Some(());
+    }
+    linear_blocks(
+        gain,
+        (gh, gw, cn),
+        (h, w),
+        false,
+        img,
+        true,
+        |r0, r1, b, o, tmp| {
+            blend_rows(r0, r1, b, tmp);
+            for (v, &g) in o.iter_mut().zip(tmp.iter()) {
+                *v *= g;
+            }
+        },
+    );
+    Some(())
+}
+
+/// The blocked bilinear resize of `src` to `(dh, dw)`: for each output row, its two row passes,
+/// their weights and that row of `out`, with a scratch row when `scratch` is set.
+fn linear_blocks(
+    src: &[f32],
+    (h, w, cn): (usize, usize, usize),
+    (dh, dw): (usize, usize),
+    area: bool,
+    out: &mut [f32],
+    scratch: bool,
+    each: impl Fn(&[f32], &[f32], (f32, f32), &mut [f32], &mut [f32]) + Sync,
+) {
     let xs = linear_axis(w, dw, area, true);
     let ys = linear_axis(h, dh, area, false);
     // From xmax on, OpenCV reads one source pixel (weight 1) instead of two.
@@ -250,13 +310,14 @@ pub fn resize_linear(
     // A block of output rows reuses each row pass; a few blocks per thread keep the
     // repeated passes at block starts rare.
     let block = dh.div_ceil(4 * rayon::current_num_threads()).max(16);
-    dst.par_chunks_mut(block * dwidth)
+    out.par_chunks_mut(block * dwidth)
         .zip(ys.par_chunks(block))
         .for_each(|(out, ys)| {
             let mut cache = [
                 (usize::MAX, vec![0f32; dwidth]),
                 (usize::MAX, vec![0f32; dwidth]),
             ];
+            let mut tmp = vec![0f32; if scratch { dwidth } else { 0 }];
             for (o, &(sy, fy)) in out.chunks_exact_mut(dwidth).zip(ys) {
                 let (r0, r1) = (clip(sy), clip(sy + 1));
                 if cache[0].0 != r0 && cache[1].0 == r0 {
@@ -276,10 +337,9 @@ pub fn resize_linear(
                         row_pass(r1, &mut c1.1);
                     }
                 }
-                blend_rows(&c0.1, &c1.1, (1.0 - fy, fy), o);
+                each(&c0.1, &c1.1, (1.0 - fy, fy), o, &mut tmp);
             }
         });
-    Some(())
 }
 
 #[multiversion(targets(
