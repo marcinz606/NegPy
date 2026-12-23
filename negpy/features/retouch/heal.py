@@ -23,7 +23,7 @@ def _prepare_stroke(points, size: float, w: int, h: int) -> Optional[Tuple[Tuple
         return None
     chain: List[Tuple[float, float]] = []
     for p in points:
-        px, py = float(p[0]) * w, float(p[1]) * h
+        px, py = float(p[0]) * (w - 1), float(p[1]) * (h - 1)
         if not (math.isfinite(px) and math.isfinite(py)):
             return None
         chain.append((px, py))

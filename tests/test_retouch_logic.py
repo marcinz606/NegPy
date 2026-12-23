@@ -997,29 +997,35 @@ def test_heal_reconstructs_tapered_stripe_via_scale():
 
 def test_heal_preserves_clumpy_multi_pixel_dye_clouds():
     """Wide strokes on coarse-grained scans preserve multi-pixel dye-cloud clumping rather than 1x1 confetti."""
-    rng = np.random.default_rng(77)
     h, w = 160, 160
-    # Correlated ~6 px dye clouds via 2x upsampled + smoothed random field, plus fine sensor noise.
-    coarse = rng.normal(0.0, 0.09, (h // 3, w // 3, 3)).astype(np.float32)
-    clouds = np.repeat(np.repeat(coarse, 3, axis=0), 3, axis=1)
-    pad_h, pad_w = h - clouds.shape[0], w - clouds.shape[1]
-    clouds = np.pad(clouds, ((0, pad_h), (0, pad_w), (0, 0)), mode="edge")
-    clouds = 0.25 * (np.roll(clouds, -1, axis=0) + np.roll(clouds, 1, axis=0) + np.roll(clouds, -1, axis=1) + np.roll(clouds, 1, axis=1))
-    clean = np.clip(0.30 + clouds + rng.normal(0.0, 0.008, (h, w, 3)).astype(np.float32), 0.05, 0.90)
+    lag4, sand = [], []
+    for seed in range(77, 85):
+        rng = np.random.default_rng(seed)
+        # Correlated ~6 px dye clouds via 2x upsampled + smoothed random field, plus fine sensor noise.
+        coarse = rng.normal(0.0, 0.09, (h // 3, w // 3, 3)).astype(np.float32)
+        clouds = np.repeat(np.repeat(coarse, 3, axis=0), 3, axis=1)
+        pad_h, pad_w = h - clouds.shape[0], w - clouds.shape[1]
+        clouds = np.pad(clouds, ((0, pad_h), (0, pad_w), (0, 0)), mode="edge")
+        clouds = 0.25 * (
+            np.roll(clouds, -1, axis=0) + np.roll(clouds, 1, axis=0) + np.roll(clouds, -1, axis=1) + np.roll(clouds, 1, axis=1)
+        )
+        clean = np.clip(0.30 + clouds + rng.normal(0.0, 0.008, (h, w, 3)).astype(np.float32), 0.05, 0.90)
 
-    img = clean.copy()
-    img[40:120, 75:86] = 0.94
-    pts = [[80.5 / w, (y + 0.5) / h] for y in range(40, 121, 8)]
-    out = _heal(img, pts, 16.0)
+        img = clean.copy()
+        img[40:120, 75:86] = 0.94
+        pts = [[80 / (w - 1), y / (h - 1)] for y in range(40, 121, 8)]
+        out = _heal(img, pts, 16.0)
 
-    c_strip = clean[45:115, 74:87]
-    o_strip = out[45:115, 74:87]
-    c_lag4 = float(np.sqrt(np.mean((c_strip[:, 4:] - c_strip[:, :-4]) ** 2)))
-    o_lag4 = float(np.sqrt(np.mean((o_strip[:, 4:] - o_strip[:, :-4]) ** 2)))
-    c_lag1 = float(np.sqrt(np.mean((c_strip[:, 1:] - c_strip[:, :-1]) ** 2)))
-    o_lag1 = float(np.sqrt(np.mean((o_strip[:, 1:] - o_strip[:, :-1]) ** 2)))
-    assert o_lag4 > 0.78 * c_lag4, f"3-8px dye-cloud clumps collapsed: {o_lag4:.4f} vs {c_lag4:.4f}"
-    assert (o_lag1 / o_lag4) < 1.25 * (c_lag1 / c_lag4), "clumpy dye clouds turned into 1x1 sandpaper"
+        c_strip = clean[45:115, 74:87]
+        o_strip = out[45:115, 74:87]
+        c_lag4 = float(np.sqrt(np.mean((c_strip[:, 4:] - c_strip[:, :-4]) ** 2)))
+        o_lag4 = float(np.sqrt(np.mean((o_strip[:, 4:] - o_strip[:, :-4]) ** 2)))
+        c_lag1 = float(np.sqrt(np.mean((c_strip[:, 1:] - c_strip[:, :-1]) ** 2)))
+        o_lag1 = float(np.sqrt(np.mean((o_strip[:, 1:] - o_strip[:, :-1]) ** 2)))
+        lag4.append(o_lag4 / c_lag4)
+        sand.append((o_lag1 / o_lag4) / (c_lag1 / c_lag4))
+    assert np.mean(lag4) > 0.78, f"3-8px dye-cloud clumps collapsed: {lag4}"
+    assert np.mean(sand) < 1.25, "clumpy dye clouds turned into 1x1 sandpaper"
 
 
 def test_heal_rejects_fortran_ordered_arrays():

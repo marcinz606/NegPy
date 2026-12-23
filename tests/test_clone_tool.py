@@ -22,8 +22,8 @@ def _scene() -> np.ndarray:
 
 
 def _stroke(x, y, dx, dy, *, diameter=24.0, strength=1.0, feather=0.0, match=False, points=None):
-    pts = points or [[x / W, y / H]]
-    return (pts, diameter * HEAL_SIZE_REF / W, dx / W, dy / H, strength, feather, match)
+    pts = points or [[x / (W - 1), y / (H - 1)]]
+    return (pts, diameter * HEAL_SIZE_REF / W, dx / (W - 1), dy / (H - 1), strength, feather, match)
 
 
 def test_copies_the_source_over_the_destination():
