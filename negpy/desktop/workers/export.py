@@ -93,6 +93,8 @@ class ExportTask:
     # The two halves' own edits, for a whole-frame scan that was worked on split.
     # Set means one file holding both frames; `params` is then only a naming/metadata carrier.
     diptych: Optional[tuple[WorkspaceConfig, WorkspaceConfig]] = None
+    # The Library roll name `{{ roll }}` falls back to; resolved on the GUI thread, which knows the open roll.
+    library_roll: str = ""
 
 
 @dataclass(frozen=True)
@@ -251,6 +253,7 @@ def resolve_export_naming(task: ExportTask) -> tuple[str, str, str]:
         half=int(task.file_info.get("half") or 0),
         metadata=task.metadata_config,
         composite="DIPTYCH" if task.diptych else ("HDR" if frames else ""),
+        library_roll=task.library_roll,
     )
     return out_dir, filename, ext
 

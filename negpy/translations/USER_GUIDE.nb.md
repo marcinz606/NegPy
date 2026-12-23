@@ -459,12 +459,12 @@ Hvordan filmen ble fremkalt.
 *   **Tid** og **Temperatur (°C)**: tid som `9:30` eller i minutter.
 *   **Tøm**: tømmer prosessfeltene.
 
-<!-- panel:metadata_scanning src:eab4bcdf -->
+<!-- panel:metadata_scanning src:cd8a45a5 -->
 ### Skanning
 
 *   **Lagret oppsett**: et skanneoppsett fra Mitt utstyr.
 *   **Skanning**: hvordan du skannet, eller notater.
-*   **Rull / Bilde**: rullnavnet og bildenummeret. Filnavn kan bruke dem (`{{ roll }}`, `{{ frame }}`).
+*   **Rull / Bilde**: rullnavnet og bildenummeret. Filnavn kan bruke dem (`{{ roll }}`, `{{ frame }}`). En skanning med kamera eller filmskanner kan fylle dem ut. Når de er tomme, gir en fil med et navn som `Roll001_Frame012` rullen `Roll001` og bilde 12. Har filnavnet en annen form, bruker `{{ roll }}` navnet på rullen i biblioteket.
 *   **Sekvens…**: nummererer de valgte bildene, eller hele rullen, i filmrekkefølge. Angi start, trinn og retning; **Hopp over forkastede bilder** utelater forkastede.
 *   **Tøm**: tømmer oppsettet og notatet.
 

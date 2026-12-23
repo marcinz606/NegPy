@@ -9,6 +9,7 @@ The **Export** and **Scan** tabs name files with Jinja2 templates.
 | Variable | Description | Example Output |
 | :--- | :--- | :--- |
 | `{{ original_name }}` | Source filename without extension. | `DSC0123` |
+| `{{ folder }}` | Name of the folder that holds the source file. | `Roll001` |
 | `{{ colorspace }}` | Export color space. | `sRGB`, `Adobe RGB` |
 | `{{ format }}` | Export file format (JPEG, TIFF, …). | `JPEG`, `TIFF` |
 | `{{ paper_ratio }}` | Selected aspect ratio. | `3:2`, `Original` |
@@ -17,8 +18,8 @@ The **Export** and **Scan** tabs name files with Jinja2 templates.
 | `{{ target_px }}` | Long-edge size in pixels. Empty unless Pixels mode. | `2048px` |
 | `{{ border }}` | "border" if the width is > 0, else empty. | `border` |
 | `{{ date }}` | Current date, YYYYMMDD. | `20260125` |
-| `{{ roll }}` | Scanlight capture roll name (Metadata → Roll), or parsed from a `{roll}_Frame{NNN}` stem. Not the Roll Analysis card's roll name. | `Roll001` |
-| `{{ frame }}` | Capture frame number (integer), or parsed from the stem. Unset (`none`) if unknown. Zero-pad with `{{ frame\|pad(3) }}`. `"%03d" % frame` fails on an unset frame, and the whole pattern falls back to `original_name`. | `12` |
+| `{{ roll }}` | Roll name. NegPy uses the first that is set: Metadata → Roll (a scan can fill it in), a `{roll}_Frame{NNN}` file name, then the name of the open Library roll, or of the file's own folder roll. | `Roll001` |
+| `{{ frame }}` | Capture frame number (integer), set by a Scanlight capture or a film scanner batch, or parsed from the stem. Unset (`none`) if unknown. Zero-pad with `{{ frame\|pad(3) }}`. `"%03d" % frame` fails on an unset frame, and the whole pattern falls back to `original_name`. | `12` |
 | `{{ frame_padded }}` | Zero-padded frame (`012`), or empty if unknown. Same as `{{ frame\|pad(3) }}`. | `012` |
 | `{{ camera }}` | Camera make + model. | `Mamiya 7` |
 | `{{ camera_make }}` / `{{ camera_model }}` | Camera make / model. | `Mamiya`, `7` |

@@ -24,6 +24,7 @@ class ScanRequest:
     filename_pattern: str
     output_format: str  # one of settings.OUTPUT_FORMATS
     as_roll: bool = False
+    roll_name: str = ""  # the frame's capture roll, for {{ roll }} in export file names
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ class BatchRequest:
     frame_offsets: dict[int, float] = field(default_factory=dict)
     eject_when_done: bool = True
     as_roll: bool = False
+    roll_name: str = ""
 
 
 @dataclass(frozen=True)

@@ -61,6 +61,7 @@ from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.kernel.system.config import APP_CONFIG, DEFAULT_WORKSPACE_CONFIG
 from negpy.kernel.system.text import count_of
+from negpy.services.assets.capture_facts import capture_facts
 from negpy.services.assets.capture_modes import BLEND, SINGLE, capture_modes
 from negpy.services.assets.composites import remember_composites
 from negpy.services.assets.triplets import remember_triplets, triplet_record
@@ -1649,11 +1650,24 @@ class DesktopSessionManager(QObject):
         #
         # Not a bare WorkspaceConfig(): only this config holds the shipped autocrop fields, and the
         # print/transfer curves are an identity at it (transfer_grade_ref, test_transparency_transfer.py).
-        config = self._overlay_roll_defaults(
-            self._apply_sticky_settings(DEFAULT_WORKSPACE_CONFIG, only_global=False, path=asset["path"]), asset, fresh=True
-        )
+        config = self._apply_sticky_settings(DEFAULT_WORKSPACE_CONFIG, only_global=False, path=asset["path"])
+        config = self._overlay_roll_defaults(self._with_capture_facts(config, asset["path"]), asset, fresh=True)
         config = self._asset_defaults(config, asset)
         return config if self._roll_sets_positive(asset) else with_scanner_positive_default(config, asset["path"])
+
+    def _with_capture_facts(self, config: WorkspaceConfig, path: str) -> WorkspaceConfig:
+        """A fresh frame's scanned roll name and frame number. A saved edit already holds its own.
+        Applied before the roll's defaults, so a roll name set on the roll wins."""
+        roll, frame = capture_facts(self.repo, path)
+        if not roll and frame is None:
+            return config
+        meta = config.metadata
+        return replace(
+            config,
+            metadata=replace(
+                meta, capture_roll=roll or meta.capture_roll, capture_frame=frame if frame is not None else meta.capture_frame
+            ),
+        )
 
     def film_scanner_file(self, path: str) -> bool:
         """The Scanning Setup says Film Scanner, or *path* is not a camera RAW. A pick of Camera
@@ -2673,6 +2687,7 @@ class DesktopSessionManager(QObject):
         preferences, the roll's defaults, then what the asset itself is."""
         self.commit_brush_size()
         config = self._with_brush_size(self._with_scan_setup(DEFAULT_WORKSPACE_CONFIG))
+        config = self._with_capture_facts(config, asset.get("path") or "")
         if asset.get("hash"):
             roll_id = rolls.frame_roll(self.repo, self.state.active_roll_id, asset)
             if roll_id is not None:

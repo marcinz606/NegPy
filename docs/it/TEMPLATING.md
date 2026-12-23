@@ -9,6 +9,7 @@ Le schede **Esporta** e **Scansione** danno il nome ai file con modelli Jinja2.
 | Variabile | Descrizione | Esempio di risultato |
 | :--- | :--- | :--- |
 | `{{ original_name }}` | Nome del file sorgente senza estensione. | `DSC0123` |
+| `{{ folder }}` | Nome della cartella che contiene il file sorgente. | `Roll001` |
 | `{{ colorspace }}` | Spazio colore di esportazione. | `sRGB`, `Adobe RGB` |
 | `{{ format }}` | Formato del file esportato (JPEG, TIFF, …). | `JPEG`, `TIFF` |
 | `{{ paper_ratio }}` | Proporzioni selezionate. | `3:2`, `Original` |
@@ -17,8 +18,8 @@ Le schede **Esporta** e **Scansione** danno il nome ai file con modelli Jinja2.
 | `{{ target_px }}` | Lato lungo in pixel. Vuota tranne che in modalità Pixel. | `2048px` |
 | `{{ border }}` | "border" se la larghezza è > 0, altrimenti vuota. | `border` |
 | `{{ date }}` | Data corrente, AAAAMMGG. | `20260125` |
-| `{{ roll }}` | Nome del rullino di acquisizione Scanlight (Metadati → Rullino), oppure ricavato da un nome nella forma `{roll}_Frame{NNN}`. Non è il nome del rullino del riquadro Analisi del rullino. | `Roll001` |
-| `{{ frame }}` | Numero del fotogramma di acquisizione (intero), oppure ricavato dal nome. Non impostato (`none`) se sconosciuto. Per aggiungere zeri iniziali usa `{{ frame\|pad(3) }}`. `"%03d" % frame` non funziona su un fotogramma non impostato, e l'intero modello ricade su `original_name`. | `12` |
+| `{{ roll }}` | Nome del rullino. NegPy usa il primo valore impostato: Metadati → Rullino (un'acquisizione può compilarlo), un nome file nella forma `{roll}_Frame{NNN}`, poi il nome del rullino aperto nella Libreria, oppure del rullino della cartella del file. | `Roll001` |
+| `{{ frame }}` | Numero del fotogramma di acquisizione (intero), impostato da un'acquisizione Scanlight o da un batch dello scanner per pellicola, oppure ricavato dal nome. Non impostato (`none`) se sconosciuto. Per aggiungere zeri iniziali usa `{{ frame\|pad(3) }}`. `"%03d" % frame` non funziona su un fotogramma non impostato, e l'intero modello ricade su `original_name`. | `12` |
 | `{{ frame_padded }}` | Fotogramma con zeri iniziali (`012`), oppure vuoto se sconosciuto. Equivale a `{{ frame\|pad(3) }}`. | `012` |
 | `{{ camera }}` | Marca + modello della fotocamera. | `Mamiya 7` |
 | `{{ camera_make }}` / `{{ camera_model }}` | Marca / modello della fotocamera. | `Mamiya`, `7` |
