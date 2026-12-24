@@ -80,7 +80,7 @@ class TestReferencesBetweenFrames:
         results, _ = assign_times(_segment(5, (1, first), (4, second)))
         assert _clock(results) == ["09:58:00", "10:10:00", "10:20:00", "10:30:00", "10:42:00"]
         assert results[2].source == "between"
-        assert results[2].metadata_fields()["capture_anchor_ref"] == f"{first.name} {second.name}"
+        assert results[2].metadata_fields()["capture_anchor_ref"] == f"{first.name}; {second.name}"
 
     def test_references_at_both_ends(self) -> None:
         results, _ = assign_times(_segment(2, (0, _photo(10, 0)), (2, _photo(10, 30))))
@@ -195,3 +195,10 @@ class TestChecks:
     def test_day_of_a_stored_date(self) -> None:
         assert day_of("2026-10-25 12:00:00") == EGYPT_DAY
         assert day_of("2026-10") is None and day_of("") is None
+
+
+def test_two_photos_of_the_same_second_are_in_order() -> None:
+    burst = [Reference(name, datetime(2026, 10, 25, 10, 0, 1, us), timedelta(hours=3)) for name, us in (("a", 100_000), ("b", 300_000))]
+    results, issues = assign_times(Segment(FRAMES[:2], zone=CAIRO, references=tuple((1, p) for p in burst)))
+    assert not [i for i in issues if i.is_error]
+    assert results[0].local < datetime(2026, 10, 25, 10, 0, 1) < results[1].local

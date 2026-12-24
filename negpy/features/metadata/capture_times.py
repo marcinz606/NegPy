@@ -7,17 +7,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional, Sequence, TypeVar
 from zoneinfo import ZoneInfo
 
 from negpy.features.metadata.capture import parse_capture_date
 from negpy.features.metadata.timezone import resolve_local, zone_at
+
+_Timed = TypeVar("_Timed", bound=Any)  # a photo with `local` and `offset`
 
 DEFAULT_START = time(12, 0)
 STEP_WITHOUT_REFERENCES = timedelta(minutes=1)
 STEP_AROUND_REFERENCES = timedelta(minutes=2)
 LONG_GAP = timedelta(hours=6)
 _ONE_SECOND = timedelta(seconds=1)
+REFERENCE_SEPARATOR = "; "  # file names hold spaces
 
 # Issue codes. The dialog turns each code into translated text. `frames` holds frame keys and
 # reference names.
@@ -128,7 +131,7 @@ class FrameTime:
             "gps_latitude": self.latitude,
             "gps_longitude": self.longitude,
             "capture_time_source": self.source,
-            "capture_anchor_ref": " ".join(self.references),
+            "capture_anchor_ref": REFERENCE_SEPARATOR.join(self.references),
         }
 
 
@@ -165,6 +168,7 @@ def assign_times(segment: Segment, scan_times: Optional[Mapping[str, datetime]] 
     if no_zone:
         issues.append(Issue(NO_ZONE, no_zone))
 
+    _zone_photos(items)
     for it in items:
         if it.reference is not None:
             it.instant = _reference_instant(it.reference, it.zone or segment.zone)
@@ -175,7 +179,8 @@ def assign_times(segment: Segment, scan_times: Optional[Mapping[str, datetime]] 
     known = [(p, it) for p, it in enumerate(items) if it.instant is not None]
 
     for (p_a, a), (p_b, b) in zip(known, known[1:]):
-        if b.instant <= a.instant:
+        both_photos = a.reference is not None and b.reference is not None
+        if b.instant < a.instant or (b.instant == a.instant and not both_photos):
             issues.append(Issue(OUT_OF_ORDER, (b.key, a.key)))
         elif b.instant - a.instant > LONG_GAP:
             between = tuple(it.key for it in items[p_a + 1 : p_b] if it.reference is None)
@@ -251,7 +256,7 @@ def _items(segment: Segment) -> list[_Item]:
         by_position.setdefault(max(0, min(position, len(segment.frames))), []).append(reference)
     items: list[_Item] = []
     for p in range(len(segment.frames) + 1):
-        for reference in sorted(by_position.get(p, []), key=_reference_sort_key):
+        for reference in in_time_order(by_position.get(p, [])):
             items.append(_Item(reference.name, reference))
         if p < len(segment.frames):
             items.append(_Item(segment.frames[p]))
@@ -296,6 +301,14 @@ def _place_items(items: list[_Item], segment: Segment) -> None:
             it.latitude, it.longitude, it.zone = None, None, fs.zone
         if fs.zone_fixed:
             it.zone = fs.zone
+
+
+def _zone_photos(items: list[_Item]) -> None:
+    """A photo with neither offset nor place takes the zone of the nearest frame on the strip."""
+    zoned = [(p, it.zone) for p, it in enumerate(items) if it.reference is None and it.zone]
+    for p, it in enumerate(items):
+        if it.reference is not None and not it.zone and zoned:
+            it.zone = min(zoned, key=lambda pair: (abs(pair[0] - p), pair[0]))[1]
 
 
 def _nearest_in_time(item: _Item, value: datetime, items: list[_Item], segment: Segment) -> None:
@@ -355,8 +368,11 @@ def _reference_instant(reference: Reference, zone: str) -> datetime:
     return value
 
 
-def _reference_sort_key(reference: Reference) -> datetime:
-    return reference.local - reference.offset if reference.offset is not None else reference.local
+def in_time_order(photos: Sequence[_Timed]) -> list[_Timed]:
+    """Photos by instant when all have an offset, else by local time: the two do not compare."""
+    if all(p.offset is not None for p in photos):
+        return sorted(photos, key=lambda p: p.local - p.offset)
+    return sorted(photos, key=lambda p: p.local or datetime.max)
 
 
 def _wall_value(local: datetime, zone: str) -> tuple[datetime, bool]:

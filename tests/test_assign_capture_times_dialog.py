@@ -10,6 +10,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QDialog
 
 from negpy.desktop.session import DesktopSessionManager
+from negpy.domain.models import WorkspaceConfig
 from negpy.desktop.view.widgets import assign_capture_times_dialog as module
 from negpy.desktop.view.widgets.assign_capture_times_dialog import AssignCaptureTimesDialog, open_assign_capture_times_dialog
 from negpy.features.metadata.capture_plan import Place, PlanFrame
@@ -516,3 +517,76 @@ def test_a_large_frame_picture_replaces_the_thumbnail(dialog) -> None:
     assert dialog.frame_picture.pixmap().width() == 300
     dialog._on_frame_picture("h1", QImage())
     assert "h1" in dialog._frame_failed
+
+
+def test_a_click_on_the_strip_commits_the_field_being_edited(dialog) -> None:
+    _ready(dialog)
+    dialog.show()
+    dialog.activateWindow()
+    assert QTest.qWaitForWindowActive(dialog)
+    dialog.time_edit.setFocus()
+    QTest.keyClicks(dialog.time_edit, "14:30")
+    frame = next(h.rect for h in dialog.strip.hits() if h.kind == "frame" and h.index == 1)
+    QTest.mouseClick(dialog.strip, Qt.MouseButton.LeftButton, pos=frame.center())
+    assert dialog._sel_frame == 1 and dialog.plan.typed == {"h0": datetime(2026, 10, 25, 14, 30)}
+
+
+def test_enter_in_a_field_commits_it_and_does_not_apply(dialog) -> None:
+    _ready(dialog)
+    dialog.show()
+    dialog.day_edit.setFocus()
+    dialog.day_edit.selectAll()
+    QTest.keyClicks(dialog.day_edit, "2026-10-32")
+    QTest.keyClick(dialog.day_edit, Qt.Key.Key_Return)
+    assert dialog.isVisible() and dialog.day_edit.styleSheet()
+    dialog.apply_btn.click()
+    assert dialog.isVisible() and dialog.changes() == {}
+    dialog.day_edit.selectAll()
+    QTest.keyClicks(dialog.day_edit, "2026-10-30")
+    QTest.keyClick(dialog.day_edit, Qt.Key.Key_Return)
+    assert dialog.isVisible() and dialog.plan.values_at(0).day == date(2026, 10, 30)
+    dialog.apply_btn.click()
+    assert dialog.changes()["h0"]["capture_date"] == "2026-10-30 12:00:00"
+
+
+def test_the_compare_keys_do_nothing_behind_quick_look(dialog) -> None:
+    _abc(dialog, 2)
+    dialog.show()
+    _compare(dialog)
+    dialog._on_space()
+    dialog._compare_toggle()
+    dialog._compare_skip()
+    assert dialog.quick_look.isVisible() and dialog.plan.placed == {} and dialog._skipped == set()
+
+
+def test_space_presses_the_focused_button(dialog) -> None:
+    _ready(dialog)
+    dialog.show()
+    dialog.activateWindow()
+    assert QTest.qWaitForWindowActive(dialog)
+    dialog.bw_toggle.setFocus()
+    QTest.keyClick(dialog.bw_toggle, Qt.Key.Key_Space)
+    assert dialog.bw_toggle.isChecked() and not dialog.quick_look.isVisible()
+
+
+def test_a_dropped_large_photo_is_read_again(dialog, monkeypatch) -> None:
+    monkeypatch.setattr(module, "_LARGE_KEPT", 1)
+    asked: list[str] = []
+    monkeypatch.setattr(dialog._large_loader, "request", lambda path, _edge: asked.append(path))
+    image = QImage(40, 30, QImage.Format.Format_RGB32)
+    for path in (A, B):
+        dialog._request_large_photo(path)
+        dialog._on_large_photo(path, image.copy())
+    assert list(dialog._photo_large) == [B] and {k[0] for k in dialog._photo_shown} == {B}
+    dialog._request_large_photo(A)
+    assert asked == [A, B, A]
+
+
+def test_a_half_frame_split_top_and_bottom_renders_its_own_half(monkeypatch) -> None:
+    from negpy.desktop.workers.frame_pictures import FramePicturesWorker
+
+    worker = FramePicturesWorker({"h0": ({"path": "/r/f.tif", "hash": "h0", "half": 1, "split_axis": "y"}, WorkspaceConfig())}, 100)
+    worker._processor = MagicMock()
+    worker._processor.render_display_array.return_value = None
+    worker._render("h0")
+    assert worker._processor.render_display_array.call_args.kwargs["split_axis"] == "y"

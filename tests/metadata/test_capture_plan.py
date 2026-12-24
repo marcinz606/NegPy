@@ -40,7 +40,7 @@ def _plan(n: int = 4, *photos: ReferencePhoto, reverse: bool = False) -> Capture
 def _stored(plan: CapturePlan) -> list[PlanFrame]:
     """The frames as they come back after Apply, in file order."""
     changes = plan.changes(plan.compute()[0])
-    frames = [replace(f, metadata=replace(MetadataConfig(), **changes[f.key])) for f in plan.frames]
+    frames = [replace(f, metadata=replace(f.metadata, **changes[f.key])) for f in plan.frames]
     return list(reversed(frames)) if plan.reverse else frames
 
 
@@ -350,3 +350,111 @@ class TestTimeOrder:
         assert plan.suggested_gap(b.path, results) == 2
         assert plan.suggested_gap(d.path, results) == 6
         assert plan.suggested_gap(a.path, results) == 0
+
+
+def _local(plan: CapturePlan) -> list[str]:
+    results, _ = plan.compute()
+    return [results[f.key].local.strftime("%Y-%m-%d %H:%M") for f in plan.frames]
+
+
+def _dated(*dates: str, **metadata) -> CapturePlan:
+    return CapturePlan([replace(f, metadata=MetadataConfig(capture_date=d, **metadata)) for f, d in zip(_frames(len(dates)), dates)])
+
+
+class TestPhotoWithoutOffset:
+    def test_without_a_place_it_takes_the_zone_of_the_frame_beside_it(self) -> None:
+        plan = CapturePlan(_frames(3))
+        plan.set_own(0, zone="Asia/Tokyo")
+        plan.add_references([_photo("/r/a.jpg", 10, 0, gps=None, offset=None), _photo("/r/b.jpg", 11, 0, gps=None, offset=None)])
+        assert plan.place("/r/a.jpg", -1) and plan.place("/r/b.jpg", 2)
+        assert _clock(plan) == ["10:15:00", "10:30:00", "10:45:00"]
+
+    def test_it_compares_by_local_time_with_a_photo_that_has_one(self) -> None:
+        plan = _plan(4, _photo("/r/a.heic", 10, 0), _photo("/r/early.jpg", 9, 0, gps=None, offset=None))
+        plan.place("/r/a.heic", 1)
+        assert plan.allowed_gaps("/r/early.jpg") == (-1, 1)
+
+
+class TestTypedTimesAndDays:
+    def test_typed_times_follow_a_changed_day(self) -> None:
+        plan = _plan(3)
+        plan.set_typed("h1", datetime(2026, 10, 25, 14, 30))
+        plan.set_typed("h2", datetime(2026, 10, 26, 0, 30))
+        plan.set_own(0, day=date(2026, 11, 2))
+        assert plan.typed == {"h1": datetime(2026, 11, 2, 14, 30), "h2": datetime(2026, 11, 3, 0, 30)}
+
+    def test_a_day_set_on_the_typed_frame_is_its_day(self) -> None:
+        plan = _plan(2)
+        plan.set_typed("h1", datetime(2026, 10, 28, 14, 30))
+        plan.set_own(1, day=date(2026, 10, 27))
+        assert plan.typed == {"h1": datetime(2026, 10, 27, 14, 30)}
+
+    def test_the_same_value_again_changes_nothing(self) -> None:
+        plan = CapturePlan(_stored(_plan(2)))
+        plan.set_own(0, day=DAY)
+        plan.clear_own(1, "day")
+        assert plan.is_kept(0)
+
+
+class TestPhotosBesideACut:
+    def _cut_between(self) -> CapturePlan:
+        plan = _plan(4, *(_photo(f"/r/{hh}.heic", hh, 0) for hh in (9, 10, 11)))
+        plan.place("/r/10.heic", 1)
+        plan.place("/r/11.heic", 1)
+        plan.toggle_cut(1, photos_before=1)
+        return plan
+
+    def test_a_photo_added_to_the_gap_moves_no_other_photo(self) -> None:
+        plan = self._cut_between()
+        plan.place("/r/9.heic", 1)
+        assert [plan.segment_of_photo(f"/r/{hh}.heic") for hh in (9, 10, 11)] == [0, 0, 1]
+
+    def test_a_photo_taken_out_of_the_gap_moves_no_other_photo(self) -> None:
+        plan = self._cut_between()
+        plan.remove("/r/10.heic")
+        assert plan.segment_of_photo("/r/11.heic") == 1
+        plan = self._cut_between()
+        plan.move("/r/10.heic", 0)
+        assert plan.segment_of_photo("/r/11.heic") == 1
+
+
+class TestDatesSetByHand:
+    def test_the_dates_and_times_of_single_frames_are_kept(self) -> None:
+        plan = _dated("2024-07-01", "2024-07-01", "2024-07-03 16:30")
+        assert plan.bounds() == [(0, 1), (2, 2)]
+        assert _local(plan) == ["2024-07-01 12:00", "2024-07-01 12:01", "2024-07-03 16:30"]
+
+    def test_a_date_changed_after_apply_is_kept(self) -> None:
+        stored = _stored(_plan(3))
+        stored[1] = replace(stored[1], metadata=replace(stored[1].metadata, capture_date="2020-01-01 08:00"))
+        assert _local(CapturePlan(stored)) == ["2026-10-25 12:00", "2020-01-01 08:00", "2026-10-25 12:02"]
+
+    def test_a_place_set_after_an_apply_without_a_place_is_kept(self) -> None:
+        plan = CapturePlan(_frames(3))
+        plan.set_own(0, day=DAY)
+        stored = _stored(plan)
+        place = {"gps_latitude": 29.98, "gps_longitude": 31.13, "location_city": "Giza"}
+        stored[1] = replace(stored[1], metadata=replace(stored[1].metadata, **place))
+        for _ in range(2):  # an Apply without a change must not hide the place from the next one
+            stored = _stored(CapturePlan(stored))
+        again = CapturePlan(stored)
+        again.set_own(0, step=timedelta(minutes=5))
+        changes = again.changes(again.compute()[0])
+        assert (changes["h1"]["gps_latitude"], changes["h1"]["location_city"]) == (29.98, "Giza")
+
+
+class TestReopenAfterAPartialApply:
+    def test_the_written_times_come_back_and_time_the_others(self) -> None:
+        plan = CapturePlan(_frames(4))
+        plan.add_references([_photo("/r/a b.heic", 10, 0), _photo("/r/c.heic", 12, 0)])
+        plan.place("/r/a b.heic", -1)
+        plan.place("/r/c.heic", 3)
+        before, _ = plan.compute()
+        changes = plan.changes(before, only={"h1", "h2"})
+        frames = [replace(f, metadata=replace(MetadataConfig(), **changes.get(f.key, {}))) for f in _frames(4)]
+        results, issues = CapturePlan(frames).compute()
+        assert not [i for i in issues if i.is_error]
+        assert [results[k].local for k in ("h1", "h2")] == [before[k].local for k in ("h1", "h2")]
+        assert results["h1"].kept and results["h1"].references == ("a b.heic", "c.heic")
+        assert results["h0"].local < results["h1"].local and results["h3"].local > results["h2"].local
+        assert {results[k].zone for k in ("h0", "h3")} == {"Africa/Cairo"}

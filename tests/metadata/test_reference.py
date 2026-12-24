@@ -117,6 +117,14 @@ class TestReadReference:
         photo = read_reference(_write(tmp_path, "a.heic", _heif(tiff)))
         assert (photo.offset, photo.offset_source) == (timedelta(hours=3), "gps")
 
+    def test_an_old_gps_fix_does_not_move_the_offset(self, tmp_path) -> None:
+        tiff = _exif_tiff(offset=None, gps_time=("2026:10:25", (7, 59, 0)))
+        assert read_reference(_write(tmp_path, "a.heic", _heif(tiff))).offset == timedelta(hours=3)
+
+    def test_a_camera_clock_in_another_zone_keeps_its_own_offset(self, tmp_path) -> None:
+        tiff = _exif_tiff(offset=None, gps_time=("2026:10:25", (10, 9, 0)))
+        assert read_reference(_write(tmp_path, "a.heic", _heif(tiff))).offset == timedelta(hours=1)
+
     def test_without_offset_or_gps_time_the_instant_is_unknown(self, tmp_path) -> None:
         photo = read_reference(_write(tmp_path, "a.heic", _heif(_exif_tiff(offset=None))))
         assert photo.error == "" and photo.offset is None and photo.instant is None

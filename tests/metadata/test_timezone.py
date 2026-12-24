@@ -1,4 +1,5 @@
 import io
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import piexif
@@ -136,6 +137,15 @@ class TestExportWithZone:
         _, out = _export(config)
         assert b"<negpy:CaptureTimeSource>anchor</negpy:CaptureTimeSource>" in out
         assert b"<negpy:CaptureAnchorRef>IMG_2514.HEIC</negpy:CaptureAnchorRef>" in out
+
+    def test_a_date_changed_after_apply_drops_the_source(self) -> None:
+        plan = '{"v":2,"place":"","date":"2026-10-25 10:12:00"}'
+        config = MetadataConfig(
+            capture_date="2026-10-25 10:12:00", capture_time_source="between", capture_anchor_ref="a.heic", capture_plan=plan
+        )
+        assert b"CaptureTimeSource" in _export(config)[1]
+        out = _export(replace(config, capture_date="1998-07-14"))[1]
+        assert b"CaptureTimeSource" not in out and b"CaptureAnchorRef" not in out
 
     def test_no_iptc_block_is_written(self) -> None:
         _, out = _export(MetadataConfig(capture_date="2026-10-25 10:12", gps_latitude=HURGHADA[0], gps_longitude=HURGHADA[1]))

@@ -10,6 +10,7 @@ from typing import Any, Optional
 from PyQt6.QtCore import QDate, QRect, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
+    QAbstractButton,
     QAbstractItemView,
     QCalendarWidget,
     QDialog,
@@ -298,6 +299,7 @@ class AssignCaptureTimesDialog(QDialog):
         self._refresh()
         self.resize(1100, 760)
         remember_dialog_geometry(self, repo, "assign_capture_times")
+        self.strip.setFocus()  # Space then opens Quick Look instead of pressing the first button
 
     # ── layout ────────────────────────────────────────────────────────────
     def _build_top_row(self, scope: str, bw_roll: bool) -> QHBoxLayout:
@@ -1101,6 +1103,8 @@ class AssignCaptureTimesDialog(QDialog):
                 self._loader.request(path, _REFERENCE_THUMB)
 
     def _request_large_photo(self, path: str) -> None:
+        if path in self._photo_large:
+            self._photo_large[path] = self._photo_large.pop(path)  # the last one seen is dropped last
         if path not in self._asked_large:
             self._asked_large.add(path)
             if Path(path).parent != Path("."):
@@ -1162,10 +1166,12 @@ class AssignCaptureTimesDialog(QDialog):
         if self._pictures is not None:
             self._pictures.request([k for k in keys if k not in self._frame_large and k not in self._frame_failed])
 
-    def _keep_few(self, kept: dict) -> None:
-        """Forget the oldest large pictures over the limit; a later look renders them again."""
-        while len(kept) > _LARGE_KEPT:
-            kept.pop(next(iter(kept)))
+    def _keep_few(self, kept: dict) -> list[str]:
+        """Forget the oldest large pictures over the limit; a later look reads them again."""
+        dropped = list(kept)[: max(0, len(kept) - _LARGE_KEPT)]
+        for ident in dropped:
+            del kept[ident]
+        return dropped
 
     def _on_frame_picture(self, key: str, image: QImage) -> None:
         if image.isNull():
@@ -1173,7 +1179,10 @@ class AssignCaptureTimesDialog(QDialog):
             return
         pixmap = QPixmap.fromImage(image)
         self._frame_large[key] = pixmap
-        self._keep_few(self._frame_large)
+        for dropped in self._keep_few(self._frame_large):
+            small, at = self._frame_pixmap(dropped), self.plan.position_of(dropped)
+            if small is not None and at >= 0:
+                self.strip.set_frame_pixmap(at, small)
         position = self.plan.position_of(key)
         if position >= 0:
             self.strip.set_frame_pixmap(position, pixmap)
@@ -1187,7 +1196,11 @@ class AssignCaptureTimesDialog(QDialog):
         if image.isNull():
             return
         self._photo_large[path] = image
-        self._keep_few(self._photo_large)
+        for dropped in self._keep_few(self._photo_large):
+            self._asked_large.discard(dropped)
+            for key in [k for k in self._photo_shown if k[0] == dropped]:
+                del self._photo_shown[key]
+            self._show_photo_everywhere(dropped)
         self._show_photo_everywhere(path)
 
     def _load_frame_pixmaps(self) -> None:
@@ -1244,6 +1257,7 @@ class AssignCaptureTimesDialog(QDialog):
             self._cmp_path = ""
         self._armed, self._notice = "", ""
         self.pages.setCurrentIndex(1)
+        self.cmp_row.setFocus()
         self.strip_fold.set_open(False)
         self._sync_keys()
         self._refresh()
@@ -1286,7 +1300,7 @@ class AssignCaptureTimesDialog(QDialog):
         """Enter: take the photo out when it is shown in its own gap, else put it here and go on to
         the next photo in time order."""
         path = self._cmp_path
-        if self._view != "compare" or not path:
+        if self._view != "compare" or not path or self.quick_look.isVisible():
             return
         if self.plan.gap_of(path) == self._cmp_gap:
             self.plan.remove(path)
@@ -1306,7 +1320,7 @@ class AssignCaptureTimesDialog(QDialog):
 
     def _compare_skip(self) -> None:
         path = self._cmp_path
-        if self._view != "compare" or not path or path in self.plan.placed:
+        if self._view != "compare" or not path or path in self.plan.placed or self.quick_look.isVisible():
             return
         self._skipped.add(path)
         following = self._next_open(path)
@@ -1495,6 +1509,10 @@ class AssignCaptureTimesDialog(QDialog):
     def _on_space(self) -> None:
         if self.quick_look.isVisible():
             self.quick_look.close_view()
+            return
+        focused = self.focusWidget()
+        if isinstance(focused, QAbstractButton) and focused.isVisible():
+            focused.click()
             return
         item = self.strip.hovered_item() if self.strip_fold.is_open() else None
         if item is not None and item[0] == "frame":
@@ -1689,8 +1707,7 @@ class AssignCaptureTimesDialog(QDialog):
         frame = self.plan.frames[self._position()]
         text = self.time_edit.text().strip()
         if not text:
-            if frame.key in self.plan.typed:
-                self._on_time_cleared()
+            self._on_time_cleared()
             return
         clock = _parse_clock(text)
         result = self._results.get(frame.key)
@@ -1816,6 +1833,8 @@ class AssignCaptureTimesDialog(QDialog):
             if self._armed:
                 self._disarm()
                 return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and isinstance(self.focusWidget(), QLineEdit):
+            return  # Enter in a field commits the field only
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.references.hasFocus() and self._chosen_photo():
             self._on_remove_photo()
             return
@@ -1833,7 +1852,20 @@ class AssignCaptureTimesDialog(QDialog):
         self._armed, self._sel_photo, self._notice = "", "", ""
         self._refresh()
 
+    def _commit_fields(self) -> bool:
+        """Commit an edited Time or Day. False when one is invalid: it stays marked."""
+        for edit, commit in ((self.time_edit, self._on_time_edited), (self.day_edit, self._on_day_edited)):
+            if edit.isModified():
+                commit()
+                if edit.isModified():
+                    edit.setFocus()
+                    return False
+        return True
+
     def _on_apply(self) -> None:
+        # Compare hides the fields, so an invalid one there cannot be corrected.
+        if self._view == "panels" and not self._commit_fields() or any(i.is_error for i in self._issues):
+            return
         self._changes = self.plan.changes(self._results, only=self._only)
         self.accept()
 
@@ -1897,5 +1929,8 @@ def open_assign_capture_times_dialog(parent, session) -> int:
         parent, frames_by_scope, thumbnails, scope=scope, scan_times=scan_times, repo=session.repo, sources=sources, bw_roll=bw_roll
     )
     if dialog.exec() != QDialog.DialogCode.Accepted:
+        dialog.deleteLater()
         return 0
-    return session.assign_capture_times(dialog.changes())
+    changes = dialog.changes()
+    dialog.deleteLater()
+    return session.assign_capture_times(changes)

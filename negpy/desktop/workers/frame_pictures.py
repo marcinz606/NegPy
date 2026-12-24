@@ -68,6 +68,7 @@ class FramePicturesWorker(QObject):
                 split_x=float(asset.get("split_x") or 0.5),
                 crop_rect=tuple(asset["crop_rect"]) if asset.get("crop_rect") else None,
                 gutter_thickness=float(asset.get("gutter_thickness") or 0.0),
+                split_axis=str(asset.get("split_axis") or "x"),
             )
         except Exception:
             return QImage()

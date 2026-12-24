@@ -12,6 +12,7 @@ segment, up to the next frame with its own value."""
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -21,6 +22,7 @@ from negpy.features.metadata.capture import parse_capture_date
 from negpy.features.metadata.capture_times import (
     PLACE_FRAME,
     PLACE_SEGMENT,
+    REFERENCE_SEPARATOR,
     SEGMENTS_OUT_OF_ORDER,
     SOURCE_BETWEEN,
     SOURCE_TYPED,
@@ -31,6 +33,7 @@ from negpy.features.metadata.capture_times import (
     Segment,
     assign_times,
     day_of,
+    in_time_order,
 )
 from negpy.features.metadata.models import MetadataConfig
 from negpy.features.metadata.reference import ReferencePhoto
@@ -137,8 +140,8 @@ class CapturePlan:
         if not 0 <= position < len(self.frames) - 1:
             return
         self._release(position, position + 1)
-        k = max(0, min(photos_before, len(self.refs_at(position))))
         right_key = self.frames[position + 1].key
+        k = max(0, min(photos_before, len(self.refs_at(position))))
         if position in self.cuts:
             if self._split(position) != k:
                 self.cuts[position] = k
@@ -152,20 +155,22 @@ class CapturePlan:
             if not own:
                 self.own.pop(right_key, None)
             return
-        carried = self.values_at(position + 1)
         n = self.segment_at(position)
         _, last = self.bounds()[n]
         photos = self.refs_at(position)[k:] + [p for g in range(position + 1, last + 1) for p in self.refs_at(g)]
-        photos = sorted((p for p in photos if p.local is not None), key=photo_moment)
-        self.cuts[position] = k
-        own = self.own.setdefault(right_key, {})
-        for name in FIELDS:
-            if name not in own and carried.get(name) not in (None, ""):
-                own[name] = carried.get(name)
-        if photos:
-            own["day"] = photos[0].local.date()
-        if not own:
-            self.own.pop(right_key, None)
+        photos = in_time_order([p for p in photos if p.local is not None])
+        self._cut(position, k, photos[0].local.date() if photos else None)
+
+    def _cut(self, gap: int, photos_before: int, day: Optional[date]) -> None:
+        """Start a segment after `gap`. Its first frame keeps the values it had, with `day` when given."""
+        key = self.frames[gap + 1].key
+        carried = self.values_at(gap + 1)
+        own = {name: carried.get(name) for name in FIELDS if carried.get(name) not in (None, "")}
+        if day is not None:
+            own["day"] = day
+        self.cuts[gap] = photos_before
+        if own:
+            self.own[key] = own
 
     def split_of(self, gap: int) -> Optional[int]:
         """How many photos of a cut gap belong to the segment on the left, or None without a cut."""
@@ -201,7 +206,14 @@ class CapturePlan:
         """True while a segment shows the times of the last Apply: every frame has one, and nothing
         in the segment changed."""
         first, last = self.bounds()[segment]
-        return all(f.key in self.kept and f.key not in self.released for f in self.frames[first : last + 1])
+        return len(self._kept_in(first, last)) == last - first + 1
+
+    def _kept_in(self, first: int, last: int) -> dict[str, FrameTime]:
+        """The results of the last Apply in a segment. None after a change in it."""
+        keys = [f.key for f in self.frames[first : last + 1]]
+        if any(k in self.released for k in keys):
+            return {}
+        return {k: self.kept[k] for k in keys if k in self.kept}
 
     # ── values on frames ──────────────────────────────────────────────────
     def values_at(self, position: int) -> FrameValues:
@@ -221,18 +233,43 @@ class CapturePlan:
         """Set values on a frame. They apply to the frames after it in its segment, up to the next
         frame with its own value."""
         assert set(values) <= set(FIELDS), values
-        self.own.setdefault(self.frames[position].key, {}).update(values)
+        key = self.frames[position].key
+        if values.items() <= self.own_of(position).items():
+            return
+        days = self._typed_days()
+        self.own.setdefault(key, {}).update(values)
+        self._move_typed(days, key)
         self._release(position)
 
     def clear_own(self, position: int, *names: str) -> None:
         """The frame follows the frame before it again for these values."""
         key = self.frames[position].key
         own = self.own.get(key, {})
+        if not any(name in own for name in names):
+            return
+        days = self._typed_days()
         for name in names:
             own.pop(name, None)
         if not own:
             self.own.pop(key, None)
+        self._move_typed(days, key)
         self._release(position)
+
+    def _typed_days(self) -> dict[str, Optional[date]]:
+        return {key: self.values_at(self.position_of(key)).day for key in self.typed}
+
+    def _move_typed(self, days: dict[str, Optional[date]], edited: str) -> None:
+        """Typed times follow a change of the day in effect. A time after midnight stays on the next
+        day; a time on another day, as between photos, stays unless its own frame was edited."""
+        for key, before in days.items():
+            day = self.values_at(self.position_of(key)).day
+            if day is None or day == before:
+                continue
+            typed = self.typed[key]
+            if key == edited:
+                self.typed[key] = datetime.combine(day, typed.time())
+            elif before is not None and timedelta(0) <= typed.date() - before <= timedelta(days=1):
+                self.typed[key] = typed + (day - before)
 
     def zone_at(self, position: int) -> str:
         """The zone of the values at a frame: the chosen zone, else the zone of the chosen place."""
@@ -268,7 +305,7 @@ class CapturePlan:
     def refs_at(self, gap: int) -> list[ReferencePhoto]:
         """The photos in a gap, in time order."""
         photos = [self.photo(p) for p, g in self.placed.items() if g == gap]
-        return sorted((p for p in photos if p is not None), key=photo_moment)
+        return in_time_order([p for p in photos if p is not None])
 
     def allowed_gaps(self, path: str) -> tuple[int, int]:
         """(first, last) gaps where a photo keeps the time order of the other placed photos: after
@@ -278,14 +315,15 @@ class CapturePlan:
         photo = self.photo(path)
         if photo is None or photo.local is None:
             return first, last
-        moment = photo_moment(photo)
         for other, gap in self.placed.items():
             placed = self.photo(other)
             if other == path or placed is None or placed.local is None:
                 continue
-            if photo_moment(placed) < moment:
+            both = photo.offset is not None and placed.offset is not None
+            moment, moment_placed = (photo_moment(photo), photo_moment(placed)) if both else (photo.local, placed.local)
+            if moment_placed < moment:
                 first = max(first, gap)
-            elif photo_moment(placed) > moment:
+            elif moment_placed > moment:
                 last = min(last, gap)
         return first, last
 
@@ -317,23 +355,42 @@ class CapturePlan:
             return False
         if not self.keeps_order(path, gap):
             return False
-        self.placed[path] = gap
+        self._insert(path, gap)
         self._release(gap, gap + 1)
         return True
+
+    def _insert(self, path: str, gap: int) -> None:
+        """Put a photo in a gap; the photos already there stay on their side of a cut."""
+        k = self._split(gap)
+        self.placed[path] = gap
+        if gap in self.cuts and [p.path for p in self.refs_at(gap)].index(path) < k:
+            self.cuts[gap] = k + 1
+
+    def _take_out(self, path: str) -> int:
+        gap = self.placed[path]
+        k = self._split(gap)
+        if gap in self.cuts and [p.path for p in self.refs_at(gap)].index(path) < k:
+            self.cuts[gap] = k - 1
+        del self.placed[path]
+        return gap
 
     def move(self, path: str, gap: int) -> bool:
         if path not in self.placed or not -1 <= gap < len(self.frames) or not self.keeps_order(path, gap):
             return False
-        self._release(self.placed[path], self.placed[path] + 1, gap, gap + 1)
-        self.placed[path] = gap
+        if gap != self.placed[path]:
+            self._release(self.placed[path], self.placed[path] + 1, gap, gap + 1)
+            self._take_out(path)
+            self._insert(path, gap)
         return True
 
     def remove(self, path: str) -> None:
         if path in self.placed:
-            gap = self.placed.pop(path)
+            gap = self._take_out(path)
             self._release(gap, gap + 1)
 
     def set_typed(self, frame_key: str, local: datetime) -> None:
+        if self.typed.get(frame_key) == local:
+            return
         self.typed[frame_key] = local
         self._release(self.position_of(frame_key))
 
@@ -347,8 +404,9 @@ class CapturePlan:
         issues: list[Issue] = []
         for n, (first, last) in enumerate(self.bounds()):
             keys = [f.key for f in self.frames[first : last + 1]]
-            if self.is_kept(n):
-                results.update({k: self.kept[k] for k in keys})
+            kept = self._kept_in(first, last)
+            if len(kept) == len(keys):
+                results.update(kept)
                 continue
             references = [
                 (gap - first + 1, Reference(Path(photo.path).name, photo.local, photo.offset, photo.latitude, photo.longitude))
@@ -358,20 +416,30 @@ class CapturePlan:
             segment = Segment(
                 frames=tuple(keys),
                 references=tuple(references),
-                typed={k: v for k, v in self.typed.items() if k in keys},
+                typed={k: r.local for k, r in kept.items() if r.local is not None} | {k: v for k, v in self.typed.items() if k in keys},
                 places={k: self.own_places[k] for k in keys if k in self.own_places},
-                frame_settings={self.frames[p].key: self._frame_settings(p) for p in range(first, last + 1)},
+                frame_settings={self.frames[p].key: self._frame_settings(p, kept) for p in range(first, last + 1)},
             )
             seg_results, seg_issues = assign_times(segment, scan_times)
-            results.update({r.frame: r for r in seg_results})
+            results.update({r.frame: kept.get(r.frame, r) for r in seg_results})
             issues.extend(seg_issues)
         issues.extend(self._segment_order_issues(results))
         return results, issues
 
-    def _frame_settings(self, position: int) -> FrameSettings:
+    def _frame_settings(self, position: int, kept: dict[str, FrameTime]) -> FrameSettings:
+        """The settings of a frame. In a segment that Apply wrote only in part, a frame without a
+        chosen place takes the place and zone of the nearest written frame."""
         v = self.values_at(position)
         lat, lon = (v.place.latitude, v.place.longitude) if v.place else (None, None)
-        return FrameSettings(v.day, lat, lon, capture_zone(v.zone, lat, lon), is_zone(v.zone), v.step)
+        zone, fixed = capture_zone(v.zone, lat, lon), is_zone(v.zone)
+        key = self.frames[position].key
+        if kept and (key in kept or v.place is None):
+            near = kept[min(kept, key=lambda k: abs(self.position_of(k) - position))]
+            if key in kept or key not in self.own_places:
+                lat, lon = near.latitude, near.longitude
+            if key in kept or not fixed:
+                zone, fixed = near.zone, key in kept and bool(near.zone)
+        return FrameSettings(v.day, lat, lon, zone, fixed, v.step)
 
     def changes(self, results: dict[str, FrameTime], only: Optional[set[str]] = None) -> dict[str, dict]:
         """MetadataConfig fields per frame key, for session.assign_capture_times. `only` limits the
@@ -386,7 +454,7 @@ class CapturePlan:
                     continue
                 if not result.kept:
                     fields.update(self._names(position, frame, result))
-                entry: dict[str, Any] = {"v": PLAN_VERSION, "place": result.place_source}
+                entry: dict[str, Any] = {"v": PLAN_VERSION, "place": result.place_source, "date": fields["capture_date"]}
                 entry["gps"] = [result.latitude, result.longitude] if result.latitude is not None and result.longitude is not None else None
                 if position == first:
                     entry["segment"] = {"reverse": self.reverse, "split": self._split(position - 1) if position > 0 else 0}
@@ -423,6 +491,9 @@ class CapturePlan:
     def _load_stored_values(self) -> None:
         """Rebuild cuts, the values set on frames and typed times from what the frames hold, and keep
         each frame's result from the last Apply. Photos are not kept: the dialog opens without them."""
+        days = [day_of(f.metadata.capture_date) for f in self.frames]
+        applied = [bool(f.metadata.capture_plan and f.metadata.capture_time_source) and is_applied_date(f.metadata) for f in self.frames]
+        shared = Counter(f.metadata.capture_date for f in self.frames)
         for position, frame in enumerate(self.frames):
             m = frame.metadata
             entry = _read_entry(m.capture_plan)
@@ -430,18 +501,21 @@ class CapturePlan:
             if segment is not None and position > 0:
                 self.cuts[position - 1] = int(segment.get("split", 0) or 0)
             own = _own_from_entry(entry)
-            if not entry and position == 0:
-                own = {
-                    name: value
-                    for name, value in (("day", day_of(m.capture_date)), ("zone", m.capture_timezone))
-                    if value and (name != "zone" or is_zone(value))
-                }
             if own:
                 self.own[frame.key] = own
-            kept = _kept_result(frame.key, m, entry)
+            day, by_hand = days[position], not applied[position]
+            if position > 0 and None not in (day, days[position - 1]) and day != days[position - 1]:
+                if (by_hand or not applied[position - 1]) and position - 1 not in self.cuts:
+                    self._cut(position - 1, 0, day)
+            if by_hand and day is not None and self.values_at(position).day != day:
+                self.own.setdefault(frame.key, {})["day"] = day
+            if not entry and is_zone(m.capture_timezone) and self.values_at(position).zone != m.capture_timezone:
+                self.own.setdefault(frame.key, {})["zone"] = m.capture_timezone
+            kept = _kept_result(frame.key, m, entry) if applied[position] else None
             if kept is not None:
                 self.kept[frame.key] = kept
-            if m.capture_time_source == SOURCE_TYPED:
+            # A date and time that several frames share dates the roll, not the frame.
+            if m.capture_time_source == SOURCE_TYPED or (by_hand and shared[m.capture_date] == 1):
                 parsed = parse_capture_date(m.capture_date)
                 if parsed is not None and parsed.local() is not None:
                     self.typed[frame.key] = parsed.local()
@@ -503,8 +577,8 @@ def _kept_result(key: str, m: MetadataConfig, entry: dict) -> Optional[FrameTime
         latitude=m.gps_latitude,
         longitude=m.gps_longitude,
         source=m.capture_time_source,
-        references=tuple(m.capture_anchor_ref.split()),
-        place_source=entry.get("place", ""),
+        references=tuple(r for r in m.capture_anchor_ref.split(REFERENCE_SEPARATOR) if r),
+        place_source=PLACE_FRAME if _is_own_place(m, entry) else entry.get("place", ""),
         kept=True,
     )
 
@@ -535,8 +609,13 @@ def _is_own_place(m: MetadataConfig, entry: dict) -> bool:
         return False
     if not entry or entry.get("place") == PLACE_FRAME:
         return True
-    written = entry.get("gps")
-    return written is not None and written != [m.gps_latitude, m.gps_longitude]
+    return "gps" in entry and entry["gps"] != [m.gps_latitude, m.gps_longitude]
+
+
+def is_applied_date(m: MetadataConfig) -> bool:
+    """False when the capture date changed after Assign Capture Times wrote it. Its source and
+    reference photos then describe another time."""
+    return _read_entry(m.capture_plan).get("date", m.capture_date) == m.capture_date
 
 
 def _instant(frame: FrameTime) -> datetime:

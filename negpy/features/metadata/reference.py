@@ -11,6 +11,7 @@ from typing import BinaryIO, Iterator, Optional
 import piexif
 
 from negpy.features.metadata.exif_read import gps_decimal, rational_to_float, safe_str
+from negpy.features.metadata.timezone import capture_zone, resolve_local
 
 HEIF_BRANDS = frozenset({b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"mif2", b"avif"})
 MAX_META_BOX = 8 << 20
@@ -20,6 +21,7 @@ TIFF_MAGIC = (b"MM\x00*", b"II*\x00")
 _TIFF_TYPE_SIZE = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8}
 _SUB_IFD_TAGS = (0x8769, 0x8825, 0xA005)  # Exif, GPS, Interoperability
 _MAX_OFFSET = timedelta(hours=14)
+_MAX_FIX_AGE = timedelta(minutes=30)  # a larger difference means the camera clock is in another zone
 
 
 class ReferenceReadError(Exception):
@@ -353,6 +355,17 @@ def _gps_utc(gps: dict) -> Optional[datetime]:
     return day + timedelta(hours=parts[0], minutes=parts[1], seconds=parts[2])
 
 
+def _offset_from_gps(local: datetime, utc: datetime, zone: str) -> Optional[timedelta]:
+    """The GPS time is the time of the fix, which can be older than the photo. The offset of the
+    place wins when it explains the difference, else the nearest quarter hour does."""
+    raw = local - utc
+    expected = resolve_local(local, zone).utcoffset() if zone else None
+    if expected is not None and abs(raw - expected) < _MAX_FIX_AGE:
+        return expected
+    rounded = round(raw / timedelta(minutes=15)) * timedelta(minutes=15)
+    return rounded if abs(rounded) <= _MAX_OFFSET else None
+
+
 def _photo_from_exif(path: str, exif: dict) -> ReferencePhoto:
     zeroth = exif.get("0th") or {}
     ifd = exif.get("Exif") or {}
@@ -369,21 +382,20 @@ def _photo_from_exif(path: str, exif: dict) -> ReferencePhoto:
 
     offset = _parse_offset(offset_text)
     offset_source = "exif" if offset is not None else ""
+    latitude = gps_decimal(gps.get(piexif.GPSIFD.GPSLatitude), gps.get(piexif.GPSIFD.GPSLatitudeRef))
+    longitude = gps_decimal(gps.get(piexif.GPSIFD.GPSLongitude), gps.get(piexif.GPSIFD.GPSLongitudeRef))
     utc = _gps_utc(gps)
     if offset is None and local is not None and utc is not None:
-        # The GPS time is the time of the fix, not of the shutter, so round to whole quarter hours.
-        quarters = round((local - utc).total_seconds() / 900)
-        if abs(quarters) * timedelta(minutes=15) <= _MAX_OFFSET:
-            offset = timedelta(minutes=15 * quarters)
-            offset_source = "gps"
+        offset = _offset_from_gps(local, utc, capture_zone("", latitude, longitude))
+        offset_source = "gps" if offset is not None else ""
 
     return ReferencePhoto(
         path=path,
         local=local,
         offset=offset,
         offset_source=offset_source,
-        latitude=gps_decimal(gps.get(piexif.GPSIFD.GPSLatitude), gps.get(piexif.GPSIFD.GPSLatitudeRef)),
-        longitude=gps_decimal(gps.get(piexif.GPSIFD.GPSLongitude), gps.get(piexif.GPSIFD.GPSLongitudeRef)),
+        latitude=latitude,
+        longitude=longitude,
         make=safe_str(zeroth.get(piexif.ImageIFD.Make)).strip(),
         model=safe_str(zeroth.get(piexif.ImageIFD.Model)).strip(),
     )
