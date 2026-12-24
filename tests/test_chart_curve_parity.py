@@ -76,7 +76,7 @@ def test_chart_honours_the_papers_own_dmax(qapp):
     plt_x = np.array([p[0] for p in w._curve_pts], dtype=np.float64)
     plotted = np.array([p[1] for p in w._curve_pts], dtype=np.float64)
 
-    slope = grade_to_slope(config.grade, None)
+    slope = grade_to_slope(config.grade, None, paper.slope_gain)
     d_min = paper.d_min if config.paper_dmin else 0.0
     pivot = compute_pivot(slope, config.density, d_min=d_min, paper=paper)
     curve = print_curve(config, slope, pivot, ProcessMode.C41)

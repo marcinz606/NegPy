@@ -151,11 +151,14 @@ PAPER_PROFILES: Dict[str, PaperProfile] = {
         label="Ilford Multigrade FB Classic",
         short="MG FB",
         kind="bw",
-        # Baryta, deeper blacks + crisper shadow knee than RC.
-        d_max=2.15,
+        # Fitted to Ilford's data sheet (October 2013, glossy), Multigrade filters 0 to 5 in one shape.
+        # d_min is an estimate: the sheet plots density above the base.
+        d_max=2.08,
         d_min=0.04,
-        toe_sharpness_base=5.0,
-        paper_midtone_gamma=0.15,
+        toe_sharpness_base=5.81,
+        shoulder_sharpness_base=2.83,
+        paper_midtone_gamma=-0.15,
+        paper_gamma_width=1.09,
     ),
     "foma_fomatone": PaperProfile(
         label="Foma Fomatone MG Classic",
@@ -207,6 +210,8 @@ PAPER_PROFILES: Dict[str, PaperProfile] = {
         paper_gamma_width=0.85,
     ),
     # ── RA4 color ───────────────────────────────────────────────────────────
+    # A Kodak paper prints its datasheet curve at the default Grade. slope_gain is the lowest that fits:
+    # more also spreads the layers and brings hard Grades to slope_max.
     "kodak_endura": PaperProfile(
         label="Kodak Endura Premier",
         short="Endura Premier",
@@ -217,16 +222,19 @@ PAPER_PROFILES: Dict[str, PaperProfile] = {
         # Paper white and its tint are the curves' feet.
         d_max=2.73,
         d_min=0.096,
-        toe_sharpness_base=3.5,
-        paper_midtone_gamma=0.22,
+        toe_sharpness_base=4.53,
+        shoulder_sharpness_base=2.25,
+        paper_midtone_gamma=0.25,
+        paper_gamma_width=2.0,
+        slope_gain=1.4,
         base_tint_cmy=(0.009, 0.010, -0.018),
         d_max_drop=(0.0, 0.31, 0.41),
         # Dyes from E-4070's spectral dye density curves, under D50.
         print_color=DyeLut("kodak_e4070"),
     ),
     # Fuji publishes no characteristic curve. The knees are fitted to the grey wedge koraks.nl
-    # measured on ADOX Color Mission, a Crystal Archive paper; the midtone takes Endura Premier's
-    # shape, a consumer RA4 paper of like contrast. Paper white, base tint, Dmax and dyes come from
+    # measured on ADOX Color Mission, a Crystal Archive paper; the midtone is an
+    # estimate for a consumer RA4 paper. Paper white, base tint, Dmax and dyes come from
     # Fujifilm's Frontier-PD profile for the paper; the HD stock keeps this curve with its own profile.
     "fuji_crystal": PaperProfile(
         label="Fujicolor Crystal Archive",
@@ -260,10 +268,11 @@ PAPER_PROFILES: Dict[str, PaperProfile] = {
         kind="ra4",
         d_max=2.65,
         d_min=0.093,
-        toe_sharpness_base=1.78,
-        shoulder_sharpness_base=2.81,
-        paper_midtone_gamma=0.25,
-        paper_gamma_width=0.89,
+        toe_sharpness_base=2.96,
+        shoulder_sharpness_base=1.77,
+        paper_midtone_gamma=0.215,
+        paper_gamma_width=2.0,
+        slope_gain=1.2,
         channel_gamma=(0.968, 1.0, 1.013),
         base_tint_cmy=(-0.002, 0.012, -0.009),
         d_max_drop=(0.0, 0.11, 0.44),
@@ -275,10 +284,11 @@ PAPER_PROFILES: Dict[str, PaperProfile] = {
         kind="ra4",
         d_max=2.60,
         d_min=0.095,
-        toe_sharpness_base=7.99,
-        shoulder_sharpness_base=3.23,
-        paper_midtone_gamma=0.165,
-        paper_gamma_width=0.62,
+        toe_sharpness_base=5.87,
+        shoulder_sharpness_base=1.48,
+        paper_midtone_gamma=0.25,
+        paper_gamma_width=2.0,
+        slope_gain=1.4,
         channel_gamma=(1.008, 1.0, 1.0),
         base_tint_cmy=(0.011, -0.009, -0.003),
         d_max_drop=(0.0, 0.17, 0.34),
@@ -293,10 +303,11 @@ PAPER_PROFILES: Dict[str, PaperProfile] = {
         kind="ra4",
         d_max=2.69,
         d_min=0.096,
-        toe_sharpness_base=6.04,
-        shoulder_sharpness_base=5.74,
-        paper_midtone_gamma=0.197,
-        paper_gamma_width=0.60,
+        toe_sharpness_base=5.28,
+        shoulder_sharpness_base=2.38,
+        paper_midtone_gamma=0.25,
+        paper_gamma_width=2.0,
+        slope_gain=1.2,
         channel_gamma=(1.109, 1.0, 1.051),
         base_tint_cmy=(-0.003, -0.003, 0.005),
         d_max_drop=(0.04, 0.0, 0.42),
@@ -310,10 +321,11 @@ PAPER_PROFILES: Dict[str, PaperProfile] = {
         kind="ra4",
         d_max=2.33,
         d_min=0.083,
-        toe_sharpness_base=2.30,
-        shoulder_sharpness_base=2.34,
+        toe_sharpness_base=2.41,
+        shoulder_sharpness_base=2.30,
         paper_midtone_gamma=0.250,
-        paper_gamma_width=0.82,
+        paper_gamma_width=1.51,
+        slope_gain=1.2,
         channel_gamma=(1.013, 1.0, 1.004),
         base_tint_cmy=(0.011, 0.011, -0.022),
         d_max_drop=(0.11, 0.0, 0.29),
