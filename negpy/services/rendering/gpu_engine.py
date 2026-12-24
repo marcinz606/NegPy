@@ -116,6 +116,8 @@ from negpy.features.process.fade import (
 from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure
 from negpy.features.process.models import FADE_METER_FIELDS, FADE_RENDER_FIELDS, ProcessMode, per_channel_point_offsets, pooled_neutral_axis
 from negpy.features.process.path import RenderPath, is_mono, render_path
+from negpy.features.toning.logic import toned_black
+from negpy.features.toning.processor import compensated_black
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.infrastructure.gpu.resources import GPUBuffer, GPUTexture
 from negpy.infrastructure.gpu.shader_loader import ShaderLoader
@@ -409,7 +411,7 @@ class GPUEngine:
             "lith": 64,
             "cyanotype": 64,
             "sabattier": 32,
-            "toning": 64,
+            "toning": 80,
             "finish": 60,
             "layout": 48,
             "density_hist": 48,
@@ -2594,6 +2596,17 @@ class GPUEngine:
             0.0,
         )
 
+        tone = settings.toning
+        baths = (
+            tone.selenium_strength,
+            tone.sepia_strength,
+            tone.gold_strength,
+            tone.blue_strength,
+            tone.copper_strength,
+            tone.vanadium_strength,
+        )
+        tone_alt = altproc.alt_process if settings.process.process_mode == ProcessMode.BW else AltProcess.NONE
+        tone_black = compensated_black(settings.process, exp, tone_alt)
         t_data = (
             struct.pack(
                 "ffff",
@@ -2623,6 +2636,7 @@ class GPUEngine:
                 float(settings.toning.vanadium_strength),
                 _ALT_MODE.get(altproc.alt_process, 0) if settings.process.process_mode == ProcessMode.BW else 0,
             )
+            + struct.pack("ffff", tone_black, toned_black(tone_black, *baths), 0.0, 0.0)
         )
 
         if vignette_full_crop is None:

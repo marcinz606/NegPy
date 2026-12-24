@@ -359,6 +359,15 @@ class TestHighlightHold(unittest.TestCase):
         curve = CharacteristicCurve(self.SLOPE, self._pivot(), highlight_density=hd)
         self.assertAlmostEqual(float(curve(np.array([0.05]))[0]), EXPOSURE_CONSTANTS["highlight_hold_density"], places=2)
 
+    def test_paper_white_raises_the_hold_by_the_base(self):
+        paper = resolve_paper("ilford_mg_rc")
+        pivot = compute_pivot(self.SLOPE, 1.0, paper.d_min, anchor=self.ANCHOR, paper=paper)
+        hd = highlight_hold_offset(self.SLOPE, pivot, 0.05, d_min=paper.d_min, paper=paper)
+        self.assertTrue(0.0 < hd < EXPOSURE_CONSTANTS["highlight_hold_max"])
+        curve = CharacteristicCurve(self.SLOPE, pivot, d_min=paper.d_min, paper=paper, highlight_density=hd)
+        target = paper.d_min + EXPOSURE_CONSTANTS["highlight_hold_density"]
+        self.assertAlmostEqual(float(curve(np.array([0.05]))[0]), target, places=2)
+
     def test_tone_already_holding_is_untouched(self):
         self.assertEqual(highlight_hold_offset(self.SLOPE, self._pivot(), 0.40), 0.0)
 
@@ -473,7 +482,8 @@ class TestAutoTargetsThroughMidtoneGamma(unittest.TestCase):
             )
             self.assertTrue(0.0 < hd < EXPOSURE_CONSTANTS["highlight_hold_max"], msg=f"mg {mg}")
             printed = float(self._curve(self.SLOPE, mg, highlight_density=hd)(np.array([point]))[0])
-            self.assertAlmostEqual(printed, EXPOSURE_CONSTANTS["highlight_hold_density"], places=2, msg=f"mg {mg}")
+            target = self.PAPER.d_min + EXPOSURE_CONSTANTS["highlight_hold_density"]
+            self.assertAlmostEqual(printed, target, places=2, msg=f"mg {mg}")
 
     def test_shadow_hold_starts_where_the_tail_prints_past_reach(self):
         c, p = EXPOSURE_CONSTANTS, self.PAPER
