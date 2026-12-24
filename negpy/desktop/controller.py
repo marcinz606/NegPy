@@ -202,6 +202,7 @@ from negpy.features.geometry.logic import (
     autocrop_detection_key,
     detect_closest_aspect_ratio,
     enforce_roi_aspect_ratio,
+    fit_roi_to_ratio,
     flip_pixel_rect,
     has_manual_crop,
     match_orientation,
@@ -8632,6 +8633,7 @@ class AppController(QObject):
         # A Blend frame is one RAW lit by all three LEDs, so it enters as a single capture does.
         single = bool(req is not None and (getattr(req, "single_capture", False) or getattr(req, "blend_capture", False)))
         channels = tuple(getattr(req, "channels", ("R", "G", "B")) or ()) if req is not None else ("R", "G", "B")
+        manual = bool(req is not None and getattr(req, "manual_rgb", False))
         light = scan_setups.NARROWBAND if rgb and not white else scan_setups.WHITE
         self._name_scan_setups(main, scan_setups.rig(scan_setups.CAMERA, light, scan_setups.ORIGIN_CAPTURE))
         if rgb and not white and single:
