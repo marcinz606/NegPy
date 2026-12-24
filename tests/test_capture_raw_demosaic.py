@@ -1,7 +1,11 @@
 """Linear calibration demosaic tests with a fake rawpy file seam."""
 
+from types import SimpleNamespace
+
 import numpy as np
+import pytest
 import rawpy
+from xtrans_cfa import XTRANS_CFA, write_xtrans_dng
 
 from negpy.infrastructure.capture.raw_demosaic import linear_demosaic, raw_channel_clip_fraction
 
@@ -12,6 +16,10 @@ class _FakeRaw:
     white_level = 16383
     camera_white_level_per_channel = None  # most bodies: no calibrated table
     black_level_per_channel = [0, 0, 0, 0]
+    sizes = SimpleNamespace(top_margin=0, left_margin=0)
+
+    def raw_color(self, row, column):
+        return int(self.raw_pattern[row % 6, column % 6])
 
     def __enter__(self):
         return self
@@ -20,7 +28,7 @@ class _FakeRaw:
         pass
 
     def postprocess(self, **kwargs):
-        side = 4 if kwargs["half_size"] else 8
+        side = 4 if kwargs.get("half_size") else 8
         return np.zeros((side, side, 3), dtype=np.uint16)
 
 
@@ -72,12 +80,30 @@ class _FakeBayerFromValues:
         pass
 
 
-def test_linear_demosaic_disables_half_size_for_xtrans(monkeypatch):
-    monkeypatch.setattr(rawpy, "imread", lambda _path: _FakeRaw())
+class _FakeXTrans(_FakeRaw):
+    """An X-Trans body whose decode must bin the mosaic: LibRaw is not asked."""
 
+    raw_pattern = XTRANS_CFA
+    color_desc = b"RGBG"
+    raw_image_visible = np.full((12, 12), 16383, dtype=np.uint16)
+
+    def postprocess(self, **_kwargs):
+        raise AssertionError("an X-Trans probe ran a full demosaic")
+
+
+def test_linear_demosaic_bins_xtrans_to_one_third(monkeypatch):
+    monkeypatch.setattr(rawpy, "imread", lambda _path: _FakeXTrans())
     decoded = linear_demosaic("frame.RAF", half_size=True)
+    assert decoded.shape == (4, 4, 3)
+    assert np.all(decoded == 65535)  # a photosite at the white level still reads as clipped
 
-    assert decoded.shape == (8, 8, 3)
+
+def test_linear_demosaic_never_half_sizes_an_unknown_6x6_cfa(monkeypatch):
+    class _Unknown(_FakeRaw):
+        color_desc = b"RGBG"
+
+    monkeypatch.setattr(rawpy, "imread", lambda _path: _Unknown())
+    assert linear_demosaic("frame.RAF", half_size=True).shape == (8, 8, 3)
 
 
 def test_linear_demosaic_pins_the_scale_to_the_white_level(monkeypatch):
@@ -304,3 +330,17 @@ def test_raw_clip_plateau_still_found_on_a_lossy_compressed_raw(monkeypatch):
     )
     _linearity, plateau = raw_channel_clip_fraction("x.NEF", 0, _FullRoi())
     assert plateau > 0.3
+
+
+@pytest.mark.parametrize("margins", [(0, 0), (4, 2), (14, 0), (0, 14)])
+def test_raw_channel_clip_fraction_reads_the_right_photosites_on_xtrans(tmp_path, margins):
+    # Red is at the white level, green and blue are far below it.
+    path = tmp_path / "x.dng"
+    write_xtrans_dng(path, np.array([16383, 3000, 6000], dtype=np.uint16)[np.tile(XTRANS_CFA, (100, 100))], margins)
+
+    class _Roi:
+        def pixels(self, w, h):
+            return 7, 5, w - 3, h - 2
+
+    fractions = [raw_channel_clip_fraction(str(path), c, _Roi())[0] for c in range(3)]
+    assert fractions == [1.0, 0.0, 0.0]

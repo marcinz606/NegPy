@@ -13,13 +13,15 @@ from unittest.mock import patch
 
 import piexif
 import pytest
-from PyQt6.QtWidgets import QApplication, QLabel, QScrollArea
+from PyQt6.QtWidgets import QWIDGETSIZE_MAX, QApplication, QLabel
 
 from conftest import FakeController
 from negpy.desktop.view.sidebar import metadata as metadata_module
 from negpy.desktop.view.sidebar.metadata import MetadataSidebar
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
+from negpy.desktop.view.widgets.gear_library_panel import GearLibraryPanel
 from negpy.features.metadata.gear_models import Camera, FilmStock, GearLibrary
+from negpy.kernel.system.config import APP_CONFIG
 
 if not QApplication.instance():
     _app = QApplication(sys.argv)
@@ -72,7 +74,7 @@ class TestGearCombos:
 
     def test_other_pick_clones_the_catalog_camera_into_personal_gear(self, gear_sidebar: MetadataSidebar) -> None:
         cloned = Camera(id="cam-cloned", make="Leica", model="M6", is_bundled=False)
-        with patch.object(metadata_module, "resolve_other_gear_pick", return_value=cloned):
+        with patch.object(metadata_module, "resolve_other_gear_pick", return_value=(cloned, False)):
             gear_sidebar.camera_combo._commit_id(metadata_module.OTHER_ID)
 
         new_id = gear_sidebar.state.config.metadata.camera_id
@@ -82,12 +84,35 @@ class TestGearCombos:
 
     def test_other_pick_add_custom_starts_a_blank_personal_camera(self, gear_sidebar: MetadataSidebar) -> None:
         custom = Camera(id="cam-custom", display_name="New Camera")
-        with patch.object(metadata_module, "resolve_other_gear_pick", return_value=custom):
+        with patch.object(metadata_module, "resolve_other_gear_pick", return_value=(custom, True)):
             gear_sidebar.camera_combo._commit_id(metadata_module.OTHER_ID)
 
         new_id = gear_sidebar.state.config.metadata.camera_id
         assert new_id == "cam-custom"
         assert gear_sidebar.camera_combo.line_edit().text() == "New Camera"
+
+    def test_other_pick_add_custom_opens_the_blank_camera_in_my_gear(self, gear_sidebar: MetadataSidebar) -> None:
+        panel = GearLibraryPanel(gear_sidebar._gear_library)
+        gear_sidebar.attach_gear_panel(panel)
+        custom = Camera(id="cam-custom", display_name="New Camera")
+        with patch.object(metadata_module, "resolve_other_gear_pick", return_value=(custom, True)):
+            gear_sidebar.camera_combo._commit_id(metadata_module.OTHER_ID)
+        QApplication.processEvents()
+
+        assert gear_sidebar.tabs.current_key() == "gear"
+        selected = panel.items._selected_item()
+        assert selected is not None and selected.id == "cam-custom"
+        assert panel.items.display_name_edit.text() == "New Camera"
+
+    def test_other_pick_from_the_catalog_stays_on_the_shot_tab(self, gear_sidebar: MetadataSidebar) -> None:
+        gear_sidebar.attach_gear_panel(GearLibraryPanel(gear_sidebar._gear_library))
+        gear_sidebar.tabs.show_tab("shot")
+        cloned = Camera(id="cam-cloned", make="Leica", model="M6", is_bundled=False)
+        with patch.object(metadata_module, "resolve_other_gear_pick", return_value=(cloned, False)):
+            gear_sidebar.camera_combo._commit_id(metadata_module.OTHER_ID)
+        QApplication.processEvents()
+
+        assert gear_sidebar.tabs.current_key() == "shot"
 
     def test_other_pick_cancelled_reverts_to_the_previous_selection(self, gear_sidebar: MetadataSidebar) -> None:
         _set_metadata(gear_sidebar, camera_id="cam-mine")
@@ -120,6 +145,30 @@ class TestCaptureDate:
         sidebar.capture_date_edit.setText("")
         sidebar._persist_all_metadata_settings()
         assert sidebar.state.config.metadata.capture_date == ""
+
+
+class TestExposureLock:
+    """The Exposure field is lock-gated: unlock to type, re-lock to keep the text."""
+
+    def _type_and_relock(self, sidebar: MetadataSidebar) -> None:
+        sidebar._toggle_exif_lock("exposure", sidebar.exposure_edit, sidebar._exposure_lock_btn, True)
+        sidebar.exposure_edit.setText("1/125s f/2.8 ISO 400 -1/3ev")
+        sidebar._toggle_exif_lock("exposure", sidebar.exposure_edit, sidebar._exposure_lock_btn, False)
+
+    def test_relocking_keeps_the_typed_text(self, sidebar: MetadataSidebar) -> None:
+        self._type_and_relock(sidebar)
+
+        assert sidebar.exposure_edit.text() == "1/125s f/2.8 ISO 400 -1/3ev"
+        assert sidebar.state.config.metadata.exposure_override == "1/125s f/2.8 ISO 400 -1/3ev"
+
+    def test_the_debounce_and_a_frame_switch_keep_the_text(self, sidebar: MetadataSidebar) -> None:
+        self._type_and_relock(sidebar)
+        sidebar._persist_all_metadata_settings()
+        sidebar._on_file_selected("/scans/other/frame002.tif")
+        sidebar.sync_ui()
+
+        assert sidebar.exposure_edit.text() == "1/125s f/2.8 ISO 400 -1/3ev"
+        assert sidebar.state.config.metadata.exposure_override == "1/125s f/2.8 ISO 400 -1/3ev"
 
 
 class TestCapturePlace:
@@ -176,6 +225,33 @@ class TestCapturePlace:
             "Japan",
         )
         assert sidebar.place_edit.text() == "Tokyo, Tokyo, Japan"
+
+
+class TestCardLockOnEdit:
+    """Editing a Capture value locks the card so a frame switch keeps the value."""
+
+    def test_editing_place_locks_the_card(self, sidebar: MetadataSidebar) -> None:
+        sidebar.controller.sync_metadata_card_locks.reset_mock()
+        sidebar.place_edit.setText("35.68, 139.69")
+        sidebar._on_place_edited()
+
+        sidebar.controller.sync_metadata_card_locks.assert_called_once()
+        meta = sidebar.state.config.metadata
+        assert (meta.gps_latitude, meta.gps_longitude) == (35.68, 139.69)
+
+    def test_persisting_metadata_locks_the_card(self, sidebar: MetadataSidebar) -> None:
+        sidebar.controller.sync_metadata_card_locks.reset_mock()
+        sidebar._mark_dirty()
+        sidebar._persist_all_metadata_settings()
+
+        sidebar.controller.sync_metadata_card_locks.assert_called_once()
+
+    def test_flushing_exposure_override_locks_the_card(self, sidebar: MetadataSidebar) -> None:
+        sidebar.controller.sync_metadata_card_locks.reset_mock()
+        sidebar.exposure_edit.setText("1/125s f/2.8")
+        sidebar._flush_exposure_override()
+
+        sidebar.controller.sync_metadata_card_locks.assert_called_once()
 
 
 class TestSourceGpsPrefill:
@@ -236,45 +312,87 @@ class TestSourceGpsPrefill:
         assert seen["center"] is None
 
 
-class TestTabIdentity:
-    def test_header_and_scope_hint_lead_the_panel(self, sidebar: MetadataSidebar) -> None:
-        order = [sidebar.layout.indexOf(w) for w in (sidebar.tab_header, sidebar.metadata_scope_hint)]
-        assert -1 not in order
-        assert order[0] < order[1]
+def _cards_enabled(sidebar: MetadataSidebar) -> list[bool]:
+    return [section.isEnabled() for _key, section in sidebar._scope_sections()]
+
+
+def _page(sidebar: MetadataSidebar, key: str):
+    return sidebar.tabs.stack.widget(sidebar.tabs.keys.index(key))
+
+
+class TestTabs:
+    def test_two_field_tabs_then_the_two_library_tabs_as_icons(self, sidebar: MetadataSidebar) -> None:
+        assert [btn.text() for btn in sidebar.tabs.buttons] == ["Shot", "Process", "Presets", "My Gear"]
+        assert [btn._icon_only for btn in sidebar.tabs.buttons] == [False, False, True, True]
+
+    def test_each_card_sits_on_its_tab_under_that_tabs_header(self, sidebar: MetadataSidebar) -> None:
+        for key, sections in (
+            ("shot", (sidebar.gear_section, sidebar.capture_section, sidebar.exposure_section)),
+            ("process", (sidebar.process_section, sidebar.scanning_section)),
+        ):
+            page = _page(sidebar, key)
+            assert all(page.isAncestorOf(section) for section in (sidebar.tab_headers[key], *sections))
+
+    def test_the_header_in_front_follows_the_tab(self, sidebar: MetadataSidebar) -> None:
+        sidebar.show_tab("process")
+        assert sidebar.active_tab_header() is sidebar.tab_headers["process"]
+        sidebar.show_tab("gear")
+        assert sidebar.active_tab_header() is None
+
+    def test_the_tab_is_kept(self, sidebar: MetadataSidebar) -> None:
+        sidebar.show_tab("presets")
+        assert sidebar.controller.session.repo.get_global_setting("metadata_tab") == "presets"
+
+    def test_a_tab_is_marked_while_a_card_on_it_is_edited(self, sidebar: MetadataSidebar) -> None:
+        _set_metadata(sidebar, developer="D-76")
+        sidebar.sync_ui()
+        assert [btn.is_marked() for btn in sidebar.tabs.buttons] == [False, True, False, False]
+
+    def test_library_tab_tooltips_carry_their_bound_shortcut(self, sidebar: MetadataSidebar, monkeypatch) -> None:
+        import negpy.desktop.view.shortcut_registry as registry
+
+        monkeypatch.setattr(registry, "key_for", lambda action_id, bindings=None: "G" if action_id == "tab_gear_items" else "")
+        sidebar.apply_shortcut_tooltips()
+
+        tips = {key: btn.toolTip() for key, btn in zip(sidebar.tabs.keys, sidebar.tabs.buttons)}
+        assert "G" in tips["gear"]
+        assert "G" not in tips["presets"]
 
 
 class TestPreviewPinning:
-    """The Preview stays visible above the per-frame cards, which scroll on their own."""
+    """The Preview is pinned above the tabs like Analysis, and folds to its header."""
 
-    def test_preview_is_pinned_above_the_scrolling_cards(self, sidebar: MetadataSidebar) -> None:
-        assert sidebar.layout.indexOf(sidebar.preview_section) != -1
-        assert sidebar.layout.indexOf(sidebar._metadata_controls) == -1
-        assert isinstance(sidebar._metadata_scroll_area, QScrollArea)
-        assert sidebar._metadata_scroll_area.widget() is sidebar._metadata_controls
-        assert sidebar.layout.indexOf(sidebar.preview_section) < sidebar.layout.indexOf(sidebar._metadata_scroll_area)
+    def test_preview_is_pinned_above_the_tabs(self, sidebar: MetadataSidebar) -> None:
+        assert sidebar.preview_split.widget(0) is sidebar.preview_section
+        assert sidebar.preview_split.widget(1).isAncestorOf(sidebar.tabs.stack)
 
-    def test_preview_is_a_sibling_of_the_scrolling_controls_area(self, sidebar: MetadataSidebar) -> None:
-        assert sidebar.preview_section not in sidebar._metadata_controls.findChildren(CollapsibleSection)
+    def test_a_folded_preview_keeps_only_its_header(self, sidebar: MetadataSidebar) -> None:
+        sidebar.preview_section.set_expanded(False)
+        assert sidebar.preview_section.maximumHeight() == sidebar.preview_section.sizeHint().height()
+
+        sidebar.preview_section.set_expanded(True)
+        assert sidebar.preview_section.maximumHeight() == QWIDGETSIZE_MAX
 
 
 class TestProtectGating:
-    """Protect Original Metadata sits above the cards it disables, so it stays live while they are off."""
+    """Protect Original Metadata is a toggle on the Preview, so it stays live while the cards are off."""
 
-    def test_protect_disables_this_tabs_fields(self, sidebar: MetadataSidebar) -> None:
-        assert sidebar._metadata_controls.isEnabled() is True
+    def test_protect_disables_the_cards(self, sidebar: MetadataSidebar) -> None:
+        assert all(_cards_enabled(sidebar))
 
         _set_metadata(sidebar, protect_original_metadata=True)
         sidebar.sync_ui()
-        assert sidebar._metadata_controls.isEnabled() is False
+        assert not any(_cards_enabled(sidebar))
 
         _set_metadata(sidebar, protect_original_metadata=False)
         sidebar.sync_ui()
-        assert sidebar._metadata_controls.isEnabled() is True
+        assert all(_cards_enabled(sidebar))
 
     def test_the_toggle_persists_and_grays_out_the_cards(self, sidebar: MetadataSidebar) -> None:
+        assert sidebar.preview_section.isAncestorOf(sidebar.protect_btn)
         sidebar.protect_btn.setChecked(True)
         assert sidebar.state.config.metadata.protect_original_metadata is True
-        assert not sidebar._metadata_controls.isEnabled()
+        assert not any(_cards_enabled(sidebar))
         assert sidebar.protect_btn.isEnabled()
 
         _set_metadata(sidebar, protect_original_metadata=False)
@@ -433,23 +551,52 @@ def _card_titled(sidebar: MetadataSidebar, title: str) -> CollapsibleSection:
     raise AssertionError(f"no card titled {title!r}")
 
 
-class TestFlatCards:
-    """Metadata Preview and Metadata Presets are always expanded, with no collapse chevron;
-    every other card on the tab keeps its chevron and default expanded state."""
-
-    def test_preview_and_presets_have_no_chevron_and_stay_expanded(self, sidebar: MetadataSidebar) -> None:
-        for title in ("Metadata Preview", "Metadata Presets"):
-            section = _card_titled(sidebar, title)
-            assert section.collapsible is False
-            assert section.chevron_label is None
-            assert section.content_area.isHidden() is False
-
-    def test_preview_header_click_does_not_collapse_it(self, sidebar: MetadataSidebar) -> None:
-        sidebar.preview_section.toggle_button.click()
-        assert sidebar.preview_section.content_area.isHidden() is False
-
-    def test_other_cards_stay_collapsible(self, sidebar: MetadataSidebar) -> None:
-        for title in ("Analog Gear", "Capture", "Process", "Scanning", "Exposure"):
+class TestCollapsibleCards:
+    def test_every_card_collapses(self, sidebar: MetadataSidebar) -> None:
+        for title in ("Metadata Preview", "Analog Gear", "Capture", "Process", "Scanning", "Exposure"):
             section = _card_titled(sidebar, title)
             assert section.collapsible is True
             assert section.chevron_label is not None
+
+    def test_preview_header_click_collapses_it(self, sidebar: MetadataSidebar) -> None:
+        sidebar.preview_section.toggle_button.click()
+        assert sidebar.preview_section.content_area.isHidden() is True
+
+
+@pytest.fixture
+def gear(monkeypatch, tmp_path) -> GearLibraryPanel:
+    monkeypatch.setattr(APP_CONFIG, "gear_dir", str(tmp_path / "gear"))
+    return GearLibraryPanel(GearLibrary())
+
+
+class TestGearCards:
+    def test_gear_cards_get_their_own_tabs_and_stay_live_under_protect(self, sidebar: MetadataSidebar, gear) -> None:
+        sidebar.attach_gear_panel(gear)
+
+        _set_metadata(sidebar, protect_original_metadata=True)
+        sidebar.sync_ui()
+
+        assert _page(sidebar, "presets").isAncestorOf(gear.sections["presets"])
+        assert _page(sidebar, "gear").isAncestorOf(gear.sections["items"])
+        assert all(section.isEnabled() for section in gear.sections.values())
+        assert not gear.presets.apply_btn.isEnabled()
+
+    def test_apply_on_the_presets_tab_writes_onto_this_frame(self, sidebar: MetadataSidebar, gear, monkeypatch, tmp_path) -> None:
+        from negpy.services.assets.presets import MetadataPresets
+
+        monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path / "presets"))
+        sidebar.attach_gear_panel(gear)
+        MetadataPresets.save_preset("HP5", {"developer": "D-76"})
+
+        gear.presets.apply_requested.emit("HP5")
+
+        assert sidebar.state.config.metadata.developer == "D-76"
+
+    def test_a_sync_never_unblocks_the_gear_cards(self, sidebar: MetadataSidebar, gear) -> None:
+        sidebar.attach_gear_panel(gear)
+        gear.items.item_list.blockSignals(True)
+
+        sidebar.block_signals(True)
+        sidebar.block_signals(False)
+
+        assert gear.items.item_list.signalsBlocked()

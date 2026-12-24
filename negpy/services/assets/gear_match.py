@@ -71,21 +71,38 @@ def _squash(text: str) -> str:
     return "".join(_TOKEN_RE.findall(text.lower()))
 
 
-def _is_match(folder_tokens: set, folder_squashed: str, name_parts: list) -> bool:
+def _in_run(token: str, squashed: str) -> bool:
+    """A digit at either end of the token must not continue into more digits: "phoenix2" is not in "phoenix200"."""
+    head = r"(?<!\d)" if token[0].isdigit() else ""
+    tail = r"(?!\d)" if token[-1].isdigit() else ""
+    return re.search(head + re.escape(token) + tail, squashed) is not None
+
+
+def _match_strength(folder_tokens: set, folder_squashed: str, name_parts: list) -> tuple[int, int]:
+    """(score, specificity). Score 2 for a folder token that carries a digit (portra400, hp5) or the
+    whole name as a run (penf); 1 for a shared word; 0 for none. Specificity counts the shared folder
+    tokens but is 0 at score 1, where a plain word (gold, street, lucky) may be the subject, not the stock."""
     name = " ".join(p for p in name_parts if p)
     if not name:
-        return False
+        return (0, 0)
     candidate_tokens = _tokens(name)
-    if folder_tokens & candidate_tokens:
-        return True
     candidate_squashed = _squash(name)
+    shared = folder_tokens & candidate_tokens
+    runs = {t for t in folder_tokens if len(t) >= 3 and _in_run(t, candidate_squashed)}
+    specificity = len(shared | runs)
+    if any(any(c.isdigit() for c in t) for t in shared | runs):
+        return (2, specificity)
     if len(candidate_squashed) >= _MIN_SQUASH_LEN and candidate_squashed in folder_squashed:
-        return True
-    return any(len(t) >= 3 and t in candidate_squashed for t in folder_tokens)
+        return (2, specificity)
+    return (1, 0) if shared or runs else (0, 0)
 
 
 def _best_match(folder_tokens: set, folder_squashed: str, items: list, name_parts) -> Optional[str]:
-    matches = [item.id for item in items if _is_match(folder_tokens, folder_squashed, name_parts(item))]
+    # Rank by (score, specificity, bundled): a stock that shares more of the folder name wins a tie, and
+    # a bundled stock wins over a user-added duplicate.
+    scored = [(item.id, _match_strength(folder_tokens, folder_squashed, name_parts(item)), item.is_bundled) for item in items]
+    best = max(((*strength, bundled) for _, strength, bundled in scored), default=(0, 0, False))
+    matches = [item_id for item_id, strength, bundled in scored if (*strength, bundled) == best and strength[0] > 0]
     return matches[0] if len(matches) == 1 else None
 
 

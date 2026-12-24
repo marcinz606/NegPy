@@ -11,8 +11,12 @@ struct LabUniforms {
     sharpen_masking: f32,
     sharpen_method: f32,
     skin_protection: f32,
-    _pad2: f32,
-    _pad3: f32,
+    chroma_radius_px: f32,
+    auto_masking: f32,
+    halation_r: f32,
+    halation_g: f32,
+    halation_b: f32,
+    frame_short_px: f32,
 };
 
 @group(0) @binding(0) var input_tex: texture_2d<f32>;
@@ -21,8 +25,12 @@ struct LabUniforms {
 // USM: (blurred L*, original L*) from lab_sharpen_h/v.wgsl.
 // RL:  (deconvolved Y, observed Y) from the rl_*.wgsl chain. 1x1 dummy when sharpen=0.
 @group(0) @binding(3) var sharpen_tex: texture_2d<f32>;
+// (low-pass a*, low-pass b*) from chroma_lowpass_h/v.wgsl. 1x1 dummy when Chroma Denoise is off.
+@group(0) @binding(4) var chroma_tex: texture_2d<f32>;
+// (masking to apply, auto share) from sharpen_grain_pick.wgsl, read when Auto Masking is on.
+@group(0) @binding(5) var<storage, read> auto_mask: array<f32, 2>;
 
-// Sharpen constants — mirrored from features/lab/logic.py.
+// Sharpen constants — mirrored from negpy_core/src/lab.rs.
 const SHARPEN_GATE_LO = 0.25;
 const SHARPEN_GATE_HI = 0.33;
 const SHARPEN_OVERSHOOT_LIGHT = 1.0;
@@ -36,7 +44,7 @@ const RL_EPS = 1e-6;
 // logic.py and the y row in rgb_to_lab below.
 const WORKING_LUMA_COEFFS = vec3<f32>(0.2973769, 0.6273491, 0.0752741);
 
-// CIELAB L* from linear luminance Y (D65, Yn=1) — mirrors _lab_l_from_y in logic.py.
+// CIELAB L* from linear luminance Y (D65, Yn=1) — mirrors lab_l_from_y in negpy_core/src/lab.rs.
 // Mirrors sharpen_shadow_gain in logic.py: gain rolls off toward paper black.
 fn sharpen_shadow_gain(l: f32) -> f32 {
     return SHARPEN_SHADOW_FLOOR + (1.0 - SHARPEN_SHADOW_FLOOR) * smoothstep(0.0, SHARPEN_SHADOW_L_HI, l);
@@ -116,13 +124,25 @@ const FIBONACCI_64 = array<vec2<f32>, 64>(
     vec2<f32>(-0.410097, -0.899101),
     vec2<f32>(0.916976, 0.389028)
 );
-// Sum of exp(-2*r²) over all 64 Fibonacci samples — used to normalize the
-// accumulator the same way a Gaussian convolution kernel is normalized (sum=1).
-const BLOOM_GAUSS_SUM = 27.668145;
 
-// Chroma-similarity sigma for the denoise range term (CIELAB a*/b* units).
-// Mirrors CHROMA_DENOISE_SIGMA_R in lab/logic.py.
-const CHROMA_DENOISE_SIGMA_R = 15.0;
+// Mirror GLOW_PSF, GLOW_THRESHOLD, HALATION_SIGMA and HALATION_BOUNCES in features/lab/logic.py.
+const GLOW_PSF = array<vec2<f32>, 4>(
+    vec2<f32>(0.1104, 0.001582),
+    vec2<f32>(0.3559, 0.004122),
+    vec2<f32>(0.4014, 0.010181),
+    vec2<f32>(0.1323, 0.024798)
+);
+const GLOW_THRESHOLD = 0.5;
+const HALATION_SIGMA = 0.0027;
+const HALATION_BOUNCES = array<vec2<f32>, 3>(
+    vec2<f32>(0.5714286, 1.0),
+    vec2<f32>(0.2857143, 1.4142136),
+    vec2<f32>(0.1428571, 1.7320508)
+);
+
+// Chroma Denoise edge test — mirrors CHROMA_EDGE_LO/HI in negpy_core/src/lab.rs.
+const CHROMA_EDGE_LO = 1.0;
+const CHROMA_EDGE_HI = 2.5;
 
 // Working-space TRC (Adobe RGB: pure 563/256 gamma). Lab is the encoded->linear
 // transition: input samples are decoded; the highlight/sharpen perceptual domain uses the same TRC.
@@ -134,6 +154,12 @@ fn oetf_encode(c: vec3<f32>) -> vec3<f32> {
 fn oetf_decode(c: vec3<f32>) -> vec3<f32> {
     let e = max(c, vec3<f32>(0.0));
     return pow(e, vec3<f32>(2.19921875));
+}
+
+// Glow's scattered light: the highlights above GLOW_THRESHOLD of display-encoded luma.
+fn glow_light(coords: vec2<i32>) -> vec3<f32> {
+    let s = load_lin(coords);
+    return s * clamp((dot(oetf_encode(s), WORKING_LUMA_COEFFS) - GLOW_THRESHOLD) / (1.0 - GLOW_THRESHOLD), 0.0, 1.0);
 }
 
 fn load_lin(coords: vec2<i32>) -> vec3<f32> {
@@ -187,56 +213,62 @@ fn lab_to_rgb(lab: vec3<f32>) -> vec3<f32> {
     return max(vec3<f32>(r, g, b), vec3<f32>(0.0));
 }
 
-// Whether (L,a,b) decodes to linear working RGB within [0,1] on all channels
-// -- unclamped, unlike lab_to_rgb (which clamps negatives internally and would
-// hide a would-be-negative channel from this check). Mirrors _in_gamut_lab in
-// kernel/image/logic.py exactly; same matrices as lab_to_rgb above.
-fn in_gamut_lab(lab: vec3<f32>) -> bool {
-    var y = (lab.x + 16.0) / 116.0;
-    var x = lab.y / 500.0 + y;
-    var z = y - lab.z / 200.0;
-    if (pow(x, 3.0) > 0.008856) { x = pow(x, 3.0); } else { x = (x - 16.0 / 116.0) / 7.787; }
-    if (pow(y, 3.0) > 0.008856) { y = pow(y, 3.0); } else { y = (y - 16.0 / 116.0) / 7.787; }
-    if (pow(z, 3.0) > 0.008856) { z = pow(z, 3.0); } else { z = (z - 16.0 / 116.0) / 7.787; }
-    x = x * 0.95047;
-    y = y * 1.00000;
-    z = z * 1.08883;
-    let r = x * 2.0413690 + y * -0.5649464 + z * -0.3446944;
-    let g = x * -0.9692660 + y * 1.8760108 + z * 0.0415560;
-    let b = x * 0.0134474 + y * -0.1183897 + z * 1.0154096;
-    let tol = 1e-4;
-    return r >= -tol && r <= 1.0 + tol && g >= -tol && g <= 1.0 + tol && b >= -tol && b <= 1.0 + tol;
+// Adobe RGB (1998) linear to the Oklab cone response and back; each row of OK_LMS sums to 1, so a
+// gray has no chroma. Mirrors OK_LMS, OK_RGB, OK_LAB and OK_LAB_INV in negpy_core/src/color.rs.
+fn rgb_to_oklab(rgb: vec3<f32>) -> vec3<f32> {
+    let c = max(rgb, vec3<f32>(0.0));
+    let lms = pow(vec3<f32>(
+        dot(vec3<f32>(0.576470467, 0.369889566, 0.053639967), c),
+        dot(vec3<f32>(0.296350558, 0.591667029, 0.111982413), c),
+        dot(vec3<f32>(0.123509264, 0.219525143, 0.656965594), c),
+    ), vec3<f32>(1.0 / 3.0));
+    return vec3<f32>(
+        dot(vec3<f32>(0.2104542553, 0.7936177850, -0.0040720468), lms),
+        dot(vec3<f32>(1.9779984951, -2.4285922050, 0.4505937099), lms),
+        dot(vec3<f32>(0.0259040371, 0.7827717662, -0.8086757660), lms),
+    );
 }
 
-// Gamut-aware chroma scale for saturation > 1.0: pixels comfortably inside the
-// display gamut get the full flat scale; pixels whose full-strength push would
-// clip get a smooth softplus-style knee toward their own in-gamut headroom
-// instead of an abrupt per-channel RGB clamp, which shifts hue (clamping only
-// the overshooting channel(s) changes the R:G:B ratio even though the a*/b*
-// scale itself preserves hue exactly). Mirrors gamut_aware_chroma_scale in
-// kernel/image/logic.py -- 10 bisection iterations, same as the CPU path.
-fn gamut_aware_chroma_eff(lab: vec3<f32>, saturation: f32) -> f32 {
-    // Desaturation never overshoots the gamut.
-    if (saturation <= 1.0) { return saturation; }
-    // Full push already lands in gamut -- use it directly. Without this, bisecting
-    // only within [1, saturation] always converges lo toward saturation itself (an
-    // artifact of that being the search's own upper bound, not a real constraint),
-    // and the knee below then throttles pixels that were never going to clip.
-    if (in_gamut_lab(vec3<f32>(lab.x, lab.y * saturation, lab.z * saturation))) { return saturation; }
+// Linear RGB of an Oklab color with its chroma scaled by k, unclamped.
+fn oklab_to_rgb(lab: vec3<f32>, k: f32) -> vec3<f32> {
+    let v = vec3<f32>(lab.x, lab.y * k, lab.z * k);
+    let r = vec3<f32>(
+        dot(vec3<f32>(0.999999998, 0.396337792, 0.215803758), v),
+        dot(vec3<f32>(1.000000009, -0.105561342, -0.063854175), v),
+        dot(vec3<f32>(1.000000055, -0.089484182, -1.291485538), v),
+    );
+    let lms = r * r * r;
+    return vec3<f32>(
+        dot(vec3<f32>(2.553867783, -1.621790027, 0.067922244), lms),
+        dot(vec3<f32>(-1.268519417, 2.609797725, -0.341278309), lms),
+        dot(vec3<f32>(-0.056250165, -0.567168402, 1.623418568), lms),
+    );
+}
+
+fn in_gamut(rgb: vec3<f32>) -> bool {
+    let tol = 1e-4;
+    return all(rgb >= vec3<f32>(-tol)) && all(rgb <= vec3<f32>(1.0 + tol));
+}
+
+// Saturation: an Oklab chroma scale with a soft knee toward the pixel's gamut headroom (10 bisection
+// steps), because an RGB clamp shifts hue. Mirrors oklab_chroma_block in negpy_core/src/color.rs.
+fn oklab_saturate(rgb: vec3<f32>, saturation: f32) -> vec3<f32> {
+    let lab = rgb_to_oklab(rgb);
+    let full = oklab_to_rgb(lab, saturation);
+    if (saturation <= 1.0 || in_gamut(full)) { return full; }
     var lo = 1.0;
     var hi = saturation;
-    let still_ok = in_gamut_lab(lab);
+    let still_ok = in_gamut(oklab_to_rgb(lab, 1.0));
     for (var i = 0; i < 10; i++) {
         let mid = (lo + hi) / 2.0;
-        if (still_ok && in_gamut_lab(vec3<f32>(lab.x, lab.y * mid, lab.z * mid))) {
+        if (still_ok && in_gamut(oklab_to_rgb(lab, mid))) {
             lo = mid;
         } else {
             hi = mid;
         }
     }
-    let s_max = max(lo, 1.0 + 1e-4);
-    let knee = s_max - 1.0;
-    return 1.0 + knee * (1.0 - exp(-(saturation - 1.0) / knee));
+    let knee = max(lo, 1.0 + 1e-4) - 1.0;
+    return oklab_to_rgb(lab, 1.0 + knee * (1.0 - exp(-(saturation - 1.0) / knee)));
 }
 
 // Skin-tone mask and chroma rein -- mirror _skin_weight / _skin_chroma_rein_kernel
@@ -317,46 +349,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let coords = vec2<i32>(i32(gid.x), i32(gid.y));
     var color = load_lin(coords);
 
-    // 1. Chroma Denoise
-    // Variable-radius bilateral filter on the CIELAB a*/b* channels. The Fibonacci-disk
-    // taps (weighted exp(-r^2 * 2)) approximate a Gaussian of sigma = radius / 2, so
-    // radius = 2 * chroma_denoise * scale_factor matches the CPU path's sigmaSpace of
-    // (chroma_denoise * scale_factor). The range term rejects taps whose chroma differs
-    // from the centre — without it an isotropic blur bleeds a saturated object's color
-    // outward as a halo. L1 chroma distance mirrors OpenCV's bilateralFilter so the two
-    // paths stay in parity. Weights are normalised by their own sum (not BLOOM_GAUSS_SUM,
-    // which still serves the fixed-weight glow/halation taps below).
-    if (params.chroma_denoise > 0.0) {
-        let radius = 2.0 * params.chroma_denoise * params.scale_factor;
-        if (radius >= 0.5) {
-            let current_lab = rgb_to_lab(color);
-            var blur_ab = current_lab.yz;
-            var wsum = 1.0;
-            for (var tap = 0; tap < 64; tap++) {
-                let offset = FIBONACCI_64[tap];
-                let s_coord = clamp(coords + vec2<i32>(offset * radius), vec2<i32>(0), vec2<i32>(dims) - 1);
-                let s_lab = rgb_to_lab(load_lin(s_coord));
-                let r = length(offset);
-                let d = s_lab.yz - current_lab.yz;
-                let dc = abs(d.x) + abs(d.y);
-                let w = exp(-r * r * 2.0) * exp(-dc * dc / (2.0 * CHROMA_DENOISE_SIGMA_R * CHROMA_DENOISE_SIGMA_R));
-                blur_ab += s_lab.yz * w;
-                wsum += w;
-            }
-            blur_ab = blur_ab / wsum;
-            color = lab_to_rgb(vec3<f32>(current_lab.x, blur_ab.x, blur_ab.y));
-        }
+    // 1. Chroma Denoise — mirrors apply_chroma_denoise in logic.py. chroma_tex holds the
+    // low-pass a*/b*; chroma above it is kept only where the low band's own gradient marks
+    // a color edge (central differences, clamped like the CPU's edge-replicated pad).
+    if (params.chroma_radius_px > 0.0) {
+        let lo = vec2<i32>(0);
+        let hi = vec2<i32>(dims) - 1;
+        let low = textureLoad(chroma_tex, coords, 0).xy;
+        let gx = (textureLoad(chroma_tex, clamp(coords + vec2<i32>(1, 0), lo, hi), 0).xy
+            - textureLoad(chroma_tex, clamp(coords - vec2<i32>(1, 0), lo, hi), 0).xy) * 0.5;
+        let gy = (textureLoad(chroma_tex, clamp(coords + vec2<i32>(0, 1), lo, hi), 0).xy
+            - textureLoad(chroma_tex, clamp(coords - vec2<i32>(0, 1), lo, hi), 0).xy) * 0.5;
+        let g = sqrt(dot(gx, gx) + dot(gy, gy)) * params.chroma_denoise * params.scale_factor;
+        let keep = smoothstep(CHROMA_EDGE_LO, CHROMA_EDGE_HI, g);
+        let current_lab = rgb_to_lab(color);
+        let ab = low + keep * (current_lab.yz - low);
+        color = lab_to_rgb(vec3<f32>(current_lab.x, ab.x, ab.y));
     }
 
-    // 2. Global Saturation (CIELAB chroma scaling — preserves L*; gamut-aware
-    // above 1.0, see gamut_aware_chroma_eff) and the skin chroma rein, which is
-    // independent of it and runs at saturation 1.0 too.
+    // 2. Saturation: the Oklab chroma scale, with the pixel's own L* put back, so the sharpen
+    // state below stays valid. Then the skin chroma rein, which runs at saturation 1.0 too.
     if (params.saturation != 1.0 || params.skin_protection > 0.0) {
         var lab = rgb_to_lab(color);
         if (params.saturation != 1.0) {
-            let eff = gamut_aware_chroma_eff(lab, params.saturation);
-            lab.y = lab.y * eff;
-            lab.z = lab.z * eff;
+            lab = vec3<f32>(lab.x, rgb_to_lab(oklab_saturate(color, params.saturation)).yz);
         }
         if (params.skin_protection > 0.0) {
             lab = skin_chroma_rein(lab, params.skin_protection);
@@ -368,8 +384,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // rl_*.wgsl (deconvolution) passes over input_tex, which the earlier
     // chroma/saturation stages never touch in L*/Y (they only rewrite
     // a*/b*), so the state matches what `color` would produce.
+    let masking = select(params.sharpen_masking, auto_mask[0], params.auto_masking > 0.5);
     if (params.sharpen > 0.0 && params.sharpen_method < 0.5) {
-        // Unsharp mask — mirrors apply_output_sharpening in logic.py.
+        // Unsharp mask — mirrors apply_usm_sharpening in logic.py.
         let blur_l = textureLoad(sharpen_tex, coords, 0).x;
         let current_lab = rgb_to_lab(color);
         let diff = current_lab.x - blur_l;
@@ -387,7 +404,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let lv = textureLoad(sharpen_tex, p, 0).y;
                 l_min = min(l_min, lv);
                 l_max = max(l_max, lv);
-                if (params.sharpen_masking > 0.0) {
+                if (masking > 0.0) {
                     let px = clamp(p + vec2<i32>(1, 0), vec2<i32>(0), vec2<i32>(dims) - 1);
                     let mx = clamp(p - vec2<i32>(1, 0), vec2<i32>(0), vec2<i32>(dims) - 1);
                     let py = clamp(p + vec2<i32>(0, 1), vec2<i32>(0), vec2<i32>(dims) - 1);
@@ -401,8 +418,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         // Edge mask: sharpening ramps in with local gradient; higher masking
         // raises the bar, protecting flat areas (sky, skin, grain).
-        if (params.sharpen_masking > 0.0) {
-            let t = SHARPEN_MASK_T_HI * params.sharpen_masking;
+        if (masking > 0.0) {
+            let t = SHARPEN_MASK_T_HI * masking;
             gain = gain * smoothstep(0.5 * t, t, grad_box / 9.0);
         }
 
@@ -418,7 +435,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // (chroma-preserving), gated by the shared edge mask over L*(obs).
         let d = textureLoad(sharpen_tex, coords, 0);
         var gain = params.sharpen * sharpen_shadow_gain(lab_l_from_y(d.y));
-        if (params.sharpen_masking > 0.0) {
+        if (masking > 0.0) {
             var grad_box = 0.0;
             for (var j = -1; j <= 1; j++) {
                 for (var i = -1; i <= 1; i++) {
@@ -432,67 +449,52 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     grad_box += sqrt(gx * gx + gy * gy);
                 }
             }
-            let t = SHARPEN_MASK_T_HI * params.sharpen_masking;
+            let t = SHARPEN_MASK_T_HI * masking;
             gain = gain * smoothstep(0.5 * t, t, grad_box / 9.0);
         }
         let ratio = d.x / max(d.y, RL_EPS);
         color = color * max(1.0 + (ratio - 1.0) * gain, 0.0);
     }
 
-    // 4. Glow and Halation
-    // Radii match the CPU base_r (glow=15px, halation=25px at scale_factor=1) and scale
-    // with resolution so full-res exports keep the preview footprint.
-    // Accumulate highlight-weighted Gaussian samples then divide by the fixed kernel
-    // weight sum (BLOOM_GAUSS_SUM) — mirrors how a normalised Gaussian convolution
-    // kernel divides by its total weight, so intensity decays naturally with distance
-    // rather than being renormalised back up to full highlight brightness.
+    // 4. Glow and Halation: each I + a·(K*L − L). One 64-tap disc per Gaussian, out to three of
+    // its sigmas, offsets rounded to texels and normalized over the taps.
     if (params.glow_amount > 0.0 || params.halation_strength > 0.0) {
-        let HIGHLIGHT_THRESHOLD = 0.5;
-        // Halation mask in LINEAR reflectance: fixed by scene exposure, so the
-        // footprint doesn't move with grade/density (mirrors CPU logic.py).
-        let HALATION_THRESHOLD_LINEAR = 0.65;
-        // Radii scale with resolution so a full-res export keeps the preview footprint
-        // (mirrors CPU logic.py's base_r = max(., int(. * scale_factor))).
-        let GLOW_RADIUS = max(3.0, 15.0 * params.scale_factor);
-        let HAL_RADIUS = max(5.0, 25.0 * params.scale_factor);
-
-        var glow_accum = vec3<f32>(0.0);
-        var hal_accum = vec3<f32>(0.0);
-
-        for (var tap = 0; tap < 64; tap++) {
-            let offset = FIBONACCI_64[tap];
-
-            if (params.glow_amount > 0.0) {
-                let g_off = offset * GLOW_RADIUS;
-                let g_coord = clamp(coords + vec2<i32>(g_off), vec2<i32>(0), vec2<i32>(dims) - 1);
-                let g_samp = load_lin(g_coord);
-                // Glow is a print-side lens effect: mask stays in display domain.
-                let g_luma = dot(oetf_encode(g_samp), WORKING_LUMA_COEFFS);
-                let g_hl = max(0.0, (g_luma - HIGHLIGHT_THRESHOLD) / (1.0 - HIGHLIGHT_THRESHOLD));
-                let g_r = length(offset);  // normalised radius in [0,1]
-                let g_w = exp(-g_r * g_r * 2.0);
-                glow_accum += g_samp * (g_hl * g_w);
-            }
-
-            if (params.halation_strength > 0.0) {
-                let h_off = offset * HAL_RADIUS;
-                let h_coord = clamp(coords + vec2<i32>(h_off), vec2<i32>(0), vec2<i32>(dims) - 1);
-                let h_samp = load_lin(h_coord);
-                let h_luma = dot(h_samp, WORKING_LUMA_COEFFS);
-                let h_hl = max(0.0, (h_luma - HALATION_THRESHOLD_LINEAR) / (1.0 - HALATION_THRESHOLD_LINEAR));
-                let h_r = length(offset);
-                let h_w = exp(-h_r * h_r * 2.0);
-                hal_accum += vec3<f32>(h_samp.r, h_samp.r * 0.3, h_samp.r * 0.05) * (h_hl * h_w);
-            }
-        }
-
-        // Scattered light is added exposure — additive in linear, clamped at store.
         if (params.glow_amount > 0.0) {
-            color = color + (glow_accum / BLOOM_GAUSS_SUM) * params.glow_amount;
+            var spread = vec3<f32>(0.0);
+            for (var k = 0; k < 4; k++) {
+                let s = GLOW_PSF[k].y * params.frame_short_px;
+                var acc = vec3<f32>(0.0);
+                var sum = 0.0;
+                for (var tap = 0; tap < 64; tap++) {
+                    let off = vec2<i32>(round(FIBONACCI_64[tap] * (3.0 * s)));
+                    let d = vec2<f32>(off);
+                    let g = exp(-dot(d, d) / (2.0 * s * s));
+                    acc += glow_light(clamp(coords + off, vec2<i32>(0), vec2<i32>(dims) - 1)) * g;
+                    sum += g;
+                }
+                spread += acc * (GLOW_PSF[k].x / max(sum, 1e-6));
+            }
+            color = color + params.glow_amount * (spread - glow_light(coords));
         }
 
+        // One disc per bounce: a shared one undersamples the narrow first bounce.
         if (params.halation_strength > 0.0) {
-            color = color + (hal_accum / BLOOM_GAUSS_SUM) * params.halation_strength;
+            var spread = vec3<f32>(0.0);
+            for (var k = 0; k < 3; k++) {
+                let s = HALATION_BOUNCES[k].y * HALATION_SIGMA * params.frame_short_px;
+                var acc = vec3<f32>(0.0);
+                var sum = 0.0;
+                for (var tap = 0; tap < 64; tap++) {
+                    let off = vec2<i32>(round(FIBONACCI_64[tap] * (3.0 * s)));
+                    let d = vec2<f32>(off);
+                    let g = exp(-dot(d, d) / (2.0 * s * s));
+                    acc += load_lin(clamp(coords + off, vec2<i32>(0), vec2<i32>(dims) - 1)) * g;
+                    sum += g;
+                }
+                spread += acc * (HALATION_BOUNCES[k].x / max(sum, 1e-6));
+            }
+            let a = vec3<f32>(params.halation_r, params.halation_g, params.halation_b);
+            color = color + a * (spread - load_lin(coords));
         }
     }
 

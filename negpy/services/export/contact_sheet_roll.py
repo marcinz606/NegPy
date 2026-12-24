@@ -1,5 +1,6 @@
 """What a contact sheet reads from each frame. No Qt: the header reads run on a worker thread."""
 
+from negpy.kernel.system.i18n import tr
 import math
 import os
 import re
@@ -13,14 +14,10 @@ from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 from negpy.features.geometry.models import AspectRatio, AutocropMode
 from negpy.features.metadata.gear_models import FilmColorType, FilmStock
 from negpy.features.process.models import ProcessMode
-from negpy.services.export.contact_sheet_edge import EdgeFamily, EdgeStyle, ascii_upper, edge_family
-from negpy.services.export.contact_sheet_layout import (
-    DEFAULT_FRAME_120,
-    FRAME_SIZES_120,
-    FilmGeometry,
-    SheetFormat,
-    frame_turns,
-)
+from negpy.services.film_edge.edge import EdgeStyle, edge_style
+from negpy.services.export.contact_sheet_layout import frame_turns
+from negpy.services.film_edge.layouts import LAYOUTS
+from negpy.services.film_edge.geometry import DEFAULT_FRAME_120, FRAME_SIZES_120, FilmGeometry, SheetFormat
 
 
 @dataclass(frozen=True)
@@ -192,15 +189,31 @@ def read_frame_facts(asset: dict) -> FrameFacts:
     )
 
 
-def creation_order(frames: Sequence[SheetFrame]) -> list[SheetFrame]:
-    """EXIF capture time when every frame has one, else file creation time: mixing them interleaves two clocks."""
+def name_order(frames: Sequence[SheetFrame]) -> list[SheetFrame]:
+    return sorted(frames, key=lambda frame: (frame.name.lower(), frame.half))
+
+
+def creation_order(frames: Sequence[SheetFrame]) -> list[int]:
+    """Indices by EXIF capture time when every frame has one, else by file creation time: mixing them interleaves two clocks."""
     by_exif = bool(frames) and all(f.facts.capture_time for f in frames)
 
-    def key(frame: SheetFrame) -> tuple[Any, ...]:
+    def key(index: int) -> tuple[Any, ...]:
+        frame = frames[index]
         when: Any = frame.facts.capture_time if by_exif else frame.facts.birth_time
         return (when, frame.name.lower(), frame.half)
 
-    return sorted(frames, key=key)
+    return sorted(range(len(frames)), key=key)
+
+
+def frame_order(frames: Sequence[SheetFrame]) -> list[int]:
+    """Indices by the frame's Roll and Frame No. from its metadata, the name a tie."""
+
+    def key(index: int) -> tuple[Any, ...]:
+        meta = frames[index].config.metadata
+        num = meta.capture_frame
+        return (meta.capture_roll.casefold(), num if num is not None else 0, frames[index].name.lower())
+
+    return sorted(range(len(frames)), key=key)
 
 
 def _crop_fractions(config: WorkspaceConfig) -> tuple[float, float]:
@@ -223,6 +236,17 @@ def upright_aspect(frame: SheetFrame, tile_shape: Optional[tuple[int, int]] = No
         fx, fy = _crop_fractions(frame.config)
         return (tile_shape[1] / tile_shape[0]) * (fy / fx)
     return None
+
+
+def print_aspect(frame: SheetFrame, tile_shape: Optional[tuple[int, int]] = None) -> Optional[float]:
+    """Width over height of the frame as it prints upright: the rendered tile's, else the scan's after the crop."""
+    if tile_shape and tile_shape[0] > 0 and tile_shape[1] > 0:
+        return tile_shape[1] / tile_shape[0]
+    whole = upright_aspect(frame)
+    if whole is None:
+        return None
+    fx, fy = _crop_fractions(frame.config)
+    return whole * fx / fy
 
 
 def cropped_aspect(frame: SheetFrame) -> Optional[float]:
@@ -333,7 +357,7 @@ def film_color_type(frame: SheetFrame, library: Any = None) -> Optional[FilmColo
     if process.process_mode == ProcessMode.BW:
         return FilmColorType.BW_NEGATIVE
     if process.process_mode == ProcessMode.E6 and not process.positive_source:
-        return FilmColorType.COLOR_SLIDE
+        return FilmColorType.BW_SLIDE if process.slide_bw else FilmColorType.COLOR_SLIDE
     return None
 
 
@@ -348,6 +372,7 @@ class SheetLook:
     black: int = 0
     edge: EdgeStyle = EdgeStyle()
     label: str = ""
+    white_paper: bool = False
 
 
 def sheet_black(paper_black: bool) -> int:
@@ -369,15 +394,12 @@ def sheet_look(frames: Sequence[SheetFrame], fmt: SheetFormat, label: str = "", 
         palette = "slide"
     else:
         palette = "bw"
-    family = edge_family(stock_name, manufacturer)
-    dx = (
-        fmt != SheetFormat.MEDIUM
-        and palette != "slide"
-        and family != EdgeFamily.CINE
-        and (palette == "color" or family == EdgeFamily.ILFORD)
-    )
+    stock_id = _majority([f.config.metadata.film_stock_id for f in frames], "")
+    stock = next((_gear_stock(f, library) for f in frames if stock_id and f.config.metadata.film_stock_id == stock_id), None)
+    edge = edge_style(stock, library, stock_name, manufacturer)
+    dx = fmt != SheetFormat.MEDIUM and palette in LAYOUTS[edge.layout].dx
     paper_black = _majority([f.config.exposure.paper_black for f in frames], False)
-    return SheetLook(palette, sheet_black(bool(paper_black)), EdgeStyle(family, ascii_upper(stock_name), dx), label)
+    return SheetLook(palette, sheet_black(bool(paper_black)), replace(edge, dx=dx), label)
 
 
 def roll_label_text(roll_name: str, frames: Sequence[SheetFrame], library: Any = None) -> str:
@@ -527,11 +549,14 @@ def straight_proof(
 ) -> StraightProof:
     """With `scene_baselines`, each scene prints at its own baseline; the roll's covers a scene with none."""
     if not frames:
-        return StraightProof(reason="No frames to proof.")
+        return StraightProof(reason=tr("No frames to proof."))
     positives = sum(1 for f in frames if f.config.process.positive_source)
     if positives:
         return StraightProof(
-            reason=f"{positives} of the frames are positives made by the scanning software. A straight proof needs the negatives."
+            reason=tr(
+                "{count} of the frames are positives made by the scanning software. A straight proof needs the negatives.",
+                count=positives,
+            )
         )
 
     by_scene = scene_baselines is not None
@@ -549,8 +574,8 @@ def straight_proof(
 
     for frame, group in zip(frames, groups):
         if frame.config.process.process_mode != ProcessMode.E6 and baseline_for(group) is None:
-            what = "Roll Analysis, or Scene Analysis on each scene," if by_scene else "Roll Analysis"
-            return StraightProof(reason=f"Run {what} first: the proof prints every negative at one metered exposure.")
+            what = tr("Roll Analysis, or Scene Analysis on each scene,") if by_scene else tr("Roll Analysis")
+            return StraightProof(reason=tr("Run {what} first: the proof prints every negative at one metered exposure.", what=what))
 
     shifts = [0.0] * len(frames)
     for group in set(groups):
@@ -568,20 +593,20 @@ def straight_proof(
     evs = [f.facts.scan_ev for f in frames]
     known = [ev for ev in evs if ev is not None]
     if not known:
-        note = "Assumes every frame was scanned at one exposure (an exposure lock, or auto exposure off)."
+        note = tr("Assumes every frame was scanned at one exposure (an exposure lock, or auto exposure off).")
     else:
         spread = max(known) - min(known)
         missing = len(evs) - len(known)
         if spread < _SAME_EXPOSURE_EV:
-            note = "Every raw was exposed alike."
+            note = tr("Every raw was exposed alike.")
         else:
-            note = f"Scan exposures differ by {spread:.1f} stops; each raw's EXIF evens them out."
+            note = tr("Scan exposures differ by {spread} stops; each raw's EXIF evens them out.", spread=f"{spread:.1f}")
         if missing:
-            note += f" {missing} frames state no exposure and print as scanned."
+            note += " " + tr("{count} frames state no exposure and print as scanned.", count=missing)
     if by_scene:
-        note += " Each scene prints at its own metering."
+        note += " " + tr("Each scene prints at its own metering.")
         if unmetered:
-            note += f" {len(unmetered)} scenes have none of their own and print at the roll's."
+            note += " " + tr("{count} scenes have none of their own and print at the roll's.", count=len(unmetered))
     if any(f.config.process.process_mode == ProcessMode.E6 for f in frames):
-        note += " Slides print through their own window, as scanned."
+        note += " " + tr("Slides print through their own window, as scanned.")
     return StraightProof(tuple(proofed), "", note)

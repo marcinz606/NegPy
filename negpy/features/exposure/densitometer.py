@@ -1,5 +1,5 @@
 """Spot densitometer: hover position -> normalized-log coords -> darkroom read-out.
-Densities are relative to this scan's normalization, not absolute."""
+Densities are relative to this scan's normalization window, not absolute."""
 
 import math
 from dataclasses import dataclass
@@ -58,10 +58,11 @@ def map_display_to_norm(
 class DensitometerReading:
     """One probed pixel, in darkroom units (relative to this scan's bounds)."""
 
-    dd_rgb: Tuple[float, float, float]  # ΔD above base, per channel
-    val_luma: float  # Rec.709 luma of the val triplet (curve-dot x)
+    dd_rgb: Tuple[float, float, float]  # density above the window's thin end, per channel
+    val_luma: float  # luma of the val triplet (curve-dot x)
     print_density: float  # reflection density of the displayed tone
     zone: float  # print zone 0..10 (analysis.zone_of_encoded ruler, V = 18% gray)
+    val_rgb: Optional[Tuple[float, float, float]] = None  # normalized val per channel (scan parade marker)
 
 
 def compute_reading(
@@ -70,14 +71,20 @@ def compute_reading(
     display_rgb: Tuple[float, float, float],
 ) -> DensitometerReading:
     """`bounds` is the LogNegativeBounds the image was normalized with."""
-    dd = tuple(float(val_rgb[ch]) * (float(bounds.ceils[ch]) - float(bounds.floors[ch])) for ch in range(3))
+    floors = [float(b) for b in bounds.floors]
+    ceils = [float(b) for b in bounds.ceils]
+    # One thin end for all channels (a negative's ceiling, a slide's floor): a trim that crosses one channel's bounds must not flip its sign.
+    negative_window = sum(ceils) > sum(floors)
+    thin = ceils if negative_window else floors
+    dd = tuple(t - f - float(v) * (c - f) for v, f, c, t in zip(val_rgb, floors, ceils, thin))
     val_luma = LUMA_R * float(val_rgb[0]) + LUMA_G * float(val_rgb[1]) + LUMA_B * float(val_rgb[2])
     lum = LUMA_R * float(display_rgb[0]) + LUMA_G * float(display_rgb[1]) + LUMA_B * float(display_rgb[2])
     t = float(working_oetf_decode(np.asarray([lum], dtype=np.float32))[0])
     t = max(t, 10.0**-_PRINT_DENSITY_MAX)
     print_density = min(_PRINT_DENSITY_MAX, -math.log10(t))
     zone = float(zone_of_encoded(lum))
-    return DensitometerReading((dd[0], dd[1], dd[2]), val_luma, print_density, zone)
+    val = (float(val_rgb[0]), float(val_rgb[1]), float(val_rgb[2]))
+    return DensitometerReading((dd[0], dd[1], dd[2]), val_luma, print_density, zone, val)
 
 
 def zone_roman(zone: float) -> str:

@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
+import rawpy
 import tifffile
 from PIL import Image
 
@@ -72,9 +73,18 @@ def _image_dimensions(file_path: str) -> tuple[int, int] | None:
         return None
 
 
+def _raw_dimensions(file_path: str) -> tuple[int, int] | None:
+    """The sensor size of a raw that is no TIFF (RAF, CR3), from LibRaw's header parse."""
+    try:
+        with rawpy.imread(file_path) as raw:
+            return int(raw.sizes.width), int(raw.sizes.height)
+    except Exception:
+        return None
+
+
 def estimate_preview_memory(file_path: str, max_edge: int, profile: str) -> PreviewMemoryEstimate:
     """Estimate preview storage and peak loader workspace from headers and file size."""
-    dimensions = _image_dimensions(file_path)
+    dimensions = _image_dimensions(file_path) or (_raw_dimensions(file_path) if profile == "raw" else None)
     edge = max(1, int(max_edge))
     if dimensions is None:
         cached_bytes = edge * edge * 3 * 4

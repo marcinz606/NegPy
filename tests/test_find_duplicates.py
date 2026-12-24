@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import cv2
 import numpy as np
 
+from negpy.desktop.workers.duplicates import DuplicateWorker
 from negpy.services.assets.duplicates import DuplicateGroup, find_groups, fingerprint
 
 
@@ -71,6 +72,29 @@ class TestGrouping:
         groups = find_groups({"/r/x.tif": fingerprint(linear), "/r/x.jpg": fingerprint(_display_u8(scan))})
         assert len(groups) == 1 and groups[0].same_scan
 
+    def test_thin_frames_that_share_only_the_holder_and_the_lamp_stay_apart(self):
+        """A thin negative's picture is far weaker than the holder's edge and the lamp's falloff."""
+
+        def thin(seed, noise_seed):
+            picture = _scene(seed)
+            h, w = picture.shape
+            y, x = np.mgrid[0:h, 0:w]
+            falloff = 1.0 - 0.8 * ((x / w - 0.5) ** 2 + (y / h - 0.5) ** 2)
+            scan = (0.4 + 0.05 * (picture - picture.mean())) * falloff
+            scan = scan + np.random.default_rng(noise_seed).normal(0, 0.001, scan.shape)
+            for edge in (np.s_[:45], np.s_[-45:], np.s_[:, :45], np.s_[:, -45:]):
+                scan[edge] = 0.01
+            return fingerprint(scan.astype(np.float32))
+
+        prints = {f"/r/{i}.tif": thin(i, 100 + i) for i in range(10, 16)}
+        prints["/r/10b.tif"] = thin(10, 200)
+        assert [g.paths for g in find_groups(prints)] == [("/r/10.tif", "/r/10b.tif")]
+
+    def test_a_chain_of_matches_does_not_join_its_ends(self):
+        matches = {("a", "b"): 0.99, ("b", "c"): 0.97}
+        with patch("negpy.services.assets.duplicates.match_score", side_effect=lambda p, q: matches.get((p, q), -1.0)):
+            assert [g.paths for g in find_groups({"a": "a", "b": "b", "c": "c"})] == [("a", "b")]
+
     def test_a_different_crop_shape_never_matches(self):
         scan = _rescan(_scene(4), 0, 0, 0.01, 1)
         assert find_groups({"/r/a.tif": fingerprint(scan), "/r/b.tif": fingerprint(scan[:, :300])}) == []
@@ -84,6 +108,14 @@ class TestReviewDefaults:
         assert default_action(DuplicateGroup(("/r/a.tif", "/r/b.tif"), 0.999)) == "reject"
         assert default_action(DuplicateGroup(("/r/a.tif", "/r/a.jpg"), 0.97)) == "reject"
 
+    def test_scans_at_two_resolutions_are_not_averaged_by_default(self, tmp_path):
+        from negpy.desktop.view.widgets.duplicates_dialog import default_action
+
+        low, high = tmp_path / "a.tif", tmp_path / "b.tif"
+        low.write_bytes(b"x" * 100)
+        high.write_bytes(b"x" * 400)
+        assert default_action(DuplicateGroup((str(low), str(high)), 0.97)) == "reject"
+
     def test_keeps_the_largest_file(self, tmp_path):
         from negpy.desktop.view.widgets.duplicates_dialog import default_keep
 
@@ -93,21 +125,52 @@ class TestReviewDefaults:
         assert default_keep([str(small), str(big)]) == str(big)
 
 
-class TestDecisions:
-    def _controller(self):
+class TestWorker:
+    def test_a_failure_reports_an_error_so_the_batch_ends(self):
+        worker = DuplicateWorker()
+        errors, found = [], []
+        worker.error.connect(errors.append)
+        worker.found.connect(found.append)
+        with patch("negpy.desktop.workers.duplicates.find_groups", side_effect=RuntimeError("boom")):
+            worker.run(())
+        assert len(errors) == 1 and "boom" in errors[0] and not found
+
+    def test_a_frame_that_cannot_be_measured_is_left_out(self):
+        worker = DuplicateWorker()
+        found = []
+        worker.found.connect(found.append)
+        with (
+            patch("negpy.desktop.workers.duplicates.decode_bounded_source_preview", return_value=np.zeros((4, 4, 3), np.uint8)),
+            patch("negpy.desktop.workers.duplicates.fingerprint", side_effect=ValueError("degenerate")),
+        ):
+            worker.run(("/r/a.tif", "/r/b.tif"))
+        assert found == [[]]
+
+    def test_the_controller_releases_the_batch_on_an_error(self):
         from negpy.desktop.controller import AppController
 
         ctrl = MagicMock()
+        AppController._on_duplicates_error.__get__(ctrl)("Find Duplicates failed: boom")
+        ctrl._end_batch.assert_called_once_with("duplicates")
+
+
+class TestDecisions:
+    def _controller(self, files):
+        from negpy.desktop.controller import AppController
+
+        ctrl = MagicMock()
+        ctrl._batch_busy.return_value = False
+        ctrl.state.uploaded_files = files
         ctrl.stack_frames.return_value = True
         ctrl.session.mark_paths.return_value = 1
-        ctrl.session.remove_paths.side_effect = lambda paths: len(paths)
+        ctrl._trash_frames = AppController._trash_frames.__get__(ctrl)
         return ctrl, AppController.apply_duplicate_decisions.__get__(ctrl)
 
     def test_each_action_reaches_the_frames_not_kept(self, tmp_path):
         trash_me = tmp_path / "c2.tif"
         trash_me.write_bytes(b"x")
-        ctrl, apply = self._controller()
-        with patch("negpy.desktop.controller._move_to_trash", return_value=True) as moved:
+        ctrl, apply = self._controller([{"path": "/r/c1.tif", "hash": "c1"}, {"path": str(trash_me), "hash": "c2"}])
+        with patch("negpy.desktop.controller.move_to_trash", return_value="") as moved:
             apply(
                 [
                     (("/r/a1.tif", "/r/a2.tif"), "/r/a2.tif", "stack"),
@@ -119,4 +182,13 @@ class TestDecisions:
         ctrl.stack_frames.assert_called_once_with(["/r/a1.tif", "/r/a2.tif"], reference="/r/a2.tif")
         ctrl.session.mark_paths.assert_called_once_with(["/r/b2.tif"], "excluded")
         moved.assert_called_once_with(str(trash_me))
-        ctrl.session.remove_paths.assert_called_once_with([str(trash_me)])
+        ctrl.session.remove_files.assert_called_once_with([1])
+
+    def test_a_file_the_trash_refuses_stays_loaded(self, tmp_path):
+        keep, stuck = tmp_path / "a.tif", tmp_path / "b.tif"
+        stuck.write_bytes(b"x")
+        ctrl, apply = self._controller([{"path": str(keep), "hash": "a"}, {"path": str(stuck), "hash": "b"}])
+        with patch("negpy.desktop.controller.move_to_trash", return_value="locked"):
+            apply([((str(keep), str(stuck)), str(keep), "trash")])
+        ctrl.session.remove_files.assert_called_once_with([])
+        assert "locked" in ctrl.set_status.call_args.args[0]

@@ -27,9 +27,7 @@ def _reference_points(config, toe, shoulder):
         pivot=pivot,
         d_min=d_min,
         toe=toe,
-        toe_width=config.toe_width,
         shoulder=shoulder,
-        shoulder_width=config.shoulder_width,
     )
     return slope, pivot, curve
 
@@ -78,7 +76,7 @@ def test_chart_honours_the_papers_own_dmax(qapp):
     plt_x = np.array([p[0] for p in w._curve_pts], dtype=np.float64)
     plotted = np.array([p[1] for p in w._curve_pts], dtype=np.float64)
 
-    slope = grade_to_slope(config.grade, None)
+    slope = grade_to_slope(config.grade, None, paper.slope_gain)
     d_min = paper.d_min if config.paper_dmin else 0.0
     pivot = compute_pivot(slope, config.density, d_min=d_min, paper=paper)
     curve = print_curve(config, slope, pivot, ProcessMode.C41)
@@ -91,9 +89,7 @@ def test_chart_honours_the_papers_own_dmax(qapp):
         pivot=pivot,
         d_min=d_min,
         toe=toe_eff,
-        toe_width=config.toe_width,
         shoulder=shoulder_eff,
-        shoulder_width=config.shoulder_width,
         bpc=not config.paper_black,
     )
     assert np.max(np.abs(plotted - print_curve_output(blind, 1.0 - plt_x))) > 1e-3
@@ -118,9 +114,7 @@ def test_chart_plots_cast_curvature(qapp):
             pivot=pivots[ch],
             d_min=d_min,
             toe=toe_eff,
-            toe_width=config.toe_width,
             shoulder=shoulder_eff,
-            shoulder_width=config.shoulder_width,
             curvature=curvature,
         )
         plt_x = np.array([p[0] for p in w._channel_curves[ch][1]], dtype=np.float64)
@@ -148,71 +142,48 @@ def test_curvature_spread_alone_triggers_divergence(qapp):
     assert not w._channel_curves
 
 
-def _band_gap(widget) -> float:
-    """Largest vertical gap between the base curve and the mask band's far edge."""
-    base = dict(widget._curve_pts)
-    return max(abs(base[x] - y) for x, y in widget._mask_pts)
+# (centre, density range, offsets) of a frame's mask plane.
+_WIDE_MASK = (0.5, 1.4, (0.0, 0.0, 0.0))
 
 
 def test_mask_band_is_absent_without_a_mask(qapp):
     from negpy.desktop.view.widgets.charts import PhotometricCurveWidget
 
     w = PhotometricCurveWidget()
-    w.update_curve(ExposureConfig(), mask_centre=0.5)
+    w.update_curve(ExposureConfig(), mask=_WIDE_MASK)
     assert w._mask_pts == []
 
 
-def test_mask_band_needs_the_metered_centre(qapp):
-    """Without the centre from the render there is nothing to rotate about, so the band
-    stays hidden rather than guessing one."""
+def test_mask_band_needs_the_metered_plane(qapp):
+    """Without the centre from the render the band stays hidden rather than guessing."""
     from negpy.desktop.view.widgets.charts import PhotometricCurveWidget
 
     w = PhotometricCurveWidget()
-    w.update_curve(ExposureConfig(contrast_mask=0.4), mask_centre=None)
+    w.update_curve(ExposureConfig(contrast_mask_strength=1.0), mask=None)
     assert w._mask_pts == []
 
 
-def test_mask_band_holds_the_centre_and_opens_at_the_ends(qapp):
-    """A flat area at the centre val prints where it always did; the band widens away
-    from it, which is what the (1-g) remap does."""
+def test_mask_band_pulls_both_ends_toward_the_middle(qapp):
+    """A large light area prints darker and a large dark one lighter."""
     from negpy.desktop.view.widgets.charts import PhotometricCurveWidget
 
-    centre = 0.5
     w = PhotometricCurveWidget()
-    w.update_curve(ExposureConfig(contrast_mask=0.4), mask_centre=centre)
+    w.update_curve(ExposureConfig(contrast_mask_strength=1.0), mask=_WIDE_MASK)
     assert w._mask_pts
 
     base = dict(w._curve_pts)
-    # plt_x = 1 - val, so the centre val sits at plt_x = 1 - centre.
-    at_centre = min(w._mask_pts, key=lambda p: abs(p[0] - (1.0 - centre)))
-    assert abs(base[at_centre[0]] - at_centre[1]) < 5e-3
-
-    ends = [p for p in w._mask_pts if p[0] < 0.15 or p[0] > 0.85]
-    assert max(abs(base[x] - y) for x, y in ends) > 2e-2
-
-
-def test_mask_band_reverses_with_the_gamma_sign(qapp):
-    """Reduction pulls the ends toward the centre tone, increase pushes them away."""
-    from negpy.desktop.view.widgets.charts import PhotometricCurveWidget
-
-    reduce_w, increase_w = PhotometricCurveWidget(), PhotometricCurveWidget()
-    reduce_w.update_curve(ExposureConfig(contrast_mask=0.4), mask_centre=0.5)
-    increase_w.update_curve(ExposureConfig(contrast_mask=-0.4), mask_centre=0.5)
-
-    base = dict(reduce_w._curve_pts)
-    # The thin end of the negative (plt_x high) prints light; reduction darkens it back
-    # toward the centre, increase drives it further.
-    x = max(p[0] for p in reduce_w._mask_pts if p[0] < 0.95)
-    red = next(y for px, y in reduce_w._mask_pts if px == x)
-    inc = next(y for px, y in increase_w._mask_pts if px == x)
-    assert red < base[x] < inc or inc < base[x] < red
+    # plt_x = 1 - val: the thin end of the negative (plt_x high) prints light.
+    light = [base[x] - y for x, y in w._mask_pts if x > 0.9]
+    dark = [y - base[x] for x, y in w._mask_pts if 0.3 < x < 0.4]
+    assert min(light) >= -1e-6 and max(light) > 1e-2
+    assert min(dark) >= -1e-6 and max(dark) > 1e-2
 
 
 def test_mask_band_is_off_for_the_flat_master(qapp):
     from negpy.desktop.view.widgets.charts import PhotometricCurveWidget
 
     w = PhotometricCurveWidget()
-    w.update_curve(ExposureConfig(contrast_mask=0.4), slope=0.65, pivot=0.10, flat=True, mask_centre=0.5)
+    w.update_curve(ExposureConfig(contrast_mask_strength=1.0), slope=0.65, pivot=0.10, flat=True, mask=_WIDE_MASK)
     assert w._mask_pts == []
 
 
@@ -227,3 +198,15 @@ def test_preflash_curve_matches_the_kernel():
         kernel = -np.log10(np.maximum(np.asarray(out)[0, :, 1], 1e-9))
         curve = CharacteristicCurve(slope, pivot, preflash=preflash, grade=grade)
         np.testing.assert_allclose(kernel, np.asarray(curve(x)).ravel(), atol=1e-4)
+
+
+def test_print_curve_takes_the_papers_midtone_gamma():
+    """Zone tools and tone-limited masks read print_curve; the render uses the paper's own gamma."""
+    from negpy.features.exposure.logic import effective_midtone_gamma, print_curve
+    from negpy.features.exposure.papers import effective_paper_profile
+
+    config = ExposureConfig(paper_profile="kodak_endura", midtone_gamma=0.1)
+    curve = print_curve(config, 2.0, 0.5, ProcessMode.C41)
+    paper = effective_paper_profile("kodak_endura", ProcessMode.C41)
+    assert curve.midtone_gamma == effective_midtone_gamma(paper, 0.1)
+    assert curve.midtone_gamma != effective_midtone_gamma(None, 0.1)

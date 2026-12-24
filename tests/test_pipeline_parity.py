@@ -4,10 +4,10 @@ CPU ↔ GPU pipeline parity tests.
 Validates that every WGSL shader and its corresponding CPU logic.py produce
 outputs within tolerance across representative configs.
 
-NOTE: Current tolerances are generous (atol=1.5e-1) because several operations
-(lab chroma-denoise, glow/halation) use fundamentally different implementations
-between CPU (OpenCV) and GPU (custom WGSL filters). Sharpen has converged
-(shared kernel taps) and is held to 5e-2. Tighten the rest as they converge.
+NOTE: Current tolerances are generous (atol=1.5e-1) because glow/halation use
+fundamentally different implementations between CPU (OpenCV) and GPU (custom
+WGSL filters). Sharpen and Chroma Denoise have converged (shared kernel taps)
+and are held to 5e-2 and 2e-3. Tighten the rest as they converge.
 
 These tests require a GPU adapter; they are skipped in CI environments
 where no GPU is available. For consistent parity validation, run these
@@ -15,10 +15,14 @@ locally or in a nightly GPU-enabled CI job.
 """
 
 import numpy as np
+import pytest
 from dataclasses import replace
 
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.exposure import print_lut
 from negpy.features.exposure.models import ExposureConfig
+from negpy.features.exposure.papers import PAPER_PROFILES, PaperProfile
+from negpy.features.exposure.print_lut import DyeLut, load_print_lut, save_print_lut
 from negpy.features.lab.models import LabConfig
 from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask
 from negpy.features.retouch.models import RetouchConfig
@@ -84,7 +88,7 @@ def _make_curved_negative(h: int = 320, w: int = 320) -> np.ndarray:
     for ch in range(3):
         log[:, :, ch] = (-0.2 + mask[ch] - gamma[ch] * E - curv[ch] * E * E)[:, None]
     gx = slice(int(0.82 * w), w)
-    log[:, gx, 1], log[:, gx, 0], log[:, gx, 2] = -0.22, -0.50, -0.62
+    log[:, gx, 1], log[:, gx, 0], log[:, gx, 2] = -0.31, -0.42, -0.62
     return (10.0**log).astype(np.float32)
 
 
@@ -172,6 +176,57 @@ class TestExposureParity:
     def test_default_config(self):
         self._run_and_compare(_make_base_settings())
 
+    def _lut_stock(self, tmp_path, monkeypatch, key, tilt):
+        g = np.linspace(0.0, 3.0, 17)
+        c, m, y = np.meshgrid(g, g, g, indexing="ij")
+        d = np.stack([c + tilt * m, m + 0.10 * y + 0.05 * c, y + 0.08 * m], -1)
+        save_print_lut(tmp_path / f"{key}.npz", (10.0**-d).astype(np.float32), np.full(3, 3.0, np.float32), key)
+        monkeypatch.setattr(print_lut, "LUT_DIR", tmp_path)
+        load_print_lut.cache_clear()
+        monkeypatch.setitem(PAPER_PROFILES, key, PaperProfile(label=key, print_color=DyeLut(key)))
+        return replace(_make_base_settings(), exposure=replace(ExposureConfig(), paper_profile=key))
+
+    def _render_both(self, settings, img=None):
+        img = self.img if img is None else img
+        scale = max(img.shape[:2]) / 1024.0
+        cpu = self.cpu.process(img, settings, f"parity_lut_{settings.exposure.paper_profile}")
+        tex, _ = self.gpu.process_to_texture(img, settings, scale_factor=scale, apply_layout=False, readback_metrics=False)
+        return cpu, self.gpu._readback_downsampled(tex)
+
+    def test_lut_stock_parity(self, tmp_path, monkeypatch):
+        s = self._lut_stock(tmp_path, monkeypatch, "lut_a", 0.10)
+        cpu, gpu = self._render_both(s)
+        _assert_mostly_close(cpu, gpu, atol=1e-2, rtol=0.0, max_violation_frac=0.01)
+        digital = self.cpu.process(self.img, _make_base_settings(), "parity_lut_digital")
+        assert np.mean(np.abs(cpu - digital).max(axis=-1) > 0.01) > 0.01
+
+    def test_lut_stock_parity_paper_black(self, tmp_path, monkeypatch):
+        s = self._lut_stock(tmp_path, monkeypatch, "lut_a", 0.10)
+        s = replace(s, exposure=replace(s.exposure, paper_black=True))
+        _assert_mostly_close(*self._render_both(s), atol=1e-2, rtol=0.0, max_violation_frac=0.01)
+
+    def test_lut_stock_parity_deep_toe(self, tmp_path, monkeypatch):
+        s = self._lut_stock(tmp_path, monkeypatch, "lut_a", 0.10)
+        s = replace(s, exposure=replace(s.exposure, toe=-1.0, shadow_density=0.5))
+        _assert_mostly_close(*self._render_both(s), atol=1e-2, rtol=0.0, max_violation_frac=0.01)
+
+    def test_lut_texture_replacement_drops_bind_groups(self, tmp_path, monkeypatch):
+        # Bind groups are keyed by id() of the view: a destroyed LUT's id can come back on a new view.
+        self._render_both(self._lut_stock(tmp_path, monkeypatch, "lut_r", 0.10))
+        assert self.gpu._bind_group_cache
+        load_print_lut.cache_clear()
+        self.gpu._lut_texture(load_print_lut("lut_r"))
+        assert not self.gpu._bind_group_cache
+
+    def test_lut_stock_switch(self, tmp_path, monkeypatch):
+        a = self._lut_stock(tmp_path, monkeypatch, "lut_a", 0.10)
+        b = self._lut_stock(tmp_path, monkeypatch, "lut_b", 0.40)
+        first = self._render_both(a)[1]
+        other = self._render_both(b)[1]
+        again = self._render_both(a)[1]
+        np.testing.assert_allclose(again, first, atol=1e-6)
+        assert np.abs(other - first).max() > 0.01
+
     def test_cast_removal_quadratic(self):
         # Curved neutral axis -> 3-point Cast Removal emits a quadratic core; CPU and GPU
         # must agree (validates the curvature uniform + shader term, not just the layout).
@@ -214,7 +269,7 @@ class TestExposureParity:
     def test_toe_shoulder_heavy(self):
         s = replace(
             _make_base_settings(),
-            exposure=ExposureConfig(toe=1.0, toe_width=5.0, shoulder=1.0, shoulder_width=5.0),
+            exposure=ExposureConfig(toe=1.0, shoulder=1.0),
         )
         self._run_and_compare(s)
 
@@ -254,6 +309,35 @@ class TestExposureParity:
         )
         self._run_and_compare(s)
 
+    def test_shadow_hold_lift_matches(self):
+        from negpy.domain.interfaces import PipelineContext
+        from negpy.features.exposure.logic import auto_shadow_from_metrics
+        from negpy.features.exposure.models import EXPOSURE_CONSTANTS
+
+        s = replace(_make_base_settings(), exposure=ExposureConfig(auto_exposure=True, auto_normalize_contrast=True, grade=50.0))
+        h, w = self.img.shape[:2]
+        ctx = PipelineContext(scale_factor=1.0, original_size=(h, w), process_mode=s.process.process_mode)
+        DarkroomEngine().process(self.img, s, "parity_shadow_hold", ctx)
+        assert auto_shadow_from_metrics(s.exposure, s.process.process_mode, ctx.metrics) < -0.05
+
+        def both() -> tuple:
+            cpu = DarkroomEngine().process(self.img, s, "parity_shadow_hold")
+            tex, _ = self.gpu.process_to_texture(self.img, s, scale_factor=max(h, w) / 1024.0, apply_layout=False, readback_metrics=False)
+            return cpu, self.gpu._readback_downsampled(tex)
+
+        cpu_on, gpu_on = both()
+        saved = EXPOSURE_CONSTANTS["shadow_hold_strength"]
+        EXPOSURE_CONSTANTS["shadow_hold_strength"] = 0.0
+        try:
+            self.gpu.destroy_all()
+            self.gpu = GPUEngine()
+            cpu_off, gpu_off = both()
+        finally:
+            EXPOSURE_CONSTANTS["shadow_hold_strength"] = saved
+        cpu_delta, gpu_delta = cpu_on - cpu_off, gpu_on - gpu_off
+        assert np.max(np.abs(cpu_delta)) > 0.02
+        _assert_mostly_close(cpu_delta, gpu_delta, atol=2e-2, rtol=0.0, max_violation_frac=0.01)
+
     def test_paper_profile_ra4(self):
         # A non-default RA4 profile changes per-channel slopes, tint, and the
         # tonal curve constants — guards the new uniform/slope path's parity.
@@ -269,6 +353,111 @@ class TestExposureParity:
         base = _make_base_settings()
         s = replace(base, process=replace(base.process, crosstalk_strength=0.7))
         self._run_and_compare(s)
+
+    @pytest.mark.parametrize("positive", [False, True])
+    def test_slide_filtration_at_another_grade(self, positive):
+        # Both engines divide the global filtration by the same post-auto contrast.
+        base = _make_base_settings()
+        process = replace(base.process, process_mode=ProcessMode.E6, positive_source=positive)
+        s = replace(base, process=process, exposure=ExposureConfig(grade=70.0, wb_cyan=0.3, wb_yellow=0.5))
+        cpu, gpu = self._render_both(s)
+        plain, _ = self._render_both(replace(s, exposure=ExposureConfig(grade=70.0)))
+        assert float(np.abs(cpu - plain).mean()) > 1e-3
+        _assert_mostly_close(cpu, gpu, atol=2e-2, rtol=2e-2, max_violation_frac=0.01)
+
+    @pytest.mark.parametrize("positive", [False, True])
+    def test_slide_fade_restoration(self, positive):
+        # Both engines compose the fade after the unmix; a fade one of them drops moves the render past this tolerance.
+        base = _make_base_settings()
+        fade = dict(fade_ratio_r=0.8, fade_ratio_g=0.7, fade_ratio_b=1.3)
+        s = replace(base, process=replace(base.process, process_mode=ProcessMode.E6, positive_source=positive, **fade))
+        cpu, gpu = self._render_both(s)
+        plain, _ = self._render_both(replace(s, process=replace(s.process, fade_ratio_r=1.0, fade_ratio_g=1.0, fade_ratio_b=1.0)))
+        assert float(np.abs(cpu - plain).mean()) > 0.02
+        _assert_mostly_close(cpu, gpu, atol=2e-2, rtol=2e-2, max_violation_frac=0.01)
+
+    @pytest.mark.parametrize("fade", [False, True])
+    def test_positive_source_primaries(self, fade):
+        # A Positive source's primaries ride the camera-matrix slot; with a fade both engines
+        # convert them after the density matrix, the GPU in the normalization shader.
+        from negpy.domain.interfaces import PipelineContext
+        from negpy.features.process.capture_color import source_cam_xyz
+        from negpy.infrastructure.loaders.source_encoding import _SRGB_COLORANTS_D50, _to_working
+        from negpy.kernel.system.config import render_scale_factor
+
+        cam_xyz = source_cam_xyz(_to_working(_SRGB_COLORANTS_D50))
+        base = _make_base_settings()
+        ratios = dict(fade_ratio_r=0.5, fade_ratio_g=1.6, fade_ratio_b=1.3) if fade else {}
+        s = replace(base, process=replace(base.process, process_mode=ProcessMode.E6, positive_source=True, **ratios))
+        h, w = self.img.shape[:2]
+        ctx = PipelineContext(
+            original_size=(h, w), scale_factor=render_scale_factor(self.img.shape), process_mode=ProcessMode.E6, cam_xyz=cam_xyz
+        )
+        cpu = self.cpu.process(self.img, s, f"parity_positive_primaries_{fade}", ctx)
+        tex, _ = self.gpu.process_to_texture(
+            self.img, s, scale_factor=max(h, w) / 1024.0, apply_layout=False, readback_metrics=False, cam_xyz=cam_xyz
+        )
+        _assert_mostly_close(cpu, self.gpu._readback_downsampled(tex), atol=2e-2, rtol=2e-2, max_violation_frac=0.01)
+
+    @pytest.mark.parametrize("positive", [False, True])
+    def test_camera_raw_split_at_the_white_balance_fold(self, positive):
+        # With a fade and Remove Stain, both engines apply a camera's white-balance gains before
+        # the log and its primaries after the density matrix.
+        from negpy.domain.interfaces import PipelineContext
+        from negpy.kernel.system.config import render_scale_factor
+
+        cam_xyz = [[0.6722, -0.0635, -0.0963], [-0.4287, 1.246, 0.2046], [-0.0908, 0.2268, 0.5762]]
+        wb = [2.0, 1.0, 1.5, 1.0]
+        img = (self.img / np.asarray(wb[:3], dtype=np.float32)).astype(np.float32)
+        base = _make_base_settings()
+        fade = dict(
+            fade_ratio_r=0.6,
+            fade_ratio_g=1.4,
+            fade_ratio_b=1.2,
+            fade_white_anchor=True,
+            fade_white_r=-0.2,
+            fade_white_g=-0.1,
+            fade_white_b=-0.15,
+        )
+        s = replace(base, process=replace(base.process, process_mode=ProcessMode.E6, positive_source=positive, linear_raw=True, **fade))
+        h, w = img.shape[:2]
+        ctx = PipelineContext(
+            original_size=(h, w), scale_factor=render_scale_factor(img.shape), process_mode=ProcessMode.E6, cam_xyz=cam_xyz, camera_wb=wb
+        )
+        cpu = self.cpu.process(img, s, f"parity_raw_split_{positive}", ctx)
+        tex, _ = self.gpu.process_to_texture(
+            img, s, scale_factor=max(h, w) / 1024.0, apply_layout=False, readback_metrics=False, cam_xyz=cam_xyz, camera_wb=wb
+        )
+        _assert_mostly_close(cpu, self.gpu._readback_downsampled(tex), atol=2e-2, rtol=2e-2, max_violation_frac=0.01)
+
+    @pytest.mark.parametrize("remove_stain", [False, True])
+    def test_reconstructed_highlight_through_the_fade(self, remove_stain):
+        # A blown highlight decoded neutral at full scale passes the fade's anchor unscaled on both engines.
+        from negpy.domain.interfaces import PipelineContext
+        from negpy.features.process.fade import fade_white_space
+        from negpy.kernel.system.config import render_scale_factor
+
+        cam_xyz = [[0.6722, -0.0635, -0.0963], [-0.4287, 1.246, 0.2046], [-0.0908, 0.2268, 0.5762]]
+        wb = [2.0, 1.0, 1.5, 1.0]
+        img = self.img.copy()
+        img[20:44, 20:44] = 1.0
+        base = _make_base_settings()
+        white = dict(fade_white_r=-0.3, fade_white_g=-0.25, fade_white_b=-0.35, fade_white_space=fade_white_space(cam_xyz, wb))
+        fade = dict(fade_ratio_r=0.6, fade_ratio_g=1.4, fade_ratio_b=1.2, fade_white_anchor=remove_stain, **white)
+        p = replace(base.process, process_mode=ProcessMode.E6, positive_source=True, linear_raw=False, highlight_reconstruction=5, **fade)
+        s = replace(base, process=p)
+        h, w = img.shape[:2]
+        ctx = PipelineContext(
+            original_size=(h, w), scale_factor=render_scale_factor(img.shape), process_mode=ProcessMode.E6, cam_xyz=cam_xyz, camera_wb=wb
+        )
+        cpu = self.cpu.process(img, s, f"parity_raw_highlight_{remove_stain}", ctx)
+        tex, _ = self.gpu.process_to_texture(
+            img, s, scale_factor=max(h, w) / 1024.0, apply_layout=False, readback_metrics=False, cam_xyz=cam_xyz, camera_wb=wb
+        )
+        gpu = self.gpu._readback_downsampled(tex)
+        _assert_mostly_close(cpu, gpu, atol=2e-2, rtol=2e-2, max_violation_frac=0.01)
+        patch = np.asarray(gpu)[24:40, 24:40, :3].reshape(-1, 3)
+        assert float(np.ptp(patch.mean(axis=0))) < 0.01
 
 
 class TestLabParity:
@@ -319,14 +508,9 @@ class TestLabParity:
         self._run_and_compare(s)
 
     def test_saturation_gamut_aware_knee_tight_parity(self):
-        """Dedicated, tight-tolerance regression guard for gamut_aware_chroma_scale
-        (kernel/image/logic.py) specifically -- a real bug here (the CPU/GPU gamut
-        check using the wrong RGB<->XYZ matrix direction) previously produced a
-        CPU/GPU max diff of ~0.06 on deeply saturated content, invisible to this
-        class's own much looser default tolerance (atol/rtol=1.5e-1). Uses a
-        strongly color-biased synthetic frame (unlike _make_synthetic_image's
-        gentler gradient) specifically to drive real pixels into the gamut-aware
-        knee, not just the byte-exact identity/no-knee fast path."""
+        """Tight-tolerance guard for the Saturation gamut knee (oklab_chroma_block and its lab.wgsl
+        mirror): a wrong matrix direction in one engine hides under this class's default tolerance.
+        The color-biased frame drives pixels into the knee."""
         rng = np.random.default_rng(5)
         h, w = 64, 64
         grad = np.linspace(0.05, 0.9, w, dtype=np.float32)
@@ -417,15 +601,26 @@ class TestLabParity:
         assert cpu_result.shape == gpu_result.shape
         assert np.allclose(cpu_result, gpu_result, atol=0.5, rtol=0.2), f"Max diff: {np.max(np.abs(cpu_result - gpu_result)):.6f}"
 
+    def _chroma_denoise_renders(self, chroma_denoise: float, scale: float) -> tuple:
+        from negpy.domain.interfaces import PipelineContext
+
+        rng = np.random.default_rng(11)
+        img = np.ascontiguousarray(np.clip(self.img + rng.normal(0, 0.03, self.img.shape).astype(np.float32), 1e-4, 1.0))
+        s = replace(_make_base_settings(), lab=LabConfig(chroma_denoise=chroma_denoise, sharpen=0.0))
+        h, w = img.shape[:2]
+        ctx = PipelineContext(original_size=(h, w), scale_factor=scale, process_mode=s.process.process_mode)
+        cpu = np.asarray(self.cpu.process(img, s, f"parity_cdn_{chroma_denoise}_{scale}", context=ctx))[..., :3]
+        gpu_tex, _ = self.gpu.process_to_texture(img, s, scale_factor=scale, apply_layout=False, readback_metrics=False)
+        return cpu.astype(np.float64), np.asarray(self.gpu._readback_downsampled(gpu_tex))[..., :3].astype(np.float64)
+
     def test_chroma_denoise(self):
-        # Isolate chroma denoise: disable the sharpen default. The GPU shader scales
-        # its a*/b* blur radius by chroma_denoise * scale_factor (Fibonacci-disk taps
-        # approximating the CPU GaussianBlur sigma), so the two paths now track.
-        s = replace(
-            _make_base_settings(),
-            lab=LabConfig(chroma_denoise=3.0, sharpen=0.0),
-        )
-        self._run_and_compare(s)
+        """Both engines low-pass a*/b* with the same gaussian_kernel_1d taps and apply the same edge test."""
+        for scale in (1.0, 2.5):
+            cpu, gpu = self._chroma_denoise_renders(2.0, scale)
+            cpu_off, _ = self._chroma_denoise_renders(0.0, scale)
+            moved = float(np.mean(np.abs(cpu - cpu_off) > 2e-3))
+            assert moved > 0.02, f"denoise moves only {moved:.1%} of values past the tolerance -- a dead mirror would pass"
+            _assert_mostly_close(cpu, gpu, atol=2e-3, rtol=2e-3, max_violation_frac=0.001)
 
     def _run_and_compare_sharpen(self, settings: WorkspaceConfig, scale: float) -> None:
         """Sharpen-specific harness: both engines get the SAME explicit scale
@@ -480,6 +675,28 @@ class TestLabParity:
         s = replace(_make_base_settings(), lab=LabConfig(sharpen=0.8, sharpen_method="rl", sharpen_radius=1.2, sharpen_masking=0.7))
         self._run_and_compare_sharpen(s, scale=1.0)
 
+    def _auto_masking_both(self, settings: WorkspaceConfig) -> tuple:
+        from negpy.domain.interfaces import PipelineContext
+
+        h, w = self.img.shape[:2]
+        ctx = PipelineContext(original_size=(h, w), scale_factor=1.0, process_mode=settings.process.process_mode)
+        cpu = self.cpu.process(self.img, settings, "parity_auto_masking", context=ctx)
+        tex, gpu_metrics = self.gpu.process_to_texture(self.img, settings, scale_factor=1.0, apply_layout=False, readback_metrics=True)
+        gpu = self.gpu._readback_downsampled(tex)
+        _assert_mostly_close(cpu, gpu, atol=5e-2, rtol=5e-2, max_violation_frac=0.001)
+        return ctx.metrics["auto_masking"], gpu_metrics["auto_masking"]
+
+    @pytest.mark.parametrize("method", ["usm", "rl"])
+    def test_sharpen_auto_masking(self, method):
+        lab = LabConfig(sharpen=0.8, sharpen_method=method, sharpen_auto_masking=True)
+        cpu_auto, gpu_auto = self._auto_masking_both(replace(_make_base_settings(), lab=lab))
+        assert gpu_auto == pytest.approx(cpu_auto, abs=0.01)
+        assert cpu_auto != LabConfig().sharpen_masking
+
+    def test_sharpen_auto_masking_offset(self):
+        lab = LabConfig(sharpen=0.8, sharpen_masking=0.3, sharpen_auto_masking=True)
+        self._auto_masking_both(replace(_make_base_settings(), lab=lab))
+
     def test_sharpen_rl_export_scale(self):
         s = replace(_make_base_settings(), lab=LabConfig(sharpen=0.8, sharpen_method="rl", sharpen_radius=1.0))
         self._run_and_compare_sharpen(s, scale=4.0)
@@ -491,6 +708,36 @@ class TestLabParity:
     def test_halation(self):
         s = replace(_make_base_settings(), lab=LabConfig(halation_strength=0.3))
         self._run_and_compare(s)
+
+
+@pytest.mark.skipif(not GPUDevice.get().is_available, reason="GPU not available")
+@pytest.mark.parametrize("mode", [ProcessMode.C41, ProcessMode.BW])
+@pytest.mark.parametrize("effect", ["glow_amount", "halation_strength"])
+def test_glow_and_halation_match_on_a_frame_they_span(mode, effect):
+    from negpy.services.rendering.image_processor import ImageProcessor
+
+    h, w = 800, 1200
+    neg = np.full((h, w, 3), 0.8, np.float32)
+    neg[300:500, 450:750] = 0.05
+    neg[100:140, 100:1100] = 0.3
+    base = WorkspaceConfig()
+    base = replace(
+        base,
+        process=replace(base.process, process_mode=mode),
+        exposure=replace(base.exposure, auto_exposure=False, auto_normalize_contrast=False),
+    )
+    processor = ImageProcessor()
+    out = {}
+    for strength in (0.0, 1.0):
+        settings = replace(base, lab=replace(LabConfig(), **{effect: strength}))
+        for gpu in (False, True):
+            res, _ = processor.run_pipeline(
+                neg.copy(), settings, f"{effect}{strength}{gpu}{mode}", render_size_ref=float(w), prefer_gpu=gpu, readback_metrics=False
+            )
+            arr = np.asarray(res.readback()) if hasattr(res, "readback") else np.asarray(res)
+            out[(strength, gpu)] = arr[..., :3].astype(np.float64)
+    assert np.abs(out[(1.0, False)] - out[(0.0, False)]).max() > 0.15
+    assert np.abs(out[(1.0, False)] - out[(1.0, True)]).max() < 0.04
 
 
 class TestToningParity:
@@ -558,6 +805,28 @@ class TestToningParity:
             ),
         )
         self._run_and_compare(s)
+
+    def test_split_toning_tight_parity(self):
+        """A smooth ramp where the untoned engines agree exactly shows a mask mismatch the class tolerance absorbs."""
+        h, w = 64, 64
+        grad = np.linspace(0.05, 0.9, w, dtype=np.float32)
+        img = np.repeat(grad[None, :], h, axis=0)
+        img = np.ascontiguousarray(np.stack([img, img * 0.95, img * 0.9], axis=-1))
+        base = _make_base_settings()
+        s = replace(
+            base,
+            toning=ToningConfig(shadow_tint_hue=210.0, shadow_tint_strength=1.0, highlight_tint_hue=45.0, highlight_tint_strength=1.0),
+        )
+
+        cpu = np.asarray(self.cpu.process(img, s, "parity_split_tight"))[..., :3].astype(np.float64)
+        tex, _ = self.gpu.process_to_texture(img, s, scale_factor=max(h, w) / 1024.0, apply_layout=False, readback_metrics=False)
+        gpu = np.asarray(self.gpu._readback_downsampled(tex))[..., :3].astype(np.float64)
+        untoned = np.asarray(self.cpu.process(img, base, "parity_split_tight_off"))[..., :3].astype(np.float64)
+
+        assert float(np.max(np.abs(cpu - untoned))) > 0.05, "split toning barely moves this ramp"
+        mx = float(np.max(np.abs(cpu - gpu)))
+        # The OETF compresses the highlight end, so a highlight-only mask mismatch moves RGB little.
+        assert mx < 2e-3, f"max abs diff {mx:.4f}"
 
     def _bw_settings(self, **toning_kwargs) -> WorkspaceConfig:
         base = _make_base_settings()
@@ -731,6 +1000,29 @@ class TestLithParity(_AltProcessParity):
         s = self._settings(ToningConfig(gold_strength=0.8), alt_process=AltProcess.LITH)
         self._run_and_compare(s)
         self._assert_did_something(s, self._settings(alt_process=AltProcess.LITH))
+
+
+class TestSabattierParity(_AltProcessParity):
+    """CPU vs GPU parity for the Sabattier passes: the fold, and the Mackie-line blur that
+    pass 1 and pass 2 split between them."""
+
+    def test_enabled(self):
+        s = self._settings(alt_process=AltProcess.SABATTIER)
+        self._run_and_compare(s)
+        self._assert_did_something(s, self._settings())
+
+    def test_no_lines_and_a_hard_fold(self):
+        self._run_and_compare(self._settings(alt_process=AltProcess.SABATTIER, sabattier_agitation=1.0, sabattier_strength=1.4))
+
+    def test_wide_lines(self):
+        s = self._settings(alt_process=AltProcess.SABATTIER, sabattier_agitation=0.0)
+        self._run_and_compare(s)
+        self._assert_did_something(s, self._settings(alt_process=AltProcess.SABATTIER, sabattier_agitation=1.0))
+
+    def test_sabattier_selenium(self):
+        s = self._settings(ToningConfig(selenium_strength=0.8), alt_process=AltProcess.SABATTIER)
+        self._run_and_compare(s)
+        self._assert_did_something(s, self._settings(alt_process=AltProcess.SABATTIER))
 
 
 class TestCyanotypeParity(_AltProcessParity):

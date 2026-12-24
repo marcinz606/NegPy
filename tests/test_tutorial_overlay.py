@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import tifffile
-from PyQt6.QtCore import QPoint, QRectF, Qt
+from PyQt6.QtCore import QEvent, QPoint, QRectF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMainWindow, QPushButton, QVBoxLayout, QWidget
 
@@ -16,8 +16,13 @@ from negpy.desktop.view.widgets.tutorial_overlay import Offer, TutorialOverlay, 
 from negpy.desktop.view.widgets.tutorial_steps import build
 
 
+# Python owns the hosts: a host the collector frees mid-test deletes its overlay while Qt paints it.
+_HOSTS: list[QMainWindow] = []
+
+
 def _host() -> QMainWindow:
     win = QMainWindow()
+    _HOSTS.append(win)
     win.setGeometry(100, 100, 900, 700)
     win.show()
     return win
@@ -44,14 +49,14 @@ def test_built_steps_are_consistent() -> None:
     assert [s.chapter for s in steps] == [c for c in chapters for s in steps if s.chapter == c]
     for s in steps:
         words = len(re.sub(r"<[^>]+>", " ", s.body).split())
-        assert words <= 60, f"{s.title}: {words} words"
+        assert words <= 40, f"{s.title}: {words} words"
         assert not s.guide[0] or has_guide(s.guide[0]), f"{s.title}: no guide for {s.guide[0]}"
         assert bool(s.task) == (s.watch is not None), s.title
 
 
 def test_tour_keys_come_from_the_registry() -> None:
     source = open("negpy/desktop/view/widgets/tutorial_steps.py", encoding="utf-8").read()
-    ids = set(re.findall(r"_k\('([a-z_]+)'\)", source))
+    ids = set(re.findall(r"_k\(['\"]([a-z_]+)['\"]\)", source))
     assert ids and ids <= set(shortcut_registry.REGISTRY)
     assert "show_tour" in shortcut_registry.REGISTRY
 
@@ -75,6 +80,9 @@ def test_chapters_skip_and_jump() -> None:
     assert overlay._chapter_btn is not None
     overlay._chapter_btn.setCurrentIndex(2)
     assert overlay.index == 4
+    # The last chapter skips to the final step.
+    _click(overlay._skip_btn)
+    assert overlay.index == 5
     assert not overlay._skip_btn.isVisible()
 
 
@@ -93,6 +101,23 @@ def test_task_marks_done_and_waits_for_next() -> None:
     QTest.qWait(1000)
     assert overlay.index == 0
     _click(overlay._next_btn)
+    assert overlay.index == 1
+
+
+def test_nav_keys_wait_for_the_task() -> None:
+    state = {"v": 0}
+    steps = [
+        TutorialStep("A", "Try", "x", lambda _: None, task="Change v.", watch=lambda _: state["v"]),
+        TutorialStep("A", "Next", "y", lambda _: None),
+    ]
+    overlay, _ = _started(_host(), steps)
+    assert "→" not in overlay._next_btn.toolTip()
+    QTest.keyClick(overlay, Qt.Key.Key_Right)
+    assert overlay.index == 0
+    state["v"] = 1
+    overlay._poll()
+    assert "→" in overlay._next_btn.toolTip()
+    QTest.keyClick(overlay, Qt.Key.Key_Return)
     assert overlay.index == 1
 
 
@@ -196,6 +221,8 @@ def test_put_down_escapes_until_the_canvas_is_plain() -> None:
         test_strip_pending=False,
         negative_peek=False,
         embedded_peek=False,
+        flatfield_peek=False,
+        average_peek=False,
         flat_peek=False,
         compare_mode=True,
         grain_focuser=False,
@@ -296,3 +323,19 @@ def test_focus_control_gets_a_ring_and_stays_clickable() -> None:
     assert mask.contains(QPoint(int(rect.left()) - 4, int(rect.center().y())))
     assert not mask.contains(QPoint(int(rect.left()) - 20, int(rect.center().y())))
     overlay.dismiss()
+
+
+def test_a_saved_step_past_a_shorter_tour_lands_on_its_last_step() -> None:
+    overlay, _ = _started(_host(), [TutorialStep("A", "One", "x", lambda _: None), TutorialStep("A", "Two", "y", lambda _: None)])
+    overlay.goto(40)
+    assert overlay.index == 1
+
+
+def test_the_filter_lets_window_events_pass_while_the_collector_tears_the_overlay_down(qapp):
+    # A collected overlay loses its attributes before Qt destroys it, and it still sees
+    # the window's events. An exception here would make PyQt6 abort the process.
+    win = _host()
+    overlay = TutorialOverlay(win)
+    vars(overlay).clear()
+
+    assert overlay.eventFilter(win, QEvent(QEvent.Type.Resize)) is False

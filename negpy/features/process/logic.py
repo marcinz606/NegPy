@@ -5,11 +5,13 @@ from a raw linear scan, before any inversion or normalization.
 
 from typing import Optional, Sequence
 
+import negpy_core
 import numpy as np
 
 from negpy.domain.types import ImageBuffer
 from negpy.features.exposure.normalization import get_analysis_crop
-from negpy.features.process.models import ProcessConfig, ProcessMode
+from negpy.features.process.models import DemosaicMode, ProcessConfig, ProcessMode
+from negpy.features.process.path import positive_decode
 
 
 def effective_linear_raw(process: ProcessConfig) -> bool:
@@ -22,8 +24,7 @@ def effective_linear_raw(process: ProcessConfig) -> bool:
     was reading the stored flag regardless, so a hidden, stale toggle silently decided
     whether white balance was applied. `positive_source` exempts this forced case on
     any mode: a finished positive has no camera matrix to fold multipliers back in, so
-    it decodes on its own embedded profile, same as when the source is a plain Color
-    or B&W scan already.
+    a Positive TIFF decodes by its Source Encoding (`path.positive_decode`).
 
     Every site that decides `use_camera_wb` must ask this one question. The decode and the
     matrix have to agree: apply white balance at both, or at neither. Splitting them tints
@@ -47,42 +48,46 @@ def linear_raw_token(process: ProcessConfig) -> str:
 
     Keyed on the *effective* value: the transfer path decodes without white balance
     whatever the stored flag says, so keying on the flag alone would serve a buffer decoded
-    the other way.
+    the other way. A Positive frame decodes by its Source Encoding instead, so that joins it.
     """
-    return f"|lr:{int(effective_linear_raw(process))}"
+    decode = positive_decode(process)
+    return f"|lr:{int(effective_linear_raw(process))}" + (f"|pd:{decode}" if decode else "")
+
+
+# Bump in any change that alters the pixels of NegPy's own demosaic.
+NEGPY_DEMOSAIC_VERSION = 1
+
+
+# The modes a full-size decode runs NegPy's demosaic for.
+_NEGPY_MODES = (DemosaicMode.AUTO, DemosaicMode.NEGPY)
 
 
 def demosaic_token(mode: str) -> str:
     """CFA-interpolation identity for a cache key. Preview and export choose separately, so
     the caller passes the mode for its own path."""
-    return f"|dm:{mode}"
+    return f"|dm:{mode}" + (f".{NEGPY_DEMOSAIC_VERSION}" if mode in _NEGPY_MODES else "")
+
+
+def triplet_demosaic(mode: str) -> str:
+    """The demosaic for a full-size decode of one exposure of a trichrome frame. It holds one color, so the log code of
+    NegPy's demosaic would compare it with channels that are close to noise."""
+    return DemosaicMode.AHD if DemosaicMode(mode) in _NEGPY_MODES else mode
 
 
 def should_fold_camera_wb(process: ProcessConfig) -> bool:
     """Whether `camera_to_working_matrix` should fold the as-shot multipliers back in.
 
-    True when the decode skipped white balance (`effective_linear_raw`) *and* the capture
-    was not made under narrowband light. A camera's as-shot WB is a continuous-spectrum
-    estimate, and narrowband light has no color temperature that estimate can describe — the
-    same reason white balance cannot fix the hue rotation narrowband light imposes (see
-    docs/USER_GUIDE.md's Hue Trim). Folding it back in for a narrowband capture is not a
-    milder version of the correct fix, it is the wrong correction: there is no scene white
-    balance for the fold to reconstruct, whatever the camera happened to read.
-
-    The narrowband condition is `narrowband_profile_active`, not the stored flag: the flag
-    survives a mode switch and is inert on a slide, where nothing narrowband applies.
-
-    Also false whenever `highlight_reconstruction_bakes_wb` is true: the decode already
-    carries the real white balance in that case, and folding it again would double-apply
-    it — the same "decode and matrix must agree" rule this function exists for in the
-    first place.
+    True when the decode skipped white balance (`effective_linear_raw`). False whenever
+    `highlight_reconstruction_bakes_wb` is true: the decode already carries the real white
+    balance in that case, and folding it again would double-apply it — the same "decode and
+    matrix must agree" rule this function exists for in the first place.
 
     Every site that folds `camera_wb` into the capture matrix must ask this one question,
     the same way every decode asks `effective_linear_raw`.
     """
     if highlight_reconstruction_bakes_wb(process):
         return False
-    return effective_linear_raw(process) and not narrowband_profile_active(process)
+    return effective_linear_raw(process)
 
 
 VALID_HIGHLIGHT_LEVELS = frozenset({0, 2, 3, 4, 5, 6, 7, 8, 9})
@@ -99,10 +104,6 @@ def effective_highlight_reconstruction(process: ProcessConfig) -> int:
     never a level this control should expose. An out-of-range stored value resolves to 0
     rather than raising or passing a bogus number to rawpy.
 
-    Also 0 under `narrowband_scan`: a triplet's single raw channel per exposure carries no
-    "highlight color" for libraw to reconstruct — the same reasoning `should_fold_camera_wb`
-    applies to the WB fold.
-
     On a merged bracket the stored value is already 0 (`WorkspaceConfig.__post_init__`), so
     nothing here has to ask: a reconstructed pixel no longer reads near the sensor ceiling,
     which is what the merge's own clip detection trusts to find a genuine highlight.
@@ -110,7 +111,7 @@ def effective_highlight_reconstruction(process: ProcessConfig) -> int:
     Every site that sets `highlight_mode` on a decode must ask this one question, the same
     way every decode asks `effective_linear_raw`.
     """
-    if process.process_mode != ProcessMode.E6 or process.narrowband_scan:
+    if process.process_mode != ProcessMode.E6:
         return 0
     value = int(process.highlight_reconstruction)
     return value if value in VALID_HIGHLIGHT_LEVELS else 0
@@ -188,32 +189,14 @@ def highlight_reconstruction_bright_gain(wb: Optional[Sequence[float]], highligh
     return max(values) / min(values)
 
 
-def narrowband_allowed(process: ProcessConfig) -> bool:
-    """Whether narrowband capture applies to this film at all. Never to a transparency.
-
-    The bundled profile characterises narrowband capture of *negative* dyes; E-6 is a
-    different dye set, so on a slide it is a fixed 3x3 derived from the wrong film — an
-    approximate correction for dyes that are not there, which is worse than none.
-    Narrowband's real payoffs (defeating the orange mask, clean separation ahead of a
-    high-gain inversion) belong to negatives, and a slide has neither.
-
-    Single source of truth for the rule: the sensor panel greys Narrowband and the scan
-    setup on it, `narrowband_profile_active` and `unmix_block_reason` refuse on it.
-    """
-    return process.process_mode != ProcessMode.E6
-
-
-def narrowband_profile_active(process: ProcessConfig) -> bool:
-    """Whether the bundled RGBScan input profile applies (`effective_input_icc` reads it).
-    An explicit Input ICC is a deliberate choice about the user's own source and still
-    wins — that decision is not made here."""
-    return process.narrowband_scan and narrowband_allowed(process)
-
-
 # Tuned against real sample scans; see tests/test_process_detect.py.
 _ANALYSIS_BUFFER = 0.12  # centre-crop ratio: drops film rebate / borders
 _MAX_ANALYSIS_DIM = 256  # downsample longest edge to this for speed
-_BW_CORR_THRESHOLD = 0.99  # min channel correlation above this -> monochrome
+_BW_CORR_THRESHOLD = 0.99  # min channel correlation above this -> monochrome, when too few blocks give a chroma spread
+_BW_CHROMA_THRESHOLD = 0.022  # chroma spread (log10) below this -> monochrome
+_CHROMA_BLOCK = 4  # block edge in analysis pixels: averages out sensor noise, keeps scene hues
+_CHROMA_LO, _CHROMA_HI = 0.003, 0.97  # a block with a pixel outside this in any channel is noise or clipped
+_CHROMA_MIN_SHARE = 0.1  # usable blocks needed, as a share of all blocks
 _C41_ORANGE_THRESHOLD = 1.5  # red-over-blue cast above this -> orange mask (C41)
 _PURPLE_G_DEFICIT = 0.05  # min absolute linear deficit: (R+B)/2 - G (purple mask)
 _PURPLE_RB_BALANCE = 1.05  # min(R,B)/G must exceed this (both R and B above G)
@@ -228,14 +211,6 @@ def _downsample(img: ImageBuffer, max_dim: int) -> ImageBuffer:
     return img[::step, ::step]
 
 
-def _corr(a: np.ndarray, b: np.ndarray) -> float:
-    """Pearson correlation between two flattened channels."""
-    a = a.ravel() - float(a.mean())
-    b = b.ravel() - float(b.mean())
-    denom = float(np.sqrt(np.sum(a * a) * np.sum(b * b))) + 1e-12
-    return float(np.sum(a * b) / denom)
-
-
 def _has_purple_mask(r_v: float, g_v: float, b_v: float) -> bool:
     """True iff a single (r,g,b) triplet shows the purple-mask pattern (R≈B>>G)."""
     deficit = (r_v + b_v) / 2 - g_v
@@ -248,26 +223,25 @@ def detect_process_mode(raw: Optional[ImageBuffer]) -> ProcessMode:
     Classify a raw linear scan as C41, B&W or E-6.
     Falls back to C41 (the default) on ambiguous or invalid input.
     """
-    if raw is None or raw.ndim != 3 or raw.shape[2] < 3:
-        return ProcessMode.C41
+    return detect_process_and_source(raw)[0]
 
-    img = get_analysis_crop(raw[:, :, :3].astype(np.float32), _ANALYSIS_BUFFER)
-    img = _downsample(img, _MAX_ANALYSIS_DIM)
+
+def detect_source_color(raw: Optional[ImageBuffer]) -> bool:
+    """True when the scan is of color film: its channels decorrelate, or it carries an orange or purple mask."""
+    return detect_process_and_source(raw)[1]
+
+
+def detect_process_and_source(raw: Optional[ImageBuffer]) -> tuple[ProcessMode, bool]:
+    """(process mode, source is color film) from one pass of the scan stats; invalid input reads as C41."""
+    if raw is None or raw.ndim != 3 or raw.shape[2] < 3:
+        return ProcessMode.C41, True
+
+    img = _downsample(get_analysis_crop(raw[:, :, :3], _ANALYSIS_BUFFER), _MAX_ANALYSIS_DIM).astype(np.float32)
     img = np.clip(np.nan_to_num(img, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
     if img.size == 0:
-        return ProcessMode.C41
+        return ProcessMode.C41, True
 
-    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
-
-    # B&W: the channels stay near-perfectly correlated even with a color tint, while real
-    # color (C41, E-6) has varied hues and lower correlation.
-    min_corr = min(_corr(r, g), _corr(g, b), _corr(r, b))
-    if min_corr > _BW_CORR_THRESHOLD:
-        return ProcessMode.BW
-
-    r_mean, b_mean = float(np.mean(r)), float(np.mean(b))
-    r_p25, b_p25 = float(np.percentile(r, 25)), float(np.percentile(b, 25))
-    r_p98, g_p98, b_p98 = float(np.percentile(r, 98)), float(np.percentile(g, 98)), float(np.percentile(b, 98))
+    min_corr, (r_mean, b_mean, r_p25, b_p25, r_p98, g_p98, b_p98) = negpy_core.process_mode_stats(np.ascontiguousarray(img))
 
     # Orange mask (standard C41): R much greater than B. Scanners sometimes correct the mask
     # only in bright areas, so check across density levels.
@@ -276,12 +250,15 @@ def detect_process_mode(raw: Optional[ImageBuffer]) -> ProcessMode:
         (r_p25 + 1e-6) / (b_p25 + 1e-6),
         (r_p98 + 1e-6) / (b_p98 + 1e-6),
     )
-    if orange_score > _C41_ORANGE_THRESHOLD:
-        return ProcessMode.C41
-
     # Purple mask, as on Harman Phoenix: R about equal to B with G suppressed. Check at p98,
     # the clearest film areas, where the base color is most visible.
-    if _has_purple_mask(r_p98, g_p98, b_p98):
-        return ProcessMode.C41
+    masked = orange_score > _C41_ORANGE_THRESHOLD or _has_purple_mask(r_p98, g_p98, b_p98)
+    spread = negpy_core.chroma_spread(np.ascontiguousarray(img), _CHROMA_BLOCK, _CHROMA_LO, _CHROMA_HI, _CHROMA_MIN_SHARE)
+    monochrome = spread < _BW_CHROMA_THRESHOLD if spread is not None else min_corr > _BW_CORR_THRESHOLD
 
-    return ProcessMode.E6
+    # B&W: silver leaves only a tint and noise around the neutral axis; dyes carry the scene's hues.
+    # Channel correlation falls on a flat or clipped B&W frame, so it decides only without a spread.
+    # A gray scene on masked color film still reads B&W for the mode, but its source stays color.
+    if monochrome:
+        return ProcessMode.BW, masked
+    return (ProcessMode.C41 if masked else ProcessMode.E6), True

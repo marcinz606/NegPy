@@ -4,6 +4,8 @@ Every shortcut, including the slider steps, can be changed in the app. Press `?`
 
 A slider shortcut reports its new value in the canvas HUD, so you can keep a control on a hidden tab and still read what you set.
 
+Hold a slider shortcut to move faster. The step doubles after a short hold and becomes five times the set step after a longer one. Release the key and tap for a fine adjustment.
+
 A control that the current mode or a lock has retired does not move by keyboard. Temperature on a B&W frame is an example: the shortcut changes nothing, and the HUD shows the control name instead of a value. A control on another tab, in a collapsed section or behind a closed panel still works.
 
 `Ctrl` in this list is `⌘` on macOS. The app writes each key the way your platform writes it, so a menu, a tooltip and the overlay show `⇧⌘C` there and `Ctrl + Shift + C` elsewhere.
@@ -18,9 +20,11 @@ Actions with no default key are not listed; every one of them can still be bound
 |-----|--------|
 | `Left` | Previous file |
 | `Right` | Next file |
-| `Ctrl + L` | Open the library |
+| `Home` | First file |
+| `End` | Last file |
+| `Ctrl + L` | Open the Library tab |
 | `Ctrl + K` | Find a control, card or action |
-| `Ctrl + F` | Focus the film strip search box |
+| `Ctrl + F` | Focus the Film Strip search box |
 | `Ctrl + Shift + F` | Search the whole library and load the matches |
 
 ## Triage
@@ -32,7 +36,7 @@ Actions with no default key are not listed; every one of them can still be bound
 ## Tools
 | Key | Action |
 |-----|--------|
-| `\` | Before/after split (auto baseline) |
+| `\` | Before/after split against the default conversion; hold to see the default alone |
 | `Shift + W` | Toggle WB picker |
 | `Shift + C` | Toggle manual crop |
 | `Shift + D` | Toggle heal tool |
@@ -41,16 +45,18 @@ Actions with no default key are not listed; every one of them can still be bound
 | `Shift + J` | Toggle clone tool |
 | `Shift + B` | Toggle dodge & burn mask draw |
 | `Ctrl + R` | Toggle analysis region draw |
-| `M` | Peek flat scan (digital intermediate) |
-| `N` | Peek negative (source as loaded) |
-| `P` | Peek the camera's embedded preview |
+| `M` | Peek flat scan (digital intermediate); hold to peek only while down |
+| `N` | Peek negative (source as loaded); hold to peek only while down |
+| `U` | Peek the roll average; hold to peek only while down |
+| `P` | Peek the camera's embedded preview; hold to peek only while down |
 | `Shift + Z` | Adams zone overlay |
 | `Shift + T` | Density × grade test strip |
 | `Shift + F` | Color ring-around (M/Y filtration) |
 | `Shift + L` | Grain focuser loupe |
 | `Shift + N` | Printing notes (dodge/burn map + print recipe) |
+| `Shift + I` | Probe at cursor (zone, print density and ΔD beside the pointer) |
 | `Shift + P` | Soft proof the print on screen |
-| `Esc` | Leave the current view (peek, split, strip) or cancel the active tool |
+| `Esc` | Leave the current view (peek, split, strip, zone overlay) or cancel the active tool; Crop and Draw Region undo their changes |
 
 ## Geometry
 | Key | Action |
@@ -59,21 +65,24 @@ Actions with no default key are not listed; every one of them can still be bound
 | `[` | Rotate 90° CCW |
 | `H` | Flip horizontal |
 | `V` | Flip vertical |
-| `X` / `Z` | Increase / decrease **Crop offset** (default step 1 px) |
-| `Alt + R` / `Alt + Shift + R` | Increase / decrease **Fine rotation** (default step 0.01°) |
-| `L` | Toggle straighten line tool |
+| `X` / `Z` | Increase / decrease **Crop Offset** (default step 1 px) |
+| `Alt + R` / `Alt + Shift + R` | Increase / decrease **Fine Rotation** (default step 0.01°) |
+| `L` | Toggle the Level tool |
 | `O` | Next crop guide overlay |
 | `Shift + O` | Rotate crop guide orientation |
-| `Shift + A` | Toggle autocrop |
+| `Shift + A` | Toggle Auto Crop |
 
 ## View
 | Key | Action |
 |-----|--------|
-| `Ctrl + [` | Toggle session panel (re-docks when floating) |
+| `I` | Frame info on the canvas: off, basic or full |
+| `Ctrl + [` | Collapse or expand the Film Strip |
 | `Ctrl + ]` | Toggle controls panel (re-docks when floating) |
-| `Ctrl + Shift + L` | Dock session and controls panels |
-| `Shift + H` | Hide or show both side panels |
-| `Shift + G` | Light Table: the roll as a grid in place of the canvas |
+| `Ctrl + Shift + L` | Dock the controls panel and expand the Film Strip |
+| `Shift + H` | Hide the controls panel and collapse the Film Strip, or bring both back |
+| `Shift + G` | Light Table: the whole roll in rows, in place of the canvas |
+| ` + ` | Light Table: larger frames, fewer to a row |
+| `-` | Light Table: smaller frames, more to a row |
 | `Shift + R` | Reference view: pin this frame beside the canvas to match others to it |
 | `0` | Fit to window |
 | `1` | Zoom 100% |
@@ -82,9 +91,9 @@ Actions with no default key are not listed; every one of them can still be bound
 ## Retouch
 | Key | Action |
 |-----|--------|
-| `Alt + 9` / `Alt + Shift + 9` | Increase / decrease **Spot threshold** (default step 0.01) |
-| `Alt + 0` / `Alt + Shift + 0` | Increase / decrease **Auto size** (default step 1 px) |
-| `Alt + M` / `Alt + Shift + M` | Increase / decrease **Brush size** (default step 1 px) |
+| `Alt + 9` / `Alt + Shift + 9` | Increase / decrease **Spot Threshold** (default step 0.01) |
+| `Alt + 0` / `Alt + Shift + 0` | Increase / decrease **Size** (default step 1 px) |
+| `Alt + M` / `Alt + Shift + M` | Increase / decrease **Brush Size** (default step 1 px) |
 
 ## Exposure
 | Key | Action |
@@ -92,14 +101,22 @@ Actions with no default key are not listed; every one of them can still be bound
 | `E` / `D` | Increase / decrease **Magenta** (default step 0.01) |
 | `R` / `F` | Increase / decrease **Yellow** (default step 0.01) |
 | `T` / `G` | Increase / decrease **Temperature** (default step 50 K) |
-| `Q` / `A` | Increase / decrease **Density** (default step 0.01) |
-| `W` / `S` | Increase / decrease **Grade** (default step 10 ISO-R) |
+| `Q` / `A` | Increase / decrease **Print Density** (default step 0.01) |
+| `W` / `S` | Increase / decrease **ISO-R Grade** (default step 10 ISO-R) |
 | `Alt + T` / `Alt + Shift + T` | Increase / decrease **Toe** (default step 0.01) |
-| `Alt + Y` / `Alt + Shift + Y` | Increase / decrease **Toe width** (default step 0.01) |
 | `Alt + U` / `Alt + Shift + U` | Increase / decrease **Shoulder** (default step 0.01) |
-| `Alt + I` / `Alt + Shift + I` | Increase / decrease **Shoulder width** (default step 0.01) |
-| `Alt + P` / `Alt + Shift + P` | Increase / decrease **White point** (default step 0.01) |
-| `Alt + O` / `Alt + Shift + O` | Increase / decrease **Black point** (default step 0.01) |
+| `Alt + P` / `Alt + Shift + P` | Increase / decrease **White Point** (default step 0.01) |
+| `Alt + O` / `Alt + Shift + O` | Increase / decrease **Black Point** (default step 0.01) |
+
+## Lab
+| Key | Action |
+|-----|--------|
+| `Alt + 2` / `Alt + Shift + 2` | Increase / decrease **Chroma Denoise** (default step 0.01) |
+| `Alt + 3` / `Alt + Shift + 3` | Increase / decrease **Chroma** (default step 0.01) |
+| `Alt + 5` / `Alt + Shift + 5` | Increase / decrease **CLAHE** (default step 0.01) |
+| `Alt + 6` / `Alt + Shift + 6` | Increase / decrease **Sharpening** (default step 0.01) |
+| `Alt + 7` / `Alt + Shift + 7` | Increase / decrease **Glow** (default step 0.01) |
+| `Alt + 8` / `Alt + Shift + 8` | Increase / decrease **Halation** (default step 0.01) |
 
 ## Actions
 | Key | Action |
@@ -111,26 +128,16 @@ Actions with no default key are not listed; every one of them can still be bound
 | `Ctrl + ,` | Open Preferences |
 | `Ctrl + Shift + S` | Save the current edit as a named work print |
 | `Ctrl + Z` | Undo |
-| `Ctrl + Y` | Redo |
+| `Ctrl + Y` (`Ctrl + Shift + Z` on macOS) | Redo |
 
 ## Process
 | Key | Action |
 |-----|--------|
-| `Alt + Q` | Toggle bounds lock |
-| `Alt + B` / `Alt + Shift + B` | Increase / decrease **Analysis buffer** (default step 0.01) |
-| `Alt + N` / `Alt + Shift + N` | Increase / decrease **Luma range clip** (default step 1) |
-| `Alt + E` / `Alt + Shift + E` | Increase / decrease **Color range clip** (default step 1) |
+| `Alt + Q` | Toggle Lock Bounds |
+| `Alt + B` / `Alt + Shift + B` | Increase / decrease **Analysis Buffer** (default step 0.01) |
+| `Alt + N` / `Alt + Shift + N` | Increase / decrease **Luma Range Clip** (default step 1) |
+| `Alt + E` / `Alt + Shift + E` | Increase / decrease **Color Clip** (default step 1) |
 | `Alt + 1` / `Alt + Shift + 1` | Increase / decrease **Crosstalk** (default step 0.01) |
-
-## Lab
-| Key | Action |
-|-----|--------|
-| `Alt + 2` / `Alt + Shift + 2` | Increase / decrease **Denoise** (default step 0.01) |
-| `Alt + 3` / `Alt + Shift + 3` | Increase / decrease **Chroma** (default step 0.01) |
-| `Alt + 5` / `Alt + Shift + 5` | Increase / decrease **CLAHE** (default step 0.01) |
-| `Alt + 6` / `Alt + Shift + 6` | Increase / decrease **Sharpening** (default step 0.01) |
-| `Alt + 7` / `Alt + Shift + 7` | Increase / decrease **Glow** (default step 0.01) |
-| `Alt + 8` / `Alt + Shift + 8` | Increase / decrease **Halation** (default step 0.01) |
 
 ## Toning
 | Key | Action |
@@ -140,7 +147,7 @@ Actions with no default key are not listed; every one of them can still be bound
 | `Alt + H` / `Alt + Shift + H` | Increase / decrease **Shadow hue** (default step 0.01) |
 | `Alt + G` / `Alt + Shift + G` | Increase / decrease **Shadow strength** (default step 0.01) |
 | `Alt + L` / `Alt + Shift + L` | Increase / decrease **Highlight hue** (default step 0.01) |
-| `Alt + Semicolon` / `Alt + Shift + Semicolon` | Increase / decrease **Highlight strength** (default step 0.01) |
+| `Alt + ;` / `Alt + Shift + ;` | Increase / decrease **Highlight strength** (default step 0.01) |
 
 ## Finishing
 | Key | Action |
@@ -167,7 +174,11 @@ Actions with no default key are not listed; every one of them can still be bound
 | Key | Action |
 |-----|--------|
 | `S` | Scan, or stop the capture |
+| `Space` | Scan, or stop the capture (second key) |
 | `R` | Retake the current frame |
+| `M` | Meter: set the shutter from one RAW probe |
+| `H` | Show the live histogram |
+| `Z` | Show clipping zebras |
 
 ## Help
 | Key | Action |
@@ -175,7 +186,7 @@ Actions with no default key are not listed; every one of them can still be bound
 | `?` | Show shortcuts |
 <!-- shortcuts:end -->
 
-While a test strip or ring-around is up, `[` and `]` turn that proof's ladder instead of the image. The first `Esc` clears in-progress points; the second puts the tool down.
+While a test strip or ring-around is up, `[` and `]` turn that proof's ladder instead of the image. While the paper test strip is up, `←` and `→` step to the neighbor paper instead of the neighbor file, `Enter` keeps the paper shown full frame, and `Esc` goes back to the strip. The first `Esc` clears in-progress points; the second puts the tool down. While a retouch tool is active, `Delete` or `Backspace` deletes the repair under the pointer.
 
 ## Mouse
 | Input | Action |
@@ -193,7 +204,11 @@ NegPy has a menu bar on macOS: **Preferences…** sits in the application menu, 
 
 | Key | Action |
 |-----|--------|
+| `⌘ + H` | Hide NegPy |
+| `⌥ + ⌘ + H` | Hide other apps |
+| `⌘ + Q` | Quit NegPy |
 | `⌘ + M` | Minimize the front window |
+| `⌃ + ⌘ + F` | Enter or exit full screen |
 | `⌘ + W` | Close the front window (closing the main window quits NegPy) |
 
 Every other menu item uses the binding listed above for its action, and shows it only when that binding uses `⌘`. A shortcut bound to a plain key still works from the keyboard; the menu just does not print it, because macOS gives a menu key priority over everything and a plain `?` would fire while you type into a text box.

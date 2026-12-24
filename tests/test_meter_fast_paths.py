@@ -10,7 +10,6 @@ import numpy as np
 
 from negpy.features.exposure.normalization import (
     analyze_log_exposure_bounds_from_log,
-    measure_shadow_refs_from_log,
     percentile_from_sorted,
     prefilter_log_grid,
     sorted_channel_grid,
@@ -44,7 +43,7 @@ class TestPercentileFromSorted(unittest.TestCase):
 
 
 class TestSortedGridMeters(unittest.TestCase):
-    def test_bounds_and_shadow_refs_identical_with_and_without_the_sort(self):
+    def test_bounds_identical_with_and_without_the_sort(self):
         g = prefilter_log_grid(np.clip(_grid((600, 900, 3), seed=3, scale=0.4) + 0.5, 1e-4, 1.0), None, 0.0)
         srt = sorted_channel_grid(g)
         for luma_clip in (-0.5, 0.0, 0.35, 2.5):
@@ -53,36 +52,27 @@ class TestSortedGridMeters(unittest.TestCase):
                 fast = analyze_log_exposure_bounds_from_log(g, None, 0.0, percentile_clip=luma_clip, color_clip=color_clip, sorted_grid=srt)
                 self.assertEqual(slow.floors, fast.floors)
                 self.assertEqual(slow.ceils, fast.ceils)
-        self.assertEqual(measure_shadow_refs_from_log(g, None, 0.0), measure_shadow_refs_from_log(g, None, 0.0, sorted_grid=srt))
 
     def test_sorted_grid_is_ignored_when_a_roi_still_has_to_be_applied(self):
         """The sort describes the whole grid, so a caller that still crops must not use it."""
         g = prefilter_log_grid(np.clip(_grid((600, 900, 3), seed=4, scale=0.4) + 0.5, 1e-4, 1.0), None, 0.0)
         roi = (10, 300, 20, 400)
         wrong = sorted_channel_grid(g)
-        self.assertEqual(
-            measure_shadow_refs_from_log(g, roi, 0.0),
-            measure_shadow_refs_from_log(g, roi, 0.0, sorted_grid=wrong),
-        )
+        slow = analyze_log_exposure_bounds_from_log(g, roi, 0.0, percentile_clip=0.35, color_clip=0.35)
+        fast = analyze_log_exposure_bounds_from_log(g, roi, 0.0, percentile_clip=0.35, color_clip=0.35, sorted_grid=wrong)
+        self.assertEqual((slow.floors, slow.ceils), (fast.floors, fast.ceils))
 
 
 class TestToLogDensity(unittest.TestCase):
-    def test_matches_the_nan_to_num_clip_it_replaces(self):
+    def test_is_the_correctly_rounded_log_of_the_clamped_value(self):
         eps = 1e-6
-        for dtype in (np.float32, np.float64):
-            x = (np.random.default_rng(1).random((97, 89, 3)) * 1.4 - 0.2).astype(dtype)
-            x[0, 0] = np.nan
-            x[1, 1] = np.inf
-            x[2, 2] = -np.inf
-            x[3, 3] = 0.0
-            x[4, 4] = 1.0
-            x[5, 5] = eps
-            x[6, 6] = -5.0
-            x[7, 7] = 1e30
-            expected = np.log10(np.clip(np.nan_to_num(x, nan=eps, posinf=1.0, neginf=eps), eps, 1.0))
-            got = to_log_density(x)
-            self.assertEqual(expected.dtype, got.dtype)
-            self.assertTrue(np.array_equal(expected, got), msg=f"{dtype.__name__} differs")
+        x = (np.random.default_rng(1).random((97, 89, 3)) * 1.4 - 0.2).astype(np.float32)
+        x[:8, :8] = np.array([np.nan, np.inf, -np.inf, 0.0, 1.0, eps, -5.0, 1e30], dtype=np.float32)[:, None, None]
+        clamped = np.clip(np.nan_to_num(x, nan=eps, posinf=1.0, neginf=eps), np.float32(eps), 1.0)
+        expected = np.log10(clamped.astype(np.float64)).astype(np.float32)
+        got = to_log_density(x)
+        self.assertEqual(got.dtype, np.float32)
+        self.assertTrue(np.array_equal(expected, got))
 
 
 if __name__ == "__main__":

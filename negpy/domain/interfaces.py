@@ -38,6 +38,12 @@ class PipelineContext:
     # without white balance (Linear RAW). None when WB was applied at decode.
     camera_wb: Optional[list] = None
     cache_stages: bool = True
+    # Whether the caller reads the Analysis metrics back. A render that does not (a splash, a
+    # thumbnail, a test strip) skips measurements that only the Analysis panel shows.
+    readback_metrics: bool = True
+    # Whether the render stores the slide meter grid in the density channels (`transfer_grid`).
+    # Only Fade Estimate reads it, and it can cost a second pass over the frame.
+    wants_fade_grid: bool = False
 
 
 class IImageSource(Protocol):
@@ -68,6 +74,10 @@ class IRepository(Protocol):
     ) -> bool: ...
 
     def delete_file_settings(self, file_hash: str) -> None: ...
+
+    def save_scan_setups(self, rows: list[tuple[str, str, str, bool, str, str]]) -> None: ...
+
+    def load_scan_setups(self, file_hashes: list[str]) -> dict[str, tuple[str, str, bool, str]]: ...
 
     def save_global_setting(self, key: str, value: Any) -> None: ...
     def save_global_settings(self, settings: dict[str, Any]) -> None: ...

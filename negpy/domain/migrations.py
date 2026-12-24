@@ -17,6 +17,7 @@ there needs a done flag rather than a per-load equality check, since a load can'
 a legacy row from a value the user just saved.
 """
 
+import math
 from typing import Any, Dict
 
 # Old field name → new field name.
@@ -36,8 +37,6 @@ KEY_RENAMES: Dict[str, str] = {
     "density_saturation_trim_green": "dye_separation_trim_green",
     "density_saturation_trim_blue": "dye_separation_trim_blue",
     "use_colour_average": "use_color_average",
-    # The contrast mask's radius is named for the darkroom spacer, not for the blur.
-    "mask_blur": "mask_spacer",
     # An old save with True and no rect lands armed, so it resolves on the next render.
     "manual_crop_rect": "crop_rect",
     "auto_crop_enabled": "crop_from_auto",
@@ -50,7 +49,16 @@ KEY_RENAMES: Dict[str, str] = {
 DROPPED_KEYS: frozenset[str] = frozenset(
     {
         "flare",  # veiling-glare floor
+        "toe_width",  # Toe and Shoulder set the knee shape
+        "shoulder_width",
+        "toe_width_trim_red",
+        "toe_width_trim_green",
+        "toe_width_trim_blue",
+        "shoulder_width_trim_red",
+        "shoulder_width_trim_green",
+        "shoulder_width_trim_blue",
         "ir_inpaint_radius",  # IR stroke synthesis, replaced by score-weighted fill
+        "ir_method",  # one IR reconstruction method left
         "auto_cast_removal",  # cast removal became always-on
         "DEFAULT_MATRIX",  # serialized crosstalk default, never a real field
         "surround",  # dim-surround print gamma, removed in #432 (replaced by Snap)
@@ -73,11 +81,18 @@ DROPPED_KEYS: frozenset[str] = frozenset(
         # Optical-removal exclusions became strokes (dust_exclusion_strokes); the loose
         # patch list they replaced cannot be unpacked as one.
         "dust_exclusions",
+        # The Contrast Mask's blur scale (spacer); the tone mask's blur is fixed.
+        "mask_blur",
+        "mask_spacer",
         # Slide Normalize (a metered stretch through the print curve) was retired: every slide
         # renders through the transfer curve (migrate_flat_config reads it before this pop).
         "e6_normalize",
         # Batch metadata sync: Metadata cards are roll defaults, so every frame already carries the roll's values.
         "sync_to_batch",
+        # Narrowband and its bundled input profile became the Pakon print stock (migrate_flat_config).
+        "narrowband_scan",
+        # Export sharpening: a resized export runs the Lab Sharpening at its final size instead.
+        "output_sharpen",
         # The pixel-grid contact sheet; the darkroom sheet keeps its settings app-wide, not per edit.
         "contact_sheet_cell_px",
         "contact_sheet_gap",
@@ -94,6 +109,8 @@ DROPPED_KEYS: frozenset[str] = frozenset(
         "contact_sheet_default_show_labels",
         "contact_sheet_default_background_color",
         "contact_sheet_default_label_color",
+        # The on-export bake is now an app-global toggle, not a per-edit field.
+        "export_bake_auto_density_grade",
     }
 )
 
@@ -101,9 +118,23 @@ DROPPED_KEYS: frozenset[str] = frozenset(
 # 16-bit master, so a saved DNG preset keeps its bit depth instead of 8-bit JPEG.
 RETIRED_EXPORT_FORMATS: Dict[str, str] = {"DNG": "TIFF"}
 
+# Crosstalk profile display names, old -> current; Portra stays in the name, its datasheets were not re-issued.
+# Applied in ProcessConfig.__post_init__, not migrate_flat_config: roll defaults overlay the field raw.
+CROSSTALK_PROFILE_RENAMES: Dict[str, str] = {
+    "Default": "Generic C41",
+    "Kodak Portra 160 (approx)": "Kodak Ektacolor Pro 160 / Portra 160 (approx)",
+    "Kodak Portra 400 (approx)": "Kodak Ektacolor Pro 400 / Portra 400 (approx)",
+    "Kodak Portra 800 (approx)": "Kodak Ektacolor Pro 800 / Portra 800 (approx)",
+}
+
 
 def migrate_export_fmt(fmt: str) -> str:
     return RETIRED_EXPORT_FORMATS.get(fmt, fmt)
+
+
+def migrate_paper_ratio(ratio: str) -> str:
+    """Free is a crop ratio; a saved Free paper ratio exports a square page, so it reads as Original."""
+    return "Original" if ratio == "Free" else ratio
 
 
 def migrate_flat_config(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -135,6 +166,12 @@ def migrate_flat_config(data: Dict[str, Any]) -> Dict[str, Any]:
         elif not data.get("positive_source"):
             data["auto_exposure"] = data["auto_normalize_contrast"] = False
 
+    # The linear Contrast Mask (gamma ±0.5) became the one-way tone mask (strength 0..1). Its
+    # positive side maps across the range; the contrast boost (negative) has no equivalent.
+    if "contrast_mask" in data:
+        legacy = float(data.pop("contrast_mask") or 0.0)
+        data.setdefault("contrast_mask_strength", min(max(legacy, 0.0) / 0.5, 1.0))
+
     # True Black (BPC on) renamed to Paper Black with inverted polarity.
     if "true_black" in data:
         data["paper_black"] = not bool(data.pop("true_black"))
@@ -156,12 +193,6 @@ def migrate_flat_config(data: Dict[str, Any]) -> Dict[str, Any]:
     if "color_separation" in data and "crosstalk_strength" not in data:
         data["crosstalk_strength"] = min(max(float(data.pop("color_separation")) - 1.0, 0.0), 1.0)
     data.pop("color_separation", None)
-
-    # The built-in crosstalk profile "Default" became "Generic C41". Saved edits store
-    # the display name, so without this the dropdown selects the wrong row. The render
-    # is unaffected: a None matrix still falls back to the built-in.
-    if data.get("crosstalk_profile") == "Default":
-        data["crosstalk_profile"] = "Generic C41"
 
     # Vignette became an exposure-domain burn: old ±1 strength (neg = darken) maps
     # to stops (pos = burn) with an approximate look-preserving factor.
@@ -207,6 +238,28 @@ def migrate_flat_config(data: Dict[str, Any]) -> Dict[str, Any]:
     # of a bool each. The three lith_* sliders kept their names.
     if "lith_enabled" in data and "alt_process" not in data:
         data["alt_process"] = "lith" if data["lith_enabled"] else "none"
+
+    # Narrowband applied RGBScan.icc on a negative's print, which the Pakon stock reproduces on
+    # Digital's curve. Another stock or a slide or B&W edit keeps its paper.
+    if (
+        data.get("narrowband_scan")
+        and str(data.get("process_mode", "")) not in ("B&W Negative", "B&W", "Transparency", "E-6")
+        and data.get("paper_profile", "neutral") == "neutral"
+    ):
+        data["paper_profile"] = "pakon"
+
+    # A print edit with toe_width set its knee softness by the widths, which Toe and Shoulder set now.
+    # Each slider takes the value that prints closest to its width's knee; a negative Shoulder did nothing.
+    if "toe_width" in data and str(data.get("process_mode", "")) not in ("Transparency", "E-6") and not data.get("positive_source"):
+
+        def _width(key: str) -> float:
+            return max(float(data.get(key) or 2.5), 0.1)
+
+        def _clamp(value: float) -> float:
+            return min(max(value, -1.0), 1.0)
+
+        data["toe"] = _clamp(float(data.get("toe", 0.0)) + 0.12 * (_width("toe_width") - 2.5))
+        data["shoulder"] = _clamp(1.4 * max(float(data.get("shoulder", 0.0)), 0.0) + math.log(_width("shoulder_width") / 2.5, 1.9))
 
     if "export_fmt" in data:
         data["export_fmt"] = migrate_export_fmt(str(data["export_fmt"]))

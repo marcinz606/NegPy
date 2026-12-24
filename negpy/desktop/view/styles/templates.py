@@ -1,12 +1,72 @@
+from negpy.kernel.system.i18n import mark, tr
+from collections.abc import Iterable
 import dataclasses
 import html
+import math
 
 import qtawesome as qta
-from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtWidgets import QDialogButtonBox, QHBoxLayout, QLabel, QProgressBar, QPushButton, QStackedLayout, QWidget
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
+from PyQt6.QtGui import QColor, QIcon, QIconEngine, QImage, QLinearGradient, QPainter, QPalette, QPixmap
+from PyQt6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QKeySequenceEdit,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QStackedLayout,
+    QStyle,
+    QStyleOptionButton,
+    QStylePainter,
+    QTextEdit,
+    QWidget,
+)
 
 from negpy.desktop.view.styles.fonts import ui_font_family
 from negpy.desktop.view.styles.theme import THEME
+
+_CHOICE_LABELS = {
+    "Other": mark("Other"),
+    "ColorNegative": mark("Color Negative"),
+    "ColorSlide": mark("Color Slide"),
+    "B&W Negative": mark("B&W Negative"),
+    "B&W Slide": mark("B&W Slide"),
+    "Normal": mark("Normal"),
+    "Push +1": mark("Push +1"),
+    "Push +2": mark("Push +2"),
+    "Push +3": mark("Push +3"),
+    "Pull -1": mark("Pull -1"),
+    "Pull -2": mark("Pull -2"),
+    "Pull -3": mark("Pull -3"),
+    "Original": mark("Original"),
+    "Same as Source": mark("Same as Source"),
+    "Free": mark("Free"),
+    "Greyscale": mark("Grayscale"),
+}
+
+
+def choice_label(value: str) -> str:
+    """Translate static enum labels; exclude file names and user gear names."""
+    return tr(_CHOICE_LABELS.get(value, value))
+
+
+def add_choice_items(combo: QComboBox, values: Iterable[str]) -> None:
+    """Show translated labels and store the original enum values in itemData."""
+    for value in values:
+        combo.addItem(choice_label(value), value)
+
+
+def select_choice(combo: QComboBox, value: str) -> None:
+    """Normalize StrEnum values to strings for Qt's QVariant lookup."""
+    combo.setCurrentIndex(max(0, combo.findData(str(value))))
+
 
 # One width for every icon-only button, so mixed rows keep a common right edge.
 ICON_BUTTON_WIDTH = 36
@@ -23,8 +83,27 @@ HEADER_HEIGHT = 40
 # rows read as one control set.
 TOOLBAR_BUTTON_HEIGHT = 28
 TOOLBAR_ICON_SIZE = 16
+# The canvas bar under the picture, the app's main toolbar: larger than a section toolbar.
+# Every box on the bar is this tall: a track, a field, a segmented control, a primary button.
+BAR_BUTTON_HEIGHT = 36
+# A track's edge sits this far outside the buttons it groups, as a segmented chip sits inside its track.
+BAR_TRACK_PAD = THEME.space_xs + 0.5
+BAR_TRACK_BUTTON_HEIGHT = BAR_BUTTON_HEIGHT - int(2 * BAR_TRACK_PAD)
+# The canvas strip and the controls panel's Find row share one height, so their edges line up.
+TOP_ROW_HEIGHT = BAR_BUTTON_HEIGHT + 2 * THEME.space_sm
+BAR_ICON_SIZE = 18
 
 _default_btn_height: int | None = None
+
+
+def themed_palette(palette: QPalette) -> QPalette:
+    """The roles QSS cannot reach: Fusion fills selected text, an item view's focus frame and
+    every rich-text link with its own blue."""
+    palette = QPalette(palette)
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(THEME.bg_checked_hover))
+    for role in (QPalette.ColorRole.HighlightedText, QPalette.ColorRole.Link, QPalette.ColorRole.LinkVisited):
+        palette.setColor(role, QColor(THEME.text_primary))
+    return palette
 
 
 def load_stylesheet() -> str:
@@ -42,8 +121,7 @@ def load_stylesheet() -> str:
             qss = qss.replace(f"@{f_.name}", str(value))
     # QSS url() cannot resolve relative paths reliably across dev and frozen runs, so bake in
     # the absolute icon path, with forward slashes for Qt.
-    check_icon = get_resource_path("media/icons/checkbox_check.svg").replace("\\", "/")
-    qss = qss.replace("__CHECKBOX_CHECK_ICON__", check_icon)
+    qss = qss.replace("__CHEVRON_DOWN_ICON__", get_resource_path("media/icons/chevron_down.svg").replace("\\", "/"))
     return qss.replace("__UI_FONT__", ui_font_family())
 
 
@@ -53,7 +131,7 @@ def default_button_height() -> int:
     mixed button rows stair-step)."""
     global _default_btn_height
     if _default_btn_height is None:
-        ref = QPushButton(" Ref")
+        ref = QPushButton(tr(" Ref"))
         ref.setIcon(qta.icon("fa5s.circle"))
         _default_btn_height = ref.sizeHint().height()
     return _default_btn_height
@@ -92,15 +170,53 @@ def pin_button_box(box: QDialogButtonBox) -> None:
 def _button_icon(icon_name: str, checkable: bool, on_accent: bool = False):
     color = THEME.text_on_accent if on_accent else THEME.text_primary
     if checkable:
-        return qta.icon(icon_name, color=color, color_on=THEME.text_on_accent, color_disabled=THEME.text_muted)
+        return qta.icon(icon_name, color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
     return qta.icon(icon_name, color=color, color_disabled=THEME.text_muted)
+
+
+def with_alpha(color: str, alpha: int) -> QColor:
+    c = QColor(color)
+    c.setAlpha(alpha)
+    return c
+
+
+def icon_text(label: str) -> str:
+    """A label that sits beside an icon. QPushButton draws the two with no gap between them."""
+    return " " + label.lstrip() if label else label
+
+
+class _LabeledButton(QPushButton):
+    """Icon + label button that shows only its icon while its row is too narrow for the label.
+    The text stays set, so the size hint keeps asking for the full label."""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, self.sizePolicy().verticalPolicy())
+
+    def _compact(self) -> bool:
+        return bool(self.text()) and not self.icon().isNull() and self.width() < self.sizeHint().width()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        hint = super().minimumSizeHint()
+        if not self.text() or self.icon().isNull():
+            return hint
+        return QSize(ICON_BUTTON_WIDTH, hint.height())
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if not self._compact():
+            super().paintEvent(event)
+            return
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = ""
+        QStylePainter(self).drawControl(QStyle.ControlElement.CE_PushButton, opt)
 
 
 def tool_toggle(icon_name: str, label: str, tooltip: str, align_left: bool = False) -> QPushButton:
     """Checkable tool button; empty label keeps it icon-only, empty icon_name keeps it text-only.
     align_left lines the label up with toggles stacked above or below it; centered by default.
     Carries an edited_dot like labeled_toggle, for a tool whose effect outlives its checked state."""
-    btn = QPushButton((" " + label) if (label and icon_name) else label)
+    btn = _LabeledButton(icon_text(label) if icon_name else label)
     btn.setCheckable(True)
     if icon_name:
         btn.setIcon(_button_icon(icon_name, checkable=True))
@@ -112,9 +228,38 @@ def tool_toggle(icon_name: str, label: str, tooltip: str, align_left: bool = Fal
     return btn
 
 
+class _PinRight(QObject):
+    """Holds an overlay child centered on its parent's right edge."""
+
+    def __init__(self, child: QWidget, margin: int) -> None:
+        super().__init__(child)
+        self._margin = margin
+        child.parentWidget().installEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize:
+            child = self.parent()
+            child.move(obj.width() - child.width() - self._margin, (obj.height() - child.height()) // 2)
+        return False
+
+
+def clearable_tool_toggle(icon_name: str, label: str, tooltip: str, clear_tooltip: str) -> QPushButton:
+    """tool_toggle for a tool that leaves a saved result. btn.clear_btn, an inline × at its right
+    edge, clears that result; show it while the result exists, in place of the edited dot."""
+    btn = tool_toggle(icon_name, label, tooltip)
+    inset = THEME.space_sm
+    # Both sides, so the label stays centered and never runs under the ×.
+    btn.setStyleSheet(f"QPushButton {{padding-left: {HEADER_BUTTON_SIZE + inset}px; padding-right: {HEADER_BUTTON_SIZE + inset}px;}}")
+    btn.clear_btn = header_button(qta.icon("fa5s.times", color=THEME.text_primary), clear_tooltip)
+    btn.clear_btn.setParent(btn)
+    btn.clear_btn.hide()
+    _PinRight(btn.clear_btn, inset)
+    return btn
+
+
 def labeled_toggle(icon_name: str, label: str, checked: bool, tooltip: str) -> QPushButton:
     """Labeled checkable button (icon + text), the Pick WB / Linear RAW look."""
-    btn = QPushButton(label)
+    btn = _LabeledButton(icon_text(label) if icon_name else label)
     btn.setCheckable(True)
     btn.setChecked(checked)
     if icon_name:
@@ -127,10 +272,30 @@ def labeled_toggle(icon_name: str, label: str, checked: bool, tooltip: str) -> Q
     return btn
 
 
+def set_toggle_suggested(btn: QPushButton, icon_name: str, suggested: bool) -> None:
+    """Paints an off toggle's icon `warn_amber` while the panel suggests turning it on; on, it is
+    `text_primary` as usual."""
+    color = THEME.warn_amber if suggested else THEME.text_hint
+    btn.setIcon(qta.icon(icon_name, color=color, color_on=THEME.text_primary, color_disabled=THEME.text_muted))
+    btn.setProperty("suggested", suggested)
+
+
+def box_toggle(label: str, checked: bool = False, tooltip: str = "") -> QCheckBox:
+    """A labeled toggle for QMessageBox.setCheckBox, which takes only a QCheckBox; the QSS draws
+    it as a toggle (QCheckBox#box_toggle). Everywhere else a toggle is labeled_toggle."""
+    box = QCheckBox(label)
+    box.setObjectName("box_toggle")
+    box.setChecked(checked)
+    box.setFixedHeight(default_button_height())
+    if tooltip:
+        box.setToolTip(wrap_tooltip(tooltip))
+    return box
+
+
 def labeled_action(icon_name: str, label: str, tooltip: str, primary: bool = False) -> QPushButton:
     """One-shot action with an optional icon and a label; the non-checkable twin of labeled_toggle.
     primary=True gives it the one filled look (the panel's call to action)."""
-    btn = QPushButton(label)
+    btn = _LabeledButton(icon_text(label) if icon_name else label)
     if icon_name:
         btn.setIcon(_button_icon(icon_name, checkable=False, on_accent=primary))
     if primary:
@@ -140,6 +305,14 @@ def labeled_action(icon_name: str, label: str, tooltip: str, primary: bool = Fal
     btn.setToolTip(wrap_tooltip(tooltip))
     btn.plain_tooltip = tooltip
     return btn
+
+
+def name_labeled_button(btn: QPushButton, text: str, sheet: str, named: bool) -> None:
+    """A labeled button with its text and look, or with its icon alone where the bar has no room."""
+    btn.setText(text if named else "")
+    btn.setStyleSheet(sheet if named else tool_toggle_qss(icon_only=True))
+    # A narrow bar lays out at minimum widths, which would cut a name down to the icon.
+    btn.setMinimumWidth(btn.sizeHint().width())
 
 
 def icon_button(icon_name: str, tooltip: str, width: int | None = ICON_BUTTON_WIDTH) -> QPushButton:
@@ -155,6 +328,132 @@ def icon_button(icon_name: str, tooltip: str, width: int | None = ICON_BUTTON_WI
         btn.setFixedWidth(width)
     btn.setFixedHeight(default_button_height())
     btn.setToolTip(wrap_tooltip(tooltip))
+    btn.plain_tooltip = tooltip
+    return btn
+
+
+@dataclasses.dataclass(frozen=True)
+class Sweep:
+    """A gradient icon's fill: theme-token stops, evenly spaced, running at `angle` degrees
+    (0 is left to right, 90 top to bottom)."""
+
+    colors: tuple[str, ...]
+    angle: float = 0.0
+
+
+# Each sweep shows what its tool changes or paints.
+# Red to green to blue, for a tool that works on the whole image at once (Pick Better).
+RGB_SWEEP = Sweep((THEME.channel_red_text, THEME.channel_green_text, THEME.channel_blue_text))
+
+
+def channel_markup(parts: Iterable[str]) -> str:
+    """Rich text for an R · G · B readout, each part in its channel's text color."""
+    colors = (THEME.channel_red_text, THEME.channel_green_text, THEME.channel_blue_text)
+    return " · ".join(f'<span style="color:{color}">{part}</span>' for color, part in zip(colors, parts))
+
+
+# The two filters a ring-around varies.
+RING_AROUND_SWEEP = Sweep((THEME.filter_magenta, THEME.filter_yellow))
+# Light to dark on the diagonal: a test strip's density runs across it and its grade down it.
+TEST_STRIP_SWEEP = Sweep((THEME.canvas_bg_white, THEME.mode_bw), angle=45)
+# Paper white to a warm print, across the bands: a paper test strip prints one stock per band.
+PAPER_STRIP_SWEEP = Sweep((THEME.canvas_bg_white, THEME.mode_c41))
+
+
+def clipping_sweep(pair: tuple[str, str]) -> Sweep:
+    """The Clipping Overlay's own two colors, a Color vision pair: clipped highlights, then clipped shadows."""
+    shadow, highlight = pair
+    return Sweep((highlight, shadow))
+
+
+class _GradientIconEngine(QIconEngine):
+    """Paints a qtawesome glyph, then fills its shape with a sweep. A disabled or checked glyph
+    stays flat, gray or `text_primary`, so it reads like every other toggle in that state."""
+
+    def __init__(self, icon_name: str, sweep: Sweep):
+        super().__init__()
+        self._icon_name, self._sweep = icon_name, sweep
+        self._glyph = qta.icon(icon_name, color=THEME.text_primary, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
+
+    def paint(self, painter: QPainter | None, rect: QRect, mode: QIcon.Mode, state: QIcon.State) -> None:
+        if painter is None or rect.isEmpty():
+            return
+        device = painter.device()
+        dpr = device.devicePixelRatioF() if device is not None else 1.0
+        local = QRect(QPoint(0, 0), rect.size())
+        image = QImage(rect.size() * dpr, QImage.Format.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(dpr)
+        image.fill(Qt.GlobalColor.transparent)
+        layer = QPainter(image)
+        self._glyph.paint(layer, local, Qt.AlignmentFlag.AlignCenter, mode, state)
+        if mode != QIcon.Mode.Disabled and state != QIcon.State.On:
+            # The gradient line spans the box's projection on the sweep direction, so the
+            # first and last stops touch its corners at any angle.
+            dx, dy = math.cos(math.radians(self._sweep.angle)), math.sin(math.radians(self._sweep.angle))
+            cx, cy = rect.width() / 2, rect.height() / 2
+            half = abs(dx) * cx + abs(dy) * cy
+            gradient = QLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half)
+            colors = self._sweep.colors
+            for i, color in enumerate(colors):
+                gradient.setColorAt(i / max(len(colors) - 1, 1), QColor(color))
+            layer.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+            layer.fillRect(local, gradient)
+        layer.end()
+        painter.drawImage(rect, image)
+
+    def pixmap(self, size: QSize, mode: QIcon.Mode, state: QIcon.State) -> QPixmap:
+        pixmap = QPixmap(size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        self.paint(painter, QRect(QPoint(0, 0), size), mode, state)
+        painter.end()
+        return pixmap
+
+    def clone(self) -> QIconEngine:
+        return _GradientIconEngine(self._icon_name, self._sweep)
+
+
+def gradient_icon(icon_name: str, sweep: Sweep = RGB_SWEEP) -> QIcon:
+    """A qtawesome glyph filled with `sweep`, for an icon that has to stand out from the flat
+    gray ones beside it."""
+    return QIcon(_GradientIconEngine(icon_name, sweep))
+
+
+def header_button(icon: QIcon, tooltip: str) -> QPushButton:
+    """A section header's small flat icon button (reset, scope pair, header toggles), also for a
+    help or row icon that sits in a line of text."""
+    btn = QPushButton()
+    btn.setIcon(icon)
+    btn.setFixedSize(HEADER_BUTTON_SIZE, HEADER_BUTTON_SIZE)
+    btn.setIconSize(QSize(HEADER_ICON_SIZE, HEADER_ICON_SIZE))
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setObjectName("collapsible_reset_btn")
+    if tooltip:
+        btn.setToolTip(wrap_tooltip(tooltip))
+    return btn
+
+
+STEP_ARROW_WIDTH = 14
+
+
+def step_arrow(up: bool, tooltip: str) -> QPushButton:
+    """Half of a slider's step pair: a flat chevron, half a row tall, that repeats while held.
+    It takes no focus, so the value field keeps its own."""
+    btn = QPushButton()
+    btn.setIcon(
+        qta.icon(
+            "fa5s.chevron-up" if up else "fa5s.chevron-down",
+            color=THEME.text_hint,
+            color_active=THEME.text_primary,
+            color_disabled=THEME.text_muted,
+        )
+    )
+    btn.setFixedSize(STEP_ARROW_WIDTH, HEADER_BUTTON_SIZE // 2 - 2)
+    btn.setIconSize(QSize(8, 8))
+    btn.setObjectName("collapsible_reset_btn")
+    btn.setAutoRepeat(True)
+    btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    btn.setToolTip(wrap_tooltip(tooltip))
     return btn
 
 
@@ -167,20 +466,52 @@ def wrap_tooltip(text: str, footer: str = "") -> str:
     `footer` is trusted markup appended inside the <qt> document, so callers adding
     a boilerplate line don't have to re-implement the escape/passthrough rule."""
     if not text.startswith("<qt>"):
-        body = text if ("<" in text and ">" in text) else html.escape(text)
-        text = f"<qt>{body}</qt>"
+        body = text if ("<" in text and ">" in text) else html.escape(text).replace("\n", "<br>")
+        text = tr("<qt>{body}</qt>", body=body)
     if footer:
         text = text.removesuffix("</qt>") + footer + "</qt>"
     return text
+
+
+# A warning or an error leads with an icon, so it never rests on its hue alone.
+_HINT_ICONS = {"warning": ("mdi6.alert-outline", "warn_amber"), "error": ("mdi6.alert-circle-outline", "error_text")}
+
+
+class _HintLabel(QLabel):
+    """hint_label's label: a warning or an error paints its icon in a left margin it keeps for it."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self._icon: QIcon | None = None
+
+    def sync_icon(self) -> None:
+        self.ensurePolished()
+        spec = _HINT_ICONS.get(self.property("hint"))
+        self._icon = qta.icon(spec[0], color=getattr(THEME, spec[1]), color_disabled=THEME.text_muted) if spec else None
+        self.setContentsMargins(self.fontMetrics().ascent() + THEME.space_sm if spec else 0, 0, 0, 0)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self._icon is None or not self.text():
+            return
+        fm, size = self.fontMetrics(), self.fontMetrics().ascent()
+        flags = int(self.alignment().value) | (int(Qt.TextFlag.TextWordWrap.value) if self.wordWrap() else 0)
+        block = fm.boundingRect(self.contentsRect(), flags, self.text())
+        rect = QRect(block.left() - THEME.space_sm - size, block.top() + (fm.height() - size) // 2, size, size)
+        mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
+        p = QPainter(self)
+        self._icon.paint(p, rect, Qt.AlignmentFlag.AlignCenter, mode)
 
 
 def hint_label(text: str = "", kind: str = "muted") -> QLabel:
     """Small informational label under a control. kind: "muted" | "warning" | "success" |
     "error" — styled by the QLabel[hint=...] rules in modern_dark.qss. Change
     kind at runtime with set_hint_kind (a plain setProperty won't repolish)."""
-    lbl = QLabel(text)
+    lbl = _HintLabel(text)
     lbl.setWordWrap(True)
     lbl.setProperty("hint", kind)
+    lbl.sync_icon()
     return lbl
 
 
@@ -189,17 +520,17 @@ def set_hint_kind(lbl: QLabel, kind: str) -> None:
     style = lbl.style()
     style.unpolish(lbl)
     style.polish(lbl)
+    if isinstance(lbl, _HintLabel):
+        lbl.sync_icon()
 
 
-def toast_qss(kind: str = "info") -> str:
-    """Canvas toast and loading chip: title type on a solid dark plate that reads over any canvas.
-    kind: "info" | "warning" | "error" picks the text colour, the same three as hint_label."""
-    color = {"warning": THEME.warn_amber, "error": THEME.channel_red}.get(kind, THEME.text_primary)
-    return (
-        f"color: {color}; font-size: {THEME.font_size_title}px; font-weight: {THEME.weight_semibold}; "
-        f"background-color: {THEME.surface_toast}; border: 1px solid {THEME.border_toast}; "
-        f"border-radius: {THEME.radius_lg}px; padding: 7px 18px;"
+def caption_label(text: str) -> QLabel:
+    """A white, bold caption that sits directly above an image (the A/Skip/B frames in Pick Better)."""
+    lbl = QLabel(text)
+    lbl.setStyleSheet(
+        f"color: {THEME.text_on_accent}; font-size: {THEME.font_size_small}px; font-weight: {THEME.weight_bold}; border: none;"
     )
+    return lbl
 
 
 def pane_header_qss() -> str:
@@ -208,8 +539,9 @@ def pane_header_qss() -> str:
 
 
 def dialog_pane_qss() -> str:
-    """Left column pane in two-pane dialogs: panel fill + right divider."""
-    return f"background: {THEME.bg_panel}; border-right: 1px solid {THEME.border_primary};"
+    """Left column pane in two-pane dialogs: panel fill + right divider. Scoped to the pane, so the
+    pane takes the objectName "dialog_pane" and its controls keep their own look."""
+    return f"QWidget#dialog_pane {{background: {THEME.bg_panel}; border-right: 1px solid {THEME.border_primary};}}"
 
 
 def labeled_toggle_qss() -> str:
@@ -218,10 +550,10 @@ def labeled_toggle_qss() -> str:
 
 
 class EditedDot(QLabel):
-    """Red dot marking an edited (non-default) control. Standalone for layouts;
+    """Dot marking an edited (non-default) control. Standalone for layouts;
     pass overlay_on to pin it to a widget's top-right corner instead."""
 
-    def __init__(self, overlay_on: QWidget | None = None, margin: int = 4, color: str = THEME.channel_red) -> None:
+    def __init__(self, overlay_on: QWidget | None = None, margin: int = 4, color: str = THEME.mark_edited) -> None:
         super().__init__(overlay_on)
         self._margin = margin
         self.setFixedSize(8, 8)
@@ -347,12 +679,29 @@ def header_row(header: QLabel, *buttons: QWidget) -> QHBoxLayout:
     return row
 
 
+def header_actions(header: QLabel, *buttons: QPushButton) -> QHBoxLayout:
+    """header_row for labeled actions (labeled_action, labeled_toggle): a pair shares the row's
+    right half and a lone action takes a quarter, in line with a pair above it."""
+    row = header_row(header)
+    row.setStretch(0, 2 * max(len(buttons), 2) - len(buttons))
+    # Never narrower than the longest label: a _LabeledButton below its size hint drops its text.
+    widest = max(btn.sizeHint().width() for btn in buttons)
+    for btn in buttons:
+        # Ignored: the stretch alone sets the width, so every action in a card lines up.
+        btn.setSizePolicy(QSizePolicy.Policy.Ignored, btn.sizePolicy().verticalPolicy())
+        btn.setMinimumWidth(widest)
+        row.addWidget(btn, 1)
+    return row
+
+
 def section_subheader(text: str) -> QLabel:
-    """Small all-caps label for section grouping in sidebars."""
-    lbl = QLabel(text.upper())
+    """All-caps label for section grouping in sidebars; wraps in a panel too narrow for it.
+    FoldButton draws a folding sub-header in the same size and color."""
+    lbl = QLabel(tr(text).upper())
+    lbl.setWordWrap(True)
     lbl.setStyleSheet(
-        f"font-size: {THEME.font_size_small}px; "
-        f"color: {THEME.text_hint}; "
+        f"font-size: {THEME.font_size_base}px; "
+        f"color: {THEME.text_secondary}; "
         f"font-weight: {THEME.weight_semibold}; "
         f"margin-top: {THEME.space_xl}px;"
     )
@@ -370,7 +719,7 @@ class FieldLabel(QLabel):
 
 def field_label(text: str, width: int | None = None) -> QLabel:
     """Muted semibold label for a combo/entry field."""
-    lbl = FieldLabel(text)
+    lbl = FieldLabel(tr(text))
     lbl.setStyleSheet(field_label_qss())
     if width is not None:
         lbl.setFixedWidth(width)
@@ -401,12 +750,11 @@ def slider_label_qss(color: str) -> str:
     return f"font-size: {THEME.font_size_base}px; color: {color};"
 
 
-def slider_value_qss() -> str:
+def slider_value_qss(color: str = THEME.text_primary) -> str:
     return (
-        f"QDoubleSpinBox {{font-size: {THEME.font_size_base}px; color: {THEME.text_primary}; background: transparent;"
+        f"QDoubleSpinBox {{font-size: {THEME.font_size_base}px; color: {color}; background: transparent;"
         " border: none; border-bottom: 1px solid transparent; padding: 0px;}"
-        f"QDoubleSpinBox:hover {{border-bottom: 1px solid {THEME.border_hover};}}"
-        f"QDoubleSpinBox:focus {{border-bottom: 1px solid {THEME.accent_primary};}}"
+        f"QDoubleSpinBox:focus {{border-bottom: 1px solid {THEME.border_focus};}}"
         f"QDoubleSpinBox:disabled {{color: {THEME.text_muted};}}"
     )
 
@@ -414,3 +762,10 @@ def slider_value_qss() -> str:
 def slider_handle_qss(color: str) -> str:
     """Recolors the handle only; geometry cascades from the app-wide QSlider style."""
     return f"QSlider::handle:horizontal {{background: {color};}}"
+
+
+def is_text_input_focused() -> bool:
+    fw = QApplication.focusWidget()
+    return isinstance(fw, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QKeySequenceEdit)) or (
+        isinstance(fw, QComboBox) and fw.isEditable()
+    )

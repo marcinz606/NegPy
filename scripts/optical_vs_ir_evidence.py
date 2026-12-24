@@ -35,13 +35,13 @@ APP_CONFIG.use_gpu = False
 from negpy.domain.models import WorkspaceConfig  # noqa: E402
 from negpy.features.retouch.logic import (  # noqa: E402
     _IR_WRITE_HI,
-    _is_hair,
     compute_dust_stats,
     detect_luma_score,
     downsample_ir,
     ir_defect_score,
     ir_detect_cutoff,
     ir_ratio_and_gain,
+    split_hairs,
 )
 from negpy.features.retouch.models import RetouchConfig  # noqa: E402
 from negpy.infrastructure.loaders.constants import is_ir_sidecar_path  # noqa: E402
@@ -57,6 +57,10 @@ BUCKETS = ("small", "medium", "large", "hair")
 BANDS = ("thin", "mid", "dense")
 GREEN = np.array([0.22, 1.0, 0.08], np.float32)
 MAGENTA = np.array([1.0, 0.0, 1.0], np.float32)
+
+
+def _is_hair(sub: np.ndarray, area: int) -> bool:
+    return split_hairs(np.ascontiguousarray(sub, dtype=np.uint8))[1] is not None
 
 
 def planes(path: str, target: int, min_pool: bool) -> dict:

@@ -2,6 +2,7 @@ import os
 import tempfile
 
 import cv2
+import negpy_core
 import numpy as np
 import pytest
 import tifffile
@@ -25,10 +26,12 @@ from negpy.features.retouch.logic import (
     apply_ir_attenuation,
     apply_score_repair,
     downsample_ir,
+    ir_attenuation_onset,
     ir_bake_token,
     ir_defect_score,
     ir_detect_cutoff,
     ir_detect_target,
+    ir_gain,
     ir_ratio_and_gain,
     normalize_ir,
     route_wide_defects,
@@ -205,6 +208,25 @@ def test_ir_detect_cutoff_mapping_and_direction():
     assert ir_detect_cutoff(0.1, False) > ir_detect_cutoff(0.9, False)
     assert ir_detect_cutoff(0.35, True) < ir_detect_cutoff(0.35, False)
     assert abs(ir_detect_cutoff(0.35, True) - 0.71) < 1e-6
+
+
+def test_ir_threshold_moves_the_attenuation_onset():
+    assert ir_attenuation_onset(0.0) == pytest.approx(_IR_GAIN_IDENTITY)
+    assert ir_attenuation_onset(0.9) < ir_attenuation_onset(0.1)
+    ratio = np.ones((160, 160), dtype=np.float32)
+    ratio[40:60, 40:60] = 0.9
+    ratio[110:114, 110:114] = 0.2
+    img = np.full((160, 160, 3), 0.5, dtype=np.float32)
+    img[40:60, 40:60] = 0.45
+    img[110:114, 110:114] = 0.1
+    ghost = (slice(40, 60), slice(40, 60))
+    for slider, ghost_touched in ((0.05, True), (0.95, False)):
+        onset = ir_attenuation_onset(slider)
+        gain = ir_gain(ratio, img, (1.5, 1.5, 1.5), onset)
+        score = ir_defect_score(ratio, ir_detect_cutoff(slider, True), onset)
+        assert bool((gain[ghost] > 1.0).any()) is ghost_touched
+        assert bool((score[ghost] < 1.0).any()) is ghost_touched
+        assert float(score[110:114, 110:114].min()) <= _IR_SCORE_FLOOR + 1e-6
 
 
 def test_normalize_ir_flat_plane_is_unity():
@@ -552,6 +574,19 @@ def test_ir_noise_floor_neither_writes_nor_gains():
     score = ir_defect_score(ratio, ir_detect_cutoff(0.66, True))
     assert float((score < _IR_WRITE_HI).mean()) < 0.01
     assert float((gain > 1.05).mean()) < 0.01
+
+
+def test_ir_glare_band_leaves_clean_film_alone():
+    """Issue #1376. A Plustek lights a band at the frame edge far above clean film in IR.
+    The film beside it must not read as a defect strip."""
+    ir = _noisy_ir(0.02) - 0.19
+    ir[:, 280:286] = 1.0
+    ir[:, 290:] = 0.01
+    ratio, gain, _, _ = ir_ratio_and_gain(ir, _flat_visible())
+    score = ir_defect_score(ratio, ir_detect_cutoff(0.05, True))
+    film = np.s_[:, :280]
+    assert float((score[film] < _IR_WRITE_HI).mean()) < 0.01
+    assert float((gain[film] > 1.05).mean()) < 0.01
 
 
 def test_ir_cap_support_survives_a_noisy_plane():
@@ -1030,14 +1065,14 @@ def test_downsample_ir_bounds_large_rgb_work_blocks(monkeypatch):
     plane[100:104, 40:320] = 0.2
     source_bytes = plane.nbytes
     seen = []
-    erode = cv2.erode
+    morphology = logic.negpy_core.morphology_ex
 
-    def tracked(source, kernel):
+    def tracked(source, op, kernel, *args):
         seen.append(source.nbytes)
-        return erode(source, kernel)
+        return morphology(source, op, kernel, *args)
 
     monkeypatch.setattr(logic, "_IR_DOWNSAMPLE_WORK_BYTES", 32 * 1024)
-    monkeypatch.setattr(logic.cv2, "erode", tracked)
+    monkeypatch.setattr(logic.negpy_core, "morphology_ex", tracked)
     result = logic.downsample_ir(plane, 90)
 
     assert result.shape == (60, 90, 3)
@@ -1152,7 +1187,7 @@ def test_ir_attenuation_is_the_upsampled_gain_product():
     img = _noisy_frame(64, 96, seed=4)
     rng = np.random.default_rng(5)
     gain_det = rng.uniform(1.0, 2.0, (16, 24, 3)).astype(np.float32)
-    expected = img * cv2.resize(gain_det, (96, 64), interpolation=cv2.INTER_LINEAR)
+    expected = img * negpy_core.resize_linear(gain_det, (96, 64))
     out = apply_ir_attenuation(img, gain_det)
     assert out.dtype == np.float32
     assert np.array_equal(out, expected.astype(np.float32))

@@ -8,8 +8,8 @@ button, a window control or a keyboard shortcut already runs.
 This is the first stage: the standard macOS window commands, which do nothing in an app
 with no menu bar, and Help. The File and View menus come later.
 
-There is no View menu, and so no Enter Full Screen item. AppKit adds one of its own to any
-menu titled View, and ours only ever appeared under it as the duplicate.
+There is no View menu: Enter Full Screen lives in WindowMenu instead, because AppKit adds its
+own Enter Full Screen item to any menu titled View.
 
 **Key equivalents are only ever ⌘ combinations.** AppKit dispatches a menu key equivalent
 before Qt's shortcut machinery sees the event, so a bare-key equivalent ("?" for Keyboard
@@ -20,6 +20,8 @@ without a key; their QShortcut still works. ``_menu_key`` is the one place that 
 Items dispatch through ``ShortcutManager.action_for``, so a menu item and its shortcut can
 never run different code, and ``sync_shortcuts`` re-reads the bindings after a rebind.
 """
+
+from negpy.kernel.system.i18n import tr
 
 import sys
 from typing import TYPE_CHECKING, Callable, Optional
@@ -64,8 +66,6 @@ class MacMenuBar(QMenuBar):
 
         self.sync_shortcuts()
 
-    # -- construction ---------------------------------------------------------------
-
     def _menu(self, title: str) -> QMenu:
         menu = QMenu(title, self)
         self.addMenu(menu)
@@ -103,34 +103,30 @@ class MacMenuBar(QMenuBar):
     def _build_app(self) -> QMenu:
         """About and Preferences, which macOS moves into the application menu. Their roles are
         the exception to the NoRole rule above."""
-        menu = self._menu("NegPy")
-        self._add(menu, "About NegPy", action_id="show_about", role=QAction.MenuRole.AboutRole)
-        self._add(menu, "Preferences…", action_id="open_preferences", role=QAction.MenuRole.PreferencesRole)
+        menu = self._menu(tr("NegPy"))
+        self._add(menu, tr("About NegPy"), action_id="show_about", role=QAction.MenuRole.AboutRole)
+        self._add(menu, tr("Preferences…"), action_id="open_preferences", role=QAction.MenuRole.PreferencesRole)
         return menu
 
     def _build_help(self) -> QMenu:
-        menu = self._menu("Help")
-        self._add(menu, "Take the Tour", slot=self._window.show_tutorial)
-        self._add(menu, "Keyboard Shortcuts", action_id="show_shortcuts")
-        self._add(menu, "Customize Shortcuts…", slot=self._open_shortcut_editor)
-        self._add(menu, "Analysis Panel Guide", action_id="show_analysis_help")
+        menu = self._menu(tr("Help"))
+        self._add(menu, tr("Take the Tour"), slot=self._window.show_tutorial)
+        self._add(menu, tr("Keyboard Shortcuts…"), action_id="show_shortcuts")
+        self._add(menu, tr("Customize Shortcuts…"), slot=self._open_shortcut_editor)
+        self._add(menu, tr("Analysis Panel Guide…"), action_id="show_analysis_help")
         menu.addSeparator()
         # No registry entry: the item exists only in this bar, and a binding would advertise
         # it in the shortcut editor and the ? overlay on Windows and Linux, where nothing
         # can run it.
-        self._add(menu, "Report an Issue…", slot=self._report_an_issue)
-        self._add(menu, "Check for Updates…", action_id="check_for_updates")
+        self._add(menu, tr("Report an Issue…"), slot=self._report_an_issue)
+        self._add(menu, tr("Check for Updates…"), action_id="check_for_updates")
         return menu
-
-    # -- state ----------------------------------------------------------------------
 
     def sync_shortcuts(self) -> None:
         """Re-read every menu item's key from the live bindings. Called after a rebind, or
         the retired key would keep working from the menu."""
         for action, action_id in self._keyed:
             action.setShortcut(_menu_key(key_for(action_id)))
-
-    # -- slots ----------------------------------------------------------------------
 
     def _open_shortcut_editor(self) -> None:
         self._window.shortcut_manager.open_editor(self._window)

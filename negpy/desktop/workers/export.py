@@ -1,5 +1,9 @@
+from negpy.kernel.system.i18n import tr
+from negpy.kernel.system import timing
+from negpy.kernel.system.logging import get_logger
+from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import List, Optional, Any, Union
 import gc
 import math
@@ -7,6 +11,7 @@ import os
 import tempfile
 import threading
 
+import negpy_core
 import numpy as np
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 from negpy.domain.models import (
@@ -23,22 +28,22 @@ from negpy.features.metadata.resolution import Resolution
 from negpy.features.metadata.writer import embed_metadata, export_embed_plan, preserve_source_metadata
 from negpy.features.metadata.fsdate import sync_export_filesystem_dates
 from negpy.features.metadata.models import MetadataConfig
+from negpy.infrastructure.loaders.helpers import read_exif_from_file
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE, ColorSpaceRegistry
 from negpy.services.rendering.image_processor import ImageProcessor
 from negpy.features.hdr.models import hdr_frame_paths
 from negpy.services.export.print import PrintService
 from negpy.services.export.templating import render_export_filename
 from negpy.services.export.contact_sheet import ContactSheetService
-from negpy.services.export.contact_sheet_layout import (
-    MM_PER_INCH,
-    ContactSheetSettings,
-    SheetFormat,
-    best_dpi,
-    film_geometry,
-    plan_sheets,
-)
+from negpy.services.export.contact_sheet_layout import MM_PER_INCH, ContactSheetSettings, best_dpi, plan_rows, plan_sheets
+from negpy.services.film_edge.geometry import SheetFormat, film_geometry
 from negpy.services.export.contact_sheet_roll import SheetFrame, SheetLook, tile_params, turns_for
 from negpy.services.export.encoders import encode_jpeg
+from negpy.kernel.system.paths import apply_umask_mode, replace_file, safe_unlink
+from negpy.kernel.system.memory import available_system_memory_bytes
+from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
+
+logger = get_logger(__name__)
 
 
 def _protects_metadata(task: "ExportTask") -> bool:
@@ -88,9 +93,8 @@ class ExportTask:
     # The two halves' own edits, for a whole-frame scan that was worked on split.
     # Set means one file holding both frames; `params` is then only a naming/metadata carrier.
     diptych: Optional[tuple[WorkspaceConfig, WorkspaceConfig]] = None
-    # Subfolder of Source's base, overriding the source file's own directory, for a virtual
-    # roll with no single folder of its own. None everywhere else.
-    roll_export_root: Optional[str] = None
+    # The Library roll name `{{ roll }}` falls back to; resolved on the GUI thread, which knows the open roll.
+    library_roll: str = ""
 
 
 @dataclass(frozen=True)
@@ -111,6 +115,8 @@ class ContactSheetJob:
     numbers: tuple[int, ...] = ()
     # Frames that start a new strip.
     breaks: tuple[int, ...] = ()
+    # Each frame's upright print aspect, which lays out the rows when Film Edges is off.
+    aspects: tuple[float, ...] = ()
 
 
 def contact_sheet_paths(out_dir: str, count: int) -> list[str]:
@@ -144,21 +150,15 @@ _EXT = {
 }
 
 
-def resolve_output_dir(source_path: str, settings: ExportPreset, roll_export_root: Optional[str] = None) -> str:
+def resolve_output_dir(source_path: str, settings: ExportPreset) -> str:
     """Destination folder for one source file, per its output-mode rule. Linear Output
     calls this too, so every intent answers the destination question the same way.
-
-    `roll_export_root` replaces the source file's own directory as the Subfolder of
-    Source base. Same as Source and Absolute already name an explicit destination and
-    ignore it; only Subfolder of Source needs a stand-in when the file's directory is
-    not "the roll's folder" (a virtual roll with no single folder of its own).
-    """
+    Subfolder of Source is always under the file's own folder, whatever roll is open."""
     source_dir = os.path.dirname(source_path)
     output_mode = settings.output_mode
     if output_mode == ExportPresetOutputMode.SUBFOLDER_OF_SOURCE:
-        base_dir = source_dir if roll_export_root is None else roll_export_root
         subfolder = settings.output_subfolder or ""
-        return os.path.join(base_dir, subfolder) if subfolder else base_dir
+        return os.path.join(source_dir, subfolder) if subfolder else source_dir
     if output_mode == ExportPresetOutputMode.ABSOLUTE:
         return settings.output_path or source_dir
     return source_dir
@@ -166,23 +166,23 @@ def resolve_output_dir(source_path: str, settings: ExportPreset, roll_export_roo
 
 def resolve_export_dir(task: ExportTask) -> str:
     """Destination folder for a task, per its output-mode rule."""
-    return resolve_output_dir(task.file_info["path"], task.export_settings, task.roll_export_root)
+    return resolve_output_dir(task.file_info["path"], task.export_settings)
 
 
 def _looks_border_crushed(buffer, task: "ExportTask") -> bool:
-    """An uncropped scan whose bright holder border drove normalization renders as a
-    near-black print inside a black frame edge. Judged on the rendered positive:
-    no crop set, black border ring, and an inner region far darker than any
-    plausible print."""
+    """An uncropped scan whose bright holder border drove normalization: on the rendered
+    positive, a black border ring around an inner region far darker than any plausible print."""
     if task.params.geometry.crop_rect is not None:
         return False
     arr = buffer[:: max(1, buffer.shape[0] // 512), :: max(1, buffer.shape[1] // 512)]
-    arr = arr if arr.ndim == 2 else arr[..., :3].mean(axis=2)
+    arr = np.ascontiguousarray(arr, dtype=np.float32)
+    arr = arr if arr.ndim == 2 else negpy_core.mean_channels(np.ascontiguousarray(arr[..., :3]))
     h, w = arr.shape[:2]
     m = max(2, int(0.04 * min(h, w)))
-    ring = np.concatenate([arr[:m].ravel(), arr[-m:].ravel(), arr[:, :m].ravel(), arr[:, -m:].ravel()])
-    inner = arr[h // 4 : 3 * h // 4, w // 4 : 3 * w // 4]
-    return float(np.median(ring)) < 0.02 and float(np.median(inner)) < 0.12
+    if 2 * m >= min(h, w):
+        return False
+    ring, inner = negpy_core.ring_inner_medians(arr, m)
+    return float(ring) < 0.02 and float(inner) < 0.12
 
 
 def _companion_source_paths(task: "ExportTask") -> tuple:
@@ -253,6 +253,7 @@ def resolve_export_naming(task: ExportTask) -> tuple[str, str, str]:
         half=int(task.file_info.get("half") or 0),
         metadata=task.metadata_config,
         composite="DIPTYCH" if task.diptych else (("STACK" if task.file_info.get("hdr_stack") else "HDR") if frames else ""),
+        library_roll=task.library_roll,
     )
     return out_dir, filename, ext
 
@@ -268,6 +269,18 @@ def find_export_conflicts(tasks: List[ExportTask]) -> List[str]:
     return [path for task in tasks if os.path.exists(path := resolve_export_target_path(task))]
 
 
+# Each encode runs on one core; more than a few at once only multiplies the held renders.
+_ENCODE_WORKERS = max(1, min(3, (os.cpu_count() or 1) // 4))
+
+
+def encode_slots(nbytes: int, available: Optional[int]) -> int:
+    """Renders that may wait for or run an encode at once: each holds its buffer and about as much
+    again in encoded bytes, above the RAM reserve. Unknown RAM gives one."""
+    if available is None:
+        return 1
+    return max(1, min(_ENCODE_WORKERS, (available - MIN_RAM_RESERVE_BYTES) // max(1, 2 * nbytes)))
+
+
 class ExportWorker(QObject):
     """
     Background batch export orchestrator.
@@ -281,31 +294,41 @@ class ExportWorker(QObject):
     # Advisory about files that were written; never counted as a failure.
     warning = pyqtSignal(str)
     contact_sheet_written = pyqtSignal(str)  # the folder the sheets went to
+    batch_written = pyqtSignal(str)  # the folder a finished batch wrote to, "" for several or none
 
     def __init__(self) -> None:
         super().__init__()
         self._processor = ImageProcessor()
         self._cancel = threading.Event()
+        self._written: set[str] = set()  # paths this batch wrote
+        self._names_lock = threading.Lock()  # finishers pick output names one at a time
 
     @pyqtSlot()
     def cancel(self) -> None:
         """Requests the running batch stop after the current file (keeps partial output)."""
         self._cancel.set()
 
+    def arm(self) -> None:
+        """Clears a Stop left from an earlier run. Called on the GUI thread before dispatch,
+        so a Stop pressed before the queued run starts is kept."""
+        self._cancel.clear()
+
     @pyqtSlot(list)
     def run_batch(self, tasks: List[ExportTask]) -> None:
-        """Processes an ordered list of export tasks, pipelined: the prefetcher
-        prepares the next source and the finisher encodes+writes the previous
-        render while the current one renders. One finish in flight, so at most
-        two full-res buffers are held."""
-        self._cancel.clear()
+        """Export the tasks pipelined: the next source prepares and earlier renders encode while
+        the current one renders. `encode_slots` bounds the renders held for encoding. A failed file
+        never stops the batch, and every exit emits `finished` or `cancelled` to free the lane."""
+        self._written = set()
         total = len(tasks)
-        finisher = ThreadPoolExecutor(max_workers=1)
+        finisher = ThreadPoolExecutor(max_workers=_ENCODE_WORKERS)
         prefetcher = ThreadPoolExecutor(max_workers=1)
-        pending: Optional[Future] = None
+        pending: deque[Future] = deque()
 
         def _drain(fut: Future) -> None:
-            err = fut.result()
+            try:
+                err = fut.result()
+            except Exception as e:
+                err = str(e)
             if err:
                 self.error.emit(err)
 
@@ -317,77 +340,91 @@ class ExportWorker(QObject):
                 full_name = task.file_info["name"]
                 name = os.path.splitext(full_name)[0]
                 self.progress.emit(i + 1, total, name)
+                try:
+                    # The session caches EXIF only for frames opened this session.
+                    if task.source_exif is None and task.metadata_config is not None:
+                        task = replace(task, source_exif=read_exif_from_file(task.file_info["path"]))
 
-                nxt = tasks[i + 1] if i + 1 < len(tasks) else None
-                prefetch_next = nxt is not None and nxt.diptych is None
-                # Not on the first task: its own prepare would queue behind this on the gate.
-                if prefetch_next and i > 0:
-                    self._submit_prefetch(prefetcher, nxt)
+                    nxt = tasks[i + 1] if i + 1 < len(tasks) else None
+                    prefetch_next = nxt is not None and nxt.diptych is None
+                    # Not on the first task: its own prepare would queue behind this on the gate.
+                    if prefetch_next and i > 0:
+                        self._submit_prefetch(prefetcher, nxt)
 
-                # TIFF/PNG take the metadata at the first encode; the post-hoc
-                # rewrite re-compresses the full-res file.
-                embed_plan = None
-                if task.metadata_config is not None and task.export_settings.export_fmt in (ExportFormat.TIFF, ExportFormat.PNG):
-                    embed_plan = export_embed_plan(
-                        task.metadata_config,
-                        task.source_exif,
-                        task.file_info["path"],
-                        resolution=_export_resolution(task),
-                    )
-
-                if task.export_settings.overwrite:
-                    out_dir0, filename0, ext0 = resolve_export_naming(task)
-                    if _export_target_is_a_source(os.path.join(out_dir0, f"{filename0}.{ext0}"), task):
-                        self.error.emit(
-                            f"Export skipped for {task.file_info['name']}: it would overwrite the source file. "
-                            "Change the filename pattern or destination."
+                    # TIFF/PNG take the metadata at the first encode; the post-hoc
+                    # rewrite re-compresses the full-res file.
+                    embed_plan = None
+                    if task.metadata_config is not None and task.export_settings.export_fmt in (ExportFormat.TIFF, ExportFormat.PNG):
+                        embed_plan = export_embed_plan(
+                            task.metadata_config,
+                            task.source_exif,
+                            task.file_info["path"],
+                            resolution=_export_resolution(task),
                         )
+
+                    if task.export_settings.overwrite:
+                        out_dir0, filename0, ext0 = resolve_export_naming(task)
+                        if _export_target_is_a_source(os.path.join(out_dir0, f"{filename0}.{ext0}"), task):
+                            self.error.emit(
+                                tr(
+                                    "Export skipped for {value}: it would overwrite the source file. Change the filename pattern or destination.",
+                                    value=task.file_info["name"],
+                                )
+                            )
+                            continue
+
+                    buffer, status = self._processor.render_export(
+                        task.file_info["path"],
+                        task.params,
+                        task.export_settings,
+                        task.file_info["hash"],
+                        prefer_gpu=task.gpu_enabled,
+                        bounds_override=task.bounds_override,
+                        half=int(task.file_info.get("half") or 0),
+                        split_x=float(task.file_info.get("split_x") or 0.5),
+                        crop_rect=tuple(task.file_info["crop_rect"]) if task.file_info.get("crop_rect") else None,
+                        gutter_thickness=float(task.file_info.get("gutter_thickness") or 0.0),
+                        split_axis=str(task.file_info.get("split_axis") or "x"),
+                        diptych=task.diptych,
+                    )
+                    if prefetch_next and i == 0:
+                        self._submit_prefetch(prefetcher, nxt)
+
+                    if buffer is not None and _looks_border_crushed(buffer, task):
+                        border_crushed += 1
+
+                    if buffer is None:
+                        # render_export returns (None, error) on failure. Surface it rather
+                        # than skipping the file silently.
+                        self.error.emit(status)
                         continue
 
-                buffer, status = self._processor.render_export(
-                    task.file_info["path"],
-                    task.params,
-                    task.export_settings,
-                    task.file_info["hash"],
-                    prefer_gpu=task.gpu_enabled,
-                    bounds_override=task.bounds_override,
-                    half=int(task.file_info.get("half") or 0),
-                    split_x=float(task.file_info.get("split_x") or 0.5),
-                    crop_rect=tuple(task.file_info["crop_rect"]) if task.file_info.get("crop_rect") else None,
-                    gutter_thickness=float(task.file_info.get("gutter_thickness") or 0.0),
-                    split_axis=str(task.file_info.get("split_axis") or "x"),
-                    diptych=task.diptych,
-                )
-                if prefetch_next and i == 0:
-                    self._submit_prefetch(prefetcher, nxt)
+                    while pending and len(pending) >= encode_slots(buffer.nbytes, available_system_memory_bytes()):
+                        _drain(pending.popleft())
+                    pending.append(finisher.submit(self._finish_task, task, buffer, status, embed_plan))
+                except Exception as e:
+                    self.error.emit(tr("Export failed for {full_name}: {e}", full_name=full_name, e=e))
 
-                if buffer is not None and _looks_border_crushed(buffer, task):
-                    border_crushed += 1
-
-                if buffer is None:
-                    # render_export returns (None, error) on failure. Surface it rather
-                    # than skipping the file silently.
-                    self.error.emit(status)
-                    continue
-
-                if pending is not None:
-                    _drain(pending)
-                pending = finisher.submit(self._finish_task, task, buffer, status, embed_plan)
-
-            if pending is not None:
-                _drain(pending)
-                pending = None
+            while pending:
+                _drain(pending.popleft())
             if border_crushed:
                 self.warning.emit(
-                    f"{border_crushed} of {len(tasks)} exports rendered almost black with no crop set: "
-                    "the bright scan border drives automatic levels. Crop or Auto Crop, then re-export."
+                    tr(
+                        "{count} of {total} exports rendered almost black with no crop set: "
+                        "the bright scan border drives automatic levels. Crop or Auto Crop, then re-export.",
+                        count=border_crushed,
+                        total=len(tasks),
+                    )
                 )
             if self._cancel.is_set():
                 self.cancelled.emit()
             else:
+                folders = {os.path.dirname(path) for path in self._written}
+                self.batch_written.emit(folders.pop() if len(folders) == 1 else "")
                 self.finished.emit()
         except Exception as e:
             self.error.emit(str(e))
+            self.finished.emit()
         finally:
             prefetcher.shutdown(wait=True)
             finisher.shutdown(wait=True)
@@ -410,6 +447,12 @@ class ExportWorker(QObject):
     def _finish_task(self, task: ExportTask, buffer: np.ndarray, color_space: str, embed_plan: Optional[tuple]) -> Optional[str]:
         """Encode + metadata + atomic write for one rendered frame, on the finisher
         thread. Returns an error message, or None on success."""
+        with timing.collect() as times:
+            error = self._encode_and_write(task, buffer, color_space, embed_plan)
+        logger.info("export-timing encode %s | %s", timing.summary(times), task.file_info["name"])
+        return error
+
+    def _encode_and_write(self, task: ExportTask, buffer: np.ndarray, color_space: str, embed_plan: Optional[tuple]) -> Optional[str]:
         resolution = _export_resolution(task)
         bits, status = self._processor.encode_export(
             buffer,
@@ -419,6 +462,7 @@ class ExportWorker(QObject):
             embed_plan=embed_plan,
             resolution=resolution,
         )
+        timing.lap("encode")
         if not bits:
             return status
 
@@ -432,32 +476,41 @@ class ExportWorker(QObject):
                 )
             else:
                 bits = embed_metadata(bits, task.metadata_config, task.source_exif, resolution=resolution)
+        timing.lap("metadata")
 
         out_dir, filename, ext = resolve_export_naming(task)
-        os.makedirs(out_dir, exist_ok=True)
         path = os.path.join(out_dir, f"{filename}.{ext}")
+        # A slash in the filename pattern names a subfolder.
+        folder = os.path.dirname(path)
+        os.makedirs(folder, exist_ok=True)
 
-        if not task.export_settings.overwrite:
-            counter = 2
-            while os.path.exists(path):
+        # Overwrite replaces files from before the batch, never another frame of it.
+        counter = 2
+        with self._names_lock:
+            while path in self._written or (not task.export_settings.overwrite and os.path.exists(path)):
                 path = os.path.join(out_dir, f"{filename}_{counter}.{ext}")
                 counter += 1
+            self._written.add(path)
 
         if _export_target_is_a_source(path, task):
-            return f"Export skipped for {task.file_info['name']}: it would overwrite the source file. Change the filename pattern or destination."
+            return tr(
+                "Export skipped for {value}: it would overwrite the source file. Change the filename pattern or destination.",
+                value=task.file_info["name"],
+            )
 
         tmp_path = None
         try:
-            with tempfile.NamedTemporaryFile(dir=out_dir, delete=False, suffix=".part") as tmp:
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False, suffix=".part") as tmp:
                 tmp_path = tmp.name
                 tmp.write(bits)
-            os.replace(tmp_path, path)
+            apply_umask_mode(tmp_path)
+            replace_file(tmp_path, path)
             # The write above stamps the filesystem dates with the export time; the EXIF
             # dates are already right. Tools that sort by file date read the former.
             sync_export_filesystem_dates(path, task.file_info["path"])
+            timing.lap("write")
         except Exception as write_err:
-            if tmp_path is not None and os.path.exists(tmp_path):
-                os.unlink(tmp_path)
+            safe_unlink(tmp_path)
             return str(write_err)
         return None
 
@@ -467,7 +520,6 @@ class ExportWorker(QObject):
         run_batch: linear output bypasses the render pipeline and the export settings."""
         from negpy.services.export.linear_output import export_linear_output
 
-        self._cancel.clear()
         total = len(tasks)
         try:
             for i, task in enumerate(tasks):
@@ -479,11 +531,12 @@ class ExportWorker(QObject):
                 try:
                     export_linear_output(task.file_info["path"], task.out_path, **task.options)
                 except Exception as e:
-                    self.error.emit(f"Linear Output failed for {name}: {e}")
+                    self.error.emit(tr("Linear Output failed for {name}: {e}", name=name, e=e))
 
             self.finished.emit()
         except Exception as e:
             self.error.emit(str(e))
+            self.finished.emit()
         finally:
             gc.collect()
 
@@ -493,20 +546,28 @@ class ExportWorker(QObject):
 
         Every exit emits `finished` or `cancelled`: that releases the batch lane.
         """
-        self._cancel.clear()
         parts: list[str] = []
         try:
             geometry = film_geometry(job.format, job.frame_size)
             settings = job.settings
-            plan = plan_sheets(settings.paper_width, settings.paper_height, geometry, len(job.frames), settings.roll_label, job.breaks)
+            if settings.film_edges:
+                plan = plan_sheets(settings.paper_width, settings.paper_height, geometry, len(job.frames), settings.roll_label, job.breaks)
+            else:
+                aspects = job.aspects or tuple(geometry.window_aspect for _ in job.frames)
+                plan = plan_rows(settings.paper_width, settings.paper_height, geometry, aspects, settings.roll_label, job.breaks)
             if not plan.pages:
-                self.error.emit(f"Contact sheet: {plan.reason}")
+                self.error.emit(tr("Contact sheet: {reason}", reason=plan.reason))
                 self.finished.emit()
                 return
             dpi = best_dpi(settings.paper_width, settings.paper_height, settings.dpi)
             px_per_mm = dpi / MM_PER_INCH
-            window_long_px = int(math.ceil(max(geometry.frame_along, geometry.frame_across) * px_per_mm))
-            target_long_px = int(window_long_px * 1.5)
+            if settings.film_edges:
+                window_long_px = int(math.ceil(max(geometry.frame_along, geometry.frame_across) * px_per_mm))
+                target_long_px = int(window_long_px * 1.5)
+            else:
+                # A row frame takes the tile's own aspect, so the tile need only cover its longest side.
+                longest = max(max(f.width, f.height) for page in plan.pages for row in page.rows for f in row.frames)
+                target_long_px = int(math.ceil(longest * px_per_mm))
             paths = contact_sheet_paths(job.out_dir, len(plan.pages))
             os.makedirs(job.out_dir, exist_ok=True)
             icc = _srgb_icc_bytes()
@@ -516,7 +577,7 @@ class ExportWorker(QObject):
             for page_index, page in enumerate(plan.pages):
                 tiles: list[Optional[np.ndarray]] = [None] * len(job.frames)
                 turns = [0] * len(job.frames)
-                indices = [i for strip in page.strips for i in range(strip.first, strip.first + strip.count)]
+                indices = page.slots()
                 for n, index in enumerate(indices):
                     if self._cancel.is_set():
                         self.cancelled.emit()
@@ -543,7 +604,7 @@ class ExportWorker(QObject):
                     )
                     if tile is None:
                         # The frame prints blank so the numbering stays in step.
-                        self.error.emit(f"{frame.name}: could not be rendered for the contact sheet")
+                        self.error.emit(tr("{name}: could not be rendered for the contact sheet", name=frame.name))
                         continue
                     turns[index] = turns_for(frame, geometry, tile.shape[:2])
                     tiles[index] = tile
@@ -572,7 +633,8 @@ class ExportWorker(QObject):
                 del sheet
 
             for part, path in zip(parts, paths):
-                os.replace(part, path)
+                apply_umask_mode(part)
+                replace_file(part, path)
             parts.clear()
             self.contact_sheet_written.emit(job.out_dir)
             self.finished.emit()
@@ -581,9 +643,6 @@ class ExportWorker(QObject):
             self.finished.emit()
         finally:
             for part in parts:
-                try:
-                    os.unlink(part)
-                except OSError:
-                    pass
+                safe_unlink(part)
             # Release GPU resources once per batch, not per tile (avoids pool rebuild each frame).
             self._processor.cleanup()

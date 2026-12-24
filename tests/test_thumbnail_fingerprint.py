@@ -33,6 +33,14 @@ class TestThumbnailFingerprint:
         reloaded = WorkspaceConfig.from_flat_dict(config.to_dict())
         assert _fp(reloaded) == _fp(config)
 
+    def test_the_print_size_counts_only_while_a_carrier_is_drawn(self) -> None:
+        config = WorkspaceConfig()
+        larger = replace(config, export=replace(config.export, export_print_size=40.0))
+        assert _fp(larger) == _fp(config)
+        carrier = replace(config, finish=replace(config.finish, carrier_width=1.0))
+        carrier_larger = replace(carrier, export=replace(carrier.export, export_print_size=40.0))
+        assert _fp(carrier_larger) != _fp(carrier)
+
     def test_a_pixel_setting_changes_it(self) -> None:
         config = WorkspaceConfig()
         edited = replace(config, exposure=replace(config.exposure, density=config.exposure.density + 0.1))
@@ -49,11 +57,17 @@ class TestThumbnailFingerprint:
         )
         assert _fp(edited) == _fp(config)
 
+    def test_a_frozen_meter_rect_leaves_it_current(self) -> None:
+        """The rect is derived from the source and the geometry; what it changes reaches the stored bounds."""
+        config = WorkspaceConfig()
+        frozen = replace(config, process=replace(config.process, meter_rect=(0.2, 0.2, 0.8, 0.8), meter_key="k|1.50"))
+        assert _fp(frozen) == _fp(config)
+
     def test_unhashed_fields_exist(self) -> None:
         config = WorkspaceConfig()
         for section, names in tf._UNHASHED_FIELDS.items():
             assert names <= set(getattr(config, section).__dataclass_fields__), section
-        for section in tf._NON_PIXEL_SECTIONS | tf._BELOW_THUMBNAIL_SECTIONS:
+        for section in tf.NON_PIXEL_SECTIONS | tf._BELOW_THUMBNAIL_SECTIONS:
             assert hasattr(config, section), section
 
     def test_export_only_and_below_thumbnail_settings_do_not_change_it(self) -> None:
@@ -192,7 +206,7 @@ def _current_defaults() -> dict[str, dict[str, str]]:
     return {
         f.name: dict(tf._section_defaults(type(getattr(config, f.name))))
         for f in fields(config)
-        if f.name not in tf._NON_PIXEL_SECTIONS and f.name not in tf._BELOW_THUMBNAIL_SECTIONS
+        if f.name not in tf.NON_PIXEL_SECTIONS and f.name not in tf._BELOW_THUMBNAIL_SECTIONS
     }
 
 

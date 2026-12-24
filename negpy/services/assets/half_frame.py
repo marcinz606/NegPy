@@ -4,8 +4,9 @@ Its hash is the file hash plus ``#<half>``, so hash-keyed stores are per frame; 
 """
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence
 
+import negpy_core
 import numpy as np
 
 from negpy.kernel.system.logging import get_logger
@@ -166,9 +167,44 @@ def slice_half(
     ``crop_rect`` is normalized x1,y1,x2,y2 (None = full frame); ``split_x`` and ``gutter_thickness`` are
     fractions of the cropped extent along ``split_axis`` ("x" cuts left/right, "y" top/bottom).
     """
-    h, w = buf.shape[:2]
-    y1, y2, x1, x2 = _slice_half_bounds(h, w, half, split_x, crop_rect, gutter_thickness, split_axis)
+    y1, y2, x1, x2 = slice_half_window(buf.shape[:2], half, split_x, crop_rect, gutter_thickness, split_axis)
     return buf[y1:y2, x1:x2]
+
+
+def slice_half_window(
+    shape: tuple[int, int],
+    half: int,
+    split_x: float,
+    crop_rect: Optional[tuple[float, float, float, float]] = None,
+    gutter_thickness: float = 0.0,
+    split_axis: str = "x",
+) -> tuple[int, int, int, int]:
+    """The (top, bottom, left, right) that ``slice_half`` cuts out of a buffer of ``shape``."""
+    return _slice_half_bounds(shape[0], shape[1], half, split_x, crop_rect, gutter_thickness, split_axis)
+
+
+def asset_slice(file_info: Dict[str, Any]) -> Optional[tuple]:
+    """``slice_half``'s (half, split_x, crop_rect, gutter_thickness, split_axis) for the asset,
+    or None for a whole-frame asset without a crop rect."""
+    half = int(file_info.get("half") or 0)
+    if not half and not file_info.get("crop_rect"):
+        return None
+    raw_rect = file_info.get("crop_rect")
+    crop_rect = tuple(float(v) for v in raw_rect) if isinstance(raw_rect, (tuple, list)) else None
+    return (
+        half,
+        float(file_info.get("split_x") or 0.5),
+        crop_rect,
+        float(file_info.get("gutter_thickness") or 0.0),
+        str(file_info.get("split_axis") or "x"),
+    )
+
+
+def slice_chain(buf: np.ndarray, slices: Sequence[tuple]) -> np.ndarray:
+    """*buf* cut by each ``slice_half`` argument tuple in turn."""
+    for half, split_x, crop_rect, gutter_thickness, split_axis in slices:
+        buf = slice_half(buf, half, split_x, crop_rect=crop_rect, gutter_thickness=gutter_thickness, split_axis=split_axis)
+    return buf
 
 
 def slice_for_asset(buf: np.ndarray, file_info: Dict[str, Any]) -> np.ndarray:
@@ -176,19 +212,8 @@ def slice_for_asset(buf: np.ndarray, file_info: Dict[str, Any]) -> np.ndarray:
 
     A whole-frame asset with a ``crop_rect`` is a diptych: cropped to the rect, still whole, split later per half.
     """
-    half = int(file_info.get("half") or 0)
-    if not half and not file_info.get("crop_rect"):
-        return buf
-    raw_rect = file_info.get("crop_rect")
-    crop_rect = tuple(float(v) for v in raw_rect) if isinstance(raw_rect, (tuple, list)) else None
-    return slice_half(
-        buf,
-        half,
-        float(file_info.get("split_x") or 0.5),
-        crop_rect=crop_rect,
-        gutter_thickness=float(file_info.get("gutter_thickness") or 0.0),
-        split_axis=str(file_info.get("split_axis") or "x"),
-    )
+    args = asset_slice(file_info)
+    return buf if args is None else slice_chain(buf, (args,))
 
 
 @dataclass(frozen=True)
@@ -248,18 +273,9 @@ def remap_point(x: float, y: float, half: int, old_geom: HalfGeometry, new_geom:
 
 
 def remap_workspace_config(config: "WorkspaceConfig", half: int, old_geom: HalfGeometry, new_geom: HalfGeometry) -> "WorkspaceConfig":
-    """Re-anchor every position-based manual edit in a half's saved config, so a
-    heal stroke, dust spot, scratch line or dodge/burn mask stays on the same
-    physical film location after that half's crop/split changes.
-
-    ``geometry.crop_rect`` is cleared instead: unlike these, it lives in
-    transformed-image space (after rotation/flip/keystone/distortion), not raw
-    space, so the same point-remap does not apply to it, and a rect drawn
-    against the old half's frame boundary has no correct position in the new
-    one. Clearing (not remapping) leaves an auto-detected crop armed to
-    re-detect against the new boundary, and drops a manual one back to none —
-    either beats silently keeping a crop that no longer lines up with the frame.
-    """
+    """Re-anchor every position-based manual edit in a half's saved config (heal, dust, scratch, dodge/burn) to the same
+    film location after the half's crop/split changes. ``geometry.crop_rect`` and ``process.analysis_rect`` live in
+    transformed-image space and have no place on the new boundary, so they are cleared: an auto crop re-detects, a manual one drops."""
     if old_geom == new_geom:
         return config
 
@@ -279,6 +295,8 @@ def remap_workspace_config(config: "WorkspaceConfig", half: int, old_geom: HalfG
     heal_strokes = [stroke(*s) for s in retouch.manual_heal_strokes]
     dust_spots = [(*pt((x, y)), size) for (x, y, size) in retouch.manual_dust_spots]
     scratch_lines = [(*pt((x0, y0)), *pt((x1, y1)), width) for (x0, y0, x1, y1, width) in retouch.scratch_lines]
+    clone_strokes = [(*stroke(*c[:4]), *c[4:]) for c in retouch.clone_strokes]
+    exclusions = [([pt(p) for p in points], size, *rest) for points, size, *rest in retouch.dust_exclusion_strokes]
     masks = tuple(replace(m, vertices=tuple(tuple(pt(v)) for v in m.vertices)) for m in config.local.masks)
 
     geometry = config.geometry
@@ -289,9 +307,12 @@ def remap_workspace_config(config: "WorkspaceConfig", half: int, old_geom: HalfG
             manual_heal_strokes=heal_strokes,
             manual_dust_spots=dust_spots,
             scratch_lines=scratch_lines,
+            clone_strokes=clone_strokes,
+            dust_exclusion_strokes=exclusions,
         ),
         local=replace(config.local, masks=masks),
         geometry=replace(geometry, crop_rect=None) if geometry.crop_rect is not None else geometry,
+        process=replace(config.process, analysis_rect=None, meter_rect=None, meter_key=""),
     )
 
 
@@ -354,6 +375,9 @@ def diptych_configs(repo: Any, file_hash: Optional[str]) -> Optional[tuple[Any, 
 
 def _luma(buf: np.ndarray) -> np.ndarray:
     a = np.asarray(buf)
+    if a.ndim == 3 and a.shape[2] == 3 and a.dtype in (np.uint8, np.uint16, np.float32):
+        # Integer channel sums are exact in float32, so the float32 mean matches NumPy's.
+        return negpy_core.mean_channels(np.ascontiguousarray(a, dtype=np.float32))
     if a.ndim == 3:
         a = a.mean(axis=2)
     return a.astype(np.float32, copy=False)
@@ -394,8 +418,8 @@ def _gutter_scan(a: np.ndarray) -> tuple[float, float, float]:
     peak_val = float(a.max())
     if peak_val <= 0:
         return 0.5, 0.0, 0.0
-    sub = a[:: max(1, h // 512)] / peak_val
-    col = sub.mean(axis=0)
+    step = max(1, h // 512)
+    col = negpy_core.column_means(np.ascontiguousarray(a, dtype=np.float32), step, peak_val)
     k = max(3, w // 150)
     sm = np.convolve(col, np.ones(k, np.float32) / k, mode="same")
     win = max(9, (w // 8) | 1)
@@ -426,7 +450,7 @@ def _gutter_scan(a: np.ndarray) -> tuple[float, float, float]:
     if min(abs(d1), abs(d2)) < 0.04 or d1 * d2 <= 0:
         return 0.5, 0.0, 0.0
     # Unexposed film is uniform top to bottom; a bright/dark in-scene feature isn't.
-    if float(sub[:, center].std()) > 0.10:
+    if float((a[::step, center] / peak_val).std()) > 0.10:
         return 0.5, 0.0, 0.0
     thickness = min(_MAX_GUTTER_THICKNESS, max(0.0, (right_edge - left_edge) / w))
     return float(center_f / w), float(thickness), min(abs(d1), abs(d2))

@@ -1,16 +1,9 @@
 import numpy as np
 import pytest
 from negpy.services.export.contact_sheet import ContactSheetService, label_caps, palette_for
-from negpy.services.export.contact_sheet_edge import EdgeFamily, EdgeStyle
-from negpy.services.export.contact_sheet_layout import (
-    DEFAULT_PAPER,
-    PERF_ACROSS,
-    PERF_FROM_EDGE,
-    SheetFormat,
-    film_geometry,
-    perforation_centers,
-    plan_sheets,
-)
+from negpy.services.film_edge.edge import EdgeStyle
+from negpy.services.export.contact_sheet_layout import DEFAULT_PAPER, plan_rows, plan_sheets
+from negpy.services.film_edge.geometry import PERF_ACROSS, PERF_FROM_EDGE, SheetFormat, film_geometry, perforation_centers
 from negpy.services.export.contact_sheet_roll import SheetLook
 
 DPI = 150
@@ -22,7 +15,7 @@ def _render(n=6, tiles=None, turns=None, look=None, geometry=FULL, label=False, 
     plan = plan_sheets(DEFAULT_PAPER.width, DEFAULT_PAPER.height, geometry, n, label=label)
     tiles = tiles if tiles is not None else [np.full((200, 300, 3), 128, np.uint8)] * n
     turns = turns if turns is not None else [0] * n
-    look = look or SheetLook("bw", 0, EdgeStyle(EdgeFamily.KODAK, "KODAK TRI-X 400", False))
+    look = look or SheetLook("bw", 0, EdgeStyle("kodak", "KODAK", "TRI-X 400", dx=False))
     return plan, ContactSheetService.render_sheet(plan, 0, tiles, turns, S, look, draft=draft)
 
 
@@ -41,6 +34,17 @@ def test_paper_prints_the_no_film_tone(palette):
     look = SheetLook(palette, 0, EdgeStyle())
     _plan, sheet = _render(look=look)
     assert tuple(sheet[3, 3]) == palette_for(look).no_film
+
+
+@pytest.mark.parametrize("palette", ["bw", "color", "slide"])
+def test_white_paper_prints_white_with_a_dark_label(palette):
+    look = SheetLook(palette, 0, EdgeStyle(), white_paper=True)
+    pal = palette_for(look)
+    assert pal.no_film == (255, 255, 255)
+    assert pal.label == (0, 0, 0)
+    assert pal.rebate == palette_for(SheetLook(palette, 0, EdgeStyle())).rebate
+    _plan, sheet = _render(look=look)
+    assert tuple(sheet[3, 3]) == (255, 255, 255)
 
 
 def test_rebate_prints_just_above_the_paper_black():
@@ -104,7 +108,7 @@ def test_edge_print_prints_light_in_its_band():
 
 
 def test_dx_codes_print_in_the_bottom_band():
-    look = SheetLook("color", 0, EdgeStyle(EdgeFamily.KODAK, "KODAK PORTRA 400", True))
+    look = SheetLook("color", 0, EdgeStyle("kodak", "KODAK", "PORTRA 400", dx=True))
     plan, sheet = _render(look=look)
     strip = plan.pages[0].strips[0]
     x0 = _px(strip.x + FULL.frame_center(0) + 3)
@@ -114,7 +118,7 @@ def test_dx_codes_print_in_the_bottom_band():
 
 
 def test_label_prints_above_the_strips_in_the_edge_ink():
-    look = SheetLook("color", 0, EdgeStyle(EdgeFamily.KODAK, "KODAK GOLD 200", True), "ROLL 12 · Gold 200 · 2026-08-11")
+    look = SheetLook("color", 0, EdgeStyle("kodak", "KODAK", "GOLD 200", dx=True), "ROLL 12 · Gold 200 · 2026-08-11")
     plan, sheet = _render(look=look, label=True)
     _x, block_y, _w, _h = plan.pages[0].block
     band = sheet[_px(block_y - 8) : _px(block_y - 2), :].reshape(-1, 3)
@@ -127,7 +131,7 @@ def test_label_is_set_in_edge_print_capitals():
 
 
 def test_plain_film_leaves_the_edge_bands_empty():
-    look = SheetLook("bw", 0, EdgeStyle(EdgeFamily.KODAK, "KODAK TRI-X 400", False, printed=False))
+    look = SheetLook("bw", 0, EdgeStyle("kodak", "KODAK", "TRI-X 400", dx=False, printed=False))
     plan, sheet = _render(look=look)
     strip = plan.pages[0].strips[0]
     for top in (strip.y, strip.y + FULL.width - 2.0):
@@ -149,3 +153,42 @@ def test_120_has_no_perforations():
     # Where a 135 hole row would start; 120's rebate is 2.5 mm deep and has no stock text here.
     rebate = sheet[_px(strip.y + 2.2), _px(strip.x + 2) : _px(strip.x + strip.length - 2)]
     assert (rebate == 5).all()
+
+
+def test_white_paper_keeps_the_film_black():
+    with_base = palette_for(SheetLook("bw", 0, EdgeStyle(), white_paper=True))
+    assert with_base.rebate == palette_for(SheetLook("bw", 0, EdgeStyle())).rebate
+
+
+def _render_rows(tiles, aspects, look=None):
+    plan = plan_rows(DEFAULT_PAPER.width, DEFAULT_PAPER.height, FULL, aspects, label=False)
+    look = look or SheetLook("bw", 0, EdgeStyle("kodak", "KODAK", "TRI-X 400", dx=False))
+    return plan, ContactSheetService.render_sheet(plan, 0, tiles, [3] * len(tiles), S, look)
+
+
+def test_film_edges_off_prints_upright_frames_on_a_black_band():
+    portrait = np.zeros((300, 200, 3), np.uint8)
+    portrait[:150] = (255, 0, 0)
+    portrait[150:] = (0, 0, 255)
+    landscape = np.full((200, 300, 3), 128, np.uint8)
+    plan, sheet = _render_rows([landscape, portrait], [1.5, 2 / 3], SheetLook("bw", 0, EdgeStyle(), white_paper=True))
+    row = plan.pages[0].rows[0]
+    wide, tall = row.frames
+    # Upright: the turn that lays a vertical shot on the film is not applied.
+    assert tuple(sheet[_px(tall.y + 2), _px(tall.x + tall.width / 2)]) == (255, 0, 0)
+    assert tuple(sheet[_px(tall.y + tall.height - 2), _px(tall.x + tall.width / 2)]) == (0, 0, 255)
+    assert tuple(sheet[_px(wide.y + wide.height / 2), _px(wide.x + wide.width / 2)]) == (128, 128, 128)
+    # The band between the frames and around them is the paper's black; past it the paper is white.
+    gap_x = (wide.x + wide.width + tall.x) / 2
+    assert tuple(sheet[_px(wide.y + wide.height / 2), _px(gap_x)]) == (0, 0, 0)
+    assert tuple(sheet[_px(row.y + 0.3), _px(wide.x + 5)]) == (0, 0, 0)
+    assert tuple(sheet[_px(row.y - 1), _px(wide.x + 5)]) == (255, 255, 255)
+
+
+def test_film_edges_off_prints_no_edge_markings():
+    tiles = [np.full((200, 300, 3), 128, np.uint8)] * 6
+    plan, sheet = _render_rows(tiles, [1.5] * 6)
+    row = plan.pages[0].rows[0]
+    # No perforations and no edge print: the band above and below the frames is one flat black.
+    for y in (row.y + 0.2, row.y + row.height - 0.2):
+        assert sheet[_px(y), _px(row.x + 1) : _px(row.x + row.width - 1)].max() == 0

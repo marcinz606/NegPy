@@ -18,6 +18,22 @@ class RenderIntent(StrEnum):
     FLAT = "flat"
 
 
+class BwFilter(StrEnum):
+    """A contrast filter on the camera lens, for a B&W print from a color negative (Wratten numbers)."""
+
+    NONE = "none"
+    YELLOW_8 = "yellow_8"
+    DEEP_YELLOW_15 = "deep_yellow_15"
+    ORANGE_21 = "orange_21"
+    RED_25 = "red_25"
+    YELLOW_GREEN_11 = "yellow_green_11"
+    GREEN_58 = "green_58"
+
+    @classmethod
+    def _missing_(cls, value: object) -> "BwFilter":
+        return cls.NONE
+
+
 @dataclass(frozen=True)
 class ExposureConfig:
     """
@@ -44,11 +60,14 @@ class ExposureConfig:
     # Ranges are asymmetric: density is log10, so an equal ΔD reads smaller near d_max.
     shadow_density: float = 0.0
     highlight_density: float = 0.0
-    # Unsharp mask gamma: positive sandwiches a blurred positive and reduces contrast,
-    # negative a blurred negative and increases it. [-0.5, 0.5]; 0 = no mask.
-    contrast_mask: float = 0.0
-    # The mask's spacer: the scale above which tones are masked. [2.0, 6.0] %.
-    mask_spacer: float = 4.0
+    # A shadow lift fades to nothing at paper black, so the black point barely moves.
+    hold_black: bool = False
+    # Tone mask: lifts large dark areas and holds back large bright ones, more the farther they sit
+    # from mid-gray (contrast_mask_coeffs). [0, 1]; 0 = off.
+    contrast_mask_strength: float = 0.0
+    # A diffuser under the enlarger lens: the paper sees the light mixed with a blurred copy,
+    # so shadows bleed into highlights. [0, 1]; 0 = off; fixed spread (DIFFUSION_PSF).
+    diffusion: float = 0.0
     # Split grade: zone contrast in ISO-R points (negative = harder), global
     # value + per-layer trims like Grade.
     shadow_grade: float = 0.0
@@ -60,9 +79,7 @@ class ExposureConfig:
     highlight_grade_trim_green: float = 0.0
     highlight_grade_trim_blue: float = 0.0
     toe: float = 0.0
-    toe_width: float = 2.5
     shoulder: float = 0.0
-    shoulder_width: float = 2.5
     # Per-layer knee trims on top of the global toe/shoulder (endpoint crossover).
     toe_trim_red: float = 0.0
     toe_trim_green: float = 0.0
@@ -70,13 +87,6 @@ class ExposureConfig:
     shoulder_trim_red: float = 0.0
     shoulder_trim_green: float = 0.0
     shoulder_trim_blue: float = 0.0
-    # Per-layer knee width trims (roll-off extent, sharpness crossover).
-    toe_width_trim_red: float = 0.0
-    toe_width_trim_green: float = 0.0
-    toe_width_trim_blue: float = 0.0
-    shoulder_width_trim_red: float = 0.0
-    shoulder_width_trim_green: float = 0.0
-    shoulder_width_trim_blue: float = 0.0
     paper_dmin: bool = False
     # On shows the paper's natural Dmax as a lifted black. Consumed inverted as
     # bpc (= not paper_black), so the default keeps black point compensation on.
@@ -89,7 +99,7 @@ class ExposureConfig:
     midtone_gamma_trim_blue: float = 0.0
     # Uniform paper pre-exposure as a fraction of the threshold exposure. [0, 1]; 0 = off.
     preflash: float = 0.0
-    cast_removal_strength: float = 1.0
+    cast_removal_strength: float = 0.5
     auto_exposure: bool = True
     auto_normalize_contrast: bool = True
     render_intent: str = RenderIntent.PRINT
@@ -104,6 +114,7 @@ class ExposureConfig:
     # logic.separation_damping_gain). Inert at dye_separation 1.0: it only
     # redistributes that slider's push.
     separation_damping: float = 0.0
+    bw_filter: BwFilter = BwFilter.NONE
 
     def __post_init__(self) -> None:
         """
@@ -115,6 +126,7 @@ class ExposureConfig:
         # Legacy: cast_removal was a bool toggle; MIGRATIONS renames the key, coerce its value.
         if isinstance(self.cast_removal_strength, bool):
             object.__setattr__(self, "cast_removal_strength", 1.0 if self.cast_removal_strength else 0.0)
+        object.__setattr__(self, "bw_filter", BwFilter(self.bw_filter))
 
 
 EXPOSURE_CONSTANTS: Dict[str, Any] = {
@@ -122,14 +134,19 @@ EXPOSURE_CONSTANTS: Dict[str, Any] = {
     "cmy_max_density": 0.2,
     # Scales the density slider's effect on the exposure pivot.
     "density_multiplier": 0.2,
-    # Density the reference tone (assumed_anchor) prints at.
+    # Density the reference tone (assumed_anchor) prints at. The paper S-curve, the zone
+    # weights and the regional CMY split centre on it.
+    "reference_print_density": 0.75,
+    # Auto Density: density the metered anchor prints at (Print Density Target).
     "anchor_target_density": 0.75,
     # Zone Density (ΔD) weights: mid-sparing sigmoids centred in the three-quarter/
-    # quarter tones (offsets from anchor_target_density), so midtones get neither
+    # quarter tones (offsets from reference_print_density), so midtones get neither
     # offset. Mirrored as literals in exposure.wgsl: change both together.
     "zone_density_sharpness": 4.0,
     "zone_density_shadow_offset": 0.75,
     "zone_density_highlight_offset": -0.40,
+    # Hold Black: the density span below the paper-black ceiling over which a shadow lift fades.
+    "zone_black_hold_taper": 0.6,
     # Default normalized midtone reference in [0,1] log space (auto_exposure off).
     "assumed_anchor": 0.46,
     # ISO R bounds: hardest and softest grade allowed.
@@ -145,13 +162,9 @@ EXPOSURE_CONSTANTS: Dict[str, Any] = {
     "toe_shoulder_strength": 0.85,
     # Asymmetric H&D print curve: a straight midtone of slope k between a toe
     # (shadow roll-off to d_max) and a shoulder (highlight roll-off to d_min),
-    # each a smooth softplus bound. The sliders set roll-off *height*; the
-    # *_sharpness_base / width set sharpness.
-    # a_sh = toe_sharpness_base * width_ref / toe_width (shoulder is the same).
+    # each a smooth softplus bound of sharpness *_sharpness_base.
     "toe_sharpness_base": 6.0,
     "shoulder_sharpness_base": 3.0,
-    # Reference width that normalises both sharpness coefficients.
-    "toeshoulder_width_ref": 2.5,
     # Density moved per slider unit: d_max_eff = d_max - toe*this,
     # d_min_eff = d_min + shoulder*this. toe_height is larger because density is
     # log10, so a ΔD near d_max reads smaller in L* than the same ΔD near d_min.
@@ -167,16 +180,12 @@ EXPOSURE_CONSTANTS: Dict[str, Any] = {
     # Neutral per-tail clip for per-channel balance (orange-mask cast removal),
     # independent of luma range. The slider spans percentiles around this.
     "base_color_clip": 1.0,
-    # Percentile sampled as the per-channel shadow reference for cast detection.
-    "shadow_neutral_percentile": 98.0,
     # Scan-exposure warning: linear level treated as sensor-white clipping. Film
     # base and scene shadows sit near sensor white, so clipped pixels collapse
     # distinct densities to D=0.
     "scan_clip_level": 0.99,
     # Per-channel clipped fraction above which the Analysis panel warns.
     "scan_clip_warn": 0.01,
-    # Max normalized shadow cast (green - channel) that Cast Removal corrects.
-    "cast_removal_max_offset": 0.1,
     # Cast Removal neutral axis: per-channel refs at a highlight/midtone/shadow luma
     # band, each over the band's lowest-chroma pixels. R/B fit green's axis with a
     # quadratic through all three, else a line through mid+shadow. Bands are
@@ -192,12 +201,25 @@ EXPOSURE_CONSTANTS: Dict[str, Any] = {
     # Pass-1 chroma ceiling: admits strong correctable casts, rejects saturated content.
     "neutral_axis_first_pass_cap": 0.55,
     "neutral_axis_min_pixels": 64,
+    # Foliage sector: cells whose offset from the stretched neutral exceeds this chroma at a
+    # hue in this range never enter a near-neutral set. Hue is atan2(-s, t) in degrees, with
+    # t = (dR + dB) / 2 and s = (dR - dB) / 2 the offsets from green: 0 is green, 45 yellow.
+    "neutral_axis_foliage_chroma": 0.03,
+    "neutral_axis_foliage_hue": (-25.0, 80.0),
+    # Sky and water sector, the same rule from azure to blue. A clear sky pales toward the horizon,
+    # so its palest cells are a band's lowest-chroma set; the floor sits above a film or process cast.
+    "neutral_axis_sky_chroma": 0.06,
+    "neutral_axis_sky_hue": (-150.0, -60.0),
     # Confidence sample-size half-point: the size term is n / (n + this).
     "neutral_axis_confidence_n0": 256,
     # Mid/shadow deviation-difference dead zone (a plausible crossover passes free)
     # and the roll-off width of the confidence agreement term beyond it.
     "neutral_axis_agreement_deadzone": 0.10,
     "neutral_axis_agreement_scale": 0.20,
+    # Interdecile width of a near-neutral set's R-G and B-G offsets: a wide set holds colored
+    # content beside its grays, so confidence rolls off past the dead zone over the scale.
+    "neutral_axis_width_deadzone": 0.15,
+    "neutral_axis_width_scale": 0.30,
     # Width (percentile points) of the luma-extreme band the same-pixel color
     # floor refs read; Color Clip sets the band's depth.
     "color_bounds_band_width": 4.0,
@@ -254,6 +276,11 @@ EXPOSURE_CONSTANTS: Dict[str, Any] = {
     "highlight_hold_percentile": 2.0,
     "highlight_hold_density": 0.10,
     "highlight_hold_max": 0.5,
+    # Auto Grade shadow hold: a partial shadow lift (never a burn) on Shadow Reach's tail past
+    # its line plus the overshoot, capped at shadow_hold_max. 0 = off.
+    "shadow_hold_strength": 0.40,
+    "shadow_hold_overshoot": 0.15,
+    "shadow_hold_max": 0.3,
     # Preflash threshold: the density above paper white that the ISO R range starts at.
     "preflash_threshold_density": 0.04,
     # Flat / digital-intermediate master (RenderIntent.FLAT). A log-video master:
@@ -290,6 +317,7 @@ TUNABLE_TARGETS: Dict[str, Tuple[float, float]] = {
     "auto_grade_strength": (0.0, 1.0),
     "shadow_reach_density": (1.4, 2.2),
     "highlight_hold_density": (0.0, 0.4),
+    "shadow_hold_strength": (0.0, 1.0),
 }
 DEFAULT_TARGETS: Dict[str, float] = {k: float(EXPOSURE_CONSTANTS[k]) for k in TUNABLE_TARGETS}
 

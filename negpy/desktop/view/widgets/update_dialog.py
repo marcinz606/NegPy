@@ -1,4 +1,4 @@
-"""The update window behind the sidebar's "Update Available" notice.
+"""The update window behind the ⋯ menu's "Update to vX.Y.Z…" item.
 
 Shows the release notes, downloads the asset that matches this install, and hands
 it to `updater.apply_update`. NegPy then closes: the swap only happens once this
@@ -6,6 +6,8 @@ process is gone.
 """
 
 from __future__ import annotations
+
+from negpy.kernel.system.i18n import tr
 
 from pathlib import Path
 from typing import Callable, Optional
@@ -25,7 +27,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from negpy.desktop.view.styles.templates import pin_dialog_default
+from negpy.desktop.view.styles.templates import hint_label, pin_dialog_default
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.kernel.system.logging import get_logger
@@ -119,7 +121,7 @@ class DownloadWorker(QThread):
             self.failed.emit(str(exc))
         except Exception as exc:
             logger.exception("Update download failed")
-            self.failed.emit(f"Download failed: {exc}")
+            self.failed.emit(tr("Download failed: {exc}", exc=exc))
         else:
             self.ready.emit(path)
 
@@ -136,7 +138,7 @@ class UpdateDialog(QDialog):
         self.info = info
         self._worker: Optional[DownloadWorker] = None
 
-        self.setWindowTitle(f"NegPy {info.version} is available")
+        self.setWindowTitle(tr("NegPy {version} Is Available", version=info.version))
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.WindowCloseButtonHint)
         self.setModal(True)
         self.resize(640, 560)
@@ -145,15 +147,16 @@ class UpdateDialog(QDialog):
         root.setContentsMargins(18, 18, 18, 18)
         root.setSpacing(THEME.space_xl)
 
-        heading = QLabel(f"NegPy {info.version}")
+        heading = QLabel(tr("NegPy {version}", version=info.version))
         heading.setStyleSheet(f"color: {THEME.text_primary}; font-size: {THEME.font_size_title}px; font-weight: bold;")
         root.addWidget(heading)
 
-        subtitle = f"You are on {get_app_version()}."
         if info.can_self_install:
-            subtitle += f" NegPy can install this for you ({_mb(info.size)} download)."
+            subtitle = tr(
+                "You are on {value}. NegPy can install this for you ({size} download).", value=get_app_version(), size=_mb(info.size)
+            )
         else:
-            subtitle += " Download it from the releases page to update."
+            subtitle = tr("You are on {value}. Download it from the releases page to update.", value=get_app_version())
         self.subtitle = QLabel(subtitle)
         self.subtitle.setWordWrap(True)
         self.subtitle.setStyleSheet(f"color: {THEME.text_secondary}; font-size: {THEME.font_size_base}px;")
@@ -171,12 +174,10 @@ class UpdateDialog(QDialog):
         self.notes.setStyleSheet(
             f"QTextBrowser {{ background: transparent; border: none; color: {THEME.text_secondary}; font-size: {THEME.font_size_base}px; }}"
         )
-        self.notes.setMarkdown(info.notes or "_No release notes._")
+        self.notes.setMarkdown(info.notes or tr("_No release notes._"))
         root.addWidget(self.notes, stretch=1)
 
-        self.status = QLabel("")
-        self.status.setWordWrap(True)
-        self.status.setStyleSheet(f"color: {THEME.text_secondary}; font-size: {THEME.font_size_small}px;")
+        self.status = hint_label()
         self.status.setVisible(False)
         root.addWidget(self.status)
 
@@ -192,16 +193,16 @@ class UpdateDialog(QDialog):
         root.addWidget(self.bar)
 
         actions = QHBoxLayout()
-        self.page_button = QPushButton("Release Notes on GitHub")
+        self.page_button = QPushButton(tr("Release Notes on GitHub"))
         self.page_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.info.page_url)))
         actions.addWidget(self.page_button)
         actions.addStretch()
 
-        self.later_button = QPushButton("Later")
+        self.later_button = QPushButton(tr("Later"))
         self.later_button.clicked.connect(self.reject)
         actions.addWidget(self.later_button)
 
-        self.install_button = QPushButton("Install Update" if info.can_self_install else "Open Releases Page")
+        self.install_button = QPushButton(tr("Install Update") if info.can_self_install else tr("Open Releases Page"))
         self.install_button.clicked.connect(self._on_install)
         actions.addWidget(self.install_button)
         pin_dialog_default(self.install_button, self.later_button, self.page_button)
@@ -215,9 +216,9 @@ class UpdateDialog(QDialog):
             return
 
         self.install_button.setEnabled(False)
-        self.later_button.setText("Cancel")
+        self.later_button.setText(tr("Cancel"))
         self.bar.setVisible(True)
-        self._set_status(f"Downloading {self.info.asset_name}…")
+        self._set_status(tr("Downloading {asset_name}…", asset_name=self.info.asset_name))
 
         self._worker = DownloadWorker(self.info)
         self._worker.progress.connect(self._on_progress)
@@ -235,13 +236,15 @@ class UpdateDialog(QDialog):
             if self.bar.maximum() != total:
                 self.bar.setRange(0, total)
             self.bar.setValue(done)
-            self._set_status(f"Downloading {self.info.asset_name} — {_mb(done)} of {_mb(total)}")
+            self._set_status(
+                tr("Downloading {asset_name}: {value} of {value1}", asset_name=self.info.asset_name, value=_mb(done), value1=_mb(total))
+            )
 
     def _on_ready(self, path: Path) -> None:
         self.later_button.setEnabled(False)
         self.bar.setRange(0, 1)
         self.bar.setValue(1)
-        self._set_status("Installing — NegPy will close and reopen on the new version.")
+        self._set_status(tr("Installing. NegPy closes and opens again on the new version."))
 
         try:
             apply_update(path, self.info)
@@ -250,7 +253,7 @@ class UpdateDialog(QDialog):
             return
         except Exception as exc:
             logger.exception("Failed to start the installer")
-            self._on_failed(f"Could not start the installer: {exc}")
+            self._on_failed(tr("Could not start the installer: {exc}", exc=exc))
             return
 
         self.accept()
@@ -261,10 +264,10 @@ class UpdateDialog(QDialog):
 
     def _on_failed(self, message: str) -> None:
         self.bar.setVisible(False)
-        self._set_status(f"{message}\nYou can still download it from the releases page.")
+        self._set_status(tr("{message}\nYou can still download it from the releases page.", message=message))
         self.install_button.setEnabled(True)
         self.later_button.setEnabled(True)
-        self.later_button.setText("Later")
+        self.later_button.setText(tr("Later"))
 
     def reject(self) -> None:
         # The worker outlives this window (see `_own`), so closing need not block on a socket

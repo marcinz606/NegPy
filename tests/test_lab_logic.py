@@ -1,5 +1,6 @@
 import unittest
 import numpy as np
+import pytest
 import cv2
 from negpy.kernel.image.logic import _skin_weight, lab_to_rgb_working, rgb_to_lab_working, skin_chroma_rein
 from negpy.features.lab.models import LabConfig
@@ -7,13 +8,40 @@ from negpy.features.lab.logic import (
     apply_chroma_denoise,
     apply_clahe,
     apply_glow_and_halation,
-    apply_output_sharpening,
+    apply_usm_sharpening,
     apply_rl_sharpening,
+    auto_masking,
+    effective_masking,
     sharpen_shadow_gain,
     apply_saturation,
     gaussian_kernel_1d,
     rl_iterations,
 )
+
+
+# Oklab (Ottosson, 2020) on linear Adobe RGB, in float64: the oracle for the Saturation kernel. The
+# cone matrix rows are normalized as in negpy_core, so a gray has no chroma.
+_ADOBE_TO_XYZ = np.array([[0.5767309, 0.1855540, 0.1881852], [0.2973769, 0.6273491, 0.0752741], [0.0270343, 0.0706872, 0.9911085]])
+_OK_M1 = np.array(
+    [[0.8189330101, 0.3618667424, -0.1288597137], [0.0329845436, 0.9293118715, 0.0361456387], [0.0482003018, 0.2643662691, 0.6338517070]]
+)
+_OK_M2 = np.array(
+    [[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099], [0.0259040371, 0.7827717662, -0.8086757660]]
+)
+_OK_LMS = (_OK_M1 @ _ADOBE_TO_XYZ) / (_OK_M1 @ _ADOBE_TO_XYZ).sum(axis=1, keepdims=True)
+
+
+def _oklab(rgb: np.ndarray) -> np.ndarray:
+    return np.cbrt(np.asarray(rgb, dtype=np.float64) @ _OK_LMS.T) @ _OK_M2.T
+
+
+def _oklab_scaled(rgb: np.ndarray, k: float) -> np.ndarray:
+    """Linear RGB of *rgb* with its Oklab chroma scaled by *k* and its own L* put back."""
+    ok = _oklab(rgb) * np.array([1.0, k, k])
+    scaled = ((ok @ np.linalg.inv(_OK_M2).T) ** 3) @ np.linalg.inv(_OK_LMS).T
+    lab = rgb_to_lab_working(scaled.astype(np.float32))
+    lab[..., 0] = rgb_to_lab_working(np.asarray(rgb, dtype=np.float32))[..., 0]
+    return lab_to_rgb_working(lab)
 
 
 class TestLabLogic(unittest.TestCase):
@@ -55,25 +83,13 @@ class TestLabLogic(unittest.TestCase):
         res = apply_clahe(img, 1.0)
         np.testing.assert_allclose(res, img, atol=0.02)
 
-    def test_clahe_cdf_invariants(self) -> None:
-        """Per-tile CDFs are monotone and end exactly at 1.0 — the excess
-        redistribution conserves the tile total, mirroring clahe_cdf.wgsl."""
-        from negpy.features.lab.logic import _clahe_cdfs
-
-        rng = np.random.default_rng(7)
-        bins = rng.integers(0, 256, (128, 128)).astype(np.int32)
-        cdfs = _clahe_cdfs(bins, 2.5)
-        self.assertEqual(cdfs.shape, (64, 256))
-        self.assertTrue(np.all(np.diff(cdfs, axis=1) >= 0))
-        self.assertTrue(np.all(cdfs[:, -1] == 1.0))
-
     def test_output_sharpening(self) -> None:
         """Sharpening should increase local variance."""
         # Create a simple square
         img = np.zeros((100, 100, 3), dtype=np.float32)
         img[25:75, 25:75, :] = 0.5
 
-        res = apply_output_sharpening(img, amount=1.0)
+        res = apply_usm_sharpening(img, amount=1.0)
 
         # Sharpening should increase variance on edges
         self.assertGreater(np.var(res), np.var(img))
@@ -96,7 +112,7 @@ class TestLabLogic(unittest.TestCase):
         img = np.zeros((40, 40, 3), dtype=np.float32)
         img[:, 20:] = 0.8
 
-        res = apply_output_sharpening(img, amount=1.0)
+        res = apply_usm_sharpening(img, amount=1.0)
 
         l_in = rgb_to_lab_working(img)[..., 0]
         l_out = rgb_to_lab_working(res.astype(np.float32))[..., 0]
@@ -108,7 +124,7 @@ class TestLabLogic(unittest.TestCase):
         rng = np.random.default_rng(3)
         img = np.clip(0.5 + rng.normal(0, 0.001, (64, 64, 3)), 0.0, 1.0).astype(np.float32)
 
-        res = apply_output_sharpening(img, amount=1.0)
+        res = apply_usm_sharpening(img, amount=1.0)
 
         l_in = rgb_to_lab_working(img)[..., 0]
         l_out = rgb_to_lab_working(res.astype(np.float32))[..., 0]
@@ -123,8 +139,8 @@ class TestLabLogic(unittest.TestCase):
         img[:, 32:] = 0.8
         img = np.clip(img + rng.normal(0, 0.02, img.shape), 0.0, 1.0).astype(np.float32)
 
-        res_open = apply_output_sharpening(img, amount=1.0, masking=0.0)
-        res_masked = apply_output_sharpening(img, amount=1.0, masking=1.0)
+        res_open = apply_usm_sharpening(img, amount=1.0, masking=0.0)
+        res_masked = apply_usm_sharpening(img, amount=1.0, masking=1.0)
 
         l_in = rgb_to_lab_working(img)[..., 0]
         l_open = rgb_to_lab_working(res_open.astype(np.float32))[..., 0]
@@ -198,35 +214,39 @@ class TestLabLogic(unittest.TestCase):
         self.assertLess(float(cross[mask].max()), 1e-4)
 
     def test_saturation(self) -> None:
-        """Saturation scales chroma in CIELAB — preserves L*, no V-style darkening."""
-        # Pure Red (1, 0, 0). L* measured in the working space (Adobe RGB CIELAB).
+        """Saturation scales chroma in Oklab and holds L*."""
         img = np.zeros((10, 10, 3), dtype=np.float32)
         img[:, :, 0] = 1.0
-        l_input = rgb_to_lab_working(img)[0, 0, 0]
 
-        # Desaturate fully → mid-gray (R≈G≈B) at the same L*.
         desat = apply_saturation(img, 0.0)
         r, g, b = float(desat[0, 0, 0]), float(desat[0, 0, 1]), float(desat[0, 0, 2])
         self.assertAlmostEqual(r, g, delta=1e-3)
         self.assertAlmostEqual(g, b, delta=1e-3)
-        # Midtone gray, not white. Linear output: pure red's Adobe Y≈0.30.
-        self.assertLess(r, 0.5)
-        self.assertGreater(r, 0.2)
-        l_desat = rgb_to_lab_working(desat)[0, 0, 0]
-        self.assertAlmostEqual(float(l_desat), float(l_input), delta=1.0)
+        self.assertAlmostEqual(float(rgb_to_lab_working(desat)[0, 0, 0]), float(rgb_to_lab_working(img)[0, 0, 0]), delta=0.01)
 
-        # Saturate pale red (0.8, 0.5, 0.5) × 2.0 → still red-dominant, L* preserved
-        # (in-gamut input chosen so the result doesn't hit per-channel sRGB clip).
         img2 = np.ones((10, 10, 3), dtype=np.float32) * 0.5
         img2[:, :, 0] = 0.8
-        l_input2 = rgb_to_lab_working(img2)[0, 0, 0]
-
         sat = apply_saturation(img2, 2.0)
         r2, g2, b2 = float(sat[0, 0, 0]), float(sat[0, 0, 1]), float(sat[0, 0, 2])
         self.assertGreater(r2, g2)
         self.assertGreater(r2, b2)
-        l_sat = rgb_to_lab_working(sat)[0, 0, 0]
-        self.assertAlmostEqual(float(l_sat), float(l_input2), delta=2.0)
+        self.assertAlmostEqual(float(rgb_to_lab_working(sat)[0, 0, 0]), float(rgb_to_lab_working(img2)[0, 0, 0]), delta=0.01)
+
+    def test_saturation_keeps_a_gray_gray(self) -> None:
+        gray = np.linspace(0.0, 1.0, 64, dtype=np.float32)[:, None, None].repeat(3, axis=2)
+        np.testing.assert_allclose(apply_saturation(gray, 1.8), gray, atol=2e-6)
+
+    def test_saturation_holds_hue(self) -> None:
+        """In-gamut colors keep their Oklab hue, blues included, and their L*."""
+        rng = np.random.default_rng(11)
+        img = rng.uniform(0.3, 0.6, (64, 64, 3)).astype(np.float32)
+        img[:32, :, 2] += 0.15
+        out = apply_saturation(img, 1.3)
+        before, after = _oklab(img), _oklab(out)
+        hue = np.arctan2(after[..., 2], after[..., 1]) - np.arctan2(before[..., 2], before[..., 1])
+        chroma = np.hypot(before[..., 1], before[..., 2])
+        self.assertLess(float(np.abs(np.angle(np.exp(1j * hue)))[chroma > 0.02].max()), np.radians(0.5))
+        np.testing.assert_allclose(rgb_to_lab_working(out)[..., 0], rgb_to_lab_working(img)[..., 0], atol=0.01)
 
     def test_saturation_does_not_darken_saturated_red(self) -> None:
         """Regression for #193: boosting saturation must not drop perceived lightness L*."""
@@ -239,25 +259,13 @@ class TestLabLogic(unittest.TestCase):
         boosted = apply_saturation(img, 1.5)
         l_out = float(rgb_to_lab_working(boosted)[0, 0, 0])
 
-        # CIELAB preserves L* pre-clip; the gamut-aware knee (see
-        # test_saturation_is_gamut_aware below) keeps this red (L*≈67) closer
-        # to the gamut edge than a hard per-channel clamp -- measured ~4.7
-        # points down, vs. the ~6 a naive flat scale + clip produces.
+        # L* is held; the gamut knee (see test_saturation_is_gamut_aware below) keeps this red off
+        # the per-channel clamp, which is the only thing that moves it.
         self.assertGreaterEqual(l_out, l_in - 5.5)
 
     def test_saturation_is_gamut_aware(self) -> None:
-        """A flat a*/b* scale preserves hue mathematically, but a hard per-channel
-        RGB clamp afterward shifts the *actual* hue by changing the R:G:B ratio
-        unevenly. The gamut-aware knee should avoid that: pushing hard on a
-        deeply saturated color should land much closer to its true (unclipped)
-        hue than a naive flat scale + clamp does -- specifically on the pixels
-        that actually clip under the naive approach. The other ~90%+ of any
-        random population never clips either way and both methods produce
-        identical output for it (see test_saturation_unaffected_when_
-        comfortably_in_gamut), so mixing that population in just dilutes the
-        comparison with ~2.6deg of shared RGB<->Lab round-trip measurement
-        noise -- not a real signal either way, and enough to make an
-        aggregate-over-everything assertion misleadingly weak."""
+        """The knee lands a hard push nearer the unclipped hue than a flat scale and an RGB clamp do.
+        Measured only on the pixels the clamp moves: both methods give the rest the same output."""
         rng = np.random.default_rng(3)
         n = 2000
         angles = rng.uniform(0, 2 * np.pi, n).astype(np.float32)
@@ -300,10 +308,7 @@ class TestLabLogic(unittest.TestCase):
         self.assertLess(gamut_aware_err, naive_err / 3.0)
 
     def test_saturation_unaffected_when_comfortably_in_gamut(self) -> None:
-        """A gentle push on a color nowhere near the gamut edge -- and nowhere
-        near the skin-protection hue band -- should behave identically to a
-        flat a*/b* scale -- the knee should only engage near the boundary, not
-        change everyday, moderate saturation adjustments."""
+        """A gentle push far from the gamut edge and the skin hue band equals a flat Oklab chroma scale."""
         img = np.full((4, 4, 3), 0.5, dtype=np.float32)
         img[:, :, 2] = 0.55  # mild, safely in-gamut blue bias -- hue ~291deg,
         # ~121deg from the skin-protection center (52deg), so its protection
@@ -312,12 +317,7 @@ class TestLabLogic(unittest.TestCase):
 
         gamut_aware = apply_saturation(img, 1.1)
 
-        lab = rgb_to_lab_working(img)
-        lab[..., 1] *= 1.1
-        lab[..., 2] *= 1.1
-        naive = np.clip(lab_to_rgb_working(lab), 0.0, 1.0)
-
-        np.testing.assert_allclose(gamut_aware, naive, atol=1e-4)
+        np.testing.assert_allclose(gamut_aware, np.clip(_oklab_scaled(img, 1.1), 0.0, 1.0), atol=1e-5)
 
     def test_saturation_below_one_unchanged(self) -> None:
         """Desaturating (saturation < 1.0) can't push a pixel further out of
@@ -330,12 +330,7 @@ class TestLabLogic(unittest.TestCase):
 
         gamut_aware = apply_saturation(img, 0.3)
 
-        lab = rgb_to_lab_working(img)
-        lab[..., 1] *= 0.3
-        lab[..., 2] *= 0.3
-        naive = np.clip(lab_to_rgb_working(lab), 0.0, 1.0)
-
-        np.testing.assert_allclose(gamut_aware, naive, atol=1e-5)
+        np.testing.assert_allclose(gamut_aware, np.clip(_oklab_scaled(img, 0.3), 0.0, 1.0), atol=1e-5)
 
     def test_chroma_denoise(self) -> None:
         img = np.full((100, 100, 3), 0.5, dtype=np.float32)
@@ -348,6 +343,21 @@ class TestLabLogic(unittest.TestCase):
 
         np.testing.assert_array_almost_equal(lab[:, :, 0], res_lab[:, :, 0], decimal=0)
         self.assertLess(float(np.var(res_lab[:, :, 1])), float(np.var(lab[:, :, 1])))
+
+    def test_chroma_denoise_runs_on_color_film_only(self) -> None:
+        from negpy.domain.interfaces import PipelineContext
+        from negpy.features.lab.processor import PhotoLabProcessor
+
+        lab = rgb_to_lab_working(np.full((64, 64, 3), 0.5, dtype=np.float32))
+        lab[..., 1] += np.random.default_rng(0).normal(0, 5, (64, 64)).astype(np.float32)
+        img = np.clip(lab_to_rgb_working(lab), 0.0, 1.0).astype(np.float32)
+        config = LabConfig(saturation=1.0, skin_protection=0.0, sharpen=0.0)
+
+        def render(mono: bool) -> np.ndarray:
+            return PhotoLabProcessor(config, mono).process(img.copy(), PipelineContext(original_size=(64, 64), scale_factor=1.0))
+
+        np.testing.assert_array_equal(render(True), np.clip(img, 0.0, 1.0))
+        self.assertGreater(float(np.abs(render(False) - img).max()), 1e-3)
 
     def test_chroma_denoise_does_not_bleed_across_edge(self) -> None:
         """A saturated region must not tint its neighbours — an isotropic blur haloed."""
@@ -366,6 +376,35 @@ class TestLabLogic(unittest.TestCase):
         self.assertLess(halo, 3.0)
         # Still denoises well away from the edge.
         self.assertLess(float(np.var(res_lab[:, :40, 1])), float(np.var(lab[:, :40, 1])))
+
+    def test_chroma_denoise_removes_isolated_specks(self) -> None:
+        """A one-pixel color speck is noise at any amplitude; a bilateral keeps one past twice its range sigma."""
+        lab = rgb_to_lab_working(np.full((80, 80, 3), 0.5, dtype=np.float32))
+        specks = ((10, 12), (30, 50), (55, 25), (70, 66))
+        for y, x in specks:
+            lab[y, x, 1] += 40.0
+        res_lab = rgb_to_lab_working(apply_chroma_denoise(lab_to_rgb_working(lab), radius=2.0))
+
+        for y, x in specks:
+            self.assertLess(abs(float(res_lab[y, x, 1] - lab[0, 0, 1])), 3.0)
+
+    def test_chroma_denoise_keeps_a_strong_color_edge(self) -> None:
+        """Chroma above the cutoff survives where it belongs to a real color edge, so the edge does not soften."""
+        lab = rgb_to_lab_working(np.full((40, 60, 3), 0.5, dtype=np.float32))
+        lab[:, 30:, 1] += 30.0
+        res_lab = rgb_to_lab_working(apply_chroma_denoise(lab_to_rgb_working(lab), radius=2.0))
+
+        self.assertLess(float(np.abs(res_lab[20, 24:36, 1] - lab[20, 24:36, 1]).max()), 1.5)
+
+    def test_chroma_denoise_keeps_lightness_grain(self) -> None:
+        rng = np.random.default_rng(3)
+        lab = rgb_to_lab_working(np.full((64, 64, 3), 0.4, dtype=np.float32))
+        lab[:, :, 0] += rng.normal(0, 2, (64, 64)).astype(np.float32)
+        lab[:, :, 2] += rng.normal(0, 6, (64, 64)).astype(np.float32)
+        res_lab = rgb_to_lab_working(apply_chroma_denoise(lab_to_rgb_working(lab), radius=2.0))
+
+        np.testing.assert_allclose(res_lab[:, :, 0], lab[:, :, 0], atol=0.05)
+        self.assertLess(float(np.std(res_lab[:, :, 2])), 0.25 * float(np.std(lab[:, :, 2])))
 
 
 def _lab(l_val: float, chroma: float, hue_deg: float) -> np.ndarray:
@@ -519,63 +558,72 @@ class TestGlowAndHalation(unittest.TestCase):
             self.assertLessEqual(float(res.max()), 1.0)
 
     def test_glow_brightens_dark_area_near_highlight(self) -> None:
-        """Glow should increase brightness in the dark area neighbouring the highlight."""
-        img = self._highlight_image()
+        img = self._large_highlight_image()
         res = apply_glow_and_halation(img, glow_amount=1.0, halation_strength=0.0)
-        # Dark border just outside the bright spot should be brighter after glow
-        dark_before = float(img[35, 35, 0])
-        dark_after = float(res[35, 35, 0])
-        self.assertGreater(dark_after, dark_before)
+        self.assertGreater(float(res[380, 500, 0]), float(img[380, 500, 0]))
 
     def test_glow_all_channels_equally(self) -> None:
-        """Glow bloom should be approximately equal across R, G, B channels."""
-        img = self._highlight_image()
+        img = self._large_highlight_image()
+        delta = apply_glow_and_halation(img, glow_amount=1.0, halation_strength=0.0)[380, 500] - img[380, 500]
+        self.assertAlmostEqual(float(delta[0]), float(delta[1]), places=6)
+        self.assertAlmostEqual(float(delta[1]), float(delta[2]), places=6)
+
+    def test_glow_keeps_flat_areas(self) -> None:
+        for v in (0.3, 1.0):
+            img = np.full((64, 64, 3), v, dtype=np.float32)
+            np.testing.assert_allclose(apply_glow_and_halation(img, 1.0, 0.0), img, atol=1e-6)
+
+    def test_glow_conserves_light(self) -> None:
+        img = self._large_highlight_image()
         res = apply_glow_and_halation(img, glow_amount=1.0, halation_strength=0.0)
-        # Check a dark pixel near the highlight
-        delta = res[30, 50] - img[30, 50]
-        # All three channels should have gained roughly the same amount
-        self.assertAlmostEqual(float(delta[0]), float(delta[1]), delta=0.05)
-        self.assertAlmostEqual(float(delta[1]), float(delta[2]), delta=0.05)
+        np.testing.assert_allclose(res.sum(axis=(0, 1), dtype=np.float64), img.sum(axis=(0, 1), dtype=np.float64), rtol=1e-6)
+        self.assertLess(float(res[401, 500, 0]), 1.0)
+
+    def test_glow_spread_follows_the_frame_size(self) -> None:
+        small, large = np.full((500, 500, 3), 0.05, dtype=np.float32), self._large_highlight_image()
+        small[200:300, 200:300, :] = 1.0
+        res_small = apply_glow_and_halation(small, 1.0, 0.0)
+        res_large = apply_glow_and_halation(large, 1.0, 0.0)
+        self.assertAlmostEqual(float(res_small[190, 250, 0]), float(res_large[380, 500, 0]), delta=2e-3)
+
+    def _large_highlight_image(self) -> np.ndarray:
+        img = np.full((1000, 1000, 3), 0.05, dtype=np.float32)
+        img[400:600, 400:600, :] = 1.0
+        return img
 
     def test_halation_red_dominant(self) -> None:
-        """Halation scatter should add more red than blue to dark pixels near highlights."""
-        img = self._highlight_image()
+        img = self._large_highlight_image()
         res = apply_glow_and_halation(img, glow_amount=0.0, halation_strength=1.0)
-        delta = res[30, 50] - img[30, 50]
+        delta = res[396, 500] - img[396, 500]
+        self.assertGreater(float(delta[0]), 0.0)
         self.assertGreater(float(delta[0]), float(delta[2]))
 
-    def test_scale_factor_affects_spread(self) -> None:
-        """A larger scale factor should spread the bloom further from the highlight."""
-        img = self._highlight_image()
-        res_small = apply_glow_and_halation(img, glow_amount=1.0, halation_strength=0.0, scale_factor=0.5)
-        res_large = apply_glow_and_halation(img, glow_amount=1.0, halation_strength=0.0, scale_factor=2.0)
-        # scale=0.5 → kernel radius ~7px; scale=2.0 → kernel radius ~30px.
-        # Pixel at row 28 is ~12px above the highlight edge (row 40), so it should
-        # receive bloom with scale=2.0 but not with scale=0.5.
-        far_small = float(res_small[28, 50, 0])
-        far_large = float(res_large[28, 50, 0])
-        self.assertGreater(far_large, far_small)
+    def test_halation_on_bw_is_neutral(self) -> None:
+        img = self._large_highlight_image()
+        res = apply_glow_and_halation(img, glow_amount=0.0, halation_strength=1.0, bw=True)
+        delta = res[396, 500] - img[396, 500]
+        self.assertGreater(float(delta[0]), 0.0)
+        self.assertAlmostEqual(float(delta[0]), float(delta[1]), places=6)
+        self.assertAlmostEqual(float(delta[1]), float(delta[2]), places=6)
 
-    def test_halation_ignores_midtones(self) -> None:
-        """Mid-gray (0.5 linear) must not halate: the mask thresholds linear
-        reflectance (0.65), not display code — the old encoded-domain mask lit up
-        anything above ~0.29 linear and moved with grade/density."""
+    def test_halation_spread_follows_the_frame_size(self) -> None:
+        small, large = np.full((500, 500, 3), 0.05, dtype=np.float32), self._large_highlight_image()
+        small[200:300, 200:300, :] = 1.0
+        res_small = apply_glow_and_halation(small, 0.0, 1.0)
+        res_large = apply_glow_and_halation(large, 0.0, 1.0)
+        self.assertAlmostEqual(float(res_small[196, 250, 0]), float(res_large[392, 500, 0]), delta=2e-3)
+
+    def test_halation_keeps_a_flat_area(self) -> None:
         img = np.full((64, 64, 3), 0.5, dtype=np.float32)
         res = apply_glow_and_halation(img, glow_amount=0.0, halation_strength=1.0)
         np.testing.assert_allclose(res, img, atol=1e-6)
 
-    def test_halation_energy_conserving(self) -> None:
-        """Additive scatter cannot add more light than the masked highlight source."""
-        from negpy.features.lab.logic import HALATION_THRESHOLD_LINEAR as t
-
-        img = self._highlight_image()
+    def test_halation_conserves_light(self) -> None:
+        img = self._large_highlight_image()
         res = apply_glow_and_halation(img, glow_amount=0.0, halation_strength=1.0)
-        lin_luma = img[:, :, 0] * 0.2126 + img[:, :, 1] * 0.7152 + img[:, :, 2] * 0.0722
-        mask = np.clip((lin_luma - t) / (1.0 - t), 0.0, 1.0) ** 2
-        source_energy = float(np.sum(img[:, :, 0] * mask)) * (1.0 + 0.3 + 0.05)
-        added = float(np.sum(res - img))
-        self.assertLessEqual(added, source_energy + 1e-3)
-        self.assertGreater(added, 0.0)
+        np.testing.assert_allclose(res.sum(axis=(0, 1), dtype=np.float64), img.sum(axis=(0, 1), dtype=np.float64), rtol=1e-6)
+        self.assertLess(float(res[500, 500, 0]), 1.0 + 1e-6)
+        self.assertLess(float(res[401, 500, 0]), float(img[401, 500, 0]))
 
     def test_combined_brighter_than_individual(self) -> None:
         """Applying both glow and halation should be at least as bright as either alone."""
@@ -610,7 +658,7 @@ class SharpenScaleTests(unittest.TestCase):
         img = np.repeat((0.5 + fine + coarse)[None, :], 64, axis=0)
         img = np.repeat(img[..., None], 3, axis=2).astype(np.float32)
 
-        res = np.asarray(apply_output_sharpening(img, amount=1.0, radius=1.0), dtype=np.float32)
+        res = np.asarray(apply_usm_sharpening(img, amount=1.0, radius=1.0), dtype=np.float32)
 
         l_in = rgb_to_lab_working(img)[..., 0]
         l_out = rgb_to_lab_working(res)[..., 0]
@@ -652,8 +700,8 @@ class TestSharpenShadowGain(unittest.TestCase):
         self.assertAlmostEqual(float(g[3]), 1.0, places=5)
 
     def test_usm_sharpens_deep_shadow_texture_less(self):
-        dark = _l_contrast_gain(apply_output_sharpening, _textured_patch(6.0))
-        light = _l_contrast_gain(apply_output_sharpening, _textured_patch(60.0))
+        dark = _l_contrast_gain(apply_usm_sharpening, _textured_patch(6.0))
+        light = _l_contrast_gain(apply_usm_sharpening, _textured_patch(60.0))
         self.assertGreater(light, 1.3)
         self.assertLess((dark - 1.0) / (light - 1.0), 0.6)
 
@@ -662,3 +710,30 @@ class TestSharpenShadowGain(unittest.TestCase):
         light = _l_contrast_gain(apply_rl_sharpening, _textured_patch(60.0), radius=1.0)
         self.assertGreater(light, 1.15)
         self.assertLess((dark - 1.0) / (light - 1.0), 0.6)
+
+
+def _grainy(sigma: float, seed: int = 0) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    return np.clip(0.25 + sigma * rng.standard_normal((200, 300, 3)), 0.0, 1.0).astype(np.float32)
+
+
+def test_auto_masking_rises_with_grain() -> None:
+    on = LabConfig(sharpen_auto_masking=True)
+    fine, coarse = auto_masking(_grainy(0.005), on), auto_masking(_grainy(0.02), on)
+    assert fine is not None and coarse is not None
+    assert 0.0 < fine < coarse <= 1.0
+
+
+def test_auto_masking_off_or_unmeasured() -> None:
+    assert auto_masking(_grainy(0.02), LabConfig()) is None
+    # No midtone pixels to measure: the neutral masking.
+    black = np.zeros((50, 50, 3), dtype=np.float32)
+    assert auto_masking(black, LabConfig(sharpen_auto_masking=True)) == LabConfig().sharpen_masking
+
+
+def test_effective_masking_is_an_offset_on_the_auto_value() -> None:
+    assert effective_masking(LabConfig(sharpen_masking=0.3), None) == 0.3
+    assert effective_masking(LabConfig(), 0.4) == 0.4
+    assert effective_masking(LabConfig(sharpen_masking=0.2), 0.4) == pytest.approx(0.5)
+    assert effective_masking(LabConfig(sharpen_masking=-0.5), 0.2) == 0.0
+    assert effective_masking(LabConfig(sharpen_masking=0.9), 0.6) == 1.0

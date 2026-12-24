@@ -260,7 +260,7 @@ def test_both_exits_name_what_they_do_and_enter_scans_once_frames_are_ticked() -
     assert dialog.ok_btn.isDefault() is False
 
     for tile in dialog._tiles.values():
-        tile.checkbox.setChecked(False)
+        tile.toggle.setChecked(False)
 
     assert dialog.scan_btn.text().strip() == "Scan"
     assert dialog.scan_btn.isDefault() is False
@@ -274,7 +274,7 @@ def test_the_help_is_one_line_and_the_detail_lives_where_the_hand_is() -> None:
     dialog = StripPreviewDialog(_FakeController(), _device(3))
 
     assert len(dialog.help_lbl.text().split()) < 20
-    assert "gap" in dialog.offset_slider.toolTip()
+    assert "line it up" in dialog.offset_slider.toolTip()
     assert "per frame position" in dialog.drift_slider.toolTip()
     assert has_guide("scan_strip") and dialog.help_btn.isVisibleTo(dialog) is True
 
@@ -342,18 +342,18 @@ def test_tiles_wrap_in_rows_of_six() -> None:
 def test_scan_button_is_gated_on_a_frame_being_checked() -> None:
     dialog = StripPreviewDialog(_FakeController(), _device(3))
     for tile in dialog._tiles.values():
-        tile.checkbox.setChecked(False)
+        tile.toggle.setChecked(False)
     assert dialog.scan_btn.isEnabled() is False
-    dialog._tiles[2].checkbox.setChecked(True)
+    dialog._tiles[2].toggle.setChecked(True)
     assert dialog.scan_btn.isEnabled() is True
 
 
 def test_use_is_disabled_when_no_frame_is_checked() -> None:
     dialog = StripPreviewDialog(_FakeController(), _device(3))
     for tile in dialog._tiles.values():
-        tile.checkbox.setChecked(False)
+        tile.toggle.setChecked(False)
     assert dialog.ok_btn.isEnabled() is False
-    dialog._tiles[2].checkbox.setChecked(True)
+    dialog._tiles[2].toggle.setChecked(True)
     assert dialog.ok_btn.isEnabled() is True
 
 
@@ -603,7 +603,7 @@ def _discovery_device() -> ScannerDevice:
 def test_a_measured_strip_opens_with_no_tiles() -> None:
     dialog = StripPreviewDialog(_FakeController(), _discovery_device())
     assert dialog._tiles == {}
-    assert dialog.preview_all_btn.text().strip() == "Detect frames"
+    assert dialog.preview_all_btn.text().strip() == "Detect Frames"
 
 
 def test_tiles_grow_from_the_frames_the_measurement_found() -> None:
@@ -624,7 +624,7 @@ def test_the_selection_is_read_off_the_tiles_that_appeared() -> None:
     dialog._on_preview_all()
     controller.deliver_all((1, 2, 3))
 
-    dialog._tiles[2].checkbox.setChecked(False)
+    dialog._tiles[2].toggle.setChecked(False)
     assert dialog.selected_frames() == (1, 3)
 
 
@@ -660,7 +660,7 @@ def test_a_measured_strip_slides_the_frame_instead_of_losing_its_tail() -> None:
     assert end - start == pytest.approx(1.0), "a slid frame is still a whole frame"
 
 
-def test_a_measured_strip_draws_the_boundary_it_slid_to() -> None:
+def test_a_measured_strip_draws_no_line_when_it_moves() -> None:
     controller = _FakeController()
     dialog = StripPreviewDialog(controller, _discovery_device())
     dialog._on_preview_all()
@@ -668,8 +668,7 @@ def test_a_measured_strip_draws_the_boundary_it_slid_to() -> None:
     assert dialog._tiles[1].label._offset_indicators == []
 
     dialog.offset_slider.setValue(25)
-    assert [edge for _frac, edge in dialog._tiles[1].label._offset_indicators] == ["right"]
-    # Nothing is cut off, so neither blackout warning applies.
+    assert dialog._tiles[1].label._offset_indicators == []
     assert not dialog.status_strip.message().startswith(("Offset held", "Offset cuts"))
 
 
@@ -767,7 +766,7 @@ def test_the_selection_is_counted_where_the_buttons_are() -> None:
     controller.deliver_all((1, 2, 3))
     assert dialog.selection_label.text() == "3 of 3 frames"
 
-    dialog._tiles[2].checkbox.setChecked(False)
+    dialog._tiles[2].toggle.setChecked(False)
     assert dialog.selection_label.text() == "2 of 3 frames"
 
 
@@ -896,14 +895,13 @@ def test_a_feeder_still_counts_the_frames_it_previews() -> None:
     assert dialog.status_strip.message() == "Previewing 3 frames…"
 
 
-def test_the_offset_is_a_boundary_correction_not_a_way_to_the_next_frame() -> None:
-    # 10 mm reaches a badly placed boundary and still stops far short of the ~36 mm pitch.
+def test_the_offset_on_a_measured_strip_goes_one_frame_pitch_in_each_direction() -> None:
+    # Nikon Scan moves a frame by one frame or less. The transport holds it on the strip.
     measured = StripPreviewDialog(_FakeController(), _discovery_device())
-    assert (measured.offset_slider.minimum(), measured.offset_slider.maximum()) == (-100, 100)
+    assert (measured.offset_slider.minimum(), measured.offset_slider.maximum()) == (-360, 360)
 
     measured.offset_slider.setValue(4000)
-    assert measured.frame_offset() == 10.0
-    assert measured.frame_offset() < measured._frame_pitch()
+    assert measured.frame_offset() == measured._frame_pitch()
 
 
 def test_a_saved_negative_offset_comes_back_as_it_was() -> None:
@@ -1204,7 +1202,7 @@ def test_the_offset_sliders_reach_a_boundary_several_millimetres_out() -> None:
     ctl = _FakeController()
     grown = StripPreviewDialog(ctl, _device(3))
 
-    assert dialog.offset_slider.minimum() == -100 and dialog.offset_slider.maximum() == 100
+    assert dialog.offset_slider.minimum() == -360 and dialog.offset_slider.maximum() == 360  # one 36 mm pitch
     # A feeder cannot back up, and its forward reach is unchanged.
     assert grown.offset_slider.minimum() == 0 and grown.offset_slider.maximum() == 100
     tile = grown._tiles[1].offset_slider
@@ -1261,6 +1259,26 @@ def test_an_offset_the_tiles_were_already_cut_at_re_cuts_nothing() -> None:
     _dispose(dialog)
 
     assert controller.preview_reqs == []
+
+
+def test_a_tile_with_a_cut_follows_the_slider_without_the_worker() -> None:
+    controller = _FakeController()
+    dialog = _measured(controller)
+    cuts: list[float] = []
+
+    def cut(offset: float) -> RollPreview:
+        cuts.append(offset)
+        return RollPreview(slot=2, rgb=_rgb(), offset=offset, cut=cut)
+
+    dialog._tiles[2].cut = cut
+    dialog._tiles[2].offset_slider.setValue(15)
+    armed = dialog._recut.isActive()
+    shown = dialog._tiles[2].previewed_offset
+    _dispose(dialog)
+
+    assert cuts == [pytest.approx(1.5 / 36.0, abs=1e-4)]
+    assert shown == pytest.approx(cuts[0])
+    assert not armed and controller.preview_reqs == []
 
 
 def test_moving_an_offset_arms_the_re_cut() -> None:
@@ -1435,3 +1453,10 @@ def test_a_returned_strip_not_back_in_waits_for_detect_frames() -> None:
     controller.deliver_all((1, 2, 3, 4, 5))
 
     assert dialog.selected_frames() == (1, 2, 3, 4, 5)
+
+
+def test_a_measured_strip_is_asked_for_a_half_frame_rolls_worth() -> None:
+    controller = _FakeController()
+    dialog = StripPreviewDialog(controller, _discovery_device())
+    dialog._on_preview_all()
+    assert set(range(1, 81)) <= set(controller.preview_reqs[0].slots)

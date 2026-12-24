@@ -3,28 +3,32 @@
 Output format is TIFF (zlib-compressed) or lossless JPEG XL.
 """
 
+from negpy.kernel.system.i18n import mark, tr
 import io
 import os
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 import imagecodecs
+import negpy_core
 import numpy as np
 import rawpy
 import tifffile as _tifffile
 
 from negpy.features.flatfield.logic import apply_flatfield as _apply_flatfield_correction
-from negpy.features.retouch.models import IR_METHOD_OPENICE, RetouchConfig
+from negpy.features.retouch.models import RetouchConfig
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.domain.models import TiffCompression
 from negpy.features.metadata.resolution import Resolution
 from negpy.features.metadata.fsdate import sync_export_filesystem_dates
+from negpy.kernel.system.paths import replace_file, safe_unlink
 from negpy.services.export.encoders import encode_tiff
 from negpy.features.geometry.logic import apply_radial_distortion
 from negpy.features.geometry.models import GeometryConfig
 from negpy.features.lens.logic import apply_lens
 from negpy.features.lens.models import LensCorrections, LensMetadata
-from negpy.features.process.models import DemosaicMode, ProcessConfig
+from negpy.features.process.logic import triplet_demosaic
+from negpy.features.process.models import DemosaicMode, ProcessConfig, SensorUnmix
 from negpy.features.process.sensor import apply_sensor_correction
 from negpy.features.hdr.logic import merge_bracket
 from negpy.features.hdr.models import HdrConfig, hdr_active
@@ -32,7 +36,9 @@ from negpy.features.rgbscan.logic import merge_rgb_triplet
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.stitch.logic import stitch_composite
 from negpy.features.stitch.models import StitchConfig, stitch_has_triplets
+from negpy.infrastructure.loaders.ahd import postprocess_f32
 from negpy.infrastructure.loaders.constants import SUPPORTED_JPEG_EXTENSIONS, SUPPORTED_RAW_EXTENSIONS, SUPPORTED_TIFF_EXTENSIONS
+from negpy.infrastructure.loaders.arq import ArqRaw, is_arq
 from negpy.infrastructure.loaders.lens_metadata import bind_decode, read_lens_metadata
 from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, read_orientation, resolve_demosaic
 from negpy.infrastructure.loaders.pakon_loader import PakonLoader
@@ -46,7 +52,7 @@ from negpy.infrastructure.loaders.rawpy_loader import (
     _peek_linear_dng_rgb,
     _peek_linearraw_4ch,
 )
-from negpy.kernel.image.logic import _to_uint16_jit, apply_exif_orientation, ensure_rgb, uint16_to_float32
+from negpy.kernel.image.logic import _to_uint16_jit, apply_exif_orientation, apply_geometry_orientation
 
 
 @dataclass(frozen=True)
@@ -220,21 +226,15 @@ def _is_linearraw_dng(file_path: str) -> bool:
 
 
 def _apply_user_geometry(f32: np.ndarray, geometry: GeometryConfig) -> np.ndarray:
-    if geometry.rotation != 0:
-        f32 = np.rot90(f32, k=geometry.rotation)
-    if geometry.flip_horizontal:
-        f32 = np.ascontiguousarray(np.fliplr(f32))
-    if geometry.flip_vertical:
-        f32 = np.ascontiguousarray(np.flipud(f32))
-    return f32
+    return apply_geometry_orientation(f32, geometry.rotation, geometry.flip_horizontal, geometry.flip_vertical)
 
 
 TIFF_GAMMA_OPTIONS: list[tuple[str, str]] = [
-    ("linear", "Linear (1.0)"),
-    ("1.8", "Gamma 1.8"),
-    ("2.2", "Gamma 2.2"),
-    ("2.4", "Gamma 2.4"),
-    ("2.6", "Gamma 2.6"),
+    ("linear", mark("Linear (1.0)")),
+    ("1.8", mark("Gamma 1.8")),
+    ("2.2", mark("Gamma 2.2")),
+    ("2.4", mark("Gamma 2.4")),
+    ("2.6", mark("Gamma 2.6")),
     ("srgb", "sRGB"),
     ("lstar", "L*"),
     ("rec709", "Rec.709"),
@@ -245,68 +245,52 @@ def _linearize(f32: np.ndarray, gamma_key: str) -> np.ndarray:
     """Reverse a gamma encoding to recover linear-light values."""
     if gamma_key == "linear":
         return f32
-    f32 = np.clip(f32, 0.0, 1.0)
+    f32 = negpy_core.clip01(np.ascontiguousarray(f32, dtype=np.float32))
     if gamma_key in ("1.8", "2.2", "2.4", "2.6"):
-        g = float(gamma_key)
-        return np.power(f32, g, dtype=np.float32)
+        return negpy_core.oetf_decode(f32, float(gamma_key))
     if gamma_key == "srgb":
-        lo = f32 / 12.92
-        hi = np.power((f32 + 0.055) / 1.055, 2.4, dtype=np.float32)
-        return np.where(f32 <= 0.04045, lo, hi).astype(np.float32)
+        return negpy_core.srgb_to_linear(f32)
     if gamma_key == "rec709":
-        lo = f32 / 4.5
-        hi = np.power((f32 + 0.099) / 1.099, 1.0 / 0.45, dtype=np.float32)
-        return np.where(f32 <= 0.081, lo, hi).astype(np.float32)
+        return negpy_core.piecewise_to_linear(f32, 0.081, 4.5, 0.099, 1.099, 1.0 / 0.45)
     if gamma_key == "lstar":
-        lo = f32 / 9.0329
-        hi = np.power((f32 + 0.16) / 1.16, 3.0, dtype=np.float32)
-        return np.where(f32 <= 0.08, lo, hi).astype(np.float32)
+        return negpy_core.piecewise_to_linear(f32, 0.08, 9.0329, 0.16, 1.16, 3.0)
     return f32
+
+
+def _expand(f32: np.ndarray, factor: float) -> np.ndarray:
+    return negpy_core.scale_clip_unit(f32, [factor] * f32.shape[-1])
 
 
 def _apply_white_balance(f32: np.ndarray, wb: _CameraWB) -> np.ndarray:
     """Multiply a linear RGB buffer by the as-shot white-balance gains."""
-    r, _g, b = _normalize_wb_rgb(wb.as_shot)
-    f32 = f32.copy()
-    f32[:, :, 0] *= r
-    f32[:, :, 2] *= b
-    np.clip(f32, 0.0, 1.0, out=f32)
-    return f32
+    return negpy_core.scale_clip_unit(np.ascontiguousarray(f32), list(_normalize_wb_rgb(wb.as_shot)))
 
 
 def wb_bake_block_reason(rgbscan: Optional[RgbScanConfig], process: Optional[ProcessConfig]) -> str:
     """Why baking the as-shot WB gains cannot apply — "trichrome", "narrowband", or "" when it can.
 
     The as-shot gains are the camera's correction for a broadband scene under some assumed
-    illuminant. A narrowband capture (Trichrome's three isolated exposures, or a Single-Shot
-    Narrowband profile) has no such scene: the gains are an artifact of whatever preset was
+    illuminant. A narrowband capture (Trichrome's three isolated exposures, or a Single Exposure with a sensor crosstalk profile) has no such scene: the gains are an artifact of whatever preset was
     dialed on the camera, not a correction the light or the film calls for. Channel separation
-    for these captures comes from the RGBScan/sensor-unmix profile instead.
+    for these captures comes from the triplet or the sensor unmix instead.
 
-    Single-Shot Narrowband is flagged by either of two independent sticky settings: the
-    Narrowband toggle (the bundled RGBScan input profile) or a calibrated sensor matrix
-    (Single-Shot Narrowband Calibration) — a rig can have one set without the other.
+    A Single Exposure under narrowband light is flagged by its calibrated sensor crosstalk matrix.
     """
     if rgbscan is not None and is_rgb_triplet(rgbscan):
         return "trichrome"
-    if process is not None and (process.narrowband_scan or process.sensor_matrix is not None):
+    if process is not None and process.sensor_matrix is not None:
         return "narrowband"
     return ""
 
 
 def _apply_ice(rgb: np.ndarray, ir: np.ndarray, retouch: RetouchConfig) -> np.ndarray:
     """Apply IR dust correction to a linear RGB buffer using the IR channel."""
-    if retouch.ir_method == IR_METHOD_OPENICE:
-        from negpy.features.retouch import openice
-
-        corrected, _, _, _ = openice.run(rgb, ir, float(retouch.ir_threshold), None)
-        return corrected
-
     from negpy.features.retouch.logic import (
         apply_ir_attenuation,
         apply_score_repair,
         downsample_ir,
         ir_defect_score,
+        ir_attenuation_onset,
         ir_detect_cutoff,
         ir_detect_target,
         ir_ratio_and_gain,
@@ -316,16 +300,15 @@ def _apply_ice(rgb: np.ndarray, ir: np.ndarray, retouch: RetouchConfig) -> np.nd
     ir_det = downsample_ir(np.ascontiguousarray(ir, dtype=np.float32), target)
     h, w = rgb.shape[:2]
     if max(h, w) > target:
-        import cv2
-
         s = target / max(h, w)
-        rgb_det = cv2.resize(rgb, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA)
+        rgb_det = negpy_core.resize_area(np.ascontiguousarray(rgb, dtype=np.float32), (max(1, round(w * s)), max(1, round(h * s))))
     else:
         rgb_det = rgb
-    ratio_det, gain_det, degenerate, _ = ir_ratio_and_gain(ir_det, rgb_det)
+    onset = ir_attenuation_onset(retouch.ir_threshold)
+    ratio_det, gain_det, degenerate, _ = ir_ratio_and_gain(ir_det, rgb_det, onset)
     if degenerate:
         return rgb
-    score_det = ir_defect_score(ratio_det, ir_detect_cutoff(retouch.ir_threshold, retouch.ir_attenuation))
+    score_det = ir_defect_score(ratio_det, ir_detect_cutoff(retouch.ir_threshold, retouch.ir_attenuation), onset)
     out = apply_ir_attenuation(rgb, gain_det) if retouch.ir_attenuation else rgb
     out = apply_score_repair(out, score_det)
     return out
@@ -410,9 +393,9 @@ def _decode_source(
     if hdr is not None and hdr_active(hdr):
         rgb, wb, meta = _decode_hdr(file_path, hdr, expansion=expansion, gamma_key=gamma_key, process=process)
         if apply_flatfield and flatfield is not None:
-            rgb = _apply_flatfield_correction(rgb, flatfield)
+            rgb = _apply_flatfield_correction(rgb, flatfield, orientation=read_orientation(file_path))
         if apply_sensor and process is not None and process.sensor_matrix is not None:
-            rgb = apply_sensor_correction(rgb, process.sensor_matrix)
+            rgb = apply_sensor_correction(rgb, process.sensor_matrix, process.sensor_unmix)
         if apply_wb and not wb_blocked and wb is not None:
             rgb = _apply_white_balance(rgb, wb)
         return rgb, None, wb, meta
@@ -440,14 +423,14 @@ def _decode_source(
         if rgbscan is not None and is_rgb_triplet(rgbscan):
             rgb, ir, wb, meta = _decode_camera_raw_triplet(file_path, rgbscan, demosaic)
             if apply_flatfield and flatfield is not None:
-                rgb = _apply_flatfield_correction(rgb, flatfield)
+                rgb = _apply_flatfield_correction(rgb, flatfield, orientation=read_orientation(file_path))
             if apply_wb and not wb_blocked and wb is not None:
                 rgb = _apply_white_balance(rgb, wb)
             return rgb, ir, wb, meta
         meta = _read_source_meta_tiff(file_path)
         rgb, wb, decode_meta, lens_meta = _decode_camera_raw_buffer(file_path, demosaic)
         if apply_flatfield and flatfield is not None:
-            rgb = _apply_flatfield_correction(rgb, flatfield)
+            rgb = _apply_flatfield_correction(rgb, flatfield, orientation=read_orientation(file_path))
         warped = bool(lens.distortion and lens_meta.distortion or lens.ca and lens_meta.ca)
         if warped:
             rgb = apply_lens(rgb, lens_meta, read_orientation(file_path), lens)
@@ -459,7 +442,7 @@ def _decode_source(
             lens_corrected=warped,
         )
         if apply_sensor and process is not None and process.sensor_matrix is not None:
-            rgb = apply_sensor_correction(rgb, process.sensor_matrix)
+            rgb = apply_sensor_correction(rgb, process.sensor_matrix, process.sensor_unmix)
         if apply_wb and not wb_blocked and wb is not None:
             rgb = _apply_white_balance(rgb, wb)
         return rgb, None, wb, merged
@@ -467,7 +450,7 @@ def _decode_source(
         meta = _read_source_meta_tiff(file_path)
         rgb, ir = _decode_tiff(file_path, gamma_key=gamma_key, expansion=expansion)
         return rgb, ir, None, meta
-    raise ValueError(f"Linear Output is not supported for this file type: {file_path}")
+    raise ValueError(tr("Linear Output is not supported for this file type: {value}", value=file_path))
 
 
 PAKON_EXPANSION = 4.0
@@ -508,18 +491,16 @@ def _decode_tiff(
     from negpy.infrastructure.loaders.ir_planes import find_ir_plane
     from negpy.infrastructure.loaders.tiff_loader import _extract_ir_from_extrasamples, _read_sidecar_ir
 
+    from negpy.infrastructure.loaders.tiff_loader import planar_to_chunky
+
     with _tifffile.TiffFile(file_path) as tif:
         page = tif.pages[0]
-        arr = page.asarray()
-    if arr.dtype == np.uint16:
-        scale = 1.0 / 65535.0
-    elif arr.dtype == np.uint8:
-        scale = 1.0 / 255.0
-    elif arr.dtype == np.float32:
-        scale = 1.0
+        arr = planar_to_chunky(page.asarray(), getattr(page, "planarconfig", 1))
+    if arr.dtype in (np.uint8, np.uint16):
+        f32 = negpy_core.int_to_unit_float32(np.ascontiguousarray(arr))
     else:
         scale = 1.0 / float(np.iinfo(arr.dtype).max) if np.issubdtype(arr.dtype, np.integer) else 1.0
-    f32 = arr.astype(np.float32) * scale
+        f32 = arr.astype(np.float32) * scale
 
     ir: Optional[np.ndarray] = None
     if f32.ndim == 3 and f32.shape[2] == 4:
@@ -538,11 +519,11 @@ def _decode_tiff(
         ir_result, _mask = _read_sidecar_ir(file_path)
         ir = ir_result
 
-    f32 = np.clip(f32, 0.0, 1.0)
+    f32 = negpy_core.clip01(np.ascontiguousarray(f32))
     if gamma_key != "linear":
         f32 = _linearize(f32, gamma_key)
     if expansion is not None and expansion > 1.0:
-        f32 = np.clip(f32 * expansion, 0.0, 1.0)
+        f32 = _expand(f32, expansion)
     orientation = read_orientation(file_path)
     f32 = apply_exif_orientation(f32, orientation)
     if ir is not None:
@@ -555,11 +536,11 @@ def _decode_pakon(file_path: str, expansion: Optional[float] = None) -> tuple[np
     ctx_mgr, metadata = loader.load(file_path)
     with ctx_mgr as wrapper:
         if not isinstance(wrapper, NonStandardFileWrapper):
-            raise TypeError("Expected NonStandardFileWrapper from PakonLoader")
+            raise TypeError(tr("Expected NonStandardFileWrapper from PakonLoader"))
         f32 = wrapper.data
     factor = expansion if expansion is not None else _default_pakon_expansion(file_path)
     if factor > 1.0:
-        f32 = np.clip(f32 * factor, 0.0, 1.0)
+        f32 = _expand(f32, factor)
     f32 = apply_exif_orientation(f32, metadata.get("orientation", 0))
     return f32, None
 
@@ -574,11 +555,11 @@ def _decode_via_loader(
     with ctx_mgr as wrapper:
         f32 = wrapper.data if isinstance(wrapper, NonStandardFileWrapper) else np.asarray(wrapper)
     ir = metadata.get("ir")
-    f32 = np.clip(f32, 0.0, 1.0)
+    f32 = negpy_core.clip01(np.ascontiguousarray(f32, dtype=np.float32))
     if gamma_key != "linear":
         f32 = _linearize(f32, gamma_key)
     if expansion is not None and expansion > 1.0:
-        f32 = np.clip(f32 * expansion, 0.0, 1.0)
+        f32 = _expand(f32, expansion)
     orientation = metadata.get("orientation", 0)
     f32 = apply_exif_orientation(f32, orientation)
     if ir is not None:
@@ -610,15 +591,15 @@ def _decode_noritsu(
     """Read a headerless Noritsu EZController RAW. Returns (rgb, None)."""
     dims = detect_noritsu_dims(file_path)
     if dims is None:
-        raise ValueError(f"Unknown Noritsu dimensions for {file_path}")
+        raise ValueError(tr("Unknown Noritsu dimensions for {value}", value=file_path))
     w, h = dims
     with open(file_path, "rb") as f:
         data = np.fromfile(f, dtype="<u2", count=w * h * 3)
     arr = data.reshape(h, w, 3)[:, :, ::-1]  # BGR → RGB
-    f32 = arr.astype(np.float32) / 65535.0
+    f32 = negpy_core.normalized(np.ascontiguousarray(arr), 65535.0)
     factor = expansion if expansion is not None else NORITSU_EXPANSION
     if factor > 1.0:
-        f32 = np.clip(f32 * factor, 0.0, 1.0)
+        f32 = _expand(f32, factor)
     return f32, None
 
 
@@ -627,7 +608,7 @@ def _decode_dng(file_path: str, expansion: Optional[float] = None) -> tuple[np.n
     if peeked_4ch is not None:
         rgb, ir = peeked_4ch
         if expansion is not None and expansion > 1.0:
-            rgb = np.clip(rgb * expansion, 0.0, 1.0)
+            rgb = _expand(rgb, expansion)
         orientation = read_orientation(file_path)
         return apply_exif_orientation(rgb, orientation), apply_exif_orientation(ir, orientation)
 
@@ -639,20 +620,24 @@ def _decode_dng(file_path: str, expansion: Optional[float] = None) -> tuple[np.n
     try:
         peeked_3ch = _peek_linear_dng_rgb(file_path)
     except Exception as e:
-        raise ValueError(f"Failed to read LinearRaw data from {file_path}: {e}") from e
+        raise ValueError(tr("Failed to read LinearRaw data from {value}: {value1}", value=file_path, value1=e)) from e
     if peeked_3ch is None:
-        raise ValueError(f"No LinearRaw IFD found in {file_path}")
-    rgb, _wb_gains = peeked_3ch
+        raise ValueError(tr("No LinearRaw IFD found in {value}", value=file_path))
+    rgb = peeked_3ch[0]
     if expansion is not None and expansion > 1.0:
-        rgb = np.clip(rgb * expansion, 0.0, 1.0)
+        rgb = _expand(rgb, expansion)
 
     ir = _peek_hdri_ir_page(file_path)
     if ir is not None and ir.shape[:2] != rgb.shape[:2]:
         # DefaultCrop* trimmed rgb but the HDRi IR page is still full sensor size. Fail loudly
         # instead of pairing misaligned planes on export.
         raise ValueError(
-            f"LinearRaw RGB {rgb.shape[:2]} and IR plane {ir.shape[:2]} size "
-            f"mismatch in {file_path} (DefaultCrop* tag with an HDRi IR page?)"
+            tr(
+                "LinearRaw RGB {value} and IR plane {value1} size mismatch in {value2} (DefaultCrop* tag with an HDRi IR page?)",
+                value=rgb.shape[:2],
+                value1=ir.shape[:2],
+                value2=file_path,
+            )
         )
     orientation = read_orientation(file_path)
     rgb = apply_exif_orientation(rgb, orientation)
@@ -666,7 +651,9 @@ def _decode_camera_raw_buffer(file_path: str, demosaic: str = DemosaicMode.AUTO)
 
     Returns (f32, camera_wb, source_meta, lens); `lens` is bound to this decode's visible area.
     """
-    raw = rawpy.imread(file_path)
+    raw: Any = rawpy.imread(file_path)
+    if is_arq(file_path):
+        raw = ArqRaw(raw)
     wb = _CameraWB(
         as_shot=tuple(raw.camera_whitebalance),  # type: ignore[arg-type]
         daylight=tuple(raw.daylight_whitebalance),  # type: ignore[arg-type]
@@ -674,7 +661,10 @@ def _decode_camera_raw_buffer(file_path: str, demosaic: str = DemosaicMode.AUTO)
     ts = raw.other.timestamp
     dt_str = ts.strftime("%Y:%m:%d %H:%M:%S") if ts else None
     algo, label = resolve_demosaic(raw, demosaic)
-    rgb = raw.postprocess(
+    lens = bind_decode(read_lens_metadata(file_path), raw)
+    f32 = postprocess_f32(
+        raw,
+        file_path,
         gamma=(1, 1),
         no_auto_bright=True,
         user_wb=[1, 1, 1, 1],
@@ -684,10 +674,7 @@ def _decode_camera_raw_buffer(file_path: str, demosaic: str = DemosaicMode.AUTO)
         user_flip=0,
         adjust_maximum_thr=0.0,
     )
-    lens = bind_decode(read_lens_metadata(file_path), raw)
     raw.close()
-    rgb = ensure_rgb(rgb)
-    f32 = uint16_to_float32(rgb)
     orientation = read_orientation(file_path)
     f32 = apply_exif_orientation(f32, orientation)
     meta = _SourceMeta(datetime=dt_str, demosaic=label)
@@ -731,6 +718,7 @@ def _decode_camera_raw_triplet(
     file_path: str, rgbscan: RgbScanConfig, demosaic: str = DemosaicMode.AUTO
 ) -> tuple[np.ndarray, None, Optional[_CameraWB], _SourceMeta]:
     """Decode three narrowband exposures and merge into one RGB buffer."""
+    demosaic = triplet_demosaic(demosaic)
     primary_f32, wb, meta, _ = _decode_camera_raw_buffer(file_path, demosaic)
     file_meta = _read_source_meta_tiff(file_path)
     merged_meta = _SourceMeta(
@@ -750,11 +738,9 @@ def _decode_camera_raw_triplet(
         return buf
 
     f32 = merge_rgb_triplet(_decode, file_path, rgbscan.green_path, rgbscan.blue_path, align=rgbscan.align)
-    # merge_rgb_triplet's alignment warp runs on this float32 buffer (unlike the main render
-    # pipeline, which merges in uint16 and gets this for free from the saturate-cast): cubic
-    # interpolation can ring past 1.0 near a sharp edge, and nothing downstream clips before the
-    # final TIFF write, so a correction applied here would multiply an out-of-range value instead
-    # of the ceiling it stands in for.
+    # The alignment warp's cubic interpolation rings past 1.0 near a sharp edge, and nothing
+    # downstream clips before the final TIFF write, so a correction applied here would multiply
+    # an out-of-range value instead of the ceiling it stands in for.
     f32 = np.clip(f32, 0.0, 1.0)
     return f32, None, wb, merged_meta
 
@@ -764,18 +750,19 @@ def _decode_stitch_part(
     rgbscan: Optional[RgbScanConfig],
     flatfield: Optional[FlatFieldConfig],
     process: Optional[ProcessConfig],
-) -> np.ndarray:
-    """Decode one stitch part with flatfield and sensor correction applied.
-
-    Triplet merge is performed when *rgbscan* is a valid triplet config.
-    Sensor correction is skipped for triplets (no cross-channel leakage
-    with narrowband exposures).
-    """
+    unmix: bool = True,
+) -> tuple[np.ndarray, Optional[_CameraWB], _SourceMeta]:
+    """Decode one stitch part as it decodes alone: flatfield, a triplet merge for a triplet *rgbscan*, and the sensor
+    correction when ``unmix``, never for a triplet (narrowband exposures carry no crosstalk). Returns (buffer, as-shot WB,
+    source metadata)."""
     is_triplet = rgbscan is not None and is_rgb_triplet(rgbscan)
     demosaic = process.demosaic_export if process is not None else DemosaicMode.AUTO
 
+    wb: Optional[_CameraWB] = None
+    meta = _SourceMeta()
     if is_triplet:
-        primary_f32, _, _, _ = _decode_camera_raw_buffer(file_path, demosaic)
+        demosaic = triplet_demosaic(demosaic)
+        primary_f32, wb, meta, _ = _decode_camera_raw_buffer(file_path, demosaic)
         cache: dict[str, np.ndarray] = {file_path: primary_f32}
 
         def _decode(path: str) -> np.ndarray:
@@ -788,13 +775,13 @@ def _decode_stitch_part(
         f32 = merge_rgb_triplet(_decode, file_path, rgbscan.green_path, rgbscan.blue_path, align=rgbscan.align)
         f32 = np.clip(f32, 0.0, 1.0)  # see _decode_camera_raw_triplet: the warp can ring past 1.0
     else:
-        f32, _, _, _ = _decode_camera_raw_buffer(file_path, demosaic)
+        f32, _, wb, meta = _decode_linear(file_path, process=process)
 
     if flatfield is not None:
-        f32 = _apply_flatfield_correction(f32, flatfield)
-    if not is_triplet and process is not None and process.sensor_matrix is not None:
-        f32 = apply_sensor_correction(f32, process.sensor_matrix)
-    return f32
+        f32 = _apply_flatfield_correction(f32, flatfield, orientation=read_orientation(file_path))
+    if unmix and not is_triplet and process is not None and process.sensor_matrix is not None:
+        f32 = apply_sensor_correction(f32, process.sensor_matrix, process.sensor_unmix)
+    return f32, wb, meta
 
 
 def _decode_stitch(
@@ -807,15 +794,6 @@ def _decode_stitch(
     all_paths = [file_path, *stitch.stitch_paths]
     has_triplets = stitch_has_triplets(stitch)
 
-    primary_meta = _read_source_meta_tiff(file_path)
-    _, wb, decode_meta, _ = _decode_camera_raw_buffer(file_path, process.demosaic_export if process is not None else DemosaicMode.AUTO)
-    merged_meta = _SourceMeta(
-        make=primary_meta.make or decode_meta.make,
-        model=primary_meta.model or decode_meta.model,
-        datetime=primary_meta.datetime or decode_meta.datetime,
-        demosaic=decode_meta.demosaic,
-    )
-
     parts: list[np.ndarray] = []
     for i, path in enumerate(all_paths):
         part_rgbscan: Optional[RgbScanConfig] = None
@@ -823,10 +801,24 @@ def _decode_stitch(
             green, blue = stitch.stitch_triplets[i]
             if green and blue:
                 part_rgbscan = RgbScanConfig(enabled=True, green_path=green, blue_path=blue, align=stitch.stitch_align)
-        parts.append(_decode_stitch_part(path, part_rgbscan, flatfield, process))
+        # Unmixed once, assembled: the unmix reads the film base from the frame.
+        f32, part_wb, part_meta = _decode_stitch_part(path, part_rgbscan, flatfield, process, unmix=has_triplets)
+        parts.append(f32)
+        if i == 0:
+            wb, decode_meta = part_wb, part_meta
+
+    primary_meta = _read_source_meta_tiff(file_path)
+    merged_meta = _SourceMeta(
+        make=primary_meta.make or decode_meta.make,
+        model=primary_meta.model or decode_meta.model,
+        datetime=primary_meta.datetime or decode_meta.datetime,
+        demosaic=decode_meta.demosaic,
+    )
 
     irs: list[None] = [None] * len(parts)
     f32, _ = stitch_composite(parts, irs, stitch)
+    if not has_triplets and process is not None and process.sensor_matrix is not None:
+        f32 = apply_sensor_correction(f32, process.sensor_matrix, process.sensor_unmix)
     return f32, None, wb if not has_triplets else None, merged_meta
 
 
@@ -843,7 +835,10 @@ def _normalize_wb_rgb(wb: tuple[float, float, float, float]) -> tuple[float, flo
 
 
 def _build_xmp(source_path: str, wb: _CameraWB, title: str = "", wb_applied: bool = False) -> bytes:
-    raw_name = os.path.basename(source_path)
+    from xml.sax.saxutils import escape
+
+    raw_name = escape(os.path.basename(source_path))
+    title = escape(title)
     title_block = ""
     if title:
         title_block = f"  <dc:title>\n   <rdf:Alt>\n    <rdf:li xml:lang='x-default'>{title}</rdf:li>\n   </rdf:Alt>\n  </dc:title>\n"
@@ -937,6 +932,13 @@ def _parse_tiff_datetime(dt_str: Optional[str]) -> Optional[str]:
     return None
 
 
+def _sensor_record(process: Optional[ProcessConfig]) -> bool | str:
+    """The unmix as the description records it: its Method's name when a matrix was applied."""
+    if process is None or process.sensor_matrix is None:
+        return True
+    return SensorUnmix(process.sensor_unmix).label
+
+
 def _linear_description(
     source_name: str,
     camera_wb: Optional[_CameraWB],
@@ -944,7 +946,7 @@ def _linear_description(
     source_format: str,
     wb_applied: bool,
     flatfield_applied: bool,
-    sensor_applied: bool,
+    sensor_applied: bool | str,
     ice_applied: bool,
     gamma_key: str,
     demosaic: Optional[str] = None,
@@ -967,9 +969,8 @@ def _linear_description(
             parts.append(f"WB applied (as-shot: {r:.3f} {g:.3f} {b:.3f})")
         else:
             parts.append(f"no WB applied (as-shot: {r:.3f} {g:.3f} {b:.3f})")
-    else:
-        parts.append("no WB applied")
-    applied = (("flatfield", flatfield_applied), ("lens", lens_applied), ("sensor", sensor_applied), ("ICE", ice_applied))
+    sensor = f"sensor ({sensor_applied})" if isinstance(sensor_applied, str) else "sensor"
+    applied = (("flatfield", flatfield_applied), ("lens", lens_applied), (sensor, sensor_applied), ("ICE", ice_applied))
     corrections = [s for s, on in applied if on]
     if corrections:
         parts.append(f"corrections: {', '.join(corrections)}")
@@ -987,9 +988,16 @@ def _write_bytes(dest, data: bytes) -> None:
     """Write to a path or an already-open file-like *dest*."""
     if hasattr(dest, "write"):
         dest.write(data)
-    else:
-        with open(dest, "wb") as fh:
+        return
+    # Through a part file, so a failed write never destroys the file it would replace.
+    part = f"{dest}.part"
+    try:
+        with open(part, "wb") as fh:
             fh.write(data)
+        replace_file(part, dest)
+    except BaseException:
+        safe_unlink(part)
+        raise
 
 
 def _linear_resolution(source_path: Optional[str]) -> "Resolution":
@@ -1010,7 +1018,7 @@ def _write_tiff(
     source_format: str = "",
     wb_applied: bool = False,
     flatfield_applied: bool = False,
-    sensor_applied: bool = False,
+    sensor_applied: bool | str = False,
     ice_applied: bool = False,
     gamma_key: str = "linear",
     compression: TiffCompression = TiffCompression.ZIP,
@@ -1113,9 +1121,16 @@ def _write_ir_jxl(ir: np.ndarray, dest, effort: int = 7) -> None:
     data = bytes(bits)
     if hasattr(dest, "write"):
         dest.write(data)
-    else:
-        with open(dest, "wb") as fh:
+        return
+    # Through a part file, so a failed write never destroys the file it would replace.
+    part = f"{dest}.part"
+    try:
+        with open(part, "wb") as fh:
             fh.write(data)
+        replace_file(part, dest)
+    except BaseException:
+        safe_unlink(part)
+        raise
 
 
 def _attach_jxl_provenance(
@@ -1171,7 +1186,7 @@ def _write_jxl(
     source_format: str = "",
     wb_applied: bool = False,
     flatfield_applied: bool = False,
-    sensor_applied: bool = False,
+    sensor_applied: bool | str = False,
     ice_applied: bool = False,
     gamma_key: str = "linear",
     resolution: Optional[Resolution] = None,
@@ -1221,9 +1236,16 @@ def _write_jxl(
     )
     if hasattr(dest, "write"):
         dest.write(data)
-    else:
-        with open(dest, "wb") as fh:
+        return
+    # Through a part file, so a failed write never destroys the file it would replace.
+    part = f"{dest}.part"
+    try:
+        with open(part, "wb") as fh:
             fh.write(data)
+        replace_file(part, dest)
+    except BaseException:
+        safe_unlink(part)
+        raise
 
 
 def export_linear_output(
@@ -1301,7 +1323,7 @@ def export_linear_output(
             source_format=fmt,
             wb_applied=wb_applied,
             flatfield_applied=apply_flatfield or is_stitch,
-            sensor_applied=apply_sensor or is_stitch,
+            sensor_applied=_sensor_record(process) if apply_sensor or is_stitch else False,
             ice_applied=ice_applied,
             gamma_key=gamma_key,
             resolution=resolution,
@@ -1318,7 +1340,7 @@ def export_linear_output(
             source_format=fmt,
             wb_applied=wb_applied,
             flatfield_applied=apply_flatfield or is_stitch,
-            sensor_applied=apply_sensor or is_stitch,
+            sensor_applied=_sensor_record(process) if apply_sensor or is_stitch else False,
             ice_applied=ice_applied,
             gamma_key=gamma_key,
             resolution=resolution,

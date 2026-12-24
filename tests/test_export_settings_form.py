@@ -370,3 +370,11 @@ def test_load_does_not_reset_cursor_in_focused_filename_field(qapp):
 
     assert form.filename_edit.cursorPosition() == 6
     form.hide()
+
+
+def test_the_size_rail_follows_the_resize_modes(qapp):
+    form = ExportSettingsForm()
+    form.load(_values(export_resolution_mode=ExportResolutionMode.TARGET_PX.value))
+    assert not form._size_rail.isHidden()
+    form.load(_values(export_resolution_mode=ExportResolutionMode.ORIGINAL.value))
+    assert form._size_rail.isHidden()

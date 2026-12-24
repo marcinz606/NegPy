@@ -1,8 +1,10 @@
+from negpy.kernel.system.i18n import tr
 import os
+import time
 from enum import StrEnum
 
 import qtawesome as qta
-from PyQt6.QtCore import QUrl, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QTimer, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QDesktopServices, QIntValidator
 from PyQt6.QtWidgets import (
     QComboBox,
@@ -19,10 +21,12 @@ from PyQt6.QtWidgets import (
 from negpy.kernel.system.text import count_of, human_bytes
 from negpy.desktop.view.sidebar.scan_output import ScanOutputPanel
 from negpy.desktop.view.styles.templates import (
+    default_button_height,
     field_row,
     hint_label,
     set_hint_kind,
     icon_button as _icon_button,
+    icon_text,
     labeled_action,
     SCAN_BUTTON_HEIGHT,
     StatusStrip,
@@ -30,10 +34,13 @@ from negpy.desktop.view.styles.templates import (
     wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
-from negpy.desktop.view.widgets.choice_button import ChoiceButton
+from negpy.desktop.view.widgets.fold import rail_fold
+from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
+from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.infrastructure.scanners.base import ScannerCapabilities, ScannerDevice
 from negpy.infrastructure.scanners.params import (
+    ANALOG_GAIN_EV_RANGE,
     DEFAULT_N_PASSES,
     FILM_TYPES,
     FilmType,
@@ -48,40 +55,47 @@ from negpy.infrastructure.scanners.settings import OUTPUT_FORMATS, ScannerSettin
 
 
 class ScanCaptureMode(StrEnum):
-    """The 4 scan modes this app exposes — a UI-only presentation of pyopticfilm's two real,
-    orthogonal axes (``multi_exposure`` and ``n_passes``). Never persisted or sent to the
+    """The 5 scan modes this app exposes — a UI-only presentation of pyopticfilm's real axes
+    (``multi_exposure`` with its ``me_long_mode``, and ``n_passes``). Never persisted or sent to the
     backend directly; ``_capture_mode_from_params``/``_params_from_capture_mode`` translate to
     and from the real ``ScanParams``/``ScannerSettings`` fields. pyopticfilm's manual exposure
     overrides are lab/debug-only (see Scan Lab) and have no equivalent here."""
 
     SINGLE_PASS = "single_pass"
     MULTI_PASS = "multi_pass"
+    FIXED_ME = "fixed_me"
     ADAPTIVE_ME = "adaptive_me"
     ADAPTIVE_MULTI_PASS = "adaptive_multi_pass"
 
 
 #: Label + explanatory tooltip for each capture mode, in display order.
 _CAPTURE_MODE_LABELS: tuple[tuple[ScanCaptureMode, str, str], ...] = (
-    (ScanCaptureMode.SINGLE_PASS, "Single-Pass", "One exposure per scan. Fastest, standard quality."),
+    (ScanCaptureMode.SINGLE_PASS, tr("Single-Pass"), tr("One exposure per scan, the fastest at standard quality.")),
     (
         ScanCaptureMode.MULTI_PASS,
-        "Multi-Pass",
-        "Repeats the same exposure and stacks the results to reduce noise. Slower; best for a "
-        "single, well-exposed frame that just needs less noise.",
+        tr("Multi-Pass"),
+        tr("Repeats the same exposure and stacks the results to reduce noise, slower and best for a well-exposed frame."),
+    ),
+    (
+        ScanCaptureMode.FIXED_ME,
+        tr("Fixed Multi-Exposure"),
+        tr(
+            "Captures a short and a long exposure at the scanner's fixed long exposure, as SilverFast does, and fuses them for more dynamic range."
+        ),
     ),
     (
         ScanCaptureMode.ADAPTIVE_ME,
-        "Adaptive Multi-Exposure",
-        "Automatically captures a short and long exposure and fuses them for extended dynamic range. No stacking.",
+        tr("Adaptive Multi-Exposure"),
+        tr("Captures a short and a long exposure and fuses them for more dynamic range, without stacking."),
     ),
     (
         ScanCaptureMode.ADAPTIVE_MULTI_PASS,
-        "Adaptive Multi-Pass",
-        "Combines adaptive dual-exposure fusion with multi-pass stacking for maximum dynamic range and noise reduction. Slowest option.",
+        tr("Adaptive Multi-Pass"),
+        tr("Combines the short and long exposure fusion with multi-pass stacking for the most range and least noise, the slowest option."),
     ),
 )
 
-_ME_CAPTURE_MODES = (ScanCaptureMode.ADAPTIVE_ME, ScanCaptureMode.ADAPTIVE_MULTI_PASS)
+_ME_CAPTURE_MODES = (ScanCaptureMode.FIXED_ME, ScanCaptureMode.ADAPTIVE_ME, ScanCaptureMode.ADAPTIVE_MULTI_PASS)
 _STACKING_CAPTURE_MODES = (ScanCaptureMode.MULTI_PASS, ScanCaptureMode.ADAPTIVE_MULTI_PASS)
 
 #: Passes slider floor. UI-only — 1 pass is "not stacking", represented by mode choice, so the
@@ -92,6 +106,8 @@ MIN_PASSES_UI = 2
 
 
 def _capture_mode_from_params(mode: MultiExposureMode, n_passes: int) -> ScanCaptureMode:
+    if mode == MultiExposureMode.FIXED:
+        return ScanCaptureMode.FIXED_ME
     me = mode == MultiExposureMode.ADAPTIVE
     stacking = n_passes > 1
     if me:
@@ -100,15 +116,23 @@ def _capture_mode_from_params(mode: MultiExposureMode, n_passes: int) -> ScanCap
 
 
 def _params_from_capture_mode(capture_mode: ScanCaptureMode, slider_value: int) -> tuple[MultiExposureMode, int]:
-    mode = MultiExposureMode.ADAPTIVE if capture_mode in _ME_CAPTURE_MODES else MultiExposureMode.OFF
+    if capture_mode == ScanCaptureMode.FIXED_ME:
+        mode = MultiExposureMode.FIXED
+    elif capture_mode in _ME_CAPTURE_MODES:
+        mode = MultiExposureMode.ADAPTIVE
+    else:
+        mode = MultiExposureMode.OFF
     n_passes = slider_value if capture_mode in _STACKING_CAPTURE_MODES else 1
     return mode, n_passes
 
 
-def _valid_capture_mode(desired: ScanCaptureMode, *, has_me: bool, has_stack: bool) -> ScanCaptureMode:
+def _valid_capture_mode(desired: ScanCaptureMode, *, has_me: bool, has_stack: bool, has_fixed: bool = False) -> ScanCaptureMode:
     """``desired`` masked against what the device actually supports — drops just the axis
     (ME or stacking) the device lacks, rather than falling all the way back to Single-Pass
-    unless neither axis is available."""
+    unless neither axis is available. Fixed ME without a fixed long exposure falls back to
+    Adaptive ME, the same short+long merge."""
+    if desired == ScanCaptureMode.FIXED_ME and has_me and has_fixed:
+        return ScanCaptureMode.FIXED_ME
     want_me = desired in _ME_CAPTURE_MODES and has_me
     want_stack = desired in _STACKING_CAPTURE_MODES and has_stack
     if want_me and want_stack:
@@ -121,6 +145,75 @@ def _valid_capture_mode(desired: ScanCaptureMode, *, has_me: bool, has_stack: bo
 
 
 _SAMPLE_COUNTS = (1, 2, 4, 8, 16)
+
+_QUALITY_PRESETS: tuple[tuple[str, str, str, float, tuple[ScanCaptureMode, int, int, bool]], ...] = (
+    (
+        "fast",
+        tr("Fast"),
+        tr("One normal exposure. Standard noise, with the shortest scan time."),
+        1.0,
+        (ScanCaptureMode.SINGLE_PASS, 1, 1, False),
+    ),
+    (
+        "quick",
+        tr("Quick low noise"),
+        tr("Averaging repeated line reads reduces shadow noise without changing sharpness."),
+        2.0,
+        (ScanCaptureMode.SINGLE_PASS, 1, 2, False),
+    ),
+    (
+        "clean",
+        tr("Clean"),
+        tr("Auto-exposure meters the film and uses a longer exposure where possible."),
+        4.5,
+        (ScanCaptureMode.SINGLE_PASS, 1, 1, True),
+    ),
+    (
+        "low_noise",
+        tr("Low noise"),
+        tr("Combines auto-exposure with repeated line reads to reduce shadow noise."),
+        7.0,
+        (ScanCaptureMode.SINGLE_PASS, 1, 2, True),
+    ),
+    (
+        "max",
+        tr("Max quality"),
+        tr("Combines auto-exposure, repeated line reads, and two stacked scans."),
+        13.0,
+        (ScanCaptureMode.MULTI_PASS, 2, 2, True),
+    ),
+    (
+        "dense",
+        tr("Dense film"),
+        tr("Combines short and long exposures to retain detail in dense areas."),
+        8.0,
+        (ScanCaptureMode.ADAPTIVE_ME, 1, 2, False),
+    ),
+    (
+        "dense_max",
+        tr("Dense film max"),
+        tr("Combines short and long exposures, repeated line reads, and two stacked scans."),
+        16.0,
+        (ScanCaptureMode.ADAPTIVE_MULTI_PASS, 2, 2, False),
+    ),
+)
+_QUALITY_SNR = {
+    "fast": tr("×1"),
+    "quick": tr("about ×2"),
+    "clean": tr("about ×2-3"),
+    "low_noise": tr("about ×4-6"),
+    "max": tr("about ×5-8"),
+    "dense": tr("about ×3 in dark areas"),
+    "dense_max": tr("about ×4 in dark areas"),
+}
+_QUALITY_CUSTOM = "custom"
+_REFERENCE_DPI = 3600
+
+
+def quality_minutes(base_minutes: float, dpi: int) -> str:
+    """Scale a profile's estimated time by resolution."""
+    minutes = base_minutes * max(int(dpi), 1) / _REFERENCE_DPI
+    return tr("under 1 min") if minutes < 1 else tr("about {minutes} min", minutes=round(minutes))
 
 
 def _reaches_a_strip(caps: ScannerCapabilities) -> bool:
@@ -151,7 +244,11 @@ def estimated_frame_bytes(
 class ScanSidebar(QWidget):
     """Scanner control panel — replaces the originally planned modal ScanDialog."""
 
-    _INDETERMINATE_SCAN_PHASES = frozenset({"Preparing long exposure", "Merging exposures"})
+    _INDETERMINATE_SCAN_PHASES = frozenset({tr("Preparing long exposure"), tr("Merging exposures")})
+    # How often the panel asks whether film is loaded or the scanner button is held.
+    _POLL_MS = 1500
+    # One press starts one scan; a held button must not repeat it while this window runs.
+    _BUTTON_REARM_S = 2.5
 
     cards_changed = pyqtSignal()
 
@@ -163,19 +260,24 @@ class ScanSidebar(QWidget):
         self._devices: list[ScannerDevice] = []
         self._scanning = False
         self._devices_loaded = False
+        self._media_loaded: bool | None = None  # the last poll for the selected device, None if unknown
+        self._media_poll_pending = False
+        self._button_poll_pending = False
+        self._button_blocked_until = 0.0
         self._caps_autofocus = False
         self._caps_auto_exposure = False
         self._caps_clean = False
         self._caps_superfine = False
+        self._caps_grain_dissolver = False
         self._caps_max_samples = 1
+        self._caps_quality_presets = False
+        self._caps_button_scan = False
         self._caps_film_formats: tuple[str, ...] = ()
         self._caps_film_types: tuple[str, ...] = ()
         self._device_ir = False
         self._init_ui()
         self._connect_signals()
         self._sync_debug_log()
-
-    # ── settings persistence ──────────────────────────────────────────
 
     def _load_settings(self) -> ScannerSettings:
         from dataclasses import replace
@@ -212,8 +314,6 @@ class ScanSidebar(QWidget):
         # edit of any other control.
         self._sync_frame_spec()
 
-    # ── UI construction ───────────────────────────────────────────────
-
     @staticmethod
     def _body() -> tuple[QWidget, QVBoxLayout]:
         body = QWidget()
@@ -237,114 +337,146 @@ class ScanSidebar(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(THEME.space_lg)
 
-        # ── DEVICE ───────────────────────────────────────────
         self.device_body, device = self._body()
         backends = backend_choices()
-        self.backend_btn = ChoiceButton(
-            tuple(("", label) for _id, label in backends), "Scanner transport backend", data=tuple(bid for bid, _label in backends)
+        self.backend_btn = StepCombo.of(
+            [label for _id, label in backends], tr("Scanner transport backend"), [bid for bid, _label in backends]
         )
         self.backend_btn.setCurrentIndex(max(self.backend_btn.findData(self._settings.backend), 0))
-        device.addLayout(field_row("Backend", self.backend_btn))
+        device.addLayout(field_row(tr("Backend"), self.backend_btn))
 
-        self.device_combo = QComboBox()
-        self.device_combo.setToolTip(wrap_tooltip("Select scanner"))
-        self.device_combo.addItem("Detecting scanners…", None)
-        self.refresh_btn = _icon_button("fa5s.redo", "Refresh device list")
-        self.eject_btn = _icon_button("fa5s.eject", "Eject now, or eject the strip when a batch is done")
+        self.device_combo = StepCombo()
+        self.device_combo.setToolTip(wrap_tooltip(tr("Select scanner")))
+        self.device_combo.addItem(tr("Detecting scanners…"), None)
+        self.refresh_btn = _icon_button("fa5s.redo", tr("Refresh device list"))
+        self.eject_btn = _icon_button("fa5s.eject", tr("Eject now, or eject the strip when a batch is done"))
         self.eject_btn.setObjectName("icon_menu_btn")
         eject_menu = QMenu(self.eject_btn)
         eject_menu.setToolTipsVisible(True)
-        self.eject_now_act = eject_menu.addAction("Eject Now")
-        self.eject_after_act = eject_menu.addAction("Eject When Done")
+        self.eject_now_act = eject_menu.addAction(tr("Eject Now"))
+        self.eject_after_act = eject_menu.addAction(tr("Eject When Done"))
         self.eject_after_act.setCheckable(True)
         self.eject_after_act.setChecked(self._settings.eject_after_batch)
-        self.eject_after_act.setToolTip(
-            "Return the strip after a batch. Off keeps it and its previews loaded; an idle scanner can still return it."
-        )
+        self.eject_after_act.setToolTip(tr("Return the strip after a batch, or keep it and its previews loaded when this is off."))
         self.eject_after_act.setVisible(False)
         self.eject_btn.setMenu(eject_menu)
         self.eject_btn.setVisible(False)
-        device.addLayout(field_row("Device", self.device_combo, self.refresh_btn, self.eject_btn))
+        device.addLayout(field_row(tr("Device"), self.device_combo, self.refresh_btn, self.eject_btn))
 
-        self.debug_log_btn = ChoiceButton(
-            tuple(("", level.title()) for level in nkscan_log.LEVELS),
-            "Write nkscan's diagnostics to nkscan.log in the NegPy folder. "
-            "Use Trace for a bug report: it adds every command sent to the scanner.",
+        self.debug_log_btn = StepCombo.of(
+            [tr("Off") if level == "off" else level.title() for level in nkscan_log.LEVELS],
+            tr("Write a diagnostics log (nkscan.log) in the NegPy folder, with Trace for a bug report."),
         )
         level = self._settings.nkscan_log_level
         self.debug_log_btn.setCurrentIndex(nkscan_log.LEVELS.index(level) if level in nkscan_log.LEVELS else 0)
-        self.debug_log_folder_btn = _icon_button("fa5s.folder-open", "Show nkscan.log in its folder")
-        self.debug_log_widget = self._row_widget(field_row("Debug log", self.debug_log_btn, self.debug_log_folder_btn))
+        self.debug_log_folder_btn = _icon_button("fa5s.folder-open", tr("Show nkscan.log in its folder"))
+        self.debug_log_widget = self._row_widget(field_row(tr("Debug log"), self.debug_log_btn, self.debug_log_folder_btn))
         device.addWidget(self.debug_log_widget)
 
-        # Crop info sits to the right of Frame info, and only appears once there is a crop
-        # to report — Prescan's own crop, when the connected backend uses Prescan at all.
-        frame_info_row = QHBoxLayout()
-        self.frame_label = hint_label("")
+        # The scanner's own front-panel button starts a scan, for units whose backend can poll it.
+        self.button_btn = tool_toggle("fa5s.hand-pointer", tr("Scan Button"), tr("Start a scan when the scanner's own button is pressed"))
+        self.button_btn.setVisible(False)
+        device.addWidget(self.button_btn)
+
+        # The crop label shows only when there is a crop. This crop is the Prescan crop.
         self.crop_label = hint_label("")
         self.crop_label.setVisible(False)
-        frame_info_row.addWidget(self.frame_label)
-        frame_info_row.addWidget(self.crop_label, 1)
-        device.addLayout(frame_info_row)
+        device.addWidget(self.crop_label)
         layout.addWidget(self.device_body)
 
-        # ── FILM & QUALITY ───────────────────────────────────
         self.quality_body, quality = self._body()
 
         # What is on the film: it decides which way the frame boundaries read on a strip, and
         # whether an IR pass has anything to see.
-        self.film_type_btn = ChoiceButton((), "What is on the film. Silver and Kodachrome block infrared")
-        self.film_type_widget = self._row_widget(field_row("Film", self.film_type_btn))
+        self.film_type_btn = StepCombo.of([], tr("What is on the film, because silver and Kodachrome block infrared"))
+        self.film_type_widget = self._row_widget(field_row(tr("Film"), self.film_type_btn))
         quality.addWidget(self.film_type_widget)
 
         # Frame length, for a transport that measures the strip and cannot infer it.
-        self.format_combo = QComboBox()
-        self.format_combo.setToolTip(wrap_tooltip("Frame length on the loaded film; Auto where the holder fixes it"))
+        self.format_combo = StepCombo()
+        self.format_combo.setToolTip(wrap_tooltip(tr("Frame length on the loaded film; Auto where the holder fixes it")))
         # Not "Format": the output file format owns that label in the Output card.
-        self.film_format_widget = self._row_widget(field_row("Film format", self.format_combo))
+        self.film_format_widget = self._row_widget(field_row(tr("Film format"), self.format_combo))
         quality.addWidget(self.film_format_widget)
 
         self.dpi_combo = QComboBox()
-        self.dpi_combo.setToolTip(wrap_tooltip("Scan resolution in dots per inch; type a value between the listed stops"))
+        self.dpi_combo.setToolTip(wrap_tooltip(tr("Scan resolution in dots per inch; type a value between the listed stops")))
         self.dpi_combo.setEditable(True)
-        quality.addLayout(field_row("Resolution", self.dpi_combo))
+        self.dpi_combo.setFixedHeight(default_button_height())
+        # A device that scans only at its listed resolutions (ScannerCapabilities.dpi_fixed)
+        # gets a plain choice instead; one of the two shows.
+        self.dpi_choice = StepCombo.of([], tr("Scan resolution in dots per inch"))
+        dpi_row = field_row(tr("Resolution"), self.dpi_combo, self.dpi_choice)
+        dpi_row.setStretchFactor(self.dpi_choice, 1)
+        self.dpi_choice.setVisible(False)
+        quality.addLayout(dpi_row)
 
-        self.depth_btn = ChoiceButton((), "Bits per channel in the scanned file")
-        self.depth_widget = self._row_widget(field_row("Bit depth", self.depth_btn))
+        self.depth_btn = StepCombo.of([], tr("Bits per channel in the scanned file"))
+        self.depth_widget = self._row_widget(field_row(tr("Bit depth"), self.depth_btn))
         quality.addWidget(self.depth_widget)
 
-        self.mode_btn = ChoiceButton(
-            tuple(("", label) for _mode, label, _tip in _CAPTURE_MODE_LABELS),
-            "How this scan captures exposure: a single pass, repeated passes stacked for lower "
-            "noise, an adaptive short+long fusion, or both combined.",
-            data=tuple(mode.value for mode, _label, _tip in _CAPTURE_MODE_LABELS),
+        self.mode_btn = StepCombo.of(
+            [label for _mode, label, _tip in _CAPTURE_MODE_LABELS],
+            tr("How the scan is exposed: one pass, several passes for less noise, a short and a long exposure for more range, or both."),
+            [mode.value for mode, _label, _tip in _CAPTURE_MODE_LABELS],
         )
         for i, (_mode, _label, tip) in enumerate(_CAPTURE_MODE_LABELS):
-            self.mode_btn.set_choice_tooltip(i, tip)
-        self.mode_widget = self._row_widget(field_row("Scan mode", self.mode_btn))
+            self.mode_btn.set_item_tooltip(i, tip)
+        self.mode_widget = self._row_widget(field_row(tr("Scan mode"), self.mode_btn))
         quality.addWidget(self.mode_widget)
-        self.passes_slider = CompactSlider("Passes", MIN_PASSES_UI, MAX_N_PASSES, DEFAULT_N_PASSES, step=1, precision=1)
-        self.passes_slider.setToolTip(
-            f"Number of exposures to stack ({MIN_PASSES_UI}-{MAX_N_PASSES}). Each extra pass adds roughly one more scan pass per exposure."
-        )
+        # The mode the user picked; the combo shows it masked by what the device does at this resolution.
+        self._wanted_capture_mode = ScanCaptureMode.SINGLE_PASS
+        self.mode_hint = hint_label("")
+        self.mode_hint.setVisible(False)
+        quality.addWidget(self.mode_hint)
+        self.passes_slider = CompactSlider(tr("Passes"), MIN_PASSES_UI, MAX_N_PASSES, DEFAULT_N_PASSES, step=1, precision=1)
+        self.passes_slider.setToolTip(tr("Number of exposures to stack, where each extra pass adds about one scan pass per exposure."))
         self.passes_rail = SliderGroup(self.passes_slider)
         self.passes_rail.setVisible(False)
         quality.addWidget(self.passes_rail)
 
         # Multi-sample: repeated reads of one line the scanner averages, for shadow noise.
-        self.samples_btn = ChoiceButton((), "Reads per line the scanner averages")
-        self.samples_widget = self._row_widget(field_row("Samples", self.samples_btn))
+        self.samples_btn = StepCombo.of([], tr("Reads per line the scanner averages"))
+        self.samples_widget = self._row_widget(field_row(tr("Samples"), self.samples_btn))
         quality.addWidget(self.samples_widget)
 
-        self.ir_btn = tool_toggle("fa5s.layer-group", "IR", "Scan a separate infrared channel for dust detection")
-        self.clean_btn = tool_toggle(
-            "fa5s.broom", "ICE", "Remove dust and scratches with the infrared channel while scanning. Color film only; baked into the file."
+        self.quality_btn = StepCombo.of(
+            [label for _key, label, _description, _minutes, _state in _QUALITY_PRESETS] + [tr("Custom")],
+            tr("Choose a scan profile that sets scan mode, passes, samples, and auto-exposure."),
+            [key for key, *_rest in _QUALITY_PRESETS] + [_QUALITY_CUSTOM],
         )
-        self.superfine_btn = tool_toggle("fa5s.align-justify", "Superfine", "Read one line per pass: slower, and free of line registration")
-        self.autofocus_btn = tool_toggle("fa5s.bullseye", "Autofocus", "Autofocus before scanning (film is rarely perfectly flat)")
+        self.quality_widget = self._row_widget(field_row(tr("Quality profile"), self.quality_btn))
+        self.quality_hint = hint_label("")
+        self.quality_hint.setVisible(False)
+        quality.addWidget(self.quality_widget)
+        quality.addWidget(self.quality_hint)
+        self.quality_widget.setVisible(False)
+
+        self.ir_btn = tool_toggle("mdi6.heat-wave", tr("IR"), tr("Scan a separate infrared channel for dust detection"))
+        # IR and ICE read the same pass, and ICE bakes its repair into the file, so a raw IR
+        # plane beside it would only have cleaned pixels to detect dust in: one choice of three.
+        self.dust_btn = SegmentedChoice(
+            (("", tr("Off")), ("mdi6.heat-wave", tr("IR")), ("fa5s.broom", tr("ICE"))),
+            tr("How the scan uses the infrared pass against dust: not at all, as a separate channel, or as ICE in the scanner."),
+            data=("off", "ir", "ice"),
+        )
+        self.dust_btn.set_choice_tooltip(1, tr("Scan a separate infrared channel for dust detection"))
+        self.dust_btn.set_choice_tooltip(2, tr("Remove dust and scratches with the infrared channel while scanning, baked into the file"))
+        self.dust_widget = self._row_widget(field_row(tr("Infrared"), self.dust_btn))
+        self.dust_widget.setVisible(False)
+        quality.addWidget(self.dust_widget)
+        self.superfine_btn = tool_toggle(
+            "fa5s.align-justify", tr("Superfine"), tr("Read one line per pass: slower, and free of line registration")
+        )
+        self.autofocus_btn = tool_toggle("fa5s.bullseye", tr("Autofocus"), tr("Autofocus before scanning (film is rarely perfectly flat)"))
         self.autofocus_btn.setChecked(True)
-        self.ae_btn = tool_toggle("fa5s.sun", "Auto-exposure", "Meter exposure in hardware before the scan")
-        for row_btns in ((self.ir_btn, self.clean_btn, self.superfine_btn), (self.autofocus_btn, self.ae_btn)):
+        self.ae_btn = tool_toggle("fa5s.sun", tr("Auto-exposure"), tr("Meter exposure in hardware before the scan"))
+        self.grain_dissolver_btn = tool_toggle(
+            "fa5s.braille",
+            tr("Grain Dissolver"),
+            tr("Move the scanner's diffuser into the light: softer grain and an even light, slower. Previews scan without it."),
+        )
+        for row_btns in ((self.ir_btn, self.superfine_btn), (self.autofocus_btn, self.ae_btn, self.grain_dissolver_btn)):
             row = QHBoxLayout()
             for btn in row_btns:
                 btn.setVisible(False)
@@ -353,26 +485,48 @@ class ScanSidebar(QWidget):
 
         # Scan exposure time (SANE `scan-exposure-time`), shown only when the device reports a
         # usable range.
-        self.exposure_slider = CompactSlider("Exposure", 0, 1, 0, step=1, precision=1, unit=" µs")
-        self.exposure_slider.setToolTip("Scan exposure time, for a scanner that exposes it")
+        self.exposure_slider = CompactSlider(tr("Exposure"), 0, 1, 0, step=1, precision=1, unit=" µs")
+        self.exposure_slider.setToolTip(tr("Scan exposure time, for a scanner that exposes it"))
         self.exposure_slider.setVisible(False)
         quality.addWidget(self.exposure_slider)
+
+        # Analog Gain (nkscan): stops on the metered exposure, for all channels and for each one.
+        lo_ev, hi_ev = ANALOG_GAIN_EV_RANGE
+        self.analog_gain_slider = CompactSlider(
+            tr("Analog Gain"), lo_ev, hi_ev, self._settings.analog_gain_ev, step=0.1, has_neutral=True, unit=" EV"
+        )
+        self.analog_gain_slider.setToolTip(tr("More or less scanner exposure than the frame meters at, for all channels."))
+        channels = (
+            (tr("Red"), THEME.channel_red_text, tr("More or less scanner exposure for the red channel.")),
+            (tr("Green"), THEME.channel_green_text, tr("More or less scanner exposure for the green channel.")),
+            (tr("Blue"), THEME.channel_blue_text, tr("More or less scanner exposure for the blue channel.")),
+        )
+        self.channel_gain_sliders: tuple[CompactSlider, ...] = ()
+        for (name, color, tip), value in zip(channels, self._settings.channel_gain_ev):
+            slider = CompactSlider(name, lo_ev, hi_ev, value, step=0.1, color=color, has_neutral=True, unit=" EV")
+            slider.setToolTip(tip)
+            self.channel_gain_sliders += (slider,)
+        self.channel_gain_fold = rail_fold("scan_channel_gain", self.analog_gain_slider, *self.channel_gain_sliders)
+        quality.addWidget(self.analog_gain_slider)
+        quality.addWidget(self.channel_gain_fold)
+        self._set_analog_gain_visible(False)
         layout.addWidget(self.quality_body)
 
-        # ── FRAMING ──────────────────────────────────────────
         self.framing_body, framing = self._body()
 
         # Which frames the batch scans, for roll and strip feeders only.
         self.frame_spec_edit = QLineEdit()
-        self.frame_spec_edit.setPlaceholderText("All Frames")
-        self.frame_spec_edit.setToolTip(wrap_tooltip("Frames to scan: 1-6 or 1,2,5. Empty scans every frame."))
-        self.frame_spec_widget = self._row_widget(field_row("Frames", self.frame_spec_edit))
+        self.frame_spec_edit.setPlaceholderText(tr("All Frames"))
+        self.frame_spec_edit.setToolTip(wrap_tooltip(tr("Frames to scan, such as 1-6 or 1,2,5, or empty for every frame.")))
+        self.frame_spec_widget = self._row_widget(field_row(tr("Frames"), self.frame_spec_edit))
         framing.addWidget(self.frame_spec_widget)
 
         # Scan window (strip/roll feeders): set once from a preview, reused per frame.
-        self.scan_window_btn = labeled_action("fa5s.eye", " Preview…", "Preview a frame and set the scan window reused for every frame")
-        self.scan_window_clear_btn = labeled_action("fa5s.times", " Clear", "Scan the whole default frame instead")
-        scan_window_row = field_row("Batch", self.scan_window_btn, self.scan_window_clear_btn)
+        self.scan_window_btn = labeled_action(
+            "fa5s.eye", tr("Preview…"), tr("Preview a frame and set the scan window reused for every frame")
+        )
+        self.scan_window_clear_btn = labeled_action("fa5s.times", tr("Clear"), tr("Scan the whole default frame instead"))
+        scan_window_row = field_row(tr("Batch"), self.scan_window_btn, self.scan_window_clear_btn)
         self.scan_window_row_label = scan_window_row.itemAt(0).widget()
         self.scan_window_widget = self._row_widget(scan_window_row)
         framing.addWidget(self.scan_window_widget)
@@ -384,53 +538,50 @@ class ScanSidebar(QWidget):
         # Exposure lock: meter one frame, then every scan of the roll reuses its exposure.
         self.exposure_meter_btn = labeled_action(
             "fa5s.lock",
-            " Meter Frame…",
-            "Meter one frame and reuse its exposure for every scan until unlocked. Pick a frame "
-            "inside the strip: a strip end meters on the bare light past the cut.",
+            tr("Meter Frame…"),
+            tr("Measure one frame inside the strip, not at its end, and use its exposure for every scan until you unlock it."),
         )
-        self.exposure_unlock_btn = labeled_action("fa5s.lock-open", " Unlock", "Meter every frame on its own again")
-        self.exposure_lock_widget = self._row_widget(field_row("Exposure lock", self.exposure_meter_btn, self.exposure_unlock_btn))
+        self.exposure_unlock_btn = labeled_action("fa5s.lock-open", tr("Unlock"), tr("Meter every frame on its own again"))
+        self.exposure_lock_widget = self._row_widget(field_row(tr("Exposure lock"), self.exposure_meter_btn, self.exposure_unlock_btn))
         framing.addWidget(self.exposure_lock_widget)
         self.exposure_lock_status = hint_label("")
         framing.addWidget(self.exposure_lock_status)
         self._set_exposure_lock_visible(False)
 
-        # Prescan + crop (Plustek SE): low-DPI full window → interactive crop → scan_window.
-        self.prescan_btn = labeled_action("fa5s.eye", " Prescan…", "Scan a low-DPI preview and set the crop for the next scan")
-        self.prescan_clear_btn = labeled_action("fa5s.times", " Clear", "Scan the full window instead of a crop")
-        self.prescan_widget = self._row_widget(field_row("Crop", self.prescan_btn, self.prescan_clear_btn))
+        # Prescan + crop (Plustek): low-DPI full window → interactive crop → scan_window.
+        self.prescan_btn = labeled_action("fa5s.eye", tr("Prescan…"), tr("Scan a low-DPI preview and set the crop for the next scan"))
+        self.prescan_clear_btn = labeled_action("fa5s.times", tr("Clear"), tr("Scan the full window instead of a crop"))
+        self.prescan_widget = self._row_widget(field_row(tr("Crop"), self.prescan_btn, self.prescan_clear_btn))
         self.prescan_widget.setVisible(False)
         framing.addWidget(self.prescan_widget)
         layout.addWidget(self.framing_body)
 
-        # ── OUTPUT ───────────────────────────────────────────
         self.output_body, out = self._body()
-        self.fmt_btn = ChoiceButton(
-            tuple(("", fmt) for fmt in OUTPUT_FORMATS),
-            "Output file format. Mono writes one gray plane, for film with a single record.",
-            data=OUTPUT_FORMATS,
+        self.fmt_btn = StepCombo.of(
+            list(OUTPUT_FORMATS),
+            tr("Output file format, where Mono writes one gray plane, for film with a single record."),
+            list(OUTPUT_FORMATS),
         )
-        out.addLayout(field_row("Format", self.fmt_btn))
+        out.addLayout(field_row(tr("Format"), self.fmt_btn))
         self.pattern_edit = QLineEdit()
         self.pattern_edit.setToolTip(
-            wrap_tooltip('Jinja2 template. Variables: {{ date }}, {{ seq }}. Example: {{ date }}_{{ "%03d" % seq }}')
+            wrap_tooltip(tr('Jinja2 template with the variables {{ date }} and {{ seq }}, for example {{ date }}_{{ "%03d" % seq }}'))
         )
-        out.addLayout(field_row("Filename", self.pattern_edit))
+        out.addLayout(field_row(tr("Filename"), self.pattern_edit))
         layout.addWidget(self.output_body)
 
-        # ── STATUS + SCAN BUTTON ────────────────────────────
         # One reserved row for all three: the pass that is running, the message it left, and
         # the resting summary of what Scan will cost. Three rows that come and go move the
         # button under them, which is where the cursor already is.
         self.footer, foot = self._body()
         self.status_strip = StatusStrip()
         foot.addWidget(self.status_strip)
-        self.scan_btn = QPushButton(" Scan")
+        self.scan_btn = QPushButton(icon_text(tr("Scan")))
         self.scan_btn.setObjectName("scan_btn")
         self.scan_btn.setFixedHeight(SCAN_BUTTON_HEIGHT)
         self.scan_btn.setProperty("scanning", "false")
         self.scan_btn.setIcon(qta.icon("fa5s.camera-retro", color=THEME.text_on_accent))
-        self.scan_btn.setToolTip(wrap_tooltip("Scan the selected frames into the output folder, or stop the scan"))
+        self.scan_btn.setToolTip(wrap_tooltip(tr("Scan the selected frames into the output folder, or stop the scan")))
         foot.addWidget(self.scan_btn)
         layout.addWidget(self.footer)
 
@@ -446,27 +597,33 @@ class ScanSidebar(QWidget):
     def _connect_signals(self) -> None:
         self.refresh_btn.clicked.connect(self._on_refresh)
         self.eject_now_act.triggered.connect(self._on_eject)
-        self.debug_log_btn.currentChanged.connect(self._on_debug_log_changed)
+        self.debug_log_btn.currentIndexChanged.connect(self._on_debug_log_changed)
         self.debug_log_folder_btn.clicked.connect(self._on_show_debug_log)
-        self.backend_btn.currentChanged.connect(self._on_backend_changed)
+        self.backend_btn.currentIndexChanged.connect(self._on_backend_changed)
         self.device_combo.currentIndexChanged.connect(self._on_device_changed)
         self.scan_btn.clicked.connect(self._on_scan)
         self.pattern_edit.textChanged.connect(lambda: self._update_settings_from_ui())
-        self.fmt_btn.currentChanged.connect(lambda: self._update_settings_from_ui())
-        self.dpi_combo.currentTextChanged.connect(lambda: self._update_settings_from_ui())
-        self.depth_btn.currentChanged.connect(lambda: self._update_settings_from_ui())
+        self.fmt_btn.currentIndexChanged.connect(lambda: self._update_settings_from_ui())
+        self.dpi_combo.currentTextChanged.connect(self._on_dpi_changed)
+        self.dpi_choice.currentIndexChanged.connect(self._on_dpi_changed)
+        self.depth_btn.currentIndexChanged.connect(lambda: self._update_settings_from_ui())
         self.ir_btn.toggled.connect(self._on_ir_toggled)
-        self.mode_btn.currentChanged.connect(self._on_mode_changed)
+        self.mode_btn.currentIndexChanged.connect(self._on_mode_changed)
         self.passes_slider.valueChanged.connect(lambda _v: self._update_settings_from_ui())
         self.autofocus_btn.toggled.connect(lambda: self._update_settings_from_ui())
         self.eject_after_act.toggled.connect(lambda: self._update_settings_from_ui())
         self.ae_btn.toggled.connect(lambda: self._on_ae_toggled())
-        self.clean_btn.toggled.connect(lambda on: self._on_ir_pass_toggled(self.ir_btn, on))
+        self.dust_btn.currentChanged.connect(lambda _i: self._on_ir_toggled(self.dust_btn.currentData() == "ir"))
         self.superfine_btn.toggled.connect(lambda: self._update_settings_from_ui())
-        self.samples_btn.currentChanged.connect(lambda: self._update_settings_from_ui())
+        self.grain_dissolver_btn.toggled.connect(lambda: self._update_settings_from_ui())
+        self.button_btn.toggled.connect(lambda: self._update_settings_from_ui())
+        self.samples_btn.currentIndexChanged.connect(lambda: self._update_settings_from_ui())
+        self.quality_btn.currentIndexChanged.connect(self._on_quality_preset_chosen)
         self.format_combo.currentIndexChanged.connect(lambda: self._update_settings_from_ui())
-        self.film_type_btn.currentChanged.connect(lambda: self._on_film_type_changed())
+        self.film_type_btn.currentIndexChanged.connect(lambda: self._on_film_type_changed())
         self.exposure_slider.valueChanged.connect(lambda _v: self._update_settings_from_ui())
+        for gain_slider in (self.analog_gain_slider, *self.channel_gain_sliders):
+            gain_slider.valueChanged.connect(lambda _v: self._update_settings_from_ui())
         self.frame_spec_edit.textChanged.connect(self._on_frame_spec_typed)
         self.frame_spec_edit.editingFinished.connect(self._update_settings_from_ui)
         self.scan_window_btn.clicked.connect(self._on_set_scan_window)
@@ -487,26 +644,29 @@ class ScanSidebar(QWidget):
         self.controller.scan_ejected.connect(self._on_ejected)
         self.controller.scan_eject_error.connect(self._on_eject_error)
         self.controller.scan_strip_returned.connect(self._on_strip_returned)
+        self.controller.scan_media_polled.connect(self._on_media_polled)
+        self.controller.scan_button_polled.connect(self._on_button_polled)
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(self._POLL_MS)
+        self._poll_timer.timeout.connect(self._poll_media)
+        self._poll_timer.timeout.connect(self._poll_button)
+        self._poll_timer.start()
         self.controller.scan_exposure_metered.connect(self._on_exposure_metered)
         self.controller.scan_meter_error.connect(self._on_meter_error)
-
-    # ── activation hook ───────────────────────────────────────────────
 
     def on_activated(self) -> None:
         """Called when the Scan tab is switched to."""
         if not self._devices_loaded:
             self._request_devices()
 
-    # ── slots ─────────────────────────────────────────────────────────
-
     def _request_devices(self) -> None:
         """Request device list from the scan worker thread."""
         self._sync_debug_log()
         self.controller.set_scan_backend(self._current_backend_id())
         self.device_combo.clear()
-        self.device_combo.addItem("Detecting scanners…", None)
+        self.device_combo.addItem(tr("Detecting scanners…"), None)
         self.device_combo.setEnabled(False)
-        self.status_strip.set_message("Detecting scanners…")
+        self.status_strip.set_message(tr("Detecting scanners…"))
         self.controller.request_scan_devices()
 
     def _on_refresh(self) -> None:
@@ -541,7 +701,7 @@ class ScanSidebar(QWidget):
             self.debug_log_btn.blockSignals(True)
             self.debug_log_btn.setCurrentIndex(0)
             self.debug_log_btn.blockSignals(False)
-            self.status_strip.set_message("nkscan is not installed, so there is no debug log to write.")
+            self.status_strip.set_message(tr("nkscan is not installed, so there is no debug log to write"))
         if level != self._settings.nkscan_log_level:
             self.settings = replace(self._settings, nkscan_log_level=level)
 
@@ -556,7 +716,7 @@ class ScanSidebar(QWidget):
         if device is None:
             return
         self.eject_btn.setEnabled(False)
-        self.status_strip.set_message("Ejecting film…")
+        self.status_strip.set_message(tr("Ejecting film…"))
         self.controller.eject_scanner(device.id)
 
     @pyqtSlot(list)
@@ -567,9 +727,9 @@ class ScanSidebar(QWidget):
         self.device_combo.setEnabled(True)
 
         if not devices:
-            self.device_combo.addItem("No scanners detected", None)
+            self.device_combo.addItem(tr("No scanners detected"), None)
             self.device_combo.setEnabled(False)
-            self.status_strip.set_message("No scanners detected. Plug in your scanner and click Refresh.")
+            self.status_strip.set_message(tr("No scanners detected. Plug in your scanner and click Refresh."))
             self.scan_btn.setEnabled(False)
             return
 
@@ -587,7 +747,63 @@ class ScanSidebar(QWidget):
         self._update_device_caps()
 
     def _on_device_changed(self, _index: int) -> None:
+        self._media_loaded = None
         self._update_device_caps()
+
+    def _poll_media(self) -> None:
+        """Ask whether film is loaded, while the panel shows and the unit is idle.
+
+        The right panel shows the parts of this widget, not the widget, thus the footer tells if the panel shows.
+        """
+        device = self._current_device()
+        if device is None or self._scanning or self._media_poll_pending or not self.footer.isVisible():
+            return
+        self._media_poll_pending = True
+        self.controller.poll_scanner_media(device.id)
+
+    @pyqtSlot(str, object)
+    def _on_media_polled(self, device_id: str, loaded: bool | None) -> None:
+        self._media_poll_pending = False
+        device = self._current_device()
+        if loaded is None or device is None or device.id != device_id:
+            return
+        before, self._media_loaded = self._media_loaded, loaded
+        if before is None:
+            if not loaded:
+                self.status_strip.set_message(tr("No film loaded"))
+            return
+        if loaded == before:
+            return
+        if loaded:
+            self.status_strip.set_message(tr("Film loaded"))
+            return
+        stale = self._drop_strip_state()
+        self.status_strip.set_message(tr("Film removed. Frame selection cleared.") if stale else tr("Film removed"))
+
+    def _poll_button(self) -> None:
+        """Ask whether the scanner's own button is held, while the unit is idle and the toggle is on."""
+        device = self._current_device()
+        if (
+            device is None
+            or not device.capabilities.button_scan
+            or not self.button_btn.isChecked()
+            or self._scanning
+            or self._button_poll_pending
+        ):
+            return
+        self._button_poll_pending = True
+        self.controller.poll_scanner_button(device.id)
+
+    @pyqtSlot(str, bool)
+    def _on_button_polled(self, device_id: str, pressed: bool) -> None:
+        self._button_poll_pending = False
+        device = self._current_device()
+        if device is None or device.id != device_id or not pressed or self._scanning:
+            return
+        if time.monotonic() < self._button_blocked_until:
+            return
+        self._button_blocked_until = time.monotonic() + self._BUTTON_REARM_S
+        self._on_scan()
 
     def _current_device(self) -> ScannerDevice | None:
         device_id = self.device_combo.currentData()
@@ -602,12 +818,13 @@ class ScanSidebar(QWidget):
         device = self._current_device()
         if device is None:
             self.scan_btn.setEnabled(False)
-            self.frame_label.setText("")
             self.dpi_combo.setEnabled(False)
+            self.dpi_choice.setEnabled(False)
             self.depth_btn.setEnabled(False)
             self.depth_widget.setVisible(False)
             self.ir_btn.setVisible(False)
             self.mode_widget.setVisible(False)
+            self.mode_hint.setVisible(False)
             self.passes_rail.setVisible(False)
             self.ir_btn.setEnabled(False)
             self.mode_btn.setEnabled(False)
@@ -617,21 +834,29 @@ class ScanSidebar(QWidget):
             self.scan_window_widget.setVisible(False)
             self.scan_window_status.setVisible(False)
             self._set_exposure_lock_visible(False)
+            self._set_analog_gain_visible(False)
             self.exposure_slider.setVisible(False)
             self.autofocus_btn.setVisible(False)
             self.ae_btn.setVisible(False)
             self.prescan_widget.setVisible(False)
             self.crop_label.setVisible(False)
-            self.clean_btn.setVisible(False)
+            self.dust_widget.setVisible(False)
             self.superfine_btn.setVisible(False)
+            self.grain_dissolver_btn.setVisible(False)
             self.samples_widget.setVisible(False)
+            self.quality_widget.setVisible(False)
+            self.quality_hint.setVisible(False)
+            self.button_btn.setVisible(False)
             self.film_format_widget.setVisible(False)
             self.film_type_widget.setVisible(False)
             self._caps_autofocus = False
             self._caps_auto_exposure = False
             self._caps_clean = False
             self._caps_superfine = False
+            self._caps_grain_dissolver = False
             self._caps_max_samples = 1
+            self._caps_quality_presets = False
+            self._caps_button_scan = False
             self._caps_film_formats = ()
             self._caps_film_types = ()
             self._device_ir = False
@@ -641,16 +866,16 @@ class ScanSidebar(QWidget):
 
         caps = device.capabilities
         self.dpi_combo.setEnabled(True)
+        self.dpi_choice.setEnabled(True)
         self.depth_btn.setEnabled(True)
         self.ir_btn.setEnabled(True)
         self.mode_btn.setEnabled(True)
         self.eject_btn.setVisible(caps.can_eject)
         self.eject_btn.setEnabled(caps.can_eject and not self._scanning)
-        self.frame_label.setText(f"Frame: {caps.max_area_mm[0]:.0f} × {caps.max_area_mm[1]:.0f} mm")
 
         # If no film sources, show banner
         if not caps.sources:
-            self.status_strip.set_message("This scanner reports no film/transparency sources. NegPy v1 supports film scanning only.")
+            self.status_strip.set_message(tr("This scanner reports no film/transparency sources. NegPy v1 supports film scanning only."))
             self.scan_btn.setEnabled(False)
         else:
             self.status_strip.set_message("")
@@ -662,6 +887,7 @@ class ScanSidebar(QWidget):
 
     def _populate_form(self, caps: ScannerCapabilities) -> None:
         self.dpi_combo.blockSignals(True)
+        self.dpi_choice.blockSignals(True)
         self.depth_btn.blockSignals(True)
         self.ir_btn.blockSignals(True)
         self.mode_btn.blockSignals(True)
@@ -670,19 +896,21 @@ class ScanSidebar(QWidget):
         self.frame_spec_edit.blockSignals(True)
 
         # DPI
-        self.dpi_combo.clear()
-        if caps.supported_dpi:
+        self.dpi_combo.setVisible(not caps.dpi_fixed)
+        self.dpi_choice.setVisible(caps.dpi_fixed)
+        for combo in (self.dpi_combo, self.dpi_choice):
+            combo.clear()
             for d in caps.supported_dpi:
-                self.dpi_combo.addItem(str(d), d)
-        if self._settings.dpi and caps.supported_dpi:
-            idx = self.dpi_combo.findData(self._settings.dpi)
-            if idx < 0:
-                # A saved resolution this device does not offer: show the nearest one it does,
-                # rather than a number the scan silently replaces.
-                nearest = min(caps.supported_dpi, key=lambda d: abs(d - self._settings.dpi))
-                idx = self.dpi_combo.findData(nearest)
-            if idx >= 0:
-                self.dpi_combo.setCurrentIndex(idx)
+                combo.addItem(str(d), d)
+            if self._settings.dpi and caps.supported_dpi:
+                idx = combo.findData(self._settings.dpi)
+                if idx < 0:
+                    # A saved resolution this device does not offer: show the nearest one it does,
+                    # rather than a number the scan silently replaces.
+                    nearest = min(caps.supported_dpi, key=lambda d: abs(d - self._settings.dpi))
+                    idx = combo.findData(nearest)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
         # The combo is editable because the stops are a ladder, not the device's limits. A
         # validator keeps a typo off the scan: unparsable text silently fell back to a default.
         editor = self.dpi_combo.lineEdit()
@@ -692,7 +920,7 @@ class ScanSidebar(QWidget):
         # Depth, shown only when the device offers more than one bit depth. Default to the
         # deepest supported when the saved value is absent: a saved 16 does not exist on a
         # 14-bit LS-50, and findData returning -1 must not leave the combo on index 0 (8-bit).
-        self.depth_btn.set_choices(tuple(("", f"{d}-bit") for d in caps.supported_depths), data=tuple(caps.supported_depths))
+        self.depth_btn.set_choices([f"{d}-bit" for d in caps.supported_depths], list(caps.supported_depths))
         if caps.supported_depths:
             idx = self.depth_btn.findData(self._settings.depth) if self._settings.depth else -1
             if idx < 0:
@@ -703,47 +931,37 @@ class ScanSidebar(QWidget):
 
         # IR
         self._device_ir = bool(caps.ir_channel)
-        self.ir_btn.setVisible(self._device_ir)
+        # A transport with ICE offers IR inside the Off / IR / ICE choice instead.
+        self._caps_clean = bool(caps.hw_clean)
+        self.ir_btn.setVisible(self._device_ir and not self._caps_clean)
         self.ir_btn.setEnabled(caps.ir_channel)
         if caps.ir_channel:
             self.ir_btn.setChecked(self._settings.capture_ir)
-            self.ir_btn.setToolTip("Scan a separate infrared channel for dust detection")
+            self.ir_btn.setToolTip(tr("Scan a separate infrared channel for dust detection"))
         else:
             self.ir_btn.setChecked(False)
-            self.ir_btn.setToolTip("IR scanning not supported by this device")
+            self.ir_btn.setToolTip(tr("IR scanning not supported by this device"))
 
-        # Scan mode (Plustek GL128 scan-ready models): one combo presenting pyopticfilm's two
-        # real orthogonal axes (multi_exposure_mode, n_passes) as 4 named options. Per-item
+        # Scan mode (Plustek scan-ready models): one combo presenting pyopticfilm's real axes
+        # (multi_exposure_mode, n_passes) as 5 named options. Per-item
         # capability gating below; the whole row hides when neither ME nor Multi-Pass applies —
         # a device with neither has nothing to choose, mode is implicitly Single-Pass.
         show_mode = bool(caps.multi_exposure) or caps.max_n_passes > 1
         self.mode_widget.setVisible(show_mode)
         self.mode_btn.setEnabled(show_mode)
-        for capture_mode, _label, _tooltip in _CAPTURE_MODE_LABELS:
-            idx = self.mode_btn.findData(capture_mode.value)
-            enabled = (
-                True
-                if capture_mode == ScanCaptureMode.SINGLE_PASS
-                else bool(caps.multi_exposure)
-                if capture_mode == ScanCaptureMode.ADAPTIVE_ME
-                else caps.max_n_passes > 1
-                if capture_mode == ScanCaptureMode.MULTI_PASS
-                else bool(caps.multi_exposure) and caps.max_n_passes > 1  # ADAPTIVE_MULTI_PASS
-            )
-            self.mode_btn.set_choice_enabled(idx, enabled)
-        saved_mode = _capture_mode_from_params(
+        self._wanted_capture_mode = _capture_mode_from_params(
             MultiExposureMode(self._settings.multi_exposure_mode)
             if self._settings.multi_exposure_mode in set(MultiExposureMode)
             else MultiExposureMode.OFF,
             self._settings.n_passes,
         )
-        self._set_capture_mode(_valid_capture_mode(saved_mode, has_me=bool(caps.multi_exposure), has_stack=caps.max_n_passes > 1))
+        self._sync_capture_modes()
         # IR and Multi-Pass stacking cannot combine (see _on_ir_toggled) — a settings blob
         # saved with both set (signals are blocked through this whole method, so the toggle
         # handlers that normally resolve this never fire) must self-heal here the same way,
         # rather than reaching Scan and failing there.
-        if self._capture_mode() in _STACKING_CAPTURE_MODES and self.ir_btn.isChecked():
-            self.ir_btn.setChecked(False)
+        if self._capture_mode() in _STACKING_CAPTURE_MODES:
+            self._drop_ir()
         ceiling = max(MIN_PASSES_UI, caps.max_n_passes)
         starting_passes = DEFAULT_N_PASSES if self._settings.n_passes <= MIN_N_PASSES else self._settings.n_passes
         self.passes_slider.set_range(MIN_PASSES_UI, ceiling)
@@ -757,7 +975,7 @@ class ScanSidebar(QWidget):
         self.autofocus_btn.setVisible(self._caps_autofocus)
         if self._caps_autofocus:
             self.autofocus_btn.setChecked(self._settings.autofocus)
-            self.autofocus_btn.setToolTip("Autofocus before scanning (film is rarely perfectly flat)")
+            self.autofocus_btn.setToolTip(tr("Autofocus before scanning (film is rarely perfectly flat)"))
         else:
             self.autofocus_btn.setChecked(False)
         self.autofocus_btn.blockSignals(False)
@@ -765,38 +983,51 @@ class ScanSidebar(QWidget):
         self.ae_btn.setVisible(self._caps_auto_exposure)
         if self._caps_auto_exposure:
             self.ae_btn.setChecked(self._settings.auto_exposure)
-            self.ae_btn.setToolTip("Meter exposure in hardware before the scan")
+            self.ae_btn.setToolTip(tr("Meter exposure in hardware before the scan"))
         else:
             self.ae_btn.setChecked(False)
-            self.ae_btn.setToolTip("Auto-exposure not supported by this device")
+            self.ae_btn.setToolTip(tr("Auto-exposure not supported by this device"))
 
         # Dust removal, multi-sample and superfine: only where the transport does them itself.
-        self._caps_clean = bool(caps.hw_clean)
         self._caps_superfine = bool(caps.superfine)
-        self.clean_btn.blockSignals(True)
-        self.clean_btn.setVisible(self._caps_clean)
-        self.clean_btn.setChecked(self._caps_clean and self._settings.clean)
-        self.clean_btn.blockSignals(False)
-        if self.clean_btn.isChecked():
-            self.ir_btn.setChecked(False)
+        self.dust_btn.blockSignals(True)
+        self.dust_widget.setVisible(self._caps_clean)
+        saved = "ice" if self._settings.clean else "ir" if self._settings.capture_ir and self._device_ir else "off"
+        self.dust_btn.setCurrentIndex(self.dust_btn.findData(saved if self._caps_clean else "off"))
+        self.dust_btn.blockSignals(False)
 
         self.superfine_btn.blockSignals(True)
         self.superfine_btn.setVisible(self._caps_superfine)
         self.superfine_btn.setChecked(self._caps_superfine and self._settings.superfine)
         self.superfine_btn.blockSignals(False)
 
+        self._caps_grain_dissolver = bool(caps.grain_dissolver)
+        self.grain_dissolver_btn.blockSignals(True)
+        self.grain_dissolver_btn.setVisible(self._caps_grain_dissolver)
+        self.grain_dissolver_btn.setChecked(self._caps_grain_dissolver and self._settings.grain_dissolver)
+        self.grain_dissolver_btn.blockSignals(False)
+
         self._caps_max_samples = int(caps.max_samples)
+        self._caps_quality_presets = bool(caps.auto_exposure and caps.max_samples >= 2 and caps.max_n_passes >= 2 and caps.multi_exposure)
         self.samples_btn.blockSignals(True)
         show_samples = caps.max_samples > 1
         counts = tuple(count for count in _SAMPLE_COUNTS if show_samples and count <= caps.max_samples)
-        self.samples_btn.set_choices(tuple(("", str(count)) for count in counts), data=counts)
+        self.samples_btn.set_choices([str(count) for count in counts], list(counts))
         self.samples_btn.setCurrentIndex(max(self.samples_btn.findData(self._settings.samples), 0))
         self.samples_widget.setVisible(show_samples)
         self.samples_btn.blockSignals(False)
+        self.quality_widget.setVisible(self._caps_quality_presets)
+        self._sync_quality_preset()
+
+        self._caps_button_scan = bool(caps.button_scan)
+        self.button_btn.blockSignals(True)
+        self.button_btn.setVisible(self._caps_button_scan)
+        self.button_btn.setChecked(self._caps_button_scan and self._settings.button_scan)
+        self.button_btn.blockSignals(False)
 
         self._caps_film_types = tuple(caps.film_types)
         self.film_type_btn.blockSignals(True)
-        self.film_type_btn.set_choices(tuple(("", FILM_TYPES[t][0]) for t in self._caps_film_types), data=self._caps_film_types)
+        self.film_type_btn.set_choices([tr(FILM_TYPES[t][0]) for t in self._caps_film_types], list(self._caps_film_types))
         self.film_type_btn.setCurrentIndex(max(self.film_type_btn.findData(self._settings.film_type), 0))
         self.film_type_widget.setVisible(bool(self._caps_film_types))
         self.film_type_btn.blockSignals(False)
@@ -810,7 +1041,7 @@ class ScanSidebar(QWidget):
         self.format_combo.clear()
         show_formats = bool(caps.film_formats)
         if show_formats:
-            self.format_combo.addItem("Auto", None)
+            self.format_combo.addItem(tr("Auto"), None)
             for film_format in caps.film_formats:
                 self.format_combo.addItem(film_format, film_format)
             idx = self.format_combo.findData(self._settings.film_format)
@@ -849,18 +1080,26 @@ class ScanSidebar(QWidget):
         self.scan_window_widget.setVisible(use_window)
         self.scan_window_status.setVisible(use_window)
         if use_window:
-            self.scan_window_row_label.setText("Batch" if is_strip else "Window")
+            self.scan_window_row_label.setText(tr("Batch") if is_strip else tr("Window"))
             if is_strip:
-                self.scan_window_btn.setText(" Preview strip…")
-                self.scan_window_btn.setToolTip("Preview each frame, set a window per frame, and pick which frames to scan")
+                self.scan_window_btn.setText(icon_text(tr("Preview Strip…")))
+                self.scan_window_btn.setToolTip(tr("Preview each frame, set a window per frame, and pick which frames to scan"))
             else:
-                self.scan_window_btn.setText(" Preview…")
-                self.scan_window_btn.setToolTip("Preview the current holder position and set a crop window for the scan")
+                self.scan_window_btn.setText(icon_text(tr("Preview…")))
+                self.scan_window_btn.setToolTip(tr("Preview the current holder position and set a crop window for the scan"))
             self._update_scan_window_status()
 
         self._set_exposure_lock_visible(caps.exposure_lock)
         if caps.exposure_lock:
             self._update_exposure_lock_status()
+
+        self._set_analog_gain_visible(caps.analog_gain)
+        for gain_slider, value in zip(
+            (self.analog_gain_slider, *self.channel_gain_sliders), (self._settings.analog_gain_ev, *self._settings.channel_gain_ev)
+        ):
+            gain_slider.blockSignals(True)
+            gain_slider.setValue(value)
+            gain_slider.blockSignals(False)
 
         show_prescan = bool(caps.prescan)
         self.prescan_widget.setVisible(show_prescan)
@@ -870,6 +1109,7 @@ class ScanSidebar(QWidget):
             self.crop_label.setVisible(False)
 
         self.dpi_combo.blockSignals(False)
+        self.dpi_choice.blockSignals(False)
         self.depth_btn.blockSignals(False)
         self.ir_btn.blockSignals(False)
         self.mode_btn.blockSignals(False)
@@ -889,50 +1129,167 @@ class ScanSidebar(QWidget):
         """Silver grain and Kodachrome's dyes stop infrared, so its mask comes back as the
         picture rather than the dust on it. Both controls go with the film, not the scanner."""
         passes = film_passes_infrared(self._film_type())
-        for control, supported in ((self.ir_btn, self._device_ir), (self.clean_btn, self._caps_clean)):
-            control.blockSignals(True)
-            control.setEnabled(supported and passes)
-            if not passes:
-                control.setChecked(False)
-            control.blockSignals(False)
+        self.ir_btn.setEnabled(self._device_ir and passes)
+        self.dust_btn.setEnabled(self._caps_clean and passes)
+        if not passes:
+            self._drop_ir()
+            self.dust_btn.blockSignals(True)
+            self.dust_btn.setCurrentIndex(self.dust_btn.findData("off"))
+            self.dust_btn.blockSignals(False)
         if not passes and (self._device_ir or self._caps_clean):
-            reason = f"{FILM_TYPES[self._film_type()][0]} blocks infrared"
+            reason = tr("{value} blocks infrared", value=tr(FILM_TYPES[self._film_type()][0]))
             self.ir_btn.setToolTip(reason)
-            self.clean_btn.setToolTip(reason)
+            self.dust_btn.setToolTip(reason)
 
-    def _on_ir_pass_toggled(self, other: QPushButton, checked: bool) -> None:
-        """IR and ICE read the same pass, and ICE bakes its repair into the file, so a raw IR
-        plane beside it would only have cleaned pixels to detect dust in."""
-        if checked and other.isChecked():
-            other.blockSignals(True)
-            other.setChecked(False)
-            other.blockSignals(False)
-        self._update_settings_from_ui()
+    def _ir_on(self) -> bool:
+        if self._caps_clean:
+            return self.dust_btn.isEnabled() and self.dust_btn.currentData() == "ir"
+        return self.ir_btn.isEnabled() and self.ir_btn.isChecked()
+
+    def _ice_on(self) -> bool:
+        return self._caps_clean and self.dust_btn.currentData() == "ice"
+
+    def _drop_ir(self) -> None:
+        self.ir_btn.blockSignals(True)
+        self.ir_btn.setChecked(False)
+        self.ir_btn.blockSignals(False)
+        if self.dust_btn.currentData() == "ir":
+            self.dust_btn.blockSignals(True)
+            self.dust_btn.setCurrentIndex(self.dust_btn.findData("off"))
+            self.dust_btn.blockSignals(False)
 
     def _on_ir_toggled(self, checked: bool) -> None:
-        self._on_ir_pass_toggled(self.clean_btn, checked)
+        self._update_settings_from_ui()
         if not checked:
             return
         # IR and Multi-Pass stacking cannot combine yet — pyopticfilm rejects the combination
         # outright (each repeat is its own motor cycle; IR stacking is unvalidated). Drop the
         # mode to its non-stacking equivalent rather than silently discarding a hidden slider
         # value, so the visible mode reflects what actually happens.
+        self._wanted_capture_mode = _valid_capture_mode(self._wanted_capture_mode, has_me=True, has_stack=False, has_fixed=True)
         mode = self._capture_mode()
         if mode == ScanCaptureMode.MULTI_PASS:
             self._set_capture_mode(ScanCaptureMode.SINGLE_PASS)
         elif mode == ScanCaptureMode.ADAPTIVE_MULTI_PASS:
             self._set_capture_mode(ScanCaptureMode.ADAPTIVE_ME)
 
-    def _on_mode_changed(self) -> None:
+    def _on_dpi_changed(self) -> None:
+        self._sync_capture_modes()
+        self._update_settings_from_ui()
+
+    def _sync_capture_modes(self) -> None:
+        """Enable the modes the device runs at the current resolution and show the wanted mode,
+        masked to those."""
+        device = self._current_device()
+        if device is None:
+            return
+        caps = device.capabilities
+        dpi = self._dpi()
+        has_me = caps.multi_exposure_at(dpi)
+        has_stack = caps.multi_pass_at(dpi)
+        has_fixed = caps.fixed_multi_exposure_at(dpi)
+        enabled = {
+            ScanCaptureMode.SINGLE_PASS: True,
+            ScanCaptureMode.MULTI_PASS: has_stack,
+            ScanCaptureMode.FIXED_ME: has_fixed,
+            ScanCaptureMode.ADAPTIVE_ME: has_me,
+            ScanCaptureMode.ADAPTIVE_MULTI_PASS: has_me and has_stack,
+        }
+        for capture_mode, _label, _tooltip in _CAPTURE_MODE_LABELS:
+            self.mode_btn.set_item_enabled(self.mode_btn.findData(capture_mode.value), enabled[capture_mode])
+        blocked = self.mode_btn.blockSignals(True)
+        self._set_capture_mode(_valid_capture_mode(self._wanted_capture_mode, has_me=has_me, has_stack=has_stack, has_fixed=has_fixed))
+        self.mode_btn.blockSignals(blocked)
+        limited = (caps.multi_exposure and not has_me) or (caps.max_n_passes > 1 and not has_stack)
+        self.mode_hint.setText(tr("Multi-Exposure and Multi-Pass are not available at {dpi} dpi.", dpi=dpi))
+        self.mode_hint.setVisible(limited)
         self._sync_passes_visibility()
-        if self._capture_mode() in _STACKING_CAPTURE_MODES and self.ir_btn.isChecked():
-            self.ir_btn.blockSignals(True)
-            self.ir_btn.setChecked(False)
-            self.ir_btn.blockSignals(False)
+
+    def _on_mode_changed(self) -> None:
+        self._wanted_capture_mode = self._capture_mode()
+        self._sync_passes_visibility()
+        if self._capture_mode() in _STACKING_CAPTURE_MODES:
+            self._drop_ir()
         self._update_settings_from_ui()
 
     def _sync_passes_visibility(self) -> None:
         self.passes_rail.setVisible(self.mode_btn.isEnabled() and self._capture_mode() in _STACKING_CAPTURE_MODES)
+
+    def _quality_state(self) -> tuple[ScanCaptureMode, int, int, bool]:
+        mode = self._capture_mode()
+        stacking = mode in _STACKING_CAPTURE_MODES
+        auto_exposure = bool(self._caps_auto_exposure and self.ae_btn.isChecked()) and mode not in _ME_CAPTURE_MODES
+        return mode, self._passes_slider_value() if stacking else 1, self._samples(), auto_exposure
+
+    def _sync_quality_preset(self) -> None:
+        if not self._caps_quality_presets:
+            return
+        dpi = self._dpi()
+        self._refresh_quality_tooltips(dpi)
+        state = self._quality_state()
+        key = _QUALITY_CUSTOM
+        hint = tr("Custom: the controls below do not match a profile.")
+        for preset_key, label, description, minutes, preset_state in _QUALITY_PRESETS:
+            if state == preset_state:
+                key = preset_key
+                hint = tr(
+                    "{label}: {time} per frame at {dpi} dpi. SNR {snr} vs Fast (estimate). {description}",
+                    label=label,
+                    time=quality_minutes(minutes, dpi),
+                    dpi=dpi,
+                    snr=_QUALITY_SNR[preset_key],
+                    description=description,
+                )
+                if dpi > _REFERENCE_DPI:
+                    hint += " " + tr("Higher resolution takes longer but adds no extra detail.")
+                break
+        self.quality_btn.blockSignals(True)
+        self.quality_btn.setCurrentIndex(max(self.quality_btn.findData(key), 0))
+        self.quality_btn.blockSignals(False)
+        self.quality_hint.setText(hint)
+        self.quality_hint.setVisible(True)
+
+    def _refresh_quality_tooltips(self, dpi: int) -> None:
+        for index, (key, label, description, minutes, _state) in enumerate(_QUALITY_PRESETS):
+            self.quality_btn.set_item_tooltip(
+                index,
+                tr(
+                    "{label}: {time}, SNR {snr} vs Fast. {description}",
+                    label=label,
+                    time=quality_minutes(minutes, dpi),
+                    snr=_QUALITY_SNR[key],
+                    description=description,
+                ),
+            )
+
+    def _on_quality_preset_chosen(self, _index: int = 0) -> None:
+        key = self.quality_btn.currentData()
+        preset = next((state for preset_key, _label, _description, _minutes, state in _QUALITY_PRESETS if preset_key == key), None)
+        if preset is None:
+            self._sync_quality_preset()
+            return
+        mode, passes, samples, auto_exposure = preset
+        self.samples_btn.blockSignals(True)
+        self.samples_btn.setCurrentIndex(max(self.samples_btn.findData(samples), 0))
+        self.samples_btn.blockSignals(False)
+        self.mode_btn.blockSignals(True)
+        self._wanted_capture_mode = mode
+        self._set_capture_mode(mode)
+        self.mode_btn.blockSignals(False)
+        self.passes_slider.blockSignals(True)
+        if mode in _STACKING_CAPTURE_MODES:
+            # Qt clamps the value to the range the device set on the slider.
+            self.passes_slider.setValue(float(passes))
+        self.passes_slider.blockSignals(False)
+        self.ae_btn.blockSignals(True)
+        self.ae_btn.setChecked(auto_exposure)
+        self.ae_btn.blockSignals(False)
+        self.exposure_slider.setEnabled(not auto_exposure)
+        self._sync_capture_modes()
+        self._sync_passes_visibility()
+        if mode in _STACKING_CAPTURE_MODES:
+            self._drop_ir()
+        self._update_settings_from_ui()
 
     def _set_capture_mode(self, mode: ScanCaptureMode) -> None:
         idx = self.mode_btn.findData(mode.value)
@@ -952,6 +1309,9 @@ class ScanSidebar(QWidget):
             return 1
         return int(self.samples_btn.currentData() or 1)
 
+    def _grain_dissolver(self) -> bool:
+        return self._caps_grain_dissolver and self.grain_dissolver_btn.isChecked()
+
     def _film_format(self) -> str | None:
         return self.format_combo.currentData() if self._caps_film_formats else None
 
@@ -960,13 +1320,25 @@ class ScanSidebar(QWidget):
         self._update_settings_from_ui()
 
     def _frame_spec(self) -> tuple[int, ...] | None:
-        """The typed frame selection, or None where the text cannot be read."""
+        """The typed frame selection, or None where the text cannot be read or names a
+        frame past the holder's last slot."""
         from negpy.infrastructure.scanners.settings import parse_frame_spec
 
         try:
-            return parse_frame_spec(self.frame_spec_edit.text())
+            spec = parse_frame_spec(self.frame_spec_edit.text())
         except ValueError:
             return None
+        capacity = self._slot_capacity()
+        if capacity is not None and any(f > capacity for f in spec):
+            return None
+        return spec
+
+    def _slot_capacity(self) -> int | None:
+        """The holder's slot count, where frame numbers past it cannot be reached."""
+        device = self._current_device()
+        if device is None or device.capabilities.roll_discovery:
+            return None
+        return device.capabilities.adapter_frame_capacity
 
     def _sync_frame_spec(self) -> None:
         """Write the stored selection into the box, which the strip dialog also sets."""
@@ -1054,6 +1426,7 @@ class ScanSidebar(QWidget):
             self.controller,
             device,
             initial_window=self._settings.scan_window,
+            film_type=self._film_type(),
             parent=self,
             repo=self.controller.session.repo,
         )
@@ -1086,12 +1459,23 @@ class ScanSidebar(QWidget):
             self.crop_label.setVisible(False)
         else:
             tl_x, tl_y, br_x, br_y = area
-            self.crop_label.setText(f"Crop: {br_x - tl_x:.1f} × {br_y - tl_y:.1f} mm")
+            self.crop_label.setText(tr("Crop: {value:.1f} × {value1:.1f} mm", value=br_x - tl_x, value1=br_y - tl_y))
             self.crop_label.setVisible(True)
 
     def _set_exposure_lock_visible(self, visible: bool) -> None:
         self.exposure_lock_widget.setVisible(visible)
         self.exposure_lock_status.setVisible(visible)
+
+    def _set_analog_gain_visible(self, visible: bool) -> None:
+        self.analog_gain_slider.setVisible(visible)
+        self.channel_gain_fold.setVisible(visible and self.channel_gain_fold.is_open())
+
+    def _analog_gain(self) -> tuple[float, tuple[float, float, float]]:
+        """(all channels, (red, green, blue)) in stops; the saved values while the device has no Analog Gain."""
+        if self.analog_gain_slider.isHidden():
+            return self._settings.analog_gain_ev, self._settings.channel_gain_ev
+        r, g, b = (float(s.value()) for s in self.channel_gain_sliders)
+        return float(self.analog_gain_slider.value()), (r, g, b)
 
     def _locked_exposures(self, device: ScannerDevice | None) -> dict[str, int] | None:
         """The lock, where this device offers one and metered it: exposures belong to one unit."""
@@ -1107,13 +1491,19 @@ class ScanSidebar(QWidget):
         set_hint_kind(self.exposure_lock_status, "warning" if locked else "muted")
         self._update_summary()
         if not locked:
-            self.exposure_lock_status.setText("Each frame is metered on its own. Meter a mid-strip frame to lock the roll.")
+            self.exposure_lock_status.setText(tr("Each frame is metered on its own. Meter a mid-strip frame to lock the roll."))
             return
         try:
             when = f", {datetime.fromisoformat(self._settings.exposure_lock_at):%d %b %H:%M}"
         except ValueError:
             when = ""
-        self.exposure_lock_status.setText(f"Locked from frame {self._settings.exposure_lock_frame}{when}. Every scan reuses it.")
+        self.exposure_lock_status.setText(
+            tr(
+                "Locked from frame {exposure_lock_frame}{when}. Every scan reuses it.",
+                exposure_lock_frame=self._settings.exposure_lock_frame,
+                when=when,
+            )
+        )
 
     def _on_meter_frame(self) -> None:
         from negpy.desktop.workers.scan_worker import MeterRequest
@@ -1122,7 +1512,7 @@ class ScanSidebar(QWidget):
         device = self._current_device()
         if device is None or not device.capabilities.exposure_lock:
             return
-        frame, ok = QInputDialog.getInt(self, "Exposure Lock", "Meter frame:", self._settings.exposure_lock_frame or 2, 1, 99)
+        frame, ok = QInputDialog.getInt(self, tr("Exposure Lock"), tr("Meter frame:"), self._settings.exposure_lock_frame or 2, 1, 99)
         if not ok:
             return
         params = ScanParams(
@@ -1134,15 +1524,19 @@ class ScanSidebar(QWidget):
             film_format=self._film_format(),
             film_type=self._film_type(),
         )
-        self.set_scanning(True)
-        self.controller.start_meter(
-            MeterRequest(
-                device_id=device.id,
-                params=params,
-                frame_offset_modifier_mm=self._settings.frame_offset_modifier_mm,
-                frame_offsets=self._settings.frame_offsets,
+        try:
+            self.controller.start_meter(
+                MeterRequest(
+                    device_id=device.id,
+                    params=params,
+                    frame_offset_modifier_mm=self._settings.frame_offset_modifier_mm,
+                    frame_offsets=self._settings.frame_offsets,
+                )
             )
-        )
+        except RuntimeError as e:
+            self.status_strip.set_message(tr("Scanner busy: {e}", e=e))
+            return
+        self.set_scanning(True)
 
     @pyqtSlot(object, int)
     def _on_exposure_metered(self, exposures: dict, frame: int) -> None:
@@ -1159,12 +1553,12 @@ class ScanSidebar(QWidget):
         )
         self._save_settings()
         self.set_scanning(False)
-        self.status_strip.set_message(f"Exposure locked from frame {frame}")
+        self.status_strip.set_message(tr("Exposure locked from frame {frame}", frame=frame))
 
     @pyqtSlot(str)
     def _on_meter_error(self, msg: str) -> None:
         self.set_scanning(False)
-        self.status_strip.set_message(f"Metering failed: {msg or 'unknown error'}")
+        self.status_strip.set_message(tr("Metering failed: {value}", value=msg or "unknown error"))
 
     def _on_unlock_exposure(self) -> None:
         from dataclasses import replace
@@ -1183,15 +1577,17 @@ class ScanSidebar(QWidget):
         device = self._current_device()
         if device is not None and _reaches_a_strip(device.capabilities):
             n_windows = len(self._settings.frame_windows)
-            win_txt = count_of(n_windows, "window") if n_windows else "Full frame"
-            self.scan_window_status.setText(f"{win_txt}{offset_txt}")
+            win_txt = count_of(n_windows, "window") if n_windows else tr("Full frame")
+            self.scan_window_status.setText(tr("{value}{value1}", value=win_txt, value1=offset_txt))
             return
         area = scan_window_to_area(self._settings.scan_window, device.capabilities.max_area_mm) if device else None
         if area is None:
-            self.scan_window_status.setText(f"Full frame{offset_txt}")
+            self.scan_window_status.setText(tr("Full frame{offset_txt}", offset_txt=offset_txt))
         else:
             tl_x, tl_y, br_x, br_y = area
-            self.scan_window_status.setText(f"{br_x - tl_x:.1f} × {br_y - tl_y:.1f} mm{offset_txt}")
+            self.scan_window_status.setText(
+                tr("{value:.1f} × {value1:.1f} mm{offset_txt}", value=br_x - tl_x, value1=br_y - tl_y, offset_txt=offset_txt)
+            )
 
     def _sync_bodies(self) -> None:
         self.framing_body.setVisible(
@@ -1200,13 +1596,15 @@ class ScanSidebar(QWidget):
         self.cards_changed.emit()
 
     def _dpi(self) -> int:
-        """The resolution the next scan runs at: the picked stop, else the typed value,
+        """The resolution the next scan runs at: the value in the box, typed or picked,
         else the finest the device offers."""
         device = self._current_device()
         supported = device.capabilities.supported_dpi if device else ()
         fallback = max(supported) if supported else 3600
+        if device is not None and device.capabilities.dpi_fixed:
+            return int(self.dpi_choice.currentData() or fallback)
         try:
-            return int(self.dpi_combo.currentData() or self.dpi_combo.currentText())
+            return int(self.dpi_combo.currentText() or self.dpi_combo.currentData())
         except (ValueError, TypeError):
             return fallback
 
@@ -1224,7 +1622,10 @@ class ScanSidebar(QWidget):
         caps = device.capabilities
         spec = self._frame_spec()
         if spec is None:
-            self.status_strip.set_summary("Frames: cannot read that")
+            capacity = self._slot_capacity()
+            self.status_strip.set_summary(
+                tr("Frames: the holder has {value}", value=count_of(capacity, "slot")) if capacity else tr("Frames: cannot read that")
+            )
             self.scan_btn.setEnabled(False)
             return
         if not self._scanning:
@@ -1239,17 +1640,22 @@ class ScanSidebar(QWidget):
             base_window = self._settings.scan_window
         dpi = self._dpi()
         depth = int(self.depth_btn.currentData() or 16)
-        capture_ir = self.ir_btn.isEnabled() and self.ir_btn.isChecked()
+        capture_ir = self._ir_on()
         # An unmeasured strip has no frame count yet, so the size is quoted per frame.
         per_frame = [
             estimated_frame_bytes(caps, dpi, depth, capture_ir=capture_ir, window=windows.get(f, base_window)) for f in frames
         ] or [estimated_frame_bytes(caps, dpi, depth, capture_ir=capture_ir, window=base_window)]
         size = f"~{human_bytes(sum(per_frame))}" if frames else f"~{human_bytes(per_frame[0])}/frame"
-        passes = [name for name, on in (("IR", capture_ir), ("ICE", self._caps_clean and self.clean_btn.isChecked())) if on]
+        passes = [name for name, on in ((tr("IR"), capture_ir), (tr("ICE"), self._ice_on())) if on]
         if self._caps_superfine and self.superfine_btn.isChecked():
-            passes.append("Superfine")
+            passes.append(tr("Superfine"))
+        if self._grain_dissolver():
+            passes.append(tr("Grain Dissolver"))
         if self._samples() > 1:
-            passes.append(f"{self._samples()}× sampled")
+            passes.append(tr("{count}× sampled", count=self._samples()))
+        gain_ev, channel_gain_ev = self._analog_gain()
+        if caps.analog_gain and (gain_ev or any(channel_gain_ev)):
+            passes.append(tr("Analog Gain"))
         capture_mode = self._capture_mode()
         if capture_mode != ScanCaptureMode.SINGLE_PASS:
             mode_label = next(label for mode, label, _ in _CAPTURE_MODE_LABELS if mode == capture_mode)
@@ -1260,13 +1666,15 @@ class ScanSidebar(QWidget):
         # primary weight; the rest of the line stays secondary.
         strong = f'<span style="color: {THEME.text_primary}">{{}}</span>'
         parts = [
-            strong.format(count_of(len(frames), "frame") if frames else "Whole strip"),
+            strong.format(count_of(len(frames), "frame") if frames else tr("Whole strip")),
             f"{dpi} dpi",
             *passes,
             strong.format(size),
         ]
         if self._locked_exposures(device) is not None:
-            parts.append(f'<span style="color: {THEME.warn_amber}">Exposure locked (frame {self._settings.exposure_lock_frame})</span>')
+            parts.append(
+                f'<span style="color: {THEME.warn_amber}">{tr("Exposure locked (frame {frame})", frame=self._settings.exposure_lock_frame)}</span>'
+            )
         self.status_strip.set_summary("  ·  ".join(parts))
 
     def _on_scan(self) -> None:
@@ -1284,11 +1692,17 @@ class ScanSidebar(QWidget):
             self.output.browse()
             if not self.output.folder():
                 return
+        folder = self.output.folder()
+        if not (os.path.isabs(folder) and os.path.isdir(folder)):
+            # The writer's makedirs would resolve it against the working directory.
+            self.status_strip.set_message(tr("Output folder does not exist: {folder}", folder=folder))
+            return
         output_folder = self.output.target_folder()
         if output_folder is None:
-            self.status_strip.set_message('Roll name must be a single safe name (not "." or "..", and no path separators).')
+            self.status_strip.set_message(tr('Roll name must be a single safe name (not "." or "..", and no path separators).'))
             return
         as_roll = self.output.as_roll()
+        roll_name = self.output.roll_name() or ""
 
         from negpy.desktop.workers.scan_worker import BatchRequest, ScanRequest
         from negpy.infrastructure.scanners.params import ScanParams
@@ -1296,12 +1710,20 @@ class ScanSidebar(QWidget):
 
         dpi = self._dpi()
         depth = int(self.depth_btn.currentData() or 16)
-        capture_ir = self.ir_btn.isEnabled() and self.ir_btn.isChecked()
+        capture_ir = self._ir_on()
         me_mode, n_passes = _params_from_capture_mode(self._capture_mode(), self._passes_slider_value())
         autofocus = self._caps_autofocus and self.autofocus_btn.isChecked()
         auto_exposure = self._caps_auto_exposure and self.ae_btn.isChecked()
         pattern = self.pattern_edit.text().strip() or '{{ date }}_{{ "%03d" % seq }}'
         fmt = str(self.fmt_btn.currentData())
+        # Before the scan, or a finished scan is discarded when its file cannot be named.
+        try:
+            from negpy.services.scanning.templating import require_sequence_varying_scan_filename
+
+            require_sequence_varying_scan_filename(pattern, "20000101")
+        except ValueError:
+            self.status_strip.set_message(tr("Filename pattern must include the sequence number ({{ seq }})"))
+            return
 
         if self._frame_spec() is None:
             return
@@ -1325,12 +1747,15 @@ class ScanSidebar(QWidget):
             exposure_time_us=exposure_time_us,
             window=base_window,
             frame_offset_mm=self._settings.frame_offset_mm,
-            clean=self._caps_clean and self.clean_btn.isChecked(),
+            clean=self._ice_on(),
             samples=self._samples(),
             superfine=self._caps_superfine and self.superfine_btn.isChecked(),
+            grain_dissolver=self._grain_dissolver(),
             film_format=self._film_format(),
             film_type=self._film_type(),
             exposures=self._locked_exposures(device),
+            analog_gain_ev=self._settings.analog_gain_ev if device.capabilities.analog_gain else 0.0,
+            channel_gain_ev=self._settings.channel_gain_ev if device.capabilities.analog_gain else (0.0, 0.0, 0.0),
         )
 
         self._update_settings_from_ui()
@@ -1352,6 +1777,7 @@ class ScanSidebar(QWidget):
                         frame_offsets=self._settings.frame_offsets,
                         eject_when_done=self._settings.eject_after_batch,
                         as_roll=as_roll,
+                        roll_name=roll_name,
                     )
                 )
             else:
@@ -1363,14 +1789,19 @@ class ScanSidebar(QWidget):
                         filename_pattern=pattern,
                         output_format=fmt,
                         as_roll=as_roll,
+                        roll_name=roll_name,
                     )
                 )
         except RuntimeError as e:
             self.set_scanning(False)
-            self.status_strip.set_message(f"Scanner busy: {e}")
+            self.status_strip.set_message(tr("Scanner busy: {e}", e=e))
 
     @pyqtSlot(float, str)
     def _on_scan_progress(self, progress: float, phase_name: str = "Scanning") -> None:
+        # A Prescan or a roll preview reports in its own dialog, and the panel never sees it end.
+        if not self._scanning:
+            return
+        phase_name = tr(phase_name)
         if phase_name in self._INDETERMINATE_SCAN_PHASES:
             self.status_strip.set_progress_indeterminate(f"{phase_name}…")
         else:
@@ -1380,54 +1811,56 @@ class ScanSidebar(QWidget):
     def _on_scan_finished(self, path: str) -> None:
         self.set_scanning(False)
         self.status_strip.stop_progress()
-        self.status_strip.set_message(f"Scanned: {path}")
+        self.status_strip.set_message(tr("Scanned: {path}", path=path))
 
     @pyqtSlot(int, str)
     def _on_scan_frame_done(self, frame: int, path: str) -> None:
-        self.status_strip.set_message(f"Scanned frame {frame}: {path}")
+        self.status_strip.set_message(tr("Scanned frame {frame}: {path}", frame=frame, path=path))
 
     @pyqtSlot(list)
     def _on_scan_batch_finished(self, paths: list) -> None:
         self.set_scanning(False)
         self.status_strip.stop_progress()
         if paths:
-            self.status_strip.set_message(f"Batch complete: {count_of(len(paths), 'frame')}")
+            self.status_strip.set_message(tr("Batch complete: {value}", value=count_of(len(paths), "frame")))
 
     @pyqtSlot()
     def _on_scan_cancelled(self) -> None:
         self.set_scanning(False)
         self.status_strip.stop_progress()
-        self.status_strip.set_message("Scan stopped")
+        self.status_strip.set_message(tr("Scan stopped"))
 
     @pyqtSlot(str)
     def _on_scan_error(self, msg: str) -> None:
         self.set_scanning(False)
         self.status_strip.stop_progress()
-        text = msg or "Unknown scan error"
-        self.status_strip.set_message(f"Error: {text}")
+        text = msg or tr("Unknown scan error")
+        self.status_strip.set_message(tr("Error: {text}", text=text))
         # Unsupported pyOpticfilm models: status alone is easy to miss.
         if "cannot scan with pyOpticfilm" in text:
-            QMessageBox.warning(self, "Scan Failed", text)
+            QMessageBox.warning(self, tr("Scan"), text)
 
     @pyqtSlot(bool)
     def _on_ejected(self, triggered: bool) -> None:
         device = self._current_device()
         self.eject_btn.setEnabled(bool(device and device.capabilities.can_eject) and not self._scanning)
         if not triggered:
-            self.status_strip.set_message("This device has no eject control")
+            self.status_strip.set_message(tr("This device has no eject control"))
             return
+        self._media_loaded = False
         stale = self._drop_strip_state()
-        self.status_strip.set_message("Film ejected — frame selection cleared" if stale else "Film ejected")
+        self.status_strip.set_message(tr("Film ejected. Frame selection cleared.") if stale else tr("Film ejected"))
 
     @pyqtSlot(bool)
     def _on_strip_returned(self, loaded: bool) -> None:
+        self._media_loaded = loaded
         stale = self._drop_strip_state()
         if not loaded:
-            message = "The scanner returned the strip while idle — insert it again"
+            message = tr("The scanner returned the strip while idle. Insert it again.")
         elif stale:
-            message = "The scanner sat idle long enough to return the strip — frame selection cleared"
+            message = tr("The scanner sat idle long enough to return the strip. Frame selection cleared.")
         else:
-            message = "The scanner sat idle long enough to return the strip"
+            message = tr("The scanner sat idle long enough to return the strip")
         self.status_strip.set_message(message)
 
     def _drop_strip_state(self) -> bool:
@@ -1448,9 +1881,7 @@ class ScanSidebar(QWidget):
     def _on_eject_error(self, msg: str) -> None:
         device = self._current_device()
         self.eject_btn.setEnabled(bool(device and device.capabilities.can_eject) and not self._scanning)
-        self.status_strip.set_message(f"Eject failed: {msg}")
-
-    # ── state helpers ─────────────────────────────────────────────────
+        self.status_strip.set_message(tr("Eject failed: {msg}", msg=msg))
 
     def set_scanning(self, active: bool) -> None:
         self._scanning = active
@@ -1460,14 +1891,14 @@ class ScanSidebar(QWidget):
         self.backend_btn.setEnabled(not active)
         self.eject_btn.setEnabled(bool(device and device.capabilities.can_eject) and not active)
         if active:
-            self.scan_btn.setText(" Stop")
-            self.scan_btn.setIcon(qta.icon("fa5s.stop", color=THEME.accent_secondary))
-            self.status_strip.start_progress("Scanning… %p%")
+            self.scan_btn.setText(icon_text(tr("Stop")))
+            self.scan_btn.setIcon(qta.icon("fa5s.stop", color=THEME.text_primary))
+            self.status_strip.start_progress(tr("Scanning… %p%"))
             self.prescan_btn.setEnabled(False)
             self.exposure_meter_btn.setEnabled(False)
             self.exposure_unlock_btn.setEnabled(False)
         else:
-            self.scan_btn.setText(" Scan")
+            self.scan_btn.setText(icon_text(tr("Scan")))
             self.scan_btn.setIcon(qta.icon("fa5s.camera-retro", color=THEME.text_on_accent))
             self.prescan_btn.setEnabled(True)
             self.exposure_meter_btn.setEnabled(True)
@@ -1493,6 +1924,7 @@ class ScanSidebar(QWidget):
 
         device = self._current_device()
         me_mode, n_passes = _params_from_capture_mode(self._capture_mode(), self._passes_slider_value())
+        analog_gain_ev, channel_gain_ev = self._analog_gain()
         # replace(), never a fresh ScannerSettings: fields with no sidebar control must survive
         # UI edits, and reconstruction silently resets any field missing from this list.
         self.settings = replace(
@@ -1501,20 +1933,25 @@ class ScanSidebar(QWidget):
             backend=self._current_backend_id(),
             dpi=dpi,
             depth=depth,
-            capture_ir=self.ir_btn.isChecked() and self.ir_btn.isEnabled(),
+            capture_ir=self._ir_on(),
             multi_exposure_mode=me_mode.value,
             n_passes=n_passes,
             autofocus=self._caps_autofocus and self.autofocus_btn.isChecked(),
             auto_exposure=self._caps_auto_exposure and self.ae_btn.isChecked(),
             exposure_time_us=(int(self.exposure_slider.value()) if not self.exposure_slider.isHidden() else None),
-            clean=self._caps_clean and self.clean_btn.isChecked(),
+            clean=self._ice_on(),
             samples=self._samples(),
             superfine=self._caps_superfine and self.superfine_btn.isChecked(),
+            grain_dissolver=self._grain_dissolver(),
+            button_scan=self._caps_button_scan and self.button_btn.isChecked(),
             film_format=self._film_format(),
             film_type=self._film_type(),
             selected_frames=(spec if (spec := self._frame_spec()) is not None else self._settings.selected_frames),
             output_format=str(self.fmt_btn.currentData()),
             filename_pattern=self.pattern_edit.text().strip() or '{{ date }}_{{ "%03d" % seq }}',
             eject_after_batch=self.eject_after_act.isChecked(),
+            analog_gain_ev=analog_gain_ev,
+            channel_gain_ev=channel_gain_ev,
         )
+        self._sync_quality_preset()
         self._update_summary()

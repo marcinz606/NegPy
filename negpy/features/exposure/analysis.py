@@ -3,10 +3,20 @@
 from functools import lru_cache
 from typing import Any, List, Optional, Sequence, Tuple
 
-import cv2
+import negpy_core
 import numpy as np
 
-from negpy.kernel.image.logic import get_luminance, working_oetf_encode
+from negpy.kernel.image.logic import (
+    _LAB_EPS,
+    _LAB_KAPPA,
+    _WORKING_GAMMA,
+    _WORKING_TO_XYZ,
+    _WORKING_WHITE,
+    get_luminance,
+    rgb_to_lab_working,
+    working_oetf_decode,
+    working_oetf_encode,
+)
 
 # Mirrored by the chart's x-range (PhotometricCurveWidget._X_MIN/_X_MAX) and the WGSL
 # literals in shaders/density_hist.wgsl. Keep them in lock step.
@@ -21,27 +31,47 @@ OUTPUT_HIST_BINS = 256
 # which is what the marginal RGBL histogram cannot answer.
 COLOR_HIST_BINS = 32
 
+# Scan parade axis in density (-log10 of the linear scan): 0 = sensor full scale, the top edge
+# bin; past 3.0 (1/1000 of full scale) a scan holds little but noise. Mirrored by SCAN_D_MIN / SCAN_D_SPAN in density_hist.wgsl.
+SCAN_DENSITY_RANGE = (0.0, 3.0)
+
+# Waveform: print luma per image column, (bins, cols) with row 0 = black. waveform.wgsl mirrors this.
+WAVEFORM_COLS = 256
+WAVEFORM_BINS = 128
+# Per-cell R, G, B sums are fixed point (u32 atomics on the GPU): encoded value x this scale.
+WAVEFORM_COLOR_SCALE = 1023
+
+# Vectorscope: CIELAB a*b* in hue x log-chroma bins, so linear and log displays read one
+# histogram; the last chroma bin holds all past SCOPE_MAX_CHROMA. vectorscope.wgsl mirrors this.
+SCOPE_HUE_BINS = 180
+SCOPE_CHROMA_BINS = 64
+SCOPE_MAX_CHROMA = 60.0
+SCOPE_LOG_KNEE = 4.0  # chroma where the log axis turns from linear to compressed
+# The scope reads a distribution, so the CPU twin bins a strided sample.
+_SCOPE_MAX_SAMPLES = 262_144
+
 # Full-res exports run through the same normalization stage, so cap the cost.
 _MAX_HIST_SAMPLES = 2_000_000
 
 
+def _frame_step(shape: Tuple[int, ...], max_samples: int) -> int:
+    """The stride that keeps a whole frame near `max_samples` samples."""
+    return max(1, round(np.sqrt(shape[0] * shape[1] / max_samples)))
+
+
 def output_histogram(buffer: Any) -> Optional[np.ndarray]:
-    """(4, 256) [R, G, B, L] counts from a (4, 256) bin array or an H×W×3 encoded buffer."""
+    """(4, 256) [R, G, B, L] counts from a (4, 256) bin array or an H×W×3 encoded buffer. An
+    8-bit frame (the camera live view) bins by value: the same bins as the float path's
+    floor(v / 255 * 256)."""
     if buffer is None:
         return None
     buffer = np.asarray(buffer)
     if buffer.ndim == 2 and buffer.shape == (4, OUTPUT_HIST_BINS):
         return buffer.astype(float)
-    if buffer.ndim != 3 or buffer.shape[-1] != 3:
+    if buffer.ndim != 3 or buffer.shape[-1] != 3 or min(buffer.shape[:2]) < 1:
         return None
-    step = max(1, round(np.sqrt(buffer.shape[0] * buffer.shape[1] / _MAX_HIST_SAMPLES)))
-    if step > 1:
-        buffer = buffer[::step, ::step]
-    buffer = np.ascontiguousarray(buffer.astype(np.float32, copy=False))
-    lum = get_luminance(buffer)
-    rows = [np.histogram(buffer[..., c], bins=OUTPUT_HIST_BINS, range=(0, 1))[0] for c in range(3)]
-    rows.append(np.histogram(lum, bins=OUTPUT_HIST_BINS, range=(0, 1))[0])
-    return np.stack(rows).astype(float)
+    dtype = np.uint8 if buffer.dtype == np.uint8 else np.float32
+    return negpy_core.output_histogram(np.ascontiguousarray(buffer, dtype=dtype), _frame_step(buffer.shape, _MAX_HIST_SAMPLES))
 
 
 def color_histogram(buffer: Any) -> Optional[np.ndarray]:
@@ -52,15 +82,9 @@ def color_histogram(buffer: Any) -> Optional[np.ndarray]:
     buffer = np.asarray(buffer)
     if buffer.ndim == 3 and buffer.shape == (COLOR_HIST_BINS,) * 3:
         return buffer.astype(float)
-    if buffer.ndim != 3 or buffer.shape[-1] != 3:
+    if buffer.ndim != 3 or buffer.shape[-1] != 3 or min(buffer.shape[:2]) < 1:
         return None
-    step = max(1, round(np.sqrt(buffer.shape[0] * buffer.shape[1] / _MAX_HIST_SAMPLES)))
-    if step > 1:
-        buffer = buffer[::step, ::step]
-    q = np.clip((np.asarray(buffer, dtype=np.float32) * COLOR_HIST_BINS).astype(np.int32), 0, COLOR_HIST_BINS - 1)
-    flat = (q[..., 0] * COLOR_HIST_BINS + q[..., 1]) * COLOR_HIST_BINS + q[..., 2]
-    counts = np.bincount(flat.ravel(), minlength=COLOR_HIST_BINS**3)
-    return counts.reshape((COLOR_HIST_BINS,) * 3).astype(float)
+    return negpy_core.color_histogram(np.ascontiguousarray(buffer, dtype=np.float32), _frame_step(buffer.shape, _MAX_HIST_SAMPLES))
 
 
 def gamut_fraction(color_hist: Any, out_of_gamut: Any) -> Optional[float]:
@@ -80,11 +104,127 @@ def gamut_fraction(color_hist: Any, out_of_gamut: Any) -> Optional[float]:
     return float(hist[mask].sum() / total) if total > 0 else None
 
 
-def output_clip_fractions(bins: np.ndarray) -> Tuple[float, float]:
-    """Worst-channel share of the black / white bin (shadow, highlight clipping)."""
+def _waveform(buffer: Any, kind: str) -> Optional[np.ndarray]:
+    """The waveform counts or sums of an H×W×3 encoded buffer, binned by float32 luma or channel."""
+    if buffer is None:
+        return None
+    buffer = np.asarray(buffer)
+    if buffer.ndim != 3 or buffer.shape[-1] < 3 or min(buffer.shape[:2]) < 1:
+        return None
+    return negpy_core.waveform(np.ascontiguousarray(buffer, dtype=np.float32), _frame_step(buffer.shape, _MAX_HIST_SAMPLES), kind)
+
+
+def waveform(buffer: Any) -> Optional[np.ndarray]:
+    """(WAVEFORM_BINS, WAVEFORM_COLS) luma counts per image column of an H×W×3 encoded
+    buffer. CPU counterpart of waveform.wgsl."""
+    return _waveform(buffer, "luma")
+
+
+def waveform_color(buffer: Any) -> Optional[np.ndarray]:
+    """(3, WAVEFORM_BINS, WAVEFORM_COLS) fixed-point sums of the encoded R, G, B in each
+    waveform cell. CPU counterpart of the sums in waveform.wgsl."""
+    return _waveform(buffer, "color")
+
+
+def waveform_parade(buffer: Any) -> Optional[np.ndarray]:
+    """(3, WAVEFORM_BINS, WAVEFORM_COLS) counts of each encoded channel per image column: the
+    RGB parade. CPU counterpart of the parade counts in waveform.wgsl."""
+    return _waveform(buffer, "parade")
+
+
+def scope_radius(chroma: Any, log: bool) -> Any:
+    """Chroma -> 0..1 of the scope's radius (unclipped)."""
+    c = np.asarray(chroma, dtype=np.float64)
+    if log:
+        return np.log1p(c / SCOPE_LOG_KNEE) / np.log1p(SCOPE_MAX_CHROMA / SCOPE_LOG_KNEE)
+    return c / SCOPE_MAX_CHROMA
+
+
+def scope_chroma(radius: Any, log: bool) -> Any:
+    """Exact inverse of scope_radius."""
+    r = np.asarray(radius, dtype=np.float64)
+    if log:
+        return np.expm1(r * np.log1p(SCOPE_MAX_CHROMA / SCOPE_LOG_KNEE)) * SCOPE_LOG_KNEE
+    return r * SCOPE_MAX_CHROMA
+
+
+def vectorscope_histogram(buffer: Any) -> Optional[np.ndarray]:
+    """(SCOPE_HUE_BINS, SCOPE_CHROMA_BINS) a*b* counts of an H×W×3 encoded buffer. CPU
+    counterpart of vectorscope.wgsl."""
+    if buffer is None:
+        return None
+    buffer = np.asarray(buffer)
+    if buffer.ndim != 3 or buffer.shape[-1] < 3 or min(buffer.shape[:2]) < 1:
+        return None
+    step = max(1, round(np.sqrt(buffer.shape[0] * buffer.shape[1] / _SCOPE_MAX_SAMPLES)))
+    return negpy_core.vectorscope_histogram(
+        np.ascontiguousarray(buffer, dtype=np.float32),
+        step,
+        _WORKING_TO_XYZ,
+        _WORKING_WHITE,
+        np.float32(_LAB_EPS),
+        np.float32(_LAB_KAPPA),
+        np.float32(_WORKING_GAMMA),
+    )
+
+
+def scope_point(rgb: Sequence[float]) -> Tuple[float, float, float]:
+    """(luma, a*, b*) of one display-encoded pixel: where it lands on the waveform and the vectorscope."""
+    encoded = np.clip(np.asarray([rgb], dtype=np.float32), 0.0, 1.0)
+    luma = float(get_luminance(encoded)[0])
+    lab = rgb_to_lab_working(np.asarray(working_oetf_decode(encoded)))[0]
+    return luma, float(lab[1]), float(lab[2])
+
+
+@lru_cache(maxsize=4)
+def _scope_lookup(size: int, log: bool) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Polar bin of each display pixel (-1 outside the disc), each bin's pixel count, and for
+    the bins no pixel samples (near neutral, finer than a pixel) the flat pixel they fold into."""
+    return negpy_core.scope_lookup(int(size), bool(log))
+
+
+def vectorscope_density(counts: Any, size: int, log: bool) -> np.ndarray:
+    """(size, size) pixels per display pixel, +a right and +b up. Each polar bin's count is
+    spread over the display pixels it covers, so a bin's on-screen area does not change its brightness."""
+    flat = np.ascontiguousarray(np.asarray(counts, dtype=float).ravel())
+    return negpy_core.vectorscope_density(flat, *_scope_lookup(size, log))
+
+
+# Codes above paper black and below paper white that still count as clipped: without Black
+# Point Compensation, crushed shadows print a code or two off the LUT's black corner.
+PAPER_CLIP_TOLERANCE = 2.0 / OUTPUT_HIST_BINS
+
+
+def paper_limits(scope_lut: Any) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """(black, white) encoded R, G, B where a proofed print clips: the proof LUT's black and
+    white corners, moved PAPER_CLIP_TOLERANCE inward. None when the scopes read the render."""
+    if not isinstance(scope_lut, np.ndarray) or scope_lut.ndim != 4:
+        return None
+    lut = np.asarray(scope_lut, dtype=np.float64)
+    black = np.clip(lut[0, 0, 0, :3] + PAPER_CLIP_TOLERANCE, 0.0, 1.0)
+    white = np.clip(lut[-1, -1, -1, :3] - PAPER_CLIP_TOLERANCE, 0.0, 1.0)
+    return black, np.maximum(white, black)
+
+
+def clip_shares(bins: np.ndarray, limits: Optional[Tuple[Any, Any]] = None) -> Tuple[np.ndarray, np.ndarray]:
+    """Per-channel share of the R, G, B bins at black / at white. With `limits` (paper_limits),
+    black and white are the paper's: every bin up to the one that holds paper black, and from
+    the one that holds paper white."""
     bins = np.asarray(bins, dtype=float)
+    n = bins.shape[-1]
     totals = np.maximum(bins[:3].sum(axis=1), 1.0)
-    return float((bins[:3, 0] / totals).max()), float((bins[:3, -1] / totals).max())
+    if limits is None:
+        return bins[:3, 0] / totals, bins[:3, -1] / totals
+    black, white = (np.clip(np.floor(np.asarray(v, dtype=float) * n), 0, n - 1).astype(int) for v in limits)
+    low = np.array([bins[c, : black[c] + 1].sum() for c in range(3)])
+    high = np.array([bins[c, white[c] :].sum() for c in range(3)])
+    return low / totals, high / totals
+
+
+def output_clip_fractions(bins: np.ndarray, limits: Optional[Tuple[Any, Any]] = None) -> Tuple[float, float]:
+    """Worst-channel share at black / white (shadow, highlight clipping); see clip_shares."""
+    low, high = clip_shares(bins, limits)
+    return float(low.max()), float(high.max())
 
 
 # The zone ruler is piecewise-linear in encoded space (0 = black, V = 18% gray,
@@ -117,23 +257,43 @@ def encoded_of_zone(zone: float) -> float:
 
 
 def zone_occupancy(l_bins: np.ndarray) -> np.ndarray:
-    """Fold display-encoded luma histogram bins into ZONE_COUNT occupancy fractions."""
-    l_bins = np.asarray(l_bins, dtype=float)
-    out = np.zeros(ZONE_COUNT)
-    total = float(l_bins.sum())
-    if total <= 0.0:
-        return out
-    centers = (np.arange(l_bins.size) + 0.5) / l_bins.size
-    cells = np.minimum(np.asarray(zone_of_encoded(centers)).astype(int), ZONE_COUNT - 1)
-    np.add.at(out, cells, l_bins)
-    return out / total
+    """Fold display-encoded luma histogram bins into the share of each zone 0..X, rounded to the
+    nearest zone as zone_field rounds, so the strip and the Zone Overlay count alike."""
+    return negpy_core.zone_occupancy(np.ascontiguousarray(l_bins, dtype=np.float64).ravel(), _mid_gray_encoded())
 
 
 def zone_warnings(occ: np.ndarray) -> Tuple[bool, bool]:
-    """(shadow, highlight): a texture zone pair is empty while its extreme holds mass."""
+    """(shadow, highlight): a texture zone pair is empty while its extreme pair holds mass."""
     shadow = float(occ[2] + occ[3]) < ZONE_EMPTY and float(occ[0] + occ[1]) > ZONE_LOADED
-    highlight = float(occ[7] + occ[8]) < ZONE_EMPTY and float(occ[9]) > ZONE_LOADED
+    highlight = float(occ[7] + occ[8]) < ZONE_EMPTY and float(occ[9] + occ[10]) > ZONE_LOADED
     return shadow, highlight
+
+
+MASK_MAX_EDGE = 1024  # canvas masks are drawn scaled to the view, so finer adds nothing
+
+
+def _mask_preview(rgb: Any, max_edge: int) -> Optional[np.ndarray]:
+    rgb = np.asarray(rgb)
+    if rgb.ndim != 3 or rgb.shape[-1] < 3 or min(rgb.shape[:2]) < 1:
+        return None
+    step = max(1, -(-max(rgb.shape[:2]) // max_edge))
+    return np.ascontiguousarray(rgb[::step, ::step, :3], dtype=np.float32)
+
+
+def clip_masks(
+    rgb: Any, max_edge: int = MASK_MAX_EDGE, limits: Optional[Tuple[Any, Any]] = None
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """(shadow, highlight): pixels with any channel in the output histogram's black or white
+    bin, the bins the Clipping row and the chart's clip marks count. With `limits`
+    (paper_limits), the bins that hold the paper's black and white, as clip_shares counts."""
+    small = _mask_preview(rgb, max_edge)
+    if small is None:
+        return None
+    n = OUTPUT_HIST_BINS
+    if limits is None:
+        return np.any(small < 1.0 / n, axis=-1), np.any(small >= 1.0 - 1.0 / n, axis=-1)
+    black, white = (np.clip(np.floor(np.asarray(v, dtype=np.float32) * n), 0, n - 1) for v in limits)
+    return np.any(small < (black + 1) / n, axis=-1), np.any(small >= white / n, axis=-1)
 
 
 ZONE_GRID_CELLS = 24  # cells along the frame's long edge
@@ -150,15 +310,7 @@ def zone_grid(rgb: Any, cells: int = ZONE_GRID_CELLS) -> Optional[np.ndarray]:
     rgb = np.asarray(rgb)
     if rgb.ndim != 3 or rgb.shape[-1] < 3 or min(rgb.shape[:2]) < 2:
         return None
-    h, w = rgb.shape[:2]
-    # Slice first: INTER_AREA straight off a full-res HQ buffer costs ~50 ms.
-    step = max(1, min(h, w) // (4 * cells))
-    small = np.ascontiguousarray(rgb[::step, ::step, :3], dtype=np.float32)
-    scale = cells / max(small.shape[:2])
-    sh, sw = small.shape[:2]
-    small = cv2.resize(small, (max(1, round(sw * scale)), max(1, round(sh * scale))), interpolation=cv2.INTER_AREA)
-    z = np.nan_to_num(zone_of_encoded(get_luminance(small)))
-    return np.rint(z).astype(np.int32)
+    return negpy_core.zone_grid(np.ascontiguousarray(rgb, dtype=np.float32), int(cells), _mid_gray_encoded())
 
 
 def zone_region_labels(zones: np.ndarray) -> List[Tuple[int, int, int]]:
@@ -167,15 +319,32 @@ def zone_region_labels(zones: np.ndarray) -> List[Tuple[int, int, int]]:
     Anchors are snapped to a cell the region actually owns, so a concave region's numeral
     can't land outside it (its centroid can).
     """
-    out: List[Tuple[int, int, int]] = []
-    for zone in np.unique(zones):
-        count, comp, _, centroids = cv2.connectedComponentsWithStats((zones == zone).astype(np.uint8), connectivity=4)
-        for i in range(1, count):  # 0 is the background (everything not this zone)
-            ys, xs = np.nonzero(comp == i)
-            cx, cy = centroids[i]
-            j = int(np.argmin((xs - cx) ** 2 + (ys - cy) ** 2))
-            out.append((int(xs[j]), int(ys[j]), int(zone)))
-    return out
+    return negpy_core.zone_region_labels(np.ascontiguousarray(zones, dtype=np.int32))
+
+
+ZONE_FIELD_MAX_EDGE = 768  # drawn scaled to the view; finer only sharpens grain
+
+
+def zone_field(rgb: Any, max_edge: int = ZONE_FIELD_MAX_EDGE) -> Optional[np.ndarray]:
+    """Integer Adams zone (0..10) per pixel of a display-encoded H×W×3 frame, at most
+    `max_edge` on the long side; None if the frame isn't one. Smoothed first, so grain
+    does not split one tone into speckled zones."""
+    rgb = np.asarray(rgb)
+    if rgb.ndim != 3 or rgb.shape[-1] < 3 or min(rgb.shape[:2]) < 2:
+        return None
+    return negpy_core.zone_field(np.ascontiguousarray(rgb, dtype=np.float32), int(max_edge), _mid_gray_encoded())
+
+
+def zone_shares(zones: np.ndarray) -> np.ndarray:
+    """Fraction of the frame in each zone 0..10."""
+    return negpy_core.zone_shares(np.ascontiguousarray(zones, dtype=np.uint8))
+
+
+def zone_anchors(zones: np.ndarray, min_share: float = 0.01) -> List[Tuple[int, int, int, float]]:
+    """(x, y, zone, inset) per region holding at least `min_share` of the frame, at its most
+    interior pixel; `inset` is that pixel's distance to the region's edge. The frame edge
+    counts as an edge, so a numeral never sits half off the picture."""
+    return negpy_core.zone_anchors(np.ascontiguousarray(zones, dtype=np.uint8), float(min_share))
 
 
 # Absolute ladders, centred on the defaults and inside the sliders' travel (density 0-2,
@@ -267,6 +436,46 @@ def strip_mosaic(tiles: List[np.ndarray], grid: Tuple[int, int]) -> np.ndarray:
     return out
 
 
+# Calibration knob: past this many columns per row, an even grid draws the papers smaller than
+# a near-square one with a short last row.
+PAPER_GRID_MAX_RATIO = 3
+
+
+def paper_grid(count: int) -> Tuple[int, int]:
+    """(rows, cols) of the paper strip's grid layout: the even grid nearest square, else near square."""
+    for rows in range(int(np.sqrt(count)), 0, -1):
+        if count % rows == 0 and count // rows <= PAPER_GRID_MAX_RATIO * rows:
+            return rows, count // rows
+    cols = int(np.ceil(np.sqrt(count)))
+    return -(-count // cols), cols
+
+
+def paper_grid_cells(count: int) -> List[Tuple[float, float, float, float]]:
+    """(x0, y0, x1, y1) of each paper's cell as fractions of the frame, row-major. Cells are
+    frame-shaped, so a render fills its cell; the block and a short last row are centered."""
+    rows, cols = paper_grid(count)
+    size = 1.0 / max(rows, cols)
+    top = (1.0 - rows * size) / 2
+    cells = []
+    for i in range(count):
+        row, col = divmod(i, cols)
+        x0 = (1.0 - min(cols, count - row * cols) * size) / 2 + col * size
+        y0 = top + row * size
+        cells.append((x0, y0, x0 + size, y0 + size))
+    return cells
+
+
+def paper_grid_mosaic(tiles: Sequence[np.ndarray]) -> np.ndarray:
+    """One frame holding every render whole, each scaled into its `paper_grid_cells` cell; the
+    frame around the block stays black."""
+    out = np.zeros_like(tiles[0])
+    h, w = out.shape[:2]
+    for tile, (x0, y0, x1, y1) in zip(tiles, paper_grid_cells(len(tiles))):
+        top, bottom, left, right = round(y0 * h), round(y1 * h), round(x0 * w), round(x1 * w)
+        out[top:bottom, left:right] = negpy_core.resize_area(np.ascontiguousarray(tile, dtype=np.float32), (right - left, bottom - top))
+    return out
+
+
 def strip_patch_rect(h: int, w: int, row: int, col: int, grid: Tuple[int, int]) -> Tuple[int, int, int, int]:
     """(x0, y0, x1, y1) of one patch inside an h×w frame — the bounds `strip_mosaic` filled."""
     rows, cols = grid
@@ -340,6 +549,21 @@ def wedge_step_density(norm_density_range: Optional[float]) -> float:
     return abs(float(norm_density_range)) / (WEDGE_STEPS - 1)
 
 
+def wedge_rgb(enc: Any) -> np.ndarray:
+    """The wedge patches as (N, 3) encoded RGB, clipped to 0..1; a gray wedge repeats its value."""
+    patches = np.clip(np.asarray(enc, dtype=np.float32), 0.0, 1.0)
+    return np.ascontiguousarray(patches if patches.ndim == 2 else np.repeat(patches[:, None], 3, axis=1))
+
+
+def wedge_luma(enc: Any) -> np.ndarray:
+    """Display-encoded luminance of the wedge patches, gray (N,) or toned (N, 3)."""
+    from negpy.features.lab.logic import LUM_B, LUM_G, LUM_R
+
+    rgb = wedge_rgb(enc)
+    luma = np.asarray(working_oetf_decode(rgb)) @ np.array([LUM_R, LUM_G, LUM_B], dtype=np.float32)
+    return np.asarray(working_oetf_encode(luma.astype(np.float32)))
+
+
 def wedge_usable_span(enc: Any) -> Optional[Tuple[int, int]]:
     """(first, last) step still separating from its neighbour — the paper's usable scale.
     None when the whole wedge reads as one tone.
@@ -362,23 +586,72 @@ def loupe_acutance(patch: Any) -> float:
     patch = np.asarray(patch)
     if patch.ndim != 3 or patch.shape[-1] < 3 or min(patch.shape[:2]) < 3:
         return 0.0
-    lum = get_luminance(np.ascontiguousarray(patch[..., :3], dtype=np.float32))
-    return float(np.sqrt(np.mean(cv2.Laplacian(lum, cv2.CV_32F) ** 2)) * 100.0)
+    return negpy_core.loupe_acutance(np.ascontiguousarray(patch, dtype=np.float32))
 
 
 def density_histogram(normalized_log: np.ndarray, roi: Optional[Tuple[int, int, int, int]] = None) -> np.ndarray:
     """(4, DENSITY_HIST_BINS) [R, G, B, L] val-domain occupancy; out-of-range mass lands in
     the edge bins. `roi` is the crop rect (y1, y2, x1, x2) in the same frame as `normalized_log`."""
-    img = normalized_log
-    if roi is not None:
-        y1, y2, x1, x2 = roi
-        img = img[y1:y2, x1:x2]
-    step = max(1, round(np.sqrt(img.shape[0] * img.shape[1] / _MAX_HIST_SAMPLES)))
-    if step > 1:
-        img = img[::step, ::step]
-    img = np.ascontiguousarray(img)
-    lum = get_luminance(img)
-    lo, hi = DENSITY_HIST_RANGE
-    rows = [np.histogram(np.clip(img[..., c], lo, hi), bins=DENSITY_HIST_BINS, range=DENSITY_HIST_RANGE)[0] for c in range(3)]
-    rows.append(np.histogram(np.clip(lum, lo, hi), bins=DENSITY_HIST_BINS, range=DENSITY_HIST_RANGE)[0])
-    return np.stack(rows).astype(np.float64)
+    crop = _sample_crop(normalized_log.shape, roi)
+    if crop is None:
+        return np.zeros((4, DENSITY_HIST_BINS))
+    return negpy_core.density_histogram(np.ascontiguousarray(normalized_log, dtype=np.float32), *crop)
+
+
+def scan_density_axis(density: Any) -> Any:
+    """Scan density -> 0..1 up the scan parade, SCAN_DENSITY_RANGE's dense end at 0 (unclipped)."""
+    lo, hi = SCAN_DENSITY_RANGE
+    return (hi - np.asarray(density, dtype=np.float64)) / (hi - lo)
+
+
+def scan_density_of_val(val: Any, bounds: Any) -> np.ndarray:
+    """Per-channel scan density of a normalized val triplet: the stretch inverted with its bounds."""
+    floors = np.asarray(bounds.floors, dtype=np.float64)[:3]
+    ceils = np.asarray(bounds.ceils, dtype=np.float64)[:3]
+    return -(floors + np.asarray(val, dtype=np.float64)[:3] * (ceils - floors))
+
+
+def _sample_crop(shape: Tuple[int, ...], roi: Optional[Tuple[int, int, int, int]]) -> Optional[Tuple[Tuple[int, int, int, int], int]]:
+    """The crop (y1, y2, x1, x2) as numpy slicing clamps it, and the stride that keeps it near
+    _MAX_HIST_SAMPLES samples; None for an empty crop."""
+    h, w = shape[:2]
+    y1, y2, x1, x2 = roi if roi is not None else (0, h, 0, w)
+    y1, y2, _ = slice(y1, y2).indices(h)
+    x1, x2, _ = slice(x1, x2).indices(w)
+    if y2 <= y1 or x2 <= x1:
+        return None
+    return (y1, y2, x1, x2), _frame_step((y2 - y1, x2 - x1), _MAX_HIST_SAMPLES)
+
+
+def density_parade(img_log: Any, roi: Optional[Tuple[int, int, int, int]] = None) -> Optional[np.ndarray]:
+    """(3, WAVEFORM_BINS, WAVEFORM_COLS) counts of each channel's scan density (-log10 of the
+    linear scan, after any crosstalk unmix: the log the stretch reads) per image column of the
+    crop, on SCAN_DENSITY_RANGE; out-of-range mass lands in the edge bins. CPU counterpart of the
+    parade in density_hist.wgsl."""
+    if img_log is None:
+        return None
+    img = np.asarray(img_log)
+    if img.ndim != 3 or img.shape[-1] < 3:
+        return None
+    crop = _sample_crop(img.shape, roi)
+    if crop is None:
+        return None
+    return negpy_core.density_parade(np.ascontiguousarray(img, dtype=np.float32), *crop)
+
+
+def scan_full_scale_columns(image: Any, roi: Optional[Tuple[int, int, int, int]] = None) -> Optional[np.ndarray]:
+    """(3, WAVEFORM_COLS) counts of linear scan pixels at or above the sensor clip level, per
+    parade column. Read before the crosstalk unmix, which can move a clipped channel off full
+    scale on the parade. CPU counterpart of the clip count in density_hist.wgsl."""
+    from negpy.features.exposure.models import EXPOSURE_CONSTANTS
+
+    if image is None:
+        return None
+    img = np.asarray(image)
+    if img.ndim != 3 or img.shape[-1] < 3:
+        return None
+    crop = _sample_crop(img.shape, roi)
+    if crop is None:
+        return None
+    level = float(EXPOSURE_CONSTANTS["scan_clip_level"])
+    return negpy_core.scan_full_scale_columns(np.ascontiguousarray(img, dtype=np.float32), *crop, level)

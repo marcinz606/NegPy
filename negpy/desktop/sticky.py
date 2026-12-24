@@ -2,7 +2,7 @@
 
 The set is a user choice, held as a list of `SettingRow` ids, and the values come from a
 flat snapshot of the last persisted edit. Everything the picker can offer is a catalog
-row; the few carries that are not plain config values — the rig-global flat-field
+row; the few carries that are not plain config values — the last chosen flat-field
 profile, the Kelvin roll-locks — stay in `AppState._apply_sticky_settings`.
 """
 
@@ -14,6 +14,7 @@ from typing import Any, Optional
 import negpy.kernel.system.paths as paths
 from negpy.domain.interfaces import IRepository
 from negpy.domain.models import ExportConfig, ExportPresetOutputMode, WorkspaceConfig
+from negpy.features.lab.models import LabConfig
 from negpy.desktop.settings_catalog import (
     CATALOG,
     DEFAULT_STICKY_IDS,
@@ -34,15 +35,25 @@ _CATALOG_EXPORT_FIELDS = frozenset(f for title, rows in CATALOG if title == "Exp
 # leave one silently uncarried.
 EXPORT_REMAINDER: frozenset[str] = frozenset(ExportConfig.__dataclass_fields__) - _CATALOG_EXPORT_FIELDS
 
-# Scan-setup preferences, carried unconditionally for the same reason. Kept out of the
-# catalog because that would put them in the preset "Replace look" set, where resetting
-# the decode mode would force a re-decode.
+# Demosaic preferences, carried unconditionally for the same reason.
 ALWAYS_STICKY_PROCESS: tuple[tuple[str, str], ...] = (
-    ("last_linear_raw", "linear_raw"),
-    ("last_narrowband_scan", "narrowband_scan"),
     ("last_demosaic_preview", "demosaic_preview"),
     ("last_demosaic_export", "demosaic_export"),
 )
+
+# White Balance belongs to each scan's Setup (services/assets/scan_setup.py), which a fresh frame decodes by.
+SCAN_SETUP_PROCESS_FIELDS = frozenset({"linear_raw"})
+
+# The carry picker leaves these rows out: a choice there would change nothing.
+ALWAYS_STICKY_ROW_IDS: frozenset[str] = frozenset(
+    r.id
+    for r in all_rows()
+    if r.section == "process" and set(r.fields) & ({attr for _key, attr in ALWAYS_STICKY_PROCESS} | SCAN_SETUP_PROCESS_FIELDS)
+)
+
+# The heal, scratch and exclusion brush belongs to the user, not to a frame: every frame
+# opens with the size last used, whatever size its own edit was saved with.
+BRUSH_SIZE_KEY = "last_brush_size"
 
 
 def load_sticky_rows(repo: IRepository) -> list[SettingRow]:
@@ -69,11 +80,18 @@ def sticky_snapshot(config: WorkspaceConfig) -> dict[str, Any]:
     return flat
 
 
+# The last snapshot parsed and its config: every frame hydration reads it, and it rarely changes.
+_parsed: Optional[tuple[dict, WorkspaceConfig]] = None
+
+
 def load_sticky_config(repo: IRepository) -> Optional[WorkspaceConfig]:
+    global _parsed
     stored = repo.get_global_setting(STICKY_CONFIG_KEY)
     if not isinstance(stored, dict) or not stored:
         return None
-    return WorkspaceConfig.from_flat_dict(stored)
+    if _parsed is None or _parsed[0] != stored:
+        _parsed = (stored, WorkspaceConfig.from_flat_dict(stored))
+    return _parsed[1]
 
 
 # Legacy per-key sticky store, superseded by STICKY_CONFIG_KEY. Only the keys the old
@@ -152,3 +170,41 @@ def migrate_legacy_export_destination(repo: IRepository) -> None:
         return
     remaining = {k: v for k, v in sticky_export.items() if k not in ("output_mode", "export_path", "output_subfolder")}
     repo.save_global_setting("last_export_config", remaining)
+
+
+_AUTO_CROP_ROW_MIGRATED_KEY = "auto_crop_sticky_row_v1"
+_SQUARE_ROW_MIGRATED_KEY = "sticky_rows_square_before_crop_v1"
+_CHROMA_ZERO_MIGRATED_KEY = "sticky_chroma_zero_v1"
+
+
+def migrate_square_before_crop_sticky_row(repo: IRepository) -> None:
+    """Add Square Before Crop to a saved row choice, once, as Auto Crop's own row was: it is
+    an Auto Crop setting and travels with it."""
+    if repo.get_global_setting(_SQUARE_ROW_MIGRATED_KEY):
+        return
+    repo.save_global_setting(_SQUARE_ROW_MIGRATED_KEY, True)
+    stored = repo.get_global_setting(STICKY_ROWS_KEY)
+    if isinstance(stored, list):
+        save_sticky_rows(repo, sorted(set(stored) | {"geometry.autocrop_square"}))
+
+
+def migrate_auto_crop_sticky_row(repo: IRepository) -> None:
+    """Add Auto Crop to a saved row choice, once. A user who never chose rows gets it from
+    DEFAULT_STICKY_IDS, and turning it off after this stays."""
+    if repo.get_global_setting(_AUTO_CROP_ROW_MIGRATED_KEY):
+        return
+    repo.save_global_setting(_AUTO_CROP_ROW_MIGRATED_KEY, True)
+    stored = repo.get_global_setting(STICKY_ROWS_KEY)
+    if isinstance(stored, list):
+        save_sticky_rows(repo, sorted(set(stored) | {"geometry.crop_from_auto"}))
+
+
+def migrate_carried_chroma_zero(repo: IRepository) -> None:
+    """Set a carried Chroma of 0 back to 1, once. A B&W frame hid it and carried it to color
+    files, where a switch to Color saved it again; a fresh file then opens gray."""
+    if repo.get_global_setting(_CHROMA_ZERO_MIGRATED_KEY):
+        return
+    repo.save_global_setting(_CHROMA_ZERO_MIGRATED_KEY, True)
+    stored = repo.get_global_setting(STICKY_CONFIG_KEY)
+    if isinstance(stored, dict) and stored.get("saturation") == 0.0:
+        repo.save_global_setting(STICKY_CONFIG_KEY, {**stored, "saturation": float(LabConfig.saturation)})

@@ -10,14 +10,30 @@ heal/masks, machine paths, derived caches) are simply not listed here.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from negpy.kernel.system.i18n import mark, tr
+
+import hashlib
+from dataclasses import fields as dataclass_fields, replace
 from typing import Any, Callable, Iterable, Mapping, Optional
 
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.exposure.papers import PAPER_PROFILES, effective_paper_profile
+from negpy.features.geometry.models import with_auto_crop_field
 from negpy.features.metadata.capture import place_summary
 from negpy.features.metadata.models import GEAR_FIELDS, PROCESS_FIELDS, PUSH_PULL_LABELS, SCANNING_FIELDS
-from negpy.features.process.models import invalidate_local_bounds, with_film_fields
+from negpy.features.process.logic import VALID_HIGHLIGHT_LEVELS
+from negpy.features.process.path import is_mono
+from negpy.features.process.models import (
+    FADE_CARD_FIELDS,
+    FADE_METER_FIELDS,
+    SOURCE_ENCODING_LABELS,
+    SourceEncoding,
+    invalidate_local_bounds,
+    with_film_fields,
+)
+from negpy.services.assets.flatfield import FlatFieldProfiles
 from negpy.services.assets.presets import preset_fields
+from negpy.services.assets.rolls import DECODE_WHITE_FIELDS, card_fields
 
 
 class SettingRow:
@@ -51,13 +67,13 @@ class SettingRow:
 
 def _fmt_scalar(v) -> str:
     if isinstance(v, bool):
-        return "on" if v else "off"
+        return tr("On") if v else tr("Off")
     if v is None:
         return "—"
     if isinstance(v, float):
-        return f"{v:g}"
+        return f"{round(v, 4):g}"
     if isinstance(v, (tuple, list)):
-        return "set"
+        return tr("Set")
     return str(v)
 
 
@@ -73,6 +89,15 @@ def _format(row: SettingRow, values: tuple) -> str:
 
 def _row(label, section, *fields, channels="", fmt=None, sticky=False) -> SettingRow:
     return SettingRow(label, section, tuple(fields), channels, fmt, sticky)
+
+
+def _fmt_source_encoding(values: tuple) -> str:
+    return tr(SOURCE_ENCODING_LABELS[SourceEncoding(values[0])])
+
+
+def _fmt_print_stock(values: tuple) -> str:
+    profile = PAPER_PROFILES.get(values[0])
+    return tr(profile.label) if profile else str(values[0])
 
 
 def _fmt_process(values: tuple) -> str:
@@ -96,205 +121,260 @@ def _fmt_gear(values: tuple) -> str:
     return " · ".join(p for p in parts if p) or "—"
 
 
+def _fmt_flatfield(values: tuple) -> str:
+    apply, profile_id = values
+    if not apply:
+        return _fmt_scalar(False)
+    profile = FlatFieldProfiles.get(profile_id) if profile_id else None
+    return profile.name if profile else _fmt_scalar(True)
+
+
+def _fmt_white_balance(values: tuple) -> str:
+    return tr("Linear RAW") if values[0] else tr("Camera WB")
+
+
+# Highlight Recovery's choices: rawpy's HighlightMode collapsed to three, Reconstruct pinned
+# to libraw's own default level.
+HIGHLIGHT_LEVELS = (
+    (0, tr("Off")),
+    (2, tr("Blend")),
+    (5, tr("Reconstruct")),
+)
+
+
+def highlight_bucket(level: int) -> int:
+    """The HIGHLIGHT_LEVELS entry a stored level shows under. Any other valid level (3-9) is a
+    Reconstruct level. An invalid one is Off, as effective_highlight_reconstruction decodes it."""
+    if level not in VALID_HIGHLIGHT_LEVELS or level == 0:
+        return 0
+    return 1 if level == 2 else 2
+
+
+def _fmt_highlights(values: tuple) -> str:
+    return HIGHLIGHT_LEVELS[highlight_bucket(values[0])][1]
+
+
+# White Balance is a fact of each scan (its Setup): it pastes only when the user turns it on, and no
+# preset, Replace or carry changes it.
+WHITE_BALANCE_ROW_ID = "process.linear_raw"
+
 # fmt: off
 CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
-    ("Film Mode", (
-        _row("Film Mode", "process", "process_mode", sticky=True),
-        _row("Positive", "process", "positive_source", sticky=True),
+    (mark("Setup"), (
+        _row(mark("Film Mode"), "process", "process_mode", sticky=True),
+        _row(mark("Positive"), "process", "positive_source", sticky=True),
+        _row(mark("B&W Slide"), "process", "slide_bw", sticky=True),
+        _row(mark("Encoding"), "process", "source_encoding", sticky=True, fmt=_fmt_source_encoding),
+        _row(mark("White Balance"), "process", "linear_raw", fmt=_fmt_white_balance),
     )),
-    ("Metering", (
-        _row("Analysis Buffer", "process", "analysis_buffer", sticky=True),
-        _row("Luma Range Clip", "process", "luma_range_clip", sticky=True),
-        _row("Color Clip", "process", "color_range_clip", sticky=True),
-        _row("White Point", "process", "white_point_offset"),
-        _row("White Point Trim", "process", "white_point_trim_red", "white_point_trim_green", "white_point_trim_blue", channels="RGB"),
-        _row("Black Point", "process", "black_point_offset"),
-        _row("Black Point Trim", "process", "black_point_trim_red", "black_point_trim_green", "black_point_trim_blue", channels="RGB"),
+    (mark("Metering"), (
+        _row(mark("Analysis Buffer"), "process", "analysis_buffer", sticky=True),
+        _row(mark("Luma Range Clip"), "process", "luma_range_clip", sticky=True),
+        _row(mark("Color Clip"), "process", "color_range_clip", sticky=True),
+        _row(mark("White Point"), "process", "white_point_offset"),
+        _row(mark("White Point Trim"), "process", "white_point_trim_red", "white_point_trim_green", "white_point_trim_blue", channels="RGB"),
+        _row(mark("Black Point"), "process", "black_point_offset"),
+        _row(mark("Black Point Trim"), "process", "black_point_trim_red", "black_point_trim_green", "black_point_trim_blue", channels="RGB"),
     )),
-    ("Roll Analysis", (
-        _row("Use Average Luma", "process", "use_luma_average"),
-        _row("Use Average Color", "process", "use_color_average"),
+    (mark("Roll Analysis"), (
+        _row(mark("Use Average Luma"), "process", "use_luma_average"),
+        _row(mark("Use Average Color"), "process", "use_color_average"),
         # The axis travels with the toggle: the toggle alone reads a baseline the target may not have.
-        _row("Use Average Cast", "process", "use_cast_average", "locked_neutral_axis", fmt=lambda v: _fmt_scalar(v[0])),
+        _row(mark("Use Average Cast"), "process", "use_cast_average", "locked_neutral_axis", fmt=lambda v: _fmt_scalar(v[0])),
     )),
-    ("Calibration", (
-        # Strength, profile and the baked matrix copy atomically: strength alone would leave the
-        # target on a stale or None matrix.
-        _row("Crosstalk", "process", "crosstalk_strength", "crosstalk_profile", "crosstalk_matrix", fmt=lambda v: _fmt_scalar(v[0]), sticky=True),
-        _row("Single-Shot Narrowband Calibration", "process", "sensor_profile", "sensor_matrix", fmt=lambda v: _fmt_scalar(v[0]), sticky=True),
+    (mark("Calibration"), (
+        # Strength, profile, the baked matrix and the process it was baked for copy atomically:
+        # strength alone would leave the target on a stale or None matrix.
+        _row(mark("Crosstalk"), "process", "crosstalk_strength", "crosstalk_profile", "crosstalk_matrix", "crosstalk_process", fmt=lambda v: _fmt_scalar(v[0]), sticky=True),
+        _row(mark("Sensor Crosstalk Profile"), "process", "sensor_profile", "sensor_matrix", "sensor_unmix", fmt=lambda v: _fmt_scalar(v[0]), sticky=True),
         # Absent from BOUNDS_INPUT_FIELDS: it acts after inversion, so it never feeds the meters.
-        _row("Hue Trim", "process", "hue_trim", sticky=True),
-        _row("Cast Removal", "exposure", "cast_removal_strength", sticky=True),
+        _row(mark("Hue Trim"), "process", "hue_trim", sticky=True),
     )),
-    ("Crop", (
-        _row("Auto Crop", "geometry", "crop_from_auto"),
-        _row("Crop Offset", "geometry", "autocrop_offset", sticky=True),
-        _row("Rebate Trim", "geometry", "autocrop_rebate_trim", sticky=True),
-        _row("Crop Ratio", "geometry", "autocrop_ratio", sticky=True),
-        _row("Crop Mode", "geometry", "autocrop_mode", sticky=True),
+    (mark("Fade Restoration"), (
+        # The crossover table and its tag travel with the strength, as on a Roll push.
+        _row(mark("Fade Restoration"), "process", *FADE_CARD_FIELDS, fmt=lambda v: _fmt_scalar(v[0])),
+    )),
+    (mark("Raw Decode"), (
+        _row(mark("Demosaic Preview"), "process", "demosaic_preview"),
+        _row(mark("Demosaic Export"), "process", "demosaic_export"),
+        _row(mark("Highlight Recovery"), "process", "highlight_reconstruction", fmt=_fmt_highlights),
+    )),
+    (mark("Crop"), (
+        _row(mark("Auto Crop"), "geometry", "crop_from_auto", sticky=True),
+        _row(mark("Crop Offset"), "geometry", "autocrop_offset", sticky=True),
+        _row(mark("Rebate Trim"), "geometry", "autocrop_rebate_trim", sticky=True),
+        _row(mark("Crop Ratio"), "geometry", "autocrop_ratio", sticky=True),
+        _row(mark("Crop Mode"), "geometry", "autocrop_mode", sticky=True),
+        _row(mark("Square First"), "geometry", "autocrop_square", sticky=True),
         # Rect and key copy together: without the key a copied auto rect looks freshly
         # detected on the target.
-        _row("Crop", "geometry", "crop_rect", "crop_detect_key", fmt=lambda v: _fmt_scalar(v[0])),
+        _row(mark("Crop"), "geometry", "crop_rect", "crop_detect_key", fmt=lambda v: _fmt_scalar(v[0])),
     )),
-    ("Geometry", (
-        _row("Rotation", "geometry", "rotation"),
-        _row("Fine Rotation", "geometry", "fine_rotation"),
-        _row("Tilt", "geometry", "converge_v"),
-        _row("Swing", "geometry", "converge_h"),
-        _row("Flip Horizontal", "geometry", "flip_horizontal", sticky=True),
-        _row("Flip Vertical", "geometry", "flip_vertical", sticky=True),
+    (mark("Straighten"), (
+        _row(mark("Rotation"), "geometry", "rotation"),
+        _row(mark("Fine Rotation"), "geometry", "fine_rotation"),
+        _row(mark("Tilt"), "geometry", "converge_v"),
+        _row(mark("Swing"), "geometry", "converge_h"),
+        _row(mark("Flip Horizontal"), "geometry", "flip_horizontal", sticky=True),
+        _row(mark("Flip Vertical"), "geometry", "flip_vertical", sticky=True),
     )),
-    ("Optics", (
-        _row("Distortion Correction", "geometry", "distortion_k1", "lens_distortion_from_metadata", sticky=True),
-        _row("Embedded CA", "geometry", "lens_ca_from_metadata", sticky=True),
+    (mark("Optics"), (
+        _row(mark("Distortion Correction"), "geometry", "distortion_k1", "lens_distortion_from_metadata", sticky=True),
+        _row(mark("Embedded CA"), "geometry", "lens_ca_from_metadata", sticky=True),
+        _row(mark("Flat Field"), "flatfield", "apply", "profile_id", fmt=_fmt_flatfield),
     )),
-    ("Tone", (
-        _row("Print Density", "exposure", "density"),
-        _row("ISO-R Grade", "exposure", "grade"),
-        _row("Grade Trim", "exposure", "grade_trim_red", "grade_trim_green", "grade_trim_blue", channels="RGB"),
-        _row("Paper Black", "exposure", "paper_black", sticky=True),
-        _row("Paper White", "exposure", "paper_dmin", sticky=True),
-        _row("Shadows Density", "exposure", "shadow_density"),
-        _row("Highlights Density", "exposure", "highlight_density"),
-        _row("Shadows Grade", "exposure", "shadow_grade"),
-        _row("Highlights Grade", "exposure", "highlight_grade"),
-        _row("Shadows Grade Trim", "exposure", "shadow_grade_trim_red", "shadow_grade_trim_green", "shadow_grade_trim_blue", channels="RGB"),
-        _row("Highlights Grade Trim", "exposure", "highlight_grade_trim_red", "highlight_grade_trim_green", "highlight_grade_trim_blue", channels="RGB"),
-        _row("Snap", "exposure", "midtone_gamma"),
-        _row("Snap Trim", "exposure", "midtone_gamma_trim_red", "midtone_gamma_trim_green", "midtone_gamma_trim_blue", channels="RGB"),
-        _row("Toe", "exposure", "toe"),
-        _row("Toe Width", "exposure", "toe_width"),
-        _row("Toe Trim", "exposure", "toe_trim_red", "toe_trim_green", "toe_trim_blue", channels="RGB"),
-        _row("Toe Width Trim", "exposure", "toe_width_trim_red", "toe_width_trim_green", "toe_width_trim_blue", channels="RGB"),
-        _row("Shoulder", "exposure", "shoulder"),
-        _row("Shoulder Width", "exposure", "shoulder_width"),
-        _row("Shoulder Trim", "exposure", "shoulder_trim_red", "shoulder_trim_green", "shoulder_trim_blue", channels="RGB"),
-        _row("Shoulder Width Trim", "exposure", "shoulder_width_trim_red", "shoulder_width_trim_green", "shoulder_width_trim_blue", channels="RGB"),
-        _row("Dye Separation", "exposure", "dye_separation"),
-        _row("Dye Separation Trim", "exposure", "dye_separation_trim_red", "dye_separation_trim_green", "dye_separation_trim_blue", channels="RGB"),
-        _row("Separation Damping", "exposure", "separation_damping"),
-        _row("Contrast Mask", "exposure", "contrast_mask"),
-        _row("Mask Spacer", "exposure", "mask_spacer"),
-        _row("Preflash", "exposure", "preflash"),
-        _row("Auto Density", "exposure", "auto_exposure", sticky=True),
-        _row("Auto Grade", "exposure", "auto_normalize_contrast", sticky=True),
-        _row("Paper Profile", "exposure", "paper_profile", sticky=True),
+    (mark("Tone"), (
+        _row(mark("Print Density"), "exposure", "density"),
+        _row(mark("ISO-R Grade"), "exposure", "grade"),
+        _row(mark("Grade Trim"), "exposure", "grade_trim_red", "grade_trim_green", "grade_trim_blue", channels="RGB"),
+        _row(mark("Shadows Density"), "exposure", "shadow_density"),
+        _row(mark("Hold Black"), "exposure", "hold_black"),
+        _row(mark("Highlights Density"), "exposure", "highlight_density"),
+        _row(mark("Shadows Grade"), "exposure", "shadow_grade"),
+        _row(mark("Highlights Grade"), "exposure", "highlight_grade"),
+        _row(mark("Shadows Grade Trim"), "exposure", "shadow_grade_trim_red", "shadow_grade_trim_green", "shadow_grade_trim_blue", channels="RGB"),
+        _row(mark("Highlights Grade Trim"), "exposure", "highlight_grade_trim_red", "highlight_grade_trim_green", "highlight_grade_trim_blue", channels="RGB"),
+        _row(mark("Contrast Mask"), "exposure", "contrast_mask_strength"),
+        _row(mark("Diffusion"), "exposure", "diffusion"),
+        _row(mark("Preflash"), "exposure", "preflash"),
+        _row(mark("Auto Density"), "exposure", "auto_exposure", sticky=True),
+        _row(mark("Auto Grade"), "exposure", "auto_normalize_contrast", sticky=True),
     )),
-    ("Filtration", (
-        _row("Cyan", "exposure", "wb_cyan"),
-        _row("Magenta", "exposure", "wb_magenta"),
-        _row("Yellow", "exposure", "wb_yellow"),
-        _row("Shadows CMY", "exposure", "shadow_cyan", "shadow_magenta", "shadow_yellow", channels="CMY"),
-        _row("Highlights CMY", "exposure", "highlight_cyan", "highlight_magenta", "highlight_yellow", channels="CMY"),
+    (mark("Paper Response"), (
+        _row(mark("Print Stock"), "exposure", "paper_profile", fmt=_fmt_print_stock, sticky=True),
+        _row(mark("Paper Black"), "exposure", "paper_black", sticky=True),
+        _row(mark("Paper White"), "exposure", "paper_dmin", sticky=True),
+        _row(mark("Snap"), "exposure", "midtone_gamma"),
+        _row(mark("Snap Trim"), "exposure", "midtone_gamma_trim_red", "midtone_gamma_trim_green", "midtone_gamma_trim_blue", channels="RGB"),
+        _row(mark("Toe"), "exposure", "toe"),
+        _row(mark("Toe Trim"), "exposure", "toe_trim_red", "toe_trim_green", "toe_trim_blue", channels="RGB"),
+        _row(mark("Shoulder"), "exposure", "shoulder"),
+        _row(mark("Shoulder Trim"), "exposure", "shoulder_trim_red", "shoulder_trim_green", "shoulder_trim_blue", channels="RGB"),
+        _row(mark("Dye Separation"), "exposure", "dye_separation"),
+        _row(mark("Dye Separation Trim"), "exposure", "dye_separation_trim_red", "dye_separation_trim_green", "dye_separation_trim_blue", channels="RGB"),
+        _row(mark("Separation Damping"), "exposure", "separation_damping"),
     )),
-    ("Lab", (
-        _row("Chroma", "lab", "saturation", sticky=True),
-        _row("Skin Protection", "lab", "skin_protection", sticky=True),
-        _row("CLAHE", "lab", "clahe_strength", sticky=True),
-        _row("Sharpening", "lab", "sharpen", sticky=True),
-        _row("Sharpen Method", "lab", "sharpen_method", sticky=True),
-        _row("Sharpen Radius", "lab", "sharpen_radius", sticky=True),
-        _row("Sharpen Masking", "lab", "sharpen_masking", sticky=True),
-        _row("Chroma Denoise", "lab", "chroma_denoise", sticky=True),
-        _row("Glow", "lab", "glow_amount", sticky=True),
-        _row("Halation", "lab", "halation_strength", sticky=True),
+    (mark("Filtration"), (
+        _row(mark("Cyan"), "exposure", "wb_cyan"),
+        _row(mark("Magenta"), "exposure", "wb_magenta"),
+        _row(mark("Yellow"), "exposure", "wb_yellow"),
+        _row(mark("Shadows CMY"), "exposure", "shadow_cyan", "shadow_magenta", "shadow_yellow", channels="CMY"),
+        _row(mark("Highlights CMY"), "exposure", "highlight_cyan", "highlight_magenta", "highlight_yellow", channels="CMY"),
+        _row(mark("Cast Removal"), "exposure", "cast_removal_strength", sticky=True),
+        _row(mark("Filter"), "exposure", "bw_filter"),
     )),
-    ("Alternative Processes", (
-        _row("Process", "altproc", "alt_process"),
-        _row("Lith Exposure", "altproc", "lith_exposure"),
-        _row("Snatch Point", "altproc", "lith_snatch"),
-        _row("Abruptness", "altproc", "lith_abruptness"),
-        _row("Sensitizer", "altproc", "cyano_sensitizer"),
-        _row("Cyanotype Exposure", "altproc", "cyano_exposure"),
-        _row("Exposure Scale", "altproc", "cyano_scale"),
-        _row("Bleach", "altproc", "cyano_bleach"),
-        _row("Tannin", "altproc", "cyano_tannin"),
+    (mark("Lab"), (
+        _row(mark("Chroma"), "lab", "saturation", sticky=True),
+        _row(mark("Skin Protection"), "lab", "skin_protection", sticky=True),
+        _row(mark("CLAHE"), "lab", "clahe_strength", sticky=True),
+        _row(mark("Sharpening"), "lab", "sharpen", sticky=True),
+        _row(mark("Sharpen Method"), "lab", "sharpen_method", sticky=True),
+        _row(mark("Sharpen Radius"), "lab", "sharpen_radius", sticky=True),
+        _row(mark("Sharpen Masking"), "lab", "sharpen_masking", sticky=True),
+        _row(mark("Auto Masking"), "lab", "sharpen_auto_masking", sticky=True),
+        _row(mark("Chroma Denoise"), "lab", "chroma_denoise", sticky=True),
+        _row(mark("Glow"), "lab", "glow_amount", sticky=True),
+        _row(mark("Halation"), "lab", "halation_strength", sticky=True),
     )),
-    ("Toning", (
-        _row("Selenium", "toning", "selenium_strength"),
-        _row("Sepia", "toning", "sepia_strength"),
-        _row("Gold", "toning", "gold_strength"),
-        _row("Iron Blue", "toning", "blue_strength"),
-        _row("Copper", "toning", "copper_strength"),
-        _row("Vanadium", "toning", "vanadium_strength"),
-        _row("Shadow Hue", "toning", "shadow_tint_hue"),
-        _row("Shadow Strength", "toning", "shadow_tint_strength"),
-        _row("Highlight Hue", "toning", "highlight_tint_hue"),
-        _row("Highlight Strength", "toning", "highlight_tint_strength"),
+    (mark("Alternative Processes"), (
+        _row(mark("Process"), "altproc", "alt_process"),
+        _row(mark("Lith Exposure"), "altproc", "lith_exposure"),
+        _row(mark("Snatch Point"), "altproc", "lith_snatch"),
+        _row(mark("Abruptness"), "altproc", "lith_abruptness"),
+        _row(mark("Sensitizer"), "altproc", "cyano_sensitizer"),
+        _row(mark("Cyanotype Exposure"), "altproc", "cyano_exposure"),
+        _row(mark("Exposure Scale"), "altproc", "cyano_scale"),
+        _row(mark("Bleach"), "altproc", "cyano_bleach"),
+        _row(mark("Tannin"), "altproc", "cyano_tannin"),
+        _row(mark("Sabattier Strength"), "altproc", "sabattier_strength"),
+        _row(mark("Re-exposure"), "altproc", "sabattier_reexposure"),
+        _row(mark("Agitation"), "altproc", "sabattier_agitation"),
     )),
-    ("Finishing", (
-        _row("Vignette Burn", "finish", "vignette_stops"),
-        _row("Vignette Size", "finish", "vignette_size"),
-        _row("Vignette Roundness", "finish", "vignette_roundness"),
-        _row("Carrier Width", "finish", "carrier_width"),
-        _row("Carrier Roughness", "finish", "carrier_rough"),
-        _row("Carrier Flare", "finish", "carrier_flare"),
-        _row("Carrier Corners", "finish", "carrier_corner"),
-        _row("Border Width", "finish", "border_size"),
-        _row("Border Color", "finish", "border_color"),
-        _row("Border Bottom Weight", "finish", "border_bottom_weight"),
-        _row("Border Paper White", "finish", "border_match_paper"),
+    (mark("Toning"), (
+        _row(mark("Selenium"), "toning", "selenium_strength"),
+        _row(mark("Sepia"), "toning", "sepia_strength"),
+        _row(mark("Gold"), "toning", "gold_strength"),
+        _row(mark("Iron Blue"), "toning", "blue_strength"),
+        _row(mark("Copper"), "toning", "copper_strength"),
+        _row(mark("Vanadium"), "toning", "vanadium_strength"),
+        _row(mark("Shadow Hue"), "toning", "shadow_tint_hue"),
+        _row(mark("Shadow Strength"), "toning", "shadow_tint_strength"),
+        _row(mark("Highlight Hue"), "toning", "highlight_tint_hue"),
+        _row(mark("Highlight Strength"), "toning", "highlight_tint_strength"),
     )),
-    ("Retouch", (
-        _row("Optical Removal", "retouch", "dust_remove", sticky=True),
-        _row("Optical Spot Threshold", "retouch", "dust_threshold"),
-        _row("Optical Hair Threshold", "retouch", "dust_hair_threshold"),
-        _row("Optical Size", "retouch", "dust_size"),
-        _row("IR Removal", "retouch", "ir_dust_remove"),
-        _row("IR Threshold", "retouch", "ir_threshold"),
-        _row("IR Method", "retouch", "ir_method"),
-        _row("IR Attenuation", "retouch", "ir_attenuation"),
+    (mark("Finishing"), (
+        _row(mark("Vignette Burn"), "finish", "vignette_stops"),
+        _row(mark("Vignette Size"), "finish", "vignette_size"),
+        _row(mark("Vignette Roundness"), "finish", "vignette_roundness"),
+        _row(mark("Carrier Width"), "finish", "carrier_width"),
+        _row(mark("Carrier Roughness"), "finish", "carrier_rough"),
+        _row(mark("Carrier Flare"), "finish", "carrier_flare"),
+        _row(mark("Carrier Corners"), "finish", "carrier_corner"),
+        _row(mark("Border Width"), "finish", "border_size"),
+        _row(mark("Border Color"), "finish", "border_color"),
+        _row(mark("Border Bottom Weight"), "finish", "border_bottom_weight"),
+        _row(mark("Border Paper White"), "finish", "border_match_paper"),
     )),
-    ("Metadata", (
-        _row("Analog Gear", "metadata", *GEAR_FIELDS, fmt=_fmt_gear),
-        _row("Capture Date", "metadata", "capture_date"),
+    (mark("Retouch"), (
+        _row(mark("Optical Removal"), "retouch", "dust_remove", sticky=True),
+        _row(mark("Optical Spot Threshold"), "retouch", "dust_threshold"),
+        _row(mark("Optical Hair Threshold"), "retouch", "dust_hair_threshold"),
+        _row(mark("Optical Size"), "retouch", "dust_size"),
+        _row(mark("IR Removal"), "retouch", "ir_dust_remove"),
+        _row(mark("IR Threshold"), "retouch", "ir_threshold"),
+        _row(mark("IR Attenuation"), "retouch", "ir_attenuation"),
+    )),
+    (mark("Metadata"), (
+        _row(mark("Analog Gear"), "metadata", *GEAR_FIELDS, fmt=_fmt_gear),
+        _row(mark("Capture Date"), "metadata", "capture_date"),
         _row(
-            "Place",
+            mark("Place"),
             "metadata",
             "location_city",
             "location_state",
             "location_country",
             "gps_latitude",
             "gps_longitude",
+            "capture_timezone",
             fmt=lambda v: place_summary(v[0], v[1], v[2], v[3], v[4]) or "—",
         ),
-        _row("Process", "metadata", *PROCESS_FIELDS, fmt=_fmt_process),
-        _row("Scanning", "metadata", *SCANNING_FIELDS, fmt=lambda v: _fmt_scalar(v[0])),
-        # capture_frame is deliberately absent: a frame number is unique to one frame.
-        _row("Roll", "metadata", "capture_roll"),
-        _row("Exposure", "metadata", "exposure_override"),
-        _row("Protect Original Metadata", "metadata", "protect_original_metadata", sticky=True),
+        _row(mark("Process"), "metadata", *PROCESS_FIELDS, fmt=_fmt_process),
+        _row(mark("Scanning"), "metadata", *SCANNING_FIELDS, fmt=lambda v: _fmt_scalar(v[0])),
+        # capture_frame, capture_time_source, capture_anchor_ref and capture_plan are absent: each is unique to one frame.
+        _row(mark("Roll"), "metadata", "capture_roll"),
+        _row(mark("Exposure"), "metadata", "exposure_override"),
+        _row(mark("Protect Original Metadata"), "metadata", "protect_original_metadata", sticky=True),
         _row(
-            "Description Fields",
+            mark("Description Fields"),
             "metadata",
             "description_fields",
             fmt=lambda v: (", ".join(str(x) for x in v[0]) if v[0] else "—"),
             sticky=True,
         ),
     )),
-    ("Export", (
-        _row("Format", "export", "export_fmt", sticky=True),
-        _row("Bit Depth", "export", "export_bit_depth", sticky=True),
-        _row("JPEG Quality", "export", "jpeg_quality", sticky=True),
-        _row("JPEG Progressive", "export", "jpeg_progressive", sticky=True),
-        _row("TIFF Compression", "export", "tiff_compression", sticky=True),
-        _row("PNG Compression", "export", "png_compress_level", sticky=True),
-        _row("JXL Lossless", "export", "jxl_lossless", sticky=True),
-        _row("JXL Distance", "export", "jxl_distance", sticky=True),
-        _row("JXL Effort", "export", "jxl_effort", sticky=True),
-        _row("WebP Quality", "export", "webp_quality", sticky=True),
-        _row("WebP Lossless", "export", "webp_lossless", sticky=True),
-        _row("WebP Method", "export", "webp_method", sticky=True),
-        _row("Size Mode", "export", "export_resolution_mode", sticky=True),
-        _row("Paper Ratio", "export", "paper_aspect_ratio", sticky=True),
-        _row("Print Size", "export", "export_print_size", sticky=True),
-        _row("DPI", "export", "export_dpi", sticky=True),
-        _row("Long Edge", "export", "export_target_long_edge_px", sticky=True),
-        _row("Export Profile", "export", "export_color_space", sticky=True),
-        _row("Filename Pattern", "export", "filename_pattern", sticky=True),
-        _row("Overwrite Existing Files", "export", "overwrite", sticky=True),
-        _row("Output Intent", "export", "output_mode", sticky=True),
-        _row("Save Sidecars on Export", "export", "export_sidecars_enabled", sticky=True),
+    (mark("Export"), (
+        _row(mark("Format"), "export", "export_fmt", sticky=True),
+        _row(mark("Bit Depth"), "export", "export_bit_depth", sticky=True),
+        _row(mark("JPEG Quality"), "export", "jpeg_quality", sticky=True),
+        _row(mark("JPEG Progressive"), "export", "jpeg_progressive", sticky=True),
+        _row(mark("TIFF Compression"), "export", "tiff_compression", sticky=True),
+        _row(mark("PNG Compression"), "export", "png_compress_level", sticky=True),
+        _row(mark("JXL Lossless"), "export", "jxl_lossless", sticky=True),
+        _row(mark("JXL Distance"), "export", "jxl_distance", sticky=True),
+        _row(mark("JXL Effort"), "export", "jxl_effort", sticky=True),
+        _row(mark("WebP Quality"), "export", "webp_quality", sticky=True),
+        _row(mark("WebP Lossless"), "export", "webp_lossless", sticky=True),
+        _row(mark("WebP Method"), "export", "webp_method", sticky=True),
+        _row(mark("Size Mode"), "export", "export_resolution_mode", sticky=True),
+        _row(mark("Paper Ratio"), "export", "paper_aspect_ratio", sticky=True),
+        _row(mark("Print Size"), "export", "export_print_size", sticky=True),
+        _row(mark("DPI"), "export", "export_dpi", sticky=True),
+        _row(mark("Long Edge"), "export", "export_target_long_edge_px", sticky=True),
+        _row(mark("Export Profile"), "export", "export_color_space", sticky=True),
+        _row(mark("Filename Pattern"), "export", "filename_pattern", sticky=True),
+        _row(mark("Overwrite Existing Files"), "export", "overwrite", sticky=True),
+        _row(mark("Output Intent"), "export", "output_mode", sticky=True),
+        _row(mark("Save Sidecars on Export"), "export", "export_sidecars_enabled", sticky=True),
     )),
 ]
 # fmt: on
@@ -317,8 +397,15 @@ BOUNDS_INPUT_FIELDS = frozenset(
         "crosstalk_strength",
         "crosstalk_profile",
         "crosstalk_matrix",
+        *FADE_METER_FIELDS,
         "sensor_profile",
         "sensor_matrix",
+        "sensor_unmix",
+        # Each changes the decoded preview the meters read.
+        "linear_raw",
+        "source_encoding",
+        "highlight_reconstruction",
+        "demosaic_preview",
         "crop_from_auto",
         "autocrop_offset",
         "autocrop_rebate_trim",
@@ -327,6 +414,40 @@ BOUNDS_INPUT_FIELDS = frozenset(
         "crop_detect_key",
     }
 )
+
+
+# The Roll-tab card names a frame's locks are listed by.
+ROLL_CARD_LABELS = {
+    "film": tr("Setup"),
+    "sensor": tr("Calibration"),
+    "fade": tr("Fade Restoration"),
+    "demosaic": tr("Raw Decode"),
+    "baseline": tr("Roll Analysis"),
+    "process": tr("Metering"),
+    "lens": tr("Optics"),
+    "flatfield": tr("Optics"),
+    "metadata_gear": tr("Analog Gear"),
+    "metadata_capture": tr("Capture"),
+    "metadata_process": tr("Process"),
+    "metadata_scanning": tr("Scanning"),
+    "metadata_exposure": tr("Exposure"),
+}
+
+
+# Fields a frame's own measurement reads: the average flags pick a measurement, they feed none.
+_METER_INPUTS = tuple(sorted(BOUNDS_INPUT_FIELDS - {"use_luma_average", "use_color_average"} | {"analysis_rect"}))
+
+
+def meter_inputs_key(config: WorkspaceConfig) -> str:
+    """A fingerprint of what metering a frame reads. A roll average records one per frame, so
+    a change to a crop or a Metering setting shows which frames it must measure again."""
+    values = [
+        (name, getattr(getattr(config, section), name))
+        for name in _METER_INPUTS
+        for section in ("process", "geometry")
+        if hasattr(getattr(config, section), name)
+    ]
+    return hashlib.sha1(repr(values).encode()).hexdigest()[:16]
 
 
 def all_rows() -> list[SettingRow]:
@@ -355,9 +476,48 @@ def rows_for_section(section: str) -> list[SettingRow]:
     return [r for r in all_rows() if r.section == section]
 
 
-# Exposure field partitions: the Filtration and Tone sections split ExposureConfig, for
-# both per-section modified counts and scoped resets. render_intent is in neither, since
-# it is flat-master output, nor is cast_removal_strength, the Calibration card's.
+_LISTED = frozenset((r.section, f) for r in all_rows() for f in r.fields)
+# Written by a render, not by the user, so never a change of its own.
+_MEASURED = frozenset({("process", "local_floors"), ("process", "local_ceils"), ("process", "meter_key"), ("process", "source_color")})
+
+# The card a change lives on when no catalog row lists its field (a crop rectangle, a heal, a mask).
+_UNLISTED_CARD = {
+    "process": mark("Metering"),
+    "exposure": mark("Export"),
+    "flatfield": mark("Optics"),
+    "rgbscan": mark("Frame Assembly"),
+    "stitch": mark("Stitch"),
+    "hdr": mark("HDR"),
+    "geometry": mark("Crop"),
+    "local": mark("Dodge & Burn"),
+    "retouch": mark("Retouch"),
+    "metadata": mark("Metadata"),
+    "export": mark("Export"),
+}
+
+
+def changed_settings(prev: WorkspaceConfig, config: WorkspaceConfig) -> list[tuple[str, str]]:
+    """(card, control) for each setting that differs between two configs, in catalog order. A
+    change no row lists names its card alone, with an empty control."""
+    changed = [
+        (title, row.label)
+        for title, rows in CATALOG
+        for row in rows
+        if any(getattr(getattr(prev, row.section), f) != getattr(getattr(config, row.section), f) for f in row.fields)
+    ]
+    for section in (f.name for f in dataclass_fields(config)):
+        before, after = getattr(prev, section), getattr(config, section)
+        if before == after:
+            continue
+        for f in dataclass_fields(after):
+            key = (section, f.name)
+            if key not in _LISTED and key not in _MEASURED and getattr(before, f.name) != getattr(after, f.name):
+                changed.append((_UNLISTED_CARD.get(section, section), ""))
+    return changed
+
+
+# Filtration, Tone and Paper Response split ExposureConfig for modified counts and scoped resets.
+# render_intent (flat-master output) is in none.
 COLOR_FIELDS = (
     "wb_cyan",
     "wb_magenta",
@@ -368,6 +528,8 @@ COLOR_FIELDS = (
     "highlight_cyan",
     "highlight_magenta",
     "highlight_yellow",
+    "cast_removal_strength",
+    "bw_filter",
 )
 
 GEOMETRY_FIELDS = (
@@ -378,9 +540,17 @@ GEOMETRY_FIELDS = (
     "converge_v",
     "converge_h",
     "crop_to_valid",
+)
+
+CROP_FIELDS = (
     "crop_rect",
     "crop_from_auto",
     "crop_detect_key",
+    "autocrop_mode",
+    "autocrop_offset",
+    "autocrop_rebate_trim",
+    "autocrop_ratio",
+    "autocrop_square",
 )
 
 TONE_FIELDS = (
@@ -389,8 +559,8 @@ TONE_FIELDS = (
     "grade_trim_red",
     "grade_trim_green",
     "grade_trim_blue",
-    "paper_black",
     "shadow_density",
+    "hold_black",
     "highlight_density",
     "shadow_grade",
     "highlight_grade",
@@ -400,53 +570,56 @@ TONE_FIELDS = (
     "highlight_grade_trim_red",
     "highlight_grade_trim_green",
     "highlight_grade_trim_blue",
-    "paper_dmin",
     "auto_exposure",
     "auto_normalize_contrast",
+    "contrast_mask_strength",
+    "diffusion",
+    "preflash",
+)
+
+PAPER_FIELDS = (
     "paper_profile",
+    "paper_black",
+    "paper_dmin",
     "midtone_gamma",
     "midtone_gamma_trim_red",
     "midtone_gamma_trim_green",
     "midtone_gamma_trim_blue",
     "toe",
-    "toe_width",
     "toe_trim_red",
     "toe_trim_green",
     "toe_trim_blue",
-    "toe_width_trim_red",
-    "toe_width_trim_green",
-    "toe_width_trim_blue",
     "shoulder",
-    "shoulder_width",
     "shoulder_trim_red",
     "shoulder_trim_green",
     "shoulder_trim_blue",
-    "shoulder_width_trim_red",
-    "shoulder_width_trim_green",
-    "shoulder_width_trim_blue",
     "dye_separation",
     "dye_separation_trim_red",
     "dye_separation_trim_green",
     "dye_separation_trim_blue",
     "separation_damping",
-    "contrast_mask",
-    "mask_spacer",
-    "preflash",
 )
 
 # Frame cards whose settings can be pushed to other frames, and the fields each owns. A
 # card keyed by its own config section needs no tuple. Roll-tab cards drive roll defaults
 # instead, and Dodge & Burn has no catalog row: a mask means nothing on the next frame.
 FRAME_CARD_FIELDS: dict[str, tuple | None] = {
+    "autocrop": CROP_FIELDS,
     "geometry": GEOMETRY_FIELDS,
     "color": COLOR_FIELDS,
     "tone": TONE_FIELDS,
+    "paper": PAPER_FIELDS,
     "lab": None,
     "altproc": None,
     "toning": None,
     "retouch": None,
     "finish": None,
 }
+
+
+def roll_card_rows(*card_keys: str) -> list[SettingRow]:
+    """The catalog rows of one or more Roll-tab cards (ROLL_DEFAULT_FIELDS keys)."""
+    return rows_for_fields(f for card in card_keys for f in card_fields(card))
 
 
 def frame_card_rows(card_key: str) -> list[SettingRow]:
@@ -468,10 +641,23 @@ DEFAULT_STICKY_IDS: frozenset[str] = frozenset(r.id for r in all_rows() if r.sti
 GLOBAL_TIER_SECTIONS: frozenset[str] = frozenset({"export", "metadata"})
 
 
+# Color controls a B&W frame hides; the render has no color for them to act on.
+BW_UNUSED_LAB_FIELDS = frozenset({"saturation", "skin_protection", "chroma_denoise"})
+
+
+def unused_in_mode(section: str, field: str, cfg: WorkspaceConfig) -> bool:
+    """Whether the frame's Film Mode ignores *field*, so its stored value is no edit. A sticky
+    value from a color roll keeps its stored value on a B&W frame."""
+    mode = cfg.process.process_mode
+    if section == "exposure" and field == "paper_profile":
+        return effective_paper_profile(cfg.exposure.paper_profile, mode).kind == "default"
+    return section == "lab" and field in BW_UNUSED_LAB_FIELDS and is_mono(cfg.process)
+
+
 def _row_edited(row: SettingRow, cfg: WorkspaceConfig) -> bool:
     src = getattr(cfg, row.section)
     dfl = getattr(_DEFAULT, row.section)
-    return any(getattr(src, f) != getattr(dfl, f) for f in row.fields)
+    return any(getattr(src, f) != getattr(dfl, f) and not unused_in_mode(row.section, f, cfg) for f in row.fields)
 
 
 def catalog_sections(cfg: WorkspaceConfig) -> list[tuple[str, list[tuple[SettingRow, str, bool]]]]:
@@ -492,7 +678,7 @@ def catalog_sections(cfg: WorkspaceConfig) -> list[tuple[str, list[tuple[Setting
 def apply_selected_fields(source: WorkspaceConfig, target: WorkspaceConfig, rows: Iterable[SettingRow]) -> WorkspaceConfig:
     """Overlay only the chosen rows' fields from source onto target (one replace
     per section). Fields not listed — per-frame bounds, dust spots, heal strokes,
-    masks — stay the target's own."""
+    masks — stay the target's own, and so does a camera RAW's fade white."""
     rows = list(rows)
     by_section: dict[str, dict] = {}
     for row in rows:
@@ -500,9 +686,19 @@ def apply_selected_fields(source: WorkspaceConfig, target: WorkspaceConfig, rows
         changes = by_section.setdefault(row.section, {})
         for f in row.fields:
             changes[f] = getattr(src_section, f)
+    process = by_section.get("process", {})
+    if process.get("fade_white_space"):
+        # A camera RAW's white moves with each frame's exposure, as on a roll (rolls._without_decode_white).
+        by_section["process"] = {k: v for k, v in process.items() if k not in DECODE_WHITE_FIELDS}
     out = target
     # Film Mode and Positive carry their own defaults; a field chosen alongside still wins below.
     out = with_film_fields(out, by_section.get("process", {}))
+    # A crop rect arrives with its own Auto flag; Auto Crop alone switches through with_auto_crop.
+    geometry = by_section.get("geometry", {})
+    if "crop_rect" in geometry:
+        geometry["crop_from_auto"] = source.geometry.crop_from_auto
+    elif "crop_from_auto" in geometry:
+        out = with_auto_crop_field(out, geometry)
     for section, changes in by_section.items():
         out = replace(out, **{section: replace(getattr(out, section), **changes)})
     if any(f in BOUNDS_INPUT_FIELDS for row in rows for f in row.fields):
@@ -512,8 +708,11 @@ def apply_selected_fields(source: WorkspaceConfig, target: WorkspaceConfig, rows
 
 def selected_flat_dict(cfg: WorkspaceConfig, rows: Iterable[SettingRow]) -> dict[str, Any]:
     """Flat dict of the chosen rows' fields (flat keys are field names). A row's
-    fields travel as a unit, default-valued ones included."""
-    return {f: getattr(getattr(cfg, r.section), f) for r in rows for f in r.fields}
+    fields travel as a unit, default-valued ones included; a crop rect brings its Auto flag."""
+    flat = {f: getattr(getattr(cfg, r.section), f) for r in rows for f in r.fields}
+    if "crop_rect" in flat:
+        flat["crop_from_auto"] = cfg.geometry.crop_from_auto
+    return flat
 
 
 def preset_config(data: Mapping[str, Any]) -> WorkspaceConfig:

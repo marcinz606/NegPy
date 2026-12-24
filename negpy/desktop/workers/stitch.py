@@ -1,3 +1,4 @@
+from negpy.kernel.system.i18n import tr
 import gc
 import threading
 from dataclasses import dataclass, replace
@@ -32,7 +33,7 @@ class StitchWorker(QObject):
     """
 
     progress = pyqtSignal(int, int, str)  # current, total, label
-    registered = pyqtSignal(object)  # {"files", "transforms", "canvas", "sizes"}
+    registered = pyqtSignal(object)  # {"files", "transforms", "canvas", "sizes", "k1"}
     cancelled = pyqtSignal()
     error = pyqtSignal(str)
 
@@ -45,9 +46,13 @@ class StitchWorker(QObject):
     def cancel(self) -> None:
         self._cancel.set()
 
+    def arm(self) -> None:
+        """Clears a Stop left from an earlier run. Called on the GUI thread before dispatch,
+        so a Stop pressed before the queued run starts is kept."""
+        self._cancel.clear()
+
     @pyqtSlot(object)
     def run(self, task: StitchTask) -> None:
-        self._cancel.clear()
         parts = []
         total = len(task.files) + 1
         try:
@@ -63,14 +68,15 @@ class StitchWorker(QObject):
                 )
                 f32, _, _ = self._processor._decode_oriented_f32(f["path"], params)
                 parts.append(f32)
-            self.progress.emit(len(task.files), total, "Registering frames")
-            transforms, canvas = register_parts(parts, is_cancelled=self._cancel.is_set)
+            self.progress.emit(len(task.files), total, tr("Registering frames"))
+            transforms, canvas, k1 = register_parts(parts, is_cancelled=self._cancel.is_set)
             self.registered.emit(
                 {
                     "files": list(task.files),
                     "transforms": tuple(tuple(float(v) for v in m.ravel()) for m in transforms),
                     "canvas": (int(canvas[0]), int(canvas[1])),
                     "sizes": tuple((p.shape[1], p.shape[0]) for p in parts),
+                    "k1": k1,
                 }
             )
         except StitchCancelled:
@@ -78,7 +84,7 @@ class StitchWorker(QObject):
         except StitchError as e:
             self.error.emit(str(e))
         except Exception as e:
-            self.error.emit(f"Stitch failed: {e}")
+            self.error.emit(tr("Stitch failed: {e}", e=e))
         finally:
             parts.clear()
             self._processor.cleanup(release_source_cache=True, collect=False)

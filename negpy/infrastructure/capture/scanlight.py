@@ -12,6 +12,7 @@ are ignored.
 
 from __future__ import annotations
 
+from negpy.kernel.system.i18n import tr
 import queue
 import threading
 from typing import Optional
@@ -35,6 +36,10 @@ PICO_CDC_PIDS = {0x000A, 0x0009}
 _READER_DIED = object()
 
 
+class ScanlightNotFoundError(RuntimeError):
+    """No Scanlight on any serial port: a lasting condition, not a failed command."""
+
+
 def discover_port() -> str:
     """Best-effort auto-discovery of the Scanlight CDC serial port on macOS."""
     from serial.tools import list_ports
@@ -46,8 +51,10 @@ def discover_port() -> str:
         return pico[0].device
     if len(pico) > 1:
         raise RuntimeError(
-            "Multiple Raspberry Pi Pico CDC ports found; set the port explicitly: "
-            + ", ".join(f"{p.device} ({p.vid:04x}:{p.pid:04x})" for p in pico)
+            tr(
+                "Multiple Raspberry Pi Pico CDC ports found; set the port explicitly: {value}",
+                value=", ".join(f"{p.device} ({p.vid:04x}:{p.pid:04x})" for p in pico),
+            )
         )
 
     def fields(p) -> str:
@@ -57,16 +64,22 @@ def discover_port() -> str:
     if len(named) == 1:
         return named[0].device
     if len(named) > 1:
-        raise RuntimeError("Multiple Scanlight-like serial ports found; set the port explicitly: " + ", ".join(p.device for p in named))
+        raise RuntimeError(
+            tr("Multiple Scanlight-like serial ports found; set the port explicitly: {value}", value=", ".join(p.device for p in named))
+        )
 
-    usbmodem = [p for p in ports if "usbmodem" in p.device.lower()]
+    # Only fall back to unattributed usbmodem ports; a known non-Pico VID (such as an Espressif JTAG adapter) is not a Scanlight.
+    usbmodem = [p for p in ports if "usbmodem" in p.device.lower() and (p.vid is None or p.vid == PICO_VID)]
     if len(usbmodem) == 1:
         return usbmodem[0].device
 
     if not ports:
-        raise RuntimeError("No serial ports found. Is the Scanlight plugged in?")
-    raise RuntimeError(
-        "Could not auto-discover the Scanlight serial port. Set it explicitly. Available ports: " + ", ".join(p.device for p in ports)
+        raise ScanlightNotFoundError(tr("No serial ports found. Is the Scanlight plugged in?"))
+    raise ScanlightNotFoundError(
+        tr(
+            "Could not auto-discover the Scanlight serial port. Set it explicitly. Available ports: {value}",
+            value=", ".join(p.device for p in ports),
+        )
     )
 
 
@@ -130,14 +143,25 @@ class Scanlight:
         callers can drop this handle and reconnect a freshly-enumerated device."""
         return self._reader_thread.is_alive() and self._reader_error is None
 
-    def set_color(self, r: int = 0, g: int = 0, b: int = 0, w: int = 0, save: bool = False) -> None:
-        """Set R, G, B, W channels. `save=True` writes to NVM (use sparingly)."""
-        if w and (r or g or b):
-            raise ValueError("White channel cannot be on simultaneously with any RGB channel")
-        self._serial.write(proto.encode_set_color(r, g, b, w, save))
+    def set_color(self, r: int = 0, g: int = 0, b: int = 0, w: int = 0, ir: int = 0, save: bool = False) -> None:
+        """Set R, G, B, W and IR channels. White and infrared light alone: the firmware refuses
+        either beside an RGB channel. `save=True` writes to NVM (use sparingly)."""
+        if (w or ir) and (r or g or b):
+            raise ValueError(tr("White and infrared cannot be on simultaneously with any RGB channel"))
+        self._serial.write(proto.encode_set_color(r, g, b, w, ir, save=save))
 
     def off(self) -> None:
         self.set_color(0, 0, 0, 0)
+
+    def describe(self) -> tuple[str, bool, bool]:
+        """(status text, has a white channel, has an infrared channel) for the Scan panel."""
+        fw, hw = self.get_fw_version()
+        return f"{proto.describe_hardware(hw)} (fw{fw})", proto.has_white_channel(hw), proto.has_ir_channel(hw)
+
+    def shutter_pulse(self, seconds: float) -> None:
+        """Close the 3.5mm jack's shutter line for `seconds` (at most 2.55 s), timed by the firmware.
+        A camera in Bulb on a release cable holds its shutter open for the pulse."""
+        self._serial.write(proto.encode_shutter_pulse(seconds))
 
     def get_fw_version(self, timeout: float = 2.0) -> tuple[int, int]:
         """Request (firmware_id, hardware_id). Raises TimeoutError on no reply."""
@@ -171,7 +195,7 @@ class Scanlight:
         if self._reader_error is not None:
             raise self._reader_error
         if not self._reader_thread.is_alive():
-            raise ConnectionError(f"Scanlight reader thread is not running; cannot service header {h2d_header}")
+            raise ConnectionError(tr("Scanlight reader thread is not running; cannot service header {value}", value=h2d_header))
         self._serial.write(proto.encode_packet(h2d_header))
         try:
             data = q.get(timeout=timeout)
@@ -179,12 +203,12 @@ class Scanlight:
             if self._reader_error is not None:
                 raise self._reader_error
             if not self._reader_thread.is_alive():
-                raise ConnectionError(f"Scanlight reader thread stopped; no response to header {h2d_header}")
-            raise TimeoutError(f"No response to header {h2d_header} within {timeout}s")
+                raise ConnectionError(tr("Scanlight reader thread stopped; no response to header {value}", value=h2d_header))
+            raise TimeoutError(tr("No response to header {value} within {value1}s", value=h2d_header, value1=timeout))
         if data is _READER_DIED:
             if self._reader_error is not None:
                 raise self._reader_error
-            raise ConnectionError(f"Scanlight reader stopped before responding to header {h2d_header}")
+            raise ConnectionError(tr("Scanlight reader stopped before responding to header {value}", value=h2d_header))
         if self._reader_error is not None:
             raise self._reader_error
         return decoder(data)

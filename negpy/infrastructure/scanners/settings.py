@@ -1,3 +1,4 @@
+from negpy.kernel.system.i18n import tr
 from collections.abc import Iterable
 from dataclasses import dataclass, field, fields
 
@@ -34,6 +35,9 @@ class ScannerSettings:
     clean: bool = False
     samples: int = 1
     superfine: bool = False
+    grain_dissolver: bool = False
+    # Start a scan when a button on the scanner is pressed.
+    button_scan: bool = True
     # Frame length for a transport that measures the strip; None lets it decide.
     film_format: str | None = None
     film_type: str = "negative"
@@ -63,11 +67,16 @@ class ScannerSettings:
     exposure_lock_device: str = ""
     exposure_lock_frame: int = 0
     exposure_lock_at: str = ""  # ISO time of the metering run
+    # Analog Gain in stops: all channels, then red, green and blue on top.
+    analog_gain_ev: float = 0.0
+    channel_gain_ev: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     def __post_init__(self) -> None:
         # JSON round-trips tuples as lists and dict keys as strings; coerce back.
         if isinstance(self.scan_window, list):
             object.__setattr__(self, "scan_window", tuple(self.scan_window))
+        if isinstance(self.channel_gain_ev, list):
+            object.__setattr__(self, "channel_gain_ev", tuple(float(v) for v in self.channel_gain_ev))
         if isinstance(self.frame_windows, dict):
             object.__setattr__(
                 self,
@@ -92,7 +101,8 @@ class ScannerSettings:
         """
         data = dict(data)
         # Pre-mode blobs only ever had one multi-exposure behavior (today's "adaptive"): a
-        # checked box meant exactly that, unchecked meant none.
+        # checked box meant exactly that, unchecked meant none. A device without "fixed" masks it
+        # in the Scan panel.
         if "multi_exposure_mode" not in data and "multi_exposure" in data:
             data["multi_exposure_mode"] = MultiExposureMode.ADAPTIVE.value if data.pop("multi_exposure") else MultiExposureMode.OFF.value
         if data.get("multi_exposure_mode") not in set(MultiExposureMode):
@@ -113,19 +123,18 @@ class ScannerSettings:
 def resolve_batch_selection(
     settings: ScannerSettings, *, capacity: int | None = None, whole_strip: bool = False
 ) -> tuple[tuple[int, ...], dict[int, Rect], Rect | None]:
-    """(frames, per-frame windows, base window) for a BatchRequest.
-
-    A named selection wins. With none, a transport that measures the film gets an empty tuple,
-    meaning every frame it finds; a feeder gets every slot it holds, because its own frame
-    count reads 0 and an empty tuple there would scan nothing.
-    """
+    """(frames, per-frame windows, base window) for a BatchRequest. A named selection wins. Else a transport that measures
+    the film gets () for every frame it finds, and a feeder every slot it holds: its frame count reads 0, so () would scan
+    nothing. Only a single-frame device reads `scan_window`."""
     if settings.selected_frames:
         frames = tuple(sorted(settings.selected_frames))
         windows = {f: settings.frame_windows[f] for f in frames if f in settings.frame_windows}
         return frames, windows, None
-    if whole_strip or capacity is None:
+    if whole_strip:
+        return (), {}, None
+    if capacity is None:
         return (), {}, settings.scan_window
-    return tuple(range(1, capacity + 1)), {}, settings.scan_window
+    return tuple(range(1, capacity + 1)), {}, None
 
 
 def parse_frame_spec(text: str) -> tuple[int, ...]:
@@ -142,9 +151,9 @@ def parse_frame_spec(text: str) -> tuple[int, ...]:
             lo = int(first)
             hi = int(last) if sep else lo
         except ValueError:
-            raise ValueError(f"Cannot read {part!r} as a frame number") from None
+            raise ValueError(tr("Cannot read {value!r} as a frame number", value=part)) from None
         if lo < 1 or hi < lo:
-            raise ValueError(f"{part!r} is not a frame range")
+            raise ValueError(tr("{value!r} is not a frame range", value=part))
         frames.update(range(lo, hi + 1))
     return tuple(sorted(frames))
 

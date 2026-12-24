@@ -72,3 +72,32 @@ def test_big_scanlight_set_color_is_wire_identical_to_v4():
     # exactly what encode_set_color emits — so one encoder drives both devices.
     pkt = proto.encode_set_color(10, 20, 30, 40, save=False)
     assert pkt == bytes([0xFE, proto.H2D_SET_COLOR, 6, 10, 20, 30, 40, 0, 0])
+
+
+def test_encode_set_color_infrared_byte():
+    assert proto.encode_set_color(0, 0, 0, 0, 200)[7] == 200
+    assert proto.encode_set_color(0, 0, 0, 0, 200, save=True)[-1] == 1
+
+
+def test_has_ir_channel():
+    assert proto.has_ir_channel(0) is True
+    assert proto.has_ir_channel(3) is False
+
+
+def test_channel_light_keywords():
+    assert Channel.GREEN.light(120) == {"r": 0, "g": 120, "b": 0}
+    assert Channel.IR.light(255) == {"ir": 255}
+    with pytest.raises(ValueError):
+        Channel.IR.rgb(255)
+
+
+def test_encode_shutter_pulse_counts_ten_millisecond_units():
+    assert proto.encode_shutter_pulse(1.5) == bytes([0xFE, proto.H2D_SHUTTER_PULSE, 1, 150])
+    assert proto.encode_shutter_pulse(0.123)[-1] == 13  # rounded up, so the shutter outlasts the light
+    assert proto.encode_shutter_pulse(proto.MAX_SHUTTER_PULSE_S)[-1] == 255
+
+
+@pytest.mark.parametrize("bad", [0.0, 2.56, 10.0])
+def test_encode_shutter_pulse_rejects_what_the_firmware_cannot_hold(bad):
+    with pytest.raises(proto.ProtocolError):
+        proto.encode_shutter_pulse(bad)

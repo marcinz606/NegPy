@@ -1,9 +1,23 @@
 from typing import Any
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from PyQt6.QtWidgets import QPushButton, QWidget, QVBoxLayout
 from negpy.desktop.controller import AppController
+from negpy.domain.models import reaches_flat_master
 from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, icon_button, labeled_action, labeled_toggle, tool_toggle
 from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
+from negpy.desktop.view.widgets.sliders import CompactSlider
+
+
+@dataclass(frozen=True)
+class SliderPage:
+    """A slider as choice *index* of *chooser* shows it, for Find: picking it selects that choice first."""
+
+    chooser: SegmentedChoice
+    index: int
+    name: str  # without the card's own page suffix
+    slider: CompactSlider
+    value: float  # the slider's value on that page
 
 
 class BaseSidebar(QWidget):
@@ -42,6 +56,11 @@ class BaseSidebar(QWidget):
         """Override to update widgets from current AppState."""
         pass
 
+    def slider_pages(self) -> tuple[SliderPage, ...]:
+        """Override on a card whose choice swaps the sliders it shows: every slider on every choice
+        that applies now, so Find reaches the ones out of view."""
+        return ()
+
     def _tool_toggle(self, icon_name: str, label: str, tooltip: str, align_left: bool = False) -> QPushButton:
         return tool_toggle(icon_name, label, tooltip, align_left)
 
@@ -59,6 +78,10 @@ class BaseSidebar(QWidget):
 
     def _labeled_toggle(self, icon_name: str, label: str, checked: bool, tooltip: str) -> QPushButton:
         return labeled_toggle(icon_name, label, checked, tooltip)
+
+    def flat_blocked(self, section: str, *fields: str) -> bool:
+        """Flat Scan is on and none of these fields changes the flat master."""
+        return self.state.flat_peek and not reaches_flat_master(section, *fields)
 
     def update_config_section(
         self,

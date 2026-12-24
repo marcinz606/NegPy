@@ -23,9 +23,10 @@ from negpy.features.finish.models import FinishConfig
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.features.rgbscan.models import RgbScanConfig
 from negpy.features.hdr.models import HdrConfig, hdr_bracket
-from negpy.features.stitch.models import StitchConfig
+from negpy.features.stitch.models import StitchConfig, stitch_active
 from negpy.features.metadata.models import MetadataConfig
-from negpy.domain.migrations import migrate_export_fmt, migrate_flat_config
+from negpy.domain.migrations import migrate_export_fmt, migrate_flat_config, migrate_paper_ratio
+from negpy.kernel.system.i18n import mark, tr
 from negpy.kernel.system.logging import get_logger
 import negpy.kernel.system.paths as paths
 
@@ -99,9 +100,9 @@ class ProofIntent(StrEnum):
 
 
 PROOF_INTENT_LABELS: dict[str, str] = {
-    ProofIntent.PERCEPTUAL.value: "Perceptual",
-    ProofIntent.RELATIVE_COLORIMETRIC.value: "Relative Colorimetric",
-    ProofIntent.SATURATION.value: "Saturation",
+    ProofIntent.PERCEPTUAL.value: mark("Perceptual"),
+    ProofIntent.RELATIVE_COLORIMETRIC.value: mark("Relative Colorimetric"),
+    ProofIntent.SATURATION.value: mark("Saturation"),
 }
 
 
@@ -215,6 +216,7 @@ class ExportConfig:
         )
         object.__setattr__(self, "output_mode", coerce_enum(ExportPresetOutputMode, self.output_mode, ExportPresetOutputMode.ABSOLUTE))
         object.__setattr__(self, "tiff_compression", coerce_enum(TiffCompression, self.tiff_compression, TiffCompression.ZIP))
+        object.__setattr__(self, "paper_aspect_ratio", migrate_paper_ratio(self.paper_aspect_ratio))
 
 
 @dataclass
@@ -267,6 +269,7 @@ class ExportPreset:
         self.export_resolution_mode = coerce_enum(ExportResolutionMode, self.export_resolution_mode, ExportResolutionMode.ORIGINAL)
         self.output_mode = coerce_enum(ExportPresetOutputMode, self.output_mode, ExportPresetOutputMode.SAME_AS_SOURCE)
         self.tiff_compression = coerce_enum(TiffCompression, self.tiff_compression, TiffCompression.ZIP)
+        self.paper_aspect_ratio = migrate_paper_ratio(self.paper_aspect_ratio)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -310,7 +313,7 @@ class ExportPreset:
 def preset_display_name(preset: ExportPreset) -> str:
     """Preset list/checkbox label, flagging flat-master presets."""
     if preset.render_intent == RenderIntent.FLAT:
-        return f"{preset.name} (flat)"
+        return tr("{name} (flat)", name=preset.name)
     return preset.name
 
 
@@ -385,8 +388,11 @@ class WorkspaceConfig:
         merge created now, a composite loaded from the DB, a `replace` that turns an ordinary
         frame into one.
         """
-        # A stack has one exposure: every scan clips at the same point and no render exposure
-        # divides out, so reconstruction and the autos stay its own.
+        # A stitch with a measured lens straightens each part, so the roll's Distortion
+        # Correction would bend the canvas a second time, around a center no lens had.
+        if stitch_active(self.stitch) and self.stitch.stitch_k1 != 0.0 and self.geometry.distortion_k1 != 0.0:
+            object.__setattr__(self, "geometry", replace(self.geometry, distortion_k1=0.0))
+        # A stack has one exposure, so reconstruction and the autos stay its own.
         if not hdr_bracket(self.hdr):
             return
         if self.process.highlight_reconstruction:
@@ -465,16 +471,15 @@ class WorkspaceConfig:
 
         def _build_mask(m: Dict[str, Any]) -> LocalMask:
             verts = tuple(tuple(v) for v in m.get("vertices", []))
-            # A mask's exposure was brightness-signed (`strength`, positive = dodge) before it became
-            # exposure-signed stops (positive = burn), the same flip vignette_strength made. Nested
-            # in local_masks, so it cannot live in MIGRATIONS' flat rewrites. Keyed on the legacy
-            # name, which only a pre-flip save carries.
+            # Legacy `strength` is brightness-signed (positive = dodge), `stops` exposure-signed
+            # (positive = burn). Nested in local_masks, so no flat migration can rewrite it.
             stops = -float(m["strength"]) if "strength" in m else float(m.get("stops", 0.0))
             return LocalMask(
                 vertices=verts,
                 stops=stops,
                 feather=float(m.get("feather", 0.04)),
                 grade=float(m.get("grade", 0.0)),
+                flash=float(m.get("flash", 0.0)),
                 shape=MaskShape(m.get("shape", MaskShape.POLYGON)),
                 invert=bool(m.get("invert", False)),
                 enabled=bool(m.get("enabled", True)),
@@ -495,6 +500,7 @@ class WorkspaceConfig:
                 stitch_sizes=tuple((int(s[0]), int(s[1])) for s in d.get("stitch_sizes", ())),
                 stitch_triplets=tuple((str(t[0]), str(t[1])) for t in d.get("stitch_triplets", ())),
                 stitch_align=bool(d.get("stitch_align", True)),
+                stitch_k1=float(d.get("stitch_k1", 0.0)),
             )
 
         def _build_hdr(d: Dict[str, Any]) -> HdrConfig:
@@ -546,6 +552,22 @@ class WorkspaceConfig:
         )
 
 
+# Config that changes the Flat master. A field joins in the change that makes flat_master_config
+# keep it and the flat render read it; tests/test_flat_master_fields.py holds each set to the render.
+_FLAT_SECTIONS = frozenset({"geometry", "process", "flatfield", "rgbscan", "stitch", "hdr"})
+_FLAT_FIELDS: Dict[str, frozenset] = {"exposure": frozenset({"wb_cyan", "wb_magenta", "wb_yellow", "paper_profile", "bw_filter"})}
+_FLAT_EXCEPT: Dict[str, frozenset] = {"process": frozenset({"use_cast_average", "locked_neutral_axis"})}
+
+
+def reaches_flat_master(section: str, *fields: str) -> bool:
+    """Whether any of `fields` of a config section changes the Flat master; with no fields, any part of the section."""
+    if section in _FLAT_SECTIONS:
+        excluded = _FLAT_EXCEPT.get(section, frozenset())
+        return not fields or any(f not in excluded for f in fields)
+    live = _FLAT_FIELDS.get(section, frozenset())
+    return bool(live) if not fields else any(f in live for f in fields)
+
+
 def flat_master_config(config: WorkspaceConfig) -> WorkspaceConfig:
     """
     Derive a flat digital-intermediate ("Flat — for editing elsewhere") render
@@ -573,12 +595,6 @@ def flat_master_config(config: WorkspaceConfig) -> WorkspaceConfig:
         shoulder_trim_red=0.0,
         shoulder_trim_green=0.0,
         shoulder_trim_blue=0.0,
-        toe_width_trim_red=0.0,
-        toe_width_trim_green=0.0,
-        toe_width_trim_blue=0.0,
-        shoulder_width_trim_red=0.0,
-        shoulder_width_trim_green=0.0,
-        shoulder_width_trim_blue=0.0,
         grade_trim_red=0.0,
         grade_trim_green=0.0,
         grade_trim_blue=0.0,

@@ -90,7 +90,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // cyanotype pass has since put real color on the print and collapsing would
     // throw it away.
     if (params.is_bw == 1u && params.alt_mode == 0u) {
-        let luma = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let luma = dot(color, vec3<f32>(0.2974, 0.6273, 0.0753));
         color = vec3<f32>(luma);
     }
 
@@ -164,7 +164,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         var lab = rgb_to_lab(color);
 
         if (params.shadow_tint_strength > 0.0) {
-            let s_mask = smoothstep(50.0, 0.0, lab.x);
+            // Metal and SPIR-V leave smoothstep undefined for falling edges.
+            let s_mask = 1.0 - smoothstep(0.0, 50.0, lab.x);
             let ab = hue_to_ab(params.shadow_tint_hue, 20.0 * params.shadow_tint_strength * s_mask);
             lab.y += ab.x;
             lab.z += ab.y;

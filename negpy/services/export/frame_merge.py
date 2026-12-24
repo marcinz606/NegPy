@@ -1,6 +1,7 @@
 """Merge an assembled frame into one linear TIFF negative that replaces its source files.
 The buffer is the render decode (`ImageProcessor._load_source_f32`), not Linear Output's."""
 
+from negpy.kernel.system.i18n import tr
 import hashlib
 import os
 import tempfile
@@ -17,6 +18,7 @@ from negpy.features.metadata.fsdate import sync_export_filesystem_dates
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.stitch.models import StitchConfig
 from negpy.kernel.image.logic import _to_uint16_jit
+from negpy.kernel.system.paths import apply_umask_mode, replace_file, safe_unlink
 from negpy.services.export.linear_output import (
     _is_camera_raw,
     _linear_resolution,
@@ -113,7 +115,7 @@ def decode_params(params: WorkspaceConfig, kind: str) -> WorkspaceConfig:
         return replace(params, flatfield=FlatFieldConfig(), stitch=StitchConfig(), hdr=HdrConfig())
     if kind == "stitch":
         return replace(params, hdr=HdrConfig())
-    raise ValueError(f"Cannot merge a {kind or 'plain'} frame")
+    raise ValueError(tr("Cannot merge a {value} frame", value=kind or "plain"))
 
 
 def needs_camera_matrix(params: WorkspaceConfig) -> bool:
@@ -165,14 +167,14 @@ def write_merged_frame(
             )
         written = tifffile.imread(tmp_path)
         if written.dtype != np.uint16 or written.shape != f32.shape or _digest(written) != expected:
-            raise MergeVerifyError(f"{os.path.basename(out_path)} did not read back as written")
+            raise MergeVerifyError(tr("{value} did not read back as written", value=os.path.basename(out_path)))
         if should_cancel is not None and should_cancel():
             raise MergeCancelled(os.path.basename(out_path))
         if os.path.exists(out_path):
             raise FileExistsError(out_path)
-        os.replace(tmp_path, out_path)
+        apply_umask_mode(tmp_path)
+        replace_file(tmp_path, out_path)
         tmp_path = None
     finally:
-        if tmp_path is not None and os.path.exists(tmp_path):
-            os.unlink(tmp_path)
+        safe_unlink(tmp_path)
     sync_export_filesystem_dates(out_path, primary_path)

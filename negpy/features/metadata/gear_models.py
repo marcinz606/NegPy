@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from negpy.kernel.system.i18n import tr
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
@@ -131,7 +132,7 @@ class Lens:
             return self.display_name.strip()
         if self.lens_model.strip():
             return self.lens_model.strip()
-        return "Unnamed lens"
+        return tr("Unnamed lens")
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -164,6 +165,82 @@ class Lens:
         )
 
 
+@dataclass(frozen=True)
+class EdgeColorLine:
+    """A colored line printed on the film edge, `at` mm in from the edge, in a named `color` (green or red).
+    `thickness` is the line's height in mm; `None` takes the shared default, so the inner and outer lines can differ in weight.
+    `dashed` marks a line broken into solid segments with gaps, the other color staying solid (a few stocks print it so)."""
+
+    at: float
+    color: str
+    thickness: Optional[float] = None
+    dashed: bool = False
+
+
+@dataclass(frozen=True)
+class FilmEdge:
+    """What a stock prints on its rebate; an empty field falls back to the stock's name.
+
+    `style` is a film edge layout key, `dx` reads "part1-part2", and `prints_as` names the stock whose edge print
+    this film carries (a respooled cine stock), which then decides every other field."""
+
+    style: str = ""
+    maker: str = ""
+    text: str = ""
+    code: str = ""
+    dx: str = ""
+    prints_as: str = ""
+    source: str = ""
+    color_lines: tuple[EdgeColorLine, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        values = {
+            "style": self.style,
+            "maker": self.maker,
+            "text": self.text,
+            "code": self.code,
+            "dx": self.dx,
+            "printsAs": self.prints_as,
+            "source": self.source,
+        }
+        result = {key: value for key, value in values.items() if value}
+        if self.color_lines:
+            color_lines = []
+            for line in self.color_lines:
+                entry = {"at": line.at, "color": line.color}
+                if line.thickness is not None:
+                    entry["thickness"] = line.thickness
+                if line.dashed:
+                    entry["dashed"] = True
+                color_lines.append(entry)
+            result["colorLines"] = color_lines
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Any) -> Optional["FilmEdge"]:
+        if not isinstance(data, dict):
+            return None
+        return cls(
+            style=str(data.get("style") or ""),
+            maker=str(data.get("maker") or ""),
+            text=str(data.get("text") or ""),
+            code=str(data.get("code") or ""),
+            dx=str(data.get("dx") or ""),
+            prints_as=str(data.get("printsAs") or data.get("prints_as") or ""),
+            source=str(data.get("source") or ""),
+            color_lines=tuple(
+                EdgeColorLine(
+                    float(line["at"]),
+                    str(line["color"]),
+                    thickness=(float(line["thickness"]) if line.get("thickness") is not None else None),
+                    dashed=bool(line.get("dashed", False)),
+                )
+                for line in (data.get("colorLines") or [])
+                if isinstance(line, dict) and "at" in line and "color" in line
+            ),
+        )
+
+
 @dataclass
 class FilmStock:
     id: str = field(default_factory=_new_id)
@@ -174,6 +251,7 @@ class FilmStock:
     format: FilmFormat = FilmFormat.FORMAT_35MM
     color_type: FilmColorType = FilmColorType.COLOR_NEGATIVE
     notes: str = ""
+    edge: Optional[FilmEdge] = None
     is_bundled: bool = False
 
     @property
@@ -200,6 +278,7 @@ class FilmStock:
             "format": self.format.to_storage(),
             "colorType": self.color_type.to_storage(),
             "notes": self.notes or None,
+            **({"edge": self.edge.to_dict()} if self.edge else {}),
         }
 
     @classmethod
@@ -225,6 +304,7 @@ class FilmStock:
             format=fmt,
             color_type=ct,
             notes=str(data.get("notes") or ""),
+            edge=FilmEdge.from_dict(data.get("edge")),
         )
 
 
@@ -248,7 +328,7 @@ class DevelopmentProcess:
             return self.display_name.strip()
         if self.developer.strip():
             return " ".join(p for p in (self.developer.strip(), self.dilution.strip()) if p)
-        return "Unnamed process"
+        return tr("Unnamed process")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -292,7 +372,7 @@ class ScanSetup:
             return self.display_name.strip()
         if self.scanning.strip():
             return self.scanning.strip()
-        return "Unnamed scan setup"
+        return tr("Unnamed scan setup")
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -1,5 +1,7 @@
+import time
 from unittest.mock import MagicMock
 
+import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 
@@ -24,6 +26,15 @@ def test_adjust_by_emits_change_and_commit(qapp):
     assert slider.value() == 1.1
     changed.assert_called_once_with(1.1)
     committed.assert_called_once_with(1.1)
+
+
+def test_the_event_filter_survives_a_slider_whose_attributes_are_cleared(qapp):
+    # An exception in a Qt event filter aborts the process.
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    label = slider.label
+    del slider.label, slider.slider
+
+    assert slider.eventFilter(label, QEvent(QEvent.Type.Hide)) is False
 
 
 def test_adjust_by_clamps_to_range(qapp):
@@ -105,6 +116,106 @@ def test_commit_flushes_a_pending_frame_when_the_value_returned(qapp):
     committed.assert_not_called()
     changed.assert_called_once_with(1.0)
     assert not slider.timer.isActive()
+
+
+def test_a_steady_drag_renders_on_the_max_wait(qapp):
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    changed = MagicMock()
+    slider.valueChanged.connect(changed)
+
+    slider.slider.setValue(slider._to_int(1.2))
+    assert slider.timer.isActive() and slider.max_wait.isActive()
+    slider.max_wait.timeout.emit()  # the drag is still moving when the cap runs out
+    changed.assert_called_once_with(1.2)
+
+    slider.timer.timeout.emit()  # the hand stops on the value already shown
+    changed.assert_called_once_with(1.2)
+    assert not slider.max_wait.isActive()
+
+    slider.slider.setValue(slider._to_int(1.4))
+    slider.timer.timeout.emit()
+    assert changed.call_args_list[-1].args == (1.4,)
+    assert changed.call_count == 2
+
+
+def test_commit_after_a_max_wait_frame_does_not_render_it_again(qapp):
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    changed = MagicMock()
+    committed = MagicMock()
+    slider.valueChanged.connect(changed)
+    slider.valueCommitted.connect(committed)
+
+    slider.slider.setValue(slider._to_int(1.5))
+    slider.slider.setValue(slider._to_int(1.0))  # back to the committed value
+    slider.max_wait.timeout.emit()
+    changed.assert_called_once_with(1.0)
+    slider._on_committed()
+
+    committed.assert_not_called()
+    changed.assert_called_once_with(1.0)
+    assert not slider.timer.isActive() and not slider.max_wait.isActive()
+
+
+def test_a_later_move_does_not_restart_the_max_wait(qapp):
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+
+    slider.slider.setValue(slider._to_int(1.1))
+    time.sleep(0.03)
+    slider.slider.setValue(slider._to_int(1.2))
+
+    assert slider.max_wait.isActive()
+    assert slider.max_wait.remainingTime() < 50
+
+
+def test_a_max_wait_frame_does_not_leak_into_the_next_gesture(qapp):
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    changed = MagicMock()
+    slider.valueChanged.connect(changed)
+
+    slider.slider.setValue(slider._to_int(1.2))
+    slider.max_wait.timeout.emit()
+    slider._on_committed()
+    slider.setValue(1.0)  # an undo puts the slider back
+
+    slider.slider.setValue(slider._to_int(1.2))
+    slider.timer.timeout.emit()
+    assert changed.call_args_list == [((1.2,),), ((1.2,),)]
+
+
+def test_label_scrub_renders_on_the_max_wait_and_commits_once(qapp):
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    changed = MagicMock()
+    committed = MagicMock()
+    slider.valueChanged.connect(changed)
+    slider.valueCommitted.connect(committed)
+
+    assert slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseButtonPress, 0.0))
+    assert slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseMove, 40.0, button=Qt.MouseButton.NoButton))
+    assert slider.max_wait.isActive()
+    slider.max_wait.timeout.emit()
+    changed.assert_called_once_with(1.2)
+
+    assert slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseMove, 60.0, button=Qt.MouseButton.NoButton))
+    release = _label_event(QEvent.Type.MouseButtonRelease, 60.0, buttons=Qt.MouseButton.NoButton)
+    assert slider.eventFilter(slider.label, release)
+
+    committed.assert_called_once_with(1.3)
+    changed.assert_called_once_with(1.2)
+    assert not slider.timer.isActive() and not slider.max_wait.isActive()
+    assert slider._wait_emitted is None
+
+
+def test_max_wait_does_not_emit_once_the_trailing_frame_is_done(qapp):
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    changed = MagicMock()
+    slider.valueChanged.connect(changed)
+
+    slider.slider.setValue(slider._to_int(1.2))
+    slider.timer.stop()
+    slider.max_wait.timeout.emit()
+
+    changed.assert_not_called()
+    assert slider._wait_emitted is None
 
 
 def test_setvalue_rebases_commit_baseline_across_reuse(qapp):
@@ -286,3 +397,91 @@ def test_field_row_in_a_slider_card_spans_the_track(qapp):
     assert label.alignment() & Qt.AlignmentFlag.AlignRight
     assert combo.x() == slider.x() + slider.slider.x()
     assert combo.geometry().right() == slider.x() + slider.slider.geometry().right()
+
+
+def test_log_slider_round_trips_the_decades_and_keeps_zero_as_off(qapp):
+    from negpy.desktop.view.widgets.sliders import LogSlider
+
+    slider = LogSlider("Capture Delay", 0, 10, 0, log_floor=0.1, unit=" s")
+    for value in (0.0, 0.1, 0.15, 0.4, 1.0, 2.5, 10.0):
+        slider.setValue(value)
+        assert abs(slider.value() - value) < 0.005, value
+    assert slider.spin.decimals() == 2
+    assert slider._to_int(0.0) == 0 and slider._to_int(10.0) == slider._LOG_STEPS
+    assert abs((slider._to_int(1.0) - slider._to_int(0.1)) - (slider._to_int(10.0) - slider._to_int(1.0))) <= 1  # one decade per equal drag
+
+
+def test_log_slider_takes_a_typed_value_under_the_floor_as_the_floor(qapp):
+    from negpy.desktop.view.widgets.sliders import LogSlider
+
+    slider = LogSlider("Capture Delay", 0, 10, 0, log_floor=0.1, unit=" s")
+    slider.spin.setValue(0.05)  # as typing does: the spin box emits, the slider follows
+    assert slider.value() == 0.1
+    slider.spin.setValue(0.0)
+    assert slider.value() == 0.0
+
+
+def test_a_value_column_button_leaves_the_field_the_whole_track(qapp):
+    from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+
+    from negpy.desktop.view.styles.templates import HEADER_BUTTON_SIZE, field_label
+    from negpy.desktop.view.widgets.sliders import align_slider_columns
+
+    card = QWidget()
+    body = QVBoxLayout(card)
+    slider = CompactSlider("Sharpening", 0.0, 1.0, 0.5)
+    body.addWidget(slider)
+    row = QHBoxLayout()
+    combo = QComboBox()
+    button = QPushButton()
+    button.setFixedSize(HEADER_BUTTON_SIZE, HEADER_BUTTON_SIZE)
+    button.setProperty("value_column", True)
+    row.addWidget(field_label("Method"))
+    row.addWidget(combo, 1)
+    row.addWidget(button)
+    body.addLayout(row)
+    align_slider_columns(card)
+    card.resize(400, 100)
+    card.show()
+    qapp.processEvents()
+
+    track_right = slider.x() + slider.slider.geometry().right()
+    assert combo.geometry().right() == track_right
+    assert track_right < button.x() and button.geometry().right() <= card.width()
+
+
+def test_the_event_filter_lets_events_pass_while_the_collector_tears_the_slider_down(qapp):
+    # A collected slider loses its attributes before Qt destroys the children that still
+    # send it events. An exception here would make PyQt6 abort the process.
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    label, spin = slider.label, slider.spin
+    vars(slider).clear()
+
+    assert slider.eventFilter(label, QEvent(QEvent.Type.Hide)) is False
+    assert slider.eventFilter(spin, _label_event(QEvent.Type.MouseButtonDblClick, 4.0)) is False
+
+
+def test_a_slider_rejects_a_scale_that_collapses_its_track(qapp):
+    with pytest.raises(ValueError):
+        CompactSlider("Strength", 0.0, 100.0, 50.0, step=1.0, precision=0)
+
+
+def test_first_drag_step_arms_zero_delay_and_skips_redundant_label_qss(qapp, monkeypatch):
+    from negpy.desktop.view.widgets.sliders import _MAX_WAIT_MS
+
+    slider = CompactSlider("Print Density", 0.0, 2.0, 1.0)
+    qss_calls = []
+    real_set_qss = slider.label.setStyleSheet
+    monkeypatch.setattr(slider.label, "setStyleSheet", lambda s: (qss_calls.append(s), real_set_qss(s)))
+
+    slider.slider.setValue(slider._to_int(1.1))
+    assert slider.max_wait.interval() == 0
+    slider.max_wait.timeout.emit()
+    slider.max_wait.stop()
+
+    slider.slider.setValue(slider._to_int(1.2))
+    assert slider.max_wait.interval() == _MAX_WAIT_MS
+    slider.slider.setValue(slider._to_int(1.3))
+    assert qss_calls == []
+    slider.timer.stop()
+    slider.max_wait.stop()

@@ -3,11 +3,12 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from PIL import Image
 import rawpy
 from negpy.kernel.system.config import APP_CONFIG
+import negpy_core
 import numpy as np
-from negpy.kernel.image.logic import apply_exif_orientation, ensure_rgb, float_to_uint8, prepare_thumbnail, srgb_to_linear, uint8_to_float32
+from negpy.kernel.image.logic import apply_exif_orientation, ensure_rgb, prepare_thumbnail, srgb_to_linear, uint8_to_float32
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.loaders.factory import loader_factory
-from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, embedded_preview
+from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, decodes_camera_wb, embedded_preview
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.kernel.system.logging import get_logger
 from negpy.services.assets.thumbnail_fingerprint import QUICK
@@ -41,14 +42,15 @@ def thumbnail_cache_key(file_hash: str, is_triplet: bool) -> str:
     return f"{base}-v3"
 
 
-def _fast_demosaic(raw: Any) -> np.ndarray:
+def _fast_demosaic(raw: Any, file_path: str = "") -> np.ndarray:
     """Fast half-size linear demosaic used for preview thumbnails."""
     # NonStandardFileWrapper has no camera calibration to read; its postprocess ignores user_sat anyway.
     user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
+    camera_wb = decodes_camera_wb(raw, True, file_path)
     return ensure_rgb(
         raw.postprocess(
-            use_camera_wb=True,
-            user_wb=None,
+            use_camera_wb=camera_wb,
+            user_wb=None if camera_wb else [1, 1, 1, 1],
             adjust_maximum_thr=0.0,
             user_sat=user_sat,  # calibrated linearity limit, not the format's generic max
             half_size=True,
@@ -71,7 +73,7 @@ def _decode_triplet_preview(red_path: str, green_path: str, blue_path: str) -> O
     def _decode(path: str) -> Tuple[np.ndarray, Dict[str, Any]]:
         ctx_mgr, metadata = loader_factory.get_loader(path)
         with ctx_mgr as raw:
-            return _fast_demosaic(raw), metadata
+            return _fast_demosaic(raw, path), metadata
 
     r, red_meta = _decode(red_path)
     g, _ = _decode(green_path)
@@ -102,7 +104,7 @@ def decode_source_image(
         img: Optional[Image.Image] = embedded_preview(raw, file_path)
 
         if img is None:
-            img = Image.fromarray(_fast_demosaic(raw))
+            img = Image.fromarray(_fast_demosaic(raw, file_path))
 
         orientation = metadata.get("orientation", 1)
         if orientation and orientation != 1:
@@ -173,20 +175,9 @@ def preview_positive(img: Image.Image, process_mode: str = "") -> Image.Image:
         return img
 
     # A lone narrowband exposure carries its picture in one channel, and the other two hold
-    # only near-black noise that the log below would stretch into a solid color cast.
-    # Borrowing the channel that has the signal renders it as the monochrome it is.
-    peaks = np.percentile(linear, 99.0, axis=(0, 1))
-    strongest = int(np.argmax(peaks))
-    empty = peaks < peaks[strongest] * 0.05
-    if empty.any():
-        linear = linear.copy()
-        linear[:, :, empty] = linear[:, :, strongest : strongest + 1]
-
-    density = -np.log10(np.clip(linear, 1e-4, None))
-    lo = np.percentile(density, 1.0, axis=(0, 1))
-    hi = np.percentile(density, 99.0, axis=(0, 1))
-    positive = (density - lo) / np.maximum(hi - lo, 1e-6)
-    return Image.fromarray(float_to_uint8(np.clip(positive, 0.0, 1.0)))
+    # only near-black noise that the log would stretch into a solid color cast; negpy_core
+    # borrows the channel that has the signal, so it renders as the monochrome it is.
+    return Image.fromarray(negpy_core.log_stretch_u8(np.ascontiguousarray(linear, dtype=np.float32)))
 
 
 def get_thumbnail_worker(
@@ -239,7 +230,8 @@ def get_thumbnail_worker(
         img.thumbnail((ts, ts), Image.Resampling.LANCZOS)
         square_img: Image.Image = prepare_thumbnail(preview_positive(img, process_mode), ts)
 
-        if asset_store:
+        # A canvas render may have saved this frame's thumbnail during the decode; keep it.
+        if asset_store and asset_store.get_thumbnail_fingerprint(cache_key) in (None, QUICK):
             asset_store.save_thumbnail(cache_key, square_img, fingerprint=QUICK)
 
         return square_img

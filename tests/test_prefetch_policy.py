@@ -1,9 +1,12 @@
-from unittest.mock import MagicMock, patch
 from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import tifffile
 
+from negpy.infrastructure.loaders import memory
+from negpy.kernel.system.config import APP_CONFIG
 from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
 from negpy.services.rendering.prefetch_policy import decide_prefetch
 from negpy.services.rendering.preview_cache import PreviewCacheUsage
@@ -140,3 +143,17 @@ def test_macos_available_memory_parser_uses_reclaimable_pages() -> None:
     output = """Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 10.\nPages active: 100.\nPages inactive: 20.\nPages speculative: 5.\n"""
 
     assert _parse_vm_stat(output) == 35 * 16384
+
+
+def test_a_raw_without_a_tiff_header_is_sized_by_its_sensor(monkeypatch, tmp_path) -> None:
+    """A size guessed from the file length is over the cache budget, so a RAF or CR3 would never be warmed."""
+    path = tmp_path / "frame.raf"
+    path.write_bytes(b"FUJIFILMCCD-RAW ")
+    raw = MagicMock()
+    raw.__enter__.return_value.sizes = SimpleNamespace(width=7752, height=5178)
+    monkeypatch.setattr(memory.rawpy, "imread", lambda _path: raw)
+
+    estimate = memory.estimate_preview_memory(str(path), 1600, "raw")
+
+    assert estimate.source_dimensions == (7752, 5178)
+    assert estimate.cached_bytes < APP_CONFIG.preview_cache_max_bytes

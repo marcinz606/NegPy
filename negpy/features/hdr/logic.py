@@ -15,16 +15,16 @@ shadow detail rather than as values above white. Which exposure it then *renders
 separate choice, nominated by the user rather than measured — see `output_scale`.
 """
 
+import math
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple
 
-import cv2
+import negpy_core
 import numpy as np
-from numba import prange  # type: ignore
 
 from negpy.features.hdr.models import ANCHOR_EV_UNSET, HdrConfig
 from negpy.features.rgbscan.logic import estimate_shift
-from negpy.kernel.system.parallel import parallel_njit
+from negpy.kernel.system.logging import get_logger
 
 #: A sample at or above this is saturated and carries no information.
 SATURATION = 0.995
@@ -44,6 +44,11 @@ MEASURE_PIXELS = 1_500_000
 #: How far a rescan's content may sit from the reference's, as a fraction of its width. Each
 #: scan crops the film edge on its own, so this is wider than a bracket's camera drift.
 STACK_MAX_SHIFT = 0.08
+#: Largest linear size ratio two scans at one resolution reach by their crop alone.
+STACK_CROP_TOLERANCE = 1.15
+
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -69,24 +74,18 @@ def subsample(frame: np.ndarray) -> np.ndarray:
     A stride, not a resize: averaging neighbours would blend back in the very samples
     these measurements exclude — saturated ones, noise-floor ones.
     """
-    step = int(np.sqrt(frame.shape[0] * frame.shape[1] / MEASURE_PIXELS))
+    step = _step(frame)
     return frame[::step, ::step] if step > 1 else frame
 
 
-@parallel_njit(cache=True, fastmath=True)
+def _step(frame: np.ndarray) -> int:
+    """The stride that leaves about MEASURE_PIXELS pixels."""
+    return max(1, int(np.sqrt(frame.shape[0] * frame.shape[1] / MEASURE_PIXELS)))
+
+
 def _count_clipped_rows(values: np.ndarray, out: np.ndarray) -> None:
-    """Saturated-pixel count per row. Per row rather than one total: numba's parfor pass
-    cannot analyse a reduction whose addend is itself computed by a loop."""
-    height, width, channels = values.shape
-    for y in prange(height):
-        n = 0
-        for x in range(width):
-            hit = 0
-            for c in range(channels):
-                if values[y, x, c] >= SATURATION:
-                    hit = 1
-            n += hit
-        out[y] = n
+    """Saturated-pixel count per row."""
+    negpy_core.count_clipped_rows(np.ascontiguousarray(values, dtype=np.float32), SATURATION, out)
 
 
 def clipped_fraction(values: np.ndarray) -> float:
@@ -107,8 +106,8 @@ def measure_exposure(frame: np.ndarray) -> Tuple[float, float]:
     It saturates too, only later: a frame clipping more than 1% has level exactly 1.0,
     so level alone cannot order the long end of a bracket. Use `exposure_order_key`.
     """
-    f = to_float(frame)
-    return float(np.percentile(subsample(f), 99.0)), float(clipped_fraction(f))
+    f = np.ascontiguousarray(to_float(frame), dtype=np.float32)
+    return float(negpy_core.exposure_level(f, _step(f), 99.0)), float(clipped_fraction(f))
 
 
 def exposure_order_key(level: float, clipped: float) -> Tuple[float, float]:
@@ -162,12 +161,8 @@ def pair_ratio(short: np.ndarray, long_: np.ndarray) -> Optional[float]:
     s, lo = to_float(short), to_float(long_)
     if s.shape != lo.shape:
         raise ValueError(f"bracket frames differ in shape: {s.shape}, {lo.shape}")
-    s, lo = subsample(s), subsample(lo)
-    valid = (s >= RATIO_FLOOR) & (lo < SATURATION)
-    if int(valid.sum()) < 1000:
-        return None
-    ratio = float(np.median(lo[valid] / s[valid]))
-    return ratio if np.isfinite(ratio) and ratio > 0.0 else None
+    s, lo = (np.ascontiguousarray(a, dtype=np.float32) for a in (s, lo))
+    return negpy_core.pair_ratio(s, lo, _step(s), (RATIO_FLOOR, SATURATION))
 
 
 def solve_ratios(frames: Sequence[np.ndarray], reference: int) -> Tuple[float, ...]:
@@ -317,7 +312,6 @@ def seed_shadow_density(ratios: Sequence[float], anchor: Optional[float] = None)
     return -min(SEED_SHADOW_PER_STOP * stops, SEED_SHADOW_LIMIT)
 
 
-@parallel_njit(cache=True, fastmath=True)
 def _accumulate(num: np.ndarray, den: np.ndarray, values: np.ndarray, ratio: float) -> None:
     """Add one frame to the weighted sums, in reference units. One fused pass: the numpy
     form cost more than the RAW decode it follows, mostly in full-size temporaries.
@@ -333,22 +327,7 @@ def _accumulate(num: np.ndarray, den: np.ndarray, values: np.ndarray, ratio: flo
     still carry signal — and is gradual so the frame a pixel is drawn from changes
     smoothly. A hard switch prints as banding across a gradient.
     """
-    inv_span = np.float32(1.0) / np.float32(SATURATION - ROLLOFF_START)
-    weight = np.float32(ratio) ** 2
-    scale = np.float32(max(ratio, 1e-9))
-    height, width, channels = values.shape
-    for y in prange(height):
-        for x in range(width):
-            for c in range(channels):
-                v = values[y, x, c]
-                rolloff = (np.float32(SATURATION) - v) * inv_span
-                if rolloff < np.float32(0.0):
-                    rolloff = np.float32(0.0)
-                elif rolloff > np.float32(1.0):
-                    rolloff = np.float32(1.0)
-                w = weight * rolloff
-                num[y, x, c] += w * (v / scale)
-                den[y, x, c] += w
+    negpy_core.hdr_accumulate(num, den, np.ascontiguousarray(values, dtype=np.float32), ratio, SATURATION, ROLLOFF_START)
 
 
 def merge_providers(
@@ -383,7 +362,7 @@ def merge_providers(
         raise ValueError("no frames to merge")
 
     ref = to_float(providers[reference]())
-    ref_gray = ref.mean(axis=2)
+    ref_gray = negpy_core.mean_channels(np.ascontiguousarray(ref, dtype=np.float32))
     max_shift = max(16.0, 0.02 * ref.shape[1])
     num = np.zeros_like(ref)
     den = np.zeros_like(ref)
@@ -391,9 +370,12 @@ def merge_providers(
     for i, (provider, ratio) in enumerate(zip(providers, ratios)):
         f = ref if i == reference else to_float(provider())
         if stack and i != reference:
-            placed, covered = _place(ref_gray, f, STACK_MAX_SHIFT * ref.shape[1])
-            _accumulate_covered(num, den, placed, covered)
-            del f, placed, covered
+            placed = _place(ref_gray, f, STACK_MAX_SHIFT * ref.shape[1])
+            if placed is None:
+                logger.warning("Stack: scan %d does not line up with the reference and is left out", i + 1)
+            else:
+                _accumulate(num, den, placed, 1.0)
+            del f, placed
             continue
         if f.shape != ref.shape:
             raise ValueError(f"bracket frames differ in shape: {f.shape}, {ref.shape}")
@@ -405,11 +387,7 @@ def merge_providers(
 
     # Every frame saturated in a channel leaves no measurement there. It is a genuine
     # highlight, so take the reference's own clipped value rather than a hole.
-    empty = den <= 0.0
-    if empty.any():
-        num[empty] = ref[empty]
-        den[empty] = 1.0
-    return np.ascontiguousarray(num / den, dtype=np.float32)
+    return negpy_core.finish_merge(num, den, np.ascontiguousarray(ref, dtype=np.float32))
 
 
 def apply_render_exposure(merged: np.ndarray, ratios: Sequence[float], anchor: Optional[float] = None) -> np.ndarray:
@@ -418,63 +396,55 @@ def apply_render_exposure(merged: np.ndarray, ratios: Sequence[float], anchor: O
     Split from the merge because it is cheap and the merge is not: one full-res multiply
     against seconds of decode. That is what lets the render exposure be dragged.
     """
-    scale = np.float32(output_scale(ratios, anchor))
-    return np.clip(merged * scale, 0.0, 1.0).astype(np.float32)
+    scale = float(np.float32(output_scale(ratios, anchor)))
+    return negpy_core.render_exposure(np.ascontiguousarray(merged, dtype=np.float32), scale)
 
 
 def _align(ref_gray: np.ndarray, mov: np.ndarray, max_shift: float) -> np.ndarray:
     """Register `mov` to the reference by sub-pixel translation; no-op on an implausible
     estimate. Translation only: the camera does not move between bracket frames, so a
     richer model would only fit noise."""
-    dx, dy = estimate_shift(ref_gray, mov.mean(axis=2))
+    dx, dy = estimate_shift(ref_gray, negpy_core.mean_channels(np.ascontiguousarray(mov, dtype=np.float32)))
     if max(abs(dx), abs(dy)) > max_shift:
         return mov
     h, w = mov.shape[:2]
     matrix = np.array([[1.0, 0.0, -dx], [0.0, 1.0, -dy]], dtype=np.float32)
-    return cv2.warpAffine(mov, matrix, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return negpy_core.warp_affine(np.ascontiguousarray(mov, dtype=np.float32), matrix.astype(np.float64), (w, h), interpolation="cubic")
 
 
-@parallel_njit(cache=True, fastmath=True)
-def _accumulate_covered(num: np.ndarray, den: np.ndarray, values: np.ndarray, covered: np.ndarray) -> None:
-    """_accumulate at ratio 1.0 for a stacked scan, where ``covered`` is 0 on the part of the
-    reference canvas the scan does not reach: a stack averages only the scans present."""
-    inv_span = np.float32(1.0) / np.float32(SATURATION - ROLLOFF_START)
-    height, width, channels = values.shape
-    for y in prange(height):
-        for x in range(width):
-            cov = covered[y, x]
-            if cov <= np.float32(0.0):
-                continue
-            for c in range(channels):
-                v = values[y, x, c]
-                rolloff = (np.float32(SATURATION) - v) * inv_span
-                if rolloff < np.float32(0.0):
-                    rolloff = np.float32(0.0)
-                elif rolloff > np.float32(1.0):
-                    rolloff = np.float32(1.0)
-                w = cov * rolloff
-                num[y, x, c] += w * v
-                den[y, x, c] += w
+def _to_reference_scale(mov: np.ndarray, size: Tuple[int, int]) -> np.ndarray:
+    """A rescan at another resolution, resized to the reference's. A size difference within
+    STACK_CROP_TOLERANCE is the scan's own crop of the film, so the scan keeps its size."""
+    h, w = size
+    mh, mw = mov.shape[:2]
+    if 1.0 / STACK_CROP_TOLERANCE <= math.sqrt(h * w / (mh * mw)) <= STACK_CROP_TOLERANCE:
+        return mov
+    scale = math.sqrt(h * w / (mh * mw))
+    dsize = (max(1, round(mw * scale)), max(1, round(mh * scale)))
+    resize = negpy_core.resize_area if scale < 1.0 else negpy_core.resize_linear
+    return resize(np.ascontiguousarray(mov, dtype=np.float32), dsize)
 
 
-def _place(ref_gray: np.ndarray, mov: np.ndarray, max_shift: float) -> Tuple[np.ndarray, np.ndarray]:
-    """A rescan registered onto the reference canvas by translation, and the coverage of that
-    canvas (1 where the scan lands, 0 past its edge). The scans differ in size, so the
-    estimate runs on the scan padded to the canvas with its own mean."""
+def _place(ref_gray: np.ndarray, mov: np.ndarray, max_shift: float) -> Optional[np.ndarray]:
+    """A rescan registered onto the reference canvas by translation, saturated where the scan does
+    not reach, so `_accumulate` gives those pixels no weight. None when the estimate is implausible:
+    a scan put down in the wrong place prints a double image."""
     h, w = ref_gray.shape
+    mov = np.ascontiguousarray(_to_reference_scale(mov, (h, w)), dtype=np.float32)
     mh, mw = min(h, mov.shape[0]), min(w, mov.shape[1])
-    mov_gray = mov.mean(axis=2)
+    mov_gray = negpy_core.mean_channels(mov)
+    # The estimate needs planes of one size: the scan sits on the canvas over its own mean.
     padded = np.full((h, w), float(mov_gray.mean()), dtype=np.float32)
     padded[:mh, :mw] = mov_gray[:mh, :mw]
     dx, dy = estimate_shift(ref_gray, padded)
     if max(abs(dx), abs(dy)) > max_shift:
-        dx = dy = 0.0
-    matrix = np.array([[1.0, 0.0, -dx], [0.0, 1.0, -dy]], dtype=np.float32)
-    placed = cv2.warpAffine(mov, matrix, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT)
-    ones = np.ones(mov.shape[:2], dtype=np.float32)
-    covered = cv2.warpAffine(ones, matrix, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-    # A pixel bordering the scan's edge blends with the zero border, so it counts only whole.
-    return placed, np.where(covered > 0.999, np.float32(1.0), np.float32(0.0)).astype(np.float32)
+        return None
+    matrix = np.array([[1.0, 0.0, -dx], [0.0, 1.0, -dy]], dtype=np.float64)
+    placed = negpy_core.warp_affine(mov, matrix, (w, h), interpolation="cubic", border="constant")
+    covered = negpy_core.warp_affine(np.ones(mov.shape[:2], dtype=np.float32), matrix, (w, h), border="constant")
+    # A pixel on the scan's edge blends with the zero border, so it counts only whole.
+    placed[covered < 0.999] = 1.0
+    return placed
 
 
 def merge_frames(

@@ -55,6 +55,28 @@ class TestExportColorManagement(unittest.TestCase):
         decoded = (out.astype(np.float32) / 65535.0) ** 2.2  # as a Gamma2.2 viewer would decode
         np.testing.assert_allclose(decoded.reshape(-1), lin, atol=0.01)
 
+    def test_greyscale_reencode_table_matches_the_per_pixel_formula(self):
+        """The 16- and 8-bit greyscale exports read one table per code; it must give the bits the
+        per-pixel re-encode gives."""
+        from negpy.kernel.image.logic import working_oetf_decode
+
+        u16 = np.random.default_rng(9).integers(0, 65536, size=(97, 131), dtype=np.uint16)
+        lin = np.clip(np.asarray(working_oetf_decode(u16.astype(np.float32) / 65535.0)), 0.0, 1.0)
+        gray = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(lin, 1.0 / 2.4) - 0.055)
+        expected16 = np.clip(gray * 65535.0 + 0.5, 0.0, 65535.0).astype(np.uint16)
+        out16, _ = self.proc._apply_color_management_u16_greyscale(u16, WORKING_COLOR_SPACE, ColorSpace.GREYSCALE.value, None)
+        np.testing.assert_array_equal(out16, expected16)
+
+        buffer = np.random.default_rng(10).random((61, 83), dtype=np.float32)
+        from negpy.kernel.image.logic import float_to_uint_luma
+
+        img16 = float_to_uint_luma(buffer, bit_depth=16)
+        for target in (ColorSpace.GREYSCALE.value, WORKING_COLOR_SPACE):
+            mid, _ = self.proc._apply_color_management_u16_greyscale(img16, WORKING_COLOR_SPACE, target, None)
+            expected8 = np.clip(np.round(mid.astype(np.float32) / 257.0), 0.0, 255.0).astype(np.uint8)
+            out8, _ = self.proc._greyscale_to_u8(buffer, WORKING_COLOR_SPACE, target, None)
+            np.testing.assert_array_equal(out8, expected8)
+
     def test_export_is_appearance_preserving_across_spaces(self):
         """Exporting to sRGB / Adobe / ProPhoto must look the same in a CM viewer.
 
@@ -77,6 +99,46 @@ class TestExportColorManagement(unittest.TestCase):
                 np.allclose(arr, ref, atol=0.02),
                 msg=f"{target} export diverges from sRGB export in CM view: {arr.ravel()} vs {ref.ravel()}",
             )
+
+    def test_8bit_export_rounds_once_after_the_conversion(self):
+        """An 8-bit export converts at 16 bits, so it is the 16-bit export rounded to 8 bits.
+        Rounding to 8 bits before an Adobe RGB to sRGB conversion moves a near-zero sRGB
+        channel at the gamut edge by many codes."""
+        from negpy.kernel.image.logic import float_to_uint8
+
+        rng = np.random.default_rng(11)
+        buffer = rng.random((48, 64, 3), dtype=np.float32)
+        buffer[:8, :, 0] = 0.0  # saturated greens and blues, at the sRGB gamut edge
+        for target in (ColorSpace.SRGB.value, ColorSpace.PROPHOTO.value):
+            out16, icc16 = self.proc._export_pixels(buffer, 16, False, WORKING_COLOR_SPACE, target, None, None)
+            out8, icc8 = self.proc._export_pixels(buffer, 8, False, WORKING_COLOR_SPACE, target, None, None)
+            self.assertEqual(out8.dtype, np.uint8)
+            self.assertEqual(icc8, icc16)
+            expected = np.clip(np.round(out16.astype(np.float32) / 257.0), 0.0, 255.0).astype(np.uint8)
+            np.testing.assert_array_equal(out8, expected)
+
+        same, _ = self.proc._export_pixels(buffer, 8, False, WORKING_COLOR_SPACE, WORKING_COLOR_SPACE, None, None)
+        np.testing.assert_array_equal(same, float_to_uint8(buffer))
+
+    def test_8bit_export_with_a_lut_output_icc_rounds_once(self):
+        """A LUT Output ICC converts at 16 bits too; without the CMS codec it takes the 8-bit transform."""
+        import os
+        from unittest import mock
+
+        from negpy.kernel.image.logic import float_to_uint8
+
+        lut_icc = os.path.join(os.path.dirname(__file__), "fixtures", "RGBScan.icc")
+        buffer = np.random.default_rng(12).random((32, 48, 3), dtype=np.float32)
+        out16, _ = self.proc._export_pixels(buffer, 16, False, WORKING_COLOR_SPACE, ColorSpace.SRGB.value, lut_icc, None)
+        out8, _ = self.proc._export_pixels(buffer, 8, False, WORKING_COLOR_SPACE, ColorSpace.SRGB.value, lut_icc, None)
+        expected = np.clip(np.round(out16.astype(np.float32) / 257.0), 0.0, 255.0).astype(np.uint8)
+        np.testing.assert_array_equal(out8, expected)
+
+        target = "negpy.services.rendering.image_processor._cms_transform_strips"
+        with mock.patch(target, side_effect=ImportError("no codec")):
+            fallback, _ = self.proc._export_pixels(buffer, 8, False, WORKING_COLOR_SPACE, ColorSpace.SRGB.value, lut_icc, None)
+        legacy, _ = self.proc.apply_color_management(float_to_uint8(buffer), WORKING_COLOR_SPACE, ColorSpace.SRGB.value, lut_icc, None)
+        np.testing.assert_array_equal(fallback, legacy)
 
     def test_same_space_export_is_noop(self):
         """working == target with no custom profile leaves pixels untouched."""
@@ -101,9 +163,13 @@ class TestExportColorManagement(unittest.TestCase):
         # (hasattr/getattr on the module) re-enter that same __getattr__ and recurse.
         imagecodecs.cms_transform  # noqa: B018
 
-        with patch(
-            "negpy.services.rendering.image_processor.imagecodecs.cms_transform",
-            side_effect=ImportError("could not import name 'cms_transform' from 'imagecodecs'"),
+        # The bundled spaces are matrix/TRC and skip lcms; a LUT profile pair is what reaches it.
+        with (
+            patch("negpy.services.rendering.image_processor.apply_matrix_trc_u16", return_value=None),
+            patch(
+                "negpy.services.rendering.image_processor.imagecodecs.cms_transform",
+                side_effect=ImportError("could not import name 'cms_transform' from 'imagecodecs'"),
+            ),
         ):
             out_fallback, icc = self.proc._apply_color_management_u16(img_u16, WORKING_COLOR_SPACE, ColorSpace.SRGB.value, None, None)
 
@@ -132,9 +198,12 @@ class TestExportColorManagement(unittest.TestCase):
         working_icc = icc_bytes_for_space(WORKING_COLOR_SPACE)
 
         imagecodecs.cms_transform  # noqa: B018  (materialize before patching; see the test above)
-        with patch(
-            "negpy.services.rendering.image_processor.imagecodecs.cms_transform",
-            side_effect=RuntimeError("lcms2 refused the profile"),
+        with (
+            patch("negpy.services.rendering.image_processor.apply_matrix_trc_u16", return_value=None),
+            patch(
+                "negpy.services.rendering.image_processor.imagecodecs.cms_transform",
+                side_effect=RuntimeError("lcms2 refused the profile"),
+            ),
         ):
             out, icc = self.proc._apply_color_management_u16(img_u16, WORKING_COLOR_SPACE, ColorSpace.SRGB.value, None, None)
         np.testing.assert_array_equal(out, img_u16)
@@ -148,6 +217,21 @@ class TestExportColorManagement(unittest.TestCase):
         np.testing.assert_array_equal(out, img_u16)
         self.assertEqual(icc, working_icc)
 
+    def test_16bit_matrix_trc_export_matches_exact_lcms(self):
+        """Every bundled export space is matrix/TRC: the 16-bit export takes the exact kernel, within
+        one level of lcms evaluated without its grid optimization, gamut edge included."""
+        import imagecodecs
+
+        img_u16 = np.random.default_rng(5).integers(0, 65536, size=(64, 64, 3), dtype=np.uint16)
+        src = icc_bytes_for_space(WORKING_COLOR_SPACE)
+        for target in (ColorSpace.SRGB.value, ColorSpace.P3_D65.value, ColorSpace.PROPHOTO.value, ColorSpace.REC2020.value):
+            with self.subTest(target=target):
+                out, icc = self.proc._apply_color_management_u16(img_u16, WORKING_COLOR_SPACE, target, None, None)
+                dst = icc_bytes_for_space(target)
+                exact = imagecodecs.cms_transform(img_u16, src, dst, colorspace="RGB", outcolorspace="RGB", intent=1, flags=0x2000 | 0x0100)
+                self.assertEqual(icc, dst)
+                self.assertLessEqual(int(np.abs(out.astype(np.int64) - exact.astype(np.int64)).max()), 1)
+
 
 class TestDisplayTransform(unittest.TestCase):
     def test_srgb_working_is_identity(self):
@@ -156,20 +240,26 @@ class TestDisplayTransform(unittest.TestCase):
         np.testing.assert_array_equal(out, img)
         self.assertIsNone(get_display_lut(ColorSpace.SRGB.value))
 
-    def test_display_matches_simulate_on_srgb(self):
-        """The float display LUT must agree with PIL's simulate_on_srgb (Adobe→sRGB)."""
+    def test_display_matches_lcms(self):
+        """The float display LUT must agree with a direct lcms Adobe→sRGB transform."""
         from PIL import Image
 
         patch = np.array([[[0.80, 0.30, 0.20]]], dtype=np.float32)
         lut_out = apply_display_transform(patch, WORKING_COLOR_SPACE)[0, 0]
 
         u8 = (patch * 255.0 + 0.5).astype(np.uint8)
-        sim = ColorService.simulate_on_srgb(Image.fromarray(u8, mode="RGB"), WORKING_COLOR_SPACE)
+        sim = ImageCms.profileToProfile(
+            Image.fromarray(u8, mode="RGB"),
+            ColorService._get_profile(WORKING_COLOR_SPACE),
+            ImageCms.createProfile("sRGB"),
+            renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC,
+            outputMode="RGB",
+        )
         sim_arr = np.asarray(sim, dtype=np.float32)[0, 0] / 255.0
 
         self.assertTrue(
             np.allclose(lut_out, sim_arr, atol=0.02),
-            msg=f"display LUT {lut_out} != simulate_on_srgb {sim_arr}",
+            msg=f"display LUT {lut_out} != lcms {sim_arr}",
         )
 
     def test_non_rgb_buffer_passthrough(self):

@@ -5,6 +5,7 @@ import numpy as np
 from negpy.features.lens.models import LensCorrections
 
 import negpy.desktop.workers.render as render_workers
+import negpy.services.rendering.lens as lens_module
 from negpy.desktop.workers.render import (
     BatchAutoCropInput,
     BatchAutoCropResult,
@@ -29,11 +30,11 @@ class _PreviewService:
         full_resolution,
         file_hash,
         demosaic="Auto",
-        positive_source=False,  # noqa: ARG002 — accepted, not asserted on
-        highlight_mode=0,  # noqa: ARG002 — accepted, not asserted on
-        bake_camera_wb=False,  # noqa: ARG002 — accepted, not asserted on
-        lens_corrections=LensCorrections(),  # noqa: ARG002 — accepted, not asserted on
-        lens_flatfield=None,  # noqa: ARG002 — accepted, not asserted on
+        positive_decode="",  # noqa: ARG002 (accepted, not asserted on)
+        highlight_mode=0,  # noqa: ARG002 (accepted, not asserted on)
+        bake_camera_wb=False,  # noqa: ARG002 (accepted, not asserted on)
+        lens_corrections=LensCorrections(),  # noqa: ARG002 (accepted, not asserted on)
+        lens_flatfield=None,  # noqa: ARG002 (accepted, not asserted on)
     ):
         self.linear_calls.append(
             {
@@ -46,7 +47,7 @@ class _PreviewService:
             }
         )
         raw = np.full((8, 12, 3), 0.5, dtype=np.float32)
-        return raw, (12, 8), {}
+        return raw, (12, 8), {"orientation": 6}
 
     def load_linear_preview_rgb(
         self,
@@ -56,11 +57,13 @@ class _PreviewService:
         use_camera_wb,
         full_resolution,
         file_hash,
-        demosaic="Auto",  # noqa: ARG002 — accepted, not asserted on
+        demosaic="Auto",  # noqa: ARG002 (accepted, not asserted on)
+        parallel_channels=True,
     ):
         self.rgb_calls.append(
             {
                 "red_path": red_path,
+                "parallel_channels": parallel_channels,
                 "green_path": rgbscan.green_path,
                 "blue_path": rgbscan.blue_path,
                 "color_space": color_space,
@@ -105,7 +108,10 @@ def test_batch_autocrop_decodes_with_render_white_balance(qapp, monkeypatch) -> 
 
     worker.process(_task(_input("camera", camera_wb), _input("flat", flat_wb)))
 
-    assert [call["use_camera_wb"] for call in preview.linear_calls] == [True, False]
+    assert {call["file_hash"]: call["use_camera_wb"] for call in preview.linear_calls} == {
+        "hash-camera": True,
+        "hash-flat": False,
+    }
     assert all(call["color_space"] == "Display P3" for call in preview.linear_calls)
     assert all(call["full_resolution"] is False for call in preview.linear_calls)
 
@@ -131,6 +137,7 @@ def test_batch_autocrop_uses_asset_rgb_triplet_paths(qapp, monkeypatch) -> None:
             "full_resolution": False,
             "file_hash": "hash-red",
             "align": False,
+            "parallel_channels": False,
         }
     ]
 
@@ -159,8 +166,10 @@ def test_batch_autocrop_applies_flatfield_and_crop_free_geometry(qapp, monkeypat
     worker = BatchAutoCropWorker(preview)
     captured: dict = {}
 
-    def _apply_flatfield(image, received_config):
+    def _apply_flatfield(image, received_config, gain_crop=None, orientation=1):
         captured["flatfield_config"] = received_config
+        captured["gain_crop"] = gain_crop
+        captured["orientation"] = orientation
         return image + 1.0
 
     class _GeometryProcessor:
@@ -179,7 +188,7 @@ def test_batch_autocrop_applies_flatfield_and_crop_free_geometry(qapp, monkeypat
         captured["rebate_trim"] = rebate_trim
         return SimpleNamespace(key=key)
 
-    monkeypatch.setattr(render_workers, "apply_flatfield", _apply_flatfield)
+    monkeypatch.setattr(lens_module, "apply_flatfield", _apply_flatfield)
     monkeypatch.setattr(render_workers, "GeometryProcessor", _GeometryProcessor)
     monkeypatch.setattr(render_workers, "detect_crop_candidate", _detect)
     monkeypatch.setattr(render_workers, "resolve_roll_crops", lambda _evidence: [])
@@ -187,6 +196,8 @@ def test_batch_autocrop_applies_flatfield_and_crop_free_geometry(qapp, monkeypat
     worker.process(_task(_input("frame", config)))
 
     assert captured["flatfield_config"] == flatfield
+    assert captured["orientation"] == 6
+    assert captured["gain_crop"] is None
     assert captured["geometry"].crop_rect is None
     assert captured["geometry"].crop_from_auto is False
     assert captured["geometry"].autocrop_offset == 0
@@ -200,6 +211,36 @@ def test_batch_autocrop_applies_flatfield_and_crop_free_geometry(qapp, monkeypat
     assert captured["rebate_trim"] == 1.25
     assert captured["context"].original_size == (12, 8)
     assert captured["context"].scale_factor == 1.0
+
+
+def _flatfield_config() -> WorkspaceConfig:
+    base = WorkspaceConfig()
+    return replace(base, flatfield=replace(base.flatfield, apply=True, profile_id="rig-1"))
+
+
+def test_batch_autocrop_cuts_the_flatfield_gain_to_the_half(qapp, monkeypatch) -> None:
+    _stub_detection(monkeypatch)
+    crops: list = []
+    monkeypatch.setattr(lens_module, "apply_flatfield", lambda image, _config, gain_crop=None, **_kw: crops.append(gain_crop) or image)
+    frame = _input("frame", _flatfield_config())
+    frame.file_info.update(half=2, split_x=0.5, gutter_thickness=0.0)
+
+    BatchAutoCropWorker(_PreviewService()).process(_task(frame))
+
+    assert crops[0] is not None
+    assert crops[0](np.zeros((8, 12, 3), dtype=np.float32)).shape == (8, 6, 3)
+
+
+def test_batch_autocrop_skips_the_flatfield_on_a_stitch(qapp, monkeypatch) -> None:
+    _stub_detection(monkeypatch)
+    calls: list = []
+    monkeypatch.setattr(lens_module, "apply_flatfield", lambda image, *_args, **_kwargs: calls.append(1) or image)
+    config = _flatfield_config()
+    config = replace(config, stitch=replace(config.stitch, stitch_enabled=True))
+
+    BatchAutoCropWorker(_PreviewService()).process(_task(_input("frame", config)))
+
+    assert calls == []
 
 
 def test_batch_autocrop_per_file_failure_does_not_abort_roll(qapp, monkeypatch) -> None:

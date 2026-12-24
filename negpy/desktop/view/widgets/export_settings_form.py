@@ -1,3 +1,6 @@
+from negpy.services.export.launch_recipe import GROUP_COLOR, GROUP_DESTINATION, GROUP_FORMAT, GROUP_SIZE
+from negpy.desktop.view.styles.templates import add_choice_items, choice_label
+from negpy.kernel.system.i18n import tr
 import os
 from typing import Any, Dict, Optional
 
@@ -7,7 +10,6 @@ from PyQt6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QMessageBox,
     QSizePolicy,
@@ -16,9 +18,19 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from negpy.desktop.view.widgets.choice_button import ChoiceButton
-from negpy.desktop.view.styles.templates import field_label, header_row, hint_label, icon_button, section_subheader, tool_toggle
+from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
+from negpy.desktop.view.styles.templates import (
+    field_row,
+    header_actions,
+    hint_label,
+    icon_button,
+    labeled_action,
+    section_subheader,
+    tool_toggle,
+)
+from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, align_slider_columns
+from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.models import (
     EXPORT_COLOR_SPACES,
     JXL_TAGGABLE_SPACES,
@@ -34,7 +46,6 @@ from negpy.infrastructure.display.color_mgmt import ColorService, import_icc_pro
 from negpy.infrastructure.display.color_spaces import ColorSpaceRegistry
 from negpy.kernel.system.config import APP_CONFIG
 
-_LABEL_WIDTH = 90
 _EXPORT_SPACES = frozenset(EXPORT_COLOR_SPACES)
 
 
@@ -75,22 +86,18 @@ class ExportSettingsForm(QWidget):
         self._loading = False
         self._flat_mode = False
         self._linear_mode = False
+        self._hidden_groups: frozenset[str] = frozenset()
         # Retained while an ICC profile is selected, so switching back to a space restores
         # the last one rather than a default.
         self._export_space = ColorSpace.SRGB.value
         self._init_ui()
 
     @staticmethod
-    def _row_label(text: str) -> QLabel:
-        return field_label(text, _LABEL_WIDTH)
-
-    @classmethod
-    def _field_row(cls, text: str, field: QWidget) -> QHBoxLayout:
-        row = QHBoxLayout()
+    def _row_widget(row: QHBoxLayout) -> QWidget:
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(cls._row_label(text))
-        row.addWidget(field, 1)
-        return row
+        widget = QWidget()
+        widget.setLayout(row)
+        return widget
 
     def _init_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -111,43 +118,37 @@ class ExportSettingsForm(QWidget):
         format_box.setContentsMargins(0, 0, 0, 0)
         format_box.setSpacing(10)
 
-        format_box.addWidget(section_subheader("FORMAT"))
+        format_box.addWidget(section_subheader(tr("FORMAT")))
 
-        fmt_row = QHBoxLayout()
-        fmt_row.addWidget(self._row_label("Format"))
-        self.fmt_combo = QComboBox()
+        self.fmt_combo = StepCombo()
         for f in ExportFormat:
-            self.fmt_combo.addItem(f.value, f.value)
+            self.fmt_combo.addItem(choice_label(f.value), f.value)
+        self.fmt_combo.setToolTip(tr("The file format of the export."))
         constrain_combo(self.fmt_combo)
         self.fmt_combo.currentIndexChanged.connect(self._on_fmt_changed)
-        fmt_row.addWidget(self.fmt_combo)
-        format_box.addLayout(fmt_row)
+        format_box.addLayout(field_row(tr("Format"), self.fmt_combo))
         # The chosen format's own options ride a rail under it.
         options = QWidget()
         options_box = QVBoxLayout(options)
         options_box.setContentsMargins(0, 0, 0, 0)
 
-        self._depth_container = QWidget()
-        depth_row = QHBoxLayout(self._depth_container)
-        depth_row.setContentsMargins(0, 0, 0, 0)
-        depth_row.addWidget(self._row_label("Bit Depth"))
-        self.bit_depth_combo = QComboBox()
+        self.bit_depth_combo = StepCombo()
         for label, data in (("8-bit", 8), ("16-bit", 16)):
             self.bit_depth_combo.addItem(label, data)
-        self.bit_depth_combo.setToolTip("JPEG and WebP are 8-bit formats and ignore this")
+        self.bit_depth_combo.setToolTip(tr("JPEG and WebP are 8-bit formats and ignore this"))
         constrain_combo(self.bit_depth_combo)
         self.bit_depth_combo.currentIndexChanged.connect(self._on_changed)
-        depth_row.addWidget(self.bit_depth_combo)
+        self._depth_container = self._row_widget(field_row(tr("Bit depth"), self.bit_depth_combo))
         options_box.addWidget(self._depth_container)
 
         self._quality_container = QWidget()
         quality_box = QVBoxLayout(self._quality_container)
         quality_box.setContentsMargins(0, 0, 0, 0)
-        self.quality_spin = CompactSlider("JPEG Quality", 1, 100, 90, step=1, precision=1)
+        self.quality_spin = CompactSlider(tr("JPEG Quality"), 1, 100, 90, step=1, precision=1)
         self.quality_spin.valueChanged.connect(self._on_changed)
         quality_box.addWidget(self.quality_spin)
         self.jpeg_progressive_btn = tool_toggle(
-            "fa5s.stream", "Progressive", "Renders in passes while downloading; slightly smaller on large images", align_left=True
+            "fa5s.stream", tr("Progressive"), tr("Save a JPEG that loads in passes on a web page."), align_left=True
         )
         self.jpeg_progressive_btn.toggled.connect(self._on_changed)
         quality_box.addWidget(self.jpeg_progressive_btn)
@@ -161,29 +162,25 @@ class ExportSettingsForm(QWidget):
         root.addWidget(self._format_section)
 
     def _build_tiff(self, root: QVBoxLayout) -> None:
-        self._tiff_container = QWidget()
-        tiff_row = QHBoxLayout(self._tiff_container)
-        tiff_row.setContentsMargins(0, 0, 0, 0)
-        tiff_row.addWidget(self._row_label("Compression"))
-        self.tiff_compression_combo = QComboBox()
+        self.tiff_compression_combo = StepCombo()
         for label, data in (
-            ("Uncompressed", TiffCompression.NONE),
+            (tr("Uncompressed"), TiffCompression.NONE),
             ("LZW", TiffCompression.LZW),
             ("ZIP", TiffCompression.ZIP),
         ):
             self.tiff_compression_combo.addItem(label, data)
-        self.tiff_compression_combo.setToolTip("All three are lossless; ZIP is usually the smallest")
+        self.tiff_compression_combo.setToolTip(tr("Every choice is lossless, and ZIP usually makes the smallest file."))
         constrain_combo(self.tiff_compression_combo)
         self.tiff_compression_combo.currentIndexChanged.connect(self._on_changed)
-        tiff_row.addWidget(self.tiff_compression_combo)
+        self._tiff_container = self._row_widget(field_row(tr("Compression"), self.tiff_compression_combo))
         root.addWidget(self._tiff_container)
 
     def _build_png(self, root: QVBoxLayout) -> None:
         self._png_container = QWidget()
         png_box = QVBoxLayout(self._png_container)
         png_box.setContentsMargins(0, 0, 0, 0)
-        self.png_level_spin = CompactSlider("Compression", 0, 9, 6, step=1, precision=1)
-        self.png_level_spin.setToolTip("Lossless either way: higher = slower, smaller file")
+        self.png_level_spin = CompactSlider(tr("Compression"), 0, 9, 6, step=1, precision=1)
+        self.png_level_spin.setToolTip(tr("A higher level is slower and makes a smaller lossless file."))
         self.png_level_spin.valueChanged.connect(self._on_changed)
         png_box.addWidget(self.png_level_spin)
         root.addWidget(self._png_container)
@@ -193,18 +190,20 @@ class ExportSettingsForm(QWidget):
         jxl_box = QVBoxLayout(self._jxl_container)
         jxl_box.setContentsMargins(0, 0, 0, 0)
 
-        self.jxl_lossless_btn = tool_toggle("fa5s.gem", "Lossless", "Encode without loss; Distance applies only when off", align_left=True)
+        self.jxl_lossless_btn = tool_toggle(
+            "fa5s.gem", tr("Lossless"), tr("Encode without loss, or turn this off to set the loss with Distance."), align_left=True
+        )
         self.jxl_lossless_btn.setChecked(True)
         self.jxl_lossless_btn.toggled.connect(self._on_jxl_lossless_toggled)
         jxl_box.addWidget(self.jxl_lossless_btn)
 
-        self.jxl_distance_spin = CompactSlider("Distance", 0.0, 15.0, 1.0, step=0.1)
-        self.jxl_distance_spin.setToolTip("libjxl distance: ~1.0 ≈ visually lossless, higher = more loss")
+        self.jxl_distance_spin = CompactSlider(tr("Distance"), 0.0, 15.0, 1.0, step=0.1)
+        self.jxl_distance_spin.setToolTip(tr("Quality loss: a higher value makes a smaller file."))
         self.jxl_distance_spin.valueChanged.connect(self._on_changed)
         jxl_box.addWidget(self.jxl_distance_spin)
 
-        self.jxl_effort_spin = CompactSlider("Effort", 1, 9, 7, step=1, precision=1)
-        self.jxl_effort_spin.setToolTip("Encoder effort: higher = slower, smaller file")
+        self.jxl_effort_spin = CompactSlider(tr("Effort"), 1, 9, 7, step=1, precision=1)
+        self.jxl_effort_spin.setToolTip(tr("Encoder effort: higher = slower, smaller file"))
         self.jxl_effort_spin.valueChanged.connect(self._on_changed)
         jxl_box.addWidget(self.jxl_effort_spin)
 
@@ -219,18 +218,18 @@ class ExportSettingsForm(QWidget):
         webp_box.setContentsMargins(0, 0, 0, 0)
 
         self.webp_lossless_btn = tool_toggle(
-            "fa5s.gem", "Lossless", "Encode without loss; Quality then sets compression effort", align_left=True
+            "fa5s.gem", tr("Lossless"), tr("Encode without loss, and use Quality to set the compression effort."), align_left=True
         )
         self.webp_lossless_btn.toggled.connect(self._on_changed)
         webp_box.addWidget(self.webp_lossless_btn)
 
-        self.webp_quality_spin = CompactSlider("Quality", 1, 100, 90, step=1, precision=1)
-        self.webp_quality_spin.setToolTip("Lossy: visual quality. Lossless: compression effort.")
+        self.webp_quality_spin = CompactSlider(tr("Quality"), 1, 100, 90, step=1, precision=1)
+        self.webp_quality_spin.setToolTip(tr("The visual quality of a lossy file, or the compression effort of a lossless one."))
         self.webp_quality_spin.valueChanged.connect(self._on_changed)
         webp_box.addWidget(self.webp_quality_spin)
 
-        self.webp_method_spin = CompactSlider("Method", 0, 6, 4, step=1, precision=1)
-        self.webp_method_spin.setToolTip("Encoder effort: higher = slower, smaller file")
+        self.webp_method_spin = CompactSlider(tr("Method"), 0, 6, 4, step=1, precision=1)
+        self.webp_method_spin.setToolTip(tr("Encoder effort: higher = slower, smaller file"))
         self.webp_method_spin.valueChanged.connect(self._on_changed)
         webp_box.addWidget(self.webp_method_spin)
 
@@ -245,18 +244,15 @@ class ExportSettingsForm(QWidget):
         root.setSpacing(10)
         parent.addWidget(self._size_section)
 
-        root.addWidget(section_subheader("SIZE"))
+        root.addWidget(section_subheader(tr("SIZE")))
 
-        self.mode_btn = ChoiceButton(
-            (("", "Original"), ("", "Print"), ("", "Pixels")),
-            "Original exports at the source resolution. Print sizes the export for a print: paper "
-            "size and DPI. Pixels sizes it to a pixel count on the long edge",
+        self.mode_btn = SegmentedChoice(
+            (("", tr("Original")), ("", tr("Print")), ("", tr("Pixels"))),
+            tr("Keep the scan's size, set a print size and DPI, or set the long edge in pixels."),
         )
         self.mode_btn.currentChanged.connect(self._on_mode_toggled)
-        mode_row = QHBoxLayout()
-        mode_row.addWidget(self._row_label("Resolution"))
-        mode_row.addWidget(self.mode_btn, 1)
-        root.addLayout(mode_row)
+        self._mode_row_widget = self._row_widget(field_row(tr("Resolution"), self.mode_btn))
+        root.addWidget(self._mode_row_widget)
 
         self._print_container = QWidget()
         print_inner = QVBoxLayout(self._print_container)
@@ -266,15 +262,17 @@ class ExportSettingsForm(QWidget):
         self.size_input.setValue(30.0)
         self.size_input.setSuffix(" cm")
         self.size_input.setLocale(QLocale.c())
-        self.size_input.setToolTip("Long edge of the print")
+        self.size_input.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.size_input.setToolTip(tr("Long edge of the print"))
         self.size_input.valueChanged.connect(self._on_changed)
-        print_inner.addLayout(self._field_row("Size", self.size_input))
+        print_inner.addLayout(field_row(tr("Size"), self.size_input))
         self.dpi_input = QSpinBox()
         self.dpi_input.setRange(72, 4800)
         self.dpi_input.setValue(300)
-        self.dpi_input.setToolTip("Print resolution in dots per inch")
+        self.dpi_input.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.dpi_input.setToolTip(tr("Print resolution in dots per inch"))
         self.dpi_input.valueChanged.connect(self._on_changed)
-        print_inner.addLayout(self._field_row("DPI", self.dpi_input))
+        print_inner.addLayout(field_row(tr("DPI"), self.dpi_input))
 
         # TARGET_PX mode: long edge in pixels
         self._target_px_container = QWidget()
@@ -284,23 +282,31 @@ class ExportSettingsForm(QWidget):
         self.target_px_input.setRange(256, 32768)
         self.target_px_input.setValue(2000)
         self.target_px_input.setSuffix(" px")
-        self.target_px_input.setToolTip("Long edge of the exported image")
+        self.target_px_input.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.target_px_input.setToolTip(tr("Long edge of the exported image"))
         self.target_px_input.valueChanged.connect(self._on_changed)
-        target_px_inner.addLayout(self._field_row("Long edge", self.target_px_input))
-        self._size_rail = SliderGroup(self._print_container, self._target_px_container)
+        target_px_inner.addLayout(field_row(tr("Long edge"), self.target_px_input))
+        options = QWidget()
+        options_box = QVBoxLayout(options)
+        options_box.setContentsMargins(0, 0, 0, 0)
+        for row in (self._print_container, self._target_px_container):
+            options_box.addWidget(row)
+        self._size_rail = SliderGroup(options)
         root.addWidget(self._size_rail)
 
-        self._ratio_row_widget = QWidget()
-        ratio_row = QHBoxLayout(self._ratio_row_widget)
-        ratio_row.setContentsMargins(0, 0, 0, 0)
-        ratio_row.addWidget(self._row_label("Paper ratio"))
-        self.ratio_combo = QComboBox()
-        ratios = [AspectRatio.ORIGINAL] + [r.value for r in AspectRatio if r != AspectRatio.ORIGINAL]
-        self.ratio_combo.addItems(ratios)
+        self.ratio_combo = StepCombo()
+        ratios = [AspectRatio.ORIGINAL] + [r.value for r in AspectRatio if r not in (AspectRatio.ORIGINAL, AspectRatio.FREE)]
+        add_choice_items(self.ratio_combo, ratios)
+        self.ratio_combo.setToolTip(tr("The shape of the final print, or Original to keep the frame's shape."))
         constrain_combo(self.ratio_combo)
         self.ratio_combo.currentTextChanged.connect(self._on_changed)
-        ratio_row.addWidget(self.ratio_combo)
+        self._ratio_row_widget = self._row_widget(field_row(tr("Paper ratio"), self.ratio_combo))
         root.addWidget(self._ratio_row_widget)
+        self._size_box = root
+
+    def add_size_row(self, widget: QWidget) -> None:
+        """A row above Paper ratio, for a control the presets dialog has no use for."""
+        self._size_box.insertLayout(self._size_box.indexOf(self._ratio_row_widget), field_row("", widget))
 
     # --- COLOR ---------------------------------------------------------------
 
@@ -311,40 +317,31 @@ class ExportSettingsForm(QWidget):
         root.setSpacing(10)
         parent.addWidget(self._color_section)
 
-        self.icc_import_btn = icon_button("fa5s.folder-open", f"Import an ICC profile into {APP_CONFIG.user_icc_dir}")
-        self.icc_import_btn.clicked.connect(self._import_icc)
-        root.addLayout(header_row(section_subheader("COLOR MANAGEMENT"), self.icc_import_btn))
-
-        input_row = QHBoxLayout()
-        input_row.addWidget(self._row_label("Input ICC"))
-        self.input_combo = QComboBox()
-        constrain_combo(self.input_combo)
-        self.input_combo.setToolTip(
-            "Treat the source as this profile, for a scan whose profile is known but untagged. "
-            "Processing itself is scene-linear on Adobe RGB primaries."
+        self.icc_import_btn = labeled_action(
+            "fa5s.folder-open", tr("Import"), tr("Import an ICC profile into {user_icc_dir}", user_icc_dir=APP_CONFIG.user_icc_dir)
         )
+        self.icc_import_btn.clicked.connect(self._import_icc)
+        root.addLayout(header_actions(section_subheader(tr("COLOR MANAGEMENT")), self.icc_import_btn))
+
+        self.input_combo = StepCombo()
+        constrain_combo(self.input_combo)
+        self.input_combo.setToolTip(tr("Use this color profile for a scan that has none."))
         self.input_combo.currentIndexChanged.connect(self._on_changed)
-        input_row.addWidget(self.input_combo)
-        root.addLayout(input_row)
+        root.addLayout(field_row(tr("Input ICC"), self.input_combo))
 
         # One destination, one control: a custom ICC overrides a color space everywhere
         # downstream (encode_export, effective_output_icc), so offering both as separate
         # rows shows a live-looking selector that the other one silently voids.
-        profile_row = QHBoxLayout()
-        profile_row.addWidget(self._row_label("Export profile"))
-        self.export_profile_combo = QComboBox()
+        self.export_profile_combo = StepCombo()
         constrain_combo(self.export_profile_combo)
-        self.export_profile_combo.setToolTip(
-            "Color space the exported file is converted to and tagged with. Pick an imported "
-            "ICC profile to target a printer or paper instead."
-        )
+        self.export_profile_combo.setToolTip(tr("The color space of the exported file, or an imported profile for a printer or paper."))
         self.export_profile_combo.currentIndexChanged.connect(self._on_export_profile_changed)
-        profile_row.addWidget(self.export_profile_combo)
-        root.addLayout(profile_row)
+        self._export_profile_row = self._row_widget(field_row(tr("Export profile"), self.export_profile_combo))
+        root.addWidget(self._export_profile_row)
 
         self._color_extra = QVBoxLayout()
         self._color_extra.setContentsMargins(0, 0, 0, 0)
-        self._color_extra.setSpacing(6)
+        self._color_extra.setSpacing(THEME.space_md)
         root.addLayout(self._color_extra)
 
         self._reload_icc_profiles()
@@ -374,10 +371,10 @@ class ExportSettingsForm(QWidget):
         self.export_profile_combo.blockSignals(True)
         try:
             self.input_combo.clear()
-            self.input_combo.addItem("None", None)
+            self.input_combo.addItem(tr("None"), None)
             self.export_profile_combo.clear()
             for cs in EXPORT_COLOR_SPACES:
-                self.export_profile_combo.addItem(cs, cs)
+                self.export_profile_combo.addItem(choice_label(cs), cs)
             if custom:
                 self.export_profile_combo.insertSeparator(self.export_profile_combo.count())
             for path in custom:
@@ -395,7 +392,7 @@ class ExportSettingsForm(QWidget):
         'NegPy ignored my profile'. Item lookups go by payload, not text."""
         idx = self.export_profile_combo.findData(ColorSpace.SAME_AS_SOURCE.value)
         if idx >= 0:
-            label = ColorSpace.SAME_AS_SOURCE.value
+            label = choice_label(ColorSpace.SAME_AS_SOURCE.value)
             self.export_profile_combo.setItemText(idx, f"{label} ({color_space})" if color_space else label)
 
     def _on_export_profile_changed(self) -> None:
@@ -406,7 +403,7 @@ class ExportSettingsForm(QWidget):
         self._on_changed()
 
     def _import_icc(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Import ICC profile", "", "ICC profiles (*.icc *.icm)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("Import ICC Profile"), "", tr("ICC profiles (*.icc *.icm)"))
         if not path:
             return
         # ColorSpaceRegistry prefers a user file named after a space, so such an import
@@ -415,85 +412,73 @@ class ExportSettingsForm(QWidget):
         if stem in _EXPORT_SPACES:
             confirm = QMessageBox.question(
                 self,
-                "Replace Built-in Space",
-                f"A profile named '{stem}' replaces NegPy's own {stem} profile everywhere, "
-                "instead of appearing as a separate choice. Import anyway?",
+                tr("Replace Built-in Space"),
+                tr(
+                    "A profile named '{stem}' replaces NegPy's own {value} profile everywhere, instead of appearing as a separate choice. Import anyway?",
+                    stem=stem,
+                    value=stem,
+                ),
             )
             if confirm != QMessageBox.StandardButton.Yes:
                 return
         try:
             stored = import_icc_profile(path, APP_CONFIG.user_icc_dir)
         except (ValueError, OSError) as e:
-            QMessageBox.warning(self, "Import Failed", str(e))
+            QMessageBox.warning(self, tr("Import ICC Profile"), str(e))
             return
         self._reload_icc_profiles(select=stored)
         self._on_export_profile_changed()
 
     # --- DESTINATION ---------------------------------------------------------
 
-    def _build_destination(self, root: QVBoxLayout) -> None:
-        root.addWidget(section_subheader("DESTINATION"))
+    def _build_destination(self, parent: QVBoxLayout) -> None:
+        self._destination_section = QWidget()
+        root = QVBoxLayout(self._destination_section)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+        parent.addWidget(self._destination_section)
+        root.addWidget(section_subheader(tr("DESTINATION")))
 
-        mode_row = QHBoxLayout()
-        mode_row.addWidget(self._row_label("Folder"))
-        self.output_mode_combo = QComboBox()
-        self.output_mode_combo.addItem("Subfolder of source", ExportPresetOutputMode.SUBFOLDER_OF_SOURCE)
-        self.output_mode_combo.addItem("Same as source", ExportPresetOutputMode.SAME_AS_SOURCE)
-        self.output_mode_combo.addItem("Absolute path", ExportPresetOutputMode.ABSOLUTE)
+        self.output_mode_combo = StepCombo()
+        self.output_mode_combo.addItem(tr("Subfolder of source"), ExportPresetOutputMode.SUBFOLDER_OF_SOURCE)
+        self.output_mode_combo.addItem(tr("Same as source"), ExportPresetOutputMode.SAME_AS_SOURCE)
+        self.output_mode_combo.addItem(tr("Absolute path"), ExportPresetOutputMode.ABSOLUTE)
+        self.output_mode_combo.setToolTip(tr("Where the exported files go."))
         constrain_combo(self.output_mode_combo)
         self.output_mode_combo.currentIndexChanged.connect(self._on_output_mode_changed)
-        mode_row.addWidget(self.output_mode_combo)
-        root.addLayout(mode_row)
+        root.addLayout(field_row(tr("Folder"), self.output_mode_combo))
 
-        self._subfolder_container = QWidget()
-        sf_inner = QHBoxLayout(self._subfolder_container)
-        sf_inner.setContentsMargins(0, 0, 0, 0)
-        sf_inner.addWidget(self._row_label("Subfolder"))
         self.subfolder_edit = QLineEdit()
-        self.subfolder_edit.setPlaceholderText("e.g. TIFF")
+        self.subfolder_edit.setPlaceholderText(tr("e.g. TIFF"))
+        self.subfolder_edit.setToolTip(tr("The name of the folder beside each source file."))
         self.subfolder_edit.textChanged.connect(self._on_changed)
-        sf_inner.addWidget(self.subfolder_edit)
+        self._subfolder_container = self._row_widget(field_row(tr("Subfolder"), self.subfolder_edit))
         root.addWidget(self._subfolder_container)
 
-        self._abspath_container = QWidget()
-        ap_inner = QHBoxLayout(self._abspath_container)
-        ap_inner.setContentsMargins(0, 0, 0, 0)
-        ap_inner.addWidget(self._row_label("Path"))
         self.abspath_edit = QLineEdit()
-        self.abspath_edit.setToolTip("Export folder")
+        self.abspath_edit.setToolTip(tr("Export folder"))
         self.abspath_edit.textChanged.connect(self._on_changed)
-        self.abspath_browse_btn = icon_button("fa5s.folder-open", "Choose export folder")
+        self.abspath_browse_btn = icon_button("fa5s.folder-open", tr("Choose export folder"))
         self.abspath_browse_btn.clicked.connect(self._browse_output_path)
-        ap_inner.addWidget(self.abspath_edit)
-        ap_inner.addWidget(self.abspath_browse_btn)
+        self._abspath_container = self._row_widget(field_row(tr("Path"), self.abspath_edit, self.abspath_browse_btn))
         root.addWidget(self._abspath_container)
 
-        filename_row = QHBoxLayout()
-        filename_row.addWidget(self._row_label("Filename"))
         self.filename_edit = QLineEdit()
-        self.filename_edit.setPlaceholderText("Filename Pattern…")
+        self.filename_edit.setPlaceholderText(tr("Filename Pattern…"))
         self.filename_edit.setToolTip(
-            "Jinja2 template. Variables:\n"
-            "{{ original_name }}, {{ colorspace }}, {{ format }},\n"
-            "{{ paper_ratio }}, {{ size }}, {{ dpi }}, {{ target_px }},\n"
-            "{{ border }}, {{ date }},\n"
-            "{{ roll }}, {{ frame }}, {{ frame|pad(3) }}, {{ frame_padded }},\n"
-            "{{ camera }}, {{ lens }}, {{ film }}, {{ film_iso }}, {{ film_format }},\n"
-            "{{ developer }}, {{ push_pull }}, {{ scanning }}, {{ exposure }}\n"
-            "(see docs/TEMPLATING.md for the full list)"
+            tr("File name pattern, such as {{ original_name }}_{{ frame_padded }}, with fields like {{ roll }}, {{ film }} and {{ date }}.")
         )
         self.filename_edit.textChanged.connect(self._on_changed)
-        filename_row.addWidget(self.filename_edit)
-        root.addLayout(filename_row)
+        root.addLayout(field_row(tr("Filename"), self.filename_edit))
 
         self.overwrite_btn = tool_toggle(
             "fa5s.copy",
-            "Overwrite Existing Files",
-            "On: replace existing files without asking. Off: ask first (Overwrite / Rename / Cancel).",
+            tr("Overwrite Existing Files"),
+            tr("Replace an existing file without asking, instead of asking first."),
             align_left=True,
         )
         self.overwrite_btn.toggled.connect(self._on_changed)
-        root.addWidget(self.overwrite_btn)
+        root.addLayout(field_row("", self.overwrite_btn))
 
     # --- Change handling -----------------------------------------------------
 
@@ -554,8 +539,10 @@ class ExportSettingsForm(QWidget):
         blocked = self.is_export_blocked()
         if blocked:
             self.jxl_cs_warning.setText(
-                f"JPEG XL can't tag {self.export_profile_combo.currentText()} — "
-                "choose sRGB, P3 D65, Rec 2020, or Grayscale, or a different format."
+                tr(
+                    "JPEG XL cannot use {value}. Choose sRGB, P3 D65, Rec 2020 or Grayscale, or another format.",
+                    value=self.export_profile_combo.currentText(),
+                )
             )
         self.jxl_cs_warning.setVisible(blocked)
 
@@ -570,7 +557,7 @@ class ExportSettingsForm(QWidget):
         self._on_changed()
 
     def _browse_output_path(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Select Export Directory", self.abspath_edit.text())
+        path = QFileDialog.getExistingDirectory(self, tr("Choose Export Folder"), self.abspath_edit.text())
         if path:
             self.abspath_edit.setText(path)
 
@@ -592,16 +579,27 @@ class ExportSettingsForm(QWidget):
     def _update_mode_visibility(self, mode_value: str) -> None:
         self._print_container.setVisible(mode_value == ExportResolutionMode.PRINT.value)
         self._target_px_container.setVisible(mode_value == ExportResolutionMode.TARGET_PX.value)
-        self._size_rail.setVisible(mode_value != ExportResolutionMode.ORIGINAL.value)
+        self._size_rail.setVisible(mode_value != ExportResolutionMode.ORIGINAL.value and GROUP_SIZE not in self._hidden_groups)
 
     def _update_ratio_visibility(self, mode_value: str | None = None) -> None:
         """Paper ratio applies to print-style sizing; flat + Original hides it."""
         if mode_value is None:
             mode_value = self._current_mode_value()
-        if self._flat_mode and mode_value == ExportResolutionMode.ORIGINAL.value:
+        if GROUP_SIZE in self._hidden_groups or (self._flat_mode and mode_value == ExportResolutionMode.ORIGINAL.value):
             self._ratio_row_widget.setVisible(False)
         else:
             self._ratio_row_widget.setVisible(True)
+
+    def set_hidden_groups(self, groups: frozenset[str]) -> None:
+        """Hide the rows a command-line recipe sets: ``format``, ``size``, ``color`` and ``destination``.
+        Size keeps its header and Preview Export Size, which follows the recipe's size."""
+        self._hidden_groups = frozenset(groups)
+        self._format_section.setVisible(not self._linear_mode and GROUP_FORMAT not in self._hidden_groups)
+        self._mode_row_widget.setVisible(GROUP_SIZE not in self._hidden_groups)
+        self._update_mode_visibility(self._current_mode_value())
+        self._update_ratio_visibility()
+        self._export_profile_row.setVisible(GROUP_COLOR not in self._hidden_groups)
+        self._destination_section.setVisible(GROUP_DESTINATION not in self._hidden_groups)
 
     def set_flat_mode(self, enabled: bool) -> None:
         """Toggle flat-master export UI: constrain FORMAT to TIFF/JXL (a flat master
@@ -613,7 +611,7 @@ class ExportSettingsForm(QWidget):
             return
         self._flat_mode = enabled
 
-        self._format_section.setVisible(not self._linear_mode)
+        self._format_section.setVisible(not self._linear_mode and GROUP_FORMAT not in self._hidden_groups)
         current = self.fmt_combo.currentData()
         self.fmt_combo.blockSignals(True)
         self.fmt_combo.clear()
@@ -621,13 +619,13 @@ class ExportSettingsForm(QWidget):
             # "(lossless)" on the JXL entry: a flat master is always lossless, since
             # flat_export_config() forces jxl_lossless=True, so the label should never leave that in
             # doubt the way the general "JXL" entry does.
-            flat_items = [(ExportFormat.TIFF.value, ExportFormat.TIFF.value), ("JXL (lossless)", ExportFormat.JXL.value)]
+            flat_items = [(ExportFormat.TIFF.value, ExportFormat.TIFF.value), (tr("JXL (lossless)"), ExportFormat.JXL.value)]
             for label, data in flat_items:
                 self.fmt_combo.addItem(label, data)
             target = current if current in (ExportFormat.TIFF.value, ExportFormat.JXL.value) else ExportFormat.TIFF.value
         else:
             for f in ExportFormat:
-                self.fmt_combo.addItem(f.value, f.value)
+                self.fmt_combo.addItem(choice_label(f.value), f.value)
             all_formats = [f.value for f in ExportFormat]
             target = current if current in all_formats else ExportFormat.JPEG.value
         idx = self.fmt_combo.findData(target)
@@ -647,7 +645,7 @@ class ExportSettingsForm(QWidget):
         if enabled == self._linear_mode:
             return
         self._linear_mode = enabled
-        self._format_section.setVisible(not enabled)
+        self._format_section.setVisible(not enabled and GROUP_FORMAT not in self._hidden_groups)
         self._size_section.setVisible(not enabled)
         self._color_section.setVisible(not enabled)
         if not enabled:
@@ -713,7 +711,7 @@ class ExportSettingsForm(QWidget):
             self.size_input.setValue(v["export_print_size"])
             self.dpi_input.setValue(v["export_dpi"])
             self.target_px_input.setValue(v["export_target_long_edge_px"])
-            self.ratio_combo.setCurrentText(v["paper_aspect_ratio"])
+            _select_data(self.ratio_combo, str(v["paper_aspect_ratio"]))
 
             self._export_space = v["export_color_space"]
             _select_data(self.input_combo, v.get("icc_input_path"))
@@ -755,7 +753,7 @@ class ExportSettingsForm(QWidget):
             "webp_lossless": self.webp_lossless_btn.isChecked(),
             "webp_method": int(self.webp_method_spin.value()),
             "export_resolution_mode": self._current_mode_value(),
-            "paper_aspect_ratio": self.ratio_combo.currentText(),
+            "paper_aspect_ratio": self.ratio_combo.currentData(),
             "export_print_size": self.size_input.value(),
             "export_dpi": self.dpi_input.value(),
             "export_target_long_edge_px": self.target_px_input.value(),

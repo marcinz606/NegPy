@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import QApplication
 
 from negpy.desktop.view.sidebar.demosaic import DemosaicSidebar
 from negpy.domain.models import WorkspaceConfig
-from negpy.features.process.models import DemosaicMode
+from negpy.features.process.models import DemosaicMode, ProcessMode
 
 if not QApplication.instance():
     _app = QApplication(sys.argv)
@@ -36,6 +36,7 @@ def _sidebar(preview, export):
         state=SimpleNamespace(config=config, active_roll_id=None, preview_cam_xyz=None, current_file_hash=None),
         session=SimpleNamespace(repo=repo, update_config=lambda *a, **k: None),
         apply_config=lambda cfg, **k: applied.append(cfg),
+        metrics_available=SimpleNamespace(connect=lambda *a: None),
     )
     controller.set_roll_default = lambda card_key, persist=True, readback_metrics=True, **changes: controller.apply_config(
         replace(controller.state.config, process=replace(controller.state.config.process, **changes)),
@@ -58,6 +59,14 @@ def test_plain_str_from_a_loaded_edit_selects() -> None:
     assert sidebar.export_combo.currentText() == "AHD"
 
 
+def test_negpy_is_offered_and_picked_for_both() -> None:
+    sidebar, applied = _sidebar("NegPy", DemosaicMode.AUTO)
+    sidebar.sync_ui()
+    assert sidebar.preview_combo.currentText() == "NegPy"
+    sidebar.export_combo.setCurrentText("NegPy")
+    assert applied[-1].process.demosaic_export is DemosaicMode.NEGPY
+
+
 def test_an_unbuilt_algorithm_reads_back_as_auto() -> None:
     # AMAZE is a GPL pack absent from a permissive libraw build, so it has no combo row.
     sidebar, _ = _sidebar("AMAZE", DemosaicMode.AUTO)
@@ -70,3 +79,18 @@ def test_picking_an_algorithm_writes_the_enum() -> None:
     sidebar.export_combo.setCurrentText("DHT")
     assert applied and applied[-1].process.demosaic_export == DemosaicMode.DHT
     assert applied[-1].process.demosaic_preview == DemosaicMode.AUTO
+
+
+def test_clip_hint_shows_for_a_clipped_slide_with_recovery_off(monkeypatch) -> None:
+    sidebar, _ = _sidebar("Auto", "Auto")
+    monkeypatch.setattr("negpy.desktop.view.sidebar.demosaic.camera_raw_preview", lambda _state: True)
+    sidebar.state.current_file_hash = "h"
+    sidebar.state.config = replace(
+        sidebar.state.config, process=replace(sidebar.state.config.process, process_mode=ProcessMode.E6, highlight_reconstruction=0)
+    )
+    sidebar.sync_ui()
+    sidebar._on_metrics({"scan_clip_fractions": (0.0, 0.05, 0.0)})
+    assert not sidebar.highlight_clip_hint.isHidden()
+    sidebar.state.config = replace(sidebar.state.config, process=replace(sidebar.state.config.process, highlight_reconstruction=2))
+    sidebar.sync_ui()
+    assert sidebar.highlight_clip_hint.isHidden()

@@ -1,8 +1,8 @@
 import os
 from collections.abc import Callable
-from typing import Any, ContextManager, Optional, Tuple
+from typing import Any, ContextManager, NamedTuple, Optional, Tuple
 
-import cv2
+import negpy_core
 import numpy as np
 import rawpy
 import tifffile
@@ -15,8 +15,10 @@ from negpy.infrastructure.loaders.helpers import (
     dng_quick_preview,
     embedded_preview,
     fit_bounded_preview,
+    is_scanned_dng,
     read_orientation,
 )
+from negpy.infrastructure.loaders.arq import ArqRaw, is_arq
 from negpy.infrastructure.loaders.ir_planes import find_ir_plane
 from negpy.infrastructure.loaders.lens_metadata import bind_decode, read_lens_metadata
 from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
@@ -28,18 +30,22 @@ logger = get_logger(__name__)
 _LINEAR_RAW = 34892
 _JPEG_XL_COMPRESSIONS = {50002, 52546}
 _PREVIEW_SEGMENT_MAX_BYTES = 64 * 1024 * 1024
+_PREVIEW_BAND_BYTES = 8 * 1024 * 1024
 _EMBEDDED_PREVIEW_MAX_BYTES = 64 * 1024 * 1024
 _NORMALIZED_SEGMENT_WORKING_MULTIPLIER = 16
 _CONVERTED_SEGMENT_WORKING_MULTIPLIER = 6
 
 
 def _find_linearraw_page(tif: "tifffile.TiffFile", samples: int) -> Optional[Any]:
-    """Return the page carrying `samples`-sample LinearRaw data: page 0 itself (NegPy's own
-    single-IFD DNGs) or one of its SubIFDs (VueScan/SilverFast-style thumbnail + SubIFD DNGs)."""
+    """Return the main-image page carrying `samples`-sample LinearRaw data: page 0 itself
+    (single-IFD DNGs) or one of its SubIFDs (VueScan/SilverFast-style thumbnail + SubIFD DNGs).
+
+    Only NewSubfileType 0 qualifies. Adobe DNG Converter stores reduced LinearRaw previews
+    beside a CFA main image; they are tone-mapped, not sensor-linear."""
     page0 = tif.pages[0]
     for page in (page0, *(page0.pages or [])):
         tags = getattr(page, "tags", None)
-        if tags is None:
+        if tags is None or int(getattr(page, "subfiletype", 0)) != 0:
             continue
         spp_tag = tags.get("SamplesPerPixel")
         photo_tag = tags.get("PhotometricInterpretation")
@@ -106,15 +112,18 @@ def _stream_linearraw_preview(
     dtype_max = float(np.iinfo(page.dtype).max)
     linearization_tag = tag("LinearizationTable") if normalize_tags else None
     linearization = np.asarray(linearization_tag.value, dtype=np.float32) if linearization_tag is not None else None
-    black = _broadcast3(_tag_floats(tag("BlackLevel")), 0.0).astype(np.float32).reshape(1, 1, 3)
-    white = _broadcast3(_tag_floats(tag("WhiteLevel")), dtype_max).astype(np.float32).reshape(1, 1, 3)
+    black = _broadcast3(_tag_floats(tag("BlackLevel")), 0.0).astype(np.float32)
+    white = _broadcast3(_tag_floats(tag("WhiteLevel")), dtype_max).astype(np.float32)
+    denominator = np.maximum(white - black, 1e-6).tolist()
+    black = black.tolist()
     ir_kernel = None
     if min_preserve_ir and samples == 4 and scale < 1.0:
         size = max(1, int(round(1.0 / scale)) | 1)
         if size > 1:
-            ir_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+            ir_kernel = negpy_core.ellipse_kernel((size, size))
 
-    for decoded, position, _shape in page.segments(maxworkers=1):
+    segments = _linearraw_bands(page) if _linearraw_page_is_banded(page) else page.segments(maxworkers=1)
+    for decoded, position, _shape in segments:
         if should_cancel is not None and should_cancel():
             raise InterruptedError("preview load cancelled")
         if decoded is None:
@@ -127,17 +136,11 @@ def _stream_linearraw_preview(
         valid_width = min(tile.shape[1], width - x)
         if valid_height <= 0 or valid_width <= 0:
             continue
-        source = tile[:valid_height, :valid_width, :samples]
+        source = np.ascontiguousarray(tile[:valid_height, :valid_width, :samples])
         if normalize_tags:
-            source_rgb = source[:, :, :3]
-            if linearization is not None:
-                indices = np.clip(source_rgb, 0, linearization.size - 1).astype(np.int32)
-                data = linearization[indices]
-            else:
-                data = source_rgb.astype(np.float32)
-            data = np.clip((data - black) / np.maximum(white - black, 1e-6), 0.0, 1.0)
+            data = negpy_core.tile_levels(source, black, denominator, lut=linearization)
         else:
-            data = source.astype(np.float32) / dtype_max
+            data = negpy_core.normalized(source, dtype_max)
 
         left = int(round(x * out_width / width))
         top = int(round(y * out_height / height))
@@ -147,14 +150,14 @@ def _stream_linearraw_preview(
             continue
         target = (right - left, bottom - top)
         if min_preserve_ir and samples == 4:
-            output[top:bottom, left:right, :3] = cv2.resize(data[:, :, :3], target, interpolation=cv2.INTER_AREA)
-            ir = data[:, :, 3]
+            output[top:bottom, left:right, :3] = negpy_core.resize_area(np.ascontiguousarray(data[:, :, :3], dtype=np.float32), target)
+            ir = np.ascontiguousarray(data[:, :, 3], dtype=np.float32)
             if ir_kernel is not None:
                 # A boundary defect needs its inward footprint without decoding adjacent segments.
-                ir = cv2.erode(ir, ir_kernel, borderType=cv2.BORDER_REPLICATE)
-            output[top:bottom, left:right, 3] = cv2.resize(ir, target, interpolation=cv2.INTER_AREA)
+                ir = negpy_core.morphology_ex(ir, negpy_core.MORPH_ERODE, ir_kernel, border_type=negpy_core.BORDER_REPLICATE)
+            output[top:bottom, left:right, 3] = negpy_core.resize_area(ir, target)
         else:
-            output[top:bottom, left:right] = cv2.resize(data, target, interpolation=cv2.INTER_AREA)
+            output[top:bottom, left:right] = negpy_core.resize_area(np.ascontiguousarray(data, dtype=np.float32), target)
 
     full_dims = (height, width)
     if normalize_tags:
@@ -177,7 +180,41 @@ def _stream_linearraw_preview(
 
 def _linearraw_page_is_streamable(page: Any) -> bool:
     segment_bytes = _linearraw_segment_bytes(page)
-    return segment_bytes is not None and segment_bytes <= _PREVIEW_SEGMENT_MAX_BYTES
+    return segment_bytes is not None and (segment_bytes <= _PREVIEW_SEGMENT_MAX_BYTES or _linearraw_page_is_banded(page))
+
+
+def _linearraw_page_is_banded(page: Any) -> bool:
+    """An uncompressed chunky page with an oversized strip is one run of rows in the file, so it reads in bands."""
+    segment_bytes = _linearraw_segment_bytes(page)
+    if segment_bytes is None or segment_bytes <= _PREVIEW_SEGMENT_MAX_BYTES:
+        return False
+    if page.is_tiled or int(page.compression) != 1 or int(getattr(page, "planarconfig", 1)) != 1:
+        return False
+    if int(page.bitspersample) != np.dtype(page.dtype).itemsize * 8 or int(page.predictor) != 1 or int(page.fillorder) != 1:
+        return False
+    offsets, counts = page.dataoffsets, page.databytecounts
+    height, width, samples = (int(value) for value in page.shape)
+    if sum(int(count) for count in counts) != height * width * samples * np.dtype(page.dtype).itemsize:
+        return False
+    return all(int(offsets[i]) + int(counts[i]) == int(offsets[i + 1]) for i in range(len(offsets) - 1))
+
+
+def _linearraw_bands(page: Any) -> Any:
+    """Yield `(rows, position, shape)` like `TiffPage.segments()`, reading bands straight from the file."""
+    height, width, samples = (int(value) for value in page.shape)
+    dtype = np.dtype(page.dtype).newbyteorder(page.parent.byteorder)
+    row_bytes = width * samples * dtype.itemsize
+    band_rows = max(1, _PREVIEW_BAND_BYTES // row_bytes)
+    handle = page.parent.filehandle
+    offset = int(page.dataoffsets[0])
+    for y in range(0, height, band_rows):
+        rows = min(band_rows, height - y)
+        handle.seek(offset + y * row_bytes)
+        data = handle.read(rows * row_bytes)
+        if len(data) != rows * row_bytes:
+            raise ValueError("LinearRaw DNG is shorter than its header says")
+        band = np.frombuffer(data, dtype=dtype).reshape(rows, width, samples).astype(page.dtype)
+        yield band, (0, 0, y, 0, 0), band.shape
 
 
 def _linearraw_segment_bytes(page: Any) -> Optional[int]:
@@ -199,8 +236,12 @@ def _streaming_linearraw_memory_estimate(
 ) -> Optional[PreviewMemoryEstimate]:
     """Estimate peak memory for the segmented LinearRaw preview path."""
     segment_bytes = _linearraw_segment_bytes(page)
-    if segment_bytes is None or segment_bytes > _PREVIEW_SEGMENT_MAX_BYTES:
+    if segment_bytes is None:
         return None
+    if segment_bytes > _PREVIEW_SEGMENT_MAX_BYTES:
+        if not _linearraw_page_is_banded(page):
+            return None
+        segment_bytes = _PREVIEW_BAND_BYTES
 
     height, width, samples = (int(value) for value in page.shape)
     scale = min(1.0, max(1, int(max_edge)) / max(height, width))
@@ -223,11 +264,51 @@ def _streaming_linearraw_memory_estimate(
     )
 
 
+_D65_ILLUMINANT = 21
+
+
+class AsShotColor(NamedTuple):
+    """A LinearRaw DNG's as-shot color, the data a libraw decode carries: (R, G, B) white balance
+    gains and the XYZ->camera matrix. Either is None when the file carries none."""
+
+    wb_gains: Optional[Tuple[float, float, float]]
+    cam_xyz: Optional[list]
+
+
+def _as_shot_color(page0: Any) -> AsShotColor:
+    """Read from IFD0 while the file is open. The matrix is the D65 ColorMatrix, the one libraw's own
+    table holds, else ColorMatrix2, else ColorMatrix1. A file with no AsShotNeutral gets no matrix,
+    because the matrix assumes the balanced signal that the as-shot fold rebuilds."""
+    neutral = _tag_floats(page0.tags.get("AsShotNeutral"))
+    if len(neutral) < 3 or not all(n > 0 for n in neutral[:3]):
+        return AsShotColor(None, None)
+    red, green, blue = neutral[:3]
+    gains = (green / red, 1.0, green / blue)
+    pairs = [(_tag_floats(page0.tags.get(f"ColorMatrix{i}")), _tag_floats(page0.tags.get(f"CalibrationIlluminant{i}"))) for i in (1, 2)]
+    valid = [(m, illuminant) for m, illuminant in pairs if len(m) == 9 and all(np.isfinite(m))]
+    if not valid:
+        return AsShotColor(gains, None)
+    m = next((m for m, illuminant in valid if illuminant[:1] == (_D65_ILLUMINANT,)), valid[-1][0])
+    return AsShotColor(gains, [list(m[0:3]), list(m[3:6]), list(m[6:9])])
+
+
+def _linear_dng_wrapper(
+    file_path: str, rgb: np.ndarray, color: AsShotColor, full_output_hw: Optional[Tuple[int, int]] = None
+) -> NonStandardFileWrapper:
+    """A 3-sample LinearRaw DNG decoded without libraw, with the color data a libraw decode carries.
+    A scanner DNG (`is_scanned_dng`) gets no matrix, as libraw gives a scanner none, and
+    camera_wb_multipliers gives it no white balance."""
+    wrapper = NonStandardFileWrapper(rgb, full_output_hw=full_output_hw, wb_gains=color.wb_gains)
+    if not is_scanned_dng(file_path):
+        wrapper.rgb_xyz_matrix = color.cam_xyz
+    return wrapper
+
+
 def _peek_linear_dng_rgb_preview(
     file_path: str,
     max_edge: int,
     should_cancel: Optional[Callable[[], bool]] = None,
-) -> tuple[bool, Optional[Tuple[np.ndarray, Optional[Tuple[float, float, float]], Tuple[int, int]]]]:
+) -> tuple[bool, Optional[Tuple[np.ndarray, AsShotColor, Tuple[int, int]]]]:
     """Read a JPEG XL LinearRaw DNG directly into a bounded RGB preview."""
     if not _is_dng(file_path):
         return False, None
@@ -246,7 +327,7 @@ def _peek_linear_dng_rgb_preview(
                 normalize_tags=True,
                 should_cancel=should_cancel,
             )
-            neutral = _tag_floats(page0.tags.get("AsShotNeutral"))
+            color = _as_shot_color(page0)
     except InterruptedError:
         raise
     except Exception as e:
@@ -255,11 +336,7 @@ def _peek_linear_dng_rgb_preview(
     if streamed is None:
         return True, None
     rgb, full_dims = streamed
-    wb_gains: Optional[Tuple[float, float, float]] = None
-    if len(neutral) >= 3 and all(n > 0 for n in neutral[:3]):
-        red, green, blue = neutral[:3]
-        wb_gains = (green / red, 1.0, green / blue)
-    return True, (rgb, wb_gains, full_dims)
+    return True, (rgb, color, full_dims)
 
 
 def _peek_linearraw_4ch_preview(
@@ -297,16 +374,13 @@ def _peek_linearraw_4ch_preview(
     return True, (np.ascontiguousarray(full[:, :, :3]), np.ascontiguousarray(full[:, :, 3]), full_dims)
 
 
-def _peek_linear_dng_rgb(file_path: str) -> Optional[Tuple[np.ndarray, Optional[Tuple[float, float, float]]]]:
+def _peek_linear_dng_rgb(file_path: str) -> Optional[Tuple[np.ndarray, AsShotColor]]:
     """Decode a 3-sample LinearRaw DNG that libraw can't read (DNG 1.7 JPEG-XL from DxO
     PhotoLab/PureRAW and Lightroom Enhance, and similar) directly via tifffile/imagecodecs,
     replaying the linearization/black-white steps libraw's postprocess() would otherwise
-    apply. Returns (rgb, wb_gains) as float32 [0,1] sensor-native RGB plus the as-shot white
-    balance gains (R, G, B; None if AsShotNeutral is absent) — gains are not applied here,
-    since NonStandardFileWrapper.postprocess() decides based on use_camera_wb, same as a
-    real rawpy object would. No camera-to-XYZ color matrix: NegPy keeps every RAW source in
-    sensor-native RGB (see _decode_sensor_rgb's output_color=raw), so this mirrors that
-    rather than doing a color-managed decode.
+    apply. Returns (rgb, color): float32 [0,1] sensor-native RGB and its `AsShotColor`. Neither
+    applies here: NonStandardFileWrapper.postprocess() applies the gains on use_camera_wb, and
+    the matrix reaches the pipeline as cam_xyz, as a libraw decode's would (output_color=raw).
     """
     if not _is_dng(file_path):
         return None
@@ -330,7 +404,7 @@ def _peek_linear_dng_rgb(file_path: str) -> Optional[Tuple[np.ndarray, Optional[
             lin_table = np.asarray(lin_tag.value, dtype=np.float64) if lin_tag is not None else None
             black = _tag_floats(tag("BlackLevel"))
             white = _tag_floats(tag("WhiteLevel"))
-            neutral = _tag_floats(page0.tags.get("AsShotNeutral"))
+            color = _as_shot_color(page0)
             crop_origin = _tag_floats(tag("DefaultCropOrigin"))
             crop_size = _tag_floats(tag("DefaultCropSize"))
             active_area = _tag_floats(tag("ActiveArea"))
@@ -355,25 +429,16 @@ def _peek_linear_dng_rgb(file_path: str) -> Optional[Tuple[np.ndarray, Optional[
         if 0 <= oy < h and 0 <= ox < w and cw > 0 and ch > 0 and (cw, ch) != (w, h):
             arr = arr[oy : oy + ch, ox : ox + cw]
 
-    data = np.empty(arr.shape, dtype=np.float32)
-    # Keep float64 arithmetic, but bound temporary storage to one row block.
-    rows = max(1, (8 * 1024 * 1024) // (arr.shape[1] * 3 * 8))
-    for start in range(0, arr.shape[0], rows):
-        block = arr[start : start + rows].astype(np.float64)
-        if lin_table is not None:
-            np.clip(block, 0, len(lin_table) - 1, out=block)
-            block = lin_table[block.astype(np.int64)]
-        np.subtract(block, black3, out=block)
-        np.divide(block, denominator, out=block)
-        np.clip(block, 0.0, 1.0, out=block)
-        data[start : start + rows] = block
+    if arr.dtype not in (np.uint8, np.uint16, np.float32, np.float64):
+        arr = arr.astype(np.float64)
+    data = negpy_core.levels_to_unit(
+        np.ascontiguousarray(arr),
+        black3.tolist(),
+        denominator.tolist(),
+        lut=lin_table.tolist() if lin_table is not None else None,
+    )
 
-    wb_gains: Optional[Tuple[float, float, float]] = None
-    if len(neutral) >= 3 and all(n > 0 for n in neutral[:3]):
-        r, g, b = neutral[:3]
-        wb_gains = (g / r, 1.0, g / b)
-
-    return data, wb_gains
+    return data, color
 
 
 def _peek_linearraw_4ch(file_path: str) -> Optional[Tuple[np.ndarray, np.ndarray]]:
@@ -397,16 +462,9 @@ def _peek_linearraw_4ch(file_path: str) -> Optional[Tuple[np.ndarray, np.ndarray
     if arr.ndim != 3 or arr.shape[2] != 4:
         return None
 
-    if arr.dtype == np.uint16:
-        scale = 1.0 / 65535.0
-    elif arr.dtype == np.uint8:
-        scale = 1.0 / 255.0
-    else:
-        scale = 1.0
-    full = np.clip(arr.astype(np.float32) * scale, 0.0, 1.0)
-    rgb = np.ascontiguousarray(full[:, :, :3])
-    ir = np.ascontiguousarray(full[:, :, 3])
-    return rgb, ir
+    if arr.dtype not in (np.uint8, np.uint16):
+        arr = arr.astype(np.float32)
+    return negpy_core.split_rgb_ir(np.ascontiguousarray(arr))
 
 
 def _peek_hdri_ir_page(file_path: str) -> Optional[np.ndarray]:
@@ -494,14 +552,14 @@ class RawpyLoader(IImageLoader):
                 if handled_3ch:
                     if preview_3ch is None:
                         raise RuntimeError("LinearRaw DNG cannot be decoded within the preview memory limit")
-                    rgb, wb_gains, preview_dims = preview_3ch
+                    rgb, color, preview_dims = preview_3ch
                     metadata = {
                         "orientation": read_orientation(file_path),
                         "raw_flip": 0,
                         "color_space": None,
                         "ir": None,
                     }
-                    return NonStandardFileWrapper(rgb, full_output_hw=preview_dims, wb_gains=wb_gains), metadata
+                    return _linear_dng_wrapper(file_path, rgb, color, preview_dims), metadata
                 peeked = None
         else:
             peeked = _peek_linearraw_4ch(file_path)
@@ -543,18 +601,20 @@ class RawpyLoader(IImageLoader):
                 fallback = _peek_linear_dng_rgb(file_path) if preview_max_edge is None else None
                 if fallback is None:
                     raise
-                rgb, wb_gains = fallback
+                rgb, color = fallback
                 metadata = {
                     "orientation": read_orientation(file_path),
                     "raw_flip": 0,
                     "color_space": None,
                     "ir": None,
                 }
-                wrapper = NonStandardFileWrapper(rgb, wb_gains=wb_gains)
+                wrapper = _linear_dng_wrapper(file_path, rgb, color)
                 metadata["lens_correction"] = bind_decode(read_lens_metadata(file_path), wrapper, fallback=True)
                 return wrapper, metadata
         else:
             raw = rawpy.imread(file_path)
+            if is_arq(file_path):
+                raw = ArqRaw(raw)
             if should_cancel is not None and should_cancel():
                 raw.close()
                 raise InterruptedError("preview load cancelled")

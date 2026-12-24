@@ -8,8 +8,10 @@
 # (UVSCALE, U_NEU, V_NEU, uv_row table) are from the published LogLuv spec and libtiff's
 # uvcode.h (Greg Ward, v1.0).
 
+import functools
 from typing import Tuple
 
+import negpy_core
 import numpy as np
 
 _M_LN2 = 0.69314718055994530942
@@ -19,6 +21,12 @@ _V_NEU = 0.473684211
 
 COMPRESSION_SGILOG = 34676
 COMPRESSION_SGILOG24 = 34677
+
+# XYZ to linear sRGB (Rec.709/sRGB primaries, D65): libtiff's XYZtoRGB24 matrix
+_XYZ_TO_LRGB = np.array(
+    [[2.690, -1.276, -0.414], [-1.022, 1.978, 0.044], [0.061, -0.224, 1.163]],
+    dtype=np.float64,
+)
 
 
 def _logl16_to_y(ptop: np.ndarray) -> np.ndarray:
@@ -32,57 +40,32 @@ def _logl16_to_y(ptop: np.ndarray) -> np.ndarray:
     return y
 
 
-def logluv32_to_xyz(packed: np.ndarray) -> np.ndarray:
-    """LogLuv32 uint32 → XYZ float64 (..., 3)."""
-    p = np.asarray(packed, dtype=np.uint32)
-    out = np.empty(p.shape + (3,), dtype=np.float64)
-    top = p.view(np.int32) >> 16
-    L = _logl16_to_y(top)
-    u = ((p >> 8) & 0xFF).astype(np.float64) + 0.5
-    v = (p & 0xFF).astype(np.float64) + 0.5
-    u = u / _UVSCALE
-    v = v / _UVSCALE
+def _chroma(u: np.ndarray, v: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """(u', v') → the X/Y and Z/Y ratios."""
     s = 1.0 / (6.0 * u - 16.0 * v + 12.0)
     x = 9.0 * u * s
     yv = 4.0 * v * s
-    out[..., 0] = x / yv * L
-    out[..., 1] = L
-    out[..., 2] = (1.0 - x - yv) / yv * L
-    ok = L > 0.0
-    out[~ok] = 0.0
-    return out
+    return x / yv, (1.0 - x - yv) / yv
 
 
-def decode_strip_logluv32(compressed: bytes, npixels: int) -> np.ndarray:
-    """Decode a LogLuv32 RLE strip → npixels uint32 values.
+# Per-code tables built with NumPy give each pixel the bits of NumPy's exp on that CPU.
+@functools.cache
+def _logluv32_tables() -> tuple:
+    code = np.arange(1 << 16)
+    u = ((code >> 8) & 0xFF).astype(np.float64) + 0.5
+    v = (code & 0xFF).astype(np.float64) + 0.5
+    return _logl16_to_y(code), 16, *_chroma(u / _UVSCALE, v / _UVSCALE)
 
-    Four byte-planes (shifts 24,16,8,0) are run-length coded into one
-    stream; runs ≥128 are count+value, else literals.
-    """
-    buf = np.frombuffer(compressed, dtype=np.uint8)
-    n = buf.shape[0]
-    pixels = np.zeros(npixels, dtype=np.uint32)
-    pos = 0
-    for shft in (24, 16, 8, 0):
-        i = 0
-        while i < npixels and pos < n:
-            cnt = buf[pos]
-            if cnt >= 128:
-                if pos + 1 >= n:
-                    break
-                rc = int(cnt) - 126
-                val = np.uint32(buf[pos + 1]) << shft
-                pos += 2
-                seg = min(rc, npixels - i)
-                pixels[i : i + seg] |= val
-                i += seg
-            else:
-                pos += 1
-                seg = min(int(cnt), npixels - i, n - pos)
-                pixels[i : i + seg] |= buf[pos : pos + seg].astype(np.uint32) << shft
-                pos += seg
-                i += seg
-    return pixels
+
+def logluv32_to_rgb(packed: np.ndarray) -> np.ndarray:
+    """LogLuv32 uint32 → linear sRGB float32 (..., 3), unbounded."""
+    return negpy_core.logluv_to_rgb(np.ascontiguousarray(packed, dtype=np.uint32), *_logluv32_tables(), _XYZ_TO_LRGB)
+
+
+def decode_strip_logluv32(compressed: bytes, npixels: int, width: int | None = None) -> np.ndarray:
+    """Decode a LogLuv32 RLE strip → npixels uint32 values. libtiff codes each scanline on its own;
+    *width* is the scanline length; None reads the strip as one scanline."""
+    return negpy_core.decode_sgilog32(compressed, npixels, width or npixels or 1)
 
 
 # LogLuv24: 10-bit log luminance + 14-bit uv index (libtiff uvcode.h table)
@@ -282,30 +265,14 @@ def _uv_decode_index(ce: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     return u, v
 
 
-def logluv24_to_xyz(packed: np.ndarray) -> np.ndarray:
-    """LogLuv24 uint32 (24-bit in low bits) → XYZ float64 (..., 3)."""
-    p = np.asarray(packed, dtype=np.uint32)
-    le10 = (p >> 14) & 0x3FF
-    ce = p & 0x3FFF
-    L = _logl10_to_y(le10)
-    u, v = _uv_decode_index(ce)
-    s = 1.0 / (6.0 * u - 16.0 * v + 12.0)
-    x = 9.0 * u * s
-    yv = 4.0 * v * s
-    out = np.empty(p.shape + (3,), dtype=np.float64)
-    out[..., 0] = x / yv * L
-    out[..., 1] = L
-    out[..., 2] = (1.0 - x - yv) / yv * L
-    ok = L > 0.0
-    out[~ok] = 0.0
-    return out
+@functools.cache
+def _logluv24_tables() -> tuple:
+    return _logl10_to_y(np.arange(1 << 10)), 14, *_chroma(*_uv_decode_index(np.arange(1 << 14)))
 
 
-# XYZ to linear sRGB (Rec.709/sRGB primaries, D65): libtiff's XYZtoRGB24 matrix
-_XYZ_TO_LRGB = np.array(
-    [[2.690, -1.276, -0.414], [-1.022, 1.978, 0.044], [0.061, -0.224, 1.163]],
-    dtype=np.float64,
-)
+def logluv24_to_rgb(packed: np.ndarray) -> np.ndarray:
+    """LogLuv24 uint32 (24-bit in low bits) → linear sRGB float32 (..., 3), unbounded."""
+    return negpy_core.logluv_to_rgb(np.ascontiguousarray(packed, dtype=np.uint32), *_logluv24_tables(), _XYZ_TO_LRGB)
 
 
 def normalize_linear(lin: np.ndarray) -> np.ndarray:
@@ -315,20 +282,7 @@ def normalize_linear(lin: np.ndarray) -> np.ndarray:
     per channel, correcting the per-channel black/gain offset inherent in
     Flextight CCD data (worst on red — weak CCD response, shallow C-41 cyan).
     """
-    flat = lin.reshape(-1, lin.shape[-1])
-    lo = np.percentile(flat, 0.2, axis=0)
-    hi = np.percentile(flat, 99.8, axis=0)
-    denom = hi - lo
-    denom = np.where(denom > 0, denom, 1.0)
-    return np.clip((lin - lo) / denom, 0.0, 1.0)
-
-
-def xyz_to_linear_rgb(xyz: np.ndarray) -> np.ndarray:
-    """CIE XYZ (..., 3) → linear sRGB float64 (..., 3), unbounded."""
-    xyz = np.asarray(xyz, dtype=np.float64)
-    v = np.moveaxis(xyz, -1, 0).reshape(3, -1)
-    rgb = _XYZ_TO_LRGB @ v
-    return np.moveaxis(rgb.reshape(3, *xyz.shape[:-1]), 0, -1)
+    return negpy_core.normalize_linear(np.ascontiguousarray(lin, dtype=np.float32))
 
 
 def decode_logluv_strips(
@@ -357,11 +311,11 @@ def decode_logluv_strips(
     comp_val = int(tags["Compression"].value)
 
     if comp_val == COMPRESSION_SGILOG:
-        px_to_xyz = logluv32_to_xyz
+        px_to_rgb = logluv32_to_rgb
         bpp = 4
         use_rle = True
     elif comp_val == COMPRESSION_SGILOG24:
-        px_to_xyz = logluv24_to_xyz
+        px_to_rgb = logluv24_to_rgb
         bpp = 3
         use_rle = False
     else:
@@ -388,18 +342,16 @@ def decode_logluv_strips(
             raise ValueError(f"Strip {si} underrun (need {cnt}, got {len(chunk)})")
 
         if use_rle:
-            packed[filled : filled + npix] = decode_strip_logluv32(chunk, npix)
+            packed[filled : filled + npix] = decode_strip_logluv32(chunk, npix, width)
         else:
             b = np.frombuffer(chunk, dtype=np.uint8, count=npix * bpp)
             p = b.reshape(npix, 3).astype(np.uint32)
             packed[filled : filled + npix] = (p[:, 0] << 16) | (p[:, 1] << 8) | p[:, 2]
         filled += npix
 
-    packed = packed[:npixels_total].reshape(height, width)
-    xyz = px_to_xyz(packed)
-    lin = xyz_to_linear_rgb(xyz)
-    normed = normalize_linear(lin)
-    return normed.astype(np.float32)
+    lin = px_to_rgb(packed.reshape(height, width))
+    del packed
+    return normalize_linear(lin)
 
 
 def _tag_to_list(tag) -> list:

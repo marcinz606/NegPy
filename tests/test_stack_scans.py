@@ -4,6 +4,7 @@ the reference's canvas, keeping the autos a bracket switches off."""
 from dataclasses import replace
 from unittest.mock import MagicMock
 
+import cv2
 import numpy as np
 
 from negpy.desktop.session import composite_summary, resolve_asset_hdr
@@ -47,6 +48,21 @@ class TestStackMerge:
         narrow = _scan(scene, 20, 20, 200, 150, 0.0, 2) * 0.0 + 0.5  # covers only the left half
         merged = merge_providers([lambda: ref, lambda: narrow], [1.0, 1.0], align=False, stack=True)
         np.testing.assert_allclose(merged[:, 200:], ref[:, 200:], atol=1e-6)
+
+    def test_a_scan_at_another_resolution_lines_up(self):
+        scene = _scene(h=480, w=720)
+        ref = _scan(scene, 40, 40, 400, 600, 0.0, 1)
+        for size in ((300, 200), (1200, 800)):
+            other = cv2.resize(ref, size, interpolation=cv2.INTER_AREA if size[0] < 600 else cv2.INTER_LINEAR)
+            merged = merge_providers([lambda: ref, lambda o=other: o], [1.0, 1.0], stack=True)
+            assert np.abs(merged - ref)[20:-20, 20:-20].mean() < 0.01, size
+
+    def test_a_scan_that_does_not_line_up_is_left_out(self):
+        scene = _scene(h=400, w=900)
+        ref = _scan(scene, 20, 20, 300, 600, 0.0, 1)
+        far = _scan(scene, 20, 200, 300, 600, 0.0, 2)
+        merged = merge_providers([lambda: ref, lambda: far], [1.0, 1.0], stack=True)
+        np.testing.assert_allclose(merged, ref, atol=1e-6)
 
 
 class TestStackConfig:
@@ -94,12 +110,14 @@ class TestStackAsset:
 
 
 class TestStackFrames:
-    def _controller(self, files):
+    def _controller(self, files, saved=()):
         from negpy.desktop.controller import AppController
 
         ctrl = MagicMock()
         ctrl.state.uploaded_files = files
         ctrl._composite_process_mode.return_value = "C41"
+        ctrl._batch_busy.return_value = False
+        ctrl.session.repo.saved_hashes.side_effect = lambda hashes: {h for h in hashes if h in saved}
         return ctrl, AppController.stack_frames.__get__(ctrl)
 
     def test_builds_a_stack_on_the_chosen_reference(self):
@@ -113,6 +131,26 @@ class TestStackFrames:
         assert composite["hdr_ratios"] == (1.0, 1.0, 1.0)
         assert composite["hdr_stack"] is True
         assert composite["name"] == "a +2 (Stack)"
+
+    def test_a_new_stack_starts_from_the_edit_of_its_reference(self):
+        files = [{"path": f"/r/{n}.tif", "hash": f"h{n}"} for n in "ab"]
+        ctrl, stack = self._controller(files, saved=("hb",))
+        assert stack(["/r/a.tif", "/r/b.tif"], reference="/r/b.tif")
+        ctrl.session.config_for_asset.assert_called_once_with(files[1])
+        args = ctrl.session.repo.save_file_settings.call_args.args
+        assert args == (hdr_hash(["hb", "ha"], stack=True), ctrl.session.config_for_asset.return_value)
+
+    def test_a_stack_made_before_keeps_its_own_edit(self):
+        files = [{"path": f"/r/{n}.tif", "hash": f"h{n}"} for n in "ab"]
+        ctrl, stack = self._controller(files, saved=("ha", hdr_hash(["ha", "hb"], stack=True)))
+        assert stack(["/r/a.tif", "/r/b.tif"])
+        ctrl.session.repo.save_file_settings.assert_not_called()
+
+    def test_waits_for_a_running_batch(self):
+        ctrl, stack = self._controller([{"path": f"/r/{n}.tif", "hash": f"h{n}"} for n in "ab"])
+        ctrl._batch_busy.return_value = True
+        assert not stack(["/r/a.tif", "/r/b.tif"])
+        ctrl.session.apply_composite.assert_not_called()
 
     def test_refuses_a_composite_or_a_lone_frame(self):
         ctrl, stack = self._controller([{"path": "/r/a.tif", "hash": "h", "hdr_paths": ("/r/x.tif",)}, {"path": "/r/b.tif", "hash": "g"}])

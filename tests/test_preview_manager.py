@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 import rawpy
+from xtrans_cfa import XTRANS_CFA
 from PIL import Image
 
 from negpy.features.process.models import DemosaicMode
@@ -307,14 +308,14 @@ def test_load_linear_preview_hq_demosaic_xtrans_vs_bayer(cfa_block: int) -> None
 @pytest.mark.parametrize(
     "cfa_block,use_camera_wb,half_expected,demosaic_expected",
     [
-        # X-Trans: half_size aliases the 6x6 CFA; PPG is LibRaw's 1-pass Markesteijn there.
+        # An unknown 6x6 CFA: half_size aliases it; PPG is LibRaw's 1-pass Markesteijn there.
         (6, False, False, rawpy.DemosaicAlgorithm.PPG),
         (6, True, False, rawpy.DemosaicAlgorithm.PPG),
         (2, False, True, rawpy.DemosaicAlgorithm.LINEAR),
         (2, True, True, rawpy.DemosaicAlgorithm.LINEAR),
     ],
 )
-def test_load_linear_preview_fast_half_size_gated_on_xtrans(
+def test_load_linear_preview_fast_half_size_gated_on_a_6x6_cfa(
     cfa_block: int, use_camera_wb: bool, half_expected: bool, demosaic_expected: object
 ) -> None:
     rgb_u16 = np.ones((32, 32, 3), dtype=np.uint16) * 128
@@ -325,7 +326,8 @@ def test_load_linear_preview_fast_half_size_gated_on_xtrans(
     raw.black_level_per_channel = [0, 0, 0, 0]
     raw.raw_type = rawpy.RawType.Flat
     raw.raw_pattern = np.zeros((cfa_block, cfa_block), dtype=np.uint8)
-    raw.sizes = SimpleNamespace(raw_height=32, raw_width=32, iheight=32, iwidth=32)
+    raw.sizes = SimpleNamespace(raw_height=32, raw_width=32, iheight=32, iwidth=32, top_margin=0, left_margin=0)
+    raw.raw_color.return_value = 0
     raw.postprocess = MagicMock(return_value=rgb_u16)
 
     class _Ctx:
@@ -342,6 +344,66 @@ def test_load_linear_preview_fast_half_size_gated_on_xtrans(
     _, kwargs = raw.postprocess.call_args
     assert kwargs["demosaic_algorithm"] == demosaic_expected
     assert (kwargs.get("half_size") is True) == half_expected
+
+
+class _XTransRaw:
+    """An X-Trans frame of one color that records what reaches LibRaw."""
+
+    raw_type = rawpy.RawType.Flat
+    raw_pattern = XTRANS_CFA
+    color_desc = b"RGBG"
+    white_level = 16383
+    camera_white_level_per_channel = None
+    black_level_per_channel = [0, 0, 0, 0]
+    camera_whitebalance = [2.0, 1.0, 1.5, 0.0]
+    sizes = SimpleNamespace(raw_height=36, raw_width=48, iheight=36, iwidth=48, top_margin=0, left_margin=0)
+
+    def raw_color(self, row: int, column: int) -> int:
+        return int(self.raw_pattern[row % 6, column % 6])
+
+    def __init__(self) -> None:
+        self.raw_image_visible = np.full((36, 48), 4000, dtype=np.uint16)
+        self.decodes: list = []
+
+    def __enter__(self) -> "_XTransRaw":
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def postprocess(self, **kwargs: object) -> np.ndarray:
+        self.decodes.append(kwargs)
+        return np.zeros((36, 48, 3), dtype=np.uint16)
+
+
+def test_an_xtrans_preview_bins_the_mosaic_and_reports_the_full_size() -> None:
+    raw = _XTransRaw()
+    with patch("negpy.services.rendering.preview_manager.loader_factory") as lf:
+        lf.get_loader.return_value = (raw, {"color_space": "Adobe RGB"})
+        out, dims, _meta = PreviewManager().load_linear_preview("/fake/path.raf", color_space="Adobe RGB")
+    assert not raw.decodes
+    assert out.shape == (12, 16, 3)
+    assert dims == (36, 48)
+    np.testing.assert_allclose(out, 4000 / 16383, atol=1e-4)
+
+
+@pytest.mark.parametrize("settings", [{"highlight_mode": 2}, {"demosaic": "AHD"}, {"full_resolution": True}])
+def test_an_xtrans_preview_that_needs_libraw_decodes_full_size(settings: dict) -> None:
+    raw = _XTransRaw()
+    with patch("negpy.services.rendering.preview_manager.loader_factory") as lf:
+        lf.get_loader.return_value = (raw, {"color_space": "Adobe RGB"})
+        PreviewManager().load_linear_preview("/fake/path.raf", color_space="Adobe RGB", **settings)
+    (kwargs,) = raw.decodes
+    assert "half_size" not in kwargs
+
+
+def test_xtrans_detection_bins_the_mosaic() -> None:
+    raw = _XTransRaw()
+    with patch("negpy.services.rendering.preview_manager.loader_factory") as lf:
+        lf.get_loader.return_value = (raw, {})
+        out = PreviewManager().decode_for_detection("/fake/path.raf")
+    assert not raw.decodes
+    assert out is not None and out.shape == (12, 16, 3)
 
 
 def test_load_linear_preview_decodes_in_raw_colorspace() -> None:

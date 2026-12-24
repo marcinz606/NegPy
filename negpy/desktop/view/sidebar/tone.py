@@ -1,13 +1,21 @@
-from PyQt6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QVBoxLayout
+from negpy.kernel.system.i18n import tr
+from dataclasses import replace
 
+from PyQt6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout
+
+from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
+from negpy.desktop.auto_sliders import grade_softest_reached, shown_values, stored_value
+from negpy.desktop.view.confirm import warn_targets_affect_unbaked
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
-from negpy.desktop.view.sidebar.base import BaseSidebar
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, hint_label, header_row, section_subheader, wrap_tooltip
+from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
+from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, TEST_STRIP_SWEEP, gradient_icon, hint_label, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
-from negpy.desktop.view.widgets.choice_button import ChoiceButton, ToggleMenuButton
-from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
-from negpy.features.exposure.logic import per_channel_dye_separation
+from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice, ToggleMenuButton
+from negpy.desktop.view.widgets.collapsible import hidden_by_gating
+from negpy.desktop.view.widgets.fold import group_fold, rail_fold
+from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.features.hdr.models import hdr_bracket
+from negpy.features.exposure.auto_sliders import NEUTRAL
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TUNABLE_TARGETS, apply_targets
 
 _ISO_R_MIN = float(EXPOSURE_CONSTANTS["iso_r_min"])
@@ -18,31 +26,56 @@ _CH_LABEL = ("", " R", " G", " B")
 _CH_COLORS = (THEME.channel_red_text, THEME.channel_green_text, THEME.channel_blue_text)
 
 
+def channel_selector(tooltip: str) -> SegmentedChoice:
+    """[Global/R/G/B]: Global edits the shared curve, a channel its per-layer trims."""
+    return SegmentedChoice(
+        (("fa5s.globe", tr("Global")), *(("fa5s.circle", n, c) for n, c in zip((tr("Red"), tr("Green"), tr("Blue")), _CH_COLORS))),
+        tooltip,
+        icon_only=(1, 2, 3),
+    )
+
+
+def channel_pages(chooser: SegmentedChoice, config: object, rows) -> tuple[SliderPage, ...]:
+    """Every page of each (name, global slider, channel slider, global field, trim field) row; a card
+    that swaps widgets gives two different sliders. A hidden chooser holds the card on Global."""
+    if hidden_by_gating(chooser):
+        return ()
+    live = chooser.currentIndex()
+    pages = []
+    for name, global_slider, channel_slider, field, trim in rows:
+        if hidden_by_gating(global_slider if live == 0 else channel_slider):
+            continue
+        if global_slider is channel_slider:
+            pages.append(SliderPage(chooser, 0, name, global_slider, getattr(config, field)))
+        else:
+            # A swapped Global slider is never relabeled, and an auto may drive what it shows.
+            pages.append(SliderPage(chooser, 0, global_slider.label.text(), global_slider, global_slider.value()))
+        for i, ch in enumerate(_CH_SUFFIX, start=1):
+            pages.append(SliderPage(chooser, i, name, channel_slider, getattr(config, f"{trim}_{ch}")))
+    return tuple(pages)
+
+
 class ToneSidebar(BaseSidebar):
-    """Print/zone density, Grade, Dye Separation, paper white, and a labeled
-    Paper Response group (paper profile + Snap/Toe/Shoulder) — with a
-    [Global/R/G/B] channel selector scoping Grade/Toe/Shoulder/Dye Separation
-    to per-layer trims (crossover correction)."""
+    """Print/zone density, Grade, split Grade, Preflash, Diffusion and Contrast Mask, with a
+    [Global/R/G/B] channel selector scoping Grade and split Grade to per-layer trims
+    (crossover correction)."""
 
     def _init_ui(self) -> None:
         conf = self.state.config.exposure
+        default = DEFAULT_WORKSPACE_CONFIG.exposure
 
-        self.density_slider = CompactSlider("Print Density", 0.0, 2.0, conf.density)
+        self.density_slider = CompactSlider(tr("Print Density"), 0.0, 2.0, conf.density)
         # Travel matches the kernel's grade clamp, so the slider never offers a grade it would clip.
-        self.grade_slider = CompactSlider("ISO-R Grade", _ISO_R_MIN, _ISO_R_MAX, conf.grade, step=1.0, inverted=True, unit=" R")
-        self.grade_trim_slider = CompactSlider("Grade", -30.0, 30.0, 0.0, step=1.0, inverted=True, unit=" R")
+        self.grade_slider = CompactSlider(tr("ISO-R Grade"), _ISO_R_MIN, _ISO_R_MAX, conf.grade, step=1.0, inverted=True, unit=" R")
+        self.grade_trim_slider = CompactSlider(tr("Grade"), -30.0, 30.0, 0.0, step=1.0, inverted=True, unit=" R")
         self.grade_trim_slider.setToolTip(
-            "Crossover correction — this layer's contrast trim in ISO-R points on top of the Grade: "
-            "filtration can only shift a dye layer's curve, this rotates its slope, fixing casts that "
-            "differ between shadows and highlights. Midtone neutrality is preserved."
+            tr("Contrast of this color layer only, for a color cast that differs between shadows and highlights.")
         )
         self.grade_trim_slider.setVisible(False)
 
         # Channel selector: Global = the shared curve; R/G/B = per-layer trims.
-        self.ch_btn = ChoiceButton(
-            (("fa5s.globe", "Global"), *(("fa5s.circle", n, c) for n, c in zip(("Red", "Green", "Blue"), _CH_COLORS))),
-            "Global edits the shared H&D curve (all layers). Red, Green and Blue edit per-layer "
-            "Grade/Toe/Shoulder/Width/Snap trims for the cyan-, magenta- and yellow-dye emulsions",
+        self.ch_btn = channel_selector(
+            tr("Global changes all colors, and R, G or B changes one color, for a cast that differs in shadows and highlights.")
         )
         # Each channel's trim fields, for the edited dot.
         self._channel_fields = tuple(
@@ -50,36 +83,45 @@ class ToneSidebar(BaseSidebar):
                 f"grade_trim_{ch}",
                 f"shadow_grade_trim_{ch}",
                 f"highlight_grade_trim_{ch}",
-                f"toe_trim_{ch}",
-                f"shoulder_trim_{ch}",
-                f"midtone_gamma_trim_{ch}",
-                f"toe_width_trim_{ch}",
-                f"shoulder_width_trim_{ch}",
-                f"dye_separation_trim_{ch}",
             )
             for ch in _CH_SUFFIX
         )
-        self.auto_btn = ToggleMenuButton("fa5s.magic", "", "Auto: automatic print density and grade, and the targets they aim for")
+        self.auto_btn = ToggleMenuButton(
+            "fa5s.magic",
+            "",
+            tr("Auto: let NegPy set the brightness and contrast of each frame; right-click turns both on or off."),
+            toggle_all=True,
+        )
+        self.auto_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.auto_density_action = self.auto_btn.add_toggle(
-            "Auto Density",
-            "Meter each frame's midtone and anchor the print exposure there, so dense and flat "
-            "negatives land at a consistent brightness instead of needing per-frame trimming",
+            tr("Auto Density"),
+            tr("Sets the brightness of each frame for you, so the frames of a roll print alike."),
         )
         self.auto_grade_action = self.auto_btn.add_toggle(
-            "Auto Grade",
-            "Aim each frame at a contrast target instead of printing the negative's own density "
-            "range, so dense negatives stop printing over-contrasty and flat ones stop printing muddy",
+            tr("Auto Grade"),
+            tr("Sets the contrast of each frame for you, so contrasty and flat negatives both print well."),
         )
+        # Not an add_toggle option: the button's checked look follows the two real ones.
+        self.auto_both_action = self.auto_btn.choice_menu.addAction(tr("Auto Density and Grade"))
+        self.auto_both_action.setCheckable(True)
+        self.auto_both_action.plain_tooltip = tr("Turn Auto Density and Auto Grade on or off together")
         self.auto_btn.choice_menu.addSeparator()
-        targets_action = self.auto_btn.choice_menu.addAction("Set Targets…")
-        targets_action.setToolTip(
-            "Tune the brightness and contrast Auto Density and Auto Grade aim for. "
-            "Applies to every frame and is remembered between sessions."
-        )
+        # Not an add_toggle option either: it meters nothing, so the button's look ignores it.
+        self.hold_black_action = self.auto_btn.choice_menu.addAction(tr("Hold Black"))
+        self.hold_black_action.setCheckable(True)
+        self.hold_black_action.setChecked(conf.hold_black)
+        self.hold_black_action.plain_tooltip = tr("Hold Black: when you lighten the shadows, the deepest blacks stay black.")
+        self.auto_btn.choice_menu.addSeparator()
+        targets_action = self.auto_btn.choice_menu.addAction(tr("Set Targets…"))
+        targets_action.setToolTip(tr("Set the brightness and contrast that Auto aims for, for every frame."))
         targets_action.triggered.connect(self._open_targets_dialog)
+        self.auto_bake_action = self.auto_btn.choice_menu.addAction(tr("Bake Auto Density/Grade"))
+        self.auto_bake_action.setToolTip(tr("Keep this frame's automatic values as fixed settings and turn Auto off for it."))
+        self.auto_bake_action.triggered.connect(self._bake_auto_density_grade)
         self.auto_density_action.setChecked(conf.auto_exposure)
         self.auto_grade_action.setChecked(conf.auto_normalize_contrast)
         self.test_strip_btn = self._tool_toggle("mdi.view-grid-outline", "", self._test_strip_tooltip())
+        self.test_strip_btn.setIcon(gradient_icon("mdi.view-grid-outline", TEST_STRIP_SWEEP))
         self.test_strip_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.test_strip_btn.clicked.connect(lambda checked: self.controller.toggle_test_strip(force=checked))
 
@@ -91,142 +133,50 @@ class ToneSidebar(BaseSidebar):
         ch_row.addWidget(self.test_strip_btn)
         self.layout.addLayout(ch_row)
         # Disabled widgets get no hover, so the reason hangs off the hint under them.
-        self.auto_merged_hint = hint_label("Not applied to a merged bracket.")
+        self.auto_merged_hint = hint_label(tr("Not applied to a merged bracket."))
         self.auto_merged_hint.setToolTip(
-            wrap_tooltip(
-                "A merge already places the tones: Render exposure picks which exposure it prints "
-                "at, and metering the merged frame would divide that choice straight back out. "
-                "Unmerge the frame to meter it."
-            )
+            wrap_tooltip(tr("A merged bracket sets its brightness with Render Exposure, so unmerge the frame to use Auto."))
         )
         self.auto_merged_hint.setVisible(False)
         self.layout.addWidget(self.auto_merged_hint)
         self.layout.addWidget(self.density_slider)
 
-        self.paper_black_btn = self._small_toggle(
-            "fa5s.circle",
-            "",
-            conf.paper_black,
-            "Paper Black — show the paper's real Dmax as a slightly lifted, milky black instead of "
-            "compensating it to pure display black. Off (default) applies black point compensation, "
-            "like an ICC relative-colorimetric soft-proof, so the adapted eye reads paper black as "
-            "black; on preserves the paper's true maximum density.",
-        )
-        self.paper_dmin_btn = self._small_toggle(
-            "fa5s.file",
-            "",
-            conf.paper_dmin,
-            "Paper White: simulate paper base density (Dmin 0.06) — whites print at ~0.93 instead of pure white, like a real print",
-        )
-        self.shadow_density_slider = CompactSlider("Shadows Density", -0.9, 0.9, conf.shadow_density)
-        self.highlight_density_slider = CompactSlider("Highlights Density", -0.5, 0.5, conf.highlight_density)
-        self.layout.addWidget(SliderGroup(self.shadow_density_slider, self.highlight_density_slider))
+        self.shadow_density_slider = CompactSlider(tr("Shadows Density"), -1.0, 1.0, conf.shadow_density)
+        self.highlight_density_slider = CompactSlider(tr("Highlights Density"), -1.0, 1.0, conf.highlight_density)
+        self.layout.addWidget(rail_fold("tone_density", self.density_slider, self.shadow_density_slider, self.highlight_density_slider))
 
         grade_row = QVBoxLayout()
         grade_row.addWidget(self.grade_slider)
         grade_row.addWidget(self.grade_trim_slider)
         self.layout.addLayout(grade_row)
 
-        self.shadow_grade_slider = CompactSlider("Shadows Grade", -50.0, 50.0, conf.shadow_grade, step=1.0, inverted=True, unit=" R")
+        self.shadow_grade_slider = CompactSlider(
+            tr("Shadows Grade"), -50.0, 50.0, default.shadow_grade, value=conf.shadow_grade, step=1.0, inverted=True, unit=" R"
+        )
         self.highlight_grade_slider = CompactSlider(
-            "Highlights Grade", -50.0, 50.0, conf.highlight_grade, step=1.0, inverted=True, unit=" R"
+            tr("Highlights Grade"), -50.0, 50.0, default.highlight_grade, value=conf.highlight_grade, step=1.0, inverted=True, unit=" R"
         )
-        self.split_grade_rail = SliderGroup(self.shadow_grade_slider, self.highlight_grade_slider)
-        self.layout.addWidget(self.split_grade_rail)
+        self.split_grade_fold = rail_fold("tone_split_grade", self.grade_slider, self.shadow_grade_slider, self.highlight_grade_slider)
+        self.split_grade_fold.attach(self.grade_trim_slider)
+        self.layout.addWidget(self.split_grade_fold)
 
-        # Inverted like ISO-R Grade, so dragging right hardens on both controls.
-        self.contrast_mask_slider = CompactSlider("Contrast Mask", -0.5, 0.5, conf.contrast_mask, has_neutral=True, inverted=True)
-        self.contrast_mask_slider.setToolTip(
-            "Contrast Mask: sandwich the negative with a blurred, low-contrast film mask, as in "
-            "the darkroom. Densities add, so the mask's polarity sets the direction and its gamma "
-            "sets the amount. Positive is a blurred positive and squeezes the negative's range, so "
-            "a harder grade then fits the paper. Negative matches the negative's own polarity and "
-            "stretches the range instead, adding snap to the broad tones while grain and texture "
-            "stay put. It still works on a flat negative where Grade has run out."
+        self.contrast_mask_slider = CompactSlider(
+            tr("Contrast Mask"), 0.0, 1.0, default.contrast_mask_strength, value=conf.contrast_mask_strength
         )
-        self.mask_spacer_slider = CompactSlider("Mask Spacer", 2.0, 6.0, conf.mask_spacer, unit="%")
-        self.mask_spacer_slider.setToolTip(
-            "Mask Spacer: what holds the mask off the negative, as a per-cent of the frame. It "
-            "sets the scale above which tones are masked, so it reads backwards from a blur "
-            "radius: a thick spacer works on the broad masses only and leaves detail alone, a "
-            "thin one reaches down into the detail and so bites harder. Thin also lifts shadows "
-            "that sit next to something bright, which is the mask line on the sheet. "
-            "Inert with no mask."
+        self.contrast_mask_slider.setToolTip(
+            tr(
+                "Contrast Mask: a soft darkroom mask that opens up large dark areas and holds back large bright ones, modeled on the Fujifilm Frontier's digital interpretation."
+            )
         )
         # Light given to the paper, not the shape of its curve, so it sits with the exposure controls.
-        self.preflash_slider = CompactSlider("Preflash", 0.0, 1.0, conf.preflash)
-        self.layout.addWidget(self.preflash_slider)
-        self.layout.addWidget(self.contrast_mask_slider)
-        self.mask_spacer_rail = SliderGroup(self.mask_spacer_slider)
-        self.layout.addWidget(self.mask_spacer_rail)
-
-        # Density-domain saturation, composed into the same dye_mix slot as the paper's real dye
-        # crosstalk, rather than a post-hoc Lab-space a*/b*
-        self.dye_separation_slider = CompactSlider("Dye Separation", 0.5, 1.5, conf.dye_separation, has_neutral=True)
-        self.dye_separation_trim_slider = CompactSlider("Dye Separation", -0.4, 0.4, 0.0, has_neutral=True)
-        self.dye_separation_trim_slider.setToolTip(
-            "This layer's Dye Separation trim on top of the global value — pushes/pulls this "
-            "channel's density separation independently. Neutrals stay flat at any trim value."
+        self.preflash_slider = CompactSlider(tr("Preflash"), 0.0, 1.0, default.preflash, value=conf.preflash)
+        self.diffusion_slider = CompactSlider(tr("Diffusion"), 0.0, 1.0, default.diffusion, value=conf.diffusion)
+        self.diffusion_slider.setToolTip(tr("Diffusion: a soft glow that spreads dark areas into bright ones and softens edges, off at 0."))
+        aids_header, self.aids_fold = group_fold(
+            "tone_aids", tr("Printing Aids"), self.preflash_slider, self.diffusion_slider, self.contrast_mask_slider
         )
-        self.dye_separation_trim_slider.setVisible(False)
-        # Redistributes the slider above by each pixel's own chroma. Inert at 1.0 separation, so
-        # it is disabled there rather than reading as broken.
-        self.separation_damping_slider = CompactSlider("Separation Damping", 0.0, 1.0, conf.separation_damping)
-
-        paper_header = section_subheader("PAPER RESPONSE")
-        paper_header.setToolTip(
-            "The paper's characteristic (Hurter–Driffield) curve: how print density responds to "
-            "exposure. Snap bends the midtone gamma, Toe shapes the shadow roll-off into paper "
-            "black, Shoulder the highlight roll-off into paper white — each knee with its own "
-            "Width, per dye layer via the Global/R/G/B selector. Dye Separation sets how far its "
-            "dyes separate."
-        )
-
-        self.paper_combo = QComboBox()
-        self.paper_combo.setToolTip(
-            "Darkroom paper profile — re-shapes the H&D curve (and color, on RA4) to a classic "
-            "stock as a baseline; Grade / Density / toe / shoulder still trim on top."
-        )
-        self._populate_paper_combo(self.state.config.process.process_mode)
-        idx = self.paper_combo.findData(conf.paper_profile)
-        if idx >= 0:
-            self.paper_combo.setCurrentIndex(idx)
-        self.paper_black_btn.setFixedWidth(ICON_BUTTON_WIDTH)
-        self.paper_dmin_btn.setFixedWidth(ICON_BUTTON_WIDTH)
-        self.layout.addLayout(header_row(paper_header, self.paper_black_btn, self.paper_dmin_btn))
-        self.layout.addWidget(self.paper_combo)
-        # The paper's dyes, not the exposure: the profile sets the crosstalk this pushes against.
-        self.layout.addWidget(self.dye_separation_slider)
-        self.layout.addWidget(self.dye_separation_trim_slider)
-        self.separation_damping_rail = SliderGroup(self.separation_damping_slider)
-        self.layout.addWidget(self.separation_damping_rail)
-
-        self.midtone_gamma_slider = CompactSlider("Snap", -0.5, 0.5, conf.midtone_gamma)
-        snap_row = QHBoxLayout()
-        snap_row.addWidget(self.midtone_gamma_slider)
-        self.layout.addLayout(snap_row)
-
-        self.toe_w_slider = CompactSlider("Toe Width", 0.1, 5.0, conf.toe_width)
-        self.toe_w_trim_slider = CompactSlider("Toe Width", -2.0, 2.0, 0.0)
-        self.toe_w_trim_slider.setToolTip(
-            "This layer's toe width trim on top of the global Toe Width — per-layer roll-off extent "
-            "(sharpness crossover): how far this layer's shadow knee reaches up the tonal scale."
-        )
-        self.toe_w_trim_slider.setVisible(False)
-        self.toe_slider = CompactSlider("Toe", -1.0, 1.0, conf.toe)
-        self.layout.addWidget(self.toe_slider)
-        self.layout.addWidget(SliderGroup(self.toe_w_slider, self.toe_w_trim_slider))
-
-        self.sh_slider = CompactSlider("Shoulder", -1.0, 1.0, conf.shoulder)
-        self.sh_w_slider = CompactSlider("Shoulder Width", 0.1, 5.0, conf.shoulder_width)
-        self.sh_w_trim_slider = CompactSlider("Shoulder Width", -2.0, 2.0, 0.0)
-        self.sh_w_trim_slider.setToolTip(
-            "This layer's shoulder width trim on top of the global Width — per-layer roll-off extent "
-            "(sharpness crossover): how far this layer's highlight knee reaches down the tonal scale."
-        )
-        self.sh_w_trim_slider.setVisible(False)
-        self.layout.addWidget(self.sh_slider)
-        self.layout.addWidget(SliderGroup(self.sh_w_slider, self.sh_w_trim_slider))
+        self.layout.addLayout(aids_header)
+        self.layout.addWidget(self.aids_fold)
 
         self.layout.addStretch()
 
@@ -235,14 +185,13 @@ class ToneSidebar(BaseSidebar):
             self.density_slider,
             self.test_strip_btn,
             self.auto_btn,
-            self.paper_dmin_btn,
-            self.paper_black_btn,
-            self.paper_combo,
             self.shadow_density_slider,
             self.highlight_density_slider,
             # A pan masking film is neutral: the mask is one plane subtracted as equal
             # density from every layer, so it has no per-channel form to trim.
             self.contrast_mask_slider,
+            # A diffuser spreads every layer's light alike.
+            self.diffusion_slider,
         )
 
     def _open_targets_dialog(self) -> None:
@@ -264,44 +213,42 @@ class ToneSidebar(BaseSidebar):
             values = dlg.values()
             apply_targets(values)
             self.controller.session.repo.save_global_setting("exposure_targets", values)
+            if any(abs(values[k] - self._targets_snapshot[k]) > 1e-6 for k in values):
+                warn_targets_affect_unbaked(self, self.controller.session.repo)
         else:
             apply_targets(self._targets_snapshot)
         self.controller.request_render(readback_metrics=True)
 
+    def _bake_auto_density_grade(self) -> None:
+        """Freeze this frame's metered Auto Density and Auto Grade into its settings, then turn both off.
+        The baked values are the sliders' shown values, so the print does not move."""
+        shown = shown_values(self.state.config, self._meters())
+        changes: dict = dict(shown)
+        changes["auto_exposure"] = False
+        changes["auto_normalize_contrast"] = False
+        self.update_config_section("exposure", render=True, persist=True, readback_metrics=True, **changes)
+
     def _channel_index(self) -> int:
         return self.ch_btn.currentIndex()
+
+    def slider_pages(self) -> tuple[SliderPage, ...]:
+        rows = (
+            (tr("Grade"), self.grade_slider, self.grade_trim_slider, "grade"),
+            (tr("Shadows Grade"), self.shadow_grade_slider, self.shadow_grade_slider, "shadow_grade"),
+            (tr("Highlights Grade"), self.highlight_grade_slider, self.highlight_grade_slider, "highlight_grade"),
+        )
+        return channel_pages(self.ch_btn, self.state.config.exposure, [(*row, f"{row[-1]}_trim") for row in rows])
 
     def _curve_field(self, base: str) -> str:
         idx = self._channel_index()
         return base if idx == 0 else f"{base}_trim_{_CH_SUFFIX[idx - 1]}"
 
-    def _populate_paper_combo(self, process_mode: str) -> None:
-        """Fill the paper dropdown with the papers valid for the current process
-        mode (neutral default + the mode's kind)."""
-        from negpy.features.exposure.papers import profiles_for_mode
-
-        entries = [(prof.label, key) for key, prof in profiles_for_mode(process_mode)]
-        current = [(self.paper_combo.itemText(i), self.paper_combo.itemData(i)) for i in range(self.paper_combo.count())]
-        if entries == current:
-            return
-        self.paper_combo.clear()
-        for label, key in entries:
-            self.paper_combo.addItem(label, key)
-
-    def _on_paper_changed(self, _idx: int) -> None:
-        key = self.paper_combo.currentData()
-        if key is None:  # separator row
-            return
-        self.update_config_section("exposure", render=True, persist=True, readback_metrics=True, paper_profile=key)
-
     @staticmethod
     def _test_strip_tooltip(printing: bool = False) -> str:
         if printing:
-            return "Printing the test strip…"
+            return tr("Printing the test strip…")
         return tooltip_with_shortcut(
-            "Test Strip: print the frame as a 5×5 grid — Print Density increasing left to right, "
-            "ISO-R Grade softening top to bottom. Click the patch you like to keep its settings. "
-            "The 90° rotate controls turn the ladder while it is up.",
+            tr("Test Strip: show a grid of versions at different brightness and contrast, then click the one you like."),
             "toggle_test_strip",
         )
 
@@ -317,7 +264,6 @@ class ToneSidebar(BaseSidebar):
         self.test_strip_btn.setToolTip(wrap_tooltip(self._test_strip_tooltip(printing=pending)))
 
     def _connect_signals(self) -> None:
-        self.paper_combo.currentIndexChanged.connect(self._on_paper_changed)
         # The strip is session state, not config, and any render drops it, so the button has to
         # follow the controller rather than sync_ui.
         self.controller.test_strip_changed.connect(self._sync_test_strip_btn)
@@ -326,17 +272,19 @@ class ToneSidebar(BaseSidebar):
         # White Point/Black Point live on ProcessConfig, not ExposureConfig like the rest of
         # this panel, so they write to a different config section than the loop below.
 
+        for field, slider in self._driven_sliders().items():
+            slider.valueChanged.connect(lambda v, f=field: self._set_driven(f, v, persist=False))
+            slider.valueCommitted.connect(lambda v, f=field: self._set_driven(f, v, persist=True))
+            slider.dragStarted.connect(lambda f=field: self.controller.tone_drag_changed.emit(f))
+            slider.dragEnded.connect(lambda: self.controller.tone_drag_changed.emit(""))
+        self.controller.image_updated.connect(self._sync_driven)
+        self.hold_black_action.toggled.connect(
+            lambda checked: self.update_config_section("exposure", render=True, persist=True, readback_metrics=True, hold_black=checked)
+        )
+
         for slider, field in (
-            (self.density_slider, "density"),
-            (self.grade_slider, "grade"),
-            (self.toe_w_slider, "toe_width"),
-            (self.sh_w_slider, "shoulder_width"),
-            (self.shadow_density_slider, "shadow_density"),
-            (self.highlight_density_slider, "highlight_density"),
-            (self.dye_separation_slider, "dye_separation"),
-            (self.separation_damping_slider, "separation_damping"),
-            (self.contrast_mask_slider, "contrast_mask"),
-            (self.mask_spacer_slider, "mask_spacer"),
+            (self.contrast_mask_slider, "contrast_mask_strength"),
+            (self.diffusion_slider, "diffusion"),
             (self.preflash_slider, "preflash"),
         ):
             slider.valueChanged.connect(
@@ -348,11 +296,8 @@ class ToneSidebar(BaseSidebar):
             slider.dragStarted.connect(lambda f=field: self.controller.tone_drag_changed.emit(f))
             slider.dragEnded.connect(lambda: self.controller.tone_drag_changed.emit(""))
 
-        # Toe/shoulder/snap/split-grade retarget to the selected channel's trim field at emit time.
+        # Split grade retargets to the selected channel's trim field at emit time.
         for slider, base in (
-            (self.toe_slider, "toe"),
-            (self.sh_slider, "shoulder"),
-            (self.midtone_gamma_slider, "midtone_gamma"),
             (self.shadow_grade_slider, "shadow_grade"),
             (self.highlight_grade_slider, "highlight_grade"),
         ):
@@ -377,26 +322,7 @@ class ToneSidebar(BaseSidebar):
             lambda v: self.update_config_section("exposure", render=True, persist=True, readback_metrics=True, **{grade_trim_field(): v})
         )
 
-        # Width/dye-separation trims live on separate sliders (differing trim vs global domain).
-        for slider, base in (
-            (self.toe_w_trim_slider, "toe_width"),
-            (self.sh_w_trim_slider, "shoulder_width"),
-            (self.dye_separation_trim_slider, "dye_separation"),
-        ):
-            slider.valueChanged.connect(
-                lambda v, b=base: self.update_config_section(
-                    "exposure", render=True, persist=False, readback_metrics=False, **{self._curve_field(b): v}
-                )
-            )
-            slider.valueCommitted.connect(
-                lambda v, b=base: self.update_config_section(
-                    "exposure", render=True, persist=True, readback_metrics=True, **{self._curve_field(b): v}
-                )
-            )
-
         for btn, field in (
-            (self.paper_dmin_btn, "paper_dmin"),
-            (self.paper_black_btn, "paper_black"),
             (self.auto_density_action, "auto_exposure"),
             (self.auto_grade_action, "auto_normalize_contrast"),
         ):
@@ -405,18 +331,53 @@ class ToneSidebar(BaseSidebar):
                     "exposure", render=True, persist=True, readback_metrics=True, **{f: checked}
                 )
             )
+        for signal in (self.auto_both_action.toggled, self.auto_btn.toggledAll):
+            signal.connect(
+                lambda checked: self.update_config_section(
+                    "exposure", render=True, persist=True, readback_metrics=True, auto_exposure=checked, auto_normalize_contrast=checked
+                )
+            )
+
+    def _driven_sliders(self) -> dict:
+        return {
+            "density": self.density_slider,
+            "grade": self.grade_slider,
+            "shadow_density": self.shadow_density_slider,
+            "highlight_density": self.highlight_density_slider,
+        }
+
+    def _meters(self) -> dict:
+        return self.state.auto_meters.get(self.state.current_file_hash or "", {})
+
+    def _sync_driven(self) -> None:
+        """Sliders an auto drives show meter + offset, and reset to the meter's own choice."""
+        config, meters = self.state.config, self._meters()
+        shown = shown_values(config, meters)
+        for field, slider in self._driven_sliders().items():
+            default = NEUTRAL[field]
+            if field in shown:
+                neutral = replace(config, exposure=replace(config.exposure, **{field: NEUTRAL[field]}))
+                default = shown_values(neutral, meters)[field]
+            slider.blockSignals(True)
+            slider.set_default(default)
+            slider.setValue(shown.get(field, getattr(config.exposure, field)))
+            slider.blockSignals(False)
+        softest = self._channel_index() == 0 and grade_softest_reached(config, meters)
+        self.grade_slider.set_advisory(tr("Flat negative: this is the softest Grade it can print.") if softest else "")
+
+    def _set_driven(self, field: str, value: float, persist: bool) -> None:
+        # A value at the slider's default is a reset: back to the neutral offset exactly.
+        if self._driven_sliders()[field].is_default(value):
+            stored = NEUTRAL[field]
+        else:
+            stored = stored_value(self.state.config, self._meters(), field, value)
+        self.update_config_section("exposure", render=True, persist=persist, readback_metrics=persist, **{field: stored})
 
     def sync_ui(self) -> None:
         conf = self.state.config.exposure
         self.block_signals(True)
         try:
-            from negpy.features.process.models import ProcessMode
-
-            mode = self.state.config.process.process_mode
-            self._populate_paper_combo(mode)
-            paper_idx = self.paper_combo.findData(conf.paper_profile)
-            self.paper_combo.setCurrentIndex(paper_idx if paper_idx >= 0 else 0)
-            self.paper_combo.setVisible(mode != ProcessMode.E6)
+            from negpy.features.process.path import is_mono
 
             # On the transfer path (an as-captured Slide, or any Positive frame) the render
             # starts from the capture, so the paper model has nothing to act on. Density,
@@ -429,22 +390,12 @@ class ToneSidebar(BaseSidebar):
             # Zone Density with the print's own weights, and they are the only controls there that
             # open shadows without moving the whole scale. Split Grade does not, because it rotates
             # contrast about the same centres and the transfer curve has no per-zone slope to rotate.
-            for w in (
-                self.paper_dmin_btn,
-                self.paper_black_btn,
-                self.midtone_gamma_slider,
-                self.shadow_grade_slider,
-                self.highlight_grade_slider,
-                self.split_grade_rail,
-                # The transfer curve takes no dodge/burn map, and the mask rides it.
-                self.contrast_mask_slider,
-                self.mask_spacer_slider,
-                self.mask_spacer_rail,
-                self.preflash_slider,
-            ):
+            # The transfer curve takes no dodge/burn map, and the mask rides it; it takes no
+            # diffusion plane or flash either, and always fades a lift at the bottom of its window.
+            for w in (self.split_grade_fold.content, self.aids_fold.content, self.hold_black_action):
                 w.setVisible(not transfer)
             # Per-layer trims are meaningless on a single-emulsion B&W paper.
-            is_bw = mode == ProcessMode.BW
+            is_bw = is_mono(self.state.config.process)
             if is_bw:
                 self.ch_btn.setCurrentIndex(0)
             self.ch_btn.setVisible(not is_bw)
@@ -454,111 +405,57 @@ class ToneSidebar(BaseSidebar):
             suffix = _CH_LABEL[idx]
             self.grade_slider.setVisible(global_mode)
             self.grade_trim_slider.setVisible(not global_mode)
-            self.toe_w_slider.setVisible(global_mode)
-            self.toe_w_trim_slider.setVisible(not global_mode)
-            self.sh_w_slider.setVisible(global_mode)
-            self.sh_w_trim_slider.setVisible(not global_mode)
-            # Dye Separation swaps the same way on both paths: the global slider in the
-            # global view, the per-channel trim in a channel tab (see
-            # features/transparency/logic.py). Separation Damping has no per-channel
-            # trim of its own, so it stays global-view-only on both paths too.
-            self.dye_separation_slider.setVisible(global_mode and not is_bw)
-            self.dye_separation_trim_slider.setVisible(not global_mode and not is_bw)
-            self.separation_damping_slider.setVisible(global_mode and not is_bw)
-            self.separation_damping_rail.setVisible(global_mode and not is_bw)
-            self.toe_slider.label.setText("Toe" + suffix)
-            self.sh_slider.label.setText("Shoulder" + suffix)
-            self.midtone_gamma_slider.label.setText("Snap" + suffix)
-            self.shadow_grade_slider.label.setText("Shadows Grade" + suffix)
-            self.highlight_grade_slider.label.setText("Highlights Grade" + suffix)
+            self.shadow_grade_slider.label.setText(tr("Shadows Grade") + suffix)
+            self.highlight_grade_slider.label.setText(tr("Highlights Grade") + suffix)
             if global_mode:
-                self.toe_slider.setValue(conf.toe)
-                self.sh_slider.setValue(conf.shoulder)
-                self.midtone_gamma_slider.setValue(conf.midtone_gamma)
                 self.shadow_grade_slider.setValue(conf.shadow_grade)
                 self.highlight_grade_slider.setValue(conf.highlight_grade)
             else:
                 ch = _CH_SUFFIX[idx - 1]
-                self.grade_trim_slider.label.setText("Grade" + suffix)
+                self.grade_trim_slider.label.setText(tr("Grade") + suffix)
                 self.grade_trim_slider.setValue(getattr(conf, f"grade_trim_{ch}"))
-                self.toe_slider.setValue(getattr(conf, f"toe_trim_{ch}"))
-                self.sh_slider.setValue(getattr(conf, f"shoulder_trim_{ch}"))
-                self.midtone_gamma_slider.setValue(getattr(conf, f"midtone_gamma_trim_{ch}"))
                 self.shadow_grade_slider.setValue(getattr(conf, f"shadow_grade_trim_{ch}"))
                 self.highlight_grade_slider.setValue(getattr(conf, f"highlight_grade_trim_{ch}"))
-                self.toe_w_trim_slider.label.setText("Toe Width" + suffix)
-                self.toe_w_trim_slider.setValue(getattr(conf, f"toe_width_trim_{ch}"))
-                self.sh_w_trim_slider.label.setText("Shoulder Width" + suffix)
-                self.sh_w_trim_slider.setValue(getattr(conf, f"shoulder_width_trim_{ch}"))
-                self.dye_separation_trim_slider.label.setText("Dye Separation" + suffix)
-                self.dye_separation_trim_slider.setValue(getattr(conf, f"dye_separation_trim_{ch}"))
             for w in self._global_only:
                 w.setEnabled(global_mode)
             # WorkspaceConfig holds both off on a merge; greyed so the reason can show.
             merged = hdr_bracket(self.state.config.hdr)
-            for action in (self.auto_density_action, self.auto_grade_action):
+            for action in (self.auto_density_action, self.auto_grade_action, self.auto_both_action):
                 action.setEnabled(not merged)
+            # Bake is a no-op when both autos are already off, and is unreachable on a merge (the auto button is off).
+            self.auto_bake_action.setEnabled(not merged and (conf.auto_exposure or conf.auto_normalize_contrast))
             self.auto_merged_hint.setVisible(merged)
 
             for i, fields in enumerate(self._channel_fields, start=1):
                 self.ch_btn.set_edited(i, any(getattr(conf, f) != 0.0 for f in fields))
-            self.density_slider.setValue(conf.density)
-            self.grade_slider.setValue(conf.grade)
-            self.toe_w_slider.setValue(conf.toe_width)
-            self.sh_w_slider.setValue(conf.shoulder_width)
-            self.shadow_density_slider.setValue(conf.shadow_density)
-            self.highlight_density_slider.setValue(conf.highlight_density)
-            self.dye_separation_slider.setValue(conf.dye_separation)
-            self.separation_damping_slider.setValue(conf.separation_damping)
-            self.contrast_mask_slider.setValue(conf.contrast_mask)
-            self.mask_spacer_slider.setValue(conf.mask_spacer)
+            self._sync_driven()
+            self.contrast_mask_slider.setValue(conf.contrast_mask_strength)
+            self.diffusion_slider.setValue(conf.diffusion)
             self.preflash_slider.setValue(conf.preflash)
-            # Out of _global_only: that tuple means enabled exactly when global.
-            self.mask_spacer_slider.setEnabled(global_mode and conf.contrast_mask != 0.0)
-            # It redistributes Dye Separation's push and does nothing on its own, so at 1.0
-            # separation on every channel it is dead — a per-channel trim also arms it,
-            # not just the global value. Say so instead of letting it be dragged for no result.
-            sep_k3 = per_channel_dye_separation(
-                conf.dye_separation,
-                (conf.dye_separation_trim_red, conf.dye_separation_trim_green, conf.dye_separation_trim_blue),
-            )
-            self.separation_damping_slider.setEnabled(sep_k3 != (1.0, 1.0, 1.0))
-
-            self.paper_dmin_btn.setChecked(conf.paper_dmin)
-            self.paper_black_btn.setChecked(conf.paper_black)
+            self.hold_black_action.setChecked(conf.hold_black)
             self.auto_density_action.setChecked(conf.auto_exposure)
             self.auto_grade_action.setChecked(conf.auto_normalize_contrast)
+            self.auto_both_action.setChecked(conf.auto_exposure and conf.auto_normalize_contrast)
             self.auto_btn.refresh()
         finally:
             self.block_signals(False)
 
     def block_signals(self, blocked: bool) -> None:
         for w in (
-            self.paper_combo,
             self.ch_btn,
             self.density_slider,
             self.grade_slider,
             self.grade_trim_slider,
-            self.toe_slider,
-            self.toe_w_slider,
-            self.toe_w_trim_slider,
-            self.sh_slider,
-            self.sh_w_slider,
-            self.sh_w_trim_slider,
-            self.midtone_gamma_slider,
             self.shadow_density_slider,
             self.highlight_density_slider,
-            self.dye_separation_slider,
-            self.dye_separation_trim_slider,
-            self.separation_damping_slider,
             self.shadow_grade_slider,
             self.highlight_grade_slider,
             self.contrast_mask_slider,
-            self.mask_spacer_slider,
+            self.diffusion_slider,
             self.preflash_slider,
-            self.paper_dmin_btn,
-            self.paper_black_btn,
+            self.hold_black_action,
             self.auto_density_action,
             self.auto_grade_action,
+            self.auto_both_action,
         ):
             w.blockSignals(blocked)

@@ -13,11 +13,9 @@ struct TransferUniforms {
     toe_knee: f32,
     sh_knee: f32,
     baseline_gain: f32,
-    // Per-channel knee heights, knee widths and WB density offsets (w lane unused).
+    // Per-channel knee heights (toe.w = the knee width of both knees) and WB density offsets.
     toe: vec4<f32>,
     shoulder: vec4<f32>,
-    toe_width: vec4<f32>,
-    shoulder_width: vec4<f32>,
     cmy: vec4<f32>,
     // Zone Density: (shadow ΔD, highlight ΔD, shadow centre, highlight centre).
     zone: vec4<f32>,
@@ -26,7 +24,7 @@ struct TransferUniforms {
     // Shadows/Highlights WB: xyz = highlight CMY density offset, w = split sharpness.
     highlight_cmy: vec4<f32>,
     // x = width of the black taper, in density. y = positive_source (nonzero skips
-    // display_rendering below). zw unused.
+    // display_rendering below). z = Hue Trim in radians. w unused.
     zone_taper: vec4<f32>,
     // Cast Removal affine on density: per-channel gain and offset (w lane unused).
     cast_gain: vec4<f32>,
@@ -34,13 +32,15 @@ struct TransferUniforms {
     // Dye Separation: xyz = per-channel k (global + trim; no paper matrix to compose
     // the trims into instead). w = Separation Damping (0 = off).
     separation: vec4<f32>,
+    // B&W slide: xyz = collapse weights, w = on. Mirrors TransferProcessor's mono_weights.
+    mono: vec4<f32>,
 };
 
 @group(0) @binding(0) var input_tex: texture_2d<f32>;
 @group(0) @binding(1) var output_tex: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(2) var<uniform> params: TransferUniforms;
 
-// width * log(1 + exp(x / width)), overflow-safe — mirrors logic.py::_softplus.
+// width * log(1 + exp(x / width)), overflow-safe; mirrors softplus in negpy_core/src/transfer.rs.
 fn softplus(x: f32, width: f32) -> f32 {
     let t = x / width;
     return width * (log(1.0 + exp(-abs(t))) + max(t, 0.0));
@@ -63,6 +63,48 @@ fn display_rendering(v: f32) -> f32 {
 fn oetf_encode(t: f32) -> f32 {
     let x = max(t, 0.0);
     return pow(x, 0.45470693);
+}
+
+// Copy of lab.wgsl's rgb_to_lab/lab_to_rgb (Adobe RGB 1998, D65, scene-linear); WGSL has no includes,
+// so a primaries or white-point change updates lab.wgsl, exposure.wgsl and transfer.wgsl.
+fn hue_rgb_to_lab(rgb: vec3<f32>) -> vec3<f32> {
+    let r = max(rgb.r, 0.0);
+    let g = max(rgb.g, 0.0);
+    let b = max(rgb.b, 0.0);
+
+    var x = r * 0.5767309 + g * 0.1855540 + b * 0.1881852;
+    var y = r * 0.2973769 + g * 0.6273491 + b * 0.0752741;
+    var z = r * 0.0270343 + g * 0.0706872 + b * 0.9911085;
+
+    x = x / 0.95047;
+    y = y / 1.00000;
+    z = z / 1.08883;
+
+    if (x > 0.008856) { x = pow(x, 1.0/3.0); } else { x = (7.787 * x) + (16.0 / 116.0); }
+    if (y > 0.008856) { y = pow(y, 1.0/3.0); } else { y = (7.787 * y) + (16.0 / 116.0); }
+    if (z > 0.008856) { z = pow(z, 1.0/3.0); } else { z = (7.787 * z) + (16.0 / 116.0); }
+
+    return vec3<f32>((116.0 * y) - 16.0, 500.0 * (x - y), 200.0 * (y - z));
+}
+
+fn hue_lab_to_rgb(lab: vec3<f32>) -> vec3<f32> {
+    var y = (lab.x + 16.0) / 116.0;
+    var x = lab.y / 500.0 + y;
+    var z = y - lab.z / 200.0;
+
+    if (pow(x, 3.0) > 0.008856) { x = pow(x, 3.0); } else { x = (x - 16.0 / 116.0) / 7.787; }
+    if (pow(y, 3.0) > 0.008856) { y = pow(y, 3.0); } else { y = (y - 16.0 / 116.0) / 7.787; }
+    if (pow(z, 3.0) > 0.008856) { z = pow(z, 3.0); } else { z = (z - 16.0 / 116.0) / 7.787; }
+
+    x = x * 0.95047;
+    y = y * 1.00000;
+    z = z * 1.08883;
+
+    let r = x * 2.0413690 + y * -0.5649464 + z * -0.3446944;
+    let g = x * -0.9692660 + y * 1.8760108 + z * 0.0415560;
+    let b = x * 0.0134474 + y * -0.1183897 + z * 1.0154096;
+
+    return max(vec3<f32>(r, g, b), vec3<f32>(0.0));
 }
 
 // One pixel's effective dye-separation k; mirrors separation_damping_gain in
@@ -113,11 +155,11 @@ fn shape(d_in: f32, ch: i32) -> f32 {
     // above its knee and the shoulder below its own.
     let t = params.toe[ch];
     if (t != 0.0) {
-        d = d - t * softplus(d - params.toe_knee, params.toe_width[ch]);
+        d = d - t * softplus(d - params.toe_knee, params.toe.w);
     }
     let s = params.shoulder[ch];
     if (s != 0.0) {
-        d = d + s * softplus(params.sh_knee - d, params.shoulder_width[ch]);
+        d = d + s * softplus(params.sh_knee - d, params.toe.w);
     }
 
     return d;
@@ -131,7 +173,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let coords = vec2<i32>(i32(gid.x), i32(gid.y));
-    let norm = textureLoad(input_tex, coords, 0).rgb;
+    var norm = textureLoad(input_tex, coords, 0).rgb;
+    // B&W: one weighted density before the curve, in matmul_3x3's fma order.
+    if (params.mono.w != 0.0) {
+        let v = fma(norm.b, params.mono.z, fma(norm.g, params.mono.y, norm.r * params.mono.x));
+        norm = vec3<f32>(v, v, v);
+    }
 
     var res: vec3<f32>;
     var dens: vec3<f32>;
@@ -170,16 +217,36 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
+    var lin: vec3<f32>;
     for (var ch = 0; ch < 3; ch++) {
         // Baseline + display rendering last: the controls above shape the scene. A
         // positive source skips both (baseline_gain arrives as 1.0), matching
         // logic.py::apply_transfer_curve.
         let scene = pow(10.0, -dens[ch]) * params.baseline_gain;
         if (params.zone_taper.y != 0.0) {
-            res[ch] = oetf_encode(clamp(scene, 0.0, 1.0));
+            lin[ch] = clamp(scene, 0.0, 1.0);
         } else {
-            res[ch] = oetf_encode(display_rendering(scene));
+            lin[ch] = display_rendering(scene);
         }
+    }
+
+    // B&W: luma after the curve, so per-channel trims cannot tint. Mirrors TransferProcessor.
+    if (params.mono.w != 0.0) {
+        let l = dot(lin, vec3<f32>(0.2974, 0.6273, 0.0753));
+        lin = vec3<f32>(l, l, l);
+    }
+
+    // Hue Trim before the encode, as the CPU rotates this buffer (features/process/hue.py).
+    if (params.zone_taper.z != 0.0) {
+        let lab = hue_rgb_to_lab(lin);
+        let c = cos(params.zone_taper.z);
+        let s = sin(params.zone_taper.z);
+        let rotated = vec3<f32>(lab.x, lab.y * c - lab.z * s, lab.y * s + lab.z * c);
+        lin = clamp(hue_lab_to_rgb(rotated), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+
+    for (var ch = 0; ch < 3; ch++) {
+        res[ch] = oetf_encode(lin[ch]);
     }
 
     textureStore(output_tex, coords, vec4<f32>(res, 1.0));

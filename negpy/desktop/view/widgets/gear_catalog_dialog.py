@@ -3,6 +3,8 @@ personal, or fall back to a custom entry."""
 
 from __future__ import annotations
 
+from negpy.kernel.system.i18n import tr
+
 from typing import Callable, Optional, Sequence
 
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QVBoxLayout
@@ -29,7 +31,7 @@ class GearCatalogDialog(QDialog):
     def __init__(self, parent, singular: str, catalog: Sequence, label_fn: Callable, placeholder: str, *, repo=None):
         super().__init__(parent)
         self._custom = False
-        self.setWindowTitle(f"Add {singular}")
+        self.setWindowTitle(tr("Add {singular}", singular=singular))
         self.setMinimumWidth(420)
 
         root = QVBoxLayout(self)
@@ -38,11 +40,11 @@ class GearCatalogDialog(QDialog):
 
         root.addWidget(field_label(singular))
         self.combo = SearchableGearCombo(placeholder=placeholder)
-        self.combo.setToolTip(wrap_tooltip(f"Search the built-in {singular.lower()} catalog. Click and type to search."))
+        self.combo.setToolTip(wrap_tooltip(tr("Click and type to search the built-in {value} catalog", value=singular.lower())))
         self.combo.set_gear_items(catalog, "", label_fn)
         self.combo.selection_changed.connect(self._update_add_enabled)
         root.addWidget(self.combo)
-        root.addWidget(hint_label(f"Pick the {singular.lower()} you own from the built-in list, or add a custom one."))
+        root.addWidget(hint_label(tr("Pick the {value} you own from the built-in list, or add a custom one.", value=singular.lower())))
 
         root.addLayout(self._build_footer())
         self._update_add_enabled()
@@ -50,16 +52,16 @@ class GearCatalogDialog(QDialog):
 
     def _build_footer(self) -> QHBoxLayout:
         row = QHBoxLayout()
-        custom_btn = QPushButton("Add Custom")
-        custom_btn.setToolTip(wrap_tooltip("Add a blank entry to fill in by hand, for gear the catalog does not carry"))
+        custom_btn = QPushButton(tr("Add Custom"))
+        custom_btn.setToolTip(wrap_tooltip(tr("Add a blank entry to fill in by hand, for gear the catalog does not carry")))
         custom_btn.clicked.connect(self._pick_custom)
         row.addWidget(custom_btn)
         row.addStretch()
-        cancel_btn = QPushButton("Cancel")
-        cancel_btn.setToolTip(wrap_tooltip("Close without adding anything"))
+        cancel_btn = QPushButton(tr("Cancel"))
+        cancel_btn.setToolTip(wrap_tooltip(tr("Close without adding anything")))
         cancel_btn.clicked.connect(self.reject)
-        self.add_btn = QPushButton("Add")
-        self.add_btn.setToolTip(wrap_tooltip("Add the picked entry to your own gear"))
+        self.add_btn = QPushButton(tr("Add"))
+        self.add_btn.setToolTip(wrap_tooltip(tr("Add the picked entry to your own gear")))
         self.add_btn.clicked.connect(self.accept)
         row.addWidget(cancel_btn)
         row.addWidget(self.add_btn)
@@ -80,26 +82,26 @@ class GearCatalogDialog(QDialog):
         return "" if self._custom else self.combo.selected_id()
 
 
-def resolve_other_gear_pick(parent, category: str, library: GearLibrary, *, repo=None) -> Optional[GearItem]:
+def resolve_other_gear_pick(parent, category: str, library: GearLibrary, *, repo=None) -> Optional[tuple[GearItem, bool]]:
     """The Other… row's flow, shared by every gear combo that defaults to personal gear:
     search the shipped catalog for this category, clone a pick into a personal item, or
-    start a blank custom one. Returns the item to add to the library, or None if
-    cancelled -- the caller still owns saving it and refreshing its own combo."""
+    start a blank custom one. Returns the item to add to the library and whether it is
+    blank, or None if cancelled. The caller saves it and opens a blank one in My Gear."""
     items = getattr(library, category)
     catalog = [item for item in items if item.is_bundled]
     if not catalog:
-        return blank_gear_item(category)
+        return blank_gear_item(category), True
     dlg = GearCatalogDialog(
         parent,
-        CATEGORY_SINGULAR[category],
+        tr(CATEGORY_SINGULAR[category]),
         catalog,
         lambda item: item.resolved_display_name,
-        CATEGORY_SEARCH_PLACEHOLDER[category],
+        tr(CATEGORY_SEARCH_PLACEHOLDER[category]),
         repo=repo,
     )
     if dlg.exec() != QDialog.DialogCode.Accepted:
         return None
     if dlg.wants_custom():
-        return blank_gear_item(category)
+        return blank_gear_item(category), True
     picked = next((item for item in catalog if item.id == dlg.selected_id()), None)
-    return clone_into_personal(picked) if picked is not None else None
+    return (clone_into_personal(picked), False) if picked is not None else None

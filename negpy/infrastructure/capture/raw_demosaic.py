@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
+import negpy_core
 import numpy as np
 
 
@@ -55,22 +56,36 @@ def _user_sat(raw) -> Optional[int]:
     return max(1, limit - black)
 
 
+def as_shot_wb(path: str) -> Optional[list]:
+    """The RAW's as-shot white balance as [R, G, B] multipliers, None when it carries none."""
+    import rawpy
+
+    from negpy.infrastructure.loaders.helpers import camera_wb_multipliers
+
+    with rawpy.imread(path) as raw:
+        return camera_wb_multipliers(raw)
+
+
 def linear_demosaic(path: str, half_size: bool = False) -> np.ndarray:
     """Decode one RAW to a sensor-native, linear, 16-bit HxWx3 array (R=0, G=1, B=2).
 
-    `half_size=True` bins each 2×2 Bayer quad straight into one RGB pixel (no interpolation)
-    for a ~4× faster decode — used by calibration, which only meters a uniform base patch, so
-    full resolution is wasted (and the raw-Bayer clip check reads full-res separately). Bayer
-    only: X-Trans automatically falls back to a full-size decode because 2×2 binning aliases
-    its 6×6 CFA.
+    `half_size=True` bins the CFA straight into RGB pixels (no interpolation) for a faster
+    decode — used by calibration, which only meters a uniform base patch, so full resolution is
+    wasted (and the raw-Bayer clip check reads full-res separately). Bayer bins 2×2 and X-Trans
+    3×3 (`fast_postprocess`), so an X-Trans frame comes back at one-third size.
     """
     import rawpy
 
-    from negpy.infrastructure.loaders.helpers import get_best_demosaic_algorithm, is_xtrans
+    from negpy.features.process.models import DemosaicMode
+    from negpy.infrastructure.loaders.ahd import postprocess
+    from negpy.infrastructure.loaders.helpers import fast_postprocess, get_best_demosaic_algorithm
 
     with rawpy.imread(path) as raw:
-        algo = get_best_demosaic_algorithm(raw)
-        rgb = raw.postprocess(
+        algo = get_best_demosaic_algorithm(raw, DemosaicMode.AHD)
+        decode = fast_postprocess if half_size else postprocess
+        rgb = decode(
+            raw,
+            path,
             gamma=(1, 1),
             no_auto_bright=True,
             # Scale against the camera's white level ONLY, never the frame's own brightest pixel.
@@ -92,7 +107,6 @@ def linear_demosaic(path: str, half_size: bool = False) -> np.ndarray:
             output_bps=16,
             output_color=rawpy.ColorSpace.raw,
             demosaic_algorithm=algo,
-            half_size=half_size and not is_xtrans(raw),
             user_flip=0,
         )
     return np.asarray(rgb)
@@ -106,40 +120,6 @@ _PLATEAU_DENSITY_RATIO = 6.0
 _MIN_PLATEAU_SITES = 4  # a plateau is a pile, never a handful of photosites on a small ROI
 
 
-def _plateau_clip_fraction(values: np.ndarray, dark_frame_guard: int) -> float:
-    """Fraction of photosites pinned on a saturation plateau, found from the data's shape alone.
-
-    A sensor can saturate below the white level its metadata publishes — or on a body with no
-    metadata at all. Saturation still has a shape: photosites pile up against the highest level
-    the sensor reaches, while noise above that pile falls off smoothly. The pile is not always the
-    ROI's own maximum — a handful of noise-elevated sites (dust, a hot pixel, ordinary shot noise)
-    routinely sit a few dozen counts above the true plateau, so anchoring on `values.max()` itself
-    can land in that sparse tail and miss the pile beneath it. Scanning the top `_PLATEAU_WINDOW`
-    counts for the densest bin, rather than assuming the maximum sample instead, finds it either
-    way. `dark_frame_guard` (typically the raw white level, loosely, or 0 to skip the guard) keeps
-    a frame nowhere near saturation from having its noise floor mistaken for a plateau.
-    """
-    top = int(values.max())
-    if dark_frame_guard > 0 and top * 2 < dark_frame_guard:
-        return 0.0
-    lo = max(0, top - _PLATEAU_WINDOW)
-    counts = np.bincount(values[values >= lo] - lo, minlength=_PLATEAU_WINDOW + 1)
-    # Only codes the file holds count: a lossy raw encoding (Nikon compressed NEF) stores a sparse
-    # set of codes, and the gaps between them are not a falling tail.
-    populated = np.flatnonzero(counts)
-    peak_at = int(np.argmax(counts[populated]))
-    peak_bin = int(populated[peak_at])
-    peak = int(counts[peak_bin])
-    if peak < _MIN_PLATEAU_SITES:
-        return 0.0
-    neighbors = counts[populated[peak_at + 1 : peak_at + 1 + _PLATEAU_NEIGHBOR_BINS]]
-    neighbor_density = float(neighbors.max()) if neighbors.size else 0.0
-    if peak < _PLATEAU_DENSITY_RATIO * max(neighbor_density, 1.0):
-        return 0.0
-    anchor = lo + peak_bin
-    return float(np.count_nonzero(values >= anchor)) / values.size
-
-
 def raw_channel_clip_fraction(path: str, channel_index: int, roi, saturation_margin: int = 16) -> tuple[float, float]:
     """Fraction of *raw Bayer* photosites for one channel past two independent points, inside the
     ROI: (linearity_fraction, plateau_fraction).
@@ -151,16 +131,18 @@ def raw_channel_clip_fraction(path: str, channel_index: int, roi, saturation_mar
     number here: `linearity_fraction` (`_linearity_limit`, when the body publishes a calibrated
     ceiling) can overstate real clipping — a body's calibrated ceiling is often a conservative
     linearity limit, not where it actually saturates, so a channel legitimately using the top of
-    its range reads as partly "past" it. `plateau_fraction` (`_plateau_clip_fraction`) finds the
+    its range reads as partly "past" it. `plateau_fraction` (`negpy_core.raw_clip_fractions`) finds the
     true saturation pile from the data's shape, needs no metadata, and is what should gate a hard
     abort; the caller is expected to budget the two separately. `roi` is any object with a
     `.pixels(w, h)` method (duck-typed to avoid an infra→services import). channel_index: R=0,
     G=1, B=2. Returns (0.0, 0.0) if the channel can't be resolved."""
     import rawpy
 
+    from negpy.infrastructure.loaders.helpers import is_xtrans
+    from negpy.infrastructure.loaders.xtrans import visible_pattern
+
     with rawpy.imread(path) as raw:
         img = raw.raw_image_visible
-        colors = raw.raw_colors_visible
         letter = "RGB"[channel_index]
         desc = raw.color_desc.decode("ascii", errors="ignore")  # e.g. "RGBG": 0=R,1=G,2=B,3=G
         wanted = [j for j, c in enumerate(desc) if c.upper() == letter]
@@ -168,18 +150,21 @@ def raw_channel_clip_fraction(path: str, channel_index: int, roi, saturation_mar
             return 0.0, 0.0
         h, w = img.shape[:2]
         x0, y0, x1, y1 = roi.pixels(w, h)
-        sub_img = img[y0:y1, x0:x1]
-        mask = np.isin(colors[y0:y1, x0:x1], wanted)
-        if not mask.any():
-            return 0.0, 0.0
-        values = sub_img[mask]
-
-        linearity_fraction = 0.0
+        if is_xtrans(raw):
+            colors = visible_pattern(raw)[np.ix_(np.arange(y0, y1) % 6, np.arange(x0, x1) % 6)]
+        else:
+            colors = raw.raw_colors_visible[y0:y1, x0:x1]
         # raw_image_visible is absolute ADC counts (black not subtracted), matching the limit's scale.
         limit = _linearity_limit(raw, wanted)
-        if limit > 0:
-            threshold = max(0, limit - saturation_margin)
-            linearity_fraction = float(np.mean(values >= threshold))
-
-        plateau_fraction = _plateau_clip_fraction(values, int(raw.white_level or 0))
-        return linearity_fraction, plateau_fraction
+        found = negpy_core.raw_clip_fractions(
+            np.ascontiguousarray(img[y0:y1, x0:x1], dtype=np.uint16),
+            np.ascontiguousarray(colors, dtype=np.uint8),
+            wanted,
+            max(0, limit - saturation_margin) if limit > 0 else None,
+            int(raw.white_level or 0),
+            _PLATEAU_WINDOW,
+            _MIN_PLATEAU_SITES,
+            _PLATEAU_NEIGHBOR_BINS,
+            _PLATEAU_DENSITY_RATIO,
+        )
+        return (0.0, 0.0) if found is None else found

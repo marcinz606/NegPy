@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from negpy.domain.interfaces import PipelineContext
-from negpy.features.exposure.models import ExposureConfig
+from negpy.features.exposure.models import BwFilter, ExposureConfig
 from negpy.features.process.models import ProcessMode, cast_removal_for_mode
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.services.rendering.engine import base_processor, exposure_processor
@@ -27,14 +27,14 @@ def _with_trims(*names: str) -> set:
 TRANSFER = (
     {"density", "grade", "wb_cyan", "wb_magenta", "wb_yellow", "shadow_density", "highlight_density", "cast_removal_strength"}
     | {f"{zone}_{dye}" for zone in ("shadow", "highlight") for dye in ("cyan", "magenta", "yellow")}
-    | _with_trims("toe", "shoulder", "toe_width", "shoulder_width", "dye_separation")
+    | _with_trims("toe", "shoulder", "dye_separation")
     | {"separation_damping"}
 )
 # Meter the frame on a raw slide and on a Positive frame alike; a slide starts with both off.
 METERS = {"auto_exposure", "auto_normalize_contrast"}
 # The paper model's own controls; the transfer curve has no paper to apply them to.
 PRINT_ONLY = (
-    {"contrast_mask", "mask_spacer", "paper_dmin", "paper_black", "paper_profile", "preflash"}
+    {"contrast_mask_strength", "diffusion", "paper_dmin", "paper_black", "paper_profile", "preflash", "hold_black", "bw_filter"}
     | {n + t for n in ("grade",) for t in _TRIMS}
     | _with_trims("shadow_grade", "highlight_grade", "midtone_gamma")
 )
@@ -52,11 +52,18 @@ def test_every_exposure_control_declares_its_slide_behaviour():
 def test_the_negative_package_never_imports_the_slide_package():
     root = pathlib.Path(__file__).resolve().parent.parent / "negpy" / "features" / "exposure"
     for path in root.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
             if isinstance(node, ast.ImportFrom):
                 names = [node.module or ""]
             assert not any(n.startswith("negpy.features.transparency") for n in names), path.name
+
+
+def test_the_negative_package_holds_no_fade_restoration():
+    root = pathlib.Path(__file__).resolve().parent.parent / "negpy" / "features" / "exposure"
+    for path in root.rglob("*"):
+        if path.suffix in (".py", ".wgsl"):
+            assert "fade_" not in path.read_text(encoding="utf-8"), path.name
 
 
 def _moved(field: str, value):
@@ -64,11 +71,11 @@ def _moved(field: str, value):
         return not value
     if field == "paper_profile":
         return "kodak_endura"
+    if field == "bw_filter":
+        return BwFilter.RED_25
     if "grade" in field:
         return value + 15.0
-    if field in ("toe_width", "shoulder_width", "mask_spacer"):
-        return value + 1.5
-    if field == "preflash":
+    if field in ("preflash", "diffusion", "contrast_mask_strength"):
         return 0.8
     return value + 0.25
 
@@ -81,7 +88,7 @@ def _image() -> np.ndarray:
 
 
 def _config(positive: bool):
-    """Toe, Shoulder and Dye Separation off neutral, so their widths, trims and damping bite."""
+    """Toe, Shoulder and Dye Separation off neutral, so their trims and damping bite."""
     cfg = DEFAULT_WORKSPACE_CONFIG
     exposure = replace(
         cfg.exposure,

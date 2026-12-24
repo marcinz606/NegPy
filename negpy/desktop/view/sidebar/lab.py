@@ -1,9 +1,15 @@
-from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QVBoxLayout
-from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
+from negpy.kernel.system.i18n import tr
+from PyQt6.QtWidgets import QHBoxLayout
+from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
+from negpy.desktop.view.widgets.fold import group_fold, rail_fold
+from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.desktop.view.sidebar.base import BaseSidebar
-from negpy.desktop.view.styles.templates import field_label, section_subheader
+from negpy.desktop.auto_sliders import auto_masking_share, shown_masking, stored_masking
+from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, field_label, hint_label, section_subheader
+from negpy.desktop.view.widgets.step_combo import StepCombo
+from negpy.features.lab.logic import NEUTRAL_MASKING
 from negpy.features.lab.models import SharpenMethod
-from negpy.features.process.models import ProcessMode
+from negpy.features.process.path import is_mono
 
 
 class LabSidebar(BaseSidebar):
@@ -14,51 +20,69 @@ class LabSidebar(BaseSidebar):
 
     def _init_ui(self) -> None:
         conf = self.state.config.lab
+        default = DEFAULT_WORKSPACE_CONFIG.lab
 
-        self.color_header = section_subheader("COLOR")
+        self.color_header = section_subheader(tr("COLOR"))
         self.layout.addWidget(self.color_header)
 
-        self.saturation_slider = CompactSlider("Chroma", 0.0, 2.0, conf.saturation, has_neutral=True)
+        self.saturation_slider = CompactSlider(tr("Chroma"), 0.0, 2.0, default.saturation, value=conf.saturation, has_neutral=True)
         self.layout.addWidget(self.saturation_slider)
 
-        row1 = QVBoxLayout()
-        self.skin_protection_slider = CompactSlider("Skin Protection", 0.0, 1.0, conf.skin_protection)
-        self.chroma_denoise_slider = CompactSlider("Chroma Denoise", 0.0, 5.0, conf.chroma_denoise)
-        row1.addWidget(self.skin_protection_slider)
-        row1.addWidget(self.chroma_denoise_slider)
-        self.layout.addLayout(row1)
+        self.skin_protection_slider = CompactSlider(tr("Skin Protection"), 0.0, 1.0, default.skin_protection, value=conf.skin_protection)
+        self.chroma_denoise_slider = CompactSlider(tr("Chroma Denoise"), 0.0, 5.0, default.chroma_denoise, value=conf.chroma_denoise)
+        self.chroma_fold = rail_fold("lab_chroma", self.saturation_slider, self.skin_protection_slider, self.chroma_denoise_slider)
+        self.layout.addWidget(self.chroma_fold)
 
-        self.layout.addWidget(section_subheader("DETAIL"))
+        self.layout.addWidget(section_subheader(tr("DETAIL")))
 
-        self.sharpen_slider = CompactSlider("Sharpening", 0.0, 1.0, conf.sharpen)
+        self.sharpen_slider = CompactSlider(tr("Sharpening"), 0.0, 1.0, default.sharpen, value=conf.sharpen)
         self.layout.addWidget(self.sharpen_slider)
 
         method_row = QHBoxLayout()
-        method_row.addWidget(field_label("Method"))
-        self.sharpen_method_combo = QComboBox()
-        self.sharpen_method_combo.addItem("Unsharp Mask", SharpenMethod.USM.value)
-        self.sharpen_method_combo.addItem("Deconvolution", SharpenMethod.RL.value)
+        method_row.addWidget(field_label(tr("Method")))
+        self.sharpen_method_combo = StepCombo()
+        self.sharpen_method_combo.addItem(tr("Unsharp Mask"), SharpenMethod.USM.value)
+        self.sharpen_method_combo.addItem(tr("Deconvolution"), SharpenMethod.RL.value)
         self.sharpen_method_combo.setCurrentIndex(self.sharpen_method_combo.findData(str(conf.sharpen_method)))
         method_row.addWidget(self.sharpen_method_combo, 1)
-        self.sharpen_radius_slider = CompactSlider("Radius", 0.5, 3.0, conf.sharpen_radius, unit=" px")
-        self.sharpen_masking_slider = CompactSlider("Masking", 0.0, 1.0, conf.sharpen_masking)
-        self.layout.addWidget(SliderGroup(method_row, self.sharpen_radius_slider, self.sharpen_masking_slider))
+        self.auto_masking_btn = self._small_toggle(
+            "fa5s.magic",
+            "",
+            conf.sharpen_auto_masking,
+            tr("Auto Masking: sets Masking from the grain of each frame, so grain stays smooth."),
+        )
+        self.auto_masking_btn.setFixedWidth(ICON_BUTTON_WIDTH)
+        self.auto_masking_btn.setProperty("value_column", True)
+        method_row.addWidget(self.auto_masking_btn)
+        self.sharpen_radius_slider = CompactSlider(tr("Radius"), 0.5, 3.0, default.sharpen_radius, value=conf.sharpen_radius, unit=" px")
+        self.sharpen_masking_slider = CompactSlider(tr("Masking"), 0.0, 1.0, conf.sharpen_masking)
+        self.auto_masking_hint = hint_label("")
+        self.auto_masking_hint.setVisible(False)
+        self.layout.addWidget(
+            rail_fold(
+                "lab_sharpen",
+                self.sharpen_slider,
+                method_row,
+                self.sharpen_radius_slider,
+                self.sharpen_masking_slider,
+                self.auto_masking_hint,
+            )
+        )
 
-        self.clahe_slider = CompactSlider("CLAHE", 0.0, 1.0, conf.clahe_strength)
+        self.clahe_slider = CompactSlider(tr("CLAHE"), 0.0, 1.0, default.clahe_strength, value=conf.clahe_strength)
         self.layout.addWidget(self.clahe_slider)
 
-        self.layout.addWidget(section_subheader("EFFECTS"))
-
-        row4 = QVBoxLayout()
-        self.glow_slider = CompactSlider("Glow", 0.0, 1.0, conf.glow_amount)
-        self.halation_slider = CompactSlider("Halation", 0.0, 1.0, conf.halation_strength)
-        row4.addWidget(self.glow_slider)
-        row4.addWidget(self.halation_slider)
-        self.layout.addLayout(row4)
+        self.glow_slider = CompactSlider(tr("Glow"), 0.0, 1.0, default.glow_amount, value=conf.glow_amount)
+        self.halation_slider = CompactSlider(tr("Halation"), 0.0, 1.0, default.halation_strength, value=conf.halation_strength)
+        effects_header, effects_fold = group_fold("lab_effects", tr("Effects"), self.glow_slider, self.halation_slider)
+        self.layout.addLayout(effects_header)
+        self.layout.addWidget(effects_fold)
 
         self.layout.addStretch()
 
     def _connect_signals(self) -> None:
+        self.saturation_slider.valueChanged.connect(lambda _v: self._sync_rails())
+        self.sharpen_slider.valueChanged.connect(lambda _v: self._sync_rails())
         self.sharpen_method_combo.currentIndexChanged.connect(
             lambda idx: self.update_config_section("lab", persist=True, sharpen_method=self.sharpen_method_combo.itemData(idx))
         )
@@ -84,12 +108,12 @@ class LabSidebar(BaseSidebar):
             lambda v: self.update_config_section("lab", persist=True, readback_metrics=True, sharpen_radius=v)
         )
 
-        self.sharpen_masking_slider.valueChanged.connect(
-            lambda v: self.update_config_section("lab", persist=False, readback_metrics=False, sharpen_masking=v)
+        self.sharpen_masking_slider.valueChanged.connect(lambda v: self._set_masking(v, persist=False))
+        self.sharpen_masking_slider.valueCommitted.connect(lambda v: self._set_masking(v, persist=True))
+        self.auto_masking_btn.clicked.connect(
+            lambda checked: self.update_config_section("lab", persist=True, readback_metrics=True, sharpen_auto_masking=checked)
         )
-        self.sharpen_masking_slider.valueCommitted.connect(
-            lambda v: self.update_config_section("lab", persist=True, readback_metrics=True, sharpen_masking=v)
-        )
+        self.controller.image_updated.connect(self._sync_masking)
 
         self.saturation_slider.valueChanged.connect(
             lambda v: self.update_config_section("lab", persist=False, readback_metrics=False, saturation=v)
@@ -126,9 +150,32 @@ class LabSidebar(BaseSidebar):
             lambda v: self.update_config_section("lab", persist=True, readback_metrics=True, halation_strength=v)
         )
 
+    def _meters(self) -> dict:
+        return self.state.auto_meters.get(self.state.current_file_hash or "", {})
+
+    def _sync_masking(self) -> None:
+        """With Auto Masking on, Masking shows the measured value plus the offset and resets to the measured value."""
+        config, meters = self.state.config, self._meters()
+        auto = auto_masking_share(config, meters)
+        self.auto_masking_hint.setVisible(auto is not None)
+        if auto is not None:
+            self.auto_masking_hint.setText(tr("Auto: {value}, from the grain of this view.", value=f"{auto:.2f}"))
+        self.sharpen_masking_slider.blockSignals(True)
+        self.sharpen_masking_slider.set_default(NEUTRAL_MASKING if auto is None else min(auto, 1.0))
+        self.sharpen_masking_slider.setValue(shown_masking(config, meters))
+        self.sharpen_masking_slider.blockSignals(False)
+
+    def _set_masking(self, value: float, persist: bool) -> None:
+        # A value at the slider's default is a reset: back to the neutral offset exactly.
+        if self.sharpen_masking_slider.is_default(value):
+            stored = NEUTRAL_MASKING
+        else:
+            stored = stored_masking(self.state.config, self._meters(), value)
+        self.update_config_section("lab", persist=persist, readback_metrics=persist, sharpen_masking=stored)
+
     def sync_ui(self) -> None:
         conf = self.state.config.lab
-        is_bw = self.state.config.process.process_mode == ProcessMode.BW
+        is_bw = is_mono(self.state.config.process)
 
         self.block_signals(True)
         try:
@@ -136,7 +183,7 @@ class LabSidebar(BaseSidebar):
             self.sharpen_method_combo.setCurrentIndex(self.sharpen_method_combo.findData(str(conf.sharpen_method)))
             self.sharpen_slider.setValue(conf.sharpen)
             self.sharpen_radius_slider.setValue(conf.sharpen_radius)
-            self.sharpen_masking_slider.setValue(conf.sharpen_masking)
+            self.auto_masking_btn.setChecked(conf.sharpen_auto_masking)
             self.saturation_slider.setValue(conf.saturation)
             self.skin_protection_slider.setValue(conf.skin_protection)
             self.chroma_denoise_slider.setValue(conf.chroma_denoise)
@@ -146,10 +193,18 @@ class LabSidebar(BaseSidebar):
             # COLOR is entirely color controls, so hide the header with them in B&W.
             self.color_header.setVisible(not is_bw)
             self.saturation_slider.setVisible(not is_bw)
-            self.skin_protection_slider.setVisible(not is_bw)
-            self.chroma_denoise_slider.setVisible(not is_bw)
+            self.chroma_fold.content.setVisible(not is_bw)
         finally:
             self.block_signals(False)
+        self._sync_masking()
+        self._sync_rails()
+
+    def _sync_rails(self) -> None:
+        """Skin Protection steers a Chroma change and the sharpen rail a sharpen, so each is dead at its parent's neutral."""
+        self.skin_protection_slider.setEnabled(not self.saturation_slider.is_default(self.saturation_slider.value()))
+        sharpening = self.sharpen_slider.value() > 0
+        for widget in (self.sharpen_method_combo, self.auto_masking_btn, self.sharpen_radius_slider, self.sharpen_masking_slider):
+            widget.setEnabled(sharpening)
 
     def block_signals(self, blocked: bool) -> None:
         widgets = [
@@ -158,6 +213,7 @@ class LabSidebar(BaseSidebar):
             self.sharpen_slider,
             self.sharpen_radius_slider,
             self.sharpen_masking_slider,
+            self.auto_masking_btn,
             self.saturation_slider,
             self.skin_protection_slider,
             self.chroma_denoise_slider,

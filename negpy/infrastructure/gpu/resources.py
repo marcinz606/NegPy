@@ -37,11 +37,14 @@ class GPUTexture:
         self._readback_staging = None  # full-texture readback
         self._region_staging = None  # sub-region readback
         self._region_staging_size: int = 0  # allocated size of _region_staging
-        self._rgba_scratch: Optional[np.ndarray] = None  # RGB -> RGBA padding buffer, alpha written once
+        self._rgba_scratch: Optional[np.ndarray] = None  # RGB -> RGBA padding buffer
         # Serializes readback against destroy: the UI thread probes textures (densitometer, pixel
         # readout) while the render worker may destroy them on file switch. Destroying a mapped
         # staging buffer panics in wgpu-native, and that panic is uncatchable.
         self._lock = threading.Lock()
+        # Held by a canvas draw from bind to submit: wgpu-native aborts on a submit that names a destroyed
+        # texture. Apart from _lock, so a draw never waits for a readback.
+        self.draw_lock = threading.Lock()
 
     def upload(self, data: np.ndarray) -> None:
         """Transfers ndarray to VRAM."""
@@ -62,13 +65,11 @@ class GPUTexture:
         )
 
     def _pad_to_rgba(self, data: np.ndarray) -> np.ndarray:
-        """RGB -> RGBA in a buffer kept across uploads. Alpha is written when the buffer is
-        made, so a re-upload of the same shape only copies the three colour channels."""
+        """RGB -> RGBA in a buffer kept across uploads of one shape."""
         shape = (data.shape[0], data.shape[1], 4)
         if self._rgba_scratch is None or self._rgba_scratch.shape != shape:
             self._rgba_scratch = np.empty(shape, dtype=np.float32)
-            self._rgba_scratch[:, :, 3] = 1.0
-        rgb_to_rgba_into(np.ascontiguousarray(data), self._rgba_scratch)
+        rgb_to_rgba_into(data, self._rgba_scratch)
         return self._rgba_scratch
 
     def readback_region(self, x: int, y: int, rw: int, rh: int) -> np.ndarray:
@@ -161,9 +162,35 @@ class GPUTexture:
                 self._readback_staging = None
                 raise
 
+    def clone_gpu(self) -> "GPUTexture":
+        """Copies this texture to a new unpooled GPU texture in VRAM (no host round-trip)."""
+        gpu = GPUDevice.get()
+        with self._lock:
+            if not gpu.device or not self.texture:
+                raise RuntimeError("GPU texture unavailable for clone")
+            dst = GPUTexture(
+                self.width,
+                self.height,
+                format=self.format,
+                usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST | wgpu.TextureUsage.COPY_SRC,
+            )
+            try:
+                enc = gpu.device.create_command_encoder()
+                enc.copy_texture_to_texture(
+                    {"texture": self.texture},
+                    {"texture": dst.texture},
+                    (self.width, self.height, 1),
+                )
+                # No wait: the queue runs in order, so a later write or draw sees the finished copy.
+                gpu.device.queue.submit([enc.finish()])
+                return dst
+            except Exception:
+                dst.destroy()
+                raise
+
     def destroy(self) -> None:
         """Forces hardware resource release."""
-        with self._lock:
+        with self._lock, self.draw_lock:
             try:
                 self.view = None
                 if self.texture:

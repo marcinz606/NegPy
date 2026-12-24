@@ -1,6 +1,6 @@
 """Every sidebar section has a guide slice, and every guide marker names a live section."""
 
-import re
+import ast
 from pathlib import Path
 
 from negpy.desktop.view.widgets.section_help_dialog import _guides
@@ -8,29 +8,34 @@ from negpy.desktop.view.widgets.section_help_dialog import _guides
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "negpy" / "desktop" / "view"
 
-# Keys built with an f-string (metadata and gear cards) and the strip-preview dialog's help button.
+# Keys built with an f-string (metadata cards), and the help buttons of the strip-preview,
+# Contact Sheet and Assign Capture Times dialogs and the Roll row.
 DYNAMIC_KEYS = {
-    "metadata_presets",
     "metadata_gear",
     "metadata_capture",
     "metadata_process",
     "metadata_scanning",
     "metadata_exposure",
     "metadata_preview",
-    "gear_items",
-    "gear_presets",
     "scan_strip",
+    "assign_capture_times",
+    "frames",
+    "contact_sheet",
 }
 
 
 def _section_keys() -> set[str]:
     keys: set[str] = set()
-    pattern = re.compile(r'make_section\(\s*(?:self\.controller\.session\.repo|self\.session\.repo|repo)?,?\s*"[^"]+",\s*"([a-z_]+)"', re.S)
     for path in DESKTOP.rglob("*.py"):
-        keys.update(pattern.findall(path.read_text()))
-    # controls_panel goes through its own thin wrapper; a comment may sit before the title.
-    wrapper = re.compile(r'self\._make_section\(\s*(?:#[^\n]*\n\s*)*"[^"]+",\s*"([a-z_]+)"', re.S)
-    keys.update(wrapper.findall((DESKTOP / "sidebar" / "controls_panel.py").read_text()))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr if isinstance(node.func, ast.Attribute) else ""
+            index = {"make_section": 2, "_make_section": 1}.get(name)
+            if index is not None and len(node.args) > index:
+                key = node.args[index]
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    keys.add(key.value)
     return keys | DYNAMIC_KEYS
 
 

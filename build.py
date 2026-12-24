@@ -41,9 +41,7 @@ params = [
     "--noconfirm",
     # Hidden imports
     "--hidden-import=rawpy",
-    "--hidden-import=cv2",
     "--hidden-import=numpy",
-    "--hidden-import=numba",
     "--hidden-import=PIL",
     "--hidden-import=PIL.Image",
     "--hidden-import=PIL.ImageCms",
@@ -51,6 +49,7 @@ params = [
     "--hidden-import=imageio.v3",
     "--hidden-import=tifffile",
     "--hidden-import=imagecodecs",
+    "--hidden-import=tzdata",
     "--hidden-import=jinja2",
     "--hidden-import=PyQt6",
     "--hidden-import=qtawesome",
@@ -70,16 +69,24 @@ params = [
     # lookup actually looks.
     "--hidden-import=pieusb",
     "--collect-all=libusb_package",
-    # Plustek / pyopticfilm: ship PyUSB + bundled libusb on Windows only.
-    # Linux/macOS use host libusb via PyUSB (same stack SANE needs).
+    # Plustek / pyopticfilm on every platform. --collect-all pulls in
+    # pyopticfilm.device.data (7600i V1 capture tables via importlib.resources);
+    # a bare analysis miss leaves Linux/macOS freezes without that package.
+    "--hidden-import=pyopticfilm",
+    "--hidden-import=pyopticfilm.device.data",
+    "--collect-all=pyopticfilm",
+    # DiMAGE Scan Elite 5400 / 5400 II: pure Python on pyusb, imported only when its
+    # backend is picked, so the analysis does not see it.
+    "--hidden-import=dimage5400",
+    "--collect-submodules=dimage5400",
+    # Ship PyUSB + bundled libusb on Windows only. Linux/macOS use host libusb
+    # via PyUSB (same stack SANE needs).
     *(
         [
             "--hidden-import=usb",
             "--hidden-import=usb.core",
             "--hidden-import=usb.backend.libusb1",
-            "--hidden-import=pyopticfilm",
             "--collect-all=usb",
-            "--collect-all=pyopticfilm",
         ]
         if is_windows
         else []
@@ -95,14 +102,17 @@ params = [
     "--collect-all=onnxruntime",
     # Data files
     "--add-data=negpy/features/exposure/shaders:negpy/features/exposure/shaders",
+    "--add-data=negpy/features/exposure/print_luts:negpy/features/exposure/print_luts",
     "--add-data=negpy/features/geometry/shaders:negpy/features/geometry/shaders",
     "--add-data=negpy/features/toning/shaders:negpy/features/toning/shaders",
     "--add-data=negpy/features/lab/shaders:negpy/features/lab/shaders",
     "--add-data=negpy/features/lith/shaders:negpy/features/lith/shaders",
     "--add-data=negpy/features/cyanotype/shaders:negpy/features/cyanotype/shaders",
+    "--add-data=negpy/features/sabattier/shaders:negpy/features/sabattier/shaders",
     "--add-data=negpy/features/finish/shaders:negpy/features/finish/shaders",
     "--add-data=negpy/features/transparency/shaders:negpy/features/transparency/shaders",
     "--add-data=negpy/desktop/view/styles:negpy/desktop/view/styles",
+    "--add-data=negpy/translations:negpy/translations",
     "--add-data=icc:icc",
     "--add-data=media:media",
     "--add-data=crosstalk:crosstalk",
@@ -428,9 +438,8 @@ def check_bundled_dylib_collisions():
     bump that silently drops a symbol fails the build instead of shipping
     broken silently.
 
-    Does not check libraries PyInstaller fails to bundle at all (e.g. numba's
-    optional libomp.dylib) -- that is a different failure mode (absence, not
-    a collision) with no evidence of user impact; see LIBLCMS2_DYLIB_COLLISION.md.
+    Does not check libraries PyInstaller fails to bundle at all -- that is a
+    different failure mode (absence, not a collision); see LIBLCMS2_DYLIB_COLLISION.md.
     """
     frameworks = os.path.join("dist", f"{APP_NAME}.app", "Contents", "Frameworks")
     all_files = [

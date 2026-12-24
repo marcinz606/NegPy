@@ -98,6 +98,26 @@ def test_enter_confirms_crop() -> None:
     assert confirmed == [True]
 
 
+def test_enter_confirms_the_analysis_region() -> None:
+    overlay = _overlay_with_view()
+    overlay.set_tool_mode(ToolMode.ANALYSIS_DRAW)
+
+    confirmed = []
+    overlay.analysis_confirmed.connect(lambda: confirmed.append(True))
+    overlay._finish_draw_if_active()
+
+    assert confirmed == [True]
+
+
+def test_esc_ends_a_held_crop_drag_and_lets_the_tool_revert() -> None:
+    overlay = _overlay_with_view()
+    overlay.set_tool_mode(ToolMode.CROP_MANUAL)
+    overlay._crop_drag_mode = "move"
+
+    assert overlay.cancel_in_progress() is False
+    assert overlay._crop_drag_mode is None
+
+
 def _overlay_with_parent() -> CanvasOverlay:
     """Overlay whose move/release paths (which consult parent()._is_panning) work."""
     from PyQt6.QtWidgets import QWidget
@@ -255,8 +275,13 @@ def test_context_cancel_two_stage() -> None:
     window.light_table_active.return_value = False
     controller.state.test_strip = False
     controller.state.test_strip_pending = False
+    controller.state.pick_better = False
+    controller.state.pick_better_pending = False
     controller.state.negative_peek = False
+    controller.state.average_peek = False
     controller.state.embedded_peek = False
+    controller.state.flatfield_peek = False
+    controller.state.export_size_view = False
     controller.state.flat_peek = False
     controller.state.compare_mode = False
     controller.state.grain_focuser = False
@@ -264,11 +289,11 @@ def test_context_cancel_two_stage() -> None:
     controller.state.zone_pins = []
     window.canvas.overlay.cancel_in_progress.return_value = True
     _context_cancel(controller, window)
-    controller.cancel_active_tool.assert_not_called()
+    controller.revert_active_tool.assert_not_called()
 
     window.canvas.overlay.cancel_in_progress.return_value = False
     _context_cancel(controller, window)
-    controller.cancel_active_tool.assert_called_once()
+    controller.revert_active_tool.assert_called_once()
 
 
 def test_context_cancel_dismisses_a_test_strip_before_any_tool() -> None:
@@ -280,10 +305,14 @@ def test_context_cancel_dismisses_a_test_strip_before_any_tool() -> None:
     window.light_table_active.return_value = False
     controller.state.test_strip_pending = False
     controller.state.negative_peek = False
+    controller.state.average_peek = False
     controller.state.embedded_peek = False
+    controller.state.flatfield_peek = False
+    controller.state.export_size_view = False
     controller.state.flat_peek = False
     controller.state.compare_mode = False
     controller.state.grain_focuser = False
+    controller.state.test_strip_expanded = None
     window.canvas.overlay.cancel_in_progress.return_value = True
 
     controller.state.test_strip = True
@@ -291,7 +320,7 @@ def test_context_cancel_dismisses_a_test_strip_before_any_tool() -> None:
     controller.toggle_test_strip.assert_called_once_with(force=False)
     # The strip owns the canvas while up, so nothing below it sees the key.
     window.canvas.overlay.cancel_in_progress.assert_not_called()
-    controller.cancel_active_tool.assert_not_called()
+    controller.revert_active_tool.assert_not_called()
 
     # A strip still printing is dismissable too.
     controller.reset_mock()
@@ -310,8 +339,13 @@ def test_context_cancel_closes_the_grain_focuser_before_any_tool() -> None:
     window.light_table_active.return_value = False
     controller.state.test_strip = False
     controller.state.test_strip_pending = False
+    controller.state.pick_better = False
+    controller.state.pick_better_pending = False
     controller.state.negative_peek = False
+    controller.state.average_peek = False
     controller.state.embedded_peek = False
+    controller.state.flatfield_peek = False
+    controller.state.export_size_view = False
     controller.state.flat_peek = False
     controller.state.compare_mode = False
     controller.state.grain_focuser = True
@@ -320,7 +354,7 @@ def test_context_cancel_closes_the_grain_focuser_before_any_tool() -> None:
     _context_cancel(controller, window)
     controller.toggle_grain_focuser.assert_called_once_with(force=False)
     window.canvas.overlay.cancel_in_progress.assert_not_called()
-    controller.cancel_active_tool.assert_not_called()
+    controller.revert_active_tool.assert_not_called()
 
 
 def _crop_overlay(rect=(0.2, 0.2, 0.8, 0.8)) -> CanvasOverlay:
@@ -384,8 +418,14 @@ def test_context_cancel_leaves_a_view_that_owns_the_canvas_before_any_tool() -> 
         window.light_table_active.return_value = False
         controller.state.test_strip = False
         controller.state.test_strip_pending = False
+        controller.state.test_strip_expanded = None
+        controller.state.pick_better = False
+        controller.state.pick_better_pending = False
         controller.state.negative_peek = False
+        controller.state.average_peek = False
         controller.state.embedded_peek = False
+        controller.state.flatfield_peek = False
+        controller.state.export_size_view = False
         controller.state.flat_peek = False
         controller.state.compare_mode = False
         controller.state.grain_focuser = False
@@ -397,25 +437,27 @@ def test_context_cancel_leaves_a_view_that_owns_the_canvas_before_any_tool() -> 
     _context_cancel(controller, window)
     controller.toggle_negative_peek.assert_called_once_with(force=False)
     window.canvas.overlay.cancel_in_progress.assert_not_called()
-    controller.cancel_active_tool.assert_not_called()
+    controller.revert_active_tool.assert_not_called()
 
     controller, window = _fixture()
     controller.state.embedded_peek = True
+    controller.state.flatfield_peek = False
+    controller.state.export_size_view = False
     _context_cancel(controller, window)
     controller.toggle_embedded_peek.assert_called_once_with(force=False)
-    controller.cancel_active_tool.assert_not_called()
+    controller.revert_active_tool.assert_not_called()
 
     controller, window = _fixture()
     controller.state.flat_peek = True
     _context_cancel(controller, window)
     controller.toggle_flat_peek.assert_called_once_with(force=False)
-    controller.cancel_active_tool.assert_not_called()
+    controller.revert_active_tool.assert_not_called()
 
     controller, window = _fixture()
     controller.state.compare_mode = True
     _context_cancel(controller, window)
     controller.toggle_compare.assert_called_once_with()
-    controller.cancel_active_tool.assert_not_called()
+    controller.revert_active_tool.assert_not_called()
 
     # The strip still outranks them: it is the one that replaces the frame entirely.
     controller, window = _fixture()
@@ -424,3 +466,25 @@ def test_context_cancel_leaves_a_view_that_owns_the_canvas_before_any_tool() -> 
     _context_cancel(controller, window)
     controller.toggle_test_strip.assert_called_once_with(force=False)
     controller.toggle_negative_peek.assert_not_called()
+
+
+def test_a_region_drag_on_a_slide_commits_the_analysis_rect() -> None:
+    from dataclasses import replace
+
+    from negpy.features.process.models import ProcessMode
+
+    overlay = _overlay_with_parent()
+    cfg = overlay.state.config
+    overlay.state.config = replace(cfg, process=replace(cfg.process, process_mode=ProcessMode.E6))
+    overlay.set_tool_mode(ToolMode.ANALYSIS_DRAW)
+
+    rects: list = []
+    overlay.analysis_rect_changed.connect(lambda *args: rects.append(args))
+    overlay.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, QPointF(20, 30)))
+    overlay.mouseMoveEvent(_mouse_event(QEvent.Type.MouseMove, QPointF(60, 70)))
+    overlay.mouseReleaseEvent(_mouse_event(QEvent.Type.MouseButtonRelease, QPointF(60, 70), Qt.MouseButton.NoButton))
+
+    x1, y1, x2, y2, persist = rects[-1]
+    assert persist
+    assert all(abs(a - b) < 1e-6 for a, b in zip((x1, y1, x2, y2), (0.2, 0.3, 0.6, 0.7)))
+    assert overlay._analysis_rect_screen() is not None

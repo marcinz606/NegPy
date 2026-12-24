@@ -12,7 +12,7 @@ from typing import Any, Optional
 from negpy.domain.models import WorkspaceConfig
 
 # Bump in any change that alters rendered pixels for unchanged settings, a changed default included.
-THUMBNAIL_RENDER_VERSION = 1
+THUMBNAIL_RENDER_VERSION = 47
 
 # Marks a thumbnail made from the source preview, which runs none of the frame's settings.
 QUICK = "quick"
@@ -20,12 +20,30 @@ QUICK = "quick"
 _COMMENT_PREFIX = "negpy-thumb:"
 
 # Sections that never reach the pixels; every other section counts as shaping the thumbnail.
-_NON_PIXEL_SECTIONS = frozenset({"metadata", "export"})
+NON_PIXEL_SECTIONS = frozenset({"metadata", "export"})
 
-# Fields left out of a hashed section: export-only, labels, and detail too fine for a thumbnail.
+# Fields left out of a hashed section: export-only, labels, detail too fine for a thumbnail, the
+# meter rect, which the source and geometry decide and whose effect lands in the stored bounds,
+# a frame's picked film base, which only the preview's readouts use, and where Dmin/Dmax were picked.
 _UNHASHED_FIELDS: dict[str, frozenset[str]] = {
-    "process": frozenset({"demosaic_export", "roll_name", "baseline_source", "demosaic_preview"}),
-    "lab": frozenset({"sharpen", "sharpen_method", "sharpen_radius", "sharpen_masking", "chroma_denoise"}),
+    "process": frozenset(
+        {
+            "demosaic_export",
+            "roll_name",
+            "baseline_source",
+            "demosaic_preview",
+            "crosstalk_profile",
+            "meter_rect",
+            "meter_key",
+            "film_base",
+            "manual_dmin_at",
+            "manual_dmax_at",
+            "fade_auto_red",
+            "fade_red_trim",
+            "fade_neutrals_mix",
+        }
+    ),
+    "lab": frozenset({"sharpen", "sharpen_method", "sharpen_radius", "sharpen_masking", "sharpen_auto_masking", "chroma_denoise"}),
 }
 
 _BELOW_THUMBNAIL_SECTIONS = frozenset({"retouch"})
@@ -77,7 +95,7 @@ def thumbnail_fingerprint(
     """
     sections = {}
     for f in fields(config):
-        if f.name in _NON_PIXEL_SECTIONS or f.name in _BELOW_THUMBNAIL_SECTIONS:
+        if f.name in NON_PIXEL_SECTIONS or f.name in _BELOW_THUMBNAIL_SECTIONS:
             continue
         sections[f.name] = _changed_fields(getattr(config, f.name), _UNHASHED_FIELDS.get(f.name, frozenset()))
     payload = {
@@ -87,6 +105,9 @@ def thumbnail_fingerprint(
         "input_icc": _file_identity(input_icc_path),
         "companions": [_file_identity(p) for p in _companion_paths(config)],
     }
+    if config.finish.carrier_width > 0.0:
+        # The carrier's width is in print units, so the export print size reaches its pixels.
+        payload["carrier_print_size"] = config.export.export_print_size
     blob = json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()
 

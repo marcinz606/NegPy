@@ -9,6 +9,7 @@ in the right places.
 
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -89,6 +90,9 @@ class TestStageSkipParity(unittest.TestCase):
             ("lith.snatch", _sub(bw, "altproc", alt_process=AltProcess.LITH, lith_snatch=0.8)),
             ("cyanotype on", _sub(bw, "altproc", alt_process=AltProcess.CYANOTYPE)),
             ("cyanotype.scale", _sub(bw, "altproc", alt_process=AltProcess.CYANOTYPE, cyano_scale=2.4)),
+            ("sabattier on", _sub(bw, "altproc", alt_process=AltProcess.SABATTIER)),
+            ("sabattier.strength", _sub(bw, "altproc", alt_process=AltProcess.SABATTIER, sabattier_strength=1.2)),
+            ("sabattier no lines", _sub(bw, "altproc", alt_process=AltProcess.SABATTIER, sabattier_agitation=1.0)),
             ("altproc off", bw),
             ("toning.sepia", _sub(lit, "toning", sepia_strength=0.4)),
             ("finish.border", _sub(lit, "finish", border_size=4.0)),
@@ -127,6 +131,79 @@ class TestStageSkipParity(unittest.TestCase):
         self._assert_same("warm-up", cfg)
         self.inc.process(self.img, _sub(cfg, "exposure", density=0.9), scale_factor=1.0, readback_metrics=False)
         self._assert_same("preview after export", cfg)
+
+    def _preview(self, cfg, displayed=None):
+        tex, _ = self.inc.process_to_texture(
+            self.img,
+            cfg,
+            scale_factor=1.0,
+            render_size_ref=1600.0,
+            readback_metrics=False,
+            source_hash="frame",
+            analysis_source_hash="frame",
+            displayed_output=displayed,
+        )
+        return tex
+
+    def test_a_frame_never_lands_in_the_texture_on_screen(self):
+        """A preview-size frame goes to the slot the canvas is not sampling, also after a frame nobody showed."""
+        base = WorkspaceConfig()
+        shown = self._preview(base)
+        capture = self._preview(_sub(base, "exposure", density=0.6), displayed=shown)
+        self.assertIsNot(capture, shown)
+        # The capture never reached the canvas, so the canvas still samples `shown`.
+        edit = self._preview(_sub(base, "exposure", density=0.7), displayed=shown)
+        self.assertIsNot(edit, shown)
+        self.assertIsNot(self._preview(_sub(base, "exposure", density=0.8), displayed=edit), edit)
+
+    def test_an_output_larger_than_the_preview_keeps_one_texture(self):
+        from negpy.kernel.system.config import APP_CONFIG
+
+        base = WorkspaceConfig()
+        with patch("negpy.services.rendering.gpu_engine.APP_CONFIG", replace(APP_CONFIG, preview_render_size=64)):
+            first = self._preview(base)
+            second = self._preview(_sub(base, "exposure", density=0.6), displayed=first)
+        self.assertIs(second, first)
+
+    def test_density_drag_skips_normalization_and_unused_scopes(self):
+        """A Print Density step leaves tex_norm intact and skips hidden scope shaders."""
+        base = WorkspaceConfig()
+        _, warm_metrics = self.inc.process_to_texture(
+            self.img,
+            base,
+            scale_factor=1.0,
+            render_size_ref=1600.0,
+            readback_metrics=True,
+            source_hash="frame",
+            analysis_source_hash="frame",
+        )
+        dispatched: list[str] = []
+        real = self.inc._dispatch_pass
+
+        def spy(enc, name, bindings, w, h):
+            dispatched.append(name)
+            return real(enc, name, bindings, w, h)
+
+        self.inc._dispatch_pass = spy
+        try:
+            _, drag_metrics = self.inc.process_to_texture(
+                self.img,
+                _sub(base, "exposure", density=0.6),
+                scale_factor=1.0,
+                render_size_ref=1600.0,
+                readback_metrics=True,
+                source_hash="frame",
+                analysis_source_hash="frame",
+                interactive_scopes=frozenset({"hist"}),
+            )
+        finally:
+            self.inc._dispatch_pass = real
+
+        self.assertIn("exposure", dispatched)
+        self.assertIn("metrics", dispatched)
+        for skipped in ("geometry", "normalization", "density_hist", "color_hist", "waveform", "vectorscope"):
+            self.assertNotIn(skipped, dispatched)
+        np.testing.assert_array_equal(drag_metrics["histogram_density"], warm_metrics["histogram_density"])
 
 
 @unittest.skipUnless(_gpu_available(), "GPU not available")
@@ -183,29 +260,24 @@ class TestLocalMapCache(unittest.TestCase):
 
         self.assertEqual(self._count_rasterisations(drag), 1)
 
-    def test_grade_change_reapplies_factor_without_rerasterising(self):
-        """The green lane carries a grade-derived slope factor, but the raster itself
-        does not depend on grade: a grade move re-uploads with a new factor only."""
-        from negpy.features.exposure import logic as exposure_logic
+    def test_grade_change_uploads_no_map_and_matches_a_fresh_render(self):
+        """The raster holds the local grade's ISO-R deltas; the shader applies the grade."""
+        from unittest.mock import patch
 
-        factor_calls = {"n": 0}
-        real_factor = exposure_logic.local_grade_factor_map
+        from negpy.infrastructure.gpu.resources import GPUTexture
 
-        def factor_spy(*a, **k):
-            factor_calls["n"] += 1
-            return real_factor(*a, **k)
+        graded = _sub(self.cfg, "exposure", grade=140.0)
+        self._render(self.cfg)
+        with patch.object(GPUTexture, "upload", autospec=True, side_effect=GPUTexture.upload) as upload:
+            self._render(graded)
+        uploaded = [c.args[0] for c in upload.call_args_list]
+        self.assertNotIn(self.eng._tex_cache.get(next(k for k in self.eng._tex_cache if k[3] == "local_ev")), uploaded)
 
-        exposure_logic.local_grade_factor_map = factor_spy
-        try:
-
-            def move_grade():
-                self._render(self.cfg)
-                self._render(_sub(self.cfg, "exposure", grade=4.0))
-
-            self.assertEqual(self._count_rasterisations(move_grade), 1)
-        finally:
-            exposure_logic.local_grade_factor_map = real_factor
-        self.assertEqual(factor_calls["n"], 2)
+        tex, _ = self.eng.process_to_texture(self.img, graded, scale_factor=1.0, readback_metrics=False, source_hash="frame")
+        fresh = self.GPUEngine()
+        self.addCleanup(fresh.destroy_all)
+        ref, _ = fresh.process_to_texture(self.img, graded, scale_factor=1.0, readback_metrics=False, source_hash="frame")
+        np.testing.assert_array_equal(self.eng._readback_downsampled(tex), fresh._readback_downsampled(ref))
 
     def test_mask_edit_rebuilds_the_map(self):
         def move_mask():
@@ -302,6 +374,19 @@ class TestSourcePreCorrectionCache(unittest.TestCase):
             self._render(self.cfg, img=big)
 
         self.assertEqual(self._count_corrections(toggle_hq), 2)
+
+    def test_hq_drag_roundtrip_keeps_both_resolutions_warm(self):
+        """Alternating HQ full-res and interactive proxy for one frame corrects each once."""
+        rng = np.random.default_rng(6)
+        big = rng.random((512, 640, 3), dtype=np.float32) * 0.5 + 0.2
+
+        def hq_drag_and_release():
+            self._render(self.cfg, img=big)
+            self._render(_sub(self.cfg, "exposure", density=0.8), img=self.img)
+            self._render(_sub(self.cfg, "exposure", density=0.7), img=self.img)
+            self._render(_sub(self.cfg, "exposure", density=0.7), img=big)
+
+        self.assertEqual(self._count_corrections(hq_drag_and_release), 2)
 
 
 if __name__ == "__main__":

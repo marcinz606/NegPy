@@ -1,6 +1,7 @@
 import sqlite3
 import json
 import os
+import threading
 import time
 from contextlib import contextmanager
 from typing import Any, Callable, List, Optional
@@ -21,21 +22,66 @@ class StorageRepository(IRepository):
         # global_settings, so write-through keeps it exact; values parse per read, so a
         # caller that mutates its result cannot reach the cache.
         self._global_json: Optional[dict[str, str]] = None
+        self._global_parsed: dict[str, tuple[str, Any]] = {}
         # History panel refreshes re-read every step; WorkspaceConfig is frozen, so a parse keyed
         # by its JSON text is safe to share and needs no invalidation.
         self._history_parse: dict[str, WorkspaceConfig] = {}
+        # Hashes whose edit row was written ("*" for every row) and global keys whose value changed,
+        # since the last take_*_writes(): what tells a reader that a frame other than its own moved.
+        self._edit_writes: set[str] = set()
+        self._setting_writes: set[str] = set()
+        # One open connection per thread and database: opening one costs more than most queries.
+        # Handles stay open between calls, so a caller that removes the database files closes first.
+        self._connections: dict[tuple[int, str], sqlite3.Connection] = {}
+        self._in_use: dict[sqlite3.Connection, int] = {}
+        self._conn_lock = threading.Lock()
+        self._close_idle = False
 
     @contextmanager
     def _connect(self, path: str):
-        """Connection context manager that actually closes the connection (sqlite3's own doesn't)."""
-        conn = sqlite3.connect(path)
-        # Under WAL, NORMAL cannot corrupt the database; a power loss can lose only the last commit.
-        conn.execute("PRAGMA synchronous=NORMAL")
+        """The thread's connection to *path*; commits on success, rolls back on an error."""
+        key = (threading.get_ident(), path)
+        with self._conn_lock:
+            conn = self._connections.get(key)
+            if conn is None:
+                # check_same_thread=False: one connection per thread serves its own queries,
+                # but close() runs on whatever thread tears the repository down.
+                conn = sqlite3.connect(path, check_same_thread=False)
+                # Under WAL, NORMAL cannot corrupt the database; a power loss can lose only the last commit.
+                conn.execute("PRAGMA synchronous=NORMAL")
+                self._connections[key] = conn
+            self._in_use[conn] = self._in_use.get(conn, 0) + 1
         try:
             yield conn
             conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
         finally:
-            conn.close()
+            self._release(conn, key)
+
+    def _release(self, conn: sqlite3.Connection, key: tuple[int, str]) -> None:
+        with self._conn_lock:
+            left = self._in_use.get(conn, 1) - 1
+            if left > 0:
+                self._in_use[conn] = left
+                return
+            self._in_use.pop(conn, None)
+            if self._close_idle or self._connections.get(key) is not conn:
+                self._connections.pop(key, None)
+                conn.close()
+
+    def close(self) -> None:
+        """Stop caching connections and close the open handles; a later call opens new ones.
+
+        A handle a call still uses closes when that call returns.
+        """
+        with self._conn_lock:
+            self._close_idle = True
+            for key, conn in list(self._connections.items()):
+                if conn not in self._in_use:
+                    self._connections.pop(key, None)
+                    conn.close()
 
     def initialize(self) -> None:
         """
@@ -78,6 +124,19 @@ class StorageRepository(IRepository):
                 CREATE TABLE IF NOT EXISTS file_marks (
                     file_hash TEXT PRIMARY KEY,
                     mark TEXT NOT NULL
+                )
+            """)
+
+            # How each scan was made (capture, light, White Balance), keyed by its base hash: one row
+            # for every roll fork and half of a scan. origin says who decided it, for the Setup card's hint.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS scan_setups (
+                    file_hash TEXT PRIMARY KEY,
+                    capture TEXT NOT NULL,
+                    light TEXT NOT NULL,
+                    linear_raw INTEGER NOT NULL,
+                    origin TEXT NOT NULL,
+                    file_path TEXT
                 )
             """)
 
@@ -150,7 +209,43 @@ class StorageRepository(IRepository):
             cursor = conn.execute("SELECT file_path, mark FROM file_marks WHERE file_path IS NOT NULL AND file_path != ''")
             return {str(row[0]): str(row[1]) for row in cursor.fetchall()}
 
+    def save_scan_setups(self, rows: list[tuple[str, str, str, bool, str, str]]) -> None:
+        """Store (file_hash, capture, light, linear_raw, origin, file_path) rows in one transaction, replacing any."""
+        if not rows:
+            return
+        with self._connect(self.edits_db_path) as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO scan_setups (file_hash, capture, light, linear_raw, origin, file_path) VALUES (?, ?, ?, ?, ?, ?)",
+                [(h, c, light, int(bool(lr)), o, p) for h, c, light, lr, o, p in rows],
+            )
+
+    def load_scan_setups(self, file_hashes: list[str]) -> dict[str, tuple[str, str, bool, str]]:
+        """{file_hash: (capture, light, linear_raw, origin)} for those of *file_hashes* that have a row."""
+        out: dict[str, tuple[str, str, bool, str]] = {}
+        keys = list(dict.fromkeys(file_hashes))
+        with self._connect(self.edits_db_path) as conn:
+            for i in range(0, len(keys), 500):
+                chunk = keys[i : i + 500]
+                cursor = conn.execute(
+                    f"SELECT file_hash, capture, light, linear_raw, origin FROM scan_setups WHERE file_hash IN ({','.join('?' * len(chunk))})",
+                    chunk,
+                )
+                for file_hash, capture, light, linear_raw, origin in cursor.fetchall():
+                    out[str(file_hash)] = (str(capture), str(light), bool(linear_raw), str(origin))
+        return out
+
+    def take_edit_writes(self) -> set[str]:
+        """Hashes whose edit was written since the last call, "*" when every edit may have changed."""
+        writes, self._edit_writes = self._edit_writes, set()
+        return writes
+
+    def take_setting_writes(self) -> set[str]:
+        """Global setting keys whose value changed since the last call."""
+        writes, self._setting_writes = self._setting_writes, set()
+        return writes
+
     def save_file_settings(self, file_hash: str, settings: WorkspaceConfig, file_path: str = "") -> None:
+        self._edit_writes.add(file_hash)
         with self._connect(self.edits_db_path) as conn:
             settings_json = json.dumps(settings.to_dict(), default=str)
             conn.execute(
@@ -184,6 +279,7 @@ class StorageRepository(IRepository):
 
         The triage mark stays: a keep/reject is a judgement on the frame, not an edit.
         """
+        self._edit_writes.add(file_hash)
         with self._connect(self.edits_db_path) as conn:
             for table in ("file_settings", "edit_history", "work_prints", "image_embeddings"):
                 conn.execute(f"DELETE FROM {table} WHERE file_hash = ?", (file_hash,))
@@ -274,6 +370,15 @@ class StorageRepository(IRepository):
                 out[str(file_path)] = WorkspaceConfig.from_flat_dict(json.loads(settings_json))
         return out
 
+    def file_hashes_for_path(self, file_path: str) -> list[str]:
+        """Every hash an edit or a mark is saved under for *file_path*, suffixed ones included."""
+        with self._connect(self.edits_db_path) as conn:
+            rows = conn.execute(
+                "SELECT file_hash FROM file_settings WHERE file_path = ? UNION SELECT file_hash FROM file_marks WHERE file_path = ?",
+                (file_path, file_path),
+            ).fetchall()
+        return sorted(str(row[0]) for row in rows)
+
     def load_file_settings_by_path(self, file_path: str) -> Optional[tuple[str, WorkspaceConfig]]:
         """Look up settings by file path (fallback for when hash changed due to EXIF edits).
         Returns (old_hash, config) if found, or None."""
@@ -297,6 +402,7 @@ class StorageRepository(IRepository):
         clobbered by a rehome."""
         if old_hash == new_hash:
             return
+        self._edit_writes.update((old_hash, new_hash))
         with self._connect(self.edits_db_path) as conn:
             if conn.execute("SELECT 1 FROM file_settings WHERE file_hash = ?", (new_hash,)).fetchone():
                 return
@@ -314,6 +420,7 @@ class StorageRepository(IRepository):
             conn.execute("UPDATE OR REPLACE edit_history SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
             conn.execute("UPDATE OR REPLACE work_prints SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
             conn.execute("UPDATE OR REPLACE file_marks SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
+            conn.execute("UPDATE OR REPLACE scan_setups SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
 
     def copy_file_edits(
         self,
@@ -332,6 +439,7 @@ class StorageRepository(IRepository):
             config = transform(WorkspaceConfig.from_flat_dict(json.loads(settings_json)))
             return json.dumps(config.to_dict(), default=str)
 
+        self._edit_writes.add(new_hash)
         with self._connect(self.edits_db_path) as conn:
             if conn.execute("SELECT 1 FROM file_settings WHERE file_hash = ?", (new_hash,)).fetchone():
                 return False
@@ -362,6 +470,11 @@ class StorageRepository(IRepository):
                     "INSERT OR REPLACE INTO file_marks (file_hash, mark, file_path) VALUES (?, ?, ?)",
                     (new_hash, mark[0], file_path),
                 )
+            conn.execute(
+                "INSERT OR IGNORE INTO scan_setups (file_hash, capture, light, linear_raw, origin, file_path) "
+                "SELECT ?, capture, light, linear_raw, origin, ? FROM scan_setups WHERE file_hash = ?",
+                (new_hash, file_path, old_hash),
+            )
         return True
 
     def save_work_print(self, file_hash: str, name: str, settings: WorkspaceConfig) -> None:
@@ -392,7 +505,7 @@ class StorageRepository(IRepository):
     def rename_work_print(self, file_hash: str, name: str, new_name: str) -> None:
         with self._connect(self.edits_db_path) as conn:
             conn.execute(
-                "UPDATE OR REPLACE work_prints SET name = ? WHERE file_hash = ? AND name = ?",
+                "UPDATE work_prints SET name = ? WHERE file_hash = ? AND name = ?",
                 (new_name, file_hash, name),
             )
 
@@ -437,6 +550,32 @@ class StorageRepository(IRepository):
             out.append((int(idx), config))
         return out
 
+    def edited_file_names_under(self, folder: str) -> set[str]:
+        """Base names of the edited files saved directly under *folder*. Paths compare in the
+        platform's case rule (`os.path.normcase`)."""
+        under = folder.rstrip("/\\") + os.sep
+        with self._connect(self.edits_db_path) as conn:
+            rows = conn.execute(
+                "SELECT file_path FROM file_settings WHERE lower(substr(file_path, 1, ?)) = lower(?)", (len(under), under)
+            ).fetchall()
+        key = os.path.normcase(under)
+        names = set()
+        for (file_path,) in rows:
+            path = str(file_path)
+            if os.path.normcase(path[: len(under)]) == key and os.sep not in path[len(under) :]:
+                names.add(os.path.basename(path))
+        return names
+
+    def rehome_path_prefix(self, old_prefix: str, new_prefix: str) -> None:
+        """Repoint every path-keyed row under the folder *old_prefix* to *new_prefix*."""
+        under = old_prefix + os.sep
+        with self._connect(self.edits_db_path) as conn:
+            for table in ("file_settings", "file_marks", "scan_setups", "image_embeddings"):
+                conn.execute(
+                    f"UPDATE {table} SET file_path = ? || substr(file_path, ?) WHERE file_path = ? OR substr(file_path, 1, ?) = ?",
+                    (new_prefix, len(old_prefix) + 1, old_prefix, len(under), under),
+                )
+
     def get_max_history_index(self, file_hash: str) -> int:
         with self._connect(self.edits_db_path) as conn:
             cursor = conn.execute("SELECT MAX(step_index) FROM edit_history WHERE file_hash = ?", (file_hash,))
@@ -476,17 +615,32 @@ class StorageRepository(IRepository):
     def save_global_settings(self, settings: dict[str, Any]) -> None:
         """Writes many global settings in one transaction (one connection, one commit)."""
         rows = [(k, json.dumps(v, default=str)) for k, v in settings.items()]
+        self._setting_writes.update(k for k, raw in rows if self._global_raw(k) != raw)
         with self._connect(self.settings_db_path) as conn:
             conn.executemany("INSERT OR REPLACE INTO global_settings (key, value_json) VALUES (?, ?)", rows)
         if self._global_json is not None:
             self._global_json.update(rows)
 
-    def get_global_setting(self, key: str, default: Any = None) -> Any:
+    def _global_raw(self, key: str) -> Optional[str]:
         if self._global_json is None:
             with self._connect(self.settings_db_path) as conn:
                 self._global_json = dict(conn.execute("SELECT key, value_json FROM global_settings").fetchall())
-        raw = self._global_json.get(key)
+        return self._global_json.get(key)
+
+    def get_global_setting(self, key: str, default: Any = None) -> Any:
+        raw = self._global_raw(key)
         return default if raw is None else json.loads(raw)
+
+    def read_global_setting(self, key: str, default: Any = None) -> Any:
+        """get_global_setting parsed once per stored value and shared between calls: never mutate it."""
+        raw = self._global_raw(key)
+        if raw is None:
+            return default
+        hit = self._global_parsed.get(key)
+        if hit is None or hit[0] is not raw:
+            hit = (raw, json.loads(raw))
+            self._global_parsed[key] = hit
+        return hit[1]
 
     def save_export_presets(self, presets: List[ExportPreset]) -> None:
         self.save_global_setting("export_presets", [p.to_dict() for p in presets])
@@ -574,8 +728,10 @@ class StorageRepository(IRepository):
     def _wipe(self, path: str, tables: list[str]) -> None:
         """Empty the given tables, then checkpoint + VACUUM so the disk footprint
         actually shrinks (WAL retains freed pages until checkpointed; VACUUM
-        rebuilds the file). VACUUM must run outside a transaction — a fresh
-        connection with no prior DML has none open."""
+        rebuilds the file). VACUUM must run outside a transaction; the commit that ends
+        the DELETE leaves none open."""
+        if "file_settings" in tables:
+            self._edit_writes.add("*")
         with self._connect(path) as conn:
             for table in tables:
                 try:
@@ -587,12 +743,12 @@ class StorageRepository(IRepository):
             conn.execute("VACUUM")
 
     def clear_saved_edits(self) -> None:
-        """Drop per-image looks: saved edits, their undo history, work prints, and
-        keep/reject marks. Rig calibration, export presets, and app preferences are
+        """Drop per-image looks: saved edits, their undo history, work prints, keep/reject
+        marks and scan setups. Rig calibration, export presets, and app preferences are
         left intact — so a reloaded image starts from defaults without losing the
         user's tooling. Flat-field profiles live in the file store
         (APP_CONFIG.flatfield_dir), not here, so they are untouched too."""
-        self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks"])
+        self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks", "scan_setups"])
 
     def reset_everything(self) -> None:
         """Full clean slate: every table in both databases. Export presets, rig
@@ -601,6 +757,6 @@ class StorageRepository(IRepository):
         working against the emptied databases without re-init. File-store assets
         (flat-field profiles, sensor/crosstalk matrices) are on disk, not in these
         databases, so they survive — as with a fresh install."""
-        self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks"])
+        self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks", "scan_setups"])
         self._wipe(self.settings_db_path, ["global_settings"])
         self._global_json = None

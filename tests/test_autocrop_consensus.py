@@ -1,11 +1,10 @@
 from dataclasses import FrozenInstanceError
 
+import negpy_core
 import numpy as np
 import pytest
 
 from negpy.features.geometry.logic import (
-    _FilmCandidate,
-    _select_consensus_cluster,
     apply_fine_rotation,
     detect_film_bounds_with_confidence,
 )
@@ -39,17 +38,65 @@ def _candidate(
     geometry_score=0.9,
     boundary_score=0.9,
 ):
-    return _FilmCandidate(
-        roi=roi,
-        correction_angle=0.0,
-        source=source,
-        threshold_index=threshold_index,
-        polarity="dark",
-        boundary_score=boundary_score,
-        geometry_score=geometry_score,
-        supported_sides=frozenset({"top", "bottom", "left", "right"}),
-        supported_corners=frozenset({"top_left", "top_right", "bottom_left", "bottom_right"}),
+    return (
+        roi,
+        0.0,
+        source,
+        threshold_index,
+        "dark",
+        boundary_score,
+        geometry_score,
+        ["top", "bottom", "left", "right"],
+        ["top_left", "top_right", "bottom_left", "bottom_right"],
     )
+
+
+def _strip_box(roi, sides, threshold_index):
+    return (*_candidate(roi, threshold_index=threshold_index)[:7], sides, [])
+
+
+def test_consensus_refuses_a_two_sided_box_that_stops_short_of_the_frame():
+    # A film strip shows its two rails and runs off the scan, so the box's other sides reach the
+    # frame. Stopping mid-frame, the box ended where a threshold mask ran out on picture content.
+    short = [_strip_box((230, 358, 2, 538), ["left", "right"], i) for i in range(5)]
+    assert negpy_core.select_consensus(short, 360, 540) is None
+
+    runs_off = [_strip_box((1, 358, 2, 538), ["left", "right"], i) for i in range(5)]
+    assert negpy_core.select_consensus(runs_off, 360, 540) is not None
+
+
+def test_consensus_keeps_a_three_sided_box_with_one_disturbed_edge():
+    # Light along one edge of a framed picture costs that side its evidence, not its place.
+    boxed = [_strip_box((60, 300, 90, 450), ["top", "bottom", "left"], i) for i in range(5)]
+    assert negpy_core.select_consensus(boxed, 360, 540) is not None
+
+
+def test_consensus_merges_a_sky_box_into_the_picture_past_it():
+    # A bright sky over darker sand: most thresholds keep only the sky, which shares the picture's
+    # top and side edges but stops at the horizon, where no edge supports it.
+    sky = [_strip_box((10, 190, 16, 524), ["top", "right", "left"], i) for i in range(1, 6)]
+    picture = (10, 348, 16, 524)
+    found = negpy_core.select_consensus([*sky, _candidate(picture, threshold_index=0)], 360, 540)
+    assert found is not None and found[0] == picture
+
+    # The picture's own bottom edge may lack evidence and still reach the frame.
+    reaches = _strip_box((10, 348, 16, 524), ["top", "right", "left"], 0)
+    found = negpy_core.select_consensus([*sky, reaches], 360, 540)
+    assert found is not None and found[0] == picture
+
+
+def test_consensus_joins_two_parts_of_one_picture():
+    # A dark tree line splits sky from snow: each part holds three picture edges and stops short
+    # where the other holds the fourth.
+    sky = [_strip_box((10, 150, 16, 524), ["top", "left"], i) for i in range(2)]
+    snow = [_strip_box((120, 348, 16, 524), ["right", "bottom", "left"], i) for i in range(2, 5)]
+    found = negpy_core.select_consensus(sky + snow, 360, 540)
+    assert found is not None and found[0] == (10, 348, 16, 524)
+
+    # Parts that disagree at a shared side are separate shapes.
+    offset = [_strip_box((120, 348, 80, 524), ["right", "bottom", "left"], i) for i in range(2, 5)]
+    found = negpy_core.select_consensus(sky + offset, 360, 540)
+    assert found is None or found[0][0] != 10
 
 
 def test_consensus_rejects_a_high_scoring_single_source_outlier():
@@ -68,17 +115,18 @@ def test_consensus_rejects_a_high_scoring_single_source_outlier():
         boundary_score=1.0,
     )
 
-    consensus = _select_consensus_cluster([outlier, *stable], (360, 540))
+    consensus = negpy_core.select_consensus([outlier, *stable], 360, 540)
 
     assert consensus is not None
-    assert all(abs(actual - expected) <= 1 for actual, expected in zip(consensus.roi, (80, 300, 100, 440)))
-    assert "adaptive-dark" in consensus.evidence_sources
-    assert "edges" not in consensus.evidence_sources
+    roi, *_, sources, _ = consensus
+    assert all(abs(actual - expected) <= 1 for actual, expected in zip(roi, (80, 300, 100, 440)))
+    assert "adaptive-dark" in sources
+    assert "edges" not in sources
 
 
 def test_consensus_abstains_on_a_single_structural_mask():
     candidate = _candidate((80, 300, 100, 440), threshold_index=None, source="edges")
-    assert _select_consensus_cluster([candidate], (360, 540)) is None
+    assert negpy_core.select_consensus([candidate], 360, 540) is None
 
 
 def test_detects_dark_film_on_light_bed_and_returns_immutable_evidence():

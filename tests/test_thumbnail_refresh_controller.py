@@ -86,6 +86,27 @@ class TestThumbnailRefreshController:
         assert self.tasks[0].generation == self.controller._thumbnail_render_generation
         self.controller._on_thumbnail_render_cancelled()
 
+    def test_a_bulk_edit_marks_thumbnails_stale_while_automatic_updates_are_off(self) -> None:
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        assert self.controller.state.auto_thumbnail_refresh is False
+        self.files[2]["diptych"] = True
+        with patch.object(self.controller, "diptych_pair", side_effect=lambda f: (WorkspaceConfig(),) * 2 if f["diptych"] else None):
+            self.controller._on_frames_edited_offscreen(["active", "other", "third"])
+
+        assert self.tasks == []
+        assert self.controller.state.stale_thumbnails == {asset_thumbnail_key(self.files[1])}
+        self.session.asset_model.refresh_thumbnails.assert_called_once_with({asset_thumbnail_key(self.files[1])})
+
+    def test_a_bulk_edit_renders_thumbnails_while_automatic_updates_are_on(self) -> None:
+        self.controller.state.auto_thumbnail_refresh = True
+
+        self.controller._on_frames_edited_offscreen(["active", "other"])
+
+        assert [f.file_info["hash"] for f in self.tasks[0].frames] == ["other"]
+        assert self.controller.state.stale_thumbnails == set()
+        self.controller._on_thumbnail_render_cancelled()
+
     def test_dispatch_excludes_diptych_rows(self) -> None:
         self.files[1]["diptych"] = True
         pair = (WorkspaceConfig(), WorkspaceConfig())
@@ -136,7 +157,7 @@ class TestThumbnailRefreshController:
     def test_dispatch_is_not_blocked_by_another_batch_owning_the_lane(self) -> None:
         """The whole point of running off the shared lane: Apply Settings must not be
         refused just because Export, Auto Crop All or anything else is in progress."""
-        token = self.controller._begin_batch("autocrop", "Auto cropping roll", True)
+        token = self.controller._begin_batch("autocrop", "Auto-cropping all frames", True)
         assert token is not None
 
         self.controller.refresh_thumbnails_for(["other"])
@@ -172,7 +193,7 @@ class TestThumbnailRefreshController:
         generation = self.controller._thumbnail_render_generation
         self.controller.thumbnail_render_worker.cancel = MagicMock()
 
-        token = self.controller._begin_batch("autocrop", "Auto cropping roll", True)
+        token = self.controller._begin_batch("autocrop", "Auto-cropping all frames", True)
 
         self.controller.thumbnail_render_worker.cancel.assert_called_once_with(generation)
         self.controller._end_batch("autocrop", token)
@@ -181,14 +202,14 @@ class TestThumbnailRefreshController:
     def test_begin_batch_does_not_preempt_when_no_refresh_is_running(self) -> None:
         self.controller.thumbnail_render_worker.cancel = MagicMock()
 
-        token = self.controller._begin_batch("autocrop", "Auto cropping roll", True)
+        token = self.controller._begin_batch("autocrop", "Auto-cropping all frames", True)
 
         self.controller.thumbnail_render_worker.cancel.assert_not_called()
         self.controller._end_batch("autocrop", token)
 
     def test_begin_batch_refused_while_another_batch_runs_does_not_preempt(self) -> None:
         self.controller.refresh_thumbnails_for(["other"])
-        first = self.controller._begin_batch("autocrop", "Auto cropping roll", True)
+        first = self.controller._begin_batch("autocrop", "Auto-cropping all frames", True)
         self.controller.thumbnail_render_worker.cancel = MagicMock()
 
         second = self.controller._begin_batch("normalization", "Analyzing roll", True)
@@ -223,23 +244,6 @@ class TestThumbnailRefreshController:
         assert task.file_hash == self.tasks[0].frames[0].thumbnail_key
         assert task.persist is True
         assert task.buffer is buf
-        self.controller._on_thumbnail_render_cancelled()
-
-    def test_on_rendered_passes_the_frames_own_process_to_the_display_transform(self) -> None:
-        seen: list = []
-        original = self.controller.display_transform_params
-
-        def _spy(*args, **kwargs):
-            seen.append(kwargs.get("process"))
-            return original(*args, **kwargs)
-
-        self.controller.display_transform_params = _spy
-        self.controller.refresh_thumbnails_for(["other"])
-        frame = self.tasks[0].frames[0]
-
-        self.controller._on_thumbnail_rendered(frame, np.zeros((2, 2, 3), dtype=np.float32))
-
-        assert seen == [frame.config.process]
         self.controller._on_thumbnail_render_cancelled()
 
     def test_on_rendered_after_abort_for_a_frame_no_longer_eligible_emits_nothing(self) -> None:
@@ -376,9 +380,8 @@ class TestThumbnailRefreshController:
         self.controller.thumbnail_render_worker.cancel.assert_not_called()
         self.controller._on_thumbnail_render_cancelled()
 
-    def test_dispatch_marks_icc_input_active_for_a_narrowband_frame(self) -> None:
-        narrowband = replace(WorkspaceConfig(), process=replace(WorkspaceConfig().process, narrowband_scan=True))
-        self.session.config_for_asset.return_value = narrowband
+    def test_dispatch_marks_icc_input_active_with_an_input_icc(self) -> None:
+        self.controller.state.icc_input_path = "/custom.icc"
 
         self.controller.refresh_thumbnails_for(["other"])
 
@@ -471,7 +474,7 @@ class TestThumbnailRefreshController:
         self.controller.cancel_thumbnail_refresh()
         self.controller._on_thumbnail_render_cancelled()
 
-        assert statuses == ["Thumbnail update cancelled"]
+        assert statuses == ["Thumbnail update canceled"]
 
     def test_cancel_thumbnail_refresh_also_discards_an_already_folded_backlog(self) -> None:
         """A bulk write folded into the resume backlog while a manual refresh was
@@ -524,13 +527,16 @@ class TestThumbnailRefreshController:
         assert lines == ["Thumbnails 1/2", "Thumbnails 1/2", "Thumbnails 2/2", "Thumbnails 2/2", ""]
 
     def test_frame_started_counts_the_frame_in_flight_as_left(self) -> None:
+        import negpy.desktop.workers.render as render_workers
+
         lines = []
         self.controller.thumbnail_refresh_progress.connect(lines.append)
-        self.controller.refresh_thumbnails_for(["other", "third"])
-        self.controller._thumbnail_render_timing = [4.0, 6.0, 2]
-        self.controller._on_thumbnail_render_frame_started(3, 5, "c.dng")
-        # Frames 3, 4 and 5 are left at 5 s each.
-        assert lines[-1] == "Thumbnails 3/5 · ~15 s left"
+        with patch.object(render_workers, "_THUMBNAIL_WORKERS", 2):
+            self.controller.refresh_thumbnails_for(["other", "third"])
+            self.controller._thumbnail_render_timing = [4.0, 6.0, 2]
+            self.controller._on_thumbnail_render_frame_started(3, 5, "c.dng")
+            # Frames 3, 4 and 5 are left at 5 s each, two at a time.
+            assert lines[-1] == "Thumbnails 3/5 · ~8 s left"
         self.controller._on_thumbnail_render_cancelled()
 
     def test_a_cancelled_refresh_clears_its_progress(self) -> None:
@@ -561,7 +567,7 @@ class TestThumbnailRefreshController:
                 full_resolution=task.full_resolution,
                 half_slice=task.half_slice,
                 demosaic=task.demosaic,
-                positive_source=task.positive_source,
+                positive_decode=task.positive_decode,
                 highlight_mode=task.highlight_mode,
                 bake_camera_wb=task.bake_camera_wb,
                 lens_corrections=task.lens_corrections,
@@ -760,15 +766,17 @@ class TestThumbnailRefreshController:
 
         assert asset_thumbnail_key(self.files[0]) in self.controller.state.stale_thumbnails
 
-    def test_negative_peek_drops_the_render_identity(self) -> None:
+    def test_a_negative_peek_leaves_the_print_to_the_thumbnail(self) -> None:
         self._live_render(("active", self.controller.state.config))
+        print_buffer = self.controller.state.last_metrics["base_positive"]
         self.controller.state.preview_raw = np.full((4, 4, 3), 0.5, dtype=np.float32)
 
+        self.controller.state.negative_peek = True
         self.controller._paint_negative_peek()
         self.controller._update_thumbnail_from_state(persist=True)
 
-        assert "render_identity" not in self.controller.state.last_metrics
-        assert self.thumbnail_updates == []
+        assert self.thumbnail_updates[-1].buffer is print_buffer
+        assert self.thumbnail_updates[-1].fingerprint == self._current("active")
 
     def _file_it_here(self) -> None:
         # The test writes the JPEG itself; the worker writing the same file would race it.
@@ -854,6 +862,7 @@ class TestThumbnailRefreshController:
         from negpy.services.assets.thumbnails import asset_thumbnail_key
 
         self.controller.state.selected_indices = [0, 1, 2]
+        self.session.selection_is_open_frame.return_value = False
         before = self.controller.thumbnail_turn_snapshot()
         self.session.config_for_asset.return_value = turned
         keys = [asset_thumbnail_key(f) for f in self.files[1:]]
@@ -934,6 +943,81 @@ class TestThumbnailRefreshController:
         gone = self.files.pop(1)
         assert self._seed([gone]) == set()
 
+    def _refreshed_on_seed(self) -> list:
+        with patch.object(self.controller, "refresh_thumbnails_for") as refresh:
+            self._seed()
+        return [sorted(c.args[0]) for c in refresh.call_args_list]
+
+    def test_a_seed_renders_flagged_thumbnails_while_automatic_updates_are_on(self) -> None:
+        self.controller.state.auto_thumbnail_refresh = True
+        self._save("other", "some-older-render")
+        assert self._refreshed_on_seed() == [["other"]]
+
+    def test_a_seed_only_flags_thumbnails_while_automatic_updates_are_off(self) -> None:
+        self._save("other", "some-older-render")
+        assert self._refreshed_on_seed() == []
+        assert self._seed() == {"other"}
+
+    def test_a_seed_over_many_chunks_renders_once_at_the_end(self) -> None:
+        from negpy.desktop.controller import _STALE_SEED_CHUNK
+
+        self.controller.state.auto_thumbnail_refresh = True
+        self.files.extend(
+            {"name": f"f{i}.dng", "path": f"/roll/f{i}.dng", "hash": f"f{i}", "diptych": False} for i in range(_STALE_SEED_CHUNK * 2)
+        )
+        self._save("f0", "some-older-render")
+        self._save(f"f{_STALE_SEED_CHUNK * 2 - 1}", "some-older-render")
+        assert self._refreshed_on_seed() == [sorted(["f0", f"f{_STALE_SEED_CHUNK * 2 - 1}"])]
+
+    def test_a_restart_seed_renders_a_frame_flagged_before_it(self) -> None:
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        self.controller.state.auto_thumbnail_refresh = True
+        self.controller.state.stale_thumbnails.add(asset_thumbnail_key(self.files[1]))
+        assert self._refreshed_on_seed() == [["other"]]
+
+    def test_a_seed_that_flags_nothing_renders_nothing(self) -> None:
+        self.controller.state.auto_thumbnail_refresh = True
+        assert self._refreshed_on_seed() == []
+
+    def test_turning_automatic_updates_on_renders_dotted_thumbnails_only(self) -> None:
+        from negpy.services.assets.thumbnail_fingerprint import QUICK
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        self.controller.state.stale_thumbnails.add(asset_thumbnail_key(self.files[1]))
+        self._save("third", QUICK)
+        with patch.object(self.controller, "refresh_thumbnails_for") as refresh:
+            self.controller._on_auto_thumbnail_refresh_changed(False)
+            refresh.assert_not_called()
+            self.controller._on_auto_thumbnail_refresh_changed(True)
+        refresh.assert_called_once_with(["other"])
+
+    def test_a_dotted_refresh_leaves_out_frames_already_in_flight(self) -> None:
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        self.controller.state.stale_thumbnails |= {asset_thumbnail_key(f) for f in self.files[1:]}
+        self.controller._thumbnail_render_running = True
+        self.controller._thumbnail_render_pending = {"other"}
+        with patch.object(self.controller, "refresh_thumbnails_for") as refresh:
+            self.controller._refresh_dotted_thumbnails()
+        refresh.assert_called_once_with(["third"])
+
+    def test_a_dotted_refresh_waits_for_the_first_thumbnails(self) -> None:
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        self.controller.state.stale_thumbnails.add(asset_thumbnail_key(self.files[1]))
+        self.controller._thumbnail_queue_active = True
+        with (
+            patch.object(self.controller, "refresh_thumbnails_for") as refresh,
+            patch.object(self.controller, "generate_missing_embeddings"),
+        ):
+            self.controller._on_auto_thumbnail_refresh_changed(True)
+            refresh.assert_not_called()
+            self.controller._on_thumbnail_activity("")
+            refresh.assert_called_once_with(["other"])
+            self.controller._on_thumbnail_activity("")
+        refresh.assert_called_once()
+
 
 def test_progress_text_has_no_time_left_after_one_frame() -> None:
     assert thumbnail_refresh_progress_text(1, 49, 1.0, 1.0) == "Thumbnails 1/49"
@@ -942,6 +1026,10 @@ def test_progress_text_has_no_time_left_after_one_frame() -> None:
 def test_progress_text_formats_seconds_and_minutes() -> None:
     assert thumbnail_refresh_progress_text(2, 5, 1.0, 1.0) == "Thumbnails 2/5 · ~6 s left"
     assert thumbnail_refresh_progress_text(2, 49, 1.0, 1.0) == "Thumbnails 2/49 · ~2 min left"
+
+
+def test_progress_text_divides_the_time_left_by_the_frames_at_once() -> None:
+    assert thumbnail_refresh_progress_text(2, 5, 1.0, 1.0, frames_at_once=2) == "Thumbnails 2/5 · ~3 s left"
 
 
 def test_progress_text_has_no_time_left_on_the_last_frame() -> None:

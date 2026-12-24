@@ -1,10 +1,12 @@
+from negpy.kernel.system.i18n import tr
 import math
+import re
 import subprocess
 import sys
 import threading
 from typing import Callable
 
-import cv2
+import negpy_core
 import numpy as np
 
 from negpy.kernel.system.text import count_of
@@ -108,12 +110,15 @@ def _mode_has_rgbi(opt) -> bool:
     return any(str(v).strip().lower() == "rgbi" for v in constraint)
 
 
-def _infer_film_scanner(opt, device_id: str) -> bool:
-    """Heuristically decide a device is a dedicated film scanner lacking a `source` option.
+def _infer_film_scanner(opt, device_id: str, device_type: str = "") -> bool:
+    """Heuristically decide a device is a dedicated film scanner lacking a film `source`.
 
-    Signals: an RGBI mode, an `invert` option described as negative-film correction, or a
-    known film-scanner backend prefix. Kept narrow to avoid matching plain flatbeds.
+    Signals: the SANE device type "film scanner", an RGBI mode, an `invert` option described
+    as negative-film correction, or a known film-scanner backend prefix. Kept narrow to avoid
+    matching plain flatbeds.
     """
+    if device_type.strip().lower() == "film scanner":
+        return True
     if _mode_has_rgbi(opt):
         return True
     invert = opt["invert"] if "invert" in opt else None
@@ -128,10 +133,10 @@ def _infer_film_scanner(opt, device_id: str) -> bool:
 
 def _resolve_install_hint() -> str:
     if sys.platform == "darwin":
-        return "Install: brew install sane-backends && uv sync --group sane"
+        return tr("Install: brew install sane-backends && uv sync --group sane")
     if sys.platform.startswith("linux"):
-        return "Install: sudo apt install libsane-dev && uv sync --group sane"
-    return "Scanner support is not available on this platform."
+        return tr("Install: sudo apt install libsane-dev && uv sync --group sane")
+    return tr("Scanner support is not available on this platform.")
 
 
 def _preload_libsane() -> None:
@@ -234,7 +239,7 @@ def _resolve_resampled_resolutions(opt) -> dict[int, int]:
 
 def _detect_depths(opt) -> tuple[int, ...]:
     if "depth" not in opt:
-        return (8, 16)
+        return tuple(sorted(_color_modes_by_depth(opt))) or (8, 16)
     constraint = opt["depth"].constraint
     if not isinstance(constraint, list):
         return (8, 16)
@@ -363,7 +368,7 @@ def _apply_frame_offset(dev, offset_mm: float) -> None:
     try:
         dev.subframe = float(offset_mm)
     except Exception as e:
-        raise RuntimeError(f"Could not set frame offset (subframe)={offset_mm}: {e}") from e
+        raise RuntimeError(tr("Could not set frame offset (subframe)={value}: {value1}", value=offset_mm, value1=e)) from e
 
 
 def _apply_scan_window(dev, option_map, window: tuple[float, float, float, float] | None) -> None:
@@ -422,9 +427,9 @@ def _scanimage_eject(device_id: str) -> None:
             timeout=_EJECT_TIMEOUT_S,
         )
     except FileNotFoundError as exc:
-        raise RuntimeError("Cannot eject: `scanimage` (sane-utils) is not installed") from exc
+        raise RuntimeError(tr("Cannot eject: `scanimage` (sane-utils) is not installed")) from exc
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"Eject timed out after {_EJECT_TIMEOUT_S:g}s for {device_id!r}") from exc
+        raise RuntimeError(tr("Eject timed out after {value:g}s for {value1!r}", value=_EJECT_TIMEOUT_S, value1=device_id)) from exc
 
     if proc.returncode == 0:
         return
@@ -432,7 +437,7 @@ def _scanimage_eject(device_id: str) -> None:
     if any(marker in stderr for marker in _EJECT_BENIGN_STDERR_MARKERS):
         return
     detail = (proc.stderr or "").strip() or f"exit code {proc.returncode}"
-    raise RuntimeError(f"scanimage --eject failed for {device_id!r}: {detail}")
+    raise RuntimeError(tr("scanimage --eject failed for {value!r}: {value1}", value=device_id, value1=detail))
 
 
 def _sane_container_depth(requested_depth: int) -> int:
@@ -445,6 +450,39 @@ def _sane_container_depth(requested_depth: int) -> int:
     requested value — decides the dtype.
     """
     return 8 if requested_depth <= 8 else 16
+
+
+_DEPTH_COLOR_MODE = re.compile(r"(\d+)\s*bit\s+colou?r")
+
+
+def _color_modes_by_depth(opt) -> dict[int, str]:
+    """Color modes keyed by sample container, for a backend that sets depth by mode name.
+
+    avision has no `depth` option: it offers "Color" (8-bit) and "12bit Color" or "16bit Color"
+    (both 16-bit containers), and some film models leave out "Color". Empty with a `depth` option.
+    """
+    if "depth" in opt or "mode" not in opt:
+        return {}
+    constraint = opt["mode"].constraint
+    if not isinstance(constraint, (list, tuple)):
+        return {}
+    modes: dict[int, tuple[int, str]] = {}
+    for value in constraint:
+        name = str(value)
+        lowered = name.strip().lower()
+        match = _DEPTH_COLOR_MODE.fullmatch(lowered)
+        bits = 8 if lowered == "color" else int(match.group(1)) if match else 0
+        if bits < 8:
+            continue
+        container = _sane_container_depth(bits)
+        if container not in modes or bits > modes[container][0]:
+            modes[container] = (bits, name)
+    return {container: name for container, (_, name) in modes.items()}
+
+
+def _resolve_color_mode(opt, depth: int) -> str:
+    """The `mode` value for a color scan at `depth`: "Color" unless the depth is in the mode name."""
+    return _color_modes_by_depth(opt).get(_sane_container_depth(depth), "Color")
 
 
 def _option_is_usable(option) -> bool:
@@ -553,6 +591,34 @@ def _detect_auto_exposure(opt) -> bool:
     return _has_usable_option(opt, "ae")
 
 
+# avision's `multi-sample` is a boolean (two reads per line); coolscan's `samples-per-scan` is a count.
+_SAMPLES_OPTION_NAMES = ("multi_sample", "samples_per_scan")
+
+
+def _find_samples_option(opt) -> str | None:
+    """Return the device's per-line multi-sample option key, in either name convention."""
+    for key in opt:
+        if str(key).lower().replace("-", "_") in _SAMPLES_OPTION_NAMES:
+            return str(key)
+    return None
+
+
+def _samples_option_is_count(option) -> bool:
+    constraint = getattr(option, "constraint", None)
+    return isinstance(constraint, tuple) and len(constraint) >= 2
+
+
+def _detect_max_samples(opt) -> int:
+    """Highest per-line sample count the device accepts; 1 when it has no usable option."""
+    name = _find_samples_option(opt)
+    if name is None or not _option_is_usable(opt[name]):
+        return 1
+    option = opt[name]
+    if _samples_option_is_count(option):
+        return max(1, int(option.constraint[1]))
+    return 2
+
+
 def _detect_scan_exposure_time(opt) -> tuple[int, int] | None:
     """Return (min_us, max_us) when the device has a usable ``scan-exposure-time`` option.
 
@@ -596,17 +662,20 @@ def _detect_eject(opt) -> bool:
 
 
 def _detect_adapter_frame_capacity(opt) -> int | None:
-    """Return the adapter's advertised transport bound, not an exposure count."""
+    """Return the adapter's advertised transport bound, not an exposure count.
+
+    None for one frame: coolscan3 reports 1..1 for a mount adapter, which holds no strip.
+    """
     if "frame" not in opt:
         return None
     constraint = opt["frame"].constraint
     if isinstance(constraint, tuple) and len(constraint) >= 2:
         capacity = int(constraint[1])
-        return capacity if capacity > 0 else None
-    if isinstance(constraint, list) and constraint:
+    elif isinstance(constraint, list) and constraint:
         capacity = max(int(value) for value in constraint)
-        return capacity if capacity > 0 else None
-    return None
+    else:
+        return None
+    return capacity if capacity > 1 else None
 
 
 def _detect_adapter_frame_control(opt) -> bool:
@@ -629,23 +698,27 @@ def _require_writable_option(opt, option_name: str, absent_message: str) -> None
         try:
             active = bool(is_active())
         except Exception as e:
-            raise RuntimeError(f"Could not determine whether requested SANE option {option_name!r} is active: {e}") from e
+            raise RuntimeError(
+                tr("Could not determine whether requested SANE option {value!r} is active: {value1}", value=option_name, value1=e)
+            ) from e
         if not active:
-            raise RuntimeError(f"Requested SANE option {option_name!r} is inactive")
+            raise RuntimeError(tr("Requested SANE option {value!r} is inactive", value=option_name))
     is_settable = getattr(opt[option_name], "is_settable", None)
     if callable(is_settable):
         try:
             settable = bool(is_settable())
         except Exception as e:
-            raise RuntimeError(f"Could not determine whether requested SANE option {option_name!r} is settable: {e}") from e
+            raise RuntimeError(
+                tr("Could not determine whether requested SANE option {value!r} is settable: {value1}", value=option_name, value1=e)
+            ) from e
         if not settable:
-            raise RuntimeError(f"Requested SANE option {option_name!r} is not settable")
+            raise RuntimeError(tr("Requested SANE option {value!r} is not settable", value=option_name))
 
 
-def _caps_from_options(opt, device_id: str = "") -> ScannerCapabilities:
+def _caps_from_options(opt, device_id: str = "", device_type: str = "") -> ScannerCapabilities:
     """Build ScannerCapabilities from a SANE option map. Pure — no `sane` import."""
     sources = _detect_explicit_sources(opt)
-    if not sources and _infer_film_scanner(opt, device_id):
+    if not sources and _infer_film_scanner(opt, device_id, device_type):
         # Dedicated film scanner with no `source` option (pieusb). `sources` is only a detection
         # and UI gate, never applied to the device, so populate it to unblock scanning.
         sources = (ScanMode.NEGATIVE, ScanMode.POSITIVE, ScanMode.TRANSPARENCY)
@@ -662,6 +735,7 @@ def _caps_from_options(opt, device_id: str = "") -> ScannerCapabilities:
         can_eject=_detect_eject(opt),
         frame_pitch_mm=_feed_pitch_mm(opt),
         exposure_time_us=_detect_scan_exposure_time(opt),
+        max_samples=_detect_max_samples(opt),
     )
 
 
@@ -678,29 +752,14 @@ _IR_ALIGN_MAX_SHIFT_FRAC = 0.02
 
 
 def _align_ir_to_rgb(rgb: np.ndarray, ir: np.ndarray) -> np.ndarray:
-    """Register a separately-scanned IR plane onto the RGB frame by a whole-pixel shift.
-
-    Only the 'source' IR strategy (a second full mechanical pass — e.g. Plustek, or
-    genesys's "Transparency Adapter Infrared") needs this: the carriage re-homes
-    between the two scans and is not perfectly repeatable, so IR can land a few
-    pixels off the visible frame. Inline RGBI/coolscan3 IR shares one photosite
-    read per line with RGB and is always aligned already.
-
-    Whole pixels only, no sub-pixel interpolation: a dust defect is a *minimum* in
-    the IR ratio, and resampling softens that dip — downsample_ir documents the same
-    failure mode for INTER_AREA (a thin hair's dip shallowed 0.22 -> 0.31 and
-    shattered). This runs on raw sensor counts, upstream of every noise-calibrated
-    landmark in ir_ratio_and_gain (_ir_normalize_ratio's per-frame MAD sigma), so
-    blurring it here would bias those measurements on exactly the low-native-sigma
-    hardware (Plustek/SilverFast, σ ~0.005 per #715) this strategy exists for. A
-    carriage-repeatability offset is whole pixels anyway — nothing is lost by not
-    going sub-pixel.
-    """
+    """Register a separately scanned IR plane onto the RGB frame by a whole-pixel shift. Only the 'source' IR strategy needs
+    it: its second mechanical pass re-homes the carriage, which is not repeatable. Never sub-pixel: resampling softens a dust
+    defect's dip in the IR ratio and biases the noise-calibrated stats in ir_ratio_and_gain."""
     if ir.size == 0 or rgb.shape[:2] != ir.shape[:2]:
         return ir
     ref = rgb.astype(np.float32)
     if ref.ndim == 3:
-        ref = ref.mean(axis=2)
+        ref = negpy_core.mean_channels(ref) if ref.shape[2] == 3 else ref.mean(axis=2)
     mov = ir.astype(np.float32)
     if mov.ndim == 3:
         mov = mov[:, :, 0]
@@ -708,12 +767,11 @@ def _align_ir_to_rgb(rgb: np.ndarray, ir: np.ndarray) -> np.ndarray:
     scale = max(1.0, w / _IR_ALIGN_PROBE_WIDTH)
     if scale > 1.0:
         sz = (_IR_ALIGN_PROBE_WIDTH, max(1, round(h / scale)))
-        r = cv2.resize(ref, sz, interpolation=cv2.INTER_AREA)
-        m = cv2.resize(mov, sz, interpolation=cv2.INTER_AREA)
+        r = negpy_core.resize_area(np.ascontiguousarray(ref), sz)
+        m = negpy_core.resize_area(np.ascontiguousarray(mov), sz)
     else:
         r, m = ref, mov
-    win = cv2.createHanningWindow((r.shape[1], r.shape[0]), cv2.CV_32F)
-    (dx, dy), _resp = cv2.phaseCorrelate(np.ascontiguousarray(r), np.ascontiguousarray(m), win)
+    (dx, dy), _resp = negpy_core.phase_correlate(np.ascontiguousarray(r), np.ascontiguousarray(m))
     dx, dy = dx * scale, dy * scale
     if max(abs(dx), abs(dy)) > max(16.0, _IR_ALIGN_MAX_SHIFT_FRAC * w):
         return ir
@@ -734,14 +792,16 @@ def _resample_rows_to_dpi(array: np.ndarray, *, native_dpi: int, target_dpi: int
     caller): interpolating in more rows than the stepper actually moved is an honest resample
     of real data, never inventing detail a downsample would have thrown away.
 
-    Bilinear (cv2's default): plenty for reconciling a mechanically-limited stepper axis
+    Bilinear: plenty for reconciling a mechanically-limited stepper axis
     against a genuinely finer sensor axis. Not used anywhere IR is involved — see the
     capture_ir guard at the call site — since _align_ir_to_rgb documents that even
     interpolating IR data risks softening a thin dust defect's minimum.
     """
     target_rows = max(1, round(array.shape[0] * target_dpi / native_dpi))
     width = array.shape[1]
-    return cv2.resize(array, (width, target_rows), interpolation=cv2.INTER_LINEAR)
+    if array.dtype == np.float32:
+        return negpy_core.resize_linear(np.ascontiguousarray(array), (width, target_rows))
+    return negpy_core.resize_rows_linear(np.ascontiguousarray(array), target_rows)
 
 
 def _validate_inline_rgbi_parameters(
@@ -757,24 +817,41 @@ def _validate_inline_rgbi_parameters(
 ) -> None:
     """Reject SANE metadata that cannot describe an inline RGBI frame."""
     if frame_format != "color":
-        raise RuntimeError(f"{context} reported SANE frame format {frame_format!r}; expected 'color'")
+        raise RuntimeError(tr("{value} reported SANE frame format {value1!r}; expected 'color'", value=context, value1=frame_format))
     if type(last_frame) not in (bool, int) or last_frame != 1:
-        raise RuntimeError(f"{context} reported last_frame={last_frame!r}; expected true for one inline RGBI frame")
+        raise RuntimeError(
+            tr("{value} reported last_frame={value1!r}; expected true for one inline RGBI frame", value=context, value1=last_frame)
+        )
     if type(returned_depth) is not int or returned_depth not in (8, 16):
-        raise RuntimeError(f"{context} reported unusable sample depth {returned_depth!r}; expected 8 or 16 bits")
+        raise RuntimeError(
+            tr("{value} reported unusable sample depth {value1!r}; expected 8 or 16 bits", value=context, value1=returned_depth)
+        )
     expected_container = _sane_container_depth(requested_depth)
     if returned_depth != expected_container:
         raise RuntimeError(
-            f"{context} reported sample depth {returned_depth}, but the scan requested {requested_depth} "
-            f"(expected a {expected_container}-bit container)"
+            tr(
+                "{value} reported sample depth {value1}, but the scan requested {value2} (expected a {value3}-bit container)",
+                value=context,
+                value1=returned_depth,
+                value2=requested_depth,
+                value3=expected_container,
+            )
         )
     if type(pixels_per_line) is not int or pixels_per_line <= 0 or type(lines) is not int or lines <= 0:
-        raise RuntimeError(f"{context} reported invalid frame dimensions {pixels_per_line!r}x{lines!r}")
+        raise RuntimeError(
+            tr("{value} reported invalid frame dimensions {value1!r}x{value2!r}", value=context, value1=pixels_per_line, value2=lines)
+        )
     expected_bytes_per_line = pixels_per_line * 4 * math.ceil(returned_depth / 8)
     if type(bytes_per_line) is not int or bytes_per_line != expected_bytes_per_line:
         raise RuntimeError(
-            f"{context} reported bytes_per_line {bytes_per_line!r}; expected {expected_bytes_per_line} "
-            f"for {pixels_per_line} pixels, four channels, and {returned_depth}-bit samples"
+            tr(
+                "{value} reported bytes_per_line {value1!r}; expected {value2} for {value3} pixels, four channels, and {value4}-bit samples",
+                value=context,
+                value1=bytes_per_line,
+                value2=expected_bytes_per_line,
+                value3=pixels_per_line,
+                value4=returned_depth,
+            )
         )
 
 
@@ -875,7 +952,7 @@ class SaneSession:
         both. See ScannerBackend's progress obligation.
         """
         if self.closed:
-            raise RuntimeError(f"Scanner session for {self.device_id} is closed")
+            raise RuntimeError(tr("Scanner session for {value} is closed", value=self.device_id))
         return self._backend._scan_on_device(self._dev, self.device_id, params, progress, cancel)
 
     def eject(self) -> bool:
@@ -886,7 +963,7 @@ class SaneSession:
         closed either way — scanimage needs the single open slot.
         """
         if self.closed:
-            raise RuntimeError(f"Scanner session for {self.device_id} is closed")
+            raise RuntimeError(tr("Scanner session for {value} is closed", value=self.device_id))
         option_map = self._dev.opt if hasattr(self._dev, "opt") else {}
         eject_option = _find_eject_option(option_map)
         has_eject = eject_option is not None and _option_is_usable(option_map[eject_option])
@@ -916,7 +993,7 @@ class SaneBackend:
         try:
             import sane  # noqa: F811
         except ImportError:
-            raise ScannerUnavailable(f"python-sane not importable. {_resolve_install_hint()}") from None
+            raise ScannerUnavailable(tr("python-sane not importable. {value}", value=_resolve_install_hint())) from None
         self._sane = sane
         self._sane_initialized = False
         self._devices_cache: list[ScannerDevice] | None = None
@@ -956,7 +1033,7 @@ class SaneBackend:
                 continue
             try:
                 dev = self._sane.open(raw[0])
-                caps = self._detect_caps(dev, raw[0])
+                caps = self._detect_caps(dev, raw[0], raw[3] if len(raw) > 3 else "")
                 dev.close()
                 if caps.sources:
                     devices.append(
@@ -1022,11 +1099,11 @@ class SaneBackend:
         try:
             self._ensure_initialized()
         except Exception as exc:
-            raise RuntimeError(f"Failed to initialize SANE before opening a session: {exc}") from exc
+            raise RuntimeError(tr("Failed to initialize SANE before opening a session: {value}", value=exc)) from exc
 
         with self._session_lock:
             if self._session_holding(device_id) is not None:
-                raise RuntimeError(f"Scanner {device_id} is already held by an active session")
+                raise RuntimeError(tr("Scanner {value} is already held by an active session", value=device_id))
             dev, opened_id = self._open_device(device_id)
             device = next((d for d in (self._devices_cache or []) if d.id == device_id), None)
             session = SaneSession(self, device_id, dev, opened_id, device)
@@ -1083,15 +1160,15 @@ class SaneBackend:
         try:
             self._ensure_initialized()
         except Exception as exc:
-            raise RuntimeError(f"Failed to initialize SANE before scanning: {exc}") from exc
+            raise RuntimeError(tr("Failed to initialize SANE before scanning: {value}", value=exc)) from exc
 
         if self._session_holding(device_id) is not None:
-            raise RuntimeError(f"Scanner {device_id} is held by an active session — scan through that session")
+            raise RuntimeError(tr("Scanner {value} is held by an active session: scan through that session", value=device_id))
 
         try:
             dev, _ = self._open_device(device_id)
         except Exception as e:
-            raise _as_scan_error(e, f"Failed to open scanner {device_id}: {e}") from e
+            raise _as_scan_error(e, tr("Failed to open scanner {value}: {value1}", value=device_id, value1=e)) from e
 
         try:
             return self._scan_on_device(dev, device_id, params, progress, cancel)
@@ -1115,7 +1192,7 @@ class SaneBackend:
             # IR capture strategy decides the scan mode (RGBI yields a 4th channel inline).
             ir_strategy = self._ir_strategy(dev, device_id) if params.capture_ir else None
             if params.capture_ir and ir_strategy is None:
-                raise RuntimeError("IR capture requested but the device exposes no usable infrared mechanism")
+                raise RuntimeError(tr("IR capture requested but the device exposes no usable infrared mechanism"))
 
             # caps.sources (Negative/Positive/Transparency) only gates the Scan button in the
             # UI today — nothing actually switches the device's `source` away from its power-on
@@ -1136,7 +1213,7 @@ class SaneBackend:
                 try:
                     dev.source = transparency_source
                 except Exception as e:
-                    raise RuntimeError(f"Could not set source={transparency_source!r}: {e}") from e
+                    raise RuntimeError(tr("Could not set source={value!r}: {value1}", value=transparency_source, value1=e)) from e
                 # Re-read: switching source can change which options (film_type, color
                 # correction, resolution, etc.) become active/inactive or reset their value.
                 option_map = dev.opt if hasattr(dev, "opt") else {}
@@ -1146,13 +1223,14 @@ class SaneBackend:
                 try:
                     dev.film_type = film_type_value
                 except Exception as e:
-                    raise RuntimeError(f"Could not set film_type={film_type_value!r}: {e}") from e
+                    raise RuntimeError(tr("Could not set film_type={value!r}: {value1}", value=film_type_value, value1=e)) from e
 
             # Not every backend has a `mode` option, and coolscan3 exposes none, so touch only the
             # options the device has. Set after source/film_type above, since those can reset
             # depth/resolution to backend defaults on this device.
             if hasattr(dev, "opt") and "mode" in dev.opt:
-                dev.mode = "RGBI" if (ir_strategy == "rgbi" or ir_strategy == "rgbi-hw3") else "Color"
+                rgbi = ir_strategy == "rgbi" or ir_strategy == "rgbi-hw3"
+                dev.mode = "RGBI" if rgbi else _resolve_color_mode(dev.opt, params.depth)
             dev.depth = params.depth
 
             # `resolution` alone is sometimes an artificially narrow convenience subset of what
@@ -1175,8 +1253,11 @@ class SaneBackend:
             if resampled_dpis:
                 if params.dpi not in resampled_dpis:
                     raise RuntimeError(
-                        f"{params.dpi}dpi is not reachable on this device's per-axis "
-                        f"resolution options; choose one of {sorted(resampled_dpis)}"
+                        tr(
+                            "{value}dpi is not reachable on this device's per-axis resolution options; choose one of {value1}",
+                            value=params.dpi,
+                            value1=sorted(resampled_dpis),
+                        )
                     )
                 y_native_dpi = resampled_dpis[params.dpi]
                 if y_native_dpi != params.dpi and params.capture_ir:
@@ -1188,10 +1269,12 @@ class SaneBackend:
                     # and not worth guessing on a precision-sensitive measurement: fail loudly
                     # and let the caller pick a DPI native on both axes instead.
                     raise RuntimeError(
-                        f"{params.dpi}dpi needs resampling the y axis from its native "
-                        f"{y_native_dpi}dpi, which is not supported together with IR capture. "
-                        f"Choose a DPI native on both axes for IR scans: "
-                        f"{_resolve_square_resolutions(option_map)}"
+                        tr(
+                            "{value}dpi needs resampling the y axis from its native {value1}dpi, which is not supported together with IR capture. Choose a DPI native on both axes for IR scans: {value2}",
+                            value=params.dpi,
+                            value1=y_native_dpi,
+                            value2=_resolve_square_resolutions(option_map),
+                        )
                     )
                 dev.x_resolution = params.dpi
                 dev.y_resolution = y_native_dpi
@@ -1204,15 +1287,21 @@ class SaneBackend:
             ir_opt = _find_coolscan3_ir_option(option_map, device_id) if ir_strategy == "option" else None
             required_options: list[tuple[str, str]] = []
             if params.frame is not None:
-                required_options.append(("frame", f"Frame {params.frame} requested but the device has no frame-selection option"))
+                required_options.append(
+                    ("frame", tr("Frame {value} requested but the device has no frame-selection option", value=params.frame))
+                )
             if params.auto_exposure:
-                required_options.append(("ae", "Auto-exposure requested but the device has no 'ae' option"))
+                required_options.append(("ae", tr("Auto-exposure requested but the device has no 'ae' option")))
             if ir_strategy == "option":
                 if ir_opt is None:
-                    raise RuntimeError("IR option strategy selected but the device's IR option is unavailable")
-                required_options.append((ir_opt, "IR option strategy selected but the device's IR option is unavailable"))
+                    raise RuntimeError(tr("IR option strategy selected but the device's IR option is unavailable"))
+                required_options.append((ir_opt, tr("IR option strategy selected but the device's IR option is unavailable")))
             for option_name, absent_message in required_options:
                 _require_writable_option(option_map, option_name, absent_message)
+            samples = int(params.samples)
+            max_samples = _detect_max_samples(option_map)
+            if not 1 <= samples <= max_samples:
+                raise RuntimeError(tr("Samples must be 1..{value}, not {value1}", value=max_samples, value1=samples))
 
             # Position the film before autofocus, auto-exposure or scan start. The scan blacks out
             # at the frame boundary, so below 0 is unreachable.
@@ -1221,7 +1310,18 @@ class SaneBackend:
                 try:
                     dev.frame = params.frame
                 except Exception as e:
-                    raise RuntimeError(f"Could not set frame={params.frame}: {e}") from e
+                    raise RuntimeError(tr("Could not set frame={value}: {value1}", value=params.frame, value1=e)) from e
+                # coolscan3 clamps a frame past the loaded strip to its last one and reports only
+                # an inexact set, so read it back rather than rescan that frame under this number.
+                actual = getattr(dev, "frame", params.frame)
+                if int(actual) != int(params.frame):
+                    raise RuntimeError(
+                        tr(
+                            "Frame {value} is past the end of the loaded film (the scanner stopped at frame {value1})",
+                            value=params.frame,
+                            value1=actual,
+                        )
+                    )
 
             _apply_frame_offset(dev, offset_mm)
 
@@ -1231,14 +1331,24 @@ class SaneBackend:
                 try:
                     dev.autofocus = True
                 except Exception as e:
-                    raise RuntimeError(f"Could not enable autofocus: {e}") from e
+                    raise RuntimeError(tr("Could not enable autofocus: {value}", value=e)) from e
 
             # Hardware auto-exposure must meter the already-positioned frame.
             if params.auto_exposure:
                 try:
                     dev.ae = True
                 except Exception as e:
-                    raise RuntimeError(f"Could not enable auto-exposure: {e}") from e
+                    raise RuntimeError(tr("Could not enable auto-exposure: {value}", value=e)) from e
+
+            # Written on every scan, 1 included: the backend keeps the last value across scans.
+            if max_samples > 1:
+                samples_name = _find_samples_option(option_map)
+                assert samples_name is not None
+                value = samples if _samples_option_is_count(option_map[samples_name]) else samples > 1
+                try:
+                    setattr(dev, samples_name, value)
+                except Exception as e:
+                    raise RuntimeError(tr("Could not set samples={value}: {value1}", value=samples, value1=e)) from e
 
             # Manual scan exposure time (SANE `scan-exposure-time`), applied only when the device
             # exposes the option. A device without it ignores the request silently, so a saved
@@ -1249,18 +1359,22 @@ class SaneBackend:
                     try:
                         setattr(dev, _et_name, int(params.exposure_time_us))
                     except Exception as e:
-                        raise RuntimeError(f"Could not set scan-exposure-time={params.exposure_time_us}: {e}") from e
+                        raise RuntimeError(
+                            tr("Could not set scan-exposure-time={value}: {value1}", value=params.exposure_time_us, value1=e)
+                        ) from e
 
             # Inline IR through a boolean option (coolscan3 `infrared`): the 4th sample rides in the
             # same frame, with no mode or source change. IR was explicitly requested, so fail loud
             # rather than drop it.
             if ir_strategy == "option":
                 if ir_opt is None:
-                    raise RuntimeError("IR option strategy selected but the device's IR option is unavailable")
+                    raise RuntimeError(tr("IR option strategy selected but the device's IR option is unavailable"))
                 try:
                     setattr(dev, ir_opt, True)
                 except Exception as e:
-                    raise RuntimeError(f"IR capture requested but enabling option {ir_opt!r} failed: {e}") from e
+                    raise RuntimeError(
+                        tr("IR capture requested but enabling option {value!r} failed: {value1}", value=ir_opt, value1=e)
+                    ) from e
 
             if device_id.startswith(_PIEUSB_PREFIX):
                 self._set_pieusb_flags(dev, params.capture_ir)
@@ -1282,7 +1396,7 @@ class SaneBackend:
 
             if cancel.is_set():
                 dev.cancel()
-                raise RuntimeError("Scan cancelled before start")
+                raise RuntimeError(tr("Scan cancelled before start"))
 
             dev.start()
             rgb_array = None
@@ -1327,7 +1441,9 @@ class SaneBackend:
                     rgb_array, ir_array = _split_rgbi(rgb_array)
                 else:
                     dev.cancel()
-                    raise RuntimeError(f"IR strategy '{ir_strategy}' yielded no 4th channel (shape={rgb_array.shape})")
+                    raise RuntimeError(
+                        tr("IR strategy '{value}' yielded no 4th channel (shape={value1})", value=ir_strategy, value1=rgb_array.shape)
+                    )
             elif ir_strategy == "rgbi" and rgb_array.ndim == 3 and rgb_array.shape[2] == 4:
                 # Generic RGBI devices: native four-channel ndarrays split directly.
                 rgb_array, ir_array = _split_rgbi(rgb_array)
@@ -1341,7 +1457,7 @@ class SaneBackend:
 
             if cancel.is_set():
                 dev.cancel()
-                raise RuntimeError("Scan cancelled")
+                raise RuntimeError(tr("Scan cancelled"))
 
             # Legacy IR: a separate scan through an IR source string (Plustek). It is its own full
             # pass, so it reports its own 0 to 1 like the RGB pass above and needs no ir_strategy
@@ -1423,15 +1539,15 @@ class SaneBackend:
         try:
             self._ensure_initialized()
         except Exception as exc:
-            raise RuntimeError(f"Failed to initialize SANE before eject: {exc}") from exc
+            raise RuntimeError(tr("Failed to initialize SANE before eject: {value}", value=exc)) from exc
 
         if self._session_holding(device_id) is not None:
-            raise RuntimeError(f"Scanner {device_id} is held by an active session — eject through that session")
+            raise RuntimeError(tr("Scanner {value} is held by an active session: eject through that session", value=device_id))
 
         try:
             dev, opened_id = self._open_device(device_id)
         except Exception as exc:
-            raise RuntimeError(f"Failed to open scanner {device_id} to eject: {exc}") from exc
+            raise RuntimeError(tr("Failed to open scanner {value} to eject: {value1}", value=device_id, value1=exc)) from exc
 
         try:
             option_map = dev.opt if hasattr(dev, "opt") else {}
@@ -1442,13 +1558,13 @@ class SaneBackend:
                 dev.close()
             except Exception:
                 pass
-            raise RuntimeError(f"Could not inspect eject capability on {device_id!r}: {exc}") from exc
+            raise RuntimeError(tr("Could not inspect eject capability on {value!r}: {value1}", value=device_id, value1=exc)) from exc
 
         # Close before pressing: SANE allows a single open handle and scanimage opens its own.
         try:
             dev.close()
         except Exception as exc:
-            raise RuntimeError(f"Could not close scanner device {device_id!r} before eject: {exc}") from exc
+            raise RuntimeError(tr("Could not close scanner device {value!r} before eject: {value1}", value=device_id, value1=exc)) from exc
 
         if not has_eject:
             return False
@@ -1476,7 +1592,7 @@ class SaneBackend:
             except Exception as e:
                 logger.warning(f"Could not set SANE pieusb option {name}={val}: {e}")
 
-    def _detect_caps(self, dev, device_id: str = "") -> ScannerCapabilities:
+    def _detect_caps(self, dev, device_id: str = "", device_type: str = "") -> ScannerCapabilities:
         """Read dev.opt to build ScannerCapabilities.
 
         Switches to the transparency source first, when the device has one, so geometry
@@ -1497,7 +1613,7 @@ class SaneBackend:
                 opt = dev.opt if hasattr(dev, "opt") else {}
             except Exception as e:
                 logger.warning(f"Could not switch {device_id!r} to {transparency_source!r} for capability probe: {e}")
-        return _caps_from_options(opt, device_id)
+        return _caps_from_options(opt, device_id, device_type)
 
     @staticmethod
     def _ir_strategy(dev, device_id) -> str | None:

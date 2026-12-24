@@ -1,9 +1,11 @@
 import os
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, Optional, Sequence, Tuple
 
-import cv2
+import negpy_core
 import numpy as np
 
 import rawpy
@@ -11,25 +13,28 @@ import rawpy
 from negpy.domain.types import Dimensions, ImageBuffer
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
+from negpy.infrastructure.loaders.ahd import postprocess
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import (
     NonStandardFileWrapper,
     camera_wb_multipliers,
+    decodes_camera_wb,
     camera_xyz_matrix,
     embedded_preview,
+    fast_postprocess,
     get_best_demosaic_algorithm,
-    is_xtrans,
 )
 from negpy.infrastructure.gpu.device import GPUDevice
-from negpy.kernel.image.logic import apply_exif_orientation, ensure_rgb, uint16_to_float32, working_oetf_decode, working_oetf_encode
+from negpy.kernel.image.logic import apply_exif_orientation, ensure_rgb, uint16_to_float32
 from negpy.kernel.image.validation import ensure_image
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.override import effective_max_texture_size
 from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.features.lens.models import LensCorrections
-from negpy.services.rendering.lens import lens_decode_token, prepare_lens_source
-from negpy.features.retouch.logic import downsample_ir
+from negpy.features.lens.logic import apply_lens, corrected_rows
+from negpy.services.rendering.lens import embedded_lens, lens_decode_token
+from negpy.features.retouch.logic import downsample_ir, preview_planes, preview_planes_of_rows
 from negpy.features.hdr.logic import apply_render_exposure, merge_providers, resolve_anchor
 from negpy.features.hdr.models import HdrConfig, hdr_merge_token
 from negpy.features.rgbscan.logic import assemble_rgb, rgbscan_token
@@ -38,10 +43,11 @@ from negpy.features.stitch.logic import stitch_composite
 from negpy.features.stitch.models import StitchConfig, stitch_token
 from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.memory import available_system_memory_bytes
-from negpy.features.process.logic import highlight_reconstruction_bright_gain
+from negpy.features.process.logic import highlight_reconstruction_bright_gain, triplet_demosaic
 from negpy.features.process.models import DemosaicMode
-from negpy.services.rendering.preview_cache import PreviewBufferCache, PreviewCacheKey
-from negpy.services.rendering.prefetch_policy import decide_prefetch
+from negpy.services.rendering.preview_cache import PreviewBufferCache, PreviewCacheKey, PreviewCacheUsage
+from negpy.services.rendering.prefetch_policy import PrefetchDecision, decide_prefetch
+from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
 
 logger = get_logger(__name__)
 
@@ -73,13 +79,19 @@ def _output_dimensions_from_raw(raw: Any, postprocessed_h: int, postprocessed_w:
     return (postprocessed_h, postprocessed_w)
 
 
-# Pre-warm the Numba JIT so the first actual preview load doesn't pay the compile cost. The
-# small-array OETF calls take the serial variant, which has no disk cache, so the Analysis
-# chart's first paint would otherwise compile it on the GUI thread.
-_warmup = np.zeros((2, 2, 3), dtype=np.uint16)
-uint16_to_float32(_warmup)
-working_oetf_decode(working_oetf_encode(np.zeros(4, dtype=np.float32)))
-del _warmup
+def _preview_dims(h: int, w: int, full_resolution: bool) -> tuple[Optional[tuple[int, int]], Optional[int]]:
+    """``((width, height) to shrink an h x w decode to, or None to keep it; the GPU cap that
+    asked for it, if one did)``."""
+    if not full_resolution:
+        long_edge, cap = APP_CONFIG.preview_render_size, None
+    else:
+        # An HQ load must still fit a GPU texture: past the driver's limit wgpu-native aborts
+        # the process, which Python cannot catch.
+        long_edge = cap = effective_max_texture_size(APP_CONFIG, GPUDevice.get())
+    if long_edge is None or max(h, w) <= long_edge:
+        return None, None
+    scale = long_edge / max(h, w)
+    return (int(w * scale), int(h * scale)), cap
 
 
 def _linear_preview_key(
@@ -90,7 +102,7 @@ def _linear_preview_key(
     full_resolution: bool,
     half_slice: tuple[int, float, tuple[float, float, float, float] | None, float, str] | None,
     demosaic: str,
-    positive_source: bool,
+    positive_decode: str,
     highlight_mode: int,
     bake_camera_wb: bool,
     lens_corrections: LensCorrections,
@@ -109,9 +121,88 @@ def _linear_preview_key(
         crop_rect=half_slice[2] if half_slice else None,
         gutter_thickness=half_slice[3] if half_slice else 0.0,
         split_axis=half_slice[4] if half_slice else "x",
-        positive_source=positive_source,
+        positive_decode=positive_decode,
         highlight_mode=highlight_mode,
         bake_camera_wb=bake_camera_wb,
+    )
+
+
+def _safe_hq_vram_cap() -> Optional[int]:
+    try:
+        return effective_max_texture_size(APP_CONFIG, GPUDevice.get())
+    except Exception:
+        cap = int(getattr(APP_CONFIG, "max_texture_size", 0) or 0)
+        return cap if cap > 0 else None
+
+
+def estimate_rgb_triplet_preview_memory(
+    red_path: str,
+    green_path: str,
+    blue_path: str,
+    max_edge: int,
+    *,
+    demosaic: str = DemosaicMode.AUTO,
+    full_resolution: bool = False,
+) -> PreviewMemoryEstimate:
+    """Estimate merged `(RGB)` preview cache bytes and transient decode memory.
+
+    `load_linear_preview_rgb` caches only the merged float32 preview (`12` B/px) plus an
+    optional 3-channel `detect_preview` (`12` B/px when downsampled, never a full-sensor
+    `ir` plane) and decodes each exposure without caching individual channels. It decodes
+    them one after another, so the transient peak is one decode's workspace on top of the
+    exposures already decoded, not three workspaces at once."""
+    cap_edge = max_edge
+    if full_resolution:
+        vram_cap = _safe_hq_vram_cap()
+        cap_edge = vram_cap if vram_cap is not None else 65536
+    est_r = loader_factory.estimate_linear_preview_prefetch_memory(red_path, cap_edge)
+    est_g = loader_factory.estimate_linear_preview_prefetch_memory(green_path, cap_edge)
+    est_b = loader_factory.estimate_linear_preview_prefetch_memory(blue_path, cap_edge)
+    dims = est_r.source_dimensions
+    if dims is not None and dims[0] > 0 and dims[1] > 0:
+        w, h = dims
+        scale = min(1.0, cap_edge / max(w, h))
+        cw, ch = max(1, round(w * scale)), max(1, round(h * scale))
+        merged_cached = cw * ch * (24 if scale < 1.0 else 12)
+        cached_bytes = min(est_r.cached_bytes, merged_cached)
+    elif full_resolution:
+        try:
+            r_size = os.path.getsize(red_path)
+        except OSError:
+            r_size = 0
+        hq_fallback = max(r_size * 10, 288 * 1024 * 1024)
+        cached_bytes = min(est_r.cached_bytes, hq_fallback)
+    else:
+        cached_bytes = min(est_r.cached_bytes, max_edge * max_edge * 24)
+
+    fast_auto = not full_resolution and demosaic == DemosaicMode.AUTO
+
+    def _channel_temp(path: str, est: PreviewMemoryEstimate) -> int:
+        if not fast_auto or loader_factory._select_loader(path) is not loader_factory._rawpy:
+            return est.temporary_bytes
+        try:
+            fsize = os.path.getsize(path)
+        except OSError:
+            fsize = 0
+        cdims = est.source_dimensions
+        if cdims is not None and cdims[0] > 0 and cdims[1] > 0:
+            raw_temp = max(cdims[0] * cdims[1] * 7, fsize * 2, 64 * 1024 * 1024)
+        elif fsize > 0:
+            raw_temp = max(fsize * 4, 128 * 1024 * 1024)
+        else:
+            raw_temp = est.temporary_bytes
+        return min(est.temporary_bytes, raw_temp)
+
+    # Red, green, blue in turn, each one's preview-sized output held until the merge.
+    held = peak = 0
+    for temp in (_channel_temp(red_path, est_r), _channel_temp(green_path, est_g), _channel_temp(blue_path, est_b)):
+        peak = max(peak, held + temp)
+        held += cached_bytes
+    temporary_bytes = max(peak, held)
+    return PreviewMemoryEstimate(
+        cached_bytes=cached_bytes,
+        temporary_bytes=temporary_bytes,
+        source_dimensions=dims,
     )
 
 
@@ -122,6 +213,67 @@ class PreviewManager:
 
     def __init__(self) -> None:
         self._cache = PreviewBufferCache(APP_CONFIG)
+        self._prefetch_lock = threading.Lock()
+        self._inflight_ram_bytes = 0
+        self._inflight_cache_bytes = 0
+        self._inflight_cache_entries = 0
+
+    @contextmanager
+    def _reserve_prefetch_budget(
+        self,
+        key: PreviewCacheKey,
+        estimate: PreviewMemoryEstimate,
+        protected_hashes: frozenset[str],
+        integrated_gpu: bool,
+    ) -> Iterator[tuple[bool, Optional[PrefetchDecision]]]:
+        """Atomically check and reserve RAM + cache headroom across concurrent prefetch workers."""
+        reserved = False
+        ram_hold = estimate.temporary_bytes + estimate.cached_bytes
+        cache_hold = estimate.cached_bytes
+        with self._prefetch_lock:
+            if self._cache.contains(key):
+                already_warm = True
+                decision: Optional[PrefetchDecision] = None
+            else:
+                already_warm = False
+                usage = self._cache.usage(
+                    protected_file_hashes=protected_hashes,
+                    preserve_full_resolution=not key.full_resolution,
+                    for_full_resolution=key.full_resolution,
+                )
+                used_free_n = min(usage.entries_remaining, self._inflight_cache_entries)
+                rem_n = self._inflight_cache_entries - used_free_n
+                used_free_b = min(usage.bytes_remaining, self._inflight_cache_bytes)
+                rem_b = self._inflight_cache_bytes - used_free_b
+                adj_usage = PreviewCacheUsage(
+                    entries=usage.entries + self._inflight_cache_entries,
+                    bytes_used=usage.bytes_used + self._inflight_cache_bytes,
+                    entries_remaining=usage.entries_remaining - used_free_n,
+                    bytes_remaining=usage.bytes_remaining - used_free_b,
+                    reclaimable_entries=max(0, usage.reclaimable_entries - rem_n),
+                    reclaimable_bytes=max(0, usage.reclaimable_bytes - rem_b),
+                )
+                avail = available_system_memory_bytes()
+                adj_avail = None if avail is None else max(0, avail - self._inflight_ram_bytes)
+                decision = decide_prefetch(
+                    estimate,
+                    adj_usage,
+                    adj_avail,
+                    integrated_gpu=integrated_gpu,
+                )
+                if decision.allowed:
+                    self._inflight_ram_bytes += ram_hold
+                    self._inflight_cache_bytes += cache_hold
+                    self._inflight_cache_entries += 1
+                    reserved = True
+        try:
+            yield already_warm, decision
+        finally:
+            if reserved:
+                with self._prefetch_lock:
+                    self._inflight_ram_bytes = max(0, self._inflight_ram_bytes - ram_hold)
+                    self._inflight_cache_bytes = max(0, self._inflight_cache_bytes - cache_hold)
+                    self._inflight_cache_entries = max(0, self._inflight_cache_entries - 1)
 
     def prefetch_linear_preview(
         self,
@@ -130,9 +282,10 @@ class PreviewManager:
         *,
         use_camera_wb: bool,
         file_hash: str | None,
+        full_resolution: bool = False,
         half_slice: tuple[int, float, tuple[float, float, float, float] | None, float, str] | None = None,
         demosaic: str = DemosaicMode.AUTO,
-        positive_source: bool = False,
+        positive_decode: str = "",
         integrated_gpu: bool = False,
         protected_file_hashes: tuple[str, ...] = (),
         should_cancel: Optional[Callable[[], bool]] = None,
@@ -148,10 +301,10 @@ class PreviewManager:
             file_hash,
             color_space=color_space,
             use_camera_wb=use_camera_wb,
-            full_resolution=False,
+            full_resolution=full_resolution,
             half_slice=half_slice,
             demosaic=demosaic,
-            positive_source=positive_source,
+            positive_decode=positive_decode,
             highlight_mode=highlight_mode,
             bake_camera_wb=bake_camera_wb,
             lens_corrections=lens_corrections,
@@ -162,49 +315,144 @@ class PreviewManager:
         if should_cancel is not None and should_cancel():
             raise InterruptedError("preview load cancelled")
 
-        estimate = loader_factory.estimate_linear_preview_prefetch_memory(file_path, APP_CONFIG.preview_render_size)
+        cap_edge = APP_CONFIG.preview_render_size
+        if full_resolution:
+            vram_cap = _safe_hq_vram_cap()
+            cap_edge = vram_cap if vram_cap is not None else 65536
+        estimate = loader_factory.estimate_linear_preview_prefetch_memory(file_path, cap_edge)
+        if full_resolution and estimate.source_dimensions is None:
+            try:
+                fsize = os.path.getsize(file_path)
+            except OSError:
+                fsize = 0
+            hq_fallback = max(fsize * 12, 320 * 1024 * 1024)
+            estimate = PreviewMemoryEstimate(
+                cached_bytes=min(estimate.cached_bytes, hq_fallback),
+                temporary_bytes=estimate.temporary_bytes,
+                source_dimensions=None,
+            )
 
         protected_hashes = frozenset(protected_file_hashes)
-        decision = decide_prefetch(
-            estimate,
-            self._cache.usage(
-                protected_file_hashes=protected_hashes,
-                preserve_full_resolution=True,
-            ),
-            available_system_memory_bytes(),
-            integrated_gpu=integrated_gpu,
-        )
-        if not decision.allowed:
-            logger.debug(
-                "preview prefetch skip: %s (cache=%d B temporary=%d B required_ram=%d B) %s",
-                decision.reason,
-                estimate.cached_bytes,
-                estimate.temporary_bytes,
-                decision.required_ram_bytes,
+        with self._reserve_prefetch_budget(key, estimate, protected_hashes, integrated_gpu) as (already_warm, decision):
+            if already_warm:
+                return True
+            assert decision is not None
+            if not decision.allowed:
+                logger.debug(
+                    "preview prefetch skip: %s (cache=%d B temporary=%d B required_ram=%d B) %s",
+                    decision.reason,
+                    estimate.cached_bytes,
+                    estimate.temporary_bytes,
+                    decision.required_ram_bytes,
+                    file_path,
+                )
+                return False
+            if should_cancel is not None and should_cancel():
+                raise InterruptedError("preview load cancelled")
+
+            self.load_linear_preview(
                 file_path,
+                color_space,
+                use_camera_wb=use_camera_wb,
+                full_resolution=full_resolution,
+                file_hash=file_hash,
+                half_slice=half_slice,
+                demosaic=demosaic,
+                positive_decode=positive_decode,
+                cache_protected_file_hashes=protected_hashes,
+                cache_preserve_full_resolution=not full_resolution,
+                should_cancel=should_cancel,
+                highlight_mode=highlight_mode,
+                bake_camera_wb=bake_camera_wb,
+                lens_corrections=lens_corrections,
+                lens_flatfield=lens_flatfield,
             )
+            return True
+
+    def prefetch_linear_preview_rgb(
+        self,
+        red_path: str,
+        rgbscan: RgbScanConfig,
+        color_space: str,
+        *,
+        use_camera_wb: bool,
+        file_hash: str | None,
+        full_resolution: bool = False,
+        demosaic: str = DemosaicMode.AUTO,
+        integrated_gpu: bool = False,
+        protected_file_hashes: tuple[str, ...] = (),
+        should_cancel: Optional[Callable[[], bool]] = None,
+    ) -> bool:
+        """Warm one merged trichrome preview when cache and RAM budgets admit all three exposures."""
+        token = rgbscan_token(rgbscan)
+        if not file_hash or not token:
             return False
+        key = PreviewCacheKey(
+            file_hash=f"rgb|{file_hash}|{token}",
+            use_camera_wb=use_camera_wb,
+            workspace_color_space=color_space,
+            full_resolution=full_resolution,
+            demosaic=demosaic,
+        )
+        if self._cache.contains(key):
+            return True
         if should_cancel is not None and should_cancel():
             raise InterruptedError("preview load cancelled")
 
-        self.load_linear_preview(
-            file_path,
-            color_space,
-            use_camera_wb=use_camera_wb,
-            full_resolution=False,
-            file_hash=file_hash,
-            half_slice=half_slice,
+        estimate = estimate_rgb_triplet_preview_memory(
+            red_path,
+            rgbscan.green_path,
+            rgbscan.blue_path,
+            APP_CONFIG.preview_render_size,
             demosaic=demosaic,
-            positive_source=positive_source,
-            cache_protected_file_hashes=protected_hashes,
-            cache_preserve_full_resolution=True,
-            should_cancel=should_cancel,
-            highlight_mode=highlight_mode,
-            bake_camera_wb=bake_camera_wb,
-            lens_corrections=lens_corrections,
-            lens_flatfield=lens_flatfield,
+            full_resolution=full_resolution,
         )
-        return True
+        protected_hashes = frozenset(protected_file_hashes)
+        with self._reserve_prefetch_budget(key, estimate, protected_hashes, integrated_gpu) as (already_warm, decision):
+            if already_warm:
+                return True
+            assert decision is not None
+            if not decision.allowed:
+                return False
+            if should_cancel is not None and should_cancel():
+                raise InterruptedError("preview load cancelled")
+
+            self.load_linear_preview_rgb(
+                red_path,
+                rgbscan,
+                color_space,
+                use_camera_wb=use_camera_wb,
+                full_resolution=full_resolution,
+                file_hash=file_hash,
+                demosaic=demosaic,
+                should_cancel=should_cancel,
+                cache_protected_file_hashes=protected_hashes,
+                cache_preserve_full_resolution=not full_resolution,
+            )
+            return True
+
+    def peek_linear_preview_rgb(
+        self,
+        rgbscan: RgbScanConfig,
+        color_space: str,
+        *,
+        use_camera_wb: bool,
+        file_hash: str | None,
+        full_resolution: bool = False,
+        demosaic: str = DemosaicMode.AUTO,
+    ) -> Optional[Tuple[ImageBuffer, Dimensions, dict]]:
+        """Cached ``load_linear_preview_rgb`` result, or None; never decodes or reorders the LRU."""
+        token = rgbscan_token(rgbscan)
+        if not file_hash or not token:
+            return None
+        key = PreviewCacheKey(
+            file_hash=f"rgb|{file_hash}|{token}",
+            use_camera_wb=use_camera_wb,
+            workspace_color_space=color_space,
+            full_resolution=full_resolution,
+            demosaic=demosaic,
+        )
+        return self._cache.peek(key)
 
     def peek_linear_preview(
         self,
@@ -216,7 +464,7 @@ class PreviewManager:
         full_resolution: bool = False,
         half_slice: tuple[int, float, tuple[float, float, float, float] | None, float, str] | None = None,
         demosaic: str = DemosaicMode.AUTO,
-        positive_source: bool = False,
+        positive_decode: str = "",
         highlight_mode: int = 0,
         bake_camera_wb: bool = False,
         lens_corrections: LensCorrections = LensCorrections(),
@@ -232,7 +480,7 @@ class PreviewManager:
             full_resolution=full_resolution,
             half_slice=half_slice,
             demosaic=demosaic,
-            positive_source=positive_source,
+            positive_decode=positive_decode,
             highlight_mode=highlight_mode,
             bake_camera_wb=bake_camera_wb,
             lens_corrections=lens_corrections,
@@ -279,7 +527,7 @@ class PreviewManager:
         if max(h, w) > APP_CONFIG.preview_render_size:
             scale = APP_CONFIG.preview_render_size / max(h, w)
             tw, th = int(w * scale), int(h * scale)
-            arr = ensure_image(cv2.resize(arr, (tw, th), interpolation=cv2.INTER_AREA).astype(np.float32))
+            arr = ensure_image(negpy_core.resize_area(np.ascontiguousarray(arr, dtype=np.float32), (tw, th)))
         logger.debug("preview _try_splash_from_open_raw ok %.3fs for %s", time.perf_counter() - t0, file_path)
         return ensure_image(arr), full_dims
 
@@ -295,7 +543,7 @@ class PreviewManager:
         log_timings: bool = False,
         half_slice: tuple[int, float, tuple[float, float, float, float] | None, float, str] | None = None,
         demosaic: str = DemosaicMode.AUTO,
-        positive_source: bool = False,
+        positive_decode: str = "",
         cache_protected_file_hashes: frozenset[str] = frozenset(),
         cache_preserve_full_resolution: bool = False,
         should_cancel: Optional[Callable[[], bool]] = None,
@@ -339,22 +587,13 @@ class PreviewManager:
                 raw.close()
                 raise InterruptedError("preview load cancelled")
 
-        # An explicit algorithm decodes full-size: libraw bins 2x2 quads for half_size and never
-        # reaches the interpolator, so the fast path would ignore the choice.
+        # An explicit algorithm decodes full-size: the fast path bins the CFA and never reaches the
+        # interpolator, so it would ignore the choice.
         # Through the enum: an unrecognised persisted value resolves to AUTO and must take the
         # fast path, not a full-size decode ending on the same algorithm.
         use_fast = (not full_resolution) and (not isinstance(raw, NonStandardFileWrapper)) and DemosaicMode(demosaic) == DemosaicMode.AUTO
-        if use_fast:
-            # half_size aliases the X-Trans 6x6 CFA into a channel-ratio cast that bounds metered here carry into export.
-            xtrans_full = is_xtrans(raw)
-            post_kw: dict = {} if xtrans_full else {"half_size": True}
-            # That decode is the one preview that interpolates a 6x6 CFA, where LINEAR aliases
-            # far worse than the render it stands in for. PPG is LibRaw's spelling of 1-pass
-            # Markesteijn on X-Trans -- it tracks the 3-pass render at half the cost of matching it.
-            demosaic_algo = rawpy.DemosaicAlgorithm.PPG if xtrans_full else rawpy.DemosaicAlgorithm.LINEAR
-        else:
-            demosaic_algo = get_best_demosaic_algorithm(raw, demosaic)
-            post_kw = {}
+        demosaic_algo = rawpy.DemosaicAlgorithm.LINEAR if use_fast else get_best_demosaic_algorithm(raw, demosaic)
+        decode = fast_postprocess if use_fast else postprocess
 
         # Read the full-resolution dims before postprocess: libraw mutates
         # raw.sizes.iheight/iwidth when half_size=True, so reading after gives wrong dims.
@@ -368,12 +607,12 @@ class PreviewManager:
                 user_wb.append(user_wb[1])
             use_camera_wb_flag = False
             wb_for_gain: Optional[Sequence[float]] = user_wb
-        elif decode_camera_wb:
+        elif decodes_camera_wb(raw, decode_camera_wb, file_path):
             user_wb = None
             use_camera_wb_flag = True
             # Read before postprocess: camera_whitebalance is sensor metadata, unaffected
             # by it, and highlight_reconstruction_bright_gain needs it ahead of the call.
-            wb_for_gain = camera_wb_multipliers(raw)
+            wb_for_gain = camera_wb_multipliers(raw, file_path)
         else:
             user_wb = [1, 1, 1, 1]
             use_camera_wb_flag = False
@@ -382,7 +621,9 @@ class PreviewManager:
         user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
 
         t_pp = time.perf_counter()
-        rgb = raw.postprocess(
+        rgb = decode(
+            raw,
+            file_path,
             gamma=(1, 1),
             no_auto_bright=True,
             adjust_maximum_thr=0.0,
@@ -395,7 +636,6 @@ class PreviewManager:
             user_flip=0,
             highlight_mode=highlight_mode,
             bright=highlight_reconstruction_bright_gain(wb_for_gain, highlight_mode),
-            **post_kw,
         )
         log("load-timing decode.postprocess %.0fms (fast=%s) %s", (time.perf_counter() - t_pp) * 1000, use_fast, file_path)
         if should_cancel is not None and should_cancel():
@@ -410,7 +650,7 @@ class PreviewManager:
         # features.process.capture_color.
         metadata["cam_xyz"] = camera_xyz_matrix(raw)
         # Only needed when use_camera_wb is False; harmless otherwise.
-        metadata["camera_wb"] = camera_wb_multipliers(raw)
+        metadata["camera_wb"] = camera_wb_multipliers(raw, file_path)
         if isinstance(raw, rawpy.RawPy):
             raw.close()
         if should_cancel is not None and should_cancel():
@@ -418,10 +658,18 @@ class PreviewManager:
 
         # Bake EXIF orientation into the buffer (postprocess runs with user_flip=0).
         orientation = metadata.get("orientation", 1)
-        full_linear = apply_exif_orientation(uint16_to_float32(np.ascontiguousarray(rgb)), orientation)
+        # A uint16 decode holds no NaN, and becomes float32 only where a step needs the whole frame
+        # that way.
+        from_uint16 = rgb.dtype == np.uint16
+        full_linear = apply_exif_orientation(np.ascontiguousarray(rgb) if from_uint16 else uint16_to_float32(rgb), orientation)
+        lens = None
         if lens_corrections:
-            full_linear = prepare_lens_source(full_linear, metadata, lens_flatfield, lens_corrections)
-        del rgb  # release the uint16 decode buffer before the resize/copy peak
+            full_linear = apply_flatfield(full_linear, lens_flatfield, orientation=orientation)
+            lens = embedded_lens(metadata, full_linear.shape, lens_corrections)
+            if lens is not None and (orientation != 1 or not from_uint16):
+                # The warp's rows are the sensor's, which are not this frame's.
+                full_linear, lens = apply_lens(full_linear, lens, orientation, lens_corrections), None
+        del rgb  # release the decode buffer before the resize/copy peak
         if should_cancel is not None and should_cancel():
             raise InterruptedError("preview load cancelled")
         ir_full = metadata.get("ir")
@@ -439,59 +687,47 @@ class PreviewManager:
             h_orig, w_orig = _output_dimensions_from_raw(raw, h_p, w_p)
         # Half-frame slice before the downsample, so the analysis stage sees the same pixels
         # the export analyses. The other order averages whole-scan pixels across the gutter.
+        window = (0, h_p, 0, w_p)
         if half_slice is not None:
             half, split_x, crop_rect, gutter_thickness, split_axis = half_slice
-            from negpy.services.assets.half_frame import slice_half, slice_half_dimensions
+            from negpy.services.assets.half_frame import slice_half, slice_half_dimensions, slice_half_window
 
             h_orig, w_orig = slice_half_dimensions(
                 (h_orig, w_orig), half, split_x, crop_rect=crop_rect, gutter_thickness=gutter_thickness, split_axis=split_axis
             )
-            full_linear = np.ascontiguousarray(
-                slice_half(full_linear, half, split_x, crop_rect=crop_rect, gutter_thickness=gutter_thickness, split_axis=split_axis)
-            )
+            window = slice_half_window((h_p, w_p), half, split_x, crop_rect, gutter_thickness, split_axis)
+            if lens is None:
+                full_linear = np.ascontiguousarray(full_linear[window[0] : window[1], window[2] : window[3]])
             if ir_full is not None:
                 ir_full = np.ascontiguousarray(
                     slice_half(ir_full, half, split_x, crop_rect=crop_rect, gutter_thickness=gutter_thickness, split_axis=split_axis)
                 )
-            h_p, w_p = full_linear.shape[:2]
+            h_p, w_p = window[1] - window[0], window[3] - window[2]
         t_resize0 = time.perf_counter()
-        max_res = APP_CONFIG.preview_render_size
-        # A full-resolution (HQ) load skips the preview_render_size cap above, but the decoded
-        # buffer still has to land in a GPU texture. On an integrated GPU sharing VRAM with
-        # system RAM, an uncapped multi-thousand-pixel buffer can exceed what the driver can
-        # actually submit -- radv/amdgpu reports "not enough memory for command submission" and
-        # wgpu-native aborts the process (a Rust panic across the FFI boundary, not a catchable
-        # Python exception). Cap the HQ load too, so this degrades to a smaller preview instead.
-        vram_cap = effective_max_texture_size(APP_CONFIG, GPUDevice.get()) if full_resolution else None
-        if vram_cap is not None and max(h_p, w_p) > vram_cap:
-            scale = vram_cap / max(h_p, w_p)
-            target_w = int(w_p * scale)
-            target_h = int(h_p * scale)
-            preview_raw = ensure_image(
-                cv2.resize(
-                    full_linear,
-                    (target_w, target_h),
-                    interpolation=cv2.INTER_AREA,
-                )
-            )
+        small_dims, vram_cap = _preview_dims(h_p, w_p, full_resolution)
+        if vram_cap is not None:
             metadata["vram_capped_long_edge"] = vram_cap
-            log("preview vram_cap applied: %dx%d -> %dx%d", w_p, h_p, target_w, target_h)
-        elif max(h_p, w_p) > max_res and not full_resolution:
-            scale = max_res / max(h_p, w_p)
-            target_w = int(w_p * scale)
-            target_h = int(h_p * scale)
-            preview_raw = ensure_image(
-                cv2.resize(
-                    full_linear,
-                    (target_w, target_h),
-                    interpolation=cv2.INTER_AREA,
-                )
-            )
+            log("preview vram_cap applied: %dx%d -> %dx%d", w_p, h_p, *small_dims)
+        # Both planes from the decode's rows, through the lens correction if there is one, or else
+        # from the whole frame in float32.
+        planes = None
+        if small_dims is not None and lens is not None:
+            planes = preview_planes_of_rows(corrected_rows(full_linear, lens, lens_corrections, window), (h_p, w_p), small_dims)
+        elif small_dims is not None and from_uint16 and full_linear.dtype == np.float32:
+            planes = preview_planes_of_rows([np.ascontiguousarray(full_linear)], (h_p, w_p), small_dims)
+        elif small_dims is not None:
+            planes = preview_planes(full_linear, small_dims)
+        if planes is None and lens is not None:
+            full_linear = apply_lens(full_linear, lens, orientation, lens_corrections)
+            full_linear = np.ascontiguousarray(full_linear[window[0] : window[1], window[2] : window[3]])
+        if planes is not None:
+            preview_raw = planes[0]
         else:
+            full_linear = uint16_to_float32(full_linear)
             # Full-res, or already preview-sized: hand the decoded buffer through as it is. A
             # defensive copy doubles peak RSS on HQ loads of large scans for no benefit, since
             # preview buffers are read-only downstream.
-            preview_raw = full_linear
+            preview_raw = full_linear if small_dims is None else ensure_image(negpy_core.resize_area(full_linear, small_dims))
         log("load-timing decode.resize %.0fms", (time.perf_counter() - t_resize0) * 1000)
 
         # The IR channel travels with the preview, so resize it to the final preview dims.
@@ -513,9 +749,12 @@ class PreviewManager:
         # only here does the full-res visible exist to pool from. None when the preview is
         # the decoded buffer itself: the pipeline pools that on its own.
         ph, pw = preview_raw.shape[:2]
-        metadata["detect_preview"] = (
-            downsample_ir(full_linear, APP_CONFIG.preview_render_size, dims=(pw, ph)) if (ph, pw) != (h_p, w_p) else None
-        )
+        if planes is not None:
+            metadata["detect_preview"] = planes[1]
+        else:
+            metadata["detect_preview"] = (
+                downsample_ir(full_linear, APP_CONFIG.preview_render_size, dims=(pw, ph)) if (ph, pw) != (h_p, w_p) else None
+            )
         del full_linear  # in the resize branch this frees the full-res buffer early
 
         out = ensure_image(preview_raw)
@@ -533,7 +772,7 @@ class PreviewManager:
                 full_resolution=full_resolution,
                 half_slice=half_slice,
                 demosaic=demosaic,
-                positive_source=positive_source,
+                positive_decode=positive_decode,
                 highlight_mode=highlight_mode,
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
@@ -583,7 +822,7 @@ class PreviewManager:
         log_timings: bool = False,
         half_slice: tuple[int, float, tuple[float, float, float, float] | None, float, str] | None = None,
         demosaic: str = DemosaicMode.AUTO,
-        positive_source: bool = False,
+        positive_decode: str = "",
         cache_protected_file_hashes: frozenset[str] = frozenset(),
         cache_preserve_full_resolution: bool = False,
         should_cancel: Optional[Callable[[], bool]] = None,
@@ -613,7 +852,7 @@ class PreviewManager:
                 full_resolution=full_resolution,
                 half_slice=half_slice,
                 demosaic=demosaic,
-                positive_source=positive_source,
+                positive_decode=positive_decode,
                 highlight_mode=highlight_mode,
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
@@ -627,7 +866,7 @@ class PreviewManager:
         ctx_mgr, metadata = loader_factory.get_loader(
             file_path,
             linear_raw=not use_camera_wb,
-            positive_source=positive_source,
+            positive_decode=positive_decode,
             preview_max_edge=None if full_resolution else APP_CONFIG.preview_render_size,
             should_cancel=should_cancel,
         )
@@ -643,7 +882,7 @@ class PreviewManager:
                     full_resolution=full_resolution,
                     half_slice=half_slice,
                     demosaic=demosaic,
-                    positive_source=positive_source,
+                    positive_decode=positive_decode,
                     highlight_mode=highlight_mode,
                     bake_camera_wb=bake_camera_wb,
                     lens_corrections=lens_corrections,
@@ -667,7 +906,7 @@ class PreviewManager:
                 log_timings,
                 half_slice=half_slice,
                 demosaic=demosaic,
-                positive_source=positive_source,
+                positive_decode=positive_decode,
                 cache_protected_file_hashes=cache_protected_file_hashes,
                 cache_preserve_full_resolution=cache_preserve_full_resolution,
                 should_cancel=should_cancel,
@@ -693,12 +932,11 @@ class PreviewManager:
                 preview_max_edge=APP_CONFIG.preview_render_size,
             )
             with ctx_mgr as raw:
-                demosaic = rawpy.DemosaicAlgorithm.LINEAR
-                # half_size casts X-Trans channel ratios and skews detection. Bayer is fine.
-                post_kw: dict = {} if (isinstance(raw, NonStandardFileWrapper) or is_xtrans(raw)) else {"half_size": True}
                 # NonStandardFileWrapper has no camera calibration to read; its postprocess ignores user_sat anyway.
                 user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
-                rgb = raw.postprocess(
+                rgb = fast_postprocess(
+                    raw,
+                    file_path,
                     gamma=(1, 1),
                     no_auto_bright=True,
                     adjust_maximum_thr=0.0,
@@ -707,9 +945,8 @@ class PreviewManager:
                     user_wb=[1, 1, 1, 1],
                     output_bps=16,
                     output_color=rawpy.ColorSpace.raw,
-                    demosaic_algorithm=demosaic,
+                    demosaic_algorithm=rawpy.DemosaicAlgorithm.LINEAR,
                     user_flip=0,
-                    **post_kw,
                 )
             return uint16_to_float32(ensure_rgb(rgb))
         except Exception:
@@ -726,6 +963,9 @@ class PreviewManager:
         file_hash: str | None = None,
         demosaic: str = DemosaicMode.AUTO,
         should_cancel: Optional[Callable[[], bool]] = None,
+        parallel_channels: bool = True,
+        cache_protected_file_hashes: frozenset[str] = frozenset(),
+        cache_preserve_full_resolution: bool = False,
     ) -> Tuple[ImageBuffer, Dimensions, dict]:
         """Merge a narrowband R/G/B triplet into one linear preview: red channel from the
         red shot, green from green, blue from blue. The merged result is cached, so re-visiting
@@ -742,9 +982,10 @@ class PreviewManager:
         green_path, blue_path, align = rgbscan.green_path, rgbscan.blue_path, rgbscan.align
         merged_key = None
         token = rgbscan_token(rgbscan)
-        if file_hash and color_space is not None and token:
+        merged_hash, file_hash = file_hash, None
+        if merged_hash and color_space is not None and token:
             merged_key = PreviewCacheKey(
-                file_hash=f"rgb|{file_hash}|{token}",
+                file_hash=f"rgb|{merged_hash}|{token}",
                 use_camera_wb=use_camera_wb,
                 workspace_color_space=color_space,
                 full_resolution=full_resolution,
@@ -754,22 +995,33 @@ class PreviewManager:
             if hit is not None:
                 return hit  # cache hit — caller must not mutate this buffer
 
-        red_out, dims, meta = self.load_linear_preview(
-            red_path, color_space, False, full_resolution, file_hash, demosaic=demosaic, should_cancel=should_cancel
-        )
-        green_out, _, _ = self.load_linear_preview(
-            green_path, color_space, False, full_resolution, None, demosaic=demosaic, should_cancel=should_cancel
-        )
-        blue_out, _, _ = self.load_linear_preview(
-            blue_path, color_space, False, full_resolution, None, demosaic=demosaic, should_cancel=should_cancel
-        )
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+
+        # AUTO bins the CFA on the fast path, which triplet_demosaic's explicit method would skip.
+        fast = not full_resolution and DemosaicMode(demosaic) == DemosaicMode.AUTO
+        channel_demosaic = demosaic if fast else triplet_demosaic(demosaic)
+
+        def _decode_channel(path: str) -> Tuple[ImageBuffer, Dimensions, dict]:
+            return self.load_linear_preview(
+                path, color_space, False, full_resolution, None, demosaic=channel_demosaic, should_cancel=should_cancel
+            )
+
+        if parallel_channels and not getattr(threading.current_thread(), "_negpy_background", False):
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                futs = [pool.submit(_decode_channel, p) for p in (red_path, green_path, blue_path)]
+                (red_out, dims, meta), (green_out, _, _), (blue_out, _, _) = (f.result() for f in futs)
+        else:
+            red_out, dims, meta = _decode_channel(red_path)
+            green_out, _, _ = _decode_channel(green_path)
+            blue_out, _, _ = _decode_channel(blue_path)
 
         red = np.asarray(red_out, dtype=np.float32)
 
         def _match(buf: ImageBuffer) -> np.ndarray:
             arr = np.asarray(buf, dtype=np.float32)
             if arr.shape[:2] != red.shape[:2]:
-                arr = cv2.resize(arr, (red.shape[1], red.shape[0]), interpolation=cv2.INTER_AREA)
+                arr = negpy_core.resize_area(np.ascontiguousarray(arr, dtype=np.float32), (red.shape[1], red.shape[0]))
             return arr
 
         merged = assemble_rgb(red, _match(green_out), _match(blue_out), align=align)
@@ -781,7 +1033,14 @@ class PreviewManager:
         meta["camera_wb"] = None
         if merged_key is not None:
             # A freshly assembled buffer: the cache and the caller alias it, read-only.
-            self._cache.put(merged_key, out, dims, dict(meta))
+            self._cache.put(
+                merged_key,
+                out,
+                dims,
+                dict(meta),
+                protected_file_hashes=cache_protected_file_hashes,
+                preserve_full_resolution=cache_preserve_full_resolution,
+            )
         return out, dims, meta
 
     def load_linear_preview_hdr(
@@ -870,7 +1129,10 @@ class PreviewManager:
                 # size; merge_providers then places it on the reference canvas.
                 scale = ref.shape[1] / max(1, dims[1])
                 size = (max(1, round(frame_dims[1] * scale)), max(1, round(frame_dims[0] * scale)))
-                return arr if (arr.shape[1], arr.shape[0]) == size else cv2.resize(arr, size, interpolation=cv2.INTER_AREA)
+                if (arr.shape[1], arr.shape[0]) == size:
+                    return arr
+                resize = negpy_core.resize_area if size[0] < arr.shape[1] else negpy_core.resize_linear
+                return resize(np.ascontiguousarray(arr), size)
             if arr.shape[:2] != ref.shape[:2]:
                 # Preview sizing rounds per file, so a pixel or two between frames of one
                 # bracket is ordinary and resampling is right. A different *aspect* is not: a
@@ -881,7 +1143,7 @@ class PreviewManager:
                 # at stake.
                 if abs(arr.shape[1] * ref.shape[0] - arr.shape[0] * ref.shape[1]) > 0.02 * ref.shape[1] * arr.shape[0]:
                     raise ValueError(f"bracket frames differ in shape: {arr.shape}, {ref.shape}")
-                arr = cv2.resize(arr, (ref.shape[1], ref.shape[0]), interpolation=cv2.INTER_AREA)
+                arr = negpy_core.resize_area(np.ascontiguousarray(arr, dtype=np.float32), (ref.shape[1], ref.shape[0]))
             return arr
 
         providers = [lambda: ref, *[lambda p=p: _load(p) for p in other_paths]]
@@ -960,7 +1222,7 @@ class PreviewManager:
                     highlight_mode=highlight_mode,
                     bake_camera_wb=bake_camera_wb,
                 )
-            parts.append(apply_flatfield(np.asarray(out, dtype=np.float32), flatfield))
+            parts.append(apply_flatfield(np.asarray(out, dtype=np.float32), flatfield, orientation=part_meta.get("orientation", 1)))
             irs.append(part_meta.get("ir_preview"))
             if i == 0:
                 meta = dict(part_meta)
@@ -983,7 +1245,7 @@ class PreviewManager:
         log_timings: bool = False,
         half_slice: tuple[int, float, tuple[float, float, float, float] | None, float, str] | None = None,
         demosaic: str = DemosaicMode.AUTO,
-        positive_source: bool = False,
+        positive_decode: str = "",
         should_cancel: Optional[Callable[[], bool]] = None,
         highlight_mode: int = 0,
         bake_camera_wb: bool = False,
@@ -1011,7 +1273,7 @@ class PreviewManager:
                 full_resolution=full_resolution,
                 half_slice=half_slice,
                 demosaic=demosaic,
-                positive_source=positive_source,
+                positive_decode=positive_decode,
                 highlight_mode=highlight_mode,
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
@@ -1026,7 +1288,7 @@ class PreviewManager:
             ctx_mgr, metadata = loader_factory.get_loader(
                 file_path,
                 linear_raw=not use_camera_wb,
-                positive_source=positive_source,
+                positive_decode=positive_decode,
                 preview_max_edge=None if full_resolution else APP_CONFIG.preview_render_size,
                 should_cancel=should_cancel,
             )
@@ -1045,7 +1307,7 @@ class PreviewManager:
                     full_resolution=full_resolution,
                     half_slice=half_slice,
                     demosaic=demosaic,
-                    positive_source=positive_source,
+                    positive_decode=positive_decode,
                     highlight_mode=highlight_mode,
                     bake_camera_wb=bake_camera_wb,
                     lens_corrections=lens_corrections,
@@ -1073,7 +1335,7 @@ class PreviewManager:
                 log_timings,
                 half_slice=half_slice,
                 demosaic=demosaic,
-                positive_source=positive_source,
+                positive_decode=positive_decode,
                 should_cancel=should_cancel,
                 highlight_mode=highlight_mode,
                 bake_camera_wb=bake_camera_wb,

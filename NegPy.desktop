@@ -1,9 +1,10 @@
 [Desktop Entry]
 Name=NegPy
-Exec=NegPy
+Exec=NegPy %F
 Icon=negpy
 StartupWMClass=NegPy
 Type=Application
 Categories=Graphics;Photography;
 Comment=Film Negative Editor
+Comment[it]=Editor di negativi su pellicola
 Terminal=false

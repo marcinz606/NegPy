@@ -22,6 +22,7 @@ class StitchConfig:
     stitch_sizes: tuple[tuple[int, int], ...] = ()  # full-res decoded (W, H) per part
     stitch_triplets: tuple[tuple[str, str], ...] = ()  # RGB-scan (green, blue) per part incl. primary
     stitch_align: bool = True  # sub-pixel registration within each part's triplet
+    stitch_k1: float = 0.0  # lens straightening of every part, measured at registration
 
 
 def stitch_has_triplets(config: StitchConfig) -> bool:
@@ -41,7 +42,7 @@ def stitch_token(config: StitchConfig) -> str:
     triplets = [path for pair in config.stitch_triplets for path in pair]
     # composite_token digests only StitchConfig fields, so an assembly detail with no
     # field of its own is versioned here or a cached source outlives it.
-    return composite_token("stitch-v2", config, [*config.stitch_paths, *triplets])
+    return composite_token("stitch-v3", config, [*config.stitch_paths, *triplets])
 
 
 def stitch_name(part_paths: Sequence[str]) -> str:

@@ -1,13 +1,17 @@
+from negpy.kernel.system.i18n import tr
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
 )
 from negpy.desktop.settings_catalog import (
     CATALOG,
+    WHITE_BALANCE_ROW_ID,
     preset_config,
     preset_summary,
+    catalog_sections,
     selected_flat_dict,
 )
 from negpy.desktop.view.confirm import confirm_delete_named
@@ -17,12 +21,26 @@ from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettings
 from negpy.domain.models import WorkspaceConfig
 from negpy.services.assets.presets import Presets, is_valid_preset_name
 
-_PRESET_EXCLUDED_SECTIONS = frozenset({"Crop", "Geometry", "Optics"})
+# Raw Decode belongs to the rig: a preset applied on top would change the decode of every frame.
+_PRESET_EXCLUDED_SECTIONS = frozenset({"Straighten", "Raw Decode"})
+# The Crop and Optics cards hold the roll's format and the scanning rig; the crop rectangle is one frame's.
+_PRESET_ROW_IDS = frozenset(r.id for _title, rows in CATALOG for r in rows) - {"geometry.crop_rect", WHITE_BALANCE_ROW_ID}
 
-# "Replace edits" resets only the look sections. Per-frame geometry, frame metadata and
-# export prefs stay, and dust, heal and masks are not catalog rows at all.
-_REPLACE_KEPT_SECTIONS = frozenset({"Crop", "Geometry", "Optics", "Metadata", "Export"})
-_LOOK_ROWS = tuple(r for title, rows in CATALOG if title not in _REPLACE_KEPT_SECTIONS for r in rows)
+# "Replace edits" resets only the look sections. Per-frame geometry, the rig's decode, frame
+# metadata and export prefs stay; a reset decode mode would force a re-decode.
+_REPLACE_KEPT_SECTIONS = frozenset({"Crop", "Straighten", "Optics", "Raw Decode", "Metadata", "Export"})
+_LOOK_ROWS = tuple(r for title, rows in CATALOG if title not in _REPLACE_KEPT_SECTIONS for r in rows if r.id != WHITE_BALANCE_ROW_ID)
+# The rows an Apply dialog can offer; Description carries on its own key, never from a preset.
+_PRESET_OFFERED_IDS = (
+    frozenset(
+        r.id for title, rows in CATALOG if title not in _PRESET_EXCLUDED_SECTIONS for r in rows if "description_fields" not in r.fields
+    )
+    & _PRESET_ROW_IDS
+)
+
+
+def _unique(rows) -> list:
+    return list({r.id: r for r in rows}.values())
 
 
 class PresetsSidebar(BaseSidebar):
@@ -39,12 +57,12 @@ class PresetsSidebar(BaseSidebar):
 
         row = QHBoxLayout()
         self.apply_btn = self._labeled_action(
-            "fa5s.check", " Apply", "Apply the selected preset to the current image (or double-click a preset)"
+            "fa5s.check", tr("Apply"), tr("Apply the selected preset to the current image (or double-click a preset)")
         )
-        self.save_btn = self._labeled_action("fa5s.save", " Save…", "Pick which of the current settings to store as a new preset")
+        self.save_btn = self._labeled_action("fa5s.save", tr("Save…"), tr("Pick which of the current settings to store as a new preset"))
 
-        self.edit_btn = self._icon_action("fa5s.pen", "Edit the selected preset — rename it or change which settings it stores")
-        self.delete_btn = self._icon_action("fa5s.trash", "Delete the selected preset")
+        self.edit_btn = self._icon_action("fa5s.pen", tr("Edit the selected preset: rename it or change which settings it stores"))
+        self.delete_btn = self._icon_action("fa5s.trash", tr("Delete the selected preset"))
 
         row.addWidget(self.apply_btn, stretch=1)
         row.addWidget(self.save_btn, stretch=1)
@@ -67,7 +85,10 @@ class PresetsSidebar(BaseSidebar):
 
     def _apply_preset(self) -> None:
         name = self._current_name()
-        if not name or not self.state.current_file_hash:
+        if not name:
+            return
+        if not self.state.current_file_hash:
+            self._apply_preset_to_carried(name)
             return
         preset_cfg = self._preset_config(name)
         if preset_cfg is None:
@@ -87,30 +108,71 @@ class PresetsSidebar(BaseSidebar):
             exclude_sections=_PRESET_EXCLUDED_SECTIONS,
             repo=self.controller.session.repo,
         )
-        dlg.setWindowTitle("Apply Preset")
+        dlg.limit_to_rows(_PRESET_ROW_IDS)
+        dlg.setWindowTitle(tr("Apply Preset"))
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         rows = dlg.selected()
         if dlg.apply_mode() == "replace":
-            rows = list(_LOOK_ROWS) + rows
+            rows = _unique(list(_LOOK_ROWS) + rows)
         if self.controller.session.apply_preset_fields(preset_cfg, rows, dlg.scope()):
             self.controller.request_render()
+
+    def _apply_preset_to_carried(self, name: str) -> None:
+        """With no frame open, a preset sets the carried settings: only rows that carry reach the next file."""
+        data = Presets.load_preset(name)
+        if not data:
+            return
+        session = self.controller.session
+        if not session.state.sticky_settings_enabled:
+            QMessageBox.information(
+                self,
+                tr("Presets"),
+                tr(
+                    "Carry Settings Between Frames is off, so Apply needs an open frame. Turn it on in Preferences to apply a preset to the next file."
+                ),
+            )
+            return
+        carried = {r.id for r in session.carried_rows()} & _PRESET_ROW_IDS
+        dlg = GranularSettingsDialog(
+            self,
+            preset_config(data),
+            name,
+            show_apply_mode=True,
+            exclude_sections=_PRESET_EXCLUDED_SECTIONS,
+            repo=session.repo,
+        )
+        dlg.limit_to_rows(carried)
+        dlg.setWindowTitle(tr("Apply Preset"))
+        shown = {row.id for _title, rows in catalog_sections(preset_config(data)) for row, _value, edited in rows if edited}
+        if (shown & _PRESET_OFFERED_IDS) - carried:
+            dlg.set_hint(
+                tr(
+                    "With no frame open, Apply sets only the settings that carry onto the next file you open. "
+                    "Persistent Settings in Preferences chooses which settings carry."
+                )
+            )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        rows = dlg.selected()
+        if dlg.apply_mode() == "replace":
+            rows = _unique([r for r in _LOOK_ROWS if r.id in carried] + rows)
+        session.apply_preset_to_carried(preset_config(data), rows)
 
     def _preset_config(self, name: str) -> WorkspaceConfig | None:
         data = Presets.load_preset(name)
         return preset_config(data) if data else None
 
     def _on_save_clicked(self) -> None:
-        if not self.state.current_file_hash:
-            return
         dlg = GranularSettingsDialog(
             self,
             self.state.config,
-            "current settings",
+            tr("current settings"),
             ask_name=True,
             exclude_sections=_PRESET_EXCLUDED_SECTIONS,
             repo=self.controller.session.repo,
         )
+        dlg.limit_to_rows(_PRESET_ROW_IDS)
         if dlg.exec() == QDialog.DialogCode.Accepted and self._name_is_usable(dlg.name()):
             Presets.save_preset(dlg.name().strip(), selected_flat_dict(self.state.config, dlg.selected()))
             self._refresh_presets(force=True)
@@ -123,7 +185,8 @@ class PresetsSidebar(BaseSidebar):
         dlg = GranularSettingsDialog(
             self, cfg, name, ask_name=True, exclude_sections=_PRESET_EXCLUDED_SECTIONS, repo=self.controller.session.repo
         )
-        dlg.setWindowTitle("Edit Preset")
+        dlg.limit_to_rows(_PRESET_ROW_IDS)
+        dlg.setWindowTitle(tr("Edit Preset"))
         dlg.set_name(name)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
@@ -136,15 +199,13 @@ class PresetsSidebar(BaseSidebar):
         self._refresh_presets(force=True)
 
     def _name_is_usable(self, name: str, replacing: str = "") -> bool:
-        from PyQt6.QtWidgets import QMessageBox
-
         if not is_valid_preset_name(name):
-            QMessageBox.warning(self, "Preset Name", 'A preset name cannot contain / \\ : * ? " < > | or start or end with a dot.')
+            QMessageBox.warning(self, tr("Preset Name"), tr('A preset name cannot contain / \\ : * ? " < > | or start or end with a dot.'))
             return False
         if name.casefold() == replacing.casefold() or not replacing or not Presets.exists(name):
             return True
         return (
-            QMessageBox.question(self, "Replace Preset", f"A preset named '{name}' already exists. Replace it?")
+            QMessageBox.question(self, tr("Replace Preset"), tr("A preset named '{name}' already exists. Replace it?", name=name))
             == QMessageBox.StandardButton.Yes
         )
 
@@ -152,7 +213,7 @@ class PresetsSidebar(BaseSidebar):
         name = self._current_name()
         if not name:
             return
-        if confirm_delete_named(self, "Preset", name):
+        if confirm_delete_named(self, tr("Preset"), name):
             Presets.delete_preset(name)
             self._refresh_presets(force=True)
 

@@ -1,6 +1,7 @@
 """Half-frame mode: split detection, slicing, identities, and per-half plumbing."""
 
 import os
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -526,6 +527,30 @@ class TestRemapWorkspaceConfig:
         assert (points[0][0] + dx, points[0][1] + dy) == pytest.approx(new_src_expected)
         assert points[0] == pytest.approx(list(new_dest))
 
+    def test_remaps_clone_and_exclusion_strokes_and_clears_the_analysis_rect(self):
+        old, new = HalfGeometry(split_x=0.5), HalfGeometry(split_x=0.6)
+        config = WorkspaceConfig(
+            retouch=RetouchConfig(
+                clone_strokes=[([[0.4, 0.4]], 10.0, -0.02, 0.0, 0.8, 0.5, True)],
+                dust_exclusion_strokes=[([[0.3, 0.3], [0.32, 0.3]], 12.0)],
+            )
+        )
+        config = replace(config, process=replace(config.process, analysis_rect=(0.1, 0.1, 0.9, 0.9)))
+        updated = remap_workspace_config(config, 1, old, new)
+        points, size, dx, dy, strength, feather, match = updated.retouch.clone_strokes[0]
+        assert points[0] == pytest.approx(list(remap_point(0.4, 0.4, 1, old, new)))
+        assert (size, strength, feather, match) == (10.0, 0.8, 0.5, True)
+        ex_points, ex_size = updated.retouch.dust_exclusion_strokes[0]
+        assert ex_points[0] == pytest.approx(list(remap_point(0.3, 0.3, 1, old, new)))
+        assert ex_size == 12.0
+        assert updated.process.analysis_rect is None
+
+    def test_a_moved_split_clears_the_meter_rect(self):
+        config = WorkspaceConfig()
+        config = replace(config, process=replace(config.process, meter_rect=(0.1, 0.1, 0.9, 0.9), meter_key="k|0.75"))
+        updated = remap_workspace_config(config, 1, HalfGeometry(split_x=0.5), HalfGeometry(split_x=0.6))
+        assert (updated.process.meter_rect, updated.process.meter_key) == (None, "")
+
     def test_remaps_dust_spots_and_scratch_lines(self):
         old, new = HalfGeometry(split_x=0.5), HalfGeometry(split_x=0.6)
         config = WorkspaceConfig(retouch=RetouchConfig(manual_dust_spots=[(0.3, 0.3, 6)], scratch_lines=[(0.1, 0.1, 0.2, 0.2, 2.0)]))
@@ -967,3 +992,112 @@ def test_diptych_half_slice_is_the_five_tuple_the_loader_unpacks():
     assert AppController._half_slice_for_diptych(info) == (0, 0.4, (0.1, 0.1, 0.9, 0.9), 0.02, "y")
     info.pop("split_axis")
     assert AppController._half_slice_for_diptych(info)[4] == "x"
+
+
+def test_a_resplit_remaps_a_roll_forked_half_too(tmp_path):
+    from negpy.desktop.controller import AppController
+    from negpy.infrastructure.storage.repository import StorageRepository
+    from negpy.services.assets import rolls
+
+    repo = StorageRepository(str(tmp_path / "e.db"), str(tmp_path / "s.db"))
+    repo.initialize()
+    roll_id = rolls.create_virtual_roll(repo, "R", ["/p/a.tif"])
+    edited = WorkspaceConfig(retouch=RetouchConfig(manual_dust_spots=[(0.4, 0.4, 6)]))
+    forked = rolls.fork_edit(repo, roll_id, "H#1", "/p/a.tif", edited)
+    ctrl = MagicMock()
+    ctrl.session.repo = repo
+    ctrl._path_for_base_hash.return_value = "/p/a.tif"
+    old, new = HalfGeometry(split_x=0.5), HalfGeometry(split_x=0.6)
+
+    AppController._remap_half_frame_edits(ctrl, "H", new, old)
+
+    x, y, _ = repo.load_file_settings(forked).retouch.manual_dust_spots[0]
+    assert (x, y) == pytest.approx(remap_point(0.4, 0.4, 1, old, new))
+
+
+def test_a_resplit_decodes_no_scan_without_saved_half_edits(tmp_path):
+    from negpy.desktop.controller import AppController
+    from negpy.infrastructure.storage.repository import StorageRepository
+
+    repo = StorageRepository(str(tmp_path / "e.db"), str(tmp_path / "s.db"))
+    repo.initialize()
+    ctrl = MagicMock()
+    ctrl.session.repo = repo
+
+    AppController._remap_half_frame_edits(ctrl, "H", HalfGeometry(split_x=0.6))
+
+    ctrl._half_frame_geometry_for.assert_not_called()
+
+
+def test_discovery_splits_only_the_named_paths_and_the_files_of_a_named_folder(tmp_path, monkeypatch):
+    """With no roll open, Half Frame is decided per requested path; the rest stay whole."""
+    from negpy.desktop.workers.render import AssetDiscoveryTask, AssetDiscoveryWorker
+
+    monkeypatch.setattr("negpy.services.assets.half_frame.detect_split_axis_for_file", lambda p: (0.5, "x"))
+    split_dir, whole_dir = tmp_path / "split", tmp_path / "whole"
+    for folder in (split_dir, whole_dir):
+        folder.mkdir()
+    for path in (split_dir / "a.tif", whole_dir / "b.tif", tmp_path / "c.tif", tmp_path / "d.tif"):
+        path.write_bytes(os.urandom(256))
+    named = frozenset(os.path.normcase(os.path.normpath(str(p))) for p in (split_dir, tmp_path / "c.tif"))
+    worker = AssetDiscoveryWorker()
+    seen: list = []
+    worker.finished.connect(seen.append)
+
+    paths = [str(split_dir), str(whole_dir), str(tmp_path / "c.tif"), str(tmp_path / "d.tif")]
+    worker.process(AssetDiscoveryTask(paths=paths, supported_extensions=(".tif",), half_frame_paths=named))
+
+    assert sorted(a["name"] for a in seen.pop()) == ["a.tif [1]", "a.tif [2]", "b.tif", "c.tif [1]", "c.tif [2]", "d.tif"]
+
+
+def _loose_controller(repo):
+    from negpy.desktop.controller import AppController
+    from negpy.desktop.session import AppState
+
+    ctrl = AppController.__new__(AppController)
+    ctrl.session = MagicMock()
+    ctrl.session.repo = repo
+    ctrl.state = AppState()
+    return ctrl
+
+
+def test_with_no_roll_open_each_path_follows_its_own_rolls_toggle(tmp_path):
+    from negpy.services.assets import rolls
+
+    store: dict = {}
+    repo = MagicMock()
+    repo.get_global_setting.side_effect = lambda key, default=None: store.get(key, default)
+    repo.read_global_setting.side_effect = lambda key, default=None: store.get(key, default)
+    repo.save_global_setting.side_effect = lambda key, value: store.__setitem__(key, value)
+    half_roll, full_roll = tmp_path / "half", tmp_path / "full"
+    for folder in (half_roll, full_roll):
+        folder.mkdir()
+    half_id = rolls.recognize_folder(repo, str(half_roll))
+    rolls.recognize_folder(repo, str(full_roll))
+    store["half_frame_mode_by_roll"] = {half_id: True}
+    ctrl = _loose_controller(repo)
+    paths = [str(half_roll / "1.tif"), str(full_roll / "2.tif"), str(half_roll), str(tmp_path / "loose.tif")]
+
+    def key(p):
+        return os.path.normcase(os.path.normpath(p))
+
+    assert ctrl._half_frame_paths(paths) == {key(paths[0]), key(paths[2])}
+    ctrl.state.half_frame_loose = True
+    assert ctrl._half_frame_paths(paths) == {key(paths[0]), key(paths[2]), key(paths[3])}
+
+
+def test_the_sessions_half_frame_choice_is_saved_restored_and_cleared():
+    from negpy.desktop.session import DesktopSessionManager
+
+    store: dict = {}
+    repo = MagicMock()
+    repo.get_global_setting.side_effect = lambda key, default=None: store.get(key, default)
+    repo.save_global_setting.side_effect = lambda key, value: store.__setitem__(key, value)
+    session = DesktopSessionManager(repo)
+    session.state.half_frame_loose = True
+    session.persist_session()
+    assert store["session_half_frame"] is True
+
+    session.clear_files()
+    assert session.state.half_frame_loose is False
+    assert store["session_half_frame"] is False

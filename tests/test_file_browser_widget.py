@@ -4,12 +4,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PyQt6.QtCore import QModelIndex, QPoint, QPointF, QPropertyAnimation, QRect, Qt
 from PyQt6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap, QWheelEvent
-from PyQt6.QtWidgets import QAbstractItemView, QApplication, QDialog, QStyleOptionViewItem
+from PyQt6.QtWidgets import QAbstractItemView, QApplication, QDialog, QListView, QStyleOptionViewItem
 
 from negpy.desktop.session import DesktopSessionManager, composite_kind, composite_summary
 from negpy.desktop.view.sidebar.files import (
-    THUMB_CELL_MAX,
-    THUMB_CELL_MIN,
     FileBrowser,
     ThumbnailGridView,
     _ThumbnailDelegate,
@@ -55,13 +53,14 @@ def browser(session):
     controller = MagicMock()
     controller.session = session
     controller.thumbnail_refresh_running = False
+    controller.half_frame_mode_for_roll.return_value = False
     return FileBrowser(controller)
 
 
 def test_search_input_is_present(browser):
     assert browser.search_input is not None
     assert "film:portra" in browser.search_input.placeholderText()
-    assert browser.regex_btn.isCheckable()
+    assert browser.regex_action.isCheckable()
 
 
 def test_apply_filter_narrows_visible_files(browser, session):
@@ -73,7 +72,7 @@ def test_apply_filter_narrows_visible_files(browser, session):
 
 
 def test_regex_toggle_compiles_pattern(browser, session):
-    browser.regex_btn.setChecked(True)
+    browser.regex_action.setChecked(True)
     browser.search_input.setText(r"^IMG_\d{4}")
     browser._apply_filter()
     assert session.asset_model._filter_pattern is not None
@@ -82,17 +81,17 @@ def test_regex_toggle_compiles_pattern(browser, session):
 
 
 def test_invalid_regex_sets_error_stylesheet(browser):
-    browser.regex_btn.setChecked(True)
+    browser.regex_action.setChecked(True)
     browser.search_input.setText("[")
     browser._apply_filter()
-    assert THEME.accent_primary in browser.search_input.styleSheet()
+    assert THEME.error in browser.search_input.styleSheet()
 
 
 def test_invalid_regex_does_not_change_visible(browser, session):
     browser.search_input.setText("IMG")
     browser._apply_filter()
     before = list(session.asset_model._sorted_indices)
-    browser.regex_btn.setChecked(True)
+    browser.regex_action.setChecked(True)
     browser.search_input.setText("[")
     browser._apply_filter()
     assert session.asset_model._sorted_indices == before
@@ -132,7 +131,7 @@ def _action_labels(menu):
 def test_context_menu_single_selection_items(browser, session):
     session.state.selected_indices = [0]
     session.state.selected_file_idx = 0
-    labels = _action_labels(browser._build_context_menu())
+    labels = _action_labels(browser.build_frame_menu())
     assert "Export Current Frame" in labels
     assert "Export Selected Frames" not in labels
     assert "Reset Settings" in labels
@@ -145,7 +144,7 @@ def test_context_menu_single_selection_items(browser, session):
 def test_context_menu_update_thumbnail_requests_the_selection_scope(browser, session):
     session.state.selected_indices = [0]
     session.state.selected_file_idx = 0
-    menu = browser._build_context_menu()
+    menu = browser.build_frame_menu()
     action = next(a for a in menu.actions() if a.text() == "Update Thumbnail")
     action.trigger()
     browser.controller.request_thumbnail_refresh.assert_called_once_with("selection")
@@ -156,12 +155,12 @@ def test_context_menu_offers_cancel_while_a_refresh_is_running(browser, session)
     session.state.selected_file_idx = 0
     browser.controller.thumbnail_refresh_running = True
 
-    labels = _action_labels(browser._build_context_menu())
+    labels = _action_labels(browser.build_frame_menu())
 
     assert "Cancel Thumbnail Update" in labels
     assert "Update Thumbnail" not in labels
 
-    menu = browser._build_context_menu()
+    menu = browser.build_frame_menu()
     action = next(a for a in menu.actions() if a.text() == "Cancel Thumbnail Update")
     action.trigger()
     browser.controller.cancel_thumbnail_refresh.assert_called_once_with()
@@ -170,23 +169,23 @@ def test_context_menu_offers_cancel_while_a_refresh_is_running(browser, session)
 def test_context_menu_offers_unsplit_only_for_a_diptych(browser, session):
     session.state.selected_indices = [0]
     session.state.selected_file_idx = 0
-    assert "Unsplit Diptych" not in _action_labels(browser._build_context_menu())
+    assert "Unsplit Diptych…" not in _action_labels(browser.build_frame_menu())
 
     session.state.uploaded_files[0]["diptych"] = True
-    assert "Unsplit Diptych" in _action_labels(browser._build_context_menu())
+    assert "Unsplit Diptych…" in _action_labels(browser.build_frame_menu())
 
 
 def test_context_menu_offers_per_frame_split_only_for_a_half(browser, session):
     session.state.selected_indices = [0]
     session.state.selected_file_idx = 0
     browser.controller.half_frame_override.return_value = None
-    assert "Adjust Split for This Frame…" not in _action_labels(browser._build_context_menu())
+    assert "Adjust Split for This Frame…" not in _action_labels(browser.build_frame_menu())
 
     session.state.uploaded_files[0]["half"] = 1
     session.state.uploaded_files[0]["hash"] = "h1#1"
-    assert "Adjust Split for This Frame…" in _action_labels(browser._build_context_menu())
+    assert "Adjust Split for This Frame…" in _action_labels(browser.build_frame_menu())
     # No override saved yet, so nothing to reset.
-    assert "Reset Split to Roll Default" not in _action_labels(browser._build_context_menu())
+    assert "Reset Split to Roll Default" not in _action_labels(browser.build_frame_menu())
 
 
 def test_context_menu_offers_reset_only_with_a_saved_override(browser, session):
@@ -195,7 +194,7 @@ def test_context_menu_offers_reset_only_with_a_saved_override(browser, session):
     session.state.uploaded_files[0]["half"] = 1
     session.state.uploaded_files[0]["hash"] = "h1#1"
     browser.controller.half_frame_override.return_value = {"split_x": 0.4}
-    assert "Reset Split to Roll Default" in _action_labels(browser._build_context_menu())
+    assert "Reset Split to Roll Default" in _action_labels(browser.build_frame_menu())
 
 
 def _set_rolls_store(session, rolls_store):
@@ -208,10 +207,10 @@ def test_context_menu_offers_fork_only_when_the_file_is_in_two_rolls(browser, se
     session.state.active_roll_id = "r1"
     rolls_store = {"r1": {"kind": "virtual", "name": "A", "member_paths": ["/tmp/IMG_0001.cr2"]}}
     _set_rolls_store(session, rolls_store)
-    assert "Edit Independently in This Roll" not in _action_labels(browser._build_context_menu())
+    assert "Edit Independently in This Roll" not in _action_labels(browser.build_frame_menu())
 
     rolls_store["r2"] = {"kind": "virtual", "name": "B", "member_paths": ["/tmp/IMG_0001.cr2"]}
-    assert "Edit Independently in This Roll" in _action_labels(browser._build_context_menu())
+    assert "Edit Independently in This Roll" in _action_labels(browser.build_frame_menu())
 
 
 def test_context_menu_needs_an_active_roll_to_offer_fork(browser, session):
@@ -223,7 +222,7 @@ def test_context_menu_needs_an_active_roll_to_offer_fork(browser, session):
         "r2": {"kind": "virtual", "name": "B", "member_paths": ["/tmp/IMG_0001.cr2"]},
     }
     _set_rolls_store(session, rolls_store)
-    assert "Edit Independently in This Roll" not in _action_labels(browser._build_context_menu())
+    assert "Edit Independently in This Roll" not in _action_labels(browser.build_frame_menu())
 
 
 def test_context_menu_offers_unfork_once_forked(browser, session):
@@ -235,7 +234,7 @@ def test_context_menu_offers_unfork_once_forked(browser, session):
         "r2": {"kind": "virtual", "name": "B", "member_paths": ["/tmp/IMG_0001.cr2"]},
     }
     _set_rolls_store(session, rolls_store)
-    labels = _action_labels(browser._build_context_menu())
+    labels = _action_labels(browser.build_frame_menu())
     assert "Use the Shared Edit Again…" in labels
     assert "Edit Independently in This Roll" not in labels
 
@@ -279,7 +278,7 @@ def test_unsplit_diptych_needs_the_confirm(browser):
 def test_context_menu_multi_selection_uses_export_selected(browser, session):
     session.state.selected_indices = [0, 1]
     session.state.selected_file_idx = 0
-    labels = _action_labels(browser._build_context_menu())
+    labels = _action_labels(browser.build_frame_menu())
     assert "Export Selected Frames" in labels
     assert "Export Current Frame" not in labels
 
@@ -287,7 +286,7 @@ def test_context_menu_multi_selection_uses_export_selected(browser, session):
 def test_context_menu_multi_selection_counts_update_thumbnails(browser, session):
     session.state.selected_indices = [0, 1]
     session.state.selected_file_idx = 0
-    labels = _action_labels(browser._build_context_menu())
+    labels = _action_labels(browser.build_frame_menu())
     assert "Update 2 thumbnails" in labels
     assert "Update Thumbnail" not in labels
 
@@ -295,7 +294,7 @@ def test_context_menu_multi_selection_counts_update_thumbnails(browser, session)
 def test_context_menu_multi_selection_adds_apply_and_remove_selected(browser, session):
     session.state.selected_indices = [0, 1]
     session.state.selected_file_idx = 0
-    labels = _action_labels(browser._build_context_menu())
+    labels = _action_labels(browser.build_frame_menu())
     assert "Apply Settings…" in labels
     assert "Unload Selected…" in labels
     assert "Unload…" not in labels
@@ -303,17 +302,16 @@ def test_context_menu_multi_selection_adds_apply_and_remove_selected(browser, se
 
 def test_apply_dialog_shows_header_scope_and_counts(qapp):
     dlg = GranularSettingsDialog(None, _edited_cfg(), "IMG_0001.cr2", show_scope=True, sel_count=2, roll_count=3)
-    assert dlg._scope_radios.sel.text() == "Selected frames (2)"
-    assert dlg._scope_radios.sel.isEnabled()
-    assert dlg._scope_radios.sel.isChecked()  # selection preferred when it has targets
-    assert dlg._scope_radios.roll.text() == "Whole roll (3)"
-    assert dlg._scope_radios.roll.isEnabled()
+    scope = dlg._scope_choice
+    assert [label for _icon, label in scope._choices] == ["Selected Frames (2)", "Whole Roll (3)"]
+    assert scope.is_choice_enabled(0) and scope.is_choice_enabled(1)
+    assert scope.currentData() == "selection"  # selection preferred when it has targets
 
 
 def test_apply_dialog_defaults_to_roll_when_selection_empty(qapp):
     dlg = GranularSettingsDialog(None, _edited_cfg(), "IMG_0001.cr2", show_scope=True, sel_count=0, roll_count=3)
-    assert not dlg._scope_radios.sel.isEnabled()
-    assert dlg._scope_radios.roll.isChecked()
+    assert not dlg._scope_choice.is_choice_enabled(0)
+    assert dlg._scope_choice.currentData() == "roll"
 
 
 def test_apply_dialog_check_all_and_none(qapp):
@@ -323,14 +321,14 @@ def test_apply_dialog_check_all_and_none(qapp):
     assert not any(box.isChecked() for box in dlg._all_boxes())
     assert not dlg.apply_btn.isEnabled()
     dlg._set_all_checked(True)
-    # unchanged rows stay hidden and unchecked until "Show unchanged settings"
+    # unchanged rows stay hidden and unchecked until "Show Defaults"
     assert {r.label for r in dlg.selected()} == {"Print Density", "Crop"}
     assert dlg.apply_btn.isEnabled()
 
 
 def test_apply_dialog_apply_collects_checked_rows_and_scope(qapp):
     dlg = GranularSettingsDialog(None, _edited_cfg(), "IMG_0001.cr2", show_scope=True, sel_count=1, roll_count=3)
-    dlg._scope_radios.roll.setChecked(True)
+    dlg._scope_choice.setCurrentIndex(dlg._scope_choice.findData("roll"))
     dlg._on_apply()
     labels = {r.label for r in dlg.selected()}
     assert "Print Density" in labels  # the edited exposure setting
@@ -559,13 +557,13 @@ def test_maybe_suggest_gear_noop_without_an_active_file(browser, session):
 
 def test_context_menu_paste_disabled_without_clipboard(browser, session):
     session.state.clipboard = None
-    paste = next(a for a in browser._build_context_menu().actions() if a.text().startswith("Paste"))
+    paste = next(a for a in browser.build_frame_menu().actions() if a.text().startswith("Paste"))
     assert not paste.isEnabled()
 
 
 def test_context_menu_paste_enabled_with_clipboard(browser, session):
     session.state.clipboard = object()
-    paste = next(a for a in browser._build_context_menu().actions() if a.text().startswith("Paste"))
+    paste = next(a for a in browser.build_frame_menu().actions() if a.text().startswith("Paste"))
     assert paste.isEnabled()
 
 
@@ -575,6 +573,7 @@ def test_remove_from_menu_routes_single_vs_multi(browser, session):
 
     # confirm_unload opens a blocking QMessageBox — must be patched headless.
     with patch("negpy.desktop.view.sidebar.files.confirm_unload", return_value=True):
+        session.state.selected_file_idx = 1
         session.state.selected_indices = [1]
         browser._on_remove_from_menu()
         session.remove_current_file.assert_called_once()
@@ -592,6 +591,7 @@ def test_remove_from_menu_cancelled_confirm_removes_nothing(browser, session):
     session.remove_selected_files = MagicMock()
 
     with patch("negpy.desktop.view.sidebar.files.confirm_unload", return_value=False):
+        session.state.selected_file_idx = 1
         session.state.selected_indices = [1]
         browser._on_remove_from_menu()
         session.state.selected_indices = [0, 1]
@@ -635,94 +635,121 @@ def test_add_files_falls_back_to_empty_dir_when_unset(browser, session):
 
 
 def test_clearing_filter_clears_error_stylesheet(browser):
-    browser.regex_btn.setChecked(True)
+    browser.regex_action.setChecked(True)
     browser.search_input.setText("[")
     browser._apply_filter()
     assert browser.search_input.styleSheet() != ""
 
-    browser.regex_btn.setChecked(False)
+    browser.regex_action.setChecked(False)
     browser.search_input.setText("")
     browser._apply_filter()
     assert browser.search_input.styleSheet() == ""
 
 
-def test_thumbnail_grid_defaults_to_one_filling_column_at_min_sidebar_width(browser):
-    """The session sidebar can't be dragged below ~240px, so that viewport width is
-    the smallest the filmstrip ever lays out at. At the default thumbnail size it
-    must show a single column that *fills* it — the previous 180px cell cap left
-    25% of the panel empty at that width."""
+def test_the_film_strip_is_one_row_as_tall_as_the_strip_scrolling_sideways(browser, qapp):
     view = browser.list_view
-    for viewport_w in (214, 240):  # measured: sidebar at minimum, then default width
-        assert view.columns_for_width(viewport_w) == 1
-        assert view.cell_for_width(viewport_w) / viewport_w > 0.95
+    browser.resize(900, 300)
+    browser.show()
+    qapp.processEvents()
+
+    assert not view.isWrapping()
+    assert view.flow() == QListView.Flow.LeftToRight
+    cell = view.visualRect(view.model().index(0, 0))
+    assert 0 <= view.viewport().height() - cell.height() <= 2
+
+    browser.resize(900, 500)
+    qapp.processEvents()
+    cell = view.visualRect(view.model().index(0, 0))
+    assert 0 <= view.viewport().height() - cell.height() <= 2
 
 
-def test_thumbnail_grid_stays_single_column_on_a_slightly_wider_sidebar(browser):
-    """Regression: with the old 120px target the grid flipped to two columns as soon
-    as the panel was nudged past ~260px, which is where users actually sit — the
-    reported "two columns by default"."""
+def test_the_film_strip_lies_on_the_canvas_background(browser, qapp):
+    from negpy.desktop.view.sidebar.files import table_color
+
     view = browser.list_view
-    for viewport_w in (260, 272, 300, 340):
-        assert view.columns_for_width(viewport_w) == 1, f"split into columns at {viewport_w}px"
+    browser.resize(900, 300)
+    browser.show()
+    browser.sync_ui()
+    qapp.processEvents()
+
+    image = view.grab().toImage()
+    assert image.pixelColor(view.width() // 2, 1) == QColor(table_color(browser.session.state.canvas_bg_index))
 
 
-def test_thumbnail_slider_low_end_fits_two_columns(browser):
-    """The point of the slider's low end: trade size for a second column at the
-    same panel width."""
+def test_the_scroll_bars_sit_on_the_edge_and_the_film_runs_off_the_other_edges(browser, qapp):
+    browser.resize(300, 260)
+    browser.show()
+    table = browser.light_table_view
+    table.resize(300, 260)
+    table.show()
+    qapp.processEvents()
+
+    strip, strip_bar = browser.list_view, browser.list_view.horizontalScrollBar()
+    strip_vp = strip.viewport().geometry()
+    assert strip_bar.mapTo(strip, strip_bar.rect().bottomLeft()).y() == strip.height() - 1
+    assert strip_bar.mapTo(strip, strip_bar.rect().topLeft()).y() == strip_vp.bottom() + 1
+    assert (strip_vp.left(), strip_vp.top(), strip_vp.right()) == (0, 0, strip.width() - 1)
+
+    table_bar = table.verticalScrollBar()
+    table_vp = table.viewport().geometry()
+    assert table_bar.mapTo(table, table_bar.rect().topRight()).x() == table.width() - 1
+    assert table_bar.mapTo(table, table_bar.rect().topLeft()).x() - table_vp.right() > THEME.space_2xl
+    assert (table_vp.top(), table_vp.bottom()) == (0, table.height() - 1)
+
+
+def test_the_wheel_moves_the_strip_a_frame_a_notch(browser, qapp):
     view = browser.list_view
-    browser.thumb_size_slider.setValue(THUMB_CELL_MIN)
-    assert view.columns_for_width(240) == 2
+    browser.resize(300, 260)
+    browser.show()
+    qapp.processEvents()
+    bar = view.horizontalScrollBar()
+    # A notch moves the height of a frame: frames differ in width.
+    notch = view.viewport().height()
+    assert bar.maximum() > notch, "fixture strip does not scroll"
+
+    view.wheelEvent(_wheel(angle_y=-120))
+    assert bar.value() == notch
+    view.wheelEvent(_wheel(pixel_y=10))
+    assert bar.value() == notch - 10
 
 
-def test_slider_maximum_never_pins_a_widened_sidebar_to_one_oversized_column(browser):
-    """Regression: the slider's top end used to hold a widened sidebar at a single
-    column, so the cell grew to the full panel width (~500px). Cells are square, so a
-    3:2 frame in one left ~165px of empty space above and below it. Even at the
-    largest setting a wide panel has to split into columns."""
+def _swipe(dx: int, dy: int, phase: Qt.ScrollPhase, pixel: bool = True) -> QWheelEvent:
+    delta = QPoint(dx, dy)
+    return QWheelEvent(
+        QPointF(10.0, 10.0),
+        QPointF(10.0, 10.0),
+        delta if pixel else QPoint(),
+        QPoint() if pixel else delta,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        phase,
+        False,
+    )
+
+
+def test_a_sideways_swipe_keeps_its_axis_through_vertical_drift(browser, qapp):
     view = browser.list_view
-    browser.thumb_size_slider.setValue(browser.thumb_size_slider.maximum())
-    for viewport_w in (450, 500, 600, 700):
-        assert view.columns_for_width(viewport_w) > 1, f"still one column at {viewport_w}px"
-        assert view.cell_for_width(viewport_w) <= 300, f"oversized cell at {viewport_w}px"
+    browser.resize(300, 260)
+    browser.show()
+    qapp.processEvents()
+    bar = view.horizontalScrollBar()
+    bar.setValue(100)
+
+    phases = (Qt.ScrollPhase.ScrollBegin, Qt.ScrollPhase.ScrollUpdate, Qt.ScrollPhase.ScrollMomentum)
+    for (dx, dy), phase in zip(((-30, 2), (-20, -3), (-10, 15)), phases, strict=True):
+        view.wheelEvent(_swipe(dx, dy, phase))
+    assert bar.value() == 160
+    view.wheelEvent(_swipe(0, 0, Qt.ScrollPhase.ScrollEnd))
+
+    view.wheelEvent(_swipe(2, -40, Qt.ScrollPhase.ScrollBegin))
+    view.wheelEvent(_swipe(-30, -5, Qt.ScrollPhase.ScrollUpdate))
+    assert bar.value() == 205, "a vertical swipe stays vertical"
+
+    view.wheelEvent(_swipe(-120, 10, Qt.ScrollPhase.NoScrollPhase, pixel=False))
+    assert bar.value() == 205 + view.viewport().height(), "a wheel notch takes its larger axis"
 
 
-def test_thumbnail_slider_drives_the_grid_live(browser):
-    view = browser.list_view
-    browser.thumb_size_slider.setValue(THUMB_CELL_MIN)
-    assert view.target_cell == THUMB_CELL_MIN
-    browser.thumb_size_slider.setValue(THUMB_CELL_MAX)
-    assert view.target_cell == THUMB_CELL_MAX
-
-
-def test_thumbnail_size_persists_only_on_release(browser, session):
-    """Dragging crosses dozens of values; each one must not hit the settings DB."""
-    session.repo.save_global_setting.reset_mock()
-    browser.thumb_size_slider.setValue(180)
-    assert not any(c.args and c.args[0] == "thumbnail_cell_size" for c in session.repo.save_global_setting.call_args_list)
-
-    browser.thumb_size_slider.sliderReleased.emit()
-    session.repo.save_global_setting.assert_called_with("thumbnail_cell_size", 180)
-
-
-def test_thumbnail_size_restored_from_settings(session):
-    session.repo.get_global_setting.side_effect = lambda key, default=None: (150 if key == "thumbnail_cell_size" else None)
-    controller = MagicMock()
-    controller.session = session
-    restored = FileBrowser(controller)
-    assert restored.thumb_size_slider.value() == 150
-    assert restored.list_view.target_cell == 150
-
-
-def test_thumbnail_size_out_of_range_setting_is_clamped(session):
-    """A hand-edited or stale setting must not produce an unusable grid."""
-    session.repo.get_global_setting.side_effect = lambda key, default=None: (9999 if key == "thumbnail_cell_size" else None)
-    controller = MagicMock()
-    controller.session = session
-    restored = FileBrowser(controller)
-    assert restored.list_view.target_cell == THUMB_CELL_MAX
-
-
-# --- Session panel scrolling & empty-space menu ---------------------------
+# --- Grid scrolling & empty-space menu -------------------------------------
 
 
 def _wheel(angle_y: int = 0, pixel_y: int = 0) -> QWheelEvent:
@@ -739,12 +766,12 @@ def _wheel(angle_y: int = 0, pixel_y: int = 0) -> QWheelEvent:
 
 
 def _scrollable(browser, value: int = 0):
-    """Lay the panel out narrow and short so the grid genuinely overflows — the
+    """Lay the Light Table out narrow and short so the grid genuinely overflows — the
     scrollbar range is recomputed from the layout, so it can't just be faked."""
-    browser.resize(240, 300)
-    browser.show()
+    view = browser.light_table_view
+    view.resize(240, 160)
+    view.show()
     QApplication.processEvents()
-    view = browser.list_view
     bar = view.verticalScrollBar()
     assert bar.maximum() > 2 * view._row_step(), "fixture grid does not scroll"
     bar.setValue(value)
@@ -755,18 +782,18 @@ def _scrollable(browser, value: int = 0):
 def test_grid_scrolls_per_pixel(browser):
     """ScrollPerItem snaps to whole rows, so no partial offset (and no easing) is
     representable — it is what made the wheel jump several frames at a time."""
-    assert browser.list_view.verticalScrollMode() == QAbstractItemView.ScrollMode.ScrollPerPixel
+    assert browser.light_table_view.verticalScrollMode() == QAbstractItemView.ScrollMode.ScrollPerPixel
 
 
 def test_one_wheel_notch_scrolls_exactly_one_row(browser):
-    view = browser.list_view
+    view = browser.light_table_view
     _scrollable(browser)
     view.wheelEvent(_wheel(angle_y=-120))
     assert view._scroll_target == view._row_step()
 
 
 def test_wheel_scroll_is_animated_not_instant(browser):
-    view = browser.list_view
+    view = browser.light_table_view
     bar = _scrollable(browser)
     view.wheelEvent(_wheel(angle_y=-120))
     assert view._scroll_anim.state() == QPropertyAnimation.State.Running
@@ -779,7 +806,7 @@ def test_wheel_scroll_is_animated_not_instant(browser):
 def test_consecutive_notches_accumulate_onto_the_running_target(browser):
     """A fast spin must cover the full distance, not restart from wherever the
     easing had reached."""
-    view = browser.list_view
+    view = browser.light_table_view
     _scrollable(browser)
     view.wheelEvent(_wheel(angle_y=-120))
     assert view._scroll_target == view._row_step()
@@ -788,7 +815,7 @@ def test_consecutive_notches_accumulate_onto_the_running_target(browser):
 
 
 def test_wheel_up_scrolls_back(browser):
-    view = browser.list_view
+    view = browser.light_table_view
     bar = _scrollable(browser, value=2 * view._row_step())
     start = bar.value()  # the layout may clamp the requested offset
     view.wheelEvent(_wheel(angle_y=120))
@@ -796,7 +823,7 @@ def test_wheel_up_scrolls_back(browser):
 
 
 def test_wheel_target_is_clamped_to_the_scroll_range(browser):
-    view = browser.list_view
+    view = browser.light_table_view
     bar = _scrollable(browser, value=2 * view._row_step())
     for _ in range(20):
         view.wheelEvent(_wheel(angle_y=120))  # up, well past the top
@@ -806,7 +833,7 @@ def test_wheel_target_is_clamped_to_the_scroll_range(browser):
 
 def test_trackpad_pixel_delta_scrolls_immediately(browser):
     """Trackpads already deliver continuous deltas; easing them would add lag."""
-    view = browser.list_view
+    view = browser.light_table_view
     bar = _scrollable(browser, value=100)
     start = bar.value()
     view.wheelEvent(_wheel(pixel_y=-40))
@@ -819,7 +846,7 @@ def test_session_menu_mirrors_the_toolbar_tools(browser, session):
     labels = [a.text() for a in browser._build_session_menu().actions() if not a.isSeparator()]
     assert labels == ["Add Files…", "Add Folder…", "Unload All…"]
     session.state.active_roll_id = "r1"
-    assert browser._build_session_menu().actions()[-1].text() == "Close Roll…"
+    assert browser._build_session_menu().actions()[-1].text() == "Unload All…"
 
 
 def _close_item(browser):
@@ -835,8 +862,8 @@ def test_session_menu_close_enabled_with_files(browser):
     assert _close_item(browser).isEnabled()
 
 
-def test_session_menu_close_runs_close_roll(browser):
-    with patch("negpy.desktop.view.sidebar.files._close_roll") as close:
+def test_session_menu_close_runs_unload_all(browser):
+    with patch("negpy.desktop.view.sidebar.files._unload_all") as close:
         _close_item(browser).trigger()
     close.assert_called_once_with(browser, browser.controller)
 
@@ -846,7 +873,7 @@ def test_right_click_on_empty_space_opens_the_session_menu(browser):
     with no context menu at all."""
     with (
         patch.object(browser, "_build_session_menu") as session_menu,
-        patch.object(browser, "_build_context_menu") as frame_menu,
+        patch.object(browser, "build_frame_menu") as frame_menu,
     ):
         browser._show_context_menu(QPoint(5, 99999))
     session_menu.assert_called_once()
@@ -857,7 +884,7 @@ def test_right_click_on_a_frame_still_opens_the_frame_menu(browser):
     idx = browser.session.asset_model.index(0, 0)
     with (
         patch.object(browser.list_view, "indexAt", return_value=idx),
-        patch.object(browser, "_build_context_menu") as frame_menu,
+        patch.object(browser, "build_frame_menu") as frame_menu,
         patch.object(browser, "_build_session_menu") as session_menu,
     ):
         browser._show_context_menu(QPoint(5, 5))
@@ -865,28 +892,9 @@ def test_right_click_on_a_frame_still_opens_the_frame_menu(browser):
     session_menu.assert_not_called()
 
 
-def test_session_menu_clear_all_clears_every_frame(browser, session):
-    session.clear_files = MagicMock()
-    with patch("negpy.desktop.view.sidebar.files.confirm_unload", return_value=True):
-        browser._on_clear_all()
-    session.clear_files.assert_called_once()
-
-
-def test_new_roll_menu_action_clears_the_session_like_clear_all(browser, session):
-    """Distinct from Unload: this is the deliberate "start over" action, for building a
-    roll entirely by drag-drop, so it confirms and clears everything, not the selection."""
-    session.clear_files = MagicMock()
-    menu = browser.frames_section.actions_btn.menu()
-    action = next(a for a in menu.actions() if a.text() == "New Roll…")
-    with patch("negpy.desktop.view.sidebar.files.confirm_unload", return_value=True) as confirm:
-        action.trigger()
-    confirm.assert_called_once_with(browser, clear_all=True)
-    session.clear_files.assert_called_once()
-
-
 def test_reset_roll_menu_action_resets_every_visible_frame(browser, session):
-    menu = browser.frames_section.actions_btn.menu()
-    action = next(a for a in menu.actions() if a.text() == "Reset Roll to Defaults…")
+    menu = browser.roll_menu_btn.menu()
+    action = next(a for a in menu.actions() if a.text() == "Reset Frames to Defaults…")
     with patch("negpy.desktop.view.sidebar.files.confirm_reset_frames", return_value=True) as confirm:
         action.trigger()
     confirm.assert_called_once_with(browser, 4, roll=True)  # the session fixture's 4 uploaded_files
@@ -917,6 +925,7 @@ def test_unload_button_always_targets_the_selection_never_the_whole_roll(browser
     session.clear_files = MagicMock()
 
     with patch("negpy.desktop.view.sidebar.files.confirm_unload", return_value=True):
+        session.state.selected_file_idx = 1
         session.state.selected_indices = [1]
         browser._on_unload_clicked()
         session.remove_current_file.assert_called_once()
@@ -929,14 +938,15 @@ def test_unload_button_always_targets_the_selection_never_the_whole_roll(browser
     session.clear_files.assert_not_called()
 
 
-def test_unload_button_tooltip_reflects_the_selection(browser, session):
+def test_the_unload_item_names_the_selection(browser, session):
+    session.state.selected_file_idx = 0
     session.state.selected_indices = [0]
     browser._update_unload_button()
-    assert browser.unload_btn.toolTip() == "Unload…"
+    assert browser.unload_action.text() == "Unload…"
 
     session.state.selected_indices = [0, 1]
     browser._update_unload_button()
-    assert browser.unload_btn.toolTip() == "Unload Selected…"
+    assert browser.unload_action.text() == "Unload Selected…"
 
 
 def test_save_roll_prompts_for_a_name_and_refreshes_the_tree(browser):
@@ -995,11 +1005,26 @@ def test_stitch_of_triplets_reads_as_a_stitch():
 
 def test_composite_summary_counts_every_source_frame():
     assets = _composite_assets()
-    assert composite_summary(assets["stitch"]) == "Stitched composite of 2 frames"
+    assert composite_summary(assets["stitch"]) == "Stitched composite of 2 frames\n  a.cr2\n  b.cr2"
     assert composite_summary(assets["hdr"]) == "HDR merge of 3 exposures"
     assert composite_summary(assets["rgb"]) == "Trichrome triplet"
     assert composite_summary(assets["half"]) == "Half-frame split (2 of 2)"
     assert composite_summary(assets["plain"]) == ""
+
+
+def test_stitch_of_triplets_lists_each_part_by_its_red_file():
+    asset = {**_composite_assets()["stitch"], "stitch_triplets": (("/tmp/ag.cr2", "/tmp/ab.cr2"), ("/tmp/bg.cr2", "/tmp/bb.cr2"))}
+    assert composite_summary(asset) == "Stitched composite of 2 frames (Trichrome)\n  a.cr2\n  b.cr2"
+
+
+def test_a_long_stitch_folds_the_extra_parts():
+    from negpy.desktop.session import STITCH_TOOLTIP_PARTS
+
+    others = tuple(f"/tmp/p{i:02d}.cr2" for i in range(STITCH_TOOLTIP_PARTS + 2))
+    lines = composite_summary({**_composite_assets()["stitch"], "stitch_paths": others}).split("\n")
+    assert lines[0] == f"Stitched composite of {STITCH_TOOLTIP_PARTS + 3} frames"
+    assert len(lines) == STITCH_TOOLTIP_PARTS + 1
+    assert lines[-1] == "  +4 more"
 
 
 def test_tooltip_names_what_the_frame_is_built_from(session):
@@ -1047,10 +1072,17 @@ def test_placeholder_fills_the_square_thumbnail_cell(qapp):
 
 
 def test_placeholder_item_uses_the_full_thumbnail_cell(qapp):
-    view = ThumbnailGridView(target_cell=THUMB_CELL_MIN)
+    view = ThumbnailGridView(target_cell=100)
     delegate = _ThumbnailDelegate(view)
 
     assert delegate.sizeHint(QStyleOptionViewItem(), QModelIndex()) == view.iconSize()
+
+
+def test_grid_hover_follows_a_plain_pointer_move(qapp):
+    view = ThumbnailGridView(target_cell=100)
+
+    assert view.viewport().hasMouseTracking()
+    assert view.viewport().testAttribute(Qt.WidgetAttribute.WA_Hover)
 
 
 def test_active_placeholder_curtain_advances_across_the_glyph(qapp):
@@ -1062,8 +1094,20 @@ def test_active_placeholder_curtain_advances_across_the_glyph(qapp):
     assert early != late
 
 
+def test_a_hidden_view_skips_the_progress_repaint(session, qapp):
+    view = ThumbnailGridView(target_cell=100)
+    view.setModel(session.asset_model)
+    delegate = _ThumbnailDelegate(view, state=session.state)
+    view.setItemDelegate(delegate)
+    delegate.set_activity(asset_thumbnail_key(session.state.uploaded_files[1]))
+    delegate._activity_timer.stop()
+
+    with patch.object(view, "visualRect", side_effect=AssertionError("a hidden view laid its frames out")):
+        delegate._advance_activity()
+
+
 def test_placeholder_animation_repaints_only_the_active_cell(session, qapp):
-    view = ThumbnailGridView(target_cell=THUMB_CELL_MIN)
+    view = ThumbnailGridView(target_cell=100)
     view.resize(320, 240)
     view.setModel(session.asset_model)
     delegate = _ThumbnailDelegate(view, state=session.state)
@@ -1105,9 +1149,14 @@ def _scene_menu(menu):
     return next(a.menu() for a in menu.actions() if a.text() == "Scene")
 
 
-def test_scene_menu_is_absent_without_a_roll(browser, session):
+def test_scene_menu_is_grayed_without_a_roll(browser, session):
     session.state.selected_indices = [0, 1]
-    assert "Scene" not in _action_labels(browser._build_context_menu())
+    session.state.active_roll_id = None
+    menu = browser.build_frame_menu()
+    scene = next(a for a in menu.actions() if a.text() == "Scene")
+    assert not scene.isEnabled()
+    assert scene.toolTip() == "Open or save a roll to use scenes."
+    assert menu.toolTipsVisible()
 
 
 def test_scene_menu_offers_group_and_add_for_loose_frames(browser, session):
@@ -1116,7 +1165,7 @@ def test_scene_menu_offers_group_and_add_for_loose_frames(browser, session):
     session.state.active_roll_id = "roll-1"
     session.state.selected_indices = [0, 1]
     with patch.object(rolls, "roll_scenes", return_value=[("s1", {"name": "Beach"})]):
-        labels = _action_labels(_scene_menu(browser._build_context_menu()))
+        labels = _action_labels(_scene_menu(browser.build_frame_menu()))
     assert labels == ["Group as Scene…", "Add to Beach"]
 
 
@@ -1128,10 +1177,45 @@ def test_scene_menu_for_members_of_one_scene(browser, session):
     session.state.selected_file_idx = 0
     session.state.uploaded_files[0]["scene"] = (1, "s1", "Beach")
     with patch.object(rolls, "roll_scenes", return_value=[("s1", {"name": "Beach"}), ("s2", {"name": "Night"})]):
-        menu = _scene_menu(browser._build_context_menu())
+        menu = _scene_menu(browser.build_frame_menu())
     assert _action_labels(menu) == ["Add to Night", "Remove from Scene", "Analyze Scene…", "Rename Scene…", "Delete Scene…"]
     next(a for a in menu.actions() if a.text() == "Analyze Scene…").trigger()
     browser.controller.request_scene_analysis.assert_called_once_with("s1")
+
+
+def _reviewing(session, marks):
+    """Found scenes waiting for review, with each listed frame's found mark set as the session stamps it."""
+    session.state.active_roll_id = "roll-1"
+    session.state.found_scenes = [{"roll": "roll-1", "name": "Scene 2", "hashes": []}, {"roll": "roll-1", "name": "Scene 3", "hashes": []}]
+    for i, k in marks.items():
+        session.state.uploaded_files[i]["found_scene"] = (2 + k, k, session.state.found_scenes[k]["name"])
+        session.state.found_scenes[k]["hashes"].append(session.state.uploaded_files[i]["hash"])
+
+
+def test_scene_menu_adds_to_a_found_scene_while_reviewing(browser, session):
+    from negpy.services.assets import rolls
+
+    _reviewing(session, {2: 0})
+    session.state.selected_indices = [0, 1]
+    with patch.object(rolls, "roll_scenes", return_value=[("s1", {"name": "Beach"})]):
+        menu = _scene_menu(browser.build_frame_menu())
+    assert _action_labels(menu) == ["Group as Scene…", "Add to Beach", "Add to Scene 2", "Add to Scene 3"]
+    next(a for a in menu.actions() if a.text() == "Add to Scene 3").trigger()
+    browser.controller.add_to_found_scene.assert_called_once_with(1)
+
+
+def test_remove_from_scene_takes_frames_out_of_their_found_scene(browser, session):
+    from negpy.services.assets import rolls
+
+    _reviewing(session, {0: 0})
+    session.state.selected_indices = [0]
+    session.state.selected_file_idx = 0
+    with patch.object(rolls, "roll_scenes", return_value=[]):
+        menu = _scene_menu(browser.build_frame_menu())
+    assert _action_labels(menu) == ["Add to Scene 3", "Remove from Scene"]
+    next(a for a in menu.actions() if a.text() == "Remove from Scene").trigger()
+    browser.controller.remove_from_found_scene.assert_called_once_with()
+    browser.controller.request_remove_from_scene.assert_not_called()
 
 
 def test_tooltip_names_the_scene(session):
@@ -1191,77 +1275,173 @@ def test_adding_a_folder_without_images_imports_its_roll_folders(browser, tmp_pa
     browser.controller.request_asset_discovery.assert_not_called()
 
 
-def _shown(browser, qapp):
-    browser.resize(300, 900)
-    browser.show()
-    qapp.processEvents()
-    return browser.sections_splitter
+@pytest.mark.parametrize("loaded", [False, True])
+def test_a_folder_that_is_a_folder_roll_opens_as_that_roll_on_an_empty_film_strip(browser, session, tmp_path, loaded):
+    (tmp_path / "a1.tif").write_bytes(b"1")
+    if not loaded:
+        session.state.uploaded_files = []
+    with patch("negpy.desktop.view.sidebar.files.rolls.folder_roll_id_for_path", return_value="r1"):
+        browser.open_or_browse(str(tmp_path))
+    if loaded:
+        browser.controller.open_roll.assert_not_called()
+        browser.controller.request_asset_discovery.assert_called_once()
+    else:
+        browser.controller.open_roll.assert_called_once_with("r1")
+        browser.controller.request_asset_discovery.assert_not_called()
 
 
-@pytest.mark.parametrize("index", [0, 1])
-def test_a_collapsed_section_reopens_at_its_open_size(browser, qapp, index):
-    splitter = _shown(browser, qapp)
-    button = (browser.library_section, browser.frames_section)[index].toggle_button
-    before = splitter.sizes()
-    button.click()
-    qapp.processEvents()
-    assert splitter.sizes()[index] == button.height()
-    button.click()
-    qapp.processEvents()
-    assert splitter.sizes() == before
-
-
-def test_a_drag_while_collapsed_keeps_the_open_size_for_reopen_and_restart(browser, qapp, session):
-    splitter = _shown(browser, qapp)
-    open_size = splitter.sizes()[1]
-    browser.frames_section.toggle_button.click()
-    qapp.processEvents()
-    browser._on_sections_splitter_moved()
-    saved = session.repo.save_global_setting.call_args_list[-1].args
-    assert saved == ("session_sections_splitter_sizes", [splitter.sizes()[0], open_size])
-    browser.frames_section.toggle_button.click()
-    qapp.processEvents()
-    assert splitter.sizes()[1] == open_size
-
-
-def test_film_strip_menu_offers_close_roll(browser, session):
-    menu = browser.frames_section.actions_btn.menu()
-    session.state.active_roll_id = None
-    browser._sync_close_roll_action()
-    assert browser.close_roll_action.text().startswith("Unload All…")
-    session.state.active_roll_id = "r1"
-    browser._sync_close_roll_action()
-    assert browser.close_roll_action.text().startswith("Close Roll…")
-    assert browser.close_roll_action in menu.actions()
-    with patch("negpy.desktop.view.sidebar.files._close_roll") as close:
-        browser.close_roll_action.trigger()
+def test_film_strip_menu_offers_unload_all_with_or_without_a_roll(browser, session):
+    menu = browser.roll_menu_btn.menu()
+    for roll_id in (None, "r1"):
+        session.state.active_roll_id = roll_id
+        browser._sync_unload_all_action()
+        assert browser.unload_all_action.text().startswith("Unload All…")
+    assert browser.unload_all_action in menu.actions()
+    assert not any(a.text() in ("New Roll…", "Close Roll…") for a in menu.actions())
+    with patch("negpy.desktop.view.sidebar.files._unload_all") as close:
+        browser.unload_all_action.trigger()
     close.assert_called_once_with(browser, browser.controller)
+
+
+@pytest.mark.parametrize(
+    ("choice", "label", "folder_visible", "folder_enabled"),
+    [
+        (("ready", ""), "Save to Folder Roll", True, True),
+        (("blocked", "Save to Folder Roll: the frames come from more than one folder."), "Save as Virtual Roll…", True, False),
+        (("hidden", ""), "Save as Virtual Roll…", False, False),
+    ],
+)
+def test_the_save_button_and_menu_follow_what_the_film_strip_holds(browser, session, choice, label, folder_visible, folder_enabled):
+    session.state.active_roll_id = None
+    browser.controller.save_choice.return_value = choice
+    browser._save_choice_cache = ((), ("hidden", ""))
+    browser._update_tally()
+    assert browser.save_roll_btn.text().strip() == label
+    browser._sync_save_actions()
+    assert browser.save_folder_roll_action.isVisible() is folder_visible
+    assert browser.save_folder_roll_action.isEnabled() is folder_enabled
+    if choice[1]:
+        assert browser.save_folder_roll_action.toolTip() == choice[1]
+    with patch.object(browser, "save_to_folder_roll") as to_folder, patch.object(browser, "_on_save_roll_clicked") as virtual:
+        browser._on_save_roll_button()
+    assert (to_folder.called, virtual.called) == (choice[0] == "ready", choice[0] != "ready")
+
+
+def test_the_save_choice_is_read_again_after_a_library_change_and_on_click(browser, session):
+    session.state.active_roll_id = None
+    browser.controller.save_choice.return_value = ("ready", "")
+    browser._forget_save_choice()
+    browser._update_tally()
+    assert browser.save_roll_btn.text().strip() == "Save to Folder Roll"
+
+    # The folder became a roll in the Library: the button and a click both see it.
+    browser.controller.save_choice.return_value = ("blocked", "“A” is already a folder roll, so open it from the Library.")
+    browser.library_tree.rolls_changed.emit()
+    assert browser.save_roll_btn.text().strip() == "Save as Virtual Roll…"
+    browser._save_choice_cache = (browser._save_choice_cache[0], ("ready", ""))
+    with patch.object(browser, "save_to_folder_roll") as to_folder, patch.object(browser, "_on_save_roll_clicked") as virtual:
+        browser._on_save_roll_button()
+    assert virtual.called and not to_folder.called
+
+    session.state.uploaded_files = []
+    browser._sync_save_actions()
+    assert browser.save_roll_action.isEnabled(), "its shortcut works whenever frames load"
+
+
+def test_film_strip_menu_offers_restore_removed_frames_for_an_open_folder_roll(browser, session):
+    kinds = {"folder-roll": "folder", "virtual-roll": "virtual"}
+    for roll_id, removed, visible, enabled in (
+        ("folder-roll", 2, True, True),
+        ("folder-roll", 0, True, False),
+        ("virtual-roll", 0, False, False),
+    ):
+        session.state.active_roll_id = roll_id
+        browser.controller.removed_frame_count.return_value = removed
+        with patch("negpy.desktop.view.sidebar.files.rolls.roll_for_id", lambda repo, rid: {"kind": kinds[rid]}):
+            browser._sync_unload_all_action()
+        assert browser.restore_removed_action.isVisible() is visible
+        assert browser.restore_removed_action.isEnabled() is enabled
+    assert browser.restore_removed_action in browser.roll_menu_btn.menu().actions()
+    browser.restore_removed_action.setEnabled(True)
+    with patch("negpy.desktop.view.sidebar.files.restore_removed_frames") as restore:
+        browser.restore_removed_action.trigger()
+    restore.assert_called_once_with(browser, browser.controller)
 
 
 def test_context_menu_offers_merge_to_tiff_only_for_an_assembled_frame(browser, session):
     session.state.selected_indices = [0]
     session.state.selected_file_idx = 0
-    assert "Merge Frame to TIFF Negative…" not in _action_labels(browser._build_context_menu())
+    assert "Merge Frame to TIFF Negative…" not in _action_labels(browser.build_frame_menu())
 
     session.state.uploaded_files[0].update(green_path="/g.ARW", blue_path="/b.ARW")
-    assert "Merge Frame to TIFF Negative…" in _action_labels(browser._build_context_menu())
+    assert "Merge Frame to TIFF Negative…" in _action_labels(browser.build_frame_menu())
 
     session.state.uploaded_files[0].update(green_path="", blue_path="", stitch_paths=("/p.ARW",))
-    assert "Merge Frame to TIFF Negative…" in _action_labels(browser._build_context_menu())
+    assert "Merge Frame to TIFF Negative…" in _action_labels(browser.build_frame_menu())
 
     # A bracket cannot merge, so it gets no item.
     session.state.uploaded_files[0].update(stitch_paths=(), hdr_paths=("/e.ARW",))
-    assert "Merge Frame to TIFF Negative…" not in _action_labels(browser._build_context_menu())
+    assert "Merge Frame to TIFF Negative…" not in _action_labels(browser.build_frame_menu())
 
 
 def test_context_menu_scopes_merge_to_tiff_by_selection(browser, session):
     session.state.uploaded_files[1].update(green_path="/g.ARW", blue_path="/b.ARW")
     session.state.selected_indices = [0, 1]
     session.state.selected_file_idx = 0
-    labels = _action_labels(browser._build_context_menu())
+    labels = _action_labels(browser.build_frame_menu())
     assert "Merge Selected to TIFF Negative…" in labels
     assert "Merge Frame to TIFF Negative…" not in labels
 
     session.state.selected_indices = [0]
-    labels = _action_labels(browser._build_context_menu())
+    labels = _action_labels(browser.build_frame_menu())
     assert "Merge Selected to TIFF Negative…" not in labels
+
+
+def test_one_selected_frame_that_is_not_open_is_what_the_frame_menu_acts_on(browser, session):
+    """A Light Table click selects a frame without opening it: the menu must not act on the open one."""
+    session.state.selected_file_idx = 0
+    session.state.selected_indices = [2]
+    labels = _action_labels(browser.build_frame_menu())
+
+    assert "Export Selected Frames" in labels and "Export Current Frame" not in labels
+    assert "Reset 1 Frame…" in labels and "Reset Settings" not in labels
+    assert "Unload Selected…" in labels
+    assert "Edit Trichrome…" not in labels and "Stitch Selected Frames" not in labels
+
+    session.remove_current_file = MagicMock()
+    session.remove_selected_files = MagicMock()
+    with patch("negpy.desktop.view.sidebar.files.confirm_unload", return_value=True):
+        browser._on_remove_from_menu()
+    session.remove_selected_files.assert_called_once()
+    session.remove_current_file.assert_not_called()
+
+
+def test_context_menu_reanalyze_follows_the_selection(browser, session):
+    session.state.selected_indices = [0]
+    session.state.selected_file_idx = 0
+    assert "Measure Alone" in _action_labels(browser.build_frame_menu())
+
+    session.state.selected_indices = [0, 2]
+    assert "Measure 2 Frames Alone" in _action_labels(browser.build_frame_menu())
+
+
+def test_blend_and_single_captures_draw_their_own_glyphs(qapp):
+    assets = _composite_assets()
+    blend = {**assets["plain"], "capture": "blend"}
+    single = {**assets["plain"], "capture": "single"}
+    assert composite_kind(blend) == "" and composite_kind(single) == ""  # a capture mark is not a composite
+    corners = [_badge_corner(_render(a)) for a in (assets["plain"], assets["rgb"], blend, single)]
+    for i, a in enumerate(corners):
+        for b in corners[i + 1 :]:
+            assert a != b
+    assert composite_summary(blend) == "Blend capture"
+    assert composite_summary(single) == "Single Exposure capture"
+
+
+def test_recorded_captures_mark_their_frames(session):
+    session.repo.get_global_setting.side_effect = lambda key, default=None: (
+        {"IMG_0001.cr2": "blend", "IMG_0002.cr2": "single"} if key.startswith("capture_modes:") else default
+    )
+    session.state.uploaded_files[2]["capture"] = "blend"  # a stale mark: nothing records scan.tif
+    session.refresh_capture_marks()
+    assert [f.get("capture") for f in session.state.uploaded_files] == ["blend", "single", None, None]

@@ -101,6 +101,7 @@ class ContactSheetPreviewWorker(QObject):
                     split_x=float(info.get("split_x") or 0.5),
                     crop_rect=tuple(info["crop_rect"]) if info.get("crop_rect") else None,
                     gutter_thickness=float(info.get("gutter_thickness") or 0.0),
+                    split_axis=str(info.get("split_axis") or "x"),
                     keep_source=next_path == info.get("path"),
                 )
                 self.tile_ready.emit(generation, index, tile)

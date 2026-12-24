@@ -1,5 +1,172 @@
 # Change Log
 
+## 0.71.1
+
+- Bump nkscan to 0.21.0 which fixes some bugs for Nikon Coolscan users.
+
+## 0.71.0
+
+- New: **Slider step arrows and card compare** — arrows beside a slider's value step it by one (Shift by ten), and a held eye on the edited Exposure, Look and Finish cards shows the frame without that card's edits.
+- Change: **Plustek** — pyopticfilm 1.3.11; the OpticFilm 8200i is supported for scanning, with infrared and Adaptive Multi-Exposure. @jboneng
+- Fix: **Large rolls** — a frame step or an edit no longer freezes the window on a long roll. A new Preferences toggle, Measure Roll Average Automatically, turns the background roll average off.
+- Fix: **Rolls** — a deleted open roll closes first, Discovery Filters hide a roll instead of deleting it, so its settings come back with the roll, and an apply of a Roll tab card releases locked frames that already match the roll. @thetalkingdrum
+- Fix: **Edited marks** — a slider resets to NegPy's default, as its card does, a carried value shows the edited dot, and the tab header's tooltip names the edited cards. @kurtwindisch
+- Fix: **Auto bounds** — an odd-sized frame meters the same after a flip or a turn. @thetalkingdrum
+- Fix: **Trichrome** — a burst of frames that look alike groups by capture time. @thetalkingdrum
+- Fix: **File loading** — a large uncompressed LinearRaw DNG written as one strip now loads. @thetalkingdrum
+
+## 0.70.0
+
+- New: **Digital (Nikon Scan) print stock** — the tone curve and colors of Nikon Scan 4 fitted as 3D LUT.
+- New: **Fade Restoration for a whole roll** — Estimate Roll pools one set of fade values from the roll's slides and can share one frame's crossover with the others; a hand Red Survival now stays under Restore Range. @thetalkingdrum
+- New: **DKC-Pro chart** — Measure from Chart fits a Crosstalk matrix from a DGK DKC-Pro frame.
+- New: **Drop a folder on the Library** — makes it a roll, like Import Folder as a Roll. @thetalkingdrum
+- New: **Reset Roll** — a roll menu item that resets every frame of the open roll and clears the roll's settings, locks, baseline, film base and scenes. The name, frames and forks stay, and one Undo restores all of it.
+- New: **Italian translation** — the app, the in-app guide, the README and the docs, with more hard-coded UI text now translatable. @Spaccioclarinet99
+- Change: **Faster render and export** — the last pipeline steps run in Rust negpy_core.
+- Change: **Toe and Shoulder** — start from the print stock's own curve: 0 is the stock, Toe softens or hardens its shadows, Shoulder its highlights, and the stock's black and white stay. Toe Width and Shoulder Width are removed; saved edits convert to the closest Toe and Shoulder.
+- Change: **Kodak RA4 papers** — refitted so that the deepest black has the tint of the real paper stock.
+- Change: **Heal/Scratch tools** — find defects with the optical detector instead of using separate algorithm.
+- Change: **Roll tab** — cards ordered by use (Setup, Roll Analysis, Metering, Fade Restoration first), a simpler Roll Analysis.
+- Change: **Smoother slider drags** — the preview updates in steady steps while you drag instead of waiting for slider settle. @thetalkingdrum
+- Change: **Export message** — names the folder when a batch writes to one folder.
+- Change: **Contact Sheet** — the button moves to the File tab beside Output Intent, and the sheet folder is set in the Contact Sheet dialog.
+- Change: **Plustek** — pyopticfilm 1.3.10; the OpticFilm 135i shows as not supported for scanning. @jboneng
+- Change: **Nikon scanners** — nkscan bumped 0.20.0, fixed multisampling and faster ICE. @activexray
+- Fix: **Grade under Shadow Reach** — with Auto Grade on, a softer hand Grade now prints softer instead of stopping at the floor. The softest-Grade warning shows on the Grade value.
+- Fix: **IR Threshold** — now sets where IR repair starts, so a higher value leaves bright areas alone when the photo shows faintly in the IR scan. The Marked overlay follows it.
+- Fix: **Batch Undo** — puts back only the settings a batch changed, and each frame's card locks. @thetalkingdrum
+- Fix: **Virtual rolls** — find their photos after their folders move, with Locate Folder… per missing folder. @thetalkingdrum
+- Fix: **Camera capture** — 102 MP RAWs such as the GFX100S load. @RP2
+- Fix: **Startup** — an unreadable preset no longer stops the app.
+
+## 0.69.0
+
+- New: **Command-line launch** — open files and folders, set export options with flags, or render positives with no window. @jboneng
+- New: **Analysis Overlay** — shows the Analysis chart in a canvas corner while the card is closed.
+- New: **Analog Gain** — per-channel sliders for Nikon scanners. @gtschieder
+- New: **Locate Folder…** — relinks a folder roll after its folder is renamed or moved. @thetalkingdrum
+- Change: **Saturation** — works in Oklab, so blues stay blue.
+- Change: **Slide white balance** — Temperature moves Cyan and Yellow, Pick WB sets Temperature and Tint, and a hint shows clipped highlights. @thetalkingdrum
+- Change: **Softest Grade hint** — shows when a flat negative cannot print softer.
+- Change: **Faster editing** — a held slider key moves faster, and rotate, flip and Linear Output run faster.
+- Change: **Apply to Frames** — lists settings at their default value.
+- Fix: **DNG and RAW color** — scanner DNGs, RAWs with no as-shot white balance, and JPEG XL DNGs on Transfer. @thetalkingdrum
+- Fix: **Rolls** — Roll scope after Save as Roll, and the Save to Folder Roll button in the Roll row. @thetalkingdrum
+- Fix: **Canvas** — crop handles stay visible at high zoom, and Export Size opens each new size at 100%. @matthoosier @seanharding
+- Fix: **Windows export** — retries when another app locks the file. @v3ravani
+
+## 0.68.0
+
+- New: **Fade Restoration** — restores the dyes of faded slides on its own Roll-tab card, with an optional Remove Stain. @thetalkingdrum
+- New: **B&W slides** — a Slide B&W toggle for B&W reversal film (Scala, Fomapan R, dr5), or a color slide through the B&W Filter.
+- New: **Pick Dmin and Dmax by hand** — for difficult frames that auto metering reads wrong; Film Base moves to the Analysis Readouts header.
+- New: **Roll Average stays current** — new frames follow it, a crop or Metering change measures again in the background, and one Undo covers a change to several frames.
+- New: **Frame No. sort** for the Film Strip and the contact sheet order. @red-prs
+- New: **Norwegian and Vietnamese translations**. @jboneng @dinhkarate
+- New: **More edge prints** — Fujicolor 100, Superia Premium 400, Superpan 200, Fujifilm 400 and Lomography CN 400. @red-prs
+- New: **Memory limits sized to the machine** — Preferences recommends cache sizes from RAM. @jondestoppeleire
+- New: **Multisampling on the Nikon LS-50** — thanks to nkscan 0.18.0 @activexray.
+- Change: **Plustek** — resolutions from a fixed list, pyopticfilm 1.3.9. @jboneng
+- Fix: **Slides and Positive files** — camera RAW slide color, Draw Region, slides out of the Roll Average, Positive JPEG ICC profiles. @thetalkingdrum
+- Fix: **Auto Crop** — keeps the whole picture on high-key frames and on slides. @kurtwindisch @thetalkingdrum
+- Fix: **Film scanners** — camera Optics and Recovery stay off scanner frames, SANE film scanners are detected by device type, and Avision color depth is set. @kurtwindisch @packetscrub
+- Fix: **Lento Dock** — the scan starts at the S press. @cimelab
+- Fix: **Export** — an 8-bit export converts color at 16 bits, and an RGB Scan triplet merges in float. @thetalkingdrum
+
+## 0.67.0
+
+- New: **B&W from color negatives** — print through a Yellow, Orange, Red or Green contrast filters.
+- New: **Improved Roll Average** — baselines always measure in the background, and a Roll Average peek (hold U) shows the frame on its roll or scene average.
+- New: **Export Size view** — see the frame and grain at export size; resized exports sharpen at their final resolution.
+- New: **German translation** @shearer.
+- New: **Rolls** — Save to Folder Roll, Restore Removed Frames… and Unload All…; Film Base and Half Frame work with no roll. @kurtwindisch
+- New: **Scanning and merges** — scan exposure warnings, Trichrome aligns to green, the three Trichrome shots join into one Film Strip frame with Edit Trichrome and Split Trichrome, better stitch seams. @seanharding @matthoosier @kurtwindisch
+- New: **Kodak Ektacolor Edge** print stock.
+- New: **Lento Dock** as a camera-scanning light — Next Frame and Whole Strip film advance, Eject, a Flat Field shot of the empty dock after the strip, and the dock's S button as Scan. @cimelab
+- New: **Source Encoding** for Positive TIFFs — Auto reads the ICC profile, or pick Linear or 2.2. @thetalkingdrum
+- New: **Auto Masking** sets Sharpening Masking from the film grain.
+- Change: **Contrast Mask** — refined and based on algorithm from Fuji Frontier Hypertone.
+- Change: **Halation, Glow and Diffusion** — more natural light spread
+- Change: **Interface** — more UI revinements, evenly spaced canvas backgrounds, new Roll tab card order, improved status/progress monitoring.
+- Change: **Chroma Denoise** — on at 2.5 by default, skipped in B&W.
+- Change: **Speed** — more stuff moved to Rust negpy_core, faster export and TIFF/DNG previews.
+- Fix: **macOS** — pinch zoom, canvas resize and a wait-cursor crash. @PabloRuizCuevas @seanharding
+- Fix: **Export and metadata** — TIFF Exif, Bake on Export, Subfolder of Source, EV parsing, frame numbering, and Add Custom gear opens in My Gear. @jharlap @red-prs @kurtwindisch @activexray
+- Fix: **Camera scanning** — a manual Canon lens grays out the aperture stepper, and a scan leaves its aperture alone. @RafatH0ssain
+- Fix: **File loading** — trimmed Pakon frames and camera captures of B&W film. @thetalkingdrum @seanharding
+
+## 0.66.0
+
+- New: **Interface redesign** — simpler panels with one shared look; fine-tune controls fold behind chevrons, and toggles replace checkboxes.
+- New: **Film Strip and Light Table** — the strip is one row of film under the canvas, the Light Table shows strips on a table, and the Library is the first tab on the right.
+- Change: **Panel layout** — Crop and Straighten cards on Geometry, one Setup card on Roll in place of the wizard and the film-process autodetect, and tabs for Export and Metadata, with Gear inside Metadata.
+- Change: **User Guide and tooltips** — shorter, plain-language guide panels, one-sentence tooltips and a shorter tour.
+- Change: **Rust core** — all CPU image work runs in a new Rust engine on every core, with the same results and faster tools; Numba and OpenCV are gone.
+- New: **Translations** — Simplified Chinese, Japanese and Korean. @Warth2033
+- New: **Digital (Frontier)** print stock; Digital (Pakon Minilab) is renamed Digital (Pakon).
+- New: **Detect Scenes** groups frames by light, and a scene can be dragged from any frame.
+- New: **Scan tab** — Meter, channel selections, infrared exposure, built-in presets and one name per capture type. @jondestoppeleire
+- New: **Scanlight** — a Light On toggle that holds its state, and Set by Hand with only the light connected. @seanharding @kurtwindisch
+- New: **Compare** with any history step or work print. @seanharding
+- New: **Presets** hold Optics, Flat Field and the crop shape. @kurtwindisch
+- New: **Film edge print** — real markings for the bundled stocks and KEYKODE for Kodak cine stocks.
+- New: **Toolbar Export** — an Export button on the canvas toolbar that exports the Frame, Selected or Roll choice of the Export panel; the Print menu takes the Tools button's look, and Export has one icon everywhere.
+- New: **Tab header helpers** — Auto beside Pick Better on Exposure, Auto Crop and Square to Film on Geometry, Optical and IR Removal on Finish.
+- New: **Contact sheet** — Name order by default, and a Label text field for the roll label.
+- Change: **Cast Removal** is a per-frame Filtration control.
+- Change: **IR Removal** — NegPy is the only method, improved and much faster; the OpenICE method is removed.
+- Fix: **Flat export** keeps the print stock's dye colors and the capture date. @thetalkingdrum @MbappeWU
+- Fix: **Edits** — each edit is its own undo step, Optics-pinned frames keep their flat-field profile, and Print Density Target acts only under Auto Density. @Warth2033 @MbappeWU
+- Fix: **Library and thumbnails** — collapsed folders are remembered, and thumbnails update on roll load. @kurtwindisch
+- Fix: **macOS and export** — window background, scaled-UI hairlines, and exported files take the umask's mode. @kurtwindisch @seanharding
+
+## 0.65.0
+
+- New: **Print stocks** — color papers and print films print their dye colors through a LUT built from Kodak's datasheets and Fujifilm's Frontier profiles; new Kodak Portra, Supra and Ultra Endura, Fujicolor Crystal Archive HD and the Vision 2383 and Vision Premier 2393 print films for color, Digital (Pakon Minilab) for a minilab's colors, Polymax II RC and Polycontrast IV RC for B&W; the control is renamed Print stock, its list grouped Digital, Paper and Print film.
+- New: **Paper Test Strip** — prints the frame on every print stock, as bands or a grid of whole frames; click a paper to see it on the whole frame, and Keep makes it the Print stock.
+- Change: **Normalization** — every channel reaches past its color refs by the same share of its own span, so Luma Range Clip no longer tints; a frame with no crop meters the picture, not the holder; saved bounds re-measure after an analysis change, and a stale roll or scene baseline asks for Reanalyze. @seanharding
+- Change: **Cast Removal** — foliage, sky and water stay out of the gray sets, so green and blue scenes no overcorrect into magenta, cream or pink; a frame with no neutral gets no correction.
+- New: **Crosstalk** — Measure from Chart fits a matrix from a ColorChecker or SpyderCheckr frame and shows each patch's ΔE00; labeled editor rows with terms to ±1; Vision3 250D and 500T re-derived from Kodak's dye curves, the Kodak consumer films re-estimated, and VERITA 200D added. An existing edit keeps its matrix until the profile is picked again.
+- Change: **Narrowband toggle retired** — the print stocks do its job: an old Narrowband edit opens on Digital (Pakon Minilab), and Scanning Setup picks that stock for narrowband light and Digital for white light, then suggests other stocks to try. Linear RAW is a Camera WB | Linear RAW choice.
+- Change: improved **Chroma Denoise** — a band split of the color channels that removes color speckle, keeps color edges and leaves grain alone; faster on CPU.
+- Change: **Dropdowns** — every dropdown has ‹ and › arrows that step to the neighbor choice and wrap past the ends.
+- New: **Tone** — Hold Black in the Auto menu lifts shadows and keeps the black point; Bake Auto Density/Grade and Bake to Roll freeze the helpers' values into a frame or the whole roll. @kurtwindisch @red-prs
+- New: **Pick Better** — guided tuning: pick the better of two prints round by round to set Filtration, Tone and Paper Response, in an order set with Custom Routing. @red-prs
+- New: **Film Base tool** — click the clear rebate to set the roll's film base; the Negative row's hover reads Dmax, Dmed and Dmin above it, and the probe's ΔD reads up from the frame's thinnest tone. @jondestoppeleire
+- New: **Zone Overlay and Analysis** — False Color, Zone Map and Grid looks with a toolbar legend of each zone's share, and hovering a zone shows it alone; Analysis is pinned above the Roll tab too, refreshes while a slider drags, and keeps its collapse per tab and its height across restarts.
+- New: **RGB Parade** — R, G and B side by side beside the Waveform, or on one plot with Parade Overlay; in Peek Negative it plots each channel's scan density with its stretch range and the film base, and Base Relative zeroes the channels on the base. @thetalkingdrum
+- New: **Canvas** — a Navigator for zoomed views, Frame Info levels, Probe at Cursor, double-click to toggle Fit and 100%, a Tools menu that arms any canvas tool, and hold-to keys for compare and peeks.
+- New: **Library** — Remove from Roll…, Move to Trash… and Show in Folder in the Film Strip, Sequence for running frame numbers that can skip rejected frames, and Load Metadata for work prints. @thetalkingdrum @kurtwindisch @red-prs
+- New: **Scanning** — nkscan 0.14.X cuts frames and nudges from the thumbnail as Nikon Scan does, polls for film, keeps one session per scanner and writes the scanner's color profile and resolution into the TIFF; Keep Light On holds the Scanlight lit between frames, and Capture Delay holds Scan and Retake so a copy stand can settle. @activexray @kurtwindisch @jondestoppeleire
+- Fix: **Scanning** — every camera setting is written on each capture, so a turned dial cannot change the exposure; Space scans from anywhere in Live View; Scanlight v2 and v3 light the carrier in Live View and hide the White Light presets they cannot use; Plustek 7600i V1 loads on Linux and macOS with pyopticfilm 1.3.6; IR glare at a Plustek 8200i frame edge stays out of dust removal. @jondestoppeleire @jboneng @kurtwindisch
+- Fix: **Flat Field and DNG** — a carrier's soft shadow edge stays out of the gain, the reference picker offers every supported format, and Adobe DNG Converter files decode the raw image, not the embedded preview. @thetalkingdrum
+- Fix: **Export** — GPU exports keep full size under a texture cap, stitched exports match the preview at the seams, and exported EXIF drops the source's XMP packet and keeps an in-camera rating. @thetalkingdrum @kurtwindisch
+- Fix: **Interface** — Negative Peek frames like the print, the frame keeps its shape when a panel opens or closes, Before / After leaves Alternative Processes out of its baseline, Film Strip hover on macOS, Flat Scan peek without Flat output, and Metadata Preview and Presets collapse. @kurtwindisch @seanharding @nickbeihoff
+
+## 0.64.0
+
+- New: **Expanded Analysis** — Waveform and Vectorscope views beside the Curve chart, a Clipping Overlay, zone strip hover that highlights the zone's pixels, a double-click on the zone strip toggles the Zone Overlay, and the step wedge prints through alt process and toning.
+- New: **Darkroom printing** — Sabattier as a third Alternative Process (Strength, Re-exposure, Agitation for the Mackie lines), Local Flash on a Dodge & Burn mask, and a Diffusion slider on the Tone card. @jondestoppeleire
+- New: **Auto Grade Shadow Hold** — lifts shadows on contrasty frames, and Auto Density and Auto Grade show their values on the sliders.
+- New: **Camera scanning** — live view histogram and clipping zebras, Meter sets the shutter from one RAW probe, single-capture narrowband scanning that saves a sensor profile, a profile captured straight from the tethered camera, a Method choice for the sensor calibration against blown blues, and a New Roll button. @jondestoppeleire @seanharding @thetalkingdrum
+- New: **Check Flat Field** — shows how even a flat field is from any frame, and saving warns when the reference is clipped or uneven. @thetalkingdrum
+- New: **Export** — a Sharpening slider that runs at the final size after a resize, and White Paper and Film Base options that print the contact sheet with less ink. @seanharding @jondestoppeleire
+- New: **Workflow** — Paste to every selected frame, Copy Card Settings, Undo Apply to Roll, Unmarked Only and Advance After Marking for triage, Load Edit from Sidecar…, a 1:1.4142 (ISO A) ratio, and a Color vision setting in Preferences → Accessibility.
+- New: **Catalogs** — every current film stock under Kodak's 2026 names, Hasselblad V, Nikonos and Nikon AF gear, five more crosstalk matrices, and Panasonic RW2 embedded lens correction. @jondestoppeleire @red-prs
+- Change: **Auto Crop** — a roll setting on the Crop card with Frame/Roll scope, mirrored on Geometry; Roll asks before a push changes it for other frames, hand-drawn crops stay out of it, and Square Before Crop runs the Auto Skew fit first. @kurtwindisch @jondestoppeleire
+- Change: **Interface pass** — a canvas toolbar with zoom, Print and Overlays menus and a tool row while a tool is armed; segmented choices, Paper Response as its own card, panels that compact instead of clipping, and tooltips on every control.
+- Fix: **Export safety** — an export never overwrites its source or another frame, unedited and border-crushed frames are flagged, and one failed file no longer stops a batch. @jondestoppeleire
+- Fix: **Sidecars** — edits restore reliably from .negpy sidecars in the Film Strip and batch export, and a fork's or composite's edit stays out of the shared sidecar.
+- Fix: **Flat Field and peeks** — the gain follows each frame's orientation, half frames take their own half, Auto Crop and Roll Analysis read the flat-fielded source, and an edit, frame change or rotation closes every peek. @thetalkingdrum
+- Fix: **GPU and CPU match** — border color, tiled paper white, warped-crop metering, Hue Trim on slides, split-toning masks, Chroma Denoise tiles and slide Shadow Reach on export; Dodge & Burn grays out on slides.
+- Fix: **Scanning** — Coolscan single-frame adapters, Output folder and file-pattern checks, a busy scanner on Meter Frame, typed Resolution without Enter, and film re-measured after a format change.
+- Fix: **File loading** — palette, MinIsWhite, CMYK, planar and two-sample gray TIFFs, LogLuv, CR3/RAF orientation, oversized TIFF and Nikon Scan thumbnails, and NegPy's own ICC profiles on reload.
+- Fix: **Editing** — brush and mask sizes against the whole frame, off-frame mask points kept, crop resets as undo steps, Crop Offset clamped, and forked frames and renamed roll folders keep their edits.
+- Fix: **Library and canvas** — brush size kept from frame to frame, a sharp canvas after a screen change, roll counts show photos, dot-prefixed files are skipped, and Cast Removal holds on a mixed neutral set. @s6stkurz @jondestoppeleire @seanharding @perryd01
+- Fix: **Stability and speed** — quitting cancels running batches and exits cleanly, and library search, roll switching and GPU renders are faster.
+- Fix: **Nix flake builds with current nixpkgs.** @activexray
+
 ## 0.63.0
 
 - New: **Retouch Clone tool** — Alt-click sets a source, and painting copies it with an aligned offset; the heal tool stays fast as strokes add up. @PabloRuizCuevas

@@ -1,7 +1,11 @@
+import errno
+import functools
 import os
-import sys
-import subprocess
 from pathlib import Path
+import stat
+import subprocess
+import sys
+import time
 from typing import Optional
 
 
@@ -17,7 +21,7 @@ def get_resource_path(relative_path: str) -> str:
         # this file is at src/kernel/system/paths.py, so the root is 3 levels up
         base_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
-    # Callers pass forward-slash relatives ("icc/RGBScan.icc"), and normpath keeps the result
+    # Callers pass forward-slash relatives ("icc/sRGB-v4.icc"), and normpath keeps the result
     # in the platform's own separators instead of a mixed form.
     return os.path.normpath(os.path.join(base_path, relative_path))
 
@@ -39,6 +43,17 @@ def _usable_user_dir(base: Path) -> Optional[str]:
         return str(target.absolute())
     except OSError:
         return None
+
+
+@functools.cache
+def _xdg_documents_dir() -> Optional[Path]:
+    """The ``xdg-user-dir DOCUMENTS`` answer, once per process: every WorkspaceConfig resolves the user dir."""
+    try:
+        out = subprocess.check_output(["xdg-user-dir", "DOCUMENTS"], stderr=subprocess.DEVNULL)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    path_str = out.decode("utf-8").strip()
+    return Path(path_str) if path_str else None
 
 
 def get_default_user_dir() -> str:
@@ -74,15 +89,8 @@ def get_default_user_dir() -> str:
         if xdg_docs:
             docs_dir = Path(xdg_docs)
 
-        # fallback to xdg-user-dir
         if not docs_dir:
-            try:
-                out = subprocess.check_output(["xdg-user-dir", "DOCUMENTS"], stderr=subprocess.DEVNULL)
-                path_str = out.decode("utf-8").strip()
-                if path_str:
-                    docs_dir = Path(path_str)
-            except (subprocess.CalledProcessError, FileNotFoundError):
-                pass
+            docs_dir = _xdg_documents_dir()
 
         # fallback to user-dirs.dirs
         if not docs_dir:
@@ -121,3 +129,96 @@ def get_default_user_dir() -> str:
 
     # Last resort: home always exists in practice; let startup surface any error.
     return str((home / "NegPy").absolute())
+
+
+def _read_umask() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
+# Read once, at import on the main thread: os.umask can only be read by setting it, and a file
+# another thread created in between would take the temporary mask.
+_UMASK = _read_umask()
+
+
+def apply_umask_mode(path: str) -> None:
+    """Give a file the mode a newly created file gets under the umask. A tempfile file is always
+    0600, and a rename keeps it, so a file written through one would be private to its owner."""
+    os.chmod(path, 0o666 & ~_UMASK)
+
+
+def replace_file(src: str, dst: str, *, timeout: float = 2.0, interval: float = 0.02) -> None:
+    """Atomically replace dst with src. On Windows, retry while another process (an antivirus
+    scanner, an indexer, Adobe Bridge) holds either file open, and clear a read-only attribute on dst."""
+    if sys.platform != "win32":
+        os.replace(src, dst)
+        return
+
+    deadline = time.monotonic() + max(0.0, timeout)
+    delay = max(0.005, interval)
+
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as err:
+            if os.path.exists(dst):
+                try:
+                    mode = os.stat(dst).st_mode
+                    if not (mode & stat.S_IWRITE):
+                        os.chmod(dst, mode | stat.S_IWRITE)
+                        os.replace(src, dst)
+                        return
+                except OSError:
+                    pass
+
+            winerror = getattr(err, "winerror", None)
+            if winerror not in (5, 32) and err.errno not in (errno.EACCES, errno.EBUSY):
+                raise
+
+            if time.monotonic() >= deadline:
+                raise
+
+            time.sleep(delay)
+            delay = min(delay * 1.5, 0.2)
+
+
+def safe_unlink(path: Optional[str], *, timeout: float = 0.5) -> None:
+    """Silently remove a file, retrying briefly on Windows if locked and ignoring missing files."""
+    if not path:
+        return
+    try:
+        if not os.path.exists(path):
+            return
+    except OSError:
+        return
+
+    if sys.platform != "win32":
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return
+
+    deadline = time.monotonic() + max(0.0, timeout)
+    delay = 0.02
+
+    while True:
+        try:
+            mode = os.stat(path).st_mode
+            if not (mode & stat.S_IWRITE):
+                os.chmod(path, mode | stat.S_IWRITE)
+        except OSError:
+            pass
+
+        try:
+            os.unlink(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(delay)
+            delay = min(delay * 1.5, 0.1)

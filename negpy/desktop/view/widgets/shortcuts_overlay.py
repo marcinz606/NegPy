@@ -1,3 +1,4 @@
+from negpy.kernel.system.i18n import tr
 from PyQt6.QtCore import QEvent, QModelIndex, Qt, QTimer
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import (
@@ -75,7 +76,7 @@ class ShortcutsOverlay(QDialog):
         self._highlight_timer = QTimer(self)
         self._highlight_timer.setSingleShot(True)
         self._highlight_timer.timeout.connect(self._clear_highlight)
-        self.setWindowTitle("Keyboard Shortcuts")
+        self.setWindowTitle(tr("Keyboard Shortcuts"))
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.WindowCloseButtonHint)
         self.setModal(True)
         self.resize(820, 720)
@@ -85,18 +86,20 @@ class ShortcutsOverlay(QDialog):
     def _init_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 18, 18, 18)
-        root.setSpacing(12)
+        root.setSpacing(THEME.space_xl)
 
         intro = QLabel(
-            "Current keyboard shortcuts and slider step sizes. "
-            "Search by name or press a shortcut to filter results, then choose or press Enter. "
-            "Open Customize to change bindings."
+            tr(
+                "Current keyboard shortcuts and slider step sizes. "
+                "Search by name or press a shortcut to filter results, then choose or press Enter. "
+                "Open Customize to change bindings."
+            )
         )
         intro.setWordWrap(True)
         root.addWidget(intro)
 
         self._search_edit = ShortcutSearchLineEdit(self._known_bindings)
-        self._search_edit.setPlaceholderText("Search actions, press a shortcut, then choose or Enter…")
+        self._search_edit.setPlaceholderText(tr("Search actions, press a shortcut, then choose or Enter…"))
         self._search_edit.setClearButtonEnabled(True)
         self._search_edit.textEdited.connect(self._on_search_edited)
         self._search_edit.installEventFilter(self)
@@ -129,12 +132,12 @@ class ShortcutsOverlay(QDialog):
         root.addWidget(self._scroll, stretch=1)
 
         actions = QHBoxLayout()
-        customize_btn = QPushButton("Customize")
+        customize_btn = QPushButton(tr("Customize…"))
         customize_btn.clicked.connect(self._customize)
         actions.addWidget(customize_btn)
         actions.addStretch()
 
-        close_btn = QPushButton("Close")
+        close_btn = QPushButton(tr("Close"))
         close_btn.clicked.connect(self.accept)
         actions.addWidget(close_btn)
         root.addLayout(actions)
@@ -186,7 +189,7 @@ class ShortcutsOverlay(QDialog):
         self._navigate_to_target(target_id)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        if watched is self._search_edit and event.type() == QEvent.Type.KeyPress:
+        if event.type() == QEvent.Type.KeyPress and watched is self._search_edit:
             if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 popup = self._search_completer.popup()
                 if popup.isVisible():
@@ -254,21 +257,37 @@ class ShortcutsOverlay(QDialog):
         body = QWidget()
         grid = QGridLayout(body)
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(8)
+        grid.setHorizontalSpacing(THEME.space_xl)
+        grid.setVerticalSpacing(THEME.space_lg)
 
         header_style = f"color: {THEME.text_hint}; font-size: {THEME.font_size_small}px; font-weight: {THEME.weight_semibold};"
-        for col, label in enumerate(("Action", "Default", "Shortcut", "Step")):
+        headers = []
+        for col, label in enumerate((tr("Action"), tr("Default"), tr("Shortcut"), tr("Step"))):
             hdr = QLabel(label)
             hdr.setStyleSheet(header_style)
+            if col == 0:
+                hdr.setContentsMargins(THEME.space_sm, 0, 0, 0)
             grid.addWidget(hdr, 0, col)
+            headers.append(hdr)
 
         mono = f"color: {THEME.text_secondary}; font-family: {mono_font_family()};"
-        for row, editor_row in enumerate(category_editor_rows(items), start=1):
+        rows = category_editor_rows(items)
+        for row, editor_row in enumerate(rows, start=1):
             if isinstance(editor_row, EditorRowSlider):
                 self._add_slider_row(grid, row, editor_row, mono)
             else:
                 self._add_single_row(grid, row, editor_row, mono)
+
+        # Each row is its own frame (for the highlight), so the columns are sized once for all of them.
+        inners = [grid.itemAtPosition(row, 0).widget().layout() for row in range(1, len(rows) + 1)]
+        for col in range(4):
+            width = max([inner.itemAtPosition(0, col).sizeHint().width() for inner in inners] + [headers[col].sizeHint().width()])
+            for inner in inners:
+                inner.setColumnMinimumWidth(col, width)
+            grid.setColumnMinimumWidth(col, width + (THEME.space_sm if col == 0 else 0))
+        for inner in inners:
+            inner.setColumnStretch(3, 1)
+        grid.setColumnStretch(3, 1)
 
         return body
 
@@ -278,10 +297,10 @@ class ShortcutsOverlay(QDialog):
             color: {THEME.text_primary};
             background-color: {THEME.bg_header};
             border: 1px solid {THEME.border_primary};
-            border-radius: 3px;
+            border-radius: {THEME.radius_sm}px;
             font-family: {mono_font_family()};
             font-size: {THEME.font_size_small}px;
-            padding: 2px 6px;
+            padding: {THEME.space_xs}px {THEME.space_md}px;
         """)
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         return lbl
@@ -301,8 +320,8 @@ class ShortcutsOverlay(QDialog):
         entry = editor_row.entry
         row_frame = self._make_row_frame(editor_row.action_id)
         inner = QGridLayout(row_frame)
-        inner.setContentsMargins(4, 4, 4, 4)
-        inner.setHorizontalSpacing(12)
+        inner.setContentsMargins(THEME.space_sm, THEME.space_sm, THEME.space_sm, THEME.space_sm)
+        inner.setHorizontalSpacing(THEME.space_xl)
         inner.setVerticalSpacing(0)
 
         inner.addWidget(QLabel(entry.description), 0, 0)
@@ -324,8 +343,8 @@ class ShortcutsOverlay(QDialog):
 
         row_frame = self._make_row_frame(group.id)
         inner = QGridLayout(row_frame)
-        inner.setContentsMargins(4, 4, 4, 4)
-        inner.setHorizontalSpacing(12)
+        inner.setContentsMargins(THEME.space_sm, THEME.space_sm, THEME.space_sm, THEME.space_sm)
+        inner.setHorizontalSpacing(THEME.space_xl)
         inner.setVerticalSpacing(0)
 
         inner.addWidget(QLabel(group.label), 0, 0)
@@ -337,7 +356,7 @@ class ShortcutsOverlay(QDialog):
 
         shortcuts = QHBoxLayout()
         shortcuts.setContentsMargins(0, 0, 0, 0)
-        shortcuts.setSpacing(6)
+        shortcuts.setSpacing(THEME.space_md)
         shortcuts.addWidget(self._keycap(self._bindings.get(group.inc_action, "")), 1)
         sep = QLabel("/")
         sep.setStyleSheet(f"color: {THEME.text_muted};")

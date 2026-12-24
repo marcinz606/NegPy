@@ -19,8 +19,9 @@ cam->sRGB on a saturated sunset it doubled both R/G and B/G, which renders as a
 magenta cast that reads like wildly excessive saturation.
 """
 
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Tuple
 
+import negpy_core
 import numpy as np
 
 # Adobe RGB (1998) D65, the working space (see infrastructure.display.color_spaces).
@@ -33,6 +34,40 @@ _XYZ_TO_WORKING = np.array(
     dtype=np.float64,
 )
 _WORKING_TO_XYZ = np.linalg.inv(_XYZ_TO_WORKING)
+
+
+def _primaries(cam_xyz: Optional[Sequence[Sequence[float]]]) -> Optional[np.ndarray]:
+    """The float64 working-from-camera primaries mix without the white-balance fold, or None."""
+    if cam_xyz is None:
+        return None
+    m = np.asarray(cam_xyz, dtype=np.float64)
+    if m.ndim != 2 or m.shape[1] != 3 or m.shape[0] < 3:
+        return None
+    m = m[:3, :]
+    if not np.all(np.isfinite(m)) or abs(float(np.linalg.det(m))) < 1e-9:
+        return None
+
+    # Normalize the forward (working to cam) rows, then invert, which is dcraw's order. The
+    # other way round distorts every non-neutral color; see the module docstring.
+    forward = m @ _WORKING_TO_XYZ
+    sums = forward.sum(axis=1, keepdims=True)
+    if not np.all(np.isfinite(sums)) or np.any(np.abs(sums) < 1e-9):
+        return None
+    out = np.linalg.pinv(forward / sums)
+    if not np.all(np.isfinite(out)):
+        return None
+    return out
+
+
+def _wb_gains(camera_wb: Optional[Sequence[float]]) -> Optional[np.ndarray]:
+    """The as-shot multipliers normalized to green, or None when they are missing or invalid.
+    Green is libraw's own scaling reference, so only the channel ratios apply and exposure stays."""
+    if camera_wb is None:
+        return None
+    wb = np.asarray(camera_wb, dtype=np.float64).reshape(-1)[:3]
+    if wb.shape[0] == 3 and np.all(np.isfinite(wb)) and float(wb.min()) > 0.0 and float(wb[1]) > 0.0:
+        return wb / wb[1]
+    return None
 
 
 def camera_to_working_matrix(
@@ -55,33 +90,30 @@ def camera_to_working_matrix(
     singular/degenerate — the caller then treats the buffer as already in the
     working space, which is the correct reading for a profiled source.
     """
-    if cam_xyz is None:
+    out = _primaries(cam_xyz)
+    if out is None:
         return None
-    m = np.asarray(cam_xyz, dtype=np.float64)
-    if m.ndim != 2 or m.shape[1] != 3 or m.shape[0] < 3:
-        return None
-    m = m[:3, :]
-    if not np.all(np.isfinite(m)) or abs(float(np.linalg.det(m))) < 1e-9:
-        return None
-
-    # Normalize the forward (working to cam) rows, then invert, which is dcraw's order. The
-    # other way round distorts every non-neutral color; see the module docstring.
-    forward = m @ _WORKING_TO_XYZ
-    sums = forward.sum(axis=1, keepdims=True)
-    if not np.all(np.isfinite(sums)) or np.any(np.abs(sums) < 1e-9):
-        return None
-    out = np.linalg.pinv(forward / sums)
-    if not np.all(np.isfinite(out)):
-        return None
-
-    if camera_wb is not None:
-        wb = np.asarray(camera_wb, dtype=np.float64).reshape(-1)[:3]
-        if wb.shape[0] == 3 and np.all(np.isfinite(wb)) and float(wb.min()) > 0.0 and float(wb[1]) > 0.0:
-            # Normalized to green, matching libraw's own scaling reference, so only the channel
-            # ratios are applied and overall exposure is untouched.
-            out = out @ np.diag(wb / wb[1])
-
+    gains = _wb_gains(camera_wb)
+    if gains is not None:
+        out = out @ np.diag(gains)
     return np.ascontiguousarray(out, dtype=np.float32)
+
+
+def camera_matrix_parts(
+    cam_xyz: Optional[Sequence[Sequence[float]]],
+    camera_wb: Optional[Sequence[float]] = None,
+) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+    """(gains, primaries): `camera_to_working_matrix` split at the white-balance fold, so that
+    matrix is `primaries @ gains`. `gains` is the diagonal fold, None without one; `primaries`
+    mixes the channels and keeps a neutral neutral. Both None when there is no matrix."""
+    out = _primaries(cam_xyz)
+    if out is None:
+        return None, None
+    gains = _wb_gains(camera_wb)
+    return (
+        None if gains is None else np.ascontiguousarray(np.diag(gains), dtype=np.float32),
+        np.ascontiguousarray(out, dtype=np.float32),
+    )
 
 
 def wb_only_cam_xyz(cam_xyz: Optional[Sequence[Sequence[float]]]) -> Optional[list]:
@@ -97,6 +129,26 @@ def wb_only_cam_xyz(cam_xyz: Optional[Sequence[Sequence[float]]]) -> Optional[li
     return _XYZ_TO_WORKING.tolist()
 
 
+class SourcePrimaries(tuple):
+    """The `cam_xyz` rows of a Positive source decoded in its own primaries. The type marks it, so
+    it never reads as a camera's; a copy that rebuilds it as a list loses the mark."""
+
+
+def source_cam_xyz(to_working: Optional[np.ndarray]) -> Optional[SourcePrimaries]:
+    """The `cam_xyz` of a Positive source decoded in its own primaries: the one that
+    `camera_to_working_matrix` turns into *to_working*, the profile's source-to-working 3x3. The
+    engines apply it like a camera's, so the density stage can act on the source channels first."""
+    if to_working is None:
+        return None
+    rows = np.linalg.inv(np.asarray(to_working, dtype=np.float64)) @ _XYZ_TO_WORKING
+    return SourcePrimaries(tuple(float(v) for v in row) for row in rows)
+
+
+def is_source_profile(cam_xyz: Optional[Sequence[Sequence[float]]]) -> bool:
+    """True when *cam_xyz* came from a source profile (`source_cam_xyz`), not from a camera."""
+    return isinstance(cam_xyz, SourcePrimaries)
+
+
 def apply_camera_matrix(img: np.ndarray, matrix: Optional[np.ndarray]) -> np.ndarray:
     """
     Camera primaries -> working space. A None matrix passes the buffer through.
@@ -106,8 +158,7 @@ def apply_camera_matrix(img: np.ndarray, matrix: Optional[np.ndarray]) -> np.nda
     """
     if matrix is None:
         return img
-    flat = img.reshape(-1, 3).astype(np.float32, copy=False)
-    return (flat @ np.asarray(matrix, dtype=np.float32).T).reshape(img.shape)
+    return negpy_core.matmul_3x3(np.ascontiguousarray(img, dtype=np.float32), np.asarray(matrix, dtype=np.float32))
 
 
 # Percentile of the whole frame taken as the light, and where it lands in the working
@@ -126,12 +177,10 @@ def lightbox_level(img: np.ndarray, matrix: Optional[np.ndarray]) -> Optional[fl
     olive. ``img`` is the whole frame before ``matrix`` and before any crop, so framing does
     not move the reference. None when there is no signal.
     """
-    flat = img.reshape(-1, 3)
+    flat = np.ascontiguousarray(img, dtype=np.float32).reshape(-1, 1, 3)
     step = max(1, flat.shape[0] // 200_000)
-    sample = flat[::step].astype(np.float64)
-    if matrix is not None:
-        sample = sample @ np.asarray(matrix, dtype=np.float64).T
-    white = float(np.percentile(sample, _LIGHTBOX_PCT))
+    m = None if matrix is None else np.asarray(matrix, dtype=np.float64).reshape(3, 3).tolist()
+    white = negpy_core.lightbox_white(flat, step, m, _LIGHTBOX_PCT)
     if not np.isfinite(white) or white <= 1e-6:
         return None
     return _LIGHTBOX_TARGET / white

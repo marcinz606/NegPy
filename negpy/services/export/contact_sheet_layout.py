@@ -1,43 +1,22 @@
 """Darkroom contact sheet geometry. Lengths in millimeters; "along" means along the horizontal strip."""
 
+from negpy.kernel.system.i18n import tr
 import math
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Any, Mapping, Optional, Sequence
 
+from negpy.services.film_edge.geometry import FilmGeometry
+
 MM_PER_INCH = 25.4
-
-# 135 (ISO 1007, Kodak KS perforation).
-FILM_135_WIDTH = 35.0
-FRAME_135_PITCH = 38.0
-HALF_FRAME_PITCH = 19.0
-PERF_ALONG = 1.98
-PERF_ACROSS = 2.80
-PERF_RADIUS = 0.5
-PERF_FROM_EDGE = 2.0
-PERF_PITCH = 4.75
-# Half a pitch puts every cut, at a frame-gap center, between two holes.
-PERF_PHASE = PERF_PITCH / 2
-EDGE_BAND_135 = 2.0
-
-# 120 (ISO 732). FRAME_GAP_120 is typical; the camera sets the real gap.
-FILM_120_WIDTH = 61.0
-FRAME_120_ACROSS = 56.0
-FRAME_GAP_120 = 4.0
-FRAME_SIZES_120: dict[str, float] = {
-    "6×4.5": 41.5,
-    "6×6": 56.0,
-    "6×7": 70.0,
-    "6×8": 77.0,
-    "6×9": 84.0,
-    "6×12": 112.0,
-    "6×17": 168.0,
-}
-DEFAULT_FRAME_120 = "6×6"
 
 SHEET_MARGIN = 5.0
 STRIP_GAP = 3.0
 LABEL_BAND = 8.0
+# Film Edges off: each row of upright frames sits on a black band, as on the Light Table.
+ROW_BORDER = 0.8
+ROW_GAP = 0.5
+# A row grows to fill the paper's width only this far; past it, the row stays short.
+MAX_STRETCH = 1.5
 PAPER_MIN = 50.0
 PAPER_MAX = 610.0
 
@@ -45,60 +24,6 @@ DPI_CHOICES: tuple[int, ...] = (150, 300, 600)
 DEFAULT_DPI = 300
 # Pillow's decompression-bomb warning limit.
 MAX_SHEET_PIXELS = 89_000_000
-
-
-class SheetFormat(StrEnum):
-    FULL_FRAME = "35mm"
-    HALF_FRAME = "35mm Half Frame"
-    MEDIUM = "120"
-
-
-@dataclass(frozen=True)
-class FilmGeometry:
-    format: SheetFormat
-    width: float
-    frame_along: float
-    frame_across: float
-    pitch: float
-    frame_size: str = ""
-
-    @property
-    def perforated(self) -> bool:
-        return self.format != SheetFormat.MEDIUM
-
-    @property
-    def edge_band(self) -> float:
-        """Rebate between a film edge and the perforations (135) or the image (120)."""
-        if self.perforated:
-            return EDGE_BAND_135
-        return (self.width - self.frame_across) / 2
-
-    @property
-    def image_top(self) -> float:
-        return (self.width - self.frame_across) / 2
-
-    @property
-    def window_aspect(self) -> float:
-        return self.frame_along / self.frame_across
-
-    def frame_center(self, index: int) -> float:
-        return self.pitch * (index + 0.5)
-
-
-def film_geometry(fmt: SheetFormat, frame_size: str = DEFAULT_FRAME_120) -> FilmGeometry:
-    if fmt == SheetFormat.HALF_FRAME:
-        return FilmGeometry(fmt, FILM_135_WIDTH, 18.0, 24.0, HALF_FRAME_PITCH)
-    if fmt == SheetFormat.MEDIUM:
-        size = frame_size if frame_size in FRAME_SIZES_120 else DEFAULT_FRAME_120
-        along = FRAME_SIZES_120[size]
-        return FilmGeometry(fmt, FILM_120_WIDTH, along, FRAME_120_ACROSS, along + FRAME_GAP_120, size)
-    return FilmGeometry(SheetFormat.FULL_FRAME, FILM_135_WIDTH, 36.0, 24.0, FRAME_135_PITCH)
-
-
-def perforation_centers(x0: float, x1: float) -> list[float]:
-    first = math.ceil((x0 - PERF_PHASE) / PERF_PITCH)
-    last = math.floor((x1 - PERF_PHASE) / PERF_PITCH)
-    return [PERF_PHASE + j * PERF_PITCH for j in range(first, last + 1)]
 
 
 @dataclass(frozen=True)
@@ -184,9 +109,38 @@ class StripPlacement:
 
 
 @dataclass(frozen=True)
+class FramePlacement:
+    """One upright frame in a row; `slot` indexes the plan's frames."""
+
+    slot: int
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+@dataclass(frozen=True)
+class RowPlacement:
+    """(x, y, width, height) is the row's black band, frames included."""
+
+    x: float
+    y: float
+    width: float
+    height: float
+    frames: tuple[FramePlacement, ...]
+
+
+@dataclass(frozen=True)
 class SheetPage:
     strips: tuple[StripPlacement, ...]
     block: tuple[float, float, float, float]
+    rows: tuple[RowPlacement, ...] = ()
+
+    def slots(self) -> list[int]:
+        """The frame slots this page prints, in order."""
+        if self.rows:
+            return [frame.slot for row in self.rows for frame in row.frames]
+        return [i for strip in self.strips for i in range(strip.first, strip.first + strip.count)]
 
 
 @dataclass(frozen=True)
@@ -237,10 +191,10 @@ def plan_sheets(
 ) -> SheetPlan:
     per_strip, strips = plan_capacity(width, height, geometry, label)
     if per_strip == 0 or strips == 0:
-        reason = "The paper is too narrow for one frame." if per_strip == 0 else "The paper is too short for one strip."
+        reason = tr("The paper is too narrow for one frame.") if per_strip == 0 else tr("The paper is too short for one strip.")
         return SheetPlan(width, height, geometry, frame_count, per_strip, strips, (), label, reason)
     if frame_count <= 0:
-        return SheetPlan(width, height, geometry, frame_count, per_strip, strips, (), label, "No frames to print.")
+        return SheetPlan(width, height, geometry, frame_count, per_strip, strips, (), label, tr("No frames to print."))
 
     band = LABEL_BAND if label else 0.0
     cut = cut_strips(frame_count, per_strip, breaks)
@@ -259,8 +213,101 @@ def plan_sheets(
     return SheetPlan(width, height, geometry, frame_count, per_strip, strips, tuple(pages), label)
 
 
-def better_orientation(width: float, height: float, geometry: FilmGeometry, frame_count: int, label: bool = True) -> tuple[float, float]:
+def _cut_rows(
+    aspects: Sequence[float], row_height: float, inner: float, max_height: float, breaks: Sequence[int]
+) -> list[tuple[list[int], float]]:
+    """(slots, height) per row. A row fills `inner` mm unless that stretches it past MAX_STRETCH; the last
+    row and a row a break ends stay short. A frame in `breaks` starts a new row."""
+    stops = {b for b in breaks if 0 < b < len(aspects)}
+    rows: list[tuple[list[int], float]] = []
+    slots: list[int] = []
+    natural = 0.0
+
+    def close(fill: bool) -> None:
+        scale = (inner - ROW_GAP * (len(slots) - 1)) / natural
+        if not fill or scale > MAX_STRETCH:
+            scale = min(1.0, scale)
+        rows.append((slots, row_height * min(scale, max_height / row_height)))
+
+    for slot, aspect in enumerate(aspects):
+        width = row_height * aspect
+        if slots and (slot in stops or natural + width + ROW_GAP * len(slots) > inner):
+            close(fill=slot not in stops)
+            slots, natural = [], 0.0
+        slots.append(slot)
+        natural += width
+    if slots:
+        close(fill=False)
+    return rows
+
+
+def plan_rows(
+    width: float,
+    height: float,
+    geometry: FilmGeometry,
+    aspects: Sequence[float],
+    label: bool = True,
+    breaks: Sequence[int] = (),
+) -> SheetPlan:
+    """Film Edges off: each frame upright at its own aspect (width over height), in rows as tall as the
+    film's frame. Rows run left to right and pages fill top to bottom."""
+    band = LABEL_BAND if label else 0.0
+    inner = width - 2 * SHEET_MARGIN - 2 * ROW_BORDER
+    room = height - 2 * SHEET_MARGIN - band - 2 * ROW_BORDER
+    row_height = geometry.frame_across
+    if inner <= 0 or room < row_height:
+        reason = tr("The paper is too narrow for one frame.") if inner <= 0 else tr("The paper is too short for one row.")
+        return SheetPlan(width, height, geometry, len(aspects), 0, 0, (), label, reason)
+    if not aspects:
+        return SheetPlan(width, height, geometry, 0, 0, 0, (), label, tr("No frames to print."))
+
+    paged: list[list[tuple[list[int], float]]] = [[]]
+    used = 0.0
+    for slots, h in _cut_rows(aspects, row_height, inner, room, breaks):
+        need = h + 2 * ROW_BORDER + (STRIP_GAP if paged[-1] else 0.0)
+        if paged[-1] and used + need > room + 2 * ROW_BORDER:
+            paged.append([])
+            need = h + 2 * ROW_BORDER
+            used = 0.0
+        paged[-1].append((slots, h))
+        used += need
+
+    pages: list[SheetPage] = []
+    for rows in paged:
+        widths = [sum(h * aspects[i] for i in slots) + ROW_GAP * (len(slots) - 1) + 2 * ROW_BORDER for slots, h in rows]
+        block_w = max(widths)
+        block_h = sum(h + 2 * ROW_BORDER for _slots, h in rows) + STRIP_GAP * (len(rows) - 1)
+        left = (width - block_w) / 2
+        y = max((height - block_h) / 2, SHEET_MARGIN + band)
+        placed = []
+        for (slots, h), row_w in zip(rows, widths):
+            x = left + ROW_BORDER
+            frames = []
+            for slot in slots:
+                frames.append(FramePlacement(slot, x, y + ROW_BORDER, h * aspects[slot], h))
+                x += h * aspects[slot] + ROW_GAP
+            placed.append(RowPlacement(left, y, row_w, h + 2 * ROW_BORDER, tuple(frames)))
+            y += h + 2 * ROW_BORDER + STRIP_GAP
+        pages.append(SheetPage((), (left, placed[0].y, block_w, block_h), tuple(placed)))
+    per_row = max(len(row.frames) for page in pages for row in page.rows)
+    rows_per_page = max(len(page.rows) for page in pages)
+    return SheetPlan(width, height, geometry, len(aspects), per_row, rows_per_page, tuple(pages), label)
+
+
+def better_orientation(
+    width: float,
+    height: float,
+    geometry: FilmGeometry,
+    frame_count: int,
+    label: bool = True,
+    aspects: Optional[Sequence[float]] = None,
+) -> tuple[float, float]:
+    """The paper turned the way that needs fewer sheets; `aspects` plans rows (Film Edges off)."""
+
     def sheets(w: float, h: float) -> float:
+        if aspects is not None:
+            plan = plan_rows(w, h, geometry, aspects, label)
+            return len(plan.pages) if plan.pages else math.inf
         per_strip, strips = plan_capacity(w, h, geometry, label)
         capacity = per_strip * strips
         return math.inf if capacity == 0 else math.ceil(max(frame_count, 1) / capacity)
@@ -282,6 +329,9 @@ def frame_turns(upright_aspect: Optional[float], geometry: FilmGeometry, rotatio
     return 3
 
 
+SHEET_ORDERS = ("name", "date", "scene", "frame")
+
+
 @dataclass(frozen=True)
 class ContactSheetSettings:
     """The film format is not stored: it is read from the frames each time."""
@@ -291,7 +341,9 @@ class ContactSheetSettings:
     dpi: int = DEFAULT_DPI
     roll_label: bool = True
     edge_print: bool = True
-    by_scene: bool = False
+    order: str = "name"  # one of SHEET_ORDERS
+    white_paper: bool = False
+    film_edges: bool = True  # off prints the frames upright in rows, as the Light Table shows them
 
     @classmethod
     def from_dict(cls, data: Optional[Mapping[str, Any]]) -> "ContactSheetSettings":
@@ -316,7 +368,9 @@ class ContactSheetSettings:
             dpi=dpi if dpi in DPI_CHOICES and not isinstance(dpi, bool) else default.dpi,
             roll_label=flag("roll_label", default.roll_label),
             edge_print=flag("edge_print", default.edge_print),
-            by_scene=flag("by_scene", default.by_scene),
+            order=data.get("order") if data.get("order") in SHEET_ORDERS else default.order,
+            white_paper=flag("white_paper", default.white_paper),
+            film_edges=flag("film_edges", default.film_edges),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -326,5 +380,7 @@ class ContactSheetSettings:
             "dpi": self.dpi,
             "roll_label": self.roll_label,
             "edge_print": self.edge_print,
-            "by_scene": self.by_scene,
+            "order": self.order,
+            "white_paper": self.white_paper,
+            "film_edges": self.film_edges,
         }

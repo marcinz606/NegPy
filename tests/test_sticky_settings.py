@@ -16,6 +16,8 @@ from negpy.desktop.sticky import (
     STICKY_CONFIG_KEY,
     STICKY_ROWS_KEY,
     load_sticky_rows,
+    migrate_auto_crop_sticky_row,
+    migrate_carried_chroma_zero,
     migrate_legacy,
     migrate_legacy_export_destination,
     save_sticky_rows,
@@ -129,6 +131,42 @@ class TestLegacyMigration(unittest.TestCase):
         self.assertNotIn("export_path", repo.store[STICKY_CONFIG_KEY])
 
 
+class TestAutoCropStickyRowMigration(unittest.TestCase):
+    def test_adds_auto_crop_to_a_saved_choice_once(self):
+        repo = _repo({STICKY_ROWS_KEY: ["geometry.autocrop_mode"]})
+        migrate_auto_crop_sticky_row(repo)
+        self.assertEqual(set(repo.store[STICKY_ROWS_KEY]), {"geometry.autocrop_mode", "geometry.crop_from_auto"})
+
+        save_sticky_rows(repo, ["geometry.autocrop_mode"])
+        migrate_auto_crop_sticky_row(repo)
+        self.assertEqual(repo.store[STICKY_ROWS_KEY], ["geometry.autocrop_mode"])
+
+    def test_a_user_who_never_chose_gets_it_from_the_defaults(self):
+        repo = _repo()
+        migrate_auto_crop_sticky_row(repo)
+        self.assertNotIn(STICKY_ROWS_KEY, repo.store)
+        self.assertIn("geometry.crop_from_auto", {r.id for r in load_sticky_rows(repo)})
+
+
+class TestCarriedChromaZeroMigration(unittest.TestCase):
+    def test_sets_a_carried_chroma_of_zero_back_to_one_once(self):
+        repo = _repo({STICKY_CONFIG_KEY: {"saturation": 0.0, "process_mode": "C41"}})
+        migrate_carried_chroma_zero(repo)
+        self.assertEqual(repo.store[STICKY_CONFIG_KEY], {"saturation": 1.0, "process_mode": "C41"})
+
+        repo.store[STICKY_CONFIG_KEY] = {"saturation": 0.0}
+        migrate_carried_chroma_zero(repo)
+        self.assertEqual(repo.store[STICKY_CONFIG_KEY], {"saturation": 0.0})
+
+    def test_leaves_any_other_chroma_and_a_fresh_install_alone(self):
+        repo = _repo({STICKY_CONFIG_KEY: {"saturation": 0.4}})
+        migrate_carried_chroma_zero(repo)
+        self.assertEqual(repo.store[STICKY_CONFIG_KEY], {"saturation": 0.4})
+        fresh = _repo()
+        migrate_carried_chroma_zero(fresh)
+        self.assertNotIn(STICKY_CONFIG_KEY, fresh.store)
+
+
 class TestExportDestinationMigration(unittest.TestCase):
     def _legacy_path(self):
         return os.path.join(paths.get_default_user_dir(), "export")
@@ -175,12 +213,33 @@ class TestExportDestinationMigration(unittest.TestCase):
 
 
 class TestAlwaysSticky(unittest.TestCase):
-    def test_scan_prefs_are_not_catalog_rows(self):
-        """They must stay out, or preset "Replace look" would reset the decode mode."""
-        catalog_fields = {f for r in all_rows() for f in r.fields}
+    def test_scan_prefs_stay_out_of_the_replace_look_set(self):
+        """Preset "Replace Look" must not reset the decode mode, or it forces a re-decode."""
+        from negpy.desktop.view.sidebar.presets import _LOOK_ROWS
+
+        look_fields = {f for r in _LOOK_ROWS for f in r.fields}
         for _key, field in ALWAYS_STICKY_PROCESS:
-            self.assertNotIn(field, catalog_fields)
+            self.assertNotIn(field, look_fields)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_load_sticky_config_parses_a_stored_snapshot_once():
+    """Every frame hydration reads the sticky snapshot; a roll hydrates hundreds of frames."""
+    from unittest.mock import MagicMock, patch
+
+    from negpy.desktop import sticky
+    from negpy.domain.models import WorkspaceConfig
+
+    repo = MagicMock()
+    repo.get_global_setting.side_effect = lambda key, default=None: {"process_mode": "C41", "density": 1.0}
+    with patch.object(WorkspaceConfig, "from_flat_dict", wraps=WorkspaceConfig.from_flat_dict) as parse:
+        first = sticky.load_sticky_config(repo)
+        assert sticky.load_sticky_config(repo) is first
+        assert parse.call_count == 1
+
+        repo.get_global_setting.side_effect = lambda key, default=None: {"process_mode": "C41", "density": 1.2}
+        assert sticky.load_sticky_config(repo).exposure.density == 1.2
+        assert parse.call_count == 2

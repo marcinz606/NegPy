@@ -34,13 +34,18 @@ class TestCanvasBufferRouting(unittest.TestCase):
         from unittest.mock import MagicMock
 
         return SimpleNamespace(
-            state=SimpleNamespace(gpu_enabled=gpu_enabled, gpu_viewport_failed=""),
+            state=SimpleNamespace(gpu_enabled=gpu_enabled, gpu_viewport_failed="", current_file_hash="photo", compare_split=0.5),
             gpu_widget=MagicMock(),
             overlay=MagicMock(),
             _raise_floating_widgets=MagicMock(),
+            _sync_navigator=MagicMock(),
+            _drop_preserved_edit=MagicMock(),
+            _reset_compare_surface=MagicMock(),
+            _sync_gpu_compare=MagicMock(),
             zoom_changed=MagicMock(),
             zoom_level=1.0,
             _last_buffer=None,
+            _bitmap_photo=None,
         )
 
     def test_gpu_path_does_not_read_back(self):
@@ -96,55 +101,104 @@ class TestDropEvent(unittest.TestCase):
 
         MainWindow.dropEvent(stub, event)
 
-        stub.controller.request_asset_discovery.assert_called_once_with(["/tmp/scan.dng"], auto_open=True)
+        stub.controller.request_asset_discovery.assert_called_once_with(["/tmp/scan.dng"], auto_open=True, user_add=True)
 
 
-class TestBatchStartedPopupSuppression(unittest.TestCase):
-    """The popup is suppressed by sequence identity (did THIS batch come from the
+class TestBatchReportsInTheStrip(unittest.TestCase):
+    """Hot Folder batches are quiet by sequence identity (did THIS batch come from the
     hot-folder poll), never by whether the Hot Folder toggle happens to be checked."""
 
-    def _stub(self, hot_folder_sequence_active: bool, hot_folder_checked: bool = True):
+    def _stub(self, hot_folder_sequence_active: bool):
         from types import SimpleNamespace
         from unittest.mock import MagicMock
 
+        from negpy.desktop.view.main_window import MainWindow
+
         controller = MagicMock()
         controller.hot_folder_sequence_active = hot_folder_sequence_active
-        return SimpleNamespace(
-            controller=controller,
-            progress_dialog=MagicMock(),
-            session_panel=SimpleNamespace(
-                file_browser=SimpleNamespace(hot_folder_btn=SimpleNamespace(isChecked=lambda: hot_folder_checked))
-            ),
-        )
+        stub = SimpleNamespace(controller=controller, canvas=SimpleNamespace(hud=MagicMock()), _batch_message="")
+        stub._show_batch_message = lambda text: MainWindow._show_batch_message(stub, text)
+        return stub
 
-    def test_manual_import_shows_popup_even_when_hot_folder_checked(self):
+    def test_manual_import_posts_its_title_even_when_hot_folder_checked(self):
         from negpy.desktop.view.main_window import MainWindow
 
-        stub = self._stub(hot_folder_sequence_active=False, hot_folder_checked=True)
-
+        stub = self._stub(hot_folder_sequence_active=False)
         MainWindow._on_batch_started(stub, "Hashing files", False)
+        stub.canvas.hud.showMessage.assert_called_once_with("Hashing files…", -1)
+        stub.canvas.hud.set_abortable.assert_called_once_with(False)
 
-        stub.progress_dialog.start.assert_called_once_with("Hashing files", False)
-
-    def test_hot_folder_sequence_silent_for_discovery_and_thumbnails(self):
+    def test_hot_folder_sequence_keeps_the_bar_but_posts_no_message(self):
         from negpy.desktop.view.main_window import MainWindow
 
-        stub = self._stub(hot_folder_sequence_active=True, hot_folder_checked=True)
-
+        stub = self._stub(hot_folder_sequence_active=True)
         MainWindow._on_batch_started(stub, "Hashing files", False)
-        MainWindow._on_batch_started(stub, "Generating thumbnails", False)
+        MainWindow._on_batch_progress(stub, 1, 3, "a.tif")
+        stub.canvas.hud.showMessage.assert_not_called()
+        stub.canvas.hud.set_progress.assert_called_once_with(1, 3)
 
-        stub.progress_dialog.start.assert_not_called()
-
-    def test_abortable_batch_always_shows_even_mid_hot_folder_sequence(self):
+    def test_abortable_batch_reports_each_item_and_offers_abort(self):
         from negpy.desktop.view.main_window import MainWindow
 
-        stub = self._stub(hot_folder_sequence_active=True, hot_folder_checked=True)
-
+        stub = self._stub(hot_folder_sequence_active=True)
         MainWindow._on_batch_started(stub, "Exporting", True)
+        MainWindow._on_batch_progress(stub, 2, 10, "frame_02.tif")
+        stub.canvas.hud.set_abortable.assert_called_once_with(True)
+        stub.canvas.hud.showMessage.assert_called_with("Exporting: frame_02.tif (2/10)", -1)
 
-        stub.progress_dialog.start.assert_called_once_with("Exporting", True)
+    def test_finishing_clears_only_the_batch_message(self):
+        from negpy.desktop.view.main_window import MainWindow
+
+        stub = self._stub(hot_folder_sequence_active=False)
+        MainWindow._on_batch_started(stub, "Exporting", True)
+        MainWindow._on_batch_progress(stub, 10, 10, "frame_10.tif")
+        MainWindow._on_batch_finished(stub)
+        stub.canvas.hud.clear_message.assert_called_once_with("Exporting: frame_10.tif (10/10)")
+        stub.canvas.hud.hide_progress.assert_called_once()
+        stub.canvas.hud.set_abortable.assert_called_with(False)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestScanSetupPicksScanSource(unittest.TestCase):
+    """Picking Camera or Film Scanner on the Scanning Setup card switches the Scan tab to match."""
+
+    def _card(self):
+        from unittest.mock import MagicMock
+
+        from negpy.desktop.session import AppState
+        from negpy.desktop.view.sidebar.scan_setup import ScanSetupSidebar
+
+        controller = MagicMock()
+        controller.state = AppState()
+        controller.session.repo.get_global_setting.return_value = None
+        card = ScanSetupSidebar(controller)
+        card.sync_ui()
+        picks: list = []
+        card.capture_picked.connect(picks.append)
+        return card, picks
+
+    def _follow(self, capture: str):
+        from unittest.mock import MagicMock
+
+        from negpy.desktop.view.sidebar.right_panel import RightPanel
+
+        stub = MagicMock()
+        RightPanel._follow_scan_setup(stub, capture)
+        return stub
+
+    def test_a_camera_pick_selects_camera(self):
+        self._follow("camera").show_scan_source.assert_called_once_with("camera")
+
+    def test_a_scanner_pick_selects_film_scanner(self):
+        card, picks = self._card()
+        card.capture_btn.setCurrentIndex(card.capture_btn.findData("scanner"))
+        self.assertEqual(picks, ["scanner"])
+        self._follow("scanner").show_scan_source.assert_called_once_with("film")
+
+    def test_a_light_change_leaves_the_scan_tab_alone(self):
+        card, picks = self._card()
+        card.light_btn.setCurrentIndex(card.light_btn.findData("narrowband"))
+        self.assertEqual(picks, [])

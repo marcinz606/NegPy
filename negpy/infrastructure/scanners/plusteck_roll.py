@@ -12,9 +12,10 @@ would go through its POST .../split endpoint with an explicit left_end/right_sta
 
 from __future__ import annotations
 
+from negpy.kernel.system.i18n import tr
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from negpy.infrastructure.scanners.base import ScannerDevice
@@ -54,7 +55,9 @@ class PlusteckRollSession:
         # no cheaper "just this slot" path to offer.
         self.supports_single_slot_preview = False
 
-    def preview(self, slots: Iterable[int], *, cancel: threading.Event) -> Iterator[RollPreview]:
+    def preview(
+        self, slots: Iterable[int], *, cancel: threading.Event, progress: Callable[..., None] | None = None
+    ) -> Iterator[RollPreview]:
         self._require_open()
         if cancel.is_set():
             return
@@ -100,7 +103,7 @@ class PlusteckRollSession:
 
     def _require_open(self) -> None:
         if self._closed:
-            raise RuntimeError(f"Roll session for {self._device.id} is closed")
+            raise RuntimeError(tr("Roll session for {value} is closed", value=self._device.id))
 
     def _ensure_previewed(self, cancel: threading.Event) -> None:
         if self._frames is not None:

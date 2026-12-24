@@ -37,6 +37,18 @@ def test_merge_bindings_applies_known_overrides_only():
     assert "unknown" not in bindings
 
 
+def test_a_users_key_wins_over_a_new_default_on_the_same_key():
+    bindings = merge_bindings({"density_up": "+"})
+
+    assert bindings["density_up"] == "+"
+    assert bindings["light_table_zoom_in"] == ""
+    assert bindings["light_table_zoom_out"] == "-"
+
+
+def test_a_renamed_action_keeps_its_saved_key():
+    assert merge_bindings({"toggle_left_panel": "Ctrl+Alt+F"})["toggle_film_strip"] == "Ctrl+Alt+F"
+
+
 def test_save_bindings_only_persists_overrides():
     repo = _Repo()
     bindings = default_bindings()
@@ -137,7 +149,7 @@ def test_category_editor_rows_merge_slider_pairs():
     rows = category_editor_rows(exposure_items)
     labels = [row.group.label if isinstance(row, EditorRowSlider) else row.entry.description for row in rows]
 
-    assert "Density ↑/↓" in labels
+    assert "Print Density ↑/↓" in labels
     assert "Density up" not in labels
     assert "Density down" not in labels
     assert "Magenta ↑/↓" in labels
@@ -163,6 +175,18 @@ def test_display_key_uses_the_platform_notation():
     assert display_key("") == ""
 
 
+def test_redo_uses_ctrl_shift_z_on_macos_and_ctrl_y_elsewhere():
+    entry = REGISTRY["redo"]
+    assert entry.platform_keys == ("Ctrl+Y", "Ctrl+Shift+Z")
+    expected_default = "Ctrl+Shift+Z" if sys.platform == "darwin" else "Ctrl+Y"
+    assert entry.default_key == expected_default
+    assert default_bindings()["redo"] == expected_default
+    for mac in (False, True):
+        platform_keys = {action_id: e.platform_keys[mac] if e.platform_keys else e.default_key for action_id, e in REGISTRY.items()}
+        keys = [(clash_scope(action_id, key), key) for action_id, key in platform_keys.items() if key]
+        assert len(keys) == len(set(keys))
+
+
 def test_display_key_keeps_an_unparsable_binding():
     assert display_key("not a key") == "not a key"
 
@@ -185,3 +209,18 @@ def test_a_command_chord_clashes_across_windows():
     assert clash_scope("live_view_scan", "Ctrl+E") == "main"
     assert clash_scope("live_view_scan", "Meta+E") == "main"
     assert clash_scope("export", "Ctrl+E") == "main"
+
+
+def test_every_default_key_parses(qapp):
+    """A key string Qt cannot parse binds nothing, and the tooltip shows the raw text."""
+    from PyQt6.QtGui import QKeySequence
+
+    from negpy.desktop.view.shortcut_registry import REGISTRY
+
+    bad = [
+        (action, key)
+        for action, entry in REGISTRY.items()
+        for key in ({entry.default_key, *(entry.platform_keys or ())} - {""})
+        if not QKeySequence(key).toString(QKeySequence.SequenceFormat.PortableText)
+    ]
+    assert bad == []

@@ -1,6 +1,7 @@
 import os
 from collections.abc import Callable
 import imageio.v3 as iio
+import negpy_core
 import numpy as np
 import tifffile
 from PIL import Image
@@ -17,6 +18,8 @@ from negpy.infrastructure.loaders.helpers import (
     identify_color_space_from_icc,
     read_orientation,
 )
+from negpy.features.process.capture_color import source_cam_xyz
+from negpy.infrastructure.loaders.source_encoding import PROFILE, decode_positive, resolve_decode
 from negpy.infrastructure.loaders.ir_planes import find_ir_plane, normalize_ir_to_float32
 from negpy.kernel.system.logging import get_logger
 
@@ -131,36 +134,79 @@ def _extract_ir_from_extrasamples(file_path: str, img: np.ndarray) -> Tuple[np.n
     return np.ascontiguousarray(img[:, :, :3]), None
 
 
+def planar_to_chunky(img: np.ndarray, planarconfig: int) -> np.ndarray:
+    """(samples, H, W) from a PlanarConfiguration=2 TIFF as (H, W, samples)."""
+    if int(planarconfig) == 2 and img.ndim == 3:
+        return np.moveaxis(img, 0, -1)
+    return img
+
+
+def _planarconfig(file_path: str) -> int:
+    try:
+        with tifffile.TiffFile(file_path) as tif:
+            return int(getattr(tif.pages[0], "planarconfig", 1))
+    except Exception:
+        return 1
+
+
+# TIFF PhotometricInterpretation values the samples need decoding from.
+_MINISWHITE, _PALETTE, _SEPARATED = 0, 3, 5
+
+
+def _photometric(file_path: str) -> tuple[int, Optional[np.ndarray]]:
+    """(PhotometricInterpretation, colormap or None) of the first page; RGB when unreadable."""
+    try:
+        with tifffile.TiffFile(file_path) as tif:
+            page = tif.pages[0]
+            return int(page.photometric), page.colormap
+    except Exception:
+        return 2, None
+
+
+def decode_photometric(img: np.ndarray, photometric: int, colormap: Optional[np.ndarray]) -> np.ndarray:
+    """Samples as gray or RGB intensities: a palette expanded, MinIsWhite and CMYK inverted."""
+    top = np.iinfo(img.dtype).max if np.issubdtype(img.dtype, np.integer) else 1.0
+    if photometric == _PALETTE and colormap is not None and img.ndim == 2:
+        return np.ascontiguousarray(np.moveaxis(np.asarray(colormap)[:, img], 0, -1))
+    if photometric == _MINISWHITE:
+        return (top - img).astype(img.dtype)
+    if photometric == _SEPARATED and img.ndim == 3 and img.shape[2] >= 4:
+        cmy, k = img[:, :, :3].astype(np.float64), img[:, :, 3:4].astype(np.float64)
+        return ((top - cmy) * (top - k) / top).astype(img.dtype)
+    return img
+
+
 class TiffLoader(IImageLoader):
     """
     Loader for TIFF scans. Surfaces an IR channel via `metadata["ir"]` when present
     (either as a 4th sample with ExtraSamples=UNSPECIFIED, or via a `_IR.tif` sidecar).
     """
 
-    def load(self, file_path: str, linear_raw: bool = False, positive_source: bool = False) -> Tuple[ContextManager[Any], dict]:
-        img = iio.imread(file_path)
+    def load(
+        self, file_path: str, linear_raw: bool = False, positive_decode: str = "", load_ir: bool = True
+    ) -> Tuple[ContextManager[Any], dict]:
+        """*positive_decode* is the frame's Source Encoding on Positive (path.positive_decode); it
+        replaces the Linear RAW decision for a Positive frame."""
+        img = planar_to_chunky(iio.imread(file_path), _planarconfig(file_path))
+        img = decode_photometric(img, *_photometric(file_path))
         ir: Optional[np.ndarray] = None
         ir_valid_mask: Optional[np.ndarray] = None
 
         if img.ndim == 2:
             img = np.stack([img] * 3, axis=-1)
+        elif img.ndim == 3 and img.shape[2] == 2:
+            # Gray plus one extra sample, read like the fourth sample of an RGB scan.
+            img, ir = _extract_ir_from_extrasamples(file_path, img[:, :, [0, 0, 0, 1]])
         elif img.ndim == 3 and img.shape[2] == 4:
             img, ir = _extract_ir_from_extrasamples(file_path, img)
         elif img.ndim == 3 and img.shape[2] > 4:
             img = img[:, :, :3]
 
-        if ir is None:
+        if ir is None and load_ir:
             ir, ir_valid_mask = _read_sidecar_ir(file_path)
 
-        if ir is None:
+        if ir is None and load_ir:
             ir = _read_ir_from_extra_page(file_path, img.shape[0], img.shape[1])
-
-        if img.dtype == np.uint8:
-            f32 = uint8_to_float32(np.ascontiguousarray(img))
-        elif img.dtype == np.uint16:
-            f32 = uint16_to_float32(np.ascontiguousarray(img))
-        else:
-            f32 = np.clip(img.astype(np.float32), 0, 1)
 
         icc_bytes: bytes | None = None
         try:
@@ -174,19 +220,48 @@ class TiffLoader(IImageLoader):
             icc_bytes = None
 
         color_space = None
+        if positive_decode:
+            ran, decode = resolve_decode(positive_decode, icc_bytes, img.dtype)
+            # The engines take it to the working space, so Same as Source names it only for a profile.
+            color_space = identify_color_space_from_icc(icc_bytes) if ran == PROFILE else None
+            if decode.identity and img.dtype == np.uint16:
+                wrapper = NonStandardFileWrapper(source_u16=np.ascontiguousarray(img))
+            else:
+                linear, to_working = decode_positive(img, decode)
+                wrapper = NonStandardFileWrapper(linear)
+                wrapper.rgb_xyz_matrix = source_cam_xyz(to_working)
+            metadata = {
+                "orientation": read_orientation(file_path),
+                "color_space": color_space,
+                "icc_profile": icc_bytes,
+                "ir": ir,
+                "ir_valid_mask": ir_valid_mask,
+                "source_encoding": ran,
+            }
+            return wrapper, metadata
         if not linear_raw:
             color_space = identify_color_space_from_icc(icc_bytes)
-            if color_space is None and (img.dtype == np.uint8 or positive_source):
+            if color_space is None and img.dtype == np.uint8:
                 # Untagged 8-bit is display-encoded in practice. Untagged 16-bit is scanner-raw
-                # linear, which no ColorSpace names, so it stays None; a positive source has
-                # resolved that ambiguity and takes the 8-bit assumption.
+                # linear, which no ColorSpace names, so it stays None.
                 color_space = ColorSpace.SRGB.value
+        decodes = color_space in (ColorSpace.SRGB.value, ColorSpace.ADOBE_RGB.value)
+        if img.dtype == np.uint16 and not decodes:
+            wrapper = NonStandardFileWrapper(source_u16=np.ascontiguousarray(img))
+        else:
+            if img.dtype == np.uint8:
+                f32 = uint8_to_float32(np.ascontiguousarray(img))
+            elif img.dtype == np.uint16:
+                f32 = uint16_to_float32(np.ascontiguousarray(img))
+            else:
+                f32 = negpy_core.clip01(np.ascontiguousarray(img, dtype=np.float32))
             if color_space == ColorSpace.SRGB.value:
                 f32 = srgb_to_linear(f32)
             elif color_space == ColorSpace.ADOBE_RGB.value:
                 # Adobe RGB's TRC is the working space's own gamma, so its decode is the
                 # inverse of the pipeline OETF encode.
                 f32 = working_oetf_decode(f32)
+            wrapper = NonStandardFileWrapper(f32)
         metadata = {
             "orientation": read_orientation(file_path),
             "color_space": color_space,
@@ -194,7 +269,7 @@ class TiffLoader(IImageLoader):
             "ir": ir,
             "ir_valid_mask": ir_valid_mask,
         }
-        return NonStandardFileWrapper(f32), metadata
+        return wrapper, metadata
 
     def load_bounded_preview(
         self,

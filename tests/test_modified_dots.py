@@ -9,6 +9,8 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 
 def _panel():
     controller = MagicMock()
+    controller.refuse_crop_edit.return_value = False
+    controller.crop_edits_blocked.return_value = False
     controller.state = AppState()
     controller.state.config = DEFAULT_WORKSPACE_CONFIG
     return controller, ControlsPanel(controller)
@@ -96,10 +98,9 @@ def test_crop_reset_restores_its_own_card(qapp):
     controller.state.config = replace(cfg, geometry=replace(cfg.geometry, autocrop_offset=9, distortion_k1=0.05, fine_rotation=1.5))
 
     panel.autocrop_section.reset_requested.emit()
-    card, changes = controller.set_roll_default.call_args[0][0], controller.set_roll_default.call_args[1]
-    assert card == "autocrop"
-    assert changes["autocrop_offset"] == cfg.geometry.autocrop_offset
-    assert "distortion_k1" not in changes
+    settings = controller.reset_crop.call_args.kwargs
+    assert settings["autocrop_offset"] == cfg.geometry.autocrop_offset
+    assert all(field.startswith("autocrop_") for field in settings)
 
 
 def test_geometry_reset_leaves_the_roll_scoped_cards_alone(qapp):
@@ -176,3 +177,90 @@ def test_roll_analysis_counts_the_averages_and_the_picked_roll_not_metering(qapp
     panel.baseline_section.reset_requested.emit()
     applied = controller.apply_config.call_args[0][0]
     assert applied.process.use_luma_average == cfg.process.use_luma_average
+
+
+def test_a_crop_lights_the_crop_card_alone(qapp):
+    controller, panel = _panel()
+    cfg = controller.state.config
+
+    controller.state.config = replace(cfg, geometry=replace(cfg.geometry, crop_from_auto=True))
+    panel._sync_modified_dots()
+    assert (panel.autocrop_section.modified_count, panel.geometry_section.modified_count) == (1, 0)
+
+    controller.state.config = replace(
+        cfg, geometry=replace(cfg.geometry, crop_from_auto=True, crop_rect=(0.1, 0.1, 0.9, 0.9), crop_detect_key="k")
+    )
+    panel._sync_modified_dots()
+    assert (panel.autocrop_section.modified_count, panel.geometry_section.modified_count) == (1, 0)
+
+    controller.state.config = replace(cfg, geometry=replace(cfg.geometry, crop_rect=(0.1, 0.1, 0.9, 0.9)))
+    panel._sync_modified_dots()
+    assert (panel.autocrop_section.modified_count, panel.geometry_section.modified_count) == (1, 0)
+
+
+def test_a_color_stock_and_chroma_on_a_bw_frame_are_no_edit(qapp):
+    """A sticky color stock and Chroma from a color roll stay stored on a B&W frame, which
+    hides both and renders neither."""
+    controller, panel = _panel()
+    cfg = controller.state.config
+    color = replace(cfg, exposure=replace(cfg.exposure, paper_profile="frontier"), lab=replace(cfg.lab, saturation=1.3))
+    controller.state.config = color
+    panel._sync_modified_dots()
+    assert panel.paper_section.modified_count == 1
+    assert panel.lab_section.modified_count == 1
+
+    controller.state.config = replace(color, process=replace(color.process, process_mode=ProcessMode.BW))
+    panel._sync_modified_dots()
+    assert panel.paper_section.modified_count == 0
+    assert panel.lab_section.modified_count == 0
+
+    bw_paper = replace(controller.state.config, exposure=replace(color.exposure, paper_profile="ilford_mg_rc"))
+    controller.state.config = bw_paper
+    panel._sync_modified_dots()
+    assert panel.paper_section.modified_count == 1
+
+
+def _retouch_count(controller, panel, has_ir=False, **retouch) -> int:
+    cfg = DEFAULT_WORKSPACE_CONFIG
+    controller.state.config = replace(cfg, retouch=replace(cfg.retouch, **retouch))
+    controller.state.has_ir = has_ir
+    panel._sync_modified_dots()
+    return panel.retouch_section.modified_count
+
+
+def test_every_retouch_repair_counts(qapp):
+    controller, panel = _panel()
+    stroke = ([[0.5, 0.5]], 6.0, 0.01, 0.0, 1.0, 0.5, True)
+    assert _retouch_count(controller, panel) == 0
+    assert _retouch_count(controller, panel, clone_strokes=[stroke, stroke]) == 2
+    assert _retouch_count(controller, panel, scratch_lines=[(0.1, 0.1, 0.2, 0.9, 4.0)]) == 1
+    assert _retouch_count(controller, panel, ir_dust_remove=True, has_ir=True) == 1
+
+
+def test_a_retouch_setting_counts_only_while_it_steers_a_repair(qapp):
+    controller, panel = _panel()
+    assert _retouch_count(controller, panel, dust_threshold=0.8) == 0
+    assert _retouch_count(controller, panel, dust_remove=True, dust_threshold=0.8) == 2
+    # IR Removal carried onto a scan with no IR channel does nothing.
+    assert _retouch_count(controller, panel, ir_dust_remove=True, ir_threshold=0.8) == 0
+    assert _retouch_count(controller, panel, ir_dust_remove=True, ir_threshold=0.8, has_ir=True) == 2
+    assert _retouch_count(controller, panel, scratch_threshold=0.7) == 0
+    assert _retouch_count(controller, panel, scratch_lines=[(0.1, 0.1, 0.2, 0.9, 4.0)], scratch_threshold=0.7) == 2
+    # The Clone brush settings only set the next stroke.
+    assert _retouch_count(controller, panel, clone_strength=0.5, clone_feather=0.9) == 0
+
+
+def test_skin_protection_and_radius_count_only_while_their_parent_acts(qapp):
+    controller, panel = _panel()
+    cfg = DEFAULT_WORKSPACE_CONFIG
+
+    def lab_count(**lab) -> int:
+        controller.state.config = replace(cfg, lab=replace(cfg.lab, **lab))
+        panel._sync_modified_dots()
+        return panel.lab_section.modified_count
+
+    assert lab_count(skin_protection=0.9) == 0
+    assert lab_count(skin_protection=0.9, saturation=1.3) == 2
+    # Sharpening 0 is itself an edit (the default sharpens); Radius adds nothing to it.
+    assert lab_count(sharpen_radius=2.0, sharpen=0.0) == 1
+    assert lab_count(sharpen_radius=2.0, sharpen=0.5) == 2

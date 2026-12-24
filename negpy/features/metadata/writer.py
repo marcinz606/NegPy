@@ -13,7 +13,7 @@ import tifffile
 from PIL import Image, PngImagePlugin
 
 from negpy.features.metadata.capture import exif_gps_rationals
-from negpy.features.metadata.exif_read import strip_scan_exif_for_capture, strip_scan_gps
+from negpy.features.metadata.exif_read import XMP_PACKET_TAG, strip_scan_exif_for_capture, strip_scan_gps, xmp_packet_from_exif
 from negpy.features.metadata.gear_models import GearLibrary
 from negpy.features.metadata.models import MetadataConfig
 from negpy.features.metadata.resolution import Resolution
@@ -33,7 +33,7 @@ from negpy.services.assets.gear import GearProfiles
 _log = logging.getLogger(__name__)
 
 _XMP_APP1_HEADER = b"http://ns.adobe.com/xap/1.0/\x00"
-_TIFF_XMP_TAG = 700  # XMLPacket
+_TIFF_XMP_TAG = XMP_PACKET_TAG
 
 _JXL_FTYP = b"jxl \x00\x00\x00\x00jxl "
 _JXL_CODESTREAM_BOXES = frozenset({b"jxlc", b"jxlp"})
@@ -47,25 +47,50 @@ _VP8X_EXIF = 0x08
 _VP8X_XMP = 0x04
 
 
+# EV (exposure bias) is a sum of stops written to ExposureBiasValue as a signed
+# rational; terms join by a sign with no space before the next number (1+2/3ev =
+# 5/3, -1-2/3ev = -5/3), and a sign followed by a space ("1 + 2/3 ev") is skipped.
+_EV_SIGNS = "+−-"  # +, the U+2212 minus, and the ASCII hyphen
+_EV_NUMBER = r"(?:\d+/\d+|\d+(?:\.\d+)?|\.\d+)"  # fraction form leads so a signed fraction (-1/3) reads as one term, not two
+# In a regex character class the hyphen must sit at the end to stay literal.
+_EV_SIGN_CLASS = "[" + _EV_SIGNS + "]"
+# A term is an optional sign then a number; a token is the first term then any
+# further terms, each led by a sign with no space before its number.
+_EV_TERM = rf"{_EV_SIGN_CLASS}?{_EV_NUMBER}"
+_EV_TOKEN = rf"{_EV_TERM}(?:{_EV_SIGN_CLASS}{_EV_NUMBER})*"
+_EV_RE = re.compile(rf"({_EV_TOKEN})\s?ev", re.IGNORECASE)
+_EV_TERM_RE = re.compile(_EV_TERM)
+
+
+def _ev_fraction(token: str) -> Optional[Fraction]:
+    """Sum the signed terms of an EV token as exact fractions (1+2/3 -> 5/3)."""
+    # Fraction reads only the ASCII hyphen, so map the U+2212 minus to an ASCII hyphen.
+    token = token.replace("−", "-")
+    total = Fraction(0)
+    try:
+        for term in _EV_TERM_RE.findall(token):
+            total += Fraction(term)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return total
+
+
 def _parse_exposure_str(text: str) -> dict:
     """
-    Parse a free-form exposure string like '1/125s f/2.8 ISO 400' into
-    piexif-format rational tuples for ExposureTime, FNumber, and ISOSpeedRatings.
-    Returns an empty dict if parsing fails.
+    Parse a free-form exposure string like '1/125s f/2.8 ISO 400 +1/3ev' into
+    piexif-format values for ExposureTime, FNumber, ISOSpeedRatings and
+    ExposureBiasValue (a signed rational). Returns an empty dict if parsing fails.
     """
     result: dict = {}
 
     m_shutter = re.search(r"(\d+(?:/\d+)?(?:\.\d+)?)\s*s", text)
     if m_shutter:
-        val = m_shutter.group(1)
-        if "/" in val:
-            num_str, den_str = val.split("/")
-            result[piexif.ExifIFD.ExposureTime] = (int(num_str), int(den_str))
-        elif "." in val:
-            f = Fraction(val)
+        num, _, den = m_shutter.group(1).partition("/")
+        try:
+            f = Fraction(num) / Fraction(den or 1)
             result[piexif.ExifIFD.ExposureTime] = (f.numerator, f.denominator)
-        else:
-            result[piexif.ExifIFD.ExposureTime] = (int(val), 1)
+        except ZeroDivisionError:
+            pass
 
     m_aperture = re.search(r"f/\s*(\d+(?:\.\d+)?)", text)
     if m_aperture:
@@ -82,6 +107,16 @@ def _parse_exposure_str(text: str) -> dict:
     if m_iso:
         iso_val = int(m_iso.group(1))
         result[piexif.ExifIFD.ISOSpeedRatings] = iso_val
+
+    m_ev = _EV_RE.search(text)
+    if m_ev is not None:
+        start = m_ev.start(1)
+        # A sign followed by a space just left of the token splits the sum
+        # ("1 + 2/3 ev"); skip it instead of reading a wrong value.
+        if not (start >= 2 and text[start - 2] in _EV_SIGNS and text[start - 1] == " "):
+            ev = _ev_fraction(m_ev.group(1))
+            if ev is not None:
+                result[piexif.ExifIFD.ExposureBiasValue] = (ev.numerator, ev.denominator)
 
     return result
 
@@ -149,7 +184,10 @@ def _build_custom_exif(payload: MetadataPayload) -> dict:
             exif[piexif.ExifIFD.FocalLength] = _rational_tuple(payload.focal_length_mm)
         if payload.max_aperture is not None:
             exif[piexif.ExifIFD.FNumber] = _rational_tuple(payload.max_aperture)
-            exif[piexif.ExifIFD.MaxApertureValue] = _rational_tuple(_apex_from_f_number(payload.max_aperture))
+            # MaxApertureValue is an unsigned rational, so a lens faster than f/1.0 (negative
+            # APEX) has no value for it; writing one fails the whole EXIF block.
+            if payload.max_aperture >= 1.0:
+                exif[piexif.ExifIFD.MaxApertureValue] = _rational_tuple(_apex_from_f_number(payload.max_aperture))
 
     if flags.film_iso and payload.iso is not None:
         exif[piexif.ExifIFD.ISOSpeedRatings] = payload.iso
@@ -186,6 +224,11 @@ def _build_custom_exif(payload: MetadataPayload) -> dict:
     gps: dict = {}
     if payload.gps_latitude is not None and payload.gps_longitude is not None:
         gps = exif_gps_rationals(payload.gps_latitude, payload.gps_longitude)
+        utc = payload.capture_date.utc() if payload.capture_date is not None else None
+        if utc is not None:
+            # The GPS time is UTC. Apps that compare it with the local time then find the same zone.
+            gps[piexif.GPSIFD.GPSDateStamp] = utc.strftime("%Y:%m:%d")
+            gps[piexif.GPSIFD.GPSTimeStamp] = ((utc.hour, 1), (utc.minute, 1), (utc.second, 1))
 
     return {"0th": zeroth, "Exif": exif, "GPS": gps, "Interop": {}, "1st": {}}
 
@@ -284,6 +327,10 @@ def _sanitize_exif(exif_dict: dict) -> dict:
                 continue
             if ifd_name == "0th" and tag > _MAX_SAFE_0TH_TAG:
                 continue
+            if ifd_name == "0th" and tag == _TIFF_XMP_TAG:
+                # A TIFF-based RAW's XMP packet. The export writes XMP in its own slot,
+                # so a copy here is a second, contradicting packet.
+                continue
             if ifd_name == "Exif" and tag in _RAW_CAPTURE_EXIF_TAGS:
                 continue
             if ifd_name == "Exif" and tag == piexif.ExifIFD.ColorSpace:
@@ -354,6 +401,12 @@ def _read_xmp_from_source(source_path: str) -> Optional[bytes]:
     except Exception:
         pass
     return None
+
+
+def _source_xmp(source_path: str, exif_dict: dict) -> Optional[bytes]:
+    """The source's XMP for passthrough. Falls back to the EXIF's packet for a
+    TIFF-based RAW that tifffile cannot open (RW2, ORF)."""
+    return _read_xmp_from_source(source_path) or xmp_packet_from_exif(exif_dict)
 
 
 def _extract_jpeg_xmp(data: bytes) -> Optional[bytes]:
@@ -450,7 +503,7 @@ def preserve_source_metadata(
     if not exif_dict:
         return image_bytes
 
-    xmp_bytes = _read_xmp_from_source(source_path)
+    xmp_bytes = _source_xmp(source_path, exif_dict)
 
     try:
         output = io.BytesIO()
@@ -686,23 +739,24 @@ def _decode_ascii(value: object) -> str | None:
     return None
 
 
-def _exif_bytes_to_extratags(exif_bytes: bytes) -> tuple[str | None, list[tuple]]:
+def _exif_bytes_to_extratags(exif_bytes: bytes, *, fold_user_comment: bool = True) -> tuple[str | None, list[tuple]]:
     exif_dict = piexif.load(exif_bytes)
     description = _decode_ascii(exif_dict.get("0th", {}).get(piexif.ImageIFD.ImageDescription))
+    if fold_user_comment:
+        comment = (exif_dict.get("Exif") or {}).get(piexif.ExifIFD.UserComment)
+        description = _fold_user_comment_into_description(description, comment)
 
+    # Capture fields belong to the Exif IFD written by attach_exif_ifd.
     extratags: list[tuple] = []
-    for ifd_name in ("0th", "Exif"):
-        ifd_data = exif_dict.get(ifd_name) or {}
-        type_table = piexif.TAGS.get(ifd_name, {})
-        for tag, value in ifd_data.items():
-            if tag in _TIFFFILE_RESERVED_TAGS:
-                continue
-            tag_info = type_table.get(tag)
-            if not tag_info:
-                continue
-            entry = _build_extratag(tag, tag_info["type"], value)
-            if entry is not None:
-                extratags.append(entry)
+    for tag, value in (exif_dict.get("0th") or {}).items():
+        if tag in _TIFFFILE_RESERVED_TAGS:
+            continue
+        tag_info = piexif.TAGS["0th"].get(tag)
+        if not tag_info:
+            continue
+        entry = _build_extratag(tag, tag_info["type"], value)
+        if entry is not None:
+            extratags.append(entry)
 
     return description, extratags
 
@@ -757,9 +811,7 @@ def _tiff_metadata_from_exif_bytes(exif_bytes: bytes) -> tuple[dict | None, str 
 def tiff_metadata_kwargs(exif_bytes: bytes, xmp_bytes: Optional[bytes] = None, *, fold_user_comment: bool = True) -> dict:
     """tifffile.imwrite kwargs carrying the EXIF/XMP payload, for embedding at the
     first encode."""
-    description, extratags = _exif_bytes_to_extratags(exif_bytes)
-    if fold_user_comment:
-        description = _fold_user_comment_into_description(description, extratags)
+    description, extratags = _exif_bytes_to_extratags(exif_bytes, fold_user_comment=fold_user_comment)
     if xmp_bytes:
         extratags.append((_TIFF_XMP_TAG, 7, len(xmp_bytes), xmp_bytes, True))
     metadata, software = _tiff_metadata_from_exif_bytes(exif_bytes)
@@ -786,13 +838,127 @@ def export_embed_plan(
             exif_dict = _load_source_exif(source_path, source_exif)
             if not exif_dict:
                 return None
-            return piexif.dump(_sanitize_exif(exif_dict)), _read_xmp_from_source(source_path), False
+            return piexif.dump(_sanitize_exif(exif_dict)), _source_xmp(source_path, exif_dict), False
         merged, payload = _merged_exif_and_payload(config, source_exif, gear)
         xmp_bytes = build_xmp_bytes(payload) if payload.has_any_data() else None
         return piexif.dump(_sanitize_exif(_with_resolution(merged, resolution))), xmp_bytes, True
     except Exception:
         _log.warning("metadata embed plan failed", exc_info=True)
         return None
+
+
+def _pack_exif_value(ttype: int, value: str | bytes | int | list | tuple, endian: str) -> tuple[int, bytes] | None:
+    if ttype == 2 and isinstance(value, str):
+        raw = value.encode("ascii", "replace") + b"\x00"
+        return len(raw), raw
+    if ttype in (1, 7) and isinstance(value, (bytes, bytearray)):
+        raw = bytes(value)
+        return len(raw), raw
+    nums: tuple[int, ...] | None = None
+    count = 0
+    fmt = {3: "H", 4: "I", 8: "h", 9: "i"}.get(ttype)
+    if fmt is not None:
+        if isinstance(value, int):
+            nums, count = (value,), 1
+        elif isinstance(value, (list, tuple)) and value and all(isinstance(item, int) for item in value):
+            nums, count = tuple(value), len(value)
+    elif ttype in _TIFF_TYPE_RATIONAL:
+        fmt = "i" if ttype == 10 else "I"
+        if isinstance(value, tuple) and len(value) == 2 and all(isinstance(item, int) for item in value):
+            nums, count = value, 1
+        elif isinstance(value, (list, tuple)) and len(value) % 2 == 0 and all(isinstance(item, int) for item in value):
+            nums, count = tuple(value), len(value) // 2
+    if fmt is None or nums is None or count <= 0:
+        return None
+    try:
+        return count, struct.pack(endian + fmt * len(nums), *nums)
+    except struct.error:
+        return None
+
+
+def _exif_ifd_bytes(tags: dict, endian: str, file_offset: int) -> bytes | None:
+    table = piexif.TAGS.get("Exif", {})
+    encoded: list[tuple[int, int, int, bytes]] = []
+    for tag in sorted(tags):
+        # The offset addresses an Interop IFD in the source, not in this TIFF.
+        if tag == piexif.ExifIFD.InteroperabilityTag:
+            continue
+        info = table.get(tag)
+        ttype = info.get("type") if info else None
+        if not isinstance(ttype, int):
+            continue
+        built = _build_extratag(tag, ttype, tags[tag])
+        if built is None:
+            continue
+        _tag, built_type, _count, built_value, _write = built
+        packed = _pack_exif_value(built_type, built_value, endian)
+        if packed is None or packed[0] <= 0:
+            continue
+        encoded.append((tag, built_type, packed[0], packed[1]))
+    if not encoded:
+        return None
+
+    head = 2 + len(encoded) * 12 + 4
+    entries = bytearray(struct.pack(endian + "H", len(encoded)))
+    blob = bytearray()
+    for tag, ttype, count, payload in encoded:
+        if len(payload) <= 4:
+            field = payload + b"\x00" * (4 - len(payload))
+        else:
+            field = struct.pack(endian + "I", file_offset + head + len(blob))
+            blob.extend(payload)
+        entries += struct.pack(endian + "HHI", tag, ttype, count) + field
+    entries += struct.pack(endian + "I", 0)
+    return bytes(entries) + bytes(blob)
+
+
+def attach_exif_ifd(tiff_bytes: bytes, exif_bytes: bytes) -> bytes:
+    """Add an Exif IFD to a classic TIFF."""
+    if len(tiff_bytes) < 8 or tiff_bytes[:2] not in (b"II", b"MM"):
+        return tiff_bytes
+    endian = "<" if tiff_bytes[:2] == b"II" else ">"
+    if struct.unpack(endian + "H", tiff_bytes[2:4])[0] != 42:
+        return tiff_bytes
+
+    ifd = struct.unpack(endian + "I", tiff_bytes[4:8])[0]
+    if ifd < 8 or ifd + 2 > len(tiff_bytes):
+        return tiff_bytes
+    count = struct.unpack(endian + "H", tiff_bytes[ifd : ifd + 2])[0]
+    ifd_end = ifd + 2 + count * 12 + 4
+    if count > 4096 or ifd_end > len(tiff_bytes):
+        return tiff_bytes
+
+    entries: list[tuple[int, bytes]] = []
+    for index in range(count):
+        start = ifd + 2 + index * 12
+        raw = tiff_bytes[start : start + 12]
+        tag = struct.unpack(endian + "H", raw[:2])[0]
+        if tag == piexif.ImageIFD.ExifTag:
+            return tiff_bytes
+        entries.append((tag, raw))
+
+    exif_tags = piexif.load(exif_bytes).get("Exif") or {}
+    if not exif_tags:
+        return tiff_bytes
+    pad = len(tiff_bytes) & 1
+    ifd_at = len(tiff_bytes) + pad
+    exif_at = ifd_at + 2 + (count + 1) * 12 + 4
+    exif_ifd = _exif_ifd_bytes(exif_tags, endian, exif_at)
+    if exif_ifd is None:
+        return tiff_bytes
+
+    entries.append((piexif.ImageIFD.ExifTag, struct.pack(endian + "HHII", piexif.ImageIFD.ExifTag, 4, 1, exif_at)))
+    entries.sort(key=lambda item: item[0])
+    out = bytearray(tiff_bytes)
+    if pad:
+        out.append(0)
+    struct.pack_into(endian + "I", out, 4, ifd_at)
+    out += struct.pack(endian + "H", len(entries))
+    for _tag, raw in entries:
+        out += raw
+    out += tiff_bytes[ifd_end - 4 : ifd_end]
+    out += exif_ifd
+    return bytes(out)
 
 
 def _page_resolution_kwargs(page) -> dict:
@@ -838,6 +1004,10 @@ def _rewrite_tiff_preserve(
         **res_kwargs,
         **tiff_metadata_kwargs(exif_bytes, xmp_bytes, fold_user_comment=fold_user_comment),
     )
+    patched = attach_exif_ifd(output.getvalue(), exif_bytes)
+    output.seek(0)
+    output.truncate(0)
+    output.write(patched)
 
 
 def _rewrite_png_with_metadata(
@@ -1001,18 +1171,14 @@ def _rewrite_tiff_with_metadata(
     _rewrite_tiff_preserve(image_bytes, exif_bytes, output, xmp_bytes, fold_user_comment=True)
 
 
-def _fold_user_comment_into_description(description: str | None, extratags: list[tuple]) -> str | None:
+def _fold_user_comment_into_description(description: str | None, comment: object) -> str | None:
     uc_text: str | None = None
-    for entry in extratags:
-        tag, _ttype, _count, value, _ = entry
-        if tag != piexif.ExifIFD.UserComment or not isinstance(value, (bytes, bytearray)):
-            continue
-        raw = bytes(value)
+    if isinstance(comment, (bytes, bytearray)):
+        raw = bytes(comment)
         if raw[:8] == b"ASCII\x00\x00\x00":
             uc_text = _decode_ascii(raw[8:])
             if uc_text is not None:
                 uc_text = uc_text.strip()
-        break
 
     if not uc_text:
         return description

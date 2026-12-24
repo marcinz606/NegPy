@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import dataclasses
 import threading
+import time
+from collections.abc import Callable, Iterable, Iterator
+from typing import Any
 
 import pytest
+from PyQt6.QtCore import Qt
 
 from negpy.desktop.workers.scan_worker import BatchRequest, MeterRequest, RollPreviewRequest, ScanRequest, ScanWorker
 from negpy.infrastructure.scanners.base import ScannerCapabilities, ScannerDevice, ScannerUnavailable
@@ -65,8 +69,11 @@ class _ScanService:
 class _BatchService:
     """Records per-frame scans; returns a frame-numbered path from write_result."""
 
-    def __init__(self, *, fail_on: int | None = None, cancel_before: int | None = None, detected: int = 0) -> None:
+    def __init__(
+        self, *, fail_on: int | None = None, fail_write_on: int | None = None, cancel_before: int | None = None, detected: int = 0
+    ) -> None:
         self.fail_on = fail_on
+        self.fail_write_on = fail_write_on
         self.cancel_before = cancel_before
         self.detected = detected
         self.detect_calls: list[str | None] = []
@@ -80,7 +87,7 @@ class _BatchService:
         self.eject_calls.append(device_id)
         return True
 
-    def detect_frames(self, device_id: str, *, film_format: str | None = None) -> int:
+    def detect_frames(self, device_id: str, *, film_format: str | None = None, film_type: str = "negative") -> int:
         self.detect_calls.append(film_format)
         return self.detected
 
@@ -98,6 +105,8 @@ class _BatchService:
 
     def write_result(self, *, result, output_folder, filename_pattern, output_format, seq) -> str:
         self.written_seqs.append(seq)
+        if self.fail_write_on is not None and seq == self.fail_write_on:
+            raise RuntimeError("write failed")
         return f"/tmp/frame_{seq:03d}.tif"
 
 
@@ -240,6 +249,39 @@ def test_scan_worker_reports_eject_failure() -> None:
     assert errors == ["transport refused"]
 
 
+class _PollService:
+    def __init__(self, loaded: bool | None = True, error: Exception | None = None) -> None:
+        self.loaded = loaded
+        self.error = error
+
+    def media_loaded(self, device_id: str) -> bool | None:
+        if self.error is not None:
+            raise self.error
+        return self.loaded
+
+
+def test_the_film_poll_reports_the_state() -> None:
+    worker = ScanWorker()
+    worker._service = _PollService(loaded=False)  # type: ignore[assignment]
+    polled: list[tuple[str, bool | None]] = []
+    worker.media_polled.connect(lambda device_id, loaded: polled.append((device_id, loaded)))
+
+    worker.poll_media("nkscan:test")
+
+    assert polled == [("nkscan:test", False)]
+
+
+def test_a_failed_film_poll_reports_no_state() -> None:
+    worker = ScanWorker()
+    worker._service = _PollService(error=RuntimeError("transport refused"))  # type: ignore[assignment]
+    polled: list[tuple[str, bool | None]] = []
+    worker.media_polled.connect(lambda device_id, loaded: polled.append((device_id, loaded)))
+
+    worker.poll_media("nkscan:test")
+
+    assert polled == [("nkscan:test", None)]
+
+
 def test_progress_without_a_phase_is_reported_as_scanning() -> None:
     """A backend with one phase calls progress(fraction); the signal needs both.
 
@@ -341,6 +383,66 @@ def test_cancel_during_write_does_not_hide_write_failure() -> None:
     assert worker._scanning is False
 
 
+class _PowerAssertion:
+    def __init__(self, events: list[str]) -> None:
+        self._events = events
+
+    def release(self) -> None:
+        self._events.append("release")
+
+
+def _record_power_assertions(monkeypatch: pytest.MonkeyPatch, service: Any) -> list[str]:
+    """Events in order: each acquire, each scan the service runs, each release."""
+    events: list[str] = []
+
+    def acquire(reason: str) -> _PowerAssertion:
+        events.append(f"acquire:{reason}")
+        return _PowerAssertion(events)
+
+    monkeypatch.setattr("negpy.desktop.workers.scan_worker.acquire_unattended_power_assertion", acquire)
+    run_scan = service.run_scan
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        events.append("scan")
+        return run_scan(*args, **kwargs)
+
+    service.run_scan = spy
+    return events
+
+
+def test_run_scan_holds_a_power_assertion_for_the_whole_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    worker = ScanWorker()
+    service = _ScanService()
+    worker._service = service  # type: ignore[assignment]
+    events = _record_power_assertions(monkeypatch, service)
+
+    worker.run_scan(_scan_request())
+
+    assert events == ["acquire:NegPy film scan", "scan", "release"]
+
+
+def test_run_scan_releases_the_power_assertion_after_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    worker = ScanWorker()
+    service = _ScanService(write_error=OSError("scratch disk full"))
+    worker._service = service  # type: ignore[assignment]
+    events = _record_power_assertions(monkeypatch, service)
+
+    worker.run_scan(_scan_request())
+
+    assert events == ["acquire:NegPy film scan", "scan", "release"]
+
+
+def test_run_batch_holds_a_power_assertion_for_the_whole_batch(monkeypatch: pytest.MonkeyPatch) -> None:
+    worker = ScanWorker()
+    service = _BatchService()
+    worker._service = service  # type: ignore[assignment]
+    events = _record_power_assertions(monkeypatch, service)
+
+    worker.run_batch(_batch_request((2, 3)))
+
+    assert events == ["acquire:NegPy film scan batch", "scan", "scan", "release"]
+
+
 def test_run_batch_scans_each_frame_and_reports_paths() -> None:
     worker = ScanWorker()
     service = _BatchService()
@@ -394,6 +496,152 @@ def test_run_batch_error_reports_error_and_keeps_prior_frames() -> None:
     assert frame_done == [2]
     assert batch_finished == [["/tmp/frame_002.tif"]]
     assert errors == ["frame failed"]
+
+
+class _PipelineService(_BatchService):
+    """Scans and writes that hold on events, so a test can see the pipeline's shape."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.scan_started: list[int] = []
+        self.write_started: list[int] = []
+        self.block_scan: int | None = None
+        self.block_write: int | None = None
+        self.scan_gate = threading.Event()
+        self.scan_gate.set()
+        self.write_gate = threading.Event()
+        self.write_gate.set()
+
+    def run_scan(self, device_id, params, progress, cancel):
+        self.scan_started.append(params.frame)
+        if params.frame == self.block_scan:
+            for _ in range(5000):
+                if progress:
+                    progress(0.5)
+                if self.scan_gate.wait(0.01):
+                    break
+        return super().run_scan(device_id, params, progress, cancel)
+
+    def write_result(self, **kwargs) -> str:
+        self.write_started.append(kwargs["seq"])
+        if kwargs["seq"] == self.block_write:
+            self.write_gate.wait(5)
+        return super().write_result(**kwargs)
+
+
+def _wait_for(condition: Callable[[], bool], timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return condition()
+
+
+def test_run_batch_writes_one_frame_while_the_next_scans() -> None:
+    worker = ScanWorker()
+    service = _PipelineService()
+    worker._service = service  # type: ignore[assignment]
+    service.block_scan = 3
+    service.block_write = 2
+    service.scan_gate.clear()
+    service.write_gate.clear()
+    frame_done: list[int] = []
+    worker.frame_done.connect(lambda frame, _path: frame_done.append(frame), Qt.ConnectionType.DirectConnection)
+
+    thread = threading.Thread(target=lambda: worker.run_batch(_batch_request((2, 3, 4))))
+    thread.start()
+    try:
+        # Frame 3 scans while frame 2's file is still writing.
+        assert _wait_for(lambda: service.scan_started == [2, 3])
+        assert _wait_for(lambda: service.write_started == [2])
+        assert service.written_seqs == []
+        assert frame_done == []
+    finally:
+        service.write_gate.set()
+        service.scan_gate.set()
+        thread.join(5)
+
+    assert not thread.is_alive()
+    assert service.written_seqs == [2, 3, 4]
+    assert frame_done == [2, 3, 4]
+
+
+def test_a_finished_write_reports_while_the_next_frame_still_scans() -> None:
+    worker = ScanWorker()
+    service = _PipelineService()
+    worker._service = service  # type: ignore[assignment]
+    service.block_scan = 3
+    service.block_write = 2
+    service.scan_gate.clear()
+    service.write_gate.clear()
+    frame_done: list[int] = []
+    worker.frame_done.connect(lambda frame, _path: frame_done.append(frame), Qt.ConnectionType.DirectConnection)
+
+    thread = threading.Thread(target=lambda: worker.run_batch(_batch_request((2, 3))))
+    thread.start()
+    try:
+        assert _wait_for(lambda: service.scan_started == [2, 3])
+        service.write_gate.set()  # frame 2's file lands mid-scan
+        assert _wait_for(lambda: frame_done == [2])
+        assert service.frames == [2], "frame 3 is still scanning when its predecessor reports"
+    finally:
+        service.scan_gate.set()
+        thread.join(5)
+
+    assert not thread.is_alive()
+    assert frame_done == [2, 3]
+
+
+def test_a_write_error_stops_the_batch_and_keeps_written_frames() -> None:
+    worker = ScanWorker()
+    service = _BatchService(fail_write_on=3)
+    worker._service = service  # type: ignore[assignment]
+    frame_done: list[int] = []
+    batch_finished: list[list[str]] = []
+    errors: list[str] = []
+    worker.frame_done.connect(lambda frame, _path: frame_done.append(frame))
+    worker.batch_finished.connect(batch_finished.append)
+    worker.error.connect(errors.append)
+
+    worker.run_batch(_batch_request((2, 3, 4, 5)))
+
+    assert 5 not in service.frames, "the batch stops at the failed write"
+    assert 2 in frame_done, "the frames written before the failure are kept"
+    assert set(frame_done) <= {2, 4}, "frame 4 appears only when it scanned before the failure surfaced"
+    assert errors == ["write failed"]
+
+
+def test_a_write_that_fails_mid_scan_still_writes_the_scanned_frame() -> None:
+    worker = ScanWorker()
+    service = _PipelineService(fail_write_on=3)
+    worker._service = service  # type: ignore[assignment]
+    service.block_scan = 4
+    service.block_write = 3
+    service.scan_gate.clear()
+    service.write_gate.clear()
+    frame_done: list[int] = []
+    batch_finished: list[list[str]] = []
+    errors: list[str] = []
+    worker.frame_done.connect(lambda frame, _path: frame_done.append(frame), Qt.ConnectionType.DirectConnection)
+    worker.batch_finished.connect(batch_finished.append, Qt.ConnectionType.DirectConnection)
+    worker.error.connect(errors.append, Qt.ConnectionType.DirectConnection)
+
+    thread = threading.Thread(target=lambda: worker.run_batch(_batch_request((2, 3, 4))))
+    thread.start()
+    try:
+        # Frame 4 scans while frame 3's write is open; that write then fails mid-scan.
+        assert _wait_for(lambda: service.scan_started == [2, 3, 4])
+        assert _wait_for(lambda: 3 in service.write_started)
+        service.write_gate.set()
+    finally:
+        service.scan_gate.set()
+        thread.join(5)
+
+    assert not thread.is_alive()
+    assert errors == ["write failed"]
+    assert frame_done == [2, 4], "the frame scanned during the failure is written, not dropped"
+    assert batch_finished == [["/tmp/frame_002.tif", "/tmp/frame_004.tif"]]
 
 
 def test_run_batch_auto_returns_film_after_a_clean_batch() -> None:
@@ -504,7 +752,9 @@ class _FakeRollSession:
     def set_offset(self, slot: int, offset: float) -> None:
         self.offsets[slot] = offset
 
-    def preview(self, slots, *, cancel):
+    def preview(
+        self, slots: Iterable[int], *, cancel: threading.Event, progress: Callable[..., None] | None = None
+    ) -> Iterator[RollPreview]:
         for slot in slots:
             if self._cancel_at == slot:
                 cancel.set()
@@ -602,7 +852,9 @@ def test_run_roll_preview_reports_a_failure_to_open_the_strip() -> None:
 
 def test_run_roll_preview_closes_the_session_when_a_slot_raises() -> None:
     class _Exploding(_FakeRollSession):
-        def preview(self, slots, *, cancel):
+        def preview(
+            self, slots: Iterable[int], *, cancel: threading.Event, progress: Callable[..., None] | None = None
+        ) -> Iterator[RollPreview]:
             yield RollPreview(slot=1, rgb=object())
             raise RuntimeError("transport died")
 
@@ -754,3 +1006,33 @@ def test_run_meter_cancelled_mid_run_keeps_nothing() -> None:
     worker.run_meter(MeterRequest(device_id="nk:1", params=ScanParams(dpi=4000, depth=16, capture_ir=False, frame=2)))
 
     assert (metered, errors, cancelled) == ([], [], [None])
+
+
+def test_a_refused_prescan_does_not_leave_a_request_prepared() -> None:
+    from negpy.desktop.workers.scan_worker import PrescanRequest
+
+    worker = ScanWorker()
+    worker.prepare_scan()
+    worker.run_prescan(PrescanRequest(device_id="dev", prescan_dpi=0))
+    worker.prepare_scan()  # raises while a stale request is still prepared
+
+
+def test_prescan_asks_the_backend_for_a_prescan() -> None:
+    from negpy.desktop.workers.scan_worker import PrescanRequest
+
+    seen: list[ScanParams] = []
+
+    class _PrescanService:
+        def run_scan(self, device_id, params, progress, cancel):
+            seen.append(params)
+            return object()
+
+    worker = ScanWorker()
+    worker._service = _PrescanService()  # type: ignore[assignment]
+    worker.run_prescan(PrescanRequest(device_id="dev", prescan_dpi=900))
+
+    assert len(seen) == 1
+    assert seen[0].prescan is True
+    assert seen[0].dpi == 900
+    assert seen[0].window is None
+    assert seen[0].capture_ir is False

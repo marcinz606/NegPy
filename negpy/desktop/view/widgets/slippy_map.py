@@ -2,25 +2,29 @@
 
 from __future__ import annotations
 
+from negpy.kernel.system.i18n import mark, tr
+
 import math
+import threading
 from typing import Optional
 
 import qtawesome as qta
-from PyQt6.QtCore import QObject, QPoint, QPointF, QRunnable, QSize, Qt, QThreadPool, pyqtSignal
+from PyQt6.QtCore import QObject, QPoint, QPointF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QMouseEvent, QNativeGestureEvent, QPainter, QPixmap, QWheelEvent
 from PyQt6.QtWidgets import QToolButton, QWidget
 
+from negpy.desktop.view.styles.templates import with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.features.metadata.capture import deg2tile, tile2deg
 from negpy.services.maps import MAX_ZOOM, MIN_ZOOM, TILE_SIZE, fetch_tile
 
-_ATTRIBUTION = "© OpenStreetMap contributors"
+_ATTRIBUTION = mark("© OpenStreetMap contributors")
 _DRAG_SLOP_PX = 4
-_MAX_CONCURRENT_TILES = 4
-# Panning enqueues tiles faster than they arrive, and the pool joins its queue when the view
-# closes. Cap the queue so that join is short, and so stale requests cannot pile up.
+# Panning requests tiles faster than they arrive. Cap the requests so stale ones cannot pile up.
 _MAX_PENDING_TILES = 24
-_SHUTDOWN_WAIT_MS = 6000
+# Fetches run on daemon threads that nothing joins: a lookup stalled in DNS can outlive the
+# view and the app, and a join on it would freeze the GUI with the GIL held.
+_TILE_SLOTS = threading.Semaphore(4)
 # One mouse notch is 120 units. A trackpad sends many smaller deltas, so the wheel must sum
 # to a notch instead of taking a zoom level per event.
 _WHEEL_NOTCH = 120.0
@@ -37,19 +41,17 @@ class _TileSignals(QObject):
         self.stopped = False
 
 
-class _TileJob(QRunnable):
-    def __init__(self, signals: _TileSignals, z: int, x: int, y: int):
-        super().__init__()
-        self._signals = signals
-        self._key = (z, x, y)
+def _fetch_tile_job(signals: _TileSignals, z: int, x: int, y: int) -> None:
+    with _TILE_SLOTS:
+        if signals.stopped:
+            return
+        data = fetch_tile(z, x, y)
+    if not signals.stopped:
+        signals.ready.emit(z, x, y, data)
 
-    def run(self) -> None:
-        if self._signals.stopped:
-            return
-        data = fetch_tile(*self._key)
-        if self._signals.stopped:
-            return
-        self._signals.ready.emit(*self._key, data)
+
+def _start_fetch(signals: _TileSignals, key: tuple[int, int, int]) -> None:
+    threading.Thread(target=_fetch_tile_job, args=(signals, *key), daemon=True).start()
 
 
 class SlippyMapWidget(QWidget):
@@ -70,8 +72,6 @@ class SlippyMapWidget(QWidget):
         self._requested: set[tuple[int, int, int]] = set()
         self._missing: set[tuple[int, int, int]] = set()
 
-        self._pool = QThreadPool(self)
-        self._pool.setMaxThreadCount(_MAX_CONCURRENT_TILES)
         self._signals = _TileSignals()
         self._signals.ready.connect(self._on_tile_ready)
 
@@ -80,8 +80,8 @@ class SlippyMapWidget(QWidget):
         self._wheel_accum = 0.0
         self._pinch_accum = 0.0
 
-        self._zoom_in_btn = self._zoom_button("fa5s.plus", "Zoom in", 1)
-        self._zoom_out_btn = self._zoom_button("fa5s.minus", "Zoom out", -1)
+        self._zoom_in_btn = self._zoom_button("fa5s.plus", tr("Zoom in"), 1)
+        self._zoom_out_btn = self._zoom_button("fa5s.minus", tr("Zoom out"), -1)
 
     def _zoom_button(self, icon: str, tip: str, step: int) -> QToolButton:
         button = QToolButton(self)
@@ -155,17 +155,12 @@ class SlippyMapWidget(QWidget):
         if key in self._tiles or key in self._requested or key in self._missing:
             return
         self._requested.add(key)
-        self._pool.start(_TileJob(self._signals, *key))
+        _start_fetch(self._signals, key)
 
     def shutdown(self) -> None:
-        """
-        Drop pending tiles and join the running ones here, not in the pool's destructor: that
-        destructor waits while holding the GIL, so a fetch thread could never finish and the
-        GUI would hang for good. waitForDone releases the GIL, so the wait is one fetch long.
-        """
+        """Drop pending tiles. A stopped view ignores what arrives, so nothing is still requested."""
         self._signals.stopped = True
-        self._pool.clear()
-        self._pool.waitForDone(_SHUTDOWN_WAIT_MS)
+        self._requested.clear()
 
     def hideEvent(self, event) -> None:  # noqa: N802 - Qt override
         self.shutdown()
@@ -191,7 +186,7 @@ class SlippyMapWidget(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(THEME.canvas_bg_dark_grey))
+        painter.fillRect(self.rect(), QColor(THEME.bg_input))
 
         span = 2**self._zoom
         left, top = self._tile_at(0.0, 0.0)
@@ -213,7 +208,7 @@ class SlippyMapWidget(QWidget):
                 pixmap = self._tiles.get(key)
                 if pixmap is None:
                     self._request(key)
-                    painter.fillRect(px, py, TILE_SIZE, TILE_SIZE, QColor(THEME.canvas_bg_mid_grey))
+                    painter.fillRect(px, py, TILE_SIZE, TILE_SIZE, QColor(THEME.bg_header))
                     continue
                 painter.drawPixmap(px, py, pixmap)
 
@@ -225,8 +220,8 @@ class SlippyMapWidget(QWidget):
         if self._pin is None:
             return
         x, y = self._pixel_at(*self._pin)
-        painter.setPen(QColor(THEME.accent_secondary))
-        painter.setBrush(QColor(THEME.accent_primary))
+        painter.setPen(QColor(THEME.mark_photo))
+        painter.setBrush(QColor(THEME.bg_dark))
         painter.drawEllipse(int(x) - 5, int(y) - 5, 10, 10)
         painter.drawLine(int(x), int(y) - 14, int(x), int(y) - 5)
 
@@ -235,11 +230,11 @@ class SlippyMapWidget(QWidget):
         font.setPixelSize(THEME.font_size_small)
         painter.setFont(font)
         metrics = painter.fontMetrics()
-        width = metrics.horizontalAdvance(_ATTRIBUTION) + 8
+        width = metrics.horizontalAdvance(tr(_ATTRIBUTION)) + 8
         height = metrics.height() + 2
-        painter.fillRect(self.width() - width, self.height() - height, width, height, QColor(0, 0, 0, 150))
+        painter.fillRect(self.width() - width, self.height() - height, width, height, with_alpha(THEME.mark_shadow, 150))
         painter.setPen(QColor(THEME.text_primary))
-        painter.drawText(self.width() - width + 4, self.height() - 3 - metrics.descent(), _ATTRIBUTION)
+        painter.drawText(self.width() - width + 4, self.height() - 3 - metrics.descent(), tr(_ATTRIBUTION))
 
     # ── interaction ──────────────────────────────────────────────────────
 

@@ -1,3 +1,4 @@
+from negpy.kernel.system.i18n import tr
 import gc
 import threading
 from dataclasses import dataclass, replace
@@ -48,9 +49,13 @@ class HdrWorker(QObject):
     def cancel(self) -> None:
         self._cancel.set()
 
+    def arm(self) -> None:
+        """Clears a Stop left from an earlier run. Called on the GUI thread before dispatch,
+        so a Stop pressed before the queued run starts is kept."""
+        self._cancel.clear()
+
     @pyqtSlot(object)
     def run(self, task: HdrTask) -> None:
-        self._cancel.clear()
         frames = []
         total = len(task.files) + 1
         try:
@@ -101,10 +106,10 @@ class HdrWorker(QObject):
 
             shapes = {f.shape for f in frames}
             if len(shapes) > 1:
-                self.error.emit("Bracket frames differ in size — they must be the same capture setup")
+                self.error.emit(tr("Bracket frames differ in size. They must come from the same capture setup."))
                 return
 
-            self.progress.emit(len(task.files), total, "Solving exposures")
+            self.progress.emit(len(task.files), total, tr("Solving exposures"))
             stats = [ExposureStats(f["path"], *measure_exposure(buf)) for f, buf in zip(task.files, frames)]
             reference = choose_reference(stats)
             ratios = solve_ratios(frames, reference)
@@ -117,7 +122,7 @@ class HdrWorker(QObject):
                 }
             )
         except Exception as e:
-            self.error.emit(f"HDR merge failed: {e}")
+            self.error.emit(tr("HDR merge failed: {e}", e=e))
         finally:
             frames.clear()
             self._processor.cleanup(release_source_cache=True, collect=False)

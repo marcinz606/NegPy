@@ -1,54 +1,60 @@
+from negpy.kernel.system.i18n import mark, tr
+from negpy.kernel.system.text import plural
 from dataclasses import replace
 from typing import Callable, Optional, Protocol, Sequence
 
 import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QPainter, QPen
-from PyQt6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from negpy.desktop.view.canvas.overlay import draw_resize_handles, draw_view_badge, hit_resize_handle, resize_cursor
+from negpy.desktop.view.canvas.overlay import draw_resize_handles, draw_view_badge, hit_resize_handle, resize_cursor, view_badge_width
 from negpy.desktop.view.styles.templates import (
-    FIELD_LABEL_WIDTH,
-    field_label,
+    field_row,
     hint_label,
     icon_button,
     labeled_toggle,
     pin_dialog_default,
     set_hint_kind,
     tool_toggle,
+    with_alpha,
+    wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
-from negpy.desktop.view.widgets.choice_button import ChoiceButton
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.desktop.view.widgets.marks import draw_mark_badge
 from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog, has_guide
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, align_slider_columns
+from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.interfaces import IRepository
 from negpy.services.export.contact_sheet import ContactSheetService
 from negpy.services.export.contact_sheet_layout import (
     DEFAULT_PAPER,
     DPI_CHOICES,
-    FRAME_SIZES_120,
     ILFORD_PAPERS,
     PAPER_MAX,
     PAPER_MIN,
+    SHEET_ORDERS,
     ContactSheetSettings,
-    SheetFormat,
     SheetPlan,
     best_dpi,
     better_orientation,
     clamp_paper,
     dpi_allowed,
-    film_geometry,
     paper_preset,
     plan_capacity,
+    plan_rows,
     plan_sheets,
     snap_paper,
 )
+from negpy.services.film_edge.geometry import FRAME_SIZES_120, SheetFormat, film_geometry
 from negpy.services.export.contact_sheet_roll import (
     SheetFrame,
     SheetLook,
     StraightProof,
+    creation_order,
+    frame_order,
+    print_aspect,
     scene_breaks,
     scene_of,
     scene_order,
@@ -59,10 +65,10 @@ _GUIDE_KEY = "contact_sheet"
 _FORMATS: tuple[SheetFormat, ...] = (SheetFormat.FULL_FRAME, SheetFormat.HALF_FRAME, SheetFormat.MEDIUM)
 _FRAME_SIZES: tuple[str, ...] = tuple(FRAME_SIZES_120)
 _CUSTOM_PAPER = len(ILFORD_PAPERS)
-_PRINTS = ("As Edited", "Straight Proof")
+_PRINTS = (tr("As Edited"), tr("Straight Proof"))
 _AS_EDITED, _STRAIGHT_PROOF = 0, 1
-_ORDERS = ("Date", "Scene")
-_BY_DATE, _BY_SCENE = 0, 1
+_ORDERS = (mark("Name"), mark("Date"), mark("Scene"), mark("Frame No."))
+_BY_NAME, _BY_DATE, _BY_SCENE, _BY_FRAME = 0, 1, 2, 3
 _EDITED_TILES, _PROOF_TILES, _SCENE_PROOF_TILES = 0, 1, 2
 _CANVAS_PAD = 28.0
 _TILE_REPAINT_MS = 120
@@ -180,17 +186,17 @@ class SheetCanvas(QWidget):
             for index, rect_mm in self._frames:
                 rect = self._frame_rect(rect_mm)
                 if index in self._left_out:
-                    painter.fillRect(rect, QColor(0, 0, 0, 170))
+                    painter.fillRect(rect, with_alpha(THEME.mark_shadow, 170))
                     draw_mark_badge(painter, rect, check=False)
                 if index == self._hover:
                     painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.setPen(QPen(QColor(THEME.accent_primary), 2))
+                    painter.setPen(QPen(QColor(THEME.text_hint), 2))
                     painter.drawRect(rect)
         corners, edges = self._handles()
         draw_resize_handles(painter, corners, edges)
         if self._drag is not None and self._readout:
-            width = painter.fontMetrics().horizontalAdvance(self._readout) + 2 * THEME.space_lg
-            draw_view_badge(painter, self._readout, (self.width() - width) / 2, THEME.space_lg, width)
+            width = view_badge_width(painter, self._readout, dot=False)
+            draw_view_badge(painter, self._readout, (self.width() - width) / 2, THEME.space_lg, width, dot=False)
         painter.end()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
@@ -272,9 +278,10 @@ class ContactSheetDialog(QDialog):
         parent: Optional[QWidget] = None,
         *,
         repo: Optional[IRepository] = None,
+        default_dir: str = "",
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Contact Sheet")
+        self.setWindowTitle(tr("Contact Sheet"))
         self.setModal(True)
         self.resize(1080, 760)
 
@@ -284,6 +291,7 @@ class ContactSheetDialog(QDialog):
         self._look_for = look_for
         self._label_text = label_text
         self._out_dir = out_dir
+        self._default_dir = default_dir
         self._source = tiles
         self._lane_busy = lane_busy
         self._repo = repo
@@ -306,8 +314,10 @@ class ContactSheetDialog(QDialog):
         self._tile_shapes = self._shape_sets[_EDITED_TILES]
         self._turns = [0] * len(self._frames)
         self._has_scenes = any(scene_of(frame) for frame in self._frames)
-        self._by_scene = settings.by_scene and self._has_scenes
-        self._display = scene_order(self._frames) if self._by_scene else list(range(len(self._frames)))
+        order = SHEET_ORDERS.index(settings.order)
+        self._order = _BY_NAME if order == _BY_SCENE and not self._has_scenes else order
+        self._by_scene = self._order == _BY_SCENE
+        self._display = self._order_indices(self._order)
         self._page = 0
         self._plan: Optional[SheetPlan] = None
         self._look = look_for(film_format)
@@ -330,10 +340,10 @@ class ContactSheetDialog(QDialog):
         left.addWidget(self.canvas, 1)
         nav = QHBoxLayout()
         nav.addStretch()
-        self.prev_btn = icon_button("fa5s.chevron-left", "Previous sheet")
+        self.prev_btn = icon_button("fa5s.chevron-left", tr("Previous sheet"))
         self.prev_btn.clicked.connect(lambda: self._set_page(self._page - 1))
         self.page_label = hint_label()
-        self.next_btn = icon_button("fa5s.chevron-right", "Next sheet")
+        self.next_btn = icon_button("fa5s.chevron-right", tr("Next sheet"))
         self.next_btn.clicked.connect(lambda: self._set_page(self._page + 1))
         for widget in (self.prev_btn, self.page_label, self.next_btn):
             # Keeps its height when hidden, so a drag into a second sheet does not resize the preview.
@@ -363,130 +373,156 @@ class ContactSheetDialog(QDialog):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(THEME.space_lg)
 
-        self.format_btn = ChoiceButton(
-            tuple(("", fmt.value) for fmt in _FORMATS),
-            "Film format, read from the frames' Format metadata and the roll's Half Frame mode",
+        self.format_btn = StepCombo.of(
+            [fmt.value for fmt in _FORMATS],
+            tr("Film format, read from the frames' Format metadata and the roll's Half Frame mode"),
         )
         self.format_btn.setCurrentIndex(_FORMATS.index(self._format))
-        self.format_btn.currentChanged.connect(self._on_format_changed)
-        col.addLayout(self._row("Format", self.format_btn))
+        self.format_btn.currentIndexChanged.connect(self._on_format_changed)
+        col.addLayout(field_row(tr("Film format"), self.format_btn))
 
-        self.frame_size_btn = ChoiceButton(tuple(("", size) for size in _FRAME_SIZES), "The 120 camera's frame size")
+        self.frame_size_btn = StepCombo.of(list(_FRAME_SIZES), tr("The 120 camera's frame size"))
         self.frame_size_btn.setCurrentIndex(_FRAME_SIZES.index(self._frame_size))
-        self.frame_size_btn.currentChanged.connect(self._on_frame_size_changed)
-        self.frame_size_rail = SliderGroup(self._row("Frame size", self.frame_size_btn))
+        self.frame_size_btn.currentIndexChanged.connect(self._on_frame_size_changed)
+        self.frame_size_rail = SliderGroup(field_row(tr("Frame size"), self.frame_size_btn))
         col.addWidget(self.frame_size_rail)
 
-        paper_row = QHBoxLayout()
-        label = field_label("Paper", FIELD_LABEL_WIDTH)
-        paper_row.addWidget(label)
-        self.paper_btn = ChoiceButton(
-            tuple(("", paper.label) for paper in ILFORD_PAPERS) + (("", "Custom"),),
-            "Ilford sheet size, or Custom for a size dragged or typed",
+        self.paper_btn = StepCombo.of(
+            [paper.label for paper in ILFORD_PAPERS] + [tr("Custom")],
+            tr("Ilford sheet size, or Custom for a size dragged or typed"),
         )
-        self.paper_btn.currentChanged.connect(self._on_paper_choice)
-        paper_row.addWidget(self.paper_btn, 1)
-        self.turn_btn = icon_button("fa5s.sync-alt", "Turn the paper (swap width and height)")
+        # Custom names a dragged or typed size; it is shown, never picked or stepped to.
+        self.paper_btn.set_item_enabled(_CUSTOM_PAPER, False)
+        self.paper_btn.currentIndexChanged.connect(self._on_paper_choice)
+        self.turn_btn = icon_button("fa5s.sync-alt", tr("Turn the paper (swap width and height)"))
         self.turn_btn.clicked.connect(lambda: self._set_paper(self._paper[1], self._paper[0], snap=False))
-        paper_row.addWidget(self.turn_btn)
-        col.addLayout(paper_row)
+        col.addLayout(field_row(tr("Paper"), self.paper_btn, self.turn_btn))
 
-        self.width_slider = CompactSlider("Width", PAPER_MIN, PAPER_MAX, DEFAULT_PAPER.width, step=0.1, precision=10, unit=" mm")
-        self.width_slider.setToolTip("Paper width; drag the sheet's left or right edge to change it")
-        self.height_slider = CompactSlider("Height", PAPER_MIN, PAPER_MAX, DEFAULT_PAPER.height, step=0.1, precision=10, unit=" mm")
-        self.height_slider.setToolTip("Paper height; drag the sheet's top or bottom edge to change it")
+        self.width_slider = CompactSlider(tr("Width"), PAPER_MIN, PAPER_MAX, DEFAULT_PAPER.width, step=0.1, precision=10, unit=" mm")
+        self.width_slider.setToolTip(tr("Paper width; drag the sheet's left or right edge to change it"))
+        self.height_slider = CompactSlider(tr("Height"), PAPER_MIN, PAPER_MAX, DEFAULT_PAPER.height, step=0.1, precision=10, unit=" mm")
+        self.height_slider.setToolTip(tr("Paper height; drag the sheet's top or bottom edge to change it"))
         for slider in (self.width_slider, self.height_slider):
             slider.valueChanged.connect(self._on_size_slider)
             # Return commits the size box instead of pressing Export.
             slider.spin.installEventFilter(self)
         col.addWidget(SliderGroup(self.width_slider, self.height_slider))
 
-        self.dpi_btn = ChoiceButton(
-            tuple(("", str(dpi)) for dpi in DPI_CHOICES), "Resolution of the exported sheet; the file prints at its true size at this DPI"
+        self.dpi_btn = StepCombo.of(
+            [str(dpi) for dpi in DPI_CHOICES],
+            tr("Resolution of the exported sheet; the file prints at its true size at this DPI"),
         )
         self.dpi_btn.setCurrentIndex(DPI_CHOICES.index(self._dpi) if self._dpi in DPI_CHOICES else 1)
-        self.dpi_btn.currentChanged.connect(self._on_dpi_changed)
-        col.addLayout(self._row("DPI", self.dpi_btn))
+        self.dpi_btn.currentIndexChanged.connect(self._on_dpi_changed)
+        col.addLayout(field_row(tr("DPI"), self.dpi_btn))
 
-        self.order_btn = ChoiceButton(
-            tuple(("", order) for order in _ORDERS),
-            "Date: the order the frames were made. Scene: a new strip for each scene, metered on its own in a straight proof",
+        self.order_btn = StepCombo.of(
+            [tr(order) for order in _ORDERS],
+            tr("Lay the frames out by file name, by the order they were taken, by roll and frame number, or by scene."),
         )
-        scene_action = self.order_btn.choice_menu.actions()[_BY_SCENE]
-        scene_action.setEnabled(self._has_scenes)
+        self.order_btn.set_item_enabled(_BY_SCENE, self._has_scenes)
         if not self._has_scenes:
-            scene_action.setToolTip("No frame of this roll is in a scene")
-        self.order_btn.setCurrentIndex(_BY_SCENE if self._by_scene else _BY_DATE)
-        self.order_btn.currentChanged.connect(self._on_order_changed)
-        col.addLayout(self._row("Order", self.order_btn))
+            self.order_btn.set_item_tooltip(_BY_SCENE, tr("No frame of this roll is in a scene"))
+        self.order_btn.setCurrentIndex(self._order)
+        self.order_btn.currentIndexChanged.connect(self._on_order_changed)
+        col.addLayout(field_row(tr("Order"), self.order_btn))
 
-        self.print_btn = ChoiceButton(
-            tuple(("", name) for name in _PRINTS),
-            "As Edited prints each frame with its own edit. Straight Proof prints the roll at one exposure and grade",
+        self.print_btn = StepCombo.of(
+            list(_PRINTS),
+            tr("Print each frame with its own edit, or print the whole roll at one exposure and grade as a straight proof."),
         )
-        self.print_btn.currentChanged.connect(lambda _index: self._apply_variant())
-        col.addLayout(self._row("Print", self.print_btn))
+        self.print_btn.currentIndexChanged.connect(lambda _index: self._apply_variant())
+        col.addLayout(field_row(tr("Print"), self.print_btn))
         self.proof_label = hint_label()
         self.proof_label.setWordWrap(True)
         col.addWidget(self.proof_label)
 
-        toggles = QHBoxLayout()
-        toggles.setSpacing(THEME.space_md)
-        self.edge_btn = labeled_toggle(
-            "fa5s.barcode",
-            " Edge Print",
-            settings.edge_print,
-            "Print the maker's edge markings: stock name, frame numbers and the DX barcode",
-        )
-        self.edge_btn.toggled.connect(lambda _checked: self._restyle())
-        toggles.addWidget(self.edge_btn, 1)
-        self.label_btn = labeled_toggle(
-            "fa5s.tag", " Roll Label", settings.roll_label, "Print the roll name, film, developer, camera and date above the strips"
-        )
-        self.label_btn.toggled.connect(self._on_label_toggled)
-        toggles.addWidget(self.label_btn, 1)
-        col.addLayout(toggles)
-
         self.pick_btn = tool_toggle(
             "fa5s.times-circle",
-            "Pick Frames",
-            "Show every frame; click one to leave it out or put it back. Rejected frames start left out",
+            tr("Pick Frames"),
+            tr("Show every frame, and click one to leave it out or put it back."),
         )
         self.pick_btn.toggled.connect(lambda _checked: self._schedule_render())
         col.addWidget(self.pick_btn)
 
+        self.film_edges_btn = labeled_toggle(
+            "fa5s.film",
+            tr("Film Edges"),
+            settings.film_edges,
+            tr(
+                "Print the frames on film strips with their perforations and edge print; off lays them upright in rows, as on the Light Table"
+            ),
+        )
+        self.film_edges_btn.toggled.connect(self._on_film_edges_toggled)
+        self.edge_btn = labeled_toggle(
+            "fa5s.barcode",
+            tr("Edge Print"),
+            settings.edge_print,
+            tr("Print the maker's edge markings: stock name, frame numbers and the DX barcode"),
+        )
+        self.edge_btn.setEnabled(settings.film_edges)
+        self.edge_btn.toggled.connect(lambda _checked: self._restyle())
+        self.white_btn = labeled_toggle(
+            "fa5s.print",
+            tr("White Paper"),
+            settings.white_paper,
+            tr("Print on white paper with dark labels, to save ink on a home printer"),
+        )
+        self.white_btn.toggled.connect(lambda _checked: self._schedule_render())
+        self.label_btn = labeled_toggle(
+            "fa5s.tag", tr("Roll Label"), settings.roll_label, tr("Print the roll name, film, developer, camera and date above the strips")
+        )
+        self.label_btn.toggled.connect(self._on_label_toggled)
+        for pair in ((self.film_edges_btn, self.edge_btn), (self.white_btn, self.label_btn)):
+            row = QHBoxLayout()
+            row.setSpacing(THEME.space_md)
+            for button in pair:
+                row.addWidget(button, 1)
+            col.addLayout(row)
+        self.label_edit = QLineEdit()
+        self.label_edit.setPlaceholderText(self._label_text)
+        self.label_edit.setToolTip(
+            wrap_tooltip(tr("Your own text for the roll label, or the roll name, film, camera and date when this is empty."))
+        )
+        self.label_edit.textChanged.connect(lambda _text: self._schedule_render())
+        # Return commits the text instead of pressing Export.
+        self.label_edit.installEventFilter(self)
+        self.label_edit.setEnabled(settings.roll_label)
+        col.addLayout(field_row(tr("Label text"), self.label_edit))
+
         self.summary_label = hint_label()
         self.summary_label.setWordWrap(True)
         col.addWidget(self.summary_label)
-        self.folder_label = hint_label(f"Saves to {self._out_dir}" if self._out_dir else "")
-        self.folder_label.setWordWrap(True)
-        col.addWidget(self.folder_label)
+        self.folder_edit = QLineEdit(self._out_dir)
+        self.folder_edit.setPlaceholderText(self._default_dir or tr("Uses export destination"))
+        self.folder_edit.setToolTip(wrap_tooltip(tr("The folder for contact sheets, or the export folder when this is empty.")))
+        self.folder_edit.installEventFilter(self)
+        browse_btn = icon_button("fa5s.folder-open", tr("Choose contact sheet output folder"))
+        browse_btn.clicked.connect(self._browse_folder)
+        col.addLayout(field_row(tr("Folder"), self.folder_edit, browse_btn))
         col.addStretch()
 
         footer = QHBoxLayout()
-        self.info_btn = icon_button("fa5s.info-circle", "How the contact sheet is laid out")
+        self.info_btn = icon_button("fa5s.info-circle", tr("How the contact sheet is laid out"))
         self.info_btn.setVisible(has_guide(_GUIDE_KEY))
-        self.info_btn.clicked.connect(lambda: SectionHelpDialog(_GUIDE_KEY, "Contact Sheet", self, repo=self._repo).exec())
+        self.info_btn.clicked.connect(lambda: SectionHelpDialog(_GUIDE_KEY, tr("Contact Sheet"), self, repo=self._repo).exec())
         footer.addWidget(self.info_btn)
         footer.addStretch()
-        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn = QPushButton(tr("Cancel"))
         self.cancel_btn.clicked.connect(self.reject)
-        self.export_btn = QPushButton("Export")
+        self.export_btn = QPushButton(tr("Export"))
         self.export_btn.clicked.connect(self._on_export)
         footer.addWidget(self.cancel_btn)
         footer.addWidget(self.export_btn)
         col.addLayout(footer)
 
         self.frame_size_rail.setVisible(self._format == SheetFormat.MEDIUM)
+        combos = (self.format_btn, self.frame_size_btn, self.paper_btn, self.dpi_btn, self.order_btn, self.print_btn)
+        # One width, the widest choice's, so no choice elides and the column keeps one right edge.
+        width = max(combo.minimumSizeHint().width() for combo in combos)
+        for field in (*combos, self.label_edit, self.folder_edit):
+            field.setMinimumWidth(width)
         return panel
-
-    @staticmethod
-    def _row(text: str, control: QWidget) -> QHBoxLayout:
-        row = QHBoxLayout()
-        label = field_label(text, FIELD_LABEL_WIDTH)
-        row.addWidget(label)
-        row.addWidget(control, 1)
-        return row
 
     def _geometry(self):
         return film_geometry(self._format, self._frame_size)
@@ -525,9 +561,9 @@ class ContactSheetDialog(QDialog):
         for i, paper in enumerate(ILFORD_PAPERS):
             w, h = (paper.height, paper.width) if landscape else (paper.width, paper.height)
             per_strip, strips = plan_capacity(w, h, geometry, self._label_on())
-            self.paper_btn.choice_menu.actions()[i].setEnabled(per_strip > 0 and strips > 0)
+            self.paper_btn.set_item_enabled(i, per_strip > 0 and strips > 0)
         for i, dpi in enumerate(DPI_CHOICES):
-            self.dpi_btn.choice_menu.actions()[i].setEnabled(dpi_allowed(*self._paper, dpi))
+            self.dpi_btn.set_item_enabled(i, dpi_allowed(*self._paper, dpi))
         allowed = best_dpi(*self._paper, self._dpi)
         if allowed != self._dpi:
             self._dpi = allowed
@@ -566,6 +602,10 @@ class ContactSheetDialog(QDialog):
         self._look = self._look_for(self._format)
         self._schedule_render()
 
+    def _on_film_edges_toggled(self, on: bool) -> None:
+        self.edge_btn.setEnabled(on)
+        self._schedule_render()
+
     def _on_frame_clicked(self, index: int) -> None:
         self._left_out ^= {index}
         self._schedule_render()
@@ -578,17 +618,29 @@ class ContactSheetDialog(QDialog):
     def _breaks(self, indices: Sequence[int]) -> list[int]:
         return scene_breaks([self._frames[i] for i in indices]) if self._by_scene else []
 
+    def _aspects(self, indices: Sequence[int]) -> list[float]:
+        """Each frame's upright print aspect, from its preview tile once that has arrived."""
+        fallback = self._geometry().window_aspect
+        return [print_aspect(self._frames[i], self._tile_shapes[i]) or fallback for i in indices]
+
+    def _plan_for(self, indices: Sequence[int]) -> SheetPlan:
+        if self.film_edges_btn.isChecked():
+            return plan_sheets(*self._paper, self._geometry(), len(indices), self._label_on(), self._breaks(indices))
+        return plan_rows(*self._paper, self._geometry(), self._aspects(indices), self._label_on(), self._breaks(indices))
+
     def _film_changed(self) -> None:
         geometry = self._geometry()
         self._look = self._look_for(self._format)
         self._turns = [turns_for(frame, geometry, shape) if shape else 0 for frame, shape in zip(self._frames, self._tile_shapes)]
-        width, height = better_orientation(*self._paper, geometry, len(self.kept_frames()), self._label_on())
+        aspects = None if self.film_edges_btn.isChecked() else self._aspects(self.numbers())
+        width, height = better_orientation(*self._paper, geometry, len(self.kept_frames()), self._label_on(), aspects)
         self._set_paper(width, height, snap=False)
 
     def _on_dpi_changed(self, index: int) -> None:
         self._dpi = DPI_CHOICES[index]
 
-    def _on_label_toggled(self, _checked: bool) -> None:
+    def _on_label_toggled(self, checked: bool) -> None:
+        self.label_edit.setEnabled(checked)
         self._set_paper(*self._paper, snap=False)
 
     def _set_page(self, page: int) -> None:
@@ -601,16 +653,25 @@ class ContactSheetDialog(QDialog):
             return
         self._generations[self._source.render(frames)] = variant
 
+    def _order_indices(self, order: int) -> list[int]:
+        if order == _BY_SCENE:
+            return scene_order(self._frames)
+        if order == _BY_DATE:
+            return creation_order(self._frames)
+        if order == _BY_FRAME:
+            return frame_order(self._frames)
+        return list(range(len(self._frames)))
+
     def _on_order_changed(self, index: int) -> None:
+        self._order = index
         self._by_scene = index == _BY_SCENE
-        self._display = scene_order(self._frames) if self._by_scene else list(range(len(self._frames)))
+        self._display = self._order_indices(index)
         self._apply_variant()
 
     def _apply_variant(self) -> None:
         proof = self._scene_proof if self._by_scene else self._proof
-        proof_action = self.print_btn.choice_menu.actions()[_STRAIGHT_PROOF]
-        proof_action.setEnabled(proof.available)
-        proof_action.setToolTip(proof.reason)
+        self.print_btn.set_item_enabled(_STRAIGHT_PROOF, proof.available)
+        self.print_btn.set_item_tooltip(_STRAIGHT_PROOF, proof.reason)
         proofing = self.print_btn.currentIndex() == _STRAIGHT_PROOF
         if proofing and not proof.available:
             self.print_btn.blockSignals(True)
@@ -651,12 +712,11 @@ class ContactSheetDialog(QDialog):
 
     def plan(self) -> SheetPlan:
         """The exported plan, without the left-out frames."""
-        kept = self.numbers()
-        return plan_sheets(*self._paper, self._geometry(), len(kept), self._label_on(), self._breaks(kept))
+        return self._plan_for(self.numbers())
 
     def _render(self) -> None:
         shown = self._shown()
-        plan = plan_sheets(*self._paper, self._geometry(), len(shown), self._label_on(), self._breaks(shown))
+        plan = self._plan_for(shown)
         self._plan = plan
         pages = len(plan.pages)
         self._page = max(0, min(self._page, pages - 1)) if pages else 0
@@ -675,9 +735,12 @@ class ContactSheetDialog(QDialog):
     def _frame_windows(self, plan: SheetPlan, shown: list[int]) -> list[tuple[int, QRectF]]:
         if not plan.pages:
             return []
+        page = plan.pages[self._page]
+        if page.rows:
+            return [(shown[f.slot], QRectF(f.x, f.y, f.width, f.height)) for row in page.rows for f in row.frames]
         geometry = plan.geometry
         windows = []
-        for strip in plan.pages[self._page].strips:
+        for strip in page.strips:
             for slot in range(strip.first, strip.first + strip.count):
                 left = strip.x + geometry.frame_center(slot) - strip.roll_start - geometry.frame_along / 2
                 rect = QRectF(left, strip.y + geometry.image_top, geometry.frame_along, geometry.frame_across)
@@ -691,7 +754,7 @@ class ContactSheetDialog(QDialog):
         self.page_label.setVisible(pages > 1)
         self.prev_btn.setEnabled(self._page > 0)
         self.next_btn.setEnabled(self._page < pages - 1)
-        self.page_label.setText(f"Sheet {self._page + 1} of {pages}")
+        self.page_label.setText(tr("Sheet {value} of {pages}", value=self._page + 1, pages=pages))
         final = plan if not self.pick_btn.isChecked() else self.plan()
         self.export_btn.setEnabled(bool(final.pages))
         if not final.pages:
@@ -700,16 +763,36 @@ class ContactSheetDialog(QDialog):
             return
         set_hint_kind(self.summary_label, "muted")
         count = len(self.kept_frames())
-        strips = sum(len(page.strips) for page in final.pages)
-        frames = "frame" if count == 1 else "frames"
-        strip_word = "strip" if strips == 1 else "strips"
-        sheets = "sheet" if len(final.pages) == 1 else "sheets"
-        text = f"{count} {frames} · {strips} {strip_word} of {min(final.frames_per_strip, count)} · {len(final.pages)} {sheets}"
+        frames = plural(count, "frame")
+        sheets = plural(len(final.pages), "sheet")
+        if final.pages[0].rows:
+            rows = sum(len(page.rows) for page in final.pages)
+            text = tr(
+                "{count} {frames} · {rows} {row_word} · {value1} {sheets}",
+                count=count,
+                frames=frames,
+                rows=rows,
+                row_word=plural(rows, "row"),
+                value1=len(final.pages),
+                sheets=sheets,
+            )
+        else:
+            strips = sum(len(page.strips) for page in final.pages)
+            text = tr(
+                "{count} {frames} · {strips} {strip_word} of {value} · {value1} {sheets}",
+                count=count,
+                frames=frames,
+                strips=strips,
+                strip_word=plural(strips, "strip"),
+                value=min(final.frames_per_strip, count),
+                value1=len(final.pages),
+                sheets=sheets,
+            )
         if self._left_out:
-            text += f" · {len(self._left_out)} left out"
+            text = tr("{summary} · {value} left out", summary=text, value=len(self._left_out))
         done = self._tiles_done[self._variant]
         if self._source is not None and done < len(self._frames):
-            text += f" · preview {done}/{len(self._frames)}"
+            text = tr("{summary} · preview {value}/{total}", summary=text, value=done, total=len(self._frames))
         self.summary_label.setText(text)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -719,12 +802,24 @@ class ContactSheetDialog(QDialog):
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if obj in (self.label_edit, self.folder_edit):
+                obj.clearFocus()
+                return True
             if obj in (self.width_slider.spin, self.height_slider.spin):
                 obj.interpretText()
                 obj.clearFocus()
                 self._set_paper(self.width_slider.value(), self.height_slider.value(), snap=False)
                 return True
         return super().eventFilter(obj, event)
+
+    def _browse_folder(self) -> None:
+        start = self.folder() or self._default_dir
+        path = QFileDialog.getExistingDirectory(self, tr("Select Contact Sheet Output Folder"), start)
+        if path:
+            self.folder_edit.setText(path)
+
+    def folder(self) -> str:
+        return self.folder_edit.text().strip()
 
     def _on_export(self) -> None:
         busy = self._lane_busy() if self._lane_busy else ""
@@ -752,7 +847,9 @@ class ContactSheetDialog(QDialog):
             self._dpi,
             self._label_on(),
             self.edge_btn.isChecked(),
-            self.order_btn.currentIndex() == _BY_SCENE,
+            SHEET_ORDERS[self._order],
+            self.white_btn.isChecked(),
+            self.film_edges_btn.isChecked(),
         )
 
     def kept_frames(self) -> tuple[SheetFrame, ...]:
@@ -762,6 +859,10 @@ class ContactSheetDialog(QDialog):
 
     def straight_proof(self) -> bool:
         return self._variant != _EDITED_TILES
+
+    def aspects(self) -> tuple[float, ...]:
+        """Each kept frame's upright print aspect, in sheet order: the export lays its rows out with these."""
+        return tuple(self._aspects(self.numbers()))
 
     def numbers(self) -> tuple[int, ...]:
         """Each kept frame's place on the roll, in sheet order."""
@@ -775,4 +876,9 @@ class ContactSheetDialog(QDialog):
 
     def look(self) -> SheetLook:
         edge = replace(self._look.edge, printed=self.edge_btn.isChecked())
-        return replace(self._look, edge=edge, label=self._label_text if self._label_on() else "")
+        return replace(
+            self._look,
+            edge=edge,
+            label=(self.label_edit.text().strip() or self._label_text) if self._label_on() else "",
+            white_paper=self.white_btn.isChecked(),
+        )

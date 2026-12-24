@@ -34,6 +34,13 @@ def test_every_frame_card_resolves_to_rows(key: str):
     assert _rows_for(key), f"{key} would open an empty picker"
 
 
+def test_every_lab_field_travels_with_the_lab_card():
+    from dataclasses import fields
+
+    carried = {f for row in rows_for_section("lab") for f in row.fields}
+    assert {f.name for f in fields(WorkspaceConfig().lab)} <= carried
+
+
 def test_no_two_cards_claim_the_same_row():
     seen: dict[str, str] = {}
     for key in FRAME_CARD_FIELDS:
@@ -48,6 +55,12 @@ def test_tone_carries_its_print_rows_but_not_the_tonal_range():
     labels = {r.label for r in _rows_for("tone")}
     assert {"Print Density", "Contrast Mask"} <= labels
     assert {"White Point", "Black Trim"} & labels == set()
+
+
+def test_paper_response_owns_the_paper_curve_rows_and_tone_does_not():
+    paper = {r.label for r in _rows_for("paper")}
+    assert {"Print Stock", "Paper White", "Snap", "Toe Trim", "Dye Separation", "Separation Damping"} <= paper
+    assert paper & {r.label for r in _rows_for("tone")} == set()
 
 
 def test_geometry_excludes_the_rows_that_moved_to_the_roll_tab():
@@ -84,6 +97,35 @@ def test_limit_to_rows_hides_a_section_it_emptied(qapp):
     shown = {s.title_label.text() for s, count in dlg._sections if count}
     assert shown == {"Tone · 1"}
     assert all(not s.isVisible() for s, count in dlg._sections if not count)
+
+
+def test_a_card_picker_lists_a_row_at_its_default_turned_off(qapp, monkeypatch):
+    """A value set back to its default is listed, so one click sends it to the roll."""
+    from PyQt6.QtWidgets import QDialog
+
+    from negpy.desktop.view.widgets import granular_settings_dialog as module
+
+    opened = []
+
+    def fake_exec(dlg):
+        opened.append(dlg)
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(GranularSettingsDialog, "exec", fake_exec)
+    monkeypatch.setattr(module, "_apply_targets", lambda session: (0, 1, 3))
+    monkeypatch.setattr(module, "_source_name", lambda session, src: "IMG_0001.cr2")
+    session = MagicMock()
+    session.state.config = _edited_cfg()
+    session.repo = None
+
+    assert module.open_apply_dialog(None, session, rows=_rows_for("tone")) is None
+
+    dlg = opened[0]
+    by_label = {row.label: (box, line) for box, row, _edited, line in dlg._checks}
+    assert by_label["Print Density"][0].isChecked()
+    box, line = by_label["Contrast Mask"]
+    assert not line.isHidden() and not box.isChecked()
+    assert [s.title_label.text() for s, _count in dlg._sections if not s.isHidden()] == ["Tone · 1"]
 
 
 def test_limit_to_rows_keeps_a_dropped_row_from_enabling_apply(qapp):

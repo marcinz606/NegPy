@@ -32,8 +32,8 @@ from negpy.features.transparency.logic import (
     transfer_bounds,
     transfer_curve_params,
     transfer_highlight_hold_density,
+    transfer_shadow_hold_start,
     transfer_shadow_reach_density,
-    transfer_widths,
 )
 from negpy.features.process.capture_color import apply_camera_matrix, camera_to_working_matrix
 from negpy.features.process.models import ProcessConfig, ProcessMode, auto_meter_for_mode, cast_removal_for_mode
@@ -147,17 +147,12 @@ class TestIdentityAtDefaults(unittest.TestCase):
             places=6,
         )
 
-    def test_knee_width_reference_matches_the_shipped_widths(self):
-        self.assertAlmostEqual(float(TRANSFER_CONSTANTS["transfer_width_ref"]), DEFAULT_WORKSPACE_CONFIG.exposure.toe_width)
-        self.assertAlmostEqual(float(TRANSFER_CONSTANTS["transfer_width_ref"]), DEFAULT_WORKSPACE_CONFIG.exposure.shoulder_width)
-
     def test_curve_inverts_the_normalization_exactly(self):
         img = _ramp()
         norm = normalize_log_image(np.log10(np.clip(img, 1e-6, None)).astype(np.float32), LogNegativeBounds(*transfer_bounds()))
         cfg = DEFAULT_WORKSPACE_CONFIG
         offset, contrast, toe3, sh3 = transfer_curve_params(cfg.exposure)
-        tw3, sw3 = transfer_widths(cfg.exposure)
-        out = np.asarray(apply_transfer_curve(norm, offset, contrast, toe3, sh3, (0.0, 0.0, 0.0), tw3, sw3))
+        out = np.asarray(apply_transfer_curve(norm, offset, contrast, toe3, sh3, (0.0, 0.0, 0.0)))
         expected = _rendered(img)
         rel = np.abs(out - expected) / np.maximum(expected, 1e-9)
         self.assertLess(float(rel.max()), 1e-4)
@@ -230,15 +225,14 @@ class TestPositiveSourceSkipsDisplayRendering(unittest.TestCase):
         norm = normalize_log_image(np.log10(np.clip(img, 1e-6, None)).astype(np.float32), LogNegativeBounds(*transfer_bounds()))
         cfg = _e6_config(positive_source=True)
         offset, contrast, toe3, sh3 = transfer_curve_params(cfg.exposure)
-        tw3, sw3 = transfer_widths(cfg.exposure)
-        out = np.asarray(apply_transfer_curve(norm, offset, contrast, toe3, sh3, (0.0, 0.0, 0.0), tw3, sw3, positive_source=True))
+        out = np.asarray(apply_transfer_curve(norm, offset, contrast, toe3, sh3, (0.0, 0.0, 0.0), positive_source=True))
         rel = np.abs(out - img) / np.maximum(img, 1e-9)
         self.assertLess(float(rel.max()), 1e-4)
 
         # Guard the guard: without the flag, the same inputs still take the baseline +
         # filmic path (this is TestIdentityAtDefaults' own assertion, restated so a
         # regression here fails loudly next to the fix it is guarding).
-        rendered = np.asarray(apply_transfer_curve(norm, offset, contrast, toe3, sh3, (0.0, 0.0, 0.0), tw3, sw3, positive_source=False))
+        rendered = np.asarray(apply_transfer_curve(norm, offset, contrast, toe3, sh3, (0.0, 0.0, 0.0), positive_source=False))
         self.assertGreater(float(np.abs(rendered - img).max()), 0.01)
 
     def test_pipeline_level_matches_a_bare_ODT_free_encode(self):
@@ -373,7 +367,7 @@ class TestControlsStayLive(unittest.TestCase):
 
         sh_c, hi_c, k = zone_geometry()
         d_min, span = float(C["d_min"]), float(C["d_max"]) - float(C["d_min"])
-        anchor = float(C["anchor_target_density"])
+        anchor = float(C["reference_print_density"])
         for got, print_density in (
             (sh_c, anchor + float(C["zone_density_shadow_offset"])),
             (hi_c, anchor + float(C["zone_density_highlight_offset"])),
@@ -401,15 +395,18 @@ class TestControlsStayLive(unittest.TestCase):
         self.assertGreater(deep_rel, 0.15, "a shadow lift did nothing to the shadows")
         self.assertGreater(deep_rel / max(mid_rel, 1e-6), 5.0, "the lift was not mid-sparing")
 
-    def test_knee_widths_are_wired_to_the_width_sliders(self):
-        narrow = self._rendered(toe=0.8, toe_width=0.5)
-        wide = self._rendered(toe=0.8, toe_width=5.0)
-        self.assertGreater(float(np.abs(wide - narrow).max()), 1e-4)
-
     def test_white_balance_still_shifts_channels(self):
         warmed = self._rendered(wb_cyan=0.5)
         delta = (warmed - self.base).reshape(-1, 3).mean(axis=0)
         self.assertGreater(abs(float(delta[0])), 1e-4)
+
+    def test_global_filtration_prints_the_same_gain_at_every_grade(self):
+        gains = []
+        for grade in (70.0, 115.0, 160.0):
+            flat = self._rendered(grade=grade)
+            warm = self._rendered(grade=grade, wb_yellow=0.5)
+            gains.append(float(np.median(warm[..., 2] / np.maximum(flat[..., 2], 1e-6))))
+        self.assertLess(max(gains) - min(gains), 0.02)
 
     def test_shadow_and_highlight_white_balance_still_shift_channels(self):
         """Regression for issue #1077: Shadows/Highlights WB did nothing on Slides
@@ -447,7 +444,7 @@ class TestControlsStayLive(unittest.TestCase):
 
         centre, k = wb_split_geometry()
         d_min, span = float(C["d_min"]), float(C["d_max"]) - float(C["d_min"])
-        anchor = float(C["anchor_target_density"])
+        anchor = float(C["reference_print_density"])
         self.assertAlmostEqual(centre / TRANSFER_DENSITY_RANGE, (anchor - d_min) / span, places=6)
         self.assertAlmostEqual(k * TRANSFER_DENSITY_RANGE / span, 3.0, places=6)
 
@@ -582,8 +579,8 @@ class TestDyeSeparationReference(unittest.TestCase):
 
 
 class TestCaptureTogglesAreInert(unittest.TestCase):
-    """Linear RAW and Narrowband are both sticky global settings that would otherwise
-    change this render invisibly. Hiding them is only safe because they do nothing here."""
+    """Linear RAW is a sticky global setting that would otherwise change this render
+    invisibly. Hiding it is only safe because it does nothing here."""
 
     def _wb_applied(self):
         rng = np.random.default_rng(23)
@@ -785,14 +782,14 @@ class TestTransferAutoTerms(unittest.TestCase):
     def test_none_inputs_leave_everything_manual(self):
         """A None meter must win over the toggles being on."""
         exp = self._exp(auto_exposure=True, auto_normalize_contrast=True)
-        offset, contrast, hl_auto = transfer_auto_terms(exp, 0.3, 1.4, None, None, None, None)
+        offset, contrast, hl_auto, _ = transfer_auto_terms(exp, 0.3, 1.4, None, None, None, None)
         self.assertAlmostEqual(offset, 0.3)
         self.assertAlmostEqual(contrast, 1.4)
         self.assertEqual(hl_auto, 0.0)
 
     def test_toggles_off_leave_everything_manual_even_with_real_metrics(self):
         exp = self._exp(auto_exposure=False, auto_normalize_contrast=False)
-        offset, contrast, hl_auto = transfer_auto_terms(exp, 0.3, 1.4, 0.6, 0.5, 0.7, 0.1)
+        offset, contrast, hl_auto, _ = transfer_auto_terms(exp, 0.3, 1.4, 0.6, 0.5, 0.7, 0.1)
         self.assertAlmostEqual(offset, 0.3)
         self.assertAlmostEqual(contrast, 1.4)
         self.assertEqual(hl_auto, 0.0)
@@ -800,7 +797,7 @@ class TestTransferAutoTerms(unittest.TestCase):
     def test_auto_density_places_the_metered_anchor_at_the_contrast_pivot(self):
         exp = self._exp(auto_exposure=True, auto_normalize_contrast=False)
         anchor = 0.5
-        offset, contrast, _ = transfer_auto_terms(exp, 0.0, 1.0, None, anchor, None, None)
+        offset, contrast, _, _ = transfer_auto_terms(exp, 0.0, 1.0, None, anchor, None, None)
         pivot = float(TRANSFER_CONSTANTS["transfer_contrast_pivot"])
         d_anchor_final = anchor * TRANSFER_DENSITY_RANGE - offset
         self.assertAlmostEqual(d_anchor_final, pivot, places=6)
@@ -810,21 +807,21 @@ class TestTransferAutoTerms(unittest.TestCase):
         exp = self._exp(auto_exposure=True, auto_normalize_contrast=True)
         # A flat, low-textural-range frame so Auto Grade alone barely moves contrast,
         # with a shadow point far below the anchor so reaching the target needs a push.
-        offset, contrast, _ = transfer_auto_terms(exp, 0.0, 1.0, 2.5, 0.25, 0.9, 0.1)
+        offset, contrast, _, _ = transfer_auto_terms(exp, 0.0, 1.0, 2.5, 0.25, 0.9, 0.1)
         pivot = float(TRANSFER_CONSTANTS["transfer_contrast_pivot"])
         d_shadow_final = pivot + (0.9 * TRANSFER_DENSITY_RANGE - offset - pivot) * contrast
         self.assertGreaterEqual(d_shadow_final, transfer_shadow_reach_density() - 1e-6)
 
     def test_shadow_reach_never_lowers_the_contrast_auto_grade_already_picked(self):
         exp = self._exp(auto_exposure=True, auto_normalize_contrast=True)
-        _, base_contrast, _ = transfer_auto_terms(exp, 0.0, 1.0, 2.5, 0.25, None, None)
-        _, with_reach, _ = transfer_auto_terms(exp, 0.0, 1.0, 2.5, 0.25, 0.9, 0.1)
+        _, base_contrast, _, _ = transfer_auto_terms(exp, 0.0, 1.0, 2.5, 0.25, None, None)
+        _, with_reach, _, _ = transfer_auto_terms(exp, 0.0, 1.0, 2.5, 0.25, 0.9, 0.1)
         self.assertGreaterEqual(with_reach, base_contrast - 1e-9)
 
     def test_shadow_reach_is_a_noop_without_span_between_anchor_and_shadow_point(self):
         exp = self._exp(auto_exposure=True, auto_normalize_contrast=True)
-        _, base_contrast, _ = transfer_auto_terms(exp, 0.0, 1.0, 2.5, 0.25, None, None)
-        _, degenerate, _ = transfer_auto_terms(exp, 0.0, 1.0, 2.5, 0.25, 0.25, 0.1)
+        _, base_contrast, _, _ = transfer_auto_terms(exp, 0.0, 1.0, 2.5, 0.25, None, None)
+        _, degenerate, _, _ = transfer_auto_terms(exp, 0.0, 1.0, 2.5, 0.25, 0.25, 0.1)
         self.assertAlmostEqual(degenerate, base_contrast)
 
     def test_highlight_hold_burns_only_when_the_highlight_is_too_bright(self):
@@ -832,17 +829,34 @@ class TestTransferAutoTerms(unittest.TestCase):
         target = transfer_highlight_hold_density()
         too_bright = target / TRANSFER_DENSITY_RANGE * 0.3  # well under target
         already_holds = min(1.0, (target * 3.0) / TRANSFER_DENSITY_RANGE)  # comfortably over target
-        _, _, hl_bright = transfer_auto_terms(exp, 0.0, 1.0, None, None, None, too_bright)
-        _, _, hl_holds = transfer_auto_terms(exp, 0.0, 1.0, None, None, None, already_holds)
+        _, _, hl_bright, _ = transfer_auto_terms(exp, 0.0, 1.0, None, None, None, too_bright)
+        _, _, hl_holds, _ = transfer_auto_terms(exp, 0.0, 1.0, None, None, None, already_holds)
         self.assertGreater(hl_bright, 0.0)
         self.assertEqual(hl_holds, 0.0)
 
     def test_highlight_hold_is_capped(self):
         exp = self._exp(auto_exposure=False, auto_normalize_contrast=True)
-        _, _, hl_auto = transfer_auto_terms(exp, 0.0, 1.0, None, None, None, 1e-6)
+        _, _, hl_auto, _ = transfer_auto_terms(exp, 0.0, 1.0, None, None, None, 1e-6)
         from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 
         self.assertLessEqual(hl_auto, float(EXPOSURE_CONSTANTS["highlight_hold_max"]) + 1e-9)
+
+    def test_shadow_hold_lifts_only_a_tail_past_its_start(self):
+        exp = self._exp(auto_exposure=False, auto_normalize_contrast=True)
+        start = transfer_shadow_hold_start()
+        _, _, _, sh_far = transfer_auto_terms(exp, 0.0, 1.0, None, None, (start + 0.3) / TRANSFER_DENSITY_RANGE, None)
+        _, _, _, sh_near = transfer_auto_terms(exp, 0.0, 1.0, None, None, (start - 0.1) / TRANSFER_DENSITY_RANGE, None)
+        from negpy.features.exposure.models import EXPOSURE_CONSTANTS
+
+        self.assertAlmostEqual(sh_far, -float(EXPOSURE_CONSTANTS["shadow_hold_strength"]) * 0.3, places=6)
+        self.assertEqual(sh_near, 0.0)
+
+    def test_shadow_hold_is_capped(self):
+        exp = self._exp(auto_exposure=False, auto_normalize_contrast=True)
+        _, _, _, sh_auto = transfer_auto_terms(exp, 0.0, 1.0, None, None, 5.0, None)
+        from negpy.features.exposure.models import EXPOSURE_CONSTANTS
+
+        self.assertEqual(sh_auto, -float(EXPOSURE_CONSTANTS["shadow_hold_max"]))
 
     def test_derived_constants_sit_inside_the_fixed_window(self):
         for value in (transfer_shadow_reach_density(), transfer_highlight_hold_density()):
@@ -925,6 +939,18 @@ class TestGpuTransferParity(unittest.TestCase):
     def test_defaults_match(self):
         self._assert_parity(*self._both(_e6_config()))
 
+    def test_bw_slide_matches(self):
+        """B&W slide: the collapse before the curve and the luma after it, on both engines."""
+        from negpy.features.exposure.models import BwFilter
+
+        for source_color in (False, True):
+            with self.subTest(source_color=source_color):
+                cfg = _e6_config(bw_filter=BwFilter.RED_25, toe_trim_red=0.4)
+                cfg = replace(cfg, process=replace(cfg.process, slide_bw=True, source_color=source_color))
+                cpu, gpu = self._both(cfg)
+                self._assert_parity(cpu, gpu)
+                self.assertLess(float(np.abs(gpu[..., 0] - gpu[..., 2]).max()), 1e-3)
+
     def test_no_camera_matrix_matches(self):
         self._assert_parity(*self._both(_e6_config(), cam_xyz=None))
 
@@ -953,6 +979,19 @@ class TestGpuTransferParity(unittest.TestCase):
         off_cpu, _ = self._both(settings)
         self.assertGreater(float(np.abs(cpu - off_cpu).max()), 0.01)
 
+    def test_hue_trim_matches(self):
+        """Hue Trim rotates a slide on both engines, a captured positive included."""
+        rng = np.random.default_rng(4)
+        img = np.ascontiguousarray(rng.uniform(0.05, 0.5, (48, 48, 3)).astype(np.float32))
+        for positive in (False, True):
+            settings = _e6_config()
+            settings = replace(settings, process=replace(settings.process, positive_source=positive))
+            trimmed = replace(settings, process=replace(settings.process, hue_trim=20.0))
+            cpu, gpu = self._both(trimmed, img=img)
+            self._assert_parity(cpu, gpu)
+            plain_cpu, _ = self._both(settings, img=img)
+            self.assertGreater(float(np.abs(cpu - plain_cpu).max()), 0.01)
+
     def test_moved_controls_match(self):
         """Every live control at once, including the per-channel trims that the CPU
         folds and the shader reads from its own uniform lanes."""
@@ -961,12 +1000,8 @@ class TestGpuTransferParity(unittest.TestCase):
             grade=75.0,
             toe=0.6,
             shoulder=-0.5,
-            toe_width=4.0,
-            shoulder_width=1.2,
             toe_trim_red=0.3,
             shoulder_trim_blue=-0.25,
-            toe_width_trim_green=1.0,
-            shoulder_width_trim_red=-0.5,
             wb_cyan=0.3,
             wb_yellow=-0.2,
             shadow_density=-0.5,
@@ -1231,7 +1266,40 @@ def test_normalization_shader_reads_the_transfer_decision_it_is_given():
 
     import negpy
 
-    src = (Path(negpy.__file__).parent / "features/exposure/shaders/normalization.wgsl").read_text()
+    src = (Path(negpy.__file__).parent / "features/exposure/shaders/normalization.wgsl").read_text(encoding="utf-8")
 
     assert "transfer_flag" in src
     assert "params.mode == 2u" not in src
+
+
+def test_a_new_camera_matrix_re_renders_a_slide():
+    """An Input ICC swaps the camera matrix under an unchanged source hash and config."""
+    from negpy.services.rendering.image_processor import ImageProcessor
+
+    rng = np.random.default_rng(8)
+    img = np.ascontiguousarray(rng.uniform(0.05, 0.5, (32, 32, 3)).astype(np.float32))
+    cfg = _e6_config()
+    m = np.asarray(CAM_XYZ, dtype=np.float64).reshape(-1, 3).copy()
+    m[0, 1] += 0.3 * m[0, 0]
+    other = m.tolist()
+    for gpu in (False, True):
+        proc = ImageProcessor()
+        if gpu and proc.engine_gpu is None:
+            continue
+
+        def render(cam):
+            res, _ = proc.run_pipeline(img, cfg, "slide", render_size_ref=32.0, prefer_gpu=gpu, readback_metrics=False, cam_xyz=cam)
+            return np.asarray(res.readback() if hasattr(res, "readback") else res)[:, :, :3].copy()
+
+        render(CAM_XYZ)
+        swapped = render(other)
+        fresh_first, _ = ImageProcessor().run_pipeline(
+            img, cfg, "slide", render_size_ref=32.0, prefer_gpu=gpu, readback_metrics=False, cam_xyz=CAM_XYZ
+        )
+        fresh_first = np.asarray(fresh_first.readback() if hasattr(fresh_first, "readback") else fresh_first)[:, :, :3]
+        fresh, _ = ImageProcessor().run_pipeline(
+            img, cfg, "slide", render_size_ref=32.0, prefer_gpu=gpu, readback_metrics=False, cam_xyz=other
+        )
+        fresh = np.asarray(fresh.readback() if hasattr(fresh, "readback") else fresh)[:, :, :3]
+        assert float(np.abs(fresh - fresh_first).max()) > 0.01  # the matrix moves the render
+        np.testing.assert_allclose(swapped, fresh, atol=1e-4)

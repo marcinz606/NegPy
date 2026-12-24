@@ -1,3 +1,4 @@
+from negpy.kernel.system.i18n import tr
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
 
 from negpy.desktop.controller import AppController
@@ -27,7 +28,8 @@ class FavouritesSidebar(BaseSidebar):
     the slider out of its home section. The mirror forwards to the original, which keeps its
     existing binding, mode-gating and channel-retargeting intact."""
 
-    SIDE_MARGIN = 5
+    # No card here, so the mirrors take the inset a card gives its content.
+    SIDE_MARGIN = THEME.space_xl
 
     def __init__(self, controller: AppController, controls):
         self.controls = controls
@@ -36,14 +38,15 @@ class FavouritesSidebar(BaseSidebar):
 
     def _init_ui(self) -> None:
         row = QHBoxLayout()
-        self.edit_btn = self._labeled_action("fa5s.sliders-h", " Edit Favorites", "Choose which sliders appear here, and in what order")
+        self.edit_btn = self._labeled_action(
+            "fa5s.sliders-h", tr("Edit Favorites"), tr("Choose which sliders appear here, and in what order")
+        )
         self.edit_btn.clicked.connect(self._open_editor)
         row.addWidget(self.edit_btn)
         row.addStretch()
         self.layout.addLayout(row)
 
-        self.empty_hint = hint_label("No favorites yet — use Edit Favorites to pick the sliders you reach for most.")
-        self.empty_hint.setWordWrap(True)
+        self.empty_hint = hint_label(tr("No favorites yet. Use Edit Favorites to pick the sliders you use most."))
         self.layout.addWidget(self.empty_hint)
 
         self._container = QWidget()
@@ -59,6 +62,8 @@ class FavouritesSidebar(BaseSidebar):
         # Not controller.config_updated: sidebar syncing is debounced and this signal fires at the
         # end of it, so the originals already hold the fresh values.
         self.controls.modified_synced.connect(self.sync_ui)
+        # The Auto-driven Tone sliders also move when a render lands with new meters.
+        self.controller.image_updated.connect(self.sync_ui)
 
     def _choices(self) -> list[tuple[str, str, str]]:
         widgets = slider_widget_map(self.controls)
@@ -92,8 +97,10 @@ class FavouritesSidebar(BaseSidebar):
 
     def sync_ui(self) -> None:
         for clone, src in self._mirrors:
+            if clone.default_value() != src.default_value():
+                clone.set_default(src.default_value())
             clone.setValue(src.value())
             # Only mode gating should hide a mirror. A collapsed section or an off-screen tab must
-            # not. B&W hides the whole Colour section, so isHidden() alone misses it.
+            # not. B&W hides the whole Filtration card, so isHidden() alone misses it.
             clone.setVisible(not hidden_by_gating(src))
             clone.setEnabled(src.isEnabled())

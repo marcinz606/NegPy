@@ -482,3 +482,8 @@ def test_jxl_cross_space_is_16bit(proc):
     assert not_expanded, (
         "JXL 16-bit output contains only multiples of 257 — the 8-bit CMS path is being used instead of the 16-bit imagecodecs path"
     )
+
+
+def test_a_preset_saved_with_the_retired_output_sharpening_still_loads():
+    preset = ExportPreset.from_dict({**ExportPreset().to_dict(), "output_sharpen": 0.4})
+    assert "output_sharpen" not in preset.to_dict()

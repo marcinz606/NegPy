@@ -43,7 +43,7 @@ def test_the_recipe_keeps_quiet_about_defaults() -> None:
     lines = recipe_lines(ExposureConfig(), LocalAdjustmentsConfig(), FinishConfig(), frame="roll1_04.tif")
 
     assert lines[0] == "roll1_04.tif"
-    assert any("Neutral" in line for line in lines)
+    assert any("Digital (Adobe RGB)" in line for line in lines)
     assert any(line.startswith("Print Density 1.00") for line in lines)
     assert any(line.startswith("Grade ISO-R 115") for line in lines)
     assert not [line for line in lines if line.startswith(("Filtration", "Toe", "Snap", "Edge burn", "Dodge & burn", "Zone density"))]
@@ -158,3 +158,12 @@ def test_a_shadow_limit_reads_at_or_below_its_zone() -> None:
 
     assert note.badge == "1 −½ R95 ≤III⅓"
     assert note.summary == "1 Dodge −½ @ R95 on ≤III⅓"
+
+
+def test_a_brief_recipe_keeps_paper_density_and_grade():
+    exposure = replace(ExposureConfig(), shadow_density=0.1, toe=0.2, midtone_gamma=0.3)
+    full = recipe_lines(exposure, LocalAdjustmentsConfig(), FinishConfig())
+    brief = recipe_lines(exposure, LocalAdjustmentsConfig(), FinishConfig(), brief=True)
+    assert len(brief) == 3
+    assert brief[1].startswith("Print Density") and brief[2].startswith("Grade")
+    assert len(full) > len(brief)

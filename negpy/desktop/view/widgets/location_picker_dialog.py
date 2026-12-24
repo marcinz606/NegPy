@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from negpy.kernel.system.i18n import tr
+
+import threading
 from typing import Optional
 
 import qtawesome as qta
-from PyQt6.QtCore import QEvent, QModelIndex, QObject, QRunnable, QStringListModel, Qt, QThreadPool, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QModelIndex, QObject, QStringListModel, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QCompleter,
     QDialog,
@@ -22,9 +25,10 @@ from negpy.desktop.view.widgets.slippy_map import SlippyMapWidget
 from negpy.features.metadata.capture import format_coords, parse_coords
 from negpy.services.maps import place_fields, result_coords, reverse_place, search_places
 
-_OFFLINE_HINT = "Map unavailable — enter coordinates manually."
-_NO_MATCH_HINT = "No place matched, or the lookup is unreachable."
-_SHUTDOWN_WAIT_MS = 6000
+_OFFLINE_HINT = tr("Map unavailable. Enter coordinates by hand.")
+_NO_MATCH_HINT = tr("No place matched, or the lookup is unreachable.")
+# Lookups run on daemon threads that nothing joins: one stalled in DNS can outlive the dialog.
+_LOOKUP_SLOTS = threading.Semaphore(2)
 # Nominatim asks for at most one request a second, so a keystroke must not be a request.
 _SEARCH_DEBOUNCE_MS = 500
 _MIN_QUERY_CHARS = 3
@@ -39,29 +43,16 @@ class _LookupSignals(QObject):
         self.stopped = False
 
 
-class _SearchJob(QRunnable):
-    def __init__(self, signals: _LookupSignals, query: str):
-        super().__init__()
-        self._signals = signals
-        self._query = query
+def _run_lookup(signals: _LookupSignals, lookup, done) -> None:
+    def _job() -> None:
+        with _LOOKUP_SLOTS:
+            if signals.stopped:
+                return
+            result = lookup()
+        if not signals.stopped:
+            done(result)
 
-    def run(self) -> None:
-        if self._signals.stopped:
-            return
-        self._signals.search_done.emit(search_places(self._query))
-
-
-class _ReverseJob(QRunnable):
-    def __init__(self, signals: _LookupSignals, token: int, lat: float, lon: float):
-        super().__init__()
-        self._signals = signals
-        self._token = token
-        self._lat, self._lon = lat, lon
-
-    def run(self) -> None:
-        if self._signals.stopped:
-            return
-        self._signals.reverse_done.emit(self._token, reverse_place(self._lat, self._lon))
+    threading.Thread(target=_job, daemon=True).start()
 
 
 class LocationPickerDialog(QDialog):
@@ -80,13 +71,9 @@ class LocationPickerDialog(QDialog):
         repo=None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Capture Location")
+        self.setWindowTitle(tr("Capture Location"))
         self.setMinimumSize(560, 560)
 
-        # The pool is owned by the dialog, so closing it joins any running lookup before the
-        # signal object goes away. done() drops the queue first to keep that join short.
-        self._pool = QThreadPool(self)
-        self._pool.setMaxThreadCount(2)
         self._signals = _LookupSignals()
         self._signals.search_done.connect(self._on_search_done)
         self._signals.reverse_done.connect(self._on_reverse_done)
@@ -98,11 +85,12 @@ class LocationPickerDialog(QDialog):
         root.setSpacing(THEME.space_lg)
 
         root.addWidget(
-            hint_label("Search a place, click the map, or paste coordinates or a map link. Opening this dialog contacts OpenStreetMap.")
+            hint_label(tr("Search a place, click the map, or paste coordinates or a map link. Opening this dialog contacts OpenStreetMap."))
         )
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("e.g. Tokyo, Japan")
+        self.search_edit.setPlaceholderText(tr("e.g. Tokyo, Japan"))
+        self.search_edit.setToolTip(tr("Type a place name, then choose a match to put the pin there."))
         self.search_edit.addAction(
             qta.icon("fa5s.search", color=THEME.text_secondary),
             QLineEdit.ActionPosition.LeadingPosition,
@@ -139,17 +127,21 @@ class LocationPickerDialog(QDialog):
 
         self.coords_edit = QLineEdit()
         self.coords_edit.setPlaceholderText("35.67620, 139.65030")
+        self.coords_edit.setToolTip(tr("Latitude and longitude, or a pasted OpenStreetMap or Google Maps link."))
         self.coords_edit.editingFinished.connect(self._on_coords_edited)
         self.city_edit = QLineEdit(city)
+        self.city_edit.setToolTip(tr("The city where the frame was shot."))
         self.state_edit = QLineEdit(state)
+        self.state_edit.setToolTip(tr("The state or region where the frame was shot."))
         self.country_edit = QLineEdit(country)
+        self.country_edit.setToolTip(tr("The country where the frame was shot."))
 
         for column, (label, widget) in enumerate(
             (
-                ("Coordinates", self.coords_edit),
-                ("City", self.city_edit),
-                ("State", self.state_edit),
-                ("Country", self.country_edit),
+                (tr("Coordinates"), self.coords_edit),
+                (tr("City"), self.city_edit),
+                (tr("State"), self.state_edit),
+                (tr("Country"), self.country_edit),
             )
         ):
             fields.addWidget(field_label(label), (column // 2) * 2, column % 2)
@@ -174,23 +166,19 @@ class LocationPickerDialog(QDialog):
             # place would claim the frame was shot where it was digitized.
             self.map_view.set_center(*center)
             self.map_view.set_zoom(8)
-            self.status_label.setText("Centered on the scan file's coordinates.")
+            self.status_label.setText(tr("Centered on the scan file's coordinates."))
         remember_dialog_geometry(self, repo, "location_picker")
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt override
         """Return in the search field searches; without this the dialog's OK button takes it."""
-        if obj is self.search_edit and event.type() == QEvent.Type.KeyPress:
+        if event.type() == QEvent.Type.KeyPress and obj is self.search_edit:
             if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not self._completer.popup().isVisible():
                 self._on_search()
                 return True
         return super().eventFilter(obj, event)
 
     def done(self, result: int) -> None:
-        # Join the lookup threads here: the pool's destructor would wait with the GIL held,
-        # which a worker needs to finish, and the app would hang instead of closing.
         self._signals.stopped = True
-        self._pool.clear()
-        self._pool.waitForDone(_SHUTDOWN_WAIT_MS)
         self.map_view.shutdown()
         super().done(result)
 
@@ -218,8 +206,8 @@ class LocationPickerDialog(QDialog):
         query = self.search_edit.text().strip()
         if len(query) < _MIN_QUERY_CHARS:
             return
-        self.status_label.setText("Searching…")
-        self._pool.start(_SearchJob(self._signals, query))
+        self.status_label.setText(tr("Searching…"))
+        _run_lookup(self._signals, lambda: search_places(query), self._signals.search_done.emit)
 
     def _on_search_done(self, results: object) -> None:
         self._results = {}
@@ -260,7 +248,7 @@ class LocationPickerDialog(QDialog):
     def _on_coords_edited(self) -> None:
         coords = parse_coords(self.coords_edit.text())
         if coords is None:
-            self.status_label.setText("Coordinates not recognised.")
+            self.status_label.setText(tr("Coordinates not recognized"))
             return
         self.coords_edit.setText(format_coords(*coords))
         self.map_view.set_pin(*coords)
@@ -268,8 +256,9 @@ class LocationPickerDialog(QDialog):
 
     def _start_reverse(self, lat: float, lon: float) -> None:
         self._reverse_token += 1
-        self.status_label.setText("Looking up place…")
-        self._pool.start(_ReverseJob(self._signals, self._reverse_token, lat, lon))
+        self.status_label.setText(tr("Looking up place…"))
+        token, signals = self._reverse_token, self._signals
+        _run_lookup(signals, lambda: reverse_place(lat, lon), lambda r: signals.reverse_done.emit(token, r))
 
     def _on_reverse_done(self, token: int, result: object) -> None:
         if token != self._reverse_token:

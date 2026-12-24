@@ -2,13 +2,14 @@
 scope or duplicate the edits themselves, with one exception: roll-wide defaults for a
 handful of film, rig and scanning facts (see TestRollDefaults below)."""
 
+import os
 from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
 
 from negpy.domain.models import ProcessConfig, WorkspaceConfig
-from negpy.features.process.models import DemosaicMode, ProcessMode
+from negpy.features.process.models import ProcessMode
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.services.assets.rolls import (
     add_to_scene,
@@ -22,14 +23,15 @@ from negpy.services.assets.rolls import (
     scene_by_hash,
     scene_normalization,
     set_scene_normalization,
-    add_extra_members,
+    ROLLS_KEY,
+    add_members,
     all_rolls_sorted,
     create_virtual_roll,
     delete_roll,
     fork_edit,
     folder_roll_id_for_path,
     frame_override_cards,
-    delete_folder_rolls,
+    forget_import_sources,
     discovery_filters,
     import_sources,
     matches_discovery_filter,
@@ -38,14 +40,14 @@ from negpy.services.assets.rolls import (
     import_subfolders_as_rolls,
     is_forked,
     recognize_folder,
+    next_roll_name,
+    outside_folder,
     roll_folder_name,
     rename_folder_roll_disk,
     rename_roll,
     resolve_roll_baseline,
     resolve_roll_config,
     roll_defaults,
-    section_push,
-    set_section_push,
     roll_edit_hash,
     roll_for_id,
     roll_normalization,
@@ -54,6 +56,7 @@ from negpy.services.assets.rolls import (
     set_frame_override,
     set_roll_defaults,
     set_roll_normalization,
+    frame_is_outlier,
     unfork_edit,
     unforked_hash,
     virtual_rolls,
@@ -128,18 +131,75 @@ def test_create_virtual_roll_stores_the_exact_member_list():
     assert entry["member_paths"] == ["/a.nef", "/b.nef"]
 
 
-def test_add_extra_member_extends_a_folder_rolls_extra_paths():
+def test_a_folder_roll_gains_no_file_from_another_folder():
     repo = _repo()
     roll_id = recognize_folder(repo, "/scans/roll_a")
-    add_extra_members(repo, roll_id, ["/elsewhere/c.nef"])
-    assert roll_for_id(repo, roll_id)["extra_paths"] == ["/elsewhere/c.nef"]
+    assert add_members(repo, roll_id, ["/scans/roll_a/1.tif", "/scans/roll_a/sub/2.tif", "/elsewhere/c.nef"]) == []
+    entry = roll_for_id(repo, roll_id)
+    assert entry["extra_paths"] == []
+    assert "member_paths" not in entry
 
 
-def test_add_extra_member_skips_files_the_folder_walk_finds():
+def test_folder_scope_finds_the_one_folder_and_the_files_it_lacks(tmp_path):
+    from negpy.services.assets.rolls import folder_scope
+
+    folder = tmp_path / "500T"
+    (folder / "sub").mkdir(parents=True)
+    for name in ("a1.tif", "a2.tif", "a3.tif", "a3_IR.tif"):
+        (folder / name).write_bytes(b"1")
+    (folder / "sub" / "s.tif").write_bytes(b"1")
+    a1, a2 = str(folder / "a1.tif"), str(folder / "a2.tif")
+
+    found, missing = folder_scope([a1, a2])
+    assert os.path.normcase(found) == os.path.normcase(str(folder))
+    assert [os.path.basename(p) for p in missing] == ["a3.tif"], "an IR sidecar and a subfolder are not the folder's files"
+    assert folder_scope([a1, str(folder / "sub" / "s.tif")]) == (None, [])
+    assert folder_scope([]) == (None, [])
+
+
+def test_create_folder_roll_names_it_after_its_folder_and_leaves_out_the_rest(tmp_path):
+    from negpy.services.assets.rolls import DISMISSED_FOLDERS_KEY, create_folder_roll
+
+    repo = _repo()
+    folder = str(tmp_path / "500T")
+    repo.save_global_setting(DISMISSED_FOLDERS_KEY, [folder])
+    roll_id = create_folder_roll(repo, folder, [folder + "/a3.tif"])
+    entry = roll_for_id(repo, roll_id)
+    assert (entry["kind"], entry["name"], entry["excluded_paths"]) == ("folder", "500T", [folder + "/a3.tif"])
+    assert repo.get_global_setting(DISMISSED_FOLDERS_KEY) == []
+
+
+def test_convert_to_folder_roll_keeps_the_id_and_every_record_keyed_by_it(tmp_path):
+    from negpy.services.assets.rolls import DISMISSED_FOLDERS_KEY, convert_to_folder_roll, create_scene
+
+    repo = _repo()
+    folder = str(tmp_path / "500T")
+    roll_id = create_virtual_roll(repo, "Picks", [folder + "/a1.tif"])
+    set_roll_defaults(repo, roll_id, film_stock_id="portra400")
+    set_frame_override(repo, roll_id, "h1", "film", True)
+    scene = create_scene(repo, roll_id, "Beach", ["h1"])
+    repo.save_global_setting(DISMISSED_FOLDERS_KEY, [folder])
+    before = roll_for_id(repo, roll_id)
+
+    assert convert_to_folder_roll(repo, roll_id, folder, [folder + "/a2.tif"]) == "500T"
+
+    entry = roll_for_id(repo, roll_id)
+    assert (entry["kind"], entry["name"], entry["folder_path"]) == ("folder", "500T", folder)
+    assert entry["excluded_paths"] == [folder + "/a2.tif"] and "member_paths" not in entry
+    for key in ("defaults", "frame_overrides", "scenes", "created_at"):
+        assert entry[key] == before[key]
+    assert scene in entry["scenes"]
+    assert folder_roll_id_for_path(repo, folder) == roll_id
+    assert repo.get_global_setting(DISMISSED_FOLDERS_KEY) == []
+    assert convert_to_folder_roll(repo, roll_id, folder, []) == "", "a folder roll is not converted again"
+
+
+def test_outside_folder_names_the_files_a_folder_roll_cannot_hold():
     repo = _repo()
     roll_id = recognize_folder(repo, "/scans/roll_a")
-    add_extra_members(repo, roll_id, ["/scans/roll_a/1.tif", "/scans/roll_a/sub/2.tif", "/elsewhere/c.nef"])
-    assert roll_for_id(repo, roll_id)["extra_paths"] == ["/scans/roll_a/sub/2.tif", "/elsewhere/c.nef"]
+    paths = ["/scans/roll_a/1.tif", "/scans/roll_a/sub/2.tif", "/elsewhere/c.nef"]
+    assert outside_folder(repo, roll_id, paths) == ["/scans/roll_a/sub/2.tif", "/elsewhere/c.nef"]
+    assert outside_folder(repo, create_virtual_roll(repo, "Picks", []), paths) == []
 
 
 @pytest.mark.parametrize(
@@ -149,23 +209,23 @@ def test_roll_folder_name(text, name):
     assert roll_folder_name(text) == name
 
 
-def test_add_extra_member_extends_a_virtual_rolls_member_paths():
+def test_add_members_extends_a_virtual_rolls_member_paths():
     repo = _repo()
     roll_id = create_virtual_roll(repo, "Portra", ["/a.nef"])
-    add_extra_members(repo, roll_id, ["/b.nef"])
+    add_members(repo, roll_id, ["/b.nef"])
     assert roll_for_id(repo, roll_id)["member_paths"] == ["/a.nef", "/b.nef"]
 
 
-def test_add_extra_member_does_not_duplicate():
+def test_add_members_does_not_duplicate():
     repo = _repo()
     roll_id = create_virtual_roll(repo, "Portra", ["/a.nef"])
-    add_extra_members(repo, roll_id, ["/a.nef"])
+    add_members(repo, roll_id, ["/a.nef"])
     assert roll_for_id(repo, roll_id)["member_paths"] == ["/a.nef"]
 
 
-def test_add_extra_member_on_unknown_roll_is_a_noop():
+def test_add_members_on_unknown_roll_is_a_noop():
     repo = _repo()
-    add_extra_members(repo, "not-a-real-id", ["/a.nef"])
+    add_members(repo, "not-a-real-id", ["/a.nef"])
     assert saved_rolls(repo) == {}
 
 
@@ -271,15 +331,17 @@ def test_import_subfolders_as_rolls_finds_nested_roll_folders(tmp_path):
     assert folder_roll_id_for_path(repo, str(tmp_path / "2024")) is None
 
 
-def test_import_subfolders_as_rolls_does_not_walk_into_a_roll_folder(tmp_path):
+def test_import_subfolders_as_rolls_walks_into_a_roll_folder_but_not_its_export(tmp_path):
     _roll_dir(tmp_path / "roll_a")
-    _roll_dir(tmp_path / "roll_a" / "TIFF", "f1_export.tif")
+    _roll_dir(tmp_path / "roll_a" / "TIFF", "f1.tif")
+    _roll_dir(tmp_path / "roll_a" / "export", "f1_export.tif")
     repo = _repo()
 
     import_subfolders_as_rolls(repo, str(tmp_path))
 
     assert folder_roll_id_for_path(repo, str(tmp_path / "roll_a")) is not None
-    assert folder_roll_id_for_path(repo, str(tmp_path / "roll_a" / "TIFF")) is None
+    assert roll_for_id(repo, folder_roll_id_for_path(repo, str(tmp_path / "roll_a" / "TIFF")))["name"] == f"{tmp_path.name}/roll_a/TIFF"
+    assert folder_roll_id_for_path(repo, str(tmp_path / "roll_a" / "export")) is None
 
 
 def test_import_subfolders_as_rolls_names_each_roll_by_its_path_from_the_picked_folder(tmp_path):
@@ -408,7 +470,7 @@ def test_unfork_edit_reverses_fork_edit():
     repo.delete_file_settings.assert_called_once_with(forked)
 
 
-def test_rolls_containing_path_finds_a_folder_roll_by_prefix(tmp_path):
+def test_rolls_containing_path_finds_a_file_directly_in_a_folder_roll(tmp_path):
     repo = _repo()
     folder = tmp_path / "roll_a"
     folder.mkdir()
@@ -416,11 +478,26 @@ def test_rolls_containing_path_finds_a_folder_roll_by_prefix(tmp_path):
     assert rolls_containing_path(repo, str(folder / "frame001.tif")) == [roll_id]
 
 
-def test_rolls_containing_path_finds_a_folder_rolls_extra_member():
+def test_rolls_containing_path_leaves_out_a_subfolders_file(tmp_path):
+    """The walk of a folder roll never opens a subfolder, so its files are not members."""
+    repo = _repo()
+    folder = tmp_path / "roll_a"
+    (folder / "picks").mkdir(parents=True)
+    parent = recognize_folder(repo, str(folder))
+    assert rolls_containing_path(repo, str(folder / "picks" / "p1.tif")) == []
+    picks = recognize_folder(repo, str(folder / "picks"))
+    assert rolls_containing_path(repo, str(folder / "picks" / "p1.tif")) == [picks]
+    assert rolls_containing_path(repo, str(folder / "a1.tif")) == [parent]
+
+
+def test_rolls_containing_path_ignores_an_old_extra_path():
+    """A folder roll holds only its folder's files, whatever an older version stored in extra_paths."""
     repo = _repo()
     roll_id = recognize_folder(repo, "/scans/roll_a")
-    add_extra_members(repo, roll_id, ["/elsewhere/c.nef"])
-    assert rolls_containing_path(repo, "/elsewhere/c.nef") == [roll_id]
+    store = dict(saved_rolls(repo))
+    store[roll_id] = {**store[roll_id], "extra_paths": ["/elsewhere/c.nef"]}
+    repo.save_global_setting(ROLLS_KEY, store)
+    assert rolls_containing_path(repo, "/elsewhere/c.nef") == []
 
 
 def test_rolls_containing_path_finds_a_virtual_rolls_member():
@@ -461,12 +538,11 @@ class TestRollDefaults:
     def test_a_roll_default_overrides_the_frames_own_value(self):
         repo = _repo()
         roll_id = create_virtual_roll(repo, "Portra", [])
-        set_roll_defaults(repo, roll_id, linear_raw=True, narrowband_scan=True)
+        set_roll_defaults(repo, roll_id, highlight_reconstruction=2)
 
-        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(linear_raw=False)))
+        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(highlight_reconstruction=0)))
 
-        assert resolved.process.linear_raw is True
-        assert resolved.process.narrowband_scan is True
+        assert resolved.process.highlight_reconstruction == 2
 
     def test_a_slide_roll_default_carries_the_slide_cast_removal_default(self):
         from negpy.features.process.models import ProcessMode, cast_removal_for_mode
@@ -490,36 +566,36 @@ class TestRollDefaults:
     def test_locking_a_card_keeps_that_frames_own_value(self):
         repo = _repo()
         roll_id = create_virtual_roll(repo, "Portra", [])
-        set_roll_defaults(repo, roll_id, linear_raw=True, demosaic_preview=DemosaicMode.VNG)
-        set_frame_override(repo, roll_id, "h1", "sensor", locked=True)
+        set_roll_defaults(repo, roll_id, highlight_reconstruction=2, hue_trim=4.0)
+        set_frame_override(repo, roll_id, "h1", "demosaic", locked=True)
 
-        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(linear_raw=False)))
+        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(highlight_reconstruction=0)))
 
-        # sensor (Calibration) is locked, so linear_raw keeps the frame's own value...
-        assert resolved.process.linear_raw is False
-        # ...but demosaic (a different card) is not locked, so it still takes the roll default.
-        assert resolved.process.demosaic_preview == DemosaicMode.VNG
+        # demosaic (Raw Decode) is locked, so highlight_reconstruction keeps the frame's own value...
+        assert resolved.process.highlight_reconstruction == 0
+        # ...but sensor (a different card) is not locked, so it still takes the roll default.
+        assert resolved.process.hue_trim == 4.0
 
     def test_locking_does_not_affect_a_different_frame_in_the_same_roll(self):
         repo = _repo()
         roll_id = create_virtual_roll(repo, "Portra", [])
-        set_roll_defaults(repo, roll_id, linear_raw=True)
+        set_roll_defaults(repo, roll_id, highlight_reconstruction=2)
         set_frame_override(repo, roll_id, "h1", "sensor", locked=True)
 
-        resolved = resolve_roll_config(repo, roll_id, "h2", WorkspaceConfig(process=ProcessConfig(linear_raw=False)))
+        resolved = resolve_roll_config(repo, roll_id, "h2", WorkspaceConfig(process=ProcessConfig(highlight_reconstruction=0)))
 
-        assert resolved.process.linear_raw is True
+        assert resolved.process.highlight_reconstruction == 2
 
     def test_unlocking_a_card_reverts_to_the_roll_default(self):
         repo = _repo()
         roll_id = create_virtual_roll(repo, "Portra", [])
-        set_roll_defaults(repo, roll_id, linear_raw=True)
+        set_roll_defaults(repo, roll_id, highlight_reconstruction=2)
         set_frame_override(repo, roll_id, "h1", "sensor", locked=True)
         set_frame_override(repo, roll_id, "h1", "sensor", locked=False)
 
-        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(linear_raw=False)))
+        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(highlight_reconstruction=0)))
 
-        assert resolved.process.linear_raw is True
+        assert resolved.process.highlight_reconstruction == 2
         assert frame_override_cards(repo, roll_id, "h1") == set()
 
     def test_frame_override_cards_is_empty_for_an_unknown_roll(self):
@@ -579,28 +655,14 @@ class TestRollDefaults:
         assert resolved.process.positive_source is True
 
     def test_a_geometry_field_follows_the_roll_unless_its_card_is_locked(self):
-        """Roll defaults span config sections: the Auto Crop card's fields live on
-        GeometryConfig, not ProcessConfig."""
+        """Roll defaults span config sections: Lens Correction lives on GeometryConfig."""
         repo = _repo()
         roll_id = create_virtual_roll(repo, "Portra", [])
-        set_roll_defaults(repo, roll_id, autocrop_rebate_trim=0.5, distortion_k1=0.02)
+        set_roll_defaults(repo, roll_id, distortion_k1=0.02)
 
-        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig())
-
-        assert resolved.geometry.autocrop_rebate_trim == 0.5
-        assert resolved.geometry.distortion_k1 == 0.02
-
-    def test_locking_auto_crop_leaves_lens_following_the_roll(self):
-        """Both cards write GeometryConfig, so one lock must not take the other with it."""
-        repo = _repo()
-        roll_id = create_virtual_roll(repo, "Portra", [])
-        set_roll_defaults(repo, roll_id, autocrop_rebate_trim=0.5, distortion_k1=0.02)
-        set_frame_override(repo, roll_id, "h1", "autocrop", locked=True)
-
-        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig())
-
-        assert resolved.geometry.autocrop_rebate_trim == 1.0
-        assert resolved.geometry.distortion_k1 == 0.02
+        assert resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig()).geometry.distortion_k1 == 0.02
+        set_frame_override(repo, roll_id, "h1", "lens", locked=True)
+        assert resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig()).geometry.distortion_k1 == 0.0
 
     def test_flat_field_follows_the_roll_unless_its_card_is_locked(self):
         repo = _repo()
@@ -611,6 +673,21 @@ class TestRollDefaults:
 
         set_frame_override(repo, roll_id, "h1", "flatfield", locked=True)
         assert resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig()).flatfield.profile_id == ""
+
+    def test_the_fade_survivals_follow_the_roll_on_their_own_card(self):
+        """The survivals are their own "fade" card, so a frame can keep its own Estimate
+        while it still takes the roll's crosstalk, and the other way round."""
+        repo = _repo()
+        roll_id = create_virtual_roll(repo, "Velvia", [])
+        set_roll_defaults(repo, roll_id, fade_ratio_g=0.5, fade_ratio_r=0.5, crosstalk_strength=0.4)
+        frame = WorkspaceConfig(process=ProcessConfig(fade_ratio_g=0.8))
+
+        resolved = resolve_roll_config(repo, roll_id, "h1", frame).process
+        assert resolved.fade_ratio_g == 0.5 and resolved.fade_ratio_r == 0.5
+
+        set_frame_override(repo, roll_id, "h1", "fade", locked=True)
+        own = resolve_roll_config(repo, roll_id, "h1", frame).process
+        assert own.fade_ratio_g == 0.8 and own.fade_ratio_r == 1.0 and own.crosstalk_strength == 0.4
 
     def test_positive_source_can_be_locked_away_on_the_film_card(self):
         repo = _repo()
@@ -623,42 +700,6 @@ class TestRollDefaults:
         )
 
         assert resolved.process.positive_source is False
-
-
-class TestSectionPush:
-    """What a frame-level card last pushed to the roll: a record, not a binding -- it
-    never overlays onto another frame, it only lets the card say whether the frame in
-    front of you still agrees with the roll."""
-
-    def test_a_roll_with_no_push_reads_empty(self):
-        repo = _repo()
-        roll_id = create_virtual_roll(repo, "Portra", [])
-        assert section_push(repo, roll_id, "tone") == {}
-
-    def test_it_reads_back_what_was_pushed(self):
-        repo = _repo()
-        roll_id = create_virtual_roll(repo, "Portra", [])
-        set_section_push(repo, roll_id, "tone", {"dye_separation": 0.4})
-        assert section_push(repo, roll_id, "tone") == {"dye_separation": 0.4}
-
-    def test_a_second_push_merges_rather_than_replaces(self):
-        """Applying two of a card's settings in two goes leaves both at the roll."""
-        repo = _repo()
-        roll_id = create_virtual_roll(repo, "Portra", [])
-        set_section_push(repo, roll_id, "tone", {"dye_separation": 0.4})
-        set_section_push(repo, roll_id, "tone", {"toe": 0.2})
-        assert section_push(repo, roll_id, "tone") == {"dye_separation": 0.4, "toe": 0.2}
-
-    def test_cards_do_not_share_a_record(self):
-        repo = _repo()
-        roll_id = create_virtual_roll(repo, "Portra", [])
-        set_section_push(repo, roll_id, "tone", {"dye_separation": 0.4})
-        assert section_push(repo, roll_id, "finish") == {}
-
-    def test_pushing_to_an_unknown_roll_is_a_noop(self):
-        repo = _repo()
-        set_section_push(repo, "not-a-real-id", "tone", {"dye_separation": 0.4})
-        assert saved_rolls(repo) == {}
 
 
 class TestRollNormalization:
@@ -678,7 +719,47 @@ class TestRollNormalization:
 
         data = roll_normalization(repo, roll_id)
 
-        assert data == {"floors": (0.1, 0.1, 0.1), "ceils": (0.9, 0.9, 0.9), "cast": (0.01, 0.0, -0.01), "axis": None, "outliers": ()}
+        assert data == {
+            "floors": (0.1, 0.1, 0.1),
+            "ceils": (0.9, 0.9, 0.9),
+            "cast": (0.01, 0.0, -0.01),
+            "axis": None,
+            "outliers": (),
+            "frames": None,
+            "inputs": None,
+        }
+
+    def test_records_the_measured_frames(self):
+        repo = _repo()
+        roll_id = create_virtual_roll(repo, "Portra", [])
+        set_roll_normalization(repo, roll_id, (0.1,) * 3, (0.9,) * 3, frames=("h1", "h2"))
+
+        assert roll_normalization(repo, roll_id)["frames"] == ("h1", "h2")
+
+    def test_an_outlier_riding_the_roll_baseline_reads_as_one(self):
+        repo = _repo()
+        roll_id = create_virtual_roll(repo, "Portra", [])
+        set_roll_normalization(repo, roll_id, (0.1,) * 3, (0.9,) * 3, outliers=("h1",))
+        process = ProcessConfig(baseline_source=f"roll:{roll_id}")
+
+        assert frame_is_outlier(repo, process, "h1")
+        assert frame_is_outlier(repo, process, "h1#roll:x")
+        assert not frame_is_outlier(repo, process, "h2")
+        assert not frame_is_outlier(repo, ProcessConfig(baseline_source="frame:a.tif"), "h1")
+
+    def test_a_scene_frame_reads_its_scene_unless_it_chose_the_roll(self):
+        from negpy.services.assets.rolls import average_scope, frame_saved_baseline
+
+        repo = _repo()
+        roll_id = create_virtual_roll(repo, "Portra", [])
+        sid = create_scene(repo, roll_id, "Woods", ["h1"])
+        set_roll_normalization(repo, roll_id, (0.1,) * 3, (0.9,) * 3)
+        set_scene_normalization(repo, roll_id, sid, (0.2,) * 3, (0.8,) * 3)
+
+        assert frame_saved_baseline(repo, roll_id, "h1")[1] == f"scene:{sid}"
+        assert frame_saved_baseline(repo, roll_id, "h1", "roll")[1] == f"roll:{roll_id}"
+        assert average_scope(ProcessConfig(baseline_source=f"roll:{roll_id}")) == "roll"
+        assert average_scope(ProcessConfig(baseline_source=f"scene:{sid}")) is None
 
     def test_defaults_cast_to_zero(self):
         repo = _repo()
@@ -776,8 +857,12 @@ class TestScenes:
             "ceils": (0.7, 0.8, 0.9),
             "axis": axis,
             "outliers": ("a",),
+            "frames": None,
+            "inputs": None,
         }
         assert roll_normalization(repo, roll_id) is None
+        set_scene_normalization(repo, roll_id, sid, (0.1, 0.2, 0.3), (0.7, 0.8, 0.9), frames=("a",))
+        assert scene_normalization(repo, roll_id, sid)["frames"] == ("a",)
 
     def test_roll_record_keeps_its_outliers_and_an_old_record_has_none(self):
         repo, roll_id = self._roll()
@@ -879,13 +964,13 @@ class TestBaselineLabel:
         assert resolve_roll_baseline(repo, roll_id, "h2", cfg).process.baseline_source == f"roll:{roll_id}"
 
 
-def test_add_extra_members_writes_many_paths_once():
+def test_add_members_writes_many_paths_once():
     repo = _repo()
     roll_id = create_virtual_roll(repo, "Portra", ["/a.nef"])
     writes = []
     real = repo.save_global_setting
     repo.save_global_setting = lambda k, v: writes.append(k) or real(k, v)
-    add_extra_members(repo, roll_id, ["/b.nef", "/a.nef", "/c.nef", "/b.nef"])
+    add_members(repo, roll_id, ["/b.nef", "/a.nef", "/c.nef", "/b.nef"])
     assert roll_for_id(repo, roll_id)["member_paths"] == ["/a.nef", "/b.nef", "/c.nef"]
     assert len(writes) == 1
 
@@ -950,20 +1035,51 @@ def test_a_filter_never_skips_the_picked_folder(tmp_path):
     assert import_subfolders_as_rolls(repo, str(picked)) != []
 
 
-def test_prune_filtered_rolls_drops_rolls_a_new_filter_catches_and_a_rescan_restores_them(tmp_path):
+def test_prune_filtered_rolls_hides_rolls_a_new_filter_catches_and_a_rescan_restores_them(tmp_path):
     _roll_dir(tmp_path / "roll_a")
     _roll_dir(tmp_path / "scratch" / "roll_b")
     repo = _repo()
     import_subfolders_as_rolls(repo, str(tmp_path))
-    assert len(saved_rolls(repo)) == 2
+    assert len(all_rolls_sorted(repo)) == 2
 
     set_discovery_filters(repo, ["scratch"])
     assert prune_filtered_rolls(repo) == 1
-    assert [e["folder_path"] for e in saved_rolls(repo).values()] == [str(tmp_path / "roll_a")]
+    assert prune_filtered_rolls(repo) == 0
+    assert [e["folder_path"] for _rid, e in all_rolls_sorted(repo)] == [str(tmp_path / "roll_a")]
 
     set_discovery_filters(repo, [])
     import_subfolders_as_rolls(repo, str(tmp_path), skip_dismissed=True)
-    assert len(saved_rolls(repo)) == 2
+    assert len(all_rolls_sorted(repo)) == 2
+
+
+def test_a_filtered_roll_comes_back_with_its_settings_and_forks(tmp_path):
+    folder = _roll_dir(tmp_path / "scratch" / "roll_b")
+    repo = _repo()
+    import_subfolders_as_rolls(repo, str(tmp_path))
+    roll_id = folder_roll_id_for_path(repo, str(folder))
+    set_roll_defaults(repo, roll_id, film_stock_id="hp5")
+    set_frame_override(repo, roll_id, "h1", "film", True)
+    fork_edit(repo, roll_id, "h1", str(folder / "a.tif"), MagicMock())
+
+    set_discovery_filters(repo, ["scratch"])
+    prune_filtered_rolls(repo)
+    assert all_rolls_sorted(repo) == []
+    set_discovery_filters(repo, [])
+    assert import_subfolders_as_rolls(repo, str(tmp_path), skip_dismissed=True) == [roll_id]
+
+    assert roll_defaults(repo, roll_id) == {"film_stock_id": "hp5"}
+    assert frame_override_cards(repo, roll_id, "h1") == {"film"}
+    assert is_forked(repo, roll_id, "h1")
+    assert "filtered" not in roll_for_id(repo, roll_id)
+
+
+def test_delete_roll_returns_the_edit_hashes_of_its_forks():
+    repo = _repo()
+    roll_id = create_virtual_roll(repo, "Picks", [])
+    fork_edit(repo, roll_id, "h1#1", "/a/1.tif", MagicMock())
+
+    assert delete_roll(repo, roll_id) == [roll_edit_hash("h1#1", roll_id)]
+    assert delete_roll(repo, roll_id) == []
 
 
 def test_prune_filtered_rolls_leaves_rolls_outside_import_sources(tmp_path):
@@ -973,14 +1089,174 @@ def test_prune_filtered_rolls_leaves_rolls_outside_import_sources(tmp_path):
     assert prune_filtered_rolls(repo) == 0
 
 
-def test_delete_folder_rolls_forgets_rolls_and_the_source_under_it(tmp_path):
-    _roll_dir(tmp_path / "day" / "roll_a")
-    _roll_dir(tmp_path / "day" / "roll_b")
+def test_forget_import_sources_keeps_a_source_a_remaining_roll_sits_under(tmp_path):
+    for source in ("a/day", "b/day", "c/day"):
+        _roll_dir(tmp_path / source / "roll")
     repo = _repo()
-    other = recognize_folder(repo, str(_roll_dir(tmp_path / "elsewhere")))
-    import_subfolders_as_rolls(repo, str(tmp_path / "day"))
+    for source in ("a/day", "b/day", "c/day"):
+        import_subfolders_as_rolls(repo, str(tmp_path / source))
 
-    delete_folder_rolls(repo, str(tmp_path / "day"))
+    for roll_id, entry in saved_rolls(repo).items():
+        if not entry["folder_path"].startswith(str(tmp_path / "c")):
+            delete_roll(repo, roll_id)
 
-    assert list(saved_rolls(repo)) == [other]
-    assert import_sources(repo) == []
+    forget_import_sources(repo, [str(tmp_path / "a"), str(tmp_path / "b" / "day"), str(tmp_path / "c")])
+
+    assert import_sources(repo) == [os.path.normpath(str(tmp_path / "c" / "day"))]
+
+
+@pytest.mark.parametrize(
+    ("name", "following"),
+    [
+        ("Roll001", "Roll002"),
+        ("Roll099", "Roll100"),
+        ("portra400_1", "portra400_2"),
+        ("hp5-9", "hp5-10"),
+        ("Roll 7", "Roll 8"),
+        ("12", "13"),
+        ("portra400", "portra400_2"),
+        ("hp5", "hp5_2"),
+        ("Summer", "Summer_2"),
+    ],
+)
+def test_next_roll_name_steps_a_counter_and_suffixes_any_other_name(name, following):
+    assert next_roll_name(name, lambda _: False) == following
+
+
+def test_next_roll_name_skips_taken_names():
+    assert next_roll_name("Roll001", {"Roll002", "Roll003"}.__contains__) == "Roll004"
+    assert next_roll_name("portra", {"portra_2"}.__contains__) == "portra_3"
+
+
+def test_a_baseline_from_an_older_analysis_is_stale_for_the_frames_that_ride_it(monkeypatch):
+    from negpy.services.assets import rolls
+
+    repo = _repo()
+    roll_id = create_virtual_roll(repo, "Portra", [])
+    sid = create_scene(repo, roll_id, "Beach", ["a"])
+    rolls.set_roll_normalization(repo, roll_id, (0.1, 0.1, 0.1), (0.9, 0.9, 0.9))
+    set_scene_normalization(repo, roll_id, sid, (0.1, 0.1, 0.1), (0.9, 0.9, 0.9))
+    sources = (f"roll:{roll_id}", f"scene:{sid}", "frame:f003.tif", "")
+
+    assert not any(rolls.frame_baseline_stale(repo, ProcessConfig(baseline_source=s)) for s in sources)
+
+    monkeypatch.setattr(rolls, "BOUNDS_VERSION", rolls.BOUNDS_VERSION + 1)
+    assert [rolls.frame_baseline_stale(repo, ProcessConfig(baseline_source=s)) for s in sources] == [True, True, False, False]
+
+
+def test_copy_roll_settings_takes_the_roll_level_parts_and_the_named_locks():
+    from negpy.services.assets.rolls import add_frame_seed, copy_roll_settings, set_frame_override, set_roll_defaults
+
+    repo = _repo()
+    source = recognize_folder(repo, "/scans/portra")
+    target = create_virtual_roll(repo, "Picks", ["/scans/portra/1.tif"])
+    set_roll_defaults(repo, source, film_stock_id="portra400")
+    add_frame_seed(repo, source, cast_removal_strength=0.5)
+    set_frame_override(repo, source, "h1", "film", True)
+    set_frame_override(repo, source, "h2", "film", True)
+
+    copy_roll_settings(repo, source, target, {"h1"})
+    set_roll_defaults(repo, source, film_stock_id="hp5")
+
+    entry = roll_for_id(repo, target)
+    assert entry["defaults"] == {"film_stock_id": "portra400"}
+    assert entry["frame_seed"] == {"cast_removal_strength": 0.5}
+    assert entry["frame_overrides"] == {"h1": ["film"]}
+    assert entry["member_paths"] == ["/scans/portra/1.tif"]
+    copy_roll_settings(repo, "not-a-roll", target, {"h1"})
+    assert roll_for_id(repo, target) == entry
+
+
+def test_home_roll_lookup_answers_as_home_roll(tmp_path):
+    from negpy.services.assets.rolls import home_roll, home_roll_lookup
+
+    repo = _repo()
+    folder = tmp_path / "roll_a"
+    folder.mkdir()
+    folder_id = recognize_folder(repo, str(folder))
+    create_virtual_roll(repo, "Picks", [str(folder / "1.tif"), "/elsewhere/2.tif"])
+    lookup = home_roll_lookup(repo)
+    for path in (str(folder / "1.tif"), "/elsewhere/2.tif", "/nowhere/3.tif", str(folder / "sub" / "4.tif")):
+        assert lookup(path) == home_roll(repo, path), path
+    assert lookup(str(folder)) == folder_id
+
+
+def test_a_camera_raw_fade_white_stays_on_its_frame():
+    """A RAW's white moves with each frame's exposure, so its push keeps the roll's scanner white and stores only the survivals."""
+    repo = _repo()
+    roll_id = create_virtual_roll(repo, "R", ["/a.tif"])
+    scanner = dict(fade_white_r=-0.1, fade_white_g=-0.2, fade_white_b=-0.3, fade_white_space="")
+    set_roll_defaults(repo, roll_id, fade_ratio_g=2.0, **scanner)
+    assert roll_defaults(repo, roll_id) == dict(fade_ratio_g=2.0, **scanner)
+    raw = dict(fade_white_r=-0.4, fade_white_g=-0.5, fade_white_b=-0.6, fade_white_space="abc123")
+    set_roll_defaults(repo, roll_id, fade_ratio_g=1.5, **raw)
+    assert roll_defaults(repo, roll_id) == dict(fade_ratio_g=1.5, **scanner)
+    frame = WorkspaceConfig(process=ProcessConfig(fade_white_r=-0.7, fade_white_g=-0.8, fade_white_b=-0.9, fade_white_space="abc123"))
+    resolved = resolve_roll_config(repo, roll_id, "h1", frame).process
+    assert (resolved.fade_ratio_g, resolved.fade_white_r, resolved.fade_white_space) == (1.5, -0.7, "abc123")
+
+
+def test_a_stored_camera_raw_roll_white_is_not_read():
+    repo = _repo()
+    roll_id = create_virtual_roll(repo, "R", ["/a.nef"])
+    store = repo.get_global_setting(ROLLS_KEY)
+    store[roll_id]["defaults"] = dict(fade_ratio_r=0.5, fade_white_r=-0.4, fade_white_g=-0.5, fade_white_b=-0.6, fade_white_space="abc123")
+    repo.save_global_setting(ROLLS_KEY, store)
+    assert roll_defaults(repo, roll_id) == dict(fade_ratio_r=0.5, fade_red_trim=1.0)
+
+
+def test_a_measured_camera_raw_frame_keeps_its_white_over_a_scanner_roll_white():
+    """A roll's scanner white (space "") reaches a frame with none of its own, never a RAW frame's own reading."""
+    repo = _repo()
+    roll_id = create_virtual_roll(repo, "R", ["/a.tif", "/b.nef"])
+    set_roll_defaults(repo, roll_id, fade_ratio_g=0.8, fade_white_r=-0.1, fade_white_g=-0.2, fade_white_b=-0.3, fade_white_space="")
+    raw = WorkspaceConfig(process=ProcessConfig(fade_white_r=-0.7, fade_white_g=-0.8, fade_white_b=-0.9, fade_white_space="abc123"))
+    resolved = resolve_roll_config(repo, roll_id, "h1", raw).process
+    assert (resolved.fade_ratio_g, resolved.fade_white_r, resolved.fade_white_space) == (0.8, -0.7, "abc123")
+    unmeasured = resolve_roll_config(repo, roll_id, "h2", WorkspaceConfig()).process
+    assert (unmeasured.fade_white_r, unmeasured.fade_white_space) == (-0.1, "")
+
+
+def test_a_lock_keeps_its_first_baseline_until_it_unlocks():
+    from negpy.services.assets.rolls import frame_baseline, set_frame_override
+
+    repo = _repo()
+    roll_id = create_virtual_roll(repo, "Portra", [])
+    set_frame_override(repo, roll_id, "h1", "demosaic", True, baseline={"linear_raw": True})
+    set_frame_override(repo, roll_id, "h1", "demosaic", True, baseline={"linear_raw": False})
+    assert frame_baseline(repo, roll_id, "h1", "demosaic") == {"linear_raw": True}
+
+    set_frame_override(repo, roll_id, "h1", "demosaic", False)
+    assert frame_baseline(repo, roll_id, "h1", "demosaic") == {}
+    assert roll_for_id(repo, roll_id)["frame_baselines"] == {}
+
+
+def test_a_baseline_follows_its_lock_through_a_replacement_a_copy_and_a_removal():
+    from negpy.services.assets.rolls import adopt_replacement, copy_roll_settings, frame_baseline, remove_members, set_frame_override
+
+    repo = _repo()
+    source = create_virtual_roll(repo, "Portra", ["/scans/1.tif"])
+    target = create_virtual_roll(repo, "Picks", [])
+    set_frame_override(repo, source, "h1", "demosaic", True, baseline={"linear_raw": True})
+
+    adopt_replacement(repo, "h1", "h2", "/scans/1.tif", "/scans/1-merged.tif", [], False)
+    copy_roll_settings(repo, source, target, {"h2"})
+    assert frame_baseline(repo, source, "h2", "demosaic") == {"linear_raw": True}
+    assert frame_baseline(repo, target, "h2", "demosaic") == {"linear_raw": True}
+
+    remove_members(repo, source, ["/scans/1-merged.tif"], ["h1", "h2"])
+    assert roll_for_id(repo, source)["frame_baselines"] == {}
+
+
+def test_a_roll_red_with_no_trim_reads_as_no_trim():
+    from negpy.services.assets.rolls import roll_defaults
+
+    repo = _repo()
+    roll_id = create_virtual_roll(repo, "Slides", ["/s/a.tif"])
+    set_roll_defaults(repo, roll_id, fade_ratio_r=0.6, fade_auto_red=True)
+    assert roll_defaults(repo, roll_id)["fade_red_trim"] == 1.0
+    set_roll_defaults(repo, roll_id, fade_red_trim=0.8)
+    assert roll_defaults(repo, roll_id)["fade_red_trim"] == 0.8
+    other = create_virtual_roll(repo, "Negatives", ["/n/a.tif"])
+    set_roll_defaults(repo, other, film_stock_id="portra400")
+    assert "fade_red_trim" not in roll_defaults(repo, other)

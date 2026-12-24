@@ -5,17 +5,15 @@ from functools import lru_cache
 from typing import Any, Optional, Tuple
 
 import numpy as np
-from PIL import Image, ImageCms
+from PIL import ImageCms
 from negpy.kernel.system.config import APP_CONFIG
+from negpy.kernel.system.i18n import tr
 from negpy.kernel.system.paths import get_resource_path
 from negpy.kernel.system.logging import get_logger
 from negpy.domain.models import ColorSpace
 from negpy.infrastructure.display.color_spaces import ColorSpaceRegistry
 
 logger = get_logger(__name__)
-
-# Bundled profiles applied by app features (never offered as a user choice).
-_INTERNAL_PROFILES = {"RGBScan.icc"}
 
 
 @lru_cache(maxsize=8)
@@ -46,12 +44,12 @@ def profile_description(data: Optional[bytes]) -> str:
     ``None`` (no profile detected → sRGB assumed) returns a labelled fallback.
     """
     if not data:
-        return "sRGB fallback"
+        return tr("sRGB fallback")
     try:
         return ImageCms.getProfileDescription(open_profile_from_bytes(data)).strip()
     except Exception as e:
         logger.debug("Could not read profile description: %s", e)
-        return "Unknown profile"
+        return tr("Unknown profile")
 
 
 @lru_cache(maxsize=16)
@@ -120,6 +118,37 @@ def get_gamut_lut(
     return ImageProcessor.gamut_lut(working_color_space, proof[0], proof[1])
 
 
+# The proof table is built from an 8-bit grid: a node between two codes is rounded, which shortens the step
+# it ends and piles tones into a few scope bins. 85 steps of 3 codes put every node on a whole code.
+SCOPE_PROOF_LUT_SIZE = 86
+
+
+@lru_cache(maxsize=8)
+def get_scope_proof_lut(working_color_space: str, proof: Optional[Tuple[Optional[str], Optional[str]]]) -> Optional[np.ndarray]:
+    """(N, N, N, 3) LUT of the soft proof that lands back in the working space, for the scopes.
+
+    The display LUT ends on the monitor; a scope bins working-space values, so this LUT takes
+    the working profile as its display. The gamut warning is a mark on the canvas, not a color
+    the print has, so it is left out.
+    """
+    if proof is None:
+        return None
+    from negpy.services.rendering.image_processor import ImageProcessor
+
+    working_bytes = icc_bytes_for_space(working_color_space)
+    if working_bytes is None:
+        return None
+    intent, black_point, paper_white, ink_black = (tuple(proof)[2:6] + (None,) * 4)[:4]
+    kwargs = {
+        k: v
+        for k, v in (("intent", intent), ("black_point", black_point), ("paper_white", paper_white), ("ink_black", ink_black))
+        if v is not None
+    }
+    return ImageProcessor.soft_proof_lut(
+        working_color_space, proof[0], proof[1], working_bytes, SCOPE_PROOF_LUT_SIZE, gamut_warning=False, **kwargs
+    )
+
+
 def apply_display_transform(
     buffer: np.ndarray,
     working_color_space: str,
@@ -164,87 +193,14 @@ class ColorService:
         return ImageCms.createProfile("sRGB")
 
     @staticmethod
-    def apply_icc_profile(
-        pil_img: Image.Image,
-        src_color_space: str,
-        dst_profile_path: Optional[str],
-        inverse: bool = False,
-    ) -> Image.Image:
-        """
-        Applies ICC for proofing or correction.
-        """
-        if not dst_profile_path or not os.path.exists(dst_profile_path):
-            return pil_img
-
-        try:
-            profile_working = ColorService._get_profile(src_color_space)
-            profile_selected: Any = ImageCms.getOpenProfile(dst_profile_path)
-
-            if inverse:
-                profile_src = profile_selected
-                profile_dst = profile_working
-            else:
-                profile_src = profile_working
-                profile_dst = profile_selected
-
-            if pil_img.mode != "RGB":
-                pil_img = pil_img.convert("RGB")
-
-            result_icc = ImageCms.profileToProfile(
-                pil_img,
-                profile_src,
-                profile_dst,
-                renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC,
-                outputMode="RGB",
-                flags=ImageCms.Flags.BLACKPOINTCOMPENSATION,
-            )
-            return result_icc if result_icc is not None else pil_img
-        except Exception as e:
-            logger.warning("Failed to apply ICC profile", exc_info=e)
-            return pil_img
-
-    @staticmethod
-    def simulate_on_srgb(pil_img: Image.Image, src_color_space: str) -> Image.Image:
-        """
-        Transforms working space buffer to sRGB for display.
-        """
-        if src_color_space == ColorSpace.SRGB.value:
-            return pil_img
-
-        try:
-            src_prof = ColorService._get_profile(src_color_space)
-            srgb_prof: Any = ImageCms.createProfile("sRGB")
-
-            if pil_img.mode != "RGB":
-                pil_img = pil_img.convert("RGB")
-
-            result_sim = ImageCms.profileToProfile(
-                pil_img,
-                src_prof,
-                srgb_prof,
-                renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC,
-                outputMode="RGB",
-            )
-            return result_sim if result_sim is not None else pil_img
-        except Exception as e:
-            logger.warning("Failed to simulate color space transform to sRGB", exc_info=e)
-        return pil_img
-
-    @staticmethod
     def get_available_profiles() -> list[str]:
         """
-        Returns list of available ICC profile paths. Bundled internal profiles
-        (applied by app features, e.g. Narrowband Scan) are excluded from the
-        user-facing list.
+        Returns list of available ICC profile paths.
         """
         icc_root = get_resource_path("icc")
         built_in_icc = []
         if os.path.exists(icc_root):
-            built_in_icc = [
-                os.path.join(icc_root, f)
-                for f in os.listdir(icc_root)
-                if f.lower().endswith((".icc", ".icm")) and f not in _INTERNAL_PROFILES
-            ]
+            built_in_icc = [os.path.join(icc_root, f) for f in os.listdir(icc_root) if f.lower().endswith((".icc", ".icm"))]
 
         user_icc = []
         if os.path.exists(APP_CONFIG.user_icc_dir):
@@ -266,7 +222,7 @@ def import_icc_profile(src_path: str, dest_dir: str) -> str:
     try:
         ImageCms.getOpenProfile(src_path)
     except Exception as e:
-        raise ValueError(f"Not a readable ICC profile: {e}") from e
+        raise ValueError(tr("Not a readable ICC profile: {value}", value=e)) from e
 
     with open(src_path, "rb") as f:
         payload = f.read()

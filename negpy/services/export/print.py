@@ -1,5 +1,5 @@
 from PIL import Image
-import cv2
+import negpy_core
 import numpy as np
 from typing import Optional, Tuple
 from negpy.domain.models import ExportConfig, AspectRatio, ExportResolutionMode
@@ -80,6 +80,14 @@ class PrintService:
         return (float(tinted[0, 0, 0]), float(tinted[0, 0, 1]), float(tinted[0, 0, 2]))
 
     @staticmethod
+    def fit_content(img_w: int, img_h: int, max_w: int, max_h: int) -> tuple[int, int]:
+        """The largest image size inside max_w x max_h; one formula for every engine's layout.
+        Integer math: a float aspect round trip gives 907.999... for a side that is exactly 908."""
+        if img_w * max_h > max_w * img_h:
+            return max_w, max_w * img_h // img_w
+        return max_h * img_w // img_h, max_h
+
+    @staticmethod
     def effective_border_color(finish: FinishConfig, toning: ToningConfig) -> str:
         """Mat color: the picked hex, or the toned paper white when matching."""
         if not finish.border_match_paper:
@@ -137,9 +145,9 @@ class PrintService:
         """Paper dims in pixels given a paper long edge and aspect ratio."""
         if aspect_ratio_str == AspectRatio.ORIGINAL:
             if img_w >= img_h:
-                return long_edge_px, int(long_edge_px * (img_h / img_w))
+                return long_edge_px, long_edge_px * img_h // img_w
             else:
-                return int(long_edge_px * (img_w / img_h)), long_edge_px
+                return long_edge_px * img_w // img_h, long_edge_px
 
         try:
             w_r, h_r = map(float, aspect_ratio_str.split(":"))
@@ -223,10 +231,10 @@ class PrintService:
             if export_settings.paper_aspect_ratio == AspectRatio.ORIGINAL:
                 if img_w >= img_h:
                     target_w = max(10, paper_long_px - 2 * border_px)
-                    target_h = int(target_w / img_aspect)
+                    target_h = target_w * img_h // img_w
                 else:
                     target_h = max(10, paper_long_px - border_y_px)
-                    target_w = int(target_h * img_aspect)
+                    target_w = target_h * img_w // img_h
                 paper_w = target_w + 2 * border_px
                 paper_h = target_h + border_y_px
             else:
@@ -240,21 +248,14 @@ class PrintService:
                 max_content_w = max(10, paper_w - 2 * border_px)
                 max_content_h = max(10, paper_h - border_y_px)
 
-                if img_aspect > (max_content_w / max_content_h):
-                    target_w = max_content_w
-                    target_h = int(target_w / img_aspect)
-                else:
-                    target_h = max_content_h
-                    target_w = int(target_h * img_aspect)
+                target_w, target_h = PrintService.fit_content(img_w, img_h, max_content_w, max_content_h)
 
             # OpenCV gives INTER_LANCZOS4 no prefilter on a shrink, so it degrades to bilinear and
             # aliases. INTER_AREA is the only area-correct downscale here.
             shrinking = target_w < img_w or target_h < img_h
-            img_scaled = cv2.resize(
-                img,
-                (target_w, target_h),
-                interpolation=cv2.INTER_AREA if shrinking else cv2.INTER_LANCZOS4,
-            )
+            src = np.ascontiguousarray(img, dtype=np.float32)
+            size = (target_w, target_h)
+            img_scaled = negpy_core.resize_area(src, size) if shrinking else negpy_core.resize_kernel(src, size, lanczos=True)
 
         offset_x = (paper_w - target_w) // 2
         offset_y = PrintService.weighted_offset_y(paper_h, target_h, border_px, border_bottom_px)
@@ -266,19 +267,13 @@ class PrintService:
         color_hex = border_color.lstrip("#")
         r, g, b = tuple(int(color_hex[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
 
-        channels = img_scaled.shape[2] if img_scaled.ndim == 3 else 1
-        paper_shape = (paper_h, paper_w, channels) if channels > 1 else (paper_h, paper_w)
-        paper = np.full(
-            paper_shape,
-            (r, g, b) if channels > 1 else (r,),
-            dtype=img_scaled.dtype,
-        )
+        flat = img_scaled.ndim == 2
+        src = np.ascontiguousarray(img_scaled[..., None] if flat else img_scaled, dtype=np.float32)
+        color = (r,) if src.shape[2] == 1 else (r, g, b)
+        paper = negpy_core.place_on_paper(src, (paper_h, paper_w), (offset_y, offset_x), color)
+        if flat:
+            paper = paper[..., 0]
         h_copy = min(target_h, paper_h - offset_y)
         w_copy = min(target_w, paper_w - offset_x)
-
-        if channels > 1:
-            paper[offset_y : offset_y + h_copy, offset_x : offset_x + w_copy, :] = img_scaled[:h_copy, :w_copy, :]
-        else:
-            paper[offset_y : offset_y + h_copy, offset_x : offset_x + w_copy] = img_scaled[:h_copy, :w_copy]
 
         return paper, (offset_x, offset_y, w_copy, h_copy)

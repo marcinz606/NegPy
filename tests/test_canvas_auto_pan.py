@@ -198,6 +198,19 @@ def test_crop_corner_anchor_tracks_pan_and_crop_move_uses_press_anchor():
     overlay._end_crop_drag()
 
 
+def test_crop_edge_drag_keeps_its_axis_after_auto_pan():
+    overlay = _overlay()
+    overlay.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, QPointF(40, 80)))
+    assert overlay._crop_drag_mode == "edge"
+    assert overlay._crop_edge_which == "left"
+
+    overlay.parent().pan_by_viewport_delta(-20, 0)
+    overlay._update_tracked_gesture(QPointF(60, 80), Qt.KeyboardModifier.NoModifier)
+
+    assert overlay._crop_rect_norm == pytest.approx((0.4, 0.2, 0.8, 0.8))
+    overlay._end_crop_drag()
+
+
 def test_crop_draw_anchor_tracks_pan():
     overlay = _overlay(crop_rect=None)
     overlay.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, QPointF(50, 50)))
@@ -491,3 +504,15 @@ def test_space_left_drag_pans_without_starting_active_tool(tool):
     )
     overlay.mouseReleaseEvent(release)
     assert not overlay.parent()._is_panning
+
+
+def test_space_filter_lets_events_pass_while_the_collector_tears_it_down(qapp):
+    # A collected filter loses its attributes before Qt destroys it, and it still sees
+    # WindowDeactivate. An exception here would make PyQt6 abort the process.
+    window = _ActiveWindow()
+    event_filter = SpacePanKeyFilter(window)
+    vars(event_filter).clear()
+
+    assert event_filter.eventFilter(window, QEvent(QEvent.Type.WindowDeactivate)) is False
+    space = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier, " ")
+    assert event_filter.eventFilter(window, space) is False

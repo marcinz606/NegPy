@@ -3,23 +3,30 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
-from typing import Optional, Protocol, runtime_checkable
+from enum import Enum, StrEnum
+from typing import Callable, Optional, Protocol, runtime_checkable
 
 
 class Channel(Enum):
-    """One narrowband exposure of a trichromatic capture."""
+    """One narrowband exposure of a trichromatic capture, or the infrared exposure beside it."""
 
     RED = "R"
     GREEN = "G"
     BLUE = "B"
+    IR = "IR"
 
     @property
     def letter(self) -> str:
         return self.value
 
+    def light(self, level: int) -> dict[str, int]:
+        """The `set_color` keywords that light *only* this channel at `level`."""
+        return {"ir": level} if self is Channel.IR else dict(zip(("r", "g", "b"), self.rgb(level)))
+
     def rgb(self, level: int) -> tuple[int, int, int]:
-        """The (r, g, b) Scanlight tuple that lights *only* this channel at `level`."""
+        """The (r, g, b) Scanlight tuple that lights *only* this channel at `level`. R, G and B only."""
+        if self is Channel.IR:
+            raise ValueError("infrared is not an RGB channel")
         return (
             level if self is Channel.RED else 0,
             level if self is Channel.GREEN else 0,
@@ -35,7 +42,7 @@ CAPTURE_ORDER: tuple[Channel, Channel, Channel] = (Channel.RED, Channel.GREEN, C
 class LightSource(Protocol):
     """Minimal Scanlight interface the capture service depends on."""
 
-    def set_color(self, r: int = 0, g: int = 0, b: int = 0, w: int = 0, save: bool = False) -> None: ...
+    def set_color(self, r: int = 0, g: int = 0, b: int = 0, w: int = 0, ir: int = 0, save: bool = False) -> None: ...
 
     def off(self) -> None: ...
 
@@ -49,6 +56,44 @@ class Camera(Protocol):
     def capture(self, out_path: str, shutter: Optional[str] = None, iso: Optional[str] = None, aperture: Optional[str] = None) -> str: ...
 
     def close(self) -> None: ...
+
+
+class BulbRelease(StrEnum):
+    """What holds a Blend exposure's shutter open: the camera's own bulb control over USB, or a
+    release cable on the Scanlight's 3.5mm jack."""
+
+    USB = "usb"
+    CABLE = "cable"
+
+    @classmethod
+    def _missing_(cls, value: object) -> "BulbRelease":
+        return cls.USB
+
+
+@runtime_checkable
+class ShutterRelease(Protocol):
+    """A light with a shutter-release output: holds the camera's shutter line for `seconds`."""
+
+    def shutter_pulse(self, seconds: float) -> None: ...
+
+
+@runtime_checkable
+class BulbCamera(Protocol):
+    """A camera that takes one Bulb exposure: the shutter opens, `expose` runs, the shutter closes,
+    and the RAW is downloaded to beside `out_path`. With `usb_release` False the camera only sets
+    Bulb and waits for the file, because `expose` triggers the shutter by cable."""
+
+    def capture_bulb(
+        self,
+        out_path: str,
+        expose: Callable[[], None],
+        *,
+        usb_release: bool = True,
+        iso: Optional[str] = None,
+        aperture: Optional[str] = None,
+        keep_bulb: bool = False,
+        on_closed: Optional[Callable[[], None]] = None,
+    ) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -68,7 +113,7 @@ class CaptureSettings:
     settle_s: float = 0.4
     inter_exposure_delay_s: float = 0.0
     min_raw_bytes: int = 8 * 1024 * 1024
-    max_raw_bytes: int = 200 * 1024 * 1024
+    max_raw_bytes: int = 256 * 1024 * 1024
     shutters: Optional[tuple[Optional[str], Optional[str], Optional[str]]] = None
     # ISO and aperture the preset was calibrated at. The scan forces them so a drifted body
     # cannot falsify it, and like `shutters`, None means "leave the camera as set". An RGB

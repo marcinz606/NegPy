@@ -51,3 +51,11 @@ def test_render_emits_one_tile_per_frame_and_stops_when_cancelled():
     worker.cancel(9)
     worker.render(ContactSheetPreviewTask(9, frames))
     assert tiles == []
+
+
+def test_a_half_frame_split_top_and_bottom_renders_its_own_half():
+    worker = ContactSheetPreviewWorker()
+    worker._processor = MagicMock()
+    asset = {"path": "/s/a.tif", "name": "a", "hash": "a#1", "half": 1, "split_axis": "y"}
+    worker.render(ContactSheetPreviewTask(8, (SheetFrame(asset, WorkspaceConfig()),)))
+    assert worker._processor.render_display_array.call_args.kwargs["split_axis"] == "y"

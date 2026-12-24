@@ -1,6 +1,10 @@
 import os
 import tempfile
+import threading
 import unittest
+from types import SimpleNamespace
+
+import numpy as np
 
 from negpy.desktop.workers.export import (
     ExportTask,
@@ -12,7 +16,7 @@ from negpy.desktop.workers.export import (
 from negpy.domain.models import ExportFormat, ExportPreset, ExportPresetOutputMode, WorkspaceConfig
 
 
-def _task(src_path, *, out_mode, out_path="", subfolder="", fmt=ExportFormat.JPEG, overwrite=True, roll_export_root=None):
+def _task(src_path, *, out_mode, out_path="", subfolder="", fmt=ExportFormat.JPEG, overwrite=True):
     preset = ExportPreset(
         name="t",
         export_fmt=fmt,
@@ -25,7 +29,6 @@ def _task(src_path, *, out_mode, out_path="", subfolder="", fmt=ExportFormat.JPE
         file_info={"name": os.path.basename(src_path), "path": src_path, "hash": "h"},
         params=WorkspaceConfig(),
         export_settings=preset,
-        roll_export_root=roll_export_root,
     )
 
 
@@ -42,31 +45,15 @@ class TestExportPathResolution(unittest.TestCase):
         t = _task(os.path.join("photos", "roll", "IMG_1.RAF"), out_mode=ExportPresetOutputMode.ABSOLUTE, out_path="out")
         self.assertEqual(resolve_export_dir(t), "out")
 
-    def test_dir_subfolder_of_source_redirects_a_virtual_roll(self):
-        t = _task(
-            os.path.join("photos", "roll", "IMG_1.RAF"),
-            out_mode=ExportPresetOutputMode.SUBFOLDER_OF_SOURCE,
-            subfolder="export",
-            roll_export_root=os.path.join("data", "NegPy", "Portra 400"),
-        )
-        self.assertEqual(resolve_export_dir(t), os.path.join("data", "NegPy", "Portra 400", "export"))
-
-    def test_dir_same_as_source_ignores_a_roll_redirect(self):
-        t = _task(
-            os.path.join("photos", "roll", "IMG_1.RAF"),
-            out_mode=ExportPresetOutputMode.SAME_AS_SOURCE,
-            roll_export_root=os.path.join("data", "NegPy", "Portra 400"),
-        )
-        self.assertEqual(resolve_export_dir(t), os.path.join("photos", "roll"))
-
-    def test_dir_absolute_ignores_a_roll_redirect(self):
-        t = _task(
-            os.path.join("photos", "roll", "IMG_1.RAF"),
-            out_mode=ExportPresetOutputMode.ABSOLUTE,
-            out_path="out",
-            roll_export_root=os.path.join("data", "NegPy", "Portra 400"),
-        )
-        self.assertEqual(resolve_export_dir(t), "out")
+    def test_dir_subfolder_of_source_follows_each_files_own_folder(self):
+        """A virtual roll's frames from three folders export into three subfolders."""
+        dirs = [
+            resolve_export_dir(
+                _task(os.path.join("photos", roll, "IMG_1.RAF"), out_mode=ExportPresetOutputMode.SUBFOLDER_OF_SOURCE, subfolder="export")
+            )
+            for roll in ("a", "b", "c")
+        ]
+        self.assertEqual(dirs, [os.path.join("photos", roll, "export") for roll in ("a", "b", "c")])
 
     def test_naming_uses_format_ext_and_original_name(self):
         t = _task(os.path.join("d", "IMG_1.RAF"), out_mode=ExportPresetOutputMode.ABSOLUTE, out_path="out", fmt=ExportFormat.TIFF)
@@ -89,6 +76,29 @@ class TestFindExportConflicts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             t = _task(os.path.join(d, "A.RAF"), out_mode=ExportPresetOutputMode.ABSOLUTE, out_path=d)
             self.assertEqual(find_export_conflicts([t]), [])
+
+
+def test_a_slash_in_the_filename_pattern_writes_into_a_new_folder(tmp_path, monkeypatch):
+    import negpy.desktop.workers.export as export
+
+    worker = export.ExportWorker.__new__(export.ExportWorker)
+    worker._processor = SimpleNamespace(encode_export=lambda *a, **k: (b"jpeg bytes", ""))
+    worker._written = set()
+    worker._names_lock = threading.Lock()
+    monkeypatch.setattr(export, "_export_resolution", lambda task: None)
+    monkeypatch.setattr(export, "resolve_export_naming", lambda task: (str(tmp_path), "Roll1/frame", "jpg"))
+    monkeypatch.setattr(export, "_export_target_is_a_source", lambda path, task: False)
+    monkeypatch.setattr(export, "sync_export_filesystem_dates", lambda *a: None)
+    task = SimpleNamespace(
+        metadata_config=None,
+        export_settings=SimpleNamespace(overwrite=True),
+        working_color_space="",
+        file_info={"path": "", "name": "frame"},
+    )
+
+    assert worker._encode_and_write(task, np.zeros((2, 2, 3), np.float32), "sRGB", None) is None
+
+    assert [p.name for p in (tmp_path / "Roll1").iterdir()] == ["frame.jpg"]
 
 
 if __name__ == "__main__":

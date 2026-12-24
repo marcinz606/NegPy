@@ -27,6 +27,14 @@ def test_backend_default_matches_registry():
     assert ScannerSettings.defaults().backend == DEFAULT_BACKEND_ID
 
 
+def test_channel_gain_json_roundtrip_yields_tuple():
+    original = ScannerSettings(analog_gain_ev=0.3, channel_gain_ev=(0.8, 0.0, -0.2))
+    restored = ScannerSettings.from_dict(json.loads(json.dumps(asdict(original))))
+    assert restored.channel_gain_ev == (0.8, 0.0, -0.2)
+    assert isinstance(restored.channel_gain_ev, tuple)
+    assert restored == original
+
+
 def test_backend_survives_json_roundtrip():
     from dataclasses import replace
 
@@ -74,11 +82,17 @@ def test_resolve_batch_selection_omits_selected_frame_without_a_window():
 
 
 def test_resolve_batch_selection_falls_back_to_every_slot_the_feeder_holds():
-    settings = ScannerSettings(scan_window=(0.2, 0.2, 0.8, 0.8))
-    frames, windows, base = resolve_batch_selection(settings, capacity=4)
+    frames, windows, base = resolve_batch_selection(ScannerSettings(), capacity=4)
     assert frames == (1, 2, 3, 4)
     assert windows == {}
-    assert base == (0.2, 0.2, 0.8, 0.8)
+    assert base is None
+
+
+def test_a_strip_batch_ignores_the_single_frame_window() -> None:
+    """The window comes from a single-frame device's Preview; a strip sets windows per frame."""
+    settings = ScannerSettings(scan_window=(0.2, 0.2, 0.8, 0.8))
+    assert resolve_batch_selection(settings, capacity=4)[2] is None
+    assert resolve_batch_selection(settings, whole_strip=True)[2] is None
 
 
 def test_a_measured_strip_with_no_selection_means_every_frame() -> None:
@@ -161,12 +175,11 @@ def test_an_unknown_multi_exposure_mode_falls_back_to_off():
     assert restored.multi_exposure_mode == "off"
 
 
-def test_legacy_fixed_mode_degrades_to_off():
-    """Fixed-long-exposure mode was dropped from NegPy's surface (lab/debug-only in
-    pyopticfilm now) — a persisted "fixed" blob from before this change must degrade safely,
-    not crash, and must not touch the independent n_passes value."""
+def test_fixed_mode_restores_and_keeps_n_passes():
+    """Fixed multi-exposure is a NegPy scan mode again (pyopticfilm 1.3.9): a saved "fixed"
+    blob restores as such and leaves the independent n_passes value alone."""
     restored = ScannerSettings.from_dict({"multi_exposure_mode": "fixed", "n_passes": 3})
-    assert restored.multi_exposure_mode == "off"
+    assert restored.multi_exposure_mode == "fixed"
     assert restored.n_passes == 3
 
 

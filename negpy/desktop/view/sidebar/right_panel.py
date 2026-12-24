@@ -1,11 +1,11 @@
-from typing import Any, Dict
+from negpy.kernel.system.i18n import tr
+from typing import Any, Dict, Optional
 
 import numpy as np
-from PyQt6.QtCore import QPoint, Qt, QTimer
-from PyQt6.QtGui import QFont, QFontMetrics
+from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
-    QPushButton,
+    QHBoxLayout,
     QScrollArea,
     QSplitter,
     QStackedWidget,
@@ -14,42 +14,101 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.controller import AppController
+from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.desktop.view.sidebar.export import ExportSidebar
 from negpy.desktop.view.sidebar.favourites import FavouritesSidebar
 from negpy.desktop.view.sidebar.history import HistoryPanel
+from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.sidebar.metadata import MetadataSidebar
-from negpy.desktop.view.styles.fonts import ui_font_family
-from negpy.desktop.view.styles.templates import EditedDot
+from negpy.desktop.view.styles.color_vision import palette_for
+from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, clipping_sweep, gradient_icon, icon_button, tool_toggle, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
-from negpy.desktop.view.widgets.choice_button import ChoiceButton
-from negpy.desktop.view.widgets.charts import PhotometricCurveWidget, StepWedgeWidget, ZoneStripWidget
-from negpy.desktop.view.widgets.collapsible import CollapsibleSection, make_section
+from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
+from negpy.desktop.view.widgets.sliders import align_slider_columns
+from negpy.desktop.view.widgets.charts import (
+    CURVE_VIEWS,
+    ChartWell,
+    PhotometricCurveWidget,
+    StepWedgeWidget,
+    VectorscopeWidget,
+    WaveformWidget,
+    ZoneStripWidget,
+)
+from negpy.desktop.view.widgets.collapsible import CollapsibleSection, fit_pane, make_section
+from negpy.desktop.view.widgets.fold import Fold, group_fold
 from negpy.desktop.view.widgets.gear_library_panel import GearLibraryPanel
-from negpy.desktop.view.widgets.granular_settings_dialog import open_apply_dialog
 from negpy.desktop.view.widgets.tab_header import TabHeader
-from negpy.desktop.settings_catalog import rows_for_fields
-from negpy.services.assets.rolls import card_fields
-from negpy.desktop.view.widgets.stats import DensitometerRow, NegativeStatsWidget, ZonePlacementRows
+from negpy.features.process.path import is_mono
+from negpy.desktop.view.widgets.stats import NegativeStatsWidget, ZonePlacementRows
 from negpy.desktop.view.widgets.overflow_bar import OverflowBar
+from negpy.desktop.view.widgets.panel_tab import PanelTab
 
-# ControlsPanel sections built into the Roll tab (_build_roll_page), not a Frame sub-tab --
-# reveal_section routes these to the Roll group instead of Frame's inner tab switcher.
-# The Roll tab's cards that own settings, for its header's count, reset and apply.
-_ROLL_TAB_CARDS = ("film", "sensor", "cast_removal", "autocrop", "baseline", "process", "demosaic", "lens", "flatfield")
+_FILM_BASE_TIP = tr(
+    "Film Base: click the clear film between frames to set the base these readouts measure from, for the open roll or this frame."
+)
+_SCAN_BASE_TIP = tr("Base Relative: line up each channel at its film base, so the channels compare at one height.")
 
+# The section that hosts each canvas tool that works only while its tab shows.
+_TOOL_SECTIONS = {
+    **dict.fromkeys(RETOUCH_TOOLS, "retouch_section"),
+    **dict.fromkeys((ToolMode.LOCAL_DRAW, ToolMode.LOCAL_OVAL, ToolMode.LOCAL_GRADIENT), "local_section"),
+}
+
+# ControlsPanel sections built into the Roll tab (_build_roll_page): reveal_section routes them to the Roll group.
 _ROLL_SECTION_ATTRS = frozenset(
     {
         "assembly_section",
         "sensor_section",
+        "fade_section",
         "demosaic_section",
         "baseline_section",
         "process_section",
-        "autocrop_section",
         "optics_section",
     }
 )
+
+
+_TAB_ICONS = {
+    "library": "mdi6.bookshelf",
+    "roll": "mdi6.filmstrip",
+    "frame": "mdi6.image-outline",
+    "metadata": "mdi6.tag-outline",
+    "export": "mdi6.export-variant",
+    "scan": "mdi6.scanner",
+    "geometry": "mdi6.crop",
+    "tone": "mdi6.brightness-6",
+    "color": "mdi6.palette-outline",
+    "finish": "mdi6.auto-fix",
+    "favourites": "mdi6.star-outline",
+    "history": "mdi6.history",
+}
+
+# Frame tabs that show only their icon, after the workflow tabs.
+_ICON_TABS = ("favourites", "history")
+
+# A tab saved as an index, in this tab order.
+_INDEXED_GROUPS = ("roll", "frame", "metadata", "gear", "export", "scan")
+
+
+def _scoped_rgb(scope_lut: Any, rgb: Any) -> Any:
+    """A hovered pixel's encoded R, G, B as the scopes binned it: through the proof under Proof Scopes."""
+    if not isinstance(scope_lut, np.ndarray):
+        return rgb
+    from negpy.infrastructure.display.icc_lut import apply_lut_f32
+
+    px = np.clip(np.asarray(rgb, dtype=np.float32)[:3], 0.0, 1.0).reshape(1, 1, 3)
+    return tuple(float(v) for v in apply_lut_f32(px, scope_lut)[0, 0])
+
+
+def saved_group_key(saved: object, keys: list[str]) -> str:
+    """The tab to open from the saved setting: a tab key, or an index; Gear is part of Metadata."""
+    if isinstance(saved, int) and not isinstance(saved, bool):
+        saved = _INDEXED_GROUPS[saved] if 0 <= saved < len(_INDEXED_GROUPS) else ""
+    if saved == "gear":
+        saved = "metadata"
+    return saved if isinstance(saved, str) and saved in keys else ("roll" if "roll" in keys else keys[0])
 
 
 def default_analysis_split(screen) -> list[int]:
@@ -58,25 +117,23 @@ def default_analysis_split(screen) -> list[int]:
     return [top, max(600, height - top)]
 
 
-def _tab_width(labels: list[str], pixel_size: int) -> int:
-    """Widest label at the checked weight, so a tab spills into » before its text clips."""
-    font = QFont(ui_font_family())
-    font.setPixelSize(pixel_size)
-    font.setWeight(QFont.Weight.DemiBold)
-    return max(QFontMetrics(font).horizontalAdvance(label) for label in labels) + 2 * THEME.space_md
-
-
 class RightPanel(QWidget):
-    """Right sidebar panel: a flat tab switcher across Roll / Frame / Metadata / Gear /
-    Export / Scan, in the order an edit moves through them. Frame, Metadata and Gear pin
-    a section above their own scroll area (Analysis, Preview, the Items/Presets
-    switcher); Export and Scan are plain pages."""
+    """Right sidebar panel: a flat tab switcher across Library / Roll / Frame / Metadata / Export /
+    Scan, in the order an edit moves through them. Analysis is pinned above Roll and Frame. Metadata
+    pins its Preview above its own sub-tabs, and Export pins its Export button below its own."""
 
-    def __init__(self, controller: AppController):
+    analysis_overlay_changed = pyqtSignal()
+
+    def __init__(self, controller: AppController, library_tree: Optional[LibraryTree] = None):
         super().__init__()
         self.controller = controller
-        # Heal/scratch tool suspended by leaving the Retouch tab; restored on return.
-        self._suspended_retouch_tool = None
+        self.library_tree = library_tree or LibraryTree(controller)
+        # Canvas tool suspended by leaving its tab; restored on return.
+        self._suspended_tool = None
+        self._defer_tool_sync = False
+        self._group_keys: list[str] = []
+        # (histogram_color, (workspace space, proof), fraction) of the last gamut read-out.
+        self._gamut_frac_cache: Optional[tuple] = None
 
         self._init_ui()
         self._connect_signals()
@@ -98,8 +155,7 @@ class RightPanel(QWidget):
         self.export_sidebar = ExportSidebar(self.controller)
         self.metadata_sidebar = MetadataSidebar(self.controller)
         self.gear_panel = GearLibraryPanel(current_config_fn=lambda: self.controller.state.config, repo=self.controller.session.repo)
-        self.gear_panel.library_changed.connect(self.metadata_sidebar._on_library_changed)
-        self.gear_panel.presets_changed.connect(self.metadata_sidebar._refresh_metadata_presets)
+        self.metadata_sidebar.attach_gear_panel(self.gear_panel)
 
         from negpy.desktop.view.sidebar.scan import ScanSidebar
         from negpy.desktop.view.sidebar.scan_output import ScanOutputPanel
@@ -110,40 +166,38 @@ class RightPanel(QWidget):
         self.scanlight_sidebar = ScanlightSidebar(self.controller, self.scan_output)
         self.scan_page = self._build_scan_page()
 
+        library_page = make_section(
+            self.controller.session.repo, tr("Library"), "library", self.library_tree, "mdi6.bookshelf", collapsible=False
+        )
+
         # (key, label, content_widget)
         group_specs = [
-            ("roll", "Roll", roll_page),
-            ("frame", "Frame", frame_page),
-            ("metadata", "Metadata", self.metadata_sidebar),
-            ("gear", "Gear", self.gear_panel),
-            ("export", "Export", self.export_sidebar),
-            ("scan", "Scan", self.scan_page),
+            ("library", tr("Library"), library_page),
+            ("roll", tr("Roll"), roll_page),
+            ("frame", tr("Frame"), frame_page),
+            ("metadata", tr("Metadata"), self.metadata_sidebar),
+            ("export", tr("Export"), self.export_sidebar),
+            ("scan", tr("Scan"), self.scan_page),
         ]
 
         # Spills into a » menu when the panel is narrowed
-        self.group_switcher = OverflowBar(
-            tile=True, height=38, min_item=_tab_width([spec[1] for spec in group_specs], THEME.font_size_base)
-        )
+        self.group_switcher = OverflowBar(height=58, min_item=PanelTab.min_width([spec[1] for spec in group_specs], stacked=True))
         self.group_stack = QStackedWidget()
         self.group_stack.setContentsMargins(0, 0, 0, 0)
 
-        self._group_buttons: list[QPushButton] = []
-        self._group_keys: list[str] = []
+        self._group_buttons: list[PanelTab] = []
         self._group_tooltips: list[str] = []
         self._active_group = 0
         self._scan_group_index = -1
 
         for i, (key, tooltip, content) in enumerate(group_specs):
-            btn = QPushButton(tooltip)
-            btn.setObjectName("right_tab_btn")
+            btn = PanelTab(_TAB_ICONS[key], tooltip, stacked=True)
             btn.setToolTip(tooltip)
-            btn.setCheckable(True)
-            btn.setFixedHeight(38)
             btn.clicked.connect(lambda _checked=False, idx=i: self._switch_group(idx))
             self.group_switcher.add_button(btn, tooltip)
 
             # These pages scroll inside, beside a pinned part; every other page scrolls whole.
-            page = content if key in ("frame", "metadata", "gear", "scan") else wrap_scroll(content)
+            page = content if key in ("library", "frame", "metadata", "export", "scan") else wrap_scroll(content)
             self.group_stack.addWidget(page)
             self._group_buttons.append(btn)
             self._group_keys.append(key)
@@ -151,19 +205,42 @@ class RightPanel(QWidget):
             if key == "scan":
                 self._scan_group_index = i
 
+        # Vertical splitter lets the user resize Analysis vs. the tabs below
+        self.splitter = QSplitter(Qt.Orientation.Vertical)
+        self.splitter.addWidget(self.analysis_section)
+        self.splitter.addWidget(self.group_stack)
+        self.splitter.setCollapsible(0, False)
+        self.splitter.setCollapsible(1, False)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+
+        repo = self.controller.session.repo
+        saved_sizes = repo.get_global_setting("analysis_splitter_sizes")
+        if isinstance(saved_sizes, list) and len(saved_sizes) == 2:
+            sizes = [int(s) for s in saved_sizes]
+        else:
+            sizes = default_analysis_split(QApplication.primaryScreen())
+        self.splitter.setSizes(sizes)
+        self.splitter.splitterMoved.connect(self._on_analysis_splitter_moved)
+
+        # Collapsing the Analysis section hands its splitter space back to the tabs below and pins
+        # the header at the top, instead of leaving a large empty pane.
+        self._analysis_expanded_size = sizes[0]
+        self._analysis_split_shown = False
+        self.analysis_section.expanded_changed.connect(self._resize_splitter_for_analysis)
+
         layout.addWidget(self.group_switcher)
-        layout.addWidget(self.group_stack, 1)
+        layout.addSpacing(THEME.space_sm)
+        layout.addWidget(self.splitter, 1)
 
         self.apply_shortcut_tooltips()
 
-        repo = self.controller.session.repo
-        saved_group = repo.get_global_setting("right_panel_group", 0)
-        self._switch_group(saved_group if isinstance(saved_group, int) and 0 <= saved_group < len(self._group_buttons) else 0)
+        self._switch_group(self._group_keys.index(saved_group_key(repo.get_global_setting("right_panel_group", "roll"), self._group_keys)))
 
     def _build_frame_page(self, wrap_scroll) -> QWidget:
-        """Sticky Analysis section pinned above a second, inner tab switcher for the
-        per-image workflow control groups, Favorites and History -- everything that
-        changes what the canvas shows for the one loaded frame."""
+        """The Analysis section, and a second, inner tab switcher for the per-image
+        workflow control groups, Favorites and History -- everything that changes what
+        the canvas shows for the one loaded frame."""
         page = QWidget()
         page_layout = QVBoxLayout(page)
         page_layout.setContentsMargins(0, 0, 0, 0)
@@ -171,32 +248,132 @@ class RightPanel(QWidget):
 
         analysis_content = QWidget()
         analysis_layout = QVBoxLayout(analysis_content)
-        analysis_layout.setContentsMargins(5, 5, 5, 5)
+        analysis_layout.setContentsMargins(0, THEME.space_sm, 0, THEME.space_sm)
+        analysis_layout.setSpacing(THEME.space_sm)
 
         self.curve_widget = PhotometricCurveWidget()
+        self.waveform_widget = WaveformWidget()
+        self.parade_widget = WaveformWidget(parade=True)
+        self.vectorscope_widget = VectorscopeWidget()
         self.step_wedge = StepWedgeWidget()
         self.zone_strip = ZoneStripWidget()
-        self.probe_row = DensitometerRow()
         self.zone_placement = ZonePlacementRows()
         self.stats_widget = NegativeStatsWidget()
         self._clip_fracs: tuple = (None, None)
+        self._scope_lut: Any = None
+        self._hover_x: float | None = None
+        self._scan_bounds: Any = None
+        self._scan_full_scale: Any = None
+        self._scan_base_density: Any = None
+        self._scan_base_source = ""
 
         repo = self.controller.session.repo
-        self.curve_widget.set_log_scale(bool(repo.get_global_setting("histogram_log_scale")))
-        self.curve_widget.scale_changed.connect(lambda enabled: repo.save_global_setting("histogram_log_scale", bool(enabled)))
+        self.scale_btn = tool_toggle("", tr("Log"), tr("Log Scale: shows small areas, such as clipped ends, that the linear scale hides"))
+        self.scale_btn.setChecked(bool(repo.get_global_setting("histogram_log_scale")))
+        self.curve_widget.set_log_scale(self.scale_btn.isChecked())
+        self.waveform_widget.set_log_scale(self.scale_btn.isChecked())
+        self.parade_widget.set_log_scale(self.scale_btn.isChecked())
+        self.scale_btn.toggled.connect(self._on_histogram_scale)
 
-        analysis_layout.addWidget(self.curve_widget, 1)
-        analysis_layout.addWidget(self.step_wedge, 0)
-        analysis_layout.addWidget(self.zone_strip, 0)
-        analysis_layout.addWidget(self.probe_row, 0)
-        analysis_layout.addWidget(self.zone_placement, 0)
-        analysis_layout.addWidget(self.stats_widget, 0)
-
-        repo = self.controller.session.repo
-        self.analysis_section = make_section(
-            repo, "Analysis", "analysis", analysis_content, "fa5s.chart-bar", THEME.sidebar_expanded_defaults["analysis"]
+        self.chart_stack = QStackedWidget()
+        self.chart_stack.addWidget(self.curve_widget)
+        self.chart_stack.addWidget(self.waveform_widget)
+        self.chart_stack.addWidget(self.parade_widget)
+        self.chart_stack.addWidget(self.vectorscope_widget)
+        self.view_btn = SegmentedChoice(
+            (
+                ("mdi6.chart-bell-curve-cumulative", tr("Curve")),
+                ("mdi6.waveform", tr("Waveform")),
+                ("mdi6.view-parallel-outline", tr("Parade")),
+                ("mdi6.target", tr("Vectorscope")),
+            ),
+            tr("Analysis chart"),
+            data=("curve", "waveform", "parade", "vectorscope"),
+            icon_only=(0, 1, 2, 3),
         )
-        analysis_expanded = self.analysis_section.toggle_button.isChecked()
+        self.view_btn.set_choice_tooltip(0, tr("Curve: the paper curve over the scan's and the print's histograms"))
+        self.view_btn.set_choice_tooltip(1, tr("Waveform: the print's tones across the frame, column by column, on the zone scale"))
+        self.view_btn.set_choice_tooltip(
+            2,
+            tr("Parade: red, green and blue side by side, where a gray subject sits at one height in all three."),
+        )
+        self.view_btn.set_choice_tooltip(
+            3, tr("Vectorscope: the print's colors on the a*b* plane, where a cast, a toner or a split tone shows")
+        )
+        # Restored before the handler connects: it reaches widgets built further down.
+        saved_view = self.view_btn.findData(repo.get_global_setting("analysis_view", "curve"))
+        self.view_btn.setCurrentIndex(max(0, saved_view))
+        self.controller.state.active_analysis_view = str(self.view_btn.currentData() or "curve")
+        self.view_btn.currentChanged.connect(self._on_analysis_view)
+        self.chart_stack.setCurrentIndex(self.view_btn.currentIndex())
+        self._sync_scale_btn()
+
+        self.curve_view_btn = SegmentedChoice(
+            (("mdi6.filmstrip", tr("Negative")), ("mdi6.image-outline", tr("Print")), ("mdi6.compare", tr("Both"))),
+            tr("Curve view"),
+            data=CURVE_VIEWS,
+            icon_only=(0, 1, 2),
+        )
+        self.curve_view_btn.set_choice_tooltip(0, tr("Negative: the scan's tones on the curve, over the step wedge"))
+        self.curve_view_btn.set_choice_tooltip(1, tr("Print: the print's red, green and blue tones, over the zone strip"))
+        self.curve_view_btn.set_choice_tooltip(2, tr("Both: the curve with the scan's and the print's tones on one plot"))
+        self.curve_view_btn.setCurrentIndex(max(0, self.curve_view_btn.findData(repo.get_global_setting("analysis_curve_view", "both"))))
+        self.curve_view_btn.currentChanged.connect(self._on_curve_view)
+        self._wedge_available = False
+        self._zones_available = False
+
+        self.parade_overlay_btn = tool_toggle("fa5s.layer-group", "", tr("Parade Overlay: R, G and B on one plot, white where they agree"))
+        self.parade_overlay_btn.setChecked(bool(repo.get_global_setting("parade_overlay", False)))
+        self.parade_overlay_btn.toggled.connect(self._on_parade_overlay)
+        self.scan_base_btn = tool_toggle("fa5s.ruler-vertical", "", _SCAN_BASE_TIP)
+        self.scan_base_btn.setChecked(bool(repo.get_global_setting("scan_parade_base_relative", False)))
+        self.scan_base_btn.toggled.connect(self._on_scan_base)
+        self.parade_widget.set_base_relative(self.scan_base_btn.isChecked())
+        self._sync_parade_overlay()
+        self.controller.session.color_vision_changed.connect(self._sync_parade_overlay)
+        self._sync_parade_tools()
+
+        chart_row = QHBoxLayout()
+        chart_row.setContentsMargins(0, 0, 0, 0)
+        chart_row.addWidget(self.view_btn)
+        chart_row.addStretch(1)
+        chart_row.addWidget(self.curve_view_btn)
+        chart_row.addWidget(self.scan_base_btn)
+        chart_row.addWidget(self.parade_overlay_btn)
+        chart_row.addWidget(self.scale_btn)
+
+        analysis_layout.addLayout(chart_row)
+        self.chart_well = ChartWell(self.chart_stack, self.step_wedge, self.zone_strip)
+        analysis_layout.addWidget(self.chart_well, 1)
+        self._sync_curve_view()
+        analysis_layout.addWidget(self.zone_placement, 0)
+        self.film_base_btn = tool_toggle("fa5s.crosshairs", "", _FILM_BASE_TIP)
+        self.film_base_btn.setFixedWidth(ICON_BUTTON_WIDTH)
+        self.clear_film_base_btn = icon_button("fa5s.times", tr("Clear Film Base: forget the film base this frame uses."))
+        readouts_header, self.readouts_fold = group_fold(
+            "analysis_readouts", tr("Readouts"), self.stats_widget, buttons=(self.clear_film_base_btn, self.film_base_btn)
+        )
+        self.stats_widget.warning_changed.connect(self.readouts_fold.set_warning)
+        analysis_layout.addLayout(readouts_header)
+        analysis_layout.addWidget(self.readouts_fold, 0)
+
+        repo = self.controller.session.repo
+        # Roll and Frame each keep their own expanded state; _switch_group restores it.
+        self.analysis_section = make_section(repo, tr("Analysis"), "analysis", analysis_content, "fa5s.chart-bar", persist=False)
+        self.analysis_section.expanded_changed.connect(lambda checked: repo.save_global_setting(self._analysis_expanded_setting(), checked))
+        self.clipping_btn = self.analysis_section.add_header_toggle("fa5s.adjust", tr("Clipping Overlay"))
+        self._sync_chart_colors()
+        self.controller.session.color_vision_changed.connect(self._sync_chart_colors)
+        self.clipping_btn.setChecked(self.controller.state.clipping_overlay)
+        self.clipping_btn.toggled.connect(self.controller.toggle_clipping_overlay)
+        self.zone_highlight_btn = self.analysis_section.add_header_toggle("fa5s.highlighter", tr("Zone Highlight"))
+        self.zone_highlight_btn.setChecked(self.controller.state.zone_hover_highlight)
+        self.zone_highlight_btn.toggled.connect(self.controller.toggle_zone_hover_highlight)
+        self.analysis_overlay_btn = self.analysis_section.add_header_toggle("mdi6.picture-in-picture-bottom-right", tr("Analysis Overlay"))
+        self.analysis_overlay_btn.setChecked(bool(repo.get_global_setting("analysis_overlay", False)))
+        self.analysis_overlay_btn.toggled.connect(self._on_analysis_overlay)
+        self.analysis_section.expanded_changed.connect(lambda _on: self.analysis_overlay_changed.emit())
+        self._refresh_zone_strip_hint()
 
         # Tab content widgets
         self.controls_panel = ControlsPanel(self.controller)
@@ -216,17 +393,18 @@ class RightPanel(QWidget):
         tab_specs = [(page["key"], page["label"], page["tooltip"], page["widget"], page["sections"]) for page in self.controls_panel.pages]
         self._frame_tab_headers = {page["key"]: page["header"] for page in self.controls_panel.pages if page["header"]}
         tab_specs += [
-            ("favourites", "Favorites", "Favorites", favourites_page, ["presets_section"]),
-            ("history", "History", "History", self.history_panel, []),
+            ("favourites", tr("Favorites"), tr("Favorites"), favourites_page, ["presets_section"]),
+            ("history", tr("History"), tr("History"), self.history_panel, []),
         ]
 
         # Spills into a » menu when the panel is narrowed
-        self.switcher = OverflowBar(tile=True, height=30, min_item=_tab_width([spec[1] for spec in tab_specs], THEME.font_size_small))
+        labels = [spec[1] for spec in tab_specs if spec[0] not in _ICON_TABS]
+        self.switcher = OverflowBar(height=38, min_item=PanelTab.min_width(labels, stacked=False))
 
         self.stack = QStackedWidget()
-        self.stack.setContentsMargins(0, 8, 0, 0)
+        self.stack.setContentsMargins(0, THEME.space_lg, 0, 0)
 
-        self._tab_buttons: list[QPushButton] = []
+        self._tab_buttons: list[PanelTab] = []
         self._tab_keys: list[str] = []
         self._tab_tooltips: list[str] = []
         self._section_tab_index: dict[str, int] = {}
@@ -235,15 +413,13 @@ class RightPanel(QWidget):
         self._active_index = 0
 
         for i, (key, label, tooltip, content, section_attrs) in enumerate(tab_specs):
-            btn = QPushButton(label)
-            btn.setObjectName("sub_tab_btn")
+            btn = PanelTab(_TAB_ICONS[key], label, icon_only=key in _ICON_TABS, divider=key == _ICON_TABS[0])
             btn.setToolTip(tooltip)
-            btn.setCheckable(True)
-            btn.setFixedHeight(30)
-            btn.edited_dot = EditedDot(btn)
             btn.clicked.connect(lambda _checked=False, idx=i: self._switch_tab(idx))
             self.switcher.add_button(btn, tooltip)
 
+            # One label column across the tab's cards, so every slider track starts at the same x.
+            align_slider_columns(content)
             self.stack.addWidget(wrap_scroll(content))
             self._tab_buttons.append(btn)
             self._tab_keys.append(key)
@@ -254,38 +430,8 @@ class RightPanel(QWidget):
             for attr in section_attrs:
                 self._section_tab_index[attr] = i
 
-        # Tabs (switcher + stack) live in the bottom splitter pane
-        tabs_container = QWidget()
-        tabs_vbox = QVBoxLayout(tabs_container)
-        tabs_vbox.setContentsMargins(0, 0, 0, 0)
-        tabs_vbox.setSpacing(0)
-        tabs_vbox.addWidget(self.switcher)
-        tabs_vbox.addWidget(self.stack, 1)
-
-        # Vertical splitter lets the user resize Analysis vs. the tabs below
-        self.splitter = QSplitter(Qt.Orientation.Vertical)
-        self.splitter.addWidget(self.analysis_section)
-        self.splitter.addWidget(tabs_container)
-        self.splitter.setCollapsible(0, False)
-        self.splitter.setCollapsible(1, False)
-        self.splitter.setStretchFactor(0, 0)
-        self.splitter.setStretchFactor(1, 1)
-
-        saved_sizes = repo.get_global_setting("analysis_splitter_sizes")
-        if isinstance(saved_sizes, list) and len(saved_sizes) == 2:
-            self.splitter.setSizes([int(s) for s in saved_sizes])
-        else:
-            self.splitter.setSizes(default_analysis_split(QApplication.primaryScreen()))
-        self.splitter.splitterMoved.connect(lambda *_: repo.save_global_setting("analysis_splitter_sizes", self.splitter.sizes()))
-
-        # Collapsing the Analysis section hands its splitter space back to the tabs below and pins
-        # the header at the top, instead of leaving a large empty pane.
-        self._analysis_expanded_size = self.splitter.sizes()[0]
-        self.analysis_section.expanded_changed.connect(self._resize_splitter_for_analysis)
-        if not analysis_expanded:
-            self._resize_splitter_for_analysis(False)
-
-        page_layout.addWidget(self.splitter, 1)
+        page_layout.addWidget(self.switcher)
+        page_layout.addWidget(self.stack, 1)
 
         saved_tab = repo.get_global_setting("right_panel_tab", 0)
         self._switch_tab(saved_tab if isinstance(saved_tab, int) and 0 <= saved_tab < len(self._tab_buttons) else 0)
@@ -293,45 +439,43 @@ class RightPanel(QWidget):
         return page
 
     def _build_roll_page(self) -> QWidget:
-        """Facts the whole roll shares, not one frame's own edit: what film it is (Film
-        Mode), how its files become frames (Frame Assembly), what the rig does to it
-        (Calibration) and the frame's shape (Crop), its shared exposure baseline (Roll
-        Analysis) and each frame's own (Metering), and how it decodes and the scanning
-        optics (Raw Decode, Optics). Film Mode leads, since it decides which of the others
-        even apply."""
+        """The cards for facts the whole roll shares, not one frame's own edit. Setup leads, since it
+        decides which of the others apply; the cards of every roll come next, the ones set once per
+        scanning rig last."""
         cp = self.controls_panel
         page = QWidget()
         page_layout = QVBoxLayout(page)
         page_layout.setContentsMargins(0, 0, 0, 0)
         page_layout.setSpacing(THEME.space_lg)
 
-        self.roll_tab_header = TabHeader("Roll")
+        self.roll_tab_header = TabHeader(tr("Roll"), linked=True)
         self.roll_tab_header.bind(
             (
                 cp.film_section,
-                cp.sensor_section,
-                cp.autocrop_section,
                 cp.baseline_section,
                 cp.process_section,
+                cp.fade_section,
                 cp.demosaic_section,
                 cp.optics_section,
+                cp.sensor_section,
             )
         )
-        self.roll_tab_header.apply_requested.connect(self._apply_roll_tab)
+        self.roll_tab_header.apply_requested.connect(cp.push_roll_cards)
         self.roll_tab_header.roll_revert_requested.connect(lambda: cp.revert_cards_to_roll(tuple(key for key, _ in cp._roll_sections())))
         self.controls_panel.modified_synced.connect(self.roll_tab_header.refresh)
         page_layout.addWidget(self.roll_tab_header)
 
         page_layout.addWidget(cp.roll_override_summary)
+        page_layout.addWidget(cp.roll_flat_scan_hint)
         for section in (
             cp.film_section,
-            cp.assembly_section,
-            cp.sensor_section,
-            cp.autocrop_section,
             cp.baseline_section,
             cp.process_section,
+            cp.fade_section,
             cp.demosaic_section,
             cp.optics_section,
+            cp.sensor_section,
+            cp.assembly_section,
         ):
             page_layout.addWidget(section)
         page_layout.addStretch(1)
@@ -339,49 +483,42 @@ class RightPanel(QWidget):
 
     def active_tab_header(self):
         """The header bar of whatever tab is in front, or None on a tab that owns no
-        settings (Gear, Export, Scan, Favorites, History)."""
+        settings (Library, Export, Scan, Favorites, History)."""
         group = self._group_keys[self._active_group]
         if group == "roll":
             return self.roll_tab_header
         if group == "metadata":
-            return self.metadata_sidebar.tab_header
+            return self.metadata_sidebar.active_tab_header()
         if group == "frame":
             return self._frame_tab_headers.get(self._tab_keys[self._active_index])
         return None
-
-    def _apply_roll_tab(self) -> None:
-        """Every Roll card's settings in one picker. The cards themselves stay roll
-        defaults; this carries their current values onto other frames, the same as the
-        Film Strip's own apply with a narrower list."""
-        fields = tuple(f for card in _ROLL_TAB_CARDS for f in card_fields(card))
-        open_apply_dialog(self, self.controller.session, rows=rows_for_fields(fields))
 
     def _build_scan_page(self) -> QWidget:
         """Scanner choice and cards in a scroll area; the active scanner's footer stays pinned below."""
         repo = self.controller.session.repo
         scan, cam = self.scan_sidebar, self.scanlight_sidebar
 
-        self.scan_source_btn = ChoiceButton(
-            (("fa5s.camera-retro", "Film Scanner"), ("fa5s.camera", "Camera")),
-            "Scan with a film scanner or a camera on a copy stand",
+        self.scan_source_btn = SegmentedChoice(
+            (("fa5s.camera-retro", tr("Film Scanner")), ("fa5s.camera", tr("Camera"))),
+            tr("Scan with a film scanner or a camera on a copy stand"),
             data=("film", "camera"),
         )
         self.scan_source_btn.setCurrentIndex(max(self.scan_source_btn.findData(repo.get_global_setting("scan_source", "camera")), 0))
         self.scan_source_section = make_section(
-            repo, "Scanner", "scan_source", self.scan_source_btn, "fa5s.exchange-alt", collapsible=False
+            repo, tr("Scanner"), "scan_source", self.scan_source_btn, "fa5s.exchange-alt", collapsible=False
         )
-        self.scan_device_section = make_section(repo, "Device", "scan_device", scan.device_body, "fa5s.plug", True)
-        self.scan_quality_section = make_section(repo, "Film & Quality", "scan_quality", scan.quality_body, "fa5s.sliders-h", True)
-        self.scan_framing_section = make_section(repo, "Framing", "scan_framing", scan.framing_body, "fa5s.crop-alt", True)
-        self.scan_camera_section = make_section(repo, "Camera", "scan_camera", cam.camera_body, "fa5s.camera", True)
-        self.scan_light_section = make_section(repo, "Preset & Light", "scan_light", cam.light_body, "fa5s.lightbulb", True)
+        self.scan_device_section = make_section(repo, tr("Device"), "scan_device", scan.device_body, "fa5s.plug", True)
+        self.scan_quality_section = make_section(repo, tr("Film & Quality"), "scan_quality", scan.quality_body, "fa5s.sliders-h", True)
+        self.scan_framing_section = make_section(repo, tr("Framing"), "scan_framing", scan.framing_body, "fa5s.crop-alt", True)
+        self.scan_camera_section = make_section(repo, tr("Camera"), "scan_camera", cam.camera_body, "fa5s.camera", True)
+        self.scan_light_section = make_section(repo, tr("Preset"), "scan_light", cam.light_body, "fa5s.lightbulb", True)
         output_body = QWidget()
         output_layout = QVBoxLayout(output_body)
         output_layout.setContentsMargins(0, 0, 0, 0)
         output_layout.setSpacing(THEME.space_md)
         output_layout.addWidget(self.scan_output)
         output_layout.addWidget(scan.output_body)
-        self.scan_output_section = make_section(repo, "Output", "scan_output", output_body, "fa5s.folder-open", True)
+        self.scan_output_section = make_section(repo, tr("Output"), "scan_output", output_body, "fa5s.folder-open", True)
 
         cards = QWidget()
         cards_layout = QVBoxLayout(cards)
@@ -413,6 +550,7 @@ class RightPanel(QWidget):
             page_layout.addWidget(footer)
 
         self.scan_source_btn.currentChanged.connect(self._on_scan_source_changed)
+        self.controls_panel.scan_setup_sidebar.capture_picked.connect(self._follow_scan_setup)
         scan.cards_changed.connect(self._sync_scan_cards)
         cam.cards_changed.connect(self._sync_scan_cards)
         self._sync_scan_cards()
@@ -424,12 +562,18 @@ class RightPanel(QWidget):
     def _active_scan_sidebar(self):
         return self.scan_sidebar if self._scan_film() else self.scanlight_sidebar
 
+    def _follow_scan_setup(self, capture: str) -> None:
+        self.show_scan_source("camera" if capture == "camera" else "film")
+
     def show_scan_source(self, source: str) -> None:
         """Switch the Scan tab to "film" or "camera"."""
         self.scan_source_btn.setCurrentIndex(self.scan_source_btn.findData(source))
 
     def _on_scan_source_changed(self, _index: int) -> None:
         self.controller.session.repo.save_global_setting("scan_source", self.scan_source_btn.currentData())
+        if not self.controller.state.current_file_hash:
+            # With no frame open, the Setup card and the cards it decides describe the next scan.
+            self.controller.config_updated.emit()
         self._sync_scan_cards()
         if self._active_group == self._scan_group_index:
             self._active_scan_sidebar().on_activated()
@@ -452,21 +596,28 @@ class RightPanel(QWidget):
     def show_analysis_help(self) -> None:
         from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog
 
-        SectionHelpDialog("analysis", "Analysis", self, repo=self.controller.session.repo).exec()
+        SectionHelpDialog("analysis", tr("Analysis"), self, repo=self.controller.session.repo).exec()
+
+    def _analysis_expanded_setting(self) -> str:
+        return "section_expanded_analysis_roll" if self._group_keys[self._active_group] == "roll" else "section_expanded_analysis"
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        # Before the first show the splitter has no real height, so a split set then is rescaled.
+        if not self._analysis_split_shown:
+            self._analysis_split_shown = True
+            QTimer.singleShot(0, lambda: self._resize_splitter_for_analysis(self.analysis_section.toggle_button.isChecked()))
+
+    def _on_analysis_splitter_moved(self, *_) -> None:
+        if not self.analysis_section.toggle_button.isChecked():
+            return
+        sizes = self.splitter.sizes()
+        self._analysis_expanded_size = sizes[0]
+        self.controller.session.repo.save_global_setting("analysis_splitter_sizes", sizes)
 
     def _resize_splitter_for_analysis(self, expanded: bool) -> None:
-        """Pin the collapsed Analysis header at the top: shrink pane 0 to the header and
-        give the rest to the tabs; restore the prior size when re-expanded."""
-        sizes = self.splitter.sizes()
-        total = sum(sizes)
-        if total <= 0:
-            return
-        if expanded:
-            top = min(max(self._analysis_expanded_size, 120), max(120, total - 120))
-        else:
-            self._analysis_expanded_size = sizes[0]
-            top = max(1, self.analysis_section.sizeHint().height())
-        self.splitter.setSizes([top, max(0, total - top)])
+        header = max(1, self.analysis_section.sizeHint().height())
+        fit_pane(self.splitter, 0, expanded, self._analysis_expanded_size, header, 120, resize=self._analysis_split_shown)
 
     def apply_shortcut_tooltips(self) -> None:
         """Append the current keyboard shortcut (action id `tab_<key>`) to each tab tooltip,
@@ -474,19 +625,241 @@ class RightPanel(QWidget):
         for btn, key, base in zip(self._tab_buttons, self._tab_keys, self._tab_tooltips):
             btn.setToolTip(tooltip_with_shortcut(base, f"tab_{key}"))
         for btn, key, base in zip(self._group_buttons, self._group_keys, self._group_tooltips):
-            btn.setToolTip(tooltip_with_shortcut(base, f"tab_{key}"))
+            btn.setToolTip(tooltip_with_shortcut(base, "show_library" if key == "library" else f"tab_{key}"))
+        self._refresh_zone_strip_hint()
+        self._sync_parade_overlay()
+        self.scan_base_btn.setToolTip(tooltip_with_shortcut(_SCAN_BASE_TIP, "toggle_scan_parade_base"))
+        self.curve_view_btn.setToolTip(wrap_tooltip(tooltip_with_shortcut(self.curve_view_btn.plain_tooltip, "cycle_curve_view")))
         self.metadata_sidebar.apply_shortcut_tooltips()
         self.export_sidebar.apply_shortcut_tooltips()
         self.gear_panel.apply_shortcut_tooltips()
         self.scanlight_sidebar.lv_window.apply_shortcut_tooltips()
 
+    def _sync_flat_overlay_btns(self, flat: bool) -> None:
+        """The flat view draws neither overlay, so their toggles wait for the print."""
+        self.clipping_btn.setEnabled(not flat)
+        self.zone_highlight_btn.setEnabled(not flat)
+
+    def _sync_clipping_btn(self, on: bool) -> None:
+        self.clipping_btn.blockSignals(True)
+        self.clipping_btn.setChecked(on)
+        self.clipping_btn.blockSignals(False)
+
+    def _sync_zone_highlight_btn(self, on: bool) -> None:
+        self.zone_highlight_btn.blockSignals(True)
+        self.zone_highlight_btn.setChecked(on)
+        self.zone_highlight_btn.blockSignals(False)
+
+    def _on_pixel_rgb(self, rgb255: Any) -> None:
+        if rgb255 is None:
+            self.curve_widget.set_marker(None)
+            return
+        scoped = _scoped_rgb(self._scope_lut, [v / 255.0 for v in rgb255])
+        self.curve_widget.set_marker(tuple(int(round(v * 255)) for v in scoped))
+
+    def _on_pixel_readout(self, readout) -> None:
+        """Marks the hovered pixel on the waveform and parade (its column and tones) and the vectorscope (its a*b*).
+        In Peek Negative the parade marks the scan density instead, from the densitometer reading that follows."""
+        if readout is None:
+            self._hover_x = None
+            self.waveform_widget.set_marker(None)
+            self.parade_widget.set_marker(None)
+            self.vectorscope_widget.set_marker(None)
+            return
+        from negpy.features.exposure.analysis import scope_point
+
+        nx, _ny, rgb = readout
+        rgb = _scoped_rgb(self._scope_lut, rgb)
+        luma, a, b = scope_point(rgb)
+        x = min(max(nx, 0.0), 1.0)
+        self._hover_x = x
+        self.waveform_widget.set_marker((x, luma))
+        if not self.controller.state.negative_peek:
+            self.parade_widget.set_marker((x, *(min(max(float(c), 0.0), 1.0) for c in rgb[:3])))
+        self.vectorscope_widget.set_marker((a, b))
+
+    def _on_analysis_view(self, index: int) -> None:
+        self.chart_stack.setCurrentIndex(index)
+        view_key = str(self.view_btn.currentData() or "curve")
+        self.controller.state.active_analysis_view = view_key
+        self.controller.session.repo.save_global_setting("analysis_view", self.view_btn.currentData())
+        self._sync_parade_tools()
+        self._sync_scale_btn()
+        self._sync_curve_view()
+        self.controller.refresh_analysis_scopes()
+
+    def _on_curve_view(self, _index: int) -> None:
+        self.controller.session.repo.save_global_setting("analysis_curve_view", self.curve_view_btn.currentData())
+        self._sync_curve_view()
+
+    def _sync_curve_view(self) -> None:
+        """On the Curve chart the view picks the strip that shares its x axis: the wedge for the
+        negative, the zone strip for the print. The other charts keep both strips."""
+        on_curve = self.view_btn.currentData() == "curve"
+        view = self.curve_view_btn.currentData() if on_curve else "both"
+        self.curve_view_btn.setVisible(on_curve)
+        self.curve_widget.set_view(view)
+        x_axis = (PhotometricCurveWidget._X_MIN, PhotometricCurveWidget._X_MAX)
+        self.step_wedge.set_axis(x_axis if on_curve else None)
+        # The Print chart spans the full width; Both insets its print histogram to the plot.
+        self.zone_strip.set_axis(x_axis if on_curve and view == "both" else None)
+        self.step_wedge.setVisible(self._wedge_available and view != "print")
+        zones = self._zones_available and view != "negative"
+        self.zone_strip.setVisible(zones)
+        if not zones and view == "negative" and self.controller.state.zone_arm_target is not None:
+            # A zone picked on the strip waits for a canvas click; with the strip gone it cannot be seen.
+            self.controller.disarm_zone_target()
+
+    def _set_strips_available(self, wedge: bool | None = None, zones: bool | None = None) -> None:
+        if wedge is not None:
+            self._wedge_available = wedge
+        if zones is not None:
+            self._zones_available = zones
+        self._sync_curve_view()
+
+    def cycle_curve_view(self) -> None:
+        """Next of Negative, Print and Both; from another chart, show the Curve chart first."""
+        if self.view_btn.currentData() != "curve":
+            self.set_analysis_view("curve")
+            return
+        self.curve_view_btn.setCurrentIndex((self.curve_view_btn.currentIndex() + 1) % self.curve_view_btn.count())
+
+    def cycle_analysis_view(self) -> None:
+        self.view_btn.setCurrentIndex((self.view_btn.currentIndex() + 1) % self.view_btn.count())
+
+    def _on_analysis_overlay(self, on: bool) -> None:
+        self.controller.session.repo.save_global_setting("analysis_overlay", on)
+        self.analysis_overlay_changed.emit()
+
+    def analysis_overlay_wanted(self) -> bool:
+        """The canvas shows the chart only while this panel does not."""
+        card_open = not self.analysis_section.isHidden() and self.analysis_section.toggle_button.isChecked()
+        return self.analysis_overlay_btn.isChecked() and not card_open
+
+    def _on_parade_overlay(self, on: bool) -> None:
+        self.controller.session.repo.save_global_setting("parade_overlay", on)
+        self._sync_parade_overlay()
+
+    def _sync_parade_tools(self) -> None:
+        parade = self.view_btn.currentData() == "parade"
+        self.parade_overlay_btn.setVisible(parade)
+        self.scan_base_btn.setVisible(parade and bool(self.controller.state.negative_peek))
+
+    def _on_scan_base(self, on: bool) -> None:
+        self.controller.session.repo.save_global_setting("scan_parade_base_relative", on)
+        self.parade_widget.set_base_relative(on)
+        if self.controller.state.negative_peek:
+            self._push_scan_domain(True)
+        self._sync_parade_overlay()
+
+    def _sync_parade_overlay(self) -> None:
+        """The overlay reads by hue alone (fringes of the primaries), so only Standard color vision gets it.
+        On the scan the mask keeps the channels apart, so it needs the base-relative view."""
+        standard = self.controller.state.color_vision == "standard"
+        apart = bool(self.controller.state.negative_peek) and not self.scan_base_btn.isChecked()
+        self.parade_overlay_btn.setEnabled(standard and not apart)
+        tip = tr("Parade Overlay: R, G and B on one plot, white where they agree")
+        if not standard:
+            tip = tr(
+                "Parade Overlay: R, G and B on one plot, off under this Color vision because its fringes tell the channels apart by hue alone"
+            )
+        elif apart:
+            tip = tr("Parade Overlay: R, G and B on one plot, which needs Base Relative on the scan")
+        self.parade_overlay_btn.setToolTip(tooltip_with_shortcut(tip, "toggle_parade_overlay"))
+        self.parade_widget.set_overlay(standard and self.parade_overlay_btn.isChecked())
+
+    def _scope_scale_key(self) -> str:
+        bw = is_mono(self.controller.state.config.process)
+        return "vectorscope_log_bw" if bw else "vectorscope_log_color"
+
+    def _scope_log(self) -> bool:
+        # Toned B&W sits within a few units of neutral, color frames spread far past it.
+        key = self._scope_scale_key()
+        return bool(self.controller.session.repo.get_global_setting(key, key == "vectorscope_log_bw"))
+
+    def _scan_parade_log(self) -> bool:
+        # The scan's thin and dense ends are small areas that a linear count scale hides.
+        return bool(self.controller.session.repo.get_global_setting("scan_parade_log", True))
+
+    def _sync_scale_btn(self) -> None:
+        """Log shows the visible chart's own scale: the histograms' one, the vectorscope's for
+        this film mode, or the scan parade's in Peek Negative."""
+        scope_log = self._scope_log()
+        self.vectorscope_widget.set_log_scale(scope_log)
+        hist_log = bool(self.controller.session.repo.get_global_setting("histogram_log_scale"))
+        scan = self.controller.state.negative_peek
+        parade_log = self._scan_parade_log() if scan else hist_log
+        self.parade_widget.set_log_scale(parade_log)
+        view = self.view_btn.currentData()
+        if view == "vectorscope":
+            log = scope_log
+        elif view == "parade":
+            log = parade_log
+        else:
+            log = hist_log
+        self.scale_btn.blockSignals(True)
+        self.scale_btn.setChecked(log)
+        self.scale_btn.blockSignals(False)
+
+    def set_analysis_view(self, key: str) -> None:
+        self.view_btn.setCurrentIndex(max(0, self.view_btn.findData(key)))
+
+    def _on_histogram_scale(self, log: bool) -> None:
+        if self.view_btn.currentData() == "vectorscope":
+            self.vectorscope_widget.set_log_scale(log)
+            self.controller.session.repo.save_global_setting(self._scope_scale_key(), log)
+            return
+        if self.view_btn.currentData() == "parade" and self.controller.state.negative_peek:
+            self.parade_widget.set_log_scale(log)
+            self.controller.session.repo.save_global_setting("scan_parade_log", log)
+            return
+        self.curve_widget.set_log_scale(log)
+        self.waveform_widget.set_log_scale(log)
+        if not self.controller.state.negative_peek:
+            self.parade_widget.set_log_scale(log)
+        self.controller.session.repo.save_global_setting("histogram_log_scale", log)
+
+    def _sync_chart_colors(self) -> None:
+        palette = palette_for(self.controller.state.color_vision)
+        self.curve_widget.set_zone_colors(*palette.dodge_burn)
+        self.curve_widget.set_clip_colors(*palette.pair)
+        self.waveform_widget.set_clip_colors(*palette.pair)
+        self.parade_widget.set_clip_colors(*palette.pair)
+        self.zone_strip.set_clip_colors(*palette.pair)
+        self.clipping_btn.setIcon(gradient_icon("fa5s.adjust", clipping_sweep(palette.pair)))
+
+    def _refresh_zone_strip_hint(self) -> None:
+        self.zone_strip.set_overlay_hint(tooltip_with_shortcut(tr("Double-click: Zone Overlay on or off"), "toggle_zones"))
+        self.clipping_btn.setToolTip(
+            tooltip_with_shortcut(
+                tr("Clipping Overlay: mark the parts of the picture that print pure black or pure white."),
+                "toggle_clipping_overlay",
+            )
+        )
+        self.zone_highlight_btn.setToolTip(
+            tooltip_with_shortcut(
+                tr("Zone Highlight: hover a zone strip cell to show that zone alone on the frame"), "toggle_zone_hover_highlight"
+            )
+        )
+        self.analysis_overlay_btn.setToolTip(
+            tooltip_with_shortcut(
+                tr("Analysis Overlay: show the chart in a corner of the picture while this card is closed"), "toggle_analysis_overlay"
+            )
+        )
+
     def _connect_signals(self) -> None:
         self.controller.image_updated.connect(self._update_analysis)
-        self.controller.pixel_readout_rgb.connect(self.curve_widget.set_marker)
+        self.controller.pixel_readout_rgb.connect(self._on_pixel_rgb)
+        self.controller.pixel_readout.connect(self._on_pixel_readout)
         self.controller.densitometer_readout.connect(self._on_densitometer)
         self.controller.zone_pins_changed.connect(self._refresh_zone_placement)
         self.zone_strip.zone_clicked.connect(lambda zone: self.controller.arm_zone_target(float(zone)))
         self.controller.zone_arm_changed.connect(lambda zone: self.zone_strip.set_armed(None if zone is None else int(zone)))
+        self.zone_strip.zone_double_clicked.connect(self.controller.toggle_zones_overlay)
+        self.zone_strip.zone_hovered.connect(self.controller.set_zone_highlight)
+        self.controller.flat_peek_changed.connect(self._sync_flat_overlay_btns)
+        self.controller.clipping_overlay_changed.connect(self._sync_clipping_btn)
+        self.controller.zone_hover_highlight_changed.connect(self._sync_zone_highlight_btn)
         self.zone_placement.target_changed.connect(self.controller.set_zone_pin_target)
         self.zone_placement.apply_clicked.connect(self.controller.apply_zone_placement)
         self.zone_placement.remove_clicked.connect(self.controller.remove_zone_pin)
@@ -501,6 +874,30 @@ class RightPanel(QWidget):
         self._sync_debounce.timeout.connect(self.metadata_sidebar.sync_ui)
         self.controller.config_updated.connect(self._sync_debounce.start)
 
+        from negpy.desktop.session import ToolMode
+
+        self.film_base_btn.toggled.connect(lambda on: self.controller.set_active_tool(ToolMode.FILM_BASE if on else ToolMode.NONE))
+        self.clear_film_base_btn.clicked.connect(self.controller.clear_film_base)
+        self.controller.config_updated.connect(self._sync_film_base)
+        self.controller.tool_sync_requested.connect(self._sync_film_base)
+        self.controller.tool_sync_requested.connect(self._on_tool_synced)
+        self._sync_film_base()
+
+    def _sync_film_base(self) -> None:
+        """Film Base sits on the Readouts header: armed state, the dot and × for a picked base, and none on a slide."""
+        from negpy.desktop.session import ToolMode
+        from negpy.features.process.path import RenderPath, render_path
+
+        state = self.controller.state
+        negative = render_path(state.config.process) is RenderPath.PRINT
+        has_base = negative and self.controller.clearable_film_base()
+        self.film_base_btn.blockSignals(True)
+        self.film_base_btn.setChecked(state.active_tool == ToolMode.FILM_BASE)
+        self.film_base_btn.blockSignals(False)
+        self.film_base_btn.setVisible(negative)
+        self.film_base_btn.edited_dot.set_active(has_base)
+        self.clear_film_base_btn.setVisible(has_base)
+
     def _sync_tab_edited(self) -> None:
         """Mark control-group tabs whose sections have edits (corner dot, like edited sliders)."""
         for i, attrs in self._tab_sections.items():
@@ -509,7 +906,7 @@ class RightPanel(QWidget):
 
     def _refresh_tab_dots(self) -> None:
         for i, btn in enumerate(self._tab_buttons):
-            btn.edited_dot.set_active(self._tab_edited[i])
+            btn.set_marked(self._tab_edited[i])
 
     def _switch_tab(self, index: int) -> None:
         self._active_index = index
@@ -519,36 +916,59 @@ class RightPanel(QWidget):
             btn.setChecked(i == index)
         self.switcher.set_pinned(index)
         self._sync_local_masks()
-
-        # The heal and scratch tools live on the tab hosting the Retouch section. Navigating to
-        # another tab suspends the active one, so clicks on the canvas do not keep placing heals
-        # with their controls out of sight. Returning to the tab restores the suspended tool and
-        # its overlay, unless nothing was active when the user left or another tool has been
-        # picked up meanwhile.
-        from negpy.desktop.session import ToolMode
-
-        state = self.controller.session.state
-        retouch_tab = self._section_tab_index.get("retouch_section")
-        if index != retouch_tab:
-            if state.active_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.CLONE):
-                self._suspended_retouch_tool = state.active_tool
-                self.controller.cancel_active_tool()
-        else:
-            if self._suspended_retouch_tool is not None and state.active_tool == ToolMode.NONE:
-                self.controller.set_active_tool(self._suspended_retouch_tool)
-            self._suspended_retouch_tool = None
+        self._sync_suspended_tool()
 
     def _switch_group(self, index: int) -> None:
         self._active_group = index
-        self.controller.session.repo.save_global_setting("right_panel_group", index)
+        self.controller.session.repo.save_global_setting("right_panel_group", self._group_keys[index])
         self.group_stack.setCurrentIndex(index)
+        analysis_shown = self._group_keys[index] in ("roll", "frame")
+        self.analysis_section.setVisible(analysis_shown)
+        if analysis_shown:
+            saved = self.controller.session.repo.get_global_setting(self._analysis_expanded_setting())
+            self.analysis_section.set_expanded(THEME.sidebar_expanded_defaults["analysis"] if saved is None else bool(saved))
         for i, btn in enumerate(self._group_buttons):
             btn.setChecked(i == index)
         self.group_switcher.set_pinned(index)
         self._sync_local_masks()
+        self._sync_suspended_tool()
+        self.analysis_overlay_changed.emit()
 
         if index == self._scan_group_index:
             self._active_scan_sidebar().on_activated()
+
+    def _tool_tab_shows(self, tool: ToolMode) -> bool:
+        return self._group_keys[self._active_group] == "frame" and self._active_index == self._section_tab_index.get(_TOOL_SECTIONS[tool])
+
+    def _on_light_table(self) -> bool:
+        win = self.window() if isinstance(self, QWidget) else None
+        return isinstance(win, QWidget) and getattr(win, "light_table_active", lambda: False)() is True
+
+    def _on_tool_synced(self) -> None:
+        tool = self.controller.session.state.active_tool
+        if tool != ToolMode.NONE:
+            self._suspended_tool = None
+        if tool in RETOUCH_TOOLS and self._group_keys:
+            if not self._tool_tab_shows(tool) and not self._on_light_table():
+                self.reveal_section("retouch_section")
+
+    def _sync_suspended_tool(self) -> None:
+        """Suspend an active retouch or Dodge & Burn tool while its tab is hidden and restore it on return."""
+        if not self._group_keys or self._defer_tool_sync:
+            return
+        state = self.controller.session.state
+        suspended = self._suspended_tool
+        if state.active_tool in _TOOL_SECTIONS and not self._tool_tab_shows(state.active_tool):
+            self._suspended_tool = state.active_tool
+            self.controller.cancel_active_tool()
+        elif suspended is not None and self._tool_tab_shows(suspended):
+            if (
+                state.active_tool == ToolMode.NONE
+                and not self._on_light_table()
+                and not isinstance(self.controller.active_diptych(), tuple)
+            ):
+                self.controller.set_active_tool(suspended)
+            self._suspended_tool = None
 
     def _sync_local_masks(self) -> None:
         """Mask outlines show only while the Dodge & Burn tab shows."""
@@ -568,7 +988,11 @@ class RightPanel(QWidget):
             return
         idx = self._section_tab_index.get(section_attr)
         if idx is not None:
-            self._switch_group(self._group_keys.index("frame"))
+            self._defer_tool_sync = True
+            try:
+                self._switch_group(self._group_keys.index("frame"))
+            finally:
+                self._defer_tool_sync = False
             self._switch_tab(idx)
 
     def show_tab_by_key(self, key: str) -> None:
@@ -576,34 +1000,53 @@ class RightPanel(QWidget):
             self._switch_group(self._group_keys.index(key))
             return
         if key in self._tab_keys:
-            self._switch_group(self._group_keys.index("frame"))
+            self._defer_tool_sync = True
+            try:
+                self._switch_group(self._group_keys.index("frame"))
+            finally:
+                self._defer_tool_sync = False
             self._switch_tab(self._tab_keys.index(key))
 
     def show_gear_section_by_key(self, key: str) -> None:
-        self._switch_group(self._group_keys.index("gear"))
-        self.gear_panel.show_section_by_key(key)
+        self._switch_group(self._group_keys.index("metadata"))
+        self.metadata_sidebar.show_tab("presets" if key == "presets" else "gear")
 
-    def _pages_holding(self, widget: QWidget) -> list[tuple[QStackedWidget, int]]:
+    def _stacks(self) -> tuple:
+        """Each tab stack with its switch and its tab names, outermost first."""
+        return (
+            (self.group_stack, self._switch_group, self._group_tooltips),
+            (self.stack, self._switch_tab, [btn.text() for btn in self._tab_buttons]),
+            *(
+                (tabs.stack, tabs.switch, [btn.text() for btn in tabs.buttons])
+                for tabs in (self.metadata_sidebar.tabs, self.export_sidebar.tabs)
+            ),
+        )
+
+    def _pages_holding(self, widget: QWidget) -> list[tuple[Any, int, str]]:
         found = []
-        for stack in (self.group_stack, self.stack):
+        for stack, switch, names in self._stacks():
             for i in range(stack.count()):
                 if stack.widget(i).isAncestorOf(widget):
-                    found.append((stack, i))
+                    found.append((switch, i, names[i]))
         return found
 
     def tab_path(self, widget: QWidget) -> list[str]:
-        return [
-            self._group_tooltips[i] if stack is self.group_stack else self._tab_buttons[i].text()
-            for stack, i in self._pages_holding(widget)
-        ]
+        return [name for _switch, _i, name in self._pages_holding(widget)]
 
     def reveal_widget(self, widget: QWidget) -> None:
-        for stack, i in self._pages_holding(widget):
-            (self._switch_group if stack is self.group_stack else self._switch_tab)(i)
+        pages = self._pages_holding(widget)
+        for step, (switch, i, _name) in enumerate(pages):
+            self._defer_tool_sync = step + 1 < len(pages) and pages[step + 1][0] == self._switch_tab
+            try:
+                switch(i)
+            finally:
+                self._defer_tool_sync = False
         parent = widget
         while parent is not None:
             if isinstance(parent, CollapsibleSection):
                 parent.expand()
+            elif isinstance(parent, Fold):
+                parent.set_open(True)
             parent = parent.parentWidget()
         # A card just opened has no geometry until the next layout pass.
         QTimer.singleShot(0, lambda: self.scroll_to(widget, centered=True))
@@ -626,19 +1069,91 @@ class RightPanel(QWidget):
             parent = parent.parent()
 
     def _on_densitometer(self, reading: Any) -> None:
-        self.probe_row.set_reading(reading)
         self.curve_widget.set_tracking_point(None if reading is None else reading.val_luma)
+        if self.controller.state.negative_peek:
+            from negpy.features.exposure.analysis import scan_density_axis, scan_density_of_val
+
+            val = None if reading is None else reading.val_rgb
+            if val is None or self._hover_x is None or self._scan_bounds is None:
+                self.parade_widget.set_marker(None)
+            else:
+                tones = scan_density_axis(scan_density_of_val(val, self._scan_bounds))
+                self.parade_widget.set_marker((self._hover_x, *(min(max(float(t), 0.0), 1.0) for t in tones)))
+
+    def _scan_marks_and_caption(self) -> tuple:
+        """The scan parade's per-channel stretch ends (0..1 up the panel) and its caption, which
+        names the unmix when the parade reads unmixed density."""
+        from negpy.features.exposure.analysis import scan_density_axis
+        from negpy.features.exposure.normalization import effective_crosstalk_matrix
+        from negpy.features.process.fade import fade_matrix
+
+        config = self.controller.state.config
+        mode = config.process.process_mode
+        unmixed = effective_crosstalk_matrix(config.process, mode) is not None
+        restored = not unmixed and fade_matrix(config.process) is not None
+        caption = tr("Scan density")
+        if self.scan_base_btn.isChecked():
+            if self._scan_base_density is None:
+                caption = tr("Scan density above thin end")
+            else:
+                caption = tr("Scan density above film base") if self._scan_base_source == "picked" else tr("Scan density above rebate base")
+        if unmixed:
+            caption = tr("{caption}, unmixed", caption=caption)
+        elif restored:
+            caption = tr("{caption}, restored", caption=caption)
+        bounds = self._scan_bounds
+        if bounds is None:
+            return None, caption
+        ends = np.stack([-np.asarray(bounds.floors, dtype=float)[:3], -np.asarray(bounds.ceils, dtype=float)[:3]], axis=-1)
+        return scan_density_axis(ends), caption
+
+    def _push_scan_domain(self, negative: bool) -> None:
+        from negpy.features.exposure.analysis import scan_density_axis
+
+        marks, caption = self._scan_marks_and_caption()
+        base = None if self._scan_base_density is None else scan_density_axis(self._scan_base_density)
+        self.parade_widget.set_scan_domain(negative, marks, caption, full_scale=self._scan_full_scale, base=base)
 
     def _update_histograms(self, metrics: Dict[str, Any]) -> None:
         """Feed the merged chart's two distributions, the zone strip and the clip stats."""
         from negpy.features.exposure.analysis import (
             output_clip_fractions,
             output_histogram,
+            paper_limits,
             zone_occupancy,
             zone_warnings,
         )
 
         self.curve_widget.set_density_histogram(metrics.get("histogram_density"))
+        # A peek renders without metrics, so the last print's waveform would describe the wrong image.
+        # Peek Negative shows the scan the last print was made from, so the parade reads that scan.
+        negative = self.controller.state.negative_peek
+        peeking = negative or self.controller.state.flat_peek
+        self.waveform_widget.set_data(None if peeking else metrics.get("waveform"), metrics.get("waveform_color"))
+        self._scan_bounds = metrics.get("final_bounds") if negative else None
+        self._scan_full_scale = metrics.get("scan_full_scale") if negative else None
+        self._scan_base_density = metrics.get("film_base_density") if negative else None
+        self._scan_base_source = metrics.get("base_source", "")
+        self._push_scan_domain(negative)
+        self._sync_parade_tools()
+        self._sync_parade_overlay()
+        # Proof Scopes: the print-side bins came through this proof, so they clip at its paper.
+        # Bins from the analysis buffer or an ndarray frame are the render's; with no bins at all
+        # the chart keeps the last ones, and the proof they came through with them.
+        if peeking:
+            self._scope_lut = None
+        elif metrics.get("histogram_raw") is not None:
+            self._scope_lut = metrics.get("scope_lut")
+        elif metrics.get("analysis_buffer") is not None or isinstance(metrics.get("base_positive"), np.ndarray):
+            self._scope_lut = None
+        limits = paper_limits(self._scope_lut)
+        self.waveform_widget.set_clip_limits(limits)
+        self.parade_widget.set_clip_limits(None if negative else limits)
+        if negative:
+            self.parade_widget.set_data(metrics.get("density_parade"))
+        else:
+            self.parade_widget.set_data(None if peeking else metrics.get("waveform_parade"))
+        self.vectorscope_widget.set_data(None if peeking else metrics.get("vectorscope"))
 
         # Peek Negative applied no curve, so the print histogram, curve and zone strip
         # would describe a print that was never made. Density is unaffected: it reads
@@ -649,7 +1164,8 @@ class RightPanel(QWidget):
             self.curve_widget.set_show_print(False)
             self.curve_widget.set_channel_density(True)
             self._clip_fracs = (None, None)
-            self.zone_strip.setVisible(False)
+            self.controls_panel.process_sidebar.set_clipping(None, None)
+            self._set_strips_available(zones=False)
             return
         self.curve_widget.set_show_print(True)
         self.curve_widget.set_channel_density(False)
@@ -666,15 +1182,17 @@ class RightPanel(QWidget):
             return
         bins = output_histogram(source)
 
-        self.curve_widget.set_output_histogram(bins)
-        self._clip_fracs = output_clip_fractions(bins) if bins is not None else (None, None)
+        self.curve_widget.set_output_histogram(bins, limits)
+        self._clip_fracs = output_clip_fractions(bins, limits) if bins is not None else (None, None)
+        # The Metering card's line, one computation.
+        self.controls_panel.process_sidebar.set_clipping(*self._clip_fracs, proofed=limits is not None)
 
         # A flat log master has no print zones, so hide them rather than mislead.
         if bins is None or self.controller.state.flat_peek:
-            self.zone_strip.setVisible(False)
+            self._set_strips_available(zones=False)
         else:
             occ = zone_occupancy(bins[3])
-            self.zone_strip.setVisible(True)
+            self._set_strips_available(zones=True)
             self.zone_strip.update_data(occ, zone_warnings(occ))
 
     def _refresh_zone_placement(self) -> None:
@@ -683,9 +1201,9 @@ class RightPanel(QWidget):
 
     def _update_analysis(self) -> None:
         metrics = self.controller.session.state.last_metrics
-        # Mid-gesture frames carry no metrics; the settle frame refreshes all of this.
-        if metrics.get("interactive"):
-            return
+        self.zone_strip.set_placement_enabled(self.controller.zone_placement_available())
+        # The film mode picks the vectorscope's scale, and it can change with the frame.
+        self._sync_scale_btn()
 
         # The only histogram refresh: a peek paint emits image_updated without
         # metrics_available, so this path must cover it.
@@ -693,9 +1211,16 @@ class RightPanel(QWidget):
         # Measured zones read through the current config, so they track every render.
         self._refresh_zone_placement()
 
-        from negpy.features.exposure.logic import auto_highlight_from_metrics, curve_params_from_metrics
+        from negpy.features.exposure.logic import (
+            auto_highlight_from_metrics,
+            auto_shadow_from_metrics,
+            curve_params_from_metrics,
+            filtration_offsets,
+        )
 
-        config = self.controller.session.state.config.exposure
+        from negpy.features.exposure.bw_filter import printed_exposure
+
+        config = printed_exposure(self.controller.session.state.config.process, self.controller.session.state.config.exposure)
         process_mode = self.controller.session.state.config.process.process_mode
 
         # While peeking the flat master, plot the flat curve so the chart matches what the canvas
@@ -708,11 +1233,13 @@ class RightPanel(QWidget):
             gain, lift = flat_curve_params()
             self.curve_widget.update_curve(flat_cfg, slope=gain, pivot=lift, flat=True)
             # A flat master has no print curve, so there is no wedge to print through it.
-            self.step_wedge.setVisible(False)
+            self._set_strips_available(wedge=False)
+            self.curve_widget.set_usable_span(None, 0)
         elif self.controller.state.negative_peek:
             # No curve ran, so there is nothing to plot or to print the wedge through;
             # the chart itself already suppressed the curve in _update_histograms.
-            self.step_wedge.setVisible(False)
+            self._set_strips_available(wedge=False)
+            self.curve_widget.set_usable_span(None, 0)
         else:
             # Mirror PhotometricProcessor, so the plotted curve matches the render under the Auto
             # Grade, Auto Density and Cast Removal toggles.
@@ -720,6 +1247,7 @@ class RightPanel(QWidget):
             # Green channel is the base curve (white reference + stats slope).
             slope, pivot = slopes[1], pivots[1]
             highlight_density = config.highlight_density + auto_highlight_from_metrics(config, process_mode, metrics)
+            shadow_density = config.shadow_density + auto_shadow_from_metrics(config, process_mode, metrics)
             self.curve_widget.update_curve(
                 config,
                 slope=slope,
@@ -728,9 +1256,22 @@ class RightPanel(QWidget):
                 pivots=pivots,
                 curvatures=curvatures,
                 highlight_density=highlight_density,
+                shadow_density=shadow_density,
                 process_mode=process_mode,
-                mask_centre=metrics.get("contrast_mask_centre"),
+                mask=(
+                    (
+                        metrics["contrast_mask_centre"],
+                        metrics.get("norm_density_range") or 0.0,
+                        filtration_offsets(
+                            (config.wb_cyan, config.wb_magenta, config.wb_yellow),
+                            metrics.get("final_bounds") or metrics.get("log_bounds"),
+                        ),
+                    )
+                    if metrics.get("contrast_mask_centre") is not None
+                    else None
+                ),
             )
+            self.controls_panel.paper_curve.set_curves(*self.curve_widget.curves())
             self._update_step_wedge(config, process_mode, slope, pivot, metrics)
 
         from negpy.features.exposure.stats import negative_statistics
@@ -745,6 +1286,9 @@ class RightPanel(QWidget):
                 scan_clip=metrics.get("scan_clip_fractions"),
                 repair=metrics.get("repair_fractions"),
                 gamut=self._gamut_fraction(metrics),
+                density_above_base=metrics.get("density_above_base"),
+                base_source=str(metrics.get("base_source") or ""),
+                clip_proofed=self._scope_lut is not None,
             )
         )
 
@@ -752,20 +1296,39 @@ class RightPanel(QWidget):
         """Share of the frame the proofed output profile cannot print, or None when
         nothing is being proofed to. The engine measures the frame's colors and knows
         nothing about profiles; the gamut mask is built here, where the ICC lives."""
+        hist_color = metrics.get("histogram_color")
+        if hist_color is None:
+            return None
         from negpy.features.exposure.analysis import gamut_fraction
         from negpy.infrastructure.display.color_mgmt import get_gamut_lut
 
         _display_cs, _monitor, proof = self.controller.display_transform_params()
-        lut = get_gamut_lut(self.controller.state.workspace_color_space, proof)
-        return gamut_fraction(metrics.get("histogram_color"), lut)
+        if proof is None:
+            return None
+        ws_cs = self.controller.state.workspace_color_space
+        cached = self._gamut_frac_cache
+        if cached is not None and cached[0] is hist_color and cached[1] == (ws_cs, proof):
+            return cached[2]
+        lut = get_gamut_lut(ws_cs, proof)
+        frac = gamut_fraction(hist_color, lut)
+        self._gamut_frac_cache = (hist_color, (ws_cs, proof), frac)
+        return frac
 
     def _update_step_wedge(self, config: Any, process_mode: Any, slope: float, pivot: float, metrics: Dict[str, Any]) -> None:
-        """21 known log exposures through the same curve the chart just plotted, so the wedge
-        and the chart can never describe different prints."""
-        from negpy.features.exposure.analysis import wedge_step_density, wedge_vals
+        """21 known log exposures through the same curve the chart just plotted, then the
+        render's own alternative process and toning, so the wedge is the print as made."""
+        from negpy.features.exposure.analysis import wedge_luma, wedge_rgb, wedge_step_density, wedge_usable_span, wedge_vals
+        from negpy.infrastructure.display.icc_lut import apply_lut_f32
         from negpy.features.exposure.logic import print_curve, print_curve_output
+        from negpy.services.rendering.engine import print_wedge
 
-        enc = print_curve_output(print_curve(config, slope, pivot, process_mode), wedge_vals())
+        curve = print_curve_output(print_curve(config, slope, pivot, process_mode), wedge_vals())
+        enc = print_wedge(self.controller.session.state.config, curve)
         display_cs, monitor_bytes, proof = self.controller.display_transform_params()
-        self.step_wedge.setVisible(True)
-        self.step_wedge.update_data(enc, wedge_step_density(metrics.get("norm_density_range")), display_cs, monitor_bytes, proof)
+        # Under Proof Scopes the marks read the proofed patches, as the clipping does.
+        lut = self._scope_lut
+        proofed = enc if not isinstance(lut, np.ndarray) else apply_lut_f32(wedge_rgb(enc)[None], lut)[0]
+        span = wedge_usable_span(wedge_luma(proofed))
+        self.step_wedge.update_data(enc, wedge_step_density(metrics.get("norm_density_range")), display_cs, monitor_bytes, proof, span=span)
+        self.curve_widget.set_usable_span(span, len(enc))
+        self._set_strips_available(wedge=True)

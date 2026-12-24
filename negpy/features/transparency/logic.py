@@ -16,7 +16,7 @@ fixed constants, never metered — metering is what makes a bracketed set conver
 
 The paper H&D curve cannot serve this role. Its print character is structural, not
 parametric — `d_max` floors the blacks whatever the toe slider says,
-`anchor_target_density` places mid-grey at a print's mid-tone, and the midtone snap
+`reference_print_density` places mid-grey at a print's mid-tone, and the midtone snap
 and paper-white reference stay live at neutral settings. Neutralizing it is not
 reachable from a paper profile, so a positive gets its own curve.
 
@@ -33,21 +33,27 @@ Controls map onto the existing Print sliders, each neutral at its current defaul
                     (see logic.separation_damping_gain)
 """
 
-from typing import Optional, Tuple
+from dataclasses import replace
+from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
 
+import negpy_core
 import numpy as np
 
-from negpy.domain.types import ImageBuffer
+from negpy.domain.types import LUMA_R, LUMA_G, LUMA_B, ImageBuffer
 from negpy.features.exposure.logic import (
     _fast_sigmoid,
     effective_grade_range,
+    cast_solve_inputs,
     grade_to_slope,
+    neutral_axis_affine,
+    normalize_refs,
     per_channel_dye_separation,
     per_channel_toe_shoulder,
-    per_channel_widths,
-    separation_damping_gain_np,
+    slope_to_grade,
 )
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, ExposureConfig
+from negpy.features.exposure.normalization import LogNegativeBounds, measure_neutral_axis_from_log
+from negpy.features.exposure.bw_filter import collapse_weights
 from negpy.features.process.models import ProcessConfig, per_channel_point_offsets
 from negpy.kernel.image.validation import ensure_image
 
@@ -55,6 +61,16 @@ from negpy.kernel.image.validation import ensure_image
 #: decoder's white level (density 0), so the mapping is anchored to the capture, not to
 #: frame content. That is what keeps a bracketed set rendering as a bracketed set.
 TRANSFER_DENSITY_RANGE = 3.0
+
+#: Luma percentiles of a Positive frame's meter grid that span Cast Removal's neutral-axis window.
+POSITIVE_AXIS_PERCENTILES = (1.0, 99.0)
+#: Narrowest Positive window, in decades: a flatter frame takes the fixed window.
+POSITIVE_AXIS_MIN_RANGE = 1e-3
+#: Decades above the window's dark end that a cell must clear to count in the retry window.
+POSITIVE_AXIS_FLOOR_MARGIN = 0.1
+# Cast Removal pivots on the anchored white only when the midtone sits at least this far under it:
+# a shorter lever arm turns a small midtone cast into a large gain on every darker tone.
+STAIN_PIVOT_MIN_ARM = 0.5
 
 #: Dye Separation's channel cap: a soft ceiling at the higher of this density and the
 #: pixel's lightest channel plus the spread below. Mirrored in transfer.wgsl.
@@ -83,11 +99,8 @@ TRANSFER_CONSTANTS = {
     # files, a published camera-agnostic figure rather than one fitted to any rig. Fixed,
     # never metered: metering would make a bracketed set converge again.
     "transfer_baseline_ev": 0.7,
-    # Softness of both knees, in density, at the reference width. Larger blends over a wider
-    # tonal span. The Toe and Shoulder Width sliders scale this about their own default, so
-    # the reference must equal ExposureConfig.toe_width / shoulder_width.
+    # Softness of both knees, in density. Larger blends over a wider tonal span.
     "transfer_knee_width": 0.45,
-    "transfer_width_ref": 2.5,
 }
 
 
@@ -107,7 +120,7 @@ def zone_geometry() -> Tuple[float, float, float]:
     c = EXPOSURE_CONSTANTS
     d_min, d_max = float(c["d_min"]), float(c["d_max"])
     span = d_max - d_min
-    anchor = float(c["anchor_target_density"])
+    anchor = float(c["reference_print_density"])
     shadow = (anchor + float(c["zone_density_shadow_offset"]) - d_min) / span
     highlight = (anchor + float(c["zone_density_highlight_offset"]) - d_min) / span
     return (
@@ -128,7 +141,7 @@ def wb_split_geometry() -> Tuple[float, float]:
     c = EXPOSURE_CONSTANTS
     d_min, d_max = float(c["d_min"]), float(c["d_max"])
     span = d_max - d_min
-    anchor = float(c["anchor_target_density"])
+    anchor = float(c["reference_print_density"])
     centre = (anchor - d_min) / span * TRANSFER_DENSITY_RANGE
     sharpness = 3.0 * span / TRANSFER_DENSITY_RANGE
     return centre, sharpness
@@ -154,50 +167,7 @@ def display_rendering(scene_linear: np.ndarray) -> np.ndarray:
     return np.clip(num / np.maximum(den, np.float32(1e-8)), 0.0, 1.0).astype(np.float32)
 
 
-def _sigmoid(x: np.ndarray) -> np.ndarray:
-    """Logistic sigmoid, overflow-safe for large |x| (mirrors logic.py::_fast_sigmoid)."""
-    return (0.5 * (1.0 + np.tanh(0.5 * np.asarray(x, dtype=np.float32)))).astype(np.float32)
-
-
 ZONE_BLACK_TAPER = 1.0
-
-
-def _black_taper(d: np.ndarray, density_range: float) -> np.ndarray:
-    """Fades a shadow lift back to nothing at the bottom of the window.
-
-    On a print, Zone Density is bounded by paper black -- a shadow burn cannot exceed
-    d_max. This curve has no paper, so without a bound a lift walks the black point up
-    with it and the frame simply stops having blacks. Smoothstep so the taper adds no kink.
-    """
-    t = np.clip((np.float32(density_range) - d) / np.float32(ZONE_BLACK_TAPER), 0.0, 1.0)
-    return (t * t * (np.float32(3.0) - np.float32(2.0) * t)).astype(np.float32)
-
-
-def _softplus(x: np.ndarray, width: float) -> np.ndarray:
-    """width * log(1 + exp(x / width)), overflow-safe: ~x for x >> width, ~0 for x << -width."""
-    t = x / width
-    return (width * (np.logaddexp(0.0, -np.abs(t)) + np.maximum(t, 0.0))).astype(np.float32)
-
-
-def transfer_widths(config: ExposureConfig) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
-    """
-    Per-channel knee softness, in density, from the Toe/Shoulder Width sliders. Scaled
-    about transfer_width_ref so each slider's default lands exactly on transfer_knee_width.
-    """
-    c = TRANSFER_CONSTANTS
-    base = float(c["transfer_knee_width"])
-    ref = float(c["transfer_width_ref"])
-    tw3, sw3 = per_channel_widths(
-        float(config.toe_width),
-        float(config.shoulder_width),
-        (config.toe_width_trim_red, config.toe_width_trim_green, config.toe_width_trim_blue),
-        (config.shoulder_width_trim_red, config.shoulder_width_trim_green, config.shoulder_width_trim_blue),
-    )
-    scale = base / ref
-    return (
-        (tw3[0] * scale, tw3[1] * scale, tw3[2] * scale),
-        (sw3[0] * scale, sw3[1] * scale, sw3[2] * scale),
-    )
 
 
 def transfer_assumed_anchor() -> float:
@@ -225,6 +195,14 @@ def transfer_highlight_hold_density() -> float:
     return (float(c["highlight_hold_density"]) - d_min) / span * TRANSFER_DENSITY_RANGE
 
 
+def transfer_shadow_hold_start() -> float:
+    """Where Shadow Hold starts lifting on this curve: the shadow reach density plus
+    shadow_hold_overshoot, carried by tonal position like transfer_shadow_reach_density."""
+    c = EXPOSURE_CONSTANTS
+    span = float(c["d_max"]) - float(c["d_min"])
+    return transfer_shadow_reach_density() + float(c["shadow_hold_overshoot"]) / span * TRANSFER_DENSITY_RANGE
+
+
 def transfer_auto_terms(
     exposure: ExposureConfig,
     manual_offset: float,
@@ -233,14 +211,10 @@ def transfer_auto_terms(
     anchor: Optional[float],
     shadow_point: Optional[float],
     highlight_point: Optional[float],
-) -> Tuple[float, float, float]:
-    """
-    (exposure_offset, contrast, highlight_density_auto) with Auto Density/Auto Grade
-    folded onto the manual values -- single source for CPU and GPU. Mirrors the paper
-    path's own anchor placement, effective_grade_range, Shadow Reach and Highlight
-    Hold, restated on this curve's plain density-linear model instead of the paper's
-    toe/shoulder one. A toggle off, or a None meter, leaves its terms at their manual values.
-    """
+) -> Tuple[float, float, float, float]:
+    """(exposure_offset, contrast, highlight_density_auto, shadow_density_auto) with the autos folded onto the
+    manual values, for CPU and GPU. The paper path's autos restated on this density-linear curve; a toggle off
+    or a None meter leaves its terms manual."""
     c = TRANSFER_CONSTANTS
     pivot = float(c["transfer_contrast_pivot"])
     R = TRANSFER_DENSITY_RANGE
@@ -283,7 +257,16 @@ def transfer_auto_terms(
             w_hi = 1.0 - _fast_sigmoid(k_zone * (d_highlight - hi_c))
             highlight_auto = min((target - d_highlight) / max(w_hi, 1e-6), float(EXPOSURE_CONSTANTS["highlight_hold_max"]))
 
-    return offset, contrast, highlight_auto
+    # Shadow Hold: a partial shadow-zone lift on the same tail as Shadow Reach. Never burns.
+    shadow_auto = 0.0
+    strength = float(EXPOSURE_CONSTANTS["shadow_hold_strength"])
+    if exposure.auto_normalize_contrast and shadow_point is not None and strength > 0.0:
+        d_shadow = pivot + (float(shadow_point) * R - offset - pivot) * contrast
+        over = d_shadow - transfer_shadow_hold_start()
+        if over > 0.0:
+            shadow_auto = -min(strength * over, float(EXPOSURE_CONSTANTS["shadow_hold_max"]))
+
+    return offset, contrast, highlight_auto, shadow_auto
 
 
 def transfer_curve_params(
@@ -311,6 +294,78 @@ def transfer_curve_params(
     return exposure_offset, contrast, toe3, sh3
 
 
+def _transfer_totals(exposure: ExposureConfig, metrics: Mapping[str, Any]) -> Tuple[float, float, float, float, float]:
+    """(manual offset, total offset, total contrast, highlight hold, shadow hold) for `exposure`."""
+    manual_offset, manual_contrast, _, _ = transfer_curve_params(exposure)
+    offset, contrast, hl_auto, sh_auto = transfer_auto_terms(
+        exposure,
+        manual_offset,
+        manual_contrast,
+        metrics.get("textural_range"),
+        metrics.get("metered_anchor"),
+        metrics.get("shadow_point"),
+        metrics.get("highlight_point"),
+    )
+    return manual_offset, offset, contrast, hl_auto, sh_auto
+
+
+def _offset_per_density() -> float:
+    return float(TRANSFER_CONSTANTS["transfer_density_stops"]) * float(np.log10(2.0))
+
+
+def transfer_shown_values(exposure: ExposureConfig, metrics: Mapping[str, Any]) -> Dict[str, float]:
+    """Transfer-curve twin of auto_sliders.print_shown_values: the manual Density, Grade
+    and Shadows/Highlights Density that print what the active, metered autos print."""
+    _, offset, contrast, hl_auto, sh_auto = _transfer_totals(exposure, metrics)
+    shown: Dict[str, float] = {}
+    if exposure.auto_exposure and metrics.get("metered_anchor") is not None:
+        shown["density"] = 1.0 - offset / _offset_per_density()
+    if exposure.auto_normalize_contrast and metrics.get("textural_range") is not None:
+        shown["grade"] = float(TRANSFER_CONSTANTS["transfer_grade_ref"]) / contrast
+    if exposure.auto_normalize_contrast and metrics.get("highlight_point") is not None:
+        shown["highlight_density"] = exposure.highlight_density + hl_auto
+    if exposure.auto_normalize_contrast and metrics.get("shadow_point") is not None:
+        shown["shadow_density"] = exposure.shadow_density + sh_auto
+    return shown
+
+
+def transfer_stored_value(exposure: ExposureConfig, metrics: Mapping[str, Any], field: str, shown: float) -> float:
+    """Inverse of transfer_shown_values for one field."""
+    if field not in transfer_shown_values(exposure, metrics):
+        return shown
+    manual_offset, offset, _, hl_auto, sh_auto = _transfer_totals(exposure, metrics)
+    if field == "density":
+        return shown + (offset - manual_offset) / _offset_per_density()
+    if field == "grade":
+        c = TRANSFER_CONSTANTS
+        k_ref = grade_to_slope(float(c["transfer_grade_ref"]), TRANSFER_DENSITY_RANGE)
+        slope = float(c["transfer_grade_ref"]) / shown * k_ref
+        return slope_to_grade(slope, effective_grade_range(True, TRANSFER_DENSITY_RANGE, metrics["textural_range"]))
+    if field == "shadow_density":
+        return shown - sh_auto
+    return shown - hl_auto
+
+
+_SLIDE_BW_NEUTRAL = {
+    **{f"{zone}_{dye}": 0.0 for zone in ("wb", "shadow", "highlight") for dye in ("cyan", "magenta", "yellow")},
+    **{f"dye_separation_trim_{ch}": 0.0 for ch in ("red", "green", "blue")},
+    "cast_removal_strength": 0.0,
+    "dye_separation": 1.0,
+    "separation_damping": 0.0,
+}
+
+
+def slide_exposure(process: ProcessConfig, exposure: ExposureConfig) -> ExposureConfig:
+    """The exposure a slide's transfer renders. A B&W slide drops the color terms, which the
+    UI hides there. Both engines read the transfer through this."""
+    return replace(exposure, **_SLIDE_BW_NEUTRAL) if process.slide_bw else exposure
+
+
+def slide_mono_weights(process: ProcessConfig, exposure: ExposureConfig) -> Optional[Tuple[float, float, float]]:
+    """The weights a B&W slide collapses to one density with, or None for a color slide."""
+    return collapse_weights(process, exposure) if process.slide_bw else None
+
+
 def apply_transfer_curve(
     img_norm: ImageBuffer,
     exposure_offset: float,
@@ -318,8 +373,6 @@ def apply_transfer_curve(
     toe: Tuple[float, float, float],
     shoulder: Tuple[float, float, float],
     cmy_offsets: Tuple[float, float, float] = (0.0, 0.0, 0.0),
-    toe_widths: Optional[Tuple[float, float, float]] = None,
-    shoulder_widths: Optional[Tuple[float, float, float]] = None,
     density_range: float = TRANSFER_DENSITY_RANGE,
     shadow_density: float = 0.0,
     highlight_density: float = 0.0,
@@ -357,103 +410,63 @@ def apply_transfer_curve(
     chroma (see logic.separation_damping_gain); inert at separation 1.0, same as on the print.
     """
     c = TRANSFER_CONSTANTS
-    base_width = float(c["transfer_knee_width"])
-    tw3 = toe_widths or (base_width, base_width, base_width)
-    sw3 = shoulder_widths or (base_width, base_width, base_width)
-    pivot = float(c["transfer_contrast_pivot"])
-    toe_knee = float(c["transfer_toe_knee"])
-    sh_knee = float(c["transfer_shoulder_knee"])
-
-    def shape(d: np.ndarray, ch: int) -> np.ndarray:
-        """One channel's capture density through every control above Dye Separation."""
-
-        # Cast Removal: the channel's neutral refs onto green's. First, so every control
-        # below shapes the corrected signal.
-        if cast_gain[ch] != 1.0 or cast_offset[ch] != 0.0:
-            d = d * np.float32(cast_gain[ch]) + np.float32(cast_offset[ch])
-
-        if exposure_offset != 0.0 or cmy_offsets[ch] != 0.0:
-            # cmy_offsets arrive in normalized space, because filtration_offsets divides by the
-            # channel's stretch range, so they scale back up by the same range.
-            d = d - np.float32(exposure_offset) + np.float32(cmy_offsets[ch] * density_range)
-
-        if contrast != 1.0:
-            d = np.float32(pivot) + (d - np.float32(pivot)) * np.float32(contrast)
-
-        # Shadows/Highlights WB: regional CMY, using the print path's own kernel
-        # (logic.py, "Regional CMY") and geometry (wb_split_geometry).
-        if shadow_cmy[ch] != 0.0 or highlight_cmy[ch] != 0.0:
-            wb_c, wb_k = wb_split_geometry()
-            w_sh = _sigmoid(np.float32(wb_k) * (d - np.float32(wb_c)))
-            w_hi = np.float32(1.0) - w_sh
-            d = d + np.float32(shadow_cmy[ch]) * w_sh + np.float32(highlight_cmy[ch]) * w_hi
-
-        # Zone Density: mid-sparing brightness offsets, using the print path's own kernel and
-        # weights (logic.py, "Zone Density (ΔD)"). Positive adds density, so it darkens: the
-        # Density convention, the opposite sign to a Lightroom Shadows slider. Runs after
-        # contrast and before the knees, as it does on the print.
-        if shadow_density != 0.0 or highlight_density != 0.0:
-            sh_c, hi_c, k = zone_geometry()
-            w_sh = _sigmoid(np.float32(k) * (d - np.float32(sh_c)))
-            w_sh = w_sh * _black_taper(d, density_range)
-            w_hi = np.float32(1.0) - _sigmoid(np.float32(k) * (d - np.float32(hi_c)))
-            d = d + np.float32(shadow_density) * w_sh + np.float32(highlight_density) * w_hi
-
-        # Shadows sit at high density and highlights at low, so the toe compresses above its knee
-        # and the shoulder below its own.
-        if toe[ch] != 0.0:
-            d = d - np.float32(toe[ch]) * _softplus(d - np.float32(toe_knee), tw3[ch])
-        if shoulder[ch] != 0.0:
-            d = d + np.float32(shoulder[ch]) * _softplus(np.float32(sh_knee) - d, sw3[ch])
-
-        return d
-
-    n = np.asarray(img_norm, dtype=np.float32)
-    capture = n * np.float32(density_range)
-    dens = np.empty_like(n)
-    for ch in range(3):
-        dens[:, :, ch] = shape(capture[:, :, ch], ch)
-
+    wb_c, wb_k = wb_split_geometry()
+    sh_c, hi_c, zone_k = zone_geometry()
     sep_k3 = per_channel_dye_separation(separation, separation_trims)
-    if sep_k3 != (1.0, 1.0, 1.0):
-        # Both softplus steps rise with their input, so d_ref never falls as a channel
-        # darkens; a reference that can fall folds a smooth gradient into bands. The cap is
-        # decided on the capture, where the window clamp always sits at the dense edge, so
-        # no edit can move a clamped channel back under it.
-        d_lo = capture.min(axis=2, keepdims=True)
-        cap = np.float32(SEPARATION_CAP_LEVEL) + _softplus(
-            d_lo + np.float32(SEPARATION_CAP_SPREAD - SEPARATION_CAP_LEVEL), SEPARATION_CAP_SOFTNESS
-        )
-        capped = cap - _softplus(cap - capture, SEPARATION_CAP_SOFTNESS)
-        capped = np.stack([shape(capped[:, :, ch], ch) for ch in range(3)], axis=2)
-        d_ref = capped.mean(axis=2, keepdims=True)
-        e = dens - d_ref
-        if damping > 0.0:
-            # Separation Damping makes each channel's k chroma-dependent per pixel, from
-            # the same chroma but each channel's own k (see separation_damping_gain_np).
-            # The chroma reads the capped channels too.
-            ce = capped - d_ref
-            chroma = np.sqrt(((ce[:, :, 0] - ce[:, :, 1]) ** 2 + (ce[:, :, 1] - ce[:, :, 2]) ** 2 + (ce[:, :, 0] - ce[:, :, 2]) ** 2) / 3.0)
-            ref_spread = float(EXPOSURE_CONSTANTS["separation_damping_ref_spread"])
-            k_eff = np.stack(
-                [separation_damping_gain_np(sep_k3[ch], damping, chroma, ref_spread) for ch in range(3)],
-                axis=2,
-            )
-            dens = d_ref + k_eff * e
-        else:
-            k3 = np.asarray(sep_k3, dtype=np.float32)
-            dens = d_ref + k3[np.newaxis, np.newaxis, :] * e
+    params = {
+        "density_range": density_range,
+        "cast_gain": tuple(cast_gain),
+        "cast_offset": tuple(cast_offset),
+        "cast_on": tuple(cast_gain[ch] != 1.0 or cast_offset[ch] != 0.0 for ch in range(3)),
+        "exposure_offset": exposure_offset,
+        # cmy_offsets arrive in normalized space, because filtration_offsets divides by the
+        # channel's stretch range, so they scale back up by the same range.
+        "cmy": tuple(cmy_offsets[ch] * density_range for ch in range(3)),
+        "exposure_on": tuple(exposure_offset != 0.0 or cmy_offsets[ch] != 0.0 for ch in range(3)),
+        "contrast": contrast,
+        "contrast_on": contrast != 1.0,
+        "pivot": float(c["transfer_contrast_pivot"]),
+        "shadow_cmy": tuple(shadow_cmy),
+        "highlight_cmy": tuple(highlight_cmy),
+        "regional_on": tuple(shadow_cmy[ch] != 0.0 or highlight_cmy[ch] != 0.0 for ch in range(3)),
+        "wb_c": wb_c,
+        "wb_k": wb_k,
+        "shadow_density": shadow_density,
+        "highlight_density": highlight_density,
+        "zone_on": shadow_density != 0.0 or highlight_density != 0.0,
+        "zone_sh": sh_c,
+        "zone_hi": hi_c,
+        "zone_k": zone_k,
+        "black_taper": ZONE_BLACK_TAPER,
+        "toe": tuple(toe),
+        "shoulder": tuple(shoulder),
+        "knee_width": float(c["transfer_knee_width"]),
+        "toe_knee": float(c["transfer_toe_knee"]),
+        "shoulder_knee": float(c["transfer_shoulder_knee"]),
+        "sep_k": sep_k3,
+        "sep_on": sep_k3 != (1.0, 1.0, 1.0),
+        "cap_level": SEPARATION_CAP_LEVEL,
+        "cap_offset": SEPARATION_CAP_SPREAD - SEPARATION_CAP_LEVEL,
+        "cap_softness": SEPARATION_CAP_SOFTNESS,
+        "damping": damping,
+        "damping_on": damping > 0.0,
+        "ref_spread": float(EXPOSURE_CONSTANTS["separation_damping_ref_spread"]),
+        "positive_source": bool(positive_source),
+        "gain": 2.0 ** float(c["transfer_baseline_ev"]),
+    }
+    return ensure_image(negpy_core.apply_transfer_curve(np.ascontiguousarray(img_norm, dtype=np.float32), params))
 
-    out = np.power(np.float32(10.0), -dens, dtype=np.float32)
 
-    # Baseline and display rendering last, so the controls above shape the scene and this
-    # only decides how the scene is shown. A finished positive sits nowhere below a sensor
-    # white level, so neither belongs: it passes through at scene scale, clipped to the
-    # same range display_rendering outputs.
-    if positive_source:
-        return ensure_image(np.clip(out, 0.0, 1.0))
-    gain = np.float32(2.0 ** float(c["transfer_baseline_ev"]))
-    return ensure_image(display_rendering(out * gain))
+def transfer_cast_affine(
+    bounds: Any, neutral_axis_refs: Any, slider_strength: float, white_target: Optional[float]
+) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
+    """Cast Removal's per-channel (gain, offset) on normalized density; one source for the CPU and the GPU.
+    With Remove Stain on, the anchored white (log `white_target` on every channel) is neutral by construction,
+    so the line runs through the midtone and that white, unless the midtone is within STAIN_PIVOT_MIN_ARM of it."""
+    strength, axis = cast_solve_inputs(bounds, neutral_axis_refs, slider_strength)
+    if axis is not None and white_target is not None and white_target - float(neutral_axis_refs[0][1]) >= STAIN_PIVOT_MIN_ARM:
+        axis = (axis[0], normalize_refs((white_target,) * 3, bounds.floors, bounds.ceils), axis[2])
+    return neutral_axis_affine(axis, strength)
 
 
 def transfer_point_offsets(process: ProcessConfig) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
@@ -461,6 +474,146 @@ def transfer_point_offsets(process: ProcessConfig) -> Tuple[Tuple[float, float, 
     roles. Single source for the CPU base and the GPU uniform pack."""
     wp3, bp3 = per_channel_point_offsets(process)
     return (-wp3[0], -wp3[1], -wp3[2]), (-bp3[0], -bp3[1], -bp3[2])
+
+
+class DensityStage(NamedTuple):
+    """Where the source-to-working matrix applies around the log-density matrix of a render."""
+
+    pre: Optional[np.ndarray]  # linear 3x3 before the log
+    unmix: Optional[np.ndarray]  # log-density matrix, (3, 3) or affine (3, 4)
+    post: Optional[np.ndarray]  # linear 3x3 after the log-density matrix
+    anchor: Optional[tuple[float, float, float]] = None  # `fade_density`'s anchor in the stage's input log
+
+
+def _whole_matrix(process: ProcessConfig, cam_xyz: Optional[list], camera_wb: Optional[list]) -> Optional[np.ndarray]:
+    from negpy.features.process.capture_color import camera_to_working_matrix
+
+    return camera_to_working_matrix(cam_xyz, _fold(process, camera_wb))
+
+
+def _fold(process: ProcessConfig, camera_wb: Optional[list]) -> Optional[list]:
+    """The as-shot white balance the matrix folds in: only for a decode without it (`should_fold_camera_wb`)."""
+    from negpy.features.process.logic import should_fold_camera_wb
+
+    return camera_wb if should_fold_camera_wb(process) else None
+
+
+def _with_log_offset(unmix: Optional[np.ndarray], offset: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    """`unmix` applied to `L + offset`: the offset folds into the affine's last column."""
+    if offset is None:
+        return unmix
+    m = np.eye(3) if unmix is None else np.asarray(unmix, dtype=np.float64)
+    linear = m[:, :3]
+    t = m[:, 3] if m.shape[1] == 4 else np.zeros(3)
+    return np.hstack([linear, (t + linear @ offset)[:, None]])
+
+
+def density_channels(process: ProcessConfig, cam_xyz: Optional[list], camera_wb: Optional[list]) -> DensityStage:
+    """The stage that puts a source in the channels the crosstalk unmix, fade and stain offset act on,
+    then converts them to working space. A camera's white-balance gains are a log offset (`unmix`) and
+    its primaries convert after. A Positive source profile's primaries convert after. A source profile
+    off Positive converts first."""
+    from negpy.features.process.capture_color import camera_matrix_parts, is_source_profile
+    from negpy.features.process.path import RenderPath, render_path
+
+    if is_source_profile(cam_xyz) and render_path(process) is not RenderPath.POSITIVE:
+        return DensityStage(_whole_matrix(process, cam_xyz, camera_wb), None, None)
+    gains, primaries = camera_matrix_parts(cam_xyz, _fold(process, camera_wb))
+    offset = None if gains is None else np.log10(np.diag(gains).astype(np.float64))
+    if primaries is not None and np.allclose(primaries, np.eye(3), rtol=0.0, atol=1e-6):
+        primaries = None
+    return DensityStage(None, _with_log_offset(None, offset), primaries)
+
+
+def density_stage(
+    process: ProcessConfig,
+    cam_xyz: Optional[list],
+    camera_wb: Optional[list],
+    unmix: Optional[np.ndarray],
+    anchor: Optional[tuple[float, float, float]] = None,
+) -> DensityStage:
+    """The stage a render applies. With a log-density matrix *unmix* on a slide path the source stays in
+    its own channels through it (`density_channels`), because the primaries mix the dye channels the
+    density corrections act on. Else the whole matrix applies before the log. *anchor* is
+    `fade_density`'s, in those channels."""
+    from negpy.features.process.path import RenderPath, render_path
+
+    if unmix is None or render_path(process) is RenderPath.PRINT:
+        return DensityStage(_whole_matrix(process, cam_xyz, camera_wb), unmix, None)
+    channels = density_channels(process, cam_xyz, camera_wb)
+    offset = None if channels.unmix is None else channels.unmix[:, 3]
+    if anchor is not None and offset is not None:
+        # The gains ride the matrix's offset, so the input log sits below the channels by them.
+        anchor = (float(anchor[0] - offset[0]), float(anchor[1] - offset[1]), float(anchor[2] - offset[2]))
+    return DensityStage(channels.pre, _with_log_offset(unmix, offset), channels.post, anchor)
+
+
+def faded_stage_grid(
+    stage: DensityStage,
+    linear: ImageBuffer,
+    roi: Optional[tuple[int, int, int, int]],
+    analysis_buffer: float,
+    log_grid: Optional[Callable[[], ImageBuffer]] = None,
+) -> ImageBuffer:
+    """The meter grid of *linear* after *stage*'s density matrix, before its primaries: the space the
+    crossover table is measured and applied in. *log_grid* gives the prefiltered grid of *linear* when
+    the caller has it, reused when there is no `pre`."""
+    from negpy.features.exposure.normalization import unmix_log_image
+
+    return unmix_log_image(_pre_log_grid(stage.pre, linear, roi, analysis_buffer, log_grid), stage.unmix, stage.anchor)
+
+
+def _pre_log_grid(
+    pre: Optional[np.ndarray],
+    linear: ImageBuffer,
+    roi: Optional[tuple[int, int, int, int]],
+    analysis_buffer: float,
+    log_grid: Optional[Callable[[], ImageBuffer]],
+) -> ImageBuffer:
+    """The prefiltered log grid of *linear* through the camera matrix *pre*; *log_grid*'s when there is none."""
+    from negpy.features.exposure.normalization import prefilter_log_grid
+    from negpy.features.process.capture_color import apply_camera_matrix
+
+    if pre is None and log_grid is not None:
+        return log_grid()
+    return prefilter_log_grid(linear if pre is None else apply_camera_matrix(linear, pre), roi, analysis_buffer)
+
+
+def density_stage_grid(
+    stage: DensityStage,
+    linear: ImageBuffer,
+    roi: Optional[tuple[int, int, int, int]],
+    analysis_buffer: float,
+    log_grid: Optional[Callable[[], ImageBuffer]] = None,
+    crossover=None,
+) -> ImageBuffer:
+    """The working-space meter grid of *linear* through *stage*, with the *crossover* offsets
+    (`fade.crossover_offsets`) after the density matrix."""
+    from negpy.features.exposure.normalization import relog_matrix_image
+    from negpy.features.process.fade import apply_crossover
+
+    faded = faded_stage_grid(stage, linear, roi, analysis_buffer, log_grid)
+    return relog_matrix_image(apply_crossover(faded, crossover), stage.post)
+
+
+def fade_white_grid(
+    process: ProcessConfig,
+    process_mode: Optional[str],
+    cam_xyz: Optional[list],
+    camera_wb: Optional[list],
+    image: ImageBuffer,
+    roi: Optional[tuple[int, int, int, int]],
+    analysis_buffer: float,
+    log_grid: Optional[Callable[[], ImageBuffer]] = None,
+) -> ImageBuffer:
+    """The grid Fade Estimate meters and the render reads its white on: *image*'s white-balanced
+    camera channels (a Positive source's own) after the crosstalk unmix, with no fade or white.
+    *log_grid* gives the prefiltered grid of *image* when the caller has it."""
+    from negpy.features.exposure.normalization import effective_crosstalk_matrix, unmix_log_image
+
+    crosstalk = effective_crosstalk_matrix(process, process_mode)
+    channels = density_channels(process, cam_xyz, camera_wb) if crosstalk is None else density_stage(process, cam_xyz, camera_wb, crosstalk)
+    return unmix_log_image(_pre_log_grid(channels.pre, image, roi, analysis_buffer, log_grid), channels.unmix)
 
 
 def transfer_bounds(density_range: float = TRANSFER_DENSITY_RANGE) -> Tuple[Tuple[float, ...], Tuple[float, ...]]:
@@ -471,3 +624,104 @@ def transfer_bounds(density_range: float = TRANSFER_DENSITY_RANGE) -> Tuple[Tupl
     converge on the same render.
     """
     return (0.0, 0.0, 0.0), (-density_range, -density_range, -density_range)
+
+
+def _grid_luma(grid: np.ndarray) -> np.ndarray:
+    """Luma-weighted mean of the per-channel log densities, one value per grid cell."""
+    luma = LUMA_R * grid[..., 0] + LUMA_G * grid[..., 1] + LUMA_B * grid[..., 2]
+    return np.ascontiguousarray(luma, dtype=np.float32).ravel()
+
+
+def _positive_window(bright: float, dark: float) -> Optional[Tuple[Tuple[float, ...], Tuple[float, ...]]]:
+    if np.isfinite(dark) and np.isfinite(bright) and bright - dark > POSITIVE_AXIS_MIN_RANGE:
+        return (float(bright),) * 3, (float(dark),) * 3
+    return None
+
+
+def transfer_axis_bounds(grid: np.ndarray, positive: bool) -> Tuple[Tuple[float, ...], Tuple[float, ...]]:
+    """
+    The (floors, ceils) Cast Removal's neutral-axis bands are placed in on the transfer path.
+    A Positive file has no sensor white to anchor to, so its window spans the percentiles of
+    its luma-weighted log density, the same on all three channels so the cast stays
+    measurable. Any other frame, or a flat one, takes `transfer_bounds()`.
+    """
+    if positive:
+        dark, bright = negpy_core.percentiles(_grid_luma(grid), list(POSITIVE_AXIS_PERCENTILES))
+        window = _positive_window(bright, dark)
+        if window is not None:
+            return window
+    return transfer_bounds()
+
+
+def measure_transfer_neutral_axis(grid: np.ndarray, positive: bool) -> Optional[tuple]:
+    """
+    Cast Removal's neutral axis on the transfer path, measured in `transfer_axis_bounds`.
+    A Positive frame that finds none is measured once more with the dark end taken over the
+    cells above `POSITIVE_AXIS_FLOOR_MARGIN` of it, so a black border or clipped black that
+    filled the shadow band falls outside the window.
+    """
+    bounds = transfer_axis_bounds(grid, positive)
+    refs = measure_neutral_axis_from_log(grid, LogNegativeBounds(*bounds), None, 0.0, exclude_subjects=False)
+    if refs is not None or not positive or bounds == transfer_bounds():
+        return refs
+    luma = _grid_luma(grid)
+    above = np.ascontiguousarray(luma[luma > bounds[1][0] + POSITIVE_AXIS_FLOOR_MARGIN])
+    if above.size == 0:
+        return None
+    window = _positive_window(bounds[0][0], negpy_core.percentiles(above, [POSITIVE_AXIS_PERCENTILES[0]])[0])
+    if window is None:
+        return None
+    return measure_neutral_axis_from_log(grid, LogNegativeBounds(*window), None, 0.0, exclude_subjects=False)
+
+
+# Slider units per mired, half of a Planckian shift's log density (red and blue move, green is
+# fixed), so the Kelvin range fits the filter sliders. The Kelvin readout is nominal.
+SLIDE_TEMP_REF_KELVIN = 5500.0
+_SLIDE_K_CYAN = 0.0031
+_SLIDE_K_YELLOW = 0.0065
+_SLIDE_TEMP_MIN_KELVIN, _SLIDE_TEMP_MAX_KELVIN = 3000.0, 12000.0
+
+
+def slide_wb_to_kelvin(cyan: float, yellow: float) -> float:
+    """Slide Temperature of a (cyan, yellow) pair: its projection onto the Planckian
+    direction, in the mired domain. Magenta is the tint axis and stays out of it."""
+    kc, ky = _SLIDE_K_CYAN, _SLIDE_K_YELLOW
+    dmu = (-kc * cyan + ky * yellow) / (kc * kc + ky * ky)
+    mu = min(max(1e6 / SLIDE_TEMP_REF_KELVIN + dmu, 1e6 / _SLIDE_TEMP_MAX_KELVIN), 1e6 / _SLIDE_TEMP_MIN_KELVIN)
+    return float(1e6 / mu)
+
+
+def slide_kelvin_to_wb(kelvin: float, cyan: float, yellow: float) -> Tuple[float, float]:
+    """Moves (cyan, yellow) along the Planckian direction to `kelvin`, keeping the
+    off-locus component. Warming lowers blue and raises red; green does not move."""
+    kc, ky = _SLIDE_K_CYAN, _SLIDE_K_YELLOW
+    kelvin = min(max(kelvin, _SLIDE_TEMP_MIN_KELVIN), _SLIDE_TEMP_MAX_KELVIN)
+    dmu_cur = (-kc * cyan + ky * yellow) / (kc * kc + ky * ky)
+    d = (1e6 / kelvin - 1e6 / SLIDE_TEMP_REF_KELVIN) - dmu_cur
+    return float(min(max(cyan - kc * d, -1.0), 1.0)), float(min(max(yellow + ky * d, -1.0), 1.0))
+
+
+def contrast_free_cmy(cmy_offsets: Tuple[float, float, float], contrast: float) -> Tuple[float, float, float]:
+    """Global filtration divided by the curve's contrast, which scales every density offset
+    made before it. The filtration then prints the same gain at every Grade."""
+    k = max(float(contrast), 1e-6)
+    return (cmy_offsets[0] / k, cmy_offsets[1] / k, cmy_offsets[2] / k)
+
+
+def transfer_total_contrast(exposure: ExposureConfig, metrics: Mapping[str, Any]) -> float:
+    """The contrast the slide curve prints with: Grade plus any metered auto term."""
+    return _transfer_totals(exposure, metrics)[2]
+
+
+def slide_pick_wb(sampled_norm_rgb: Any, channel_ranges: Tuple[float, float, float], contrast: float = 1.0) -> Tuple[float, float, float]:
+    """(cyan, magenta, yellow) that print a picked patch gray, unclipped: Cyan and Yellow along
+    the Temperature direction, Magenta as the Tint remainder. The sample is in normalized log
+    density, `channel_ranges` scale it to absolute density, and the curve's `contrast` scales it
+    the same way it scales the sample when printed."""
+    kc, ky = _SLIDE_K_CYAN, _SLIDE_K_YELLOW
+    cmy_max = float(EXPOSURE_CONSTANTS["cmy_max_density"])
+    k = max(float(contrast), 1e-6)
+    o = [-k * float(sampled_norm_rgb[ch]) * channel_ranges[ch] / cmy_max for ch in range(3)]
+    a = (o[2] - o[0]) / (kc + ky)
+    tint = o[1] - o[0] - kc * a
+    return -kc * a, tint, ky * a

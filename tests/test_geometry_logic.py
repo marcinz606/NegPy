@@ -14,6 +14,7 @@ from negpy.features.geometry.logic import (
     get_autocrop_coords,
     get_manual_crop_coords,
     get_manual_rect_coords,
+    match_orientation,
     measure_film_border,
     measure_film_edges,
     rotate_geometry_and_analysis,
@@ -23,6 +24,7 @@ from negpy.features.geometry.logic import (
 from negpy.features.geometry.processor import CropProcessor, GeometryProcessor
 from negpy.features.geometry.models import GeometryConfig
 from negpy.domain.interfaces import PipelineContext
+from negpy.kernel.image.logic import apply_geometry_orientation
 from negpy.domain.models import CROP_RATIO_CHOICES, AspectRatio, canonical_crop_ratio
 
 
@@ -405,6 +407,30 @@ def test_rotate_rect_four_turns_is_identity():
 
     rect = (0.15, 0.2, 0.6, 0.55)
     assert rotate_normalized_rect(rect, 4) == approx(rect)
+
+
+def test_match_orientation_keeps_the_rect_on_the_same_pixels():
+    """Every orientation to every other, checked on the pixels the pipeline shows."""
+    source = np.arange(40 * 60, dtype=np.float32).reshape(40, 60)
+    orientations = [(k, h, v) for k in range(4) for h in (False, True) for v in (False, True)]
+
+    def content(orientation, rect):
+        shown = apply_geometry_orientation(source, *orientation)
+        height, width = shown.shape
+        x1, y1, x2, y2 = (round(c * n) for c, n in zip(rect, (width, height, width, height)))
+        return np.sort(shown[y1:y2, x1:x2], axis=None)
+
+    rect = (0.2, 0.15, 0.8, 0.5)
+    for start in orientations:
+        geo = GeometryConfig(rotation=start[0], flip_horizontal=start[1], flip_vertical=start[2], crop_rect=rect, fine_rotation=0.5)
+        for end in orientations:
+            target = GeometryConfig(rotation=end[0], flip_horizontal=end[1], flip_vertical=end[2])
+            turned, analysis_rect = match_orientation(geo, rect, target)
+            assert (turned.rotation, turned.flip_horizontal, turned.flip_vertical) == end
+            np.testing.assert_array_equal(content(end, turned.crop_rect), content(start, rect))
+            assert analysis_rect == turned.crop_rect
+            mirrored = (start[1] != start[2]) != (end[1] != end[2])
+            assert turned.fine_rotation == (-0.5 if mirrored else 0.5)
 
 
 def test_offset_only_insets_full_image():
@@ -993,6 +1019,54 @@ def test_tier_refinement_rejects_split_occupancy_sliver():
     assert refined is not None and refined[0][3] - refined[0][2] >= 0.80 * 520
 
 
+_HIGH_KEY_FILM_ROI = (20, 460, 20, 700)
+
+
+def _high_key_film(thin_rows: bool = True) -> np.ndarray:
+    """Clear rebate around a picture on a light bed. With `thin_rows`, half of each row of the
+    picture's lower part reads as bright as the rebate, so row occupancy dips under the run threshold."""
+    rng = np.random.default_rng(4)
+    img = np.full((480, 720, 3), 1.0, dtype=np.float32)
+    img[20:460, 20:700] = 0.80
+    img[60:420, 70:650] = 0.30
+    if thin_rows:
+        img[280:420, 70:650] = np.where(rng.random((140, 580, 1)) < 0.5, 0.80, 0.30)
+    return img
+
+
+def test_tier_refinement_refuses_a_run_that_ends_inside_the_picture():
+    from negpy.features.geometry.logic import _detection_luma, _refine_film_roi_by_tiers
+
+    lum = _detection_luma(_high_key_film())
+    y1, y2, x1, x2 = _HIGH_KEY_FILM_ROI
+    assert _refine_film_roi_by_tiers(lum, _HIGH_KEY_FILM_ROI) is None
+    flipped = np.ascontiguousarray(np.flipud(lum))
+    assert _refine_film_roi_by_tiers(flipped, (480 - y2, 480 - y1, x1, x2)) is None
+
+    # Control: with clear rebate past the run, the same picture refines to its own edge.
+    refined = _refine_film_roi_by_tiers(_detection_luma(_high_key_film(thin_rows=False)), _HIGH_KEY_FILM_ROI)
+    assert refined is not None and abs(refined[0][1] - 420) <= 6
+
+
+def test_tier_refinement_keeps_a_tilted_picture():
+    from negpy.features.geometry.logic import _detection_luma, _refine_film_roi_by_tiers, apply_fine_rotation
+
+    # A tilted edge spreads across rows, so the mean of the rows past the run stays high.
+    tilted = apply_fine_rotation(_high_key_film(thin_rows=False), 2.0)
+    refined = _refine_film_roi_by_tiers(_detection_luma(tilted), _HIGH_KEY_FILM_ROI)
+    assert refined is not None and refined[0][1] - refined[0][0] <= 400
+
+
+def test_tier_refinement_keeps_a_picture_beside_a_narrow_frame_gap():
+    from negpy.features.geometry.logic import _detection_luma, _refine_film_roi_by_tiers
+
+    # The next frame starts 8 px past the picture, inside the reach of the rebate check.
+    img = _high_key_film(thin_rows=False)
+    img[60:420, 20:62] = 0.30
+    refined = _refine_film_roi_by_tiers(_detection_luma(img), _HIGH_KEY_FILM_ROI)
+    assert refined is not None and abs(refined[0][2] - 70) <= 8
+
+
 def test_autocrop_image_mode_single_bright_side_not_rebate():
     # High-key full-bleed frame with a uniform bright strip on ONE side only (a
     # sunlit window edge) plus a dark subject. The bright strip must NOT be taken
@@ -1329,7 +1403,7 @@ def test_crop_ratio_choices_has_no_reciprocal_duplicates():
 
 def test_crop_ratio_choices_covers_common_print_and_screen_sizes():
     values = {r.value for r in CROP_RATIO_CHOICES}
-    for expected in ("7:5", "16:9", "16:10", "8.5:11"):
+    for expected in ("7:5", "16:9", "16:10", "8.5:11", "1:1.4142"):
         assert expected in values
 
 
@@ -1345,6 +1419,7 @@ def test_canonical_crop_ratio_maps_portrait_forms_to_the_picker_entry():
         ("9:16", "16:9"),
         ("10:16", "16:10"),
         ("11:8.5", "8.5:11"),
+        ("1.4142:1", "1:1.4142"),
     ):
         assert canonical_crop_ratio(hidden) == canonical
         assert canonical in choice_values
@@ -1658,7 +1733,7 @@ def test_edge_walk_reads_a_wide_scanner_rebate_the_same_as_the_ring():
 
 
 def test_film_surround_must_be_near_clipping_to_read_as_bed():
-    from negpy.features.geometry.logic import _film_surround_is_plausible
+    from negpy_core import film_surround_is_plausible as _film_surround_is_plausible
 
     # A blown region on a thin negative clears the brightness bar but not the histogram
     # top, where the light bed sits. Accepting it cropped a frame to a third of itself.
@@ -1671,8 +1746,22 @@ def test_film_surround_must_be_near_clipping_to_read_as_bed():
     assert _film_surround_is_plausible(lum, (120, 300, 200, 420))
 
 
+def test_a_dark_picture_in_an_opaque_surround_reads_as_held():
+    from negpy_core import film_surround_is_plausible as _film_surround_is_plausible
+
+    # A holder mask and a slide's film base read near black on a linear scan, so a dark dune scene
+    # inside them sits less than 0.15 above them and is still held.
+    lum = np.full((400, 600), 0.004, dtype=np.float32)
+    lum[12:388, 18:582] = 0.14
+
+    assert _film_surround_is_plausible(lum, (12, 388, 18, 582))
+
+    lum[lum < 0.1] = 0.05  # a dim surround, not an opaque one
+    assert not _film_surround_is_plausible(lum, (12, 388, 18, 582))
+
+
 def test_a_film_box_must_cover_a_quarter_of_the_frame():
-    from negpy.features.geometry.logic import _film_box_covers_enough
+    from negpy_core import film_box_covers_enough as _film_box_covers_enough
 
     # A positive whose bed clips to white leaves a dark subject satisfying every other
     # check on its own geometry. Film fills most of a scan, so a box this small is not it.
@@ -1711,3 +1800,104 @@ def test_rebate_trim_is_inert_when_nothing_was_refined_away():
 
 def test_rebate_trim_keeps_the_roi_rather_than_collapsing_it():
     assert scale_roi_inset((0, 400, 0, 600), (150, 250, 12, 588), 3.0) == (150, 250, 12, 588)
+
+
+def test_an_inset_wider_than_the_crop_never_inverts_the_roi():
+    from negpy.features.geometry.logic import apply_margin_to_roi
+
+    y1, y2, x1, x2 = apply_margin_to_roi((100, 140, 200, 260), 1000, 1000, 100.0)
+    assert y2 > y1 and x2 > x1
+
+
+def test_a_small_crop_with_a_large_crop_offset_renders():
+    from dataclasses import replace
+
+    from negpy.domain.models import WorkspaceConfig
+    from negpy.services.rendering.engine import DarkroomEngine
+
+    cfg = WorkspaceConfig()
+    cfg = replace(cfg, geometry=replace(cfg.geometry, crop_rect=(0.4, 0.4, 0.5, 0.5), autocrop_offset=100))
+    img = np.random.default_rng(0).uniform(0.1, 0.9, (400, 600, 3)).astype(np.float32)
+
+    out = np.asarray(DarkroomEngine().process(img, cfg, "small-crop"))
+
+    assert out.size > 0 and np.isfinite(out).all()
+
+
+def test_off_frame_mask_vertices_keep_their_place():
+    from negpy.features.geometry.logic import map_coords_to_geometry
+
+    assert map_coords_to_geometry(-0.2, 1.3, (100, 200)) == pytest.approx((-0.2, 1.3), abs=1e-6)
+
+
+def test_film_edges_on_a_box_too_small_for_a_border_walk_are_zero():
+    # A 16-px box rounds its trim cap to zero lines; the walk must abstain, not raise.
+    from negpy.features.geometry.logic import measure_film_edges
+
+    lum = np.random.default_rng(0).random((16, 16)).astype(np.float32)
+    assert measure_film_edges(lum, (0, 16, 0, 16)) == {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
+
+
+def test_resolved_autocrop_and_meter_keys_advance_across_quarter_turns_and_flips():
+    from dataclasses import replace
+
+    from negpy.domain.models import WorkspaceConfig
+    from negpy.features.geometry.logic import (
+        autocrop_detection_key,
+        meter_detection_key,
+        mirror_normalized_rect,
+        move_meter_rect_and_key,
+        rotate_geometry_and_analysis,
+        rotate_normalized_rect,
+        toggle_flip,
+    )
+    from negpy.services.rendering.image_processor import _resolve_armed_autocrop, _resolve_meter_rect
+
+    img = np.ones((400, 600, 3), dtype=np.float32)
+    img[40:360, 60:540] = 0.08
+
+    geo0 = GeometryConfig(crop_from_auto=True, crop_rect=(0.1, 0.2, 0.85, 0.9), autocrop_ratio="3:2")
+    geo0 = replace(geo0, crop_detect_key=autocrop_detection_key(geo0))
+    for direction in (-1, 1, 2):
+        turned, _ = rotate_geometry_and_analysis(geo0, None, direction)
+        assert turned.crop_detect_key == autocrop_detection_key(turned)
+        cfg, redetected = _resolve_armed_autocrop(img, replace(WorkspaceConfig(), geometry=turned))
+        assert redetected is None and cfg.geometry == turned
+
+    for horizontal in (True, False):
+        mirrored = toggle_flip(geo0, horizontal)
+        assert mirrored.crop_detect_key == autocrop_detection_key(mirrored)
+        cfg, redetected = _resolve_armed_autocrop(img, replace(WorkspaceConfig(), geometry=mirrored))
+        assert redetected is None and cfg.geometry == mirrored
+
+    # Armed-but-unresolved or stale keys remain stale so detection still runs.
+    stale = replace(geo0, crop_detect_key="stale")
+    turned_stale, _ = rotate_geometry_and_analysis(stale, None, -1)
+    assert turned_stale.crop_detect_key == "stale"
+
+    # Resolved meter_rect + meter_key advance without re-running resolve_meter_rect or dropping local bounds.
+    uncropped = GeometryConfig(crop_from_auto=False)
+    m_key0 = meter_detection_key(uncropped, img.shape)
+    proc0 = replace(
+        WorkspaceConfig().process,
+        meter_rect=(0.1, 0.15, 0.9, 0.85),
+        meter_key=m_key0,
+        local_floors=(-2.0, -2.0, -2.0),
+        local_ceils=(-0.5, -0.5, -0.5),
+    )
+    turned_uncropped, _ = rotate_geometry_and_analysis(uncropped, None, -1)
+    m_rect1, m_key1 = move_meter_rect_and_key(
+        proc0.meter_rect, proc0.meter_key, uncropped, turned_uncropped, lambda r: rotate_normalized_rect(r, -1)
+    )
+    cfg_m = replace(WorkspaceConfig(), geometry=turned_uncropped, process=replace(proc0, meter_rect=m_rect1, meter_key=m_key1))
+    resolved_m, box = _resolve_meter_rect(img, cfg_m)
+    assert box is None and resolved_m is cfg_m
+    assert resolved_m.process.is_local_initialized
+
+    mirrored_uncropped = toggle_flip(uncropped, True)
+    m_rect_f, m_key_f = move_meter_rect_and_key(
+        proc0.meter_rect, proc0.meter_key, uncropped, mirrored_uncropped, lambda r: mirror_normalized_rect(r, True)
+    )
+    cfg_mf = replace(WorkspaceConfig(), geometry=mirrored_uncropped, process=replace(proc0, meter_rect=m_rect_f, meter_key=m_key_f))
+    resolved_mf, box_f = _resolve_meter_rect(img, cfg_mf)
+    assert box_f is None and resolved_mf is cfg_mf
