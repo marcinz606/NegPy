@@ -332,14 +332,23 @@ class ExportWorker(QObject):
             if err:
                 self.error.emit(err)
 
+        def _searching(path: str) -> None:
+            stem = os.path.splitext(os.path.basename(path))[0]
+            self.progress.emit(position, total, tr("{name}: finding dust", name=stem))
+
+        self._processor.on_dust_search = _searching
+        self._processor.dust_search_cancelled = self._cancel.is_set
+        self._processor.dust_search_skipped.clear()
+        position = 1
         border_crushed = 0
         try:
             for i, task in enumerate(tasks):
                 if self._cancel.is_set():
                     break
+                position = i + 1
                 full_name = task.file_info["name"]
                 name = os.path.splitext(full_name)[0]
-                self.progress.emit(i + 1, total, name)
+                self.progress.emit(position, total, name)
                 try:
                     # The session caches EXIF only for frames opened this session.
                     if task.source_exif is None and task.metadata_config is not None:
@@ -395,8 +404,9 @@ class ExportWorker(QObject):
 
                     if buffer is None:
                         # render_export returns (None, error) on failure. Surface it rather
-                        # than skipping the file silently.
-                        self.error.emit(status)
+                        # than skipping the file silently. A stopped dust search has none.
+                        if status or not self._cancel.is_set():
+                            self.error.emit(status)
                         continue
 
                     while pending and len(pending) >= encode_slots(buffer.nbytes, available_system_memory_bytes()):
@@ -413,6 +423,15 @@ class ExportWorker(QObject):
                         "{count} of {total} exports rendered almost black with no crop set: "
                         "the bright scan border drives automatic levels. Crop or Auto Crop, then re-export.",
                         count=border_crushed,
+                        total=len(tasks),
+                    )
+                )
+            if self._processor.dust_search_skipped:
+                self.warning.emit(
+                    tr(
+                        "{count} of {total} exports have no optical dust removal: the AI model is not on this computer. "
+                        "Click Find Dust to download it, then re-export.",
+                        count=len(self._processor.dust_search_skipped),
                         total=len(tasks),
                     )
                 )

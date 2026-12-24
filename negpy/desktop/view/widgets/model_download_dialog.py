@@ -1,13 +1,10 @@
-"""First-run CLIP model download for search by meaning: opt-in, cancellable, and
-built on update_dialog.py's DownloadWorker idiom rather than the release-specific
-code around it.
-"""
+"""The first-use download of an opt-in model: Search by Meaning and AI dust detection."""
 
 from __future__ import annotations
 
 from negpy.kernel.system.i18n import tr
 
-from typing import Optional
+from typing import Callable, Optional
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
@@ -17,7 +14,8 @@ from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.desktop.view.widgets.update_dialog import _own
 from negpy.kernel.system.logging import get_logger
-from negpy.services.assets.semantic_model import MODEL_DOWNLOAD_SIZE, ClipDownloadError, download_clip_model
+from negpy.services.assets import dust_model, semantic_model
+from negpy.services.assets.model_download import ModelDownloadError
 
 logger = get_logger(__name__)
 
@@ -26,15 +24,16 @@ def _mb(value: int) -> str:
     return f"{value / 1_048_576:.0f} MB"
 
 
-class ClipDownloadWorker(QThread):
-    """Streams the CLIP model files, reporting bytes as they land."""
+class ModelDownloadWorker(QThread):
+    """Runs *download*, reporting bytes as they land."""
 
     progress = pyqtSignal(int, int)
     ready = pyqtSignal()
     failed = pyqtSignal(str)
 
-    def __init__(self) -> None:
+    def __init__(self, download: Callable[..., None]) -> None:
         super().__init__()
+        self._download = download
         self._cancelled = False
 
     def cancel(self) -> None:
@@ -42,28 +41,29 @@ class ClipDownloadWorker(QThread):
 
     def run(self) -> None:
         try:
-            download_clip_model(
+            self._download(
                 on_progress=lambda done, total: self.progress.emit(done, total),
                 is_cancelled=lambda: self._cancelled,
             )
-        except ClipDownloadError as exc:
+        except ModelDownloadError as exc:
             self.failed.emit(str(exc))
         except Exception as exc:
-            logger.exception("CLIP model download failed")
+            logger.exception("Model download failed")
             self.failed.emit(tr("Download failed: {exc}", exc=exc))
         else:
             self.ready.emit()
 
 
-class ClipDownloadDialog(QDialog):
+class ModelDownloadDialog(QDialog):
     """accept() once the model is on disk; reject() on Cancel or a closed window --
-    the caller only turns the preference on after accept()."""
+    the caller only turns its feature on after accept()."""
 
-    def __init__(self, parent: Optional[QWidget] = None, *, repo=None) -> None:
+    def __init__(self, title: str, text: str, download: Callable[..., None], parent: Optional[QWidget] = None, *, repo=None) -> None:
         super().__init__(parent)
-        self._worker: Optional[ClipDownloadWorker] = None
+        self._download = download
+        self._worker: Optional[ModelDownloadWorker] = None
 
-        self.setWindowTitle(tr("Search by Meaning"))
+        self.setWindowTitle(title)
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.WindowCloseButtonHint)
         self.setModal(True)
         self.resize(420, 180)
@@ -76,12 +76,7 @@ class ClipDownloadDialog(QDialog):
         heading.setStyleSheet(f"color: {THEME.text_primary}; font-size: {THEME.font_size_title}px; font-weight: bold;")
         root.addWidget(heading)
 
-        self.subtitle = QLabel(
-            tr(
-                "A one-time download ({MODEL_DOWNLOAD_SIZE}) lets the Film Strip search by plain-language description.",
-                MODEL_DOWNLOAD_SIZE=MODEL_DOWNLOAD_SIZE,
-            )
-        )
+        self.subtitle = QLabel(text)
         self.subtitle.setWordWrap(True)
         self.subtitle.setStyleSheet(f"color: {THEME.text_secondary}; font-size: {THEME.font_size_base}px;")
         root.addWidget(self.subtitle)
@@ -104,23 +99,23 @@ class ClipDownloadDialog(QDialog):
         actions = QHBoxLayout()
         actions.addStretch()
         self.cancel_button = QPushButton(tr("Cancel"))
-        self.cancel_button.setToolTip(wrap_tooltip(tr("Stop the download and keep search by meaning off.")))
+        self.cancel_button.setToolTip(wrap_tooltip(tr("Stop the download and leave this feature off.")))
         self.cancel_button.clicked.connect(self.reject)
         actions.addWidget(self.cancel_button)
         self.download_button = QPushButton(tr("Download"))
-        self.download_button.setToolTip(wrap_tooltip(tr("Fetch the model once; it is cached for every later search")))
+        self.download_button.setToolTip(wrap_tooltip(tr("Fetch the model once; it stays on this computer.")))
         self.download_button.clicked.connect(self._on_download)
         actions.addWidget(self.download_button)
         pin_dialog_default(self.download_button, self.cancel_button)
         root.addLayout(actions)
-        remember_dialog_geometry(self, repo, "clip_download")
+        remember_dialog_geometry(self, repo, "model_download")
 
     def _on_download(self) -> None:
         self.download_button.setEnabled(False)
         self.bar.setVisible(True)
         self._set_status(tr("Downloading…"))
 
-        self._worker = ClipDownloadWorker()
+        self._worker = ModelDownloadWorker(self._download)
         self._worker.progress.connect(self._on_progress)
         self._worker.ready.connect(self._on_ready)
         self._worker.failed.connect(self._on_failed)
@@ -153,3 +148,20 @@ class ClipDownloadDialog(QDialog):
         if self._worker is not None and self._worker.isRunning():
             self._worker.cancel()
         super().reject()
+
+
+def clip_download_dialog(parent: Optional[QWidget], repo) -> ModelDownloadDialog:
+    text = tr(
+        "A one-time download ({MODEL_DOWNLOAD_SIZE}) lets the Film Strip search by plain-language description.",
+        MODEL_DOWNLOAD_SIZE=semantic_model.MODEL_DOWNLOAD_SIZE,
+    )
+    return ModelDownloadDialog(tr("Search by Meaning"), text, semantic_model.download_clip_model, parent, repo=repo)
+
+
+def dust_download_dialog(parent: Optional[QWidget], repo) -> ModelDownloadDialog:
+    text = tr(
+        "A one-time download ({MODEL_DOWNLOAD_SIZE}) from Hugging Face finds dust with an AI model. "
+        "It runs on this computer, and no picture is sent.",
+        MODEL_DOWNLOAD_SIZE=dust_model.MODEL_DOWNLOAD_SIZE,
+    )
+    return ModelDownloadDialog(tr("AI Dust Detection"), text, dust_model.download_model, parent, repo=repo)

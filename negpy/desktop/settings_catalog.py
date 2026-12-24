@@ -31,6 +31,7 @@ from negpy.features.process.models import (
     invalidate_local_bounds,
     with_film_fields,
 )
+from negpy.features.retouch.models import DUST_AI
 from negpy.services.assets.flatfield import FlatFieldProfiles
 from negpy.services.assets.presets import preset_fields
 from negpy.services.assets.rolls import DECODE_WHITE_FIELDS, card_fields
@@ -127,6 +128,10 @@ def _fmt_flatfield(values: tuple) -> str:
         return _fmt_scalar(False)
     profile = FlatFieldProfiles.get(profile_id) if profile_id else None
     return profile.name if profile else _fmt_scalar(True)
+
+
+def _fmt_dust_detector(values: tuple) -> str:
+    return tr("AI") if values[0] == DUST_AI else tr("Standard")
 
 
 def _fmt_white_balance(values: tuple) -> str:
@@ -317,6 +322,8 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
     )),
     (mark("Retouch"), (
         _row(mark("Optical Removal"), "retouch", "dust_remove", sticky=True),
+        _row(mark("Dust Detector"), "retouch", "dust_detector", sticky=True, fmt=_fmt_dust_detector),
+        _row(mark("AI Threshold"), "retouch", "dust_ai_threshold"),
         _row(mark("Optical Spot Threshold"), "retouch", "dust_threshold"),
         _row(mark("Optical Hair Threshold"), "retouch", "dust_hair_threshold"),
         _row(mark("Optical Size"), "retouch", "dust_size"),

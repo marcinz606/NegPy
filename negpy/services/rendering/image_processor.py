@@ -48,6 +48,7 @@ from negpy.features.geometry.logic import autocrop_detection_key, meter_detectio
 from negpy.features.geometry.models import crops_frame, squares_on_arm
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.retouch.logic import (
+    ai_dust_score,
     apply_hair_inpaint,
     apply_ir_attenuation,
     apply_score_repair,
@@ -71,7 +72,9 @@ from negpy.features.retouch.logic import (
     repair_components,
     repair_coverage,
     route_wide_defects,
+    uses_ai_dust,
 )
+from negpy.features.retouch.models import RetouchConfig
 from negpy.features.retouch.clone import apply_clone_strokes, clone_token
 from negpy.features.retouch.heal import apply_heal_strokes
 from negpy.features.rgbscan.logic import merge_rgb_triplet, rgbscan_token
@@ -81,6 +84,7 @@ from negpy.features.hdr.logic import merge_bracket
 from negpy.features.hdr.models import hdr_active, hdr_token
 from negpy.features.stitch.models import stitch_has_triplets, stitch_token
 from negpy.domain.interfaces import PipelineContext
+from negpy.services.assets import dust_model
 from negpy.services.rendering.base_read import NOT_READ, base_log_for, cached_base_log
 from negpy.services.rendering.engine import DarkroomEngine
 from negpy.services.rendering.gpu_engine import GPUEngine
@@ -326,6 +330,11 @@ def _detection_downsample(buf: np.ndarray) -> np.ndarray:
     return downsample_ir(buf, ir_detect_target(max(buf.shape[:2]), APP_CONFIG.preview_render_size))
 
 
+def dust_planes(buf: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """The area-averaged and the min-pooled plane an AI dust search reads."""
+    return _downsample_to_long_edge(buf, dust_model.DETECT_EDGE), downsample_ir(buf, dust_model.DETECT_EDGE)
+
+
 def _without_ir(score: Optional[np.ndarray], hairs: List[np.ndarray], ir_mask: np.ndarray) -> Tuple[Optional[np.ndarray], List[np.ndarray]]:
     """Optical detections with the IR-corrected pixels released to clean."""
     out_score = None
@@ -393,7 +402,9 @@ def read_source_base(img: ImageBuffer, settings: WorkspaceConfig, source_hash: s
     return found if found is not NOT_READ else base_log_for(key, precorrect_source(img, settings, (), source_orientation))
 
 
-def _bake_keys(source_hash: str, settings: WorkspaceConfig, demosaic: str, has_ir: bool) -> Tuple[str, str, str]:
+def _bake_keys(
+    source_hash: str, settings: WorkspaceConfig, demosaic: str, has_ir: bool, has_dust_map: bool = False
+) -> Tuple[str, str, str]:
     """(auto, repair, base) source keys, each holding only what runs ahead of its bakes, so a heal or
     clone stroke re-runs only its own pass. A preview and an export at one demosaic share them."""
     pre = (
@@ -410,7 +421,8 @@ def _bake_keys(source_hash: str, settings: WorkspaceConfig, demosaic: str, has_i
         + demosaic_token(demosaic)
         + ir_bake_token(settings.retouch, has_ir)
     )
-    luma = luma_bake_token(settings.retouch)
+    # A search that ends makes the same settings repair more than they did.
+    luma = luma_bake_token(settings.retouch) + ("|searched" if has_dust_map else "")
     repair = pre + manual_bake_token(settings.retouch) + luma
     return pre + luma, repair, repair + clone_token(settings.retouch)
 
@@ -544,6 +556,14 @@ class ImageProcessor:
         # RenderWorker. The caller runs on the render thread, so keep it to a signal emit.
         self.on_slow_step: Optional[Callable[[str], None]] = None
 
+        # Set by ExportWorker only: a frame with no stored AI result is then searched, after a call
+        # with its path. The search polls dust_search_cancelled between tiles. The skipped set holds
+        # the (path, half) of each frame passed over because the model is not downloaded.
+        self.on_dust_search: Optional[Callable[[str], None]] = None
+        self.dust_search_cancelled: Optional[Callable[[], bool]] = None
+        self.dust_search_skipped: set[Tuple[str, int]] = set()
+        self._ai_marks = 0
+
         if use_gpu and APP_CONFIG.use_gpu:
             gpu = GPUDevice.get()
             if gpu.is_available:
@@ -643,13 +663,17 @@ class ImageProcessor:
         img: np.ndarray,
         source_key: str,
         detect_buffer: Optional[np.ndarray] = None,
+        dust_map: Optional[dust_model.DustMap] = None,
     ) -> Tuple[Optional[np.ndarray], List[np.ndarray]]:
         """Source-space luma dust detection → ``(detection-scale score, hair masks)``.
         ``detect_buffer`` is a min-pooled plane prepared at load for a preview buffer that
-        arrives area-averaged; a full-resolution buffer min-pools itself."""
+        arrives area-averaged; a full-resolution buffer min-pools itself. The AI detector reads
+        ``dust_map``, its stored search, and finds nothing without one."""
         ret = settings.retouch
         if self._is_flat(settings) or not ret.dust_remove:
             return None, []
+        if uses_ai_dust(ret):
+            return self._detect_ai_dust(ret, img.shape[:2], source_key, dust_map)
 
         small = detect_buffer if detect_buffer is not None else _detection_downsample(img)
         key = (
@@ -677,6 +701,52 @@ class ImageProcessor:
         self._retouch_detect_key = key
         self._retouch_detect_value = value
         return value
+
+    def _detect_ai_dust(
+        self, ret: RetouchConfig, shape: Tuple[int, int], source_key: str, dust_map: Optional[dust_model.DustMap]
+    ) -> Tuple[Optional[np.ndarray], List[np.ndarray]]:
+        if dust_map is None:
+            return None, []
+        target = ir_detect_target(max(shape), APP_CONFIG.preview_render_size)
+        plane = tuple(max(1, int(round(side * target / max(shape)))) for side in shape)
+        key = (source_key, round(float(ret.dust_ai_threshold), 6), exclusion_token(ret), plane)
+        if key == self._retouch_detect_key and self._retouch_detect_value is not None:
+            return self._retouch_detect_value
+        score, hairs, self._ai_marks = ai_dust_score(dust_map, ret.dust_ai_threshold, plane)
+        score, hairs = drop_exclusions(score, hairs, ret.dust_exclusion_strokes)
+        value = (score, [hairs] if hairs is not None else [])
+        self._retouch_detect_key = key
+        self._retouch_detect_value = value
+        return value
+
+    def _stored_dust_map(self, source_hash: str, slices: tuple, settings: WorkspaceConfig) -> Optional[dust_model.DustMap]:
+        if self._is_flat(settings) or not uses_ai_dust(settings.retouch):
+            return None
+        return dust_model.load_map(dust_model.dust_map_key(source_hash, slices, settings))
+
+    def _export_dust_map(
+        self, f32_buffer: np.ndarray, file_path: str, params: WorkspaceConfig, source_hash: str, slices: tuple
+    ) -> Optional[dust_model.DustMap]:
+        """The stored AI search of a frame. The export worker makes a missing one now."""
+        found = self._stored_dust_map(source_hash, slices, params)
+        if found is not None or self.on_dust_search is None or self._is_flat(params) or not uses_ai_dust(params.retouch):
+            return found
+        if not dust_model.model_ready():
+            self.dust_search_skipped.add((file_path, slices[0][0] if slices else 0))
+            return None
+        self.on_dust_search(file_path)
+        found = dust_model.find_dust(*dust_planes(f32_buffer), is_mono(params.process), is_cancelled=self.dust_search_cancelled)
+        dust_model.store_map(dust_model.dust_map_key(source_hash, slices, params), found)
+        return found
+
+    def load_dust_planes(self, file_path: str, params: WorkspaceConfig, slices: tuple) -> Tuple[np.ndarray, np.ndarray]:
+        """The two planes ``dust_model.find_dust`` reads, from the source an export of the frame decodes."""
+        params = dc_replace(params, retouch=dc_replace(params.retouch, ir_dust_remove=False))
+        try:
+            return dust_planes(self._load_frame_f32(file_path, params, *(slices[0] if slices else ()))[0])
+        finally:
+            self._source_cache_key = None
+            self._source_cache_value = None
 
     def _luma_bake(self, img: np.ndarray, score: Optional[np.ndarray], cache_key: str, label: str = _DUST_STEP) -> np.ndarray:
         """Detected specks repaired into the linear source, ahead of the meters (mirrors
@@ -842,7 +912,10 @@ class ImageProcessor:
         # Fold the buffer resolution into source_hash: toggling HQ re-decodes the same file
         # at full resolution with unchanged settings, so without this the engine cache
         # reports "nothing changed" and returns the stale low-res render.
-        auto_hash, repair_hash, base_hash = _bake_keys(source_hash, settings, settings.process.demosaic_preview, ir_buffer is not None)
+        dust_map = self._stored_dust_map(source_hash, gain_slices, settings)
+        auto_hash, repair_hash, base_hash = _bake_keys(
+            source_hash, settings, settings.process.demosaic_preview, ir_buffer is not None, dust_map is not None
+        )
 
         # Bake the IR correction before detection so meters/stats see the corrected buffer.
         # Gated: the bake caches are single-slot and the export prefetch bakes on a helper thread.
@@ -859,7 +932,7 @@ class ImageProcessor:
                 img, ir_corrected_mask, ir_degenerate, ir_routed = self._ir_bake(img, ir_buffer, settings, auto_hash)
                 timing.lap("IR repair")
 
-                detected_dust, hair_masks = self._detect_luma(settings, img, auto_hash, detect_buffer)
+                detected_dust, hair_masks = self._detect_luma(settings, img, auto_hash, detect_buffer, dust_map)
                 if ir_corrected_mask is not None and (detected_dust is not None or hair_masks):
                     # What IR already repaired is not repaired again from the visible.
                     detected_dust, hair_masks = _without_ir(detected_dust, hair_masks, ir_corrected_mask)
@@ -916,6 +989,7 @@ class ImageProcessor:
         dust_mask = detected_dust < 1.0 if detected_dust is not None else None
         context.metrics["detected_dust_mask"] = dust_mask
         context.metrics["hair_inpaint_masks"] = hair_masks
+        context.metrics["ai_dust_marks"] = self._ai_marks if dust_map is not None else None
         context.metrics["ir_corrected_mask"] = ir_corrected_mask
         # The B&W/Kodachrome guard.
         if want_ir:
@@ -1383,6 +1457,27 @@ class ImageProcessor:
                 file_path, params, source_hash, half, split_x, crop_rect, gutter_thickness, split_axis
             )
 
+    def _load_frame_f32(
+        self,
+        file_path: str,
+        params: WorkspaceConfig,
+        half: int = 0,
+        split_x: float = 0.5,
+        crop_rect: Optional[tuple[float, float, float, float]] = None,
+        gutter_thickness: float = 0.0,
+        split_axis: str = "x",
+    ) -> Tuple[np.ndarray, Optional[np.ndarray], str]:
+        """`_load_source_f32` cut down to one frame, unmixed."""
+        f32_buffer, ir_full, source_cs = self._load_source_f32(file_path, params, unmix=not half)
+        timing.lap("decode/flat-field/unmix")
+        f32_buffer, ir_full = self._slice_half_source(
+            f32_buffer, ir_full, half, split_x, crop_rect=crop_rect, gutter_thickness=gutter_thickness, split_axis=split_axis
+        )
+        if half:
+            f32_buffer = _unmix_source(f32_buffer, params)
+        timing.lap("half slice")
+        return f32_buffer, ir_full, source_cs
+
     def _prepare_export_source_locked(
         self,
         file_path: str,
@@ -1394,19 +1489,19 @@ class ImageProcessor:
         gutter_thickness: float,
         split_axis: str = "x",
     ) -> Tuple[np.ndarray, str, str]:
-        f32_buffer, ir_full, source_cs = self._load_source_f32(file_path, params, unmix=not half)
-        timing.lap("decode/flat-field/unmix")
-        f32_buffer, ir_full = self._slice_half_source(
-            f32_buffer, ir_full, half, split_x, crop_rect=crop_rect, gutter_thickness=gutter_thickness, split_axis=split_axis
+        f32_buffer, ir_full, source_cs = self._load_frame_f32(file_path, params, half, split_x, crop_rect, gutter_thickness, split_axis)
+        slices = ((half, split_x, crop_rect, gutter_thickness, split_axis),) if half else ()
+        dust_map = self._export_dust_map(f32_buffer, file_path, params, source_hash, slices)
+        auto_key, repair_key, detect_key = _bake_keys(
+            source_hash, params, params.process.demosaic_export, ir_full is not None, dust_map is not None
         )
-        if half:
-            f32_buffer = _unmix_source(f32_buffer, params)
-        timing.lap("half slice")
-        auto_key, repair_key, detect_key = _bake_keys(source_hash, params, params.process.demosaic_export, ir_full is not None)
-        f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
+        f32_buffer, ir_mask, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
         timing.lap("IR repair")
         orig_ret = params.retouch
-        detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key)
+        detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key, dust_map=dust_map)
+        if ir_mask is not None and dust_map is not None:
+            # The AI search read the source ahead of the IR repair.
+            detected, hair_masks = _without_ir(detected, hair_masks, ir_mask)
         timing.lap("dust detect")
         dust_label = _dust_step_label(orig_ret)
         f32_buffer = self._luma_bake(f32_buffer, detected, auto_key + hair_bake_token(orig_ret), dust_label)
@@ -1450,6 +1545,8 @@ class ImageProcessor:
                     )
                 self._prepare_slot = (key, value)
             logger.info("export-timing prefetch %s | %s", timing.summary(times), os.path.basename(file_path))
+        except dust_model.DustSearchCancelled:
+            pass
         except Exception:
             logger.exception(f"Export source prefetch failed for {file_path}")
 
@@ -1724,6 +1821,8 @@ class ImageProcessor:
                     split_axis=split_axis,
                 )
             return buffer, color_space
+        except dust_model.DustSearchCancelled:
+            return None, ""
         except Exception as e:
             logger.error(f"Export render failed: {e}")
             return None, str(e)
@@ -2014,10 +2113,16 @@ class ImageProcessor:
             h_raw, w_raw = f32_buffer.shape[:2]
             scale_factor = max(1.0, max(h_raw, w_raw) / float(target_long_px))
 
-            auto_key, repair_key, _ = _bake_keys(source_hash, params, params.process.demosaic_export, ir_full is not None)
-            f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
+            slices = ((half, split_x, crop_rect, gutter_thickness, split_axis),) if half else ()
+            dust_map = self._stored_dust_map(source_hash, slices, params)
+            auto_key, repair_key, _ = _bake_keys(
+                source_hash, params, params.process.demosaic_export, ir_full is not None, dust_map is not None
+            )
+            f32_buffer, ir_mask, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
             orig_ret = params.retouch
-            detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key)
+            detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key, dust_map=dust_map)
+            if ir_mask is not None and dust_map is not None:
+                detected, hair_masks = _without_ir(detected, hair_masks, ir_mask)
             f32_buffer = self._luma_bake(f32_buffer, detected, auto_key + hair_bake_token(orig_ret))
             auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
             if auto_hairs:

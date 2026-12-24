@@ -22,7 +22,7 @@ from negpy.desktop.view.styles.templates import field_label, hint_label, labeled
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
-from negpy.desktop.view.widgets.semantic_download_dialog import ClipDownloadDialog
+from negpy.desktop.view.widgets.model_download_dialog import clip_download_dialog
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.types import AppConfig
 from negpy.infrastructure.gpu.device import GPUDevice
@@ -555,7 +555,7 @@ class PreferencesDialog(QDialog):
 
     def _on_semantic_search_changed(self, checked: bool) -> None:
         if checked and not semantic_model.clip_model_ready():
-            if ClipDownloadDialog(self, repo=self.repo).exec() != QDialog.DialogCode.Accepted:
+            if clip_download_dialog(self, self.repo).exec() != QDialog.DialogCode.Accepted:
                 self.semantic_box.setChecked(False)  # cancelled or failed -- stays off
                 return
         if checked != self.session.state.semantic_search_enabled:

@@ -546,3 +546,39 @@ def test_a_resized_export_runs_the_lab_sharpening_once_after_the_resize(tmp_path
     assert max(out.shape[:2]) == 300
     np.testing.assert_array_equal(out, expected)
     assert not np.array_equal(out, plain)
+
+
+def test_a_dust_search_shows_in_the_progress_and_missing_models_give_one_warning(tmp_path) -> None:
+    worker, proc = _worker()
+    proc.dust_search_skipped = set()
+    progress: list[tuple] = []
+    warnings: list[str] = []
+    worker.progress.connect(lambda *args: progress.append(args))
+    worker.warning.connect(warnings.append)
+
+    def _render(path, *_a, **_k):
+        proc.on_dust_search(path)
+        proc.dust_search_skipped.add((path, 0))
+        return np.zeros((4, 4, 3), np.float32), "sRGB"
+
+    proc.render_export.side_effect = _render
+    worker.run_batch([_task(tmp_path, "a.cr2"), _task(tmp_path, "b.cr2")])
+
+    assert (2, 2, "b: finding dust") in progress
+    assert len([w for w in warnings if "2 of 2 exports have no optical dust removal" in w]) == 1
+
+
+def test_a_stopped_dust_search_is_no_error(tmp_path) -> None:
+    worker, proc = _worker()
+    errors: list[str] = []
+    worker.error.connect(errors.append)
+
+    def _render(*_a, **_k):
+        worker.cancel()
+        assert proc.dust_search_cancelled()
+        return None, ""
+
+    proc.render_export.side_effect = _render
+    worker.run_batch([_task(tmp_path, "a.cr2")])
+
+    assert errors == []

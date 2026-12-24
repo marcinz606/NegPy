@@ -241,6 +241,10 @@ def test_a_retouch_setting_counts_only_while_it_steers_a_repair(qapp):
     controller, panel = _panel()
     assert _retouch_count(controller, panel, dust_threshold=0.8) == 0
     assert _retouch_count(controller, panel, dust_remove=True, dust_threshold=0.8) == 2
+    # Each detector counts its own settings, and the choice of AI counts itself.
+    assert _retouch_count(controller, panel, dust_remove=True, dust_ai_threshold=0.8) == 1
+    assert _retouch_count(controller, panel, dust_remove=True, dust_detector="ai", dust_threshold=0.8) == 2
+    assert _retouch_count(controller, panel, dust_remove=True, dust_detector="ai", dust_ai_threshold=0.8) == 3
     # IR Removal carried onto a scan with no IR channel does nothing.
     assert _retouch_count(controller, panel, ir_dust_remove=True, ir_threshold=0.8) == 0
     assert _retouch_count(controller, panel, ir_dust_remove=True, ir_threshold=0.8, has_ir=True) == 2

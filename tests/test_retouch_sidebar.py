@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QDialog
 
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.retouch import RetouchSidebar
@@ -202,3 +203,110 @@ def test_clone_sliders_follow_a_drag(qapp):
         QTest.mouseMove(track, QPoint(track.width() - 2, y))
         QTest.mouseRelease(track, Qt.MouseButton.LeftButton, pos=QPoint(track.width() - 2, y))
         assert slider.value() == 100.0, slider.label.text()
+
+
+def _ai_sidebar(monkeypatch, *, ready=True, percent=None, searched=False, marks=None):
+    monkeypatch.setattr("negpy.desktop.view.sidebar.retouch.dust_model.model_ready", lambda: ready)
+    controller, sb = _sidebar()
+    controller.dust_search_percent.return_value = percent
+    controller.dust_searched.return_value = searched
+    controller.state.last_metrics["ai_dust_marks"] = marks
+    config = controller.state.config
+    controller.state.config = replace(config, retouch=RetouchConfig(dust_remove=True, dust_detector="ai"))
+    sb.sync_ui()
+    return controller, sb
+
+
+def test_each_detector_shows_its_own_controls(qapp, monkeypatch):
+    controller, sb = _ai_sidebar(monkeypatch)
+    standard = (sb.threshold_slider, sb.hair_threshold_slider, sb.auto_size_slider)
+    ai = (sb.find_dust_btn, sb.ai_threshold_slider, sb.ai_hint)
+    assert all(w.isHidden() for w in standard) and not any(w.isHidden() for w in ai)
+
+    controller.state.config = replace(controller.state.config, retouch=RetouchConfig(dust_remove=True))
+    sb.sync_ui()
+    assert not any(w.isHidden() for w in standard) and all(w.isHidden() for w in ai)
+
+
+def test_the_ai_hint_and_button_follow_the_search(qapp, monkeypatch):
+    for state, hint, button, enabled in (
+        ({"ready": False}, "not on this computer", "Find Dust", True),
+        ({}, "Click Find Dust", "Find Dust", True),
+        ({"percent": 40}, "40%", "Cancel", True),
+        ({"searched": True, "marks": 12}, "12", "Find Dust", False),
+        ({"searched": True, "marks": 0}, "No dust found", "Find Dust", False),
+    ):
+        _, sb = _ai_sidebar(monkeypatch, **state)
+        assert hint in sb.ai_hint.text()
+        assert button in sb.find_dust_btn.text()
+        assert sb.find_dust_btn.isEnabled() is enabled, state
+
+
+def _download(monkeypatch, result):
+    dialog = MagicMock()
+    dialog.return_value.exec.return_value = result
+    monkeypatch.setattr("negpy.desktop.view.sidebar.retouch.dust_download_dialog", dialog)
+    return dialog
+
+
+def test_ai_without_the_model_asks_for_the_download_and_cancel_keeps_standard(qapp, monkeypatch):
+    monkeypatch.setattr("negpy.desktop.view.sidebar.retouch.dust_model.model_ready", lambda: False)
+    controller, sb = _sidebar()
+    dialog = _download(monkeypatch, QDialog.DialogCode.Rejected)
+
+    sb.detector_btn.setCurrentIndex(1)
+
+    dialog.return_value.exec.assert_called_once_with()
+    assert sb.detector_btn.currentData() == "standard"
+    controller.apply_config.assert_not_called()
+
+
+def test_ai_is_chosen_once_the_model_is_downloaded(qapp, monkeypatch):
+    monkeypatch.setattr("negpy.desktop.view.sidebar.retouch.dust_model.model_ready", lambda: False)
+    controller, sb = _sidebar()
+    _download(monkeypatch, QDialog.DialogCode.Accepted)
+
+    sb.detector_btn.setCurrentIndex(1)
+
+    assert controller.apply_config.call_args.args[0].retouch.dust_detector == "ai"
+    assert controller.apply_config.call_args.kwargs["persist"] is True
+    controller.find_dust.assert_not_called()
+
+
+def test_opening_a_frame_never_opens_the_download(qapp, monkeypatch):
+    dialog = _download(monkeypatch, QDialog.DialogCode.Rejected)
+
+    _ai_sidebar(monkeypatch, ready=False)
+
+    dialog.assert_not_called()
+
+
+def test_find_dust_starts_and_cancels_the_search(qapp, monkeypatch):
+    controller, sb = _ai_sidebar(monkeypatch)
+    sb.find_dust_btn.click()
+    controller.find_dust.assert_called_once_with()
+
+    controller, sb = _ai_sidebar(monkeypatch, percent=10)
+    sb.find_dust_btn.click()
+    controller.cancel_find_dust.assert_called_once_with()
+    controller.find_dust.assert_not_called()
+
+
+def test_the_shortcut_turns_on_ai_removal_and_starts(qapp, monkeypatch):
+    monkeypatch.setattr("negpy.desktop.view.sidebar.retouch.dust_model.model_ready", lambda: True)
+    controller, sb = _sidebar()
+    controller.dust_search_percent.return_value = None
+    controller.dust_searched.return_value = False
+    controller.apply_config.side_effect = lambda config, **_k: setattr(controller.state, "config", config)
+
+    sb.start_find_dust()
+
+    assert controller.state.config.retouch.dust_remove
+    assert controller.state.config.retouch.dust_detector == "ai"
+    controller.find_dust.assert_called_once_with()
+
+
+def test_the_ai_threshold_persists_on_commit(qapp, monkeypatch):
+    controller, sb = _ai_sidebar(monkeypatch)
+    sb.ai_threshold_slider.valueCommitted.emit(0.7)
+    assert controller.apply_config.call_args.args[0].retouch.dust_ai_threshold == 0.7

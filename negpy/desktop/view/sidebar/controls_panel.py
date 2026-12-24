@@ -63,6 +63,7 @@ from negpy.desktop.view.sidebar.lab import LabSidebar
 from negpy.desktop.view.sidebar.altprocess import AltProcessSidebar
 from negpy.desktop.view.sidebar.toning import ToningSidebar
 from negpy.desktop.view.sidebar.retouch import RetouchSidebar
+from negpy.features.retouch.models import DUST_AI
 from negpy.desktop.view.sidebar.local import LocalSidebar
 from negpy.desktop.view.sidebar.finish import FinishSidebar
 
@@ -131,6 +132,8 @@ _DEFAULT_GEOMETRY = DEFAULT_WORKSPACE_CONFIG.geometry
 _DEFAULT_PROCESS = DEFAULT_WORKSPACE_CONFIG.process
 _DEFAULT_FINISH = FinishConfig()
 _DEFAULT_RETOUCH = DEFAULT_WORKSPACE_CONFIG.retouch
+# The fields that steer Optical Removal: by the Standard detector, by the AI one.
+_DUST_SETTINGS = (("dust_threshold", "dust_hair_threshold", "dust_size"), ("dust_ai_threshold",))
 _DEFAULT_FLATFIELD = FlatFieldConfig()
 _DEFAULT_CONFIG = DEFAULT_WORKSPACE_CONFIG
 
@@ -653,6 +656,7 @@ class ControlsPanel(QWidget):
         for btn, action_id in (
             (self.retouch_sidebar.auto_dust_btn, "toggle_optical_removal"),
             (self.retouch_sidebar.right_click_btn, "toggle_right_click_excludes"),
+            (self.retouch_sidebar.find_dust_btn, "find_dust"),
             (self.retouch_sidebar.ir_dust_btn, "toggle_ir_removal"),
             (self.optical_removal_mirror_btn, "toggle_optical_removal"),
             (self.ir_removal_mirror_btn, "toggle_ir_removal"),
@@ -1452,7 +1456,7 @@ class ControlsPanel(QWidget):
                 len(ret.dust_exclusion_strokes),
                 len(ret.clone_strokes),
                 *(
-                    (getattr(ret, f) != getattr(_ret, f) for f in ("dust_threshold", "dust_hair_threshold", "dust_size"))
+                    (getattr(ret, f) != getattr(_ret, f) for f in ("dust_detector", *_DUST_SETTINGS[ret.dust_detector == DUST_AI]))
                     if ret.dust_remove
                     else ()
                 ),

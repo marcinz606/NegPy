@@ -79,6 +79,7 @@ from negpy.desktop.workers.render import (
 )
 from negpy.desktop.workers.embedding import EmbeddingWorker
 from negpy.desktop.workers.export_view import ExportViewWorker
+from negpy.desktop.workers.dust_search import DustSearchTask, DustSearchWorker
 from negpy.desktop.workers.scan_worker import BatchRequest, MeterRequest, PrescanRequest, RollPreviewRequest, ScanRequest, ScanWorker
 from negpy.desktop.workers.library import LibrarySearchTask, LibrarySearchWorker
 from negpy.desktop.workers.hdr import HdrTask, HdrWorker
@@ -248,8 +249,8 @@ from negpy.services.assets.thumbnail_fingerprint import (
     is_current as thumbnail_is_current,
     thumbnail_fingerprint,
 )
-from negpy.services.assets import semantic_model
-from negpy.features.retouch.logic import downsample_ir, trace_scratch
+from negpy.services.assets import dust_model, semantic_model
+from negpy.features.retouch.logic import downsample_ir, trace_scratch, uses_ai_dust
 from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
 from negpy.features.pickbetter.logic import (
     apply_pick,
@@ -669,6 +670,8 @@ class AppController(QObject):
     thumbnail_cancel_requested = pyqtSignal()
     thumbnail_update_requested = pyqtSignal(ThumbnailUpdateTask)
     embedding_requested = pyqtSignal(list)
+    dust_search_requested = pyqtSignal(object)
+    dust_search_changed = pyqtSignal()  # the open frame's AI dust search started, moved on or ended
     thumbnail_activity_changed = pyqtSignal(str)
     tool_sync_requested = pyqtSignal()
     config_updated = pyqtSignal()
@@ -973,6 +976,13 @@ class AppController(QObject):
         # soon as the Camera Scanning tab polls or the user acts.
         self._capture_thread_started = False
 
+        # Started by the first Find Dust, for the reason the capture thread is.
+        self.dust_search_thread = QThread()
+        self.dust_search_worker = DustSearchWorker()
+        self.dust_search_worker.moveToThread(self.dust_search_thread)
+        # Frame key -> its running or queued search and the percent done.
+        self._dust_searches: Dict[str, Tuple[DustSearchTask, int]] = {}
+
         self.contact_sheet_preview = ContactSheetPreview()
         self._contact_sheet_pending: Optional[dict] = None
         self._contact_sheet_folder = ""
@@ -1266,6 +1276,11 @@ class AppController(QObject):
         self.embedding_worker.partial.connect(self._apply_embeddings)
         self.embedding_worker.finished.connect(self._on_embeddings_finished)
         self.embedding_worker.error.connect(self._on_embedding_batch_error)
+
+        self.dust_search_requested.connect(self.dust_search_worker.run)
+        self.dust_search_worker.progress.connect(self._on_dust_search_progress)
+        self.dust_search_worker.finished.connect(self._on_dust_search_finished)
+        self.dust_search_worker.failed.connect(self._on_dust_search_failed)
 
         self.normalization_requested.connect(self.norm_worker.process)
         self.norm_worker.progress.connect(self._on_normalization_progress)
@@ -1867,6 +1882,7 @@ class AppController(QObject):
     def _on_export_batch_cancelled(self) -> None:
         owner = self._active_batch if self._active_batch in ("export", "contact_sheet") else "export"
         self._on_batch_cancelled(owner)
+        self._show_exported_dust_search()
 
     def _on_discovery_batch_error(self, message: str) -> None:
         self._discovery_running = False
@@ -3228,8 +3244,67 @@ class AppController(QObject):
             self.proof_profiles(),
             self.state.proof_scopes,
             hashlib.md5(self.state.monitor_icc_bytes).hexdigest() if self.state.monitor_icc_bytes else "",
+            uses_ai_dust(config.retouch) and dust_model.has_map(self._dust_key(config)),
         )
         return hashlib.md5(repr(parts).encode()).hexdigest()
+
+    def _dust_key(self, config: Optional[WorkspaceConfig] = None) -> str:
+        """The open frame's AI dust result."""
+        config = self.state.config if config is None else config
+        return dust_model.dust_map_key(self.state.current_file_hash or "", self._preview_gain_slices(None), config)
+
+    def dust_searched(self) -> bool:
+        return dust_model.has_map(self._dust_key())
+
+    def dust_search_percent(self) -> Optional[int]:
+        """How far the open frame's AI dust search is, or None when none runs."""
+        search = self._dust_searches.get(self._dust_key())
+        return search[1] if search is not None else None
+
+    def find_dust(self) -> None:
+        """Search the open frame with the AI model. The search goes on when another frame opens."""
+        path = self.state.current_file_path
+        key = self._dust_key()
+        if not path or key in self._dust_searches or dust_model.has_map(key):
+            return
+        task = DustSearchTask(key=key, file_path=path, config=self.state.config, slices=self._preview_gain_slices(None))
+        self._dust_searches[key] = (task, 0)
+        if not self.dust_search_thread.isRunning():
+            self.dust_search_thread.start()
+        self.dust_search_requested.emit(task)
+        self.dust_search_changed.emit()
+
+    def cancel_find_dust(self) -> None:
+        search = self._dust_searches.pop(self._dust_key(), None)
+        if search is not None:
+            search[0].stop.set()
+            self.dust_search_changed.emit()
+
+    def _on_dust_search_progress(self, task: DustSearchTask, percent: int) -> None:
+        if not task.stop.is_set():
+            self._dust_searches[task.key] = (task, percent)
+            self.dust_search_changed.emit()
+
+    def _on_dust_search_finished(self, task: DustSearchTask) -> None:
+        if not task.stop.is_set():
+            self._dust_searches.pop(task.key, None)
+        self.dust_search_changed.emit()
+        if uses_ai_dust(self.state.config.retouch) and task.key == self._dust_key():
+            self._reprint_view()
+
+    def _show_exported_dust_search(self) -> None:
+        """An export can search the frame that is open."""
+        if not uses_ai_dust(self.state.config.retouch) or not self.dust_searched():
+            return
+        self.dust_search_changed.emit()
+        if self.state.last_metrics.get("ai_dust_marks") is None:
+            self._reprint_view()
+
+    def _on_dust_search_failed(self, task: DustSearchTask, message: str) -> None:
+        if not task.stop.is_set():
+            self._dust_searches.pop(task.key, None)
+        self.dust_search_changed.emit()
+        self._report_worker_error(tr("Find Dust"), message)
 
     def _strip_memo_key(self, kind: str = "tone") -> str:
         """The render key for a proof mosaic, prefixed by kind so the two can't collide.
@@ -11437,6 +11512,7 @@ class AppController(QObject):
         elapsed = time.time() - self._export_start_time
         owner = self._active_batch if self._active_batch in ("export", "contact_sheet") else "export"
         self._end_batch(owner)
+        self._show_exported_dust_search()
         folder, self._export_folder = self._export_folder, ""
         self.export_finished.emit(elapsed, list(self._export_errors), folder)
         quit_pending, self._launch_quit_pending = self._launch_quit_pending, None
@@ -11586,6 +11662,11 @@ class AppController(QObject):
                 worker.cancel()
             self.export_thread.quit()
             self.export_thread.wait()
+        for task, _percent in self._dust_searches.values():
+            task.stop.set()
+        if self.dust_search_thread.isRunning():
+            self.dust_search_thread.quit()
+            self.dust_search_thread.wait()
         if self.thumb_thread.isRunning():
             self.thumb_worker.cancel_pending()
             self.embedding_worker.cancel()

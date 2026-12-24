@@ -8,7 +8,7 @@ import numpy as np
 
 from negpy.domain.types import ImageBuffer
 from negpy.features.geometry.logic import smooth_polyline
-from negpy.features.retouch.models import HEAL_SIZE_REF
+from negpy.features.retouch.models import DUST_AI, HEAL_SIZE_REF
 from negpy.kernel.image.logic import get_luminance
 from negpy.kernel.image.validation import ensure_image
 from negpy.kernel.system.logging import get_logger
@@ -50,6 +50,11 @@ _DETECT_HAIR_TEXTURE_GAIN = 150.0
 _DETECT_HAIR_FILL_GAIN = 2.0  # cap on that σ, × the σ with hairs filled, so a deep hair cannot raise its own bar
 # Below this normalized density the film is clear base or holder; noise there is not dust.
 _DETECT_PROXY_MIN = 0.15
+
+# Steps per σ in a stored AI contrast plane.
+DUST_CONTRAST_STEPS = 20.0
+# Grain gate of an AI mark, σ per unit of AI Threshold: the model's own operating curve couples the two.
+_AI_CONTRAST_GAIN = 8.0
 
 # Soft edge where an exclusion stroke releases the optical score, so a defect crossing the brush
 # rim does not repair to a hard line.
@@ -303,6 +308,45 @@ def detect_luma_score(
     hi_hair = hi if hair_threshold is None else detect_bar(hair_threshold)
     scale = film_scale(stats[0].shape)
     return _detect_from_stats(stats, hi, hi_hair, max(1.0, float(dust_size)) * scale, scale)
+
+
+def uses_ai_dust(retouch) -> bool:
+    return bool(retouch.dust_remove) and retouch.dust_detector == DUST_AI
+
+
+def _pool_mask(mask: np.ndarray, shape: Tuple[int, int]) -> np.ndarray:
+    """Binary mask at ``shape``, min-pooled as film so a thin mark survives the shrink."""
+    clean = downsample_ir((mask == 0).astype(np.float32), max(shape), dims=(shape[1], shape[0]))
+    return (clean < 0.5).astype(np.uint8)
+
+
+def ai_dust_score(
+    dust_map: Tuple[np.ndarray, np.ndarray], threshold: float, shape: Tuple[int, int]
+) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], int]:
+    """A stored AI search → ``(score, hair_mask, marks)`` on a plane of ``shape``. A mark holds where
+    its confidence reaches ``threshold`` and its peak contrast clears the grain. Both gates run on the
+    stored plane, so a preview and an export repair the same marks."""
+    confidence, contrast = dust_map
+    seen = (confidence >= threshold * 255.0).astype(np.uint8)
+    count, labels, _, _ = negpy_core.connected_components_with_stats(seen, 8)
+    at = np.flatnonzero(seen)
+    owner = labels.ravel()[at]
+    peak = np.zeros(count, np.uint8)
+    np.maximum.at(peak, owner, contrast.ravel()[at])
+    kept = peak >= _AI_CONTRAST_GAIN * threshold * DUST_CONTRAST_STEPS
+    kept[0] = False
+    if not kept.any():
+        return None, None, 0
+    mask = np.zeros(seen.size, np.uint8)
+    mask[at] = kept[owner]
+    compact, hairs = split_hairs(mask.reshape(seen.shape))
+    score, hair_mask = None, None if hairs is None else _pool_mask(hairs, shape)
+    if compact.any():
+        score = _mask_to_score(_pool_mask(compact, shape), _DETECT_PAD_PX * film_scale(shape))
+        wide = route_wide_defects(score)
+        if wide is not None:
+            hair_mask = wide if hair_mask is None else np.maximum(hair_mask, wide)
+    return score, hair_mask, int(kept.sum())
 
 
 def exclusion_cover(strokes: List[Tuple], shape: Tuple[int, int]) -> np.ndarray:
@@ -926,6 +970,8 @@ def luma_bake_token(retouch) -> str:
     actually detected, and the speck fill runs regardless."""
     if not retouch.dust_remove:
         return ""
+    if uses_ai_dust(retouch):
+        return f"|dustai{round(float(retouch.dust_ai_threshold), 3)}" + exclusion_token(retouch)
     return (
         f"|dust{round(float(retouch.dust_threshold), 3)}_{round(float(retouch.dust_hair_threshold), 3)}_{int(retouch.dust_size)}"
         + exclusion_token(retouch)
@@ -987,6 +1033,10 @@ def hair_bake_token(retouch) -> str:
     """Detection-param identity for the hair inpaint (folded into source_hash when a
     hair is actually detected). Distinct params → distinct inpainted source."""
     r = retouch
+    if uses_ai_dust(r):
+        return f"|hairai{round(float(r.dust_ai_threshold), 3)}_{int(r.ir_dust_remove)}_{round(float(r.ir_threshold), 3)}" + exclusion_token(
+            r
+        )
     return (
         f"|hair{int(r.dust_remove)}_{round(float(r.dust_threshold), 3)}_{round(float(r.dust_hair_threshold), 3)}_{int(r.dust_size)}_{int(r.ir_dust_remove)}_{round(float(r.ir_threshold), 3)}"
         + exclusion_token(r)

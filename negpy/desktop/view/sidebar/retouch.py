@@ -1,12 +1,22 @@
 from negpy.kernel.system.i18n import tr
-from PyQt6.QtWidgets import QHBoxLayout
+from PyQt6.QtWidgets import QDialog, QHBoxLayout
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
+from negpy.desktop.view.widgets.model_download_dialog import dust_download_dialog
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.session import ToolMode
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, field_row, header_actions, hint_label, section_subheader, wrap_tooltip
-from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN
+from negpy.desktop.view.styles.templates import (
+    ICON_BUTTON_WIDTH,
+    field_row,
+    header_actions,
+    hint_label,
+    icon_text,
+    section_subheader,
+    wrap_tooltip,
+)
+from negpy.features.retouch.models import DUST_AI, DUST_STANDARD, HEAL_SIZE_MAX, HEAL_SIZE_MIN
+from negpy.services.assets import dust_model
 
 _IR_REMOVAL_TIP = tr("IR Removal: remove dust and scratches with the scanner's infrared channel.")
 _IR_THRESH_TIP = tr("Lower finds more dust; higher removes less.")
@@ -14,6 +24,8 @@ _IR_THRESH_TIP = tr("Lower finds more dust; higher removes less.")
 _OVERLAY_LABELS = (tr("Off"), tr("Marked"), tr("IR"))
 _OVERLAY_MODES = ("off", "marked", "ir")
 _OPTICAL_TIP = tr("Optical Removal: find and remove dust without an infrared channel, and right-drag on the picture to protect an area.")
+_DETECTOR_TIP = tr("How dust is found: Standard works at once, AI finds more and searches a frame when you ask.")
+_FIND_DUST_TIP = tr("Find Dust: search this frame with the AI model, and click again to cancel.")
 _RIGHT_CLICK_TIP = tr("When on, a right-click on the picture brings back the mark under it, without a menu.")
 
 
@@ -54,7 +66,21 @@ class RetouchSidebar(BaseSidebar):
         self.auto_size_slider = CompactSlider(
             tr("Size"), 2.0, 8.0, float(default.dust_size), value=float(conf.dust_size), step=1.0, precision=1, unit=" px"
         )
-        self.optical_rail = SliderGroup(self.threshold_slider, self.hair_threshold_slider, self.auto_size_slider)
+        self.detector_btn = SegmentedChoice((("", tr("Standard")), ("", tr("AI"))), _DETECTOR_TIP, data=(DUST_STANDARD, DUST_AI))
+        self.detector_btn.setCurrentIndex(int(conf.dust_detector == DUST_AI))
+        self.find_dust_btn = self._labeled_action("fa5s.search", tr("Find Dust"), _FIND_DUST_TIP)
+        self.ai_threshold_slider = CompactSlider(tr("AI Threshold"), 0.05, 0.95, default.dust_ai_threshold, value=conf.dust_ai_threshold)
+        self.ai_threshold_slider.setToolTip(tr("Lower repairs more marks; higher keeps only the surest ones."))
+        self.ai_hint = hint_label()
+        self.optical_rail = SliderGroup(
+            field_row(tr("Detector"), self.detector_btn),
+            self.threshold_slider,
+            self.hair_threshold_slider,
+            self.auto_size_slider,
+            self.find_dust_btn,
+            self.ai_threshold_slider,
+            self.ai_hint,
+        )
         self.layout.addWidget(self.optical_rail)
 
         self.ir_dust_btn = self._small_toggle("mdi6.heat-wave", tr("IR Removal"), conf.ir_dust_remove, _IR_REMOVAL_TIP, align_left=True)
@@ -158,11 +184,16 @@ class RetouchSidebar(BaseSidebar):
             lambda c: self.update_config_section("retouch", persist=True, render=True, dust_remove=c, dust_exclusion_strokes=[])
         )
         self.auto_dust_btn.toggled.connect(lambda _c: self._sync_rails())
+        self.detector_btn.currentChanged.connect(self._on_detector_changed)
+        self.find_dust_btn.clicked.connect(self._on_find_dust)
+        self.controller.dust_search_changed.connect(self._sync_ai)
+        self.controller.image_updated.connect(self._sync_ai)
         self.right_click_btn.toggled.connect(self.controller.session.set_right_click_excludes)
         for slider, field, cast in (
             (self.threshold_slider, "dust_threshold", float),
             (self.hair_threshold_slider, "dust_hair_threshold", float),
             (self.auto_size_slider, "dust_size", int),
+            (self.ai_threshold_slider, "dust_ai_threshold", float),
             (self.line_threshold_slider, "scratch_threshold", float),
             (self.ir_threshold_slider, "ir_threshold", float),
         ):
@@ -206,6 +237,58 @@ class RetouchSidebar(BaseSidebar):
         )
         self.ir_dust_btn.toggled.connect(lambda _c: self._sync_rails())
 
+    def _model_on_disk(self) -> bool:
+        """Offers the download when the AI model is missing."""
+        if dust_model.model_ready():
+            return True
+        return dust_download_dialog(self, self.controller.session.repo).exec() == QDialog.DialogCode.Accepted
+
+    def _on_detector_changed(self, _index: int) -> None:
+        detector = self.detector_btn.currentData()
+        if detector == DUST_AI and not self._model_on_disk():
+            self.sync_ui()
+            return
+        self.update_config_section("retouch", persist=True, dust_detector=detector)
+        self._sync_rails()
+
+    def _on_find_dust(self) -> None:
+        if self.controller.dust_search_percent() is not None:
+            self.controller.cancel_find_dust()
+        elif self._model_on_disk():
+            self.controller.find_dust()
+
+    def start_find_dust(self) -> None:
+        """The shortcut: Find Dust from any state of the panel."""
+        if not self.auto_dust_btn.isChecked():
+            self.auto_dust_btn.click()
+        self.detector_btn.setCurrentIndex(1)
+        if self.detector_btn.currentData() == DUST_AI and self.find_dust_btn.isEnabled():
+            self.find_dust_btn.click()
+
+    def _sync_ai(self) -> None:
+        """Find Dust and the line under it follow the open frame's search."""
+        conf = self.state.config.retouch
+        if not (conf.dust_remove and conf.dust_detector == DUST_AI):
+            return
+        percent = self.controller.dust_search_percent()
+        searched = self.controller.dust_searched()
+        marks = self.state.last_metrics.get("ai_dust_marks")
+        if percent is not None:
+            hint = tr("Searching: {percent}%", percent=percent)
+        elif not searched and not dust_model.model_ready():
+            hint = tr("The AI model is not on this computer. Click Find Dust to download it.")
+        elif not searched:
+            hint = tr("Click Find Dust to search this frame. An export searches it too.")
+        elif marks is None:
+            hint = ""
+        elif marks == 0:
+            hint = tr("No dust found.")
+        else:
+            hint = tr("Marks found: {marks}. Set Overlay to Marked to check them.", marks=marks)
+        self.find_dust_btn.setText(icon_text(tr("Cancel") if percent is not None else tr("Find Dust")))
+        self.find_dust_btn.setEnabled(percent is not None or not searched)
+        self.ai_hint.setText(hint)
+
     def _sync_overlay(self) -> None:
         mode = self.state.dust_overlay_mode
         # An IR overlay on a frame with no IR plane draws nothing, so it reads as Off.
@@ -217,6 +300,12 @@ class RetouchSidebar(BaseSidebar):
     def _sync_rails(self) -> None:
         """Each rail shows while what it tunes acts: a removal on, or a tool armed."""
         self.optical_rail.setVisible(self.auto_dust_btn.isChecked())
+        ai = self.detector_btn.currentData() == DUST_AI
+        for widget in (self.threshold_slider, self.hair_threshold_slider, self.auto_size_slider):
+            widget.setVisible(not ai)
+        for widget in (self.find_dust_btn, self.ai_threshold_slider, self.ai_hint):
+            widget.setVisible(ai)
+        self._sync_ai()
         has_ir = self.state.has_ir
         self.ir_dust_btn.setVisible(has_ir)
         self.ir_rail.setVisible(has_ir and self.ir_dust_btn.isChecked())
@@ -255,6 +344,8 @@ class RetouchSidebar(BaseSidebar):
         try:
             self.auto_dust_btn.setChecked(conf.dust_remove)
             self.right_click_btn.setChecked(self.state.right_click_excludes)
+            self.detector_btn.setCurrentIndex(int(conf.dust_detector == DUST_AI))
+            self.ai_threshold_slider.setValue(conf.dust_ai_threshold)
             self.threshold_slider.setValue(conf.dust_threshold)
             self.hair_threshold_slider.setValue(conf.dust_hair_threshold)
             self.auto_size_slider.setValue(float(conf.dust_size))
@@ -300,6 +391,8 @@ class RetouchSidebar(BaseSidebar):
         widgets = [
             self.auto_dust_btn,
             self.right_click_btn,
+            self.detector_btn,
+            self.ai_threshold_slider,
             self.threshold_slider,
             self.auto_size_slider,
             self.manual_size_slider,
