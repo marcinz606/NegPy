@@ -1444,7 +1444,7 @@
   "How strongly the matrix previews here, while Strength on the Calibration card applies it.": "Ma trận được xem trước ở đây mạnh đến đâu, còn Cường độ trên mục Hiệu chuẩn mới áp dụng nó.",
   "How suddenly the shadows turn black.": "Vùng tối chuyển sang đen đột ngột đến đâu.",
   "How the calibration is applied; run Roll Analysis again after a change.": "Cách áp dụng hiệu chuẩn; chạy lại Phân tích cuộn sau khi thay đổi.",
-  "How the camera's raw data becomes pixels: Auto is fast on screen and uses AHD for export.": "Cách dữ liệu thô của máy ảnh trở thành điểm ảnh: Tự động nhanh trên màn hình và dùng AHD khi xuất.",
+  "How the camera's raw data becomes pixels: Auto is fast on screen and uses NegPy, made for film scans, for export.": "Cách dữ liệu thô của máy ảnh trở thành điểm ảnh: Tự động nhanh trên màn hình và khi xuất thì dùng NegPy, vốn dành cho bản quét phim.",
   "How the contact sheet is laid out": "Cách bố trí bản in tiếp xúc",
   "How the film is digitized, for example a DSLR on a copy stand": "Cách phim được số hóa, ví dụ máy DSLR trên giá chụp sao chép",
   "How the film was digitized, for example a DSLR on a copy stand": "Cách phim đã được số hóa, ví dụ máy DSLR trên giá chụp sao chép",

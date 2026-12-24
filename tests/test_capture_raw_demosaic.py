@@ -1,8 +1,11 @@
 """Linear calibration demosaic tests with a fake rawpy file seam."""
 
+from types import SimpleNamespace
+
 import numpy as np
+import pytest
 import rawpy
-from xtrans_cfa import XTRANS_CFA
+from xtrans_cfa import XTRANS_CFA, write_xtrans_dng
 
 from negpy.infrastructure.capture.raw_demosaic import linear_demosaic, raw_channel_clip_fraction
 
@@ -13,6 +16,10 @@ class _FakeRaw:
     white_level = 16383
     camera_white_level_per_channel = None  # most bodies: no calibrated table
     black_level_per_channel = [0, 0, 0, 0]
+    sizes = SimpleNamespace(top_margin=0, left_margin=0)
+
+    def raw_color(self, row, column):
+        return int(self.raw_pattern[row % 6, column % 6])
 
     def __enter__(self):
         return self
@@ -323,3 +330,17 @@ def test_raw_clip_plateau_still_found_on_a_lossy_compressed_raw(monkeypatch):
     )
     _linearity, plateau = raw_channel_clip_fraction("x.NEF", 0, _FullRoi())
     assert plateau > 0.3
+
+
+@pytest.mark.parametrize("margins", [(0, 0), (4, 2), (14, 0), (0, 14)])
+def test_raw_channel_clip_fraction_reads_the_right_photosites_on_xtrans(tmp_path, margins):
+    # Red is at the white level, green and blue are far below it.
+    path = tmp_path / "x.dng"
+    write_xtrans_dng(path, np.array([16383, 3000, 6000], dtype=np.uint16)[np.tile(XTRANS_CFA, (100, 100))], margins)
+
+    class _Roi:
+        def pixels(self, w, h):
+            return 7, 5, w - 3, h - 2
+
+    fractions = [raw_channel_clip_fraction(str(path), c, _Roi())[0] for c in range(3)]
+    assert fractions == [1.0, 0.0, 0.0]

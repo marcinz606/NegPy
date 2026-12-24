@@ -32,6 +32,10 @@ _SUB_IFD_TAGS = {330, 34665}
 # (old headerless raws, CRW) have state rawpy does not show.
 _TIFF_RAWS = {".arw", ".cr2", ".dng", ".nef", ".orf", ".pef", ".rw2"}
 _KNOWN_RAWS = _TIFF_RAWS | {".cr3"}
+# A RAF header points to a TIFF with the sensor data, whose Fuji IFD holds the black levels.
+_RAF_CFA_OFFSET = 100
+_RAF_IFD_TAG = 0xF000
+_RAF_BLACK_TAG = 0xF00A
 
 
 class _TiffTags(NamedTuple):
@@ -55,23 +59,42 @@ _OFF_KEYS = {"highlight_mode", "bright"}
 _FREE = {"use_camera_wb", "user_wb", "user_sat"}
 _METHOD = {"demosaic_algorithm", "half_size"}
 
+# The `demosaic_algorithm` that selects NegPy's own demosaic. It never reaches rawpy.
+NEGPY_ALGORITHM = object()
+
 
 def postprocess(raw: Any, path: str, **settings: Any) -> np.ndarray:
     """`raw.postprocess(**settings)`, the same array, by negpy_core where it can. `path` is the
     file `raw` was opened from.
 
     `raw.sizes` may or may not describe a half-size decode afterwards: read it before."""
-    rgb = _try_core(raw, path, settings, as_float32=False)
+    rgb = _try_negpy(raw, path, settings, as_float32=False)
+    if rgb is None:
+        rgb = _try_core(raw, path, settings, as_float32=False)
     return rgb if rgb is not None else raw.postprocess(**settings)
 
 
 def postprocess_f32(raw: Any, path: str, **settings: Any) -> np.ndarray:
     """`uint16_to_float32(ensure_rgb(raw.postprocess(**settings)))`, without allocating the
     intermediate uint16 buffer when negpy_core decodes the file."""
-    rgb = _try_core(raw, path, settings, as_float32=True)
+    rgb = _try_negpy(raw, path, settings, as_float32=True)
+    if rgb is None:
+        rgb = _try_core(raw, path, settings, as_float32=True)
     if rgb is not None:
         return rgb
     return uint16_to_float32(ensure_rgb(raw.postprocess(**settings)))
+
+
+def _try_negpy(raw: Any, path: str, settings: dict[str, Any], *, as_float32: bool) -> Optional[np.ndarray]:
+    """NegPy's demosaic where `settings` ask for it and it can run. Otherwise None, and AHD takes
+    its place in `settings`."""
+    if settings.get("demosaic_algorithm") is not NEGPY_ALGORITHM:
+        return None
+    from negpy.infrastructure.loaders.negpy_demosaic import negpy_postprocess
+
+    rgb = negpy_postprocess(raw, path, settings, as_float32=as_float32)
+    settings["demosaic_algorithm"] = rawpy.DemosaicAlgorithm.AHD
+    return rgb
 
 
 def _try_core(raw: Any, path: str, settings: dict[str, Any], *, as_float32: bool) -> Optional[np.ndarray]:
@@ -94,13 +117,14 @@ def _ahd_beats_libraw() -> bool:
     return negpy_core.AHD_HAS_SIMD or not (rawpy.flags or {}).get("OPENMP", False)
 
 
-def _is_plain(settings: dict[str, Any]) -> bool:
-    return (
-        settings.keys() <= _FIXED.keys() | _OFF_KEYS | _FREE | _METHOD
-        and all(k in settings and settings[k] == v for k, v in _FIXED.items())
-        and settings.get("highlight_mode", 0) in _CLIP_MODES
-        and settings.get("bright", 1.0) == 1.0
+def _is_linear(settings: dict[str, Any]) -> bool:
+    return settings.keys() <= _FIXED.keys() | _OFF_KEYS | _FREE | _METHOD and all(
+        k in settings and settings[k] == v for k, v in _FIXED.items()
     )
+
+
+def _is_plain(settings: dict[str, Any]) -> bool:
+    return _is_linear(settings) and settings.get("highlight_mode", 0) in _CLIP_MODES and settings.get("bright", 1.0) == 1.0
 
 
 def ahd_postprocess(
@@ -130,6 +154,24 @@ def ahd_postprocess(
         rgb = from_sensor(*sensor_args, rgb_cam, reject_zero)
         if rgb is not None:
             return rgb
+    cells = _cells(raw, path, size, use_camera_wb, user_wb, user_sat, tags)
+    if cells is None:
+        return None
+    from_cells = negpy_core.ahd_from_cells_f32 if as_float32 else negpy_core.ahd_from_cells
+    return from_cells(cells, size, pattern, rgb_cam)
+
+
+def _cells(
+    raw: Any,
+    path: str,
+    size: tuple[int, int],
+    use_camera_wb: bool,
+    user_wb: Optional[Sequence[float]],
+    user_sat: Optional[int],
+    tags: Optional[_TiffTags],
+) -> Optional[np.ndarray]:
+    """LibRaw's balanced mosaic, one pixel per 2x2 cell with a channel per color index, or None
+    where a black pattern is, or may be, larger than the cell."""
     # LibRaw applies a wider pattern to a half-size image per cell, not per pixel.
     if tags.wide_black if tags is not None else not _is_cr3(path):
         return None
@@ -147,10 +189,7 @@ def ahd_postprocess(
         user_sat=user_sat,
     )
     # A sensor LibRaw rotates (Fuji SuperCCD) comes back in another shape.
-    if cells.shape != ((size[0] + 1) // 2, (size[1] + 1) // 2, 4):
-        return None
-    from_cells = negpy_core.ahd_from_cells_f32 if as_float32 else negpy_core.ahd_from_cells
-    return from_cells(cells, size, pattern, rgb_cam)
+    return cells if cells.shape == ((size[0] + 1) // 2, (size[1] + 1) // 2, 4) else None
 
 
 def half_postprocess(
@@ -227,9 +266,10 @@ def _levels(
     """The black levels, white balance multipliers and white level above black that LibRaw would
     use, or None where rawpy does not show all of them or LibRaw would do more than apply them."""
     suffix = Path(path).suffix.lower()
-    if suffix not in _KNOWN_RAWS:
-        return None
-    if not _without_black_pattern(path, tags):
+    if suffix == ".raf":
+        if not _raf_has_one_black(path):
+            return None
+    elif suffix not in _KNOWN_RAWS or not _without_black_pattern(path, tags):
         return None
     if use_camera_wb:
         multipliers = raw.camera_whitebalance
@@ -262,6 +302,33 @@ def _without_black_pattern(path: str, tags: Optional[_TiffTags] = None) -> bool:
     """True if `path` is a TIFF-like file and no IFD has a `_BLACK_PATTERN_TAGS` tag, or a CR3."""
     resolved = tags if tags is not None else _read_tiff_tags(path)
     return _is_cr3(path) if resolved is None else not (resolved.all & _BLACK_PATTERN_TAGS)
+
+
+def _raf_has_one_black(path: str) -> bool:
+    """True if the Fuji RAW holds the same black level for every photosite of its CFA cell. rawpy
+    shows one level per color, which LibRaw does not follow for a file with a level per photosite."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(_RAF_CFA_OFFSET)
+            start = struct.unpack(">I", f.read(4))[0]
+
+            def entries(at: int) -> dict[int, tuple[int, int, int]]:
+                f.seek(start + at)
+                count = min(struct.unpack("<H", f.read(2))[0], _MAX_IFD_ENTRIES)
+                return {tag: (kind, n, value) for tag, kind, n, value in struct.iter_unpack("<HHII", f.read(12 * count))}
+
+            f.seek(start)
+            order, magic, first = struct.unpack("<2sHI", f.read(8))
+            if (order, magic) != (b"II", 42):
+                return False
+            fuji = entries(entries(first)[_RAF_IFD_TAG][2])
+            kind, count, at = fuji[_RAF_BLACK_TAG]
+            if kind != 4 or not 1 < count <= 36:
+                return False
+            f.seek(start + at)
+            return len(set(struct.unpack(f"<{count}I", f.read(4 * count)))) == 1
+    except (OSError, KeyError, struct.error):
+        return False
 
 
 def _is_cr3(path: str) -> bool:

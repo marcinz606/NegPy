@@ -3,6 +3,7 @@ import hashlib
 import negpy_core
 import numpy as np
 import pytest
+from xtrans_cfa import XTRANS_CFA
 
 from negpy.features.exposure.logic import apply_characteristic_curve
 from negpy.features.toning.logic import apply_chemical_toning
@@ -56,7 +57,12 @@ def _healed():
 
 _LAB = (_IMG3 * np.array([100.0, 160.0, 160.0], np.float32) - np.array([0.0, 80.0, 80.0], np.float32)).astype(np.float32)
 
+_MOSAIC = (np.random.default_rng(7).random((181, 277)) ** 3 * 65535).astype(np.uint16)
+
 _CASES = {
+    "negpy_from_mosaic": lambda: negpy_core.negpy_from_mosaic(_MOSAIC, [[0, 1], [3, 2]]),
+    "negpy_xtrans": lambda: negpy_core.negpy_xtrans(np.repeat(np.tile(_MOSAIC, (2, 1))[..., None], 3, axis=2), XTRANS_CFA.tolist()),
+    "negpy_from_mosaic_f32": lambda: negpy_core.negpy_from_mosaic_f32(_MOSAIC, [[0, 1], [3, 2]]),
     "chroma_spread": lambda: np.array(negpy_core.chroma_spread(_IMG3, 4, 0.003, 0.97, 0.1)),
     "percentiles": lambda: np.array(negpy_core.percentiles(_IMG1.ravel(), [0.5, 1.0, 37.0, 50.0, 99.0]), np.float32),
     "resize_area_general": lambda: negpy_core.resize_area(_IMG3, (47, 31)),
@@ -206,6 +212,9 @@ _CASES = {
 }
 
 _HASHES = {
+    "negpy_xtrans": "06dd0b33107b25009792ff3ea4dd95309e373789c296446955d6bb6109c209d4",
+    "negpy_from_mosaic": "9f6faa136d7de2e5b0db78165e3ed2078a3bbbe49e1a5ff0d4989101e2c91df2",
+    "negpy_from_mosaic_f32": "8ff62f203664d35f6d5c3ee7bbea1aa9dcfb911b608e12d8f74e4c962cdd21a9",
     "chroma_spread": "aae81d8aac0dbd96fc0285f75e75588281672804262ab7aaf65e8e0bc5ec66f3",
     "percentiles": "0874152b6e9f91bd3a3b73e15a9d083d15b6e8c7c6f6a9279d9241df10a88464",
     "resize_area_general": "dbe0fb9e51b0e8bee54cc2bb35756bbf0934077b458c1a44ea27c2e5dd96a16f",

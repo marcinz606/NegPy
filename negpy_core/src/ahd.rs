@@ -24,6 +24,9 @@
 //! Where `has_simd`, `neon` (AArch64) or `avx2` (x86-64) does the rows in blocks of 8 or 16
 //! pixels, and the scalar code what is too narrow for a block. `simd_matches_scalar` checks that
 //! both give the same values.
+//!
+//! `Metric` is what the direction choice compares. `Cielab` is LibRaw's. `LogCode` is NegPy's own
+//! demosaic: the same steps on a log code of the samples, with an integer metric.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -33,6 +36,7 @@ use rayon::prelude::*;
 
 #[cfg(target_arch = "x86_64")]
 mod avx2;
+mod log_code;
 pub mod mosaic;
 #[cfg(target_arch = "aarch64")]
 mod neon;
@@ -42,6 +46,13 @@ pub mod setup;
 use avx2 as simd;
 #[cfg(target_arch = "aarch64")]
 use neon as simd;
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+mod simd {
+    pub(crate) trait SimdMetric {}
+    impl<T> SimdMetric for T {}
+}
+
+pub(crate) use log_code::LogCode;
 
 /// True where `neon` or `avx2` runs. The scalar code alone is slower per core than LibRaw's.
 pub fn has_simd() -> bool {
@@ -59,8 +70,13 @@ pub fn has_simd() -> bool {
 pub trait Sample: Copy + Send + Sync + sealed::Sealed {}
 
 mod sealed {
+    use super::log_code::Tables;
+
+    #[allow(private_interfaces)]
     pub trait Sealed: Copy + Send + Sync {
         fn from_rgb(rgb: [u16; 3]) -> Self;
+        /// Decodes three log codes, with `measured` (linear) in place of channel `own`.
+        fn from_codes(codes: [u16; 3], t: &Tables, own: usize, measured: u16) -> Self;
         /// # Safety
         /// Needs `has_simd()`.
         #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
@@ -79,6 +95,13 @@ mod sealed {
 impl sealed::Sealed for [u16; 3] {
     #[inline(always)]
     fn from_rgb(rgb: [u16; 3]) -> Self {
+        rgb
+    }
+    #[inline(always)]
+    #[allow(private_interfaces)]
+    fn from_codes(codes: [u16; 3], t: &log_code::Tables, own: usize, measured: u16) -> Self {
+        let mut rgb = codes.map(|c| t.linear(c));
+        rgb[own] = measured;
         rgb
     }
     #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
@@ -103,6 +126,13 @@ impl sealed::Sealed for [f32; 3] {
     fn from_rgb(rgb: [u16; 3]) -> Self {
         const INV: f64 = 1.0 / 65535.0;
         rgb.map(|v| (v as f32 as f64 * INV) as f32)
+    }
+    #[inline(always)]
+    #[allow(private_interfaces)]
+    fn from_codes(codes: [u16; 3], t: &log_code::Tables, own: usize, measured: u16) -> Self {
+        let mut rgb = codes.map(|c| t.unit(c));
+        rgb[own] = Self::from_rgb([measured; 3])[0];
+        rgb
     }
     #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     #[inline(always)]
@@ -227,6 +257,59 @@ fn cielab(rgb: [u16; 3], cbrt: &[f32], xyz_cam: &[[f32; 4]; 3]) -> [i16; 3] {
         to_int(32000.0 * (x - y)) as i16,
         to_int(12800.0 * (y - z)) as i16,
     ]
+}
+
+/// What AHD compares neighbouring pixels by, and the code its samples are in meanwhile.
+pub(crate) trait Metric: simd::SimdMetric + Sync {
+    /// Whether samples are encoded for the interpolation and decoded after it.
+    const CODED: bool;
+    fn encode(&self, v: u16) -> u16;
+    /// Lightness and two colour differences.
+    fn triple(&self, rgb: [u16; 3]) -> [i16; 3];
+    /// How far a pixel is from a straight line, from the second differences of the triple
+    /// (`markesteijn`).
+    fn roughness(&self, second: [i32; 3]) -> f32;
+    /// The output pixel; `measured` is the linear sample of its own channel `own`.
+    fn output<P: Sample>(&self, rgb: [u16; 3], own: usize, measured: u16) -> P;
+}
+
+/// LibRaw's metric, on linear samples.
+pub(crate) struct Cielab {
+    cbrt: &'static [f32; 0x10000],
+    xyz_cam: [[f32; 4]; 3],
+}
+
+impl Cielab {
+    pub(crate) fn new(rgb_cam: &[[f32; 3]; 3]) -> Self {
+        Cielab {
+            cbrt: setup::cbrt_table(),
+            xyz_cam: setup::xyz_cam(rgb_cam),
+        }
+    }
+}
+
+impl Metric for Cielab {
+    const CODED: bool = false;
+    #[inline(always)]
+    fn encode(&self, v: u16) -> u16 {
+        v
+    }
+    #[inline(always)]
+    fn triple(&self, rgb: [u16; 3]) -> [i16; 3] {
+        cielab(rgb, self.cbrt, &self.xyz_cam)
+    }
+    /// LibRaw's int math, its wrap included.
+    #[inline(always)]
+    fn roughness(&self, [l, a, b]: [i32; 3]) -> f32 {
+        let sqr = |v: i32| v.wrapping_mul(v);
+        sqr(l)
+            .wrapping_add(sqr(a + l * 500 / 232))
+            .wrapping_add(sqr(b - l * 500 / 580)) as f32
+    }
+    #[inline(always)]
+    fn output<P: Sample>(&self, rgb: [u16; 3], _own: usize, _measured: u16) -> P {
+        P::from_rgb(rgb)
+    }
 }
 
 /// Per-thread L1D circular buffers: 8 rows of scaled mosaic (`mr & 7`) and 4 rows each of
@@ -374,11 +457,10 @@ impl MosaicSource for CellsSource<'_> {
     }
 }
 
-struct Ctx<'a, S: MosaicSource> {
+struct Ctx<S: MosaicSource, M: Metric> {
     src: S,
     filters: u32,
-    cbrt: &'a [f32; 0x10000],
-    xyz_cam: &'a [[f32; 4]; 3],
+    metric: M,
     /// Use `neon` or `avx2`; false runs everything in scalar code. Set only where `has_simd()`,
     /// which is what makes the calls into them sound.
     #[cfg_attr(
@@ -388,7 +470,7 @@ struct Ctx<'a, S: MosaicSource> {
     simd: bool,
 }
 
-impl<S: MosaicSource> Ctx<'_, S> {
+impl<S: MosaicSource, M: Metric> Ctx<S, M> {
     #[inline(always)]
     fn fc(&self, row: usize, col: usize) -> usize {
         fc(self.filters, row, col)
@@ -403,14 +485,15 @@ impl<S: MosaicSource> Ctx<'_, S> {
             for y in row.saturating_sub(1)..(row + 2).min(h) {
                 for x in col.saturating_sub(1)..(col + 2).min(w) {
                     let f = self.fc(y, x);
-                    sum[f] += self.src.sample(y, x) as u32;
+                    sum[f] += self.metric.encode(self.src.sample(y, x)) as u32;
                     n[f] += 1;
                 }
             }
             let own = self.fc(row, col);
+            let measured = self.src.sample(row, col);
             let rgb = [0, 1, 2].map(|c| {
                 if c == own {
-                    self.src.sample(row, col)
+                    measured
                 } else {
                     match n[c] {
                         0 => 0,
@@ -422,7 +505,7 @@ impl<S: MosaicSource> Ctx<'_, S> {
                     }
                 }
             });
-            out_row[col] = P::from_rgb(rgb);
+            out_row[col] = self.metric.output(rgb, own, measured);
         }
     }
 
@@ -487,7 +570,7 @@ impl<S: MosaicSource> Ctx<'_, S> {
                 unsafe {
                     if self.fc(rb_r, left + c) == 1 {
                         let f = self.fc(rb_r, left + c + 1);
-                        simd::rb_row::<0>(
+                        simd::rb_row::<0, M>(
                             f,
                             c,
                             tclimit,
@@ -495,12 +578,11 @@ impl<S: MosaicSource> Ctx<'_, S> {
                             g_rows,
                             out_slot,
                             t,
-                            self.cbrt,
-                            self.xyz_cam,
+                            &self.metric,
                         )
                     } else {
                         let f = self.fc(rb_r, left + c);
-                        simd::rb_row::<1>(
+                        simd::rb_row::<1, M>(
                             f,
                             c,
                             tclimit,
@@ -508,8 +590,7 @@ impl<S: MosaicSource> Ctx<'_, S> {
                             g_rows,
                             out_slot,
                             t,
-                            self.cbrt,
-                            self.xyz_cam,
+                            &self.metric,
                         )
                     }
                 }
@@ -559,7 +640,7 @@ impl<S: MosaicSource> Ctx<'_, S> {
                     px[own] = m_at(rb_r, tc) as u16;
                     px[1] = g(0, 0) as u16;
                 }
-                let lab = cielab(px, self.cbrt, self.xyz_cam);
+                let lab = self.metric.triple(px);
                 let base = out_slot + d * 3 * TW + tc;
                 for k in 0..3 {
                     t.rgb[base + k * TW] = px[k];
@@ -690,17 +771,18 @@ pub const MIN_SIDE: usize = 16;
 
 /// AHD demosaic of a `width` pixel wide Bayer `mosaic` into `out`. `pattern[row & 1][col & 1]`
 /// is each pixel's colour: 0 (R), 1 (G), 2 (B) or 3 (second G). `rgb_cam` is LibRaw's camera
-/// matrix (`setup::rgb_cam`).
+/// matrix (`setup::rgb_cam`), or None for NegPy's demosaic: the interpolation runs on `log_code`,
+/// and each pixel keeps its measured sample.
 ///
 /// # Panics
 /// If the sizes do not match, a side is below `MIN_SIDE`, or `pattern` is not standard Bayer
 /// with a second green (`cell_filters`).
-pub fn demosaic(
+pub fn demosaic<P: Sample>(
     mosaic: &[u16],
     width: usize,
     pattern: [[u8; 2]; 2],
-    rgb_cam: &[[f32; 3]; 3],
-    out: &mut [[u16; 3]],
+    rgb_cam: Option<&[[f32; 3]; 3]>,
+    out: &mut [P],
 ) {
     let height = mosaic.len() / width;
     assert!(mosaic.len() == width * height);
@@ -724,7 +806,7 @@ pub fn demosaic_sensor<P: Sample>(
     black: [u16; 4],
     gains: [f32; 4],
     reject_zero: bool,
-    rgb_cam: &[[f32; 3]; 3],
+    rgb_cam: Option<&[[f32; 3]; 3]>,
     out: &mut [P],
 ) -> bool {
     assert!(
@@ -748,7 +830,7 @@ pub fn demosaic_cells<P: Sample>(
     width: usize,
     height: usize,
     pattern: [[u8; 2]; 2],
-    rgb_cam: &[[f32; 3]; 3],
+    rgb_cam: Option<&[[f32; 3]; 3]>,
     out: &mut [P],
 ) {
     let cell_width = width.div_ceil(2);
@@ -784,7 +866,20 @@ pub fn cell_filters(pattern: [[u8; 2]; 2]) -> Option<u32> {
 fn run<S: MosaicSource, P: Sample>(
     src: S,
     pattern: [[u8; 2]; 2],
-    rgb_cam: &[[f32; 3]; 3],
+    rgb_cam: Option<&[[f32; 3]; 3]>,
+    out: &mut [P],
+    simd: bool,
+) -> bool {
+    match rgb_cam {
+        Some(m) => run_metric(src, pattern, Cielab::new(m), out, simd),
+        None => run_metric(src, pattern, LogCode::new(), out, simd),
+    }
+}
+
+fn run_metric<S: MosaicSource, M: Metric, P: Sample>(
+    src: S,
+    pattern: [[u8; 2]; 2],
+    metric: M,
     out: &mut [P],
     simd: bool,
 ) -> bool {
@@ -793,12 +888,10 @@ fn run<S: MosaicSource, P: Sample>(
     assert!(w >= MIN_SIDE && h >= MIN_SIDE && out.len() == w * h);
     assert!(!simd || has_simd());
 
-    let xyz_cam = setup::xyz_cam(rgb_cam);
     let ctx = Ctx {
         src,
         filters,
-        cbrt: setup::cbrt_table(),
-        xyz_cam: &xyz_cam,
+        metric,
         simd,
     };
 
@@ -829,6 +922,9 @@ fn run<S: MosaicSource, P: Sample>(
             }
 
             let (mut lit, mut zero) = (false, false);
+            // The linear samples of the rows in `RingTile::mos`, and one row of combined codes.
+            let mut measured = [0u16; 8 * MS];
+            let mut codes = [[0u16; 3]; TW];
             with_ring_tile(|t| {
                 let top = out_r0 - 3;
                 let g_end = out_r1 + 3;
@@ -842,26 +938,30 @@ fn run<S: MosaicSource, P: Sample>(
                     let collimit_c = (left + TW - 3).min(w - 5);
                     let mos_col0 = left - 2;
                     let mos_len = (collimit_g + 2) - mos_col0;
-
-                    for mr in (top - 2)..(top + 2) {
-                        let (l, z) = ctx.src.load_strip(
-                            mr,
-                            mos_col0,
-                            &mut t.mos[(mr & 7) * MS..][..mos_len],
-                        );
+                    let mut load = |mr: usize, measured: &mut [u16], t: &mut RingTile| {
+                        let at = (mr & 7) * MS;
+                        let mos = &mut t.mos[at..][..mos_len];
+                        let (l, z) = if M::CODED {
+                            let linear = &mut measured[at..][..mos_len];
+                            let found = ctx.src.load_strip(mr, mos_col0, linear);
+                            for (code, &v) in mos.iter_mut().zip(linear.iter()) {
+                                *code = ctx.metric.encode(v);
+                            }
+                            found
+                        } else {
+                            ctx.src.load_strip(mr, mos_col0, mos)
+                        };
                         lit |= l;
                         zero |= z;
+                    };
+
+                    for mr in (top - 2)..(top + 2) {
+                        load(mr, &mut measured, t);
                     }
 
                     for g_row in top..g_end {
                         let mr = g_row + 2;
-                        let (l, z) = ctx.src.load_strip(
-                            mr,
-                            mos_col0,
-                            &mut t.mos[(mr & 7) * MS..][..mos_len],
-                        );
-                        lit |= l;
-                        zero |= z;
+                        load(mr, &mut measured, t);
 
                         let tr = g_row - top;
                         ctx.green_step(g_row, left, collimit_g - left, tr, t);
@@ -878,7 +978,18 @@ fn run<S: MosaicSource, P: Sample>(
                             if is_first {
                                 ctx.border_cols(c_r, 0..BORDER, row_out);
                             }
-                            ctx.combine_step(left, collimit_c - left, tr - 3, t, row_out);
+                            if M::CODED {
+                                let end = collimit_c - left;
+                                ctx.combine_step(0, end, tr - 3, t, &mut codes);
+                                let linear = &measured[(c_r & 7) * MS + 2..][..end];
+                                for tc in 3..end {
+                                    let own = ctx.fc(c_r, left + tc);
+                                    row_out[left + tc] =
+                                        ctx.metric.output(codes[tc], own, linear[tc]);
+                                }
+                            } else {
+                                ctx.combine_step(left, collimit_c - left, tr - 3, t, row_out);
+                            }
                             if is_last {
                                 ctx.border_cols(c_r, (w - BORDER)..w, row_out);
                             }
@@ -961,7 +1072,7 @@ mod tests {
         mosaic: &[u16],
         w: usize,
         pattern: [[u8; 2]; 2],
-        rgb_cam: &[[f32; 3]; 3],
+        rgb_cam: Option<&[[f32; 3]; 3]>,
         simd: bool,
     ) -> Vec<[u16; 3]> {
         let height = mosaic.len() / w;
@@ -981,16 +1092,18 @@ mod tests {
     fn same_result_on_one_thread_and_many() {
         let (w, h) = (1500, 1300); // several bands of several strips
         let mosaic = input(w, h, true);
-        let run = |threads: usize| {
+        let run = |threads: usize, cam| {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(threads)
                 .build()
                 .unwrap();
-            pool.install(|| demosaiced(&mosaic, w, LAYOUTS[2], &RGB_CAM, has_simd()))
+            pool.install(|| demosaiced(&mosaic, w, LAYOUTS[2], cam, has_simd()))
         };
-        let one = run(1);
-        for _ in 0..3 {
-            assert!(run(8) == one);
+        for cam in [Some(&RGB_CAM), None] {
+            let one = run(1, cam);
+            for _ in 0..3 {
+                assert!(run(8, cam) == one);
+            }
         }
     }
 
@@ -1011,8 +1124,14 @@ mod tests {
                 .chain(TW - 4..TW + 24)
                 .chain([STEP_W * 2 + 11])
             {
-                for (noise, cam) in [(true, &RGB_CAM), (false, &RGB_CAM), (true, &WILD_CAM)] {
-                    if cam == &WILD_CAM && w > 52 {
+                for (noise, cam) in [
+                    (true, Some(&RGB_CAM)),
+                    (false, Some(&RGB_CAM)),
+                    (true, Some(&WILD_CAM)),
+                    (true, None),
+                    (false, None),
+                ] {
+                    if cam == Some(&WILD_CAM) && w > 52 {
                         continue;
                     }
                     let h = MIN_SIDE + w % 37 + if w % 3 == 0 { BH + 10 } else { 0 };
@@ -1045,7 +1164,7 @@ mod tests {
                 };
                 let mos = mosaic::from_sensor(&sensor, win, pat, black, gains).unwrap();
                 let mut want = vec![[0u16; 3]; w * h];
-                demosaic(&mos, w, pat, &RGB_CAM, &mut want);
+                demosaic(&mos, w, pat, Some(&RGB_CAM), &mut want);
 
                 let mut got_u16 = vec![[0u16; 3]; w * h];
                 assert!(demosaic_sensor(
@@ -1055,7 +1174,7 @@ mod tests {
                     black,
                     gains,
                     true,
-                    &RGB_CAM,
+                    Some(&RGB_CAM),
                     &mut got_u16
                 ));
                 assert_eq!(got_u16, want);
@@ -1068,7 +1187,7 @@ mod tests {
                     black,
                     gains,
                     false,
-                    &RGB_CAM,
+                    Some(&RGB_CAM),
                     &mut got_f32
                 ));
                 let mut want_f32 = vec![0.0f32; w * h * 3];
@@ -1100,7 +1219,7 @@ mod tests {
                             black,
                             gains,
                             true,
-                            &RGB_CAM,
+                            Some(&RGB_CAM),
                             &mut got_u16
                         ),
                         "zero at {r}, {c}"
@@ -1117,8 +1236,44 @@ mod tests {
                     }
                 }
                 let mut from_c = vec![[0u16; 3]; w * h];
-                demosaic_cells(&cells, w, h, pat, &RGB_CAM, &mut from_c);
+                demosaic_cells(&cells, w, h, pat, Some(&RGB_CAM), &mut from_c);
                 assert_eq!(from_c, want);
+            }
+        }
+    }
+
+    /// NegPy's demosaic from each source, and what it promises: measured samples stay as they are,
+    /// and scaling one channel moves no other.
+    #[test]
+    fn log_code_keeps_samples_and_ignores_the_source() {
+        for pat in LAYOUTS {
+            for (h, w) in [(17, 19), (170, 263)] {
+                let mos = input(w, h, false);
+                let mut want = vec![[0u16; 3]; w * h];
+                demosaic(&mos, w, pat, None, &mut want);
+                let color = |r: usize, c: usize| pat[r & 1][c & 1] as usize;
+                for (i, px) in want.iter().enumerate() {
+                    assert_eq!(
+                        px[color(i / w, i % w) % 3 + color(i / w, i % w) / 3],
+                        mos[i]
+                    );
+                }
+
+                let cw = w.div_ceil(2);
+                let mut cells = vec![[0u16; 4]; cw * h.div_ceil(2)];
+                for (i, &v) in mos.iter().enumerate() {
+                    let (r, c) = (i / w, i % w);
+                    cells[r / 2 * cw + c / 2][color(r, c)] = v;
+                }
+                let mut got = vec![[0u16; 3]; w * h];
+                demosaic_cells(&cells, w, h, pat, None, &mut got);
+                assert_eq!(got, want);
+
+                let mut unit = vec![[0f32; 3]; w * h];
+                demosaic(&mos, w, pat, None, &mut unit);
+                for (u, v) in unit.as_flattened().iter().zip(want.as_flattened()) {
+                    assert!((u * 65535.0 - *v as f32).abs() <= 0.51, "{u} {v}");
+                }
             }
         }
     }

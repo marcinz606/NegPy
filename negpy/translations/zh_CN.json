@@ -1444,7 +1444,7 @@
   "How strongly the matrix previews here, while Strength on the Calibration card applies it.": "此处只是矩阵的预览强度，真正应用它的是校准卡片上的强度。",
   "How suddenly the shadows turn black.": "暗部变黑的突然程度。",
   "How the calibration is applied; run Roll Analysis again after a change.": "校准的应用方式；更改后请重新运行胶卷分析。",
-  "How the camera's raw data becomes pixels: Auto is fast on screen and uses AHD for export.": "相机原始数据转换为像素的方式：自动在屏幕上更快，导出时使用 AHD。",
+  "How the camera's raw data becomes pixels: Auto is fast on screen and uses NegPy, made for film scans, for export.": "相机原始数据转换为像素的方式：自动在屏幕上更快，导出时使用专为胶片扫描设计的 NegPy。",
   "How the contact sheet is laid out": "接触印相的布局方式",
   "How the film is digitized, for example a DSLR on a copy stand": "胶片的数字化方式，例如在翻拍架上使用 DSLR",
   "How the film was digitized, for example a DSLR on a copy stand": "胶片的数字化方式，例如在翻拍架上使用 DSLR",

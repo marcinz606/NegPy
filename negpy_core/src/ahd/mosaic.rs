@@ -42,7 +42,7 @@ pub fn gains(mut multipliers: [f32; 4], maximum: u32) -> [f32; 4] {
 /// gives 0, as it does in LibRaw there (`to_int`).
 #[inline(always)]
 #[allow(clippy::manual_clamp)] // max/min drop NaN to 0 without clamp's NaN branch
-pub(super) fn scale_one(v: u16, black: u16, gain: f32) -> (u16, u16) {
+pub(crate) fn scale_one(v: u16, black: u16, gain: f32) -> (u16, u16) {
     let d = v.saturating_sub(black);
     #[cfg(target_arch = "aarch64")]
     let scaled = (d as f32 * gain).min(65535.0) as i32 as u16;

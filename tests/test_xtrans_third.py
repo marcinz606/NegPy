@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import rawpy
-from xtrans_cfa import XTRANS_CFA
+from xtrans_cfa import XTRANS_CFA, write_xtrans_dng
 
 from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, fast_postprocess
 from negpy.infrastructure.loaders.xtrans import find_block_phase, xtrans_third
@@ -17,6 +17,8 @@ _WHITE = 16383
 def _raw(mosaic: np.ndarray, pattern: np.ndarray = XTRANS_CFA) -> SimpleNamespace:
     return SimpleNamespace(
         raw_pattern=pattern,
+        raw_color=lambda y, x: int(pattern[y % len(pattern), x % len(pattern)]),
+        sizes=SimpleNamespace(top_margin=0, left_margin=0),
         color_desc=b"RGBG",
         raw_image_visible=mosaic,
         black_level_per_channel=[_BLACK] * 4,
@@ -81,6 +83,20 @@ def test_shifted_pattern_gives_the_same_colors(oy: int, ox: int) -> None:
     expected = np.rint(np.asarray(levels) * 65535.0 / (_WHITE - _BLACK))
     for c in range(3):
         assert np.all(out[..., c] == expected[c])
+
+
+@pytest.mark.parametrize("margins", [(6, 6), (2, 0), (0, 2), (4, 2), (3, 0), (14, 0), (0, 14)])
+def test_sensor_margins_do_not_change_the_colors(tmp_path, margins: tuple) -> None:
+    mosaic = np.array([3000, 6000, 9000], dtype=np.uint16)[np.tile(XTRANS_CFA, (100, 100))]
+    decoded = []
+    for m in ((0, 0), margins):
+        path = tmp_path / f"{m[0]}_{m[1]}.dng"
+        write_xtrans_dng(path, mosaic, m)
+        with rawpy.imread(str(path)) as raw:
+            assert (raw.sizes.top_margin, raw.sizes.left_margin) == m
+            decoded.append(xtrans_third(raw))
+    assert decoded[0] is not None and decoded[1] is not None
+    np.testing.assert_array_equal(decoded[1], decoded[0])
 
 
 def test_white_balance_is_divided_by_the_smallest_gain() -> None:

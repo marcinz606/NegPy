@@ -43,7 +43,7 @@ from negpy.features.stitch.logic import stitch_composite
 from negpy.features.stitch.models import StitchConfig, stitch_token
 from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.memory import available_system_memory_bytes
-from negpy.features.process.logic import highlight_reconstruction_bright_gain
+from negpy.features.process.logic import highlight_reconstruction_bright_gain, triplet_demosaic
 from negpy.features.process.models import DemosaicMode
 from negpy.services.rendering.preview_cache import PreviewBufferCache, PreviewCacheKey, PreviewCacheUsage
 from negpy.services.rendering.prefetch_policy import PrefetchDecision, decide_prefetch
@@ -998,8 +998,14 @@ class PreviewManager:
         from concurrent.futures import ThreadPoolExecutor
         import threading
 
+        # AUTO bins the CFA on the fast path, which triplet_demosaic's explicit method would skip.
+        fast = not full_resolution and DemosaicMode(demosaic) == DemosaicMode.AUTO
+        channel_demosaic = demosaic if fast else triplet_demosaic(demosaic)
+
         def _decode_channel(path: str) -> Tuple[ImageBuffer, Dimensions, dict]:
-            return self.load_linear_preview(path, color_space, False, full_resolution, None, demosaic=demosaic, should_cancel=should_cancel)
+            return self.load_linear_preview(
+                path, color_space, False, full_resolution, None, demosaic=channel_demosaic, should_cancel=should_cancel
+            )
 
         if parallel_channels and not getattr(threading.current_thread(), "_negpy_background", False):
             with ThreadPoolExecutor(max_workers=3) as pool:

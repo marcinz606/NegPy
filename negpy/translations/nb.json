@@ -1444,7 +1444,7 @@
   "How strongly the matrix previews here, while Strength on the Calibration card applies it.": "Hvor sterkt matrisen forhåndsvises her, mens Styrke på kortet Kalibrering bruker den.",
   "How suddenly the shadows turn black.": "Hvor brått skyggene blir svarte.",
   "How the calibration is applied; run Roll Analysis again after a change.": "Hvordan kalibreringen brukes; kjør rullanalyse på nytt etter en endring.",
-  "How the camera's raw data becomes pixels: Auto is fast on screen and uses AHD for export.": "Hvordan kameraets rådata blir til piksler: Auto er raskt på skjermen og bruker AHD ved eksport.",
+  "How the camera's raw data becomes pixels: Auto is fast on screen and uses NegPy, made for film scans, for export.": "Hvordan kameraets rådata blir til piksler: Auto er raskt på skjermen og bruker NegPy, som er laget for filmskanninger, ved eksport.",
   "How the contact sheet is laid out": "Hvordan kontaktarket er satt opp",
   "How the film is digitized, for example a DSLR on a copy stand": "Hvordan filmen digitaliseres, for eksempel et speilreflekskamera på et reprostativ",
   "How the film was digitized, for example a DSLR on a copy stand": "Hvordan filmen ble digitalisert, for eksempel et speilreflekskamera på et reprostativ",

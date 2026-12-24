@@ -13,7 +13,7 @@
 
 use std::arch::aarch64::*;
 
-use super::{GS, MS, RS, RingTile, Sample, TW};
+use super::{Cielab, GS, LogCode, MS, RS, RingTile, Sample, TW};
 
 // Every function here is `#[target_feature(enable = "neon")]`. NEON is part of the AArch64
 // baseline, so the callers in `super` may call them (`unsafe` only for that reason).
@@ -245,11 +245,72 @@ unsafe fn nb<const G: usize>(up: *const u16, p: *const u16, dn: *const u16) -> N
     }
 }
 
-/// Red/blue and CIELab for both directions from strip column `tc` up to `tclimit`; `G` is 0 when
+/// `Metric::triple` for 8 pixels.
+pub(crate) trait SimdMetric {
+    /// Constants held in registers over a row.
+    type Regs: Copy;
+    /// # Safety
+    /// Needs NEON.
+    unsafe fn regs(&self) -> Self::Regs;
+    /// # Safety
+    /// Needs NEON.
+    unsafe fn triple8(
+        &self,
+        regs: Self::Regs,
+        rgb: (uint16x8_t, uint16x8_t, uint16x8_t),
+    ) -> (int16x8_t, int16x8_t, int16x8_t);
+}
+
+impl SimdMetric for Cielab {
+    type Regs = [float32x4_t; 3];
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn regs(&self) -> Self::Regs {
+        let [x, y, z] = &self.xyz_cam;
+        // SAFETY: each row holds 4 values.
+        unsafe {
+            [
+                vld1q_f32(x.as_ptr()),
+                vld1q_f32(y.as_ptr()),
+                vld1q_f32(z.as_ptr()),
+            ]
+        }
+    }
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn triple8(
+        &self,
+        [xc0, xc1, xc2]: Self::Regs,
+        (r, g, b): (uint16x8_t, uint16x8_t, uint16x8_t),
+    ) -> (int16x8_t, int16x8_t, int16x8_t) {
+        lab8(r, g, b, self.cbrt, xc0, xc1, xc2)
+    }
+}
+
+impl SimdMetric for LogCode {
+    type Regs = ();
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn regs(&self) -> Self::Regs {}
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn triple8(
+        &self,
+        _: Self::Regs,
+        (r, g, b): (uint16x8_t, uint16x8_t, uint16x8_t),
+    ) -> (int16x8_t, int16x8_t, int16x8_t) {
+        // The halving add and subtract keep the 17th bit.
+        let diff = |x| vshrq_n_s16::<1>(vreinterpretq_s16_u16(vhsubq_u16(x, g)));
+        let l = vshrq_n_u16::<1>(vhaddq_u16(vhaddq_u16(r, b), g));
+        (vreinterpretq_s16_u16(l), diff(r), diff(b))
+    }
+}
+
+/// Red/blue and the metric for both directions from strip column `tc` up to `tclimit`; `G` is 0 when
 /// `tc` is a green pixel, 1 when it is red or blue, and `f` is this row's red or blue colour.
 #[allow(clippy::too_many_arguments)]
 #[target_feature(enable = "neon")]
-pub(super) fn rb_row<const G: usize>(
+pub(super) fn rb_row<const G: usize, M: SimdMetric>(
     f: usize,
     mut tc: usize,
     tclimit: usize,
@@ -257,8 +318,7 @@ pub(super) fn rb_row<const G: usize>(
     g_rows: [usize; 3],
     out_slot: usize,
     t: &mut RingTile,
-    cbrt: &[f32; 0x10000],
-    xyz_cam: &[[f32; 4]; 3],
+    metric: &M,
 ) -> usize {
     if tc + 16 > tclimit {
         return tc;
@@ -270,11 +330,7 @@ pub(super) fn rb_row<const G: usize>(
     let c = 2 - f;
     // SAFETY: the asserts bound every access below.
     unsafe {
-        let (xc0, xc1, xc2) = (
-            vld1q_f32(xyz_cam[0].as_ptr()),
-            vld1q_f32(xyz_cam[1].as_ptr()),
-            vld1q_f32(xyz_cam[2].as_ptr()),
-        );
+        let regs = metric.regs();
         let one = vdupq_n_s32(1);
         let mp = t.mos.as_ptr();
         let gp = t.green.as_ptr();
@@ -324,7 +380,7 @@ pub(super) fn rb_row<const G: usize>(
                     vst1q_u16(q.add(o), v.0);
                     vst1q_u16(q.add(TW + o), v.1);
                     vst1q_u16(q.add(2 * TW + o), v.2);
-                    let lab = lab8(v.0, v.1, v.2, cbrt, xc0, xc1, xc2);
+                    let lab = metric.triple8(regs, v);
                     vst1q_s16(l.add(o), lab.0);
                     vst1q_s16(l.add(TW + o), lab.1);
                     vst1q_s16(l.add(2 * TW + o), lab.2);

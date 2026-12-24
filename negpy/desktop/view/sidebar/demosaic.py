@@ -10,7 +10,7 @@ from negpy.desktop.session import camera_raw_preview
 from negpy.features.process.models import DemosaicMode, ProcessMode
 from negpy.infrastructure.loaders.helpers import supported_demosaic_modes
 
-_TIP = tr("How the camera's raw data becomes pixels: Auto is fast on screen and uses AHD for export.")
+_TIP = tr("How the camera's raw data becomes pixels: Auto is fast on screen and uses NegPy, made for film scans, for export.")
 
 _HIGHLIGHT_TIP = tr(
     "Rebuilds blown highlights in a camera RAW: Blend suits sun and sky, and Reconstruct is stronger but can get the color wrong."
