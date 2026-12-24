@@ -90,7 +90,7 @@ Die Falte **Messwerte** enthält Zahlen zum Scan. Ein bernsteinfarbener Wert ist
 *   **Reparatur**: Anteil des Bildes, den die Staubentfernung neu geschrieben hat.
 *   **Gamut**: Anteil, den der Proof-Drucker nicht drucken kann, solange du einen Softproof nutzt.
 
-<!-- panel:basic src:997366d1 -->
+<!-- panel:basic src:b434138e -->
 ### Einfach: die Regler, die die meisten Bilder brauchen
 
 Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eigenen Karte, eine Änderung erscheint also an beiden Stellen.
@@ -99,8 +99,8 @@ Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eige
 *   **WB wählen**: Klicke im Bild auf etwas, das grau sein soll. NegPy korrigiert die Farbe.
 *   **Probestreifen**: zeigt ein Raster von Versionen mit unterschiedlicher Helligkeit und unterschiedlichem Kontrast. Klicke auf die Version, die dir gefällt.
 *   **Auto-Zuschnitt**: findet die Kanten des Bildes und schneidet darauf zu.
-*   **Helligkeit**: wie hell der Abzug ist. Nach rechts wird der Abzug heller. Der Regler entspricht der **Abzugsdichte** auf der Karte Ton, die andersherum läuft: Die Zahl sinkt, wenn der Abzug heller wird.
-*   **Kontrast**: Nach rechts steigt der Kontrast. Der Regler entspricht der **ISO-R-Gradation** auf der Karte Ton, wo eine kleinere Zahl mehr Kontrast gibt.
+*   **Abzugsdichte**: wie hell oder dunkel der Abzug ist. Niedriger ist heller.
+*   **ISO-R-Gradation**: der Kontrast. Eine kleinere Zahl gibt mehr Kontrast.
 *   **Temperatur**: macht das Bild wärmer oder kühler.
 *   **Chroma**: die Stärke der Farben.
 *   **Schärfen**: macht Details schärfer.

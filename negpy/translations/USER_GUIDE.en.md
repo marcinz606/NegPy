@@ -267,8 +267,8 @@ The first tab under **Frame**. Each control here is the same one as on its own c
 *   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color.
 *   **Test Strip**: shows a grid of versions at different brightness and contrast. Click the one you like.
 *   **Auto Crop**: finds the edges of the picture and crops to them.
-*   **Brightness**: how light the print is. Move it right for a lighter print. It is **Print Density** on the Tone card, which runs the other way, so the number goes down as the print gets lighter.
-*   **Contrast**: move it right for more contrast. It is **ISO-R Grade** on the Tone card, where a lower number gives more contrast.
+*   **Print Density**: how light or dark the print is. Lower is lighter.
+*   **ISO-R Grade**: the contrast. A lower number gives more contrast.
 *   **Temperature**: makes the picture warmer or cooler.
 *   **Chroma**: the strength of the colors.
 *   **Sharpening**: makes detail crisper.

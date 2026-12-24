@@ -28,12 +28,14 @@ def test_the_frame_tab_is_saved_as_a_key(panel):
     assert panel.controller.session.repo.get_global_setting("right_panel_tab") == "tone"
 
 
-def test_brightness_runs_opposite_to_print_density(panel):
-    src = panel.controls_panel.tone_sidebar.density_slider
-    clone = panel.basic_sidebar.brightness_slider
-    assert clone.slider.invertedAppearance() and not src.slider.invertedAppearance()
-    assert clone.slider._default_pos == pytest.approx(1.0 - src.slider._default_pos)
+def test_each_slider_matches_the_one_on_its_card(panel):
+    for clone, src in panel.basic_sidebar._mirrors:
+        assert clone.label.text() == src.label.text()
+        assert clone.slider.invertedAppearance() == src.slider.invertedAppearance()
+        assert clone.toolTip() == src.toolTip()
 
+    clone, src = panel.basic_sidebar._mirrors[0]
+    assert src is panel.controls_panel.tone_sidebar.density_slider
     committed = []
     src.valueCommitted.connect(committed.append)
     clone.mirror_value(0.4, commit=True)
@@ -77,7 +79,7 @@ def test_showing_basic_returns_the_cards_to_global(panel):
     panel.show()
     try:
         assert [c.currentIndex() for c in (cp.color_sidebar.region_btn, cp.tone_sidebar.ch_btn, cp.paper_sidebar.ch_btn)] == [0, 0, 0]
-        assert not panel.basic_sidebar.contrast_slider.isHidden()
+        assert not panel.basic_sidebar._mirrors[1][0].isHidden()
     finally:
         panel.hide()
 
@@ -91,7 +93,7 @@ def test_a_bw_frame_hides_the_color_controls(panel):
     basic.sync_ui()
     temperature = next(c for c, s in basic._mirrors if s is cp.color_sidebar.temp_slider)
     assert basic.pick_wb_btn.isHidden() and temperature.isHidden()
-    assert not basic.brightness_slider.isHidden()
+    assert not basic._mirrors[0][0].isHidden()
 
 
 def test_analysis_starts_closed_on_a_short_screen():
