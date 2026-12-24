@@ -8,13 +8,17 @@ from negpy.kernel.system.text import count_of
 from negpy.services.assets import rolls
 
 
+# A folder with more images than this asks first: it is likely an archive, picked by mistake.
+_LOAD_WITHOUT_ASKING = 100
+
+
 def confirm_load_roll(parent, repo, image_count: int, label: str) -> bool:
-    """Ask before hashing and thumbnailing a folder's images into the session.
+    """Ask before loading a large folder.
 
     Skippable via "Always load without asking", persisted so importing a library
     full of rolls one at a time does not re-prompt for each.
     """
-    if repo.get_global_setting("library_autoload_folders", False):
+    if image_count <= _LOAD_WITHOUT_ASKING or repo.get_global_setting("library_autoload_folders", False):
         return True
 
     n = image_count
@@ -22,7 +26,7 @@ def confirm_load_roll(parent, repo, image_count: int, label: str) -> bool:
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle(tr("Load Roll"))
     box.setText(tr("Load {value} from “{label}”?", value=count_of(n, "image"), label=label))
-    box.setInformativeText(tr("They are hashed and thumbnailed on load, which takes a moment on a large roll."))
+    box.setInformativeText(tr("NegPy reads every file once, so a large folder takes some time."))
     remember = box_toggle(tr("Always Load Without Asking"))
     box.setCheckBox(remember)
     load = box.addButton(tr("Load"), QMessageBox.ButtonRole.AcceptRole)

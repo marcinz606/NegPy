@@ -74,6 +74,7 @@ def _fake_window():
     panel = SimpleNamespace(
         findChildren=root.findChildren,
         tab_path=lambda _w: ["Frame", "Exposure"],
+        basic_sidebar=QWidget(root),
         favourites_sidebar=favourites,
         reveal_widget=MagicMock(),
     )

@@ -39,14 +39,15 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 1.  On the **Library** tab, import a folder as a roll and open it.
 2.  On the **Roll** tab, check **Setup** (film type and scanner).
 3.  On **Frame › Geometry**, crop and straighten. Then run **Roll Analysis** on the Roll tab, so the frames match.
-4.  On the other **Frame** tabs, set brightness, contrast and color (**Exposure**), the look (**Look**), and remove dust (**Finish**).
+4.  On **Frame › Basic**, set brightness, contrast and color. Most frames need no more. The other **Frame** tabs have every control: **Exposure**, the look (**Look**), and dust removal (**Finish**).
 5.  Export on the **Export** tab.
 
 | Tab | Cards |
 |---|---|
 | **Roll** | Setup · Raw Decode · Optics · Calibration · Metering · Roll Analysis · Frame Assembly |
+| **Frame › Basic** | The controls most frames need |
 | **Frame › Geometry** | Crop · Straighten |
-| **Frame › Exposure** | Filtration · Tone · Paper Response · Dodge & Burn |
+| **Frame › Exposure** | Tone · Filtration · Paper Response · Dodge & Burn |
 | **Frame › Look** | Lab · Alternative Processes · Toning |
 | **Frame › Finish** | Retouch · Finishing |
 | **Frame › Favorites** (star) | Your chosen sliders · Presets |
@@ -63,14 +64,14 @@ A tab with several cards has a bar such as **3 of 5 cards edited**, with reset, 
 
 ### Frame or roll
 
-Each card on the **Roll** and **Metadata** tabs has **Frame** (amber) and **Roll** (red). The lit one shows where the card's values live.
+Each card on the **Roll** and **Metadata** tabs has **Frame** (amber) and **Roll** (red). The lit one, and the words **This Frame** or **Roll** beside it, show where the card's values live.
 
 *   The card follows the roll until you edit it on this frame. **Roll** gives the roll this frame's values; **Frame** keeps them on this frame only.
 *   **Reset to Roll** puts the roll's values back on the card.
 *   To make frames follow the roll again on a Roll tab card, copy it from a frame that follows the roll, then paste it onto them.
-*   A card on a **Frame** tab holds this frame's own values. Its copy button, **Apply to Frames**, copies them once to the selection or the whole roll.
+*   A card on a **Frame** tab holds this frame's own values. Its copy button, **Apply to Frames**, shows while the pointer is on the card, and copies them once to the selection or the whole roll.
 
-Right-click a card header for **Copy Card Settings** and **Undo Change to Several Frames**. After an Apply, Paste, Reset or Roll push to several frames, the message strip above the picture also offers **Undo**, which puts every frame back at once. It works until your next edit. A setting that changed again after the push keeps its new value. Frames that are not one roll show only **Frame** until you save them as a roll.
+Right-click a card header for **Copy Card Settings**, **Apply to Frames…** (on a Frame tab) and **Undo Change to Several Frames**. After an Apply, Paste, Reset or Roll push to several frames, the message strip above the picture also offers **Undo**, which puts every frame back at once. It works until your next edit. A setting that changed again after the push keeps its new value. Frames that are not one roll show only **Frame** until you save them as a roll.
 
 ### What carries to the next frame
 
@@ -255,6 +256,28 @@ The **Readouts** fold holds numbers about the scan. Amber is a warning; hover a 
 
 ---
 
+## Basic tab
+
+<!-- panel:basic -->
+### Basic: the controls most frames need
+
+The first tab under **Frame**. Each control here is the same one as on its own card, so a change shows in both places.
+
+*   **Auto**: lets NegPy set the brightness and contrast of each frame (Auto Density and Auto Grade together).
+*   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color.
+*   **Test Strip**: shows a grid of versions at different brightness and contrast. Click the one you like.
+*   **Auto Crop**: finds the edges of the picture and crops to them.
+*   **Brightness**: how light the print is. Move it right for a lighter print. It is **Print Density** on the Tone card, which runs the other way, so the number goes down as the print gets lighter.
+*   **Contrast**: move it right for more contrast. It is **ISO-R Grade** on the Tone card, where a lower number gives more contrast.
+*   **Temperature**: makes the picture warmer or cooler.
+*   **Chroma**: the strength of the colors.
+*   **Sharpening**: makes detail crisper.
+*   **Print stock**: the paper the picture prints on.
+
+When this tab opens, the Filtration, Tone and Paper Response cards go back to **Global**, so these controls change the whole picture.
+
+---
+
 ## 4. Geometry tab
 
 Two cards: **Crop** sets the part of the picture you keep, and **Straighten** turns and levels it. Both hold this frame's own values. Their **Apply to Frames** button copies them to the selection or the whole roll ([§1](#frame-or-roll)).
@@ -295,20 +318,8 @@ Crop before a large Tilt or Swing, or the film border can come into view and dar
 
 These four cards set the brightness, contrast and color of the print.
 
-<!-- panel:color -->
-### 5.1 Filtration: color balance
-
-Corrects the color of the print, as the color filters of a darkroom enlarger do. **Global / Shadows / Highlights** applies the color controls to the whole picture, or mostly to its dark or bright parts.
-
-*   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color to make it gray.
-*   **Temperature**: makes the picture warmer or cooler.
-*   **Cyan / Magenta / Yellow**: shift the color between cyan and red, magenta and green, or yellow and blue.
-*   **Ring-around** (`Shift+F`): shows the picture as a grid of slightly different colors. Click the one that looks right. `Esc` closes it.
-*   **Cast Removal**: removes a color cast that differs between the dark and bright parts of the picture. It starts at 0.5 (half) on color negatives and at 0 on slides. Leaves, sky and water do not count as gray, so they keep their color.
-*   **Filter**: a colored filter, as on the camera lens for black-and-white film. It shows only on a color negative or color slide in B&W, and replaces the controls above. Each filter darkens the colors opposite to its own. Yellow #8, Deep Yellow #15, Orange #21 and Red #25 make a blue sky darker, step by step. Red also makes leaves dark and skin pale. Yellow-Green #11 and Green #58 make leaves lighter and skin darker. None gives the look of a normal black-and-white film.
-
 <!-- panel:tone -->
-### 5.2 Tone: brightness and contrast
+### 5.1 Tone: brightness and contrast
 
 How light or dark the print is, and how much contrast it has.
 
@@ -328,6 +339,18 @@ How light or dark the print is, and how much contrast it has.
 *   **Global / R / G / B**: R, G or B applies the grades to one color only, for a cast that differs between shadows and highlights.
 
 **White Point** and **Black Point** are on the Roll tab's **Metering** card ([§10.3](#103-metering-negative--positive)).
+
+<!-- panel:color -->
+### 5.2 Filtration: color balance
+
+Corrects the color of the print, as the color filters of a darkroom enlarger do. **Global / Shadows / Highlights** applies the color controls to the whole picture, or mostly to its dark or bright parts.
+
+*   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color to make it gray.
+*   **Temperature**: makes the picture warmer or cooler.
+*   **Cyan / Magenta / Yellow**: shift the color between cyan and red, magenta and green, or yellow and blue.
+*   **Ring-around** (`Shift+F`): shows the picture as a grid of slightly different colors. Click the one that looks right. `Esc` closes it.
+*   **Cast Removal**: removes a color cast that differs between the dark and bright parts of the picture. It starts at 0.5 (half) on color negatives and at 0 on slides. Leaves, sky and water do not count as gray, so they keep their color.
+*   **Filter**: a colored filter, as on the camera lens for black-and-white film. It shows only on a color negative or color slide in B&W, and replaces the controls above. Each filter darkens the colors opposite to its own. Yellow #8, Deep Yellow #15, Orange #21 and Red #25 make a blue sky darker, step by step. Red also makes leaves dark and skin pale. Yellow-Green #11 and Green #58 make leaves lighter and skin darker. None gives the look of a normal black-and-white film.
 
 <!-- panel:paper -->
 ### 5.3 Paper Response: the paper

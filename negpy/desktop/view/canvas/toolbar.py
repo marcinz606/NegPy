@@ -482,6 +482,9 @@ class ActionToolbar(QWidget):
         self._show_source(0)
 
         # Mirrors the Export panel's button once MainWindow calls mirror_export.
+        self._export_labels: tuple[tuple[str, ...], ...] = ()
+        self._export_short = False
+        self._export_scope = 0
         self._export_menu = QMenu(self)
         self._export_menu.setToolTipsVisible(True)
         self.export_split, self.btn_export, self.btn_export_menu = make_split_button(
@@ -1500,20 +1503,32 @@ class ActionToolbar(QWidget):
         self.btn_export.clicked.connect(source.click)
         self._export_menu.addActions(scope_menu.actions())
         # The menu lists the current, selected and all-visible scopes in that order.
-        labels = (tr("Frame"), tr("Selected"), tr("Roll"))
-        width = 0
-        for label in labels:
-            self._show_export_scope(label)
-            width = max(width, self.btn_export.sizeHint().width())
-        self.btn_export.setMinimumWidth(width)
-        for action, label in zip(scope_menu.actions(), labels, strict=True):
-            action.toggled.connect(lambda checked, label=label: checked and self._show_export_scope(label))
+        self._export_labels = (
+            (tr("Export Frame"), tr("Export Selected"), tr("Export Roll")),
+            (tr("Frame"), tr("Selected"), tr("Roll")),
+        )
+        for i, action in enumerate(scope_menu.actions()):
+            action.toggled.connect(lambda checked, i=i: checked and self._show_export_scope(i))
             if action.isChecked():
-                self._show_export_scope(label)
+                self._export_scope = i
+        self._show_export_name(True)
         _ExportMirror(source, self.btn_export, self.btn_export_menu)
 
-    def _show_export_scope(self, label: str) -> None:
-        self.btn_export.setText(icon_text(label))
+    def _show_export_scope(self, index: int) -> None:
+        self._export_scope = index
+        self.btn_export.setText(icon_text(self._export_labels[self._export_short][index]))
+
+    def _show_export_name(self, shown: bool) -> None:
+        """The whole label, or the scope alone where the bar has no room. The width fits every scope."""
+        self._export_short = not shown
+        if not self._export_labels:
+            return
+        width = 0
+        for label in self._export_labels[self._export_short]:
+            self.btn_export.setText(icon_text(label))
+            width = max(width, self.btn_export.sizeHint().width())
+        self.btn_export.setMinimumWidth(width)
+        self._show_export_scope(self._export_scope)
 
     def _on_source_chosen(self, index: int) -> None:
         state = self.session.state
@@ -2131,9 +2146,13 @@ class ActionToolbar(QWidget):
             widget.setVisible(True)
         self._sync_separators()
         # A name goes before a button does.
-        self._show_tools_name(True)
-        if self._bar_width() > w:
-            self._show_tools_name(False)
+        names = (self._show_export_name, self._show_tools_name)
+        for show in names:
+            show(True)
+        for show in names:
+            if self._bar_width() <= w:
+                break
+            show(False)
 
         extras = [item_id for item_id in reversed(self._item_ids) if item_id not in _COLLAPSE_ORDER]
         for item_id in extras + [item_id for item_id in _COLLAPSE_ORDER if item_id in self._item_ids]:

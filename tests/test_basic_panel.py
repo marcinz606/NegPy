@@ -1,0 +1,134 @@
+import pytest
+
+from conftest import FakeController as _Controller, FakeRepo as _Repo
+from negpy.desktop.view.sidebar.right_panel import RightPanel, analysis_starts_open, saved_frame_tab
+from negpy.features.process.models import ProcessMode
+
+
+@pytest.fixture
+def panel(qapp):
+    return RightPanel(_Controller(_Repo()))
+
+
+def test_basic_is_the_first_frame_tab_and_opens_by_default(panel):
+    assert panel._tab_keys[0] == "basic"
+    assert panel._active_index == 0
+
+
+@pytest.mark.parametrize(
+    "saved, key",
+    [(None, "basic"), (0, "geometry"), (1, "tone"), (5, "history"), (9, "basic"), (True, "basic"), ("color", "color"), ("gone", "basic")],
+)
+def test_a_saved_frame_tab_reads_as_a_key_or_an_old_index(panel, saved, key):
+    assert panel._tab_keys[saved_frame_tab(saved, panel._tab_keys)] == key
+
+
+def test_the_frame_tab_is_saved_as_a_key(panel):
+    panel.show_tab_by_key("tone")
+    assert panel.controller.session.repo.get_global_setting("right_panel_tab") == "tone"
+
+
+def test_brightness_runs_opposite_to_print_density(panel):
+    src = panel.controls_panel.tone_sidebar.density_slider
+    clone = panel.basic_sidebar.brightness_slider
+    assert clone.slider.invertedAppearance() and not src.slider.invertedAppearance()
+    assert clone.slider._default_pos == pytest.approx(1.0 - src.slider._default_pos)
+
+    committed = []
+    src.valueCommitted.connect(committed.append)
+    clone.mirror_value(0.4, commit=True)
+    assert committed == [0.4]
+
+
+def test_a_mirrored_drag_starts_and_ends_on_the_source(panel):
+    src = panel.controls_panel.color_sidebar.temp_slider
+    clone = next(c for c, s in panel.basic_sidebar._mirrors if s is src)
+    seen = []
+    src.dragStarted.connect(lambda: seen.append("start"))
+    src.dragEnded.connect(lambda: seen.append("end"))
+    clone.dragStarted.emit()
+    clone.dragEnded.emit()
+    assert seen == ["start", "end"]
+
+
+def test_print_stock_shares_the_cards_list_and_drives_it(panel):
+    src, combo = panel.controls_panel.paper_sidebar.paper_combo, panel.basic_sidebar.paper_combo
+    assert [combo.itemData(i) for i in range(combo.count())] == [src.itemData(i) for i in range(src.count())]
+    assert combo.currentIndex() == src.currentIndex()
+
+    combo._step(1)
+    assert src.currentIndex() == combo.currentIndex()
+
+
+def test_auto_turns_density_and_grade_on_or_off_together(panel):
+    tone, btn = panel.controls_panel.tone_sidebar, panel.basic_sidebar.auto_btn
+    before = tone.auto_both_action.isChecked()
+    btn.click()
+    assert tone.auto_both_action.isChecked() is btn.isChecked() is (not before)
+    assert tone.auto_density_action.isChecked() is tone.auto_grade_action.isChecked() is (not before)
+
+
+def test_showing_basic_returns_the_cards_to_global(panel):
+    cp = panel.controls_panel
+    cp.color_sidebar.region_btn.setCurrentIndex(1)
+    cp.tone_sidebar.ch_btn.setCurrentIndex(2)
+    cp.paper_sidebar.ch_btn.setCurrentIndex(3)
+    panel.show_tab_by_key("basic")
+    panel.show()
+    try:
+        assert [c.currentIndex() for c in (cp.color_sidebar.region_btn, cp.tone_sidebar.ch_btn, cp.paper_sidebar.ch_btn)] == [0, 0, 0]
+        assert not panel.basic_sidebar.contrast_slider.isHidden()
+    finally:
+        panel.hide()
+
+
+def test_a_bw_frame_hides_the_color_controls(panel):
+    from dataclasses import replace
+
+    state, cp, basic = panel.controller.state, panel.controls_panel, panel.basic_sidebar
+    state.config = replace(state.config, process=replace(state.config.process, process_mode=ProcessMode.BW))
+    cp._sync_all_sidebars()
+    basic.sync_ui()
+    temperature = next(c for c, s in basic._mirrors if s is cp.color_sidebar.temp_slider)
+    assert basic.pick_wb_btn.isHidden() and temperature.isHidden()
+    assert not basic.brightness_slider.isHidden()
+
+
+def test_analysis_starts_closed_on_a_short_screen():
+    from types import SimpleNamespace
+
+    def screen(height):
+        return SimpleNamespace(availableGeometry=lambda: SimpleNamespace(height=lambda: height))
+
+    assert not analysis_starts_open(screen(768)) and not analysis_starts_open(screen(900))
+    assert analysis_starts_open(screen(1040)) and analysis_starts_open(None)
+
+
+def test_a_card_names_its_scope_and_shows_copy_only_under_the_pointer(qapp):
+    from PyQt6.QtCore import QEvent, QPointF
+    from PyQt6.QtGui import QEnterEvent
+
+    from negpy.desktop.view.widgets.collapsible import CollapsibleSection
+
+    card = CollapsibleSection("Setup")
+    card.set_scope_buttons(True, "roll")
+    assert card.scope_label.text() == "Roll"
+    card.set_scope_buttons(True, "frame")
+    assert card.scope_label.text() == "This Frame"
+
+    btn = card.add_header_button("fa5s.clone", "Copy", on_hover=True)
+    assert btn.isHidden()
+    qapp.sendEvent(card, QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
+    assert not btn.isHidden()
+    qapp.sendEvent(card, QEvent(QEvent.Type.Leave))
+    assert btn.isHidden()
+
+
+@pytest.mark.parametrize("count, asks", [(36, False), (100, False), (101, True)])
+def test_only_a_large_folder_asks_before_it_loads(qapp, monkeypatch, count, asks):
+    from negpy.desktop.view import confirm
+
+    asked = []
+    monkeypatch.setattr(confirm.QMessageBox, "exec", lambda box: asked.append(box) or 0)
+    assert confirm.confirm_load_roll(None, _Repo(), count, "roll") is (not asks)
+    assert bool(asked) is asks

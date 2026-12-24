@@ -39,14 +39,15 @@ Per la matematica dietro ogni passaggio, leggi [PIPELINE.md](PIPELINE.md).
 1.  Nella scheda **Libreria**, importa una cartella come rullino e aprila.
 2.  Nella scheda **Rullino**, controlla **Configurazione** (tipo di pellicola e scanner).
 3.  In **Fotogramma › Geometria**, ritaglia e raddrizza. Poi esegui l'**Analisi del rullino** nella scheda Rullino, così i fotogrammi si uniformano.
-4.  Nelle altre schede di **Fotogramma**, imposta luminosità, contrasto e colore (**Esposizione**), l'aspetto (**Aspetto**) e rimuovi la polvere (**Finitura**).
+4.  In **Fotogramma › Base**, imposta luminosità, contrasto e colore. La maggior parte dei fotogrammi non richiede altro. Le altre schede di **Fotogramma** hanno tutti i controlli: **Esposizione**, l'aspetto (**Aspetto**) e la rimozione della polvere (**Finitura**).
 5.  Esporta nella scheda **Esporta**.
 
 | Scheda | Riquadri |
 |---|---|
 | **Rullino** | Configurazione · Decodifica RAW · Ottica · Calibrazione · Misurazione · Analisi del rullino · Composizione del fotogramma |
+| **Fotogramma › Base** | I controlli che servono alla maggior parte dei fotogrammi |
 | **Fotogramma › Geometria** | Ritaglio · Raddrizza |
-| **Fotogramma › Esposizione** | Filtratura · Tono · Risposta della carta · Schermatura e bruciatura |
+| **Fotogramma › Esposizione** | Tono · Filtratura · Risposta della carta · Schermatura e bruciatura |
 | **Fotogramma › Aspetto** | Lab · Processi alternativi · Viraggio |
 | **Fotogramma › Finitura** | Ritocco · Rifinitura |
 | **Fotogramma › Preferiti** (stella) | I cursori che hai scelto · Preimpostazioni |
@@ -63,13 +64,13 @@ Una scheda con più riquadri ha una barra come **3 riquadri su 5 modificati**, c
 
 ### Fotogramma o rullino
 
-Ogni riquadro delle schede **Rullino** e **Metadati** ha **Fotogramma** (ambra) e **Rullino** (rosso). Quello acceso indica dove si trovano i valori del riquadro.
+Ogni riquadro delle schede **Rullino** e **Metadati** ha **Fotogramma** (ambra) e **Rullino** (rosso). Quello acceso, con le parole **Questo fotogramma** o **Rullino** accanto, indica dove si trovano i valori del riquadro.
 
 *   Il riquadro segue il rullino finché non lo modifichi su questo fotogramma. **Rullino** dà al rullino i valori di questo fotogramma; **Fotogramma** li mantiene solo su questo fotogramma.
 *   **Reimposta al rullino** riporta sul riquadro i valori del rullino.
-*   Un riquadro di una scheda **Fotogramma** contiene i valori propri di questo fotogramma. Il suo pulsante di copia, **Applica ai fotogrammi**, li copia una volta sulla selezione o sull'intero rullino.
+*   Un riquadro di una scheda **Fotogramma** contiene i valori propri di questo fotogramma. Il suo pulsante di copia, **Applica ai fotogrammi**, appare quando il puntatore è sul riquadro e li copia una volta sulla selezione o sull'intero rullino.
 
-Fai clic destro sull'intestazione di un riquadro per **Copia le impostazioni del riquadro** e **Annulla la modifica a più fotogrammi**. Dopo un Applica, Incolla, Reimposta o un invio al rullino su più fotogrammi, la striscia dei messaggi sopra l'immagine offre anche **Annulla**, che riporta indietro tutti i fotogrammi insieme. Funziona fino alla tua modifica successiva. Un'impostazione cambiata di nuovo dopo l'invio mantiene il suo nuovo valore. I fotogrammi che non formano un unico rullino mostrano solo **Fotogramma** finché non li salvi come rullino.
+Fai clic destro sull'intestazione di un riquadro per **Copia le impostazioni del riquadro**, **Applica ai fotogrammi…** (in una scheda Fotogramma) e **Annulla la modifica a più fotogrammi**. Dopo un Applica, Incolla, Reimposta o un invio al rullino su più fotogrammi, la striscia dei messaggi sopra l'immagine offre anche **Annulla**, che riporta indietro tutti i fotogrammi insieme. Funziona fino alla tua modifica successiva. Un'impostazione cambiata di nuovo dopo l'invio mantiene il suo nuovo valore. I fotogrammi che non formano un unico rullino mostrano solo **Fotogramma** finché non li salvi come rullino.
 
 ### Cosa passa al fotogramma successivo
 
@@ -253,6 +254,28 @@ La sezione **Letture** contiene numeri sulla scansione. Un valore ambra è un av
 
 ---
 
+## Scheda Base
+
+<!-- panel:basic src:997366d1 -->
+### Base: i controlli che servono alla maggior parte dei fotogrammi
+
+La prima scheda sotto **Fotogramma**. Ogni controllo qui è lo stesso del suo riquadro, quindi una modifica appare in entrambi i posti.
+
+*   **Auto**: NegPy imposta luminosità e contrasto di ogni fotogramma (Densità automatica e Gradazione automatica insieme).
+*   **Prelievo BB**: fai clic su qualcosa nell'immagine che dovrebbe essere grigio, e NegPy corregge il colore.
+*   **Striscia di prova**: mostra una griglia di versioni con luminosità e contrasto diversi. Fai clic su quella che preferisci.
+*   **Ritaglio automatico**: trova i bordi dell'immagine e ritaglia su di essi.
+*   **Luminosità**: quanto è chiara la stampa. Spostala a destra per una stampa più chiara. È la **Densità di stampa** del riquadro Tono, che va in senso opposto: il numero scende quando la stampa si schiarisce.
+*   **Contrasto**: spostalo a destra per più contrasto. È la **Gradazione ISO-R** del riquadro Tono, dove un numero più basso dà più contrasto.
+*   **Temperatura**: rende l'immagine più calda o più fredda.
+*   **Croma**: l'intensità dei colori.
+*   **Nitidezza**: rende più nitidi i dettagli.
+*   **Supporto di stampa**: la carta su cui viene stampata l'immagine.
+
+Quando questa scheda si apre, i riquadri Filtratura, Tono e Risposta della carta tornano a **Globale**, così questi controlli modificano l'intera immagine.
+
+---
+
 ## 4. Scheda Geometria
 
 Due riquadri: **Ritaglio** stabilisce la parte dell'immagine che conservi, e **Raddrizza** la ruota e la livella. Entrambi contengono i valori propri di questo fotogramma. Il loro pulsante **Applica ai fotogrammi** li copia sulla selezione o sull'intero rullino ([§1](#fotogramma-o-rullino)).
@@ -293,20 +316,8 @@ Ritaglia prima di un Basculaggio o Brandeggio ampio, altrimenti il bordo della p
 
 Questi quattro riquadri impostano luminosità, contrasto e colore della stampa.
 
-<!-- panel:color src:23d03265 -->
-### 5.1 Filtratura: bilanciamento del colore
-
-Corregge il colore della stampa, come fanno i filtri colorati di un ingranditore da camera oscura. **Globale / Ombre / Alte luci** applica i controlli del colore all'intera immagine, oppure soprattutto alle sue parti scure o chiare.
-
-*   **Prelievo BB**: fai clic su qualcosa nell'immagine che dovrebbe essere grigio, e NegPy corregge il colore per renderlo grigio.
-*   **Temperatura**: rende l'immagine più calda o più fredda.
-*   **Ciano / Magenta / Giallo**: spostano il colore tra ciano e rosso, magenta e verde, oppure giallo e blu.
-*   **Ventaglio di prove** (`Maiusc+F`): mostra l'immagine come una griglia di colori leggermente diversi. Fai clic su quello che sembra giusto. `Esc` lo chiude.
-*   **Rimozione della dominante**: rimuove una dominante di colore diversa tra le parti scure e chiare dell'immagine. Parte da 0,5 (metà) sui negativi a colori e da 0 sulle diapositive. Foglie, cielo e acqua non contano come grigio, quindi mantengono il loro colore.
-*   **Filtro**: un filtro colorato, come sull'obiettivo della fotocamera per la pellicola in bianco e nero. Compare solo su un negativo a colori o una diapositiva a colori in B/N, e sostituisce i controlli precedenti. Ogni filtro scurisce i colori opposti al proprio. Giallo n. 8, Giallo intenso n. 15, Arancione n. 21 e Rosso n. 25 scuriscono un cielo blu, passo dopo passo. Il rosso rende anche scure le foglie e pallida la pelle. Giallo-verde n. 11 e Verde n. 58 schiariscono le foglie e scuriscono la pelle. Nessuno dà l'aspetto di una normale pellicola in bianco e nero.
-
 <!-- panel:tone src:c29af454 -->
-### 5.2 Tono: luminosità e contrasto
+### 5.1 Tono: luminosità e contrasto
 
 Quanto è chiara o scura la stampa, e quanto contrasto ha.
 
@@ -326,6 +337,18 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
 *   **Globale / R / G / B**: R, G o B applica le gradazioni a un solo colore, per una dominante diversa tra ombre e alte luci.
 
 **Punto del bianco** e **Punto del nero** si trovano nel riquadro **Misurazione** della scheda Rullino ([§10.3](#103-misurazione-negativo--positivo)).
+
+<!-- panel:color src:23d03265 -->
+### 5.2 Filtratura: bilanciamento del colore
+
+Corregge il colore della stampa, come fanno i filtri colorati di un ingranditore da camera oscura. **Globale / Ombre / Alte luci** applica i controlli del colore all'intera immagine, oppure soprattutto alle sue parti scure o chiare.
+
+*   **Prelievo BB**: fai clic su qualcosa nell'immagine che dovrebbe essere grigio, e NegPy corregge il colore per renderlo grigio.
+*   **Temperatura**: rende l'immagine più calda o più fredda.
+*   **Ciano / Magenta / Giallo**: spostano il colore tra ciano e rosso, magenta e verde, oppure giallo e blu.
+*   **Ventaglio di prove** (`Maiusc+F`): mostra l'immagine come una griglia di colori leggermente diversi. Fai clic su quello che sembra giusto. `Esc` lo chiude.
+*   **Rimozione della dominante**: rimuove una dominante di colore diversa tra le parti scure e chiare dell'immagine. Parte da 0,5 (metà) sui negativi a colori e da 0 sulle diapositive. Foglie, cielo e acqua non contano come grigio, quindi mantengono il loro colore.
+*   **Filtro**: un filtro colorato, come sull'obiettivo della fotocamera per la pellicola in bianco e nero. Compare solo su un negativo a colori o una diapositiva a colori in B/N, e sostituisce i controlli precedenti. Ogni filtro scurisce i colori opposti al proprio. Giallo n. 8, Giallo intenso n. 15, Arancione n. 21 e Rosso n. 25 scuriscono un cielo blu, passo dopo passo. Il rosso rende anche scure le foglie e pallida la pelle. Giallo-verde n. 11 e Verde n. 58 schiariscono le foglie e scuriscono la pelle. Nessuno dà l'aspetto di una normale pellicola in bianco e nero.
 
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Risposta della carta: la carta

@@ -429,10 +429,10 @@ class ControlsPanel(QWidget):
             ),
             (
                 "tone",
-                tr("Exposure: Filtration, Tone, Paper Response, Dodge & Burn"),
+                tr("Exposure: Tone, Filtration, Paper Response, Dodge & Burn"),
                 tr("Exposure"),
-                [self.color_section, self.tone_section, self.paper_section, self.local_section],
-                ["color_section", "tone_section", "paper_section", "local_section"],
+                [self.tone_section, self.color_section, self.paper_section, self.local_section],
+                ["tone_section", "color_section", "paper_section", "local_section"],
             ),
             (
                 "color",
@@ -618,7 +618,7 @@ class ControlsPanel(QWidget):
             section.roll_revert_requested.connect(lambda k=key: self.controller.revert_to_roll(_SECTION_CARDS.get(k, (k,))))
         for key, section in self._frame_sections():
             apply_btn = section.add_header_button(
-                "fa5s.clone", tr("Apply to Frames: copy this card to the selected frames or the whole roll…")
+                "fa5s.clone", tr("Apply to Frames: copy this card to the selected frames or the whole roll…"), on_hover=True
             )
             apply_btn.clicked.connect(lambda _=False, k=key: open_apply_dialog(self, self.controller.session, rows=frame_card_rows(k)))
         for key, section in self._roll_sections() + self._frame_sections():
@@ -635,6 +635,10 @@ class ControlsPanel(QWidget):
         copy.setToolTip(tr("Copy this card alone; Paste then offers only its settings"))
         copy.setEnabled(bool(rows))
         copy.triggered.connect(lambda: self.controller.session.copy_card_settings(rows, whole_card=roll_card))
+        if not roll_card:
+            apply = menu.addAction(tr("Apply to Frames…"))
+            apply.setToolTip(tr("Apply to Frames: copy this card to the selected frames or the whole roll…"))
+            apply.triggered.connect(lambda: open_apply_dialog(self, self.controller.session, rows=rows))
         undo = menu.addAction(label_with_shortcut(tr("Undo Change to Several Frames"), "undo_roll_push"))
         undo.setToolTip(tr("Put back every frame and roll value the last Apply, Paste, Reset or Roll push changed"))
         undo.setEnabled(self.controller.can_undo_batch())

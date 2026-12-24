@@ -756,6 +756,7 @@ class ShortcutManager:
             "edit_toolbar": toolbar.open_toolbar_editor,
             "tab_favourites": lambda: right.show_tab_by_key("favourites"),
             "tab_roll": lambda: right.show_tab_by_key("roll"),
+            "tab_basic": lambda: right.show_tab_by_key("basic"),
             "tab_geometry": lambda: right.show_tab_by_key("geometry"),
             "tab_tone": lambda: right.show_tab_by_key("tone"),
             "tab_color": lambda: right.show_tab_by_key("color"),

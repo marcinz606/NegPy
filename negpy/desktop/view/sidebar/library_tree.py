@@ -396,7 +396,8 @@ class LibraryTree(QWidget):
         drop_hint = hint_label(tr("Or drop a folder here"))
         drop_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         for widget in (icon, title, hint, first, many, drop_hint):
-            empty_col.addWidget(widget, 0, Qt.AlignmentFlag.AlignHCenter)
+            # An aligned item gets its size hint, which holds too few lines for a wrapped label.
+            empty_col.addWidget(widget, 0, Qt.AlignmentFlag(0) if widget is hint else Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self.empty_label)
         layout.addStretch(0)
 
