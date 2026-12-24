@@ -439,6 +439,8 @@ class CaptureWorker(QObject):
                 self.channel.emit("IR")
                 self.status.emit(tr("Capturing IR channel…"))
                 try:
+                    if paths:
+                        self._wait_between_exposures(req.inter_exposure_delay_s)
                     paths.append(_capture_ir())
                 except Exception as exc:  # noqa: BLE001
                     logger.exception("infrared exposure failed")
@@ -503,6 +505,8 @@ class CaptureWorker(QObject):
                 for i, ch in enumerate(CAPTURE_ORDER):
                     if ch.letter not in req.channels:
                         continue
+                    if paths:
+                        self._wait_between_exposures(req.inter_exposure_delay_s)
                     self.channel.emit(ch.letter)
                     self.status.emit(tr("Capturing {channel} channel…", channel=ch.letter))
                     paths.append(
@@ -759,6 +763,12 @@ class CaptureWorker(QObject):
             if self._cancel.wait(min(left, 1.0)):
                 raise CaptureError(tr("canceled before the first exposure"))
         self.countdown.emit(0)
+
+    def _wait_between_exposures(self, delay_s: float) -> None:
+        """Channel Delay between two exposures of one frame; Stop ends the wait as a cancellation.
+        It comes before any camera call, because the settings traffic counts as a new command too."""
+        if delay_s > 0 and self._cancel.wait(delay_s):
+            raise CaptureError(tr("Capture canceled"))
 
     def _cleanup_partial_frame(self, req: CaptureRequest) -> None:
         """After a cancelled/failed capture, delete this frame's exposures so the output

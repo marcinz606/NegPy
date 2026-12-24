@@ -888,7 +888,7 @@ Esegue la scansione con una fotocamera su uno stativo di riproduzione, collegata
 *   **Pellicola** (con un Lento Dock): cosa fa il caricatore quando fai clic su Scansiona. **Fotogramma successivo** fa avanzare la pellicola di un fotogramma dopo ogni scansione. **Intera striscia** scansiona ogni fotogramma, poi espelle la striscia; Ferma la termina. Riprendi non sposta mai la pellicola. **Espelli** fa uscire la striscia. Il pulsante S del caricatore funziona come Scansiona.
 *   **Scatta Campo piatto**: dopo l'espulsione di un'intera striscia, fotografa il caricatore vuoto e lo salva come profilo di Campo piatto del rullino.
 
-<!-- panel:scan_light src:6e486298 -->
+<!-- panel:scan_light src:14a1af2a -->
 ### Preimpostazione
 
 Compare mentre è collegato uno Scanlight. Una preimpostazione contiene i livelli della luce e l'esposizione della fotocamera per un tipo di pellicola.
@@ -904,7 +904,7 @@ Compare mentre è collegato uno Scanlight. Una preimpostazione contiene i livell
 *   **Crea profilo di diafonia del sensore** (Esposizione singola o Miscela): salva anche un profilo di diafonia del sensore usato dalle scansioni di questa preimpostazione (vedi Calibrazione, §10.7).
 *   **ISO**, **Otturatore**, **Diaframma**: l'esposizione della preimpostazione. Una modifica vale finché non scegli di nuovo la preimpostazione. Il pulsante con l'indicatore misura.
 *   **Otturatore IR** e **Infrarosso** (luci con LED a infrarossi): aggiunge a ogni scansione un'esposizione a infrarossi per la rimozione della polvere, salvata come file `_IR`. Richiede una fotocamera che veda l'infrarosso (a spettro completo o convertita) e la messa a fuoco manuale. Solo pellicola a colori.
-*   **Ritardo tra i canali**: una pausa tra le esposizioni rossa, verde e blu, per le fotocamere che ne hanno bisogno.
+*   **Ritardo tra i canali**: una pausa tra le esposizioni di una scansione, infrarosso incluso, per le fotocamere che ne hanno bisogno.
 
 <!-- panel:scan_output src:3015443a -->
 ### Uscita

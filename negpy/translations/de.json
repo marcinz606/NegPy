@@ -3590,7 +3590,7 @@
   "WB Picker": "WB-Pipette",
   "WITHOUT {title}": "OHNE {title}",
   "Wait this long after Scan or Retake before the shot, so a shaky table can settle.": "So lange nach Scan oder Erneut aufnehmen vor der Aufnahme warten, damit sich ein wackliger Tisch beruhigt.",
-  "Wait this long between successive trichrome channel exposures so the camera can flush the previous shot.": "So lange zwischen den Trichrom-Kanalbelichtungen warten, damit die Kamera die vorige Aufnahme verarbeiten kann.",
+  "Wait this long between the exposures of one scan, infrared included, so the camera can finish the previous shot.": "So lange zwischen den Belichtungen eines Scans warten, auch vor der Infrarotbelichtung, damit die Kamera die vorige Aufnahme abschließen kann.",
   "Wait until the files finish loading": "Warte, bis die Dateien fertig geladen sind",
   "Waiting for the camera…": "Warte auf die Kamera…",
   "Warnings": "Warnungen",

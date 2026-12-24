@@ -3590,7 +3590,7 @@
   "WB Picker": "Prelievo BB",
   "WITHOUT {title}": "SENZA {title}",
   "Wait this long after Scan or Retake before the shot, so a shaky table can settle.": "Attendi questo tempo dopo Scansiona o Riprendi prima dello scatto, così un tavolo traballante può assestarsi.",
-  "Wait this long between successive trichrome channel exposures so the camera can flush the previous shot.": "Attendi questo tempo tra esposizioni successive dei canali tricromici, così la fotocamera può scaricare lo scatto precedente.",
+  "Wait this long between the exposures of one scan, infrared included, so the camera can finish the previous shot.": "Attendi questo tempo tra le esposizioni di una scansione, infrarosso incluso, così la fotocamera può completare lo scatto precedente.",
   "Wait until the files finish loading": "Attendi che i file finiscano di caricarsi",
   "Waiting for the camera…": "In attesa della fotocamera…",
   "Warnings": "Avvisi",

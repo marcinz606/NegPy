@@ -3590,7 +3590,7 @@
   "WB Picker": "Công cụ chọn WB",
   "WITHOUT {title}": "KHÔNG CÓ {title}",
   "Wait this long after Scan or Retake before the shot, so a shaky table can settle.": "Chờ khoảng này sau Quét hoặc Chụp lại trước khi chụp, để bàn bị rung kịp ổn định.",
-  "Wait this long between successive trichrome channel exposures so the camera can flush the previous shot.": "Chờ khoảng này giữa các lần phơi sáng kênh trichrome liên tiếp để máy ảnh kịp ghi xong lần chụp trước.",
+  "Wait this long between the exposures of one scan, infrared included, so the camera can finish the previous shot.": "Chờ khoảng này giữa các lần phơi sáng của một lần quét, kể cả hồng ngoại, để máy ảnh kịp hoàn tất lần chụp trước.",
   "Wait until the files finish loading": "Hãy chờ đến khi các tệp tải xong",
   "Waiting for the camera…": "Đang chờ máy ảnh…",
   "Warnings": "Cảnh báo",

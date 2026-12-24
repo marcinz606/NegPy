@@ -2196,6 +2196,16 @@ def test_single_capture_preset_is_shown_read_only_and_scans_one_exposure(tmp_pat
     assert (req.levels, req.shutters[0], req.iso, req.aperture) == ((200, 100, 90), "1/5", "100", "f/8")
 
 
+def test_channel_delay_is_live_for_one_exposure_plus_infrared(monkeypatch):
+    w = _sidebar()
+    _select_stored(w, monkeypatch, _rgb_preset(single_capture=True))
+    w._light_has_ir = True
+    w._on_ir_toggled(True)
+    assert w.inter_exposure_delay_slider.isEnabled()
+    w._on_ir_toggled(False)
+    assert not w.inter_exposure_delay_slider.isEnabled()
+
+
 def test_triplet_preset_scan_request_is_not_single_capture(tmp_path, monkeypatch):
     w = _sidebar()
     _select_stored(w, monkeypatch, _rgb_preset(single_capture=True))

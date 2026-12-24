@@ -3590,7 +3590,7 @@
   "WB Picker": "WB 피커",
   "WITHOUT {title}": "{title} 없음",
   "Wait this long after Scan or Retake before the shot, so a shaky table can settle.": "스캔이나 다시 찍기 후 촬영 전에 이만큼 기다려 흔들리는 테이블이 멈추게 합니다.",
-  "Wait this long between successive trichrome channel exposures so the camera can flush the previous shot.": "카메라가 이전 샷을 플러시할 수 있도록 연속적인 삼색 채널 노출 사이에 이 시간 동안 기다리십시오.",
+  "Wait this long between the exposures of one scan, infrared included, so the camera can finish the previous shot.": "카메라가 이전 샷을 마칠 수 있도록 적외선을 포함한 한 스캔의 노출 사이에 이 시간만큼 기다립니다.",
   "Wait until the files finish loading": "파일 로드가 끝날 때까지 기다리세요",
   "Waiting for the camera…": "카메라를 기다리는 중…",
   "Warnings": "경고",
