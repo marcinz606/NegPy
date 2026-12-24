@@ -90,7 +90,7 @@ Folden **Avlesninger** inneholder tall om skanningen. En gul verdi er en advarse
 *   **Reparer**: andel av bildet som støvfjerningen skrev om.
 *   **Fargeomfang**: andel som prøveskriveren ikke kan gjengi, under prøvetrykk på skjerm.
 
-<!-- panel:basic src:997366d1 -->
+<!-- panel:basic src:5a8c1b09 -->
 ### Grunnleggende: kontrollene de fleste bilder trenger
 
 Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt eget kort, så en endring vises begge steder.
@@ -99,10 +99,10 @@ Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt e
 *   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen.
 *   **Prøvestripe**: viser et rutenett av versjoner med ulik lyshet og kontrast. Klikk den du liker.
 *   **Autobeskjær**: finner kantene i bildet og beskjærer etter dem.
-*   **Lyshet**: hvor lys kopien er. Flytt den til høyre for en lysere kopi. Det er **Kopitetthet** på Tone-kortet, som går motsatt vei, så tallet synker når kopien blir lysere.
-*   **Kontrast**: flytt den til høyre for mer kontrast. Det er **ISO-R-gradering** på Tone-kortet, der et lavere tall gir mer kontrast.
+*   **Kopitetthet**: hvor lys eller mørk kopien er. Lavere er lysere.
+*   **ISO-R-gradering**: kontrasten. Et lavere tall gir mer kontrast.
 *   **Temperatur**: gjør bildet varmere eller kaldere.
-*   **Kroma**: styrken på fargene.
+*   **Fargestoffseparasjon**: fargestyrke i kopien. 1 er uendret.
 *   **Skarphet**: gjør detaljene skarpere.
 *   **Kopipapir**: papiret bildet kopieres på.
 
