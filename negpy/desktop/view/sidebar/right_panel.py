@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
+from negpy.desktop.view.sidebar.basic import BasicSidebar
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.desktop.view.sidebar.export import ExportSidebar
 from negpy.desktop.view.sidebar.favourites import FavouritesSidebar
@@ -77,6 +78,7 @@ _TAB_ICONS = {
     "metadata": "mdi6.tag-outline",
     "export": "mdi6.export-variant",
     "scan": "mdi6.scanner",
+    "basic": "mdi6.tune-variant",
     "geometry": "mdi6.crop",
     "tone": "mdi6.brightness-6",
     "color": "mdi6.palette-outline",
@@ -90,6 +92,10 @@ _ICON_TABS = ("favourites", "history")
 
 # A tab saved as an index, in this tab order.
 _INDEXED_GROUPS = ("roll", "frame", "metadata", "gear", "export", "scan")
+_INDEXED_FRAME_TABS = ("geometry", "tone", "color", "finish", "favourites", "history")
+
+# On a shorter screen Analysis starts closed, so the first card's sliders fit under the tabs.
+_ANALYSIS_MIN_SCREEN = 1000
 
 
 def _scoped_rgb(scope_lut: Any, rgb: Any) -> Any:
@@ -109,6 +115,17 @@ def saved_group_key(saved: object, keys: list[str]) -> str:
     if saved == "gear":
         saved = "metadata"
     return saved if isinstance(saved, str) and saved in keys else ("roll" if "roll" in keys else keys[0])
+
+
+def saved_frame_tab(saved: object, keys: list[str]) -> int:
+    """The Frame tab to open from the saved setting: a tab key, or an index."""
+    if isinstance(saved, int) and not isinstance(saved, bool):
+        saved = _INDEXED_FRAME_TABS[saved] if 0 <= saved < len(_INDEXED_FRAME_TABS) else ""
+    return keys.index(saved) if isinstance(saved, str) and saved in keys else 0
+
+
+def analysis_starts_open(screen) -> bool:
+    return screen is None or screen.availableGeometry().height() >= _ANALYSIS_MIN_SCREEN
 
 
 def default_analysis_split(screen) -> list[int]:
@@ -377,8 +394,15 @@ class RightPanel(QWidget):
 
         # Tab content widgets
         self.controls_panel = ControlsPanel(self.controller)
+        self.basic_sidebar = BasicSidebar(self.controller, self.controls_panel)
         self.favourites_sidebar = FavouritesSidebar(self.controller, self.controls_panel)
         self.history_panel = HistoryPanel(self.controller)
+
+        basic_page = QWidget()
+        basic_layout = QVBoxLayout(basic_page)
+        basic_layout.setContentsMargins(0, 0, 0, 0)
+        basic_layout.addWidget(make_section(repo, tr("Basic"), "basic", self.basic_sidebar, _TAB_ICONS["basic"], collapsible=False))
+        basic_layout.addStretch(1)
 
         favourites_page = QWidget()
         favourites_layout = QVBoxLayout(favourites_page)
@@ -388,9 +412,10 @@ class RightPanel(QWidget):
         favourites_layout.addWidget(self.controls_panel.presets_section)
         favourites_layout.addStretch(1)
 
-        # Tab descriptors: the workflow control-group pages, then Favorites and History.
+        # Tab descriptors: Basic, the workflow control-group pages, then Favorites and History.
         # (key, label, tooltip, content_widget, [section_attrs])
-        tab_specs = [(page["key"], page["label"], page["tooltip"], page["widget"], page["sections"]) for page in self.controls_panel.pages]
+        tab_specs = [("basic", tr("Basic"), tr("Basic: the controls most frames need"), basic_page, [])]
+        tab_specs += [(page["key"], page["label"], page["tooltip"], page["widget"], page["sections"]) for page in self.controls_panel.pages]
         self._frame_tab_headers = {page["key"]: page["header"] for page in self.controls_panel.pages if page["header"]}
         tab_specs += [
             ("favourites", tr("Favorites"), tr("Favorites"), favourites_page, ["presets_section"]),
@@ -416,7 +441,7 @@ class RightPanel(QWidget):
             btn = PanelTab(_TAB_ICONS[key], label, icon_only=key in _ICON_TABS, divider=key == _ICON_TABS[0])
             btn.setToolTip(tooltip)
             btn.clicked.connect(lambda _checked=False, idx=i: self._switch_tab(idx))
-            self.switcher.add_button(btn, tooltip)
+            self.switcher.add_button(btn, tooltip, 0 if key in _ICON_TABS else PanelTab.min_width([label], stacked=False))
 
             # One label column across the tab's cards, so every slider track starts at the same x.
             align_slider_columns(content)
@@ -433,8 +458,7 @@ class RightPanel(QWidget):
         page_layout.addWidget(self.switcher)
         page_layout.addWidget(self.stack, 1)
 
-        saved_tab = repo.get_global_setting("right_panel_tab", 0)
-        self._switch_tab(saved_tab if isinstance(saved_tab, int) and 0 <= saved_tab < len(self._tab_buttons) else 0)
+        self._switch_tab(saved_frame_tab(repo.get_global_setting("right_panel_tab"), self._tab_keys))
 
         return page
 
@@ -630,6 +654,7 @@ class RightPanel(QWidget):
         self._sync_parade_overlay()
         self.scan_base_btn.setToolTip(tooltip_with_shortcut(_SCAN_BASE_TIP, "toggle_scan_parade_base"))
         self.curve_view_btn.setToolTip(wrap_tooltip(tooltip_with_shortcut(self.curve_view_btn.plain_tooltip, "cycle_curve_view")))
+        self.basic_sidebar.sync_ui()
         self.metadata_sidebar.apply_shortcut_tooltips()
         self.export_sidebar.apply_shortcut_tooltips()
         self.gear_panel.apply_shortcut_tooltips()
@@ -910,7 +935,7 @@ class RightPanel(QWidget):
 
     def _switch_tab(self, index: int) -> None:
         self._active_index = index
-        self.controller.session.repo.save_global_setting("right_panel_tab", index)
+        self.controller.session.repo.save_global_setting("right_panel_tab", self._tab_keys[index])
         self.stack.setCurrentIndex(index)
         for i, btn in enumerate(self._tab_buttons):
             btn.setChecked(i == index)
@@ -926,7 +951,7 @@ class RightPanel(QWidget):
         self.analysis_section.setVisible(analysis_shown)
         if analysis_shown:
             saved = self.controller.session.repo.get_global_setting(self._analysis_expanded_setting())
-            self.analysis_section.set_expanded(THEME.sidebar_expanded_defaults["analysis"] if saved is None else bool(saved))
+            self.analysis_section.set_expanded(analysis_starts_open(QApplication.primaryScreen()) if saved is None else bool(saved))
         for i, btn in enumerate(self._group_buttons):
             btn.setChecked(i == index)
         self.group_switcher.set_pinned(index)

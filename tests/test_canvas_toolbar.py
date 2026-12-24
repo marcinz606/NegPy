@@ -926,11 +926,21 @@ class TestExportMirror(unittest.TestCase):
 
     def test_the_label_names_the_chosen_scope(self):
         tb, _source, menu = self._mirrored()
+        tb.set_available_width(4000)
+        self.assertEqual(tb.btn_export.text().strip(), "Export Frame")
+        menu.actions()[2].setChecked(True)
+        self.assertEqual(tb.btn_export.text().strip(), "Export Roll")
+        menu.actions()[1].setChecked(True)
+        self.assertEqual(tb.btn_export.text().strip(), "Export Selected")
+
+    def test_a_narrow_bar_shortens_the_export_label_before_it_hides_a_button(self):
+        tb, _source, menu = self._mirrored()
+        tb.set_available_width(4000)
+        tb.set_available_width(tb._bar_width() - 1)
         self.assertEqual(tb.btn_export.text().strip(), "Frame")
+        self.assertTrue(all(not tb._row_widgets[item].isHidden() for item in tb._item_ids))
         menu.actions()[2].setChecked(True)
         self.assertEqual(tb.btn_export.text().strip(), "Roll")
-        menu.actions()[1].setChecked(True)
-        self.assertEqual(tb.btn_export.text().strip(), "Selected")
 
     def test_follows_the_panel_buttons_state(self):
         tb, source, _menu = self._mirrored()

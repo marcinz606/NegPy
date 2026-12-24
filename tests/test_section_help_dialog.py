@@ -16,6 +16,7 @@ from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog, _g
 # no marker in the doc silently drops that ⓘ, which nothing else would catch;
 # tests/test_section_guides.py checks the reverse direction against the live call sites.
 GUIDED_KEYS = (
+    "basic",
     "analysis",
     "presets",
     "work_prints",

@@ -90,6 +90,24 @@ Folden **Avlesninger** inneholder tall om skanningen. En gul verdi er en advarse
 *   **Reparer**: andel av bildet som støvfjerningen skrev om.
 *   **Fargeomfang**: andel som prøveskriveren ikke kan gjengi, under prøvetrykk på skjerm.
 
+<!-- panel:basic src:997366d1 -->
+### Grunnleggende: kontrollene de fleste bilder trenger
+
+Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt eget kort, så en endring vises begge steder.
+
+*   **Auto**: NegPy angir lyshet og kontrast for hvert bilde (Autotetthet og Autogradering sammen).
+*   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen.
+*   **Prøvestripe**: viser et rutenett av versjoner med ulik lyshet og kontrast. Klikk den du liker.
+*   **Autobeskjær**: finner kantene i bildet og beskjærer etter dem.
+*   **Lyshet**: hvor lys kopien er. Flytt den til høyre for en lysere kopi. Det er **Kopitetthet** på Tone-kortet, som går motsatt vei, så tallet synker når kopien blir lysere.
+*   **Kontrast**: flytt den til høyre for mer kontrast. Det er **ISO-R-gradering** på Tone-kortet, der et lavere tall gir mer kontrast.
+*   **Temperatur**: gjør bildet varmere eller kaldere.
+*   **Kroma**: styrken på fargene.
+*   **Skarphet**: gjør detaljene skarpere.
+*   **Kopipapir**: papiret bildet kopieres på.
+
+Når denne fanen åpnes, går kortene Filtrering, Tone og Papirrespons tilbake til **Global**, så disse kontrollene endrer hele bildet.
+
 <!-- panel:autocrop src:3047f00d -->
 ### 4.1 Beskjæring
 
@@ -120,20 +138,8 @@ Drei bildet og sett det i vater.
 
 Beskjær før en stor Tilt eller Sving, ellers kan filmkanten komme til syne og gjøre kopien mørkere. Objektivforvrengning rettes i **Optikk** ([§10.6](#106-optics)).
 
-<!-- panel:color src:23d03265 -->
-### 5.1 Filtrering: fargebalanse
-
-Korrigerer fargen i kopien, slik fargefiltrene i et forstørrelsesapparat i mørkerommet gjør. **Global / Skygger / Høylys** bruker fargekontrollene på hele bildet, eller mest på de mørke eller lyse delene.
-
-*   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen slik at det blir grått.
-*   **Temperatur**: gjør bildet varmere eller kaldere.
-*   **Cyan / Magenta / Gul**: forskyver fargen mellom cyan og rødt, magenta og grønt, eller gult og blått.
-*   **Fargering** (`Shift+F`): viser bildet som et rutenett av litt ulike farger. Klikk den som ser riktig ut. `Esc` lukker den.
-*   **Fjerning av fargestikk**: fjerner et fargestikk som er ulikt i de mørke og lyse delene av bildet. Den starter på 0,5 (halvparten) for fargenegativer og på 0 for dias. Blader, himmel og vann regnes ikke som grått, så de beholder fargen.
-*   **Filter**: et farget filter, som på kameraobjektivet for svart-hvitt-film. Det vises bare for et fargenegativ eller fargedias i S/H, og erstatter kontrollene ovenfor. Hvert filter gjør fargene motsatt av sin egen mørkere. Gul #8, Dyp gul #15, Oransje #21 og Rød #25 gjør en blå himmel mørkere, trinn for trinn. Rød gjør også blader mørke og hud blek. Gulgrønn #11 og Grønn #58 gjør blader lysere og hud mørkere. Ingen gir utseendet til en vanlig svart-hvitt-film.
-
 <!-- panel:tone src:c29af454 -->
-### 5.2 Tone: lyshet og kontrast
+### 5.1 Tone: lyshet og kontrast
 
 Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
@@ -153,6 +159,18 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 *   **Global / R / G / B**: R, G eller B bruker graderingene på bare én farge, for et fargestikk som er ulikt i skygger og høylys.
 
 **Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.3](#103-metering-negative--positive)).
+
+<!-- panel:color src:23d03265 -->
+### 5.2 Filtrering: fargebalanse
+
+Korrigerer fargen i kopien, slik fargefiltrene i et forstørrelsesapparat i mørkerommet gjør. **Global / Skygger / Høylys** bruker fargekontrollene på hele bildet, eller mest på de mørke eller lyse delene.
+
+*   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen slik at det blir grått.
+*   **Temperatur**: gjør bildet varmere eller kaldere.
+*   **Cyan / Magenta / Gul**: forskyver fargen mellom cyan og rødt, magenta og grønt, eller gult og blått.
+*   **Fargering** (`Shift+F`): viser bildet som et rutenett av litt ulike farger. Klikk den som ser riktig ut. `Esc` lukker den.
+*   **Fjerning av fargestikk**: fjerner et fargestikk som er ulikt i de mørke og lyse delene av bildet. Den starter på 0,5 (halvparten) for fargenegativer og på 0 for dias. Blader, himmel og vann regnes ikke som grått, så de beholder fargen.
+*   **Filter**: et farget filter, som på kameraobjektivet for svart-hvitt-film. Det vises bare for et fargenegativ eller fargedias i S/H, og erstatter kontrollene ovenfor. Hvert filter gjør fargene motsatt av sin egen mørkere. Gul #8, Dyp gul #15, Oransje #21 og Rød #25 gjør en blå himmel mørkere, trinn for trinn. Rød gjør også blader mørke og hud blek. Gulgrønn #11 og Grønn #58 gjør blader lysere og hud mørkere. Ingen gir utseendet til en vanlig svart-hvitt-film.
 
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papirrespons: papiret

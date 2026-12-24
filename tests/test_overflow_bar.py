@@ -101,3 +101,16 @@ def test_menu_mirrors_toggle_state(qapp, tabs):
 
     action = [a for a in tabs.build_overflow_menu().actions() if a.text() == "Tab 9"][0]
     assert action.isCheckable() and action.isChecked()
+
+
+def test_tabs_too_wide_for_equal_shares_keep_their_own_minimum(qapp):
+    bar = OverflowBar(height=38, min_item=80)
+    for i, least in enumerate((50, 80, 50)):
+        bar.add_button(QPushButton(), f"Tab {i}", least)
+    bar.show()
+
+    assert len(_resize(qapp, bar, 210)) == 3
+    assert [b.width() for b in bar.buttons] == [60, 90, 60]
+    assert len(_resize(qapp, bar, 270)) == 3
+    assert [b.width() for b in bar.buttons] == [90, 90, 90]
+    assert len(_resize(qapp, bar, 179)) == 2
