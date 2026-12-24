@@ -1117,12 +1117,11 @@ class CanvasOverlay(QWidget):
         first ask and holds it until the next frame replaces it."""
         if self._display_buffer is None and self._gpu_texture is not None and not self._edit_pending():
             try:
-                rb = self._gpu_texture.readback()
+                buf = self._gpu_texture.read_rgb()
             except Exception:
                 logger.exception("Failed to read back the GPU frame for a canvas instrument")
                 self._gpu_texture = None
                 return None
-            buf = np.ascontiguousarray(rb[:, :, :3]) if rb.ndim == 3 and rb.shape[2] >= 3 else rb
             rot = self._gpu_display_rotation % 4
             if rot:
                 buf = np.rot90(buf, k=rot)
@@ -1704,10 +1703,9 @@ class CanvasOverlay(QWidget):
             if self._compare_qimage_cache is not None and self._compare_qimage_cache[0] == key:
                 return self._compare_qimage_cache[1]
             try:
-                rb = buf.readback()
+                arr = buf.read_rgb()
             except Exception:
                 return None
-            arr = np.ascontiguousarray(rb[:, :, :3]) if rb.ndim == 3 and rb.shape[2] >= 3 else rb
             if rot:
                 arr = np.rot90(arr, k=rot)
             if flip_h:

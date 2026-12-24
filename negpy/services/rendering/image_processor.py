@@ -86,6 +86,7 @@ from negpy.services.rendering.engine import DarkroomEngine
 from negpy.services.rendering.gpu_engine import GPUEngine
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.gpu.device import GPUDevice
+from negpy.infrastructure.gpu.resources import GPUTexture
 from negpy.kernel.system import timing
 from negpy.kernel.image.logic import (
     apply_exif_orientation,
@@ -811,8 +812,10 @@ class ImageProcessor:
         interactive_scopes: Optional[frozenset[str]] = None,
         displayed_output: Any = None,
         scope_lut: Optional[np.ndarray] = None,
+        tiled_to_texture: bool = False,
     ) -> Tuple[Any, Dict[str, Any]]:
-        """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. ``source_baked``:
+        """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. A tiled frame is an
+        ndarray unless ``tiled_to_texture``, for a caller that shows it from the GPU. ``source_baked``:
         *img* already holds every source repair. ``skip_flatfield``: *img* is already flat-fielded.
         ``gain_slices`` and ``source_orientation``: the ``slice_half`` cuts and the EXIF orientation
         of *img*, for the flat-field gain."""
@@ -952,6 +955,7 @@ class ImageProcessor:
                             source_base_log=source_base,
                             memory_bounded=True,
                             render_size_ref=render_size_ref,
+                            tiled_to_texture=tiled_to_texture,
                         )
                     else:
                         self.engine_gpu.evict_stale_textures(destroy=False)
@@ -982,6 +986,11 @@ class ImageProcessor:
         with timing.step("CPU"):
             processed = self.engine_cpu.process(img, settings, source_hash, context)
         return processed, context.metrics
+
+    def shrunk_frame(self, frame: GPUTexture) -> np.ndarray:
+        """Host pixels of a rendered frame for its thumbnail, no larger than a preview."""
+        assert self.engine_gpu is not None
+        return self.engine_gpu.read_shrunk(frame, APP_CONFIG.preview_render_size)
 
     def buffer_to_pil(self, buffer: Any, settings: WorkspaceConfig, bit_depth: int = 8) -> Image.Image:
         """Converts float32 buffer to calibrated PIL Image."""

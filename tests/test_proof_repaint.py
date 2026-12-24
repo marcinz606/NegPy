@@ -139,6 +139,13 @@ class TestSharedOutputTexture(_ControllerCase):
         self._finish(self.sent[-1])
         self.assertTrue(self._repaints_now())
 
+    def test_an_hq_frame_repaints_during_a_compare_capture(self):
+        """Its texture is its own, so the capture does not write into it."""
+        self.shown.pooled = False
+        self._land_edit()
+        self._send_compare()
+        self.assertTrue(self._repaints_now())
+
     def test_a_compare_capture_queued_behind_an_edit_holds_the_texture(self):
         self.state.compare_mode = True
         edit = self._send_edit()

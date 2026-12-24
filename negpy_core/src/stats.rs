@@ -349,6 +349,29 @@ pub fn median_f64(values: &mut [f64]) -> f64 {
     (lo + hi) / 2.0
 }
 
+/// Each of three interleaved channels sorted ascending, NaN last, into `dst` interleaved the same
+/// way.
+pub fn sort_channels(src: &[f32], dst: &mut [f32]) {
+    use rayon::prelude::*;
+    let pixels = src.as_chunks::<3>().0;
+    let sorted: Vec<Vec<f32>> = (0..3)
+        .into_par_iter()
+        .map(|c| {
+            let mut v: Vec<f32> = pixels.par_iter().map(|p| p[c]).collect();
+            v.par_sort_unstable_by(|a, b| {
+                a.partial_cmp(b)
+                    .unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()))
+            });
+            v
+        })
+        .collect();
+    dst.as_chunks_mut::<3>()
+        .0
+        .par_iter_mut()
+        .enumerate()
+        .for_each(|(i, d)| *d = [sorted[0][i], sorted[1][i], sorted[2][i]]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,6 +393,19 @@ mod tests {
                 ((x >> 40) as f32 / (1u64 << 24) as f32) * 4.0 - 1.0
             })
             .collect()
+    }
+
+    #[test]
+    fn channels_sort_apart() {
+        let src = [3.0, -1.0, 5.0, 1.0, -3.0, 5.0, 2.0, -2.0, 4.0];
+        let mut dst = [0f32; 9];
+        sort_channels(&src, &mut dst);
+        assert_eq!(dst, [1.0, -3.0, 4.0, 2.0, -2.0, 5.0, 3.0, -1.0, 5.0]);
+        let src = [f32::NAN, 1.0, -f32::NAN, 2.0, f32::NAN, -1.0];
+        let mut dst = [0f32; 6];
+        sort_channels(&src, &mut dst);
+        assert!(dst[3].is_nan() && dst[4].is_nan() && dst[5].is_nan());
+        assert_eq!(dst[..3], [2.0, 1.0, -1.0]);
     }
 
     #[test]

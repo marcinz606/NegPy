@@ -49,6 +49,7 @@ class GPUCanvasWidget(QWidget):
         self.compare_split: float = 0.5
         self._dummy_before_tex: Optional[Any] = None
         self._dummy_before_view: Optional[Any] = None
+        self._no_frame: Optional[Any] = None
         self.format: str = ""
 
         # Working-space to display-profile LUT (3D texture plus linear sampler). Re-uploaded when
@@ -378,7 +379,7 @@ class GPUCanvasWidget(QWidget):
             filt: vec4<f32>,           // x: after screen px/texel, y: compare_mode (0/1/2), z: split_x, w: before screen px/texel
             after_content: vec4<f32>,  // normalized (x, y, w, h) of picture inside after tex
             before_content: vec4<f32>, // normalized (x, y, w, h) of picture inside before tex
-            orient: vec4<f32>          // x: D4 display orientation (0..7)
+            orient: vec4<f32>          // x: D4 display orientation (0..7), y, z: width of the frames (RgbFrame) in place of tex and before_tex, 0 for none
         };
         @group(0) @binding(1) var<uniform> params: RenderUniforms;
 
@@ -434,6 +435,32 @@ class GPUCanvasWidget(QWidget):
         @group(0) @binding(2) var lut_tex: texture_3d<f32>;
         @group(0) @binding(3) var lut_samp: sampler;
         @group(0) @binding(4) var before_tex: texture_2d<f32>;
+        @group(0) @binding(5) var<storage, read> frame: array<f32>;
+        @group(0) @binding(6) var<storage, read> before_frame: array<f32>;
+
+        fn image_dims(before: bool) -> vec2<i32> {
+            if (before) {
+                let width = i32(params.orient.z);
+                if (width == 0) { return vec2<i32>(textureDimensions(before_tex)); }
+                return vec2<i32>(width, i32(arrayLength(&before_frame)) / (3 * width));
+            }
+            let width = i32(params.orient.y);
+            if (width == 0) { return vec2<i32>(textureDimensions(tex)); }
+            return vec2<i32>(width, i32(arrayLength(&frame)) / (3 * width));
+        }
+
+        fn texel(before: bool, at: vec2<i32>) -> vec4<f32> {
+            if (before) {
+                let width = i32(params.orient.z);
+                if (width == 0) { return textureLoad(before_tex, at, 0); }
+                let i = 3 * (at.y * width + at.x);
+                return vec4<f32>(before_frame[i], before_frame[i + 1], before_frame[i + 2], 1.0);
+            }
+            let width = i32(params.orient.y);
+            if (width == 0) { return textureLoad(tex, at, 0); }
+            let i = 3 * (at.y * width + at.x);
+            return vec4<f32>(frame[i], frame[i + 1], frame[i + 2], 1.0);
+        }
 
         // Working-space → display-profile LUT grid size, uploaded per LUT: the soft
         // proof uses a finer grid than the plain display transform.
@@ -454,8 +481,8 @@ class GPUCanvasWidget(QWidget):
 
         // Minification path. Bicubic reads a 4x4 window of a much denser grid, so it
         // is no more correct than bilinear there and costs four times the taps.
-        fn sampleBilinear(src: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
-            let dims = textureDimensions(src);
+        fn sampleBilinear(before: bool, uv: vec2<f32>) -> vec4<f32> {
+            let dims = image_dims(before);
             let fdims = vec2<f32>(f32(dims.x), f32(dims.y));
             let pixel = uv * fdims - 0.5;
             let ipos = floor(pixel);
@@ -464,17 +491,17 @@ class GPUCanvasWidget(QWidget):
             var col = vec4<f32>(0.0);
             for (var y = 0; y <= 1; y++) {
                 for (var x = 0; x <= 1; x++) {
-                    let coord = clamp(vec2<i32>(ipos + vec2<f32>(f32(x), f32(y))), vec2<i32>(0), vec2<i32>(dims) - 1);
+                    let coord = clamp(vec2<i32>(ipos + vec2<f32>(f32(x), f32(y))), vec2<i32>(0), dims - 1);
                     let wx = select(1.0 - fpos.x, fpos.x, x == 1);
                     let wy = select(1.0 - fpos.y, fpos.y, y == 1);
-                    col += textureLoad(src, coord, 0) * (wx * wy);
+                    col += texel(before, coord) * (wx * wy);
                 }
             }
             return col;
         }
 
-        fn sampleBicubic(src: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
-            let dims = textureDimensions(src);
+        fn sampleBicubic(before: bool, uv: vec2<f32>) -> vec4<f32> {
+            let dims = image_dims(before);
             let fdims = vec2<f32>(f32(dims.x), f32(dims.y));
             let pixel = uv * fdims - 0.5;
             let ipos = floor(pixel);
@@ -484,9 +511,9 @@ class GPUCanvasWidget(QWidget):
             for (var y = -1; y <= 2; y++) {
                 for (var x = -1; x <= 2; x++) {
                     let offset = vec2<f32>(f32(x), f32(y));
-                    let c = clamp(vec2<i32>(ipos + offset), vec2<i32>(0), vec2<i32>(dims) - 1);
+                    let c = clamp(vec2<i32>(ipos + offset), vec2<i32>(0), dims - 1);
                     let weight = cubic(f32(x) - fpos.x) * cubic(f32(y) - fpos.y);
-                    col += textureLoad(src, c, 0) * weight;
+                    col += texel(before, c) * weight;
                 }
             }
             return col;
@@ -523,15 +550,15 @@ class GPUCanvasWidget(QWidget):
             var col: vec4<f32>;
             if (use_before) {
                 if (params.filt.w >= 1.0) {
-                    col = sampleBicubic(before_tex, b_uv);
+                    col = sampleBicubic(true, b_uv);
                 } else {
-                    col = sampleBilinear(before_tex, b_uv);
+                    col = sampleBilinear(true, b_uv);
                 }
             } else {
                 if (params.filt.x >= 1.0) {
-                    col = sampleBicubic(tex, in.uv);
+                    col = sampleBicubic(false, in.uv);
                 } else {
-                    col = sampleBilinear(tex, in.uv);
+                    col = sampleBilinear(false, in.uv);
                 }
             }
             let n = params.transform.w;
@@ -541,6 +568,7 @@ class GPUCanvasWidget(QWidget):
         }
         """
         shader = self.device.create_shader_module(code=shader_source)
+        self._no_frame = self.device.create_buffer(size=16, usage=wgpu.BufferUsage.STORAGE)
         self.bind_group_layout = self.device.create_bind_group_layout(
             entries=[
                 {
@@ -580,6 +608,14 @@ class GPUCanvasWidget(QWidget):
                         "view_dimension": wgpu.TextureViewDimension.d2,
                     },
                 },
+                *(
+                    {
+                        "binding": binding,
+                        "visibility": wgpu.ShaderStage.FRAGMENT,
+                        "buffer": {"type": wgpu.BufferBindingType.read_only_storage},
+                    }
+                    for binding in (5, 6)
+                ),
             ]
         )
         self.render_pipeline = self.device.create_render_pipeline(
@@ -663,6 +699,10 @@ class GPUCanvasWidget(QWidget):
                 (nh * self.zoom * eff_ah) / max(1.0, eff_bh),
             )
 
+            before_view = self.before_texture_view if self.before_texture_view is not None else self._dummy_before_view
+            # An image comes as a texture view or, from an RgbFrame, as a buffer. The other binding takes a dummy.
+            frame, before_frame = (isinstance(view, wgpu.GPUBuffer) for view in (tex_view, before_view))
+
             self.device.queue.write_buffer(
                 self.uniform_buffer,
                 0,
@@ -690,18 +730,17 @@ class GPUCanvasWidget(QWidget):
                     bw,
                     bh,
                     orient,
-                    0.0,
-                    0.0,
+                    float(geom_size[0]) if frame else 0.0,
+                    float(self.before_image_size[0]) if before_frame else 0.0,
                     0.0,
                 ),
             )
 
-            before_view = self.before_texture_view if self.before_texture_view is not None else self._dummy_before_view
             try:
                 bind_group = self.device.create_bind_group(
                     layout=self.bind_group_layout,
                     entries=[
-                        {"binding": 0, "resource": tex_view},
+                        {"binding": 0, "resource": self._dummy_before_view if frame else tex_view},
                         {
                             "binding": 1,
                             "resource": {
@@ -712,7 +751,9 @@ class GPUCanvasWidget(QWidget):
                         },
                         {"binding": 2, "resource": self.lut_view},
                         {"binding": 3, "resource": self.lut_sampler},
-                        {"binding": 4, "resource": before_view},
+                        {"binding": 4, "resource": self._dummy_before_view if before_frame else before_view},
+                        {"binding": 5, "resource": tex_view if frame else self._no_frame},
+                        {"binding": 6, "resource": before_view if before_frame else self._no_frame},
                     ],
                 )
             except (RuntimeError, wgpu.GPUError) as exc:
