@@ -53,19 +53,28 @@ def tone_limit_label(mask: LocalMask) -> str:
     return ("≥" if mask.key == MaskKey.HIGHLIGHTS else "≤") + zone_roman(mask.key_zone)
 
 
+def filtration_label(mask: LocalMask) -> str:
+    """The filter dyes a mask adds, as "M+0.14 Y+0.72"; empty when it prints at the frame's filtration."""
+    dyes = (("C", mask.cyan), ("M", mask.magenta), ("Y", mask.yellow))
+    return " ".join(f"{dye}{value:+.2f}" for dye, value in dyes if value)
+
+
 @dataclass(frozen=True)
 class MaskNote:
     number: int  # 1-based, matching the Dodge & Burn mask list
     is_burn: bool
-    stops: str  # stops_label's "0" when the mask changes nothing but grade
+    stops: str  # stops_label's "0" when the mask adds no exposure
     local_r: str = ""
     key: str = ""
     flash: str = ""
+    filtration: str = ""
 
     @property
     def kind(self) -> str:
         if self.stops == "0":
-            return tr(mark("Flash") if self.flash and not self.local_r else mark("Grade"))
+            if self.local_r:
+                return tr(mark("Grade"))
+            return tr(mark("Filtration") if self.filtration else mark("Flash") if self.flash else mark("Grade"))
         return tr(mark("Burn") if self.is_burn else mark("Dodge"))
 
     @property
@@ -78,6 +87,8 @@ class MaskNote:
             parts.append(self.local_r)
         if self.flash:
             parts.append(self.flash)
+        if self.filtration:
+            parts.append(self.filtration)
         if self.key:
             parts.append(self.key)
         return " ".join(parts)
@@ -92,6 +103,8 @@ class MaskNote:
             text += f" @ {self.local_r}"
         if self.flash:
             text += f" {self.flash}"
+        if self.filtration:
+            text += f" {self.filtration}"
         if self.key:
             text += " " + tr("on {key}", key=self.key)
         return text
@@ -110,6 +123,7 @@ def mask_notes(local: LocalAdjustmentsConfig, grade: float = 0.0) -> List[MaskNo
             stops=stops_label(m.stops),
             local_r=local_grade_label(grade, m.grade),
             flash=tr("flash {value:.2f}", value=m.flash) if m.flash and i not in limited else "",
+            filtration=filtration_label(m),
             key=tone_limit_label(m) if i in limited else "",
         )
         for i, m in enumerate(local.masks)

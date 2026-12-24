@@ -18,7 +18,7 @@ from negpy.features.exposure.processor import (
     NormalizationProcessor,
     PhotometricProcessor,
 )
-from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure
+from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure, printed_local
 from negpy.features.exposure.logic import expand_mask_plane
 from negpy.features.exposure.normalization import (
     contrast_mask_plane,
@@ -63,7 +63,9 @@ def exposure_processor(settings: WorkspaceConfig, white_space: str = "") -> Any:
     """The exposure stage's curve: the print or a slide's transfer, or the Flat master on either base."""
     if settings.exposure.render_intent == RenderIntent.FLAT or render_path(settings.process) is RenderPath.PRINT:
         return PhotometricProcessor(
-            printed_exposure(settings.process, settings.exposure), settings.local, collapse_weights(settings.process, settings.exposure)
+            printed_exposure(settings.process, settings.exposure),
+            printed_local(settings.process, settings.local),
+            collapse_weights(settings.process, settings.exposure),
         )
     return TransferProcessor(
         slide_exposure(settings.process, settings.exposure),

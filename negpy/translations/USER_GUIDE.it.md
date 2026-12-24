@@ -343,7 +343,7 @@ La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in
     *   **Spalla**: modella il passaggio delle alte luci al bianco. Positivo lo ammorbidisce, negativo lo rende più duro e può perdere dettaglio. Il bianco non si sposta.
 *   **Globale / R / G / B**: R, G o B applica i controlli della curva a un solo strato di colore.
 
-<!-- panel:local src:7d85677b -->
+<!-- panel:local src:e605f7d9 -->
 ### 5.4 Schermatura e bruciatura: schiarire o scurire alcune aree
 
 Disegna una forma, poi rendi solo quell'area più chiara (schermatura) o più scura (bruciatura). Una diapositiva non usa questo riquadro, ma le sue maschere restano.
@@ -356,6 +356,7 @@ Disegna una forma, poi rendi solo quell'area più chiara (schermatura) o più sc
 *   **Sfumatura**: quanto è morbido il bordo.
 *   **Gradazione**: contrasto all'interno della maschera. Negativo dà più contrasto.
 *   **Lampo**: recupera il dettaglio nelle zone chiare all'interno della maschera, come la Prelampeggiatura.
+*   **Filtratura** (sezione ripiegabile): **Ciano**, **Magenta** e **Giallo** cambiano il colore solo all'interno della maschera, in aggiunta alla scheda Filtratura. Aggiungi Giallo per scaldare un'ombra blu. Il bianco e nero non la usa.
 *   **Limite tonale**: **Alte luci** o **Ombre** fa agire la maschera solo sui toni più chiari o più scuri di **Zona tonale** (0 è il nero, V il grigio medio, X il bianco). Una bruciatura del cielo si ferma così alla linea dell'orizzonte. **Morbidezza tonale** stabilisce quanto gradualmente inizia.
 
 **Note di stampa** (`Maiusc+N`) segna le maschere sull'immagine con i loro numeri e valori, come fanno gli appunti di uno stampatore.

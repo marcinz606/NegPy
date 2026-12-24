@@ -170,7 +170,7 @@ Papiret bildet kopieres på, og hvordan det gjør lys om til toner fra svart til
     *   **Skulder**: former hvordan høylysene går over i hvitt. Positiv gjør overgangen mykere, negativ gjør den hardere og kan miste detaljer. Hvitt flytter seg ikke.
 *   **Global / R / G / B**: R, G eller B bruker kurvekontrollene på ett fargelag.
 
-<!-- panel:local src:7d85677b -->
+<!-- panel:local src:e605f7d9 -->
 ### 5.4 Skygging og etterbelysning: gjør områder lysere eller mørkere
 
 Tegn en form, og gjør så bare det området lysere (skygging) eller mørkere (etterbelysning). Et dias bruker ikke dette kortet, men maskene blir stående.
@@ -183,6 +183,7 @@ Tegn en form, og gjør så bare det området lysere (skygging) eller mørkere (e
 *   **Mykning**: hvor myk kanten er.
 *   **Gradering**: kontrast innenfor masken. Negativ gir mer kontrast.
 *   **Forbelysning**: henter tilbake detaljer i lyse områder innenfor masken, som Forbelysning på kortet Tone.
+*   **Filtrering** (fold): **Cyan**, **Magenta** og **Gul** endrer fargen bare innenfor masken, i tillegg til kortet Filtrering. Mer Gul varmer opp en blå skygge. Svart-hvitt bruker den ikke.
 *   **Tonegrense**: **Høylys** eller **Skygger** får masken til å virke bare på toner lysere eller mørkere enn **Tonesone** (0 er svart, V mellomgrå, X hvit). En etterbelysning av himmelen stopper da ved horisonten. **Tonemykhet** angir hvor gradvis den starter.
 
 **Kopieringsnotater** (`Shift+N`) markerer maskene på bildet med numre og verdier, slik notatene til en kopist gjør.

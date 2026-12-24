@@ -366,3 +366,29 @@ def test_mask_rows_take_the_color_vision_dodge_and_burn_colors(qapp):
 def test_a_color_vision_change_rebuilds_the_rows(qapp):
     controller, _sidebar_ = _sidebar()
     controller.session.color_vision_changed.connect.assert_called_with(_sidebar_.sync_ui)
+
+
+def test_moving_a_filter_slider_edits_only_that_mask(qapp):
+    controller, sidebar = _sidebar(LocalMask(vertices=SQUARE, stops=1.0), selected=0)
+    sidebar.sync_ui()
+
+    sidebar.yellow_slider.adjust_by(0.3)
+
+    controller.update_selected_local_mask.assert_called_with(yellow=0.3)
+
+
+def test_a_filter_only_mask_is_labelled_filtration(qapp):
+    _, sidebar = _sidebar(LocalMask(vertices=SQUARE, yellow=0.3))
+    sidebar.sync_ui()
+
+    assert "Filtration" in _row_text(sidebar) and "Y+0.30" in _row_text(sidebar)
+
+
+def test_black_and_white_hides_the_mask_filtration(qapp):
+    controller, sidebar = _sidebar(LocalMask(vertices=SQUARE, stops=1.0, yellow=0.3))
+    cfg = controller.state.config
+    controller.state.config = replace(cfg, process=replace(cfg.process, process_mode=ProcessMode.BW))
+    sidebar.sync_ui()
+
+    assert sidebar.filtration_fold.content.isHidden()
+    assert "Y+0.30" not in _row_text(sidebar)
