@@ -590,3 +590,12 @@ def test_a_half_frame_split_top_and_bottom_renders_its_own_half(monkeypatch) -> 
     worker._processor.render_display_array.return_value = None
     worker._render("h0")
     assert worker._processor.render_display_array.call_args.kwargs["split_axis"] == "y"
+
+
+def test_the_frame_picture_never_covers_the_fields(dialog) -> None:
+    _ready(dialog)
+    dialog.show()
+    dialog.preview_fold.set_open(True)
+    dialog.resize(dialog.minimumSizeHint())
+    QTest.qWait(50)
+    assert dialog.frame_picture.geometry().bottom() < dialog.time_edit.geometry().top()

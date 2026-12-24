@@ -297,7 +297,7 @@ class AssignCaptureTimesDialog(QDialog):
         self._apply_frame_size(self._saved_frame_size())
         self._load_frame_pixmaps()
         self._refresh()
-        self.resize(1100, 760)
+        self.resize(1100, 900)
         remember_dialog_geometry(self, repo, "assign_capture_times")
         self.strip.setFocus()  # Space then opens Quick Look instead of pressing the first button
 
@@ -378,7 +378,13 @@ class AssignCaptureTimesDialog(QDialog):
         col.setSpacing(THEME.space_lg)
         body = QHBoxLayout()
         body.setSpacing(THEME.space_2xl)
-        body.addWidget(self._build_frame_panel(), 2)
+        # The wrapped hints need more height than the layout minimum reports, so the fields scroll.
+        self.frame_scroll = QScrollArea()
+        self.frame_scroll.setWidget(self._build_frame_panel())
+        self.frame_scroll.setWidgetResizable(True)
+        self.frame_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.frame_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body.addWidget(self.frame_scroll, 2)
         body.addWidget(self._build_reference_panel(), 3)
         col.addLayout(body, 1)
         preview_row, self.preview_fold = self._build_preview()
