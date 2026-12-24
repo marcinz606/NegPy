@@ -110,7 +110,7 @@ class TestPreferencesDialog(unittest.TestCase):
     def test_turning_it_on_with_the_model_ready_skips_the_download_dialog(self):
         with patch("negpy.desktop.view.widgets.preferences_dialog.semantic_model.clip_model_ready", return_value=True):
             dlg = _dlg()
-            with patch("negpy.desktop.view.widgets.preferences_dialog.ClipDownloadDialog") as dialog_cls:
+            with patch("negpy.desktop.view.widgets.preferences_dialog.clip_download_dialog") as dialog_cls:
                 dlg.semantic_box.setChecked(True)
         dialog_cls.assert_not_called()
         dlg.session.set_semantic_search_enabled.assert_called_once_with(True)
@@ -118,7 +118,7 @@ class TestPreferencesDialog(unittest.TestCase):
     def test_turning_it_on_without_the_model_prompts_a_download(self):
         with patch("negpy.desktop.view.widgets.preferences_dialog.semantic_model.clip_model_ready", return_value=False):
             dlg = _dlg()
-            with patch("negpy.desktop.view.widgets.preferences_dialog.ClipDownloadDialog") as dialog_cls:
+            with patch("negpy.desktop.view.widgets.preferences_dialog.clip_download_dialog") as dialog_cls:
                 dialog_cls.return_value.exec.return_value = QDialog.DialogCode.Accepted
                 dlg.semantic_box.setChecked(True)
         dialog_cls.return_value.exec.assert_called_once_with()
@@ -127,7 +127,7 @@ class TestPreferencesDialog(unittest.TestCase):
     def test_cancelling_the_download_leaves_the_box_unchecked_and_the_preference_off(self):
         with patch("negpy.desktop.view.widgets.preferences_dialog.semantic_model.clip_model_ready", return_value=False):
             dlg = _dlg()
-            with patch("negpy.desktop.view.widgets.preferences_dialog.ClipDownloadDialog") as dialog_cls:
+            with patch("negpy.desktop.view.widgets.preferences_dialog.clip_download_dialog") as dialog_cls:
                 dialog_cls.return_value.exec.return_value = QDialog.DialogCode.Rejected
                 dlg.semantic_box.setChecked(True)
         self.assertFalse(dlg.semantic_box.isChecked())

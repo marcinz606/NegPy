@@ -11,6 +11,10 @@ HEAL_SIZE_REF = 1600
 HEAL_SIZE_MIN = 2.0
 HEAL_SIZE_MAX = 64.0
 
+# What Optical Removal finds its dust with.
+DUST_STANDARD = "standard"
+DUST_AI = "ai"
+
 
 @dataclass(frozen=True)
 class RetouchConfig:
@@ -19,6 +23,10 @@ class RetouchConfig:
     # Seed bar for hair-shaped detections, on the same scale as dust_threshold.
     dust_hair_threshold: float = 0.66
     dust_size: int = 4
+    # DUST_STANDARD or DUST_AI. The AI detector reads a stored search, never the render's own buffer.
+    dust_detector: str = DUST_STANDARD
+    # Model confidence a mark must reach, where higher is conservative.
+    dust_ai_threshold: float = 0.5
     manual_dust_spots: List[Tuple[float, float, float]] = field(default_factory=list)
     # Each stroke: (points, size, 0.0, 0.0). points = [[nx, ny], ...] source-normalized, one point
     # for a spot; size = diameter at HEAL_SIZE_REF scale; the zeros keep the saved format.

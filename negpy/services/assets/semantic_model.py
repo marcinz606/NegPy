@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from negpy.kernel.system.i18n import tr
 import os
-import urllib.request
 from typing import TYPE_CHECKING, Callable, Optional
 
 import numpy as np
@@ -25,7 +24,7 @@ from PIL import Image
 
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
-from negpy.kernel.system.version import get_app_version
+from negpy.services.assets.model_download import ModelFile, download_files
 
 if TYPE_CHECKING:
     from negpy.services.assets.clip_tokenizer import ClipTokenizer
@@ -47,9 +46,6 @@ MERGES_FILE = "merges.txt"
 # (published path, local filename)
 _ASSETS = ((f"onnx/{VISION_FILE}", VISION_FILE), (f"onnx/{TEXT_FILE}", TEXT_FILE), (MERGES_FILE, MERGES_FILE))
 
-_USER_AGENT = f"NegPy/{get_app_version()} (+https://github.com/marcinz606/NegPy)"
-_CHUNK = 256 * 1024
-
 # preprocessor_config.json: shortest-edge resize to this, then a centre crop of the
 # same size, bicubic (PIL.Image.BICUBIC), rescaled to [0,1] then normalized.
 IMAGE_SIZE = 224
@@ -60,10 +56,6 @@ _IMAGE_STD = np.array([0.26862954, 0.26130258, 0.27577711], dtype=np.float32)
 TEXT_CONTEXT_LENGTH = 77
 
 EMBEDDING_DIM = 512
-
-
-class ClipDownloadError(Exception):
-    pass
 
 
 def _model_dir() -> str:
@@ -83,66 +75,9 @@ def download_clip_model(
     on_progress: Optional[Callable[[int, int], None]] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> None:
-    """Fetches every file clip_model_ready() checks for, atomically per file (a
-    `.part` temp name, renamed only once complete) so a cancelled or interrupted
-    download never leaves a file that reads as ready. Raises ClipDownloadError.
-
-    `on_progress(done, total)` reports bytes across the whole set, not one file at a
-    time, since the caller (a single progress bar) has no reason to know there are
-    three of them.
-    """
-    os.makedirs(_model_dir(), exist_ok=True)
-    sizes = {}
-    for path, name in _ASSETS:
-        dest = _model_path(name)
-        sizes[name] = os.path.getsize(dest) if os.path.isfile(dest) else _content_length(f"{_BASE_URL}/{path}")
-    total = sum(sizes.values())
-    done = 0
-    for path, name in _ASSETS:
-        dest = _model_path(name)
-        if os.path.isfile(dest):
-            done += sizes[name]
-            if on_progress is not None:
-                on_progress(done, total)
-            continue
-        tmp = f"{dest}.part"
-        try:
-            request = urllib.request.Request(f"{_BASE_URL}/{path}", headers={"User-Agent": _USER_AGENT})
-            with urllib.request.urlopen(request, timeout=30) as response, open(tmp, "wb") as out:
-                while True:
-                    if is_cancelled is not None and is_cancelled():
-                        raise ClipDownloadError(tr("Download cancelled."))
-                    chunk = response.read(_CHUNK)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    done += len(chunk)
-                    if on_progress is not None:
-                        on_progress(done, total)
-        except ClipDownloadError:
-            _discard(tmp)
-            raise
-        except Exception as exc:
-            _discard(tmp)
-            raise ClipDownloadError(tr("Download failed: {value}", value=exc)) from exc
-        os.replace(tmp, dest)
-
-
-def _discard(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass
-
-
-def _content_length(url: str) -> int:
-    """Best-effort size for the progress bar's total; 0 (unknown) is harmless."""
-    try:
-        request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": _USER_AGENT})
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return int(response.headers.get("Content-Length") or 0)
-    except Exception:
-        return 0
+    """Fetches every file clip_model_ready() checks for. Raises ModelDownloadError."""
+    files = [ModelFile(f"{_BASE_URL}/{path}", _model_path(name)) for path, name in _ASSETS]
+    download_files(files, on_progress, is_cancelled)
 
 
 def _l2_normalize(vec: np.ndarray) -> np.ndarray:

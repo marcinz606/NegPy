@@ -114,6 +114,19 @@ similarity estimate and Levenberg-Marquardt refinement (ptsetreg.cpp,
 levmarq.cpp). OpenCV, Apache License 2.0. SIFT is by David G. Lowe; its patent
 expired in March 2020.
 
+The AI dust detector is film-dust (r35-balanced-v8), Copyright 2026 Wojciech
+Gradkowski and contributors, MIT License:
+
+  https://huggingface.co/wgradkowski/film-dust
+
+NegPy does not contain the model. It downloads it when the user turns the detector on.
+Its author trained it in part on the dust shapes of FILM-AA, and notes that the data set
+states no terms for weights trained on it:
+
+  Ivanova et al., "Simulating analogue film damage to analyse and improve artefact
+  restoration on high-resolution scans", Computer Graphics Forum, 2023,
+  https://doi.org/10.1111/cgf.14749
+
 The capture time zone lookup uses [tzfpy](https://github.com/ringsaturn/tzfpy), Copyright (c)
 ringsaturn, MIT License. Its time zone boundaries come from timezone-boundary-builder via
 tzf-dist, © OpenStreetMap contributors, licensed under the Open Database License (ODbL) 1.0.
