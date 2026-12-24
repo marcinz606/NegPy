@@ -360,6 +360,7 @@ Draw a shape, then make only that area lighter (dodge) or darker (burn). A slide
 *   **Feather**: how soft the edge is.
 *   **Grade**: contrast inside the mask. Negative gives more contrast.
 *   **Flash**: brings back detail in bright areas inside the mask, like Preflash.
+*   **Filtration** (fold): **Cyan**, **Magenta** and **Yellow** change the color inside the mask only, on top of the Filtration card. Add Yellow to warm a blue shadow. Black and white does not use it.
 *   **Tone Limit**: **Highlights** or **Shadows** makes the mask act only on tones lighter or darker than **Tone Zone** (0 is black, V middle gray, X white). A sky burn then stops at the skyline. **Tone Softness** sets how gradually it starts.
 
 **Printing Notes** (`Shift+N`) marks the masks on the picture with their numbers and values, as a printer's notes do.

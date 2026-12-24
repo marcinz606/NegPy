@@ -63,7 +63,7 @@ from negpy.features.exposure.analysis import (
     zone_region_labels,
     zone_shares,
 )
-from negpy.features.exposure.bw_filter import printed_exposure
+from negpy.features.exposure.bw_filter import printed_exposure, printed_local
 from negpy.features.exposure.densitometer import zone_roman
 from negpy.features.exposure.papers import profiles_for_mode
 from negpy.features.geometry.logic import (
@@ -3626,14 +3626,16 @@ class CanvasOverlay(QWidget):
         conf = self.state.config
         meters = self.state.auto_meters.get(self.state.current_file_hash or "", {})
         exposure = replace(printed_exposure(conf.process, conf.exposure), **shown_values(conf, meters))
-        return recipe_lines(exposure, conf.local, conf.finish, frame=self._frame_name() if with_frame else "", brief=brief)
+        local = printed_local(conf.process, conf.local)
+        return recipe_lines(exposure, local, conf.finish, frame=self._frame_name() if with_frame else "", brief=brief)
 
     def _draw_printing_notes(self, painter: QPainter) -> None:
         """The printer's marked-up work print: hatched burns, open dodges, ±stop badges,
         and the print recipe. A hidden (eye-off) mask still burns, so it stays on the map;
         a disabled one prints nothing, so it is left off."""
         rect = self._content_view_rect()
-        notes_by_number = {n.number: n for n in mask_notes(self.state.config.local, self.state.config.exposure.grade)}
+        conf = self.state.config
+        notes_by_number = {n.number: n for n in mask_notes(printed_local(conf.process, conf.local), conf.exposure.grade)}
         polys = [
             (notes_outline(mask.shape, ctrl, rect), notes_by_number[i + 1])
             for i, (mask, ctrl) in enumerate(zip(self.state.config.local.masks, self._local_mask_screen_ctrl))
@@ -3658,7 +3660,7 @@ class CanvasOverlay(QWidget):
         return notes_sheet(
             img,
             self._content_rect,
-            self.state.config.local,
+            printed_local(self.state.config.process, self.state.config.local),
             uv_grid,
             self.recipe(),
             palette_for(self.state.color_vision).dodge_burn,

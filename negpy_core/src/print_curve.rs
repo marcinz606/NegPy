@@ -25,12 +25,12 @@ pub struct Plane<'a> {
     pub w: usize,
 }
 
-/// Tone-limited masks: K shape alphas per pixel, (stops, ISO-R delta, e0, e1) per mask, and the
-/// unlimited masks' ISO-R plane.
+/// Tone-limited masks: K shape alphas per pixel, (stops, ISO-R delta, e0, e1, filter R, G, B
+/// stops) per mask, and the unlimited masks' ISO-R plane.
 #[derive(Clone, Copy)]
 pub struct Keys<'a> {
     pub alpha: &'a [f32],
-    pub params: &'a [[f64; 4]],
+    pub params: &'a [[f64; 7]],
     pub deltas: Plane<'a>,
 }
 
@@ -56,7 +56,8 @@ pub struct Lut<'a> {
 /// by toe_shoulder_strength. `d_min_rgb` is paper white per channel; `dye_mix` couples the dye
 /// densities above it. `ev` is dodge and burn in print stops times `ev_scale` (positive burns),
 /// `grade` a slope factor per pixel. `keys` are tone-limited masks whose ISO-R grade adds to
-/// their deltas about `r0` and replaces `grade`. `flash` is preflash as a fraction of the
+/// their deltas about `r0` and replaces `grade`. `filter` (HxWx3) is the unlimited masks'
+/// filtration in stops per channel. `flash` is preflash as a fraction of the
 /// threshold exposure. `bpc` maps paper black (or the LUT's `black`) to display black. `lut`
 /// replaces 10^-D on the density above base.
 #[derive(Clone, Copy)]
@@ -94,6 +95,7 @@ pub struct PrintCurve<'a> {
     pub sep: Option<([f64; 3], f64, f64)>,
     pub ev: Option<Plane<'a>>,
     pub ev_scale: [f32; 3],
+    pub filter: Option<&'a [f32]>,
     pub grade: Option<Plane<'a>>,
     pub keys: Option<Keys<'a>>,
     pub r0: f64,
@@ -280,12 +282,24 @@ fn run(
     let at = |plane: &Plane, i: usize| plane.data[y * plane.w + x0 + i];
     let mut gfac = [1f64; RUN];
     let mut ev_px = [0f64; RUN];
+    let mut filter = [[0f64; RUN]; 3];
+    let per_channel = p.keys.is_some() || p.filter.is_some();
+    if per_channel && let Some(ev) = &p.ev {
+        for i in 0..n {
+            ev_px[i] = at(ev, i) as f64;
+        }
+    }
+    if let Some(f) = p.filter {
+        let f = &f[(y * w + x0) * 3..][..n * 3];
+        for (i, f) in f.as_chunks::<3>().0.iter().enumerate() {
+            for ch in 0..3 {
+                filter[ch][i] = f[ch] as f64;
+            }
+        }
+    }
     if let Some(k) = &p.keys {
         let m = k.params.len();
         for i in 0..n {
-            if let Some(ev) = &p.ev {
-                ev_px[i] = at(ev, i) as f64;
-            }
             // The unburned tone: no mask can move the pixels it selects.
             let q = px[i];
             let lum = LUMA_R * q[0] as f64 + LUMA_G * q[1] as f64 + LUMA_B * q[2] as f64;
@@ -295,6 +309,9 @@ fn run(
                     * smoothstep01((lum - kp[2]) / (kp[3] - kp[2]));
                 ev_px[i] += kp[0] * a;
                 dr += kp[1] * a;
+                for ch in 0..3 {
+                    filter[ch][i] += kp[4 + ch] * a;
+                }
             }
             gfac[i] = p.r0 / (p.r0 + dr).clamp(p.r_min, p.r_max);
         }
@@ -331,9 +348,10 @@ fn run(
         }
         let offset = p.cmy_offsets[ch] as f64;
         let scale = p.ev_scale[ch];
-        if p.keys.is_some() {
+        if per_channel {
+            let filter = &filter[ch];
             for i in 0..n {
-                v[i] = v[i] + offset + (ev_px[i] * scale as f64) as f32 as f64;
+                v[i] = v[i] + offset + ((ev_px[i] + filter[i]) * scale as f64) as f32 as f64;
             }
         } else if let Some(ev) = &p.ev {
             for i in 0..n {

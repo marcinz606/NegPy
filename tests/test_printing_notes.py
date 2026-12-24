@@ -31,6 +31,14 @@ def test_an_unfractional_value_falls_back_to_decimals() -> None:
     assert stops_label(0.35) == "+⅓"
 
 
+def test_a_masks_filtration_is_named_by_its_dyes() -> None:
+    masks = (LocalMask(vertices=SQUARE, magenta=0.14, yellow=0.72), LocalMask(vertices=SQUARE, stops=1.0, cyan=-0.25))
+    alone, burn = mask_notes(LocalAdjustmentsConfig(masks=masks))
+
+    assert (alone.kind, alone.badge) == ("Filtration", "1 M+0.14 Y+0.72")
+    assert burn.summary == "2 Burn +1 C-0.25"
+
+
 def test_a_burn_reads_plus_and_a_dodge_reads_minus() -> None:
     burn, dodge = mask_notes(_local(0.5, -0.5))
 

@@ -49,7 +49,7 @@ from negpy.features.exposure.normalization import (
     effective_crosstalk_matrix,
     unmix_log_image,
 )
-from negpy.features.local.logic import compute_local_maps
+from negpy.features.local.logic import compute_local_maps, has_filter_planes, limited_indices
 from negpy.features.local.models import LocalAdjustmentsConfig
 from negpy.features.process.models import ProcessConfig, ProcessMode, per_channel_point_offsets, pooled_neutral_axis
 from negpy.kernel.image.logic import get_luminance
@@ -345,6 +345,9 @@ class PhotometricProcessor:
         flash_map = None
         if local_maps is not None and negpy_core.channel_any(local_maps, 2):
             flash_map = negpy_core.extract_channel(local_maps, 2)
+        filter_map = None
+        if local_maps is not None and self.local_config is not None and has_filter_planes(self.local_config):
+            filter_map = local_maps[:, :, -3:]
         diff_kw: Dict[str, Any] = {}
         diff_plane = context.metrics.get("diffusion_plane")
         if self.config.diffusion > 0.0 and diff_plane is not None:
@@ -357,9 +360,10 @@ class PhotometricProcessor:
                 "diffusion_range": channel_density_ranges(final_bounds),
             }
         key_kw: Dict[str, Any] = {}
-        if local_maps is not None and local_maps.shape[2] > 3 and self.local_config is not None:
+        n_limited = 0 if self.local_config is None else len(limited_indices(self.local_config))
+        if local_maps is not None and self.local_config is not None and n_limited:
             key_kw = {
-                "key_alpha": local_maps[:, :, 3:],
+                "key_alpha": local_maps[:, :, 3 : 3 + n_limited],
                 "key_params": limited_mask_params(self.local_config, self.config, context.process_mode, context.metrics),
                 "grade_deltas": local_maps[:, :, 1],
             }
@@ -409,6 +413,7 @@ class PhotometricProcessor:
             frame_grade=self.config.grade,
             preflash=self.config.preflash,
             flash_map=flash_map,
+            filter_map=filter_map,
             **diff_kw,
             **key_kw,
         )

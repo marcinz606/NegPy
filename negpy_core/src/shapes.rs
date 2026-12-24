@@ -849,7 +849,8 @@ pub fn rasterise(
 }
 
 /// One mask of `compute_local_maps`: its alpha, and either its own plane (a tone-limited
-/// mask) or the stops, grade and flash it adds to planes 0-2.
+/// mask) or the stops, grade and flash it adds to planes 0-2 and the filtration it adds to
+/// the last three (R, G, B stops).
 pub struct LocalMask {
     pub alpha: MaskAlpha,
     pub invert: bool,
@@ -857,6 +858,7 @@ pub struct LocalMask {
     pub stops: f32,
     pub grade: f32,
     pub flash: f32,
+    pub filter: [f32; 3],
 }
 
 /// `compute_local_maps`' planes (h x w x planes float32) from masks in pixel space.
@@ -879,6 +881,8 @@ pub fn local_maps(
     for m in masks {
         rasterise(&m.alpha, (h, w), m.invert, &mut alpha)?;
         let (stops, grade, flash, plane) = (m.stops, m.grade, m.flash, m.plane);
+        let filter = m.filter;
+        let filtered = filter != [0.0; 3];
         maps.par_chunks_mut(planes * 1024)
             .zip(alpha.par_chunks(1024))
             .for_each(|(px, a)| {
@@ -892,6 +896,11 @@ pub fn local_maps(
                             }
                             if flash != 0.0 {
                                 p[2] += flash * a;
+                            }
+                            if filtered {
+                                for (d, f) in p[planes - 3..].iter_mut().zip(filter) {
+                                    *d += f * a;
+                                }
                             }
                         }
                     }
