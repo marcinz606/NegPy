@@ -1,5 +1,38 @@
 # Change Log
 
+## 0.72.0 (DRAFT)
+
+- New: **Basic tab** — the first Frame tab holds the controls most frames need, each one linked to its own card. Tone now comes before Filtration, and each card names its scope: This Frame or Roll.
+- New: **NegPy demosaic** — made for film scans on Bayer and X-Trans, with cleaner grain color. It is written in Rust, runs on all cores and is much faster than LibRaw's demosaic. Auto uses it for export and the full-size preview.
+- New: **Color per dodge and burn mask** — Cyan, Magenta and Yellow inside one mask, on top of the frame's Filtration.
+- New: **Assign Capture Times** — gives the frames of a roll a day, time, time zone and place, with phone photos as reference points. Export writes the UTC offset. @galkadan
+- New: **Curve views and Proof Scopes** — Negative, Print and Both views on the Curve chart. Proof Scopes makes the histograms, charts and clipping read the soft-proofed print. @kurtwindisch
+- New: **Minolta DiMAGE Scan Elite 5400 and 5400 II** — scanning with infrared, autofocus and auto exposure, and the Grain Dissolver on the 5400. @verysimples
+- New: **Plustek** — quality profiles, multi-sampling and the scan button on the OpticFilm 8100 V2, Prescan on the 7600i v2, and pyopticfilm 1.4, which enables the 135i. @krixkrax615 @beegus
+- New: **Samples on SANE scanners** — reads each line more than once on scanners that support it, such as the Dimage Scan Dual IV. @packetscrub
+- New: **Fujifilm focus magnifier** — a click on Live View magnifies on Fujifilm bodies. @alexmarchant
+- New: **Files, stocks and command line** — Sony Pixel Shift ARQ files, Harman Phoenix 200, and `--film-mode` for scans with no saved edit. @7hrs-23min @alex-mcdermott @deessee0
+- Change: **Heal and Scratch** — rebuild the area under the brush from matching film nearby, grain included. Repair pins have a new look, and Delete removes the one under the pointer. @woodychow
+- Change: **Setup per scan** — each frame keeps its own capture, light and White Balance, so a roll can mix camera and film scanner frames. White Balance moves from Raw Decode to Setup. @kurtwindisch
+- Change: **Flat Scan** — stays on while you edit, and grays out the controls that change only the print. @thetalkingdrum
+- Change: **Papers** — Multigrade FB Classic and the Kodak RA4 papers refitted to their datasheets, so prints on them change.
+- Change: **Faster previews and editing** — faster RAW decoding, frame switches, trichrome loading, thumbnails and Roll Analysis. Slider drags, rotate, flip, before/after and soft proof changes show at once, with no black flash. @woodychow @alexmarchant
+- Change: **Folder rolls** — take their name from the outermost imported folder, subfolders with images become rolls too, and Refresh skips export subfolders. Names you typed stay. @kurtwindisch
+- Change: **Presets** — Save… and Apply work with no frame open, for the settings that carry to the next file. @kurtwindisch
+- Change: **Scan batches** — each file is written while the next frame scans. @krixkrax615
+- Change: **Lento** — uses the dedicated white LED, and advances strips that the dock did not index. @rohanpandula
+- Change: **macOS shortcuts** — Redo is Shift+Cmd+Z and full screen is Ctrl+Cmd+F. @woodychow
+- Change: **Simplified Chinese** — corrected and more consistent terms, and a translated README. @iCurrer
+- Fix: **Auto bounds** — scans with a strong channel imbalance no longer blow out, and a new negative in HQ Preview keeps its color after the first render. Saved bounds are measured again, except under Lock Bounds. @thetalkingdrum @woodychow
+- Fix: **Toning and Highlight Hold** — toners act on the paper's own black, and Highlight Hold works at full strength with Paper White on.
+- Fix: **Stitch and HDR merge** — faint overlaps stitch, with no tone band or bent lines at the seam. A merge or stitch of scanned slides starts Positive. @kurtwindisch @thetalkingdrum
+- Fix: **Retouch** — marks stay under the cursor at high zoom, Redo works after an undone repair, and Clone Strength and Feather follow a drag. @woodychow @kurtwindisch
+- Fix: **Crop and tools** — Level takes over from Draw, Esc after a turn restores the right crop, Line and Dodge & Burn tools pause off their tab, and a typed value past a slider's end takes that end. @f-loren @thetalkingdrum
+- Fix: **Export names** — `{{ roll }}` falls back to the Library roll name, `{{ folder }}` is new, scanner frames keep their roll and frame number, and a slash in the pattern makes a subfolder. @kurtwindisch @f-loren
+- Fix: **Camera and scanner setup** — no more crashes on the Fujifilm X-T2, a connected phone is not taken for the camera, and film scanner frames take no camera sensor profile. @pserey @kurtwindisch
+- Fix: **Stability** — crashes when a slider is released in HQ Preview or a panel closes. @woodychow @kurtwindisch @thetalkingdrum
+- Fix: **Wayland** — runs natively, so text is sharp at fractional scaling. @kernitus
+
 ## 0.71.1
 
 - Bump nkscan to 0.21.0 which fixes some bugs for Nikon Coolscan users.
