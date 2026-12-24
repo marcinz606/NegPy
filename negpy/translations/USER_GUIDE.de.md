@@ -90,7 +90,7 @@ Die Falte **Messwerte** enthält Zahlen zum Scan. Ein bernsteinfarbener Wert ist
 *   **Reparatur**: Anteil des Bildes, den die Staubentfernung neu geschrieben hat.
 *   **Gamut**: Anteil, den der Proof-Drucker nicht drucken kann, solange du einen Softproof nutzt.
 
-<!-- panel:basic src:b434138e -->
+<!-- panel:basic src:5a8c1b09 -->
 ### Einfach: die Regler, die die meisten Bilder brauchen
 
 Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eigenen Karte, eine Änderung erscheint also an beiden Stellen.
@@ -102,7 +102,7 @@ Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eige
 *   **Abzugsdichte**: wie hell oder dunkel der Abzug ist. Niedriger ist heller.
 *   **ISO-R-Gradation**: der Kontrast. Eine kleinere Zahl gibt mehr Kontrast.
 *   **Temperatur**: macht das Bild wärmer oder kühler.
-*   **Chroma**: die Stärke der Farben.
+*   **Farbstofftrennung**: Farbstärke im Abzug. 1 ist unverändert.
 *   **Schärfen**: macht Details schärfer.
 *   **Papier**: das Papier, auf das das Bild abgezogen wird.
 

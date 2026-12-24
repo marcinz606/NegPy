@@ -270,7 +270,7 @@ The first tab under **Frame**. Each control here is the same one as on its own c
 *   **Print Density**: how light or dark the print is. Lower is lighter.
 *   **ISO-R Grade**: the contrast. A lower number gives more contrast.
 *   **Temperature**: makes the picture warmer or cooler.
-*   **Chroma**: the strength of the colors.
+*   **Dye Separation**: color strength in the print. 1 is unchanged.
 *   **Sharpening**: makes detail crisper.
 *   **Print stock**: the paper the picture prints on.
 

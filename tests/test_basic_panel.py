@@ -92,7 +92,8 @@ def test_a_bw_frame_hides_the_color_controls(panel):
     cp._sync_all_sidebars()
     basic.sync_ui()
     temperature = next(c for c, s in basic._mirrors if s is cp.color_sidebar.temp_slider)
-    assert basic.pick_wb_btn.isHidden() and temperature.isHidden()
+    separation = next(c for c, s in basic._mirrors if s is cp.paper_sidebar.dye_separation_slider)
+    assert basic.pick_wb_btn.isHidden() and temperature.isHidden() and separation.isHidden()
     assert not basic._mirrors[0][0].isHidden()
 
 

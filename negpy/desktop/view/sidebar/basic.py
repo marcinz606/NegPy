@@ -42,7 +42,8 @@ class BasicSidebar(BaseSidebar):
             grid.addWidget(btn, i // 2, i % 2)
         self.layout.addLayout(grid)
 
-        sources = (tone.density_slider, tone.grade_slider, color.temp_slider, lab.saturation_slider, lab.sharpen_slider)
+        separation = cp.paper_sidebar.dye_separation_slider
+        sources = (tone.density_slider, tone.grade_slider, color.temp_slider, separation, lab.sharpen_slider)
         self._mirrors: list[tuple[CompactSlider, CompactSlider]] = [(mirror_slider(src), src) for src in sources]
         for clone, _src in self._mirrors:
             self.layout.addWidget(clone)

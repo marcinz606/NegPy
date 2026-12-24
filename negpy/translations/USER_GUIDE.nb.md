@@ -90,7 +90,7 @@ Folden **Avlesninger** inneholder tall om skanningen. En gul verdi er en advarse
 *   **Reparer**: andel av bildet som støvfjerningen skrev om.
 *   **Fargeomfang**: andel som prøveskriveren ikke kan gjengi, under prøvetrykk på skjerm.
 
-<!-- panel:basic src:b434138e -->
+<!-- panel:basic src:5a8c1b09 -->
 ### Grunnleggende: kontrollene de fleste bilder trenger
 
 Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt eget kort, så en endring vises begge steder.
@@ -102,7 +102,7 @@ Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt e
 *   **Kopitetthet**: hvor lys eller mørk kopien er. Lavere er lysere.
 *   **ISO-R-gradering**: kontrasten. Et lavere tall gir mer kontrast.
 *   **Temperatur**: gjør bildet varmere eller kaldere.
-*   **Kroma**: styrken på fargene.
+*   **Fargestoffseparasjon**: fargestyrke i kopien. 1 er uendret.
 *   **Skarphet**: gjør detaljene skarpere.
 *   **Kopipapir**: papiret bildet kopieres på.
 

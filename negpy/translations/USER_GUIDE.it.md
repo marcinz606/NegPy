@@ -256,7 +256,7 @@ La sezione **Letture** contiene numeri sulla scansione. Un valore ambra è un av
 
 ## Scheda Base
 
-<!-- panel:basic src:b434138e -->
+<!-- panel:basic src:5a8c1b09 -->
 ### Base: i controlli che servono alla maggior parte dei fotogrammi
 
 La prima scheda sotto **Fotogramma**. Ogni controllo qui è lo stesso del suo riquadro, quindi una modifica appare in entrambi i posti.
@@ -268,7 +268,7 @@ La prima scheda sotto **Fotogramma**. Ogni controllo qui è lo stesso del suo ri
 *   **Densità di stampa**: quanto è chiara o scura la stampa. Più basso è più chiaro.
 *   **Gradazione ISO-R**: il contrasto. Un numero più basso dà più contrasto.
 *   **Temperatura**: rende l'immagine più calda o più fredda.
-*   **Croma**: l'intensità dei colori.
+*   **Separazione dei coloranti**: intensità del colore nella stampa. 1 è invariato.
 *   **Nitidezza**: rende più nitidi i dettagli.
 *   **Supporto di stampa**: la carta su cui viene stampata l'immagine.
 
