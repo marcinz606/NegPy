@@ -198,7 +198,7 @@ some time after the press.
 to an auto-numbered per-roll subfolder and are imported and merged automatically. A Single Exposure or Blend scan writes one file per frame. **Retake** shoots the current frame again
 without advancing the counter. **Capture Delay** holds both for up to 10 s before the first
 exposure, so a table that shakes when you let go of the camera can settle; **Stop** ends the
-wait. **Delay between exposures** adds a pause between the red, green and blue captures, for
+wait. **Channel Delay** adds a pause between the exposures of one scan, infrared included, for
 older bodies that lock up the USB/PTP link when a new capture command arrives too soon. Scan
 shoots the whole triplet into the next frame and never touches an existing file. In Live
 View, **R**, **G** and **B** pick which exposures Retake shoots again over the current

@@ -646,7 +646,7 @@ Skanner med et kamera på et reprostativ, koblet til med USB i **PC Remote**-mod
 *   **Film** (med en Lento Dock): hva holderen gjør når du klikker Skann. **Neste bilde** flytter filmen ett bilde etter hver skanning. **Hele stripen** skanner hvert bilde og mater så ut stripen; Stopp avslutter det. Ta på nytt flytter aldri filmen. **Mat ut** flytter stripen ut. S-knappen på holderen virker som Skann.
 *   **Ta flatfelt**: når en hel stripe er matet ut, fotograferes den tomme holderen og lagres som rullens flatfeltprofil.
 
-<!-- panel:scan_light src:6e486298 -->
+<!-- panel:scan_light src:14a1af2a -->
 ### Forhåndsinnstilling
 
 Vises mens en Scanlight er tilkoblet. En forhåndsinnstilling inneholder lysnivåene og kameraeksponeringen for én type film.
@@ -662,7 +662,7 @@ Vises mens en Scanlight er tilkoblet. En forhåndsinnstilling inneholder lysniv�
 *   **Lag sensorkrysstaleprofil** (Én eksponering eller Blanding): lagrer også en sensorkrysstaleprofil som skanningene med denne forhåndsinnstillingen bruker (se Kalibrering, §10.7).
 *   **ISO**, **Lukker**, **Blender**: eksponeringen for forhåndsinnstillingen. En endring gjelder til du velger forhåndsinnstillingen igjen. Måleknappen måler.
 *   **IR-lukker** og **Infrarød** (lys med infrarøde LED-er): legger til en infrarød eksponering i hver skanning for støvfjerning, lagret som en `_IR`-fil. Det krever et kamera som ser infrarødt (fullspekter eller konvertert) og manuell fokus. Bare fargefilm.
-*   **Kanalforsinkelse**: en pause mellom den røde, grønne og blå eksponeringen, for kameraer som trenger det.
+*   **Kanalforsinkelse**: en pause mellom eksponeringene i én skanning, også før den infrarøde, for kameraer som trenger det.
 
 <!-- panel:scan_output src:3015443a -->
 ### Utdata
