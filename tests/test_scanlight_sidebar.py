@@ -2206,6 +2206,27 @@ def test_channel_delay_is_live_for_one_exposure_plus_infrared(monkeypatch):
     assert not w.inter_exposure_delay_slider.isEnabled()
 
 
+@pytest.mark.parametrize(
+    ("capturing", "infrared", "files", "expected"),
+    [
+        (("R", "G", "B", "IR"), True, ("_R", "_G", "_B", "_IR"), "Captured frame 003. Inverting in NegPy…"),
+        (("R", "G", "B", "IR"), True, ("_R", "_G", "_B"), "Captured frame 003 without its infrared exposure."),
+        ((), True, ("",), "Captured frame 003 without its infrared exposure."),  # white light, one file
+        ((), False, ("",), "Captured frame 003. Inverting in NegPy…"),
+        (("G", "IR"), True, ("_G",), "Captured the G exposure of frame 003"),
+        (("G", "B"), False, ("_G",), "Captured the G exposure of frame 003"),
+        (("IR",), True, ("_IR",), "Captured the IR exposure of frame 003"),
+    ],
+)
+def test_the_finished_status_names_the_exposures_on_disk(monkeypatch, capturing, infrared, files, expected):
+    w = _sidebar()
+    shown = []
+    monkeypatch.setattr(w, "_set_status", lambda text, **_k: shown.append(text))
+    w._capturing, w._capturing_ir = capturing, infrared
+    w._on_finished([f"/roll/Roll001_Frame003{ch}.ARW" for ch in files])
+    assert shown[-1] == expected
+
+
 def test_triplet_preset_scan_request_is_not_single_capture(tmp_path, monkeypatch):
     w = _sidebar()
     _select_stored(w, monkeypatch, _rgb_preset(single_capture=True))

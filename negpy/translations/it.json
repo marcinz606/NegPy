@@ -483,6 +483,7 @@
   "Capture this frame, or stop the capture": "Acquisisci questo fotogramma, oppure ferma l'acquisizione",
   "Capture time": "Orario di ripresa",
   "Capture times assigned to {value}": "Orari di ripresa assegnati a {value}",
+  "Captured frame {frame} without its infrared exposure.": "Fotogramma {frame} acquisito senza l'esposizione a infrarossi.",
   "Captured frame {frame}. Inverting in NegPy…": "Acquisito il fotogramma {frame}. Inversione in NegPy…",
   "Captured the {channels} exposure of frame {frame}": "Acquisita l'esposizione {channels} del fotogramma {frame}",
   "Captures a short and a long exposure and fuses them for more dynamic range, without stacking.": "Acquisisce un'esposizione breve e una lunga e le fonde per una gamma dinamica maggiore, senza sovrapposizione.",

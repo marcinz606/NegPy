@@ -483,6 +483,7 @@
   "Capture this frame, or stop the capture": "이 프레임을 캡처하거나 캡처를 중지하세요.",
   "Capture time": "촬영 시각",
   "Capture times assigned to {value}": "{value}에 촬영 시각을 지정했습니다",
+  "Captured frame {frame} without its infrared exposure.": "프레임 {frame}을(를) 적외선 노출 없이 촬영했습니다.",
   "Captured frame {frame}. Inverting in NegPy…": "캡처된 프레임 {frame} — NegPy에서 반전 중…",
   "Captured the {channels} exposure of frame {frame}": "프레임 {frame}의 {channels} 노출을 촬영했습니다",
   "Captures a short and a long exposure and fuses them for more dynamic range, without stacking.": "짧은 노출과 긴 노출을 촬영하고 합쳐, 스태킹 없이 다이내믹 레인지를 넓힙니다.",

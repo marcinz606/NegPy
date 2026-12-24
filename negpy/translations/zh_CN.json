@@ -483,6 +483,7 @@
   "Capture this frame, or stop the capture": "拍摄当前帧，或停止拍摄",
   "Capture time": "拍摄时间",
   "Capture times assigned to {value}": "已为 {value} 分配拍摄时间",
+  "Captured frame {frame} without its infrared exposure.": "已拍摄第 {frame} 帧，但缺少红外曝光。",
   "Captured frame {frame}. Inverting in NegPy…": "已拍摄第 {frame} 帧，正在 NegPy 中反转…",
   "Captured the {channels} exposure of frame {frame}": "已拍摄第 {frame} 帧的 {channels} 曝光",
   "Captures a short and a long exposure and fuses them for more dynamic range, without stacking.": "拍摄一次短曝光和一次长曝光，并将其融合以扩展动态范围，不进行叠加。",

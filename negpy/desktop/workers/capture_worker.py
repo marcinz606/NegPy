@@ -432,8 +432,8 @@ class CaptureWorker(QObject):
 
             def _with_ir(paths: list) -> list:
                 """Append the frame's infrared exposure when the preset asks for one. The visible
-                exposures are on disk by now, so a failed infrared one ends the frame without it
-                instead of failing the frame, which would delete them as a partial capture."""
+                exposures are on disk by now, so a failed or stopped infrared one ends the frame without
+                it instead of failing the frame, which would delete them as a partial capture."""
                 if not req.infrared:
                     return paths
                 self.channel.emit("IR")
@@ -443,8 +443,13 @@ class CaptureWorker(QObject):
                         self._wait_between_exposures(req.inter_exposure_delay_s)
                     paths.append(_capture_ir())
                 except Exception as exc:  # noqa: BLE001
-                    logger.exception("infrared exposure failed")
-                    self.status.emit(tr("Infrared exposure failed, frame kept without it: {error}", error=exc))
+                    if not paths:
+                        raise  # a Retake of infrared alone has no frame to report
+                    if self._cancel.is_set():
+                        logger.info("stopped before the infrared exposure; frame kept without it")
+                    else:
+                        logger.exception("infrared exposure failed")
+                        self.status.emit(tr("Infrared exposure failed, frame kept without it: {error}", error=exc))
                 self.progress.emit(1.0)
                 return paths
 
@@ -502,28 +507,35 @@ class CaptureWorker(QObject):
             if tuple(req.channels) != ("R", "G", "B"):  # a subset of the visible exposures, each shot alone
                 paths = []
                 last = [ch for ch in CAPTURE_ORDER if ch.letter in req.channels][-1:]
-                for i, ch in enumerate(CAPTURE_ORDER):
-                    if ch.letter not in req.channels:
-                        continue
-                    if paths:
-                        self._wait_between_exposures(req.inter_exposure_delay_s)
-                    self.channel.emit(ch.letter)
-                    self.status.emit(tr("Capturing {channel} channel…", channel=ch.letter))
-                    paths.append(
-                        service.capture_channel(
-                            roll_name=req.roll_name,
-                            frame_number=req.frame_number,
-                            output_folder=req.output_folder,
-                            channel=ch,
-                            level=req.levels[i] or 255,
-                            shutter=req.shutters[i].strip() or None,
-                            iso=req.iso or None,
-                            aperture=req.aperture or None,
-                            settle_s=req.settle_s,
-                            cancel=self._cancel,
-                            end_light=visible_end if [ch] == last else None,
+                try:
+                    for i, ch in enumerate(CAPTURE_ORDER):
+                        if ch.letter not in req.channels:
+                            continue
+                        if paths:
+                            self._wait_between_exposures(req.inter_exposure_delay_s)
+                        self.channel.emit(ch.letter)
+                        self.status.emit(tr("Capturing {channel} channel…", channel=ch.letter))
+                        paths.append(
+                            service.capture_channel(
+                                roll_name=req.roll_name,
+                                frame_number=req.frame_number,
+                                output_folder=req.output_folder,
+                                channel=ch,
+                                level=req.levels[i] or 255,
+                                shutter=req.shutters[i].strip() or None,
+                                iso=req.iso or None,
+                                aperture=req.aperture or None,
+                                settle_s=req.settle_s,
+                                cancel=self._cancel,
+                                end_light=visible_end if [ch] == last else None,
+                            )
                         )
-                    )
+                except Exception:
+                    # Each finished channel has already replaced its file, so a Stop must still report it.
+                    if not paths or not self._cancel.is_set():
+                        raise
+                    self._finish_frame(req, paths)
+                    return True
                 self._finish_frame(req, _with_ir(paths))
                 return True
 

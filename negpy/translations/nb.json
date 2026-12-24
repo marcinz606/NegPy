@@ -483,6 +483,7 @@
   "Capture this frame, or stop the capture": "Ta opp dette bildet, eller stopp opptaket",
   "Capture time": "Opptakstid",
   "Capture times assigned to {value}": "Tildelte opptakstider til {value}",
+  "Captured frame {frame} without its infrared exposure.": "Tok bilde {frame} uten den infrarøde eksponeringen.",
   "Captured frame {frame}. Inverting in NegPy…": "Tok opp bilde {frame}. Inverterer i NegPy…",
   "Captured the {channels} exposure of frame {frame}": "Tok {channels}-eksponeringen av bilde {frame}",
   "Captures a short and a long exposure and fuses them for more dynamic range, without stacking.": "Tar en kort og en lang eksponering og slår dem sammen for større dynamikkomfang, uten stabling.",

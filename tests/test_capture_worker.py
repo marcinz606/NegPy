@@ -883,11 +883,43 @@ def test_channel_delay_separates_every_exposure_of_a_frame(tmp_path, monkeypatch
     assert len(finished) == 1 and errors == []
 
 
-def test_stop_during_the_wait_before_infrared_keeps_the_frame(tmp_path, monkeypatch):
-    log, (finished, errors, _) = _run_logged(tmp_path, monkeypatch, press=True, infrared=True)
+@pytest.mark.parametrize(
+    ("fields", "shot"),
+    [
+        ({"infrared": True}, ["_R", "_G", "_B"]),
+        ({"infrared": True, "channels": ("G",), "is_retake": True}, ["_G"]),
+        ({"channels": ("G", "B"), "is_retake": True}, ["_G"]),
+        ({"infrared": True, "channels": ("G", "B"), "is_retake": True}, ["_G"]),
+    ],
+)
+def test_stop_during_channel_delay_reports_the_exposures_already_shot(tmp_path, monkeypatch, caplog, fields, shot):
+    # Those files are in place by then, over the previous ones on a Retake, so the frame must re-import.
+    log, (finished, errors, cancelled) = _run_logged(tmp_path, monkeypatch, press=True, **fields)
 
-    assert log == ["_R", "_G", "_B", 1.5]  # no infrared shot after Stop
-    assert len(finished[0]) == 3 and errors == []
+    assert log == [*shot, 1.5]  # nothing is shot after Stop
+    assert [os.path.basename(p) for p in finished[0]] == [f"Roll_Frame001{ch}.ARW" for ch in shot]
+    assert errors == [] and cancelled == []
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]  # a Stop is no failure
+
+
+def test_a_failed_retake_of_infrared_alone_is_an_error(tmp_path, monkeypatch):
+    camera = _TripletCamera(ir_fails=True)
+    worker = CaptureWorker()
+    monkeypatch.setattr(worker, "_acquire_camera", lambda: camera)
+    monkeypatch.setattr(worker, "_ensure_light", lambda _port: FakeLight())
+
+    finished, errors, _ = _run(
+        worker,
+        roll_name="Roll",
+        frame_number=1,
+        output_folder=str(tmp_path),
+        levels=(255, 255, 255),
+        channels=(),
+        infrared=True,
+        is_retake=True,
+    )
+
+    assert finished == [] and len(errors) == 1
 
 
 def test_an_infrared_exposure_leaves_the_body_alone_when_its_shutter_is_unknown(tmp_path, monkeypatch):

@@ -262,6 +262,7 @@ class ScanlightSidebar(QWidget):
         self._light_moves_film = False  # the light has a film transport: the Lento Dock
         self._strip_running = False  # a Whole Strip scan: frames finish one by one, the strip at the end
         self._capturing: tuple[str, ...] = ()  # the exposures of the capture in flight, for its status line
+        self._capturing_ir = False  # the capture in flight ends with an infrared exposure
         self._free_exposure = False  # a built-in Trichrome preset: ISO, shutter and aperture are the operator's
         self._meter_pending = False  # the card's meter pressed with Live View closed: meter once it streams
         # Advertised camera abilities (issue #621). Optimistic until a body has been opened:
@@ -2213,6 +2214,7 @@ class ScanlightSidebar(QWidget):
             shutter_ladder=self._shutter_labels(),
         )
         self._capturing = tuple(channels) + (("IR",) if req.infrared else ()) if triplet else ()
+        self._capturing_ir = req.infrared
         self._strip_running = req.whole_strip
         self.set_scanning(True)
         if triplet and channels == ("R", "G", "B"):
@@ -2246,21 +2248,30 @@ class ScanlightSidebar(QWidget):
 
     @pyqtSlot(list)
     def _on_finished(self, paths: list) -> None:
-        shot = self._capturing
+        stems = [os.path.splitext(p)[0] for p in paths]
+        # A Stop or a failed infrared exposure ends the frame early, so the files say what was shot.
+        shot = tuple(ch for ch in self._capturing if any(stem.endswith(f"_{ch}") for stem in stems))
+        ir_missing = self._capturing_ir and not any(stem.endswith("_IR") for stem in stems)
         frame = paths[0].split("_Frame")[-1][:3] if paths else ""
         if self._strip_running:  # the strip goes on: Scan stays Stop until the strip ends
             self.lv_window.flash_captured(frame)
-            self._set_status(tr("Captured frame {frame}. Inverting in NegPy…", frame=frame))
+            self._set_status(self._captured_text(frame, ir_missing))
             return
         self.set_scanning(False)
         self.lv_window.flash_captured(frame)
         whole = not shot or shot[:3] == ("R", "G", "B")
         self._set_status(
-            tr("Captured frame {frame}. Inverting in NegPy…", frame=frame)
+            self._captured_text(frame, ir_missing)
             if whole
             else tr("Captured the {channels} exposure of frame {frame}", channels=" + ".join(shot), frame=frame)
         )
         self._relight_after_capture()
+
+    @staticmethod
+    def _captured_text(frame: str, ir_missing: bool) -> str:
+        if ir_missing:
+            return tr("Captured frame {frame} without its infrared exposure.", frame=frame)
+        return tr("Captured frame {frame}. Inverting in NegPy…", frame=frame)
 
     @pyqtSlot(int, bool)
     def _on_strip_finished(self, scanned: int, at_end: bool) -> None:

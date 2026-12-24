@@ -483,6 +483,7 @@
   "Capture this frame, or stop the capture": "このフレームを撮影するか、撮影を停止します",
   "Capture time": "撮影時刻",
   "Capture times assigned to {value}": "{value}に撮影時刻を割り当てました",
+  "Captured frame {frame} without its infrared exposure.": "フレーム {frame} を赤外線露光なしで撮影しました。",
   "Captured frame {frame}. Inverting in NegPy…": "キャプチャされたフレーム {frame} — NegPy で反転しています…",
   "Captured the {channels} exposure of frame {frame}": "フレーム {frame} の {channels} 露出を撮影しました",
   "Captures a short and a long exposure and fuses them for more dynamic range, without stacking.": "短い露出と長い露出を撮影して合成し、スタッキングなしでダイナミックレンジを広げます。",

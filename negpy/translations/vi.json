@@ -483,6 +483,7 @@
   "Capture this frame, or stop the capture": "Chụp khung hình này, hoặc dừng chụp",
   "Capture time": "Thời gian chụp",
   "Capture times assigned to {value}": "Đã gán thời gian chụp cho {value}",
+  "Captured frame {frame} without its infrared exposure.": "Đã chụp khung hình {frame} mà không có lần phơi sáng hồng ngoại.",
   "Captured frame {frame}. Inverting in NegPy…": "Đã chụp khung hình {frame}. Đang đảo màu trong NegPy…",
   "Captured the {channels} exposure of frame {frame}": "Đã chụp lần phơi sáng {channels} của khung hình {frame}",
   "Captures a short and a long exposure and fuses them for more dynamic range, without stacking.": "Chụp một lần phơi sáng ngắn và một lần dài rồi hợp nhất để có dải động rộng hơn, không cần chồng ảnh.",
