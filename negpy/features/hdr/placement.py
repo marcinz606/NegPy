@@ -33,8 +33,9 @@ _DETAIL_SIGMA = 10.0 / 256.0
 #: Part of the picture inside the margin that both scans must hold.
 _MIN_OVERLAP = 0.5
 
-#: Blur (measuring pixels) whose residue is the grain and the finest edges.
-_GRAIN_SIGMA = 3.0
+#: Blurs (measuring pixels) between which the grain is read. The finer one leaves out the scanner's
+#: noise and what an earlier resize already smoothed, so a preview and an export read the same.
+_GRAIN_BAND = (1.0, 3.0)
 
 Matrix = np.ndarray
 #: A `detail` plane and the shape of the frame it came from.
@@ -197,7 +198,7 @@ def _agreement(ref: np.ndarray, mov: np.ndarray, matrix: Matrix) -> Tuple[float,
 
     def grain(plane: np.ndarray) -> np.ndarray:
         log = np.log2(np.maximum(plane, 0.0) + 1.0 / 1024.0)
-        return (log - _blur(log, _GRAIN_SIGMA))[inner]
+        return (_blur(log, _GRAIN_BAND[0]) - _blur(log, _GRAIN_BAND[1]))[inner]
 
     return correlation(a[use], b[use]), correlation(grain(ref)[use], grain(placed)[use])
 
@@ -228,6 +229,12 @@ def measure(ref: np.ndarray, mov: np.ndarray) -> Tuple[float, float, Matrix]:
     score, matrix = best
     back = scale_matrix(ref.shape[1] / small_ref.shape[1], ref.shape[0] / small_ref.shape[0])
     return *score, compose(back, compose(matrix, to_mov))
+
+
+def stretch_of(matrix: Matrix) -> float:
+    """How far a placement is from scale and turn alone: its longest axis over its shortest, 1 for none."""
+    longest, shortest = np.linalg.svd(matrix[:, :2], compute_uv=False)
+    return float(longest / max(float(shortest), 1e-9))
 
 
 def scale_of(matrix: Matrix) -> float:

@@ -44,7 +44,10 @@ MEASURE_PIXELS = 1_500_000
 #: Agreement of picture and of grain (`placement.measure`) a rescan needs with the reference to join a
 #: stack. The grain tells a rescan from a second shot of the same scene.
 STACK_AGREEMENT = 0.5
-STACK_GRAIN_AGREEMENT = 0.48
+STACK_GRAIN_AGREEMENT = 0.7
+#: Stretch (`placement.stretch_of`) beyond which the fit bends one picture onto another. Two scanners
+#: stay well below it.
+STACK_MAX_STRETCH = 1.02
 #: A scan taken down by more than this is averaged down before it is warped.
 _WARP_MIN_SCALE = 0.9
 
@@ -422,7 +425,7 @@ def _place(ref_gray: np.ndarray, mov: np.ndarray) -> Optional[np.ndarray]:
     h, w = ref_gray.shape
     mov = np.ascontiguousarray(mov, dtype=np.float32)
     agreement, grain, matrix = placement.measure(ref_gray, negpy_core.mean_channels(mov))
-    if agreement < STACK_AGREEMENT or grain < STACK_GRAIN_AGREEMENT:
+    if agreement < STACK_AGREEMENT or grain < STACK_GRAIN_AGREEMENT or placement.stretch_of(matrix) > STACK_MAX_STRETCH:
         return None
     scale = placement.scale_of(matrix)
     if scale < _WARP_MIN_SCALE:

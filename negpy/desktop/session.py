@@ -3146,8 +3146,9 @@ class DesktopSessionManager(QObject):
         and this roll's fork. A stack made before keeps its own."""
         shared, ref_hash = stack["hash"], unforked_hash(ref["hash"])
         if not self.repo.saved_hashes([shared]):
-            if self.repo.saved_hashes([ref_hash]):
-                self.repo.save_file_settings(shared, self.config_for_asset({**ref, "hash": ref_hash}), file_path=ref["path"])
+            # As stored, without this roll's defaults: every roll the frames are in opens this edit.
+            if (saved := self.repo.load_file_settings(ref_hash)) is not None:
+                self.repo.save_file_settings(shared, saved, file_path=ref["path"])
             if not scan_setups.load(self.repo, [shared]):
                 self.set_scan_setup([stack], self.scan_setup_for(ref))
             rolls.copy_card_locks(self.repo, ref_hash, shared)

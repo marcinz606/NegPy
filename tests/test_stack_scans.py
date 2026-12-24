@@ -92,6 +92,25 @@ class TestStackMerge:
         noise = np.random.default_rng(3).normal(0, 0.002, one.shape).astype(np.float32)
         assert _place(gray, one + noise) is not None
 
+    def test_a_scan_that_fits_only_when_stretched_is_left_out(self):
+        ref = np.repeat(_picture()[30:830, 40:1240, None], 3, 2)
+        gray = negpy_core.mean_channels(ref)
+        for stretch, joins in ((1.008, True), (1.035, False)):
+            size = (round(1200 * stretch), 800)
+            assert (_place(gray, cv2.resize(ref, size, interpolation=cv2.INTER_CUBIC)) is not None) == joins, stretch
+
+    def test_noise_does_not_part_the_preview_and_the_export(self):
+        scene = _picture(h=2000, w=3000)
+
+        def noisy(seed):
+            noise = np.random.default_rng(seed).normal(0, 0.3, scene.shape).astype(np.float32)
+            return np.clip(scene * (1 + noise), 0, 1).astype(np.float32)
+
+        scans = noisy(1), noisy(2)
+        grain = placement.measure(*scans)[1]
+        through_preview = placement.measure(*(placement.shrink(s, 1600) for s in scans))[1]
+        assert abs(grain - through_preview) < 0.05
+
     def test_a_preview_and_a_full_size_scan_take_one_placement(self):
         scene = _picture(h=1700, w=2500)
         ref, mov = scene[40:1640, 40:2440], scene[52:1640, 60:2440]

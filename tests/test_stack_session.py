@@ -88,6 +88,17 @@ class TestStackInherits:
         assert env.ctrl.stack_frames(env.paths[:2])
         assert env.session.state.config.process.process_mode == ProcessMode.E6
 
+    def test_no_default_of_the_roll_it_is_made_in(self, env):
+        made_in, other = (rolls.create_virtual_roll(env.repo, name, env.paths) for name in "AB")
+        config = _edit(env, 0)
+        env.repo.save_file_settings(env.files[0]["hash"], replace(config, process=replace(config.process, process_mode=ProcessMode.E6)))
+        env.session.state.active_roll_id = made_in
+        rolls.set_roll_defaults(env.repo, made_in, process_mode=ProcessMode.BW.value)
+        assert env.ctrl.stack_frames(env.paths[:2])
+        stack = {k: v for k, v in env.session.state.uploaded_files[0].items() if k != "process_mode"}
+        env.session.state.active_roll_id = other
+        assert env.session.config_for_asset(stack).process.process_mode == ProcessMode.E6
+
     def test_the_setup_picked_for_its_reference(self, env):
         now = env.session.scan_setup_for(env.files[0])
         light = "narrowband" if now.light == "white" else "white"
@@ -148,6 +159,18 @@ class TestReview:
         moved.assert_called_once_with(p[3])
         assert [f["path"] for f in env.session.state.uploaded_files] == [p[0], p[1], p[2], p[4]]
         assert env.ctrl._waiting_duplicate_decisions == []
+
+    def test_waiting_decisions_stay_in_their_roll(self, env):
+        p = env.paths
+        first, second = (rolls.create_virtual_roll(env.repo, name, p) for name in "AB")
+        env.session.state.active_roll_id = first
+        env.ctrl._active_batch, env.ctrl._active_batch_title = "export", "Exporting"
+        _apply(env, [((p[0], p[1]), p[0], "stack")])
+        env.session.state.active_roll_id = second
+        env.ctrl._active_batch = None
+        env.ctrl._apply_waiting_duplicate_decisions()
+        assert len(env.session.state.uploaded_files) == 6
+        assert "Another roll" in env.ctrl.set_status.call_args.args[0]
 
     def test_a_group_that_cannot_stack_is_reported(self, env):
         env.session.state.uploaded_files = env.files[1:]

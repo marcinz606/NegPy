@@ -809,6 +809,7 @@ class AppController(QObject):
         self._frame_merge_trash = True
         self._duplicates_searched = 0
         self._waiting_duplicate_decisions: List[Tuple[Tuple[str, ...], str, str]] = []
+        self._waiting_duplicates_roll: Optional[str] = None
         self._discovery_running = False
         self._auto_open_after_discovery = False
         self._select_after_discovery: Optional[str] = None
@@ -3556,7 +3557,7 @@ class AppController(QObject):
 
     def _on_stack_left_out(self, file_path: str, count: int) -> None:
         if self._requested_file_path == file_path:
-            self.set_status(tr("Not the same frame, left out of the stack: {value}", value=count_of(count, "scan")), 8000, kind="warning")
+            self.set_status(tr("Does not match, left out of the stack: {value}", value=count_of(count, "scan")), 8000, kind="warning")
 
     def _on_hq_preview_vram_capped(self, file_path: str, capped_long_edge: int) -> None:
         """An HQ load exceeded the GPU's VRAM budget and was downsampled instead of
@@ -8259,6 +8260,7 @@ class AppController(QObject):
         they wait for its end (`_end_batch`)."""
         if self._active_batch is not None and any(action in ("stack", "trash") for _p, _k, action in decisions):
             self._waiting_duplicate_decisions += [d for d in decisions if d[2] in ("stack", "trash")]
+            self._waiting_duplicates_roll = self.state.active_roll_id
             decisions = [d for d in decisions if d[2] not in ("stack", "trash")]
             self.set_status(tr("The other duplicates follow when {title} is done", title=self._active_batch_title), 5000)
             if not decisions:
@@ -8306,8 +8308,12 @@ class AppController(QObject):
         if self._active_batch is not None or self._discovery_running:
             return
         decisions, self._waiting_duplicate_decisions = self._waiting_duplicate_decisions, []
-        if decisions:
-            self.apply_duplicate_decisions(decisions)
+        if not decisions:
+            return
+        if self.state.active_roll_id != self._waiting_duplicates_roll:
+            self.set_status(tr("Another roll is open, so the other duplicates stay as they are"), 8000, kind="warning")
+            return
+        self.apply_duplicate_decisions(decisions)
 
     def _on_hdr_solved(self, payload: dict) -> None:
         self._end_batch("hdr")
