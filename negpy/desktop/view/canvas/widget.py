@@ -17,7 +17,7 @@ from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.infrastructure.gpu.resources import GPUTexture
 from negpy.desktop.view.frame_merge_action import ACTION_IDS, LABELS, SCOPE_FRAME, merge_to_tiff, mergeable_in
 from negpy.desktop.view.sidecar_action import LABEL as SIDECAR_LABEL, load_edit_from_sidecar
-from negpy.desktop.view.shortcut_registry import label_with_shortcut
+from negpy.desktop.view.shortcut_registry import display_key, label_with_shortcut
 from negpy.desktop.view.styles.theme import THEME
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
@@ -51,6 +51,7 @@ _TOOL_CURSORS: dict[ToolMode, Qt.CursorShape] = {
     ToolMode.CROP_MANUAL: Qt.CursorShape.CrossCursor,
     ToolMode.DUST_PICK: Qt.CursorShape.BlankCursor,
     ToolMode.CLONE: Qt.CursorShape.BlankCursor,
+    ToolMode.SCRATCH_LINE: Qt.CursorShape.CrossCursor,
     ToolMode.LOCAL_DRAW: Qt.CursorShape.CrossCursor,
     ToolMode.LOCAL_OVAL: Qt.CursorShape.CrossCursor,
     ToolMode.LOCAL_GRADIENT: Qt.CursorShape.CrossCursor,
@@ -166,6 +167,12 @@ class ImageCanvas(QWidget):
         self._space_pan_held = False
         self._bg_color = QColor(THEME.canvas_bg_black)
         self._last_buffer: Any = None
+        self._bitmap_photo: Optional[str] = None  # content hash of the frame last given to the GPU canvas
+        self._last_content_rect: Optional[Tuple[int, int, int, int]] = None
+        self._preserved_edit_tex: Optional[Any] = None
+        self._compare_awaiting_edit: bool = False
+        self._gpu_hold_drawn: bool = False
+        self._gpu_surface_latched: bool = False
 
         self.root_layout = QStackedLayout(self)
         self.root_layout.setStackingMode(QStackedLayout.StackingMode.StackAll)
@@ -202,6 +209,7 @@ class ImageCanvas(QWidget):
         self.overlay.clone_stroke_completed.connect(self.clone_stroke_completed.emit)
         self.overlay.clone_source_picked.connect(self.clone_source_picked.emit)
         self.overlay.dust_exclusion_painted.connect(self.dust_exclusion_painted.emit)
+        self.overlay.heal_delete_requested.connect(self._delete_repair)
         self.overlay.straighten_completed.connect(self.straighten_completed.emit)
         self.overlay.keystone_line_marked.connect(self.keystone_line_marked.emit)
         self.overlay.test_strip_picked.connect(self.test_strip_picked.emit)
@@ -242,8 +250,12 @@ class ImageCanvas(QWidget):
         self.analysis_plate.raise_()
 
     def set_tool_mode(self, mode: ToolMode) -> None:
-        self.setCursor(_cursor_for_tool(mode))
+        if self._is_panning or self._space_pan_held:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        else:
+            self.setCursor(_cursor_for_tool(mode))
         self.overlay.set_tool_mode(mode)
+        self._sync_gpu_compare(redraw=not self._compare_awaiting_edit)
         # The crop handles reach the corner the plate sits in.
         self.analysis_plate.set_blocked(mode == ToolMode.CROP_MANUAL)
 
@@ -251,7 +263,10 @@ class ImageCanvas(QWidget):
         self.overlay.clear_keystone_lines()
 
     def reset_tool_cursor(self) -> None:
-        self.setCursor(_cursor_for_tool(self.state.active_tool))
+        if self._is_panning or self._space_pan_held:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        else:
+            self.setCursor(_cursor_for_tool(self.state.active_tool))
 
     def set_controller(self, controller: "AppController") -> None:
         self._controller = controller
@@ -270,11 +285,15 @@ class ImageCanvas(QWidget):
             return None
         import numpy as np
 
+        dims: Optional[Tuple[int, int]] = None
         if isinstance(buf, np.ndarray):
-            return int(buf.shape[1]), int(buf.shape[0])
-        if isinstance(buf, GPUTexture):
-            return int(buf.width), int(buf.height)
-        return None
+            dims = int(buf.shape[1]), int(buf.shape[0])
+        elif isinstance(buf, GPUTexture):
+            dims = int(buf.width), int(buf.height)
+        if dims is None:
+            return None
+        turns = self.overlay._display_rotation % 4
+        return (dims[1], dims[0]) if turns % 2 == 1 else dims
 
     def _fit_scale(self) -> Optional[float]:
         """Device-pixel scale the shader applies at zoom_level 1.0 — its fit ratio
@@ -420,13 +439,35 @@ class ImageCanvas(QWidget):
             painter = QPainter(self)
             painter.fillRect(event.rect(), self._bg_color)
 
+    def _drop_preserved_edit(self, keep: Any = None) -> None:
+        prev = self._preserved_edit_tex
+        self._preserved_edit_tex = None
+        if prev is not None and prev is not keep:
+            if self.gpu_widget.current_texture_view is prev.view:
+                self.gpu_widget.drop_texture()
+            if self.overlay._gpu_texture is prev:
+                self.overlay.drop_gpu_texture()
+            if self._last_buffer is prev:
+                self._last_buffer = None
+            prev.destroy()
+
+    def _reset_compare_surface(self) -> None:
+        """No baseline is on the GPU surface, and the buffer holds the edit."""
+        self._compare_awaiting_edit = False
+        self._gpu_hold_drawn = False
+        self._gpu_surface_latched = False
+
     def clear(self) -> None:
         """Total viewport reset."""
         self.zoom_level = 1.0
         self.pan_offset = QPointF(0, 0)
         self._last_buffer = None
+        self._last_content_rect = None
+        self._reset_compare_surface()
         self.gpu_widget.clear()
+        self.overlay.on_file_changed()
         self.overlay.update_buffer(None, "sRGB", None)
+        self._drop_preserved_edit()
         self.navigator.hide()
 
     def release_gpu_texture(self) -> None:
@@ -436,8 +477,10 @@ class ImageCanvas(QWidget):
         pool is freed fails validation. Zoom and pan survive.
         """
         self._last_buffer = None
+        self._reset_compare_surface()
         self.gpu_widget.clear()
         self.overlay.drop_gpu_texture()
+        self._drop_preserved_edit()
 
     def content_rect(self) -> Optional[Tuple[int, int, int, int]]:
         """Image content rect (off_x, off_y, w, h) inside the displayed buffer; None = no borders."""
@@ -449,7 +492,9 @@ class ImageCanvas(QWidget):
 
         buf = self._last_buffer
         if isinstance(buf, GPUTexture):
-            return (buf.width, buf.height)
+            use_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed
+            rot = (self.gpu_widget.display_rotation if use_gpu else self.overlay._display_rotation) % 4
+            return (buf.height, buf.width) if rot % 2 == 1 else (buf.width, buf.height)
         if isinstance(buf, np.ndarray):
             return (buf.shape[1], buf.shape[0])
         return None
@@ -459,7 +504,7 @@ class ImageCanvas(QWidget):
         import numpy as np
 
         buf = self._last_buffer
-        if buf is None:
+        if buf is None or self._compare_awaiting_edit:
             return None
         rect = self.content_rect()
 
@@ -472,7 +517,15 @@ class ImageCanvas(QWidget):
             return int(max(0, min(w - 1, fx))), int(max(0, min(h - 1, fy)))
 
         if isinstance(buf, GPUTexture):
-            x, y = _xy(buf.width, buf.height)
+            use_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed
+            rot = (self.gpu_widget.display_rotation if use_gpu else self.overlay._gpu_display_rotation) % 4
+            flip_h = self.gpu_widget.display_flip_h if use_gpu else self.overlay._gpu_display_flip_h
+            dw, dh = (buf.height, buf.width) if rot % 2 == 1 else (buf.width, buf.height)
+            x, y = _xy(dw, dh)
+            if flip_h:
+                x = dw - 1 - x
+            for _ in range((-rot) % 4):
+                x, y, dw, dh = y, dw - 1 - x, dh, dw
             try:
                 arr = buf.readback_region(x, y, 1, 1)
             except Exception:
@@ -702,10 +755,8 @@ class ImageCanvas(QWidget):
         if self._space_pan_held == held:
             return
         self._space_pan_held = held
-        if held and self.underMouse():
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        elif not held:
-            self.reset_tool_cursor()
+        self.reset_tool_cursor()
+        self.overlay.sync_retouch_hover()
 
     def _sync_transform(self) -> None:
         """Propagates zoom/pan to sub-widgets."""
@@ -730,10 +781,21 @@ class ImageCanvas(QWidget):
         this buffer; both paths apply the identical LUT, the GPU one in its shader.
         """
         self._last_buffer = buffer
+        self._last_content_rect = content_rect
+        self._reset_compare_surface()
         if self.state.gpu_enabled and not self.state.gpu_viewport_failed and isinstance(buffer, GPUTexture):
+            # A shown canvas paints its last bitmap first, which must not be another photo's.
+            photo = self.state.current_file_hash
+            stale_bitmap = self.gpu_widget.isHidden() and photo != self._bitmap_photo
+            self._bitmap_photo = photo
             self.gpu_widget.show()
             self.gpu_widget.set_display_transform(color_space, monitor_icc_bytes, proof)
-            self.gpu_widget.update_texture(buffer)
+            if content_rect is None:
+                self.gpu_widget.update_texture(buffer)
+            else:
+                self.gpu_widget.update_texture(buffer, content_rect)
+            if stale_bitmap:
+                self.gpu_widget._draw_now()
             self.overlay.update_buffer(
                 None,
                 color_space,
@@ -743,11 +805,17 @@ class ImageCanvas(QWidget):
                 proof=proof,
                 gpu_texture=buffer,
             )
+            self._drop_preserved_edit(keep=buffer)
+            self._sync_gpu_compare()
             self.overlay.show()
             self.overlay.raise_()
             self.overlay.update()
         else:
+            self.gpu_widget.display_rotation = 0
+            self.gpu_widget.display_flip_h = False
+            self.gpu_widget.set_compare_state(None, None, None, self.state.compare_split, 0, redraw=False)
             self.gpu_widget.hide()
+            self.gpu_widget.drop_texture()
             # Only the CPU overlay needs host pixels; the GPU branch above never does.
             if isinstance(buffer, GPUTexture):
                 try:
@@ -755,8 +823,12 @@ class ImageCanvas(QWidget):
                     buffer = np.ascontiguousarray(readback[:, :, :3]) if readback.ndim == 3 and readback.shape[2] >= 3 else readback
                 except Exception:
                     logger.exception("Failed to read back GPU preview for canvas display")
+                    self._last_buffer = None
+                    self._drop_preserved_edit()
                     return
+            self._last_buffer = buffer
             self.overlay.update_buffer(buffer, color_space, content_rect, monitor_icc_bytes=monitor_icc_bytes, proof=proof)
+            self._drop_preserved_edit()
             self.overlay.show()
             self.overlay.raise_()
         self._raise_floating_widgets()
@@ -765,8 +837,124 @@ class ImageCanvas(QWidget):
         # shifts the fit scale. Refresh the true-zoom readout for the new buffer.
         self.zoom_changed.emit(self.zoom_level)
 
+    def rotate_display(self, direction: int) -> None:
+        """Turn the live viewport buffer immediately while the settle render runs."""
+        import numpy as np
+
+        turns = direction % 4
+        buf = self._last_buffer
+        gpu_before = buf is None and isinstance(self.state.compare_before, GPUTexture)
+        if not turns or (buf is None and not gpu_before):
+            return
+        if self.state.gpu_enabled and not self.state.gpu_viewport_failed and (isinstance(buf, GPUTexture) or gpu_before):
+            if isinstance(buf, GPUTexture):
+                self.preserve_gpu_edit(mark_awaiting_on_fail=False)
+            self.gpu_widget.rotate_display(turns)
+        elif isinstance(buf, np.ndarray):
+            self._last_buffer = np.rot90(buf, k=turns)
+        self.overlay.rotate_display(direction)
+        self._sync_navigator()
+        self.zoom_changed.emit(self.zoom_level)
+
+    def flip_display(self, horizontal: bool) -> None:
+        """Mirror the live viewport buffer immediately while the settle render runs."""
+        import numpy as np
+
+        buf = self._last_buffer
+        gpu_before = buf is None and isinstance(self.state.compare_before, GPUTexture)
+        if buf is None and not gpu_before:
+            return
+        if self.state.gpu_enabled and not self.state.gpu_viewport_failed and (isinstance(buf, GPUTexture) or gpu_before):
+            if isinstance(buf, GPUTexture):
+                self.preserve_gpu_edit(mark_awaiting_on_fail=False)
+            self.gpu_widget.flip_display(horizontal)
+        elif isinstance(buf, np.ndarray):
+            self._last_buffer = np.fliplr(buf) if horizontal else np.flipud(buf)
+        self.overlay.flip_display(horizontal)
+        self._sync_navigator()
+
+    def hold_latched(self) -> bool:
+        """True while hold is pressed, or after hold painted BEFORE onto the GPU surface
+        while the shared pool texture still awaits the follow-up edit render."""
+        return bool(self.state.compare_hold or (self._compare_awaiting_edit and self._gpu_hold_drawn))
+
+    def _sync_gpu_compare(self, *, redraw: bool = True) -> None:
+        before = self.state.compare_before
+        aligned = self.overlay.content_aligned() and not self.state.test_strip
+        if not isinstance(before, GPUTexture):
+            self._gpu_hold_drawn = False
+        latched = self.hold_latched()
+        if aligned and latched and isinstance(before, GPUTexture):
+            mode_code = 2
+        elif aligned and not self._compare_awaiting_edit and self.state.compare_mode and isinstance(before, GPUTexture):
+            mode_code = 1
+        else:
+            mode_code = 0
+            self._gpu_hold_drawn = False
+        if mode_code == 2 and redraw:
+            self._gpu_hold_drawn = True
+            self._gpu_surface_latched = True
+        elif redraw:
+            self._gpu_surface_latched = False
+        self.gpu_widget.set_compare_state(
+            before if mode_code else None,
+            self.state.compare_before_rect,
+            self._last_content_rect,
+            self.state.compare_split,
+            mode_code,
+            redraw=redraw,
+        )
+
+    def preserve_gpu_edit(
+        self,
+        can_clone_pool: bool = True,
+        can_keep_preserved: bool = True,
+        *,
+        mark_awaiting_on_fail: bool = True,
+    ) -> None:
+        """Clone the displayed GPU pool texture before a compare render overwrites it."""
+        if self._preserved_edit_tex is not None:
+            if not can_keep_preserved:
+                self._compare_awaiting_edit = True
+            return
+        buf = self._last_buffer
+        if (
+            can_clone_pool
+            and not self._compare_awaiting_edit
+            and self.state.gpu_enabled
+            and not self.state.gpu_viewport_failed
+            and isinstance(buf, GPUTexture)
+        ):
+            try:
+                cloned = buf.clone_gpu()
+                self._preserved_edit_tex = cloned
+                self._last_buffer = cloned
+                self.gpu_widget.swap_texture(cloned)
+                self.overlay._gpu_texture = cloned
+                return
+            except Exception:
+                logger.debug("Failed to preserve edit texture before compare render", exc_info=True)
+        if mark_awaiting_on_fail and isinstance(buf, GPUTexture):
+            self._compare_awaiting_edit = True
+
+    def stage_compare_before(self, pool_overwritten: bool = False) -> None:
+        """Stage a GPU baseline (or drop one). Full-frame hold can draw immediately; split waits
+        for the follow-up edit render only if the displayed pool texture was not preserved."""
+        if pool_overwritten and self._preserved_edit_tex is None:
+            self._compare_awaiting_edit = True
+        is_gpu = isinstance(self.state.compare_before, GPUTexture)
+        if not is_gpu:
+            self._gpu_hold_drawn = False
+        redraw = not self._compare_awaiting_edit or (is_gpu and self.hold_latched())
+        self._sync_gpu_compare(redraw=redraw)
+        if redraw:
+            self.overlay.refresh_compare()
+
     def refresh_compare(self) -> None:
         """Repaint the before/after split (its baseline frame landed or was dropped)."""
+        if not isinstance(self.state.compare_before, GPUTexture):
+            self._gpu_hold_drawn = False
+        self._sync_gpu_compare(redraw=not self._compare_awaiting_edit or self.hold_latched())
         self.overlay.refresh_compare()
 
     def update_overlay(self, filename: str, res: str, colorspace: str, extra: str, edits: int = 0) -> None:
@@ -778,12 +966,12 @@ class ImageCanvas(QWidget):
     def show_canvas_menu(self, pos: QPointF, global_pos) -> None:
         """The canvas menu at ``pos`` (widget coordinates). Also called by the overlay, which
         holds the menu back until a right press turns out not to be an exclusion drag."""
-        if self.state.selected_file_idx < 0 or self._controller is None:
+        if self.state.selected_file_idx < 0 or self._controller is None or self.state.test_strip:
             return
 
         # While a heal tool is live the menu serves that tool: the general settings menu would
         # be noise mid-retouch.
-        if self.state.active_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK):
+        if self.state.active_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.SCRATCH_LINE):
             self._exec_retouch_menu(pos, global_pos)
             return
         if self.state.active_tool == ToolMode.CLONE:
@@ -823,7 +1011,7 @@ class ImageCanvas(QWidget):
         self._add_merge_to_tiff_action(menu)
         act_unload = menu.addAction(tr("Unload…"))
         act_unload.triggered.connect(self._unload_current_file)
-        menu.exec(global_pos)
+        self._exec_pinned_menu(menu, pos, global_pos)
 
     def _add_merge_to_tiff_action(self, menu: QMenu) -> None:
         """Frame scope only: a selection-scoped item here would act on frames the user cannot see."""
@@ -848,7 +1036,7 @@ class ImageCanvas(QWidget):
     def _add_exclude_action(self, menu: QMenu, pos: QPointF) -> None:
         """Adds the exclude item for the patch under the cursor, on the menus a right-click
         reaches while the detector is running."""
-        if not self.state.config.retouch.dust_remove or self._controller is None:
+        if not self.state.config.retouch.dust_remove or self._controller is None or not self.overlay._retouch_repairs_visible(pos):
             return
         coords = self.overlay.image_coords_at(pos)
         if coords is None:
@@ -865,6 +1053,26 @@ class ImageCanvas(QWidget):
         if confirm_unload(self):
             self._controller.session.remove_current_file()
 
+    def _delete_repair(self, kind: str, index: int) -> None:
+        if self._controller is None:
+            return
+        if kind == "clone":
+            self._controller.delete_clone(index)
+        else:
+            self._controller.delete_heal(kind, index)
+
+    def _delete_repair_label(self, kind: str) -> str:
+        text = tr("Delete This Clone") if kind == "clone" else tr("Delete This Heal")
+        key = display_key("Backspace" if sys.platform == "darwin" else "Delete")
+        return f"{text}  {key}" if key else text
+
+    def _exec_pinned_menu(self, menu: QMenu, pos: QPointF, global_pos) -> None:
+        self.overlay.set_menu_pos(pos)
+        try:
+            menu.exec(global_pos)
+        finally:
+            self.overlay.set_menu_pos(None)
+
     def _exec_clone_menu(self, pos: QPointF, global_pos) -> None:
         controller = self._controller
         assert controller is not None
@@ -873,25 +1081,29 @@ class ImageCanvas(QWidget):
         act_source = menu.addAction(tr("Pick New Source"))
         act_source.triggered.connect(lambda: controller.arm_clone_source(True))
         menu.addSeparator()
-        hit = self.overlay.heal_hit_test(pos)
-        if hit is not None and hit[0] == "clone":
-            act_delete = menu.addAction(tr("Delete This Clone"))
-            act_delete.triggered.connect(lambda _=False, i=hit[1]: controller.delete_clone(i))
+        hit = self.overlay.retouch_hit_at(pos)
+        if hit is not None:
+            kind, index = hit
+            act_delete = menu.addAction(self._delete_repair_label(kind))
+            act_delete.triggered.connect(lambda _=False, k=kind, i=index: self._delete_repair(k, i))
             menu.addSeparator()
-        act_undo = menu.addAction(label_with_shortcut(tr("Undo Last Clone"), "undo"))
+        act_undo = menu.addAction(tr("Undo Last Clone"))
         act_undo.triggered.connect(controller.undo_last_clone)
         act_undo.setEnabled(count > 0)
+        act_redo = menu.addAction(label_with_shortcut(tr("Redo"), "redo"))
+        act_redo.triggered.connect(controller.session.redo)
+        act_redo.setEnabled(self.state.undo_index < self.state.max_history_index)
         act_clear = menu.addAction(tr("Clear All Clones…"))
         act_clear.triggered.connect(controller.clear_clones)
         act_clear.setEnabled(count > 0)
-        menu.exec(global_pos)
+        self._exec_pinned_menu(menu, pos, global_pos)
 
     def _exec_retouch_menu(self, pos: QPointF, global_pos) -> None:
-        """Context menu while the heal or scratch tool is active."""
+        """Context menu while a manual heal tool is active."""
         controller = self._controller
         assert controller is not None
         conf = self.state.config.retouch
-        num_heals = len(conf.manual_dust_spots) + len(conf.manual_heal_strokes)
+        num_heals = len(conf.manual_dust_spots) + len(conf.manual_heal_strokes) + len(conf.scratch_lines)
 
         menu = QMenu(self)
 
@@ -904,20 +1116,21 @@ class ImageCanvas(QWidget):
             act_point.setEnabled(self.overlay.has_scratch_points())
             menu.addSeparator()
 
-        hit = self.overlay.heal_hit_test(pos)
+        hit = self.overlay.retouch_hit_at(pos)
         if hit is not None:
             kind, index = hit
-            act_delete = menu.addAction(tr("Delete This Clone") if kind == "clone" else tr("Delete This Heal"))
-            act_delete.triggered.connect(
-                lambda _=False, k=kind, i=index: controller.delete_clone(i) if k == "clone" else controller.delete_heal(k, i)
-            )
+            act_delete = menu.addAction(self._delete_repair_label(kind))
+            act_delete.triggered.connect(lambda _=False, k=kind, i=index: self._delete_repair(k, i))
             menu.addSeparator()
 
         self._add_exclude_action(menu, pos)
-        act_undo = menu.addAction(label_with_shortcut(tr("Undo Last Heal"), "undo"))
+        act_undo = menu.addAction(tr("Undo Last Heal"))
         act_undo.triggered.connect(controller.undo_last_retouch)
         act_undo.setEnabled(num_heals > 0)
+        act_redo = menu.addAction(label_with_shortcut(tr("Redo"), "redo"))
+        act_redo.triggered.connect(controller.session.redo)
+        act_redo.setEnabled(self.state.undo_index < self.state.max_history_index)
         act_clear = menu.addAction(tr("Clear All Heals…"))
         act_clear.triggered.connect(controller.clear_retouch)
         act_clear.setEnabled(num_heals > 0)
-        menu.exec(global_pos)
+        self._exec_pinned_menu(menu, pos, global_pos)

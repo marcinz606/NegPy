@@ -241,3 +241,11 @@ def test_a_saved_profile_reaches_only_a_frame_that_can_keep_it(tmp_path, file_ha
     else:
         assert not w.controller.set_roll_default.called
         assert "New Sensor" in w.controller.set_status.call_args.args[0]  # says it was saved
+
+
+def test_a_profile_whose_file_is_gone_shows_by_its_name():
+    """Its baked matrix still applies, so the dropdown must not read None."""
+    w = _sidebar(profile="Deleted Profile")
+    assert w.sensor_combo.currentText() == "Deleted Profile"
+    w.sync_ui()
+    assert w.sensor_combo.currentText() == "Deleted Profile"

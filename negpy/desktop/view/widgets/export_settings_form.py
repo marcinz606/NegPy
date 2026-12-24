@@ -295,7 +295,7 @@ class ExportSettingsForm(QWidget):
         root.addWidget(self._size_rail)
 
         self.ratio_combo = StepCombo()
-        ratios = [AspectRatio.ORIGINAL] + [r.value for r in AspectRatio if r != AspectRatio.ORIGINAL]
+        ratios = [AspectRatio.ORIGINAL] + [r.value for r in AspectRatio if r not in (AspectRatio.ORIGINAL, AspectRatio.FREE)]
         add_choice_items(self.ratio_combo, ratios)
         self.ratio_combo.setToolTip(tr("The shape of the final print, or Original to keep the frame's shape."))
         constrain_combo(self.ratio_combo)

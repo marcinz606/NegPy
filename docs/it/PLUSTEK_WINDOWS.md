@@ -1,6 +1,6 @@
 # Configurazione USB su Windows (Plustek OpticFilm)
 
-Il backend USB Plustek di NegPy usa il driver esterno [pyopticfilm](https://github.com/jboneng/pyopticfilm) (libusb tramite PyUSB), versione **1.3.11** o successiva. Il driver Plustek di serie per Windows non deve possedere il dispositivo.
+Il backend USB Plustek di NegPy usa il driver esterno [pyopticfilm](https://github.com/jboneng/pyopticfilm) (libusb tramite PyUSB), versione **1.4** o successiva. Il driver Plustek di serie per Windows non deve possedere il dispositivo.
 
 ## Requisiti
 

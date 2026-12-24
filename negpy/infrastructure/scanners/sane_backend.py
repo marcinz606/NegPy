@@ -591,6 +591,34 @@ def _detect_auto_exposure(opt) -> bool:
     return _has_usable_option(opt, "ae")
 
 
+# avision's `multi-sample` is a boolean (two reads per line); coolscan's `samples-per-scan` is a count.
+_SAMPLES_OPTION_NAMES = ("multi_sample", "samples_per_scan")
+
+
+def _find_samples_option(opt) -> str | None:
+    """Return the device's per-line multi-sample option key, in either name convention."""
+    for key in opt:
+        if str(key).lower().replace("-", "_") in _SAMPLES_OPTION_NAMES:
+            return str(key)
+    return None
+
+
+def _samples_option_is_count(option) -> bool:
+    constraint = getattr(option, "constraint", None)
+    return isinstance(constraint, tuple) and len(constraint) >= 2
+
+
+def _detect_max_samples(opt) -> int:
+    """Highest per-line sample count the device accepts; 1 when it has no usable option."""
+    name = _find_samples_option(opt)
+    if name is None or not _option_is_usable(opt[name]):
+        return 1
+    option = opt[name]
+    if _samples_option_is_count(option):
+        return max(1, int(option.constraint[1]))
+    return 2
+
+
 def _detect_scan_exposure_time(opt) -> tuple[int, int] | None:
     """Return (min_us, max_us) when the device has a usable ``scan-exposure-time`` option.
 
@@ -707,6 +735,7 @@ def _caps_from_options(opt, device_id: str = "", device_type: str = "") -> Scann
         can_eject=_detect_eject(opt),
         frame_pitch_mm=_feed_pitch_mm(opt),
         exposure_time_us=_detect_scan_exposure_time(opt),
+        max_samples=_detect_max_samples(opt),
     )
 
 
@@ -1269,6 +1298,10 @@ class SaneBackend:
                 required_options.append((ir_opt, tr("IR option strategy selected but the device's IR option is unavailable")))
             for option_name, absent_message in required_options:
                 _require_writable_option(option_map, option_name, absent_message)
+            samples = int(params.samples)
+            max_samples = _detect_max_samples(option_map)
+            if not 1 <= samples <= max_samples:
+                raise RuntimeError(tr("Samples must be 1..{value}, not {value1}", value=max_samples, value1=samples))
 
             # Position the film before autofocus, auto-exposure or scan start. The scan blacks out
             # at the frame boundary, so below 0 is unreachable.
@@ -1306,6 +1339,16 @@ class SaneBackend:
                     dev.ae = True
                 except Exception as e:
                     raise RuntimeError(tr("Could not enable auto-exposure: {value}", value=e)) from e
+
+            # Written on every scan, 1 included: the backend keeps the last value across scans.
+            if max_samples > 1:
+                samples_name = _find_samples_option(option_map)
+                assert samples_name is not None
+                value = samples if _samples_option_is_count(option_map[samples_name]) else samples > 1
+                try:
+                    setattr(dev, samples_name, value)
+                except Exception as e:
+                    raise RuntimeError(tr("Could not set samples={value}: {value1}", value=samples, value1=e)) from e
 
             # Manual scan exposure time (SANE `scan-exposure-time`), applied only when the device
             # exposes the option. A device without it ignores the request silently, so a saved

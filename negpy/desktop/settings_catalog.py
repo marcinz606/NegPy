@@ -154,6 +154,10 @@ def _fmt_highlights(values: tuple) -> str:
     return HIGHLIGHT_LEVELS[highlight_bucket(values[0])][1]
 
 
+# White Balance is a fact of each scan (its Setup): it pastes only when the user turns it on, and no
+# preset, Replace or carry changes it.
+WHITE_BALANCE_ROW_ID = "process.linear_raw"
+
 # fmt: off
 CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
     (mark("Setup"), (
@@ -161,6 +165,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Positive"), "process", "positive_source", sticky=True),
         _row(mark("B&W Slide"), "process", "slide_bw", sticky=True),
         _row(mark("Encoding"), "process", "source_encoding", sticky=True, fmt=_fmt_source_encoding),
+        _row(mark("White Balance"), "process", "linear_raw", fmt=_fmt_white_balance),
     )),
     (mark("Metering"), (
         _row(mark("Analysis Buffer"), "process", "analysis_buffer", sticky=True),
@@ -190,7 +195,6 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Fade Restoration"), "process", *FADE_CARD_FIELDS, fmt=lambda v: _fmt_scalar(v[0])),
     )),
     (mark("Raw Decode"), (
-        _row(mark("White Balance"), "process", "linear_raw", fmt=_fmt_white_balance),
         _row(mark("Demosaic Preview"), "process", "demosaic_preview"),
         _row(mark("Demosaic Export"), "process", "demosaic_export"),
         _row(mark("Highlight Recovery"), "process", "highlight_reconstruction", fmt=_fmt_highlights),

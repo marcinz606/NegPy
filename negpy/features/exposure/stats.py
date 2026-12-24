@@ -94,21 +94,24 @@ def _exposure_row(metered_anchor: Optional[float], norm_density_range: Optional[
     return StatRow("Exposure", f"{ev:+.1f} EV")
 
 
-def clipping_row(clip_low: Optional[float], clip_high: Optional[float], compact: bool = False) -> StatRow:
+def clipping_row(clip_low: Optional[float], clip_high: Optional[float], compact: bool = False, proofed: bool = False) -> StatRow:
     """The Clipping row: worst-channel shares at the black and white ends, warning above 1%.
-    `compact` drops the Sh and Hi names into the hover, for the Analysis read-out."""
+    `compact` drops the Sh and Hi names into the hover, for the Analysis read-out. `proofed`:
+    the ends are the proofed paper's black and white, which the hover says."""
     if clip_low is None or clip_high is None:
         return StatRow("Clipping", _EMPTY)
     lo, hi = float(clip_low), float(clip_high)
     warn = lo > _CLIP_WARN or hi > _CLIP_WARN
+    proof_line = tr("Measured at the black and white of the proofed paper") if proofed else ""
     if compact:
+        detail = tr("Shadows {lo}% · highlights {hi}%", lo=f"{lo * 100:.1f}", hi=f"{hi * 100:.1f}")
         return StatRow(
             "Clipping",
             f"{lo * 100:.1f} · {hi * 100:.1f}%",
             warn=warn,
-            detail=tr("Shadows {lo}% · highlights {hi}%", lo=f"{lo * 100:.1f}", hi=f"{hi * 100:.1f}"),
+            detail=f"{detail}\n{proof_line}" if proof_line else detail,
         )
-    return StatRow("Clipping", tr("Sh {lo}% · Hi {hi}%", lo=f"{lo * 100:.1f}", hi=f"{hi * 100:.1f}"), warn=warn)
+    return StatRow("Clipping", tr("Sh {lo}% · Hi {hi}%", lo=f"{lo * 100:.1f}", hi=f"{hi * 100:.1f}"), warn=warn, detail=proof_line)
 
 
 def _scan_clip_row(scan_clip: Optional[Tuple[float, float, float]]) -> StatRow:
@@ -152,6 +155,7 @@ def negative_statistics(
     gamut: Optional[float] = None,
     density_above_base: Optional[Tuple[float, float, float]] = None,
     base_source: str = "",
+    clip_proofed: bool = False,
 ) -> List[StatRow]:
     """
     Negative read-out, in display order. Every row is always present, so the
@@ -160,11 +164,12 @@ def negative_statistics(
     repair route rewrote. `gamut` is the share the proofed output profile cannot print.
     `density_above_base` is (Dmin, Dmed, Dmax) above the clear base, for the Negative row's hover;
     `base_source` says whether that base was "picked" with the Film Base tool or "read" from the rebate.
+    `clip_proofed`: the clipping shares are the proofed print's (Proof Scopes).
     """
     return [
         _negative_row(norm_density_range, density_above_base, base_source),
         _exposure_row(metered_anchor, norm_density_range),
-        clipping_row(clip_low, clip_high, compact=True),
+        clipping_row(clip_low, clip_high, compact=True, proofed=clip_proofed),
         _scan_clip_row(scan_clip),
         _repair_row(repair),
         _gamut_row(gamut),

@@ -73,7 +73,7 @@ Fai clic destro sull'intestazione di un riquadro per **Copia le impostazioni del
 
 ### Cosa passa al fotogramma successivo
 
-Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il supporto di stampa e le impostazioni Lab dell'ultimo fotogramma che hai modificato. L'aspetto (luminosità, colore, schermatura e bruciatura, viraggio) parte da zero. **Preferenze → Sessione e archiviazione → Impostazioni persistenti…** stabilisce cosa passa. Ottica e Recupero passano solo ai fotogrammi RAW di fotocamera.
+Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il supporto di stampa e le impostazioni Lab dell'ultimo fotogramma che hai modificato. L'aspetto (luminosità, colore, schermatura e bruciatura, viraggio) parte da zero. **Preferenze → Sessione e archiviazione → Impostazioni persistenti…** stabilisce cosa passa. Ottica, Recupero, il profilo del sensore e la Rifinitura della tinta passano solo ai fotogrammi RAW di fotocamera.
 
 **Reimposta impostazioni** riporta un fotogramma ai valori predefiniti. Non cambia le scelte di scansione del riquadro **Configurazione**.
 
@@ -134,6 +134,7 @@ Per un fotogramma di questo tipo, la scheda Esporta nasconde le impostazioni fis
 `NegPy --render <file or folder>… --format jpeg --long-edge 1600 --output-dir <folder>` scrive un positivo di ogni scansione ed esce. Una cartella fornisce tutte le sue scansioni, escluse le sottocartelle. Usa le opzioni di esportazione indicate sopra, tranne `--intent linear` e `--quit-after-export`.
 
 *   Una scansione che hai modificato in NegPy usa la sua modifica. Le altre scansioni usano le impostazioni standard.
+*   `--film-mode` imposta la modalità pellicola di una scansione senza una modifica salvata: `color`, `bw`, `slide` o `auto`. `auto` la misura dalla scansione. Senza questa opzione, la scansione viene resa come negativo a colori.
 *   `--auto-crop` ritaglia sull'immagine una scansione che non ha un ritaglio. Usalo per le scansioni che mostrano il supporto o la sorgente luminosa.
 *   Il codice di uscita è 0 quando tutti i file vengono scritti, 1 quando un file non riesce e 2 per un'opzione errata.
 *   Questo comando non cambia la tua libreria NegPy né le tue modifiche. Funziona anche mentre NegPy è aperto.
@@ -142,15 +143,15 @@ Per un fotogramma di questo tipo, la scheda Esporta nasconde le impostazioni fis
 
 ## 2. Libreria e Striscia pellicola
 
-<!-- panel:library src:97062c46 -->
+<!-- panel:library src:2347a1c1 -->
 ### Libreria
 
 La scheda **Libreria** (`Ctrl+L`) elenca i tuoi **rullini**. Un rullino è un gruppo di fotogrammi con un nome, di solito una pellicola: un **rullino-cartella** o un **rullino virtuale**. L'importazione registra la cartella; NegPy non sposta, rinomina né elimina mai i tuoi file.
 
 *   **+**: **Importa cartella come rullino…** crea un rullino da una cartella e lo apre. **Importa sottocartelle come rullini…** crea un rullino da ogni sottocartella che contiene immagini. Anche trascinare delle cartelle sulla Libreria le importa.
 *   **Fai doppio clic** su un rullino (o premi Invio) per aprirlo.
-*   **⋮** o clic destro su un rullino: **Apri**, **Chiudi tutti…** (il rullino aperto), **Analisi del rullino**, **Rinomina…**, **Individua cartella…**, **Rimuovi fotogrammi mancanti…**, **Salva nel rullino-cartella**, **Ripristina fotogrammi rimossi…**, **Reimposta rullino…** (con i suoi fotogrammi) ed **Elimina…**. Ripristina fotogrammi rimossi riporta i fotogrammi che Rimuovi dal rullino ha tolto. Elimina conserva i file e le modifiche condivise e dimentica il resto; Aggiorna non aggiunge di nuovo un rullino-cartella eliminato.
-*   **Filtra i rullini…** e **Ordina** ti aiutano a trovare un rullino. **⋮ → Aggiorna** trova nuove sottocartelle e riconta i fotogrammi. **⋮ → Filtri di ricerca…** elenca i nomi di cartella da saltare (inizialmente `export`). Un filtro nasconde un rullino che salta, e le sue impostazioni restano.
+*   **⋮** o clic destro su un rullino: **Apri**, **Chiudi tutti…** (il rullino aperto), **Analisi del rullino**, **Rinomina…**, **Individua cartella…**, **Rimuovi fotogrammi mancanti…**, **Salva nel rullino-cartella**, **Ripristina fotogrammi rimossi…**, **Reimposta rullino…** (con i suoi fotogrammi) ed **Elimina…**. Ripristina fotogrammi rimossi annulla Rimuovi dal rullino. Elimina conserva i file e le modifiche condivise e dimentica il resto; Aggiorna non aggiunge di nuovo un rullino-cartella eliminato.
+*   **Filtra i rullini…** e **Ordina** ti aiutano a trovare un rullino. **⋮ → Aggiorna** trova nuove sottocartelle e riconta i fotogrammi. **⋮ → Filtri di ricerca…** elenca i nomi di cartella da saltare (inizialmente `export`). Aggiorna salta la tua sottocartella di esportazione. Un filtro nasconde un rullino che salta, e le sue impostazioni restano.
 
 Un rullino la cui cartella o i cui fotogrammi sono stati spostati fuori da NegPy mostra **cartella mancante** o **file mancanti**. **Individua cartella…** trova la nuova cartella. Un nome di cartella che corrisponde alla tua attrezzatura ("penf" per "Pen F") apre le Impostazioni del rullino già compilate.
 
@@ -211,14 +212,14 @@ Una scena è un gruppo di fotogrammi scattati con la stessa luce. Ha un proprio 
 
 ---
 
-<!-- panel:analysis src:7afa1351 -->
+<!-- panel:analysis src:f953c638 -->
 ## 3. Lettura dell'analisi
 
 Questa lettura descrive il fotogramma corrente mentre lo modifichi.
 
 #### Grafico
 
-*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. L'istogramma grigio è il negativo, quello colorato la stampa.
+*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. **Negativo** e **Stampa** mostrano ciascuno l'istogramma di un lato sopra la propria striscia; **Entrambi** li mostra insieme.
 *   **Forma d'onda**: la luminosità della stampa lungo il fotogramma.
 *   **Parata**: rosso, verde e blu affiancati; un soggetto grigio si trova alla stessa altezza in tutti e tre. **Sovrapposizione Parata** mette i tre in un unico grafico.
 *   **Vettorscopio**: i colori della stampa attorno a un punto centrale. Un gruppo decentrato è una dominante di colore.
@@ -233,9 +234,9 @@ I triangoli negli angoli superiori avvisano quando le ombre diventano nero puro 
 
 #### Zone e collocazione delle zone
 
-La **scala di grigi a gradini** stampa 21 gradini di grigio; i gradini che si fondono nel nero o nel bianco sono toni persi. La **striscia delle zone** mostra quanta parte del fotogramma cade in ogni zona, da 0 (nero) passando per V (grigio medio) fino a X (bianco). Fai doppio clic su di essa (o premi `Maiusc+Z`) per la **Sovrapposizione delle zone**, che colora l'immagine per zona.
+La **scala di grigi a gradini** stampa 21 gradini di grigio; i segni bianchi racchiudono i gradini ancora distinti. I toni fuori stampano nero o bianco puro e sono colorati nella vista Negativo. La **striscia delle zone** mostra quanta parte del fotogramma cade in ogni zona, da 0 (nero) passando per V (grigio medio) fino a X (bianco). Fai doppio clic su di essa (o premi `Maiusc+Z`) per la **Sovrapposizione delle zone**, che colora l'immagine per zona.
 
-Fai clic su una zona della striscia, poi su un punto dell'immagine, e NegPy imposta la stampa in modo che quel punto stampi in quella zona. Un segnaposto imposta la Densità di stampa; un secondo imposta anche la Gradazione ISO-R. **Colloca le zone** (o Invio) applica il risultato; `Esc` annulla.
+Nella vista Stampa o Entrambi, fai clic su una zona della striscia, poi su un punto dell'immagine, e NegPy imposta la stampa in modo che quel punto stampi in quella zona. Un segnaposto imposta la Densità di stampa; un secondo imposta anche la Gradazione ISO-R. **Colloca le zone** (o Invio) applica il risultato; `Esc` annulla.
 
 #### Letture
 
@@ -432,7 +433,7 @@ Su una stampa lith funzionano solo Selenio e Oro. Su una cianotipia non funziona
 
 ## 7. Scheda Finitura
 
-<!-- panel:retouch src:85e58a6a -->
+<!-- panel:retouch src:fb1b923b -->
 ### 7.1 Ritocco: polvere, peli, graffi
 
 Rimuove polvere, peli e graffi. Ogni riparazione viene ricostruita dalla pellicola pulita circostante.
@@ -440,12 +441,12 @@ Rimuove polvere, peli e graffi. Ogni riparazione viene ricostruita dalla pellico
 *   **Sovrapposizione**: **Contrassegnati** mostra cosa ha trovato la rimozione della polvere, **IR** il canale infrarosso della scansione.
 *   **Rimozione ottica** (anche sulla barra della scheda Finitura): trova da sola polvere e peli. **Soglia delle macchie** e **Soglia dei peli**: più basso ne trova di più ma può rimuovere dettagli reali; 1 è disattivato. **Dimensioni**: la polvere più grande da rimuovere. Per proteggere un'area, trascina con il tasto destro sopra di essa o fai clic destro su un segno; il pulsante del cursore salta il menu del clic destro.
 *   **Rimozione IR** (scansioni con un canale infrarosso, anche sulla barra della scheda Finitura): trova la polvere nell'infrarosso, dove l'immagine non compare. **Soglia IR**: più basso ne trova di più. B/N e Kodachrome vengono saltate: la loro immagine compare anche nell'infrarosso. Il canale proviene da scansioni TIFF e DNG a 4 canali oppure da un file `_IR.tif` accanto alla scansione.
-*   **Correttivo**: fai clic su un segno per ripararlo; un clic ripara sempre. Dipingi sopra un'area per riparare solo i segni che risaltano, quindi dipingi con generosità.
+*   **Correttivo**: fai clic su un segno, o dipingi sopra un pelo o un graffio, per ripararlo. NegPy ricostruisce l'area sotto il pennello con pellicola simile vicina, grana compresa. Tieni il pennello vicino al difetto.
 *   **Graffio**: fai clic su alcuni punti lungo un graffio o un pelo, poi premi Invio.
 *   **Linea**: fai clic una volta su un graffio lungo e dritto, e NegPy trova e ripara l'intera linea. **Sensibilità della linea**: più basso trova linee più deboli.
 *   **Dimensione pennello**: anche `Alt`+rotellina sull'immagine.
 *   **Clona**: copia la pellicola da un'altra area sopra un difetto che il Correttivo non può riparare. Il primo clic (o `Alt`+clic) sceglie la sorgente; poi dipingi. **Imposta sorgente** ne sceglie una nuova. **Adegua il tono** prende la luminosità e il colore attorno al difetto. **Intensità** stabilisce quanto copre, **Sfumatura** quanto è morbido il suo bordo.
-*   **Annulla l'ultimo** e **Cancella tutto** rimuovono le riparazioni manuali; fai clic destro su una di esse sull'immagine per eliminarla.
+*   **Annulla l'ultimo** e **Cancella tutto** rimuovono le riparazioni manuali. Con uno strumento di ritocco attivo, punta a una e premi `Canc` o `Backspace`, oppure fai clic destro su di essa, per eliminarla.
 
 <!-- panel:finish src:0e98fdde -->
 ### 7.2 Rifinitura: vignettatura, portanegativi, bordo
@@ -462,13 +463,13 @@ Come viene presentata la stampa. Gli altri cursori di ogni effetto compaiono qua
 
 I cursori che usi di più, in un unico posto. È vuota finché non la riempi: fai clic su **Modifica preferiti**, attiva i cursori a sinistra e trascinali nell'ordine voluto a destra, poi fai clic su **Applica**. Sono gli stessi controlli presenti nei loro riquadri.
 
-<!-- panel:presets src:32c2813a -->
+<!-- panel:presets src:eafbc437 -->
 ### Preimpostazioni
 
 Impostazioni salvate che puoi applicare ad altri fotogrammi.
 
-*   **Applica** (o doppio clic su una preimpostazione): applica la preimpostazione selezionata a questo fotogramma, ai fotogrammi selezionati o all'intero rullino.
-*   **Salva…**: scegli quali delle impostazioni attuali conservare come nuova preimpostazione. Una preimpostazione può contenere le impostazioni di Ritaglio e Ottica con il profilo di Campo piatto, ma mai il ritaglio, la rotazione o i riflessi di un singolo fotogramma.
+*   **Applica** (o doppio clic su una preimpostazione): applica la preimpostazione selezionata a questo fotogramma, ai fotogrammi selezionati o all'intero rullino. Senza un fotogramma aperto, imposta solo le impostazioni che passano al prossimo file che apri.
+*   **Salva…**: scegli quali delle impostazioni attuali conservare come nuova preimpostazione. Una preimpostazione può contenere le impostazioni di Ritaglio e Ottica con il profilo di Campo piatto, ma mai il ritaglio, la rotazione o i riflessi di un singolo fotogramma. Senza un fotogramma aperto, conserva le impostazioni che passano al prossimo file che apri.
 *   **Penna** e **Cestino**: modificano o eliminano la preimpostazione selezionata.
 
 ---
@@ -496,21 +497,22 @@ Ogni modifica che hai fatto, la più recente in alto (le ultime 100). **Ora** in
 
 Questi riquadri contengono ciò che i fotogrammi di un rullino condividono: la pellicola, come è stata scansionata e le misurazioni del rullino. Ogni riquadro ha la coppia Fotogramma / Rullino ([§1](#fotogramma-o-rullino)). La riga sopra i riquadri elenca i riquadri che questo fotogramma modifica per conto proprio.
 
-<!-- panel:film src:60044f56 -->
+<!-- panel:film src:b6b09553 -->
 ### 10.1 Configurazione
 
 Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri e controlli compaiono.
 
 *   **Colore / B/N / Diapositiva**: negativo a colori (C-41), una stampa in bianco e nero, oppure diapositiva (E-6 e simili). B/N stampa qualsiasi negativo in bianco e nero. Su un negativo a colori, il riquadro Filtratura offre allora un Filtro di contrasto.
-*   **Positivo** (solo Diapositiva): per un file che è già un positivo, come una stampa scansionata o l'esportazione di un'altra app. NegPy salta allora inversione e misurazione. Una diapositiva che non è un RAW di fotocamera, come una scansione TIFF, JPEG, JXL, DNG di scanner o Pakon, Noritsu, Coolscan o Flextight, parte come Positivo. Disattivalo per dare a una scansione sbiadita la curva tonale delle diapositive.
+*   **Positivo** (solo Diapositiva): per un file che è già un positivo, come una stampa scansionata o l'esportazione di un'altra app. NegPy salta allora inversione e misurazione. Una diapositiva che non è un RAW di fotocamera, come una scansione TIFF, JPEG, JXL, DNG di scanner o Pakon, Noritsu, Coolscan o Flextight, parte come Positivo. Anche una fusione HDR o un'unione di questi file parte come Positivo. Per una scansione sbiadita, usa il riquadro Ripristino dello sbiadimento.
 *   **Diapositiva B/N** (solo Diapositiva): rende la diapositiva in bianco e nero, per pellicole invertibili B/N come la Scala. Una diapositiva a colori riceve allora il Filtro.
 *   **Codifica** (TIFF positivo): come i campioni codificano la luce. **Auto** legge il profilo ICC del file, altrimenti presuppone lineare sopra gli 8 bit e sRGB a 8 bit. **Lineare** è l'uscita lineare di uno scanner, come Nikon Scan con la gestione del colore disattivata. **2,2** è una gamma 2,2 con primari Adobe RGB. Scegli Lineare o 2,2 in base al software dello scanner.
-*   **Fotocamera / Scanner per pellicola**: con cosa hai eseguito la scansione. NegPy lo legge da ogni file (un RAW di fotocamera è una fotocamera) finché non ne scegli uno. La tua scelta vale per ogni fotogramma e imposta lo scanner della scheda Scansione.
-*   **Luce bianca / Luce a banda stretta** (non per un negativo B/N): la luce dietro il negativo. La luce bianca è un visore luminoso o un pannello LED. La banda stretta è una luce con rosso, verde e blu puri, come uno Scanlight.
+*   **Fotocamera / Scanner per pellicola**: con cosa è stato scansionato questo fotogramma, letto dal file finché non ne scegli uno. La scelta imposta anche lo scanner della scheda Scansione. Senza fotogrammi aperti, imposta la prossima scansione.
+*   **Luce bianca / Luce a banda stretta** (non per un negativo B/N): la luce dietro il negativo, come un visore luminoso (bianca) o uno Scanlight (banda stretta). La scelta vale anche come luce per i nuovi file.
+*   **Bilanciamento del bianco** (fotocamera): **Bil. bianco fotocamera** usa il bilanciamento del bianco della fotocamera. **RAW lineare** decodifica in modo neutro, per la luce a banda stretta. Fotocamera e Luce lo impostano.
 
-Le scelte di scansione sono un'unica impostazione per tutta l'app. L'elenco sotto di esse mostra che cosa NegPy ha letto dal file e quale supporto di stampa viene usato.
+Ogni fotogramma conserva le proprie scelte, quindi un rullino può mescolare fotogrammi da fotocamera e da scanner per pellicola. Una scelta cambia i fotogrammi selezionati e mantiene un supporto di stampa che hai scelto tu. Una Scansione o un'acquisizione imposta ogni nuovo fotogramma. L'elenco sotto le scelte mostra che cosa NegPy ha letto e il supporto di stampa.
 
-Una fotocamera mostra i riquadri Decodifica RAW e Ottica. Una fotocamera con luce a banda stretta mostra anche Tricromia e Calibrazione. Una modifica aggiorna ogni fotogramma aperto (Ctrl+Z la annulla fotogramma per fotogramma), ma un supporto di stampa che hai scelto tu resta. Una Scansione con fotocamera imposta la decodifica e il supporto di stampa di ogni fotogramma in base alla propria luce.
+Una fotocamera mostra Decodifica RAW e Ottica. Con luce a banda stretta mostra anche Tricromia e Calibrazione.
 
 <!-- panel:baseline src:6773897f -->
 ### 10.2 Analisi del rullino
@@ -560,13 +562,12 @@ Il gruppo Rullino alla fine del riquadro agisce su ogni fotogramma del rullino:
 *   **Stima rullino**: legge ogni diapositiva del rullino, o quelle selezionate, e dà a ogni fotogramma le stesse Persistenze e lo stesso Ripristina intervallo. Le diapositive che si leggono in modo diverso, come con luce interna, restano fuori dalla lettura ma ricevono comunque il risultato. Ogni fotogramma mantiene il proprio Incrocio.
 *   **Condividi incrocio**: misura l'incrocio su questo fotogramma e lo dà a ogni fotogramma, con l'intensità di questo fotogramma. Usa un fotogramma con grigi netti nelle zone chiare e scure, come una strada e vestiti bianchi. Il suggerimento del rullino può proporne uno.
 
-<!-- panel:demosaic src:5627a0ef -->
+<!-- panel:demosaic src:b8aa5bcb -->
 ### 10.5 Decodifica RAW
 
 Come un file RAW di fotocamera viene trasformato in pixel. Compare per una fotocamera.
 
-*   **Bil. bianco fotocamera / RAW lineare**: Bil. bianco fotocamera usa il bilanciamento del bianco della fotocamera. RAW lineare decodifica in modo neutro, per la luce a banda stretta. Configurazione lo imposta per te.
-*   **Anteprima** / **Esportazione**: il metodo di demosaicizzazione, che ricostruisce i colori che ogni pixel del sensore non vede. **Auto** è veloce a schermo e usa **AHD** per l'esportazione. **VNG** è morbido e **PPG** veloce. **DCB** e **DHT** conservano più dettaglio fine ma possono trasformare la grana in motivi. **AAHD** ammorbidisce i contorni. Sono elencati solo i metodi presenti nella tua versione di LibRaw.
+*   **Anteprima** / **Esportazione**: il metodo di demosaicizzazione, che ricostruisce i colori che ogni pixel del sensore non vede. **Auto** è veloce a schermo e usa **NegPy** per l'esportazione. **NegPy** è fatto per le scansioni di pellicola e dà alla grana colori più puliti. **VNG** è morbido e **PPG** veloce. **DCB** e **DHT** conservano più dettaglio fine ma possono trasformare la grana in motivi. **AAHD** ammorbidisce i contorni. Sono elencati solo i metodi presenti nella tua versione di LibRaw.
 *   **Recupero** (diapositive): ricostruisce le alte luci bruciate in un RAW di fotocamera. **Miscela** è adatto a sole e cielo. **Ricostruisci** è più forte ma può sbagliare il colore. Un nuovo fotogramma da scanner per pellicola parte con Recupero disattivato. Sotto Recupero compare un avviso quando il fotogramma ha alte luci tosate, che possono diventare rosa.
 
 <!-- panel:optics src:33b2d330 -->
@@ -688,12 +689,12 @@ Come è stata sviluppata la pellicola.
 *   **Tempo** e **Temperatura (°C)**: il tempo come `9:30` o in minuti.
 *   **Cancella**: svuota i campi del processo.
 
-<!-- panel:metadata_scanning src:eab4bcdf -->
+<!-- panel:metadata_scanning src:cd8a45a5 -->
 ### Scansione
 
 *   **Configurazione salvata**: una configurazione di scansione de La mia attrezzatura.
 *   **Scansione**: come hai eseguito la scansione, oppure delle note.
-*   **Rullino / Fotogramma**: il nome del rullino e il numero di fotogramma. I nomi dei file possono usarli (`{{ roll }}`, `{{ frame }}`).
+*   **Rullino / Fotogramma**: il nome del rullino e il numero di fotogramma. I nomi dei file possono usarli (`{{ roll }}`, `{{ frame }}`). Un'acquisizione con fotocamera o scanner per pellicola può compilarli. Se sono vuoti, un file con un nome come `Roll001_Frame012` dà il rullino `Roll001` e il fotogramma 12. Se il nome del file ha un'altra forma, `{{ roll }}` usa il nome del rullino nella Libreria.
 *   **Sequenza…**: numera i fotogrammi selezionati, o l'intero rullino, nell'ordine della pellicola. Imposta il numero iniziale, il passo e la direzione; **Salta i fotogrammi scartati** esclude gli scartati.
 *   **Cancella**: svuota la configurazione e la nota.
 
@@ -787,7 +788,7 @@ Nella scheda **File**, accanto a **Intento di uscita**. Un provino a contatto mo
 
 I fogli vengono salvati come `contact_sheet.jpg` (`contact_sheet_1of2.jpg` e così via per un rullino lungo).
 
-<!-- panel:soft_proof src:2ec0a049 -->
+<!-- panel:soft_proof src:30d8d5c3 -->
 ### Prova a video
 
 La scheda **Prova** mostra sullo schermo come apparirà l'immagine stampata su una data stampante e carta. Cambia solo l'anteprima, mai l'esportazione. La carta non può mostrare colori luminosi come quelli di uno schermo, quindi una prova corretta appare più spenta.
@@ -799,6 +800,7 @@ La scheda **Prova** mostra sullo schermo come apparirà l'immagine stampata su u
 *   **Compensazione del punto del nero**: fa corrispondere il tono più scuro al nero della carta.
 *   **Simula il bianco della carta** e **Simula il nero dell'inchiostro**: mostrano il bianco e il nero reali della carta.
 *   **Avviso fuori gamma**: mostra in grigio i colori che la stampante non può stampare.
+*   **Grafici in prova**: gli istogrammi, i grafici di analisi e la Sovrapposizione delle zone mostrano la stampa in prova. La Tosatura e la Sovrapposizione tosatura contano i toni al nero e al bianco della carta.
 *   **Visualizzazione**: il profilo del tuo monitor, trovato automaticamente.
 
 ---
@@ -812,27 +814,30 @@ Esegui la scansione della pellicola direttamente in NegPy. Il riquadro **Scanner
 
 *   **Scanner**: **Scanner per pellicola** per uno scanner dedicato alle pellicole (i riquadri Dispositivo, Pellicola e qualità e Inquadratura), oppure **Fotocamera** per una fotocamera su uno stativo di riproduzione (i riquadri Fotocamera e Preimpostazione).
 
-<!-- panel:scan_device src:a615f77c -->
+<!-- panel:scan_device src:2f27ee47 -->
 ### Dispositivo
 
 *   **Backend**: **SANE** (Linux e macOS), **Nikon Coolscan (nkscan)** o **pyOpticfilm (Plustek)**. I controlli seguono ciò che lo scanner riporta.
 *   **Dispositivo**: lo scanner; le frecce aggiornano l'elenco. Il menu di espulsione ha **Espelli ora** e, su un alimentatore di strisce, **Espelli al termine**, che restituisce la striscia dopo un lotto.
 *   **Registro di debug** (Coolscan): scrive `nkscan.log` nella cartella di NegPy. Per una segnalazione di bug, imposta **Trace**, ripeti il problema e allega il file.
+*   **Pulsante di scansione** (Plustek 8100 V2): avvia una scansione con il pulsante dello scanner. Tenendo premuto il pulsante la scansione non si ripete.
 
 NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la sospensione automatica prima di un rullino lungo.
 
 **Plustek**: funzionano OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 e 7600i v2; per altri modelli, prova SANE. Su Windows, installa prima il driver USB ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: non richiede SANE. Su Linux, l'USB richiede una regola udev per il produttore `04b0`.
 
-<!-- panel:scan_quality src:8a8dc1c2 -->
+<!-- panel:scan_quality src:97c47475 -->
 ### Pellicola e qualità
 
 *   **Pellicola**: Negativo a colori, Negativo B/N, Diapositiva o Kodachrome. Stabilisce il rilevamento dei fotogrammi, la misurazione e se viene offerto l'infrarosso.
 *   **Formato della pellicola**: la lunghezza del fotogramma (135, 66, 645 e altri). **Auto** funziona dove la imposta il supporto.
 *   **Risoluzione** e **Profondità di bit**: i dpi della scansione e i bit per canale.
 *   **Modalità di scansione** (Plustek): **Multipassata** fa la media di più scansioni per meno rumore; **Multiesposizione adattiva** combina un'esposizione breve e una lunga per una gamma maggiore, con l'esposizione lunga impostata in base a ogni fotogramma; **Multiesposizione fissa** usa l'unica esposizione lunga dello scanner su ogni fotogramma, come fa SilverFast (8200i SE, 8100 V2 e 8300i SE). Il 7600i v2 e l'8200i offrono la Multiesposizione adattiva ma non la Multipassata.
-*   **Campioni** (Coolscan): legge ogni riga più volte, per meno rumore nelle ombre. Più lento.
+*   **Campioni** (Coolscan, Dimage Scan Dual IV): legge ogni riga più volte, per meno rumore nelle ombre. Più lento.
+*   **Profilo di qualità** (Plustek 8100 V2): scegli un profilo per velocità, meno rumore o più dettagli nelle pellicole dense. Ogni profilo imposta modalità di scansione, passate, campioni ed esposizione automatica. Cambia un comando per ottenere un profilo personalizzato.
 *   **Infrarosso**: **IR** scansiona un canale infrarosso, per la rimozione della polvere nel riquadro Ritocco. **ICE** (Coolscan) rimuove invece la polvere nello scanner. Uno scanner senza ICE mostra un unico interruttore **IR**. Non per B/N o Kodachrome.
 *   **Superfine** (Coolscan): scansiona una riga per passata. Più lento.
+*   **Grain Dissolver** (DiMAGE Scan Elite 5400): porta il diffusore dello scanner nel percorso della luce, per una grana più morbida e una luce più uniforme. Più lento. Le anteprime vengono acquisite senza.
 *   **Autofocus**, **Esposizione automatica** ed **Esposizione**: messa a fuoco ed esposizione sullo scanner, prima della scansione.
 *   **Guadagno analogico** (Coolscan): più o meno esposizione dello scanner rispetto a quella misurata, in stop. La freccia apre **Rosso**, **Verde** e **Blu**, uno per canale.
 

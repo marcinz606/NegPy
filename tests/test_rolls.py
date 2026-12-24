@@ -331,15 +331,17 @@ def test_import_subfolders_as_rolls_finds_nested_roll_folders(tmp_path):
     assert folder_roll_id_for_path(repo, str(tmp_path / "2024")) is None
 
 
-def test_import_subfolders_as_rolls_does_not_walk_into_a_roll_folder(tmp_path):
+def test_import_subfolders_as_rolls_walks_into_a_roll_folder_but_not_its_export(tmp_path):
     _roll_dir(tmp_path / "roll_a")
-    _roll_dir(tmp_path / "roll_a" / "TIFF", "f1_export.tif")
+    _roll_dir(tmp_path / "roll_a" / "TIFF", "f1.tif")
+    _roll_dir(tmp_path / "roll_a" / "export", "f1_export.tif")
     repo = _repo()
 
     import_subfolders_as_rolls(repo, str(tmp_path))
 
     assert folder_roll_id_for_path(repo, str(tmp_path / "roll_a")) is not None
-    assert folder_roll_id_for_path(repo, str(tmp_path / "roll_a" / "TIFF")) is None
+    assert roll_for_id(repo, folder_roll_id_for_path(repo, str(tmp_path / "roll_a" / "TIFF")))["name"] == f"{tmp_path.name}/roll_a/TIFF"
+    assert folder_roll_id_for_path(repo, str(tmp_path / "roll_a" / "export")) is None
 
 
 def test_import_subfolders_as_rolls_names_each_roll_by_its_path_from_the_picked_folder(tmp_path):
@@ -536,11 +538,11 @@ class TestRollDefaults:
     def test_a_roll_default_overrides_the_frames_own_value(self):
         repo = _repo()
         roll_id = create_virtual_roll(repo, "Portra", [])
-        set_roll_defaults(repo, roll_id, linear_raw=True)
+        set_roll_defaults(repo, roll_id, highlight_reconstruction=2)
 
-        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(linear_raw=False)))
+        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(highlight_reconstruction=0)))
 
-        assert resolved.process.linear_raw is True
+        assert resolved.process.highlight_reconstruction == 2
 
     def test_a_slide_roll_default_carries_the_slide_cast_removal_default(self):
         from negpy.features.process.models import ProcessMode, cast_removal_for_mode
@@ -564,36 +566,36 @@ class TestRollDefaults:
     def test_locking_a_card_keeps_that_frames_own_value(self):
         repo = _repo()
         roll_id = create_virtual_roll(repo, "Portra", [])
-        set_roll_defaults(repo, roll_id, linear_raw=True, hue_trim=4.0)
+        set_roll_defaults(repo, roll_id, highlight_reconstruction=2, hue_trim=4.0)
         set_frame_override(repo, roll_id, "h1", "demosaic", locked=True)
 
-        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(linear_raw=False)))
+        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(highlight_reconstruction=0)))
 
-        # demosaic (Raw Decode) is locked, so linear_raw keeps the frame's own value...
-        assert resolved.process.linear_raw is False
+        # demosaic (Raw Decode) is locked, so highlight_reconstruction keeps the frame's own value...
+        assert resolved.process.highlight_reconstruction == 0
         # ...but sensor (a different card) is not locked, so it still takes the roll default.
         assert resolved.process.hue_trim == 4.0
 
     def test_locking_does_not_affect_a_different_frame_in_the_same_roll(self):
         repo = _repo()
         roll_id = create_virtual_roll(repo, "Portra", [])
-        set_roll_defaults(repo, roll_id, linear_raw=True)
+        set_roll_defaults(repo, roll_id, highlight_reconstruction=2)
         set_frame_override(repo, roll_id, "h1", "sensor", locked=True)
 
-        resolved = resolve_roll_config(repo, roll_id, "h2", WorkspaceConfig(process=ProcessConfig(linear_raw=False)))
+        resolved = resolve_roll_config(repo, roll_id, "h2", WorkspaceConfig(process=ProcessConfig(highlight_reconstruction=0)))
 
-        assert resolved.process.linear_raw is True
+        assert resolved.process.highlight_reconstruction == 2
 
     def test_unlocking_a_card_reverts_to_the_roll_default(self):
         repo = _repo()
         roll_id = create_virtual_roll(repo, "Portra", [])
-        set_roll_defaults(repo, roll_id, linear_raw=True)
+        set_roll_defaults(repo, roll_id, highlight_reconstruction=2)
         set_frame_override(repo, roll_id, "h1", "sensor", locked=True)
         set_frame_override(repo, roll_id, "h1", "sensor", locked=False)
 
-        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(linear_raw=False)))
+        resolved = resolve_roll_config(repo, roll_id, "h1", WorkspaceConfig(process=ProcessConfig(highlight_reconstruction=0)))
 
-        assert resolved.process.linear_raw is True
+        assert resolved.process.highlight_reconstruction == 2
         assert frame_override_cards(repo, roll_id, "h1") == set()
 
     def test_frame_override_cards_is_empty_for_an_unknown_roll(self):

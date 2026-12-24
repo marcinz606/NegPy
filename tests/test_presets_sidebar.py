@@ -184,6 +184,156 @@ def test_save_offers_the_rig_and_format_rows_but_not_one_frames_placement(qapp, 
     assert not labels & {"Crop", "Rotation", "Fine Rotation", "Tilt", "Swing", "Flip Horizontal", "Flip Vertical"}
 
 
+def test_save_with_no_frame_open_stores_the_panel_settings(qapp, tmp_path, monkeypatch):
+    from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
+
+    from negpy.desktop.sticky import STICKY_CONFIG_KEY, STICKY_ROWS_KEY
+
+    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path / "presets"))
+    repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
+    repo.initialize()
+    repo.save_global_setting(STICKY_ROWS_KEY, [_density_row().id])
+    repo.save_global_setting(STICKY_CONFIG_KEY, {"density": 1.7})
+    mgr = DesktopSessionManager(repo)
+    assert not mgr.state.current_file_hash
+    sb = PresetsSidebar(SimpleNamespace(state=mgr.state, session=mgr))
+    monkeypatch.setattr(GranularSettingsDialog, "exec", lambda dlg: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(GranularSettingsDialog, "name", lambda dlg: "Carried")
+    monkeypatch.setattr(GranularSettingsDialog, "selected", lambda dlg: [_density_row()])
+    sb._on_save_clicked()
+    assert Presets.load_preset("Carried") == {"density": 1.7}
+    assert [sb.preset_list.item(i).text() for i in range(sb.preset_list.count())] == ["Carried"]
+
+
+def _empty_session(tmp_path, monkeypatch, carried_ids, stored=None, **settings):
+    from negpy.desktop.sticky import STICKY_CONFIG_KEY, STICKY_ROWS_KEY
+
+    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path / "presets"))
+    repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
+    repo.initialize()
+    repo.save_global_setting(STICKY_ROWS_KEY, carried_ids)
+    repo.save_global_setting(STICKY_CONFIG_KEY, {"density": 1.0, "grade": 100.0, **(stored or {})})
+    for key, value in settings.items():
+        repo.save_global_setting(key, value)
+    mgr = DesktopSessionManager(repo)
+    mgr.messages = []
+    mgr.settings_synced.connect(mgr.messages.append)
+    return mgr
+
+
+def _apply_with_no_frame(qapp, mgr, monkeypatch, preset, mode="overlay"):
+    from negpy.desktop.view.styles.templates import _HintLabel
+    from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
+
+    Presets.save_preset("Scan", preset)
+    sb = PresetsSidebar(SimpleNamespace(state=mgr.state, session=mgr, request_render=MagicMock()))
+    sb.preset_list.setCurrentRow(0)
+    seen = {}
+
+    def accept(dlg):
+        seen["rows"] = {row.id for _box, row, edited, _line in dlg._checks if edited}
+        seen["hints"] = [w.text() for w in dlg.findChildren(_HintLabel) if w.text()]
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(GranularSettingsDialog, "exec", accept)
+    monkeypatch.setattr(GranularSettingsDialog, "apply_mode", lambda dlg: mode)
+    sb._apply_preset()
+    return seen
+
+
+def test_apply_with_no_frame_open_sets_the_carried_settings(qapp, tmp_path, monkeypatch):
+    from negpy.desktop.sticky import load_sticky_config
+
+    mgr = _empty_session(tmp_path, monkeypatch, ["exposure.density", "exposure.grade"])
+    seen = _apply_with_no_frame(qapp, mgr, monkeypatch, {"density": 1.7, "grade": 120.0})
+    assert seen["rows"] == {"exposure.density", "exposure.grade"}
+    assert seen["hints"] == []
+    assert (mgr.state.config.exposure.density, mgr.state.config.exposure.grade) == (1.7, 120.0)
+    carried = load_sticky_config(mgr.repo)
+    assert (carried.exposure.density, carried.exposure.grade) == (1.7, 120.0)
+    assert mgr._empty_session_config().exposure.density == 1.7
+
+
+def test_apply_with_no_frame_open_offers_only_carried_rows_and_says_why(qapp, tmp_path, monkeypatch):
+    mgr = _empty_session(tmp_path, monkeypatch, ["exposure.density"])
+    seen = _apply_with_no_frame(qapp, mgr, monkeypatch, {"density": 1.7, "grade": 120.0})
+    assert seen["rows"] == {"exposure.density"}
+    assert len(seen["hints"]) == 1 and "Persistent Settings" in seen["hints"][0]
+    assert mgr.state.config.exposure.density == 1.7
+    assert mgr._empty_session_config().exposure.grade == WorkspaceConfig().exposure.grade
+
+
+def test_apply_with_carrying_off_says_so_instead_of_an_empty_dialog(qapp, tmp_path, monkeypatch):
+    from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
+
+    mgr = _empty_session(tmp_path, monkeypatch, ["exposure.density"], sticky_settings_enabled=False)
+    shown = MagicMock()
+    monkeypatch.setattr("negpy.desktop.view.sidebar.presets.QMessageBox.information", shown)
+    opened = MagicMock()
+    monkeypatch.setattr(GranularSettingsDialog, "exec", opened)
+    Presets.save_preset("Scan", {"density": 1.7})
+    sb = PresetsSidebar(SimpleNamespace(state=mgr.state, session=mgr))
+    sb.preset_list.setCurrentRow(0)
+    sb._apply_preset()
+    assert "Carry Settings Between Frames" in shown.call_args.args[2]
+    assert not opened.called
+
+
+def test_apply_with_no_frame_counts_only_the_settings_that_took(qapp, tmp_path, monkeypatch):
+    # A black-and-white process keeps the stored Saturation, which it hides.
+    mgr = _empty_session(
+        tmp_path,
+        monkeypatch,
+        ["exposure.density", "process.process_mode", "lab.saturation"],
+        {"process_mode": "B&W Negative", "saturation": 1.0},
+    )
+    _apply_with_no_frame(qapp, mgr, monkeypatch, {"density": 1.7, "saturation": 1.4})
+    assert mgr.state.config.lab.saturation == 1.0
+    assert mgr.state.config.exposure.density == 1.7
+    assert mgr.messages[-1].startswith("Preset applied: 1 setting for the next file you open. 1 setting kept")
+
+
+def test_apply_with_no_frame_that_changes_nothing_says_so(qapp, tmp_path, monkeypatch):
+    mgr = _empty_session(
+        tmp_path,
+        monkeypatch,
+        ["process.process_mode", "lab.saturation"],
+        {"process_mode": "B&W Negative", "saturation": 1.0},
+    )
+    _apply_with_no_frame(qapp, mgr, monkeypatch, {"saturation": 1.4})
+    assert mgr.state.config.lab.saturation == 1.0
+    assert mgr.messages[-1] == "The preset changed nothing. 1 setting kept the carried value."
+
+
+def test_apply_with_no_frame_leaves_out_camera_rows_for_a_film_scanner(qapp, tmp_path, monkeypatch):
+    mgr = _empty_session(tmp_path, monkeypatch, ["exposure.density", "geometry.distortion_k1"], scan_source="film")
+    seen = _apply_with_no_frame(qapp, mgr, monkeypatch, {"density": 1.7, "distortion_k1": 0.05})
+    assert seen["rows"] == {"exposure.density"}
+    assert len(seen["hints"]) == 1
+
+
+def test_apply_with_no_frame_has_no_hint_for_rows_a_preset_cannot_apply(qapp, tmp_path, monkeypatch):
+    mgr = _empty_session(tmp_path, monkeypatch, ["exposure.density"])
+    seen = _apply_with_no_frame(qapp, mgr, monkeypatch, {"density": 1.7, "description_fields": ["stock"]})
+    assert seen["rows"] == {"exposure.density"}
+    assert seen["hints"] == []
+
+
+def test_replace_look_with_no_frame_counts_each_setting_once(qapp, tmp_path, monkeypatch):
+    mgr = _empty_session(tmp_path, monkeypatch, ["exposure.density", "exposure.grade"])
+    _apply_with_no_frame(qapp, mgr, monkeypatch, {"density": 1.7, "grade": 120.0}, mode="replace")
+    assert mgr.messages[-1] == "Preset applied: 2 settings for the next file you open"
+
+
+def test_apply_after_a_frame_opened_says_so(qapp, tmp_path, monkeypatch):
+    from negpy.desktop.settings_catalog import preset_config
+
+    mgr = _empty_session(tmp_path, monkeypatch, ["exposure.density"])
+    mgr.state.current_file_hash = "abc"
+    assert mgr.apply_preset_to_carried(preset_config({"density": 1.7}), [_density_row()]) == 0
+    assert "did not apply" in mgr.messages[-1]
+
+
 def test_a_rig_preset_round_trips_and_applies_to_the_roll(qapp, tmp_path, monkeypatch):
     from negpy.desktop.settings_catalog import preset_config, selected_flat_dict
 

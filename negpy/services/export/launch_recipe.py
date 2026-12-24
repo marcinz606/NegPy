@@ -20,8 +20,11 @@ from negpy.domain.models import (
     ExportResolutionMode,
     RenderIntent,
 )
+from negpy.features.process.models import ProcessMode
 
 INTENTS = ("print", "flat", "linear")
+FILM_MODES = {"color": ProcessMode.C41, "bw": ProcessMode.BW, "slide": ProcessMode.E6}
+FILM_MODE_AUTO = "auto"
 
 # The Export tab groups a recipe can set. A set group hides as a whole.
 GROUP_INTENT = "intent"
@@ -82,6 +85,7 @@ class LaunchRecipe:
     overwrite: bool = True
     quit_after_export: bool = False
     auto_crop: bool = False  # --render only: arm Auto Crop on a frame with no crop of its own
+    film_mode: Optional[str] = None  # --render only: the Film Mode of a scan with no saved edit
     # Set by the window when this recipe came with the launch that started NegPy.
     started_app: bool = False
 

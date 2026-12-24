@@ -1,6 +1,10 @@
 import os
 import tempfile
+import threading
 import unittest
+from types import SimpleNamespace
+
+import numpy as np
 
 from negpy.desktop.workers.export import (
     ExportTask,
@@ -72,6 +76,29 @@ class TestFindExportConflicts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             t = _task(os.path.join(d, "A.RAF"), out_mode=ExportPresetOutputMode.ABSOLUTE, out_path=d)
             self.assertEqual(find_export_conflicts([t]), [])
+
+
+def test_a_slash_in_the_filename_pattern_writes_into_a_new_folder(tmp_path, monkeypatch):
+    import negpy.desktop.workers.export as export
+
+    worker = export.ExportWorker.__new__(export.ExportWorker)
+    worker._processor = SimpleNamespace(encode_export=lambda *a, **k: (b"jpeg bytes", ""))
+    worker._written = set()
+    worker._names_lock = threading.Lock()
+    monkeypatch.setattr(export, "_export_resolution", lambda task: None)
+    monkeypatch.setattr(export, "resolve_export_naming", lambda task: (str(tmp_path), "Roll1/frame", "jpg"))
+    monkeypatch.setattr(export, "_export_target_is_a_source", lambda path, task: False)
+    monkeypatch.setattr(export, "sync_export_filesystem_dates", lambda *a: None)
+    task = SimpleNamespace(
+        metadata_config=None,
+        export_settings=SimpleNamespace(overwrite=True),
+        working_color_space="",
+        file_info={"path": "", "name": "frame"},
+    )
+
+    assert worker._encode_and_write(task, np.zeros((2, 2, 3), np.float32), "sRGB", None) is None
+
+    assert [p.name for p in (tmp_path / "Roll1").iterdir()] == ["frame.jpg"]
 
 
 if __name__ == "__main__":

@@ -14,7 +14,10 @@ from PIL import Image, ImageCms
 from negpy.domain.models import ColorSpace
 from negpy.features.process.capture_color import is_source_profile
 from negpy.features.process.models import DemosaicMode
+from negpy.infrastructure.loaders.ahd import NEGPY_ALGORITHM, postprocess
+from negpy.infrastructure.loaders.negpy_demosaic import supports as negpy_demosaic_supports
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
+from negpy.infrastructure.loaders.xtrans import xtrans_third
 from negpy.kernel.image.logic import apply_exif_orientation, ensure_rgb, uint16_to_float32
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
@@ -750,18 +753,17 @@ _DEMOSAIC_ALGORITHMS: dict[str, Any] = {
 
 
 def supported_demosaic_modes() -> list:
-    """AUTO plus every algorithm this libraw build compiled in. The GPL demosaic packs
+    """AUTO, NegPy's own, and every algorithm this libraw build compiled in. The GPL demosaic packs
     (AMAZE, LMMSE, VCD) are absent from a permissive build and render as something else."""
-    return [DemosaicMode.AUTO] + [m for m, algo in _DEMOSAIC_ALGORITHMS.items() if algo.isSupported]
+    return [DemosaicMode.AUTO, DemosaicMode.NEGPY] + [m for m, algo in _DEMOSAIC_ALGORITHMS.items() if algo.isSupported]
 
 
 def resolve_demosaic(raw: Any, mode: str) -> tuple[Any, Optional[str]]:
-    """The rawpy algorithm to run, paired with a display label for what actually ran
+    """The rawpy algorithm to run, or NEGPY_ALGORITHM (`loaders/ahd.py` only), paired with a display label for what actually ran
     (None for a source with no CFA, where the mode is ignored).
 
-    On a 6x6 X-Trans CFA no algorithm reaches ahd_interpolate: LibRaw routes filters==9
-    to Markesteijn ahead of the quality dispatch, 3-pass above PPG and 1-pass at PPG or
-    below in the rawpy DemosaicAlgorithm quality ordering.
+    On a 6x6 X-Trans CFA LibRaw runs Linear and VNG as named, 1-pass Markesteijn for PPG and
+    3-pass Markesteijn for every algorithm above PPG in the rawpy DemosaicAlgorithm order.
     """
     if isinstance(raw, NonStandardFileWrapper):
         return rawpy.DemosaicAlgorithm.LINEAR, None
@@ -770,10 +772,12 @@ def resolve_demosaic(raw: Any, mode: str) -> tuple[Any, Optional[str]]:
         # A 2x2 CFA block is Bayer, 6x6 is X-Trans. Anything else (Stack: Linear DNG, Foveon,
         # sRAW) arrives de-mosaiced and only LINEAR is meaningful.
         if raw.raw_type == rawpy.RawType.Flat and raw.raw_pattern.shape[0] in (2, 6):
+            if DemosaicMode(mode) in (DemosaicMode.AUTO, DemosaicMode.NEGPY) and negpy_demosaic_supports(raw):
+                return NEGPY_ALGORITHM, "NegPy"
             chosen = _DEMOSAIC_ALGORITHMS.get(DemosaicMode(mode))
             if chosen is None or not chosen.isSupported:
                 chosen = rawpy.DemosaicAlgorithm.AHD
-            if raw.raw_pattern.shape[0] == 6:
+            if raw.raw_pattern.shape[0] == 6 and chosen.value >= rawpy.DemosaicAlgorithm.PPG.value:
                 label = "Markesteijn 3-pass" if chosen.value > rawpy.DemosaicAlgorithm.PPG.value else "Markesteijn 1-pass"
             else:
                 label = chosen.name
@@ -785,8 +789,8 @@ def resolve_demosaic(raw: Any, mode: str) -> tuple[Any, Optional[str]]:
 
 
 def get_best_demosaic_algorithm(raw: Any, mode: str = DemosaicMode.AUTO) -> Any:
-    """The user's `mode` where it is meaningful, else AHD for a mosaiced sensor and LINEAR
-    for anything that arrives de-mosaiced. A source with no CFA has nothing to interpolate,
+    """The user's `mode` where it is meaningful, else NegPy's demosaic for a mosaiced sensor (AHD
+    where it cannot run) and LINEAR for anything that arrives de-mosaiced. A source with no CFA has nothing to interpolate,
     so the mode is ignored there."""
     return resolve_demosaic(raw, mode)[0]
 
@@ -797,6 +801,27 @@ def is_xtrans(raw: Any) -> bool:
         return raw.raw_pattern.shape[0] == 6
     except (AttributeError, ValueError):
         return False
+
+
+def fast_postprocess(raw: Any, path: str, **kwargs: Any) -> np.ndarray:
+    """`raw.postprocess(**kwargs)` at a reduced size, for a decode that needs no fine detail: a
+    Bayer CFA bins 2x2 (`half_size`) and X-Trans bins 3x3 (`xtrans_third`), both with no demosaic.
+
+    half_size aliases the X-Trans CFA into a channel-ratio cast, and bounds metered on it carry that
+    cast into the export. Highlight reconstruction runs only in libraw, so there X-Trans decodes at full
+    size, with PPG: libraw's spelling of 1-pass Markesteijn.
+    The caller asks for a linear, sensor-native decode (`gamma=(1, 1)`, `ColorSpace.raw`) in 16 bits.
+    """
+    if isinstance(raw, NonStandardFileWrapper):
+        return raw.postprocess(**kwargs)
+    if not is_xtrans(raw):
+        return postprocess(raw, path, **kwargs, half_size=True)
+    if not kwargs.get("highlight_mode"):
+        wb = raw.camera_whitebalance if kwargs.get("use_camera_wb") else kwargs.get("user_wb")
+        binned = xtrans_third(raw, wb, kwargs.get("user_sat"))
+        if binned is not None:
+            return binned
+    return raw.postprocess(**{**kwargs, "demosaic_algorithm": rawpy.DemosaicAlgorithm.PPG})
 
 
 def camera_xyz_matrix(raw: Any) -> Optional[Sequence]:
