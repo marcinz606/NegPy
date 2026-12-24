@@ -19,6 +19,7 @@
 - Change: **Faster previews and editing** — faster RAW decoding, frame switches, trichrome loading, thumbnails and Roll Analysis. Slider drags, rotate, flip, before/after and soft proof changes show at once, with no black flash. @woodychow @alexmarchant
 - Change: **Folder rolls** — take their name from the outermost imported folder, subfolders with images become rolls too, and Refresh skips export subfolders. Names you typed stay. @kurtwindisch
 - Change: **Presets** — Save… and Apply work with no frame open, for the settings that carry to the next file. @kurtwindisch
+- Change: **Nikon scanners** — nkscan 0.21.1: all five 120 formats on the Brownie holders, the 135 format fixed on the FH-835, and no crash when the frame search finds no gap. @activexray
 - Change: **Scan batches** — each file is written while the next frame scans. @krixkrax615
 - Change: **Lento** — uses the dedicated white LED, and advances strips that the dock did not index. @rohanpandula
 - Change: **macOS shortcuts** — Redo is Shift+Cmd+Z and full screen is Ctrl+Cmd+F. @woodychow
