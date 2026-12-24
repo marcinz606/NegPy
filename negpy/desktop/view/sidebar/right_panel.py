@@ -14,7 +14,9 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.controller import AppController
+from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
+from negpy.desktop.view.sidebar.basic import BasicSidebar
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.desktop.view.sidebar.export import ExportSidebar
 from negpy.desktop.view.sidebar.favourites import FavouritesSidebar
@@ -23,11 +25,12 @@ from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.sidebar.metadata import MetadataSidebar
 from negpy.desktop.view.sidebar.quick_process import QuickProcessSidebar
 from negpy.desktop.view.styles.color_vision import palette_for
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, clipping_sweep, gradient_icon, icon_button, tool_toggle
+from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, clipping_sweep, gradient_icon, icon_button, tool_toggle, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import align_slider_columns
 from negpy.desktop.view.widgets.charts import (
+    CURVE_VIEWS,
     ChartWell,
     PhotometricCurveWidget,
     StepWedgeWidget,
@@ -48,6 +51,12 @@ _FILM_BASE_TIP = tr(
     "Film Base: click the clear film between frames to set the base these readouts measure from, for the open roll or this frame."
 )
 _SCAN_BASE_TIP = tr("Base Relative: line up each channel at its film base, so the channels compare at one height.")
+
+# The section that hosts each canvas tool that works only while its tab shows.
+_TOOL_SECTIONS = {
+    **dict.fromkeys(RETOUCH_TOOLS, "retouch_section"),
+    **dict.fromkeys((ToolMode.LOCAL_DRAW, ToolMode.LOCAL_OVAL, ToolMode.LOCAL_GRADIENT), "local_section"),
+}
 
 # ControlsPanel sections built into the Roll tab (_build_roll_page): reveal_section routes them to the Roll group.
 _ROLL_SECTION_ATTRS = frozenset(
@@ -71,6 +80,7 @@ _TAB_ICONS = {
     "quick": "mdi6.rocket-launch-outline",
     "export": "mdi6.export-variant",
     "scan": "mdi6.scanner",
+    "basic": "mdi6.tune-variant",
     "geometry": "mdi6.crop",
     "tone": "mdi6.brightness-6",
     "color": "mdi6.palette-outline",
@@ -84,6 +94,20 @@ _ICON_TABS = ("favourites", "history")
 
 # A tab saved as an index, in this tab order.
 _INDEXED_GROUPS = ("roll", "frame", "metadata", "gear", "export", "scan")
+_INDEXED_FRAME_TABS = ("geometry", "tone", "color", "finish", "favourites", "history")
+
+# On a shorter screen Analysis starts closed, so the first card's sliders fit under the tabs.
+_ANALYSIS_MIN_SCREEN = 1000
+
+
+def _scoped_rgb(scope_lut: Any, rgb: Any) -> Any:
+    """A hovered pixel's encoded R, G, B as the scopes binned it: through the proof under Proof Scopes."""
+    if not isinstance(scope_lut, np.ndarray):
+        return rgb
+    from negpy.infrastructure.display.icc_lut import apply_lut_f32
+
+    px = np.clip(np.asarray(rgb, dtype=np.float32)[:3], 0.0, 1.0).reshape(1, 1, 3)
+    return tuple(float(v) for v in apply_lut_f32(px, scope_lut)[0, 0])
 
 
 def saved_group_key(saved: object, keys: list[str]) -> str:
@@ -93,6 +117,17 @@ def saved_group_key(saved: object, keys: list[str]) -> str:
     if saved == "gear":
         saved = "metadata"
     return saved if isinstance(saved, str) and saved in keys else ("roll" if "roll" in keys else keys[0])
+
+
+def saved_frame_tab(saved: object, keys: list[str]) -> int:
+    """The Frame tab to open from the saved setting: a tab key, or an index."""
+    if isinstance(saved, int) and not isinstance(saved, bool):
+        saved = _INDEXED_FRAME_TABS[saved] if 0 <= saved < len(_INDEXED_FRAME_TABS) else ""
+    return keys.index(saved) if isinstance(saved, str) and saved in keys else 0
+
+
+def analysis_starts_open(screen) -> bool:
+    return screen is None or screen.availableGeometry().height() >= _ANALYSIS_MIN_SCREEN
 
 
 def default_analysis_split(screen) -> list[int]:
@@ -112,8 +147,12 @@ class RightPanel(QWidget):
         super().__init__()
         self.controller = controller
         self.library_tree = library_tree or LibraryTree(controller)
-        # Heal/scratch tool suspended by leaving the Retouch tab; restored on return.
-        self._suspended_retouch_tool = None
+        # Canvas tool suspended by leaving its tab; restored on return.
+        self._suspended_tool = None
+        self._defer_tool_sync = False
+        self._group_keys: list[str] = []
+        # (histogram_color, (workspace space, proof), fraction) of the last gamut read-out.
+        self._gamut_frac_cache: Optional[tuple] = None
 
         self._init_ui()
         self._connect_signals()
@@ -168,7 +207,6 @@ class RightPanel(QWidget):
         self.group_stack.setContentsMargins(0, 0, 0, 0)
 
         self._group_buttons: list[PanelTab] = []
-        self._group_keys: list[str] = []
         self._group_tooltips: list[str] = []
         self._active_group = 0
         self._scan_group_index = -1
@@ -243,6 +281,7 @@ class RightPanel(QWidget):
         self.zone_placement = ZonePlacementRows()
         self.stats_widget = NegativeStatsWidget()
         self._clip_fracs: tuple = (None, None)
+        self._scope_lut: Any = None
         self._hover_x: float | None = None
         self._scan_bounds: Any = None
         self._scan_full_scale: Any = None
@@ -285,9 +324,24 @@ class RightPanel(QWidget):
         # Restored before the handler connects: it reaches widgets built further down.
         saved_view = self.view_btn.findData(repo.get_global_setting("analysis_view", "curve"))
         self.view_btn.setCurrentIndex(max(0, saved_view))
+        self.controller.state.active_analysis_view = str(self.view_btn.currentData() or "curve")
         self.view_btn.currentChanged.connect(self._on_analysis_view)
         self.chart_stack.setCurrentIndex(self.view_btn.currentIndex())
         self._sync_scale_btn()
+
+        self.curve_view_btn = SegmentedChoice(
+            (("mdi6.filmstrip", tr("Negative")), ("mdi6.image-outline", tr("Print")), ("mdi6.compare", tr("Both"))),
+            tr("Curve view"),
+            data=CURVE_VIEWS,
+            icon_only=(0, 1, 2),
+        )
+        self.curve_view_btn.set_choice_tooltip(0, tr("Negative: the scan's tones on the curve, over the step wedge"))
+        self.curve_view_btn.set_choice_tooltip(1, tr("Print: the print's red, green and blue tones, over the zone strip"))
+        self.curve_view_btn.set_choice_tooltip(2, tr("Both: the curve with the scan's and the print's tones on one plot"))
+        self.curve_view_btn.setCurrentIndex(max(0, self.curve_view_btn.findData(repo.get_global_setting("analysis_curve_view", "both"))))
+        self.curve_view_btn.currentChanged.connect(self._on_curve_view)
+        self._wedge_available = False
+        self._zones_available = False
 
         self.parade_overlay_btn = tool_toggle("fa5s.layer-group", "", tr("Parade Overlay: R, G and B on one plot, white where they agree"))
         self.parade_overlay_btn.setChecked(bool(repo.get_global_setting("parade_overlay", False)))
@@ -304,6 +358,7 @@ class RightPanel(QWidget):
         chart_row.setContentsMargins(0, 0, 0, 0)
         chart_row.addWidget(self.view_btn)
         chart_row.addStretch(1)
+        chart_row.addWidget(self.curve_view_btn)
         chart_row.addWidget(self.scan_base_btn)
         chart_row.addWidget(self.parade_overlay_btn)
         chart_row.addWidget(self.scale_btn)
@@ -311,6 +366,7 @@ class RightPanel(QWidget):
         analysis_layout.addLayout(chart_row)
         self.chart_well = ChartWell(self.chart_stack, self.step_wedge, self.zone_strip)
         analysis_layout.addWidget(self.chart_well, 1)
+        self._sync_curve_view()
         analysis_layout.addWidget(self.zone_placement, 0)
         self.film_base_btn = tool_toggle("fa5s.crosshairs", "", _FILM_BASE_TIP)
         self.film_base_btn.setFixedWidth(ICON_BUTTON_WIDTH)
@@ -342,8 +398,15 @@ class RightPanel(QWidget):
 
         # Tab content widgets
         self.controls_panel = ControlsPanel(self.controller)
+        self.basic_sidebar = BasicSidebar(self.controller, self.controls_panel)
         self.favourites_sidebar = FavouritesSidebar(self.controller, self.controls_panel)
         self.history_panel = HistoryPanel(self.controller)
+
+        basic_page = QWidget()
+        basic_layout = QVBoxLayout(basic_page)
+        basic_layout.setContentsMargins(0, 0, 0, 0)
+        basic_layout.addWidget(make_section(repo, tr("Basic"), "basic", self.basic_sidebar, _TAB_ICONS["basic"], collapsible=False))
+        basic_layout.addStretch(1)
 
         favourites_page = QWidget()
         favourites_layout = QVBoxLayout(favourites_page)
@@ -353,9 +416,10 @@ class RightPanel(QWidget):
         favourites_layout.addWidget(self.controls_panel.presets_section)
         favourites_layout.addStretch(1)
 
-        # Tab descriptors: the workflow control-group pages, then Favorites and History.
+        # Tab descriptors: Basic, the workflow control-group pages, then Favorites and History.
         # (key, label, tooltip, content_widget, [section_attrs])
-        tab_specs = [(page["key"], page["label"], page["tooltip"], page["widget"], page["sections"]) for page in self.controls_panel.pages]
+        tab_specs = [("basic", tr("Basic"), tr("Basic: the controls most frames need"), basic_page, [])]
+        tab_specs += [(page["key"], page["label"], page["tooltip"], page["widget"], page["sections"]) for page in self.controls_panel.pages]
         self._frame_tab_headers = {page["key"]: page["header"] for page in self.controls_panel.pages if page["header"]}
         tab_specs += [
             ("favourites", tr("Favorites"), tr("Favorites"), favourites_page, ["presets_section"]),
@@ -381,7 +445,7 @@ class RightPanel(QWidget):
             btn = PanelTab(_TAB_ICONS[key], label, icon_only=key in _ICON_TABS, divider=key == _ICON_TABS[0])
             btn.setToolTip(tooltip)
             btn.clicked.connect(lambda _checked=False, idx=i: self._switch_tab(idx))
-            self.switcher.add_button(btn, tooltip)
+            self.switcher.add_button(btn, tooltip, 0 if key in _ICON_TABS else PanelTab.min_width([label], stacked=False))
 
             # One label column across the tab's cards, so every slider track starts at the same x.
             align_slider_columns(content)
@@ -398,8 +462,7 @@ class RightPanel(QWidget):
         page_layout.addWidget(self.switcher)
         page_layout.addWidget(self.stack, 1)
 
-        saved_tab = repo.get_global_setting("right_panel_tab", 0)
-        self._switch_tab(saved_tab if isinstance(saved_tab, int) and 0 <= saved_tab < len(self._tab_buttons) else 0)
+        self._switch_tab(saved_frame_tab(repo.get_global_setting("right_panel_tab"), self._tab_keys))
 
         return page
 
@@ -431,6 +494,7 @@ class RightPanel(QWidget):
         page_layout.addWidget(self.roll_tab_header)
 
         page_layout.addWidget(cp.roll_override_summary)
+        page_layout.addWidget(cp.roll_flat_scan_hint)
         for section in (
             cp.film_section,
             cp.baseline_section,
@@ -535,6 +599,9 @@ class RightPanel(QWidget):
 
     def _on_scan_source_changed(self, _index: int) -> None:
         self.controller.session.repo.save_global_setting("scan_source", self.scan_source_btn.currentData())
+        if not self.controller.state.current_file_hash:
+            # With no frame open, the Setup card and the cards it decides describe the next scan.
+            self.controller.config_updated.emit()
         self._sync_scan_cards()
         if self._active_group == self._scan_group_index:
             self._active_scan_sidebar().on_activated()
@@ -590,10 +657,17 @@ class RightPanel(QWidget):
         self._refresh_zone_strip_hint()
         self._sync_parade_overlay()
         self.scan_base_btn.setToolTip(tooltip_with_shortcut(_SCAN_BASE_TIP, "toggle_scan_parade_base"))
+        self.curve_view_btn.setToolTip(wrap_tooltip(tooltip_with_shortcut(self.curve_view_btn.plain_tooltip, "cycle_curve_view")))
+        self.basic_sidebar.sync_ui()
         self.metadata_sidebar.apply_shortcut_tooltips()
         self.export_sidebar.apply_shortcut_tooltips()
         self.gear_panel.apply_shortcut_tooltips()
         self.scanlight_sidebar.lv_window.apply_shortcut_tooltips()
+
+    def _sync_flat_overlay_btns(self, flat: bool) -> None:
+        """The flat view draws neither overlay, so their toggles wait for the print."""
+        self.clipping_btn.setEnabled(not flat)
+        self.zone_highlight_btn.setEnabled(not flat)
 
     def _sync_clipping_btn(self, on: bool) -> None:
         self.clipping_btn.blockSignals(True)
@@ -604,6 +678,13 @@ class RightPanel(QWidget):
         self.zone_highlight_btn.blockSignals(True)
         self.zone_highlight_btn.setChecked(on)
         self.zone_highlight_btn.blockSignals(False)
+
+    def _on_pixel_rgb(self, rgb255: Any) -> None:
+        if rgb255 is None:
+            self.curve_widget.set_marker(None)
+            return
+        scoped = _scoped_rgb(self._scope_lut, [v / 255.0 for v in rgb255])
+        self.curve_widget.set_marker(tuple(int(round(v * 255)) for v in scoped))
 
     def _on_pixel_readout(self, readout) -> None:
         """Marks the hovered pixel on the waveform and parade (its column and tones) and the vectorscope (its a*b*).
@@ -617,6 +698,7 @@ class RightPanel(QWidget):
         from negpy.features.exposure.analysis import scope_point
 
         nx, _ny, rgb = readout
+        rgb = _scoped_rgb(self._scope_lut, rgb)
         luma, a, b = scope_point(rgb)
         x = min(max(nx, 0.0), 1.0)
         self._hover_x = x
@@ -627,9 +709,49 @@ class RightPanel(QWidget):
 
     def _on_analysis_view(self, index: int) -> None:
         self.chart_stack.setCurrentIndex(index)
+        view_key = str(self.view_btn.currentData() or "curve")
+        self.controller.state.active_analysis_view = view_key
         self.controller.session.repo.save_global_setting("analysis_view", self.view_btn.currentData())
         self._sync_parade_tools()
         self._sync_scale_btn()
+        self._sync_curve_view()
+        self.controller.refresh_analysis_scopes()
+
+    def _on_curve_view(self, _index: int) -> None:
+        self.controller.session.repo.save_global_setting("analysis_curve_view", self.curve_view_btn.currentData())
+        self._sync_curve_view()
+
+    def _sync_curve_view(self) -> None:
+        """On the Curve chart the view picks the strip that shares its x axis: the wedge for the
+        negative, the zone strip for the print. The other charts keep both strips."""
+        on_curve = self.view_btn.currentData() == "curve"
+        view = self.curve_view_btn.currentData() if on_curve else "both"
+        self.curve_view_btn.setVisible(on_curve)
+        self.curve_widget.set_view(view)
+        x_axis = (PhotometricCurveWidget._X_MIN, PhotometricCurveWidget._X_MAX)
+        self.step_wedge.set_axis(x_axis if on_curve else None)
+        # The Print chart spans the full width; Both insets its print histogram to the plot.
+        self.zone_strip.set_axis(x_axis if on_curve and view == "both" else None)
+        self.step_wedge.setVisible(self._wedge_available and view != "print")
+        zones = self._zones_available and view != "negative"
+        self.zone_strip.setVisible(zones)
+        if not zones and view == "negative" and self.controller.state.zone_arm_target is not None:
+            # A zone picked on the strip waits for a canvas click; with the strip gone it cannot be seen.
+            self.controller.disarm_zone_target()
+
+    def _set_strips_available(self, wedge: bool | None = None, zones: bool | None = None) -> None:
+        if wedge is not None:
+            self._wedge_available = wedge
+        if zones is not None:
+            self._zones_available = zones
+        self._sync_curve_view()
+
+    def cycle_curve_view(self) -> None:
+        """Next of Negative, Print and Both; from another chart, show the Curve chart first."""
+        if self.view_btn.currentData() != "curve":
+            self.set_analysis_view("curve")
+            return
+        self.curve_view_btn.setCurrentIndex((self.curve_view_btn.currentIndex() + 1) % self.curve_view_btn.count())
 
     def cycle_analysis_view(self) -> None:
         self.view_btn.setCurrentIndex((self.view_btn.currentIndex() + 1) % self.view_btn.count())
@@ -729,6 +851,7 @@ class RightPanel(QWidget):
     def _sync_chart_colors(self) -> None:
         palette = palette_for(self.controller.state.color_vision)
         self.curve_widget.set_zone_colors(*palette.dodge_burn)
+        self.curve_widget.set_clip_colors(*palette.pair)
         self.waveform_widget.set_clip_colors(*palette.pair)
         self.parade_widget.set_clip_colors(*palette.pair)
         self.zone_strip.set_clip_colors(*palette.pair)
@@ -755,7 +878,7 @@ class RightPanel(QWidget):
 
     def _connect_signals(self) -> None:
         self.controller.image_updated.connect(self._update_analysis)
-        self.controller.pixel_readout_rgb.connect(self.curve_widget.set_marker)
+        self.controller.pixel_readout_rgb.connect(self._on_pixel_rgb)
         self.controller.pixel_readout.connect(self._on_pixel_readout)
         self.controller.densitometer_readout.connect(self._on_densitometer)
         self.controller.zone_pins_changed.connect(self._refresh_zone_placement)
@@ -763,6 +886,7 @@ class RightPanel(QWidget):
         self.controller.zone_arm_changed.connect(lambda zone: self.zone_strip.set_armed(None if zone is None else int(zone)))
         self.zone_strip.zone_double_clicked.connect(self.controller.toggle_zones_overlay)
         self.zone_strip.zone_hovered.connect(self.controller.set_zone_highlight)
+        self.controller.flat_peek_changed.connect(self._sync_flat_overlay_btns)
         self.controller.clipping_overlay_changed.connect(self._sync_clipping_btn)
         self.controller.zone_hover_highlight_changed.connect(self._sync_zone_highlight_btn)
         self.zone_placement.target_changed.connect(self.controller.set_zone_pin_target)
@@ -785,6 +909,7 @@ class RightPanel(QWidget):
         self.clear_film_base_btn.clicked.connect(self.controller.clear_film_base)
         self.controller.config_updated.connect(self._sync_film_base)
         self.controller.tool_sync_requested.connect(self._sync_film_base)
+        self.controller.tool_sync_requested.connect(self._on_tool_synced)
         self._sync_film_base()
 
     def _sync_film_base(self) -> None:
@@ -814,30 +939,13 @@ class RightPanel(QWidget):
 
     def _switch_tab(self, index: int) -> None:
         self._active_index = index
-        self.controller.session.repo.save_global_setting("right_panel_tab", index)
+        self.controller.session.repo.save_global_setting("right_panel_tab", self._tab_keys[index])
         self.stack.setCurrentIndex(index)
         for i, btn in enumerate(self._tab_buttons):
             btn.setChecked(i == index)
         self.switcher.set_pinned(index)
         self._sync_local_masks()
-
-        # The heal and scratch tools live on the tab hosting the Retouch section. Navigating to
-        # another tab suspends the active one, so clicks on the canvas do not keep placing heals
-        # with their controls out of sight. Returning to the tab restores the suspended tool and
-        # its overlay, unless nothing was active when the user left or another tool has been
-        # picked up meanwhile.
-        from negpy.desktop.session import ToolMode
-
-        state = self.controller.session.state
-        retouch_tab = self._section_tab_index.get("retouch_section")
-        if index != retouch_tab:
-            if state.active_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.CLONE):
-                self._suspended_retouch_tool = state.active_tool
-                self.controller.cancel_active_tool()
-        else:
-            if self._suspended_retouch_tool is not None and state.active_tool == ToolMode.NONE:
-                self.controller.set_active_tool(self._suspended_retouch_tool)
-            self._suspended_retouch_tool = None
+        self._sync_suspended_tool()
 
     def _switch_group(self, index: int) -> None:
         self._active_group = index
@@ -847,15 +955,49 @@ class RightPanel(QWidget):
         self.analysis_section.setVisible(analysis_shown)
         if analysis_shown:
             saved = self.controller.session.repo.get_global_setting(self._analysis_expanded_setting())
-            self.analysis_section.set_expanded(THEME.sidebar_expanded_defaults["analysis"] if saved is None else bool(saved))
+            self.analysis_section.set_expanded(analysis_starts_open(QApplication.primaryScreen()) if saved is None else bool(saved))
         for i, btn in enumerate(self._group_buttons):
             btn.setChecked(i == index)
         self.group_switcher.set_pinned(index)
         self._sync_local_masks()
+        self._sync_suspended_tool()
         self.analysis_overlay_changed.emit()
 
         if index == self._scan_group_index:
             self._active_scan_sidebar().on_activated()
+
+    def _tool_tab_shows(self, tool: ToolMode) -> bool:
+        return self._group_keys[self._active_group] == "frame" and self._active_index == self._section_tab_index.get(_TOOL_SECTIONS[tool])
+
+    def _on_light_table(self) -> bool:
+        win = self.window() if isinstance(self, QWidget) else None
+        return isinstance(win, QWidget) and getattr(win, "light_table_active", lambda: False)() is True
+
+    def _on_tool_synced(self) -> None:
+        tool = self.controller.session.state.active_tool
+        if tool != ToolMode.NONE:
+            self._suspended_tool = None
+        if tool in RETOUCH_TOOLS and self._group_keys:
+            if not self._tool_tab_shows(tool) and not self._on_light_table():
+                self.reveal_section("retouch_section")
+
+    def _sync_suspended_tool(self) -> None:
+        """Suspend an active retouch or Dodge & Burn tool while its tab is hidden and restore it on return."""
+        if not self._group_keys or self._defer_tool_sync:
+            return
+        state = self.controller.session.state
+        suspended = self._suspended_tool
+        if state.active_tool in _TOOL_SECTIONS and not self._tool_tab_shows(state.active_tool):
+            self._suspended_tool = state.active_tool
+            self.controller.cancel_active_tool()
+        elif suspended is not None and self._tool_tab_shows(suspended):
+            if (
+                state.active_tool == ToolMode.NONE
+                and not self._on_light_table()
+                and not isinstance(self.controller.active_diptych(), tuple)
+            ):
+                self.controller.set_active_tool(suspended)
+            self._suspended_tool = None
 
     def _sync_local_masks(self) -> None:
         """Mask outlines show only while the Dodge & Burn tab shows."""
@@ -875,7 +1017,11 @@ class RightPanel(QWidget):
             return
         idx = self._section_tab_index.get(section_attr)
         if idx is not None:
-            self._switch_group(self._group_keys.index("frame"))
+            self._defer_tool_sync = True
+            try:
+                self._switch_group(self._group_keys.index("frame"))
+            finally:
+                self._defer_tool_sync = False
             self._switch_tab(idx)
 
     def show_tab_by_key(self, key: str) -> None:
@@ -883,7 +1029,11 @@ class RightPanel(QWidget):
             self._switch_group(self._group_keys.index(key))
             return
         if key in self._tab_keys:
-            self._switch_group(self._group_keys.index("frame"))
+            self._defer_tool_sync = True
+            try:
+                self._switch_group(self._group_keys.index("frame"))
+            finally:
+                self._defer_tool_sync = False
             self._switch_tab(self._tab_keys.index(key))
 
     def show_gear_section_by_key(self, key: str) -> None:
@@ -913,8 +1063,13 @@ class RightPanel(QWidget):
         return [name for _switch, _i, name in self._pages_holding(widget)]
 
     def reveal_widget(self, widget: QWidget) -> None:
-        for switch, i, _name in self._pages_holding(widget):
-            switch(i)
+        pages = self._pages_holding(widget)
+        for step, (switch, i, _name) in enumerate(pages):
+            self._defer_tool_sync = step + 1 < len(pages) and pages[step + 1][0] == self._switch_tab
+            try:
+                switch(i)
+            finally:
+                self._defer_tool_sync = False
         parent = widget
         while parent is not None:
             if isinstance(parent, CollapsibleSection):
@@ -993,6 +1148,7 @@ class RightPanel(QWidget):
         from negpy.features.exposure.analysis import (
             output_clip_fractions,
             output_histogram,
+            paper_limits,
             zone_occupancy,
             zone_warnings,
         )
@@ -1010,6 +1166,18 @@ class RightPanel(QWidget):
         self._push_scan_domain(negative)
         self._sync_parade_tools()
         self._sync_parade_overlay()
+        # Proof Scopes: the print-side bins came through this proof, so they clip at its paper.
+        # Bins from the analysis buffer or an ndarray frame are the render's; with no bins at all
+        # the chart keeps the last ones, and the proof they came through with them.
+        if peeking:
+            self._scope_lut = None
+        elif metrics.get("histogram_raw") is not None:
+            self._scope_lut = metrics.get("scope_lut")
+        elif metrics.get("analysis_buffer") is not None or isinstance(metrics.get("base_positive"), np.ndarray):
+            self._scope_lut = None
+        limits = paper_limits(self._scope_lut)
+        self.waveform_widget.set_clip_limits(limits)
+        self.parade_widget.set_clip_limits(None if negative else limits)
         if negative:
             self.parade_widget.set_data(metrics.get("density_parade"))
         else:
@@ -1026,7 +1194,7 @@ class RightPanel(QWidget):
             self.curve_widget.set_channel_density(True)
             self._clip_fracs = (None, None)
             self.controls_panel.process_sidebar.set_clipping(None, None)
-            self.zone_strip.setVisible(False)
+            self._set_strips_available(zones=False)
             return
         self.curve_widget.set_show_print(True)
         self.curve_widget.set_channel_density(False)
@@ -1043,16 +1211,17 @@ class RightPanel(QWidget):
             return
         bins = output_histogram(source)
 
-        self.curve_widget.set_output_histogram(bins)
-        self._clip_fracs = output_clip_fractions(bins) if bins is not None else (None, None)
-        self.controls_panel.process_sidebar.set_clipping(*self._clip_fracs)  # the Metering card's line, one computation
+        self.curve_widget.set_output_histogram(bins, limits)
+        self._clip_fracs = output_clip_fractions(bins, limits) if bins is not None else (None, None)
+        # The Metering card's line, one computation.
+        self.controls_panel.process_sidebar.set_clipping(*self._clip_fracs, proofed=limits is not None)
 
         # A flat log master has no print zones, so hide them rather than mislead.
         if bins is None or self.controller.state.flat_peek:
-            self.zone_strip.setVisible(False)
+            self._set_strips_available(zones=False)
         else:
             occ = zone_occupancy(bins[3])
-            self.zone_strip.setVisible(True)
+            self._set_strips_available(zones=True)
             self.zone_strip.update_data(occ, zone_warnings(occ))
 
     def _refresh_zone_placement(self) -> None:
@@ -1093,11 +1262,13 @@ class RightPanel(QWidget):
             gain, lift = flat_curve_params()
             self.curve_widget.update_curve(flat_cfg, slope=gain, pivot=lift, flat=True)
             # A flat master has no print curve, so there is no wedge to print through it.
-            self.step_wedge.setVisible(False)
+            self._set_strips_available(wedge=False)
+            self.curve_widget.set_usable_span(None, 0)
         elif self.controller.state.negative_peek:
             # No curve ran, so there is nothing to plot or to print the wedge through;
             # the chart itself already suppressed the curve in _update_histograms.
-            self.step_wedge.setVisible(False)
+            self._set_strips_available(wedge=False)
+            self.curve_widget.set_usable_span(None, 0)
         else:
             # Mirror PhotometricProcessor, so the plotted curve matches the render under the Auto
             # Grade, Auto Density and Cast Removal toggles.
@@ -1146,6 +1317,7 @@ class RightPanel(QWidget):
                 gamut=self._gamut_fraction(metrics),
                 density_above_base=metrics.get("density_above_base"),
                 base_source=str(metrics.get("base_source") or ""),
+                clip_proofed=self._scope_lut is not None,
             )
         )
 
@@ -1153,22 +1325,39 @@ class RightPanel(QWidget):
         """Share of the frame the proofed output profile cannot print, or None when
         nothing is being proofed to. The engine measures the frame's colors and knows
         nothing about profiles; the gamut mask is built here, where the ICC lives."""
+        hist_color = metrics.get("histogram_color")
+        if hist_color is None:
+            return None
         from negpy.features.exposure.analysis import gamut_fraction
         from negpy.infrastructure.display.color_mgmt import get_gamut_lut
 
         _display_cs, _monitor, proof = self.controller.display_transform_params()
-        lut = get_gamut_lut(self.controller.state.workspace_color_space, proof)
-        return gamut_fraction(metrics.get("histogram_color"), lut)
+        if proof is None:
+            return None
+        ws_cs = self.controller.state.workspace_color_space
+        cached = self._gamut_frac_cache
+        if cached is not None and cached[0] is hist_color and cached[1] == (ws_cs, proof):
+            return cached[2]
+        lut = get_gamut_lut(ws_cs, proof)
+        frac = gamut_fraction(hist_color, lut)
+        self._gamut_frac_cache = (hist_color, (ws_cs, proof), frac)
+        return frac
 
     def _update_step_wedge(self, config: Any, process_mode: Any, slope: float, pivot: float, metrics: Dict[str, Any]) -> None:
         """21 known log exposures through the same curve the chart just plotted, then the
         render's own alternative process and toning, so the wedge is the print as made."""
-        from negpy.features.exposure.analysis import wedge_step_density, wedge_vals
+        from negpy.features.exposure.analysis import wedge_luma, wedge_rgb, wedge_step_density, wedge_usable_span, wedge_vals
+        from negpy.infrastructure.display.icc_lut import apply_lut_f32
         from negpy.features.exposure.logic import print_curve, print_curve_output
         from negpy.services.rendering.engine import print_wedge
 
         curve = print_curve_output(print_curve(config, slope, pivot, process_mode), wedge_vals())
         enc = print_wedge(self.controller.session.state.config, curve)
         display_cs, monitor_bytes, proof = self.controller.display_transform_params()
-        self.step_wedge.setVisible(True)
-        self.step_wedge.update_data(enc, wedge_step_density(metrics.get("norm_density_range")), display_cs, monitor_bytes, proof)
+        # Under Proof Scopes the marks read the proofed patches, as the clipping does.
+        lut = self._scope_lut
+        proofed = enc if not isinstance(lut, np.ndarray) else apply_lut_f32(wedge_rgb(enc)[None], lut)[0]
+        span = wedge_usable_span(wedge_luma(proofed))
+        self.step_wedge.update_data(enc, wedge_step_density(metrics.get("norm_density_range")), display_cs, monitor_bytes, proof, span=span)
+        self.curve_widget.set_usable_span(span, len(enc))
+        self._set_strips_available(wedge=True)

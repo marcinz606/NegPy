@@ -211,8 +211,9 @@ def build_index(window) -> list[Entry]:
         target = (page.chooser, page.index)
         entries.append(make_entry("slider", name, _where(panel, page.slider), page.slider, target, page.value, page.name))
     paged = {page.slider for page in pages}
+    mirrors = (panel.basic_sidebar, panel.favourites_sidebar)
     for slider in panel.findChildren(CompactSlider):
-        if slider in paged or panel.favourites_sidebar.isAncestorOf(slider) or hidden_by_gating(slider):
+        if slider in paged or any(m.isAncestorOf(slider) for m in mirrors) or hidden_by_gating(slider):
             continue
         entries.append(make_entry("slider", slider.label.text(), _where(panel, slider), slider))
     nudges = {group.inc_action for group in SLIDER_GROUPS} | {group.dec_action for group in SLIDER_GROUPS}
@@ -292,7 +293,7 @@ class FindField(QWidget):
         self.box.setPlaceholderText(label_with_shortcut(tr("Find a control, card or action…"), "command_palette"))
 
     def eventFilter(self, obj, event) -> bool:
-        if obj is self.box and event.type() == QEvent.Type.MouseButtonPress:
+        if event.type() == QEvent.Type.MouseButtonPress and obj is self.box:
             self._open()
             return True
         return super().eventFilter(obj, event)
@@ -401,7 +402,7 @@ class CommandPalette(QDialog):
         return row, where
 
     def eventFilter(self, obj, event) -> bool:
-        if obj is self.query and event.type() == QEvent.Type.KeyPress:
+        if event.type() == QEvent.Type.KeyPress and obj is self.query:
             key = event.key()
             count = self.results.count()
             if key in (Qt.Key.Key_Down, Qt.Key.Key_Up) and count:

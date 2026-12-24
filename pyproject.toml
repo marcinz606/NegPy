@@ -25,7 +25,12 @@ dependencies = [
     "pyqt6==6.11.0",
     "pyqt6-charts==6.11.0",
     "piexif==1.1.3",
+    # Offline time zone of a capture place. The boundary data inside is ODbL (see NOTICE.md).
+    "tzfpy==2.1.2",
+    # zoneinfo needs it on Windows and in frozen builds without a system time zone database.
+    "tzdata==2026.6",
     "qtawesome==1.4.2",
+    "rendercanvas==3.0.1",
     "wgpu==0.31.1",
     "pyserial>=3.5",
     "negpy-core",
@@ -44,8 +49,9 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-nkscan = ["nkscan>=0.21"]
-plustek = ["pyopticfilm>=1.3.11"]
+nkscan = ["nkscan>=0.21.1"]
+dimage5400 = ["dimage5400==0.1.0"]
+plustek = ["pyopticfilm>=1.4"]
 sane = ["python-sane>=2.9"]
 camera = ["gphoto2>=2.5 ; sys_platform != 'win32'"]
 
@@ -63,7 +69,7 @@ sane = [
     "python-sane>=2.9",
 ]
 plustek = [
-    "pyopticfilm>=1.3.11",
+    "pyopticfilm>=1.4",
 ]
 camera = [
     # Tethered camera scanning. libgphoto2 has no Windows build, so the wheels — and the
@@ -75,7 +81,11 @@ pieusb = [
 ]
 nkscan = [
     # Nikon Coolscan over SCSI/USB. A Rust extension, shipped as wheels.
-    "nkscan>=0.21",
+    "nkscan>=0.21.1",
+]
+dimage5400 = [
+    # Minolta DiMAGE Scan Elite 5400 and 5400 II over USB. Pure Python on pyusb.
+    "dimage5400==0.1.0",
 ]
 
 [project.urls]

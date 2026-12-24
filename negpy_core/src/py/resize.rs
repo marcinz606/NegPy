@@ -84,6 +84,41 @@ fn resize_linear<'py>(
     Ok(out)
 }
 
+/// `img *= resize_linear(gain, img's size)` in place, for contiguous float32 HxWxC arrays of
+/// the same channel count.
+#[pyfunction]
+fn multiply_resized(
+    py: Python<'_>,
+    mut img: numpy::PyReadwriteArrayDyn<'_, f32>,
+    gain: PyReadonlyArrayDyn<'_, f32>,
+) -> PyResult<()> {
+    let dims = |shape: &[usize]| match shape {
+        [h, w] => Ok((*h, *w, 1)),
+        [h, w, c] => Ok((*h, *w, *c)),
+        _ => Err(PyValueError::new_err(
+            "multiply_resized needs 2-D or 3-D arrays",
+        )),
+    };
+    let (h, w, cn) = dims(img.shape())?;
+    let (gh, gw, gc) = dims(gain.shape())?;
+    if gc != cn {
+        return Err(PyValueError::new_err(
+            "multiply_resized needs equal channel counts",
+        ));
+    }
+    let g = gain
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("multiply_resized needs contiguous arrays"))?;
+    let data = img
+        .as_slice_mut()
+        .map_err(|_| PyValueError::new_err("multiply_resized needs contiguous arrays"))?;
+    let n = data.len();
+    super::detach(py, n, || {
+        resize::multiply_resized(data, (h, w, cn), g, (gh, gw))
+    })
+    .ok_or_else(|| PyValueError::new_err("multiply_resized needs non-empty arrays"))
+}
+
 /// `cv2.resize(src, dsize, interpolation=cv2.INTER_NEAREST)` of a contiguous uint8 image.
 #[pyfunction]
 fn resize_nearest<'py>(
@@ -336,6 +371,126 @@ fn area_rows_into(
     Ok(())
 }
 
+type Plane<'py> = Bound<'py, numpy::PyArray3<f32>>;
+
+/// The preview and the min-pooled detection plane of an HxWx3 image, from its rows in order.
+/// `size` and `dsize` are the (width, height) of the image and of the planes: `resize_area` of
+/// the image in float32, and of that eroded by a `k` x `k` ellipse, whose rows take
+/// `area_rows_into`'s weights with `blocks`.
+#[pyclass]
+struct PreviewPlanes {
+    plan: crate::preview_planes::Plan,
+    area: Py<numpy::PyArray3<f32>>,
+    low: Py<numpy::PyArray3<f32>>,
+    width: usize,
+    height: usize,
+    /// Output rows done, and the image rows the next ones still read.
+    done: usize,
+    first: usize,
+    tail: Vec<f32>,
+}
+
+#[pymethods]
+impl PreviewPlanes {
+    /// Fails where an axis grows.
+    #[new]
+    fn new(
+        py: Python<'_>,
+        size: (usize, usize),
+        dsize: (usize, usize),
+        k: usize,
+        blocks: bool,
+    ) -> PyResult<Self> {
+        if k.is_multiple_of(2) {
+            return Err(PyValueError::new_err("needs an odd k"));
+        }
+        let ((w, h), (dw, dh)) = (size, dsize);
+        let plan = crate::preview_planes::Plan::new((h, w), (dh, dw), k, blocks)
+            .ok_or_else(|| PyValueError::new_err("the planes are larger than the image"))?;
+        let [area, low] =
+            [(); 2].map(|_| numpy::PyArray3::<f32>::zeros(py, [dh, dw, 3], false).unbind());
+        Ok(Self {
+            plan,
+            area,
+            low,
+            width: w,
+            height: h,
+            done: 0,
+            first: 0,
+            tail: Vec::new(),
+        })
+    }
+
+    /// Takes the next rows of the image: uint16, over 65535, or float32 without NaN. uint16 rows
+    /// must be the whole image.
+    fn add(&mut self, py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<()> {
+        let not_contiguous = |_| PyValueError::new_err("needs contiguous rows");
+        let (len, out_len) = (self.width * 3, self.plan.out.1 * 3);
+        let start = self.first + self.tail.len() / len;
+        let whole = rows.extract::<numpy::PyReadonlyArray3<u16>>();
+        let blocks = rows.extract::<numpy::PyReadonlyArray3<f32>>();
+        let (mut area, mut low) = (
+            self.area.bind(py).try_readwrite()?,
+            self.low.bind(py).try_readwrite()?,
+        );
+        let (area, low) = (area.as_slice_mut()?, low.as_slice_mut()?);
+        if let Ok(rows) = whole {
+            if rows.shape() != [self.height, self.width, 3] || start > 0 {
+                return Err(PyValueError::new_err("uint16 rows must be the whole image"));
+            }
+            let src = rows.as_slice().map_err(not_contiguous)?;
+            super::detach(py, src.len(), || {
+                self.plan.rows([src, &[]], 0, 0, area, low)
+            });
+            (self.done, self.first) = (self.plan.out.0, self.height);
+            return Ok(());
+        }
+        let rows = blocks?;
+        let n = rows.shape()[0];
+        if rows.shape() != [n, self.width, 3] || start + n > self.height {
+            return Err(PyValueError::new_err("rows do not fit the image"));
+        }
+        let src = rows.as_slice().map_err(not_contiguous)?;
+        // Output rows that read nothing past these.
+        let end = start + n;
+        let done = self.done;
+        let ready = (done..self.plan.out.0)
+            .take_while(|&dy| self.plan.reads(dy).end <= end)
+            .count();
+        let span = done * out_len..(done + ready) * out_len;
+        let (area, low) = (&mut area[span.clone()], &mut low[span]);
+        let (plan, first) = (&self.plan, self.first);
+        let tail = &self.tail[..];
+        super::detach(py, src.len(), || {
+            plan.rows([tail, src], first, done, area, low)
+        });
+        self.done += ready;
+        let keep = if self.done < self.plan.out.0 {
+            self.plan.reads(self.done).start.clamp(first, end)
+        } else {
+            end
+        };
+        // Blocks shorter than what an output row reads leave the tail part of the last one.
+        if keep < start {
+            self.tail.drain(..(keep - first) * len);
+            self.tail.extend_from_slice(src);
+        } else {
+            self.tail.clear();
+            self.tail.extend_from_slice(&src[(keep - start) * len..]);
+        }
+        self.first = keep;
+        Ok(())
+    }
+
+    /// The two planes, once the whole image has been added.
+    fn finish<'py>(&self, py: Python<'py>) -> PyResult<[Plane<'py>; 2]> {
+        if self.done < self.plan.out.0 {
+            return Err(PyValueError::new_err("rows missing"));
+        }
+        Ok([self.area.bind(py).clone(), self.low.bind(py).clone()])
+    }
+}
+
 fn box_into<T: numpy::Element + Copy + Into<u32>>(
     py: Python<'_>,
     src: &PyReadonlyArrayDyn<'_, T>,
@@ -413,11 +568,13 @@ fn box_into_u8(
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(box_into_u8, m)?)?;
     m.add_function(wrap_pyfunction!(area_rows_into, m)?)?;
+    m.add_class::<PreviewPlanes>()?;
     m.add_function(wrap_pyfunction!(resize_rows_linear, m)?)?;
     m.add_function(wrap_pyfunction!(resize_u8, m)?)?;
     m.add_function(wrap_pyfunction!(resize_kernel, m)?)?;
     m.add_function(wrap_pyfunction!(expand_plane, m)?)?;
     m.add_function(wrap_pyfunction!(resize_nearest, m)?)?;
+    m.add_function(wrap_pyfunction!(multiply_resized, m)?)?;
     m.add_function(wrap_pyfunction!(resize_area, m)?)?;
     m.add_function(wrap_pyfunction!(resize_linear, m)?)
 }

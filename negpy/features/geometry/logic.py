@@ -2,7 +2,7 @@ from negpy.kernel.system.i18n import tr
 import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import negpy_core
 import numpy as np
@@ -14,6 +14,7 @@ from negpy.features.geometry.models import (
     AspectRatio,
     AutocropMode,
     GeometryConfig,
+    squares_on_arm,
 )
 from negpy.kernel.image.logic import apply_geometry_orientation, get_luminance
 from negpy.kernel.image.validation import ensure_image
@@ -1162,6 +1163,20 @@ def mirror_normalized_rect(
     return (x1, 1.0 - y2, x2, 1.0 - y1)
 
 
+def turn_pixel_rect(rect: Tuple[int, int, int, int], w: int, h: int, turns: int) -> Tuple[int, int, int, int]:
+    """An (x, y, width, height) rect in a w×h image, after `turns` quarter turns as `np.rot90` makes them."""
+    x, y, rw, rh = rect
+    for _ in range(turns % 4):
+        x, y, rw, rh, w, h = y, w - (x + rw), rh, rw, h, w
+    return x, y, rw, rh
+
+
+def flip_pixel_rect(rect: Tuple[int, int, int, int], w: int, h: int, horizontal: bool) -> Tuple[int, int, int, int]:
+    """An (x, y, width, height) rect in a w×h image, after a mirror."""
+    x, y, rw, rh = rect
+    return (w - (x + rw), y, rw, rh) if horizontal else (x, h - (y + rh), rw, rh)
+
+
 def rotate_normalized_rect(
     rect: Tuple[float, float, float, float],
     quarter_turns_ccw: int,
@@ -1200,6 +1215,9 @@ def rotate_geometry_and_analysis(
     WorkspaceConfig import here would be the only one under features/, and the
     reverse import already runs domain.models -> geometry.models.
     """
+    keep_auto_key = (
+        geo.crop_from_auto and geo.crop_rect is not None and geo.crop_detect_key == autocrop_detection_key(geo) and not squares_on_arm(geo)
+    )
     pipeline_direction = -direction if geo.flip_horizontal != geo.flip_vertical else direction
     new_geo = replace(geo, rotation=(geo.rotation + pipeline_direction) % 4)
     if geo.converge_v != 0.0 or geo.converge_h != 0.0:
@@ -1209,6 +1227,8 @@ def rotate_geometry_and_analysis(
         new_geo = replace(new_geo, converge_v=converge_v, converge_h=converge_h)
     if geo.crop_rect is not None:
         new_geo = replace(new_geo, crop_rect=rotate_normalized_rect(geo.crop_rect, direction))
+    if keep_auto_key:
+        new_geo = replace(new_geo, crop_detect_key=autocrop_detection_key(new_geo))
     new_rect = rotate_normalized_rect(analysis_rect, direction) if analysis_rect is not None else None
     return new_geo, new_rect
 
@@ -1223,6 +1243,9 @@ def toggle_flip(geo: GeometryConfig, horizontal: bool) -> GeometryConfig:
     rect lives in transformed space and mirrors along with the content
     it frames.
     """
+    keep_auto_key = (
+        geo.crop_from_auto and geo.crop_rect is not None and geo.crop_detect_key == autocrop_detection_key(geo) and not squares_on_arm(geo)
+    )
     if horizontal:
         new_geo = replace(geo, flip_horizontal=not geo.flip_horizontal, converge_h=0.0 - geo.converge_h)
     else:
@@ -1231,7 +1254,24 @@ def toggle_flip(geo: GeometryConfig, horizontal: bool) -> GeometryConfig:
         new_geo = replace(new_geo, fine_rotation=-geo.fine_rotation)
     if geo.crop_rect is not None:
         new_geo = replace(new_geo, crop_rect=mirror_normalized_rect(geo.crop_rect, horizontal))
+    if keep_auto_key:
+        new_geo = replace(new_geo, crop_detect_key=autocrop_detection_key(new_geo))
     return new_geo
+
+
+def move_meter_rect_and_key(
+    meter_rect: Optional[Tuple[float, float, float, float]],
+    meter_key: str,
+    old_geo: GeometryConfig,
+    new_geo: GeometryConfig,
+    move: Callable[[Tuple[float, float, float, float]], Tuple[float, float, float, float]],
+) -> Tuple[Optional[Tuple[float, float, float, float]], str]:
+    """Carries a resolved meter box across a quarter-turn or a mirror (*move*) without re-detecting."""
+    prefix = f"{autocrop_detection_key(old_geo)}|"
+    if not meter_key.startswith(prefix):
+        return meter_rect, meter_key
+    moved = move(meter_rect) if meter_rect is not None else None
+    return moved, f"{autocrop_detection_key(new_geo)}|{meter_key[len(prefix) :]}"
 
 
 def flip_geometry_and_analysis(
@@ -1249,6 +1289,27 @@ def flip_geometry_and_analysis(
     new_geo = toggle_flip(geo, horizontal)
     new_rect = mirror_normalized_rect(analysis_rect, horizontal) if analysis_rect is not None else None
     return new_geo, new_rect
+
+
+def match_orientation(
+    geo: GeometryConfig,
+    analysis_rect: Optional[Tuple[float, float, float, float]],
+    target: GeometryConfig,
+) -> Tuple[GeometryConfig, Optional[Tuple[float, float, float, float]]]:
+    """
+    Turns and mirrors a frame's geometry and analysis rect to *target*'s quarter-turn
+    and flips. The flips go first: they act after the stored rotation, so the turn that
+    is left is the difference between the two rotations.
+    """
+    if geo.flip_horizontal != target.flip_horizontal:
+        geo, analysis_rect = flip_geometry_and_analysis(geo, analysis_rect, horizontal=True)
+    if geo.flip_vertical != target.flip_vertical:
+        geo, analysis_rect = flip_geometry_and_analysis(geo, analysis_rect, horizontal=False)
+    turns = (target.rotation - geo.rotation) % 4
+    if turns:
+        direction = -turns if geo.flip_horizontal != geo.flip_vertical else turns
+        geo, analysis_rect = rotate_geometry_and_analysis(geo, analysis_rect, direction)
+    return geo, analysis_rect
 
 
 def straighten_delta_degrees(dx: float, dy: float) -> float:

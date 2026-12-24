@@ -45,6 +45,23 @@ fn area_tab(ssize: usize, dsize: usize, scale: f64) -> Vec<Tap> {
     tab
 }
 
+/// The whole number an axis shrinks by, where `resize_area` takes it as one.
+pub fn whole_ratio(ssize: usize, dsize: usize) -> Option<usize> {
+    let scale = 1.0 / (dsize as f64 / ssize as f64);
+    ((scale - scale.round()).abs() < f64::EPSILON).then_some(scale.round() as usize)
+}
+
+/// `resize_area`'s taps along one axis, as (source index, weight) for each output index. `dsize`
+/// must not be above `ssize`.
+pub fn area_taps(ssize: usize, dsize: usize) -> Vec<Vec<(usize, f32)>> {
+    let scale = 1.0 / (dsize as f64 / ssize as f64);
+    let mut out = vec![Vec::new(); dsize];
+    for t in area_tab(ssize, dsize, scale) {
+        out[t.di].push((t.si, t.alpha));
+    }
+    out
+}
+
 /// `cv2.resize(src, (dw, dh), interpolation=cv2.INTER_AREA)` of a float32 image. `src` is
 /// row-major with `cn` channels interleaved. An axis that grows makes it OpenCV's bilinear
 /// variant. None for a 2x2 two-channel image.
@@ -211,6 +228,66 @@ pub fn resize_linear(
         dst.copy_from_slice(&resize_area(src, h, w, cn, dh, dw)?);
         return Some(());
     }
+    linear_blocks(
+        src,
+        (h, w, cn),
+        (dh, dw),
+        area,
+        dst,
+        false,
+        |r0, r1, b, o, _| blend_rows(r0, r1, b, o),
+    );
+    Some(())
+}
+
+/// `img *= resize_linear(gain, img's size)` for an HxWxC `img` and a smaller HxWxC `gain`,
+/// with the same float32 bits, one block of resized rows at a time instead of a full-size gain.
+pub fn multiply_resized(
+    img: &mut [f32],
+    (h, w, cn): (usize, usize, usize),
+    gain: &[f32],
+    (gh, gw): (usize, usize),
+) -> Option<()> {
+    if h == 0 || w == 0 || gh == 0 || gw == 0 || cn == 0 {
+        return None;
+    }
+    if img.len() != h * w * cn || gain.len() != gh * gw * cn {
+        return None;
+    }
+    if w * 2 == gw && h * 2 == gh {
+        let mut full = vec![0f32; img.len()];
+        resize_linear(gain, (gh, gw, cn), (h, w), false, &mut full)?;
+        crate::par_zip(img, &full, move |v, &g| *v *= g);
+        return Some(());
+    }
+    linear_blocks(
+        gain,
+        (gh, gw, cn),
+        (h, w),
+        false,
+        img,
+        true,
+        |r0, r1, b, o, tmp| {
+            blend_rows(r0, r1, b, tmp);
+            for (v, &g) in o.iter_mut().zip(tmp.iter()) {
+                *v *= g;
+            }
+        },
+    );
+    Some(())
+}
+
+/// The blocked bilinear resize of `src` to `(dh, dw)`: for each output row, its two row passes,
+/// their weights and that row of `out`, with a scratch row when `scratch` is set.
+fn linear_blocks(
+    src: &[f32],
+    (h, w, cn): (usize, usize, usize),
+    (dh, dw): (usize, usize),
+    area: bool,
+    out: &mut [f32],
+    scratch: bool,
+    each: impl Fn(&[f32], &[f32], (f32, f32), &mut [f32], &mut [f32]) + Sync,
+) {
     let xs = linear_axis(w, dw, area, true);
     let ys = linear_axis(h, dh, area, false);
     // From xmax on, OpenCV reads one source pixel (weight 1) instead of two.
@@ -233,13 +310,14 @@ pub fn resize_linear(
     // A block of output rows reuses each row pass; a few blocks per thread keep the
     // repeated passes at block starts rare.
     let block = dh.div_ceil(4 * rayon::current_num_threads()).max(16);
-    dst.par_chunks_mut(block * dwidth)
+    out.par_chunks_mut(block * dwidth)
         .zip(ys.par_chunks(block))
         .for_each(|(out, ys)| {
             let mut cache = [
                 (usize::MAX, vec![0f32; dwidth]),
                 (usize::MAX, vec![0f32; dwidth]),
             ];
+            let mut tmp = vec![0f32; if scratch { dwidth } else { 0 }];
             for (o, &(sy, fy)) in out.chunks_exact_mut(dwidth).zip(ys) {
                 let (r0, r1) = (clip(sy), clip(sy + 1));
                 if cache[0].0 != r0 && cache[1].0 == r0 {
@@ -259,10 +337,9 @@ pub fn resize_linear(
                         row_pass(r1, &mut c1.1);
                     }
                 }
-                blend_rows(&c0.1, &c1.1, (1.0 - fy, fy), o);
+                each(&c0.1, &c1.1, (1.0 - fy, fy), o, &mut tmp);
             }
         });
-    Some(())
 }
 
 #[multiversion(targets(
@@ -1014,6 +1091,26 @@ pub fn expand_plane(
     Some(())
 }
 
+/// `area_rows`' source rows and weights for output row `dy`.
+pub fn area_row_weights(
+    dy: usize,
+    scale_y: f64,
+    full_h: usize,
+) -> impl Iterator<Item = (usize, f32)> {
+    let start = dy as f64 * scale_y;
+    let end = start + scale_y;
+    let first = start.floor() as usize;
+    let last = (end.ceil() as usize).min(full_h);
+    let norm = scale_y.min(full_h as f64 - start);
+    (first..last).map(move |i| {
+        let overlap = ((i + 1) as f64).min(end) - (i as f64).max(start);
+        (
+            i,
+            ((if overlap > 1e-3 { overlap } else { 0.0 }) / norm) as f32,
+        )
+    })
+}
+
 /// The vertical INTER_AREA pass of `retouch.logic._erode_resize_bounded` on one block: output
 /// rows `top..top + dst rows` of a `full_h`-row image shrunk by `scale_y`, from the block's
 /// horizontally resized rows `src` (row `source_top` first, `len` floats per row). Weights in
@@ -1030,15 +1127,8 @@ pub fn area_rows(
     use rayon::prelude::*;
     let src_rows = src.len() / len;
     dst.par_chunks_mut(len).enumerate().for_each(|(r, out)| {
-        let start = (top + r) as f64 * scale_y;
-        let end = start + scale_y;
-        let first = start.floor() as usize;
-        let last = (end.ceil() as usize).min(full_h);
-        let norm = scale_y.min(full_h as f64 - start);
         out.fill(0.0);
-        for (k, i) in (first..last).enumerate() {
-            let overlap = ((i + 1) as f64).min(end) - (i as f64).max(start);
-            let w = ((if overlap > 1e-3 { overlap } else { 0.0 }) / norm) as f32;
+        for (k, (i, w)) in area_row_weights(top + r, scale_y, full_h).enumerate() {
             let row = i - source_top;
             debug_assert!(row < src_rows);
             let vals = &src[row * len..(row + 1) * len];

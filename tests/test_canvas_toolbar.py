@@ -551,8 +551,74 @@ class TestRotateRouting(unittest.TestCase):
         tb.rotate(1)
 
         tb.session.update_config.assert_called_once()
+        tb.controller.rotate_active_display.assert_called_once_with(1)
         tb.session.rotate_selected_frames.assert_called_once_with(1, active_included=True)
         tb.controller.rerender_active_view.assert_called_once()
+
+    def test_rotate_display_turns_canvas_buffer_and_resets_on_settle_update(self):
+        import numpy as np
+
+        from negpy.desktop.session import AppState
+        from negpy.desktop.view.canvas.widget import ImageCanvas
+
+        state = AppState()
+        state.gpu_enabled = False
+        canvas = ImageCanvas(state)
+        canvas.resize(800, 600)
+        buf = np.zeros((20, 40, 3), dtype=np.float32)
+        buf[0, 39] = (1.0, 0.25, 0.5)  # top-right corner before CCW turn -> top-left after CCW turn
+        canvas.update_buffer(buf, "sRGB", content_rect=(4, 2, 30, 14))
+
+        canvas.rotate_display(1)
+
+        self.assertEqual(canvas.display_size(), (20, 40))
+        self.assertEqual(canvas.content_rect(), (2, 6, 14, 30))
+        np.testing.assert_allclose(canvas._last_buffer[0, 0], (1.0, 0.25, 0.5))
+
+        # Authoritative settle frame resets transient GPU display rotation cleanly.
+        canvas.gpu_widget.display_rotation = 3
+        canvas.gpu_widget.clear()
+        self.assertEqual(canvas.gpu_widget.display_rotation, 0)
+
+    def test_rotate_display_updates_image_dims_and_rejects_inflight_prerotate_renders(self):
+        import numpy as np
+
+        from negpy.desktop.controller import AppController
+        from negpy.desktop.session import AppState
+        from negpy.desktop.view.canvas.widget import ImageCanvas
+
+        state = AppState()
+        state.gpu_enabled = False
+        buf = np.zeros((20, 40, 3), dtype=np.float32)
+        state.last_metrics = {"base_positive": buf, "render_long_edge": 40}
+        state.original_res = (20, 40)
+        canvas = ImageCanvas(state)
+        canvas.resize(800, 400)
+        canvas.update_buffer(buf, "sRGB")
+        before_dims = canvas._image_dims()
+        canvas.rotate_display(1)
+        self.assertEqual(before_dims, (40, 20))
+        self.assertEqual(canvas._image_dims(), (20, 40))
+
+        # Pre-rotation render with empty memo_key (e.g. crop_preview_full / interactive) is rejected via turn_gen.
+        from types import SimpleNamespace
+
+        stub = SimpleNamespace(state=state, _geometry_turn_gen=1, _expected_render_key="")
+        self.assertTrue(AppController._renders_another_frame(stub, {"memo_key": "", "turn_gen": 0}))
+        self.assertFalse(AppController._renders_another_frame(stub, {"memo_key": "", "turn_gen": 1}))
+
+        # Splash preview for a newly opened frame clears any outgoing frame's display turn.
+        state.last_metrics["display_orient"] = (3, False)
+        splash_stub = SimpleNamespace(
+            state=state,
+            _requested_file_path="/tmp/next.arw",
+            _is_stale_preview=lambda _g: False,
+            _file_hash_for_path=lambda _p: "h_next",
+            _split_active_half=lambda r, d: (r, d),
+            image_updated=MagicMock(),
+        )
+        AppController._on_splash_preview(splash_stub, "/tmp/next.arw", buf, (20, 40), generation=1)
+        self.assertNotIn("display_orient", state.last_metrics)
 
 
 class TestFlipRouting(unittest.TestCase):
@@ -578,8 +644,162 @@ class TestFlipRouting(unittest.TestCase):
         tb.flip("horizontal")
 
         tb.session.update_config.assert_called_once()
+        tb.controller.flip_active_display.assert_called_once_with(True)
         tb.session.flip_selected_frames.assert_called_once_with(True, active_included=True)
         tb.controller.rerender_active_view.assert_called_once()
+
+    def test_flip_and_rotate_compose_across_all_d4_orientations(self):
+        import numpy as np
+
+        from negpy.desktop.session import AppState
+        from negpy.desktop.view.canvas.widget import ImageCanvas
+
+        state = AppState()
+        state.gpu_enabled = False
+        canvas = ImageCanvas(state)
+        canvas.resize(800, 600)
+        buf = np.arange(20 * 40 * 3, dtype=np.float32).reshape(20, 40, 3)
+        canvas.update_buffer(buf.copy(), "sRGB", content_rect=(4, 2, 30, 14))
+
+        # Horizontal flip mirrors pixels and content_rect horizontally.
+        canvas.flip_display(True)
+        self.assertEqual(canvas.content_rect(), (6, 2, 30, 14))
+        np.testing.assert_allclose(canvas._last_buffer, np.fliplr(buf))
+
+        # Vertical flip mirrors pixels and content_rect vertically.
+        canvas.flip_display(False)
+        self.assertEqual(canvas.content_rect(), (6, 4, 30, 14))
+        np.testing.assert_allclose(canvas._last_buffer, np.flipud(np.fliplr(buf)))
+
+        # GPU D4 state composition: Rotate CCW -> Flip H -> Rotate CW -> Flip V matches NumPy oracle.
+        canvas.gpu_widget.clear()
+        canvas.gpu_widget.rotate_display(1)
+        canvas.gpu_widget.flip_display(True)
+        canvas.gpu_widget.rotate_display(-1)
+        canvas.gpu_widget.flip_display(False)
+        oracle = np.flipud(np.rot90(np.fliplr(np.rot90(buf, k=1)), k=-1))
+        reconstructed = np.rot90(buf, k=canvas.gpu_widget.display_rotation)
+        if canvas.gpu_widget.display_flip_h:
+            reconstructed = np.fliplr(reconstructed)
+        np.testing.assert_allclose(reconstructed, oracle)
+
+        # Grain Focuser cached export_view is invalidated on instant rotate/flip so the loupe never shows pre-turn pixels.
+        from types import SimpleNamespace
+
+        from negpy.desktop.controller import AppController
+
+        ctrl_stub = SimpleNamespace(
+            state=state,
+            _geometry_turn_gen=0,
+            _transform_active_thumbnail=lambda _x: None,
+            canvas=canvas,
+        )
+        state.export_view = {"key": "k", "buffer": buf, "content_rect": None}
+        AppController.rotate_active_display(ctrl_stub, 1)
+        self.assertIsNone(state.export_view)
+        state.export_view = {"key": "k", "buffer": buf, "content_rect": None}
+        AppController.flip_active_display(ctrl_stub, True)
+        self.assertIsNone(state.export_view)
+
+    def test_slider_updates_run_toolbar_ui_state_once_and_turns_detach_gpu_pool(self):
+        import tempfile
+        from dataclasses import replace
+
+        from PyQt6.QtCore import QThread, QTimer
+
+        from negpy.desktop.controller import AppController
+        from negpy.desktop.session import DesktopSessionManager
+        from negpy.desktop.view.canvas.widget import ImageCanvas
+        from negpy.infrastructure.gpu.resources import GPUTexture
+        from negpy.infrastructure.storage.repository import StorageRepository
+        from negpy.services.rendering.preview_manager import PreviewManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = StorageRepository(f"{tmp}/edits.db", f"{tmp}/settings.db")
+            repo.initialize()
+            session = DesktopSessionManager(repo)
+            session.state.uploaded_files = [
+                {"name": "f0.arw", "path": "/tmp/f0.arw", "hash": "h0"},
+                {"name": "f1.arw", "path": "/tmp/f1.arw", "hash": "h1"},
+            ]
+            session.state.selected_file_idx, session.state.current_file_hash = 0, "h0"
+            with (
+                patch("negpy.desktop.controller.RenderWorker", return_value=MagicMock()),
+                patch("negpy.desktop.controller.PreviewManager", return_value=MagicMock(spec=PreviewManager)),
+            ):
+                ctrl = AppController(session)
+
+            tb = canvas = None
+            try:
+                tb = ActionToolbar(ctrl)
+                tb._item_ids = list(dict.fromkeys([*tb._item_ids, "reset_to_roll", "average"]))
+                calls: list[int] = []
+                orig_revert = ctrl.can_revert_frame_to_roll
+                ctrl.can_revert_frame_to_roll = lambda: (calls.append(1), orig_revert())[1]
+
+                # Slider tick runs _update_ui_state once; history-only update runs 0 DB queries; standalone config_updated runs once.
+                session.update_config(
+                    replace(session.state.config, exposure=replace(session.state.config.exposure, density=1.2)),
+                    persist=False,
+                    render=True,
+                )
+                self.assertEqual(len(calls), 1)
+                calls.clear()
+                session.update_config(
+                    replace(session.state.config, exposure=replace(session.state.config.exposure, density=1.3)),
+                    persist=True,
+                    render=False,
+                )
+                self.assertEqual(len(calls), 0)
+                self.assertTrue(tb.btn_undo.isEnabled() and tb.btn_tool_undo.isEnabled())
+                ctrl.config_updated.emit()
+                self.assertEqual(len(calls), 1)
+
+                # Multi-selection excluding active frame restores checkable btn_flip_* to active frame's geometry.
+                session.state.selected_indices = {1}
+                tb.btn_flip_h.setChecked(True)
+                tb.flip("horizontal")
+                self.assertFalse(tb.btn_flip_h.isChecked())
+
+                # GPU display turn/flip clones off the engine pool once and destroys the clone when superseded or cleared.
+                session.state.gpu_enabled, session.state.gpu_viewport_failed = True, ""
+                with patch("negpy.desktop.view.canvas.widget.GPUDevice") as mock_dev:
+                    mock_dev.get.return_value.is_available = False
+                    canvas = ImageCanvas(session.state)
+                pool_tex, cloned_tex, next_tex = (GPUTexture.__new__(GPUTexture) for _ in range(3))
+                for t in (pool_tex, cloned_tex, next_tex):
+                    t.width, t.height, t.view = 64, 64, object()
+                cloned_tex.destroy = MagicMock()
+                # autospec, so the test fails if GPUTexture loses clone_gpu and the detach silently does nothing.
+                with patch.object(GPUTexture, "clone_gpu", autospec=True, return_value=cloned_tex) as clone_gpu:
+                    canvas._last_buffer = pool_tex
+                    canvas.rotate_display(1)
+                    canvas.flip_display(True)
+                clone_gpu.assert_called_once_with(pool_tex)
+                self.assertIs(canvas._last_buffer, cloned_tex)
+                canvas.update_buffer(next_tex, "sRGB")
+                cloned_tex.destroy.assert_called_once()
+
+                # Hold-to-compare awaiting edit (_last_buffer is None) still rotates/flips display across D4.
+                session.state.compare_before = next_tex
+                canvas._last_buffer, canvas.overlay._current_size = None, None
+                canvas.gpu_widget._has_drawable_texture = lambda: True
+                canvas.gpu_widget.canvas.request_draw = MagicMock()
+                canvas.rotate_display(1)
+                canvas.flip_display(True)
+                canvas.rotate_display(1)
+                self.assertEqual((canvas.gpu_widget.display_rotation, canvas.gpu_widget.display_flip_h), (0, True))
+            finally:
+                session.state.compare_before = None
+                for w_obj in (tb, canvas):
+                    if w_obj is not None:
+                        w_obj.close()
+                for val in vars(ctrl).values():
+                    if isinstance(val, QTimer):
+                        val.stop()
+                    elif isinstance(val, QThread) and val.isRunning():
+                        val.quit()
+                        val.wait()
 
 
 if __name__ == "__main__":
@@ -706,11 +926,21 @@ class TestExportMirror(unittest.TestCase):
 
     def test_the_label_names_the_chosen_scope(self):
         tb, _source, menu = self._mirrored()
+        tb.set_available_width(4000)
+        self.assertEqual(tb.btn_export.text().strip(), "Export Frame")
+        menu.actions()[2].setChecked(True)
+        self.assertEqual(tb.btn_export.text().strip(), "Export Roll")
+        menu.actions()[1].setChecked(True)
+        self.assertEqual(tb.btn_export.text().strip(), "Export Selected")
+
+    def test_a_narrow_bar_shortens_the_export_label_before_it_hides_a_button(self):
+        tb, _source, menu = self._mirrored()
+        tb.set_available_width(4000)
+        tb.set_available_width(tb._bar_width() - 1)
         self.assertEqual(tb.btn_export.text().strip(), "Frame")
+        self.assertTrue(all(not tb._row_widgets[item].isHidden() for item in tb._item_ids))
         menu.actions()[2].setChecked(True)
         self.assertEqual(tb.btn_export.text().strip(), "Roll")
-        menu.actions()[1].setChecked(True)
-        self.assertEqual(tb.btn_export.text().strip(), "Selected")
 
     def test_follows_the_panel_buttons_state(self):
         tb, source, _menu = self._mirrored()
@@ -809,6 +1039,30 @@ class TestToolRow(unittest.TestCase):
         tb._sync_tool_row()
         self.assertIsNone(tb._tool_slider)
         source.mirror_value(25, commit=False)  # a dropped mirror is no longer connected
+
+    def test_the_slider_follows_a_panel_resync(self):
+        from PyQt6.QtCore import QObject, pyqtSignal
+
+        from negpy.desktop.view.widgets.sliders import CompactSlider
+
+        class Panel(QObject):
+            modified_synced = pyqtSignal()
+
+        source, panel = CompactSlider("Fine Rotation", -5, 5, 0, step=0.01), Panel()
+        source.setValue(2.81)
+        tb = _make_toolbar()
+        found = {"controls_panel": panel}
+        with unittest.mock.patch.object(
+            tb, "_find_widget", side_effect=lambda path: found.get(path, source if path.endswith("slider") else None)
+        ):
+            tb.session.state.active_tool = ToolMode.STRAIGHTEN
+            tb._sync_tool_row()
+            source.setValue(0.0)
+            panel.modified_synced.emit()
+            self.assertEqual(tb._tool_slider.value(), 0.0)
+            tb.session.state.active_tool = ToolMode.NONE
+            tb._sync_tool_row()
+            panel.modified_synced.emit()
 
     def test_a_narrow_canvas_drops_the_hint_before_done(self):
         tb = self._armed(ToolMode.KEYSTONE_LINES)

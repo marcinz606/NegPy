@@ -20,11 +20,10 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.controller import AppController
-from negpy.desktop.session import ZONE_STYLES, ToolMode
+from negpy.desktop.session import ZONE_STYLES, ToolMode, flipped_config, rotated_config
 from negpy.desktop.view.canvas.hud import INFO_LEVEL_LABELS
 from negpy.desktop.view.canvas.overlay import zone_colors
 from negpy.desktop.view.canvas.zone_legend import ZoneLegend
-from negpy.desktop.view.keyboard_shortcuts import _context_undo
 from negpy.desktop.view.widgets.granular_settings_dialog import open_paste_dialog, open_sync_bounds_dialog
 from negpy.desktop.view.shortcut_registry import label_with_shortcut, tooltip_with_shortcut
 from negpy.desktop.view.widgets.segmented_choice import MenuButton, RightClickToggleAll, SegmentedChoice, ToggleMenuButton
@@ -483,6 +482,9 @@ class ActionToolbar(QWidget):
         self._show_source(0)
 
         # Mirrors the Export panel's button once MainWindow calls mirror_export.
+        self._export_labels: tuple[tuple[str, ...], ...] = ()
+        self._export_short = False
+        self._export_scope = 0
         self._export_menu = QMenu(self)
         self._export_menu.setToolTipsVisible(True)
         self.export_split, self.btn_export, self.btn_export_menu = make_split_button(
@@ -691,7 +693,7 @@ class ActionToolbar(QWidget):
         self._ov_flat_peek_action.setCheckable(True)
         self._menu_tip(
             self._ov_flat_peek_action,
-            tr("Peek flat scan: show the flat master for a moment, with no change to your edit"),
+            tr("Peek flat scan: show the flat master, with no change to your edit"),
             "toggle_flat_peek",
         )
         self._ov_negative_peek_action = view_menu.addAction(tr("Peek Negative"))
@@ -926,7 +928,7 @@ class ActionToolbar(QWidget):
         self.btn_tool_undo = QToolButton()
         self.btn_tool_undo.setIcon(_icon("mdi.undo"))
         self._tip(self.btn_tool_undo, tr("Undo"), "undo")
-        self.btn_tool_undo.clicked.connect(lambda: _context_undo(self.controller))
+        self.btn_tool_undo.clicked.connect(self.session.undo)
         self.btn_tool_redo = QToolButton()
         self.btn_tool_redo.setIcon(_icon("mdi.redo"))
         self._tip(self.btn_tool_redo, tr("Redo"), "redo")
@@ -1295,7 +1297,8 @@ class ActionToolbar(QWidget):
             self.btn_tool_undo.setEnabled(state.undo_index > 0)
             self.btn_tool_redo.setEnabled(state.undo_index < state.max_history_index)
         # After the texts: the bar measures them.
-        if mode != self._shown_tool:
+        swapped = mode != self._shown_tool
+        if swapped:
             self._shown_tool = mode
             self._swap_tool_slider(spec[2] if spec else "")
         # An armed tool outranks the paper strip, which outranks the Zone Overlay, which outranks
@@ -1318,6 +1321,10 @@ class ActionToolbar(QWidget):
             self._sync_rows()
         if self._tool_slider is not None:
             self._tool_slider.setEnabled(self._tool_slider_source.isEnabled())
+            if not swapped:
+                manual_dust_size = state.config.retouch.manual_dust_size
+                if isinstance(manual_dust_size, int | float) and not isinstance(manual_dust_size, bool):
+                    self._sync_brush_tool_slider(int(manual_dust_size))
 
     def _find_widget(self, path: str):
         from negpy.desktop.view.main_window import MainWindow
@@ -1336,6 +1343,9 @@ class ActionToolbar(QWidget):
 
         if self._tool_slider is not None:
             self._tool_slider_source.valueChanged.disconnect(self._tool_slider.setValue)
+            panel = self._find_widget("controls_panel")
+            if panel is not None:
+                panel.modified_synced.disconnect(self._sync_tool_slider)
             self._tool_slider.setParent(None)
             self._tool_slider.deleteLater()
             self._tool_slider = self._tool_slider_source = None
@@ -1350,8 +1360,20 @@ class ActionToolbar(QWidget):
         mirror.valueCommitted.connect(lambda v, s=source: s.mirror_value(v, commit=True))
         # setValue does not emit, so the two never echo.
         source.valueChanged.connect(mirror.setValue)
+        # A panel resync sets the source with its signals blocked, as on another frame.
+        panel = self._find_widget("controls_panel")
+        if panel is not None:
+            panel.modified_synced.connect(self._sync_tool_slider)
         self._tool_layout.insertWidget(self._tool_slider_index, mirror)
         self._tool_slider, self._tool_slider_source = mirror, source
+
+    def _sync_tool_slider(self) -> None:
+        if self._tool_slider is not None:
+            self._tool_slider.setValue(self._tool_slider_source.value())
+
+    def _sync_brush_tool_slider(self, size: int) -> None:
+        if self._tool_slider is not None and self._shown_tool in (ToolMode.DUST_PICK, ToolMode.SCRATCH_PICK, ToolMode.CLONE):
+            self._tool_slider.setValue(float(size))
 
     @staticmethod
     def _menu_section(menu: QMenu, text: str) -> None:
@@ -1465,6 +1487,10 @@ class ActionToolbar(QWidget):
         for flag, action in self._ov_view_actions.items():
             action.setChecked(bool(getattr(state, flag)))
         self._info_actions[state.canvas_info_level].setChecked(True)
+        # The flat view draws neither overlay, so their toggles wait for the print.
+        for flag in ("zones_overlay", "clipping_overlay"):
+            self._overlay_actions[flag].setEnabled(not state.flat_peek)
+            self._ov_view_actions[flag].setEnabled(not state.flat_peek)
 
     def _show_source(self, index: int) -> None:
         _flag, icon, label, _key, _tip = _VIEW_SOURCES[index]
@@ -1477,20 +1503,32 @@ class ActionToolbar(QWidget):
         self.btn_export.clicked.connect(source.click)
         self._export_menu.addActions(scope_menu.actions())
         # The menu lists the current, selected and all-visible scopes in that order.
-        labels = (tr("Frame"), tr("Selected"), tr("Roll"))
-        width = 0
-        for label in labels:
-            self._show_export_scope(label)
-            width = max(width, self.btn_export.sizeHint().width())
-        self.btn_export.setMinimumWidth(width)
-        for action, label in zip(scope_menu.actions(), labels, strict=True):
-            action.toggled.connect(lambda checked, label=label: checked and self._show_export_scope(label))
+        self._export_labels = (
+            (tr("Export Frame"), tr("Export Selected"), tr("Export Roll")),
+            (tr("Frame"), tr("Selected"), tr("Roll")),
+        )
+        for i, action in enumerate(scope_menu.actions()):
+            action.toggled.connect(lambda checked, i=i: checked and self._show_export_scope(i))
             if action.isChecked():
-                self._show_export_scope(label)
+                self._export_scope = i
+        self._show_export_name(True)
         _ExportMirror(source, self.btn_export, self.btn_export_menu)
 
-    def _show_export_scope(self, label: str) -> None:
-        self.btn_export.setText(icon_text(label))
+    def _show_export_scope(self, index: int) -> None:
+        self._export_scope = index
+        self.btn_export.setText(icon_text(self._export_labels[self._export_short][index]))
+
+    def _show_export_name(self, shown: bool) -> None:
+        """The whole label, or the scope alone where the bar has no room. The width fits every scope."""
+        self._export_short = not shown
+        if not self._export_labels:
+            return
+        width = 0
+        for label in self._export_labels[self._export_short]:
+            self.btn_export.setText(icon_text(label))
+            width = max(width, self.btn_export.sizeHint().width())
+        self.btn_export.setMinimumWidth(width)
+        self._show_export_scope(self._export_scope)
 
     def _on_source_chosen(self, index: int) -> None:
         state = self.session.state
@@ -1518,8 +1556,7 @@ class ActionToolbar(QWidget):
         self.btn_flip_h.clicked.connect(lambda: self.flip("horizontal"))
         self.btn_flip_v.clicked.connect(lambda: self.flip("vertical"))
 
-        # Same context routing as Ctrl+Z: heal-undo while a heal tool is in hand.
-        self.btn_undo.clicked.connect(lambda: _context_undo(self.controller))
+        self.btn_undo.clicked.connect(self.session.undo)
         self.btn_redo.clicked.connect(self.session.redo)
 
         controller = self.controller
@@ -1561,10 +1598,12 @@ class ActionToolbar(QWidget):
         controller.zoom_changed.connect(self._on_zoom_changed)
 
         self.session.state_changed.connect(self._update_ui_state)
-        controller.config_updated.connect(lambda: "average" in self._item_ids and self._sync_average_button())
+        self.session.history_changed.connect(self._sync_history_buttons)
+        controller.config_updated.connect(self._on_config_updated)
         self.session.asset_model.layoutChanged.connect(self._update_ui_state)
         self.session.files_changed.connect(self._sync_light_table_row)
         controller.tool_sync_requested.connect(self._sync_tool_row)
+        controller.brush_size_changed.connect(self._sync_brush_tool_slider)
         controller.zones_overlay_changed.connect(lambda _on: self._sync_tool_row())
         controller.average_peek_changed.connect(lambda _on: self._sync_tool_row())
         controller.test_strip_changed.connect(lambda _up: self._sync_tool_row())
@@ -1590,7 +1629,7 @@ class ActionToolbar(QWidget):
             ("cursor_probe", controller.toggle_cursor_probe),
         ):
             self._ov_view_actions[flag].triggered.connect(lambda checked, toggle=toggle: toggle(force=checked))
-        self._ov_undo_action.triggered.connect(lambda: _context_undo(controller))
+        self._ov_undo_action.triggered.connect(self.session.undo)
         self._ov_redo_action.triggered.connect(self.session.redo)
 
     def _on_overflow_unload(self) -> None:
@@ -1636,10 +1675,6 @@ class ActionToolbar(QWidget):
         canvas.zoom_to_original()
 
     def rotate(self, direction: int) -> None:
-        from dataclasses import replace
-
-        from negpy.features.geometry.logic import rotate_geometry_and_analysis
-
         # A proof on the canvas takes the rotation instead of the image. Must precede the
         # handedness fix below, which is geometry-only.
         if self.controller.rotate_test_strip(direction):
@@ -1651,12 +1686,10 @@ class ActionToolbar(QWidget):
         # screen" once there is one, the same rule toggle_mark already uses.
         include_active = not state.selected_indices or state.selected_file_idx in state.selected_indices
         if include_active:
-            config = state.config
-            new_geo, new_rect = rotate_geometry_and_analysis(config.geometry, config.process.analysis_rect, direction)
-            new_config = replace(config, geometry=new_geo)
-            if config.process.analysis_rect is not None:
-                new_config = replace(new_config, process=replace(config.process, analysis_rect=new_rect))
-            self.session.update_config(new_config, persist=True)
+            new_config = rotated_config(state.config, direction)
+            self.session.update_config(new_config, persist=True, render=False)
+            self.controller.rotate_active_display(direction)
+            self.controller.config_updated.emit()
         # A multi-selection rotates every other selected frame too, each by its own
         # current geometry rather than a copy of the active frame's new one.
         before = self.controller.thumbnail_turn_snapshot()
@@ -1669,21 +1702,18 @@ class ActionToolbar(QWidget):
             self.controller.rerender_active_view()
 
     def flip(self, axis: str) -> None:
-        from dataclasses import replace
-
-        from negpy.features.geometry.logic import flip_geometry_and_analysis
-
         horizontal = axis == "horizontal"
         state = self.session.state
         # See rotate(): a multi-selection that excludes the active frame skips it too.
         include_active = not state.selected_indices or state.selected_file_idx in state.selected_indices
         if include_active:
-            config = state.config
-            new_geo, new_rect = flip_geometry_and_analysis(config.geometry, config.process.analysis_rect, horizontal)
-            new_config = replace(config, geometry=new_geo)
-            if config.process.analysis_rect is not None:
-                new_config = replace(new_config, process=replace(config.process, analysis_rect=new_rect))
-            self.session.update_config(new_config, persist=True)
+            new_config = flipped_config(state.config, horizontal)
+            self.session.update_config(new_config, persist=True, render=False)
+            self.controller.flip_active_display(horizontal)
+            self.controller.config_updated.emit()
+        else:
+            self.btn_flip_h.setChecked(state.config.geometry.flip_horizontal)
+            self.btn_flip_v.setChecked(state.config.geometry.flip_vertical)
         # A multi-selection flips every other selected frame too, each by its own
         # current geometry rather than a copy of the active frame's new one.
         before = self.controller.thumbnail_turn_snapshot()
@@ -1779,10 +1809,7 @@ class ActionToolbar(QWidget):
         self.btn_flip_h.setChecked(geo.flip_horizontal)
         self.btn_flip_v.setChecked(geo.flip_vertical)
 
-        self.btn_undo.setEnabled(state.undo_index > 0)
-        self.btn_redo.setEnabled(state.undo_index < state.max_history_index)
-        self._ov_undo_action.setEnabled(state.undo_index > 0)
-        self._ov_redo_action.setEnabled(state.undo_index < state.max_history_index)
+        self._sync_history_buttons()
         self._action_paste.setEnabled(state.clipboard is not None)
         self.btn_paste.setEnabled(state.clipboard is not None)
         # A roll lookup on every state change, so only while the button is on the row.
@@ -1790,6 +1817,21 @@ class ActionToolbar(QWidget):
             self.btn_reset_to_roll.setEnabled(bool(self.controller.can_revert_frame_to_roll()))
         if "average" in self._item_ids:
             self._sync_average_button()
+
+    def _on_config_updated(self) -> None:
+        if getattr(self.controller, "_forwarding_state_changed", False) is not True:
+            self._update_ui_state()
+
+    def _sync_history_buttons(self) -> None:
+        state = self.session.state
+        can_undo = state.undo_index > 0
+        can_redo = state.undo_index < state.max_history_index
+        self.btn_undo.setEnabled(can_undo)
+        self.btn_redo.setEnabled(can_redo)
+        self.btn_tool_undo.setEnabled(can_undo)
+        self.btn_tool_redo.setEnabled(can_redo)
+        self._ov_undo_action.setEnabled(can_undo)
+        self._ov_redo_action.setEnabled(can_redo)
 
     def _on_average_clicked(self) -> None:
         self.controller.toggle_average_peek(force=True)
@@ -2104,9 +2146,13 @@ class ActionToolbar(QWidget):
             widget.setVisible(True)
         self._sync_separators()
         # A name goes before a button does.
-        self._show_tools_name(True)
-        if self._bar_width() > w:
-            self._show_tools_name(False)
+        names = (self._show_export_name, self._show_tools_name)
+        for show in names:
+            show(True)
+        for show in names:
+            if self._bar_width() <= w:
+                break
+            show(False)
 
         extras = [item_id for item_id in reversed(self._item_ids) if item_id not in _COLLAPSE_ORDER]
         for item_id in extras + [item_id for item_id in _COLLAPSE_ORDER if item_id in self._item_ids]:

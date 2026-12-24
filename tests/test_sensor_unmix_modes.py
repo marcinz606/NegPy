@@ -1,3 +1,4 @@
+import os
 from dataclasses import replace
 
 import numpy as np
@@ -159,7 +160,7 @@ def test_render_source_unmixes_a_stitch_once_assembled(monkeypatch, tmp_path):
 
     def decode(self, path, params, fast_decode=False, wb_override=None, unmix=True):
         unmix_flags.append(unmix)
-        return parts[path.rsplit("/", 1)[-1]], None, "Adobe RGB"
+        return parts[os.path.basename(path)], None, "Adobe RGB"
 
     shapes: list[tuple[int, ...]] = []
 

@@ -16,6 +16,8 @@ class _GeometryRepo(FakeRepo):
 
 
 class _GeometryWindow(MainWindow):
+    retouch_delete_filter = None
+
     def __init__(self, repo: FakeRepo) -> None:
         QMainWindow.__init__(self)
         self.controller = SimpleNamespace(session=SimpleNamespace(repo=repo))

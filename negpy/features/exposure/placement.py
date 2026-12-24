@@ -17,7 +17,7 @@ from negpy.features.exposure.logic import (
     print_curve,
     print_curve_output,
 )
-from negpy.features.local.logic import limited_masks
+from negpy.features.local.logic import filter_stops, limited_masks
 from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask, MaskKey
 
 DENSITY_RANGE = (0.0, 2.0)  # mirrors the Print Density slider
@@ -112,11 +112,11 @@ def key_edges(mask: LocalMask, exposure: Any, process_mode: Optional[str], metri
 
 
 def limited_mask_params(local: LocalAdjustmentsConfig, exposure: Any, process_mode: Optional[str], metrics: Any) -> Optional[np.ndarray]:
-    """(stops, ISO-R delta, e0, e1) per tone-limited mask, in plane order; None when there is none."""
+    """(stops, ISO-R delta, e0, e1, filter_stops) per tone-limited mask, in plane order; None when there is none."""
     masks = limited_masks(local)
     if not masks:
         return None
-    return np.array([(m.stops, m.grade, *key_edges(m, exposure, process_mode, metrics)) for m in masks], dtype=np.float64)
+    return np.array([(m.stops, m.grade, *key_edges(m, exposure, process_mode, metrics), *filter_stops(m)) for m in masks], dtype=np.float64)
 
 
 def solve_placement(

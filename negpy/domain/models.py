@@ -23,9 +23,9 @@ from negpy.features.finish.models import FinishConfig
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.features.rgbscan.models import RgbScanConfig
 from negpy.features.hdr.models import HdrConfig, hdr_active
-from negpy.features.stitch.models import StitchConfig
+from negpy.features.stitch.models import StitchConfig, stitch_active
 from negpy.features.metadata.models import MetadataConfig
-from negpy.domain.migrations import migrate_export_fmt, migrate_flat_config
+from negpy.domain.migrations import migrate_export_fmt, migrate_flat_config, migrate_paper_ratio
 from negpy.kernel.system.i18n import mark, tr
 from negpy.kernel.system.logging import get_logger
 import negpy.kernel.system.paths as paths
@@ -216,6 +216,7 @@ class ExportConfig:
         )
         object.__setattr__(self, "output_mode", coerce_enum(ExportPresetOutputMode, self.output_mode, ExportPresetOutputMode.ABSOLUTE))
         object.__setattr__(self, "tiff_compression", coerce_enum(TiffCompression, self.tiff_compression, TiffCompression.ZIP))
+        object.__setattr__(self, "paper_aspect_ratio", migrate_paper_ratio(self.paper_aspect_ratio))
 
 
 @dataclass
@@ -268,6 +269,7 @@ class ExportPreset:
         self.export_resolution_mode = coerce_enum(ExportResolutionMode, self.export_resolution_mode, ExportResolutionMode.ORIGINAL)
         self.output_mode = coerce_enum(ExportPresetOutputMode, self.output_mode, ExportPresetOutputMode.SAME_AS_SOURCE)
         self.tiff_compression = coerce_enum(TiffCompression, self.tiff_compression, TiffCompression.ZIP)
+        self.paper_aspect_ratio = migrate_paper_ratio(self.paper_aspect_ratio)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -386,6 +388,10 @@ class WorkspaceConfig:
         merge created now, a composite loaded from the DB, a `replace` that turns an ordinary
         frame into one.
         """
+        # A stitch with a measured lens straightens each part, so the roll's Distortion
+        # Correction would bend the canvas a second time, around a center no lens had.
+        if stitch_active(self.stitch) and self.stitch.stitch_k1 != 0.0 and self.geometry.distortion_k1 != 0.0:
+            object.__setattr__(self, "geometry", replace(self.geometry, distortion_k1=0.0))
         if not hdr_active(self.hdr):
             return
         if self.process.highlight_reconstruction:
@@ -473,6 +479,9 @@ class WorkspaceConfig:
                 feather=float(m.get("feather", 0.04)),
                 grade=float(m.get("grade", 0.0)),
                 flash=float(m.get("flash", 0.0)),
+                cyan=float(m.get("cyan", 0.0)),
+                magenta=float(m.get("magenta", 0.0)),
+                yellow=float(m.get("yellow", 0.0)),
                 shape=MaskShape(m.get("shape", MaskShape.POLYGON)),
                 invert=bool(m.get("invert", False)),
                 enabled=bool(m.get("enabled", True)),
@@ -493,6 +502,7 @@ class WorkspaceConfig:
                 stitch_sizes=tuple((int(s[0]), int(s[1])) for s in d.get("stitch_sizes", ())),
                 stitch_triplets=tuple((str(t[0]), str(t[1])) for t in d.get("stitch_triplets", ())),
                 stitch_align=bool(d.get("stitch_align", True)),
+                stitch_k1=float(d.get("stitch_k1", 0.0)),
             )
 
         def _build_hdr(d: Dict[str, Any]) -> HdrConfig:
@@ -541,6 +551,22 @@ class WorkspaceConfig:
             metadata=_plain(MetadataConfig),
             export=_plain(ExportConfig),
         )
+
+
+# Config that changes the Flat master. A field joins in the change that makes flat_master_config
+# keep it and the flat render read it; tests/test_flat_master_fields.py holds each set to the render.
+_FLAT_SECTIONS = frozenset({"geometry", "process", "flatfield", "rgbscan", "stitch", "hdr"})
+_FLAT_FIELDS: Dict[str, frozenset] = {"exposure": frozenset({"wb_cyan", "wb_magenta", "wb_yellow", "paper_profile", "bw_filter"})}
+_FLAT_EXCEPT: Dict[str, frozenset] = {"process": frozenset({"use_cast_average", "locked_neutral_axis"})}
+
+
+def reaches_flat_master(section: str, *fields: str) -> bool:
+    """Whether any of `fields` of a config section changes the Flat master; with no fields, any part of the section."""
+    if section in _FLAT_SECTIONS:
+        excluded = _FLAT_EXCEPT.get(section, frozenset())
+        return not fields or any(f not in excluded for f in fields)
+    live = _FLAT_FIELDS.get(section, frozenset())
+    return bool(live) if not fields else any(f in live for f in fields)
 
 
 def flat_master_config(config: WorkspaceConfig) -> WorkspaceConfig:

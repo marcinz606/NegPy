@@ -8,13 +8,17 @@ from negpy.kernel.system.text import count_of
 from negpy.services.assets import rolls
 
 
+# A folder with more images than this asks first: it is likely an archive, picked by mistake.
+_LOAD_WITHOUT_ASKING = 100
+
+
 def confirm_load_roll(parent, repo, image_count: int, label: str) -> bool:
-    """Ask before hashing and thumbnailing a folder's images into the session.
+    """Ask before loading a large folder.
 
     Skippable via "Always load without asking", persisted so importing a library
     full of rolls one at a time does not re-prompt for each.
     """
-    if repo.get_global_setting("library_autoload_folders", False):
+    if image_count <= _LOAD_WITHOUT_ASKING or repo.get_global_setting("library_autoload_folders", False):
         return True
 
     n = image_count
@@ -22,7 +26,7 @@ def confirm_load_roll(parent, repo, image_count: int, label: str) -> bool:
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle(tr("Load Roll"))
     box.setText(tr("Load {value} from “{label}”?", value=count_of(n, "image"), label=label))
-    box.setInformativeText(tr("They are hashed and thumbnailed on load, which takes a moment on a large roll."))
+    box.setInformativeText(tr("NegPy reads every file once, so a large folder takes some time."))
     remember = box_toggle(tr("Always Load Without Asking"))
     box.setCheckBox(remember)
     load = box.addButton(tr("Load"), QMessageBox.ButtonRole.AcceptRole)
@@ -185,12 +189,11 @@ def confirm_reset_tab(parent, tab: str, count: int) -> bool:
 
 
 def confirm_clear_heals(parent, count: int) -> bool:
-    """Ask before every manual heal and scratch on the frame goes. No undo step brings them
-    back. Enter confirms; Esc cancels."""
+    """Ask before every manual heal and scratch on the frame goes. Enter confirms; Esc cancels."""
     return confirm_action(
         parent,
         tr("Clear All Heals"),
-        tr("Remove all {value} from this image?", value=count_of(count, tr("manual heal"))),
+        tr("Remove {value} from this image?", value=count_of(count, tr("manual heal"))),
         tr("Clear"),
         tr("This removes every heal and scratch repair on this frame."),
     )
@@ -198,7 +201,7 @@ def confirm_clear_heals(parent, count: int) -> bool:
 
 def confirm_clear_clones(parent, count: int) -> bool:
     return confirm_action(
-        parent, tr("Clear All Clones"), tr("Remove all {value} from this image?", value=count_of(count, tr("clone stroke"))), tr("Clear")
+        parent, tr("Clear All Clones"), tr("Remove {value} from this image?", value=count_of(count, tr("clone stroke"))), tr("Clear")
     )
 
 

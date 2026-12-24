@@ -47,6 +47,34 @@ def test_an_unsaved_frame_still_exports_with_the_session_config(tmp_path):
     assert params.exposure.density == 0.42
 
 
+def test_an_unsaved_frame_exports_with_its_own_setup(tmp_path):
+    from negpy.features.process.models import ProcessMode, with_process_mode
+    from negpy.services.assets import scan_setup as scan_setups
+
+    repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
+    repo.initialize()
+    session = DesktopSessionManager(repo)
+    ctrl = AppController.__new__(AppController)
+    ctrl.session = session
+    ctrl.state = session.state
+    ctrl.state.current_file_hash = "open"
+    cfg = with_process_mode(WorkspaceConfig(), ProcessMode.C41)
+    ctrl.state.config = replace(
+        cfg,
+        process=replace(cfg.process, linear_raw=False, local_floors=(0.1, 0.1, 0.1)),
+        exposure=replace(cfg.exposure, paper_profile="neutral", density=0.42),
+    )
+    asset = {"name": "c.nef", "path": str(tmp_path / "c.nef"), "hash": "hc", "scanner_source": False}
+    session.set_scan_setup([asset], scan_setups.rig("camera", "narrowband", scan_setups.ORIGIN_PICKED))
+
+    params = AppController._batch_params_for(ctrl, asset)
+
+    assert params.exposure.density == 0.42
+    assert params.process.linear_raw
+    assert params.exposure.paper_profile == "pakon"
+    assert params.process.local_floors != (0.1, 0.1, 0.1)
+
+
 def _roll_session(tmp_path):
     repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
     repo.initialize()

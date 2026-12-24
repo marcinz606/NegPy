@@ -69,6 +69,9 @@ class ScanParams:
     samples: int = 1
     # One line per pass: slower, and it owes the host no line registration.
     superfine: bool = False
+    # Move the diffuser into the light path: softer grain and an even light, slower. Requires
+    # ScannerCapabilities.grain_dissolver.
+    grain_dissolver: bool = False
     # Film format the transport cannot measure itself ("135", "66", ...). None = let it decide.
     film_format: str | None = None
     # What is on the film. Reversal stock reads the opposite way against the unexposed film
@@ -78,6 +81,8 @@ class ScanParams:
     # Per-channel exposures, as a metering run returned them, reused instead of metering this
     # frame. Only a backend with ScannerCapabilities.exposure_lock reads it.
     exposures: dict[str, int] | None = None
+    # A Prescan: a preview to frame and crop, so the backend may skip what only the final scan needs.
+    prescan: bool = False
     # Analog Gain in stops on the metered (or locked) exposures: all channels, then red, green
     # and blue on top. Only a backend with ScannerCapabilities.analog_gain reads it.
     analog_gain_ev: float = 0.0

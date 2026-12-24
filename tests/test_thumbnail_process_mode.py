@@ -122,7 +122,7 @@ class BatchRequest(unittest.TestCase):
         controller._active_batch = None
         controller._neighbor_prefetch_generation = 3
         controller._prefetch_gen = 3
-        controller._prefetch_in_flight_generation = None
+        controller._prefetch_in_flight = []
         controller._neighbor_prefetch_queue = []
 
         AppController._continue_background_work(controller)

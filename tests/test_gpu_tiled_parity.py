@@ -134,6 +134,17 @@ class TestGpuTiledParity(unittest.TestCase):
         self._assert_changes_export(settings, "The tone-limited mask did nothing to the tiled export")
         self._assert_parity(settings, "Tiled export dropped the tone limit")
 
+    def test_tiled_applies_the_masks_filtration(self):
+        base = _base()
+        ends = ((0.2, 0.5), (0.7, 0.5))
+        masks = (
+            LocalMask(vertices=ends, shape=MaskShape.GRADIENT, magenta=0.9, yellow=0.9),
+            LocalMask(vertices=ends, shape=MaskShape.GRADIENT, cyan=-0.9, key=MaskKey.HIGHLIGHTS, key_zone=5.0),
+        )
+        settings = replace(base, local=LocalAdjustmentsConfig(masks=masks))
+        self._assert_changes_export(settings, "The masks' filtration did nothing to the tiled export")
+        self._assert_parity(settings, "Tiled export dropped the masks' filtration")
+
     def test_tiled_matches_untiled_with_every_stage_live(self):
         """One frame with a control on in each stage: geometry, exposure, local, mask,
         clahe, lab, toning and finish all have to survive the tiling."""

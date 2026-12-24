@@ -21,10 +21,12 @@ if not QApplication.instance():
     _app = QApplication(sys.argv)
 
 
-def _sidebar(adopt=True):
+def _sidebar(adopt=True, scanlight=True):
     ctrl = MagicMock()
     ctrl.session.repo.get_global_setting.return_value = {}
     w = ScanlightSidebar(ctrl)
+    if scanlight:  # as a poll that found the Scanlight leaves it
+        w._set_rgb_mode(True)
     w._exposure_chosen = True  # these tests are not about metering; the unmetered tests clear it
     if adopt:  # every built-in in the dropdown, as a user who picked them all under +
         w._settings = replace(w._settings, adopted_presets=tuple(_BUILTIN_PRESETS))
@@ -48,6 +50,32 @@ def _poll(usb_ok=False, usb_model="", light_ok=True, light_detail="fw", usb_clai
         "light_detail": light_detail,
         "usb_claimed_elsewhere": usb_claimed_elsewhere,
     }
+
+
+def test_the_scanlight_cards_wait_for_a_poll_that_finds_the_light():
+    w = _sidebar(scanlight=False)
+
+    assert not w._rgb_mode
+    assert w.light_body.isHidden() and w.keep_light_btn.isHidden()
+    assert w._rgb_hint.isHidden()  # nothing is known about the light yet
+
+
+def test_a_first_poll_without_a_scanlight_shows_the_rgb_hint():
+    w = _sidebar(scanlight=False)
+    w._on_poll_status(_poll(light_ok=False))
+
+    assert not w._rgb_mode
+    assert w.light_body.isHidden()
+    assert not w._rgb_hint.isHidden()
+
+
+def test_a_first_poll_with_a_scanlight_shows_its_cards():
+    w = _sidebar(scanlight=False)
+    w._on_poll_status(_poll(light_ok=True))
+
+    assert w._rgb_mode
+    assert not w.light_body.isHidden() and not w.keep_light_btn.isHidden()
+    assert w._rgb_hint.isHidden()
 
 
 def test_sidebar_builds_with_all_controls():
@@ -117,7 +145,7 @@ def test_normal_mode_relaxes_gate_to_camera_and_folder(tmp_path):
     w = _sidebar()
     w.output.folder_edit.setText(str(tmp_path))
     w._camera_verified = True
-    # RGB mode (default): the Scanlight + a preset are required → still blocked.
+    # RGB mode: the Scanlight + a preset are required → still blocked.
     assert "connect the Scanlight" in " ".join(w._missing_requirements())
     # No Scanlight → normal white-light mode: only camera + output are needed.
     w._set_rgb_mode(False)
@@ -641,6 +669,35 @@ def test_a_clicks_own_echo_does_not_restart_the_focus_peak(tmp_path, monkeypatch
     w._refresh_camera_settings()
 
     assert w.lv_window.focus_label.text() == "Focus meter: at peak"
+
+
+def test_a_settings_file_older_than_a_click_does_not_flip_the_toggle(tmp_path, monkeypatch):
+    import json
+
+    import negpy.desktop.view.sidebar.scanlight as sl
+
+    p = tmp_path / "settings.json"
+    monkeypatch.setattr(sl, "default_settings_path", lambda: str(p))
+    w = _sidebar()
+    w._camera_verified = True
+    w.lv_btn.blockSignals(True)
+    w.lv_btn.setChecked(True)
+    w.lv_btn.blockSignals(False)
+
+    w._on_magnifier_click(0.5, 0.5)
+    p.write_text(json.dumps({"magnifier": {"on": False}}))  # published before the click reached the body
+    w._refresh_camera_settings()
+    assert w._magnifier_on
+
+    w.controller.set_focus_magnifier_pos.reset_mock()
+    w._on_magnifier_click(0.2, 0.8)  # the second click returns to the full frame
+    w.controller.set_focus_magnifier.assert_called_with(False)
+    assert not w.controller.set_focus_magnifier_pos.called
+
+    w._focus_settle_timer.stop()  # the body has had its time to answer
+    p.write_text(json.dumps({"magnifier": {"on": True}}))  # the body zoomed in by itself
+    w._refresh_camera_settings()
+    assert w._magnifier_on
 
 
 def test_histogram_and_zebra_toggles_read_the_live_frame(tmp_path):
@@ -2453,6 +2510,7 @@ def test_a_preset_stored_in_an_earlier_session_still_carries_its_sensor_profile(
     ctrl = MagicMock()
     ctrl.session.repo.get_global_setting.side_effect = lambda key, default=None: stored if key == "scanlight_presets" else {}
     w = ScanlightSidebar(ctrl)
+    w._set_rgb_mode(True)  # the Scanlight answered the poll
     idx = w.preset_combo.findData("Portra 400")
     w.preset_combo.setCurrentIndex(idx)
     w._on_preset_selected(idx)

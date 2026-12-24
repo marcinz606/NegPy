@@ -8,10 +8,11 @@ from negpy.desktop.view.styles.theme import THEME
 
 
 class OverflowBar(QWidget):
-    """A row of equal-width tabs filling the bar (the right panel's tab strips) that spills what
+    """A row of tabs filling the bar (the right panel's tab strips) that spills what
     doesn't fit into a » menu, so its minimum width is one tab rather than the sum of them. A
     tab strip is a choice of one, so it sits on a segmented control's track. A
-    fixed-width tab keeps its width; the rest share the room. Without this, every tab added to a
+    fixed-width tab keeps its width; the rest are equal where the room allows it, and otherwise
+    share what is left over their own minimums. Without this, every tab added to a
     panel widened that panel permanently.
 
     Geometry is placed by hand: a QHBoxLayout's minimum is the sum of its children's, which is
@@ -27,6 +28,7 @@ class OverflowBar(QWidget):
         self._height = height
         self._min_item = min_item
         self._items: list[tuple[QWidget, str]] = []
+        self._mins: list[int] = []
         self._pinned = -1
         self._hidden: list[int] = []
         self.setFixedHeight(height)
@@ -39,8 +41,10 @@ class OverflowBar(QWidget):
         self.overflow_btn.clicked.connect(self._show_overflow_menu)
         self.overflow_btn.hide()
 
-    def add_button(self, btn: QWidget, label: str) -> None:
+    def add_button(self, btn: QWidget, label: str, min_width: int = 0) -> None:
+        """*min_width* is the least this tab needs; without it, the bar's min_item."""
         btn.setParent(self)
+        self._mins.append(min_width or self._min_item)
         self._items.append((btn, label))
 
     @property
@@ -58,7 +62,7 @@ class OverflowBar(QWidget):
         return widget.maximumWidth() if widget.maximumWidth() == widget.minimumWidth() else 0
 
     def _room(self, items) -> int:
-        return sum(self._own_width(self._items[i][0]) or self._min_item for i in items)
+        return sum(self._own_width(self._items[i][0]) or self._mins[i] for i in items)
 
     def minimumSizeHint(self) -> QSize:
         return QSize(self._min_item + self.OVERFLOW_W, self._height)
@@ -98,11 +102,15 @@ class OverflowBar(QWidget):
         own = [self._own_width(self._items[i][0]) for i in visible]
         room = avail - (self.OVERFLOW_W if self._hidden else 0) - sum(own)
         share = max(1, own.count(0))
+        mins = [0 if width else self._mins[i] for i, width in zip(visible, own)]
+        if room // share >= max(mins, default=0):
+            mins = [0] * len(mins)
+        room -= sum(mins)
         x = 0
         slot = 0
-        for i, width in zip(visible, own):
+        for i, width, least in zip(visible, own, mins):
             if not width:
-                width = room // share + (1 if slot < room % share else 0)
+                width = least + room // share + (1 if slot < room % share else 0)
                 slot += 1
             self._items[i][0].setGeometry(x, 0, width, self._height)
             x += width

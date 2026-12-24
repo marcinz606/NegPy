@@ -358,7 +358,64 @@ fn logluv_to_rgb<'py>(
     Ok(out)
 }
 
+/// `xtrans_third` of an HxW uint16 mosaic whose first photosite is at (0, 0) of the 6x6 uint8
+/// `pattern`: an (H // 3)x(W // 3)x3 uint16 image.
+#[pyfunction]
+fn xtrans_third<'py>(
+    py: Python<'py>,
+    mosaic: PyReadonlyArray2<'py, u16>,
+    pattern: PyReadonlyArray2<'py, u8>,
+    black: [f32; 3],
+    ceiling: [f32; 3],
+    scale: [f32; 3],
+) -> PyResult<Bound<'py, PyArray3<u16>>> {
+    let [h, w] = mosaic.shape()[..] else {
+        unreachable!()
+    };
+    if h < 3 || w < 3 {
+        return Err(PyValueError::new_err("xtrans_third needs a 3x3 block"));
+    }
+    if pattern.shape() != [6, 6] {
+        return Err(PyValueError::new_err("the X-Trans pattern is 6x6"));
+    }
+    let cfa: [[u8; 6]; 6] =
+        std::array::from_fn(|y| std::array::from_fn(|x| *pattern.get([y, x]).unwrap_or(&3)));
+    let whole = |top: usize, left: usize| {
+        (0..3u8).all(|k| (0..9).any(|i| cfa[top + i / 3][left + i % 3] == k))
+    };
+    if cfa.iter().flatten().any(|&k| k > 2)
+        || ![(0, 0), (0, 3), (3, 0), (3, 3)]
+            .iter()
+            .all(|&(y, x)| whole(y, x))
+    {
+        return Err(PyValueError::new_err(
+            "each 3x3 block of the pattern needs red, green and blue",
+        ));
+    }
+    if ceiling.iter().any(|c| c.is_nan() || *c < 0.0) {
+        return Err(PyValueError::new_err("a ceiling is below zero"));
+    }
+    let src = mosaic
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("needs a contiguous array"))?;
+    let levels = loaders::BinLevels {
+        black,
+        ceiling,
+        scale,
+    };
+    let out = PyArray3::<u16>::zeros(py, [h / 3, w / 3, 3], false);
+    {
+        let mut rw = out.readwrite();
+        let dst = rw.as_slice_mut()?;
+        super::detach(py, src.len(), || {
+            loaders::xtrans_third(src, w, &cfa, levels, dst)
+        });
+    }
+    Ok(out)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(xtrans_third, m)?)?;
     m.add_function(wrap_pyfunction!(split_rgb_ir, m)?)?;
     m.add_function(wrap_pyfunction!(levels_to_unit, m)?)?;
     m.add_function(wrap_pyfunction!(tile_levels, m)?)?;

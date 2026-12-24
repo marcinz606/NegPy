@@ -18,7 +18,7 @@ from negpy.features.exposure.processor import (
     NormalizationProcessor,
     PhotometricProcessor,
 )
-from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure
+from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure, printed_local
 from negpy.features.exposure.logic import expand_mask_plane
 from negpy.features.exposure.normalization import (
     contrast_mask_plane,
@@ -38,7 +38,7 @@ from negpy.features.exposure.papers import effective_paper_profile
 from negpy.features.cyanotype.processor import CyanotypeProcessor
 from negpy.features.lith.processor import LithProcessor
 from negpy.features.sabattier.processor import SabattierProcessor
-from negpy.features.toning.processor import ToningProcessor
+from negpy.features.toning.processor import ToningProcessor, compensated_black
 from negpy.features.altprocess.models import AltProcess
 from negpy.features.process.models import FADE_RENDER_FIELDS, ProcessMode
 from negpy.features.lab.logic import apply_clahe
@@ -63,7 +63,9 @@ def exposure_processor(settings: WorkspaceConfig, white_space: str = "") -> Any:
     """The exposure stage's curve: the print or a slide's transfer, or the Flat master on either base."""
     if settings.exposure.render_intent == RenderIntent.FLAT or render_path(settings.process) is RenderPath.PRINT:
         return PhotometricProcessor(
-            printed_exposure(settings.process, settings.exposure), settings.local, collapse_weights(settings.process, settings.exposure)
+            printed_exposure(settings.process, settings.exposure),
+            printed_local(settings.process, settings.local),
+            collapse_weights(settings.process, settings.exposure),
         )
     return TransferProcessor(
         slide_exposure(settings.process, settings.exposure),
@@ -81,7 +83,8 @@ def print_stages(settings: WorkspaceConfig, img: ImageBuffer, context: PipelineC
     img = CyanotypeProcessor(settings.altproc).process(img, context)
     img = SabattierProcessor(settings.altproc, paper).process(img, context)
     alt = settings.altproc.alt_process if settings.process.process_mode == ProcessMode.BW else AltProcess.NONE
-    return ToningProcessor(settings.toning, alt, is_mono(settings.process)).process(img, context)
+    black = compensated_black(settings.process, settings.exposure, alt)
+    return ToningProcessor(settings.toning, alt, is_mono(settings.process), black).process(img, context)
 
 
 _WEDGE_PATCH_PX = 16
@@ -89,8 +92,27 @@ _WEDGE_PATCH_PX = 16
 
 def print_wedge(settings: WorkspaceConfig, enc: Any) -> np.ndarray:
     """Display-encoded wedge patches through print_stages, as (steps, 3) RGB. Each patch is a
-    uniform block read at its center, so Sabattier's Mackie-line blur never mixes neighbors."""
-    lin = np.asarray(working_oetf_decode(np.asarray(enc, dtype=np.float32)))
+    uniform block read at its center when Sabattier is on, so its Mackie-line blur never mixes neighbors."""
+    alt = settings.altproc.alt_process if settings.process.process_mode == ProcessMode.BW else AltProcess.NONE
+    t = settings.toning
+    is_toned = (
+        t.selenium_strength != 0.0
+        or t.sepia_strength != 0.0
+        or t.gold_strength != 0.0
+        or t.blue_strength != 0.0
+        or t.copper_strength != 0.0
+        or t.vanadium_strength != 0.0
+        or t.shadow_tint_strength != 0.0
+        or t.highlight_tint_strength != 0.0
+    )
+    arr = np.asarray(enc, dtype=np.float32)
+    if alt == AltProcess.NONE and not is_toned:
+        return np.repeat(np.clip(arr, 0.0, 1.0).reshape(-1, 1), 3, axis=1)
+    lin = np.asarray(working_oetf_decode(arr))
+    if alt != AltProcess.SABATTIER:
+        img = ensure_image(np.repeat(lin.reshape(1, -1, 1), 3, axis=2))
+        context = PipelineContext(original_size=(img.shape[0], img.shape[1]), scale_factor=1.0, process_mode=settings.process.process_mode)
+        return np.asarray(working_oetf_encode(np.clip(print_stages(settings, img, context), 0.0, 1.0)))[0]
     strip = np.repeat(lin.reshape(1, -1, 1), _WEDGE_PATCH_PX, axis=1)
     img = ensure_image(np.repeat(np.repeat(strip, _WEDGE_PATCH_PX, axis=0), 3, axis=2))
     context = PipelineContext(original_size=(img.shape[0], img.shape[1]), scale_factor=1.0, process_mode=settings.process.process_mode)

@@ -4,6 +4,7 @@ from typing import Optional
 import numpy as np
 
 from negpy.features.exposure.models import BwFilter, ExposureConfig
+from negpy.features.local.models import LocalAdjustmentsConfig
 from negpy.features.process.models import ProcessConfig, ProcessMode
 from negpy.features.process.path import is_mono
 
@@ -47,3 +48,10 @@ def printed_exposure(process: ProcessConfig, exposure: ExposureConfig) -> Exposu
     if process.process_mode != ProcessMode.BW:
         return exposure
     return replace(exposure, **dict.fromkeys(_COLOR_FILTRATION, 0.0))
+
+
+def printed_local(process: ProcessConfig, local: LocalAdjustmentsConfig) -> LocalAdjustmentsConfig:
+    """The masks the print renders: B&W drops their color filtration, as printed_exposure drops the frame's."""
+    if process.process_mode != ProcessMode.BW:
+        return local
+    return replace(local, masks=tuple(replace(m, cyan=0.0, magenta=0.0, yellow=0.0) for m in local.masks))

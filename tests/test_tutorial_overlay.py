@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import tifffile
-from PyQt6.QtCore import QPoint, QRectF, Qt
+from PyQt6.QtCore import QEvent, QPoint, QRectF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMainWindow, QPushButton, QVBoxLayout, QWidget
 
@@ -329,3 +329,13 @@ def test_a_saved_step_past_a_shorter_tour_lands_on_its_last_step() -> None:
     overlay, _ = _started(_host(), [TutorialStep("A", "One", "x", lambda _: None), TutorialStep("A", "Two", "y", lambda _: None)])
     overlay.goto(40)
     assert overlay.index == 1
+
+
+def test_the_filter_lets_window_events_pass_while_the_collector_tears_the_overlay_down(qapp):
+    # A collected overlay loses its attributes before Qt destroys it, and it still sees
+    # the window's events. An exception here would make PyQt6 abort the process.
+    win = _host()
+    overlay = TutorialOverlay(win)
+    vars(overlay).clear()
+
+    assert overlay.eventFilter(win, QEvent(QEvent.Type.Resize)) is False

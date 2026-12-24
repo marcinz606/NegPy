@@ -51,6 +51,7 @@ class DemosaicMode(StrEnum):
     choice per path. Availability is asked of rawpy at runtime, never assumed here."""
 
     AUTO = "Auto"
+    NEGPY = "NegPy"
     LINEAR = "Linear"
     VNG = "VNG"
     PPG = "PPG"
@@ -451,7 +452,7 @@ def scan_setup_values(capture: str, light: str) -> tuple[bool, str]:
 
 
 def scan_setup_rig(saved) -> tuple[str, str]:
-    """(capture, light) from the saved scanning setup; Auto under white light when none is saved."""
+    """(capture, light) from the saved default; each scan holds its own capture, so it reads Auto."""
     saved = saved if isinstance(saved, dict) else {}
     capture, light = str(saved.get("capture")), str(saved.get("light"))
     return (capture if capture in ("auto", "camera", "scanner") else "auto"), (light if light in ("white", "narrowband") else "white")

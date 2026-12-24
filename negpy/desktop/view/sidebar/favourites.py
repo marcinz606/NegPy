@@ -9,7 +9,7 @@ from negpy.desktop.view.styles.templates import hint_label
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import hidden_by_gating
 from negpy.desktop.view.widgets.favourites_dialog import FavouritesDialog
-from negpy.desktop.view.widgets.sliders import align_slider_columns, clone_slider
+from negpy.desktop.view.widgets.sliders import CompactSlider, align_slider_columns, clone_slider
 
 _SETTING_KEY = "favourite_sliders"
 
@@ -20,6 +20,27 @@ def load_favourites(repo) -> list[str]:
     if not isinstance(stored, list):
         return []
     return [slider_id for slider_id in stored if slider_id in SLIDER_ATTRS]
+
+
+def mirror_slider(src: CompactSlider) -> CompactSlider:
+    """A copy of *src* that drives it."""
+    clone = clone_slider(src)
+    # Temperature holds its anchor from dragStarted to dragEnded, so a mirrored drag needs both.
+    clone.dragStarted.connect(src.dragStarted)
+    clone.dragEnded.connect(src.dragEnded)
+    clone.valueChanged.connect(lambda v: src.mirror_value(v, commit=False))
+    clone.valueCommitted.connect(lambda v: src.mirror_value(v, commit=True))
+    return clone
+
+
+def sync_mirror(clone: CompactSlider, src: CompactSlider) -> None:
+    if clone.default_value() != src.default_value():
+        clone.set_default(src.default_value())
+    clone.setValue(src.value())
+    # Only mode gating should hide a mirror. A collapsed section or an off-screen tab must
+    # not. B&W hides the whole Filtration card, so isHidden() alone misses it.
+    clone.setVisible(not hidden_by_gating(src))
+    clone.setEnabled(src.isEnabled())
 
 
 class FavouritesSidebar(BaseSidebar):
@@ -85,9 +106,7 @@ class FavouritesSidebar(BaseSidebar):
         widgets = slider_widget_map(self.controls)
         for slider_id in load_favourites(self.controller.session.repo):
             src = widgets[slider_id]()
-            clone = clone_slider(src)
-            clone.valueChanged.connect(lambda v, s=src: s.mirror_value(v, commit=False))
-            clone.valueCommitted.connect(lambda v, s=src: s.mirror_value(v, commit=True))
+            clone = mirror_slider(src)
             self._container_layout.addWidget(clone)
             self._mirrors.append((clone, src))
 
@@ -97,10 +116,4 @@ class FavouritesSidebar(BaseSidebar):
 
     def sync_ui(self) -> None:
         for clone, src in self._mirrors:
-            if clone.default_value() != src.default_value():
-                clone.set_default(src.default_value())
-            clone.setValue(src.value())
-            # Only mode gating should hide a mirror. A collapsed section or an off-screen tab must
-            # not. B&W hides the whole Filtration card, so isHidden() alone misses it.
-            clone.setVisible(not hidden_by_gating(src))
-            clone.setEnabled(src.isEnabled())
+            sync_mirror(clone, src)

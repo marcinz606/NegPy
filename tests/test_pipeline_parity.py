@@ -88,7 +88,7 @@ def _make_curved_negative(h: int = 320, w: int = 320) -> np.ndarray:
     for ch in range(3):
         log[:, :, ch] = (-0.2 + mask[ch] - gamma[ch] * E - curv[ch] * E * E)[:, None]
     gx = slice(int(0.82 * w), w)
-    log[:, gx, 1], log[:, gx, 0], log[:, gx, 2] = -0.22, -0.42, -0.62
+    log[:, gx, 1], log[:, gx, 0], log[:, gx, 2] = -0.31, -0.42, -0.62
     return (10.0**log).astype(np.float32)
 
 
@@ -887,6 +887,13 @@ class TestToningParity:
         self._run_and_compare(s)
         diff = np.abs(self._gpu_result(s) - self._gpu_result(self._bw_settings()))
         assert float(diff.max()) > 1e-3
+
+    def test_copper_weakens_the_black_on_both_engines(self):
+        s = self._bw_settings(copper_strength=1.0)
+        s = replace(s, exposure=replace(s.exposure, grade=60.0, paper_profile="ilford_fb_classic"))
+        self._run_and_compare(s)
+        darkest = self._gpu_result(s)[..., :3].reshape(-1, 3).min(axis=0)
+        assert darkest[0] > darkest[2] + 0.02
 
     def test_chemical_vanadium(self):
         s = self._bw_settings(vanadium_strength=0.8)

@@ -64,6 +64,7 @@ def _window():
         drawer=_Dock(),
         toolbar=SimpleNamespace(btn_light_table=button),
         file_browser=SimpleNamespace(light_table_view=grid),
+        right_panel=None,
         strip_open=True,
         _strip_open_before_light_table=True,
         controller=MagicMock(),
@@ -392,6 +393,12 @@ def _near(c: QColor, color: QColor) -> bool:
     return abs(c.red() - color.red()) + abs(c.green() - color.green()) + abs(c.blue() - color.blue()) < 60
 
 
+def _near_any(image, x: int, y: int, width: int, color: QColor) -> bool:
+    """Whether the color appears in a small area. Glyphs and rounded corners land a pixel or
+    two off with the platform's font, so one probe reads as a miss."""
+    return any(_near(image.pixelColor(x + dx, y + dy), color) for dx in range(width) for dy in range(6))
+
+
 def test_a_scene_draws_a_line_over_its_frames_that_starts_with_its_name(browser, qapp):
     from PyQt6.QtCore import QItemSelectionModel
 
@@ -411,8 +418,8 @@ def test_a_scene_draws_a_line_over_its_frames_that_starts_with_its_name(browser,
     assert [_near(image.pixelColor(band.center().x(), band.top() + 1), color) for band in bands] == [False, True, True, False]
     assert image.pixelColor(bands[2].left() + 1, bands[2].center().y()) == QColor(THEME.border_checked), "the mat still frames the sides"
     assert not _near(image.pixelColor(bands[1].center().x(), bands[1].bottom() - 1), color), "only the top border"
-    assert _near(image.pixelColor(bands[1].left() + 3, bands[1].top() - 3), color), "the name sits on the line at the run's start"
-    assert not _near(image.pixelColor(bands[2].center().x(), bands[2].top() - 3), color)
+    assert _near_any(image, bands[1].left(), bands[1].top() - 6, 14, color), "the name sits on the line at the run's start"
+    assert not _near_any(image, bands[2].center().x() - 20, bands[2].top() - 6, 40, color)
     browser.hide()
 
 
@@ -430,7 +437,7 @@ def test_each_row_of_a_scene_starts_with_its_name(browser, qapp):
     starts = [band for band in bands if band.left() == 0]
 
     assert len(starts) > 1, "the scene wraps"
-    assert all(_near(image.pixelColor(band.left() + 3, band.top() - 3), color) for band in starts)
+    assert all(_near_any(image, band.left(), band.top() - 6, 14, color) for band in starts)
     view.hide()
 
 

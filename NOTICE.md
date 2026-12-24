@@ -51,6 +51,7 @@ traces under the same license, resampled to a shared grid; d_max_drop in papers.
 is solved from them (scripts/fit_d_max_drop.py). The curves for Ultra Endura and
 Ektacolor Edge are read by NegPy from Kodak's own sheets (E-4020, 2008, and
 E-7020, 2019; scripts/digitize_datasheet_curves.py).
+The Multigrade FB Classic curves are read by NegPy from Ilford's own sheet (October 2013).
 
 Modified by NegPy: the CSVs keep each profile's channel_density on its 5 nm grid
 where all three dyes are defined; print_luts/kodak_e4021.npz and kodak_2393.npz
@@ -104,6 +105,12 @@ Apache-2.0), miniz_oxide (MIT OR Zlib OR Apache-2.0), adler2 (0BSD OR MIT OR Apa
 crc32fast and cfg-if (MIT OR Apache-2.0).
 negpy_core/Cargo.lock lists the exact versions.
 
+negpy_core/src/ahd.rs and negpy_core/src/ahd/ port the AHD demosaic of LibRaw 0.22.1
+(https://www.libraw.org/), Copyright (C) 2008-2025 LibRaw LLC, used under the GNU
+LGPL version 2.1, with code from dcraw.c, Copyright 1997-2018 Dave Coffin.
+negpy_core/src/markesteijn.rs ports its X-Trans demosaic, by Frank Markesteijn, under
+the same terms.
+
 negpy_core/src/resize.rs and negpy_core/src/filter.rs port OpenCV's float32 area
 resize, separable filter engine and bit-exact Gaussian kernel (including its
 softfloat exp table) so their results match cv2 bit for bit. negpy_core/src/lsd.rs
@@ -117,3 +124,14 @@ detector and descriptor (sift.dispatch.cpp, sift.simd.hpp), its RANSAC
 similarity estimate and Levenberg-Marquardt refinement (ptsetreg.cpp,
 levmarq.cpp). OpenCV, Apache License 2.0. SIFT is by David G. Lowe; its patent
 expired in March 2020.
+
+The capture time zone lookup uses [tzfpy](https://github.com/ringsaturn/tzfpy), Copyright (c)
+ringsaturn, MIT License. Its time zone boundaries come from timezone-boundary-builder via
+tzf-dist, © OpenStreetMap contributors, licensed under the Open Database License (ODbL) 1.0.
+NegPy ships that data unmodified inside the tzfpy package:
+
+  https://github.com/evansiroky/timezone-boundary-builder
+  https://www.openstreetmap.org/copyright
+
+The tzdata package (Apache License 2.0) provides the IANA time zone database, which is in
+the public domain, for platforms without a system copy.

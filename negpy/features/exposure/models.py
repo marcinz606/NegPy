@@ -271,8 +271,9 @@ EXPOSURE_CONSTANTS: Dict[str, Any] = {
     "shadow_reach_percentile": 99.0,
     "shadow_reach_density": 1.9,
     # Auto Grade highlight hold, the soft-exposure half of a split-grade print: the bright
-    # tail of the textured cells (this percentile) must print at least this density, met by
-    # an automatic highlight zone burn (never a lift), capped at highlight_hold_max. 0 = off.
+    # tail of the textured cells (this percentile) must print at least this density above the
+    # paper base, met by an automatic highlight zone burn (never a lift), capped at
+    # highlight_hold_max. 0 = off.
     "highlight_hold_percentile": 2.0,
     "highlight_hold_density": 0.10,
     "highlight_hold_max": 0.5,

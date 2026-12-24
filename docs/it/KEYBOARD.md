@@ -129,7 +129,7 @@ Le azioni senza un tasto predefinito non sono elencate; ognuna di esse si può c
 | `Ctrl + ,` | Apri le preferenze |
 | `Ctrl + Maiusc + S` | Salva la modifica attuale come stampa di lavoro con un nome |
 | `Ctrl + Z` | Annulla |
-| `Ctrl + Y` | Ripeti |
+| `Ctrl + Y` (`Ctrl + Maiusc + Z` su macOS) | Ripeti |
 
 ## Processo
 | Tasto | Azione |
@@ -186,7 +186,7 @@ Le azioni senza un tasto predefinito non sono elencate; ognuna di esse si può c
 |-----|--------|
 | `?` | Mostra le scorciatoie |
 
-Mentre è aperta una striscia di prova o un ventaglio di prove, `[` e `]` scorrono la scala di quella prova invece dell'immagine. Mentre è aperta la striscia di prova della carta, `←` e `→` passano alla carta vicina invece che al file vicino, `Invio` tiene la carta mostrata a fotogramma intero, e `Esc` torna alla striscia. Il primo `Esc` cancella i punti in corso; il secondo mette giù lo strumento.
+Mentre è aperta una striscia di prova o un ventaglio di prove, `[` e `]` scorrono la scala di quella prova invece dell'immagine. Mentre è aperta la striscia di prova della carta, `←` e `→` passano alla carta vicina invece che al file vicino, `Invio` tiene la carta mostrata a fotogramma intero, e `Esc` torna alla striscia. Il primo `Esc` cancella i punti in corso; il secondo mette giù lo strumento. Mentre è attivo uno strumento di ritocco, `Canc` o `Backspace` elimina la riparazione sotto il puntatore.
 
 ## Mouse
 | Comando | Azione |
@@ -204,7 +204,11 @@ Su macOS NegPy ha una barra dei menu: **Preferenze…** si trova nel menu dell'a
 
 | Tasto | Azione |
 |-----|--------|
+| `⌘ + H` | Nascondi NegPy |
+| `⌥ + ⌘ + H` | Nascondi le altre applicazioni |
+| `⌘ + Q` | Esci da NegPy |
 | `⌘ + M` | Riduci a icona la finestra in primo piano |
+| `⌃ + ⌘ + F` | Attiva o disattiva la modalità a tutto schermo |
 | `⌘ + W` | Chiudi la finestra in primo piano (chiudere la finestra principale chiude NegPy) |
 
 Ogni altra voce di menu usa l'associazione indicata sopra per la sua azione, e la mostra solo quando quell'associazione usa `⌘`. Una scorciatoia assegnata a un tasto semplice funziona comunque dalla tastiera; il menu semplicemente non la riporta, perché macOS dà la precedenza a un tasto di menu su tutto il resto e un `?` semplice scatterebbe mentre scrivi in una casella di testo.

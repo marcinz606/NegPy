@@ -14,14 +14,16 @@ frame's own look.
 """
 
 import copy
+from collections import Counter
 import os
 import re
 import time
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Any, Callable, Collection, Dict, List, Optional, Sequence, Tuple
 
+from negpy.domain.models import ExportConfig, ExportPresetOutputMode
 from negpy.features.exposure.normalization import BOUNDS_VERSION
 from negpy.features.metadata.models import GEAR_FIELDS, PROCESS_FIELDS, SCANNING_FIELDS
 from negpy.features.process.models import FADE_CARD_FIELDS, neutral_axis_tuple, with_film_fields
@@ -37,6 +39,8 @@ IMPORT_SOURCES_KEY = "roll_import_sources"
 DISMISSED_FOLDERS_KEY = "dismissed_folder_rolls"
 ROLL_PATH_SEP = "/"
 DISCOVERY_FILTERS_KEY = "roll_discovery_filters"
+# The Library's collapsed folder rows, keyed by roll-name prefix.
+COLLAPSED_FOLDERS_KEY = "library_collapsed_folders"
 DEFAULT_DISCOVERY_FILTERS = ("export",)
 _FORK_SEP = "#roll:"
 # A folder roll a Discovery Filter skips keeps its record under this mark, out of every roll list,
@@ -149,7 +153,7 @@ def _undismiss(repo: Any, path: str) -> None:
 
 def folder_roll_name(repo: Any, path: str) -> str:
     """The name a folder roll of *path* takes: its path from the import source, else the folder's name."""
-    return _import_name(repo, path) or path.rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1] or path
+    return import_name(repo, path) or _own_name(path)
 
 
 def folder_scope(paths: Collection[str]) -> tuple[Optional[str], List[str]]:
@@ -188,16 +192,123 @@ def convert_to_folder_roll(repo: Any, roll_id: str, folder: str, excluded: Seque
     return name
 
 
-def _import_name(repo: Any, path: str) -> str:
-    """*path* named as Import Subfolders as Rolls names it, from the deepest import source; "" outside every source."""
-    key = _folder_key(path)
-    sources = [os.path.normpath(s) for s in import_sources(repo) if key != _folder_key(s) and _under(key, _folder_key(s))]
-    if not sources:
-        return ""
-    source = max(sources, key=len)
+def _own_name(path: str) -> str:
+    return path.rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1] or path
+
+
+def _parts_below(path: str, source: str) -> List[str]:
+    return os.path.relpath(os.path.normpath(path), source).split(os.sep)
+
+
+def _name_from(source: str, path: str) -> str:
     # The source's own spelling, so a case-different path on Windows joins the same tree node.
-    parts = [os.path.basename(source), *os.path.relpath(os.path.normpath(path), source).split(os.sep)]
-    return ROLL_PATH_SEP.join(parts)
+    return ROLL_PATH_SEP.join([os.path.basename(source), *_parts_below(path, source)])
+
+
+def _strictly_under(path: str, sources: Sequence[str]) -> List[str]:
+    key = _folder_key(path)
+    return [s for s in sources if key != _folder_key(s) and _under(key, _folder_key(s))]
+
+
+def _covering(sources: Sequence[str], skips: "FolderSkips", path: str, hidden: bool = True) -> List[str]:
+    """The sources whose walk reaches *path*, outermost first: no folder below the source
+    is skipped or, with *hidden*, starts with a dot. Names only, so an offline folder answers the same."""
+    reach = [
+        s
+        for s in _strictly_under(path, sources)
+        if not any((hidden and part.startswith(".")) or skips(part) for part in _parts_below(path, s))
+    ]
+    return sorted(reach, key=lambda source: len(source))
+
+
+def _sources(repo: Any) -> List[str]:
+    return [os.path.normpath(s) for s in import_sources(repo)]
+
+
+def import_name(repo: Any, path: str) -> str:
+    """*path* named from the parent of the outermost import source whose walk reaches it; "" when none does."""
+    covering = _covering(_sources(repo), folder_skips(repo), path)
+    return _name_from(covering[0], path) if covering else ""
+
+
+def _auto_names(sources: Sequence[str], path: str) -> set:
+    """Every name NegPy could have given the folder roll of *path*: from any source above it, or its own name."""
+    return {_own_name(path), *(_name_from(s, path) for s in _strictly_under(path, sources))}
+
+
+def rename_auto_named_rolls(repo: Any, moved: Optional[Tuple[str, str]] = None) -> int:
+    """Give every folder roll whose name NegPy chose the name ``import_name`` gives it now, and
+    carry the Library's collapsed folder rows with them; a name the user typed stays. *moved*
+    is an (old, new) folder prefix a disk rename just applied: only rolls under it change, tested
+    against their old path. Returns how many rolls it renamed."""
+    sources, skips = _sources(repo), folder_skips(repo)
+
+    def before(path: str) -> str:
+        if moved and _under(_folder_key(path), _folder_key(moved[1])):
+            return moved[0].rstrip("/\\") + os.path.normpath(path)[len(os.path.normpath(moved[1])) :]
+        return path
+
+    old_sources = [before(source) for source in sources]
+    store = _read(repo)
+    planned: List[Tuple[str, str, str]] = []
+    for roll_id, entry in store.items():
+        path = entry.get("folder_path") or ""
+        if entry.get("kind") != "folder" or not path:
+            continue
+        if moved and not _under(_folder_key(path), _folder_key(moved[1])):
+            continue
+        name = entry.get("name", "")
+        auto = _auto_names(old_sources, before(path))
+        covering = _covering(sources, skips, path)
+        target = _name_from(covering[0], path) if covering else _own_name(path)
+        if name not in auto:
+            # Rename… keeps the rows above and takes only the last part, so a NegPy prefix moves and the typed part stays.
+            prefix, _sep, typed = name.rpartition(ROLL_PATH_SEP)
+            if not prefix or prefix not in {a.rpartition(ROLL_PATH_SEP)[0] for a in auto}:
+                continue
+            target = ROLL_PATH_SEP.join(filter(None, [target.rpartition(ROLL_PATH_SEP)[0], typed]))
+        if target != name:
+            planned.append((roll_id, name, target))
+    # A roll moves only onto a name no roll holds, so a blocked roll never shares the name it keeps.
+    held = Counter(entry.get("name", "") for entry in store.values())
+    renamed: List[Tuple[str, str]] = []
+    while planned:
+        waiting = []
+        for roll_id, name, target in planned:
+            if held[target]:
+                waiting.append((roll_id, name, target))
+                continue
+            store[roll_id] = {**store[roll_id], "name": target}
+            held[name] -= 1
+            held[target] += 1
+            renamed.append((name, target))
+        if len(waiting) == len(planned):
+            break
+        planned = waiting
+    if renamed:
+        _write(repo, store)
+        _carry_collapsed_folders(repo, renamed)
+    return len(renamed)
+
+
+def _carry_collapsed_folders(repo: Any, renamed: Sequence[Tuple[str, str]]) -> None:
+    """Add, for each collapsed folder row a renamed roll sat under, the row it sits under now.
+    An old name and its new one end on the same folders, so a row maps by its depth from the end.
+    Old keys stay: the Library drops a key no row matches."""
+    saved = repo.get_global_setting(COLLAPSED_FOLDERS_KEY, default=None)
+    if not isinstance(saved, list):
+        return
+    keys = {key for key in saved if isinstance(key, str)}
+    carried = set(keys)
+    for key in keys:
+        parts = key.split(ROLL_PATH_SEP)
+        for old, new in renamed:
+            old_parts, new_parts = old.split(ROLL_PATH_SEP), new.split(ROLL_PATH_SEP)
+            depth = len(parts) + len(new_parts) - len(old_parts)
+            if len(parts) < len(old_parts) and old_parts[: len(parts)] == parts and depth >= 1:
+                carried.add(ROLL_PATH_SEP.join(new_parts[:depth]))
+    if carried != keys:
+        repo.save_global_setting(COLLAPSED_FOLDERS_KEY, sorted(carried))
 
 
 def _dismissed_folders(repo: Any) -> List[str]:
@@ -219,6 +330,42 @@ def discovery_filters(repo: Any) -> List[str]:
     return [p for p in saved if isinstance(p, str)]
 
 
+# A carried export setting the user never changed is absent and takes ExportConfig's default.
+_STICKY_EXPORT_DEFAULTS = {"output_mode": ExportConfig.output_mode, "output_subfolder": ExportConfig.output_subfolder}
+
+
+def export_folder_names(repo: Any) -> frozenset:
+    """The folder names Subfolder of Source exports into, from the carried export settings and
+    every export preset; casefolded. A nested subfolder counts by its first folder."""
+    sticky = repo.get_global_setting("last_export_config", default=None)
+    presets = repo.get_global_setting("export_presets", default=None)
+    configs = [({**_STICKY_EXPORT_DEFAULTS, **sticky} if isinstance(sticky, dict) else _STICKY_EXPORT_DEFAULTS)]
+    configs += [p for p in presets if isinstance(p, dict)] if isinstance(presets, list) else []
+    names = set()
+    for conf in configs:
+        subfolder = conf.get("output_subfolder")
+        if conf.get("output_mode") == ExportPresetOutputMode.SUBFOLDER_OF_SOURCE and isinstance(subfolder, str):
+            first = os.path.normpath(subfolder.strip()).replace("\\", "/").split("/")[0] if subfolder.strip() else ""
+            if first not in ("", ".", ".."):
+                names.add(first.casefold())
+    return frozenset(names)
+
+
+@dataclass(frozen=True)
+class FolderSkips:
+    """The folder names discovery skips with their subfolders: the Discovery Filters, and the export folders by whole name."""
+
+    filters: Tuple[str, ...]
+    exports: frozenset = frozenset()
+
+    def __call__(self, name: str) -> bool:
+        return name.casefold() in self.exports or matches_discovery_filter(name, self.filters)
+
+
+def folder_skips(repo: Any) -> FolderSkips:
+    return FolderSkips(tuple(discovery_filters(repo)), export_folder_names(repo))
+
+
 def set_discovery_filters(repo: Any, filters: List[str]) -> None:
     repo.save_global_setting(DISCOVERY_FILTERS_KEY, [f.strip() for f in filters if f.strip()])
 
@@ -229,19 +376,15 @@ def matches_discovery_filter(name: str, filters: Sequence[str]) -> bool:
     return any(fnmatchcase(name, f.casefold()) if "*" in f else f.casefold() in name for f in filters)
 
 
-def discover_roll_folders(parent_path: str, filters: Sequence[str]) -> List[str]:
-    """Every folder at or under *parent_path* that holds images directly.
-
-    The walk does not enter a roll folder, so its own subfolders (export output, for
-    one) never become rolls. Hidden folders and folders matching *filters* are skipped.
-    """
+def discover_roll_folders(parent_path: str, filters: Sequence[str], exports: Collection[str] = ()) -> List[str]:
+    """Every folder at or under *parent_path* that holds images directly, roll folders' subfolders
+    included. Hidden folders, folders matching *filters* and export folders are skipped with their subfolders."""
+    skips = FolderSkips(tuple(filters), frozenset(name.casefold() for name in exports))
     found = []
     for dirpath, dirnames, _filenames in os.walk(os.path.normpath(parent_path)):
         if folder_counts(dirpath)[0]:
             found.append(dirpath)
-            dirnames[:] = []
-        else:
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not matches_discovery_filter(d, filters))
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not skips(d))
     return found
 
 
@@ -249,22 +392,23 @@ def import_subfolders_as_rolls(repo: Any, parent_path: str, *, skip_dismissed: b
     """Recognize every roll folder under *parent_path* and remember it as an import source.
 
     Idempotent per folder, so a re-run only creates the missing rolls. A roll is named by
-    its path from the folder that holds *parent_path* ("20260901/kentmere_400_1").
+    ``folder_roll_name`` ("20260901/kentmere_400_1"), so the source walked never changes a name.
+    A new source above older ones renames their rolls to join it.
     *skip_dismissed* leaves out folders whose roll was deleted.
     """
     parent_path = os.path.normpath(parent_path)
-    paths = discover_roll_folders(parent_path, discovery_filters(repo))
+    skips = folder_skips(repo)
+    paths = discover_roll_folders(parent_path, skips.filters, skips.exports)
     if not paths:
         return []
     sources = import_sources(repo)
     if _folder_key(parent_path) not in {_folder_key(p) for p in sources}:
         repo.save_global_setting(IMPORT_SOURCES_KEY, [*sources, parent_path])
+        rename_auto_named_rolls(repo)
     if skip_dismissed:
         dismissed = {_folder_key(p) for p in _dismissed_folders(repo)}
         paths = [p for p in paths if _folder_key(p) not in dismissed]
-    # The name is a label, so it joins with "/" on every OS; ROLL_PATH_SEP splits it back.
-    base = os.path.dirname(parent_path)
-    return [recognize_folder(repo, path, ROLL_PATH_SEP.join(os.path.relpath(path, base).split(os.sep))) for path in paths]
+    return [recognize_folder(repo, path) for path in paths]
 
 
 def _under(key: str, folder_key: str) -> bool:
@@ -272,22 +416,23 @@ def _under(key: str, folder_key: str) -> bool:
 
 
 def prune_filtered_rolls(repo: Any) -> int:
-    """Hide folder rolls under an import source whose path from it matches a discovery
-    filter; returns how many it hid. A hidden roll keeps its settings, locks and forks,
-    and a walk that finds its folder again shows it."""
-    filters = discovery_filters(repo)
-    sources = [_folder_key(p) for p in import_sources(repo)]
+    """Hide folder rolls under an import source that no source's walk reaches past a discovery
+    filter; returns how many it hid. A source's own roll stays. A hidden roll keeps its settings,
+    locks and forks, and a walk that finds its folder again shows it."""
+    skips = folder_skips(repo)
+    sources = _sources(repo)
+    source_keys = {_folder_key(s) for s in sources}
     store = _read(repo)
     dropped = []
     for roll_id, entry in store.items():
         if entry.get("kind") != "folder" or entry.get(FILTERED):
             continue
-        key = _folder_key(entry.get("folder_path") or "")
-        for source in sources:
-            if key != source and _under(key, source):
-                if any(matches_discovery_filter(part, filters) for part in os.path.relpath(key, source).split(os.sep)):
-                    dropped.append(roll_id)
-                break
+        path = entry.get("folder_path") or ""
+        if _folder_key(path) in source_keys or not _strictly_under(path, sources):
+            continue
+        # A roll in a hidden folder was opened on purpose; only a filter hides it.
+        if not _covering(sources, skips, path, hidden=False):
+            dropped.append(roll_id)
     for roll_id in dropped:
         store[roll_id] = {**store[roll_id], FILTERED: True}
     if dropped:
@@ -547,6 +692,21 @@ def frame_roll(repo: Any, active_roll_id: Optional[str], asset: dict) -> Optiona
     return active_roll_id or home_roll(repo, asset.get("path") or "")
 
 
+def roll_leaf_name(entry: dict) -> str:
+    """The name the Library shows for a roll: a folder roll's last path segment, a virtual roll's whole name."""
+    name = str(entry.get("name") or "").strip()
+    if entry.get("kind") == "folder":
+        name = name.rsplit(ROLL_PATH_SEP, 1)[-1].strip()
+    return name
+
+
+def export_roll_name(repo: Any, active_roll_id: Optional[str], path: str) -> str:
+    """The Library roll name an export of *path* takes, by `frame_roll`; "" for a file in no roll."""
+    roll_id = frame_roll(repo, active_roll_id, {"path": path})
+    entry = roll_for_id(repo, roll_id) if roll_id else None
+    return roll_leaf_name(entry) if entry else ""
+
+
 def rolls_containing_path(repo: Any, path: str) -> List[str]:
     """Every roll *path* belongs to: directly in a folder roll's folder (not a subfolder, which
     its walk never opens) and not removed from it, or listed in a virtual roll's member_paths.
@@ -656,6 +816,20 @@ def rehome_paths(repo: Any, move: Callable[[str], str]) -> None:
             if key in entry:
                 entry[key] = [move(p) for p in entry[key]]
     _write(repo, store)
+    # Import sources name rolls, so a source left on the old path would rename them wrongly.
+    for key in (IMPORT_SOURCES_KEY, DISMISSED_FOLDERS_KEY):
+        saved = repo.get_global_setting(key, default=None)
+        if isinstance(saved, list):
+            carried, seen = [], set()
+            for path in saved:
+                if isinstance(path, str):
+                    path = move(path)
+                    if _folder_key(path) in seen:
+                        continue
+                    seen.add(_folder_key(path))
+                carried.append(path)
+            if carried != saved:
+                repo.save_global_setting(key, carried)
 
 
 def delete_roll(repo: Any, roll_id: str) -> List[str]:
@@ -757,8 +931,9 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
     # all; its own card, so a per-frame Estimate never locks the crosstalk. A camera RAW's white
     # stays per frame (`_without_decode_white`).
     "fade": ("process", FADE_CARD_FIELDS),
-    # How the roll's camera RAWs decode: white balance, demosaic and highlight recovery.
-    "demosaic": ("process", ("linear_raw", "demosaic_preview", "demosaic_export", "highlight_reconstruction")),
+    # How the roll's camera RAWs decode: demosaic and highlight recovery. White Balance is each
+    # scan's own, on its Setup (services/assets/scan_setup.py).
+    "demosaic": ("process", ("demosaic_preview", "demosaic_export", "highlight_reconstruction")),
     "process": (
         "process",
         (
@@ -791,7 +966,7 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
     "metadata_gear": ("metadata", GEAR_FIELDS),
     "metadata_capture": (
         "metadata",
-        ("capture_date", "gps_latitude", "gps_longitude", "location_city", "location_state", "location_country"),
+        ("capture_date", "gps_latitude", "gps_longitude", "location_city", "location_state", "location_country", "capture_timezone"),
     ),
     "metadata_process": ("metadata", PROCESS_FIELDS),
     "metadata_scanning": ("metadata", SCANNING_FIELDS + ("capture_roll",)),

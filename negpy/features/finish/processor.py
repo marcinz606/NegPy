@@ -14,7 +14,7 @@ from negpy.features.finish.models import FinishConfig
 from negpy.features.lab.logic import apply_saturation
 from negpy.features.process.models import ProcessMode
 from negpy.features.process.path import is_mono
-from negpy.features.toning.processor import ToningProcessor
+from negpy.features.toning.processor import ToningProcessor, compensated_black
 
 if TYPE_CHECKING:
     from negpy.domain.models import WorkspaceConfig
@@ -55,7 +55,10 @@ def rebate_tone(settings: "WorkspaceConfig", metrics: Any) -> np.ndarray:
     printed = PhotometricProcessor(exposure, bw_weights=weights).process(strip[None].astype(np.float32), ctx)
     if settings.lab.saturation != 1.0 or settings.lab.skin_protection > 0:
         printed = apply_saturation(printed, settings.lab.saturation, settings.lab.skin_protection)
-    printed = np.asarray(ToningProcessor(settings.toning, settings.altproc.alt_process, is_mono(settings.process)).process(printed, ctx))[0]
+    # The ramp never goes through Sabattier, so its black is the plain print's.
+    black = compensated_black(settings.process, settings.exposure, AltProcess.NONE)
+    toning = ToningProcessor(settings.toning, settings.altproc.alt_process, is_mono(settings.process), black)
+    printed = np.asarray(toning.process(printed, ctx))[0]
     return np.ascontiguousarray(printed / np.maximum(printed[:1], 1e-6), dtype=np.float32)
 
 

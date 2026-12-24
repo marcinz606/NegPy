@@ -1,11 +1,11 @@
 use numpy::{
-    PyArray2, PyArrayDyn, PyArrayMethods, PyReadonlyArray2, PyReadonlyArrayDyn,
-    PyUntypedArrayMethods,
+    PyArray2, PyArray3, PyArrayDyn, PyArrayMethods, PyReadonlyArray2, PyReadonlyArray3,
+    PyReadonlyArrayDyn, PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::warp::{self, Border, Image, Interp};
+use crate::warp::{self, Border, Image, Interp, Maps};
 
 fn image<'a>(src: &'a PyReadonlyArrayDyn<'_, f32>) -> PyResult<Image<'a>> {
     let (h, w, cn) = match src.shape() {
@@ -19,7 +19,13 @@ fn image<'a>(src: &'a PyReadonlyArrayDyn<'_, f32>) -> PyResult<Image<'a>> {
     let data = src
         .as_slice()
         .map_err(|_| PyValueError::new_err("needs a contiguous image"))?;
-    Ok(Image { data, h, w, cn })
+    Ok(Image {
+        data,
+        first: 0,
+        h,
+        w,
+        cn,
+    })
 }
 
 /// A new float32 output of `dh` x `dw` with the source's channel layout, filled by `f`.
@@ -96,6 +102,108 @@ fn remap<'py>(
     })
 }
 
+/// Samples a lens correction a block of rows at a time, in memory kept from block to block.
+#[pyclass]
+#[derive(Default)]
+struct LensSampler {
+    /// The uint16 rows a block reads, in float32.
+    float: Vec<f32>,
+    out: Option<Py<PyArray3<f32>>>,
+}
+
+#[pymethods]
+impl LensSampler {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// `np.maximum(remap(src, ..., "cubic"), 0)` of an HxWx3 image, uint16 (over 65535) or
+    /// float32. `maps` holds one (map_x, map_y) for the three channels, or one for each. The next
+    /// call overwrites the array this one returns.
+    fn sample<'py>(
+        &mut self,
+        py: Python<'py>,
+        src: &Bound<'py, PyAny>,
+        maps: Vec<(PyReadonlyArray2<'py, f32>, PyReadonlyArray2<'py, f32>)>,
+    ) -> PyResult<Bound<'py, PyArray3<f32>>> {
+        let not_contiguous = |_| PyValueError::new_err("needs contiguous arrays");
+        let Some((first, _)) = maps.first() else {
+            return Err(PyValueError::new_err("needs a map"));
+        };
+        let (dh, dw) = (first.shape()[0], first.shape()[1]);
+        let mut planes = Vec::with_capacity(maps.len());
+        for (mx, my) in &maps {
+            if mx.shape() != [dh, dw] || my.shape() != [dh, dw] {
+                return Err(PyValueError::new_err("the maps differ in size"));
+            }
+            planes.push((
+                mx.as_slice().map_err(not_contiguous)?,
+                my.as_slice().map_err(not_contiguous)?,
+            ));
+        }
+        let maps = match planes[..] {
+            [one] => Maps::One(one),
+            [r, g, b] => Maps::Each([r, g, b]),
+            _ => return Err(PyValueError::new_err("needs one map or three")),
+        };
+        let dims = |shape: &[usize]| match *shape {
+            [h, w, 3] if h > 0 && w > 0 => Ok((h, w)),
+            _ => Err(PyValueError::new_err("needs an HxWx3 image")),
+        };
+        let fresh = || PyArray3::<f32>::zeros(py, [dh, dw, 3], false);
+        if dh == 0 || dw == 0 {
+            return Ok(fresh());
+        }
+        let float_src = src.extract::<PyReadonlyArray3<f32>>();
+        // An array that is this call's source cannot be written.
+        let out = match self.out.take().map(|out| out.into_bound(py)) {
+            Some(out) if out.shape() == [dh, dw, 3] && out.try_readwrite().is_ok() => out,
+            _ => fresh(),
+        };
+        {
+            let mut rw = out.try_readwrite()?;
+            let dst = rw.as_slice_mut()?;
+            if let Ok(src) = float_src {
+                let (h, w) = dims(src.shape())?;
+                let img = Image {
+                    data: src.as_slice().map_err(not_contiguous)?,
+                    first: 0,
+                    h,
+                    w,
+                    cn: 3,
+                };
+                super::detach(py, dst.len(), || warp::remap_lens(&img, &maps, dw, dst));
+            } else {
+                let src = src.extract::<PyReadonlyArray3<u16>>()?;
+                let (h, w) = dims(src.shape())?;
+                let data = src.as_slice().map_err(not_contiguous)?;
+                let float = &mut self.float;
+                super::detach(py, dst.len(), || {
+                    let my: Vec<&[f32]> = planes.iter().map(|m| m.1).collect();
+                    let rows = warp::cubic_rows(&my, h);
+                    let data = &data[rows.start * w * 3..rows.end * w * 3];
+                    if float.len() < data.len() {
+                        float.resize(data.len(), 0.0);
+                    }
+                    let float = &mut float[..data.len()];
+                    crate::convert::uint16_to_float32(data, float);
+                    let img = Image {
+                        data: float,
+                        first: rows.start,
+                        h,
+                        w,
+                        cn: 3,
+                    };
+                    warp::remap_lens(&img, &maps, dw, dst);
+                });
+            }
+        }
+        self.out = Some(out.clone().unbind());
+        Ok(out)
+    }
+}
+
 /// `apply_radial_distortion` of a float32 image: the remap with the scale-to-fill `s`, the
 /// center and 1 / halfdiag^2, each rounded to float32.
 #[pyfunction]
@@ -131,6 +239,28 @@ fn warp_affine<'py>(
     let m = matrix::<6>(&m, 2)?;
     output(py, &src, dsize, |dst| {
         warp::warp_affine(&img, mode, m, inverse_map, dsize.0, dst)
+    })
+}
+
+/// `warp_affine` of a part after its radial lens straightening, in one resample: `m` maps the
+/// straightened part to the output, and k1 is normalized to the part's half-diagonal.
+#[pyfunction]
+#[pyo3(signature = (src, m, dsize, k1, interpolation="cubic", border="constant"))]
+fn warp_affine_radial<'py>(
+    py: Python<'py>,
+    src: PyReadonlyArrayDyn<'py, f32>,
+    m: PyReadonlyArray2<'py, f64>,
+    dsize: (usize, usize),
+    k1: f64,
+    interpolation: &str,
+    border: &str,
+) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
+    let img = image(&src)?;
+    let mode = mode(interpolation, border, false)?;
+    let m = matrix::<6>(&m, 2)?;
+    let lens = warp::Radial::for_size(img.w, img.h, k1);
+    output(py, &src, dsize, |dst| {
+        warp::warp_affine_radial(&img, mode, m, lens, dsize.0, dst)
     })
 }
 
@@ -216,8 +346,10 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rotation_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(affine_uv_grid, m)?)?;
     m.add_function(wrap_pyfunction!(perspective_transform, m)?)?;
+    m.add_class::<LensSampler>()?;
     m.add_function(wrap_pyfunction!(remap, m)?)?;
     m.add_function(wrap_pyfunction!(remap_radial, m)?)?;
     m.add_function(wrap_pyfunction!(warp_affine, m)?)?;
+    m.add_function(wrap_pyfunction!(warp_affine_radial, m)?)?;
     m.add_function(wrap_pyfunction!(warp_perspective, m)?)
 }

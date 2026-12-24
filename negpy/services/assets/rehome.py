@@ -4,11 +4,11 @@ import os
 import sys
 from typing import Any, Optional
 
-from negpy.services.assets import composites, rolls
+from negpy.services.assets import capture_facts, composites, rolls
 
 
 def rehome_path_prefix(repo: Any, old_prefix: str, new_prefix: str) -> None:
-    """Repoint the edits DB, the rolls and the composites from *old_prefix* to *new_prefix*.
+    """Repoint the edits DB, the rolls, the composites and the capture facts from *old_prefix* to *new_prefix*.
     Content hashes do not move, but these stores find a frame by its path."""
     old_prefix, new_prefix = old_prefix.rstrip("/\\"), new_prefix.rstrip("/\\")
 
@@ -20,6 +20,7 @@ def rehome_path_prefix(repo: Any, old_prefix: str, new_prefix: str) -> None:
     repo.rehome_path_prefix(old_prefix, new_prefix)
     rolls.rehome_paths(repo, move)
     composites.rehome_paths(repo, move)
+    capture_facts.rehome_paths(repo, move)
 
 
 def entry_folder_missing(entry: Optional[dict]) -> bool:
@@ -136,6 +137,7 @@ def relink_folder_roll(repo: Any, roll_id: str, new_path: str) -> tuple[Optional
     default_name = bool(old_path) and entry.get("name") == rolls.folder_roll_name(repo, old_path)
     if old_path:
         rehome_path_prefix(repo, old_path, new_path)
+        rolls.rename_auto_named_rolls(repo, moved=(old_path, new_path))
     if default_name:
         rolls.rename_roll(repo, roll_id, rolls.folder_roll_name(repo, new_path))
     return old_path, ""

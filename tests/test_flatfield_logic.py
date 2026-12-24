@@ -202,7 +202,7 @@ def test_a_half_frame_takes_its_own_half_of_the_gain(gain_store):
         readback_metrics=False,
         gain_slices=cut,
     )
-    np.testing.assert_allclose(processor._precorrect_value, expected, rtol=0.02)
+    np.testing.assert_allclose(processor._precorrect_cache._entries[0][1], expected, rtol=0.02)
 
 
 def test_without_the_cut_the_gain_would_be_stretched(gain_store):
@@ -370,4 +370,4 @@ def test_a_turned_half_frame_takes_the_turned_gain_before_its_cut(gain_store):
         gain_slices=cut,
         source_orientation=6,
     )
-    np.testing.assert_allclose(processor._precorrect_value, expected, rtol=0.02)
+    np.testing.assert_allclose(processor._precorrect_cache._entries[0][1], expected, rtol=0.02)

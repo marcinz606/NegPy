@@ -2,6 +2,7 @@ from negpy.kernel.system.i18n import tr
 from PyQt6.QtCore import Qt, QSize, pyqtSignal
 from PyQt6.QtWidgets import QPushButton, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QWidget
 import qtawesome as qta
+from negpy.desktop.view.widgets.fold import group_fold
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 from negpy.desktop.view.sidebar.base import BaseSidebar
@@ -9,10 +10,12 @@ from negpy.desktop.session import ToolMode
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import header_button, hint_label, section_subheader, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
+from negpy.features.exposure.bw_filter import printed_local
 from negpy.features.local.logic import limited_indices
 from negpy.features.local.models import MAX_KEYED_MASKS, MaskKey, MaskShape
+from negpy.features.process.models import ProcessMode
 from negpy.features.process.path import RenderPath, render_path
-from negpy.services.view.printing_notes import tone_limit_label
+from negpy.services.view.printing_notes import filtration_label, tone_limit_label
 
 
 _MASK_ROW_H = 30
@@ -100,6 +103,16 @@ class LocalSidebar(BaseSidebar):
         self.flash_slider = CompactSlider(tr("Flash"), 0.0, 1.0, 0.0)
         self.flash_slider.setToolTip(tr("Brings back detail in bright areas inside the mask, like Preflash."))
 
+        self.cyan_slider = CompactSlider(tr("Cyan"), -1.0, 1.0, 0.0, has_neutral=True)
+        self.cyan_slider.slider.setObjectName("cyan_slider")
+        self.cyan_slider.setToolTip(tr("Shifts the color inside the mask between cyan and red, on top of the Filtration card."))
+        self.magenta_slider = CompactSlider(tr("Magenta"), -1.0, 1.0, 0.0, has_neutral=True)
+        self.magenta_slider.slider.setObjectName("magenta_slider")
+        self.magenta_slider.setToolTip(tr("Shifts the color inside the mask between magenta and green, on top of the Filtration card."))
+        self.yellow_slider = CompactSlider(tr("Yellow"), -1.0, 1.0, 0.0, has_neutral=True)
+        self.yellow_slider.slider.setObjectName("yellow_slider")
+        self.yellow_slider.setToolTip(tr("Shifts the color inside the mask between yellow and blue, on top of the Filtration card."))
+
         self._tone_keys = (MaskKey.OFF, MaskKey.HIGHLIGHTS, MaskKey.SHADOWS)
         self.tone_btn = SegmentedChoice(
             (("fa5s.adjust", tr("All")), ("fa5s.sun", tr("Highlights")), ("fa5s.moon", tr("Shadows"))),
@@ -117,6 +130,11 @@ class LocalSidebar(BaseSidebar):
         self.layout.addWidget(self.grade_slider)
         self.layout.addWidget(self.flash_slider)
         self.layout.addWidget(self.feather_slider)
+        filtration_header, self.filtration_fold = group_fold(
+            "local_filtration", tr("Filtration"), self.cyan_slider, self.magenta_slider, self.yellow_slider
+        )
+        self.layout.addLayout(filtration_header)
+        self.layout.addWidget(self.filtration_fold)
         self.layout.addWidget(section_subheader(tr("Tone Limit")))
         self.layout.addWidget(self.tone_btn)
         self.tone_limit_rail = SliderGroup(self.key_zone_slider, self.key_softness_slider)
@@ -135,6 +153,9 @@ class LocalSidebar(BaseSidebar):
             (self.feather_slider, "feather"),
             (self.grade_slider, "grade"),
             (self.flash_slider, "flash"),
+            (self.cyan_slider, "cyan"),
+            (self.magenta_slider, "magenta"),
+            (self.yellow_slider, "yellow"),
             (self.key_zone_slider, "key_zone"),
             (self.key_softness_slider, "key_softness"),
         ):
@@ -165,14 +186,19 @@ class LocalSidebar(BaseSidebar):
         dodge, burn = palette_for(self.state.color_vision).dodge_burn
         limited = limited_indices(self.state.config.local)
         flashed = bool(mask.flash) and i not in limited  # a tone-limited mask carries no flash
+        filtration = filtration_label(mask)
         if mask.stops > 0:
             kind, color = tr("Burn"), burn
         elif mask.stops < 0:
             kind, color = tr("Dodge"), dodge
         else:
-            # A mask that only changes grade, or only flashes, is neither: it re-prints the area
-            # at its own contrast, or pre-exposes it, without adding or holding back exposure.
-            kind, color = (tr("Flash") if flashed and not mask.grade else tr("Grade")), THEME.text_primary
+            # A mask that only changes grade or color, or only flashes, is neither: it adds or holds
+            # back no exposure.
+            kind, color = tr("Grade"), THEME.text_primary
+            if filtration and not mask.grade:
+                kind = tr("Filtration")
+            elif flashed and not mask.grade:
+                kind = tr("Flash")
         row = _MaskRow()
         lay = QHBoxLayout(row)
         lay.setContentsMargins(THEME.space_md, THEME.space_xs, THEME.space_sm, THEME.space_xs)
@@ -183,6 +209,8 @@ class LocalSidebar(BaseSidebar):
             values.append(f"{mask.grade:+.0f} R")
         if flashed:
             values.append(tr("flash {value:.2f}", value=mask.flash))
+        if filtration:
+            values.append(filtration)
         if i in limited:
             values.append(tone_limit_label(mask))
         # The shape icon enables/disables the mask's effect; the row dims to text_muted while
@@ -248,7 +276,7 @@ class LocalSidebar(BaseSidebar):
 
             self.mask_list.blockSignals(True)
             self.mask_list.clear()
-            for i, mask in enumerate(conf.masks):
+            for i, mask in enumerate(printed_local(self.state.config.process, conf).masks):
                 item = QListWidgetItem()
                 row = self._build_mask_row(i, mask)
                 item.setSizeHint(QSize(0, _MASK_ROW_H))
@@ -268,6 +296,8 @@ class LocalSidebar(BaseSidebar):
             # The distance between the handles sets the card-edge softness, not a blur.
             self.feather_slider.setEnabled(editable and mask.shape != MaskShape.GRADIENT)
             self.grade_slider.setEnabled(editable)
+            self.filtration_fold.content.setEnabled(editable)
+            self.filtration_fold.content.setVisible(self.state.config.process.process_mode != ProcessMode.BW)
             limited = limited_indices(conf)
             full = has_selection and idx not in limited and len(limited) >= MAX_KEYED_MASKS
             self.tone_btn.setEnabled(editable)
@@ -285,6 +315,9 @@ class LocalSidebar(BaseSidebar):
                 self.feather_slider.setValue(mask.feather)
                 self.grade_slider.setValue(mask.grade)
                 self.flash_slider.setValue(mask.flash)
+                self.cyan_slider.setValue(mask.cyan)
+                self.magenta_slider.setValue(mask.magenta)
+                self.yellow_slider.setValue(mask.yellow)
                 self.tone_btn.setCurrentIndex(self._tone_keys.index(mask.key))
                 self.key_zone_slider.setValue(mask.key_zone)
                 self.key_softness_slider.setValue(mask.key_softness)
@@ -298,6 +331,9 @@ class LocalSidebar(BaseSidebar):
             self.feather_slider,
             self.grade_slider,
             self.flash_slider,
+            self.cyan_slider,
+            self.magenta_slider,
+            self.yellow_slider,
             self.tone_btn,
             self.key_zone_slider,
             self.key_softness_slider,

@@ -124,7 +124,8 @@ fn fill_poly<'py>(
 }
 
 /// One mask for `local_maps`: ("fill", outline Nx2 int32, sigma) or ("ramp", (ax, ay, kx, ky))
-/// or ("empty",), then invert, plane (-1 for none), stops, grade, flash.
+/// or ("empty",), then invert, plane (-1 for none), stops, grade, flash, then the filter's
+/// R, G, B stops.
 type MaskSpec<'py> = (
     String,
     Option<numpy::PyReadonlyArrayDyn<'py, i32>>,
@@ -132,11 +133,13 @@ type MaskSpec<'py> = (
     bool,
     i64,
     (f32, f32, f32),
+    [f32; 3],
 );
 
 fn local_mask(spec: MaskSpec<'_>, planes: usize) -> PyResult<crate::shapes::LocalMask> {
     use crate::shapes::{LocalMask, MaskAlpha};
-    let (kind, outline, (sigma, ax, ay, kx, ky), invert, plane, (stops, grade, flash)) = spec;
+    let (kind, outline, (sigma, ax, ay, kx, ky), invert, plane, (stops, grade, flash), filter) =
+        spec;
     let alpha = match kind.as_str() {
         "fill" => {
             let pts = outline.ok_or_else(|| PyValueError::new_err("a fill needs its outline"))?;
@@ -153,6 +156,9 @@ fn local_mask(spec: MaskSpec<'_>, planes: usize) -> PyResult<crate::shapes::Loca
     if plane.is_some_and(|k| 3 + k >= planes) {
         return Err(PyValueError::new_err("plane out of range"));
     }
+    if plane.is_none() && filter != [0.0; 3] && planes < 6 {
+        return Err(PyValueError::new_err("a filter needs its three planes"));
+    }
     Ok(LocalMask {
         alpha,
         invert,
@@ -160,6 +166,7 @@ fn local_mask(spec: MaskSpec<'_>, planes: usize) -> PyResult<crate::shapes::Loca
         stops,
         grade,
         flash,
+        filter,
     })
 }
 

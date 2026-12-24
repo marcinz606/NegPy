@@ -22,6 +22,7 @@ class StitchConfig:
     stitch_sizes: tuple[tuple[int, int], ...] = ()  # full-res decoded (W, H) per part
     stitch_triplets: tuple[tuple[str, str], ...] = ()  # RGB-scan (green, blue) per part incl. primary
     stitch_align: bool = True  # sub-pixel registration within each part's triplet
+    stitch_k1: float = 0.0  # lens straightening of every part, measured at registration
 
 
 def stitch_has_triplets(config: StitchConfig) -> bool:

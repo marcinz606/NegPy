@@ -176,8 +176,7 @@ def test_run_pipeline_gates_triplets(monkeypatch):
     ip.engine_gpu = None
     ip.engine_cpu = __import__("unittest.mock", fromlist=["MagicMock"]).MagicMock()
     ip.engine_cpu.process.return_value = np.zeros((8, 8, 3), dtype=np.float32)
-    ip._precorrect_key = None
-    ip._precorrect_value = None
+    ip._precorrect_cache = ip_mod._TwoSlotCache(resolution=1)
     ip._meter_memo = {}
     ip._prepare_gate = __import__("threading").Lock()
     ip._augment_retouch = lambda settings, img, key: (settings, None, [])
