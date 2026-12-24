@@ -45,6 +45,10 @@ class LocalMask:
     # Preflash under the mask, a fraction of the threshold exposure: compresses the region's
     # highlights without a burn's density. 0 = off; a tone-limited mask carries no flash.
     flash: float = 0.0
+    # Color filtration on top of the frame's, on the scale of wb_cyan (1.0 = 20cc).
+    cyan: float = 0.0
+    magenta: float = 0.0
+    yellow: float = 0.0
     shape: MaskShape = MaskShape.POLYGON
     # Apply the mask outside the shape, not inside it.
     invert: bool = False

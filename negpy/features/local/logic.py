@@ -5,6 +5,7 @@ import negpy_core
 import numpy as np
 
 from negpy.features.local.models import MAX_KEYED_MASKS, LocalAdjustmentsConfig, LocalMask, MaskKey, MaskShape
+from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 from negpy.features.geometry.logic import map_coords_to_geometry, smooth_polyline
 
 _OVAL_SAMPLES = 64
@@ -69,7 +70,7 @@ def rasterise(
     sigma. A gradient ignores it, because the distance between its two points sets the softness.
     """
     kind, outline, params = _mask_spec(shape, pts, h, w, feather_sigma)
-    return negpy_core.rasterise_mask((h, w), (kind, outline, params, bool(invert), -1, (0.0, 0.0, 0.0)))
+    return negpy_core.rasterise_mask((h, w), (kind, outline, params, bool(invert), -1, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
 
 
 def _tinted_area(mask, grid: int) -> np.ndarray | None:
@@ -116,13 +117,14 @@ def compute_local_maps(
     converge_v: float = 0.0,
     converge_h: float = 0.0,
 ) -> np.ndarray:
-    """Per-pixel dodge/burn maps [h, w, 3 + K] float32. Planes 0-2 sum the unlimited masks' value x feathered alpha:
-    stops (positive = burn), grade delta in ISO-R points, flash fraction. Plane 3 + k is the alpha of the k-th of
-    `limited_masks`, which cannot be pre-summed because its weight depends on tone. All zeros with no masks."""
+    """Per-pixel dodge/burn maps [h, w, 3 + K] float32, plus 3 with `has_filter_planes`. Planes 0-2 sum the unlimited
+    masks' value x feathered alpha: stops (positive = burn), grade delta in ISO-R points, flash fraction; the last 3
+    sum `filter_stops`. Plane 3 + k is the alpha of the k-th of `limited_masks`, which cannot be pre-summed because
+    its weight depends on tone."""
     limited = limited_indices(config)
-    maps = np.zeros((h, w, 3 + len(limited)), dtype=np.float32)
+    planes = 3 + len(limited) + (3 if has_filter_planes(config) else 0)
     if not config.masks:
-        return maps
+        return np.zeros((h, w, planes), dtype=np.float32)
 
     short_side = float(min(h, w))
     specs = []
@@ -147,8 +149,26 @@ def compute_local_maps(
         ]
         kind, outline, params = _mask_spec(mask.shape, transformed, h, w, mask.feather * short_side)
         plane = limited.index(i) if i in limited else -1
-        specs.append((kind, outline, params, bool(mask.invert), plane, (float(mask.stops), float(mask.grade), float(mask.flash))))
-    return negpy_core.local_maps((h, w, 3 + len(limited)), specs)
+        values = (float(mask.stops), float(mask.grade), float(mask.flash))
+        specs.append((kind, outline, params, bool(mask.invert), plane, values, filter_stops(mask) if plane < 0 else (0.0, 0.0, 0.0)))
+    return negpy_core.local_maps((h, w, planes), specs)
+
+
+def filter_stops(mask: LocalMask) -> Tuple[float, float, float]:
+    """The mask's filtration as print stops per channel, so it takes local_ev_scale as a burn does
+    and one value filters as much as the same value of the frame's (filtration_offsets)."""
+    per_unit = float(EXPOSURE_CONSTANTS["cmy_max_density"]) / math.log10(2.0)
+    return (mask.cyan * per_unit, mask.magenta * per_unit, mask.yellow * per_unit)
+
+
+def has_filter_planes(config: LocalAdjustmentsConfig) -> bool:
+    """Whether compute_local_maps ends with the three filtration planes. A tone-limited mask's filter
+    rides its limited_mask_params row instead."""
+    limited = limited_indices(config)
+    return any(
+        m.enabled and (m.cyan or m.magenta or m.yellow) and len(m.vertices) >= min_points(m.shape) and i not in limited
+        for i, m in enumerate(config.masks)
+    )
 
 
 def limited_indices(config: LocalAdjustmentsConfig) -> List[int]:

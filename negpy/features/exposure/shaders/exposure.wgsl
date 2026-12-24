@@ -66,8 +66,11 @@ struct ExposureUniforms {
     diff_range: vec4<f32>,
     // Print-stock LUT: xyz = e_max per dye (0 = no LUT), w = the black luminance BPC maps to 0.
     lut: vec4<f32>,
-    // B&W collapse weights on the normalized log channels (collapse_weights); w is a pad.
+    // B&W collapse weights on the normalized log channels (collapse_weights); w = 1 when
+    // filter_tex carries the unlimited masks' filtration.
     bw: vec4<f32>,
+    // Tone-limited masks' filtration (limited_mask_params): R, G, B stops each; w is a pad.
+    key_filter: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var input_tex: texture_2d<f32>;
@@ -78,10 +81,13 @@ struct ExposureUniforms {
 // Analysis-grid planes: r = Contrast Mask, gba = Diffusion. Upscaled here, not uploaded at
 // render size, so a slider costs a uniform write and no transfer.
 @group(0) @binding(4) var mask_tex: texture_2d<f32>;
-// Shape alpha of each tone-limited mask, one per channel (planes 2+ of compute_local_maps).
+// Shape alpha of each tone-limited mask, one per channel (plane 3 + k of compute_local_maps).
 @group(0) @binding(5) var key_tex: texture_2d<f32>;
 // The stock's LUT unrolled to 2D: node (i, j, k) at texel (i + N*j, k). A 1x1 dummy without one.
 @group(0) @binding(6) var lut_tex: texture_2d<f32>;
+
+// The unlimited masks' filtration in R, G, B stops. A 1x1 dummy without any.
+@group(0) @binding(7) var filter_tex: texture_2d<f32>;
 
 fn lut_node(i: i32, j: i32, k: i32, n: i32) -> vec3<f32> {
     return textureLoad(lut_tex, vec2<i32>(i + n * j, k), 0).xyz;
@@ -275,6 +281,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // .r = dodge/burn stops (positive = burn), .g = flash fraction, .b = ISO-R deltas, turned into a
     // slope multiplier here (local_grade_factor_map) so a Grade change re-uploads nothing.
     var ev = 0.0;
+    var filtration = vec3<f32>(0.0);
     var gfac = 1.0;
     var flash = params.hue.y;
     if (params.ev_scale.w != 0.0) {
@@ -282,6 +289,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         ev = local_maps.r;
         flash = flash + local_maps.g;
         var dr = local_maps.b;
+        if (params.bw.w != 0.0) {
+            filtration = textureLoad(filter_tex, coords, 0).rgb;
+        }
         let n_key = i32(params.key_meta.x);
         if (n_key > 0) {
             // The unburned tone: no mask can move the pixels it selects. Mirrors the CPU
@@ -293,6 +303,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let a = alphas[k] * tone_key_weight(lum, e.z, e.w);
                 ev = ev + e.x * a;
                 dr = dr + e.y * a;
+                filtration = filtration + params.key_filter[k].xyz * a;
             }
         }
         let r0 = params.key_meta.y;
@@ -317,7 +328,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let r = params.diff_range[ch];
             base = log(mix(pow(10.0, base * r), pow(10.0, diffused[ch] * r), params.mask.w)) / (2.302585 * r);
         }
-        let val = base + params.cmy_offsets[ch] + ev * params.ev_scale[ch];
+        let val = base + params.cmy_offsets[ch] + (ev + filtration[ch]) * params.ev_scale[ch];
         // Quadratic per-channel core (curvature 0 -> the original straight line).
         // gfac is the local grade: a slope rotation about this channel's pivot, so a
         // masked region's own midtone holds. Curvature stays global.

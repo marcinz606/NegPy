@@ -41,7 +41,7 @@ fn plane<'a>(a: &'a PyReadonlyArrayDyn<'_, f32>, h: usize, w: usize) -> PyResult
     shadow_cmy, highlight_cmy, d_min_rgb, d_max, a_toe_base, a_sh_base, toe_height,
     sh_height, zone_center, shadow_density, highlight_density, shadow_grade, highlight_grade,
     zone_sh_center, zone_hi_center, zone_k, v_star, midtone_gamma, gamma_width, dye_mix,
-    use_dye_mix, sep_k3, sep_damping, sep_ref, use_sep_damping, ev_map, ev_scale, use_ev,
+    use_dye_mix, sep_k3, sep_damping, sep_ref, use_sep_damping, ev_map, ev_scale, use_ev, filter_map, use_filter,
     grade_map, use_grade, key_alpha, key_params, use_key, grade_deltas, r0, r_min, r_max, flash,
     flash_v, flash_gamma, flash_map, use_flash, diff_plane, diff_rect, diff_mix, diff_range,
     use_diff, lut, lut_e_max, lut_black, use_lut, bpc=false, black_hold=0.0
@@ -85,6 +85,8 @@ fn apply_print_curve<'py>(
     ev_map: PyReadonlyArrayDyn<'py, f32>,
     ev_scale: PyReadonlyArray1<'py, f32>,
     use_ev: bool,
+    filter_map: PyReadonlyArrayDyn<'py, f32>,
+    use_filter: bool,
     grade_map: PyReadonlyArrayDyn<'py, f32>,
     use_grade: bool,
     key_alpha: PyReadonlyArrayDyn<'py, f32>,
@@ -122,21 +124,24 @@ fn apply_print_curve<'py>(
     let keys = if use_key {
         let kp = key_params.as_array();
         let n = kp.shape()[0];
-        if kp.shape()[1] != 4 || key_alpha.shape() != [h, w, n] {
+        if kp.shape()[1] != 7 || key_alpha.shape() != [h, w, n] {
             return Err(PyValueError::new_err(
-                "key_alpha must be HxWxK with K x 4 key_params",
+                "key_alpha must be HxWxK with K x 7 key_params",
             ));
         }
         Some((
             contiguous(&key_alpha)?,
             (0..n)
                 .map(|i| std::array::from_fn(|j| kp[[i, j]]))
-                .collect::<Vec<[f64; 4]>>(),
+                .collect::<Vec<[f64; 7]>>(),
             plane(&grade_deltas, h, w)?,
         ))
     } else {
         None
     };
+    if use_filter && filter_map.shape() != [h, w, 3] {
+        return Err(PyValueError::new_err("filter_map must be HxWx3"));
+    }
     let diffusion = if use_diff {
         let [gh, gw, 3] = diff_plane.shape()[..] else {
             return Err(PyValueError::new_err("diff_plane must be gh x gw x 3"));
@@ -202,6 +207,7 @@ fn apply_print_curve<'py>(
             .transpose()?,
         ev: use_ev.then(|| plane(&ev_map, h, w)).transpose()?,
         ev_scale: triplet(&ev_scale)?,
+        filter: use_filter.then(|| contiguous(&filter_map)).transpose()?,
         grade: (use_grade && !use_key)
             .then(|| plane(&grade_map, h, w))
             .transpose()?,
