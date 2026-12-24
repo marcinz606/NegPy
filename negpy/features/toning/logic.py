@@ -3,7 +3,7 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 import negpy_core
 
-from negpy.domain.types import ImageBuffer
+from negpy.domain.types import LUMA_B, LUMA_G, LUMA_R, ImageBuffer
 from negpy.kernel.image.logic import WORKING_LAB
 from negpy.kernel.image.validation import ensure_image
 
@@ -114,6 +114,8 @@ def _apply_chemical_toning_jit(
     van_power: float,
     van_gain: np.ndarray,
     gold_flat: float,
+    black: float,
+    toned_black: float,
 ) -> np.ndarray:
     """
     Silver-ledger chemical toning on linear reflectance. All baths compete for
@@ -130,6 +132,8 @@ def _apply_chemical_toning_jit(
     gold_flat drops gold's bleach-limited density weighting for a flat
     conversion — how it behaves on a lith print, where it "attacks all densities
     evenly" instead of starting in the highlights.
+
+    black and toned_black are the reflectances that 0 stands for in the input and the output.
     """
     return negpy_core.apply_chemical_toning(
         img,
@@ -159,6 +163,8 @@ def _apply_chemical_toning_jit(
         van_power,
         van_gain,
         gold_flat,
+        black,
+        toned_black,
     )
 
 
@@ -194,6 +200,7 @@ def apply_chemical_toning(
     copper_strength: float = 0.0,
     vanadium_strength: float = 0.0,
     lith_active: bool = False,
+    black: float = 0.0,
 ) -> ImageBuffer:
     """
     Selenium / sepia / gold / iron-blue / copper / vanadium-green toning of a
@@ -201,6 +208,9 @@ def apply_chemical_toning(
 
     lith_active swaps in LITH_TONING_CONSTANTS for selenium and gold, the two
     baths that behave differently on lith silver.
+
+    black: the paper black that black point compensation mapped to 0. The baths act on the
+    paper's own densities, so the print goes back to them and is compensated again after.
     """
     if (
         selenium_strength == 0
@@ -212,6 +222,8 @@ def apply_chemical_toning(
     ):
         return img
 
+    strengths = (selenium_strength, sepia_strength, gold_strength, blue_strength, copper_strength, vanadium_strength)
+    toned = toned_black(black, *strengths, lith_active=lith_active)
     c = {**TONING_CONSTANTS, **LITH_TONING_CONSTANTS} if lith_active else TONING_CONSTANTS
     return ensure_image(
         _apply_chemical_toning_jit(
@@ -242,5 +254,17 @@ def apply_chemical_toning(
             float(c["van_power"]),
             np.array(c["van_gain"], dtype=np.float32),
             1.0 if lith_active else 0.0,
+            float(black),
+            toned,
         )
     )
+
+
+def toned_black(black: float, *strengths: float, lith_active: bool = False) -> float:
+    """The reflectance a toned print's black point compensation maps to 0, for both engines: the
+    untoned paper black, or the toned one's luma where the bath deepens it. A bath that weakens
+    the black therefore prints it lighter than 0. Strengths in apply_chemical_toning's order."""
+    if black <= 0.0:
+        return 0.0
+    r, g, b = apply_chemical_toning(np.full((1, 1, 3), black, dtype=np.float32), *strengths, lith_active=lith_active)[0, 0]
+    return min(black, float(LUMA_R * r + LUMA_G * g + LUMA_B * b))

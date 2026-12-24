@@ -38,7 +38,7 @@ from negpy.features.exposure.papers import effective_paper_profile
 from negpy.features.cyanotype.processor import CyanotypeProcessor
 from negpy.features.lith.processor import LithProcessor
 from negpy.features.sabattier.processor import SabattierProcessor
-from negpy.features.toning.processor import ToningProcessor
+from negpy.features.toning.processor import ToningProcessor, compensated_black
 from negpy.features.altprocess.models import AltProcess
 from negpy.features.process.models import FADE_RENDER_FIELDS, ProcessMode
 from negpy.features.lab.logic import apply_clahe
@@ -81,7 +81,8 @@ def print_stages(settings: WorkspaceConfig, img: ImageBuffer, context: PipelineC
     img = CyanotypeProcessor(settings.altproc).process(img, context)
     img = SabattierProcessor(settings.altproc, paper).process(img, context)
     alt = settings.altproc.alt_process if settings.process.process_mode == ProcessMode.BW else AltProcess.NONE
-    return ToningProcessor(settings.toning, alt, is_mono(settings.process)).process(img, context)
+    black = compensated_black(settings.process, settings.exposure, alt)
+    return ToningProcessor(settings.toning, alt, is_mono(settings.process), black).process(img, context)
 
 
 _WEDGE_PATCH_PX = 16

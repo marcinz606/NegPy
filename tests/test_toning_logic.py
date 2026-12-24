@@ -1,7 +1,14 @@
 import unittest
+from dataclasses import replace
 import cv2
 import numpy as np
+import pytest
 from negpy.domain.types import LUMA_B, LUMA_G, LUMA_R
+from negpy.features.altprocess.models import AltProcess
+from negpy.features.exposure.models import ExposureConfig
+from negpy.features.exposure.papers import PAPER_PROFILES
+from negpy.features.process.models import ProcessConfig, ProcessMode
+from negpy.features.toning.processor import compensated_black
 from negpy.features.toning.logic import (
     TONING_CONSTANTS,
     apply_chemical_toning,
@@ -577,3 +584,41 @@ class TestCyanotypeToners:
         plain = self._run(AltProcess.CYANOTYPE)
         split = self._run(AltProcess.CYANOTYPE, shadow_tint_hue=0.5, shadow_tint_strength=1.0)
         assert float(np.abs(split - plain).max()) > 1e-3
+
+
+class TestCompensatedBlack:
+    """The baths act on the paper's densities, not on the ones black point compensation leaves."""
+
+    BLACK = 10.0**-2.08
+    RAMP = np.repeat(np.linspace(0.0, 1.0, 257, dtype=np.float32)[None, :, None], 3, axis=2)
+
+    def test_matches_toning_the_uncompensated_print(self):
+        b = self.BLACK
+        paper = apply_chemical_toning((b + (1.0 - b) * self.RAMP).astype(np.float32), copper_strength=1.0)
+        out = apply_chemical_toning(self.RAMP, copper_strength=1.0, black=b)
+        np.testing.assert_allclose(out, np.clip((paper - b) / (1.0 - b), 0.0, 1.0), atol=1e-6)
+
+    def test_copper_weakens_the_black(self):
+        assert np.all(apply_chemical_toning(self.RAMP, copper_strength=1.0)[0, 0] < 1e-4)
+        r, g, b = apply_chemical_toning(self.RAMP, copper_strength=1.0, black=self.BLACK)[0, 0]
+        assert r > 0.01 and r > g > b
+
+    def test_selenium_does_not_clip_the_shadows(self):
+        out = apply_chemical_toning(self.RAMP, selenium_strength=1.0, black=self.BLACK)
+        luma = out[0] @ np.array([LUMA_R, LUMA_G, LUMA_B], dtype=np.float32)
+        assert luma[0] < 1e-3
+        assert np.all(np.diff(luma) > 0.0)
+
+    def test_paper_white_stays(self):
+        out = apply_chemical_toning(self.RAMP, sepia_strength=1.0, copper_strength=1.0, black=self.BLACK)
+        np.testing.assert_allclose(out[0, -1], 1.0, atol=1e-6)
+
+    def test_only_a_compensated_print_is_undone(self):
+        bw = ProcessConfig(process_mode=ProcessMode.BW)
+        exposure = ExposureConfig(paper_profile="ilford_fb_classic")
+        d_max = PAPER_PROFILES["ilford_fb_classic"].d_max
+        assert compensated_black(bw, exposure, AltProcess.NONE) == pytest.approx(10.0**-d_max)
+        assert compensated_black(bw, replace(exposure, paper_black=True), AltProcess.NONE) == 0.0
+        assert compensated_black(bw, exposure, AltProcess.LITH) == 0.0
+        assert compensated_black(bw, exposure, AltProcess.SABATTIER) == 0.0
+        assert compensated_black(ProcessConfig(process_mode=ProcessMode.E6, slide_bw=True), exposure, AltProcess.NONE) == 0.0
