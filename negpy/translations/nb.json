@@ -2427,6 +2427,7 @@
   "Quality loss: a higher value makes a smaller file.": "Kvalitetstap: en høyere verdi gir en mindre fil.",
   "Quality profile": "Kvalitetsprofil",
   "Queued asset discovery until {_active_batch_title} finishes": "Søk etter elementer er satt i kø til {_active_batch_title} er ferdig",
+  "Quick Process": "Hurtigbehandling",
   "Quick low noise": "Rask, lav støy",
   "REFERENCE": "REFERANSE",
   "REFERENCE · {_name}": "REFERANSE · {_name}",

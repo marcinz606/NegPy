@@ -2427,6 +2427,7 @@
   "Quality loss: a higher value makes a smaller file.": "品質の損失: 値が高いほどファイルは小さくなります。",
   "Quality profile": "画質プロファイル",
   "Queued asset discovery until {_active_batch_title} finishes": "{_active_batch_title} が終了するまでアセットの検出がキューに登録されています",
+  "Quick Process": "クイック処理",
   "Quick low noise": "高速 低ノイズ",
   "REFERENCE": "参照",
   "REFERENCE · {_name}": "参照 · {_name}",

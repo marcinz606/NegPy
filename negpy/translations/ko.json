@@ -2427,6 +2427,7 @@
   "Quality loss: a higher value makes a smaller file.": "품질 손실: 값이 높을수록 파일이 작아집니다.",
   "Quality profile": "품질 프로필",
   "Queued asset discovery until {_active_batch_title} finishes": "{_active_batch_title}이(가) 끝날 때까지 파일 검색을 대기합니다",
+  "Quick Process": "빠른 처리",
   "Quick low noise": "빠르게, 저노이즈",
   "REFERENCE": "참조",
   "REFERENCE · {_name}": "참조 · {_name}",

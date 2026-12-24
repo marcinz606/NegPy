@@ -2427,6 +2427,7 @@
   "Quality loss: a higher value makes a smaller file.": "Qualitätsverlust: Ein höherer Wert ergibt eine kleinere Datei.",
   "Quality profile": "Qualitätsprofil",
   "Queued asset discovery until {_active_batch_title} finishes": "Suche nach Dateien wartet, bis {_active_batch_title} abgeschlossen ist",
+  "Quick Process": "Schnellbearbeitung",
   "Quick low noise": "Schnell, geringes Rauschen",
   "REFERENCE": "REFERENZ",
   "REFERENCE · {_name}": "REFERENZ · {_name}",

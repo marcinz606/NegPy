@@ -2427,6 +2427,7 @@
   "Quality loss: a higher value makes a smaller file.": "质量损失：数值越高，文件越小。",
   "Quality profile": "质量配置",
   "Queued asset discovery until {_active_batch_title} finishes": "已排队等待发现文件，待{_active_batch_title}完成",
+  "Quick Process": "快速处理",
   "Quick low noise": "快速低噪点",
   "REFERENCE": "参考",
   "REFERENCE · {_name}": "参考 · {_name}",

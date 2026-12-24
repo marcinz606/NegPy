@@ -2427,6 +2427,7 @@
   "Quality loss: a higher value makes a smaller file.": "Mức mất chất lượng: giá trị cao hơn tạo tệp nhỏ hơn.",
   "Quality profile": "Cấu hình chất lượng",
   "Queued asset discovery until {_active_batch_title} finishes": "Đã xếp hàng tìm tệp cho đến khi {_active_batch_title} hoàn tất",
+  "Quick Process": "Xử lý nhanh",
   "Quick low noise": "Nhanh, ít nhiễu",
   "REFERENCE": "THAM CHIẾU",
   "REFERENCE · {_name}": "THAM CHIẾU · {_name}",
