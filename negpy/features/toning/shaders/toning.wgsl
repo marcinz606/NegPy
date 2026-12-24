@@ -14,6 +14,10 @@ struct ToningUniforms {
     copper_strength: f32,
     vanadium_strength: f32,
     alt_mode: u32,             // 0 none, 1 lith, 2 cyanotype
+    black: f32,                // reflectance the input holds as 0
+    toned_black: f32,          // reflectance the output holds as 0
+    pad0: f32,
+    pad1: f32,
 };
 
 @group(0) @binding(0) var input_tex: texture_2d<f32>;
@@ -115,7 +119,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let blue_gain = vec3<f32>(1.30, 1.00, 0.80);
         let copper_gain = vec3<f32>(0.72, 0.94, 1.18);
         let van_gain = vec3<f32>(1.12, 0.85, 1.03);
-        let d3 = -log(clamp(color, vec3<f32>(1e-6), vec3<f32>(1.0))) / log(10.0);
+        let d3 = -log(clamp(params.black + (1.0 - params.black) * color, vec3<f32>(1e-6), vec3<f32>(1.0))) / log(10.0);
         let d0 = (d3.x + d3.y + d3.z) / 3.0;
         // Conversion caps at 1: all the remaining silver is toned (slider > 1 = longer bath).
         let sel_d_ref = select(2.0, 1.2, lith);
@@ -156,7 +160,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             + f_blue * blue_gain
             + f_cu * copper_gain
             + f_van * van_gain);
-        color = clamp(pow(vec3<f32>(10.0), -d), vec3<f32>(0.0), vec3<f32>(1.0));
+        color = clamp((pow(vec3<f32>(10.0), -d) - params.toned_black) / (1.0 - params.toned_black), vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
     // 3. Split Toning — all modes (color and B&W)

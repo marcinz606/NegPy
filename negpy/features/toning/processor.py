@@ -1,15 +1,30 @@
 from negpy.domain.interfaces import PipelineContext
 from negpy.domain.types import ImageBuffer
 from negpy.features.altprocess.models import AltProcess
+from negpy.features.exposure.models import ExposureConfig
+from negpy.features.exposure.papers import effective_constants, effective_paper_profile
+from negpy.features.process.models import ProcessConfig
+from negpy.features.process.path import RenderPath, render_path
 from negpy.features.toning.models import ToningConfig
 from negpy.features.toning.logic import apply_chemical_toning, apply_split_toning
 
 
+def compensated_black(process: ProcessConfig, exposure: ExposureConfig, alt_process: str) -> float:
+    """The paper black that black point compensation mapped to 0 on the print the baths get.
+    0 for a slide, which has no paper, and after an alternative process, which prints the
+    paper's own densities."""
+    if exposure.paper_black or alt_process != AltProcess.NONE or render_path(process) is not RenderPath.PRINT:
+        return 0.0
+    paper = effective_paper_profile(exposure.paper_profile, process.process_mode)
+    return 10.0 ** -float(effective_constants(paper)["d_max"])
+
+
 class ToningProcessor:
-    def __init__(self, config: ToningConfig, alt_process: str = AltProcess.NONE, mono: bool = False):
+    def __init__(self, config: ToningConfig, alt_process: str = AltProcess.NONE, mono: bool = False, black: float = 0.0):
         self.config = config
         self.alt_process = alt_process
         self.mono = mono
+        self.black = black
 
     def process(self, image: ImageBuffer, context: PipelineContext) -> ImageBuffer:
         img = image
@@ -26,6 +41,7 @@ class ToningProcessor:
                 copper_strength=self.config.copper_strength,
                 vanadium_strength=self.config.vanadium_strength,
                 lith_active=self.alt_process == AltProcess.LITH,
+                black=self.black,
             )
 
         img = apply_split_toning(

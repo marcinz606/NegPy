@@ -888,6 +888,13 @@ class TestToningParity:
         diff = np.abs(self._gpu_result(s) - self._gpu_result(self._bw_settings()))
         assert float(diff.max()) > 1e-3
 
+    def test_copper_weakens_the_black_on_both_engines(self):
+        s = self._bw_settings(copper_strength=1.0)
+        s = replace(s, exposure=replace(s.exposure, grade=60.0, paper_profile="ilford_fb_classic"))
+        self._run_and_compare(s)
+        darkest = self._gpu_result(s)[..., :3].reshape(-1, 3).min(axis=0)
+        assert darkest[0] > darkest[2] + 0.02
+
     def test_chemical_vanadium(self):
         s = self._bw_settings(vanadium_strength=0.8)
         self._run_and_compare(s)

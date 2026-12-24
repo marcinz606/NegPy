@@ -48,6 +48,8 @@ fn apply_chemical_toning<'py>(
     van_power: f64,
     van_gain: PyReadonlyArray1<'py, f32>,
     gold_flat: f64,
+    black: f64,
+    toned_black: f64,
 ) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
     if img.shape().last() != Some(&3) {
         return Err(PyValueError::new_err("needs an HxWx3 image"));
@@ -72,6 +74,8 @@ fn apply_chemical_toning<'py>(
         copper: bath(copper_strength, copper_d_ref, copper_power, &copper_gain)?,
         vanadium: bath(van_strength, van_d_ref, van_power, &van_gain)?,
         gold_flat: gold_flat > 0.5,
+        black,
+        toned_black,
     };
     let out = PyArrayDyn::<f32>::zeros(py, img.shape(), false);
     {

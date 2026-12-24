@@ -885,7 +885,7 @@ def highlight_hold_offset(
 ) -> float:
     """
     Auto Grade's soft exposure: the highlight zone burn (a highlight_density term) that
-    lands the textured bright tail at `highlight_point` on highlight_hold_density when the
+    lands the textured bright tail at `highlight_point` highlight_hold_density above d_min when the
     straight line would print it brighter. Solved against the kernel's own zone weight at
     that tone, so the burn stays under the shoulder. Never lifts; 0 when the tone holds.
     Measured after the preflash and the midtone gamma, so the burn only tops up what they leave.
@@ -899,7 +899,7 @@ def highlight_hold_offset(
         v_th, gamma = preflash_params(grade, d_min, paper, midtone_gamma)
         v = float(preflash_value(v, v_th, preflash, gamma))
     v = _through_midtone(v, d_min, paper, midtone_gamma)
-    v_hold = _reference_linear_value(d_min, paper, target=target)
+    v_hold = _reference_linear_value(d_min, paper, target=d_min + target)
     if v >= v_hold:
         return 0.0
     z_hi = float(c["reference_print_density"]) + float(c["zone_density_highlight_offset"])
