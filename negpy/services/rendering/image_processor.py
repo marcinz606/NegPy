@@ -1290,19 +1290,25 @@ class ImageProcessor:
                                 demosaic=demosaic,
                                 positive_decode=positive_decode(params.process),
                                 highlight_mode=highlight_mode,
-                            )[0],
+                            ),
                             hdr_siblings,
                         ),
                     )
                 )
-            f32_buffer = merge_bracket(
-                lambda p: rgb if p == file_path else hdr_decoded[p],
-                file_path,
-                params.hdr,
-            )
+
+            def _frame(p: str) -> np.ndarray:
+                frame, meta = (rgb, metadata) if p == file_path else hdr_decoded[p]
+                return apply_exif_orientation(frame, meta.get("orientation", 1)) if params.hdr.hdr_stack else frame
+
+            f32_buffer = merge_bracket(_frame, file_path, params.hdr)
         else:
             f32_buffer = uint16_to_float32(rgb)
 
+        orientation = metadata.get("orientation", 1)
+        # A stack's frames are turned upright before they merge, each by its own tag.
+        upright = hdr_active(params.hdr) and params.hdr.hdr_stack
+        if ir_full is not None and upright:
+            ir_full = apply_exif_orientation(ir_full, orientation)
         if ir_full is not None and ir_full.shape[:2] != f32_buffer.shape[:2]:
             # Defensive: no current IR carrier half-sizes, but a mismatched plane must be
             # rescaled or the IR bake skips it. Routed through downsample_ir, not
@@ -1310,15 +1316,15 @@ class ImageProcessor:
             ih, iw = f32_buffer.shape[:2]
             ir_full = downsample_ir(ir_full, max(ih, iw), dims=(iw, ih))
 
-        orientation = metadata.get("orientation", 1)
-        f32_buffer = apply_exif_orientation(f32_buffer, orientation)
+        if not upright:
+            f32_buffer = apply_exif_orientation(f32_buffer, orientation)
         if metadata_lens_corrections(params):
             f32_buffer = prepare_lens_source(f32_buffer, metadata, params.flatfield, metadata_lens_corrections(params))
         else:
             f32_buffer = apply_flatfield(f32_buffer, params.flatfield, orientation=orientation)
         if unmix and not is_triplet:
             f32_buffer = apply_sensor_correction(f32_buffer, effective_sensor_matrix(params.process), params.process.sensor_unmix)
-        if ir_full is not None:
+        if ir_full is not None and not upright:
             ir_full = apply_exif_orientation(ir_full, orientation)
         return f32_buffer, ir_full, source_cs
 

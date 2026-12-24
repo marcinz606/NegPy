@@ -8,10 +8,12 @@ normalized, so the frames' level is compared before it: that keeps a bracket's e
 
 import itertools
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Tuple
 
 import negpy_core
 import numpy as np
+
+from negpy.features.hdr import placement
 
 #: Long edge of the image a fingerprint is measured on.
 FINGERPRINT_EDGE = 256
@@ -24,10 +26,8 @@ MATCH = 0.95
 #: Correlation of the fine detail a pair also needs. The holder's edge and the lamp's falloff are
 #: the same in every scan, and on a thin negative they carry the whole-frame correlation alone.
 DETAIL_MATCH = 0.8
-#: Border left out of the detail, as a fraction of the short side: the holder and the rebate.
-_DETAIL_MARGIN = 0.15
-#: Blur (fingerprint pixels) whose residue is the detail.
-_DETAIL_SIGMA = 10.0
+#: Agreement below which another scale cannot make a pair match, so none is searched.
+_WORTH_SEARCHING = 0.3
 #: Above this the two files hold the same scan (an export, a resized copy), so stacking
 #: them averages nothing.
 SAME_SCAN = 0.995
@@ -48,7 +48,7 @@ _MAX_SLOPE_LOG2 = 0.6
 @dataclass(frozen=True)
 class Fingerprint:
     image: np.ndarray  # log-density, zero mean, unit variance, FINGERPRINT_EDGE long
-    detail: np.ndarray  # log2 inside the margin, less its blur, at even local contrast
+    detail: np.ndarray  # placement.detail
     coarse: np.ndarray  # 16x16 of the same, unit length
     levels: Tuple[float, float]  # log2 of _LEVEL_PERCENTILES, of full scale
 
@@ -64,20 +64,6 @@ class DuplicateGroup:
         return self.score >= SAME_SCAN
 
 
-def _detail(plane: np.ndarray) -> np.ndarray:
-    log = np.log2(plane + 1.0 / 1024.0)
-    h, w = log.shape
-    m = int(_DETAIL_MARGIN * min(h, w))
-    log = np.ascontiguousarray(log[m : h - m, m : w - m], dtype=np.float32)
-
-    def blur(a: np.ndarray, sigma: float) -> np.ndarray:
-        return negpy_core.gaussian_blur(a, (0, 0), sigma, sigma, negpy_core.BORDER_REPLICATE)
-
-    d = log - blur(log, _DETAIL_SIGMA)
-    power = blur(d * d, 2.0 * _DETAIL_SIGMA)
-    return (d / np.sqrt(power + 0.25 * float(power.mean()) + 1e-9)).astype(np.float32)
-
-
 def fingerprint(pixels: np.ndarray) -> Fingerprint:
     """Fingerprint of an image (any size, gray or RGB, any bit depth)."""
     src = np.asarray(pixels)
@@ -88,7 +74,7 @@ def fingerprint(pixels: np.ndarray) -> Fingerprint:
     s = FINGERPRINT_EDGE / max(a.shape[:2])
     if s < 1.0:
         a = negpy_core.resize_area(np.ascontiguousarray(a), (max(1, round(a.shape[1] * s)), max(1, round(a.shape[0] * s))))
-    detail = _detail(a / full)
+    detail = placement.detail(a / full)
     lo, mid = np.log2(np.percentile(a / full, _LEVEL_PERCENTILES) + 1.0 / 1024.0)
     # Log of the level, so a scan and its gamma-encoded copy compare on the same footing.
     a = np.log1p(a / max(float(a.max()), 1e-6) * 1000.0)
@@ -116,43 +102,36 @@ def exposure_step(a: Fingerprint, b: Fingerprint) -> float:
     return float((b_lo - a_lo + b_mid - a_mid) / 2.0)
 
 
-def _registered_correlation(ia: np.ndarray, ib: np.ndarray) -> float:
-    """Correlation of two planes once ``ib`` is shifted onto ``ia``. -1 when they cannot be the
-    same frame (different aspect, or no overlap)."""
-    ha, wa = ia.shape
-    hb, wb = ib.shape
-    if abs(ha / wa - hb / wb) > _MAX_ASPECT_DIFF or min(ha, wa) < 16:
-        return -1.0
-    if ib.shape != ia.shape:
-        resize = negpy_core.resize_area if wb > wa else negpy_core.resize_linear
-        ib = resize(ib, (wa, ha))
-    (dx, dy), _resp = negpy_core.phase_correlate(ia, ib)
-    m = int(max(abs(dx), abs(dy))) + 4
-    if 2 * m >= min(ha, wa):
-        return -1.0
-    shifted = negpy_core.warp_affine(ib, np.array([[1.0, 0.0, -dx], [0.0, 1.0, -dy]]), (wa, ha))
-    x, y = ia[m:-m, m:-m].ravel(), shifted[m:-m, m:-m].ravel()
-    if x.std() < 1e-6 or y.std() < 1e-6:
-        return -1.0
-    return float(np.corrcoef(x, y)[0, 1])
+def _registered(a: Fingerprint, b: Fingerprint) -> Tuple[float, float]:
+    """(correlation, detail agreement) of two frames once ``b`` is placed on ``a``."""
+    (ha, wa), (hb, wb) = a.image.shape, b.image.shape
+    if abs(ha / wa - hb / wb) > _MAX_ASPECT_DIFF or min(ha, wa, hb, wb) < 16:
+        return -1.0, -1.0
+    # Each fingerprint is as long as the other, so a scan with another crop is at another scale.
+    scales = tuple(dict.fromkeys((wa / wb, ha / hb)))
+    agreement, matrix = placement.search((a.detail, a.image.shape), (b.detail, b.image.shape), scales)
+    if _WORTH_SEARCHING <= agreement < DETAIL_MATCH:
+        agreement, matrix = placement.search((a.detail, a.image.shape), (b.detail, b.image.shape), placement.nearby_scales(scales))
+    placed, covered = placement.warp(b.image, matrix, (ha, wa))
+    return placement.correlation(a.image[covered], placed[covered]), agreement
 
 
 def match_score(a: Fingerprint, b: Fingerprint) -> float:
     """The registered correlation of two frames that hold one picture, else -1."""
     if float(a.coarse @ b.coarse) < PREFILTER or abs(exposure_step(a, b)) >= BRACKET_STEP:
         return -1.0
-    score = _registered_correlation(a.image, b.image)
-    if score < MATCH or _registered_correlation(a.detail, b.detail) < DETAIL_MATCH:
-        return -1.0
-    return score
+    score, agreement = _registered(a, b)
+    return score if score >= MATCH and agreement >= DETAIL_MATCH else -1.0
 
 
-def find_groups(prints: Dict[str, Fingerprint]) -> List[DuplicateGroup]:
+def find_groups(prints: Dict[str, Fingerprint], should_cancel: Callable[[], bool] = lambda: False) -> List[DuplicateGroup]:
     """Groups of paths that hold one frame, in path order. Every pair in a group matches, so a
-    chain of near matches cannot join unlike frames."""
+    chain of near matches cannot join unlike frames. Raises InterruptedError when *should_cancel* says so."""
     paths = sorted(prints)
     scores = {}
     for p, q in itertools.combinations(paths, 2):
+        if should_cancel():
+            raise InterruptedError
         score = match_score(prints[p], prints[q])
         if score >= MATCH:
             scores[p, q] = scores[q, p] = score

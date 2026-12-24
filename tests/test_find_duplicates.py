@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import cv2
 import numpy as np
+import pytest
 
 from negpy.desktop.workers.duplicates import DuplicateWorker
 from negpy.services.assets.duplicates import DuplicateGroup, find_groups, fingerprint
@@ -95,6 +96,18 @@ class TestGrouping:
         with patch("negpy.services.assets.duplicates.match_score", side_effect=lambda p, q: matches.get((p, q), -1.0)):
             assert [g.paths for g in find_groups({"a": "a", "b": "b", "c": "c"})] == [("a", "b")]
 
+    def test_a_rescan_with_a_narrower_field_still_groups(self):
+        scene = _scene(8)
+        scan = _rescan(scene, 0, 0, 0.01, 1)
+        for width in (0.98, 0.96):
+            narrow = _rescan(scene, 0, 0, 0.01, 2)[:, : int(scan.shape[1] * width)]
+            assert len(find_groups({"/r/a.tif": fingerprint(scan), "/r/b.tif": fingerprint(narrow)})) == 1, width
+
+    def test_stop_ends_the_grouping(self):
+        prints = {f"/r/{i}.tif": fingerprint(_rescan(_scene(i), 0, 0, 0.01, i)) for i in (1, 2)}
+        with pytest.raises(InterruptedError):
+            find_groups(prints, lambda: True)
+
     def test_a_different_crop_shape_never_matches(self):
         scan = _rescan(_scene(4), 0, 0, 0.01, 1)
         assert find_groups({"/r/a.tif": fingerprint(scan), "/r/b.tif": fingerprint(scan[:, :300])}) == []
@@ -159,7 +172,7 @@ class TestDecisions:
         from negpy.desktop.controller import AppController
 
         ctrl = MagicMock()
-        ctrl._batch_busy.return_value = False
+        ctrl._active_batch = None
         ctrl.state.uploaded_files = files
         ctrl.stack_frames.return_value = True
         ctrl.session.mark_paths.return_value = 1
@@ -169,13 +182,15 @@ class TestDecisions:
     def test_each_action_reaches_the_frames_not_kept(self, tmp_path):
         trash_me = tmp_path / "c2.tif"
         trash_me.write_bytes(b"x")
-        ctrl, apply = self._controller([{"path": "/r/c1.tif", "hash": "c1"}, {"path": str(trash_me), "hash": "c2"}])
+        kept = tmp_path / "c1.tif"
+        kept.write_bytes(b"x")
+        ctrl, apply = self._controller([{"path": str(kept), "hash": "c1"}, {"path": str(trash_me), "hash": "c2"}])
         with patch("negpy.desktop.controller.move_to_trash", return_value="") as moved:
             apply(
                 [
                     (("/r/a1.tif", "/r/a2.tif"), "/r/a2.tif", "stack"),
                     (("/r/b1.tif", "/r/b2.tif"), "/r/b1.tif", "reject"),
-                    (("/r/c1.tif", str(trash_me)), "/r/c1.tif", "trash"),
+                    ((str(kept), str(trash_me)), str(kept), "trash"),
                     (("/r/d1.tif", "/r/d2.tif"), "/r/d1.tif", "skip"),
                 ]
             )
@@ -186,6 +201,7 @@ class TestDecisions:
 
     def test_a_file_the_trash_refuses_stays_loaded(self, tmp_path):
         keep, stuck = tmp_path / "a.tif", tmp_path / "b.tif"
+        keep.write_bytes(b"x")
         stuck.write_bytes(b"x")
         ctrl, apply = self._controller([{"path": str(keep), "hash": "a"}, {"path": str(stuck), "hash": "b"}])
         with patch("negpy.desktop.controller.move_to_trash", return_value="locked"):

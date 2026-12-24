@@ -2,25 +2,28 @@
 the reference's canvas, keeping the autos a bracket switches off."""
 
 from dataclasses import replace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import cv2
+import negpy_core
 import numpy as np
+import pytest
+import tifffile
 
 from negpy.desktop.session import composite_summary, resolve_asset_hdr
 from negpy.domain.models import WorkspaceConfig
-from negpy.features.hdr.logic import merge_providers
+from negpy.features.hdr import placement
+from negpy.features.hdr.logic import _place, merge_providers
 from negpy.features.hdr.models import HdrConfig, hdr_bracket, hdr_hash, hdr_name
 from negpy.services.assets.composites import composite_entry
+from negpy.services.rendering.image_processor import ImageProcessor
 
 
-def _scene(h=240, w=360, seed=0):
-    rng = np.random.default_rng(seed)
-    base = np.zeros((h, w), np.float32)
-    for _ in range(40):
-        y, x = rng.integers(0, h), rng.integers(0, w)
-        base[max(0, y - 8) : y + 8, max(0, x - 12) : x + 12] += rng.uniform(0.05, 0.2)
-    return np.clip(0.2 + base, 0, 0.8)
+def _picture(seed=0, h=900, w=1300):
+    """A picture with detail at every size, as film has."""
+    noise = np.random.default_rng(seed).normal(0, 1, (h, w)).astype(np.float32)
+    sum_ = sum(cv2.GaussianBlur(noise, (0, 0), k) * k for k in (1.2, 3, 8, 25, 60))
+    return np.clip(0.4 + 0.12 * (sum_ - sum_.mean()) / sum_.std(), 0.02, 0.85).astype(np.float32)
 
 
 def _scan(scene, y0, x0, h, w, noise, seed):
@@ -31,38 +34,92 @@ def _scan(scene, y0, x0, h, w, noise, seed):
 
 class TestStackMerge:
     def test_rescans_of_other_sizes_are_placed_and_averaged(self):
-        scene = _scene()
-        ref = _scan(scene, 20, 20, 200, 300, 0.02, 1)
-        others = [_scan(scene, 26, 14, 196, 310, 0.02, 2), _scan(scene, 15, 25, 205, 290, 0.02, 3)]
+        scene = _picture()
+        ref = _scan(scene, 40, 40, 800, 1200, 0.02, 1)
+        others = [_scan(scene, 52, 30, 790, 1220, 0.02, 2), _scan(scene, 30, 50, 812, 1180, 0.02, 3)]
         merged = merge_providers([lambda f=f: f for f in [ref, *others]], [1.0, 1.0, 1.0], stack=True)
         assert merged.shape == ref.shape
-        truth = scene[20:220, 20:320]
-        inner = (slice(20, -20), slice(20, -20))
-        err_single = np.abs(ref[..., 0] - truth)[inner].mean()
-        err_stack = np.abs(merged[..., 0] - truth)[inner].mean()
-        assert err_stack < 0.7 * err_single
+        truth = scene[40:840, 40:1240]
+        inner = np.s_[40:-40, 40:-40]
+        assert np.abs(merged[..., 0] - truth)[inner].mean() < 0.7 * np.abs(ref[..., 0] - truth)[inner].mean()
 
     def test_canvas_a_scan_does_not_reach_takes_only_the_scans_that_do(self):
-        scene = _scene()
-        ref = _scan(scene, 20, 20, 200, 300, 0.0, 1)
-        narrow = _scan(scene, 20, 20, 200, 150, 0.0, 2) * 0.0 + 0.5  # covers only the left half
-        merged = merge_providers([lambda: ref, lambda: narrow], [1.0, 1.0], align=False, stack=True)
-        np.testing.assert_allclose(merged[:, 200:], ref[:, 200:], atol=1e-6)
+        scene = _picture()
+        ref = _scan(scene, 40, 40, 800, 1200, 0.0, 1)
+        narrow = _scan(scene, 40, 40, 800, 1130, 0.0, 2) * 0.9
+        merged = merge_providers([lambda: ref, lambda: narrow], [1.0, 1.0], stack=True)
+        np.testing.assert_allclose(merged[:, 1140:], ref[:, 1140:], atol=1e-6)
+        assert np.abs(merged - 0.95 * ref)[40:-40, 40:1100].mean() < 0.005
 
-    def test_a_scan_at_another_resolution_lines_up(self):
-        scene = _scene(h=480, w=720)
-        ref = _scan(scene, 40, 40, 400, 600, 0.0, 1)
-        for size in ((300, 200), (1200, 800)):
-            other = cv2.resize(ref, size, interpolation=cv2.INTER_AREA if size[0] < 600 else cv2.INTER_LINEAR)
-            merged = merge_providers([lambda: ref, lambda o=other: o], [1.0, 1.0], stack=True)
-            assert np.abs(merged - ref)[20:-20, 20:-20].mean() < 0.01, size
+    @pytest.mark.parametrize("scale", [0.5, 0.9, 0.95, 1.05, 1.11, 2.0])
+    def test_a_scan_at_another_resolution_and_crop_lines_up(self, scale):
+        scene = _picture()
+        ref = np.repeat(scene[30:830, 40:1240, None], 3, 2)
+        crop = scene[36:836, 52:1230]
+        size = (round(crop.shape[1] * scale), round(crop.shape[0] * scale))
+        other = np.repeat(cv2.resize(crop, size, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)[..., None], 3, 2)
+        placed = _place(negpy_core.mean_channels(ref), other)
+        assert placed is not None
+        inner = np.s_[60:-60, 60:-60, 1]
+        wrong = np.abs(np.roll(ref, 1, axis=1) - ref)[inner].mean()
+        assert np.abs(placed - ref)[inner].mean() < 0.7 * wrong
 
-    def test_a_scan_that_does_not_line_up_is_left_out(self):
-        scene = _scene(h=400, w=900)
-        ref = _scan(scene, 20, 20, 300, 600, 0.0, 1)
-        far = _scan(scene, 20, 200, 300, 600, 0.0, 2)
-        merged = merge_providers([lambda: ref, lambda: far], [1.0, 1.0], stack=True)
+    def test_a_scan_of_another_frame_is_left_out(self):
+        """Two frames in one holder: its edge is the strongest thing they share."""
+
+        def framed(seed):
+            scan = _picture(seed)[30:830, 40:1240].copy()
+            for edge in (np.s_[:60], np.s_[-60:], np.s_[:, :60], np.s_[:, -60:]):
+                scan[edge] = 0.01
+            return np.repeat(scan[..., None], 3, 2)
+
+        ref, left_out = framed(0), []
+        merged = merge_providers([lambda: ref, lambda: framed(1)], [1.0, 1.0], stack=True, left_out=left_out)
         np.testing.assert_allclose(merged, ref, atol=1e-6)
+        assert left_out == [1]
+
+    def test_a_second_shot_of_one_scene_is_left_out(self):
+        """The picture agrees, the grain does not."""
+        scene = cv2.GaussianBlur(_picture(), (0, 0), 6)[30:830, 40:1240]
+
+        def shot(seed):
+            grain = cv2.GaussianBlur(np.random.default_rng(seed).normal(0, 1, scene.shape).astype(np.float32), (0, 0), 1.2)
+            return np.repeat(np.clip(scene * (1 + 0.15 * grain), 0.001, 1)[..., None], 3, 2)
+
+        one, two = shot(1), shot(2)
+        gray = negpy_core.mean_channels(one)
+        assert _place(gray, two) is None
+        noise = np.random.default_rng(3).normal(0, 0.002, one.shape).astype(np.float32)
+        assert _place(gray, one + noise) is not None
+
+    def test_a_preview_and_a_full_size_scan_take_one_placement(self):
+        scene = _picture(h=1700, w=2500)
+        ref, mov = scene[40:1640, 40:2440], scene[52:1640, 60:2440]
+        *full, full_matrix = placement.measure(ref.copy(), mov.copy())
+        half = [cv2.resize(p, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA) for p in (ref, mov)]
+        *small, small_matrix = placement.measure(*half)
+        np.testing.assert_allclose(small, full, atol=0.05)
+        corner = np.array([200.0, 1400.0, 1.0])
+        at_half = small_matrix @ [(200.0 - 0.5) / 2, (1400.0 - 0.5) / 2, 1.0]
+        np.testing.assert_allclose(full_matrix @ corner, 2 * at_half + 0.5, atol=0.5)
+
+    def test_the_export_merges_each_scan_upright(self, tmp_path):
+        """A scan can be turned and carry the tag that puts it upright."""
+        scene = (_picture()[30:830, 40:1240] * 65535).astype(np.uint16)
+        paths = []
+        for name, turned, tag in (("a", scene, 1), ("b", np.rot90(scene, 1), 6), ("c", np.rot90(scene, 1), 6)):
+            path = str(tmp_path / f"{name}.tif")
+            pixels = np.ascontiguousarray(np.repeat(turned[..., None], 3, 2))
+            tifffile.imwrite(path, pixels, photometric="rgb", extratags=[(274, "H", 1, tag, True)])
+            paths.append(path)
+        for ref, other in ((paths[0], paths[1]), (paths[1], paths[0]), (paths[1], paths[2])):
+            hdr = HdrConfig(hdr_enabled=True, hdr_paths=(other,), hdr_ratios=(1.0, 1.0), hdr_stack=True)
+            alone = ImageProcessor()._decode_oriented_f32(ref, WorkspaceConfig())[0]
+            with patch("negpy.features.hdr.logic.logger.warning") as warned:
+                merged = ImageProcessor()._decode_oriented_f32(ref, replace(WorkspaceConfig(), hdr=hdr))[0]
+            warned.assert_not_called()
+            assert merged.shape == alone.shape == (800, 1200, 3)
+            assert np.abs(merged - alone)[40:-40, 40:-40].mean() < 0.005
 
 
 class TestStackConfig:
@@ -110,14 +167,14 @@ class TestStackAsset:
 
 
 class TestStackFrames:
-    def _controller(self, files, saved=()):
+    def _controller(self, files):
         from negpy.desktop.controller import AppController
 
         ctrl = MagicMock()
         ctrl.state.uploaded_files = files
         ctrl._composite_process_mode.return_value = "C41"
         ctrl._batch_busy.return_value = False
-        ctrl.session.repo.saved_hashes.side_effect = lambda hashes: {h for h in hashes if h in saved}
+        ctrl.session.seed_stack.side_effect = lambda ref, stack: stack
         return ctrl, AppController.stack_frames.__get__(ctrl)
 
     def test_builds_a_stack_on_the_chosen_reference(self):
@@ -131,20 +188,6 @@ class TestStackFrames:
         assert composite["hdr_ratios"] == (1.0, 1.0, 1.0)
         assert composite["hdr_stack"] is True
         assert composite["name"] == "a +2 (Stack)"
-
-    def test_a_new_stack_starts_from_the_edit_of_its_reference(self):
-        files = [{"path": f"/r/{n}.tif", "hash": f"h{n}"} for n in "ab"]
-        ctrl, stack = self._controller(files, saved=("hb",))
-        assert stack(["/r/a.tif", "/r/b.tif"], reference="/r/b.tif")
-        ctrl.session.config_for_asset.assert_called_once_with(files[1])
-        args = ctrl.session.repo.save_file_settings.call_args.args
-        assert args == (hdr_hash(["hb", "ha"], stack=True), ctrl.session.config_for_asset.return_value)
-
-    def test_a_stack_made_before_keeps_its_own_edit(self):
-        files = [{"path": f"/r/{n}.tif", "hash": f"h{n}"} for n in "ab"]
-        ctrl, stack = self._controller(files, saved=("ha", hdr_hash(["ha", "hb"], stack=True)))
-        assert stack(["/r/a.tif", "/r/b.tif"])
-        ctrl.session.repo.save_file_settings.assert_not_called()
 
     def test_waits_for_a_running_batch(self):
         ctrl, stack = self._controller([{"path": f"/r/{n}.tif", "hash": f"h{n}"} for n in "ab"])

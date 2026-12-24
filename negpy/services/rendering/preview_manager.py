@@ -1147,7 +1147,9 @@ class PreviewManager:
             return arr
 
         providers = [lambda: ref, *[lambda p=p: _load(p) for p in other_paths]]
-        merged = merge_providers(providers, list(ratios), reference=0, align=align, stack=hdr.hdr_stack)
+        left_out: list[int] = []
+        merged = merge_providers(providers, list(ratios), reference=0, align=align, stack=hdr.hdr_stack, left_out=left_out)
+        meta = {**meta, "stack_left_out": len(left_out)}
         if merged_key is not None:
             # Cache it unscaled: the exposure is applied below and can change without costing
             # another merge.

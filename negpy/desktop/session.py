@@ -3141,6 +3141,28 @@ class DesktopSessionManager(QObject):
         self._persist_session()
         self.select_file(pos)
 
+    def seed_stack(self, ref: dict, stack: dict) -> dict:
+        """*stack*, a new composite, with what its reference frame has: edit, Setup, card locks, mark
+        and this roll's fork. A stack made before keeps its own."""
+        shared, ref_hash = stack["hash"], unforked_hash(ref["hash"])
+        if not self.repo.saved_hashes([shared]):
+            if self.repo.saved_hashes([ref_hash]):
+                self.repo.save_file_settings(shared, self.config_for_asset({**ref, "hash": ref_hash}), file_path=ref["path"])
+            if not scan_setups.load(self.repo, [shared]):
+                self.set_scan_setup([stack], self.scan_setup_for(ref))
+            rolls.copy_card_locks(self.repo, ref_hash, shared)
+            marks = self.repo.load_file_marks()
+            if ref_hash in marks and shared not in marks:
+                self.repo.save_file_mark(shared, marks[ref_hash], file_path=ref["path"])
+        roll_id = self.state.active_roll_id
+        if not roll_id:
+            return stack
+        if rolls.is_forked(self.repo, roll_id, shared):
+            return {**stack, "hash": rolls.roll_edit_hash(shared, roll_id)}
+        if ref["hash"] == rolls.roll_edit_hash(ref_hash, roll_id):
+            return {**stack, "hash": rolls.fork_edit(self.repo, roll_id, shared, ref["path"], self.config_for_asset(ref))}
+        return stack
+
     def save_active_edit(self) -> None:
         """Write the open frame's unsaved edit, so a batch reading the DB sees it."""
         self.commit_brush_size()

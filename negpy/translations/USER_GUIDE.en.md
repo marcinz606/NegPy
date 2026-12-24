@@ -206,7 +206,7 @@ The right-click menu also copies, pastes and resets settings, applies them to ot
 
 *   **Stitch**: select overlapping shots of one large negative, then right-click → **Stitch Selected Frames**. **Unstitch** separates them again.
 *   **HDR** (slides): select a bracket of exposures one stop apart, then right-click → **Merge Exposures (HDR)**. Right-click the merged frame → **Render Exposure** to pick the exposure it shows, or use the **Render Exposure** slider on the Metering card. **Unmerge Exposures** separates them. Bracket both ways around your metered shot.
-*   **Stack** (any film): select scans of one frame, then right-click → **Stack Scans**. NegPy lines them up and averages them, which lowers scanner noise; film grain and dust stay. The stack starts from the edit of the first scan. A scan that does not line up is left out. **Unstack Scans** separates them.
+*   **Stack** (any film): select scans of one frame, then right-click → **Stack Scans**. NegPy lines them up and averages them, which lowers scanner noise; film grain and dust stay. The stack starts from the edit of the first scan. A scan of another frame is left out. **Unstack Scans** separates them.
 *   **Find Duplicates…** (Film Strip **⋮**): finds scans of one frame, and copies of one scan. For each group, pick the frame to **Keep**, then stack, reject or trash the others, or skip the group.
 *   **Merge Frame to TIFF Negative…** saves a stitch as one file ([§10.8](#108-frame-assembly)).
 

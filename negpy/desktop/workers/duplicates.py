@@ -58,4 +58,9 @@ class DuplicateWorker(QObject):
             except Exception as e:
                 logger.warning("Find Duplicates could not read %s: %s", path, e)
         self.progress.emit(len(paths), len(paths), "")
-        self.found.emit(find_groups(prints))
+        try:
+            groups = find_groups(prints, self._cancel.is_set)
+        except InterruptedError:
+            self.cancelled.emit()
+            return
+        self.found.emit(groups)

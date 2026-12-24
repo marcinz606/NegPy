@@ -808,6 +808,7 @@ class AppController(QObject):
         # (roll id, pushing frame, pushed cards, their roll fields before the push)
         self._frame_merge_trash = True
         self._duplicates_searched = 0
+        self._waiting_duplicate_decisions: List[Tuple[Tuple[str, ...], str, str]] = []
         self._discovery_running = False
         self._auto_open_after_discovery = False
         self._select_after_discovery: Optional[str] = None
@@ -1332,6 +1333,7 @@ class AppController(QObject):
         self.preview_load_worker.splash.connect(self._on_splash_preview)
         self.preview_load_worker.finished.connect(self._on_preview_loaded)
         self.preview_load_worker.vram_capped.connect(self._on_hq_preview_vram_capped)
+        self.preview_load_worker.stack_left_out.connect(self._on_stack_left_out)
         self.preview_load_worker.error.connect(self._on_preview_load_error)
         self.preview_load_worker.load_failed.connect(self._on_preview_load_failed)
         self.prefetch_load_requested.connect(self.prefetch_load_worker.enqueue_prefetch)
@@ -1868,6 +1870,8 @@ class AppController(QObject):
         self.batch_finished.emit()
         if self._pending_asset_discoveries and not self._discovery_running:
             QTimer.singleShot(0, self._start_next_asset_discovery)
+        elif self._waiting_duplicate_decisions:
+            QTimer.singleShot(0, self._apply_waiting_duplicate_decisions)
         self._background_baseline_timer.start()
         return True
 
@@ -3549,6 +3553,10 @@ class AppController(QObject):
                 f["decode_failed"] = message
                 self.session.asset_model.refresh()
                 return
+
+    def _on_stack_left_out(self, file_path: str, count: int) -> None:
+        if self._requested_file_path == file_path:
+            self.set_status(tr("Not the same frame, left out of the stack: {value}", value=count_of(count, "scan")), 8000, kind="warning")
 
     def _on_hq_preview_vram_capped(self, file_path: str, capped_long_edge: int) -> None:
         """An HQ load exceeded the GPU's VRAM budget and was downsampled instead of
@@ -8201,7 +8209,7 @@ class AppController(QObject):
         composite = {
             "name": hdr_name(frame_paths, stack=True),
             "path": frame_paths[0],
-            "hash": hdr_hash([f["hash"] for f in ordered], stack=True),
+            "hash": hdr_hash([rolls.unforked_hash(f["hash"]) for f in ordered], stack=True),
             "hdr_paths": tuple(frame_paths[1:]),
             "hdr_ratios": (1.0,) * len(frame_paths),
             "hdr_align": True,
@@ -8213,10 +8221,7 @@ class AppController(QObject):
         wanted = set(frame_paths)
         indices = [i for i, f in enumerate(self.state.uploaded_files) if f["path"] in wanted]
         self.session.save_active_edit()
-        # A stack made before keeps its own edit; a new one starts from the reference's.
-        repo = self.session.repo
-        if not repo.saved_hashes([composite["hash"]]) and repo.saved_hashes([ref["hash"]]):
-            repo.save_file_settings(composite["hash"], self.session.config_for_asset(ref), file_path=ref["path"])
+        composite = self.session.seed_stack(ref, composite)
         self.session.apply_composite(indices, composite)
         self.set_status(tr("Stacked {value}", value=count_of(len(frame_paths), "scan")), 4000)
         self.generate_missing_thumbnails()
@@ -8248,21 +8253,37 @@ class AppController(QObject):
 
     def apply_duplicate_decisions(self, decisions: List[Tuple[Tuple[str, ...], str, str]]) -> None:
         """Acts on Find Duplicates' review: per group (paths, the one kept, action), where the
-        action is "stack", "reject", "trash" or "skip" and applies to the frames not kept."""
-        if self._batch_busy(tr("Find Duplicates")):
-            return
+        action is "stack", "reject", "trash" or "skip" and applies to the frames not kept.
+
+        A stack or a move to the Trash changes the frames a running batch reads, so with one running
+        they wait for its end (`_end_batch`)."""
+        if self._active_batch is not None and any(action in ("stack", "trash") for _p, _k, action in decisions):
+            self._waiting_duplicate_decisions += [d for d in decisions if d[2] in ("stack", "trash")]
+            decisions = [d for d in decisions if d[2] not in ("stack", "trash")]
+            self.set_status(tr("The other duplicates follow when {title} is done", title=self._active_batch_title), 5000)
+            if not decisions:
+                return
         stacked = rejected = trashed = 0
         doomed: set[str] = set()
         errors: list[str] = []
+        kept_out: list[str] = []
+        loaded = {f["path"] for f in self.state.uploaded_files}
         self.session.save_active_edit()
         for paths, keep, action in decisions:
             others = [p for p in paths if p != keep]
             if action == "stack":
-                stacked += self.stack_frames(list(paths), reference=keep)
+                if self.stack_frames(list(paths), reference=keep):
+                    stacked += 1
+                else:
+                    kept_out.append(os.path.basename(keep))
             elif action == "reject":
                 rejected += self.session.mark_paths(others, "excluded")
             elif action == "trash":
-                doomed.update(others)
+                # The kept file can be gone since the search, and then these are the last copies.
+                if keep in loaded and os.path.exists(keep):
+                    doomed.update(others)
+                else:
+                    kept_out.append(os.path.basename(keep))
         if doomed:
             # Indices are read here, after the stacks have moved them.
             frames = [(i, f) for i, f in enumerate(self.state.uploaded_files) if f["path"] in doomed and not composite_kind(f)]
@@ -8272,10 +8293,21 @@ class AppController(QObject):
             tr("Rejected {value}", value=count_of(rejected, "frame")) if rejected else "",
             tr("Moved {value} to the Trash", value=count_of(trashed, "frame")) if trashed else "",
             tr("{value} could not go to the Trash: {value1}", value=count_of(len(errors), "file"), value1=errors[0]) if errors else "",
+            tr("{value} left as is, a file is missing: {name}", value=count_of(len(kept_out), "group"), name=kept_out[0])
+            if kept_out
+            else "",
         ]
         summary = ". ".join(p for p in parts if p)
         if summary:
-            self.set_status(summary, 8000 if errors else 5000, kind="warning" if errors else "info")
+            failed = bool(errors or kept_out)
+            self.set_status(summary, 8000 if failed else 5000, kind="warning" if failed else "info")
+
+    def _apply_waiting_duplicate_decisions(self) -> None:
+        if self._active_batch is not None or self._discovery_running:
+            return
+        decisions, self._waiting_duplicate_decisions = self._waiting_duplicate_decisions, []
+        if decisions:
+            self.apply_duplicate_decisions(decisions)
 
     def _on_hdr_solved(self, payload: dict) -> None:
         self._end_batch("hdr")

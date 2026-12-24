@@ -15,13 +15,13 @@ shadow detail rather than as values above white. Which exposure it then *renders
 separate choice, nominated by the user rather than measured — see `output_scale`.
 """
 
-import math
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple
 
 import negpy_core
 import numpy as np
 
+from negpy.features.hdr import placement
 from negpy.features.hdr.models import ANCHOR_EV_UNSET, HdrConfig
 from negpy.features.rgbscan.logic import estimate_shift
 from negpy.kernel.system.logging import get_logger
@@ -41,12 +41,12 @@ RATIO_FLOOR = 0.02
 #: the merge. The clipped fraction is not subsampled, because it picks the reference
 #: against a hard threshold and a different reference is a different white.
 MEASURE_PIXELS = 1_500_000
-#: How far a rescan's content may sit from the reference's, as a fraction of its width. Each
-#: scan crops the film edge on its own, so this is wider than a bracket's camera drift.
-STACK_MAX_SHIFT = 0.08
-#: Largest linear size ratio two scans at one resolution reach by their crop alone.
-STACK_CROP_TOLERANCE = 1.15
-
+#: Agreement of picture and of grain (`placement.measure`) a rescan needs with the reference to join a
+#: stack. The grain tells a rescan from a second shot of the same scene.
+STACK_AGREEMENT = 0.5
+STACK_GRAIN_AGREEMENT = 0.48
+#: A scan taken down by more than this is averaged down before it is warped.
+_WARP_MIN_SCALE = 0.9
 
 logger = get_logger(__name__)
 
@@ -336,9 +336,11 @@ def merge_providers(
     reference: int = 0,
     align: bool = True,
     stack: bool = False,
+    left_out: Optional[List[int]] = None,
 ) -> np.ndarray:
     """Merge a bracket into one float32 image in the reference frame's units, **unscaled**.
-    With ``stack``, frames of other sizes are placed on the reference canvas (``_place``).
+    With ``stack``, frames of other sizes are placed on the reference canvas (``_place``), and
+    ``left_out`` takes the index of each frame that has no place there.
 
     The render exposure is deliberately *not* applied here. It is a single multiply, while
     this is seconds of decoding and accumulation, so keeping them apart lets the expensive
@@ -370,9 +372,11 @@ def merge_providers(
     for i, (provider, ratio) in enumerate(zip(providers, ratios)):
         f = ref if i == reference else to_float(provider())
         if stack and i != reference:
-            placed = _place(ref_gray, f, STACK_MAX_SHIFT * ref.shape[1])
+            placed = _place(ref_gray, f)
             if placed is None:
-                logger.warning("Stack: scan %d does not line up with the reference and is left out", i + 1)
+                logger.warning("Stack: scan %d does not match the reference and is left out", i + 1)
+                if left_out is not None:
+                    left_out.append(i)
             else:
                 _accumulate(num, den, placed, 1.0)
             del f, placed
@@ -412,34 +416,21 @@ def _align(ref_gray: np.ndarray, mov: np.ndarray, max_shift: float) -> np.ndarra
     return negpy_core.warp_affine(np.ascontiguousarray(mov, dtype=np.float32), matrix.astype(np.float64), (w, h), interpolation="cubic")
 
 
-def _to_reference_scale(mov: np.ndarray, size: Tuple[int, int]) -> np.ndarray:
-    """A rescan at another resolution, resized to the reference's. A size difference within
-    STACK_CROP_TOLERANCE is the scan's own crop of the film, so the scan keeps its size."""
-    h, w = size
-    mh, mw = mov.shape[:2]
-    if 1.0 / STACK_CROP_TOLERANCE <= math.sqrt(h * w / (mh * mw)) <= STACK_CROP_TOLERANCE:
-        return mov
-    scale = math.sqrt(h * w / (mh * mw))
-    dsize = (max(1, round(mw * scale)), max(1, round(mh * scale)))
-    resize = negpy_core.resize_area if scale < 1.0 else negpy_core.resize_linear
-    return resize(np.ascontiguousarray(mov, dtype=np.float32), dsize)
-
-
-def _place(ref_gray: np.ndarray, mov: np.ndarray, max_shift: float) -> Optional[np.ndarray]:
-    """A rescan registered onto the reference canvas by translation, saturated where the scan does
-    not reach, so `_accumulate` gives those pixels no weight. None when the estimate is implausible:
-    a scan put down in the wrong place prints a double image."""
+def _place(ref_gray: np.ndarray, mov: np.ndarray) -> Optional[np.ndarray]:
+    """A rescan registered onto the reference canvas, saturated where the scan does not reach, so
+    `_accumulate` gives those pixels no weight. None when the two are not scans of one frame."""
     h, w = ref_gray.shape
-    mov = np.ascontiguousarray(_to_reference_scale(mov, (h, w)), dtype=np.float32)
-    mh, mw = min(h, mov.shape[0]), min(w, mov.shape[1])
-    mov_gray = negpy_core.mean_channels(mov)
-    # The estimate needs planes of one size: the scan sits on the canvas over its own mean.
-    padded = np.full((h, w), float(mov_gray.mean()), dtype=np.float32)
-    padded[:mh, :mw] = mov_gray[:mh, :mw]
-    dx, dy = estimate_shift(ref_gray, padded)
-    if max(abs(dx), abs(dy)) > max_shift:
+    mov = np.ascontiguousarray(mov, dtype=np.float32)
+    agreement, grain, matrix = placement.measure(ref_gray, negpy_core.mean_channels(mov))
+    if agreement < STACK_AGREEMENT or grain < STACK_GRAIN_AGREEMENT:
         return None
-    matrix = np.array([[1.0, 0.0, -dx], [0.0, 1.0, -dy]], dtype=np.float64)
+    scale = placement.scale_of(matrix)
+    if scale < _WARP_MIN_SCALE:
+        # A warp samples points, so a much larger scan is averaged down first.
+        mh, mw = mov.shape[:2]
+        size = (max(1, round(mw * scale)), max(1, round(mh * scale)))
+        mov = negpy_core.resize_area(mov, size)
+        matrix = placement.compose(matrix, placement.scale_matrix(mw / size[0], mh / size[1]))
     placed = negpy_core.warp_affine(mov, matrix, (w, h), interpolation="cubic", border="constant")
     covered = negpy_core.warp_affine(np.ones(mov.shape[:2], dtype=np.float32), matrix, (w, h), border="constant")
     # A pixel on the scan's edge blends with the zero border, so it counts only whole.
