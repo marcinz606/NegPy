@@ -23,3 +23,7 @@ realfft = "3"
 miniz_oxide = "0.8"
 crc32fast = "1"
 adler2 = "2"
+
+[profile.release]
+# The small helpers of the demosaic loops must inline into them, or the loops do not vectorize.
+codegen-units = 1

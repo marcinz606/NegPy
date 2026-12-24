@@ -29,6 +29,7 @@ from negpy.features.process.models import DemosaicMode, ProcessMode, invalidate_
 from negpy.features.process.path import RenderPath, is_mono, positive_decode, render_path
 from negpy.features.process.logic import (
     demosaic_token,
+    triplet_demosaic,
     effective_highlight_reconstruction,
     effective_linear_raw,
     highlight_reconstruction_bakes_wb,
@@ -1189,6 +1190,7 @@ class ImageProcessor:
 
         decoded: Dict[str, np.ndarray] = {}
         if is_triplet:
+            demosaic = triplet_demosaic(demosaic)
             # Each exposure is a single narrowband channel: only one raw channel carries real
             # signal, and a WB gain applied to it corrects nothing, since there is no scene
             # spanning the spectrum for it to describe. Unlike the bracket merge below, which

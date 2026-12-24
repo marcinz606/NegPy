@@ -29,6 +29,10 @@ pub struct Toning {
     pub vanadium: Bath,
     /// Gold converts all densities alike (a lith print) instead of highlights first.
     pub gold_flat: bool,
+    /// The reflectance the input holds as 0, and the one the output does; both 0 for an
+    /// input that keeps its own densities.
+    pub black: f64,
+    pub toned_black: f64,
 }
 
 impl Bath {
@@ -67,7 +71,7 @@ fn tone_run(src: &[f32], dst: &mut [f32], t: &Toning) {
     let mut d3 = [[0f64; RUN]; 3];
     for (ch, d) in d3.iter_mut().enumerate() {
         for (d, p) in d.iter_mut().zip(px) {
-            *d = -log10_f64((p[ch] as f64).clamp(1e-6, 1.0));
+            *d = -log10_f64((t.black + (1.0 - t.black) * p[ch] as f64).clamp(1e-6, 1.0));
         }
     }
     let mut d0 = [0f64; RUN];
@@ -121,7 +125,8 @@ fn tone_run(src: &[f32], dst: &mut [f32], t: &Toning) {
     let out = dst.as_chunks_mut::<3>().0;
     for ch in 0..3 {
         for i in 0..n {
-            out[i][ch] = exp10_f64(-(d3[ch][i] * k[ch][i])).clamp(0.0, 1.0) as f32;
+            let v = exp10_f64(-(d3[ch][i] * k[ch][i]));
+            out[i][ch] = ((v - t.toned_black) / (1.0 - t.toned_black)).clamp(0.0, 1.0) as f32;
         }
     }
 }

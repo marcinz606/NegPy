@@ -90,6 +90,24 @@ Die Falte **Messwerte** enthält Zahlen zum Scan. Ein bernsteinfarbener Wert ist
 *   **Reparatur**: Anteil des Bildes, den die Staubentfernung neu geschrieben hat.
 *   **Gamut**: Anteil, den der Proof-Drucker nicht drucken kann, solange du einen Softproof nutzt.
 
+<!-- panel:basic src:997366d1 -->
+### Einfach: die Regler, die die meisten Bilder brauchen
+
+Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eigenen Karte, eine Änderung erscheint also an beiden Stellen.
+
+*   **Auto**: NegPy stellt Helligkeit und Kontrast für jedes Bild ein (Auto-Dichte und Auto-Gradation zusammen).
+*   **WB wählen**: Klicke im Bild auf etwas, das grau sein soll. NegPy korrigiert die Farbe.
+*   **Probestreifen**: zeigt ein Raster von Versionen mit unterschiedlicher Helligkeit und unterschiedlichem Kontrast. Klicke auf die Version, die dir gefällt.
+*   **Auto-Zuschnitt**: findet die Kanten des Bildes und schneidet darauf zu.
+*   **Helligkeit**: wie hell der Abzug ist. Nach rechts wird der Abzug heller. Der Regler entspricht der **Abzugsdichte** auf der Karte Ton, die andersherum läuft: Die Zahl sinkt, wenn der Abzug heller wird.
+*   **Kontrast**: Nach rechts steigt der Kontrast. Der Regler entspricht der **ISO-R-Gradation** auf der Karte Ton, wo eine kleinere Zahl mehr Kontrast gibt.
+*   **Temperatur**: macht das Bild wärmer oder kühler.
+*   **Chroma**: die Stärke der Farben.
+*   **Schärfen**: macht Details schärfer.
+*   **Papier**: das Papier, auf das das Bild abgezogen wird.
+
+Wenn sich dieser Tab öffnet, gehen die Karten Filterung, Ton und Papieransprache zurück auf **Global**. So ändern diese Regler das ganze Bild.
+
 <!-- panel:autocrop src:3047f00d -->
 ### 4.1 Zuschnitt
 
@@ -120,20 +138,8 @@ Drehe das Bild und richte es gerade aus.
 
 Schneide vor einer starken Neigung oder Schwenkung zu. Sonst kann der Filmrand ins Bild kommen und den Abzug abdunkeln. Objektivverzeichnung korrigierst du unter **Optik** ([§10.6](#106-optics)).
 
-<!-- panel:color src:23d03265 -->
-### 5.1 Filterung: Farbabgleich
-
-Korrigiert die Farbe des Abzugs, wie die Farbfilter eines Vergrößerers in der Dunkelkammer. **Global / Schatten / Lichter** wendet die Farbregler auf das ganze Bild an oder vor allem auf seine dunklen oder hellen Teile.
-
-*   **WB wählen**: Klicke im Bild auf etwas, das grau sein soll. NegPy korrigiert die Farbe so, dass es grau wird.
-*   **Temperatur**: macht das Bild wärmer oder kühler.
-*   **Cyan / Magenta / Gelb**: verschieben die Farbe zwischen Cyan und Rot, Magenta und Grün oder Gelb und Blau.
-*   **Ring-around** (`Shift+F`): zeigt das Bild als Raster leicht unterschiedlicher Farben. Klicke auf die Version, die richtig aussieht. `Esc` schließt es.
-*   **Farbstichentfernung**: entfernt einen Farbstich, der in den dunklen und hellen Teilen des Bildes unterschiedlich ist. Der Start liegt bei 0,5 (halb) bei Farbnegativen und bei 0 bei Dias. Blätter, Himmel und Wasser gelten nicht als grau und behalten ihre Farbe.
-*   **Filter**: ein Farbfilter, wie er bei Schwarzweißfilm vor dem Kameraobjektiv sitzt. Er erscheint nur bei einem Farbnegativ oder Farbdia in S/W, und ersetzt die Regler darüber. Jeder Filter dunkelt die Farben ab, die seiner eigenen gegenüberliegen. Gelb #8, Tiefgelb #15, Orange #21 und Rot #25 machen einen blauen Himmel Schritt für Schritt dunkler. Rot macht außerdem Blätter dunkel und Haut blass. Gelbgrün #11 und Grün #58 machen Blätter heller und Haut dunkler. Keiner gibt den Look eines normalen Schwarzweißfilms.
-
 <!-- panel:tone src:c29af454 -->
-### 5.2 Tonwerte: Helligkeit und Kontrast
+### 5.1 Tonwerte: Helligkeit und Kontrast
 
 Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
 
@@ -154,6 +160,18 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
 
 **Weißpunkt** und **Schwarzpunkt** findest du auf der Karte **Messung** im Tab Rolle ([§10.3](#103-metering-negative--positive)).
 
+<!-- panel:color src:23d03265 -->
+### 5.2 Filterung: Farbabgleich
+
+Korrigiert die Farbe des Abzugs, wie die Farbfilter eines Vergrößerers in der Dunkelkammer. **Global / Schatten / Lichter** wendet die Farbregler auf das ganze Bild an oder vor allem auf seine dunklen oder hellen Teile.
+
+*   **WB wählen**: Klicke im Bild auf etwas, das grau sein soll. NegPy korrigiert die Farbe so, dass es grau wird.
+*   **Temperatur**: macht das Bild wärmer oder kühler.
+*   **Cyan / Magenta / Gelb**: verschieben die Farbe zwischen Cyan und Rot, Magenta und Grün oder Gelb und Blau.
+*   **Ring-around** (`Shift+F`): zeigt das Bild als Raster leicht unterschiedlicher Farben. Klicke auf die Version, die richtig aussieht. `Esc` schließt es.
+*   **Farbstichentfernung**: entfernt einen Farbstich, der in den dunklen und hellen Teilen des Bildes unterschiedlich ist. Der Start liegt bei 0,5 (halb) bei Farbnegativen und bei 0 bei Dias. Blätter, Himmel und Wasser gelten nicht als grau und behalten ihre Farbe.
+*   **Filter**: ein Farbfilter, wie er bei Schwarzweißfilm vor dem Kameraobjektiv sitzt. Er erscheint nur bei einem Farbnegativ oder Farbdia in S/W, und ersetzt die Regler darüber. Jeder Filter dunkelt die Farben ab, die seiner eigenen gegenüberliegen. Gelb #8, Tiefgelb #15, Orange #21 und Rot #25 machen einen blauen Himmel Schritt für Schritt dunkler. Rot macht außerdem Blätter dunkel und Haut blass. Gelbgrün #11 und Grün #58 machen Blätter heller und Haut dunkler. Keiner gibt den Look eines normalen Schwarzweißfilms.
+
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papierverhalten: das Papier
 
@@ -170,7 +188,7 @@ Das Papier, auf das das Bild abgezogen wird, und wie es Licht in Tonwerte von Sc
     *   **Schulter**: formt, wie die Lichter ins Weiß übergehen. Positiv macht den Übergang weicher, negativ macht ihn härter, wobei Details verloren gehen können. Weiß bleibt, wo es ist.
 *   **Global / R / G / B**: R, G oder B wendet die Kurvenregler auf eine Farbschicht an.
 
-<!-- panel:local src:7d85677b -->
+<!-- panel:local src:e605f7d9 -->
 ### 5.4 Abwedeln & Nachbelichten: Bereiche aufhellen oder abdunkeln
 
 Zeichne eine Form. Nur dieser Bereich wird dann heller (Abwedeln) oder dunkler (Nachbelichten). Ein Dia nutzt diese Karte nicht, aber seine Masken bleiben erhalten.
@@ -183,6 +201,7 @@ Zeichne eine Form. Nur dieser Bereich wird dann heller (Abwedeln) oder dunkler (
 *   **Kantenweichheit**: wie weich die Kante ist.
 *   **Gradation**: Kontrast innerhalb der Maske. Negativ gibt mehr Kontrast.
 *   **Vorbelichtung**: holt Zeichnung in hellen Bereichen innerhalb der Maske zurück, wie ein Preflash.
+*   **Filterung** (Falte): **Cyan**, **Magenta** und **Gelb** ändern die Farbe nur innerhalb der Maske, zusätzlich zur Karte Filterung. Mehr Gelb wärmt einen blauen Schatten. Schwarzweiß verwendet sie nicht.
 *   **Tonwertgrenze**: **Lichter** oder **Schatten** lässt die Maske nur auf Töne wirken, die heller oder dunkler sind als der **Tonwertbereich** (0 ist Schwarz, V mittleres Grau, X Weiß). Eine Himmelsnachbelichtung endet dann an der Horizontlinie. **Tonwertübergang** legt fest, wie allmählich sie einsetzt.
 
 **Abzugsnotizen** (`Shift+N`) markieren die Masken mit ihren Nummern und Werten im Bild, wie Notizen eines Druckers im Labor.
@@ -363,12 +382,12 @@ Die Gruppe Rolle am Ende der Karte wirkt auf jedes Bild der Rolle:
 *   **Rolle schätzen**: liest jedes Dia der Rolle oder die ausgewählten und gibt jedem Bild denselben Erhalt und dasselbe Umfang wiederherstellen. Dias, die sich anders lesen, etwa bei Innenlicht, zählen nicht zur Messung, übernehmen aber das Ergebnis. Jedes Bild behält seinen eigenen Crossover.
 *   **Crossover teilen**: misst den Crossover auf diesem Bild und gibt ihn jedem Bild, mit der Stärke dieses Bildes. Nimm ein Bild mit klaren Grautönen in hellen und dunklen Bereichen, zum Beispiel eine Straße und weiße Kleidung. Der Rollenhinweis kann eines vorschlagen.
 
-<!-- panel:demosaic src:7afe2974 -->
+<!-- panel:demosaic src:b8aa5bcb -->
 ### 10.5 Raw-Dekodierung
 
 Wie eine Kamera-RAW-Datei in Pixel umgewandelt wird. Wird bei einer Kamera angezeigt.
 
-*   **Vorschau** / **Export**: die Demosaicing-Methode, die die Farben ergänzt, die ein Sensorpixel nicht sieht. **Auto** ist am Bildschirm schnell und nutzt für den Export **AHD**. **VNG** ist glatt und **PPG** schnell. **DCB** und **DHT** erhalten mehr feine Details, können aber Korn in Muster verwandeln. **AAHD** macht Kanten weicher. Es werden nur die Methoden deines LibRaw-Builds aufgeführt.
+*   **Vorschau** / **Export**: die Demosaicing-Methode, die die Farben ergänzt, die ein Sensorpixel nicht sieht. **Auto** ist am Bildschirm schnell und nutzt für den Export **NegPy**. **NegPy** ist für Filmscans gemacht und gibt dem Korn sauberere Farben. **VNG** ist glatt und **PPG** schnell. **DCB** und **DHT** erhalten mehr feine Details, können aber Korn in Muster verwandeln. **AAHD** macht Kanten weicher. Es werden nur die Methoden deines LibRaw-Builds aufgeführt.
 *   **Wiederherstellung** (Dias): rekonstruiert ausgebrannte Lichter in einer Kamera-RAW-Datei. **Mischen** passt zu Sonne und Himmel. **Rekonstruieren** ist stärker, kann aber die Farbe falsch treffen. Ein neues Bild vom Filmscanner beginnt mit ausgeschalteter Wiederherstellung. Unter Wiederherstellung erscheint eine Warnung, wenn das Bild ausgefressene Lichter hat, die rosa werden können.
 
 <!-- panel:optics src:33b2d330 -->
@@ -441,11 +460,34 @@ Klicke mit der rechten Maustaste auf eine Hälfte für **Teilung für dieses Bil
 *   **Leeren**: leert alle drei.
 *   **Aus Ordnernamen ableiten**: füllt leere Felder (Kamera, Film, ISO, Datum) aus dem Ordnernamen.
 
-<!-- panel:metadata_capture src:a84922a9 -->
+<!-- panel:metadata_capture src:59255ba5 -->
 ### Aufnahme
 
 *   **Datum**: wann du das Bild aufgenommen hast, als `1998`, `1998-07`, `1998-07-14` oder `1998-07-14 16:30`.
 *   **Ort**: die Pin-Schaltfläche öffnet eine Karte. Du kannst auch Koordinaten oder einen Kartenlink einfügen. Die Karte nutzt OpenStreetMap.
+*   **Zeitzone**: auf welche Zone die Uhr bei der Aufnahme eingestellt war. Leer übernimmt die Zone des Orts, die das Feld anzeigt. Gib eine Zone wie `Europe/Berlin` ein, um eine andere zu wählen. Der Export schreibt den UTC-Versatz für das Aufnahmedatum, damit Foto-Apps das Bild neben Fotos vom Handy einordnen.
+*   **Zeiten zuweisen…**: gibt den gewählten Bildern oder der ganzen Rolle einen Tag, eine Zeit in Filmreihenfolge, eine Zeitzone und einen Ort. Die Zeiten können von Fotos kommen, die du am selben Tag mit dem Handy aufgenommen hast.
+
+<!-- panel:assign_capture_times src:6ee5fcea -->
+### Aufnahmezeiten zuweisen
+
+Gibt jedem Bild Tag, Zeit, Zeitzone und Ort, damit Foto-Apps die Bilder neben deine Handyfotos sortieren.
+
+*   **Gewählte Bilder** oder **Ganze Rolle**: die Bilder, die **Anwenden** schreibt. Die anderen erscheinen abgeblendet, zählen aber mit.
+*   **Bilder und Fotos** oder **Vergleichen**: bearbeite die Bilder, oder vergleiche jedes Handyfoto groß mit den Bildern um es herum.
+*   **Vorwärts** oder **Rückwärts**: wähle **Rückwärts**, wenn der Scanner den Film mit dem letzten Bild zuerst eingezogen hat.
+*   **Fotos in S/W**: deine Handyfotos in Schwarzweiß, wie der Film.
+*   **Filmstreifen**: die Bilder in Filmreihenfolge. Klicke auf ein Foto unter **Referenzfotos** und dann auf das **+** zwischen den zwei Bildern, zwischen denen du es aufgenommen hast, oder ziehe es dorthin. Ein Foto steht nur nach älteren und vor neueren Fotos. **Bildgröße** setzt die Höhe der Bilder.
+*   Wähle ein Foto im Streifen, um es zu **Verschieben** oder **Aus Streifen entfernen**. Klicke auf eine Linie, um die Rolle dort zu teilen, wo du nicht fotografiert hast.
+*   **Vergleichen**: das Foto groß zwischen zwei Bildern. Die Pfeiltasten, **Frühere Lücke** und **Spätere Lücke** verschieben es. **Hier einsetzen** oder `Enter` setzt es dort ein und zeigt das nächste Foto, oder nimmt ein eingesetztes Foto heraus. **Überspringen** lässt es weg.
+*   `Leertaste` oder ein Doppelklick zeigt ein Bild groß; die Pfeiltasten gehen den Streifen entlang.
+*   Klicke auf ein Bild, um es zu bearbeiten. Ein Wert, den du an einem Bild setzt, gilt auch für die nächsten Bilder im Abschnitt, bis zu einem Bild mit eigenem Wert. **×** entfernt ihn.
+*   **Zeit**: eine Zeit nur für dieses Bild. **Tag** und **Zeitschritt** bestimmen die Zeit der Bilder ohne Foto in der Nähe.
+*   **Ort** und **Zeitzone**: ein gewählter Wert hat Vorrang. Sonst behält ein Bild seinen Ort oder übernimmt Ort und Zone des nächsten Fotos.
+*   **Fotos hinzufügen…**: fügt Handyfotos hinzu (HEIC oder JPEG), oder ziehe sie auf den Dialog. **Foto entfernen** nimmt das gewählte Foto heraus.
+*   **Vorschau**: Zeit, Ort und Quelle jedes Bilds. **Mit Handyfotos** fügt deine Fotos in der Reihenfolge hinzu, die Foto-Apps verwenden.
+
+Eine rote Meldung sperrt **Anwenden**: Setze den fehlenden Tag, oder prüfe die Fotos und die Richtung. Rückgängig nimmt ein **Anwenden** in einem Schritt zurück.
 
 <!-- panel:metadata_process src:9dd71862 -->
 ### Entwicklung

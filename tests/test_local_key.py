@@ -61,12 +61,14 @@ class TestKeyedKernel:
         p = self.PARAMS
         return np.asarray(apply_characteristic_curve(img, p, p, p, ev_scale=self.SCALE, **kw))
 
-    def _keyed(self, img, params, alpha: float = 1.0, grade_deltas=None, frame_grade: float = 100.0) -> np.ndarray:
+    def _keyed(
+        self, img, params, alpha: float = 1.0, grade_deltas=None, frame_grade: float = 100.0, filtration=(0.0, 0.0, 0.0)
+    ) -> np.ndarray:
         h, w = img.shape[:2]
         return self._curve(
             img,
             key_alpha=np.full((h, w, 1), alpha, dtype=np.float32),
-            key_params=np.array([params], dtype=np.float64),
+            key_params=np.array([(*params, *filtration)], dtype=np.float64),
             grade_deltas=np.zeros((h, w), dtype=np.float32) if grade_deltas is None else grade_deltas,
             frame_grade=frame_grade,
         )
@@ -97,6 +99,14 @@ class TestKeyedKernel:
         keyed = self._keyed(img, (0.0, -20.0, 0.6, 0.4))
         np.testing.assert_allclose(keyed[0, 0], graded[0, 0], rtol=1e-6)
         np.testing.assert_array_equal(keyed[0, 1], plain[0, 1])
+
+    def test_a_limited_filter_stops_at_the_tone_edge(self):
+        img = self._img([0.3, 0.7])
+        stops = (0.0, 0.1, 0.4)
+        filtered = self._curve(img, filter_map=np.broadcast_to(np.array(stops, np.float32), (1, 2, 3)))
+        keyed = self._keyed(img, (0.0, 0.0, 0.6, 0.4), filtration=stops)
+        np.testing.assert_allclose(keyed[0, 0], filtered[0, 0], rtol=1e-6)
+        np.testing.assert_array_equal(keyed[0, 1], self._curve(img)[0, 1])
 
     def test_limited_and_unlimited_grades_add_before_the_ladder_clamps(self):
         """R100 −30 −30 is R40, which clamps to R50: one clamp on the sum, not one per mask."""

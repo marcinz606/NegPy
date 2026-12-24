@@ -205,6 +205,7 @@
    "stitch_align": "true",
    "stitch_canvas": "[0, 0]",
    "stitch_enabled": "false",
+   "stitch_k1": "0.0",
    "stitch_paths": "[]",
    "stitch_sizes": "[]",
    "stitch_transforms": "[]",
@@ -223,5 +224,5 @@
    "vanadium_strength": "0.0"
   }
  },
- "render_version": 45
+ "render_version": 48
 }

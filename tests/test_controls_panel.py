@@ -571,7 +571,7 @@ def test_a_frame_card_menu_copies_that_card(monkeypatch):
     from negpy.desktop.settings_catalog import frame_card_rows
 
     panel, actions = _card_menu(monkeypatch, "lab")
-    assert [a.text for a in actions] == ["Copy Card Settings", "Undo Change to Several Frames"]
+    assert [a.text for a in actions] == ["Copy Card Settings", "Apply to Frames…", "Undo Change to Several Frames"]
     actions[0].slot()
     panel.controller.session.copy_card_settings.assert_called_once_with(frame_card_rows("lab"), whole_card=False)
 

@@ -76,7 +76,7 @@ from negpy.features.sabattier.logic import SABATTIER_CONSTANTS, line_sigma_px
 from negpy.features.exposure.logic import black_density_rgb, diffusion_mix
 from negpy.features.exposure.print_lut import PrintLut, lut_black_luminance
 from negpy.features.exposure.placement import limited_mask_params
-from negpy.features.local.logic import compute_local_maps, limited_masks
+from negpy.features.local.logic import compute_local_maps, has_filter_planes, limited_indices
 from negpy.features.local.models import MAX_KEYED_MASKS
 from negpy.features.transparency.logic import (
     contrast_free_cmy,
@@ -113,9 +113,11 @@ from negpy.features.process.fade import (
     with_fade_crossover,
     with_fade_white,
 )
-from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure
+from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure, printed_local
 from negpy.features.process.models import FADE_METER_FIELDS, FADE_RENDER_FIELDS, ProcessMode, per_channel_point_offsets, pooled_neutral_axis
 from negpy.features.process.path import RenderPath, is_mono, render_path
+from negpy.features.toning.logic import toned_black
+from negpy.features.toning.processor import compensated_black
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.infrastructure.gpu.resources import GPUBuffer, GPUTexture
 from negpy.infrastructure.gpu.shader_loader import ShaderLoader
@@ -402,14 +404,14 @@ class GPUEngine:
         self._uniform_sizes = {
             "geometry": 64,
             "normalization": 1264,
-            "exposure": 480,
+            "exposure": 544,
             "transfer": 208,
             "clahe_u": 32,
             "lab": 96,
             "lith": 64,
             "cyanotype": 64,
             "sabattier": 32,
-            "toning": 64,
+            "toning": 80,
             "finish": 60,
             "layout": 48,
             "density_hist": 48,
@@ -567,7 +569,7 @@ class GPUEngine:
                 tex.destroy()
         # A new texture under the same key starts empty, so its upload must not be skipped.
         labels = {key[3] for key in stale}
-        if labels & {"local_ev", "local_key"}:
+        if labels & {"local_ev", "local_key", "local_filter"}:
             self._local_ev_key = None
         if labels & {"rl_a", "rl_b", "sharpen_h", "sharpen_v"}:
             self._sharpen_state_key = None
@@ -736,8 +738,8 @@ class GPUEngine:
         """
         Executes the full pipeline, returning a GPU texture and associated metrics.
 
-        ``local_maps`` is the pre-rasterised (h, w, 2) dodge/burn EV + local grade
-        map already in the post-geometry frame; tiled export passes a per-tile slice.
+        ``local_maps`` is the pre-rasterised compute_local_maps output
+        already in the post-geometry frame; tiled export passes a per-tile slice.
         When None and masks are present, it is computed here from ``settings.local``.
 
         ``contrast_mask_override`` is (plane, centre, printed frame in rotated pixels),
@@ -1302,7 +1304,8 @@ class GPUEngine:
             )
         # The dodge/burn EV map feeds the exposure pass. A zero-initialized 1x1 dummy keeps
         # the bind group valid when no masks are active (ev_scale.w gates it).
-        wants_ev_map = bool(settings.local.masks)
+        local = printed_local(settings.process, settings.local)
+        wants_ev_map = bool(local.masks)
         if wants_ev_map:
             tex_local_ev = self._get_intermediate_texture(
                 w_rot,
@@ -1319,11 +1322,19 @@ class GPUEngine:
             )
         # Tone-limited masks' shape alphas; the same 1x1 dummy when there is none (key_meta.x
         # gates it).
-        key_size = (w_rot, h_rot) if limited_masks(settings.local) else (1, 1)
+        n_limited = len(limited_indices(local))
+        key_size = (w_rot, h_rot) if n_limited else (1, 1)
         tex_local_key = self._get_intermediate_texture(
             *key_size,
             wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST,
             "local_key",
+        )
+        # The unlimited masks' filtration; the same dummy when none has any (bw.w gates it).
+        wants_filter = has_filter_planes(local)
+        tex_local_filter = self._get_intermediate_texture(
+            *((w_rot, h_rot) if wants_filter else (1, 1)),
+            wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST,
+            "local_filter",
         )
         tex_toning = self._get_intermediate_texture(
             crop_w,
@@ -1366,7 +1377,7 @@ class GPUEngine:
                 # with the masks and the geometry; the shader applies the grade.
                 tiled_maps = local_maps is not None
                 raster_key = (
-                    settings.local,
+                    local,
                     settings.geometry.rotation,
                     settings.geometry.fine_rotation,
                     settings.geometry.flip_horizontal,
@@ -1384,7 +1395,7 @@ class GPUEngine:
                             local_maps = self._local_maps_cache[1]
                         else:
                             local_maps = compute_local_maps(
-                                settings.local,
+                                local,
                                 h_rot,
                                 w_rot,
                                 orig_shape,
@@ -1403,10 +1414,12 @@ class GPUEngine:
                     # r = dodge/burn EV, g = the masks' flash, b = local grade ISO-R deltas (tone-limited
                     # masks add their grade here). One texture, so neither map costs a bind slot.
                     tex_local_ev.upload(np.dstack([ev_plane, local_maps[:, :, 2], local_maps[:, :, 1]]))
-                    if local_maps.shape[2] > 3:
+                    if n_limited:
                         planes = np.zeros((*ev_plane.shape, MAX_KEYED_MASKS), dtype=np.float32)
-                        planes[:, :, : local_maps.shape[2] - 3] = local_maps[:, :, 3:]
+                        planes[:, :, :n_limited] = local_maps[:, :, 3 : 3 + n_limited]
                         tex_local_key.upload(planes)
+                    if wants_filter:
+                        tex_local_filter.upload(np.ascontiguousarray(local_maps[:, :, -3:]))
                     # A tiled export passes a per-tile slice, which is not reusable.
                     self._local_ev_key = None if tiled_maps else raster_key
             if render_path(settings.process) is not RenderPath.PRINT:
@@ -1435,6 +1448,7 @@ class GPUEngine:
                         (4, tex_mask.view),
                         (5, tex_local_key.view),
                         (6, self._lut_texture(self._exposure_lut).view),
+                        (7, tex_local_filter.view),
                     ],
                     w_rot,
                     h_rot,
@@ -2247,6 +2261,7 @@ class GPUEngine:
         )
 
         exp = printed_exposure(settings.process, settings.exposure)
+        local = printed_local(settings.process, settings.local)
         paper = effective_paper_profile(exp.paper_profile, settings.process.process_mode)
         pc = effective_constants(paper)  # tonal overrides; non-paper keys == EXPOSURE_CONSTANTS
         d_min = paper.d_min if exp.paper_dmin else 0.0
@@ -2358,10 +2373,12 @@ class GPUEngine:
             "highlight_point": highlight_point,
             "neutral_axis_refs": neutral_axis_refs,
         }
-        key_params = limited_mask_params(settings.local, exp, settings.process.process_mode, curve_metrics)
+        key_params = limited_mask_params(local, exp, settings.process.process_mode, curve_metrics)
         key_rows = np.zeros((MAX_KEYED_MASKS, 4), dtype=np.float32)
+        key_filter = np.zeros((MAX_KEYED_MASKS, 4), dtype=np.float32)
         if key_params is not None:
-            key_rows[: len(key_params)] = key_params
+            key_rows[: len(key_params)] = key_params[:, :4]
+            key_filter[: len(key_params), :3] = key_params[:, 4:]
         # (lim, a, b, lo, hi, g_lo, g_hi); lim 0 = off.
         mask_k = (0.0,) * 7
         if contrast_mask:
@@ -2440,7 +2457,7 @@ class GPUEngine:
             + struct.pack(
                 "ffff",
                 *local_ev_scale(LogNegativeBounds(adj_floors, adj_ceils)),
-                1.0 if settings.local.masks else 0.0,
+                1.0 if local.masks else 0.0,
             )
             # Split Grade per-channel zone contrast gains (split_grade_deltas). The w-lanes
             # carry Separation Damping's green and blue k.
@@ -2467,7 +2484,9 @@ class GPUEngine:
             + struct.pack("ffff", *channel_density_ranges(LogNegativeBounds(adj_floors, adj_ceils)), black_hold_taper(exp, paper))
             # Print-stock LUT: xyz = e_max (0 = no LUT), w = the black that BPC maps to 0.
             + struct.pack("ffff", *lut_row)
-            + struct.pack("ffff", *collapse_weights(settings.process, exp), 0.0)
+            # B&W collapse weights; w = the unlimited masks carry filtration.
+            + struct.pack("ffff", *collapse_weights(settings.process, exp), 1.0 if has_filter_planes(local) else 0.0)
+            + key_filter.tobytes()
         )
 
         cls = float(settings.lab.clahe_strength)
@@ -2594,6 +2613,17 @@ class GPUEngine:
             0.0,
         )
 
+        tone = settings.toning
+        baths = (
+            tone.selenium_strength,
+            tone.sepia_strength,
+            tone.gold_strength,
+            tone.blue_strength,
+            tone.copper_strength,
+            tone.vanadium_strength,
+        )
+        tone_alt = altproc.alt_process if settings.process.process_mode == ProcessMode.BW else AltProcess.NONE
+        tone_black = compensated_black(settings.process, exp, tone_alt)
         t_data = (
             struct.pack(
                 "ffff",
@@ -2623,6 +2653,7 @@ class GPUEngine:
                 float(settings.toning.vanadium_strength),
                 _ALT_MODE.get(altproc.alt_process, 0) if settings.process.process_mode == ProcessMode.BW else 0,
             )
+            + struct.pack("ffff", tone_black, toned_black(tone_black, *baths), 0.0, 0.0)
         )
 
         if vignette_full_crop is None:
@@ -3065,7 +3096,7 @@ class GPUEngine:
         if settings.local.masks:
             h_rot_full, w_rot_full = img_rot.shape[:2]
             local_maps_rot = compute_local_maps(
-                settings.local,
+                printed_local(settings.process, settings.local),
                 h_rot_full,
                 w_rot_full,
                 (h, w),

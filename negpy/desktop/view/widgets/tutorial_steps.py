@@ -261,6 +261,16 @@ def build(window: "MainWindow") -> list[TutorialStep]:
         ),
         step(
             PRINTING,
+            tr("The Basic Tab"),
+            tr(
+                "<b>Basic</b> holds the controls most frames need: brightness, contrast, color, sharpness and paper. "
+                "The other Frame tabs hold the same controls, with the finer ones beside them."
+            ),
+            lambda w: rp(w).basic_sidebar,
+            guide=("basic", "Basic"),
+        ),
+        step(
+            PRINTING,
             tr("Print Stock"),
             tr(
                 "First pick the paper, as a darkroom printer does. Each real paper has its own contrast and colors. "

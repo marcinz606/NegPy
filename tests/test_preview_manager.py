@@ -326,7 +326,8 @@ def test_load_linear_preview_fast_half_size_gated_on_a_6x6_cfa(
     raw.black_level_per_channel = [0, 0, 0, 0]
     raw.raw_type = rawpy.RawType.Flat
     raw.raw_pattern = np.zeros((cfa_block, cfa_block), dtype=np.uint8)
-    raw.sizes = SimpleNamespace(raw_height=32, raw_width=32, iheight=32, iwidth=32)
+    raw.sizes = SimpleNamespace(raw_height=32, raw_width=32, iheight=32, iwidth=32, top_margin=0, left_margin=0)
+    raw.raw_color.return_value = 0
     raw.postprocess = MagicMock(return_value=rgb_u16)
 
     class _Ctx:
@@ -355,7 +356,10 @@ class _XTransRaw:
     camera_white_level_per_channel = None
     black_level_per_channel = [0, 0, 0, 0]
     camera_whitebalance = [2.0, 1.0, 1.5, 0.0]
-    sizes = SimpleNamespace(raw_height=36, raw_width=48, iheight=36, iwidth=48)
+    sizes = SimpleNamespace(raw_height=36, raw_width=48, iheight=36, iwidth=48, top_margin=0, left_margin=0)
+
+    def raw_color(self, row: int, column: int) -> int:
+        return int(self.raw_pattern[row % 6, column % 6])
 
     def __init__(self) -> None:
         self.raw_image_visible = np.full((36, 48), 4000, dtype=np.uint16)

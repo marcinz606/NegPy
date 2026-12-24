@@ -18,7 +18,7 @@ from negpy.features.exposure.processor import (
     NormalizationProcessor,
     PhotometricProcessor,
 )
-from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure
+from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure, printed_local
 from negpy.features.exposure.logic import expand_mask_plane
 from negpy.features.exposure.normalization import (
     contrast_mask_plane,
@@ -38,7 +38,7 @@ from negpy.features.exposure.papers import effective_paper_profile
 from negpy.features.cyanotype.processor import CyanotypeProcessor
 from negpy.features.lith.processor import LithProcessor
 from negpy.features.sabattier.processor import SabattierProcessor
-from negpy.features.toning.processor import ToningProcessor
+from negpy.features.toning.processor import ToningProcessor, compensated_black
 from negpy.features.altprocess.models import AltProcess
 from negpy.features.process.models import FADE_RENDER_FIELDS, ProcessMode
 from negpy.features.lab.logic import apply_clahe
@@ -63,7 +63,9 @@ def exposure_processor(settings: WorkspaceConfig, white_space: str = "") -> Any:
     """The exposure stage's curve: the print or a slide's transfer, or the Flat master on either base."""
     if settings.exposure.render_intent == RenderIntent.FLAT or render_path(settings.process) is RenderPath.PRINT:
         return PhotometricProcessor(
-            printed_exposure(settings.process, settings.exposure), settings.local, collapse_weights(settings.process, settings.exposure)
+            printed_exposure(settings.process, settings.exposure),
+            printed_local(settings.process, settings.local),
+            collapse_weights(settings.process, settings.exposure),
         )
     return TransferProcessor(
         slide_exposure(settings.process, settings.exposure),
@@ -81,7 +83,8 @@ def print_stages(settings: WorkspaceConfig, img: ImageBuffer, context: PipelineC
     img = CyanotypeProcessor(settings.altproc).process(img, context)
     img = SabattierProcessor(settings.altproc, paper).process(img, context)
     alt = settings.altproc.alt_process if settings.process.process_mode == ProcessMode.BW else AltProcess.NONE
-    return ToningProcessor(settings.toning, alt, is_mono(settings.process)).process(img, context)
+    black = compensated_black(settings.process, settings.exposure, alt)
+    return ToningProcessor(settings.toning, alt, is_mono(settings.process), black).process(img, context)
 
 
 _WEDGE_PATCH_PX = 16

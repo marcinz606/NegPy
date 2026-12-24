@@ -210,8 +210,11 @@ class CollapsibleSection(QWidget):
         btn_layout.addWidget(self.roll_revert_btn)
         self.roll_revert_available = False
 
+        self._hover_btns: list[QPushButton] = []
+
         # Lazily built by set_scope_buttons(): a section owning no settings has no scope
         # to choose between.
+        self.scope_label: Optional[QLabel] = None
         self.frame_btn: Optional[QPushButton] = None
         self.roll_btn: Optional[QPushButton] = None
         self._scope = "frame"
@@ -333,11 +336,28 @@ class CollapsibleSection(QWidget):
         self.compare_btn = btn
         return btn
 
-    def add_header_button(self, icon_name: str, tooltip: str) -> QPushButton:
-        """A one-shot action in the header, the twin of add_header_toggle."""
+    def add_header_button(self, icon_name: str, tooltip: str, on_hover: bool = False) -> QPushButton:
+        """A one-shot action in the header, the twin of add_header_toggle. *on_hover* shows it only
+        while the pointer is on the card; it keeps its place."""
         btn = header_button(_header_icon(icon_name), tooltip)
+        if on_hover:
+            policy = btn.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            btn.setSizePolicy(policy)
+            btn.setVisible(False)
+            self._hover_btns.append(btn)
         self._header_row.insertWidget(self._header_row.count() - 1, btn)
         return btn
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        for btn in self._hover_btns:
+            btn.setVisible(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        for btn in self._hover_btns:
+            btn.setVisible(False)
+        super().leaveEvent(event)
 
     def set_scope_buttons(
         self, visible: bool, scope: str, roll_tooltip: str = "", frame_tooltip: str = "", roll_enabled: bool = True
@@ -351,6 +371,12 @@ class CollapsibleSection(QWidget):
         `roll_enabled=False` keeps the pair readable where there is no roll to move values
         to: the frames are not one roll, which is a fact worth showing rather than hiding
         the pair and leaving the scope unsaid."""
+        if self.scope_label is None:
+            self.scope_label = QLabel()
+            self.scope_label.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_secondary}; background: transparent;")
+            self._header_row.insertWidget(self._header_row.count() - 1, self.scope_label)
+        self.scope_label.setText(tr("This Frame") if scope == "frame" else tr("Roll"))
+        self.scope_label.setVisible(visible)
         if self.frame_btn is None:
             self.frame_btn = self._build_scope_button("fa5s.image", "frame")
             self.roll_btn = self._build_scope_button("fa5s.film", "roll")

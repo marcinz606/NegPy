@@ -16,11 +16,21 @@ _PERIOD = 6
 _BLOCK_COUNTS = (2, 5, 2)
 
 
-def _rgb_pattern(raw: Any) -> Optional[np.ndarray]:
-    """The 6x6 CFA as RGB indices (R=0, G=1, B=2), or None for any other CFA."""
-    pattern = np.asarray(raw.raw_pattern)
-    if pattern.shape != (_PERIOD, _PERIOD):
+def visible_pattern(raw: Any) -> np.ndarray:
+    """The 6x6 CFA from the first visible photosite, as LibRaw color indices.
+
+    `raw_pattern` starts at the corner of the full sensor, and rawpy fills it and
+    `raw_colors_visible` with wrong values for a margin above 6.
+    """
+    top, left = raw.sizes.top_margin, raw.sizes.left_margin
+    return np.array([[raw.raw_color(top + y, left + x) for x in range(_PERIOD)] for y in range(_PERIOD)], dtype=np.uint8)
+
+
+def rgb_pattern(raw: Any) -> Optional[np.ndarray]:
+    """The visible 6x6 CFA as RGB indices (R=0, G=1, B=2), or None for any other CFA."""
+    if np.shape(raw.raw_pattern) != (_PERIOD, _PERIOD):
         return None
+    pattern = visible_pattern(raw)
     desc = raw.color_desc.decode("ascii", errors="ignore").upper()
     if int(pattern.max()) >= len(desc):
         return None
@@ -57,7 +67,7 @@ def xtrans_third(raw: Any, wb: Optional[Sequence[float]] = None, user_sat: Optio
     Returns None when the CFA is not X-Trans or its layout is unknown. The caller then needs the
     full decode.
     """
-    pattern = _rgb_pattern(raw)
+    pattern = rgb_pattern(raw)
     phase = None if pattern is None else find_block_phase(pattern)
     if pattern is None or phase is None:
         return None

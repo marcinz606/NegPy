@@ -27,6 +27,7 @@ from negpy.features.geometry.logic import apply_radial_distortion
 from negpy.features.geometry.models import GeometryConfig
 from negpy.features.lens.logic import apply_lens
 from negpy.features.lens.models import LensCorrections, LensMetadata
+from negpy.features.process.logic import triplet_demosaic
 from negpy.features.process.models import DemosaicMode, ProcessConfig, SensorUnmix
 from negpy.features.process.sensor import apply_sensor_correction
 from negpy.features.hdr.logic import merge_bracket
@@ -717,6 +718,7 @@ def _decode_camera_raw_triplet(
     file_path: str, rgbscan: RgbScanConfig, demosaic: str = DemosaicMode.AUTO
 ) -> tuple[np.ndarray, None, Optional[_CameraWB], _SourceMeta]:
     """Decode three narrowband exposures and merge into one RGB buffer."""
+    demosaic = triplet_demosaic(demosaic)
     primary_f32, wb, meta, _ = _decode_camera_raw_buffer(file_path, demosaic)
     file_meta = _read_source_meta_tiff(file_path)
     merged_meta = _SourceMeta(
@@ -759,6 +761,7 @@ def _decode_stitch_part(
     wb: Optional[_CameraWB] = None
     meta = _SourceMeta()
     if is_triplet:
+        demosaic = triplet_demosaic(demosaic)
         primary_f32, wb, meta, _ = _decode_camera_raw_buffer(file_path, demosaic)
         cache: dict[str, np.ndarray] = {file_path: primary_f32}
 

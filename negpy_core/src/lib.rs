@@ -25,6 +25,7 @@ pub mod lab;
 pub mod lens;
 pub mod loaders;
 pub mod lsd;
+pub mod markesteijn;
 pub mod mathf;
 pub mod median;
 pub mod memo;

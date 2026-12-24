@@ -15,7 +15,7 @@ _ZERO = [0.0, 0.0, 0.0]
 
 # Bounds the analysis measures on _synthetic_negative() at each (luma_range_clip, color_range_clip),
 # under BOUNDS_VERSION. A change to them needs a bump; then record the new values here.
-_RECORDED_VERSION = 10
+_RECORDED_VERSION = 11
 _RECORDED = {
     (0.0, 1.0): ([-1.160066, -1.1887, -1.051166], [-0.272411, -0.47191, -0.619192]),
     (-0.3, 0.5): ([-1.535984, -1.507687, -1.256263], [0.11193, -0.154437, -0.421006]),

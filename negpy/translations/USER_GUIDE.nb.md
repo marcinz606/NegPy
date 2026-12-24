@@ -90,6 +90,24 @@ Folden **Avlesninger** inneholder tall om skanningen. En gul verdi er en advarse
 *   **Reparer**: andel av bildet som støvfjerningen skrev om.
 *   **Fargeomfang**: andel som prøveskriveren ikke kan gjengi, under prøvetrykk på skjerm.
 
+<!-- panel:basic src:997366d1 -->
+### Grunnleggende: kontrollene de fleste bilder trenger
+
+Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt eget kort, så en endring vises begge steder.
+
+*   **Auto**: NegPy angir lyshet og kontrast for hvert bilde (Autotetthet og Autogradering sammen).
+*   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen.
+*   **Prøvestripe**: viser et rutenett av versjoner med ulik lyshet og kontrast. Klikk den du liker.
+*   **Autobeskjær**: finner kantene i bildet og beskjærer etter dem.
+*   **Lyshet**: hvor lys kopien er. Flytt den til høyre for en lysere kopi. Det er **Kopitetthet** på Tone-kortet, som går motsatt vei, så tallet synker når kopien blir lysere.
+*   **Kontrast**: flytt den til høyre for mer kontrast. Det er **ISO-R-gradering** på Tone-kortet, der et lavere tall gir mer kontrast.
+*   **Temperatur**: gjør bildet varmere eller kaldere.
+*   **Kroma**: styrken på fargene.
+*   **Skarphet**: gjør detaljene skarpere.
+*   **Kopipapir**: papiret bildet kopieres på.
+
+Når denne fanen åpnes, går kortene Filtrering, Tone og Papirrespons tilbake til **Global**, så disse kontrollene endrer hele bildet.
+
 <!-- panel:autocrop src:3047f00d -->
 ### 4.1 Beskjæring
 
@@ -120,20 +138,8 @@ Drei bildet og sett det i vater.
 
 Beskjær før en stor Tilt eller Sving, ellers kan filmkanten komme til syne og gjøre kopien mørkere. Objektivforvrengning rettes i **Optikk** ([§10.6](#106-optics)).
 
-<!-- panel:color src:23d03265 -->
-### 5.1 Filtrering: fargebalanse
-
-Korrigerer fargen i kopien, slik fargefiltrene i et forstørrelsesapparat i mørkerommet gjør. **Global / Skygger / Høylys** bruker fargekontrollene på hele bildet, eller mest på de mørke eller lyse delene.
-
-*   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen slik at det blir grått.
-*   **Temperatur**: gjør bildet varmere eller kaldere.
-*   **Cyan / Magenta / Gul**: forskyver fargen mellom cyan og rødt, magenta og grønt, eller gult og blått.
-*   **Fargering** (`Shift+F`): viser bildet som et rutenett av litt ulike farger. Klikk den som ser riktig ut. `Esc` lukker den.
-*   **Fjerning av fargestikk**: fjerner et fargestikk som er ulikt i de mørke og lyse delene av bildet. Den starter på 0,5 (halvparten) for fargenegativer og på 0 for dias. Blader, himmel og vann regnes ikke som grått, så de beholder fargen.
-*   **Filter**: et farget filter, som på kameraobjektivet for svart-hvitt-film. Det vises bare for et fargenegativ eller fargedias i S/H, og erstatter kontrollene ovenfor. Hvert filter gjør fargene motsatt av sin egen mørkere. Gul #8, Dyp gul #15, Oransje #21 og Rød #25 gjør en blå himmel mørkere, trinn for trinn. Rød gjør også blader mørke og hud blek. Gulgrønn #11 og Grønn #58 gjør blader lysere og hud mørkere. Ingen gir utseendet til en vanlig svart-hvitt-film.
-
 <!-- panel:tone src:c29af454 -->
-### 5.2 Tone: lyshet og kontrast
+### 5.1 Tone: lyshet og kontrast
 
 Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
@@ -154,6 +160,18 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
 **Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.3](#103-metering-negative--positive)).
 
+<!-- panel:color src:23d03265 -->
+### 5.2 Filtrering: fargebalanse
+
+Korrigerer fargen i kopien, slik fargefiltrene i et forstørrelsesapparat i mørkerommet gjør. **Global / Skygger / Høylys** bruker fargekontrollene på hele bildet, eller mest på de mørke eller lyse delene.
+
+*   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen slik at det blir grått.
+*   **Temperatur**: gjør bildet varmere eller kaldere.
+*   **Cyan / Magenta / Gul**: forskyver fargen mellom cyan og rødt, magenta og grønt, eller gult og blått.
+*   **Fargering** (`Shift+F`): viser bildet som et rutenett av litt ulike farger. Klikk den som ser riktig ut. `Esc` lukker den.
+*   **Fjerning av fargestikk**: fjerner et fargestikk som er ulikt i de mørke og lyse delene av bildet. Den starter på 0,5 (halvparten) for fargenegativer og på 0 for dias. Blader, himmel og vann regnes ikke som grått, så de beholder fargen.
+*   **Filter**: et farget filter, som på kameraobjektivet for svart-hvitt-film. Det vises bare for et fargenegativ eller fargedias i S/H, og erstatter kontrollene ovenfor. Hvert filter gjør fargene motsatt av sin egen mørkere. Gul #8, Dyp gul #15, Oransje #21 og Rød #25 gjør en blå himmel mørkere, trinn for trinn. Rød gjør også blader mørke og hud blek. Gulgrønn #11 og Grønn #58 gjør blader lysere og hud mørkere. Ingen gir utseendet til en vanlig svart-hvitt-film.
+
 <!-- panel:paper src:1e3bc30a -->
 ### 5.3 Papirrespons: papiret
 
@@ -170,7 +188,7 @@ Papiret bildet kopieres på, og hvordan det gjør lys om til toner fra svart til
     *   **Skulder**: former hvordan høylysene går over i hvitt. Positiv gjør overgangen mykere, negativ gjør den hardere og kan miste detaljer. Hvitt flytter seg ikke.
 *   **Global / R / G / B**: R, G eller B bruker kurvekontrollene på ett fargelag.
 
-<!-- panel:local src:7d85677b -->
+<!-- panel:local src:e605f7d9 -->
 ### 5.4 Skygging og etterbelysning: gjør områder lysere eller mørkere
 
 Tegn en form, og gjør så bare det området lysere (skygging) eller mørkere (etterbelysning). Et dias bruker ikke dette kortet, men maskene blir stående.
@@ -183,6 +201,7 @@ Tegn en form, og gjør så bare det området lysere (skygging) eller mørkere (e
 *   **Mykning**: hvor myk kanten er.
 *   **Gradering**: kontrast innenfor masken. Negativ gir mer kontrast.
 *   **Forbelysning**: henter tilbake detaljer i lyse områder innenfor masken, som Forbelysning på kortet Tone.
+*   **Filtrering** (fold): **Cyan**, **Magenta** og **Gul** endrer fargen bare innenfor masken, i tillegg til kortet Filtrering. Mer Gul varmer opp en blå skygge. Svart-hvitt bruker den ikke.
 *   **Tonegrense**: **Høylys** eller **Skygger** får masken til å virke bare på toner lysere eller mørkere enn **Tonesone** (0 er svart, V mellomgrå, X hvit). En etterbelysning av himmelen stopper da ved horisonten. **Tonemykhet** angir hvor gradvis den starter.
 
 **Kopieringsnotater** (`Shift+N`) markerer maskene på bildet med numre og verdier, slik notatene til en kopist gjør.
@@ -363,12 +382,12 @@ Gruppen Rull nederst på kortet virker på hvert bilde på rullen:
 *   **Beregn rull**: leser hvert dias på rullen, eller de valgte, og gir hvert bilde samme overlevelse og Gjenopprett tonevidde. Dias som leses ulikt, for eksempel i innelys, holdes utenfor målingen, men får resultatet. Hvert bilde beholder sin egen Crossover.
 *   **Del Crossover**: måler crossoveren i dette bildet og gir den til hvert bilde, med dette bildets styrke. Bruk et bilde med tydelige gråtoner i lyse og mørke områder, for eksempel en vei og hvite klær. Rullehintet kan foreslå ett.
 
-<!-- panel:demosaic src:7afe2974 -->
+<!-- panel:demosaic src:b8aa5bcb -->
 ### 10.5 RAW-dekoding
 
 Hvordan en kamera-RAW-fil gjøres om til piksler. Vises for et kamera.
 
-*   **Forhåndsvisning** / **Eksport**: demosaikkmetoden, som fyller inn fargene hver sensorpiksel ikke kan se. **Auto** er raskt på skjermen og bruker **AHD** ved eksport. **VNG** er jevn og **PPG** rask. **DCB** og **DHT** beholder flere fine detaljer, men kan gjøre korn om til mønstre. **AAHD** mykner kanter. Bare metodene i din LibRaw-versjon vises.
+*   **Forhåndsvisning** / **Eksport**: demosaikkmetoden, som fyller inn fargene hver sensorpiksel ikke kan se. **Auto** er raskt på skjermen og bruker **NegPy** ved eksport. **NegPy** er laget for filmskanninger og gir renere farge i kornet. **VNG** er jevn og **PPG** rask. **DCB** og **DHT** beholder flere fine detaljer, men kan gjøre korn om til mønstre. **AAHD** mykner kanter. Bare metodene i din LibRaw-versjon vises.
 *   **Gjenoppretting** (dias): gjenoppbygger utbrente høylys i en kamera-RAW. **Blanding** passer sol og himmel. **Rekonstruer** er sterkere, men kan gi feil farge. Et nytt bilde fra filmskanneren starter med Gjenoppretting av. En advarsel vises under Gjenoppretting når bildet har klippede høylys, som kan bli rosa.
 
 <!-- panel:optics src:33b2d330 -->
@@ -441,11 +460,34 @@ Høyreklikk en halvdel for **Juster delingen for dette bildet…** og **Tilbakes
 *   **Tøm**: tømmer alle tre.
 *   **Utled fra mappenavnet**: fyller ut tomme felt (kamera, film, ISO, dato) ut fra mappenavnet.
 
-<!-- panel:metadata_capture src:a84922a9 -->
+<!-- panel:metadata_capture src:59255ba5 -->
 ### Opptak
 
 *   **Dato**: når du tok bildet, som `1998`, `1998-07`, `1998-07-14` eller `1998-07-14 16:30`.
 *   **Sted**: nålknappen åpner et kart. Du kan også lime inn koordinater eller en kartlenke. Kartet bruker OpenStreetMap.
+*   **Tidssone**: sonen klokken var stilt på da bildet ble tatt. Tom bruker sonen til stedet, som feltet viser. Skriv inn en sone som `Europe/Berlin` for å velge en annen. Eksporten skriver UTC-forskyvningen for opptaksdatoen, slik at bildeapper sorterer bildet sammen med bilder fra telefonen.
+*   **Tildel tider…**: gir de valgte bildene, eller hele rullen, en dag, et tidspunkt i filmrekkefølge, en tidssone og et sted. Tidene kan komme fra foto du tok med telefonen samme dag.
+
+<!-- panel:assign_capture_times src:6ee5fcea -->
+### Tildel opptakstider
+
+Gir hvert bilde dag, tid, tidssone og sted, slik at bildeapper sorterer bildene ved siden av telefonfotoene dine.
+
+*   **Valgte bilder** eller **Hele rullen**: bildene som **Bruk** skriver til. De andre vises dempet, men teller fortsatt med.
+*   **Bilder og foto** eller **Sammenlign**: rediger bildene, eller sammenlign hvert telefonfoto stort med bildene rundt det.
+*   **Forover** eller **Bakover**: bruk **Bakover** når skanneren trakk inn filmen med det siste bildet først.
+*   **Foto i S/H**: telefonfotoene dine i svart-hvitt, som filmen.
+*   **Filmstripe**: bildene i filmrekkefølge. Klikk på et foto under **Referansefoto**, og deretter på **+** mellom de to bildene du tok det mellom, eller dra det dit. Et foto kan bare stå etter eldre foto og før nyere foto. **Bildestørrelse** angir høyden på bildene.
+*   Velg et foto i stripen for å bruke **Flytt** eller **Ta ut av stripen**. Klikk på en linje for å dele rullen der du sluttet å fotografere.
+*   **Sammenlign**: fotoet stort mellom to bilder. Piltastene, **Forrige luke** og **Neste luke** flytter det. **Sett inn her** eller `Enter` setter det inn der og viser neste foto, eller tar ut et foto som er satt inn. **Hopp over** lar det stå utenfor.
+*   `Mellomrom` eller et dobbeltklikk viser et bilde stort; piltastene går langs stripen.
+*   Klikk på et bilde for å redigere det. En verdi satt på et bilde gjelder også for de neste bildene i segmentet, fram til et bilde med egen verdi. **×** fjerner den.
+*   **Tid**: en tid bare for dette bildet. **Dag** og **Tidstrinn** gir tid til bildene uten foto i nærheten.
+*   **Sted** og **Tidssone**: en valgt verdi går foran. Ellers beholder et bilde stedet sitt, eller tar sted og sone fra nærmeste foto.
+*   **Legg til foto…**: legger til telefonfoto (HEIC eller JPEG), eller slipp dem på dialogen. **Fjern foto** tar ut det valgte fotoet.
+*   **Forhåndsvisning**: tid, sted og kilde for hvert bilde. **Med telefonfoto** legger til fotoene dine i rekkefølgen fotoapper sorterer dem i.
+
+En rød melding sperrer **Bruk**: angi dagen som mangler, eller sjekk fotoene og retningen. Angre tar tilbake en **Bruk** i ett trinn.
 
 <!-- panel:metadata_process src:9dd71862 -->
 ### Prosess

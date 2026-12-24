@@ -26,13 +26,14 @@ def _masks() -> tuple:
         LocalMask(
             vertices=((0.0, 0.3), (1.0, 0.3), (1.0, 1.0), (0.0, 1.0)),
             stops=-0.5,
+            yellow=0.8,
             grade=-25.0,
             feather=0.02,
             key=MaskKey.SHADOWS,
             key_zone=4.0,
             key_softness=2.0,
         ),
-        LocalMask(vertices=((0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)), stops=0.3, grade=-20.0),
+        LocalMask(vertices=((0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)), stops=0.3, grade=-20.0, cyan=-0.4, magenta=0.6),
     )
 
 

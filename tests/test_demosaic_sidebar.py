@@ -59,6 +59,14 @@ def test_plain_str_from_a_loaded_edit_selects() -> None:
     assert sidebar.export_combo.currentText() == "AHD"
 
 
+def test_negpy_is_offered_and_picked_for_both() -> None:
+    sidebar, applied = _sidebar("NegPy", DemosaicMode.AUTO)
+    sidebar.sync_ui()
+    assert sidebar.preview_combo.currentText() == "NegPy"
+    sidebar.export_combo.setCurrentText("NegPy")
+    assert applied[-1].process.demosaic_export is DemosaicMode.NEGPY
+
+
 def test_an_unbuilt_algorithm_reads_back_as_auto() -> None:
     # AMAZE is a GPL pack absent from a permissive libraw build, so it has no combo row.
     sidebar, _ = _sidebar("AMAZE", DemosaicMode.AUTO)

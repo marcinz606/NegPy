@@ -10,7 +10,7 @@ import numpy as np
 
 from negpy.domain.types import ImageBuffer
 from negpy.features.exposure.normalization import get_analysis_crop
-from negpy.features.process.models import ProcessConfig, ProcessMode
+from negpy.features.process.models import DemosaicMode, ProcessConfig, ProcessMode
 from negpy.features.process.path import positive_decode
 
 
@@ -54,10 +54,24 @@ def linear_raw_token(process: ProcessConfig) -> str:
     return f"|lr:{int(effective_linear_raw(process))}" + (f"|pd:{decode}" if decode else "")
 
 
+# Bump in any change that alters the pixels of NegPy's own demosaic.
+NEGPY_DEMOSAIC_VERSION = 1
+
+
+# The modes a full-size decode runs NegPy's demosaic for.
+_NEGPY_MODES = (DemosaicMode.AUTO, DemosaicMode.NEGPY)
+
+
 def demosaic_token(mode: str) -> str:
     """CFA-interpolation identity for a cache key. Preview and export choose separately, so
     the caller passes the mode for its own path."""
-    return f"|dm:{mode}"
+    return f"|dm:{mode}" + (f".{NEGPY_DEMOSAIC_VERSION}" if mode in _NEGPY_MODES else "")
+
+
+def triplet_demosaic(mode: str) -> str:
+    """The demosaic for a full-size decode of one exposure of a trichrome frame. It holds one color, so the log code of
+    NegPy's demosaic would compare it with channels that are close to noise."""
+    return DemosaicMode.AHD if DemosaicMode(mode) in _NEGPY_MODES else mode
 
 
 def should_fold_camera_wb(process: ProcessConfig) -> bool:

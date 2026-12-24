@@ -356,6 +356,10 @@ class BaseSlider(QWidget):
         self.slider._default_slider_value = tick
         self.slider.update()
 
+    def set_inverted(self, inverted: bool) -> None:
+        self.slider.setInvertedAppearance(inverted)
+        self.set_default(self._default)
+
     def is_default(self, value: float) -> bool:
         decimals = self.spin.decimals()
         return round(float(value), decimals) == round(self._default, decimals)

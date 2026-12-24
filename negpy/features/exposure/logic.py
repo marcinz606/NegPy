@@ -351,6 +351,7 @@ def apply_characteristic_curve(
     frame_grade: float = 115.0,
     preflash: float = 0.0,
     flash_map: Optional[np.ndarray] = None,
+    filter_map: Optional[np.ndarray] = None,
     diffusion: float = 0.0,
     diffusion_plane: Optional[np.ndarray] = None,
     diffusion_rect: Optional[Tuple[float, float, float, float]] = None,
@@ -363,10 +364,11 @@ def apply_characteristic_curve(
     knee_stretch: (toe_stretch3, shoulder_stretch3) from print_knees; None keeps the paper's own knees.
 
     ev_map (H×W, stops; positive = burn) with ev_scale (see local_ev_scale) applies
-    per-pixel dodge/burn as print-exposure offsets ahead of the curve.
+    per-pixel dodge/burn as print-exposure offsets ahead of the curve. filter_map (H×W×3,
+    stops per channel) adds the masks' filtration to it.
 
-    key_alpha (H×W×K shape alphas) with key_params (K×4: stops, ISO-R delta, e0, e1 from
-    key_edges) adds K tone-limited masks, each weighted by a smoothstep from 0 at e0 to 1
+    key_alpha (H×W×K shape alphas) with key_params (K×7: stops, ISO-R delta, e0, e1 from
+    key_edges, filter_stops) adds K tone-limited masks, each weighted by a smoothstep from 0 at e0 to 1
     at e1 on the pixel's own luma. With them the local grade is summed in ISO-R space
     about frame_grade from grade_deltas (the unlimited masks' ISO-R plane), not grade_map.
 
@@ -402,6 +404,8 @@ def apply_characteristic_curve(
     grade_arr = np.ascontiguousarray(grade_map, dtype=np.float32) if grade_map is not None else np.ones((1, 1), dtype=np.float32)
     use_flash = flash_map is not None
     flash_arr = np.ascontiguousarray(flash_map, dtype=np.float32) if flash_map is not None else np.zeros((1, 1), dtype=np.float32)
+    use_filter = filter_map is not None
+    filter_arr = np.ascontiguousarray(filter_map, dtype=np.float32) if filter_map is not None else np.zeros((1, 1, 3), dtype=np.float32)
     use_diff = diffusion > 0.0 and diffusion_plane is not None
     diff_arr = np.ascontiguousarray(diffusion_plane, dtype=np.float32) if use_diff else np.zeros((1, 1, 3), dtype=np.float32)
     h_img, w_img = img.shape[:2]
@@ -410,11 +414,11 @@ def apply_characteristic_curve(
     r_min, r_max = float(c["iso_r_min"]), float(c["iso_r_max"])
     if use_key:
         key_alpha_arr = np.ascontiguousarray(key_alpha, dtype=np.float32)
-        key_params_arr = np.ascontiguousarray(np.asarray(key_params, dtype=np.float64).reshape(-1, 4))
+        key_params_arr = np.ascontiguousarray(np.asarray(key_params, dtype=np.float64).reshape(-1, 7))
         deltas_arr = np.ascontiguousarray(grade_deltas, dtype=np.float32)
     else:
         key_alpha_arr = np.zeros((1, 1, 1), dtype=np.float32)
-        key_params_arr = np.zeros((0, 4), dtype=np.float64)
+        key_params_arr = np.zeros((0, 7), dtype=np.float64)
         deltas_arr = np.zeros((1, 1), dtype=np.float32)
 
     toe3, sh3 = per_channel_toe_shoulder(toe, shoulder, toe_trims)
@@ -463,6 +467,8 @@ def apply_characteristic_curve(
         ev_map=ev_arr,
         ev_scale=np.ascontiguousarray(np.array(ev_scale, dtype=np.float32)),
         use_ev=use_ev,
+        filter_map=filter_arr,
+        use_filter=use_filter,
         grade_map=grade_arr,
         use_grade=use_grade,
         key_alpha=key_alpha_arr,
@@ -885,7 +891,7 @@ def highlight_hold_offset(
 ) -> float:
     """
     Auto Grade's soft exposure: the highlight zone burn (a highlight_density term) that
-    lands the textured bright tail at `highlight_point` on highlight_hold_density when the
+    lands the textured bright tail at `highlight_point` highlight_hold_density above d_min when the
     straight line would print it brighter. Solved against the kernel's own zone weight at
     that tone, so the burn stays under the shoulder. Never lifts; 0 when the tone holds.
     Measured after the preflash and the midtone gamma, so the burn only tops up what they leave.
@@ -899,7 +905,7 @@ def highlight_hold_offset(
         v_th, gamma = preflash_params(grade, d_min, paper, midtone_gamma)
         v = float(preflash_value(v, v_th, preflash, gamma))
     v = _through_midtone(v, d_min, paper, midtone_gamma)
-    v_hold = _reference_linear_value(d_min, paper, target=target)
+    v_hold = _reference_linear_value(d_min, paper, target=d_min + target)
     if v >= v_hold:
         return 0.0
     z_hi = float(c["reference_print_density"]) + float(c["zone_density_highlight_offset"])

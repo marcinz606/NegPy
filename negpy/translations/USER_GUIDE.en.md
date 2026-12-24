@@ -39,14 +39,15 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 1.  On the **Library** tab, import a folder as a roll and open it.
 2.  On the **Roll** tab, check **Setup** (film type and scanner).
 3.  On **Frame › Geometry**, crop and straighten. Then run **Roll Analysis** on the Roll tab, so the frames match.
-4.  On the other **Frame** tabs, set brightness, contrast and color (**Exposure**), the look (**Look**), and remove dust (**Finish**).
+4.  On **Frame › Basic**, set brightness, contrast and color. Most frames need no more. The other **Frame** tabs have every control: **Exposure**, the look (**Look**), and dust removal (**Finish**).
 5.  Export on the **Export** tab.
 
 | Tab | Cards |
 |---|---|
 | **Roll** | Setup · Raw Decode · Optics · Calibration · Metering · Roll Analysis · Frame Assembly |
+| **Frame › Basic** | The controls most frames need |
 | **Frame › Geometry** | Crop · Straighten |
-| **Frame › Exposure** | Filtration · Tone · Paper Response · Dodge & Burn |
+| **Frame › Exposure** | Tone · Filtration · Paper Response · Dodge & Burn |
 | **Frame › Look** | Lab · Alternative Processes · Toning |
 | **Frame › Finish** | Retouch · Finishing |
 | **Frame › Favorites** (star) | Your chosen sliders · Presets |
@@ -63,14 +64,14 @@ A tab with several cards has a bar such as **3 of 5 cards edited**, with reset, 
 
 ### Frame or roll
 
-Each card on the **Roll** and **Metadata** tabs has **Frame** (amber) and **Roll** (red). The lit one shows where the card's values live.
+Each card on the **Roll** and **Metadata** tabs has **Frame** (amber) and **Roll** (red). The lit one, and the words **This Frame** or **Roll** beside it, show where the card's values live.
 
 *   The card follows the roll until you edit it on this frame. **Roll** gives the roll this frame's values; **Frame** keeps them on this frame only.
 *   **Reset to Roll** puts the roll's values back on the card.
 *   To make frames follow the roll again on a Roll tab card, copy it from a frame that follows the roll, then paste it onto them.
-*   A card on a **Frame** tab holds this frame's own values. Its copy button, **Apply to Frames**, copies them once to the selection or the whole roll.
+*   A card on a **Frame** tab holds this frame's own values. Its copy button, **Apply to Frames**, shows while the pointer is on the card, and copies them once to the selection or the whole roll.
 
-Right-click a card header for **Copy Card Settings** and **Undo Change to Several Frames**. After an Apply, Paste, Reset or Roll push to several frames, the message strip above the picture also offers **Undo**, which puts every frame back at once. It works until your next edit. A setting that changed again after the push keeps its new value. Frames that are not one roll show only **Frame** until you save them as a roll.
+Right-click a card header for **Copy Card Settings**, **Apply to Frames…** (on a Frame tab) and **Undo Change to Several Frames**. After an Apply, Paste, Reset or Roll push to several frames, the message strip above the picture also offers **Undo**, which puts every frame back at once. It works until your next edit. A setting that changed again after the push keeps its new value. Frames that are not one roll show only **Frame** until you save them as a roll.
 
 ### What carries to the next frame
 
@@ -255,6 +256,28 @@ The **Readouts** fold holds numbers about the scan. Amber is a warning; hover a 
 
 ---
 
+## Basic tab
+
+<!-- panel:basic -->
+### Basic: the controls most frames need
+
+The first tab under **Frame**. Each control here is the same one as on its own card, so a change shows in both places.
+
+*   **Auto**: lets NegPy set the brightness and contrast of each frame (Auto Density and Auto Grade together).
+*   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color.
+*   **Test Strip**: shows a grid of versions at different brightness and contrast. Click the one you like.
+*   **Auto Crop**: finds the edges of the picture and crops to them.
+*   **Brightness**: how light the print is. Move it right for a lighter print. It is **Print Density** on the Tone card, which runs the other way, so the number goes down as the print gets lighter.
+*   **Contrast**: move it right for more contrast. It is **ISO-R Grade** on the Tone card, where a lower number gives more contrast.
+*   **Temperature**: makes the picture warmer or cooler.
+*   **Chroma**: the strength of the colors.
+*   **Sharpening**: makes detail crisper.
+*   **Print stock**: the paper the picture prints on.
+
+When this tab opens, the Filtration, Tone and Paper Response cards go back to **Global**, so these controls change the whole picture.
+
+---
+
 ## 4. Geometry tab
 
 Two cards: **Crop** sets the part of the picture you keep, and **Straighten** turns and levels it. Both hold this frame's own values. Their **Apply to Frames** button copies them to the selection or the whole roll ([§1](#frame-or-roll)).
@@ -295,20 +318,8 @@ Crop before a large Tilt or Swing, or the film border can come into view and dar
 
 These four cards set the brightness, contrast and color of the print.
 
-<!-- panel:color -->
-### 5.1 Filtration: color balance
-
-Corrects the color of the print, as the color filters of a darkroom enlarger do. **Global / Shadows / Highlights** applies the color controls to the whole picture, or mostly to its dark or bright parts.
-
-*   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color to make it gray.
-*   **Temperature**: makes the picture warmer or cooler.
-*   **Cyan / Magenta / Yellow**: shift the color between cyan and red, magenta and green, or yellow and blue.
-*   **Ring-around** (`Shift+F`): shows the picture as a grid of slightly different colors. Click the one that looks right. `Esc` closes it.
-*   **Cast Removal**: removes a color cast that differs between the dark and bright parts of the picture. It starts at 0.5 (half) on color negatives and at 0 on slides. Leaves, sky and water do not count as gray, so they keep their color.
-*   **Filter**: a colored filter, as on the camera lens for black-and-white film. It shows only on a color negative or color slide in B&W, and replaces the controls above. Each filter darkens the colors opposite to its own. Yellow #8, Deep Yellow #15, Orange #21 and Red #25 make a blue sky darker, step by step. Red also makes leaves dark and skin pale. Yellow-Green #11 and Green #58 make leaves lighter and skin darker. None gives the look of a normal black-and-white film.
-
 <!-- panel:tone -->
-### 5.2 Tone: brightness and contrast
+### 5.1 Tone: brightness and contrast
 
 How light or dark the print is, and how much contrast it has.
 
@@ -328,6 +339,18 @@ How light or dark the print is, and how much contrast it has.
 *   **Global / R / G / B**: R, G or B applies the grades to one color only, for a cast that differs between shadows and highlights.
 
 **White Point** and **Black Point** are on the Roll tab's **Metering** card ([§10.3](#103-metering-negative--positive)).
+
+<!-- panel:color -->
+### 5.2 Filtration: color balance
+
+Corrects the color of the print, as the color filters of a darkroom enlarger do. **Global / Shadows / Highlights** applies the color controls to the whole picture, or mostly to its dark or bright parts.
+
+*   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color to make it gray.
+*   **Temperature**: makes the picture warmer or cooler.
+*   **Cyan / Magenta / Yellow**: shift the color between cyan and red, magenta and green, or yellow and blue.
+*   **Ring-around** (`Shift+F`): shows the picture as a grid of slightly different colors. Click the one that looks right. `Esc` closes it.
+*   **Cast Removal**: removes a color cast that differs between the dark and bright parts of the picture. It starts at 0.5 (half) on color negatives and at 0 on slides. Leaves, sky and water do not count as gray, so they keep their color.
+*   **Filter**: a colored filter, as on the camera lens for black-and-white film. It shows only on a color negative or color slide in B&W, and replaces the controls above. Each filter darkens the colors opposite to its own. Yellow #8, Deep Yellow #15, Orange #21 and Red #25 make a blue sky darker, step by step. Red also makes leaves dark and skin pale. Yellow-Green #11 and Green #58 make leaves lighter and skin darker. None gives the look of a normal black-and-white film.
 
 <!-- panel:paper -->
 ### 5.3 Paper Response: the paper
@@ -358,6 +381,7 @@ Draw a shape, then make only that area lighter (dodge) or darker (burn). A slide
 *   **Feather**: how soft the edge is.
 *   **Grade**: contrast inside the mask. Negative gives more contrast.
 *   **Flash**: brings back detail in bright areas inside the mask, like Preflash.
+*   **Filtration** (fold): **Cyan**, **Magenta** and **Yellow** change the color inside the mask only, on top of the Filtration card. Add Yellow to warm a blue shadow. Black and white does not use it.
 *   **Tone Limit**: **Highlights** or **Shadows** makes the mask act only on tones lighter or darker than **Tone Zone** (0 is black, V middle gray, X white). A sky burn then stops at the skyline. **Tone Softness** sets how gradually it starts.
 
 **Printing Notes** (`Shift+N`) marks the masks on the picture with their numbers and values, as a printer's notes do.
@@ -569,7 +593,7 @@ The Roll group at the end of the card acts on every frame of the roll:
 
 How a camera RAW file is turned into pixels. Shown for a camera.
 
-*   **Preview** / **Export**: the demosaic method, which fills in the colors each sensor pixel cannot see. **Auto** is fast on screen and uses **AHD** for export. **VNG** is smooth and **PPG** fast. **DCB** and **DHT** keep more fine detail but can turn grain into patterns. **AAHD** softens edges. Only the methods in your LibRaw build are listed.
+*   **Preview** / **Export**: the demosaic method, which fills in the colors each sensor pixel cannot see. **Auto** is fast on screen and uses **NegPy** for export. **NegPy** is made for film scans and gives cleaner grain color. **VNG** is smooth and **PPG** fast. **DCB** and **DHT** keep more fine detail but can turn grain into patterns. **AAHD** softens edges. Only the methods in your LibRaw build are listed.
 *   **Recovery** (slides): rebuilds blown highlights in a camera RAW. **Blend** suits sun and sky. **Reconstruct** is stronger but can get the color wrong. A new film scanner frame starts with Recovery off. A warning shows under Recovery when the frame has clipped highlights, which can turn pink.
 
 <!-- panel:optics -->
@@ -655,6 +679,29 @@ Details about how you took and developed the picture: camera, lens, film and pro
 
 *   **Date**: when you took the picture, as `1998`, `1998-07`, `1998-07-14` or `1998-07-14 16:30`.
 *   **Place**: the pin button opens a map. You can also paste coordinates or a map link. The map uses OpenStreetMap.
+*   **Time zone**: where the clock of the capture was set. Empty takes the zone of the place, shown in the field. Type a zone such as `Europe/Berlin` to choose another. The export writes the UTC offset for the capture date, so photo apps sort the frame with photos from a phone.
+*   **Assign Times…**: gives the selected frames, or the whole roll, a day, a time in film order, a time zone and a place. The times can come from photos that you took with your phone on the same day.
+
+<!-- panel:assign_capture_times -->
+### Assign Capture Times
+
+Gives each frame a day, time, time zone and place, so photo apps sort the frames beside your phone photos.
+
+*   **Selected Frames** or **Whole Roll**: the frames that **Apply** writes. The others show dimmed but still count.
+*   **Frames and Photos** or **Compare**: edit the frames, or compare each phone photo with the frames around it, large.
+*   **Forward** or **Reverse**: use **Reverse** when the scanner fed the film last frame first.
+*   **Photos in B&W**: your phone photos in black and white, like the film.
+*   **Film Strip**: the frames in film order. Click a photo under **Reference Photos**, then the **+** between the two frames that you took it between, or drag it there. A photo goes only after older photos and before newer ones. **Frame Size** sets the frame height.
+*   Select a photo in the strip to **Move** it or **Remove from Strip**. Click a line to split the roll where you stopped shooting.
+*   **Compare**: the photo between two frames, large. The arrow keys, **Earlier Gap** and **Later Gap** move it. **Place Here** or `Enter` puts it there and shows the next photo, or takes a placed photo out. **Skip** leaves it out.
+*   `Space` or a double-click shows a picture large; the arrow keys step along the strip.
+*   Click a frame to edit it. A value set on a frame also applies to the next frames in its segment, up to a frame with its own value. **×** removes it.
+*   **Time**: a time for this frame only. **Day** and **Time step** time the frames with no photo nearby.
+*   **Place** and **Time zone**: a chosen value wins. Else a frame keeps its place, or takes the place and zone of the nearest photo.
+*   **Add Photos…**: adds phone photos (HEIC or JPEG), or drop them on the dialog. **Remove Photo** takes the selected photo out.
+*   **Preview**: each frame's time, place and source. **With Phone Photos** adds your photos in the order that photo apps sort them.
+
+A red message blocks **Apply**: set the missing day, or check the photos and direction. Undo takes back an **Apply** in one step.
 
 <!-- panel:metadata_process -->
 ### Process
