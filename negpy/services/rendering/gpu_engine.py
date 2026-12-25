@@ -3069,8 +3069,8 @@ class GPUEngine:
         """Configures and dispatches a compute pass."""
         pipeline = self._pipelines.get(pipeline_name)
         if pipeline is None and self._pipelines and pipeline_name in _DERIVED_PASSES:
-            # Built on first use: a compile the system has not cached yet takes about 0.1 s, and a session
-            # rarely needs more than a few of these.
+            # Built on first use: a compile the system has not cached yet is slow, and a session rarely
+            # needs more than a few of these.
             stages, switches = _DERIVED_PASSES[pipeline_name]
             pipeline = self._create_pipeline(*(self._shaders[stage] for stage in stages), switches=switches)
             self._pipelines[pipeline_name] = pipeline

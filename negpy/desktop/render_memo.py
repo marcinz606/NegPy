@@ -22,6 +22,9 @@ from typing import Any, Optional
 
 from negpy.kernel.system.config import APP_CONFIG
 
+# The entry settings are sized from RAM, so HQ frames in GPU memory get a limit of their own.
+HQ_FRAMES_ON_GPU = 2
+
 
 class RenderMemo:
     """Bounded render LRU, optionally retaining multiple settings per file."""
@@ -43,7 +46,11 @@ class RenderMemo:
 
     def full(self) -> bool:
         """True when another entry would push the oldest one out."""
-        return len(self._entries) >= self._budget()
+        return len(self._entries) >= self._budget() or len(self._hq_frames_on_gpu()) >= HQ_FRAMES_ON_GPU
+
+    def _hq_frames_on_gpu(self) -> list[tuple[str, str]]:
+        """Keys of the entries that hold an HQ frame in GPU memory, oldest first."""
+        return [key for key, (_, payload) in self._entries.items() if not getattr(payload.get("base_positive"), "pooled", True)]
 
     def _dispose(self, entry: "Optional[tuple[str, dict]]", keep: "Optional[dict]" = None) -> None:
         """Free the GPU textures an entry owns; strip mosaics are arrays and pass
@@ -65,6 +72,8 @@ class RenderMemo:
         self._entries[key] = (memo_key, payload)
         while len(self._entries) > self._budget():
             self._dispose(self._entries.popitem(last=False)[1], keep=payload)
+        for key in self._hq_frames_on_gpu()[:-HQ_FRAMES_ON_GPU]:
+            self._dispose(self._entries.pop(key), keep=payload)
 
     def get(self, file_hash: str, memo_key: str) -> Optional[dict]:
         key = self._entry_key(file_hash, memo_key)

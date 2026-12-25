@@ -212,3 +212,16 @@ def test_variant_rekey_only_moves_the_measured_state() -> None:
     assert off.destroyed == on.destroyed == 0
     m.clear()
     assert off.destroyed == on.destroyed == 1
+
+
+def test_hq_frames_on_the_gpu_have_a_limit_of_their_own() -> None:
+    m = RenderMemo(_cfg(slots=8))
+    m.large_entries = True
+    m.store("host", "k", _payload())
+    for name in "ABC":
+        assert m.full() is (name == "C")
+        frame = _FakeTexture()
+        frame.pooled = False
+        m.store(name, "k", _gpu_payload(frame))
+    assert m.get("A", "k") is None
+    assert all(m.get(name, "k") is not None for name in ("host", "B", "C"))

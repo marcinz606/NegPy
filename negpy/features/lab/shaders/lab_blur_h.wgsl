@@ -29,7 +29,7 @@ override CHROMA: bool = true;
 
 // Each workgroup is a run of pixels along the blur. It loads the run and the taps past both ends once
 // into workgroup memory, where every pixel finds its own taps; reading them from the texture per pixel
-// takes twice as long.
+// is slower.
 const RUN: i32 = 128;
 // The longest half-width gaussian_kernel_1d gives.
 const REACH: i32 = 255;
