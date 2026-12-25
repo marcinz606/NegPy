@@ -612,6 +612,34 @@ def test_a_write_error_stops_the_batch_and_keeps_written_frames() -> None:
     assert errors == ["write failed"]
 
 
+def test_a_stop_does_not_hide_a_failed_write_in_a_batch() -> None:
+    worker = ScanWorker()
+    service = _PipelineService(fail_write_on=3)
+    worker._service = service  # type: ignore[assignment]
+    service.block_scan = 4
+    service.scan_gate.clear()
+    batch_finished: list[list[str]] = []
+    cancelled: list[None] = []
+    errors: list[str] = []
+    worker.batch_finished.connect(batch_finished.append, Qt.ConnectionType.DirectConnection)
+    worker.cancelled.connect(lambda: cancelled.append(None), Qt.ConnectionType.DirectConnection)
+    worker.error.connect(errors.append, Qt.ConnectionType.DirectConnection)
+
+    thread = threading.Thread(target=lambda: worker.run_batch(_batch_request((2, 3, 4))))
+    thread.start()
+    try:
+        assert _wait_for(lambda: service.scan_started == [2, 3, 4])
+        worker.cancel()
+    finally:
+        service.scan_gate.set()
+        thread.join(5)
+
+    assert not thread.is_alive()
+    assert errors == ["write failed"]
+    assert cancelled == []
+    assert batch_finished == [["/tmp/frame_002.tif"]]
+
+
 def test_a_write_that_fails_mid_scan_still_writes_the_scanned_frame() -> None:
     worker = ScanWorker()
     service = _PipelineService(fail_write_on=3)
