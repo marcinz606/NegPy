@@ -96,10 +96,55 @@ pub(super) struct SubStroke {
     pub(super) path: Vec<(i64, i64)>,
     pub(super) brush: i64,
     pub(super) avoid: Option<Vec<u8>>,
+    /// Sub-strokes of one phase read the same image and never write the same pixel.
+    pub(super) phase: usize,
+}
+
+/// Densified points of one unbroken run, and the arc length at each.
+type DenseRun = (Vec<(f64, f64)>, Vec<f64>);
+
+/// The first phase in which no earlier window writes near the pixels of window `k`: neighbours along
+/// the stroke, or passes that cross, never share one.
+fn window_phases(runs: &[DenseRun], windows: &[(usize, usize, usize)], brush: i64) -> Vec<usize> {
+    let reach = (brush + 2) as f64;
+    let boxes: Vec<[f64; 4]> = windows
+        .iter()
+        .map(|&(run, i0, i1)| {
+            runs[run].0[i0..=i1].iter().fold(
+                [
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ],
+                |b, &(x, y)| {
+                    [
+                        b[0].min(x - reach),
+                        b[1].min(y - reach),
+                        b[2].max(x + reach),
+                        b[3].max(y + reach),
+                    ]
+                },
+            )
+        })
+        .collect();
+    let mut phases: Vec<usize> = Vec::with_capacity(windows.len());
+    for (k, b) in boxes.iter().enumerate() {
+        let taken: Vec<usize> = (0..k)
+            .filter(|&j| {
+                let a = &boxes[j];
+                a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+            })
+            .map(|j| phases[j])
+            .collect();
+        phases.push((0..).find(|p| !taken.contains(p)).unwrap());
+    }
+    phases
 }
 
 /// Partition sparse, long polylines into overlapping arc-length crops so memory stays O(L * brush).
-/// Each sub-stroke masks out unhealed future continuations while fusing onto healed prefixes.
+/// They heal in phases: those of the first phase leave gaps, and later phases fuse onto their healed
+/// ends. Each sub-stroke masks out the parts of the stroke that no earlier phase healed.
 pub(super) fn subdivide_long_stroke(
     s: &HealStroke,
     (h, w): (usize, usize),
@@ -162,7 +207,6 @@ pub(super) fn subdivide_long_stroke(
         return None;
     }
 
-    type DenseRun = (Vec<(f64, f64)>, Vec<f64>);
     let step_pt = (2 * s.brush).clamp(16, 64) as f64;
     let mut runs: Vec<DenseRun> = Vec::new();
     for (ca, cb) in clipped_segs {
@@ -223,9 +267,25 @@ pub(super) fn subdivide_long_stroke(
         return None;
     }
 
+    let phase_of = window_phases(&runs, &windows, s.brush);
+    let mut order: Vec<usize> = (0..windows.len()).collect();
+    order.sort_by_key(|&k| phase_of[k]);
+    // The lowest phase that heals each dense segment.
+    let mut healed_in: Vec<Vec<usize>> = runs
+        .iter()
+        .map(|(d, _)| vec![usize::MAX; d.len().saturating_sub(1)])
+        .collect();
+    for (&(run_idx, i0, i1), &phase) in windows.iter().zip(&phase_of) {
+        for seg in &mut healed_in[run_idx][i0..i1] {
+            *seg = phase.min(*seg);
+        }
+    }
+
     let r_av = s.brush + (s.brush / 8).clamp(1, 6);
     let mut subs = Vec::with_capacity(windows.len());
-    for &(run_idx, i0, i1) in &windows {
+    for k in order {
+        let (run_idx, i0, i1) = windows[k];
+        let phase = phase_of[k];
         let slice = &runs[run_idx].0[i0..=i1];
         let mut wx_min = f64::INFINITY;
         let mut wx_max = f64::NEG_INFINITY;
@@ -270,58 +330,51 @@ pub(super) fn subdivide_long_stroke(
             })
             .collect();
 
-        let has_future = i1 + 1 < runs[run_idx].0.len() || run_idx + 1 < runs.len();
-        let avoid = if has_future {
-            let bx0 = sx0 as f64 - (r_av + 2) as f64;
-            let by0 = sy0 as f64 - (r_av + 2) as f64;
-            let bx1 = sx1 as f64 + (r_av + 2) as f64;
-            let by1 = sy1 as f64 + (r_av + 2) as f64;
-            let mut tail_mask = vec![0u8; scw * sch];
-            let mut touched = false;
-            let cur_tail = runs[run_idx].0[i1..].windows(2);
-            let later_tails = runs[run_idx + 1..].iter().flat_map(|(d, _)| d.windows(2));
-            for pair in cur_tail.chain(later_tails) {
+        let (bx0, by0) = (
+            sx0 as f64 - (r_av + 2) as f64,
+            sy0 as f64 - (r_av + 2) as f64,
+        );
+        let (bx1, by1) = (
+            sx1 as f64 + (r_av + 2) as f64,
+            sy1 as f64 + (r_av + 2) as f64,
+        );
+        let mut unhealed: Option<Vec<u8>> = None;
+        for (r, (dense, _)) in runs.iter().enumerate() {
+            for (i, pair) in dense.windows(2).enumerate() {
+                if healed_in[r][i] < phase || (r == run_idx && (i0..i1).contains(&i)) {
+                    continue;
+                }
                 let (ax, ay) = pair[0];
                 let (bx, by) = pair[1];
                 if ax.max(bx) < bx0 || ax.min(bx) > bx1 || ay.max(by) < by0 || ay.min(by) > by1 {
                     continue;
                 }
-                let seg_pts = [
+                let seg_pts = [(ax, ay), (bx, by)].map(|(fx, fy)| {
                     (
-                        libm::rint(ax) as i64 - sx0 as i64,
-                        libm::rint(ay) as i64 - sy0 as i64,
-                    ),
-                    (
-                        libm::rint(bx) as i64 - sx0 as i64,
-                        libm::rint(by) as i64 - sy0 as i64,
-                    ),
-                ];
-                rasterize_stroke_clipped(&mut tail_mask, scw, sch, &seg_pts, r_av);
-                touched = true;
+                        libm::rint(fx) as i64 - sx0 as i64,
+                        libm::rint(fy) as i64 - sy0 as i64,
+                    )
+                });
+                let mask = unhealed.get_or_insert_with(|| vec![0u8; scw * sch]);
+                rasterize_stroke_clipped(mask, scw, sch, &seg_pts, r_av);
             }
-            if touched {
-                let mut self_cover = vec![0u8; scw * sch];
-                rasterize_stroke_clipped(&mut self_cover, scw, sch, &local_path, s.brush);
-                let mut any_left = false;
-                for (av, &sc) in tail_mask.iter_mut().zip(&self_cover) {
-                    if sc != 0 {
-                        *av = 0;
-                    } else if *av != 0 {
-                        any_left = true;
-                    }
+        }
+        let avoid = unhealed.and_then(|mut mask| {
+            let mut self_cover = vec![0u8; scw * sch];
+            rasterize_stroke_clipped(&mut self_cover, scw, sch, &local_path, s.brush);
+            for (av, &sc) in mask.iter_mut().zip(&self_cover) {
+                if sc != 0 {
+                    *av = 0;
                 }
-                if any_left { Some(tail_mask) } else { None }
-            } else {
-                None
             }
-        } else {
-            None
-        };
+            mask.iter().any(|&v| v != 0).then_some(mask)
+        });
         subs.push(SubStroke {
             rect: (sx0, sy0, sx1, sy1),
             path: local_path,
             brush: s.brush,
             avoid,
+            phase,
         });
     }
 

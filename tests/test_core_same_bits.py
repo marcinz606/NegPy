@@ -270,7 +270,7 @@ _HASHES = {
     "remap_nearest": "16ebb2a1c29640f25e4a490f6edd8817d8dc1f652b6aa001f72aa2ca34d33ac0",
     "uv_grid_fine_rotation": "9a648b4385ec386b2d190169b4ee3619d9b9ac54f8bb7cf4903f7f94b99fa762",
     "remap_radial": "a23f3b21f15cb5d9db26cc532ec920dc8b194d73515a786d9febc93ae17370e0",
-    "heal_strokes": "a715c4629ed8f1dd2e2bebf253a6babdfbbca20149bab5160584762a67727ba8",
+    "heal_strokes": "a97f9c172004aa3ee046eb5470c6d9e5490d0141f5ad3d54b340ba9ec68fa6c4",
     "warp_affine_radial": "81cd074c4f4caf46a373e5cb893c7ed455a866b8fb6f389541f214df796e1a3f",
 }
 
