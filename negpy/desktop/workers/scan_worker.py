@@ -264,7 +264,8 @@ class ScanWorker(QObject):
                 path = future.result()
             except Exception as error:
                 logger.exception("Could not write batch frame %s", frame_no)
-                if outcome[0] == "finished":
+                # A stop does not hide it, as in run_scan: that frame was scanned and is not on disk.
+                if outcome[0] != "error":
                     outcome = ("error", str(error))
                 return False
             paths.append(path)

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 # Bump in any change that alters the bounds a frame measures for unchanged settings. Saved
 # per-frame bounds from an older version are dropped at startup (migrations/bounds.py).
-BOUNDS_VERSION = 11
+BOUNDS_VERSION = 13
 
 # Contrast Mask blur sigma, per-cent of the analysis grid's short side. Of the grid, not of
 # the render, so preview and export mask alike. Near the Frontier HyperTone blur's spread.
@@ -236,7 +236,7 @@ def sorted_channel_grid(img_log: ImageBuffer) -> np.ndarray:
     Per-channel sorted values of a prefiltered grid, shape (n, 3). The clip percentiles
     index into it, so a clip drag re-reads one sort instead of re-partitioning the grid.
     """
-    return np.sort(img_log.reshape(-1, 3), axis=0)
+    return negpy_core.sort_channels(np.ascontiguousarray(img_log, dtype=np.float32))
 
 
 def to_log_density(image: ImageBuffer) -> ImageBuffer:

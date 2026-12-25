@@ -256,7 +256,7 @@ from negpy.services.assets.thumbnail_fingerprint import (
 )
 from negpy.services.assets import semantic_model
 from negpy.features.retouch.logic import downsample_ir, trace_scratch
-from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
+from negpy.features.retouch.models import HEAL_REBUILD, HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
 from negpy.features.pickbetter.logic import (
     apply_pick,
     current_pair,
@@ -1739,6 +1739,9 @@ class AppController(QObject):
                 self.state.rendered_thumbnails.add(key)
                 self.state.stale_thumbnails.discard(key)
         self.session.asset_model.refresh_thumbnails(new_thumbs.keys())
+        if self.canvas is not None:
+            # A GPU frame's zoom map is drawn from its thumbnail.
+            self.canvas.refresh_navigator()
         self._resume_background_thumbnails()
 
     def _pause_background_thumbnails(self) -> None:
@@ -2486,25 +2489,33 @@ class AppController(QObject):
             _component_paths(files), replace_existing=True, reselect_path=self.state.current_file_path, announce_rgb=enabled
         )
 
-    def apply_scan_setup(self, capture: str, light: str, linear_raw: Optional[bool] = None) -> None:
+    def apply_scan_setup(self, capture: Optional[str] = None, light: Optional[str] = None, linear_raw: Optional[bool] = None) -> None:
         """Store a Setup card pick on the open frame, or the selected frames, and every loaded frame
-        of the same scans. Each decodes by it, White Balance by the rig's rule unless *linear_raw* says,
-        and a Color frame on a stock the rig picks prints on its light's stock. The light becomes the
-        default for frames with no Setup yet."""
-        self.session.repo.save_global_setting("scan_setup", {"light": light})
+        of the same scans. Only what was picked changes; each scan keeps the rest of its own record.
+        A Capture or Light pick sets White Balance by the rig's rule, and a Color frame on a stock the
+        rig picks prints on its light's stock. A picked light becomes the default for frames with no Setup yet."""
+        if light is not None:
+            self.session.repo.save_global_setting("scan_setup", {"light": light})
         if not self.state.current_file_hash:
             return
         files = self.state.uploaded_files
         picked = [files[i] for i in (self.state.selected_indices or [self.state.selected_file_idx]) if 0 <= i < len(files)]
         keys = {scan_setups.setup_key(a["hash"]) for a in picked}
         targets = [a for a in files if scan_setups.setup_key(a["hash"]) in keys]
-        setup = scan_setups.ScanSetup(
-            capture, light, scan_setup_values(capture, light)[0] if linear_raw is None else bool(linear_raw), scan_setups.ORIGIN_PICKED
-        )
-        self.session.set_scan_setup(targets, setup)
+        setups: dict[str, scan_setups.ScanSetup] = {}
+        by_setup: dict[scan_setups.ScanSetup, list[dict]] = {}
+        for asset in targets:
+            key = scan_setups.setup_key(asset["hash"])
+            if key not in setups:
+                own = self.session.scan_setup_for(asset)
+                rig = scan_setups.rig(capture or own.capture, light or own.light, scan_setups.ORIGIN_PICKED)
+                setups[key] = rig if linear_raw is None else replace(rig, linear_raw=bool(linear_raw))
+            by_setup.setdefault(setups[key], []).append(asset)
+        for setup, assets in by_setup.items():
+            self.session.set_scan_setup(assets, setup)
 
-        def with_rig(config: WorkspaceConfig) -> WorkspaceConfig:
-            rigged = scan_setups.with_setup(config, setup)
+        def with_rig(config: WorkspaceConfig, file_hash: str) -> WorkspaceConfig:
+            rigged = scan_setups.with_setup(config, setups[scan_setups.setup_key(file_hash)])
             if rigged.process.linear_raw != config.process.linear_raw:
                 # The bounds were measured on the other decode.
                 rigged = replace(rigged, process=replace(rigged.process, **invalidate_local_bounds(config.process)))
@@ -2512,7 +2523,7 @@ class AppController(QObject):
 
         reload_needed = False
         open_picked = scan_setups.setup_key(self.state.current_file_hash) in keys
-        if open_picked and (rigged := with_rig(self.state.config)) != self.state.config:
+        if open_picked and (rigged := with_rig(self.state.config, self.state.current_file_hash)) != self.state.config:
             reload_needed = self.state.config.process.linear_raw != rigged.process.linear_raw
             # render=False when reloading: bounds must not be analysed on the stale decode.
             self.session.update_config(rigged, persist=True, render=not reload_needed)
@@ -2524,7 +2535,7 @@ class AppController(QObject):
                 continue
             # A frame with no saved edit decodes by its Setup when first hydrated.
             saved = self.session.repo.load_file_settings(file_hash)
-            if saved is None or (updated := with_rig(saved)) == saved:
+            if saved is None or (updated := with_rig(saved, file_hash)) == saved:
                 continue
             self.session.push_external_history(file_hash, saved, updated)
             self.session.repo.save_file_settings(file_hash, updated, file_path=asset["path"])
@@ -3259,6 +3270,13 @@ class AppController(QObject):
             exposure = replace(exposure, density=density, grade=grade)
         return f"{kind}:{self._render_memo_key(replace(self.state.config, exposure=exposure))}"
 
+    def _shared_texture_taken(self) -> None:
+        """A render into the shared output texture replaces the frame on screen, which can then not be
+        filed in the memo. An HQ frame has memory of its own."""
+        shown = self.state.last_metrics.get("base_positive")
+        if not isinstance(shown, GPUTexture) or shown.pooled:
+            self._last_render_identity = None
+
     def _retain_displayed_texture(self) -> Optional[GPUTexture]:
         """Spare the on-screen GPU render from the cleanup, and file it in the memo if it can be.
 
@@ -3286,7 +3304,8 @@ class AppController(QObject):
         # Sparing is still right, because the canvas keeps sampling what it already shows
         # until the new render replaces it. A reload with no splash behind it has nothing
         # else to show meanwhile.
-        if identity is not None and not self._is_rendering and self._pending_render_task is None:
+        idle = not self._is_rendering and self._pending_render_task is None
+        if identity is not None and (idle or not texture.pooled):
             source_hash, memo_key, content_rect = identity
             self._render_memo.store(
                 source_hash,
@@ -3813,8 +3832,9 @@ class AppController(QObject):
 
     def toggle_hq_preview(self) -> None:
         # Resolution is in the memo key: every entry is now a permanent miss holding a
-        # full-size texture.
+        # full-size texture. The frame on screen would be another.
         self._render_memo.clear()
+        self._last_render_identity = None
         self.session.set_hq_preview(not self.state.hq_preview)
         self._render_memo.large_entries = self.state.hq_preview
         if self.state.current_file_path:
@@ -4460,7 +4480,7 @@ class AppController(QObject):
         self.status_progress_requested.emit(0, len(overrides))
         cam_xyz, camera_wb = self._effective_cam_xyz()
         self._pool_overwrites += 1
-        self._last_render_identity = None
+        self._shared_texture_taken()
         self.strip_requested.emit(
             TestStripTask(
                 buffer=self.state.preview_raw,
@@ -4648,7 +4668,7 @@ class AppController(QObject):
         self.set_status(tr("Printing Pick Better…"), 2500)
         self.status_progress_requested.emit(0, 2)
         self._pool_overwrites += 1
-        self._last_render_identity = None
+        self._shared_texture_taken()
         self.pick_better_requested.emit(
             PickBetterTask(
                 buffer=self.state.preview_raw,
@@ -5840,10 +5860,8 @@ class AppController(QObject):
         conf = self.state.config.retouch
         size = float(conf.manual_dust_size)
         # Brush size is a diameter at HEAL_SIZE_REF scale, like the pipeline radius and the
-        # overlay cursor. The trailing zeroes are the retired clone-source offset: repairs
-        # are content-aware now, but the stroke keeps its four-element shape so stored edits
-        # load unchanged.
-        stroke = ([[rx, ry] for rx, ry in raw_pts], size, 0.0, 0.0)
+        # overlay cursor. The zeroes hold the place of the clone-source offset in stored edits.
+        stroke = ([[rx, ry] for rx, ry in raw_pts], size, 0.0, 0.0, HEAL_REBUILD)
         self.session.update_config(
             replace(
                 self.state.config,
@@ -7768,6 +7786,7 @@ class AppController(QObject):
             composite.update(green_path=triplets[0][0], blue_path=triplets[0][1], align=composite["stitch_align"])
         wanted = set(part_paths)
         indices = [i for i, f in enumerate(self.state.uploaded_files) if f["path"] in wanted]
+        self.session.inherit_scan_setup(composite, files[0])
         self.session.apply_composite(indices, composite)
         self.set_status(tr("Stitched {value}", value=count_of(len(files), "frame")), 4000)
         # The composite bypasses asset discovery, so nothing else queues its thumbnail.
@@ -8186,6 +8205,7 @@ class AppController(QObject):
         }
         wanted = set(frame_paths)
         indices = [i for i, f in enumerate(self.state.uploaded_files) if f["path"] in wanted]
+        self.session.inherit_scan_setup(composite, ordered[0])
         self.session.apply_composite(indices, composite)
         stops = math.log2(max(ratios) / min(ratios)) if min(ratios) > 0 else 0.0
         self.set_status(tr("Merged {value} exposures spanning {stops:.1f} stops", value=len(files), stops=stops), 4000)
@@ -8945,7 +8965,7 @@ class AppController(QObject):
         if self.state.last_metrics.get("display_orient") is not None:
             return
         shown = self.state.canvas_value("base_positive")
-        if isinstance(shown, GPUTexture) and self._pool_overwritten():
+        if isinstance(shown, GPUTexture) and shown.pooled and self._pool_overwritten():
             return
         self.display_transform_changed.emit()
 
@@ -9115,6 +9135,7 @@ class AppController(QObject):
             interactive_scopes=interactive_scopes,
             turn_gen=self._geometry_turn_gen,
             scope_lut=self.scope_proof_lut(),
+            canvas_on_gpu=self.state.gpu_enabled and not self.state.gpu_viewport_failed,
         )
 
         self._cancel_neighbor_prefetch()
@@ -9154,7 +9175,7 @@ class AppController(QObject):
                 can_clone = can_keep and not self._pool_overwritten()
                 self.compare_render_starting.emit(can_clone, can_keep)
             if task.gpu_enabled:
-                self._last_render_identity = None
+                self._shared_texture_taken()
                 self._pool_overwrites += 1
         self._is_rendering = True
         self._emit_render(task)
@@ -9230,14 +9251,16 @@ class AppController(QObject):
 
     def _capture_compare_before(self, metrics: Dict[str, Any]) -> None:
         """Keep the baseline render's pixels for the split. The GPU pool overwrites its
-        textures on the next frame, so clone in VRAM (or read back on CPU path) now."""
+        textures on the next frame, so clone in VRAM (or read back on CPU path) now. An HQ
+        frame has memory of its own, which is kept as it is."""
         buffer = metrics.get("base_positive")
         was_gpu_pool = isinstance(buffer, GPUTexture)
         if was_gpu_pool:
             assert isinstance(buffer, GPUTexture)
-            if self.state.gpu_enabled and not self.state.gpu_viewport_failed:
+            on_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed
+            if on_gpu and not isinstance(self.state.last_metrics.get("base_positive"), np.ndarray):
                 try:
-                    cloned = buffer.clone_gpu()
+                    cloned = buffer.clone_gpu() if buffer.pooled else buffer
                     prev = self.state.compare_before
                     self.state.compare_before = cloned
                     self.state.compare_before_rect = metrics.get("content_rect")
@@ -11153,7 +11176,7 @@ class AppController(QObject):
             if metrics.get("compare"):
                 self._in_flight_compare_key = ""
                 if isinstance(metrics.get("base_positive"), GPUTexture) or metrics.get("gpu_fallback"):
-                    self._last_render_identity = None
+                    AppController._shared_texture_taken(self)
             else:
                 self._shown_pool_stamp = None
             self._dispatch_pending_render()
@@ -11166,7 +11189,7 @@ class AppController(QObject):
             compare_key = self._in_flight_compare_key or metrics.get("compare_key") or ""
             self._in_flight_compare_key = ""
             if isinstance(metrics.get("base_positive"), GPUTexture) or metrics.get("gpu_fallback"):
-                self._last_render_identity = None
+                AppController._shared_texture_taken(self)
             if metrics.get("gpu_fallback"):
                 if not self._gpu_fallback_notified:
                     self._gpu_fallback_notified = True
@@ -11251,10 +11274,11 @@ class AppController(QObject):
             self.set_status(tr("GPU acceleration failed. Using the CPU."), 5000, kind="warning")
 
         # A stale baseline stays up until its replacement lands, or a drag that changes it on
-        # every tick would blink the split. The fallback only outdates one held in VRAM.
+        # every tick would blink the split. An edit in host memory (the fallback, or an HQ frame too
+        # large for the GPU) outdates one held in VRAM: the canvas draws both or neither on the GPU.
         compare_before = self.state.compare_before
         if compare_before is not None and (
-            (metrics.get("gpu_fallback") and isinstance(compare_before, GPUTexture)) or self._compare_before_turn != self._compare_turn()
+            (isinstance(result, np.ndarray) and isinstance(compare_before, GPUTexture)) or self._compare_before_turn != self._compare_turn()
         ):
             self.state.compare_before_rect = None
             self.state.compare_before_key = ""
@@ -11276,7 +11300,10 @@ class AppController(QObject):
 
         # By reference, because display buffers are read-only downstream. After the repaint:
         # overwriting an entry frees the texture the canvas has just stopped sampling.
-        if memoizable and isinstance(result, np.ndarray):
+        # An HQ frame waits for load_file while there is room, and otherwise takes the place
+        # of an entry now, so that the frame on screen counts toward the budget.
+        own_texture = isinstance(result, GPUTexture) and not result.pooled
+        if memoizable and (isinstance(result, np.ndarray) or (own_texture and self._render_memo.full())):
             self._render_memo.store(
                 metrics["source_hash"],
                 metrics["memo_key"],
@@ -11286,6 +11313,10 @@ class AppController(QObject):
                     "render_long_edge": metrics.get("render_long_edge", 0),
                 },
             )
+
+        if isinstance(result, GPUTexture):
+            # The canvas has moved on from it, and an HQ frame is hundreds of MB.
+            self._spared_texture = None
 
         if should_update_thumb:
             self._thumb_config = self.state.config

@@ -200,8 +200,7 @@ pub(super) fn solve_donor_shading(
         .collect();
     drop(s_macro_l0);
 
-    let mut rhs = Vec::with_capacity(cells.len());
-    for &c_info in &cells {
+    let rhs_at = |c_info: &InteriorCell| {
         let p = c_info.p;
         let mut b = [
             lambda_shade * phi[p][0],
@@ -252,8 +251,13 @@ pub(super) fn solve_donor_shading(
                 }
             }
         }
-        rhs.push(b);
-    }
+        b
+    };
+    let rhs: Vec<[f32; 3]> = cells
+        .par_iter()
+        .with_min_len(MIN_JOB_CELLS / 16)
+        .map(rhs_at)
+        .collect();
     drop(seam_l0);
 
     let (iters_sor, omega_sor) = if cells.len() <= 256 {
@@ -482,6 +486,8 @@ pub(super) fn solve_harmonic_init(
     u
 }
 
+/// Successive over-relaxation in raster order. `SWEEPS` sweeps run interleaved, each one row behind
+/// the sweep before it: every cell reads the same values as in sweeps run one after the other.
 #[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 pub(super) fn relax_poisson_sparse(
     u: &mut [[f32; 3]],
@@ -491,49 +497,75 @@ pub(super) fn relax_poisson_sparse(
     iters: usize,
     omega: f32,
 ) {
+    const SWEEPS: usize = 4;
     let keep = 1.0 - omega;
-    for _ in 0..iters {
-        for (idx, &c_info) in cells.iter().enumerate() {
-            if c_info.inv_denom == 0.0 {
-                continue;
-            }
-            let p = c_info.p;
-            let m = c_info.mask;
-            let mut sum = match rhs {
-                Some(r) => r[idx],
-                None => [0.0f32; 3],
-            };
-            if (m & 1) != 0 {
-                let v = u[p - w];
-                sum[0] += v[0];
-                sum[1] += v[1];
-                sum[2] += v[2];
-            }
-            if (m & 2) != 0 {
-                let v = u[p + w];
-                sum[0] += v[0];
-                sum[1] += v[1];
-                sum[2] += v[2];
-            }
-            if (m & 4) != 0 {
-                let v = u[p - 1];
-                sum[0] += v[0];
-                sum[1] += v[1];
-                sum[2] += v[2];
-            }
-            if (m & 8) != 0 {
-                let v = u[p + 1];
-                sum[0] += v[0];
-                sum[1] += v[1];
-                sum[2] += v[2];
-            }
-            let inv = c_info.inv_denom;
-            let cur = u[p];
-            u[p] = [
-                cur[0] * keep + (sum[0] * inv) * omega,
-                cur[1] * keep + (sum[1] * inv) * omega,
-                cur[2] * keep + (sum[2] * inv) * omega,
-            ];
+    let mut relax = |idx: usize| {
+        let c_info = cells[idx];
+        if c_info.inv_denom == 0.0 {
+            return;
         }
+        let p = c_info.p;
+        let m = c_info.mask;
+        let mut sum = match rhs {
+            Some(r) => r[idx],
+            None => [0.0f32; 3],
+        };
+        if (m & 1) != 0 {
+            let v = u[p - w];
+            sum[0] += v[0];
+            sum[1] += v[1];
+            sum[2] += v[2];
+        }
+        if (m & 2) != 0 {
+            let v = u[p + w];
+            sum[0] += v[0];
+            sum[1] += v[1];
+            sum[2] += v[2];
+        }
+        if (m & 4) != 0 {
+            let v = u[p - 1];
+            sum[0] += v[0];
+            sum[1] += v[1];
+            sum[2] += v[2];
+        }
+        if (m & 8) != 0 {
+            let v = u[p + 1];
+            sum[0] += v[0];
+            sum[1] += v[1];
+            sum[2] += v[2];
+        }
+        let inv = c_info.inv_denom;
+        let cur = u[p];
+        u[p] = [
+            cur[0] * keep + (sum[0] * inv) * omega,
+            cur[1] * keep + (sum[1] * inv) * omega,
+            cur[2] * keep + (sum[2] * inv) * omega,
+        ];
+    };
+
+    // The most cells from one cell to the first one past its lower neighbour.
+    let mut lag = 1;
+    let mut end = 0;
+    for (i, c) in cells.iter().enumerate() {
+        while end < cells.len() && cells[end].p <= c.p + w {
+            end += 1;
+        }
+        lag = lag.max(end - i);
+    }
+    let n = cells.len();
+    let mut left = iters;
+    while left > 0 {
+        let sweeps = left.min(SWEEPS);
+        for step in 0..n + (sweeps - 1) * lag {
+            for k in 0..sweeps {
+                let Some(idx) = step.checked_sub(k * lag) else {
+                    break;
+                };
+                if idx < n {
+                    relax(idx);
+                }
+            }
+        }
+        left -= sweeps;
     }
 }

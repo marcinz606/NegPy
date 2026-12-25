@@ -1008,7 +1008,11 @@ class ScanSidebar(QWidget):
         self.grain_dissolver_btn.blockSignals(False)
 
         self._caps_max_samples = int(caps.max_samples)
-        self._caps_quality_presets = bool(caps.auto_exposure and caps.max_samples >= 2 and caps.max_n_passes >= 2 and caps.multi_exposure)
+        self._caps_quality_presets = bool(caps.max_samples >= 2 and caps.max_n_passes >= 2 and caps.multi_exposure)
+        presets = self._quality_presets()
+        self.quality_btn.set_choices(
+            [label for _key, label, *_rest in presets] + [tr("Custom")], [key for key, *_rest in presets] + [_QUALITY_CUSTOM]
+        )
         self.samples_btn.blockSignals(True)
         show_samples = caps.max_samples > 1
         counts = tuple(count for count in _SAMPLE_COUNTS if show_samples and count <= caps.max_samples)
@@ -1215,6 +1219,10 @@ class ScanSidebar(QWidget):
     def _sync_passes_visibility(self) -> None:
         self.passes_rail.setVisible(self.mode_btn.isEnabled() and self._capture_mode() in _STACKING_CAPTURE_MODES)
 
+    def _quality_presets(self) -> list:
+        """The profiles this scanner can run: those with auto-exposure only where it meters the film."""
+        return [preset for preset in _QUALITY_PRESETS if self._caps_auto_exposure or not preset[4][3]]
+
     def _quality_state(self) -> tuple[ScanCaptureMode, int, int, bool]:
         mode = self._capture_mode()
         stacking = mode in _STACKING_CAPTURE_MODES
@@ -1250,7 +1258,7 @@ class ScanSidebar(QWidget):
         self.quality_hint.setVisible(True)
 
     def _refresh_quality_tooltips(self, dpi: int) -> None:
-        for index, (key, label, description, minutes, _state) in enumerate(_QUALITY_PRESETS):
+        for index, (key, label, description, minutes, _state) in enumerate(self._quality_presets()):
             self.quality_btn.set_item_tooltip(
                 index,
                 tr(

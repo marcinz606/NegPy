@@ -30,7 +30,7 @@ from negpy.services.assets.half_frame import (
     slice_half_dimensions,
 )
 from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask
-from negpy.features.retouch.models import RetouchConfig
+from negpy.features.retouch.models import HEAL_REBUILD, RetouchConfig
 from negpy.services.assets.sidecar import load_or_promote, sidecar_path_for
 from negpy.services.export.templating import render_export_filename
 
@@ -526,6 +526,11 @@ class TestRemapWorkspaceConfig:
         new_src_expected = remap_point(*old_src, 1, old, new)
         assert (points[0][0] + dx, points[0][1] + dy) == pytest.approx(new_src_expected)
         assert points[0] == pytest.approx(list(new_dest))
+
+    def test_a_heal_stroke_keeps_its_rebuild_mark(self):
+        config = WorkspaceConfig(retouch=RetouchConfig(manual_heal_strokes=[([[0.4, 0.4], [0.42, 0.4]], 10.0, 0.0, 0.0, HEAL_REBUILD)]))
+        updated = remap_workspace_config(config, 1, HalfGeometry(split_x=0.5), HalfGeometry(split_x=0.6))
+        assert updated.retouch.manual_heal_strokes[0][2:] == (0.0, 0.0, HEAL_REBUILD)
 
     def test_remaps_clone_and_exclusion_strokes_and_clears_the_analysis_rect(self):
         old, new = HalfGeometry(split_x=0.5), HalfGeometry(split_x=0.6)

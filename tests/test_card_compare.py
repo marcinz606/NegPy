@@ -287,6 +287,8 @@ def test_preserve_gpu_edit_keeps_canvas_live_across_compare_and_card_release(qap
     from negpy.desktop.view.canvas.widget import ImageCanvas
 
     class _FakeTex:
+        pooled = True
+
         def __init__(self, val: float = 0.5):
             self.width, self.height = 100, 80
             self.view = object()
@@ -365,10 +367,63 @@ def test_preserve_gpu_edit_keeps_canvas_live_across_compare_and_card_release(qap
         assert canvas.gpu_widget.current_texture_view is None
 
 
+def test_an_hq_edit_stays_live_across_a_compare_without_a_copy(qapp):
+    from unittest.mock import patch
+    from negpy.desktop.view.canvas.widget import ImageCanvas
+
+    class _FakeFrame:
+        pooled = False
+        width, height = 100, 80
+
+        def __init__(self):
+            self.view = object()
+
+        def clone_gpu(self):
+            raise AssertionError("no render writes into an HQ frame, so a copy only costs memory")
+
+        def readback_region(self, *_a):
+            return np.full((1, 1, 4), 0.75, dtype=np.float32)
+
+        def destroy(self):
+            raise AssertionError("the canvas does not own the frame")
+
+    state = AppState(gpu_enabled=True, gpu_viewport_failed="")
+    with patch("negpy.desktop.view.canvas.widget.GPUDevice") as mock_dev:
+        mock_dev.get.return_value.is_available = False
+        canvas = ImageCanvas(state)
+    modes: list[tuple[int, bool]] = []
+    canvas.gpu_widget.set_compare_state = lambda _b, _br, _ar, _s, mode, *, redraw=True: modes.append((mode, redraw))
+
+    with (
+        patch("negpy.desktop.view.canvas.widget.GPUTexture", _FakeFrame),
+        patch("negpy.desktop.view.canvas.overlay.GPUTexture", _FakeFrame),
+    ):
+        edit = _FakeFrame()
+        canvas.update_buffer(edit, "sRGB", (0, 0, 100, 80))
+        # Also when another compare render has already written into the pool.
+        canvas.preserve_gpu_edit(can_clone_pool=False)
+        assert canvas._last_buffer is edit
+        assert canvas.gpu_widget.current_texture_view is edit.view
+        state.compare_mode = True
+        state.compare_before = _FakeFrame()
+        canvas.stage_compare_before(True)
+        assert canvas._compare_awaiting_edit is False
+        assert modes[-1] == (1, True)
+        assert canvas.get_pixel_rgb(0.5, 0.5) == (0.75, 0.75, 0.75)
+
+        # The settings changed since this frame, so the split waits for the next one.
+        canvas.preserve_gpu_edit(can_clone_pool=False, can_keep_preserved=False)
+        assert canvas._compare_awaiting_edit is True
+        canvas.update_buffer(_FakeFrame(), "sRGB", (0, 0, 100, 80))
+        assert canvas._compare_awaiting_edit is False
+
+
 def test_gpu_fallback_during_compare_releases_dead_pool_textures_and_notifies():
     from unittest.mock import patch
 
     class _FakeGPUTex:
+        pooled = True
+
         def __init__(self):
             self.destroyed = False
 

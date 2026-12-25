@@ -906,7 +906,7 @@ Shown while a Scanlight is connected. A preset holds the light levels and the ca
 *   **Create Sensor Crosstalk Profile** (Single Exposure or Blend): also saves a sensor crosstalk profile that this preset's scans use (see Calibration, §10.7).
 *   **ISO**, **Shutter**, **Aperture**: the preset's exposure. A change holds until you pick the preset again. The gauge button meters.
 *   **IR Shutter** and **Infrared** (lights with infrared LEDs): adds an infrared exposure to each scan for dust removal, saved as an `_IR` file. It needs a camera that sees infrared (full-spectrum or converted) and manual focus. Color film only.
-*   **Channel Delay**: a pause between the red, green and blue exposures, for cameras that need it.
+*   **Channel Delay**: a pause between the exposures of one scan, infrared included, for cameras that need it.
 
 <!-- panel:scan_output -->
 ### Output

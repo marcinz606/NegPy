@@ -414,6 +414,10 @@ class ImageCanvas(QWidget):
             self.navigator.show()
             self.navigator.wake()
 
+    def refresh_navigator(self) -> None:
+        """Redraw the zoom map: the thumbnail it may be drawn from has changed."""
+        self._sync_navigator()
+
     def zoom_to_original(self) -> None:
         """Zoom to one source pixel per device pixel (100%). Below HQ the preview is
         upscaled to get there, so the framing is right and the detail is not."""
@@ -905,6 +909,11 @@ class ImageCanvas(QWidget):
             redraw=redraw,
         )
 
+    def _edit_is_kept(self) -> bool:
+        """The edit on screen is in memory no compare render writes into: a clone, or an HQ frame."""
+        buf = self._last_buffer
+        return self._preserved_edit_tex is not None or (isinstance(buf, GPUTexture) and not buf.pooled)
+
     def preserve_gpu_edit(
         self,
         can_clone_pool: bool = True,
@@ -913,7 +922,7 @@ class ImageCanvas(QWidget):
         mark_awaiting_on_fail: bool = True,
     ) -> None:
         """Clone the displayed GPU pool texture before a compare render overwrites it."""
-        if self._preserved_edit_tex is not None:
+        if self._edit_is_kept():
             if not can_keep_preserved:
                 self._compare_awaiting_edit = True
             return
@@ -940,7 +949,7 @@ class ImageCanvas(QWidget):
     def stage_compare_before(self, pool_overwritten: bool = False) -> None:
         """Stage a GPU baseline (or drop one). Full-frame hold can draw immediately; split waits
         for the follow-up edit render only if the displayed pool texture was not preserved."""
-        if pool_overwritten and self._preserved_edit_tex is None:
+        if pool_overwritten and not self._edit_is_kept():
             self._compare_awaiting_edit = True
         is_gpu = isinstance(self.state.compare_before, GPUTexture)
         if not is_gpu:

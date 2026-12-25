@@ -332,7 +332,7 @@ for capture in ('camera', 'scanner'):
         assert card.light_btn._choices[0][1] == tr('White Light') != 'White Light'
         assert card.hint.text() != ''
         card.light_btn.setCurrentIndex(1 - card.light_btn.currentIndex())
-        assert controller.apply_scan_setup.call_args.args[0] == capture
+        assert controller.apply_scan_setup.call_args.args == (None, card.light_btn.currentData(), None)
 
 dlg = GranularSettingsDialog(
     None, WorkspaceConfig(), 'scan.raw', show_scope=True, show_current=True,

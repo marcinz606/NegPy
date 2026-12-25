@@ -47,7 +47,7 @@ def gaussian_kernel_1d(sigma: float) -> np.ndarray:
 
 # Richardson-Lucy noise floor (linear luminance), mirroring RL_EPS in the WGSL shaders.
 RL_EPS = 1e-6
-# Adobe RGB (1998) -> XYZ D65 luminance row (Yn = 1). Mirrors lab_sharpen_h.wgsl / rl_init.wgsl.
+# Adobe RGB (1998) -> XYZ D65 luminance row (Yn = 1). Mirrors lab_blur_h.wgsl / rl_init.wgsl.
 LUM_R, LUM_G, LUM_B = 0.2973769, 0.6273491, 0.0752741
 
 
@@ -114,7 +114,7 @@ def apply_resize_sharpening(encoded: np.ndarray, config: LabConfig) -> np.ndarra
 def apply_usm_sharpening(img: ImageBuffer, amount: float, radius: float = 1.0, masking: float = 0.0) -> ImageBuffer:
     """L-channel soft-gated USM, its overshoot clamped to the local 3x3 range, with an optional edge mask for flat
     areas. Radius is in pixels of this buffer, before any export resize; judge sharpening at 1:1.
-    lab_sharpen_h/v.wgsl and lab.wgsl mirror this."""
+    lab_blur_h/v.wgsl and lab.wgsl mirror this."""
     if amount <= 0:
         return img
     k = gaussian_kernel_1d(radius)

@@ -1713,6 +1713,19 @@ def test_quality_presets_set_the_controls_and_any_manual_change_reads_custom():
     assert sidebar.quality_hint.text().startswith("Custom")
 
 
+def test_a_scanner_without_auto_exposure_lists_no_profile_that_needs_it():
+    caps = replace(PLUSTEK_CAPS, auto_exposure=False)
+    sidebar, _ = _sidebar(replace(PLUSTEK_DEVICE, capabilities=caps), settings={"samples": 2, "auto_exposure": True})
+
+    combo = sidebar.quality_btn
+    assert not sidebar.quality_widget.isHidden()
+    assert [combo.itemData(i) for i in range(combo.count())] == ["fast", "quick", "dense", "dense_max", "custom"]
+    assert _preset(sidebar) == "quick"
+    combo.setCurrentIndex(combo.findData("dense"))
+    assert sidebar._capture_mode() == ScanCaptureMode.ADAPTIVE_ME
+    assert str(combo.itemData(3, Qt.ItemDataRole.ToolTipRole)).startswith("Dense film max")
+
+
 def test_quality_presets_are_hidden_for_other_scanners():
     sidebar, _ = _sidebar(FULL_DEVICE)
 

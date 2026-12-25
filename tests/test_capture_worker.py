@@ -882,6 +882,105 @@ def test_a_subset_scan_shoots_each_selected_channel_at_its_own_level_and_shutter
     assert errors == []
 
 
+class _RecordingStop:
+    """A Stop event that logs each timed wait; Stop is pressed during a wait when `press` is set."""
+
+    def __init__(self, log: list, press: bool = False):
+        self.log, self.press, self.stopped = log, press, False
+
+    def wait(self, seconds):
+        self.log.append(seconds)
+        self.stopped = self.stopped or self.press
+        return self.stopped
+
+    def is_set(self):
+        return self.stopped
+
+
+def _run_logged(tmp_path, monkeypatch, press=False, **fields):
+    """The frame's settings reads, shots and Channel Delay waits, in order."""
+    log: list = []
+
+    class Camera(_TripletCamera):
+        def read_settings(self):
+            log.append("read")
+            return super().read_settings()
+
+        def capture(self, out_path, shutter=None, iso=None, aperture=None):
+            path = super().capture(out_path, shutter, iso, aperture)
+            log.append(os.path.basename(path).removeprefix("Roll_Frame001").removesuffix(".ARW"))
+            return path
+
+    worker = CaptureWorker()
+    worker._cancel = _RecordingStop(log, press)
+    monkeypatch.setattr(worker, "_acquire_camera", Camera)
+    monkeypatch.setattr(worker, "_ensure_light", lambda _port: FakeLight())
+    monkeypatch.setattr(worker, "_report_clipping", lambda _path: None)
+    monkeypatch.setattr("negpy.services.capture.service.time.sleep", lambda _s: None)
+    fields = {"shutters": ("1/60",) * 3, "shutter_ir": "1/60", "inter_exposure_delay_s": 1.5} | fields
+    result = _run(worker, roll_name="Roll", frame_number=1, output_folder=str(tmp_path), levels=(255, 255, 255), **fields)
+    return log, result
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        # The service itself waits between the exposures of a full triplet.
+        ({"infrared": True}, ["_R", "_G", "_B", 1.5, "read", "_IR"]),
+        ({"infrared": True, "white_mode": True}, ["", 1.5, "read", "_IR"]),
+        ({"infrared": True, "single_capture": True}, ["", 1.5, "read", "_IR"]),
+        ({"infrared": True, "channels": ("G", "B"), "is_retake": True}, ["_G", 1.5, "_B", 1.5, "read", "_IR"]),
+        ({"channels": ("R", "B"), "is_retake": True}, ["_R", 1.5, "_B"]),
+        ({"infrared": True, "channels": (), "is_retake": True}, ["read", "_IR"]),
+        ({"infrared": True, "inter_exposure_delay_s": 0.0}, ["_R", "_G", "_B", "read", "_IR"]),
+    ],
+)
+def test_channel_delay_separates_every_exposure_of_a_frame(tmp_path, monkeypatch, fields, expected):
+    log, (finished, errors, _) = _run_logged(tmp_path, monkeypatch, **fields)
+
+    assert log == expected
+    assert len(finished) == 1 and errors == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "shot"),
+    [
+        ({"infrared": True}, ["_R", "_G", "_B"]),
+        ({"infrared": True, "channels": ("G",), "is_retake": True}, ["_G"]),
+        ({"channels": ("G", "B"), "is_retake": True}, ["_G"]),
+        ({"infrared": True, "channels": ("G", "B"), "is_retake": True}, ["_G"]),
+    ],
+)
+def test_stop_during_channel_delay_reports_the_exposures_already_shot(tmp_path, monkeypatch, caplog, fields, shot):
+    # Those files are in place by then, over the previous ones on a Retake, so the frame must re-import.
+    log, (finished, errors, cancelled) = _run_logged(tmp_path, monkeypatch, press=True, **fields)
+
+    assert log == [*shot, 1.5]  # nothing is shot after Stop
+    assert [os.path.basename(p) for p in finished[0]] == [f"Roll_Frame001{ch}.ARW" for ch in shot]
+    assert errors == [] and cancelled == []
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]  # a Stop is no failure
+
+
+def test_a_failed_retake_of_infrared_alone_is_an_error(tmp_path, monkeypatch):
+    camera = _TripletCamera(ir_fails=True)
+    worker = CaptureWorker()
+    monkeypatch.setattr(worker, "_acquire_camera", lambda: camera)
+    monkeypatch.setattr(worker, "_ensure_light", lambda _port: FakeLight())
+
+    finished, errors, _ = _run(
+        worker,
+        roll_name="Roll",
+        frame_number=1,
+        output_folder=str(tmp_path),
+        levels=(255, 255, 255),
+        channels=(),
+        infrared=True,
+        is_retake=True,
+    )
+
+    assert finished == [] and len(errors) == 1
+
+
 def test_an_infrared_exposure_leaves_the_body_alone_when_its_shutter_is_unknown(tmp_path, monkeypatch):
     camera = _TripletCamera(cur=-1)  # the body reports no current shutter
     worker = CaptureWorker()

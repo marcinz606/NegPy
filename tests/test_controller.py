@@ -2853,6 +2853,23 @@ class TestAppController(unittest.TestCase):
         # Zoom should NOT be reset
         mock_slot.assert_not_called()
 
+    def test_toggle_hq_preview_does_not_file_the_frame_on_screen(self):
+        """No key asks for it again, and an HQ frame would hold hundreds of MB until others push it out."""
+        from negpy.infrastructure.gpu.resources import GPUTexture
+
+        self.controller.state.current_file_path = "dummy.dng"
+        self.controller.state.last_metrics["base_positive"] = shown = MagicMock(spec=GPUTexture)
+        self.controller._last_render_identity = ("hash", "key", None)
+        self.controller.toggle_hq_preview()
+        self.assertIsNone(self.controller._render_memo.get("hash", "key"))
+        self.assertIs(self.controller._spared_texture, shown)
+
+    def test_a_rendered_thumbnail_redraws_the_zoom_map(self):
+        self.controller.canvas = MagicMock()
+        self.controller.session.asset_model = MagicMock()
+        self.controller._on_rendered_thumbnail({"key": None})
+        self.controller.canvas.refresh_navigator.assert_called_once_with()
+
     def test_preview_loaded_updates_state_and_emits_signal(self):
         """Successful preview loads should publish dimensions before rendering starts."""
         mock_slot = MagicMock()
@@ -6259,6 +6276,10 @@ class TestRetouchPersistence(unittest.TestCase):
             mock_map.map_click_to_raw.return_value = (0.5, 0.5)
             self.controller.handle_heal_stroke_completed([(0.4, 0.4), (0.6, 0.6)])
         self.assertTrue(self.mock_session_manager.update_config.call_args.kwargs.get("persist"))
+        from negpy.features.retouch.logic import is_search_stroke
+
+        saved = self.mock_session_manager.update_config.call_args.args[0]
+        self.assertFalse(is_search_stroke(saved.retouch.manual_heal_strokes[0]))
 
     def test_undo_last_retouch_persists(self):
         retouch = replace(self.controller.state.config.retouch, manual_heal_strokes=[self._stroke()])
