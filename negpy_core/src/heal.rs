@@ -35,6 +35,10 @@ const LUMA_G: f32 = 0.6273;
 const LUMA_B: f32 = 0.0753;
 
 const R_PATCH: isize = 2; // 5x5 patches
+/// Fewest pixels that repay a rayon job of their own.
+const MIN_JOB_PX: usize = 32_768;
+/// The same for patches and solver cells, which cost far more each.
+const MIN_JOB_CELLS: usize = 512;
 const SCREEN_LAMBDA: f32 = 0.08;
 const CELL_NEUMANN: u8 = 0;
 const CELL_INTERIOR: u8 = 1;
@@ -74,7 +78,6 @@ pub struct HealStroke<'a> {
 type HealWrites = Vec<(usize, [f32; 3])>;
 type CropLog = (Vec<[f32; 3]>, Vec<f32>, Vec<f32>, Vec<bool>);
 
-#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 fn load_crop_log(
     img: &[f32],
     w: usize,
@@ -86,23 +89,37 @@ fn load_crop_log(
     let mut log_y = vec![0.0f32; n];
     let mut lin_y = vec![0.0f32; n];
     let mut non_finite = vec![false; n];
-    for y in 0..ch {
-        let row_src = (y0 + y) * w + x0;
-        for x in 0..cw {
-            let p = y * cw + x;
-            let idx = 3 * (row_src + x);
-            let px = &img[idx..idx + 3];
-            non_finite[p] = !px[0].is_finite() || !px[1].is_finite() || !px[2].is_finite();
-            let c0 = sanitize_trans(px[0]);
-            let c1 = sanitize_trans(px[1]);
-            let c2 = sanitize_trans(px[2]);
-            lin_y[p] = (c0 * LUMA_R + c1 * LUMA_G) + c2 * LUMA_B;
-            let lr = [np_logf(c0), np_logf(c1), np_logf(c2)];
-            l0[p] = lr;
-            log_y[p] = luma_log(lr);
-        }
-    }
+    l0.par_chunks_mut(cw)
+        .zip(log_y.par_chunks_mut(cw))
+        .zip(lin_y.par_chunks_mut(cw))
+        .zip(non_finite.par_chunks_mut(cw))
+        .with_min_len(MIN_JOB_PX.div_ceil(cw))
+        .enumerate()
+        .for_each(|(y, (((l0, log_y), lin_y), nf))| {
+            let src = &img[3 * ((y0 + y) * w + x0)..][..3 * cw];
+            load_row_log(src.as_chunks().0, l0, log_y, lin_y, nf);
+        });
     (l0, log_y, lin_y, non_finite)
+}
+
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn load_row_log(
+    src: &[[f32; 3]],
+    l0: &mut [[f32; 3]],
+    log_y: &mut [f32],
+    lin_y: &mut [f32],
+    non_finite: &mut [bool],
+) {
+    for (x, px) in src.iter().enumerate() {
+        non_finite[x] = !px[0].is_finite() || !px[1].is_finite() || !px[2].is_finite();
+        let c0 = sanitize_trans(px[0]);
+        let c1 = sanitize_trans(px[1]);
+        let c2 = sanitize_trans(px[2]);
+        lin_y[x] = (c0 * LUMA_R + c1 * LUMA_G) + c2 * LUMA_B;
+        let lr = [np_logf(c0), np_logf(c1), np_logf(c2)];
+        l0[x] = lr;
+        log_y[x] = luma_log(lr);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
