@@ -7684,14 +7684,15 @@ class AppController(QObject):
 
     def _record_scan_facts(self, path: str, frame: Optional[int]) -> None:
         """Record what a scanned file's name does not carry. A Scan as Roll frame takes the Library
-        roll's name at export, so it records no roll name, and a rename still reaches it. Its roll
-        takes the scan's film type, so the roll's Film card does not hold the frames to another."""
+        roll's name at export, so it records no roll name, and a rename still reaches it. A roll
+        this scan creates takes the scan's film type; an existing roll keeps its Film card."""
         roll = "" if self._scan_as_roll else self._scan_roll_name
         film_type, film_format = self._scan_film
         record_capture_facts(self.session.repo, path, roll, frame, film_type, film_format)
         mode = scan_process_mode(film_type)
-        if self._scan_as_roll and mode is not None:
-            roll_id = rolls.recognize_folder(self.session.repo, os.path.dirname(path))
+        folder = os.path.dirname(path)
+        if self._scan_as_roll and mode is not None and rolls.folder_roll_id_for_path(self.session.repo, folder) is None:
+            roll_id = rolls.recognize_folder(self.session.repo, folder)
             config = with_scanner_positive_default(with_process_mode(DEFAULT_WORKSPACE_CONFIG, mode), path)
             self._set_roll_cards(roll_id, config, process_mode=mode, positive_source=config.process.positive_source)
 
