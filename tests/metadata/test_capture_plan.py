@@ -375,6 +375,29 @@ class TestPhotoWithoutOffset:
         assert plan.allowed_gaps("/r/early.jpg") == (-1, 1)
 
 
+class TestPhotoOffsetWithoutAPlace:
+    """No GPS and no chosen zone: the photo's offset says what local time is."""
+
+    def _with_photos(self, hours: int, *clocks: tuple[int, int]) -> CapturePlan:
+        plan = CapturePlan(_frames(4))
+        plan.add_references([_photo(f"/r/{n}.jpg", h, m, gps=None, offset=timedelta(hours=hours)) for n, (h, m) in enumerate(clocks)])
+        return plan
+
+    def test_a_typed_time_stays_as_typed(self) -> None:
+        for hours in (2, -5):
+            plan = self._with_photos(hours, (10, 0))
+            plan.place("/r/0.jpg", 0)
+            plan.set_typed("h3", datetime(2026, 10, 25, 11, 0))
+            assert _clock(plan) == ["09:58:00", "10:20:00", "10:40:00", "11:00:00"], hours
+            assert not any(issue.is_error for issue in plan.compute()[1])
+
+    def test_a_photo_starts_where_the_frame_times_hold_its_time(self) -> None:
+        plan = self._with_photos(2, (10, 0), (10, 40), (12, 0))
+        plan.place("/r/0.jpg", -1)
+        plan.place("/r/2.jpg", 3)
+        assert plan.suggested_gap("/r/1.jpg", plan.compute()[0]) == 0
+
+
 class TestTypedTimesAndDays:
     def test_typed_times_follow_a_changed_day(self) -> None:
         plan = _plan(3)

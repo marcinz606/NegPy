@@ -340,11 +340,16 @@ class CapturePlan:
         photo = self.photo(path)
         if photo is None or photo.local is None or first > last:
             return first if first <= last else -1
-        moment = photo_moment(photo)
         for gap in range(max(first, 0), min(last, len(self.frames) - 2) + 1):
             before, after = results.get(self.frames[gap].key), results.get(self.frames[gap + 1].key)
-            if before and after and before.source == after.source == SOURCE_BETWEEN and _instant(before) <= moment < _instant(after):
-                return gap
+            if before and after and before.source == after.source == SOURCE_BETWEEN:
+                # A frame without an offset holds the photographer's wall clock, so the photo's compares with it.
+                instants = photo.offset is not None and before.offset is not None and after.offset is not None
+                start, moment, end = (
+                    (_instant(before), photo_moment(photo), _instant(after)) if instants else (before.local, photo.local, after.local)
+                )
+                if start <= moment < end:
+                    return gap
         return first
 
     def place(self, path: str, gap: int) -> bool:

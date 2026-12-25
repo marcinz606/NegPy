@@ -976,18 +976,20 @@ class AssignCaptureTimesDialog(QDialog):
     def _fill_preview(self) -> None:
         rows: list[tuple[datetime, int, str, str]] = []  # (moment, kind order, kind, ident)
         untimed = []
+        # A frame without an offset has only its local time, so then every row sorts by local time.
+        by_local = any(r.local is not None and r.offset is None for r in self._results.values())
         for frame in self.plan.frames:
             result = self._results.get(frame.key)
             if result is None or result.local is None:
                 untimed.append(frame.key)
             else:
-                moment = result.local - result.offset if result.offset is not None else result.local
+                moment = result.local if by_local or result.offset is None else result.local - result.offset
                 rows.append((moment, 0, "frame", frame.key))
         if self.preview_choice.currentData() == "with":
             days = {self.plan.values_at(i).day for i in range(len(self.plan.frames))}
             for photo in self.plan.references:
                 if photo.local is not None and (photo.local.date() in days or photo.path in self.plan.placed):
-                    rows.append((photo_moment(photo), 1, "photo", photo.path))
+                    rows.append((photo.local if by_local else photo_moment(photo), 1, "photo", photo.path))
             rows.sort(key=lambda r: (r[0], r[1]))
         else:
             order = {f.key: i for i, f in enumerate(self.plan.frames)}
@@ -1089,17 +1091,17 @@ class AssignCaptureTimesDialog(QDialog):
         return issue.code
 
     def _hours_between(self, a: str, b: str) -> int:
-        def moment(ident: str) -> Optional[datetime]:
+        def timed(ident: str) -> Any:
             photo = next((p for p in self.plan.references if self._photo_name(p.path) == ident), None)
-            if photo is not None:
-                return photo_moment(photo)
-            result = self._results.get(ident)
-            if result is not None and result.local is not None:
-                return result.local - result.offset if result.offset is not None else result.local
-            return None
+            return photo or self._results.get(ident)
 
-        first, second = moment(a), moment(b)
-        return round(abs((second - first).total_seconds()) / 3600) if first and second else 0
+        first, second = timed(a), timed(b)
+        if not first or not second or first.local is None or second.local is None:
+            return 0
+        gap = second.local - first.local
+        if first.offset is not None and second.offset is not None:
+            gap -= second.offset - first.offset
+        return round(abs(gap.total_seconds()) / 3600)
 
     # ── pictures ──────────────────────────────────────────────────────────
     def _request_thumbnail(self, path: str) -> None:
@@ -1717,7 +1719,10 @@ class AssignCaptureTimesDialog(QDialog):
             return
         clock = _parse_clock(text)
         result = self._results.get(frame.key)
-        day = result.local.date() if result and result.local else self.plan.values_at(self._position()).day
+        typed = self.plan.typed.get(frame.key)
+        # The field also reports an unchanged time when it loses focus: the typed day stays then.
+        shown = typed or (result.local if result else None)
+        day = shown.date() if shown else self.plan.values_at(self._position()).day
         if clock is None or day is None:
             self._flag(self.time_edit, False)
             return

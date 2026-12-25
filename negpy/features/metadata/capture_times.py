@@ -151,8 +151,9 @@ class _Item:
 
     key: str
     reference: Optional[Reference] = None
-    instant: Optional[datetime] = None  # naive UTC, or naive local when no zone is known
+    instant: Optional[datetime] = None  # naive UTC, or naive local when no zone and no photo offset is known
     zone: str = ""
+    offset: Optional[timedelta] = None  # without a zone: the offset of the nearest photo on the strip
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     place_source: str = ""
@@ -171,9 +172,9 @@ def assign_times(segment: Segment, scan_times: Optional[Mapping[str, datetime]] 
     _zone_photos(items)
     for it in items:
         if it.reference is not None:
-            it.instant = _reference_instant(it.reference, it.zone or segment.zone)
+            it.instant = _reference_instant(it.reference, it.zone or segment.zone, it.offset)
         elif it.key in segment.typed:
-            it.instant, shifted = _wall_value(segment.typed[it.key], it.zone)
+            it.instant, shifted = _wall_value(segment.typed[it.key], it.zone, it.offset)
             if shifted:
                 issues.append(Issue(DST_CHANGE, (it.key,)))
     known = [(p, it) for p, it in enumerate(items) if it.instant is not None]
@@ -225,7 +226,7 @@ def assign_times(segment: Segment, scan_times: Optional[Mapping[str, datetime]] 
         last = value
         if it.place_source == PLACE_PHOTO and it.key not in segment.typed:
             _nearest_in_time(it, value, items, segment)
-        local, offset = _to_local(value, it.zone, _fallback_offset(value, items) if not it.zone else None)
+        local, offset = _to_local(value, it.zone, it.offset)
         source, basis = sources[it.key]
         refs = tuple(b for b in basis if b in reference_names)
         results.append(FrameTime(it.key, local, offset, it.zone, it.latitude, it.longitude, source, basis, refs, it.place_source))
@@ -304,11 +305,15 @@ def _place_items(items: list[_Item], segment: Segment) -> None:
 
 
 def _zone_photos(items: list[_Item]) -> None:
-    """A photo with neither offset nor place takes the zone of the nearest frame on the strip."""
+    """A photo with neither offset nor place takes the zone of the nearest frame on the strip. What
+    then has no zone reads and shows its local time with the offset of the nearest photo that has one."""
     zoned = [(p, it.zone) for p, it in enumerate(items) if it.reference is None and it.zone]
+    with_offset = [(p, it.reference.offset) for p, it in enumerate(items) if it.reference is not None and it.reference.offset is not None]
     for p, it in enumerate(items):
         if it.reference is not None and not it.zone and zoned:
             it.zone = min(zoned, key=lambda pair: (abs(pair[0] - p), pair[0]))[1]
+        if with_offset:
+            it.offset = min(with_offset, key=lambda pair: (abs(pair[0] - p), pair[0]))[1]
 
 
 def _nearest_in_time(item: _Item, value: datetime, items: list[_Item], segment: Segment) -> None:
@@ -320,14 +325,6 @@ def _nearest_in_time(item: _Item, value: datetime, items: list[_Item], segment: 
     fs = segment.settings(item.key)
     item.latitude, item.longitude = nearest.latitude, nearest.longitude
     item.zone = fs.zone if fs.zone_fixed else (nearest.zone or fs.zone)
-
-
-def _fallback_offset(value: datetime, items: list[_Item]) -> Optional[timedelta]:
-    """Without a zone, the offset of the reference nearest in time, so the local time still reads right."""
-    with_offset = [it for it in items if it.reference is not None and it.reference.offset is not None and it.instant is not None]
-    if not with_offset:
-        return None
-    return min(with_offset, key=lambda it: (abs(it.instant - value), it.instant)).reference.offset
 
 
 def _spread(
@@ -360,11 +357,11 @@ def _spread(
     return values, sources
 
 
-def _reference_instant(reference: Reference, zone: str) -> datetime:
+def _reference_instant(reference: Reference, zone: str, fallback: Optional[timedelta] = None) -> datetime:
     """A reference's moment: from its own offset, else its local time in `zone`."""
     if reference.offset is not None:
         return _whole_seconds(reference.local - reference.offset)
-    value, _ = _wall_value(reference.local, zone)
+    value, _ = _wall_value(reference.local, zone, fallback)
     return value
 
 
@@ -375,11 +372,11 @@ def in_time_order(photos: Sequence[_Timed]) -> list[_Timed]:
     return sorted(photos, key=lambda p: p.local or datetime.max)
 
 
-def _wall_value(local: datetime, zone: str) -> tuple[datetime, bool]:
+def _wall_value(local: datetime, zone: str, fallback: Optional[timedelta] = None) -> tuple[datetime, bool]:
     """A wall-clock time as naive UTC, and whether it fell in a daylight saving change. Without a
-    zone the local time stands in for the instant."""
+    zone `fallback` is the offset; without both the local time stands in for the instant."""
     if not zone:
-        return _whole_seconds(local), False
+        return _whole_seconds(local - (fallback or timedelta())), False
     tz = ZoneInfo(zone)
     shifted = local.replace(tzinfo=tz, fold=0).utcoffset() != local.replace(tzinfo=tz, fold=1).utcoffset()
     return _whole_seconds(resolve_local(local, zone).astimezone(timezone.utc).replace(tzinfo=None)), shifted

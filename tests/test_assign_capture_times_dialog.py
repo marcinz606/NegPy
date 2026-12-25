@@ -232,6 +232,24 @@ def test_a_typed_time_pins_the_frame(dialog) -> None:
     assert dialog.plan.typed == {}
 
 
+def test_leaving_the_time_field_again_keeps_the_typed_day(qapp) -> None:
+    dlg = _open(qapp)
+    try:
+        photo = ReferencePhoto(path="/r/a.jpg", local=datetime(2026, 10, 25, 21, 0), offset=timedelta(hours=2))
+        dlg.plan.add_references([photo])
+        dlg.plan.place(photo.path, 0)
+        dlg._sel_frame = 3
+        dlg._refresh()
+        dlg.time_edit.setText("23:00")
+        for _ in range(3):
+            dlg.time_edit.editingFinished.emit()
+            assert dlg._results["h3"].local == datetime(2026, 10, 25, 23, 0)
+        dlg.preview_choice.setCurrentIndex(dlg.preview_choice.findData("with"))
+        assert [dlg.table.item(r, 0).data(Qt.ItemDataRole.UserRole)[1] for r in range(3)] == ["h0", "/r/a.jpg", "h1"]
+    finally:
+        dlg.done(0)
+
+
 def test_reverse_shows_the_strip_in_film_order(dialog) -> None:
     _ready(dialog, _photo("/r/a.heic", 11, 0))
     dialog.plan.place("/r/a.heic", 0)
