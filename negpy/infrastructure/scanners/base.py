@@ -94,6 +94,10 @@ class ScannerCapabilities:
     exposure_lock: bool = False
     #: The metered exposure can be scaled per channel before the pass (`ScanParams.analog_gain_ev`).
     analog_gain: bool = False
+    #: Metering can keep the unit's white balance or set each channel apart (`ScanParams.lock_white_balance`).
+    white_balance_lock: bool = False
+    #: The unit can measure its shading correction again with nothing loaded (`calibrate`).
+    calibrate: bool = False
 
     def multi_exposure_at(self, dpi: int) -> bool:
         return self.multi_exposure and (not self.multi_exposure_dpi or int(dpi) in self.multi_exposure_dpi)

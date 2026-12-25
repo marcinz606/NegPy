@@ -596,11 +596,12 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 
 *   **Scanner**: **Filmscanner** für einen eigenen Filmscanner (die Karten Gerät, Film & Qualität und Bildausschnitt), oder **Kamera** für eine Kamera auf einem Reprostativ (die Karten Kamera und Vorgabe).
 
-<!-- panel:scan_device src:2f27ee47 -->
+<!-- panel:scan_device src:5159355f -->
 ### Gerät
 
 *   **Backend**: **SANE** (Linux und macOS), **Nikon Coolscan (nkscan)** oder **pyOpticfilm (Plustek)**. Die Regler richten sich nach den Angaben des Scanners.
 *   **Gerät**: der Scanner. Mit den Pfeilen aktualisierst du die Liste. Das Auswurfmenü hat **Jetzt auswerfen** und bei einem Streifeneinzug **Auswerfen, wenn fertig**. Das gibt den Streifen nach einem Stapel zurück.
+*   **Kalibrieren** (Coolscan): misst das Licht des Scanners neu, wie Nikon Scan. Nutze es, wenn Scans nach langer Betriebszeit Streifen zeigen. Entnimm zuerst den Film. Es dauert etwa zwei Minuten.
 *   **Debug-Protokoll** (Coolscan): schreibt `nkscan.log` in den NegPy-Ordner. Für einen Fehlerbericht wähle **Trace**, wiederhole das Problem und hänge die Datei an.
 *   **Scan-Taste** (Plustek 8100 V2): startet einen Scan mit der Taste am Scanner. Eine gehaltene Taste wiederholt den Scan nicht.
 
@@ -608,11 +609,11 @@ NegPy hält macOS und Windows während des Scans wach. Schalte unter Linux vor e
 
 **Plustek**: Der OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 und 7600i v2 funktionieren. Probiere bei anderen Modellen SANE. Richte unter Windows zuerst den USB-Treiber ein ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: braucht kein SANE. Unter Linux braucht USB eine udev-Regel für den Hersteller `04b0`.
 
-<!-- panel:scan_quality src:97c47475 -->
+<!-- panel:scan_quality src:d35d2039 -->
 ### Film & Qualität
 
-*   **Film**: Farbnegativ, S/W-Negativ, Dia oder Kodachrome. Er bestimmt die Bilderkennung, die Messung und ob Infrarot angeboten wird.
-*   **Filmformat**: die Bildlänge (135, 66, 645 und andere). **Auto** funktioniert, wenn der Halter sie festlegt.
+*   **Film**: Farbnegativ, S/W-Negativ, Dia oder Kodachrome. Er bestimmt die Bilderkennung, die Messung, ob Infrarot angeboten wird und den Filmmodus jedes neuen Bildes.
+*   **Filmformat**: die Bildlänge (35mm, 6×6, 6×4.5 und andere). Es setzt auch das Zuschnittverhältnis jedes neuen Bildes. **Auto** funktioniert, wenn der Halter sie festlegt.
 *   **Auflösung** und **Bittiefe**: dpi und Bits pro Kanal des Scans.
 *   **Scanmodus** (Plustek): **Mehrfachdurchgang** mittelt mehrere Scans für weniger Rauschen. **Adaptive Mehrfachbelichtung** verbindet eine kurze und eine lange Belichtung für mehr Umfang, die lange wird für jedes Bild bestimmt. **Feste Mehrfachbelichtung** nutzt wie SilverFast bei jedem Bild die eine lange Belichtung des Scanners (8200i SE, 8100 V2 und 8300i SE). Der 7600i v2 und der 8200i bieten Adaptive Mehrfachbelichtung, aber keinen Mehrfachdurchgang.
 *   **Samples** (Coolscan, Dimage Scan Dual IV): liest jede Zeile mehrfach, für weniger Rauschen in den Schatten. Langsamer.
@@ -622,6 +623,7 @@ NegPy hält macOS und Windows während des Scans wach. Schalte unter Linux vor e
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): bewegt den Diffusor des Scanners in den Lichtweg, für weicheres Korn und gleichmäßigeres Licht. Langsamer. Vorschauen scannen ohne ihn.
 *   **Autofokus**, **Auto-Belichtung** und **Belichtung**: Fokus und Belichtung am Scanner, vor dem Scan.
 *   **Analoge Verstärkung** (Coolscan): mehr oder weniger Scanner-Belichtung als die gemessene, in Blenden. Der Pfeil öffnet **Rot**, **Grün** und **Blau**, einen Regler pro Kanal.
+*   **Weißabgleich sperren** (Coolscan): behält bei der Messung die eigene Farbbalance des Scanners. Aus misst jeden Kanal einzeln, für den größten Umfang. Es ist bei Dias an und bei Negativen aus.
 
 <!-- panel:scan_framing src:945dad86 -->
 ### Bildausschnitt

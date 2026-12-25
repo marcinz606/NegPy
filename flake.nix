@@ -174,7 +174,7 @@
         }: let
           extras = {
             negpy =
-              ["plustek" "pieusb"]
+              ["plustek" "pieusb" "dimage5400"]
               ++ lib.optionals withSane ["sane"]
               ++ lib.optionals withCamera ["camera"]
               ++ lib.optionals (pkgs.stdenv.hostPlatform.system == "x86_64-linux") ["nkscan"];
@@ -250,16 +250,18 @@
       system: let
         pkgs = nixpkgs.legacyPackages.${system};
         pythonSet = pythonSets.${system}.overrideScope editableOverlay;
-        # Matches CI's test job (uv sync --group dev --group plustek --group pieusb):
-        # plustek/pieusb are pure Python + bundled libusb, so they build standalone;
-        # sane and camera need a system SANE/libgphoto2 install and their tests
-        # importorskip away without them, so they're left out here too.
+        # CI's test job groups (dev, plustek, pieusb, dimage5400), plus nkscan where it has
+        # a wheel. sane and camera need a system SANE/libgphoto2 install and their tests
+        # importorskip away without them, so they stay out.
         virtualenv = pythonSet.mkVirtualEnv "negpy-dev-env" {
-          negpy = [
-            "dev"
-            "plustek"
-            "pieusb"
-          ];
+          negpy =
+            [
+              "dev"
+              "plustek"
+              "pieusb"
+              "dimage5400"
+            ]
+            ++ lib.optionals (pkgs.stdenv.hostPlatform.system == "x86_64-linux") ["nkscan"];
         };
       in {
         default = pkgs.mkShell {

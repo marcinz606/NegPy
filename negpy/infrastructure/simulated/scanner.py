@@ -77,6 +77,8 @@ DEVICES = (
             max_samples=16,
             superfine=True,
             exposure_lock=True,
+            white_balance_lock=True,
+            calibrate=True,
         ),
     ),
 )
@@ -127,6 +129,10 @@ class SimulatedBackend:
 
     def eject(self, device_id: str) -> bool:
         return _BY_ID[device_id].capabilities.can_eject
+
+    def calibrate(self, device_id: str) -> None:
+        if not _BY_ID[device_id].capabilities.calibrate:
+            raise RuntimeError("This scanner has no calibration")
 
     def detect_frames(self, device_id: str, *, film_format: str | None = None, film_type: str = "negative") -> int:
         return _ROLL_FRAMES

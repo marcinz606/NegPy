@@ -63,6 +63,13 @@ class ScannerService:
         """
         return self._get_backend().eject(device_id)
 
+    def calibrate(self, device_id: str) -> None:
+        """Measure the device's shading correction again. Raises where the backend cannot."""
+        calibrate = getattr(self._get_backend(), "calibrate", None)
+        if calibrate is None:
+            raise RuntimeError(tr("This scanner has no calibration"))
+        calibrate(device_id)
+
     def button_pressed(self, device_id: str) -> bool | None:
         """Whether a scanner button is held now. None where the transport has no buttons to poll."""
         poll = getattr(self._get_backend(), "poll_button", None)

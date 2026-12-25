@@ -120,7 +120,7 @@ from negpy.domain.models import (
     preset_from_export_config,
     resolve_preset_export,
 )
-from negpy.services.assets.capture_facts import record_capture_facts
+from negpy.services.assets.capture_facts import record_capture_facts, scan_process_mode
 from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mode
 from negpy.services.assets import scan_setup as scan_setups
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
@@ -722,12 +722,15 @@ class AppController(QObject):
     scan_started = pyqtSignal()
     scan_cancelled = pyqtSignal()
     scan_ejected = pyqtSignal(bool)
+    scan_calibrated = pyqtSignal()
+    scan_calibrate_error = pyqtSignal(str)
     scan_eject_error = pyqtSignal(str)
     scan_strip_returned = pyqtSignal(bool)  # whether the strip is back in the holder
     scan_frame_done = pyqtSignal(int, str)  # batch: frame number, rgb path
     scan_batch_finished = pyqtSignal(list)  # batch: all completed rgb paths
     scan_batch_requested = pyqtSignal(BatchRequest)
     scan_eject_requested = pyqtSignal(str)
+    scan_calibrate_requested = pyqtSignal(str)
     scan_media_poll_requested = pyqtSignal(str)
     scan_media_polled = pyqtSignal(str, object)  # device id; True, False, or None where the backend cannot tell
     scan_button_poll_requested = pyqtSignal(str)
@@ -820,6 +823,7 @@ class AppController(QObject):
         self._pending_scanned_file: Optional[str] = None
         self._scan_as_roll = False
         self._scan_roll_name = ""
+        self._scan_film: tuple[str, Optional[str]] = ("", None)
         self._batch_frame_selected = False
         self._gpu_fallback_notified = False
         self._cleaned_up = False
@@ -1333,6 +1337,7 @@ class AppController(QObject):
         self.scan_requested.connect(self.scan_worker.run_scan)
         self.scan_batch_requested.connect(self.scan_worker.run_batch)
         self.scan_eject_requested.connect(self.scan_worker.eject)
+        self.scan_calibrate_requested.connect(self.scan_worker.calibrate)
         self.scan_media_poll_requested.connect(self.scan_worker.poll_media)
         self.scan_worker.media_polled.connect(self.scan_media_polled.emit)
         self.scan_button_poll_requested.connect(self.scan_worker.poll_button)
@@ -1342,6 +1347,8 @@ class AppController(QObject):
         self.scan_worker.batch_finished.connect(self._on_scan_batch_finished)
         self.scan_worker.ejected.connect(self.scan_ejected.emit)
         self.scan_worker.eject_error.connect(self.scan_eject_error.emit)
+        self.scan_worker.calibrated.connect(self.scan_calibrated.emit)
+        self.scan_worker.calibrate_error.connect(self.scan_calibrate_error.emit)
         self.scan_worker.strip_returned.connect(self.scan_strip_returned.emit)
         self.scan_roll_preview_requested.connect(self.scan_worker.run_roll_preview)
         self.scan_worker.roll_preview_ready.connect(self.scan_roll_preview_ready.emit)
@@ -7585,6 +7592,7 @@ class AppController(QObject):
         self.scan_worker.prepare_scan()
         self._scan_as_roll = req.as_roll
         self._scan_roll_name = req.roll_name
+        self._scan_film = (req.film_type, req.params.film_format)
         self.scan_started.emit()
         self.scan_requested.emit(req)
 
@@ -7593,6 +7601,7 @@ class AppController(QObject):
         self.scan_worker.prepare_scan()
         self._scan_as_roll = req.as_roll
         self._scan_roll_name = req.roll_name
+        self._scan_film = (req.film_type, req.params.film_format)
         self._batch_frame_selected = False
         self.scan_started.emit()
         self.scan_batch_requested.emit(req)
@@ -7616,6 +7625,10 @@ class AppController(QObject):
     def eject_scanner(self, device_id: str) -> None:
         """Trigger the scanner's eject action on the worker thread."""
         self.scan_eject_requested.emit(device_id)
+
+    def calibrate_scanner(self, device_id: str) -> None:
+        """Measure the scanner's shading correction again on the worker thread."""
+        self.scan_calibrate_requested.emit(device_id)
 
     def poll_scanner_media(self, device_id: str) -> None:
         """Ask on the worker thread whether film is loaded (result via scan_media_polled)."""
@@ -7653,9 +7666,16 @@ class AppController(QObject):
 
     def _record_scan_facts(self, path: str, frame: Optional[int]) -> None:
         """Record what a scanned file's name does not carry. A Scan as Roll frame takes the Library
-        roll's name at export, so it records no roll name, and a rename still reaches it."""
+        roll's name at export, so it records no roll name, and a rename still reaches it. Its roll
+        takes the scan's film type, so the roll's Film card does not hold the frames to another."""
         roll = "" if self._scan_as_roll else self._scan_roll_name
-        record_capture_facts(self.session.repo, path, roll, frame)
+        film_type, film_format = self._scan_film
+        record_capture_facts(self.session.repo, path, roll, frame, film_type, film_format)
+        mode = scan_process_mode(film_type)
+        if self._scan_as_roll and mode is not None:
+            roll_id = rolls.recognize_folder(self.session.repo, os.path.dirname(path))
+            config = with_scanner_positive_default(with_process_mode(DEFAULT_WORKSPACE_CONFIG, mode), path)
+            self._set_roll_cards(roll_id, config, process_mode=mode, positive_source=config.process.positive_source)
 
     def _on_scan_batch_finished(self, paths: list) -> None:
         self.scan_batch_finished.emit(paths)

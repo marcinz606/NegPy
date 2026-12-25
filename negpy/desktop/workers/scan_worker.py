@@ -25,6 +25,8 @@ class ScanRequest:
     output_format: str  # one of settings.OUTPUT_FORMATS
     as_roll: bool = False
     roll_name: str = ""  # the frame's capture roll, for {{ roll }} in export file names
+    # The film type the user picked, for the frames this scan writes; "" where the device takes none.
+    film_type: str = ""
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,7 @@ class BatchRequest:
     eject_when_done: bool = True
     as_roll: bool = False
     roll_name: str = ""
+    film_type: str = ""  # as ScanRequest.film_type
 
 
 @dataclass(frozen=True)
@@ -101,6 +104,8 @@ class ScanWorker(QObject):
     error = pyqtSignal(str)
     ejected = pyqtSignal(bool)
     eject_error = pyqtSignal(str)
+    calibrated = pyqtSignal()
+    calibrate_error = pyqtSignal(str)
     media_polled = pyqtSignal(str, object)  # device id; True, False, or None where the backend cannot tell
     button_polled = pyqtSignal(str, bool)  # device id; whether a scanner button is held
     # Emitted after the operation's own error, so a listener that clears the frame state has the last word.
@@ -548,6 +553,20 @@ class ScanWorker(QObject):
             logger.debug("Button poll of %s failed: %s", device_id, error)
             pressed = False
         self.button_polled.emit(device_id, pressed)
+
+    @pyqtSlot(str)
+    def calibrate(self, device_id: str) -> None:
+        """Measure the scanner's shading correction again without blocking the UI thread."""
+        if self._scanning:
+            self.calibrate_error.emit(tr("Cannot calibrate while a scan is active"))
+            return
+        try:
+            self._ensure_service().calibrate(device_id)
+        except Exception as error:
+            logger.exception("Calibration failed")
+            self.calibrate_error.emit(str(error))
+            return
+        self.calibrated.emit()
 
     @pyqtSlot(str)
     def eject(self, device_id: str) -> None:
