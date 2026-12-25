@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -96,7 +96,7 @@ class CapturePlan:
         self.cuts: dict[int, int] = {}  # gap -> photos in it that belong to the segment on the left
         self.own: dict[str, dict[str, Any]] = {}  # frame key -> the values set on that frame
         self.placed: dict[str, int] = {}  # photo path -> gap
-        self.typed: dict[str, datetime] = {}  # frame key -> local time
+        self.typed: dict[str, datetime] = {}  # frame key -> local time, with a tzinfo when its offset was typed
         self.references: list[ReferencePhoto] = []
         self.own_places: dict[str, tuple[float, float]] = {}  # frame key -> a place the user set on the Capture card
         self.kept: dict[str, FrameTime] = {}  # frame key -> its result from the last Apply
@@ -267,7 +267,7 @@ class CapturePlan:
                 continue
             typed = self.typed[key]
             if key == edited:
-                self.typed[key] = datetime.combine(day, typed.time())
+                self.typed[key] = datetime.combine(day, typed.timetz())
             elif before is not None and timedelta(0) <= typed.date() - before <= timedelta(days=1):
                 self.typed[key] = typed + (day - before)
 
@@ -421,7 +421,8 @@ class CapturePlan:
             segment = Segment(
                 frames=tuple(keys),
                 references=tuple(references),
-                typed={k: r.local for k, r in kept.items() if r.local is not None} | {k: v for k, v in self.typed.items() if k in keys},
+                typed={k: _with_offset(r.local, r.offset if r.offset_typed else None) for k, r in kept.items() if r.local is not None}
+                | {k: v for k, v in self.typed.items() if k in keys},
                 places={k: self.own_places[k] for k in keys if k in self.own_places},
                 frame_settings={self.frames[p].key: self._frame_settings(p, kept) for p in range(first, last + 1)},
             )
@@ -524,10 +525,15 @@ class CapturePlan:
             # A date and time that several frames share dates the roll, not the frame.
             if m.capture_time_source == SOURCE_TYPED or (by_hand and shared[m.capture_date] == 1):
                 parsed = parse_capture_date(m.capture_date)
-                if parsed is not None and parsed.local() is not None:
-                    self.typed[frame.key] = parsed.local()
+                local = parsed.local() if parsed is not None else None
+                if parsed is not None and local is not None:
+                    self.typed[frame.key] = _with_offset(local, parsed.offset())
             if _is_own_place(m, entry):
                 self.own_places[frame.key] = (m.gps_latitude, m.gps_longitude)
+
+
+def _with_offset(local: datetime, offset: Optional[timedelta]) -> datetime:
+    return local.replace(tzinfo=timezone(offset)) if offset is not None else local
 
 
 def _own_entry(own: dict[str, Any]) -> dict:
@@ -573,9 +579,11 @@ def _kept_result(key: str, m: MetadataConfig, entry: dict) -> Optional[FrameTime
         return None
     parsed = parse_capture_date(m.capture_date)
     local = parsed.local() if parsed is not None else None
-    if local is None:
+    if parsed is None or local is None:
         return None
-    offset = resolve_local(local, m.capture_timezone).utcoffset() if is_zone(m.capture_timezone) else None
+    offset = parsed.offset()
+    if offset is None and is_zone(m.capture_timezone):
+        offset = resolve_local(local, m.capture_timezone).utcoffset()
     return FrameTime(
         frame=key,
         local=local,
@@ -587,6 +595,7 @@ def _kept_result(key: str, m: MetadataConfig, entry: dict) -> Optional[FrameTime
         references=tuple(r for r in m.capture_anchor_ref.split(REFERENCE_SEPARATOR) if r),
         place_source=PLACE_FRAME if _is_own_place(m, entry) else entry.get("place", ""),
         kept=True,
+        offset_typed=parsed.offset() is not None,
     )
 
 

@@ -698,6 +698,8 @@ class AssignCaptureTimesDialog(QDialog):
         return result.source
 
     def _zone_text(self, result: Optional[FrameTime]) -> str:
+        if result is not None and result.offset_typed and result.offset is not None:
+            return f"UTC{offset_text(result.offset)}"
         if result is None or not result.zone:
             return "—"
         if result.offset is None:
@@ -1726,7 +1728,7 @@ class AssignCaptureTimesDialog(QDialog):
         if clock is None or day is None:
             self._flag(self.time_edit, False)
             return
-        self.plan.set_typed(frame.key, datetime.combine(day, clock))
+        self.plan.set_typed(frame.key, datetime.combine(day, clock, typed.tzinfo if typed else None))
         self._refresh()
 
     def _on_time_cleared(self) -> None:

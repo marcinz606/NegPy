@@ -415,6 +415,27 @@ class TestPhotoOffsetWithoutAPlace:
         assert plan.suggested_gap("/r/1.jpg", plan.compute()[0]) == 0
 
 
+class TestTypedOffset:
+    """A capture date typed with a UTC offset on the Capture card keeps it."""
+
+    def test_it_is_written_back_and_comes_back(self) -> None:
+        plan = _dated("", "2026-10-25 11:00+02:00", "")
+        for _ in range(2):
+            results, issues = plan.compute()
+            assert not any(issue.is_error for issue in issues)
+            assert plan.changes(results)["h1"]["capture_date"] == "2026-10-25 11:00:00+02:00"
+            assert _clock(plan) == ["10:58:00", "11:00:00", "11:02:00"]
+            plan = CapturePlan(_stored(plan))
+        plan.set_own(1, day=date(2026, 10, 26))
+        assert plan.changes(plan.compute()[0])["h1"]["capture_date"] == "2026-10-26 11:00:00+02:00"
+
+    def test_it_wins_over_the_zone_of_the_place(self) -> None:
+        plan = _dated("2026-10-25 11:00+02:00", "", gps_latitude=40.7, gps_longitude=-74.0)
+        results, _ = plan.compute()
+        assert plan.changes(results)["h0"]["capture_date"] == "2026-10-25 11:00:00+02:00"
+        assert results["h1"].local == datetime(2026, 10, 25, 5, 2) and results["h1"].offset == timedelta(hours=-4)
+
+
 class TestTypedTimesAndDays:
     def test_typed_times_follow_a_changed_day(self) -> None:
         plan = _plan(3)
