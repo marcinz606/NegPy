@@ -956,6 +956,7 @@ class ImageProcessor:
                             memory_bounded=True,
                             render_size_ref=render_size_ref,
                             tiled_to_texture=tiled_to_texture,
+                            scope_lut=scope_lut,
                         )
                     else:
                         self.engine_gpu.evict_stale_textures(destroy=False)
