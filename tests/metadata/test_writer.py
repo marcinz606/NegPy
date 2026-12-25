@@ -246,6 +246,29 @@ class TestEmbedMetadata:
             assert exif.get(piexif.ImageIFD.Make) == "Plustek"
             assert exif.get(piexif.ImageIFD.Orientation) == 1
 
+    def test_drops_source_icc_from_exif_but_keeps_the_encoded_icc(self) -> None:
+        """The iCCP chunk carries the export's target profile; a source profile
+        copied into the eXIf chunk contradicts it."""
+        from PIL import Image
+
+        arr = np.random.randint(0, 255, (16, 16, 3), dtype=np.uint8)
+        png = io.BytesIO()
+        icc = b"fake-icc-profile-bytes"
+        Image.fromarray(arr).save(png, format="PNG", icc_profile=icc)
+        source_exif = {
+            "0th": {piexif.ImageIFD.InterColorProfile: b"stale-source-icc"},
+            "Exif": {},
+            "GPS": {},
+            "Interop": {},
+            "1st": {},
+        }
+
+        out = embed_metadata(png.getvalue(), MetadataConfig(), source_exif)
+
+        with Image.open(io.BytesIO(out)) as im:
+            assert im.info.get("icc_profile") == icc
+            assert piexif.ImageIFD.InterColorProfile not in im.getexif()
+
     def test_normalizes_orientation_tag_tiff(self) -> None:
         source_exif = {
             "0th": {piexif.ImageIFD.Orientation: 8, piexif.ImageIFD.Make: b"Plustek"},
@@ -532,6 +555,28 @@ class TestJxlMetadata:
         exif_at, codestream_at = types.index(b"Exif"), types.index(b"jxlc")
         assert exif_at < codestream_at, "metadata must precede the codestream"
 
+    def test_source_icc_profile_stays_out_of_the_exif_box(self) -> None:
+        """A scanner source carries its ICC profile in 0th tag 34675. The JXL
+        codestream tags the exported pixels itself, so the copied profile must
+        not reach the Exif box."""
+        source_exif = {
+            "0th": {
+                piexif.ImageIFD.Make: b"Nikon",
+                piexif.ImageIFD.InterColorProfile: b"fake-icc-bytes",
+            },
+            "Exif": {},
+            "GPS": {},
+            "Interop": {},
+            "1st": {},
+        }
+
+        out = embed_metadata(_jxl_bytes(), MetadataConfig(), source_exif)
+
+        payload = next(out[start:end] for btype, start, end in jxl_boxes(out) if btype == b"Exif")
+        zeroth = piexif.load(payload[4:])["0th"]
+        assert piexif.ImageIFD.InterColorProfile not in zeroth
+        assert zeroth[piexif.ImageIFD.Make] == b"Nikon"
+
     def test_exif_box_payload_is_offset_plus_tiff_header(self) -> None:
         """The JPEG XL Exif box holds a 4-byte offset to the TIFF header, not the
         JPEG 'Exif\\x00\\x00' APP1 prefix."""
@@ -567,6 +612,26 @@ class TestJxlMetadata:
         zeroth = piexif.load(payload[4:])["0th"]
         assert zeroth[piexif.ImageIFD.Make] == b"Nikon"
         assert zeroth[piexif.ImageIFD.Software] == b"MV-1 Recorder"
+
+    def test_preserve_keeps_source_icc_out_of_the_exif_box(self) -> None:
+        """The preserve path sanitizes too. JXL has no EXIF size limit, so the
+        drop comes from the sanitizer, not from a size fallback."""
+        source_exif = {
+            "0th": {
+                piexif.ImageIFD.Make: b"Nikon",
+                piexif.ImageIFD.InterColorProfile: b"fake-icc-bytes",
+            },
+            "Exif": {},
+            "GPS": {},
+            "Interop": {},
+            "1st": {},
+        }
+        out = preserve_source_metadata(_jxl_bytes(), "/unused/source.dng", source_exif)
+
+        payload = next(out[start:end] for btype, start, end in jxl_boxes(out) if btype == b"Exif")
+        zeroth = piexif.load(payload[4:])["0th"]
+        assert piexif.ImageIFD.InterColorProfile not in zeroth
+        assert zeroth[piexif.ImageIFD.Make] == b"Nikon"
 
     def test_bare_codestream_is_wrapped_in_a_container(self) -> None:
         """imagecodecs can emit a container-less codestream, which has nowhere to
