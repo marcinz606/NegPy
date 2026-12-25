@@ -6276,6 +6276,10 @@ class TestRetouchPersistence(unittest.TestCase):
             mock_map.map_click_to_raw.return_value = (0.5, 0.5)
             self.controller.handle_heal_stroke_completed([(0.4, 0.4), (0.6, 0.6)])
         self.assertTrue(self.mock_session_manager.update_config.call_args.kwargs.get("persist"))
+        from negpy.features.retouch.logic import is_search_stroke
+
+        saved = self.mock_session_manager.update_config.call_args.args[0]
+        self.assertFalse(is_search_stroke(saved.retouch.manual_heal_strokes[0]))
 
     def test_undo_last_retouch_persists(self):
         retouch = replace(self.controller.state.config.retouch, manual_heal_strokes=[self._stroke()])

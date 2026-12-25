@@ -250,7 +250,7 @@ from negpy.services.assets.thumbnail_fingerprint import (
 )
 from negpy.services.assets import semantic_model
 from negpy.features.retouch.logic import downsample_ir, trace_scratch
-from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
+from negpy.features.retouch.models import HEAL_REBUILD, HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
 from negpy.features.pickbetter.logic import (
     apply_pick,
     current_pair,
@@ -5825,10 +5825,8 @@ class AppController(QObject):
         conf = self.state.config.retouch
         size = float(conf.manual_dust_size)
         # Brush size is a diameter at HEAL_SIZE_REF scale, like the pipeline radius and the
-        # overlay cursor. The trailing zeroes are the retired clone-source offset: repairs
-        # are content-aware now, but the stroke keeps its four-element shape so stored edits
-        # load unchanged.
-        stroke = ([[rx, ry] for rx, ry in raw_pts], size, 0.0, 0.0)
+        # overlay cursor. The zeroes hold the place of the clone-source offset in stored edits.
+        stroke = ([[rx, ry] for rx, ry in raw_pts], size, 0.0, 0.0, HEAL_REBUILD)
         self.session.update_config(
             replace(
                 self.state.config,
