@@ -7753,6 +7753,7 @@ class AppController(QObject):
             composite.update(green_path=triplets[0][0], blue_path=triplets[0][1], align=composite["stitch_align"])
         wanted = set(part_paths)
         indices = [i for i, f in enumerate(self.state.uploaded_files) if f["path"] in wanted]
+        self.session.inherit_scan_setup(composite, files[0])
         self.session.apply_composite(indices, composite)
         self.set_status(tr("Stitched {value}", value=count_of(len(files), "frame")), 4000)
         # The composite bypasses asset discovery, so nothing else queues its thumbnail.
@@ -8171,6 +8172,7 @@ class AppController(QObject):
         }
         wanted = set(frame_paths)
         indices = [i for i, f in enumerate(self.state.uploaded_files) if f["path"] in wanted]
+        self.session.inherit_scan_setup(composite, ordered[0])
         self.session.apply_composite(indices, composite)
         stops = math.log2(max(ratios) / min(ratios)) if min(ratios) > 0 else 0.0
         self.set_status(tr("Merged {value} exposures spanning {stops:.1f} stops", value=len(files), stops=stops), 4000)

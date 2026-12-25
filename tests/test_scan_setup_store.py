@@ -134,6 +134,32 @@ class TestSession(_WithRepo):
         self.assertEqual(self.session.scan_setup_for(self.raw).light, "narrowband")
         self.assertEqual(self.repo.load_file_settings("h1"), edit)
 
+    def test_a_merge_and_a_stitch_take_the_setup_of_their_first_frame(self):
+        from unittest.mock import MagicMock
+
+        from negpy.desktop.controller import AppController
+
+        other = {**self.raw, "name": "c.nef", "path": f"{self.tmp.name}/c.nef", "hash": "h3"}
+        self._light("white")
+        linear = scan_setups.ScanSetup("camera", "white", True, PICKED)
+        controller = MagicMock(session=self.session, state=self.session.state)
+        controller._composite_process_mode.return_value = str(ProcessMode.C41)
+        identity = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+        merge = {"files": [self.raw, other], "reference": 0, "ratios": [1.0, 0.5]}
+        stitch = {"files": [other, self.raw], "transforms": (identity,) * 2, "canvas": (9, 9), "sizes": ((9, 9),) * 2}
+        for finish, payload in ((AppController._on_hdr_solved, merge), (AppController._on_stitch_registered, stitch)):
+            self.session.state.uploaded_files = [dict(self.raw), dict(other)]
+            self.session.set_scan_setup([self.raw, other], linear)
+            finish(controller, payload)
+            composite = self.session.state.uploaded_files[0]
+            self.assertEqual(len(self.session.state.uploaded_files), 1)
+            self.assertEqual(self.session.scan_setup_for(composite), linear)
+            self.assertTrue(self.session.config_for_asset(composite).process.linear_raw)
+
+            self.session.set_scan_setup([composite], scan_setups.rig("camera", "white", PICKED))
+            self.session.inherit_scan_setup(composite, self.raw)
+            self.assertFalse(self.session.scan_setup_for(composite).linear_raw)
+
     def test_a_reset_keeps_a_picked_white_balance(self):
         self.session.store_scan_setups([self.raw])
         self.session.set_scan_setup([self.raw], scan_setups.ScanSetup("camera", "white", True, PICKED))
