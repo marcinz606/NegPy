@@ -237,8 +237,15 @@ def _demote_scan_datetime(merged: dict) -> None:
     """The source timestamp records when the frame was digitized, not when it was shot."""
     exif = merged.setdefault("Exif", {})
     source = exif.get(piexif.ExifIFD.DateTimeOriginal)
+    # The offset and the fraction of a second belong to the scan too: they leave with its time.
+    offset = exif.pop(piexif.ExifIFD.OffsetTimeOriginal, None)
+    subsec = exif.pop(piexif.ExifIFD.SubSecTimeOriginal, None)
     if source and piexif.ExifIFD.DateTimeDigitized not in exif:
         exif[piexif.ExifIFD.DateTimeDigitized] = source
+        if offset:
+            exif[piexif.ExifIFD.OffsetTimeDigitized] = offset
+        if subsec:
+            exif[piexif.ExifIFD.SubSecTimeDigitized] = subsec
 
 
 # A RAW's 0th IFD describes its embedded preview image, including StripOffsets/
