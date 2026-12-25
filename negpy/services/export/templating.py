@@ -184,15 +184,14 @@ def render_export_filename(
 
         # Clean up the structural separators (spaces, dashes, underscores in the template
         # skeleton). original_name is still a placeholder here, so it is untouched.
-        rendered = re.sub(r"[ _-]+", "_", rendered).strip("_")
+        rendered = re.sub(r"[ _-]+", "_", rendered)
+        # An empty folder part goes: a leading separator would make the path absolute, outside
+        # the export folder. An empty name part takes original_name.
+        parts = [part.strip("_") for part in re.split(f"[/{re.escape(os.sep)}]", rendered)]
+        rendered = "/".join([part for part in parts[:-1] if part] + [parts[-1] or original_name])
 
         # Restore original_name verbatim, with dashes, spaces and underscores intact.
-        rendered = rendered.replace(_PLACEHOLDER, original_name)
-
-        if not rendered:
-            return original_name
-
-        return rendered
+        return rendered.replace(_PLACEHOLDER, original_name)
     except Exception as exc:
         logger.warning(
             "Export filename pattern failed (%r); falling back to original_name: %s",
