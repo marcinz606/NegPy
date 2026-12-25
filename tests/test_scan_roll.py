@@ -152,6 +152,37 @@ def test_a_scan_as_roll_gives_the_roll_its_film_mode(monkeypatch):
     assert scan_film(c.session.repo, "/out/Roll007/b.tif") == (ProcessMode.E6, "66")
 
 
+def test_a_scan_into_an_existing_roll_keeps_its_film_card():
+    from negpy.features.process.models import ProcessMode
+
+    c = _controller(as_roll=True)
+    c._roll_baseline = MethodType(AppController._roll_baseline, c)
+    c._scan_film = ("negative", None)
+    AppController._record_scan_facts(c, "/out/Roll007/a.tif", 1)
+    roll_id = folder_roll_id_for_path(c.session.repo, "/out/Roll007")
+    assert roll_id is not None
+    assert roll_defaults(c.session.repo, roll_id)["process_mode"] == ProcessMode.C41
+
+    rolls.set_roll_defaults(c.session.repo, roll_id, process_mode=ProcessMode.BW)
+    AppController._record_scan_facts(c, "/out/Roll007/b.tif", 2)
+
+    assert roll_defaults(c.session.repo, roll_id)["process_mode"] == ProcessMode.BW
+
+
+def test_a_scan_into_an_existing_roll_without_a_film_card_adds_none():
+    from negpy.features.process.models import ProcessMode
+
+    c = _controller(as_roll=True)
+    c._roll_baseline = MethodType(AppController._roll_baseline, c)
+    c._scan_film = ("positive", None)
+    roll_id = recognize_folder(c.session.repo, "/out/Roll007")
+
+    AppController._record_scan_facts(c, "/out/Roll007/b.tif", 2)
+
+    assert roll_defaults(c.session.repo, roll_id) == {}
+    assert scan_film(c.session.repo, "/out/Roll007/b.tif") == (ProcessMode.E6, None)
+
+
 def test_a_scan_outside_a_roll_leaves_the_roll_film_alone(monkeypatch):
     c = _controller(as_roll=False)
     c._scan_film = ("positive", None)
