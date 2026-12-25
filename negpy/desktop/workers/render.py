@@ -36,7 +36,7 @@ from negpy.features.process.capture_color import wb_only_cam_xyz
 from negpy.features.process.sensor import apply_sensor_correction, effective_sensor_matrix
 from negpy.features.process.logic import effective_highlight_reconstruction, effective_linear_raw, highlight_reconstruction_bakes_wb
 from negpy.features.process.path import positive_decode
-from negpy.features.process.models import DemosaicMode
+from negpy.features.process.models import DemosaicMode, ProcessMode
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import unsupported_raw_reason
 from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source
@@ -1783,7 +1783,7 @@ class PreviewLoadWorker(QObject):
                     return
             source_cs = metadata.get("color_space") or WORKING_COLOR_SPACE
             ir_preview = metadata.get("ir_preview")
-            detected_mode, source_color = self._detect(task, raw)
+            detected_mode, source_color = self._detect(task, raw, metadata.get("film"))
             logger.info(
                 "load-timing preview_worker_total %.0fms (load->buffer) %s",
                 (time.perf_counter() - t0) * 1000,
@@ -1824,26 +1824,26 @@ class PreviewLoadWorker(QObject):
             self.error.emit(message)
             self.load_failed.emit(task.file_path, message)
 
-    def _detect(self, task: PreviewLoadTask, raw) -> tuple[str, Optional[bool]]:
-        """(detected mode or "", source is color film or None), each only when the task asks for it."""
+    def _detect(self, task: PreviewLoadTask, raw, film: Optional[tuple[ProcessMode, bool]] = None) -> tuple[str, Optional[bool]]:
+        """(detected mode or "", source is color film or None), each only when the task asks for it. `film` is both, as
+        the load measured them before its white balance."""
         if not (task.detect_mode or task.detect_source):
             return "", None
         from negpy.features.process.logic import detect_process_and_source
 
         t0 = time.perf_counter()
         try:
-            if not task.use_camera_wb:
-                scan = raw
-            else:
+            re_decode = task.use_camera_wb and film is None
+            if film is None:
                 # Camera WB hides the C41 mask, so re-decode without WB. Lean: detect downsamples.
-                scan = self._preview_service.decode_for_detection(task.file_path)
-            mode, source_color = detect_process_and_source(scan)
+                film = detect_process_and_source(self._preview_service.decode_for_detection(task.file_path) if re_decode else raw)
+            mode, source_color = film
             logger.info(
                 "load-timing detect %.0fms mode=%s source_color=%s (re_decode=%s) %s",
                 (time.perf_counter() - t0) * 1000,
                 mode,
                 source_color,
-                task.use_camera_wb,
+                re_decode,
                 task.file_path,
             )
             return (str(mode) if task.detect_mode else ""), (source_color if task.detect_source else None)
