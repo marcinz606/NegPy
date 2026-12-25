@@ -68,15 +68,21 @@ def _bin_samples(arr: np.ndarray) -> np.ndarray:
     return ((out + n // 2) // n).astype(a.dtype)
 
 
+def _can_scan(model: Any) -> bool:
+    """A film loader (135i) needs its holder loaded, ejected and picked by frame, which NegPy does not
+    do, so it counts as locked even where pyopticfilm calls it scan-ready."""
+    return model_is_scan_ready(model) and not getattr(model, "film_loader", False)
+
+
 def _caps_for(model: Any) -> ScannerCapabilities:
     from pyopticfilm.scan.bringup import default_frame_crop_norm, is_gl128_opticfilm
 
     # Multi-Pass and fixed ME are GL128 session features. Other scan-ready leaves
     # (7600i v1, 7600i v2, 8200i) report scan_ready but raise on, or ignore, those paths. A locked
     # GL128 leaf (135i) offers none of them.
-    gl128 = is_gl128_opticfilm(model) and model_is_scan_ready(model)
+    gl128 = is_gl128_opticfilm(model) and _can_scan(model)
     prescan_dpi = _prescan_dpi(model)
-    multi_exposure = bool(getattr(model, "scan_ready", False) and getattr(model, "exposure_long", None))
+    multi_exposure = bool(_can_scan(model) and getattr(model, "exposure_long", None))
     return ScannerCapabilities(
         ir_channel=model.supports_infrared,
         supported_dpi=tuple(sorted(model.resolutions_dpi)),
@@ -111,7 +117,7 @@ def _prescan_dpi(model: Any) -> int:
     GL845 session programs the sensor window from ``area``, so a crop on the preview is the scanned area."""
     from pyopticfilm.scan.bringup import PRESCAN_DPI, is_gl128_opticfilm
 
-    if not model_is_scan_ready(model):
+    if not _can_scan(model):
         return 0
     if is_gl128_opticfilm(model):
         return PRESCAN_DPI
@@ -165,7 +171,7 @@ def _supports_fixed_me(model: Any) -> bool:
 def _bring_up(scanner: Scanner) -> None:
     """Initialize the ASIC and home the carriage. A locked model raises before any USB write:
     a film loader (135i) must never be homed by the host."""
-    if not model_is_scan_ready(scanner.model):
+    if not _can_scan(scanner.model):
         msg = tr(
             "{model} ({asic}) cannot scan with pyOpticfilm in this release: only scan-ready pyopticfilm models are "
             "supported. See the pyopticfilm release notes for the current list.",
