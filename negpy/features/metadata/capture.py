@@ -63,14 +63,19 @@ class CaptureDate:
             return None
         return datetime(*_parts(self))
 
-    def utc(self) -> Optional[datetime]:
-        """The absolute moment, when the time of day and the offset are both known."""
-        local = self.local()
-        if local is None or not self.tz_offset:
+    def offset(self) -> Optional[timedelta]:
+        """The typed UTC offset, when there is one."""
+        if not self.tz_offset:
             return None
         sign = -1 if self.tz_offset[0] == "-" else 1
-        delta = sign * timedelta(hours=int(self.tz_offset[1:3]), minutes=int(self.tz_offset[4:6]))
-        return (local - delta).replace(tzinfo=timezone.utc)
+        return sign * timedelta(hours=int(self.tz_offset[1:3]), minutes=int(self.tz_offset[4:6]))
+
+    def utc(self) -> Optional[datetime]:
+        """The absolute moment, when the time of day and the offset are both known."""
+        local, offset = self.local(), self.offset()
+        if local is None or offset is None:
+            return None
+        return (local - offset).replace(tzinfo=timezone.utc)
 
     def in_zone(self, zone: str) -> CaptureDate:
         """This date with the offset of the zone. A typed offset or a date without a time stays as it is."""

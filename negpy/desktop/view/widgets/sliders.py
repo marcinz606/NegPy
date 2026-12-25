@@ -313,16 +313,19 @@ class BaseSlider(QWidget):
         later drag landing on a value some *other* image last committed here would
         silently no-op in _on_committed. Internal gesture steps (adjust_by, dbl-click
         reset, label-scrub) pass False so their own trailing _on_committed() still sees
-        the pre-gesture baseline and fires correctly."""
+        the pre-gesture baseline and fires correctly. A sync to the value already shown
+        rebases nothing: it can land in a pause of a scrub or of a mirror's drag, where this
+        slider is not down."""
         if self.slider.isSliderDown() or self.spin.hasFocus():
             return
+        shown = self.spin.value()
         self.slider.blockSignals(True)
         self.spin.blockSignals(True)
         self.slider.setValue(self._to_int(value))
         self.spin.setValue(value)
         self.slider.blockSignals(False)
         self.spin.blockSignals(False)
-        if _rebase_commit:
+        if _rebase_commit and self.spin.value() != shown:
             self._last_committed_value = value
 
     def value(self) -> float:

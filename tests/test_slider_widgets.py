@@ -485,3 +485,29 @@ def test_first_drag_step_arms_zero_delay_and_skips_redundant_label_qss(qapp, mon
     assert qss_calls == []
     slider.timer.stop()
     slider.max_wait.stop()
+
+
+def test_a_sync_during_a_mirror_drag_does_not_swallow_its_commit(qapp):
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    committed = MagicMock()
+    slider.valueCommitted.connect(committed)
+
+    slider.mirror_value(1.5, commit=False)
+    slider.setValue(1.5)
+    slider.mirror_value(1.5, commit=True)
+
+    committed.assert_called_once_with(1.5)
+
+
+def test_a_sync_during_a_label_scrub_does_not_swallow_its_commit(qapp):
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0)
+    committed = MagicMock()
+    slider.valueCommitted.connect(committed)
+
+    slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseButtonPress, 0.0))
+    slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseMove, 40.0))
+    live = slider.value()
+    slider.setValue(live)
+    slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseButtonRelease, 40.0))
+
+    committed.assert_called_once_with(live)

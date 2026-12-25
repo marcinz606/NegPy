@@ -420,6 +420,15 @@ class TestCaptureDateAndPlace:
         # The scan is what was digitized, so its timestamp moves to that tag.
         assert exif[piexif.ExifIFD.DateTimeDigitized] == b"2026:07:03 18:51:59"
 
+    def test_the_scan_offset_does_not_stay_on_the_capture_date(self) -> None:
+        tags = piexif.ExifIFD
+        source = _source_exif(
+            {tags.DateTimeOriginal: b"2026:07:03 18:51:59", tags.OffsetTimeOriginal: b"+01:00", tags.SubSecTimeOriginal: b"55"}
+        )
+        exif = piexif.load(embed_metadata(_jpeg_bytes(), MetadataConfig(capture_date="1998-07-14 16:30"), source))["Exif"]
+        assert tags.OffsetTimeOriginal not in exif and tags.SubSecTimeOriginal not in exif
+        assert (exif[tags.OffsetTimeDigitized], exif[tags.SubSecTimeDigitized]) == (b"+01:00", b"55")
+
     def test_partial_date_is_padded_for_exif_and_kept_in_xmp(self) -> None:
         out = embed_metadata(_jpeg_bytes(), MetadataConfig(capture_date="1998"), _source_exif())
         assert piexif.load(out)["Exif"][piexif.ExifIFD.DateTimeOriginal] == b"1998:01:01 12:00:00"

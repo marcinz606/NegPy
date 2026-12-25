@@ -88,7 +88,8 @@ def _match_strength(folder_tokens: set, folder_squashed: str, name_parts: list) 
     candidate_tokens = _tokens(name)
     candidate_squashed = _squash(name)
     shared = folder_tokens & candidate_tokens
-    runs = {t for t in folder_tokens if len(t) >= 3 and _in_run(t, candidate_squashed)}
+    # A bare number is a film speed: only a whole word of the name matches it, or "Delta 100" finds the Nikon F100.
+    runs = {t for t in folder_tokens if len(t) >= 3 and not t.isdigit() and _in_run(t, candidate_squashed)}
     specificity = len(shared | runs)
     if any(any(c.isdigit() for c in t) for t in shared | runs):
         return (2, specificity)

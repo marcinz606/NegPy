@@ -1610,6 +1610,12 @@ class DesktopSessionManager(QObject):
         scan_setups.save(self.repo, records)
         self._scan_setups.update({k: setup for k in records})
 
+    def inherit_scan_setup(self, composite: dict, primary: dict) -> None:
+        """Give a merge or stitch with no record and no edit yet the Setup of its *primary* frame: its
+        fresh hash would otherwise read as a camera under the default light."""
+        if not scan_setups.load(self.repo, [composite["hash"]]) and self.repo.load_file_settings(composite["hash"]) is None:
+            self.set_scan_setup([composite], self.scan_setup_for(primary))
+
     @contextmanager
     def carried_crop_kept(self) -> Iterator[None]:
         """Saves inside leave the carried crop (Auto Crop, rect, key) as it was. A Geometry

@@ -10,7 +10,7 @@ import numpy as np
 
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.retouch.logic import manual_bake_token
-from negpy.features.retouch.models import HEAL_SIZE_REF
+from negpy.features.retouch.models import HEAL_REBUILD, HEAL_SIZE_REF
 from negpy.services.rendering import image_processor as ip_mod
 from negpy.services.rendering.image_processor import ImageProcessor
 
@@ -286,8 +286,66 @@ class TestManualBake:
             proc.run_pipeline(img, cfg2, "src", render_size_ref=320, prefer_gpu=False, readback_metrics=False)
 
         assert call_order == ["hair", "heal"], f"expected cached hair->heal order, got {call_order}"
-        assert proc._manual_inc_routed is not None
+        assert proc._manual_inc_masks
         assert float(proc._manual_inc_out[156:164, 316:325].mean()) < 0.55
+
+
+class TestSearchStrokes:
+    """A painted stroke without the HEAL_REBUILD mark repairs only the marks under it."""
+
+    def _painted(self, shape, *mark):
+        return ([[0.2, 0.5], [0.5, 0.5], [0.8, 0.5]], _size_at_ref(60.0, shape), 0.0, 0.0, *mark)
+
+    def _speck_scene(self):
+        img = _grainy(240, 240, seed=7)
+        img[119:122, 119:122] = 0.92
+        return img
+
+    def test_it_repairs_the_speck_and_keeps_the_film_around_it(self):
+        img = self._speck_scene()
+        out, _ = _bake(ImageProcessor(), img, _config([self._painted(img.shape[:2])]))
+        assert abs(float(out[119:122, 119:122].mean()) - 0.5) < 0.05
+        assert np.array_equal(out[100:140, 60:100], img[100:140, 60:100])
+
+    def test_a_marked_stroke_rebuilds_the_film_under_it(self):
+        img = self._speck_scene()
+        out, _ = _bake(ImageProcessor(), img, _config([self._painted(img.shape[:2], HEAL_REBUILD)]))
+        assert not np.array_equal(out[110:130, 60:100], img[110:130, 60:100])
+
+    def test_it_changes_nothing_on_clean_film(self):
+        img = _grainy(240, 240, seed=7)
+        out, masks = _bake(ImageProcessor(), img, _config([self._painted(img.shape[:2])]))
+        assert np.array_equal(out, img) and masks == []
+
+    def test_it_joins_new_strokes_and_a_long_hair_goes_to_the_inpaint(self):
+        img, strokes = _scene()
+        img[118:120, 40:200] = 0.92
+        search = self._painted(img.shape[:2])
+        proc = ImageProcessor()
+        for n in range(len(strokes) + 1):
+            settings = _config([search, *strokes[:n]])
+            got, masks = _bake(proc, img, settings)
+            want, _ = _bake(ImageProcessor(), img, settings)
+            np.testing.assert_array_equal(np.asarray(got), np.asarray(want))
+            assert masks
+        assert abs(float(got[118:120, 60:180].mean()) - 0.5) < 0.05
+
+    def test_it_reads_the_source_before_the_other_repairs(self):
+        img = self._speck_scene()
+        settings = _config([self._painted(img.shape[:2])])
+        seen = []
+        real = ip_mod.paint_to_score
+
+        def spy(plane, *a):
+            seen.append(plane)
+            return real(plane, *a)
+
+        plane = img.copy()
+        with patch.object(ip_mod, "paint_to_score", side_effect=spy):
+            ImageProcessor().run_pipeline(
+                img, settings, "src", render_size_ref=240, prefer_gpu=False, readback_metrics=False, detect_buffer=plane
+            )
+        assert seen[0] is plane
 
 
 def test_two_slot_cache_keeps_the_other_resolution_of_one_source_only():

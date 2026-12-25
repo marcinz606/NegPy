@@ -3149,6 +3149,7 @@ class GPUEngine:
         film_base: Optional[tuple] = None,
         source_base_log: Any = NOT_READ,
         tiled_to_texture: bool = False,
+        scope_lut: Optional[np.ndarray] = None,
     ) -> Tuple[Any, Dict[str, Any]]:
         """High-level processing entry point with automatic tiling. An array comes back, or with
         ``tiled_to_texture`` an RgbFrame for a tiled frame the GPU can hold."""
@@ -3169,6 +3170,7 @@ class GPUEngine:
                 film_base=film_base,
                 source_base_log=source_base_log,
                 to_texture=tiled_to_texture,
+                scope_lut=scope_lut,
             )
         tex_final, metrics = self.process_to_texture(
             img,
@@ -3183,6 +3185,7 @@ class GPUEngine:
             render_size_ref=render_size_ref,
             film_base=film_base,
             source_base_log=source_base_log,
+            scope_lut=scope_lut,
         )
         out = self._readback_downsampled(tex_final)
         timing.lap("GPU wait/readback")
@@ -3202,6 +3205,7 @@ class GPUEngine:
         render_size_ref: Optional[float] = None,
         source_base_log: Any = NOT_READ,
         to_texture: bool = False,
+        scope_lut: Optional[np.ndarray] = None,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Processes ultra-high resolution images using memory-efficient tiling."""
         h, w = img.shape[:2]
@@ -3266,6 +3270,7 @@ class GPUEngine:
                 apply_layout=False,
                 film_base=film_base,
                 source_base_log=source_base_log,
+                scope_lut=scope_lut,
             )
 
         global_cdfs = self._readback_clahe_cdf()
