@@ -203,6 +203,23 @@ class TestChanges:
         assert changes["h0"]["capture_timezone"] == "Europe/Berlin"
         assert changes["h0"]["location_city"] == "" and changes["h0"]["gps_latitude"] == 52.52
 
+    def test_names_typed_without_coordinates_stay(self) -> None:
+        typed = MetadataConfig(location_city="Rome", location_country="Italy")
+        plan = CapturePlan([replace(f, metadata=typed) for f in _frames(2)])
+        plan.set_own(0, day=DAY)
+        assert plan.changes(plan.compute()[0])["h0"]["location_city"] == "Rome"
+        plan.add_references([_photo("/r/a.heic", 10, 0)])
+        plan.place("/r/a.heic", 0)
+        fields = plan.changes(plan.compute()[0])["h1"]
+        assert (fields["location_city"], fields["location_country"], fields["gps_latitude"]) == ("Rome", "Italy", 27.14)
+
+    def test_names_of_a_removed_place_go_with_it(self) -> None:
+        plan = CapturePlan(_stored(_plan(2)))
+        assert plan.frames[0].metadata.location_city == "Hurghada"
+        plan.clear_own(0, "place")
+        fields = plan.changes(plan.compute()[0])["h0"]
+        assert (fields["location_city"], fields["gps_latitude"]) == ("", None)
+
     def test_only_the_chosen_frames_are_written(self) -> None:
         plan = _plan(4)
         changes = plan.changes(plan.compute()[0], only={"h1", "h2"})

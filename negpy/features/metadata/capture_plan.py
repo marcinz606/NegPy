@@ -470,16 +470,18 @@ class CapturePlan:
         return out
 
     def _names(self, position: int, frame: PlanFrame, result: FrameTime) -> dict:
-        """Place names to go with the place: the chosen place's names, the frame's own names, or
-        none for a photo's place, which has coordinates only."""
+        """Place names to go with the place: the chosen place's names, else the names on the frame,
+        unless they came with a chosen place that applies no more."""
         if result.place_source == PLACE_SEGMENT:
             place = self.values_at(position).place
             if place is not None:
                 return {"location_city": place.city, "location_state": place.state, "location_country": place.country}
-        if result.place_source == PLACE_FRAME:
-            m = frame.metadata
-            return {"location_city": m.location_city, "location_state": m.location_state, "location_country": m.location_country}
-        return {"location_city": "", "location_state": "", "location_country": ""}
+        m = frame.metadata
+        entry = _read_entry(m.capture_plan)
+        here = [m.gps_latitude, m.gps_longitude]
+        if entry.get("place") == PLACE_SEGMENT and entry.get("gps", here) == here:
+            return {"location_city": "", "location_state": "", "location_country": ""}
+        return {"location_city": m.location_city, "location_state": m.location_state, "location_country": m.location_country}
 
     def _segment_order_issues(self, results: dict[str, FrameTime]) -> list[Issue]:
         """A warning for each segment whose first frame, in film order, comes before the last frame
