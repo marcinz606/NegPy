@@ -70,6 +70,9 @@ class ScannerSettings:
     # Analog Gain in stops: all channels, then red, green and blue on top.
     analog_gain_ev: float = 0.0
     channel_gain_ev: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # White Balance lock per film type, only where it differs from the film's default
+    # (params.locks_white_balance).
+    white_balance_lock: dict[str, bool] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         # JSON round-trips tuples as lists and dict keys as strings; coerce back.
@@ -85,6 +88,8 @@ class ScannerSettings:
             )
         if isinstance(self.selected_frames, list):
             object.__setattr__(self, "selected_frames", tuple(self.selected_frames))
+        if isinstance(self.white_balance_lock, dict):
+            object.__setattr__(self, "white_balance_lock", {str(k): bool(v) for k, v in self.white_balance_lock.items()})
         if isinstance(self.frame_offsets, dict):
             object.__setattr__(self, "frame_offsets", {int(k): float(v) for k, v in self.frame_offsets.items()})
 

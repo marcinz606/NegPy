@@ -223,6 +223,11 @@ class FakeSession:
     def stage(self) -> None:
         self.staged += 1
 
+    def calibrate(self) -> None:
+        if self.media_loaded():
+            raise MediaError("film is loaded")
+        self.calibrations = getattr(self, "calibrations", 0) + 1
+
     def eject(self) -> bool:
         self.ejects += 1
         return self._module.with_eject

@@ -199,6 +199,8 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "scan_prescan": ShortcutEntry("", tr("Prescan and set crop (Plustek)"), tr("Process")),
     "scan_meter_frame": ShortcutEntry("", tr("Meter a frame and lock the scan exposure (Coolscan)"), tr("Process")),
     "scan_grain_dissolver": ShortcutEntry("", tr("Toggle Grain Dissolver (DiMAGE Scan Elite 5400)"), tr("Process")),
+    "scan_calibrate": ShortcutEntry("", tr("Calibrate the scanner (Coolscan)"), tr("Process")),
+    "scan_wb_lock": ShortcutEntry("", tr("Toggle Lock White Balance (Coolscan)"), tr("Process")),
     "scan_as_roll": ShortcutEntry("", tr("Toggle Scan as Roll"), tr("Process")),
     "scan_folder_as_roll": ShortcutEntry("", tr("Toggle Folder as Roll"), tr("Process")),
     "scan_new_roll": ShortcutEntry("", tr("Start the next scan roll"), tr("Process")),

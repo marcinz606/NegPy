@@ -596,11 +596,12 @@ Fanen **Prøve** viser på skjermen hvordan bildet vil se ut når det skrives ut
 
 *   **Skanner**: **Filmskanner** for en egen filmskanner (kortene Enhet, Film og kvalitet og Innramming), eller **Kamera** for et kamera på et reprostativ (kortene Kamera og Forhåndsinnstilling).
 
-<!-- panel:scan_device src:2f27ee47 -->
+<!-- panel:scan_device src:5159355f -->
 ### Enhet
 
 *   **Motor**: **SANE** (Linux og macOS), **Nikon Coolscan (nkscan)** eller **pyOpticfilm (Plustek)**. Kontrollene følger det skanneren rapporterer.
 *   **Enhet**: skanneren; pilene oppdaterer listen. Utmatingsmenyen har **Mat ut nå** og, på en stripemater, **Mat ut når ferdig**, som returnerer stripen etter en satsvis kjøring.
+*   **Kalibrer** (Coolscan): måler skannerens lys på nytt, som Nikon Scan. Bruk den når skanninger viser striper etter lang tid på. Ta ut filmen først. Det tar omtrent to minutter.
 *   **Feilsøkingslogg** (Coolscan): skriver `nkscan.log` i NegPy-mappen. For en feilrapport angir du **Trace**, gjentar problemet og legger ved filen.
 *   **Skanneknapp** (Plustek 8100 V2): starter en skanning med knappen på skanneren. En knapp som holdes inne, gjentar ikke skanningen.
 
@@ -608,11 +609,11 @@ NegPy holder macOS og Windows våkne mens den skanner. På Linux slår du av aut
 
 **Plustek**: OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 og 7600i v2 virker; for andre modeller kan du prøve SANE. På Windows setter du først opp USB-driveren ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: trenger ikke SANE. På Linux krever USB en udev-regel for leverandøren `04b0`.
 
-<!-- panel:scan_quality src:97c47475 -->
+<!-- panel:scan_quality src:d35d2039 -->
 ### Film og kvalitet
 
-*   **Film**: fargenegativ, S/H-negativ, dias eller Kodachrome. Den styrer bildeoppdaging, lysmåling, og om infrarødt tilbys.
-*   **Filmformat**: bildelengden (135, 66, 645 og andre). **Auto** virker der holderen bestemmer den.
+*   **Film**: fargenegativ, S/H-negativ, dias eller Kodachrome. Den styrer bildeoppdaging, måling, om infrarødt tilbys og filmmodusen til hvert nytt bilde.
+*   **Filmformat**: bildelengden (35mm, 6×6, 6×4.5 og andre). Det setter også beskjæringsforholdet til hvert nytt bilde. **Auto** virker der holderen bestemmer den.
 *   **Oppløsning** og **Bitdybde**: skanningens dpi og bit per kanal.
 *   **Skannemodus** (Plustek): **Flerpassering** tar gjennomsnittet av flere skanninger for mindre støy; **Adaptiv multieksponering** kombinerer en kort og en lang eksponering for større omfang, med den lange eksponeringen angitt ut fra hvert bilde; **Fast multieksponering** bruker skannerens ene lange eksponering på hvert bilde, slik SilverFast gjør (8200i SE, 8100 V2 og 8300i SE). 7600i v2 og 8200i tilbyr adaptiv multieksponering, men ikke flerpassering.
 *   **Prøver** (Coolscan, Dimage Scan Dual IV): leser hver linje flere ganger, for mindre støy i skyggene. Tregere.
@@ -622,6 +623,7 @@ NegPy holder macOS og Windows våkne mens den skanner. På Linux slår du av aut
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): flytter skannerens diffusor inn i lysbanen, for mykere korn og jevnere lys. Tregere. Forhåndsvisninger skannes uten den.
 *   **Autofokus**, **Autoeksponering** og **Eksponering**: fokus og eksponering på skanneren, før skanningen.
 *   **Analog forsterkning** (Coolscan): mer eller mindre skannereksponering enn den målte, i blendertrinn. Pilen åpner **Rød**, **Grønn** og **Blå**, én per kanal.
+*   **Lås hvitbalanse** (Coolscan): beholder skannerens egen fargebalanse når den måler. Av måler hver kanal for seg, for størst omfang. Den er på for dias og av for negativer.
 
 <!-- panel:scan_framing src:945dad86 -->
 ### Innramming

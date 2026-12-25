@@ -11,7 +11,10 @@ import negpy.desktop.session as session_mod
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import AppState, DesktopSessionManager
 from negpy.domain.models import WorkspaceConfig
-from negpy.services.assets.capture_facts import capture_facts, record_capture_facts
+from negpy.features.geometry.models import AspectRatio
+from negpy.features.process.models import ProcessMode
+from negpy.infrastructure.scanners.params import FILM_FORMATS, FILM_TYPES
+from negpy.services.assets.capture_facts import capture_facts, record_capture_facts, scan_film, scan_process_mode
 
 
 class _Repo:
@@ -118,3 +121,37 @@ def test_an_unedited_frame_exports_its_own_roll_and_frame_not_the_open_ones():
     )
     meta = AppController._batch_params_for(ctrl, {"hash": "b", "path": "/scans/R7/b.tif"}).metadata  # ty: ignore[invalid-argument-type]
     assert (meta.capture_roll, meta.capture_frame, meta.film) == ("", 7, "Portra")
+
+
+def test_a_scan_records_its_film_and_format():
+    repo = _Repo()
+    record_capture_facts(repo, "/scans/R7/a.tif", "", None, "positive", "66")
+    assert scan_film(repo, "/scans/R7/a.tif") == (ProcessMode.E6, "66")
+    assert capture_facts(repo, "/scans/R7/a.tif") == ("", None)
+    assert scan_film(repo, "/scans/R7/b.tif") == (None, None)
+
+
+def test_every_scanner_film_type_has_a_film_mode():
+    assert {t: scan_process_mode(t) for t in FILM_TYPES} == {
+        "negative": ProcessMode.C41,
+        "mono": ProcessMode.BW,
+        "positive": ProcessMode.E6,
+        "kodachrome": ProcessMode.E6,
+    }
+
+
+def test_every_film_format_has_a_crop_ratio():
+    assert all(AspectRatio(ratio) for _label, ratio in FILM_FORMATS.values())
+
+
+def test_a_fresh_frame_takes_the_scans_film_mode_and_crop_ratio(session):
+    record_capture_facts(session.repo, "/scans/R7/a.tif", "", 3, "positive", "66")
+    config = session._hydrate_asset_config({"hash": "a", "path": "/scans/R7/a.tif"})
+    assert (config.process.process_mode, config.geometry.autocrop_ratio) == (ProcessMode.E6, AspectRatio.R_1_1)
+
+
+def test_a_saved_edit_keeps_its_own_film_mode(session):
+    record_capture_facts(session.repo, "/scans/R7/a.tif", "", 3, "positive", "66")
+    session.saved["a"] = WorkspaceConfig()
+    config = session._hydrate_asset_config({"hash": "a", "path": "/scans/R7/a.tif"})
+    assert config.process.process_mode == ProcessMode.C41

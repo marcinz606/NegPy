@@ -11,12 +11,14 @@ A 👀 reaction on your comment confirms that the command ran.
 
 ## Development Setup
 
-NegPy requires Python 3.13+, `uv` and a Rust toolchain.
+NegPy requires Python 3.13+, `uv` and a Rust toolchain. On Nix, `nix develop` supplies all three (see [Nix](#nix)).
 
 ### 1. Prerequisites
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [rustup](https://rustup.rs/). `rustup` reads the toolchain version from `negpy_core/rust-toolchain.toml`.
 
-The `negpy_core/` folder is a Rust library with NegPy's CPU kernels. The first `uv sync` compiles it. After you edit a Rust file, the next `uv run` or `make test` compiles it again. `negpy_core` builds no C or C++ code: `cargo-deny` (`negpy_core/deny.toml`) rejects a dependency that does. Its tests compare against opencv, which only the `dev` group installs; `make install` (`uv sync --all-groups`) brings it.
+The `negpy_core/` folder is a Rust library with NegPy's CPU kernels. The first `uv sync` compiles it. After you edit a Rust file, the next `uv run` or `make test` compiles it again. `negpy_core` builds no C or C++ code: `cargo-deny` (`negpy_core/deny.toml`) rejects a dependency that does. Its tests compare against opencv, which only the `dev` group installs.
+
+`make install` runs `uv sync --all-groups`, which includes the `sane` group. `python-sane` has no wheels, so that group needs the SANE system library and a C compiler. Without SANE, install the groups you need instead, as CI does: `uv sync --group dev --group plustek --group pieusb --group dimage5400`.
 
 Scanner support (optional):
 
@@ -35,7 +37,9 @@ Scanner support (optional):
 
 - **Minolta DiMAGE Scan Elite 5400 / 5400 II** (Windows/macOS/Linux): the pure-Python [dimage5400](https://pypi.org/project/dimage5400/) driver: `uv sync --group dimage5400` or `pip install negpy[dimage5400]`. On Windows the scanner needs WinUSB bound with Zadig (`0686:400e` 5400, `132b:0012` 5400 II); on Linux, a udev rule. See [docs/DIMAGE5400.md](docs/DIMAGE5400.md).
 
-- **Nikon Coolscan** (Windows/macOS/Linux): [nkscan](https://github.com/activexray/nkscan) 0.14 or newer, shipped as wheels: `uv sync --group nkscan` or `pip install negpy[nkscan]`. On Linux, USB needs a udev rule for vendor `04b0`, and FireWire/SCSI needs the `sg` module.
+- **Reflecta and Pacific Image** (USB): the [pieusb](https://pypi.org/project/pieusb/) driver: `uv sync --group pieusb` or `pip install negpy[pieusb]`.
+
+- **Nikon Coolscan** (Windows/macOS/Linux): [nkscan](https://github.com/activexray/nkscan) 0.22 or newer, shipped as wheels: `uv sync --group nkscan` or `pip install negpy[nkscan]`. On Linux, USB needs a udev rule for vendor `04b0`, and FireWire/SCSI needs the `sg` module.
 
 
 ### 2. Python Environment
@@ -43,6 +47,19 @@ Scanner support (optional):
 ```bash
 make install
 ```
+
+#### Nix
+
+```bash
+nix develop
+```
+
+The devshell supplies `uv`, Rust and Qt, and an environment with the `dev`, `plustek`, `pieusb` and `dimage5400` groups, and `nkscan` on x86-64 Linux. This environment is in the Nix store and is read-only (`UV_NO_SYNC`), so do not run `make install` or `uv sync` in it. The `make` targets work as usual.
+
+- The devshell builds `negpy_core` when it starts. After a Rust edit, exit and run `nix develop` again to rebuild it.
+- The devshell does not include the `sane` or `camera` groups, which need system libraries. To use that hardware, run `uv sync` with its group outside the devshell.
+- The devshell's Rust comes from nixpkgs, not from `negpy_core/rust-toolchain.toml`. If `clippy` reports different warnings than CI, run `make rust` outside the devshell with rustup.
+- numpy, OpenCV, rawpy, Pillow, PyQt6 and wgpu come from nixpkgs, not from `uv.lock`. Some tests in `tests/test_core_*.py` compare against a pinned hash or a locked OpenCV, so they fail in the devshell. Run those tests with uv outside the devshell.
 
 
 ### 3. Running Locally
@@ -138,7 +155,7 @@ make test
 NEGPY_METRICS_OUT=metrics.json uv run pytest tests/metrics/ -m "slow" -q
 ```
 
-The fixtures (Canon CR2, Nikon NEF, Sony ARW, Fuji RAF, Leica DNG) download from rawsamples.ch on the first run (~20–30 MB each) and are cached in `~/.cache/negpy-metrics/`. A test skips if its download fails. To use a local file, set the per-format env var:
+The fixtures (Canon CR2, Nikon NEF, Sony ARW, Fuji RAF, Leica DNG) download from rawsamples.ch on the first run and are cached in `~/.cache/negpy-metrics/`. A test skips if its download fails. To use a local file, set the per-format env var:
 
 ```bash
 NEGPY_PERF_RAW_CR2=/path/to/file.CR2 \
@@ -149,17 +166,29 @@ uv run pytest tests/metrics/ -m "slow" -q
 Available overrides: `NEGPY_PERF_RAW_CR2`, `NEGPY_PERF_RAW_NEF`, `NEGPY_PERF_RAW_ARW`, `NEGPY_PERF_RAW_RAF`, `NEGPY_PERF_RAW_DNG`.
 
 ### 3. Workflow (The Makefile)
-Every developer command runs through `uv run`:
-- `make install`: set up and sync the environment.
+Common commands:
+- `make install`: install every dependency group (see [Prerequisites](#1-prerequisites) for SANE). `make sync` does the same.
 - `make lint`: Ruff checks.
 - `make type`: `ty` type checks.
 - `make test`: unit tests.
 - `make format`: auto-format with `cargo fmt` and Ruff.
 - `make rust`: `cargo fmt --check`, `cargo clippy` (warnings fail) and `cargo test` for `negpy_core`.
 - `make all`: format, Rust checks, lint, type and test in sequence.
+- `make translations`: extract display text into every catalog. `make translations-check` checks coverage and placeholders.
+- `make build`: build the standalone application (see [Building and Packaging](#building-and-packaging)).
 - `make clean`: remove cache and build artifacts.
 - `make run-sim`: run with simulated scanning hardware (see [above](#running-without-scanning-hardware)).
 - `make clear-devhome`: delete the development user directory (see [above](#a-separate-user-directory-for-development)).
+- `make run-ir`: run with a locally built coolscan3 SANE backend that reads infrared. `make sane-rgbi-help` prints how to build it.
+
+### 4. Docs and display text
+
+Update the docs and translations in the same PR as the code. [CLAUDE.md](CLAUDE.md) has the full rules.
+
+- `docs/USER_GUIDE.md` describes every control. The app shows each panel's section from its ⓘ button, so update it when you add, rename or remove a control.
+- `docs/PIPELINE.md` describes what each stage does to the pixels. Update it when the order, the math or a default changes.
+- Wrap display text in `tr` and update the catalogs (see [Translations](#translations)).
+- Leave `docs/CHANGELOG.md` alone: it is written for each release.
 
 
 ## Translations

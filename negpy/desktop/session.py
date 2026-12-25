@@ -68,7 +68,9 @@ from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.kernel.system.config import APP_CONFIG, DEFAULT_WORKSPACE_CONFIG
 from negpy.kernel.system.text import count_of
-from negpy.services.assets.capture_facts import capture_facts
+from negpy.features.geometry.models import AspectRatio
+from negpy.infrastructure.scanners.params import film_format_crop_ratio
+from negpy.services.assets.capture_facts import capture_facts, scan_film
 from negpy.services.assets.capture_modes import BLEND, SINGLE, capture_modes
 from negpy.services.assets.composites import remember_composites
 from negpy.services.assets import scan_setup as scan_setups
@@ -1760,8 +1762,13 @@ class DesktopSessionManager(QObject):
         return config if self._roll_sets_positive(asset) else with_scanner_positive_default(config, asset["path"])
 
     def _with_capture_facts(self, config: WorkspaceConfig, path: str) -> WorkspaceConfig:
-        """A fresh frame's scanned roll name and frame number. A saved edit already holds its own.
-        Applied before the roll's defaults, so a roll name set on the roll wins."""
+        """A fresh frame's scanned roll name, frame number, Film Mode and crop ratio. A saved edit
+        already holds its own. Applied before the roll's defaults, so a value set on the roll wins."""
+        mode, film_format = scan_film(self.repo, path)
+        if mode is not None:
+            config = with_process_mode(config, mode)
+        if (ratio := film_format_crop_ratio(film_format)) is not None:
+            config = replace(config, geometry=replace(config.geometry, autocrop_ratio=AspectRatio(ratio)))
         roll, frame = capture_facts(self.repo, path)
         if not roll and frame is None:
             return config

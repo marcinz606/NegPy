@@ -939,3 +939,29 @@ def test_film_that_went_out_drops_its_frames() -> None:
 
     assert backend.frames(DEVICE_ID) == []
     assert backend.strip_pass(DEVICE_ID) is None
+
+
+def test_the_white_balance_lock_reaches_the_metering_and_the_scan() -> None:
+    backend, module = make_backend()
+    assert backend.list_devices()[0].capabilities.white_balance_lock
+    _meter(backend, dataclasses.replace(_PARAMS, lock_white_balance=False))
+    _scan(backend, dataclasses.replace(_PARAMS, lock_white_balance=True))
+    assert module.opened[-1].meters[-1]["lock_white_balance"] is False
+    assert module.opened[-1].scans[-1]["lock_white_balance"] is True
+
+
+def test_every_format_nkscan_takes_has_a_name() -> None:
+    from negpy.infrastructure.scanners.params import film_format_label
+
+    assert all(film_format_label(f) != f for f in ("135", "half", "66", "67", "69"))
+
+
+def test_calibrate_runs_with_nothing_loaded_and_refuses_with_film() -> None:
+    backend, module = make_backend()
+    assert backend.list_devices()[0].capabilities.calibrate
+    module.film_loaded = module.film_waiting = False
+    backend.calibrate(DEVICE_ID)
+    assert module.opened[-1].calibrations == 1
+    module.film_loaded = module.film_waiting = True
+    with pytest.raises(RuntimeError):
+        backend.calibrate(DEVICE_ID)

@@ -838,11 +838,12 @@ Esegui la scansione della pellicola direttamente in NegPy. Il riquadro **Scanner
 
 *   **Scanner**: **Scanner per pellicola** per uno scanner dedicato alle pellicole (i riquadri Dispositivo, Pellicola e qualità e Inquadratura), oppure **Fotocamera** per una fotocamera su uno stativo di riproduzione (i riquadri Fotocamera e Preimpostazione).
 
-<!-- panel:scan_device src:2f27ee47 -->
+<!-- panel:scan_device src:5159355f -->
 ### Dispositivo
 
 *   **Backend**: **SANE** (Linux e macOS), **Nikon Coolscan (nkscan)** o **pyOpticfilm (Plustek)**. I controlli seguono ciò che lo scanner riporta.
 *   **Dispositivo**: lo scanner; le frecce aggiornano l'elenco. Il menu di espulsione ha **Espelli ora** e, su un alimentatore di strisce, **Espelli al termine**, che restituisce la striscia dopo un lotto.
+*   **Calibra** (Coolscan): misura di nuovo la luce dello scanner, come Nikon Scan. Usalo quando le scansioni mostrano bande dopo molto tempo acceso. Togli prima la pellicola. Richiede circa due minuti.
 *   **Registro di debug** (Coolscan): scrive `nkscan.log` nella cartella di NegPy. Per una segnalazione di bug, imposta **Trace**, ripeti il problema e allega il file.
 *   **Pulsante di scansione** (Plustek 8100 V2): avvia una scansione con il pulsante dello scanner. Tenendo premuto il pulsante la scansione non si ripete.
 
@@ -850,11 +851,11 @@ NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la 
 
 **Plustek**: funzionano OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 e 7600i v2; per altri modelli, prova SANE. Su Windows, installa prima il driver USB ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: non richiede SANE. Su Linux, l'USB richiede una regola udev per il produttore `04b0`.
 
-<!-- panel:scan_quality src:97c47475 -->
+<!-- panel:scan_quality src:d35d2039 -->
 ### Pellicola e qualità
 
-*   **Pellicola**: Negativo a colori, Negativo B/N, Diapositiva o Kodachrome. Stabilisce il rilevamento dei fotogrammi, la misurazione e se viene offerto l'infrarosso.
-*   **Formato della pellicola**: la lunghezza del fotogramma (135, 66, 645 e altri). **Auto** funziona dove la imposta il supporto.
+*   **Pellicola**: Negativo a colori, Negativo B/N, Diapositiva o Kodachrome. Stabilisce il rilevamento dei fotogrammi, la misurazione, la disponibilità dell'infrarosso e la Modalità pellicola di ogni nuovo fotogramma.
+*   **Formato della pellicola**: la lunghezza del fotogramma (35mm, 6×6, 6×4.5 e altri). Imposta anche le proporzioni del ritaglio di ogni nuovo fotogramma. **Auto** funziona dove il supporto la fissa.
 *   **Risoluzione** e **Profondità di bit**: i dpi della scansione e i bit per canale.
 *   **Modalità di scansione** (Plustek): **Multipassata** fa la media di più scansioni per meno rumore; **Multiesposizione adattiva** combina un'esposizione breve e una lunga per una gamma maggiore, con l'esposizione lunga impostata in base a ogni fotogramma; **Multiesposizione fissa** usa l'unica esposizione lunga dello scanner su ogni fotogramma, come fa SilverFast (8200i SE, 8100 V2 e 8300i SE). Il 7600i v2 e l'8200i offrono la Multiesposizione adattiva ma non la Multipassata.
 *   **Campioni** (Coolscan, Dimage Scan Dual IV): legge ogni riga più volte, per meno rumore nelle ombre. Più lento.
@@ -864,6 +865,7 @@ NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la 
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): porta il diffusore dello scanner nel percorso della luce, per una grana più morbida e una luce più uniforme. Più lento. Le anteprime vengono acquisite senza.
 *   **Autofocus**, **Esposizione automatica** ed **Esposizione**: messa a fuoco ed esposizione sullo scanner, prima della scansione.
 *   **Guadagno analogico** (Coolscan): più o meno esposizione dello scanner rispetto a quella misurata, in stop. La freccia apre **Rosso**, **Verde** e **Blu**, uno per canale.
+*   **Blocca bilanciamento del bianco** (Coolscan): mantiene il bilanciamento del colore dello scanner durante la misurazione. Se disattivato, misura ogni canale separatamente, per la massima gamma. È attivo per le diapositive e disattivato per i negativi.
 
 <!-- panel:scan_framing src:945dad86 -->
 ### Inquadratura

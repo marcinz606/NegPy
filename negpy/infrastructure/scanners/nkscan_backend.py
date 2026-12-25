@@ -31,6 +31,7 @@ from negpy.infrastructure.scanners.base import (
 )
 from negpy.infrastructure.scanners.params import (
     ANALOG_GAIN_EV_RANGE,
+    FILM_FORMATS as FILM_FORMAT_TABLE,
     FILM_TYPES,
     ScanMode,
     ScanParams,
@@ -48,7 +49,7 @@ _INSTALL_HINT = mark(
 )
 
 # Frame lengths nkscan cannot measure for itself, as it spells them.
-FILM_FORMATS = ("135", "half", "IX240", "16", "645", "66", "67", "68", "69")
+FILM_FORMATS = tuple(FILM_FORMAT_TABLE)
 
 _MAX_SAMPLES = 16  # the protocol's own ceiling; a unit's own limit comes from its capabilities
 
@@ -113,6 +114,8 @@ def _caps_for(caps: Any) -> ScannerCapabilities:
         superfine=bool(caps.multi_line),
         exposure_lock=True,
         analog_gain=True,
+        white_balance_lock=True,
+        calibrate=True,
     )
 
 
@@ -488,7 +491,7 @@ class NkscanBackend:
         nudged = self.nudged(device_id, rect, params.frame_offset_mm, optical)
         rect = _crop_frame(nudged, params.window)
         logger.info("Frame %s detected %s, scanning %s (%+0.2f mm)", params.frame, detected, rect, params.frame_offset_mm)
-        metering = self.metering(device_id, params.film_type, params.film_format)
+        metering = self.metering(device_id, params.film_type, params.film_format, params.lock_white_balance)
         exposures = exposures if exposures is not None else params.exposures
         with self._mapped_errors():
             if params.has_analog_gain:
@@ -537,7 +540,7 @@ class NkscanBackend:
             report = _progress_bridge(progress, cancel)
             rect = self._resolve_frame(session, device_id, params, report)
             rect = self.nudged(device_id, rect, params.frame_offset_mm, int(session.capabilities.optical_dpi))
-            metering = self.metering(device_id, params.film_type, params.film_format)
+            metering = self.metering(device_id, params.film_type, params.film_format, params.lock_white_balance)
             with self._mapped_errors():
                 exposures = session.meter_frame(rect, infrared=True, progress=report, **metering)
         if cancel.is_set():
@@ -563,12 +566,15 @@ class NkscanBackend:
             raise TransientScanError(tr("The pass ended early: {value} blocks arrived", value=result.blocks))
         return result
 
-    def metering(self, device_id: str, film_type: str, film_format: str | None) -> dict[str, Any]:
-        """The values that nkscan uses to meter a frame: the film, the format and the film base density.
-
-        nkscan picks the white balance lock for the film, so a colour negative is metered per channel.
-        """
-        return {"film": film_type, "format": film_format, "base_density": self._densities.get(device_id)}
+    def metering(self, device_id: str, film_type: str, film_format: str | None, lock_white_balance: bool | None = None) -> dict[str, Any]:
+        """The values that nkscan uses to meter a frame: the film, the format, the film base density
+        and the White Balance lock. A lock of None lets nkscan pick it for the film."""
+        return {
+            "film": film_type,
+            "format": film_format,
+            "base_density": self._densities.get(device_id),
+            "lock_white_balance": lock_white_balance,
+        }
 
     def _profile(self, session: Any, film_type: str) -> bytes | None:
         """The Nikon Scan profile for this unit and film, as the nkscan CLI embeds it. None if there is no profile."""
@@ -769,6 +775,18 @@ class NkscanBackend:
         if ejected:
             self._returned.discard(device_id)
         return ejected
+
+    def calibrate(self, device_id: str) -> None:
+        """Measure the unit's shading correction again, as Nikon Scan's Calibrate does. The
+        unit refuses while film or a holder is loaded."""
+        with self._lock:
+            if device_id in self._sessions:
+                raise RuntimeError(tr("Device {value} is held by an open session", value=device_id))
+        try:
+            with self._using(device_id, notice_return=False) as (session, _model), self._mapped_errors():
+                session.calibrate()
+        finally:
+            self.forget_frames(device_id)
 
     # ── errors ────────────────────────────────────────────────────────
 

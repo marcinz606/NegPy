@@ -845,6 +845,7 @@ Scan film straight into NegPy. The **Scanner** card picks the scanner; the tab t
 
 *   **Backend**: **SANE** (Linux and macOS), **Nikon Coolscan (nkscan)** or **pyOpticfilm (Plustek)**. The controls follow what the scanner reports.
 *   **Device**: the scanner; the arrows refresh the list. The eject menu has **Eject Now** and, on a strip feeder, **Eject When Done**, which returns the strip after a batch.
+*   **Calibrate** (Coolscan): measures the scanner's light again, as Nikon Scan does. Use it when scans show bands after the scanner is on for a long time. Remove the film first. It takes about two minutes.
 *   **Debug log** (Coolscan): writes `nkscan.log` in the NegPy folder. For a bug report, set **Trace**, repeat the problem and attach the file.
 *   **Scan Button** (Plustek 8100 V2): starts a scan from the scanner's own button. A held button does not repeat the scan.
 
@@ -855,8 +856,8 @@ NegPy keeps macOS and Windows awake while it scans. On Linux, turn off automatic
 <!-- panel:scan_quality -->
 ### Film & Quality
 
-*   **Film**: Color negative, B&W negative, Slide or Kodachrome. It sets frame detection, metering, and whether infrared is offered.
-*   **Film format**: the frame length (135, 66, 645 and others). **Auto** works where the holder sets it.
+*   **Film**: Color negative, B&W negative, Slide or Kodachrome. It sets frame detection, metering, whether infrared is offered and each new frame's Film Mode.
+*   **Film format**: the frame length (35mm, 6×6, 6×4.5 and others). It also sets each new frame's crop ratio. **Auto** works where the holder sets it.
 *   **Resolution** and **Bit depth**: the scan's dpi and bits per channel.
 *   **Scan mode** (Plustek): **Multi-Pass** averages several scans for less noise; **Adaptive Multi-Exposure** combines a short and a long exposure for more range, with the long exposure set from each frame; **Fixed Multi-Exposure** uses the scanner's one long exposure on every frame, as SilverFast does (8200i SE, 8100 V2 and 8300i SE). The 7600i v2 and 8200i offer Adaptive Multi-Exposure but not Multi-Pass.
 *   **Samples** (Coolscan, Dimage Scan Dual IV): reads each line several times, for less noise in the shadows. Slower.
@@ -866,6 +867,7 @@ NegPy keeps macOS and Windows awake while it scans. On Linux, turn off automatic
 *   **Superfine** (Coolscan): scans one line per pass. Slower.
 *   **Autofocus**, **Auto-exposure** and **Exposure**: focus and exposure on the scanner, before the scan.
 *   **Analog Gain** (Coolscan): more or less scanner exposure than the metered one, in stops. The chevron opens **Red**, **Green** and **Blue**, one per channel.
+*   **Lock White Balance** (Coolscan): keeps the scanner's own color balance when it meters. Off meters each channel apart, for the most range. It starts on for slides and off for negatives.
 
 <!-- panel:scan_framing -->
 ### Framing

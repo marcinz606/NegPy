@@ -135,6 +135,8 @@ class _FakeController(QObject):
     scan_batch_finished = pyqtSignal(list)
     scan_ejected = pyqtSignal(bool)
     scan_eject_error = pyqtSignal(str)
+    scan_calibrated = pyqtSignal()
+    scan_calibrate_error = pyqtSignal(str)
     scan_strip_returned = pyqtSignal(bool)
     scan_media_polled = pyqtSignal(str, object)
     scan_exposure_metered = pyqtSignal(object, int)
@@ -146,6 +148,7 @@ class _FakeController(QObject):
         self.session = SimpleNamespace(repo=_FakeRepo(settings))
         self.started: list[tuple[str, object]] = []
         self.ejected_ids: list[str] = []
+        self.calibrated_ids: list[str] = []
         self.polled_ids: list[str] = []
         self.button_polls: list[str] = []
         self.device_requests = 0
@@ -172,6 +175,9 @@ class _FakeController(QObject):
 
     def eject_scanner(self, device_id: str) -> None:
         self.ejected_ids.append(device_id)
+
+    def calibrate_scanner(self, device_id: str) -> None:
+        self.calibrated_ids.append(device_id)
 
     def poll_scanner_media(self, device_id: str) -> None:
         self.polled_ids.append(device_id)
@@ -827,6 +833,69 @@ def test_a_measured_strip_device_shows_the_nkscan_controls() -> None:
     assert [sidebar.samples_btn.findData(n) for n in (1, 2, 4, 8, 16)] == [0, 1, 2, 3, 4]
     assert sidebar.samples_btn.count() == 5
     assert [sidebar.format_combo.itemData(i) for i in range(sidebar.format_combo.count())] == [None, "135", "66"]
+
+
+def test_the_format_combo_names_each_format() -> None:
+    sidebar, _ = _sidebar(NKSCAN_DEVICE)
+    assert [sidebar.format_combo.itemText(i) for i in range(sidebar.format_combo.count())] == ["Auto", "35mm", "6×6"]
+
+
+_WB_DEVICE = replace(NKSCAN_DEVICE, capabilities=replace(NKSCAN_CAPS, white_balance_lock=True))
+
+
+def _scan_params(sidebar, controller):
+    sidebar.output.folder_edit.setText(_OUT)
+    sidebar._on_scan()
+    sidebar.set_scanning(False)
+    return controller.started[-1][1]
+
+
+def test_the_white_balance_lock_starts_from_the_film() -> None:
+    sidebar, controller = _sidebar(_WB_DEVICE)
+    assert sidebar.wb_lock_btn.isVisibleTo(sidebar) is True
+    assert _scan_params(sidebar, controller).params.lock_white_balance is False
+    sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("positive"))
+    assert sidebar.wb_lock_btn.isChecked() is True
+    assert _scan_params(sidebar, controller).params.lock_white_balance is True
+
+
+def test_a_white_balance_lock_choice_stays_with_its_film() -> None:
+    sidebar, controller = _sidebar(_WB_DEVICE)
+    sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("positive"))
+    sidebar.wb_lock_btn.setChecked(False)
+    sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("negative"))
+    assert sidebar.wb_lock_btn.isChecked() is False
+    sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("positive"))
+    assert sidebar.wb_lock_btn.isChecked() is False
+    assert sidebar.settings.white_balance_lock == {"positive": False}
+    assert _scan_params(sidebar, controller).params.lock_white_balance is False
+
+
+def test_a_device_without_the_lock_hides_it_and_sends_none() -> None:
+    sidebar, controller = _sidebar(NKSCAN_DEVICE)
+    assert sidebar.wb_lock_btn.isVisibleTo(sidebar) is False
+    assert _scan_params(sidebar, controller).params.lock_white_balance is None
+
+
+def test_the_request_names_the_film_only_where_the_device_takes_one() -> None:
+    sidebar, controller = _sidebar(NKSCAN_DEVICE)
+    sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("positive"))
+    assert _scan_params(sidebar, controller).film_type == "positive"
+    sidebar, controller = _sidebar(MINIMAL_DEVICE)
+    assert _scan_params(sidebar, controller).film_type == ""
+
+
+def test_calibrate_shows_where_the_device_can_and_locks_the_panel_until_done() -> None:
+    device = replace(NKSCAN_DEVICE, capabilities=replace(NKSCAN_CAPS, calibrate=True))
+    sidebar, controller = _sidebar(device)
+    assert sidebar.calibrate_widget.isVisibleTo(sidebar) is True
+    sidebar.calibrate_btn.click()
+    assert controller.calibrated_ids == [device.id]
+    assert sidebar.scan_btn.isEnabled() is False
+    controller.scan_calibrated.emit()
+    assert sidebar.scan_btn.isEnabled() is True
+    plain, _ = _sidebar(NKSCAN_DEVICE)
+    assert plain.calibrate_widget.isVisibleTo(plain) is False
 
 
 def test_a_sane_device_shows_none_of_them() -> None:

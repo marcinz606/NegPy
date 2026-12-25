@@ -658,6 +658,16 @@ class ShortcutManager:
                 if getattr(right, "scan_sidebar", None) is not None and not right.scan_sidebar.grain_dissolver_btn.isHidden()
                 else None
             ),
+            "scan_calibrate": lambda: (
+                right.scan_sidebar.calibrate_btn.click()
+                if getattr(right, "scan_sidebar", None) is not None and not right.scan_sidebar.calibrate_widget.isHidden()
+                else None
+            ),
+            "scan_wb_lock": lambda: (
+                right.scan_sidebar.wb_lock_btn.toggle()
+                if getattr(right, "scan_sidebar", None) is not None and not right.scan_sidebar.wb_lock_btn.isHidden()
+                else None
+            ),
             "scan_as_roll": lambda: right.scan_output.as_roll_btn.toggle(),
             "scan_folder_as_roll": lambda: right.scan_output.folder_roll_btn.toggle(),
             "scan_new_roll": lambda: right.scan_output.new_roll_btn.click(),
