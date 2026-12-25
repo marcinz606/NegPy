@@ -611,7 +611,7 @@ class MainWindow(QMainWindow):
         if not self.state.current_file_path or buffer is None or shown("splash"):
             return None
         if isinstance(buffer, GPUTexture):
-            buffer = buffer.readback()[:, :, :3]
+            buffer = buffer.read_rgb()
         display_cs, monitor, proof = self.controller.display_transform_params(proofed=bool(shown("proof", True)))
         return ImageConverter.to_qimage(np.ascontiguousarray(buffer, dtype=np.float32), display_cs, monitor, proof)
 

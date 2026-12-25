@@ -3,8 +3,9 @@ import math
 import os
 import struct
 import time
+from collections import deque
 from dataclasses import replace
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 import negpy_core
 import numpy as np
@@ -119,11 +120,12 @@ from negpy.features.process.path import RenderPath, is_mono, render_path
 from negpy.features.toning.logic import toned_black
 from negpy.features.toning.processor import compensated_black
 from negpy.infrastructure.gpu.device import GPUDevice
-from negpy.infrastructure.gpu.resources import GPUBuffer, GPUTexture
+from negpy.infrastructure.gpu.resources import GPUBuffer, GPUTexture, RgbFrame
 from negpy.infrastructure.gpu.shader_loader import ShaderLoader
 from negpy.kernel.image.logic import apply_geometry_orientation, rgba_to_rgb_into, working_oetf_decode
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
+from negpy.kernel.system.override import INTEGRATED_GPU_TEXTURE_CAP_DEFAULT
 from negpy.kernel.system.paths import get_resource_path
 from negpy.kernel.system import timing
 from negpy.services.rendering.base_read import NOT_READ, base_log_for, cached_base_log
@@ -137,6 +139,31 @@ logger = get_logger(__name__)
 _ALT_MODE = {AltProcess.NONE: 0, AltProcess.LITH: 1, AltProcess.CYANOTYPE: 2, AltProcess.SABATTIER: 0}
 # One pass each, pointwise; Sabattier's three passes are dispatched on their own.
 _ALT_SHADER = {AltProcess.LITH: "lith", AltProcess.CYANOTYPE: "cyanotype"}
+# A tile's per-pixel stages, joined into two passes: nothing reads its in-between results, and writing
+# them to memory takes longer than most of these stages do. Sabattier's passes stay on their own: the
+# lines need a blur, and a fold joined to toning rounds differently, as the compiler then knows that
+# its three channels are equal. Joining drops toning's crop offset, which is zero in a tile.
+_PRINT_STAGES = ("geometry", "normalization")
+_FINISH_STAGES = ("toning", "finish", "output_encode")
+_TILE_PASSES = {
+    "tile_exposure": (*_PRINT_STAGES, "exposure"),
+    "tile_transfer": (*_PRINT_STAGES, "transfer"),
+    "tile_lab": ("lab", *_FINISH_STAGES),
+    **{f"tile_{alt}": ("lab", alt, *_FINISH_STAGES) for alt in _ALT_SHADER.values()},
+    "tile_sabattier": _FINISH_STAGES,
+}
+# Passes made from the stages' shaders, with the switches that set them apart.
+_DERIVED_PASSES: Dict[str, Tuple[Tuple[str, ...], Dict[str, bool]]] = {
+    **{name: (stages, {"PLACED": True} if stages[0] == "geometry" else {}) for name, stages in _TILE_PASSES.items()},
+    **{f"sharpen_blur_{axis}": ((f"lab_blur_{axis}",), {"CHROMA": False}) for axis in "hv"},
+    **{f"chroma_blur_{axis}": ((f"lab_blur_{axis}",), {"SHARPEN": False}) for axis in "hv"},
+}
+# Workgroups that are not 8x8, as in the shaders.
+_WORKGROUPS = {
+    **dict.fromkeys(["autocrop", "metrics", "clahe_hist", "density_hist", "color_hist", "waveform", "vectorscope"], (16, 16)),
+    **dict.fromkeys(["lab_blur_h", "sharpen_blur_h", "chroma_blur_h"], (128, 1)),
+    **dict.fromkeys(["lab_blur_v", "sharpen_blur_v", "chroma_blur_v"], (1, 128)),
+}
 
 # Hardware constants
 UNIFORM_ALIGNMENT_DEFAULT = 256
@@ -151,6 +178,13 @@ TILE_SIZE = 2048
 # APUs) have ample real VRAM and don't need -- or want -- the export slowed down for it.
 TILE_SIZE_LOW_VRAM = 1024
 TILE_HALO = 32
+# Tiles submitted before the oldest is read back, for TILE_SIZE and for TILE_SIZE_LOW_VRAM. They
+# share the pooled textures; each holds a readback buffer.
+TILES_IN_FLIGHT = 2
+SMALL_TILES_IN_FLIGHT = 4
+# The largest tiled frame kept on the GPU: an HQ preview at the size integrated GPUs are capped to,
+# about 0.45 GB. A larger one is assembled in host memory.
+FRAME_MAX_PX = INTEGRATED_GPU_TEXTURE_CAP_DEFAULT**2
 # A direct frame keeps an image-size rgba32float texture chain for stage resume.
 # Above this pixel count, tiling bounds the complete working set.
 TILING_THRESHOLD_PX = 12_000_000
@@ -227,6 +261,18 @@ def _build_analysis_source(
         ay1, ay2, ax1, ax2 = analysis_roi
         analysis_source = np.ascontiguousarray(analysis_source[ay1:ay2, ax1:ax2])
     return analysis_source, an_buffer
+
+
+def _area_axis(src: int, dst: int) -> np.ndarray:
+    """``resize_area``'s taps along an axis, a row per output position: the first source pixel, then the weights."""
+    scale = 1.0 / (dst / src)
+    lo = np.arange(dst) * scale
+    hi = lo + scale
+    first = np.floor(lo + 1e-3)
+    pixel = first[:, None] + np.arange(int(np.ceil(scale)) + 1)
+    share = np.minimum(pixel + 1, hi[:, None]) - np.maximum(pixel, lo[:, None])
+    share[(share <= 1e-3) | (pixel >= src)] = 0.0
+    return np.column_stack([first, share / np.minimum(scale, src - lo)[:, None]]).astype(np.float32)
 
 
 def _binding_identity(idx: int, res: Any) -> tuple:
@@ -347,12 +393,10 @@ class GPUEngine:
             "clahe_hist": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "clahe_hist.wgsl")),
             "clahe_cdf": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "clahe_cdf.wgsl")),
             "clahe_apply": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "clahe_apply.wgsl")),
-            "lab_sharpen_h": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "lab_sharpen_h.wgsl")),
-            "lab_sharpen_v": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "lab_sharpen_v.wgsl")),
+            "lab_blur_h": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "lab_blur_h.wgsl")),
+            "lab_blur_v": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "lab_blur_v.wgsl")),
             "sharpen_grain_hist": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "sharpen_grain_hist.wgsl")),
             "sharpen_grain_pick": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "sharpen_grain_pick.wgsl")),
-            "chroma_lowpass_h": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "chroma_lowpass_h.wgsl")),
-            "chroma_lowpass_v": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "chroma_lowpass_v.wgsl")),
             "rl_init": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "rl_init.wgsl")),
             "rl_blur_h": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "rl_blur_h.wgsl")),
             "rl_div_v": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "rl_div_v.wgsl")),
@@ -372,6 +416,8 @@ class GPUEngine:
             "vectorscope": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "vectorscope.wgsl")),
             "scope_proof": get_resource_path(os.path.join("negpy", "features", "lab", "shaders", "scope_proof.wgsl")),
             "layout": get_resource_path(os.path.join("negpy", "features", "toning", "shaders", "layout.wgsl")),
+            "pack": get_resource_path(os.path.join("negpy", "features", "toning", "shaders", "pack.wgsl")),
+            "paper": get_resource_path(os.path.join("negpy", "features", "toning", "shaders", "paper.wgsl")),
         }
         self._pipelines: Dict[str, Any] = {}
         self._scope_lut_ref: Optional[np.ndarray] = None
@@ -380,6 +426,8 @@ class GPUEngine:
         self._tex_cache: Dict[Tuple[int, int, int, str], GPUTexture] = {}
         # Print-stock LUTs by key, outside the pool: a stock's LUT outlives the frames that use it.
         self._lut_textures: Dict[str, Tuple[Any, GPUTexture]] = {}
+        # By slot, one for each tile in flight (_submit_copy).
+        self._tile_markers: Dict[int, Any] = {}
         self._exposure_lut: Optional[PrintLut] = None
         self._tex_gen: Dict[Tuple[int, int, int, str], int] = {}
         self._render_gen: int = 0
@@ -402,7 +450,7 @@ class GPUEngine:
         # Packed byte size per stage. A stage that exceeds the 256B dynamic-offset
         # alignment (exposure) occupies multiple aligned slots.
         self._uniform_sizes = {
-            "geometry": 64,
+            "geometry": 80,
             "normalization": 1264,
             "exposure": 544,
             "transfer": 208,
@@ -459,7 +507,7 @@ class GPUEngine:
 
         # Persistent staging buffers, so no create_buffer() per readback
         self._metrics_staging: Optional[Any] = None
-        # slot -> (prb, height, buffer): the tiled path alternates two slots.
+        # slot -> (prb, height, buffer): the tiled path cycles through the slots.
         self._downsample_staging: Dict[int, Tuple[int, int, Any]] = {}
 
         # (key, grid): a pure function of geometry, reused across settled frames
@@ -571,9 +619,9 @@ class GPUEngine:
         labels = {key[3] for key in stale}
         if labels & {"local_ev", "local_key", "local_filter"}:
             self._local_ev_key = None
-        if labels & {"rl_a", "rl_b", "sharpen_h", "sharpen_v"}:
+        if labels & {"rl_a", "rl_b", "sharpen_v"}:
             self._sharpen_state_key = None
-        if labels & {"chroma_h", "chroma_v"}:
+        if labels & {"chroma_v"}:
             self._chroma_state_key = None
         if "contrast_mask" in labels:
             self._mask_tex_key = None
@@ -597,6 +645,13 @@ class GPUEngine:
             return False
         paper_w, paper_h, *_ = self._calculate_layout_dims(settings, w_rot, h_rot, None)
         return max(paper_w, paper_h) > max_tex
+
+    def _drop_sources(self) -> None:
+        """Forget the pooled source textures. Each is freed once the GPU has run the work that reads it."""
+        for key in [k for k in self._tex_cache if k[3] == "source"]:
+            del self._tex_cache[key]
+            self._tex_gen.pop(key, None)
+        self._bind_group_cache.clear()
 
     def _release_texture_pool(self, retain: Optional[GPUTexture] = None) -> None:
         """Destroy pooled textures after their submitted work is complete."""
@@ -669,13 +724,13 @@ class GPUEngine:
             len(self._pipelines),
         )
 
-    def _create_pipeline(self, shader_path: str) -> Any:
-        shader_module = ShaderLoader.load(shader_path)
+    def _create_pipeline(self, *shader_paths: str, switches: Optional[Dict[str, bool]] = None) -> Any:
+        shader_module = ShaderLoader.load_joined(shader_paths, switches)
         assert self.gpu.device is not None
         try:
             return self.gpu.device.create_compute_pipeline(layout="auto", compute={"module": shader_module, "entry_point": "main"})
         except Exception:
-            logger.exception(f"Failed to compile pipeline: {shader_path}")
+            logger.exception(f"Failed to compile pipeline: {shader_paths}")
             raise
 
     def _slot_bytes(self, name: str) -> int:
@@ -725,6 +780,9 @@ class GPUEngine:
         source_base_log: Any = NOT_READ,
         sabattier_sigma_override: Optional[float] = None,
         diffusion_override: Optional[Tuple[np.ndarray, Tuple[int, int, int, int]]] = None,
+        # (x, y, width, height): the size the passes of a tile work at, and where `img` lies in it.
+        # None = the size of `img`.
+        tile_padding: Optional[Tuple[int, int, int, int]] = None,
         # Crop tool preview: toning and finish span the whole rotated frame, with no border or
         # carrier; the meter, contrast mask and active_roi stay on the crop, as in the CPU engine.
         full_frame: bool = False,
@@ -780,13 +838,15 @@ class GPUEngine:
             self._density_metrics_cache = None
 
         # ROI calculation
+        tile_place = (0, 0, w, h)
         if tiling_mode and full_dims:
-            w_rot, h_rot = w, h
+            pad_x, pad_y, w_rot, h_rot = tile_padding or (0, 0, w, h)
+            tile_place = (pad_x, pad_y, w, h)
             x1, y1 = 0, 0
-            crop_w, crop_h = w, h
+            crop_w, crop_h = w_rot, h_rot
             actual_full_dims = full_dims
-            orig_shape = (h, w)
-            roi = (0, h, 0, w)
+            orig_shape = (h_rot, w_rot)
+            roi = (0, h_rot, 0, w_rot)
         else:
             rot = settings.geometry.rotation % 4
             w_rot, h_rot = (h, w) if rot in (1, 3) else (w, h)
@@ -1222,6 +1282,7 @@ class GPUEngine:
             render_size_ref,
             scale_factor,
             vignette_full_crop=vignette_full_crop,
+            tile_place=tile_place,
             full_frame=full_frame,
             metered_anchor=metered_anchor,
             textural_range=textural_range,
@@ -1246,16 +1307,18 @@ class GPUEngine:
             self._buffers["clahe_c"].upload(clahe_cdf_override)
 
         timing.lap("uniforms")
-        # Texture chain
+        # Texture chain. What a tile's joined passes never write (_TILE_PASSES) is a 1x1 dummy.
+        alt = settings.altproc.alt_process if settings.process.process_mode == ProcessMode.BW else AltProcess.NONE
+        first_size = (1, 1) if tiling_mode else (w_rot, h_rot)
+        lab_size = (1, 1) if tiling_mode and alt != AltProcess.SABATTIER else (w_rot, h_rot)
+        finish_size = (1, 1) if tiling_mode else (crop_w, crop_h)
         tex_geom = self._get_intermediate_texture(
-            w_rot,
-            h_rot,
+            *first_size,
             wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING,
             "geom",
         )
         tex_norm = self._get_intermediate_texture(
-            w_rot,
-            h_rot,
+            *first_size,
             wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_SRC,
             "norm",
         )
@@ -1265,15 +1328,8 @@ class GPUEngine:
             wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING,
             "expo",
         )
-        tex_clahe = self._get_intermediate_texture(
-            w_rot,
-            h_rot,
-            wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING,
-            "clahe",
-        )
         tex_lab = self._get_intermediate_texture(
-            w_rot,
-            h_rot,
+            *lab_size,
             wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING,
             "lab",
         )
@@ -1337,15 +1393,14 @@ class GPUEngine:
             "local_filter",
         )
         tex_toning = self._get_intermediate_texture(
-            crop_w,
-            crop_h,
+            *finish_size,
             wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_SRC,
             "toning",
         )
 
         enc = device.create_command_encoder()
 
-        if start_stage <= 0:
+        if start_stage <= 0 and not tiling_mode:
             self._dispatch_pass(
                 enc,
                 "geometry",
@@ -1358,7 +1413,7 @@ class GPUEngine:
                 h_rot,
             )
 
-        if start_stage <= 1:
+        if start_stage <= 1 and not tiling_mode:
             self._dispatch_pass(
                 enc,
                 "normalization",
@@ -1422,39 +1477,24 @@ class GPUEngine:
                         tex_local_filter.upload(np.ascontiguousarray(local_maps[:, :, -3:]))
                     # A tiled export passes a per-tile slice, which is not reusable.
                     self._local_ev_key = None if tiled_maps else raster_key
-            if render_path(settings.process) is not RenderPath.PRINT:
-                # The transfer curve takes no dodge/burn map: local EV is a print-exposure
-                # input, and this path replaces the print.
-                self._dispatch_pass(
-                    enc,
-                    "transfer",
-                    [
-                        (0, tex_norm.view),
-                        (1, tex_expo.view),
-                        (2, self._get_uniform_binding("transfer")),
-                    ],
-                    w_rot,
-                    h_rot,
-                )
+            # The transfer curve takes no dodge/burn map: local EV is a print-exposure
+            # input, and this path replaces the print.
+            curve = "exposure" if render_path(settings.process) is RenderPath.PRINT else "transfer"
+            curve_inputs = [tex_expo.view, self._get_uniform_binding(curve)]
+            if curve == "exposure":
+                curve_inputs += [tex_local_ev.view, tex_mask.view, tex_local_key.view]
+                curve_inputs += [self._lut_texture(self._exposure_lut).view, tex_local_filter.view]
+            if tiling_mode:
+                # The stages' bindings in a row, without the textures that linked them (join_stages).
+                before = [source_tex.view, self._get_uniform_binding("geometry"), self._get_uniform_binding("normalization")]
+                self._dispatch_pass(enc, f"tile_{curve}", list(enumerate([*before, *curve_inputs])), w_rot, h_rot)
             else:
-                self._dispatch_pass(
-                    enc,
-                    "exposure",
-                    [
-                        (0, tex_norm.view),
-                        (1, tex_expo.view),
-                        (2, self._get_uniform_binding("exposure")),
-                        (3, tex_local_ev.view),
-                        (4, tex_mask.view),
-                        (5, tex_local_key.view),
-                        (6, self._lut_texture(self._exposure_lut).view),
-                        (7, tex_local_filter.view),
-                    ],
-                    w_rot,
-                    h_rot,
-                )
+                self._dispatch_pass(enc, curve, list(enumerate([tex_norm.view, *curve_inputs])), w_rot, h_rot)
 
         if settings.lab.clahe_strength > 0:
+            tex_clahe = self._get_intermediate_texture(
+                w_rot, h_rot, wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING, "clahe"
+            )
             if clahe_cdf_override is None and start_stage <= 3:
                 self._dispatch_pass(
                     enc,
@@ -1491,6 +1531,7 @@ class GPUEngine:
         else:
             prev_tex = tex_expo
 
+        tile_pass, tile_inputs = "tile_lab", []
         if start_stage <= 3:
             self._sharpen_state_key = None
             self._chroma_state_key = None
@@ -1517,19 +1558,29 @@ class GPUEngine:
                     self._dispatch_pass(enc, "rl_blur_h", [(0, tex_rl_a.view), (1, tex_rl_b.view), (2, lab_u), (3, sk)], w_rot, h_rot)
                     self._dispatch_pass(enc, "rl_mult_v", [(0, tex_rl_b.view), (1, tex_rl_a.view), (2, lab_u), (3, sk)], w_rot, h_rot)
                 tex_sharpen_v = tex_rl_a
+                blur_current = True
             elif settings.lab.sharpen > 0:
-                tex_sharpen_h = self._get_intermediate_texture(w_rot, h_rot, usage, "sharpen_h")
                 tex_sharpen_v = self._get_intermediate_texture(w_rot, h_rot, usage, "sharpen_v")
-                if not blur_current:
-                    sk = self._buffers["sharpen_k"]
-                    self._dispatch_pass(
-                        enc, "lab_sharpen_h", [(0, prev_tex.view), (1, tex_sharpen_h.view), (2, lab_u), (3, sk)], w_rot, h_rot
-                    )
-                    self._dispatch_pass(
-                        enc, "lab_sharpen_v", [(0, tex_sharpen_h.view), (1, tex_sharpen_v.view), (2, lab_u), (3, sk)], w_rot, h_rot
-                    )
             else:
                 tex_sharpen_v = self._get_intermediate_texture(1, 1, usage, "sharpen_v")
+                blur_current = True
+            # The Chroma Denoise low-pass reads only its input and sigma, so a lab-only change reuses it too.
+            chroma_sigma = chroma_denoise_sigma(chroma_denoise_radius(settings.lab.chroma_denoise, is_mono(settings.process)), scale_factor)
+            chroma_size = (w_rot, h_rot) if chroma_sigma > 0.0 else (1, 1)
+            tex_chroma_v = self._get_intermediate_texture(*chroma_size, usage, "chroma_v")
+            chroma_key = (chroma_sigma, w_rot, h_rot)
+            chroma_current = chroma_sigma <= 0.0 or chroma_key == self._chroma_state_key
+            if not (blur_current and chroma_current):
+                # Both blurs share their passes when both are due.
+                blur = "chroma_blur" if blur_current else "sharpen_blur" if chroma_current else "lab_blur"
+                tex_blur = self._get_intermediate_texture(w_rot, h_rot, usage | wgpu.TextureUsage.COPY_SRC, "lab_blur")
+                taps = [(2, lab_u), (3, self._buffers["sharpen_k"]), (4, self._buffers["chroma_k"])]
+                self._dispatch_pass(enc, f"{blur}_h", [(0, prev_tex.view), (1, tex_blur.view), *taps], w_rot, h_rot)
+                self._dispatch_pass(
+                    enc, f"{blur}_v", [(0, tex_blur.view), (1, tex_sharpen_v.view), *taps, (5, tex_chroma_v.view)], w_rot, h_rot
+                )
+            if not chroma_current:
+                self._chroma_state_key = chroma_key
             if settings.lab.sharpen > 0 and settings.lab.sharpen_auto_masking:
                 enc.clear_buffer(self._buffers["grain_hist"].buffer)
                 self._dispatch_pass(
@@ -1538,43 +1589,16 @@ class GPUEngine:
                 self._dispatch_pass(
                     enc, "sharpen_grain_pick", [(0, self._buffers["grain_hist"]), (1, self._buffers["auto_mask"]), (2, lab_u)], 1, 1
                 )
-            # The Chroma Denoise low-pass reads only its input and sigma, so a lab-only change reuses it too.
-            chroma_sigma = chroma_denoise_sigma(chroma_denoise_radius(settings.lab.chroma_denoise, is_mono(settings.process)), scale_factor)
-            if chroma_sigma > 0.0:
-                tex_chroma_h = self._get_intermediate_texture(w_rot, h_rot, usage, "chroma_h")
-                tex_chroma_v = self._get_intermediate_texture(w_rot, h_rot, usage, "chroma_v")
-                chroma_key = (chroma_sigma, w_rot, h_rot)
-                if chroma_key != self._chroma_state_key:
-                    ck = self._buffers["chroma_k"]
-                    self._dispatch_pass(
-                        enc, "chroma_lowpass_h", [(0, prev_tex.view), (1, tex_chroma_h.view), (2, lab_u), (3, ck)], w_rot, h_rot
-                    )
-                    self._dispatch_pass(
-                        enc, "chroma_lowpass_v", [(0, tex_chroma_h.view), (1, tex_chroma_v.view), (2, lab_u), (3, ck)], w_rot, h_rot
-                    )
-                    self._chroma_state_key = chroma_key
+            lab_inputs = [lab_u, tex_sharpen_v.view, tex_chroma_v.view, self._buffers["auto_mask"]]
+            if tiling_mode and alt != AltProcess.SABATTIER:
+                tile_inputs = [prev_tex.view, *lab_inputs]
             else:
-                tex_chroma_v = self._get_intermediate_texture(1, 1, usage, "chroma_v")
-            self._dispatch_pass(
-                enc,
-                "lab",
-                [
-                    (0, prev_tex.view),
-                    (1, tex_lab.view),
-                    (2, lab_u),
-                    (3, tex_sharpen_v.view),
-                    (4, tex_chroma_v.view),
-                    (5, self._buffers["auto_mask"]),
-                ],
-                w_rot,
-                h_rot,
-            )
+                self._dispatch_pass(enc, "lab", list(enumerate([prev_tex.view, tex_lab.view, *lab_inputs])), w_rot, h_rot)
 
         tex_pre_toning = tex_lab
 
         # Alternative processes are mutually exclusive, with no pass when none is picked: toning then reads tex_lab.
-        alt = settings.altproc.alt_process
-        if alt != AltProcess.NONE and settings.process.process_mode == ProcessMode.BW:
+        if alt != AltProcess.NONE:
             usage_alt = wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_SRC
             if alt == AltProcess.SABATTIER:
                 # The developed-silver mask, its blur in two separable passes (the Mackie line
@@ -1598,10 +1622,14 @@ class GPUEngine:
                         w_rot,
                         h_rot,
                     )
+                tile_pass, tile_inputs = "tile_sabattier", [tex_alt.view]
             else:
                 shader = _ALT_SHADER[alt]
-                tex_alt = self._get_intermediate_texture(w_rot, h_rot, usage_alt, shader)
-                if start_stage <= 5:
+                tex_alt = self._get_intermediate_texture(*first_size, usage_alt, shader)
+                if tiling_mode:
+                    tile_pass = f"tile_{shader}"
+                    tile_inputs.append(self._get_uniform_binding(shader))
+                elif start_stage <= 5:
                     self._dispatch_pass(
                         enc,
                         shader,
@@ -1615,7 +1643,7 @@ class GPUEngine:
                     )
             tex_pre_toning = tex_alt
 
-        if start_stage <= 6:
+        if start_stage <= 6 and not tiling_mode:
             self._dispatch_pass(
                 enc,
                 "toning",
@@ -1630,12 +1658,11 @@ class GPUEngine:
 
         # --- Finish (Vignette) ---
         tex_finish = self._get_intermediate_texture(
-            crop_w,
-            crop_h,
+            *finish_size,
             wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_SRC,
             "finish_tex",
         )
-        if start_stage <= 7:
+        if start_stage <= 7 and not tiling_mode:
             self._dispatch_pass(
                 enc,
                 "finish",
@@ -1866,7 +1893,7 @@ class GPUEngine:
         # encoded data. An output no larger than the preview has two slots, and the frame
         # goes to the one the canvas is not sampling. A larger one keeps one texture, to bound VRAM.
         out_usage = wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_SRC
-        out_w, out_h = tex_final.width, tex_final.height
+        out_w, out_h = (crop_w, crop_h) if tiling_mode else (tex_final.width, tex_final.height)
         if not tiling_mode and source_hash is not None and out_w * out_h <= APP_CONFIG.preview_render_size**2:
             slot_keys = [(out_w, out_h, out_usage, f"output_encoded_{i}") for i in (0, 1)]
             shown = [displayed_output is not None and self._tex_cache.get(key) is displayed_output for key in slot_keys]
@@ -1876,14 +1903,15 @@ class GPUEngine:
                 self._tex_gen[slot_keys[slot ^ 1]] = self._render_gen
             out_label = f"output_encoded_{slot}"
         else:
-            out_label = "output_encoded"
-        tex_output = self._get_intermediate_texture(
-            tex_final.width,
-            tex_final.height,
-            out_usage,
-            out_label,
-        )
-        self._dispatch_pass(enc, "output_encode", [(0, tex_final.view), (1, tex_output.view)], tex_final.width, tex_final.height)
+            # Nothing reads the first blur pass of a tile any more, so its output takes that texture.
+            out_label = "lab_blur" if tiling_mode else "output_encoded"
+        tex_output = self._get_intermediate_texture(out_w, out_h, out_usage, out_label)
+        if tiling_mode:
+            tile_inputs += [self._get_uniform_binding("toning"), self._get_uniform_binding("finish")]
+            tile_inputs += [self._buffers["carrier_s"], self._buffers["carrier_t"], tex_output.view]
+            self._dispatch_pass(enc, tile_pass, list(enumerate(tile_inputs)), out_w, out_h)
+        else:
+            self._dispatch_pass(enc, "output_encode", [(0, tex_final.view), (1, tex_output.view)], out_w, out_h)
         tex_final = tex_output
 
         device.queue.submit([enc.finish()])
@@ -2040,6 +2068,7 @@ class GPUEngine:
         render_size_ref: Optional[float],
         scale_factor: float,
         vignette_full_crop: Optional[Tuple[int, int, int, int]] = None,
+        tile_place: Optional[Tuple[int, int, int, int]] = None,
         full_frame: bool = False,
         metered_anchor: Optional[float] = None,
         textural_range: Optional[float] = None,
@@ -2077,6 +2106,7 @@ class GPUEngine:
         g_data += _keystone_inverse_bytes(settings.geometry.converge_v, settings.geometry.converge_h)
         if tiling_mode:
             g_data = b"\x00" * 64
+        g_data += struct.pack("iiii", *(tile_place or (0, 0, 0, 0)))
 
         f, c = bounds.floors, bounds.ceils
         # The shaders read only the B&W value.
@@ -2865,7 +2895,8 @@ class GPUEngine:
             return None
         prb = (tex.width * 16 + 255) & ~255
         cur = self._downsample_staging.get(slot)
-        if cur is None or cur[:2] != (prb, tex.height):
+        # A larger buffer serves as well.
+        if cur is None or cur[0] * cur[1] < prb * tex.height:
             if cur is not None:
                 cur[2].destroy()
             read_buf = device.create_buffer(
@@ -2894,7 +2925,7 @@ class GPUEngine:
         read_buf, prb, w, h = handle
         read_buf.map_sync(wgpu.MapMode.READ)
         try:
-            raw = np.frombuffer(read_buf.read_mapped(copy=False), dtype=np.uint8).reshape((h, prb))
+            raw = np.frombuffer(read_buf.read_mapped(copy=False), dtype=np.uint8, count=h * prb).reshape((h, prb))
             valid = raw[:, : w * 16]
             # The texture is already display-encoded (output_encode pass).
             rgba = valid.view(np.float32).reshape((h, w, 4))
@@ -2905,6 +2936,109 @@ class GPUEngine:
             return None
         finally:
             read_buf.unmap()
+
+    def _frame_buffers(
+        self, crop: Tuple[int, int], content: Tuple[int, int], paper: Tuple[int, int]
+    ) -> Optional[Tuple[RgbFrame, RgbFrame]]:
+        """Frames for a tiled picture: one takes the tiles, one the ``crop`` averaged to ``content`` on its
+        ``paper``, the same one if that changes nothing. None to assemble the picture in host memory: a size
+        is over a limit, or the memory is not there. Some GPUs bind
+        only 128 MB of a buffer, which is 11 MP.
+
+        Outside the pool, so that no later render paints over a frame the canvas shows. Its last
+        reference frees it."""
+        max_bytes = min(self.gpu.limits.get(name, 1 << 27) for name in ("max-buffer-size", "max-storage-buffer-binding-size"))
+        if any(w * h > FRAME_MAX_PX or w * h * 12 > max_bytes for w, h in (crop, paper)):
+            return None
+        # A preview never enlarges its crop, so _place_on_paper has no filter for it.
+        if APP_CONFIG.low_vram_export_tiling or content[0] > crop[0] or content[1] > crop[1]:
+            return None
+        device = self.gpu.device
+        assert device is not None
+        try:
+            tiles = RgbFrame(*crop)
+            frames = tiles, tiles if crop == content == paper else RgbFrame(*paper)
+            # The first write to a buffer makes the system find its memory.
+            encoder = device.create_command_encoder()
+            for frame in set(frames):
+                encoder.clear_buffer(frame.view)
+            device.queue.submit([encoder.finish()])
+            return frames
+        except Exception:
+            logger.warning("No GPU memory for a %dx%d frame; assembling it in host memory", *paper, exc_info=True)
+            return None
+
+    def _run_uncached(self, encoder: Any, name: str, resources: Sequence[Any], params: bytes, size: Tuple[int, int]) -> None:
+        """One 8x8 pass with uniforms of its own, last in ``resources``. Not through _dispatch_pass, whose
+        bind-group cache would hold on to a frame."""
+        device = self.gpu.device
+        assert device is not None
+        pipeline = self._pipelines[name]
+        uniforms = device.create_buffer_with_data(data=params, usage=wgpu.BufferUsage.UNIFORM)
+        bind_group = device.create_bind_group(
+            layout=pipeline.get_bind_group_layout(0),
+            entries=[{"binding": i, "resource": r} for i, r in enumerate([*resources, uniforms])],
+        )
+        pass_enc = encoder.begin_compute_pass()
+        pass_enc.set_pipeline(pipeline)
+        pass_enc.set_bind_group(0, bind_group)
+        pass_enc.dispatch_workgroups((size[0] + 7) // 8, (size[1] + 7) // 8)
+        pass_enc.end()
+
+    def _submit_copy(
+        self, tile: GPUTexture, origin: Tuple[int, int], frame: RgbFrame, at: Tuple[int, int], size: Tuple[int, int], slot: int
+    ) -> Any:
+        """Queues a copy of a tile's pixels into the frame, and hands back a buffer that maps once the tile is done."""
+        device = self.gpu.device
+        assert device is not None
+        # Not on_submitted_work_done: while one is pending, wgpu-py's poll thread waits for the whole
+        # queue, tiles submitted later included, and holds their submits up.
+        marker = self._tile_markers.get(slot)
+        if marker is None:
+            marker = device.create_buffer(size=4, usage=wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.MAP_READ)
+            self._tile_markers[slot] = marker
+        encoder = device.create_command_encoder()
+        self._run_uncached(encoder, "pack", [tile.view, frame.view], struct.pack("7I4x", *origin, *at, *size, frame.width), size)
+        encoder.clear_buffer(marker)
+        device.queue.submit([encoder.finish()])
+        return marker
+
+    def _place_on_paper(
+        self,
+        content: GPUTexture,
+        size: Tuple[int, int],
+        paper: RgbFrame,
+        offset: Tuple[int, int],
+        color: Tuple[float, ...],
+    ) -> None:
+        """Averages ``content`` down to ``size``, as ``resize_area`` does, onto ``paper`` filled with ``color``."""
+        device = self.gpu.device
+        assert device is not None
+        taps = [_area_axis(content.width, size[0]), _area_axis(content.height, size[1])]
+        paper_size = (paper.width, paper.height)
+        packed = isinstance(content, RgbFrame)
+        source_size = (content.width, content.height)
+        params = struct.pack("4f11i4x", *color, 1.0, *offset, *size, *(t.shape[1] - 1 for t in taps), *source_size, *paper_size, packed)
+        # The shader has a binding for either kind of source. The other one takes a dummy.
+        if packed:
+            sources = [content.view, self._get_intermediate_texture(1, 1, wgpu.TextureUsage.TEXTURE_BINDING, "no_source").view]
+        else:
+            sources = [device.create_buffer(size=4, usage=wgpu.BufferUsage.STORAGE), content.view]
+        axes = [device.create_buffer_with_data(data=t, usage=wgpu.BufferUsage.STORAGE) for t in taps]
+        encoder = device.create_command_encoder()
+        self._run_uncached(encoder, "paper", [*sources, paper.view, *axes], params, paper_size)
+        device.queue.submit([encoder.finish()])
+
+    def read_shrunk(self, tex: GPUTexture, long_edge: int) -> np.ndarray:
+        """The picture's RGB, averaged down on the GPU to ``long_edge`` when it is larger."""
+        w, h = tex.width, tex.height
+        if max(w, h) <= long_edge:
+            return tex.read_rgb()
+        scale = long_edge / max(w, h)
+        size = (max(1, round(w * scale)), max(1, round(h * scale)))
+        small = RgbFrame(*size)
+        self._place_on_paper(tex, size, small, (0, 0), (0.0, 0.0, 0.0))
+        return small.read_rgb()
 
     def _readback_downsampled(self, tex: GPUTexture) -> np.ndarray:
         """Reads back texture as float32 RGB array, handling hardware alignment."""
@@ -2934,17 +3068,19 @@ class GPUEngine:
     def _dispatch_pass(self, encoder: Any, pipeline_name: str, bindings: list, w: int, h: int) -> None:
         """Configures and dispatches a compute pass."""
         pipeline = self._pipelines.get(pipeline_name)
+        if pipeline is None and self._pipelines and pipeline_name in _DERIVED_PASSES:
+            # Built on first use: a compile the system has not cached yet takes about 0.1 s, and a session
+            # rarely needs more than a few of these.
+            stages, switches = _DERIVED_PASSES[pipeline_name]
+            pipeline = self._create_pipeline(*(self._shaders[stage] for stage in stages), switches=switches)
+            self._pipelines[pipeline_name] = pipeline
         if pipeline is None:
             raise RuntimeError(f"Pipeline not initialized: {pipeline_name}")
 
         if not self.gpu.device:
             raise RuntimeError("GPU device lost")
 
-        wg_x, wg_y = (
-            (16, 16)
-            if pipeline_name in ["autocrop", "metrics", "clahe_hist", "density_hist", "color_hist", "waveform", "vectorscope"]
-            else (8, 8)
-        )
+        wg_x, wg_y = _WORKGROUPS.get(pipeline_name, (8, 8))
 
         cache_key = (pipeline_name, tuple(_binding_identity(idx, res) for idx, res in bindings))
         bind_group = self._bind_group_cache.get(cache_key)
@@ -3012,8 +3148,10 @@ class GPUEngine:
         render_size_ref: Optional[float] = None,
         film_base: Optional[tuple] = None,
         source_base_log: Any = NOT_READ,
-    ) -> Tuple[np.ndarray, Dict[str, Any]]:
-        """High-level processing entry point with automatic tiling."""
+        tiled_to_texture: bool = False,
+    ) -> Tuple[Any, Dict[str, Any]]:
+        """High-level processing entry point with automatic tiling. An array comes back, or with
+        ``tiled_to_texture`` an RgbFrame for a tiled frame the GPU can hold."""
         self._init_resources()
         # A tiled preview follows frames the canvas may still sample.
         self.evict_stale_textures(destroy=not memory_bounded)
@@ -3030,6 +3168,7 @@ class GPUEngine:
                 render_size_ref=render_size_ref,
                 film_base=film_base,
                 source_base_log=source_base_log,
+                to_texture=tiled_to_texture,
             )
         tex_final, metrics = self.process_to_texture(
             img,
@@ -3062,7 +3201,8 @@ class GPUEngine:
         memory_bounded: bool = False,
         render_size_ref: Optional[float] = None,
         source_base_log: Any = NOT_READ,
-    ) -> Tuple[np.ndarray, Dict[str, Any]]:
+        to_texture: bool = False,
+    ) -> Tuple[Any, Dict[str, Any]]:
         """Processes ultra-high resolution images using memory-efficient tiling."""
         h, w = img.shape[:2]
         transient_tiles = memory_bounded or APP_CONFIG.low_vram_export_tiling
@@ -3160,6 +3300,10 @@ class GPUEngine:
             roi = (0, h_rot, 0, w_rot)
         y1, y2, x1, x2 = roi
         crop_w, crop_h = x2 - x1, y2 - y1
+
+        paper_w, paper_h, content_w, content_h, off_x, off_y, _ = self._calculate_layout_dims(settings, crop_w, crop_h, render_size_ref)
+        # Before the meters, which leave the GPU idle: the system takes a while to hand over this much memory.
+        frames = self._frame_buffers((crop_w, crop_h), (content_w, content_h), (paper_w, paper_h)) if to_texture else None
 
         # All global meters read the same downsample + scaled ROI; compute lazily once.
         ah, aw = img_rot.shape[:2]
@@ -3321,12 +3465,11 @@ class GPUEngine:
             global_diffusion = None if plane is None else (plane, (x1, y1, crop_w, crop_h))
             self._mask_tex_key = None
 
-        paper_w, paper_h, content_w, content_h, off_x, off_y, _ = self._calculate_layout_dims(settings, crop_w, crop_h, render_size_ref)
-        full_source_res = np.empty((crop_h, crop_w, 3), dtype=np.float32)
+        full_source_res = np.empty((crop_h, crop_w, 3) if frames is None else (0, 0, 3), dtype=np.float32)
 
         # Defect repairs are baked into the source before the engine, so no stage here
         # samples beyond its own pixel for them and the halo owes them nothing.
-        halo = TILE_HALO
+        lab_reach = 0  # the lab stage's filters all read its input, so the widest one counts
         # The sharpen blur reads ±kernel-radius px, which outgrows TILE_HALO at large
         # radii and shows tile seams in the USM band. RL's influence spreads with the
         # iterations but decays geometrically, so 6x the kernel radius covers it. Capped
@@ -3334,24 +3477,34 @@ class GPUEngine:
         if settings.lab.sharpen > 0:
             k_radius = len(gaussian_kernel_1d(settings.lab.sharpen_radius)) // 2
             mult = 6 if settings.lab.sharpen_method == SharpenMethod.RL else 1
-            halo = max(halo, k_radius * mult)
+            lab_reach = max(lab_reach, k_radius * mult)
         # Glow/halation taps reach up to their radius (lab.wgsl). Without this the bloom
         # seams at tile edges on big exports.
         if settings.lab.glow_amount > 0.0:
-            halo = max(halo, glow_reach_px((h_rot, w_rot)) + 1)
+            lab_reach = max(lab_reach, glow_reach_px((h_rot, w_rot)) + 1)
         if settings.lab.halation_strength > 0.0:
-            halo = max(halo, halation_reach_px((h_rot, w_rot)) + 1)
+            lab_reach = max(lab_reach, halation_reach_px((h_rot, w_rot)) + 1)
         # Chroma Denoise reads its low-pass kernel's half-width, plus one for the edge test's neighbors.
         chroma_sigma = chroma_denoise_sigma(chroma_denoise_radius(settings.lab.chroma_denoise, is_mono(settings.process)), scale_factor)
         if chroma_sigma > 0.0:
-            halo = max(halo, len(gaussian_kernel_1d(chroma_sigma)) // 2 + 2)
+            lab_reach = max(lab_reach, len(gaussian_kernel_1d(chroma_sigma)) // 2 + 2)
         # The Mackie-line blur reads its kernel's half-width each side, sigma from the whole
         # frame's short side, so every tile draws the frame's line.
         sabattier_sigma = None
+        line_reach = 0
         if settings.altproc.alt_process == AltProcess.SABATTIER and settings.process.process_mode == ProcessMode.BW:
             sabattier_sigma = line_sigma_px(settings.altproc.sabattier_agitation, (h_rot, w_rot))
             if sabattier_sigma > 0.0:
-                halo = max(halo, len(gaussian_kernel_1d(sabattier_sigma)) // 2 + 1)
+                line_reach = len(gaussian_kernel_1d(sabattier_sigma)) // 2 + 1
+        halo = max(TILE_HALO, lab_reach, line_reach)
+        # Padding changes nothing only for stages that stay inside the halo: RL's influence does not
+        # end there, the automatic mask meters the whole tile, and the Mackie line blurs what the lab
+        # stage wrote, so their reaches add up.
+        sharpen_spreads = settings.lab.sharpen > 0 and (
+            settings.lab.sharpen_method == SharpenMethod.RL or settings.lab.sharpen_auto_masking
+        )
+        # The wide halo of a glow costs more to pad than the shared textures save.
+        paddable = lab_reach + line_reach <= halo <= 512 and not sharpen_spreads and settings.lab.glow_amount <= 0.0
         halo = min(halo, 512)
 
         # Opt-in (AppConfig.low_vram_export_tiling, off by default): a smaller tile
@@ -3362,67 +3515,123 @@ class GPUEngine:
         # overlap for throughput.
         low_vram = transient_tiles
         tile_size = TILE_SIZE_LOW_VRAM if low_vram else TILE_SIZE
+        in_flight = 1 if APP_CONFIG.low_vram_export_tiling else SMALL_TILES_IN_FLIGHT if low_vram else TILES_IN_FLIGHT
 
-        # The queue serializes tile N's staging copy ahead of tile N+1's passes, so
-        # deferring the map_sync by one tile is safe and overlaps the wait.
-        pending: Optional[tuple] = None
-        tile_index = 0
-        pooled_shape: Optional[tuple] = None  # low VRAM: the one tile input shape the pool holds
+        def tile_window(ty: int, tx: int) -> Tuple[int, int, int, int]:
+            """The source rows and columns tile ``(ty, tx)`` reads, halo included."""
+            tw, th = min(tile_size, crop_w - tx), min(tile_size, crop_h - ty)
+            return (
+                max(0, y1 + ty - halo),
+                min(h_rot, y1 + ty + th + halo),
+                max(0, x1 + tx - halo),
+                min(w_rot, x1 + tx + tw + halo),
+            )
+
+        tiles = [(ty, tx) for ty in range(0, crop_h, tile_size) for tx in range(0, crop_w, tile_size)]
+        windows = {tile: tile_window(*tile) for tile in tiles}
+        tallest = max(bottom - top for top, bottom, _, _ in windows.values())
+        widest = max(right - left for _, _, left, right in windows.values())
+
+        def padded(lo: int, hi: int, size: int, limit: int) -> Tuple[int, int]:
+            """``lo:hi`` widened to ``size`` within ``0:limit``, unless it is a sliver."""
+            if not paddable or (hi - lo) * 2 < size:
+                return lo, hi
+            lo = min(lo, limit - size)
+            return lo, lo + size
+
+        # Padded to the size of the largest, so that the tiles share pooled textures.
+        inputs = {
+            tile: (*padded(top, bottom, tallest, h_rot), *padded(left, right, widest, w_rot))
+            for tile, (top, bottom, left, right) in windows.items()
+        }
+
+        def tile_shapes(tile: Tuple[int, int]) -> list:
+            """The size of a tile with its padding, then without."""
+            return [(bottom - top, right - left) for top, bottom, left, right in (inputs[tile], windows[tile])]
+
+        if low_vram:
+            # The pool holds one tile shape at a time, so finish each shape before the next.
+            # The largest first, so that the staging buffers it makes fit the others.
+            tiles.sort(key=tile_shapes, reverse=True)
+
+        # The queue serializes tile N's staging copy ahead of tile N+1's passes, so deferring
+        # the map_sync is safe, and the GPU works on later tiles while this one is copied out.
+        # A frame kept on the GPU only waits here, which bounds the uploads in flight.
+        pending: deque = deque()
+
+        def resolve_oldest() -> None:
+            p_handle, p_ty, p_tx, p_th, p_tw, p_oy, p_ox = pending.popleft()
+            if frames is not None:
+                p_handle.map_sync(wgpu.MapMode.READ)
+                p_handle.unmap()
+                return
+            self._resolve_readback(p_handle, full_source_res[p_ty : p_ty + p_th, p_tx : p_tx + p_tw], (p_oy, p_ox))
+
+        pooled: list = []  # low VRAM: the tile_shapes the pool holds
         timing.lap("global bounds/setup")
         with timing.step("tiles"):
-            for ty in range(0, crop_h, tile_size):
-                for tx in range(0, crop_w, tile_size):
-                    tw, th = min(tile_size, crop_w - tx), min(tile_size, crop_h - ty)
-                    ix1, iy1 = max(0, x1 + tx - halo), max(0, y1 + ty - halo)
-                    ix2, iy2 = (
-                        min(w_rot, x1 + tx + tw + halo),
-                        min(h_rot, y1 + ty + th + halo),
-                    )
-                    maps_tile = np.ascontiguousarray(local_maps_rot[iy1:iy2, ix1:ix2]) if local_maps_rot is not None else None
-                    ox, oy = x1 + tx - ix1, y1 + ty - iy1
-                    if low_vram and pooled_shape not in (None, (iy2 - iy1, ix2 - ix1)):
-                        self._release_texture_pool()
-                    pooled_shape = (iy2 - iy1, ix2 - ix1)
-                    tile_res, _ = self.process_to_texture(
-                        img_rot[iy1:iy2, ix1:ix2],
-                        settings,
-                        scale_factor=scale_factor,
-                        tiling_mode=True,
-                        bounds_override=global_bounds,
-                        metered_anchor_override=global_metered_anchor,
-                        textural_range_override=global_textural_range,
-                        neutral_axis_override=global_neutral_axis,
-                        shadow_point_override=global_shadow_point,
-                        highlight_point_override=global_highlight_point,
-                        global_offset=(ix1, iy1),
-                        full_dims=(w_rot, h_rot),
-                        clahe_cdf_override=global_cdfs,
-                        apply_layout=False,
-                        vignette_full_crop=(crop_w, crop_h, tx - ox, ty - oy),
-                        local_maps=maps_tile,
-                        cam_xyz=cam_xyz,
-                        camera_wb=camera_wb,
-                        contrast_mask_override=global_mask,
-                        sabattier_sigma_override=sabattier_sigma,
-                        diffusion_override=global_diffusion,
-                    )
-                    handle = self._submit_readback(tile_res, slot=0 if low_vram else tile_index % 2)
-                    if low_vram:
-                        self._resolve_readback(handle, full_source_res[ty : ty + th, tx : tx + tw], (oy, ox))
-                    else:
-                        if pending is not None:
-                            p_handle, p_ty, p_tx, p_th, p_tw, p_oy, p_ox = pending
-                            self._resolve_readback(p_handle, full_source_res[p_ty : p_ty + p_th, p_tx : p_tx + p_tw], (p_oy, p_ox))
-                        pending = (handle, ty, tx, th, tw, oy, ox)
-                    tile_index += 1
-            if pending is not None:
-                p_handle, p_ty, p_tx, p_th, p_tw, p_oy, p_ox = pending
-                self._resolve_readback(p_handle, full_source_res[p_ty : p_ty + p_th, p_tx : p_tx + p_tw], (p_oy, p_ox))
+            for tile_index, (ty, tx) in enumerate(tiles):
+                tw, th = min(tile_size, crop_w - tx), min(tile_size, crop_h - ty)
+                top, bottom, left, right = windows[ty, tx]
+                iy1, iy2, ix1, ix2 = inputs[ty, tx]
+                maps_tile = np.ascontiguousarray(local_maps_rot[iy1:iy2, ix1:ix2]) if local_maps_rot is not None else None
+                ox, oy = x1 + tx - ix1, y1 + ty - iy1
+                shapes = tile_shapes((ty, tx))
+                if low_vram and pooled and pooled[0] != shapes[0]:
+                    while pending:
+                        resolve_oldest()
+                    self._release_texture_pool()
+                elif low_vram and pooled != shapes:
+                    self._drop_sources()
+                pooled = shapes
+                tile_res, _ = self.process_to_texture(
+                    img_rot[top:bottom, left:right],
+                    settings,
+                    scale_factor=scale_factor,
+                    tiling_mode=True,
+                    bounds_override=global_bounds,
+                    metered_anchor_override=global_metered_anchor,
+                    textural_range_override=global_textural_range,
+                    neutral_axis_override=global_neutral_axis,
+                    shadow_point_override=global_shadow_point,
+                    highlight_point_override=global_highlight_point,
+                    global_offset=(ix1, iy1),
+                    full_dims=(w_rot, h_rot),
+                    clahe_cdf_override=global_cdfs,
+                    apply_layout=False,
+                    vignette_full_crop=(crop_w, crop_h, tx - ox, ty - oy),
+                    local_maps=maps_tile,
+                    cam_xyz=cam_xyz,
+                    camera_wb=camera_wb,
+                    contrast_mask_override=global_mask,
+                    sabattier_sigma_override=sabattier_sigma,
+                    diffusion_override=global_diffusion,
+                    tile_padding=(left - ix1, top - iy1, ix2 - ix1, iy2 - iy1),
+                )
+                if frames is None:
+                    handle: Any = self._submit_readback(tile_res, slot=tile_index % in_flight)
+                else:
+                    handle = self._submit_copy(tile_res, (ox, oy), frames[0], (tx, ty), (tw, th), slot=tile_index % in_flight)
+                pending.append((handle, ty, tx, th, tw, oy, ox))
+                if len(pending) == in_flight:
+                    resolve_oldest()
+            while pending:
+                resolve_oldest()
             if low_vram:
                 self._release_texture_pool()
 
         # Mirrors PrintService.apply_layout: only INTER_AREA is area-correct on a shrink.
         shrinking = content_w < crop_w or content_h < crop_h
+        color_hex = PrintService.effective_border_color(settings.finish, settings.toning).lstrip("#")
+        color = tuple(int(color_hex[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
+        # metrics_ref comes from the preview-size metering render; the rect must describe this buffer.
+        metrics_ref["content_rect"] = (off_x, off_y, content_w, content_h)
+        if frames is not None:
+            content, frame = frames
+            if frame is not content:
+                self._place_on_paper(content, (content_w, content_h), frame, (off_x, off_y), color)
+            metrics_ref["base_positive"] = frame
+            return frame, metrics_ref
         scaled_content = full_source_res
         if content_w != crop_w or content_h != crop_h:
             src = np.ascontiguousarray(full_source_res, dtype=np.float32)
@@ -3433,13 +3642,9 @@ class GPUEngine:
         if (paper_w, paper_h, off_x, off_y) == (content_w, content_h, 0, 0):
             result = scaled_content
         else:
-            color_hex = PrintService.effective_border_color(settings.finish, settings.toning).lstrip("#")
-            color = tuple(int(color_hex[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
             content = np.ascontiguousarray(scaled_content, dtype=np.float32)
             result = negpy_core.place_on_paper(content, (paper_h, paper_w), (off_y, off_x), color)
         metrics_ref["base_positive"] = result
-        # metrics_ref comes from the preview-size metering render; the rect must describe this buffer.
-        metrics_ref["content_rect"] = (off_x, off_y, content_w, content_h)
         return result, metrics_ref
 
     def cleanup(self, collect: bool = True, retain: Optional[GPUTexture] = None) -> None:
@@ -3489,6 +3694,7 @@ class GPUEngine:
         for staging in self._downsample_staging.values():
             staging[2].destroy()
         self._downsample_staging.clear()
+        self._tile_markers.clear()
         for buf in self._buffers.values():
             buf.destroy()
         self._buffers.clear()

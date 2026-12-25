@@ -2853,6 +2853,23 @@ class TestAppController(unittest.TestCase):
         # Zoom should NOT be reset
         mock_slot.assert_not_called()
 
+    def test_toggle_hq_preview_does_not_file_the_frame_on_screen(self):
+        """No key asks for it again, and an HQ frame would hold hundreds of MB until others push it out."""
+        from negpy.infrastructure.gpu.resources import GPUTexture
+
+        self.controller.state.current_file_path = "dummy.dng"
+        self.controller.state.last_metrics["base_positive"] = shown = MagicMock(spec=GPUTexture)
+        self.controller._last_render_identity = ("hash", "key", None)
+        self.controller.toggle_hq_preview()
+        self.assertIsNone(self.controller._render_memo.get("hash", "key"))
+        self.assertIs(self.controller._spared_texture, shown)
+
+    def test_a_rendered_thumbnail_redraws_the_zoom_map(self):
+        self.controller.canvas = MagicMock()
+        self.controller.session.asset_model = MagicMock()
+        self.controller._on_rendered_thumbnail({"key": None})
+        self.controller.canvas.refresh_navigator.assert_called_once_with()
+
     def test_preview_loaded_updates_state_and_emits_signal(self):
         """Successful preview loads should publish dimensions before rendering starts."""
         mock_slot = MagicMock()

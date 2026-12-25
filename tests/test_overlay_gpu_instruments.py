@@ -22,9 +22,9 @@ class _FakeTexture:
         self._array = np.full((H, W, 4), value, dtype=np.float32)
         self.readbacks = 0
 
-    def readback(self):
+    def read_rgb(self):
         self.readbacks += 1
-        return self._array
+        return self._array[:, :, :3].copy()
 
 
 def _overlay(tex: _FakeTexture) -> CanvasOverlay:
@@ -116,7 +116,7 @@ def test_dropping_the_texture_stops_the_instruments():
 
 def test_a_failed_readback_does_not_break_the_paint():
     tex = _FakeTexture()
-    tex.readback = lambda: (_ for _ in ()).throw(RuntimeError("device lost"))
+    tex.read_rgb = lambda: (_ for _ in ()).throw(RuntimeError("device lost"))
     overlay = _overlay(tex)
 
     assert overlay._host_buffer() is None

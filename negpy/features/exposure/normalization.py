@@ -236,7 +236,7 @@ def sorted_channel_grid(img_log: ImageBuffer) -> np.ndarray:
     Per-channel sorted values of a prefiltered grid, shape (n, 3). The clip percentiles
     index into it, so a clip drag re-reads one sort instead of re-partitioning the grid.
     """
-    return np.sort(img_log.reshape(-1, 3), axis=0)
+    return negpy_core.sort_channels(np.ascontiguousarray(img_log, dtype=np.float32))
 
 
 def to_log_density(image: ImageBuffer) -> ImageBuffer:

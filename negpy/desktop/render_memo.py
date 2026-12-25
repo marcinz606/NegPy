@@ -11,6 +11,8 @@ stale memo can only ever flash briefly, never persist).
 Buffers are stored by reference under the same read-only contract as the
 preview cache. A GPU render lands here as the texture itself, retained out of the
 engine's pool on the file switch — so the memo owns those textures and frees them.
+An HQ frame, which is in no pool, is freed by its last reference instead, as the
+canvas may still show it.
 """
 
 from __future__ import annotations
@@ -39,6 +41,10 @@ class RenderMemo:
             return max(2, int(getattr(self._app, "preview_cache_max_full_res_entries", 2)))
         return max(2, int(getattr(self._app, "render_memo_max_entries", 8)))
 
+    def full(self) -> bool:
+        """True when another entry would push the oldest one out."""
+        return len(self._entries) >= self._budget()
+
     def _dispose(self, entry: "Optional[tuple[str, dict]]", keep: "Optional[dict]" = None) -> None:
         """Free the GPU textures an entry owns; strip mosaics are arrays and pass
         through. ``keep`` spares what the replacing payload also holds — re-storing a
@@ -48,7 +54,7 @@ class RenderMemo:
         spared = [] if keep is None else list(keep.values())
         for value in entry[1].values():
             destroy = getattr(value, "destroy", None)
-            if callable(destroy) and not any(value is s for s in spared):
+            if callable(destroy) and getattr(value, "pooled", True) and not any(value is s for s in spared):
                 destroy()
 
     def store(self, file_hash: str, memo_key: str, payload: dict) -> None:

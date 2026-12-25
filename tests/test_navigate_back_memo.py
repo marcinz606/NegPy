@@ -20,6 +20,8 @@ from negpy.desktop.render_memo import RenderMemo
 class _FakeTexture:
     """Stands in for a GPUTexture; the engine pool owns it until a switch."""
 
+    pooled = True
+
     def __init__(self) -> None:
         self.destroyed = 0
 
@@ -100,6 +102,23 @@ class TestGpuRenderIsMemoized(unittest.TestCase):
         self.assertIsNotNone(payload)
         self.assertIs(payload["base_positive"], tex)
 
+    def test_an_hq_frame_on_screen_counts_toward_the_budget(self):
+        """Each is hundreds of MB. While there is room it waits for the switch, so that edits of one
+        photo keep one frame; in a full memo it takes a place as it lands."""
+        memo = RenderMemo(SimpleNamespace(preview_cache_max_full_res_entries=2))
+        memo.large_entries = True
+        frames = {name: _FakeTexture() for name in ("h1", "h2", "h3")}
+        for name, frame in frames.items():
+            frame.pooled = False
+            stub = _stub(memo)
+            stub.state.current_file_hash = name
+            _finish(stub, frame, memo_key="k", source_hash=name)
+            self.assertEqual(memo.get(name, "k") is not None, name == "h3")
+            _retain(stub)
+            self.assertIs(memo.get(name, "k")["base_positive"], frame)
+        self.assertIsNone(memo.get("h1", "k"))
+        self.assertEqual([frame.destroyed for frame in frames.values()], [0, 0, 0])
+
     def test_a_frame_the_memo_cannot_reproduce_is_not_filed(self):
         # Compare peek, splash, tool preview and drag frames all clear the memo key.
         memo = RenderMemo(SimpleNamespace(preview_cache_max_full_res_entries=2))
@@ -126,6 +145,17 @@ class TestGpuRenderIsMemoized(unittest.TestCase):
         self.assertIs(memo.get("h1", "k")["base_positive"], buf)
 
 
+class TestALandedFrameReplacesTheSparedOne(unittest.TestCase):
+    def test_the_spared_texture_is_let_go(self):
+        # An HQ frame is hundreds of MB, and the canvas no longer shows it.
+        memo = RenderMemo(SimpleNamespace(preview_cache_max_full_res_entries=2))
+        stub = _stub(memo, _spared_texture=_FakeTexture())
+        tex = _FakeTexture()
+        _finish(stub, tex, memo_key="k")
+        self.assertIsNone(stub._spared_texture)
+        self.assertIs(_retain(stub), tex)
+
+
 class TestRetentionRefusesUnsafeFiling(unittest.TestCase):
     """A render in flight paints into the same pooled texture, so its pixels would stop
     matching the key they are filed under — it must not be *filed*.
@@ -144,6 +174,21 @@ class TestRetentionRefusesUnsafeFiling(unittest.TestCase):
         stub._is_rendering = True
         self.assertIs(_retain(stub), tex, "still spared, so the canvas keeps showing it")
         self.assertIsNone(memo.get("h1", "k"), "but not filed: the pixels are being overwritten")
+
+    def test_an_hq_frame_is_filed_whatever_is_rendering(self):
+        """Nothing paints into its texture, neither the next edit nor the before image of a compare."""
+        for pooled in (False, True):
+            with self.subTest(pooled=pooled):
+                memo = RenderMemo(SimpleNamespace(preview_cache_max_full_res_entries=2))
+                tex, baseline = _FakeTexture(), _FakeTexture()
+                tex.pooled = baseline.pooled = pooled
+                stub = _stub(memo, compare_before_staged=MagicMock(), request_render=MagicMock(), _continue_background_work=MagicMock())
+                _finish(stub, tex, memo_key="k")
+                with patch.object(AppController, "_reprint_view"), patch.object(AppController, "_continue_background_work"):
+                    _finish(stub, baseline, compare=True)
+                stub._is_rendering, stub._pending_render_task = True, object()
+                self.assertIs(_retain(stub), tex)
+                self.assertEqual(memo.get("h1", "k") is not None, not pooled)
 
     def test_not_filed_while_a_render_is_queued(self):
         memo = RenderMemo(SimpleNamespace(preview_cache_max_full_res_entries=2))

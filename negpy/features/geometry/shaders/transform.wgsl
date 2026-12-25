@@ -9,11 +9,16 @@ struct GeometryUniforms {
     // the quad is never derived twice. All zeros = no keystone.
     keystone_a: vec4<f32>,
     keystone_b: vec4<f32>,
+    place: vec4<i32>, // PLACED only: where the frame lies in the output, as x, y, width, height
 };
 
 @group(0) @binding(0) var input_tex: texture_2d<f32>;
 @group(0) @binding(1) var output_tex: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(2) var<uniform> params: GeometryUniforms;
+
+// True in the pipeline for tiles, whose output can be larger than the frame. The rest of it repeats
+// the frame's edge.
+override PLACED: bool = false;
 
 fn safeLoad(tex: texture_2d<f32>, coords: vec2<i32>, dims: vec2<i32>) -> vec4<f32> {
     let x = clamp(coords.x, 0, dims.x - 1);
@@ -51,13 +56,18 @@ fn textureSampleBilinear(tex: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let out_dims = textureDimensions(output_tex);
+    var out_dims = textureDimensions(output_tex);
     if (gid.x >= out_dims.x || gid.y >= out_dims.y) {
         return;
     }
 
     let coords = vec2<i32>(i32(gid.x), i32(gid.y));
-    var out_uv = vec2<f32>(f32(coords.x) + 0.5, f32(coords.y) + 0.5) / vec2<f32>(f32(out_dims.x), f32(out_dims.y));
+    var at = coords;
+    if (PLACED) {
+        out_dims = vec2<u32>(params.place.zw);
+        at = coords - params.place.xy;
+    }
+    var out_uv = vec2<f32>(f32(at.x) + 0.5, f32(at.y) + 0.5) / vec2<f32>(f32(out_dims.x), f32(out_dims.y));
 
     // Inverse keystone. It is the last forward op, so it is undone first, before the
     // frame is centred. Mirrors apply_keystone on the CPU via the matrix it built.

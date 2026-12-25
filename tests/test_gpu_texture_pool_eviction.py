@@ -61,6 +61,18 @@ class TestTexturePoolEviction(unittest.TestCase):
         again, _ = self.eng.process(self.img_a, masked, source_hash="a")
         np.testing.assert_allclose(np.asarray(again), np.asarray(first), atol=1e-4)
 
+    def test_local_contrast_has_a_texture_only_while_it_is_on(self):
+        from dataclasses import replace
+
+        on = replace(self.cfg, lab=replace(self.cfg.lab, clahe_strength=0.6))
+        fresh, _ = self.eng.process(self.img_a, on, source_hash="a")
+        labels = []
+        for cfg in (self.cfg, self.cfg, self.cfg, on):
+            again, _ = self.eng.process(self.img_a, cfg, source_hash="a")
+            labels.append("clahe" in {key[3] for key in self.eng._tex_cache})
+        self.assertEqual(labels, [True, False, False, True])
+        np.testing.assert_array_equal(np.asarray(again), np.asarray(fresh))
+
     def test_preview_renders_at_changing_sizes_keep_the_pool_bounded(self):
         from dataclasses import replace
 

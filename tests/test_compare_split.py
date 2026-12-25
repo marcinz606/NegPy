@@ -384,6 +384,8 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
 
     def test_gpu_baseline_clones_in_vram_without_host_readback(self):
         class _FakeGPUTex:
+            pooled = True
+
             def __init__(self):
                 self.width, self.height = 4096, 3276
                 self.view = object()
@@ -437,10 +439,78 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
             self.assertTrue(stashed.destroyed)
             self.assertIsNone(self.controller.state.compare_before)
 
+    def test_an_hq_baseline_is_kept_without_a_copy(self):
+        class _FakeFrame:
+            pooled = False
+
+            def __init__(self):
+                self.width, self.height = 6144, 4094
+                self.view = object()
+                self.destroyed = False
+
+            def clone_gpu(self):
+                raise AssertionError("no render writes into an HQ frame, so a copy only costs memory")
+
+            readback = clone_gpu
+
+            def destroy(self):
+                self.destroyed = True
+
+        self.controller.state.gpu_enabled = True
+        self.controller.state.gpu_viewport_failed = False
+        with patch("negpy.desktop.controller.GPUTexture", _FakeFrame):
+            self.controller.toggle_compare()
+            frames = [_FakeFrame(), _FakeFrame()]
+            for frame in frames:
+                self.controller._is_rendering = False
+                self.controller._on_render_finished(None, {"base_positive": frame, "compare": True})
+                self.assertIs(self.controller.state.compare_before, frame)
+            self.assertEqual([f.destroyed for f in frames], [True, False])
+            self.controller.exit_compare()
+            self.assertTrue(frames[1].destroyed)
+
+    def test_a_host_edit_gets_a_host_baseline(self):
+        """With a border, an HQ edit can be too large for a texture when its baseline is not. The canvas
+        draws both halves on the GPU or neither."""
+
+        class _FakeFrame:
+            pooled = False
+            width, height = 2, 2
+
+            def __init__(self):
+                self.view = object()
+
+            def readback(self):
+                return np.full((2, 2, 4), 0.25, np.float32)
+
+            def destroy(self):
+                pass
+
+        self.controller.state.gpu_enabled = True
+        self.controller.state.gpu_viewport_failed = False
+        with patch("negpy.desktop.controller.GPUTexture", _FakeFrame):
+            self.controller.request_render()
+            self._finish(self.tasks[-1])
+            self.controller.toggle_compare()
+            self._finish(self.tasks[-1], base_positive=_FakeFrame())
+            self.assertIsInstance(self.controller.state.compare_before, np.ndarray)
+
+            # The edit shrinks into a texture, and so does the next baseline. Then it grows again.
+            self._finish(self.tasks[-1], base_positive=_FakeFrame())
+            self.controller._drop_compare_before()
+            self.controller._request_compare_baseline()
+            self._finish(self.tasks[-1], base_positive=_FakeFrame())
+            self.assertIsInstance(self.controller.state.compare_before, _FakeFrame)
+            self._finish(self.tasks[-1])
+            self.assertIsNone(self.controller.state.compare_before)
+            self.assertTrue(self.tasks[-1].compare, "a baseline to match is on its way")
+
     def test_gpu_hold_lifecycle_and_stale_invalidation(self):
         from dataclasses import replace
 
         class _FakeGPUTex:
+            pooled = True
+
             def __init__(self):
                 self.width, self.height = 1000, 800
                 self.view = object()
@@ -517,6 +587,8 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
 
     def test_toggle_compare_reuses_fresh_hold_baseline_and_drops_mismatched_one(self):
         class _FakeGPUTex:
+            pooled = True
+
             def __init__(self):
                 self.width, self.height = 1000, 800
                 self.view = object()
@@ -587,6 +659,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
         class _FakeTex:
             width, height = W, H
             view = object()
+            pooled = True
 
             def readback(self):
                 raise AssertionError("overwritten pool texture must not be read back while awaiting edit")

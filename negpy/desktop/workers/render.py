@@ -175,6 +175,8 @@ class RenderTask:
     # Monotonic quarter-turn epoch on the controller, echoed in metrics so an in-flight
     # pre-rotation render with an empty memo_key cannot paint over a rotated viewport.
     turn_gen: int = 0
+    # The canvas draws from the GPU, so an HQ frame need not come back to host memory.
+    canvas_on_gpu: bool = False
 
 
 @dataclass(frozen=True)
@@ -499,6 +501,7 @@ class RenderWorker(QObject):
                         interactive_scopes=task.interactive_scopes,
                         displayed_output=task.displayed_output,
                         scope_lut=task.scope_lut,
+                        tiled_to_texture=task.canvas_on_gpu,
                     )
 
                 # CPU renders have no in-shader histogram; bin the float output here.
@@ -528,8 +531,13 @@ class RenderWorker(QObject):
                 # Taken here because the engine recycles its stage textures next frame. Always
                 # assigned: the controller merges metrics into a running dict, so a stale entry
                 # would be filed under this asset's key.
+                wants_thumbnail = task.wants_thumbnail
+                if isinstance(result, GPUTexture) and not result.pooled and not task.interactive and not task.compare:
+                    # A settled HQ frame brings one whatever it was rendered for: leaving the photo
+                    # files the thumbnail of its last render.
+                    wants_thumbnail = True
                 metrics["thumbnail_source"] = (
-                    np.ascontiguousarray(result.readback()[:, :, :3]) if task.wants_thumbnail and isinstance(result, GPUTexture) else None
+                    self._processor.shrunk_frame(result) if wants_thumbnail and isinstance(result, GPUTexture) else None
                 )
                 timing.lap("thumbnail readback")
             h, w = task.buffer.shape[:2] if isinstance(task.buffer, np.ndarray) else (0, 0)
