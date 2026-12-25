@@ -30,13 +30,14 @@ def _frame_edit(repo, roll_id: str, file_hash: str):
 
 
 def _only_white_balance(repo, roll_id: str, file_hash: str, defaults: dict) -> bool:
+    """Whether a Raw Decode lock guards nothing else: every other field of the card equals the roll's
+    value, else the value the frame had before the lock, else the config default."""
     saved = _frame_edit(repo, roll_id, file_hash)
     if saved is None:
         return True
-    for field in rolls.card_fields(_CARD):
-        if field in defaults and not rolls.same_value(getattr(saved.process, field), defaults[field]):
-            return False
-    return True
+    reference = {**rolls.frame_baseline(repo, roll_id, file_hash, _CARD), **defaults}
+    unset = ProcessConfig()
+    return all(rolls.same_value(getattr(saved.process, f), reference.get(f, getattr(unset, f))) for f in rolls.card_fields(_CARD))
 
 
 def _write_to_followers(repo, kept: dict) -> None:

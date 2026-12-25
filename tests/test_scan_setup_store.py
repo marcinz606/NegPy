@@ -219,6 +219,19 @@ class TestMigration(_WithRepo):
         self.assertTrue(session.scan_setup_for(edited).linear_raw)
         self.assertTrue(session.config_for_asset(edited).process.linear_raw)
 
+    def test_a_lock_stays_on_a_value_the_roll_has_no_default_for(self):
+        roll_id = self._roll({}, ["own_recovery", "only_wb"])
+        rolls.set_frame_override(self.repo, roll_id, "back", "demosaic", True, baseline={"demosaic_export": "AHD"})
+        process = DEFAULT_WORKSPACE_CONFIG.process
+        for file_hash, own in (("own_recovery", {"highlight_reconstruction": 2}), ("only_wb", {}), ("back", {"demosaic_export": "AHD"})):
+            self.repo.save_file_settings(file_hash, replace(DEFAULT_WORKSPACE_CONFIG, process=replace(process, linear_raw=True, **own)))
+
+        migrate_white_balance_to_setup(self.repo)
+
+        self.assertEqual(rolls.frame_override_cards(self.repo, roll_id, "own_recovery"), {"demosaic"})
+        self.assertEqual(rolls.frame_override_cards(self.repo, roll_id, "only_wb"), set())
+        self.assertEqual(rolls.frame_override_cards(self.repo, roll_id, "back"), set())
+
     def _followers(self, **process):
         """One saved Camera WB edit in a Linear RAW roll, with its half, its fork and a locked frame."""
         paths = [f"{self.tmp.name}/{n}.nef" for n in ("a", "locked")]
