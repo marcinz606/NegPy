@@ -285,6 +285,22 @@ def test_135i_scan_is_refused_before_any_device_move(monkeypatch, held):
     scanner.close.assert_called()
 
 
+def test_auto_exposure_is_offered_only_with_a_driver_that_meters(monkeypatch):
+    from pyopticfilm.device.select import MODEL_8100_V2
+    from pyopticfilm.scanner import Scanner
+
+    from negpy.infrastructure.scanners.plustek_backend import _caps_for, _validate_params
+
+    monkeypatch.delattr(Scanner, "meter_film_exposure", raising=False)
+    assert _caps_for(MODEL_8100_V2).auto_exposure is False
+    with pytest.raises(RuntimeError, match="Auto-exposure"):
+        _validate_params(_params(dpi=3600, auto_exposure=True), model=MODEL_8100_V2)
+
+    monkeypatch.setattr(Scanner, "meter_film_exposure", lambda *_a, **_k: 20000, raising=False)
+    assert _caps_for(MODEL_8100_V2).auto_exposure is True
+    _validate_params(_params(dpi=3600, auto_exposure=True), model=MODEL_8100_V2)
+
+
 def test_7600i_v1_rejects_ir_at_unsupported_dpi():
     from negpy.infrastructure.scanners.plustek_backend import _validate_params
     from pyopticfilm.device.model_7600i_v1 import MODEL_7600I_V1
@@ -319,7 +335,6 @@ def test_backend_list_devices_maps_caps(monkeypatch):
     assert dev.capabilities.can_eject is False
     assert dev.capabilities.exposure_time_us is None
     assert dev.capabilities.ir_channel is True
-    assert dev.capabilities.auto_exposure is True  # GL128: film metering before the scan
     assert dev.capabilities.autofocus is False
     assert dev.capabilities.prescan is True
     assert dev.capabilities.prescan_dpi == 1200

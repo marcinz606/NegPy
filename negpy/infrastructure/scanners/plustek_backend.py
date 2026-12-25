@@ -74,6 +74,14 @@ def _can_scan(model: Any) -> bool:
     return model_is_scan_ready(model) and not getattr(model, "film_loader", False)
 
 
+def _meters_film(model: Any) -> bool:
+    """Auto-exposure needs a pyopticfilm that meters the film; without the call its GL128 session
+    scans at the model's fixed exposure."""
+    from pyopticfilm.scan.bringup import is_gl128_opticfilm
+
+    return is_gl128_opticfilm(model) and _can_scan(model) and hasattr(Scanner, "meter_film_exposure")
+
+
 def _caps_for(model: Any) -> ScannerCapabilities:
     from pyopticfilm.scan.bringup import default_frame_crop_norm, is_gl128_opticfilm
 
@@ -90,7 +98,7 @@ def _caps_for(model: Any) -> ScannerCapabilities:
         supported_depths=model.bpp_color,
         sources=(ScanMode.TRANSPARENCY,),
         max_area_mm=model.max_area_mm,
-        auto_exposure=gl128,
+        auto_exposure=_meters_film(model),
         autofocus=False,
         prescan=prescan_dpi > 0,
         prescan_dpi=prescan_dpi,
@@ -290,11 +298,8 @@ def _validate_params(params: ScanParams, *, model: Any | None = None) -> None:
 
     if params.frame is not None:
         raise RuntimeError(tr("Frame {value} requested but the device has no frame-selection option", value=params.frame))
-    if params.auto_exposure:
-        from pyopticfilm.scan.bringup import is_gl128_opticfilm
-
-        if model is None or not is_gl128_opticfilm(model):
-            raise RuntimeError(tr("Auto-exposure requested but the device has no 'ae' option"))
+    if params.auto_exposure and (model is None or not _meters_film(model)):
+        raise RuntimeError(tr("Auto-exposure requested but the device has no 'ae' option"))
     if params.autofocus:
         raise RuntimeError(tr("Autofocus requested but the device has no autofocus option"))
     if params.capture_ir and model is not None and getattr(model, "supports_infrared", None) is False:
