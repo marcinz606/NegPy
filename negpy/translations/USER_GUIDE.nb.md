@@ -557,7 +557,7 @@ Ekstra filer ved siden av kopien. Hver har en bryter til venstre og en engangsha
 *   **Autotetthet / -gradering**: **Bak inn ved eksport** fastsetter den automatiske lysheten og kontrasten for hvert eksporterte bilde, så de ikke endres senere. **Bak inn i rullen** gjør det for hvert synlig bilde nå.
 *   **Redigeringssidefiler**: **Lagre ved eksport** skriver en `.negpy`-fil med redigeringen ved siden av hver kilde. **Eksporter sidefiler** skriver dem for alle synlige bilder. Høyreklikk et bilde → **Last inn redigering fra sidefil…** leser en tilbake.
 
-<!-- panel:contact_sheet src:cc84fd86 -->
+<!-- panel:contact_sheet src:3e8d8ff6 -->
 ### Kontaktark
 
 På fanen **Fil**, ved siden av **Utdatahensikt**. Et kontaktark viser hele rullen som filmstriper på ett papirark, slik en kontaktkopi i mørkerommet gjør.
@@ -568,6 +568,9 @@ På fanen **Fil**, ved siden av **Utdatahensikt**. Et kontaktark viser hele rull
 *   **Rekkefølge**: etter filnavn, etter dato, etter rull og bildenummer, eller etter scene med en ny stripe eller rad for hver scene.
 *   **Kopi**: **Som redigert**, eller **Rett prøve**: hele rullen med én eksponering og normal kontrast, så du ser hvilke negativer som er tynne eller tette.
 *   **Velg bilder**: klikk et bilde for å utelate det eller sette det tilbake. Forkastede er utelatt i starten.
+*   **Merk bilder**: klikk et bilde for å sette en gul **Ramme** eller **Sirkel** eller et rødt **Kryss**, som med en fettstift. Klikk igjen for å fjerne merket. Bildet og valget av beholdt eller forkastet endres ikke. × fjerner alle merkene.
+*   **Bildeutsnitt**: dobbeltklikk et bilde for å se det stort, og dra rektangelet for å velge beskjæringslinjene. **Vis utsnitt** viser bare det beskårne bildet. Selve bildet blir ikke beskåret.
+*   **Fettstiftmerker**: av skriver ut et rent ark og beholder merkene.
 *   **Kantpåskrift**: produsentens merking langs kantene, for eksempel filmnavnet, bildenumrene og de fargede linjene en filmtype trykker ved perforeringen.
 *   **Rulletikett**: rullnavnet, filmen, kameraet og datoen over stripene. Skriv din egen tekst i **Etikettekst** for å skrive den i stedet.
 *   **Hvitt papir**: kopierer på hvitt, noe som sparer blekk på en hjemmeskriver.

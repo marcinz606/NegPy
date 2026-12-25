@@ -8,8 +8,10 @@ from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QPainter, QPen
 from PyQt6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
+from negpy.desktop.view.confirm import confirm_action
 from negpy.desktop.view.canvas.overlay import draw_resize_handles, draw_view_badge, hit_resize_handle, resize_cursor, view_badge_width
 from negpy.desktop.view.styles.templates import (
+    clearable_tool_toggle,
     field_row,
     hint_label,
     icon_button,
@@ -22,12 +24,14 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
+from negpy.desktop.view.widgets.frame_crop_dialog import FrameCropDialog, paint_pencil_rectangle
 from negpy.desktop.view.widgets.marks import draw_mark_badge
 from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog, has_guide
+from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, align_slider_columns
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.interfaces import IRepository
-from negpy.services.export.contact_sheet import ContactSheetService
+from negpy.services.export.contact_sheet import ContactSheetService, frame_windows, tile_rect
 from negpy.services.export.contact_sheet_layout import (
     DEFAULT_PAPER,
     DPI_CHOICES,
@@ -46,6 +50,18 @@ from negpy.services.export.contact_sheet_layout import (
     plan_rows,
     plan_sheets,
     snap_paper,
+)
+from negpy.services.export.contact_sheet_marks import (
+    BOX,
+    CIRCLE,
+    CROSS,
+    Rect,
+    SheetMark,
+    load_marks,
+    mark_seed,
+    save_marks,
+    turn_edges,
+    valid_crop,
 )
 from negpy.services.film_edge.geometry import FRAME_SIZES_120, SheetFormat, film_geometry
 from negpy.services.export.contact_sheet_roll import (
@@ -70,7 +86,10 @@ _AS_EDITED, _STRAIGHT_PROOF = 0, 1
 _ORDERS = (mark("Name"), mark("Date"), mark("Scene"), mark("Frame No."))
 _BY_NAME, _BY_DATE, _BY_SCENE, _BY_FRAME = 0, 1, 2, 3
 _EDITED_TILES, _PROOF_TILES, _SCENE_PROOF_TILES = 0, 1, 2
+_CROP = "crop"
 _CANVAS_PAD = 28.0
+# A press that moves less than this is a click.
+_DRAG_PX = 4.0
 _TILE_REPAINT_MS = 120
 
 
@@ -78,6 +97,8 @@ class PreviewTiles(Protocol):
     tile_ready: object
 
     def render(self, frames: tuple[SheetFrame, ...]) -> int: ...
+
+    def render_large(self, frame: SheetFrame) -> int: ...
 
     def cancel(self, generation: int) -> None: ...
 
@@ -90,6 +111,8 @@ class SheetCanvas(QWidget):
     paper_dragged = pyqtSignal(float, float)
     paper_released = pyqtSignal()
     frame_clicked = pyqtSignal(int)
+    frame_opened = pyqtSignal(int)
+    crop_dragged = pyqtSignal(int, QRectF)  # frame index, rectangle in paper mm
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -107,6 +130,10 @@ class SheetCanvas(QWidget):
         self._frames: list[tuple[int, QRectF]] = []
         self._left_out: set[int] = set()
         self._picking = False
+        self._marking = False
+        self._cropping = False
+        self._crop_press: Optional[tuple[int, QPointF]] = None
+        self._crop_rect: Optional[QRectF] = None
         self._hover: Optional[int] = None
 
     def set_paper(self, width: float, height: float, readout: str = "") -> None:
@@ -118,13 +145,20 @@ class SheetCanvas(QWidget):
         self._image = image
         self.update()
 
-    def set_frames(self, frames: list[tuple[int, QRectF]], left_out: set[int], picking: bool) -> None:
+    def set_frames(self, frames: list[tuple[int, QRectF]], left_out: set[int], picking: bool, marking: bool = False) -> None:
         """`frames` are (frame index, window in paper mm)."""
         self._frames = frames
         self._left_out = set(left_out)
         self._picking = picking
-        if not picking:
+        self._marking = marking
+        if not (picking or marking):
             self._hover = None
+        self.update()
+
+    def set_cropping(self, on: bool) -> None:
+        """A drag inside a frame draws a crop instead of a click marking it."""
+        self._cropping = on
+        self._crop_press = self._crop_rect = None
         self.update()
 
     def dragging(self) -> bool:
@@ -136,8 +170,9 @@ class SheetCanvas(QWidget):
         return QRectF(origin.x() + rect_mm.x() * s, origin.y() + rect_mm.y() * s, rect_mm.width() * s, rect_mm.height() * s)
 
     def _frame_at(self, pos: QPointF) -> Optional[int]:
-        if not self._picking:
-            return None
+        return self._any_frame_at(pos) if self._picking or self._marking else None
+
+    def _any_frame_at(self, pos: QPointF) -> Optional[int]:
         for index, rect_mm in self._frames:
             if self._frame_rect(rect_mm).contains(pos):
                 return index
@@ -182,16 +217,18 @@ class SheetCanvas(QWidget):
         if self._image is not None:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             painter.drawImage(rect, self._image)
-        if self._picking:
+        if self._picking or self._marking:
             for index, rect_mm in self._frames:
                 rect = self._frame_rect(rect_mm)
-                if index in self._left_out:
+                if self._picking and index in self._left_out:
                     painter.fillRect(rect, with_alpha(THEME.mark_shadow, 170))
                     draw_mark_badge(painter, rect, check=False)
                 if index == self._hover:
                     painter.setBrush(Qt.BrushStyle.NoBrush)
                     painter.setPen(QPen(QColor(THEME.text_hint), 2))
                     painter.drawRect(rect)
+        if self._crop_rect is not None:
+            paint_pencil_rectangle(painter, self._crop_rect, 0, self.px_per_mm())
         corners, edges = self._handles()
         draw_resize_handles(painter, corners, edges)
         if self._drag is not None and self._readout:
@@ -212,13 +249,27 @@ class SheetCanvas(QWidget):
         frame = self._frame_at(event.position())
         if event.button() == Qt.MouseButton.LeftButton and frame is not None:
             self.setFocus(Qt.FocusReason.MouseFocusReason)
-            self.frame_clicked.emit(frame)
+            if self._cropping:
+                self._crop_press = (frame, event.position())
+            else:
+                self.frame_clicked.emit(frame)
             event.accept()
             return
         super().mousePressEvent(event)
 
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        frame = self._any_frame_at(event.position()) if self._handle_at(event.position()) is None else None
+        if event.button() != Qt.MouseButton.LeftButton or frame is None:
+            super().mouseDoubleClickEvent(event)
+            return
+        event.accept()
+        self.frame_opened.emit(frame)
+
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         pos = event.position()
+        if self._crop_press is not None:
+            self._drag_crop(pos)
+            return
         if self._drag is None:
             handle = self._handle_at(pos)
             frame = None if handle is not None else self._frame_at(pos)
@@ -228,7 +279,7 @@ class SheetCanvas(QWidget):
             if handle is not None:
                 self.setCursor(resize_cursor(handle))
             elif frame is not None:
-                self.setCursor(Qt.CursorShape.PointingHandCursor)
+                self.setCursor(Qt.CursorShape.CrossCursor if self._cropping else Qt.CursorShape.PointingHandCursor)
             else:
                 self.unsetCursor()
             return
@@ -242,6 +293,29 @@ class SheetCanvas(QWidget):
             height = 2 * abs(pos.y() - cy) / s
         self.paper_dragged.emit(width, height)
 
+    def _drag_crop(self, pos: QPointF) -> None:
+        if self._crop_press is None:
+            return
+        frame, start = self._crop_press
+        moved = max(abs(pos.x() - start.x()), abs(pos.y() - start.y()))
+        window = next((self._frame_rect(rect) for index, rect in self._frames if index == frame), None)
+        if window is None or (self._crop_rect is None and moved < _DRAG_PX):
+            return
+        self._crop_rect = QRectF(start, pos).normalized().intersected(window)
+        self.update()
+
+    def _release_crop(self) -> None:
+        if self._crop_press is None:
+            return
+        frame, rect = self._crop_press[0], self._crop_rect
+        self._crop_press = self._crop_rect = None
+        self.update()
+        if rect is None:
+            self.frame_clicked.emit(frame)
+            return
+        s, origin = self.px_per_mm(), self.sheet_rect().topLeft()
+        self.crop_dragged.emit(frame, QRectF((rect.x() - origin.x()) / s, (rect.y() - origin.y()) / s, rect.width() / s, rect.height() / s))
+
     def leaveEvent(self, event) -> None:  # noqa: N802
         if self._hover is not None:
             self._hover = None
@@ -249,6 +323,9 @@ class SheetCanvas(QWidget):
         super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._crop_press is not None:
+            self._release_crop()
+            return
         if self._drag is None:
             super().mouseReleaseEvent(event)
             return
@@ -322,6 +399,12 @@ class ContactSheetDialog(QDialog):
         self._plan: Optional[SheetPlan] = None
         self._look = look_for(film_format)
         self._left_out: set[int] = {i for i, frame in enumerate(self._frames) if frame.asset.get("excluded")}
+        saved = load_marks(repo, [self._hash(i) for i in range(len(self._frames))]) if repo is not None else {}
+        self._marks: dict[int, SheetMark] = {i: saved[self._hash(i)] for i in range(len(self._frames)) if self._hash(i) in saved}
+        self._saved_marks = dict(self._marks)
+        self._windows: dict[int, Rect] = {}
+        # (frame, its mark, whether it was left out) before the last click: a double-click takes the click back.
+        self._before_click: Optional[tuple[int, Optional[SheetMark], bool]] = None
 
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
@@ -337,6 +420,9 @@ class ContactSheetDialog(QDialog):
         self.canvas.paper_dragged.connect(self._on_paper_dragged)
         self.canvas.paper_released.connect(self._on_paper_released)
         self.canvas.frame_clicked.connect(self._on_frame_clicked)
+        self.canvas.crop_dragged.connect(self._on_crop_dragged)
+        self.canvas.frame_opened.connect(self._open_frame)
+        self.canvas.setToolTip(wrap_tooltip(tr("Double-click a frame to see it large and set its crop.")))
         left.addWidget(self.canvas, 1)
         nav = QHBoxLayout()
         nav.addStretch()
@@ -442,8 +528,31 @@ class ContactSheetDialog(QDialog):
             tr("Pick Frames"),
             tr("Show every frame, and click one to leave it out or put it back."),
         )
-        self.pick_btn.toggled.connect(lambda _checked: self._schedule_render())
-        col.addWidget(self.pick_btn)
+        self.pick_btn.toggled.connect(self._on_pick_toggled)
+        self.mark_btn = clearable_tool_toggle(
+            "fa5s.pencil-alt",
+            tr("Mark Frames"),
+            tr("Mark the frames on the sheet with a grease pencil, as on a darkroom contact print."),
+            tr("Clear every pencil mark on these frames"),
+        )
+        self.mark_btn.setEnabled(settings.pencil_marks)
+        self.mark_btn.clear_btn.setVisible(bool(self._marks))
+        self.mark_btn.toggled.connect(self._on_mark_toggled)
+        self.mark_btn.clear_btn.clicked.connect(self._clear_marks)
+        tools = QHBoxLayout()
+        tools.setSpacing(THEME.space_md)
+        tools.addWidget(self.pick_btn, 1)
+        tools.addWidget(self.mark_btn, 1)
+        col.addLayout(tools)
+        self.symbol_btn = SegmentedChoice(
+            (("", tr("Box")), ("", tr("Circle")), ("", tr("Cross")), ("", tr("Crop"))),
+            tr("Click a frame to add or remove the mark. For a crop, drag inside the frame or double-click it."),
+            data=(BOX, CIRCLE, CROSS, _CROP),
+        )
+        self.symbol_btn.currentChanged.connect(lambda _index: self._sync_crop_tool())
+        self.symbol_rail = SliderGroup(self.symbol_btn)
+        self.symbol_rail.setVisible(False)
+        col.addWidget(self.symbol_rail)
 
         self.film_edges_btn = labeled_toggle(
             "fa5s.film",
@@ -479,6 +588,14 @@ class ContactSheetDialog(QDialog):
             for button in pair:
                 row.addWidget(button, 1)
             col.addLayout(row)
+        self.pencil_btn = labeled_toggle(
+            "fa5s.highlighter",
+            tr("Pencil Marks"),
+            settings.pencil_marks,
+            tr("Print the pencil marks on the sheet; off prints a clean sheet and keeps the marks"),
+        )
+        self.pencil_btn.toggled.connect(self._on_pencil_toggled)
+        col.addWidget(self.pencil_btn)
         self.label_edit = QLineEdit()
         self.label_edit.setPlaceholderText(self._label_text)
         self.label_edit.setToolTip(
@@ -606,7 +723,107 @@ class ContactSheetDialog(QDialog):
         self.edge_btn.setEnabled(on)
         self._schedule_render()
 
+    def _hash(self, index: int) -> str:
+        return str(self._frames[index].asset.get("hash", ""))
+
+    def _on_pick_toggled(self, on: bool) -> None:
+        self._before_click = None
+        if on:
+            self.mark_btn.setChecked(False)
+        self._schedule_render()
+
+    def _on_mark_toggled(self, on: bool) -> None:
+        self._before_click = None
+        if on:
+            self.pick_btn.setChecked(False)
+        self.symbol_rail.setVisible(on)
+        self._sync_crop_tool()
+        self._schedule_render()
+
+    def _on_pencil_toggled(self, on: bool) -> None:
+        if not on:
+            self.mark_btn.setChecked(False)
+        self.mark_btn.setEnabled(on)
+        self._schedule_render()
+
+    def _sync_crop_tool(self) -> None:
+        self.canvas.set_cropping(self.mark_btn.isChecked() and self.symbol_btn.currentData() == _CROP)
+
+    def _set_mark(self, index: int, mark: SheetMark) -> None:
+        if mark:
+            self._marks[index] = mark
+        else:
+            self._marks.pop(index, None)
+        self.mark_btn.clear_btn.setVisible(bool(self._marks))
+        self._schedule_render()
+
+    def _mark_of(self, index: int) -> SheetMark:
+        return self._marks.get(index) or SheetMark(seed=mark_seed(self._hash(index)))
+
+    def _on_crop_dragged(self, index: int, rect: QRectF) -> None:
+        shape, window = self._tile_shapes[index], self._windows.get(index)
+        if shape is None or window is None:
+            return
+        k = self._turns[index] if self.film_edges_btn.isChecked() else 0
+        x, y, w, h = tile_rect(shape, k, window)
+        edges = ((rect.left() - x) / w, (rect.top() - y) / h, (rect.right() - x) / w, (rect.bottom() - y) / h)
+        crop = valid_crop(turn_edges(edges, -k))
+        if crop is not None:
+            self._set_mark(index, replace(self._mark_of(index), crop=crop))
+
+    def _clear_marks(self) -> None:
+        if confirm_action(self, tr("Clear Pencil Marks"), tr("Remove every pencil mark from these frames?"), tr("Clear")):
+            self._marks.clear()
+            self.mark_btn.clear_btn.hide()
+            self._schedule_render()
+
+    def _save_marks(self) -> None:
+        changed = {i for i in self._marks.keys() | self._saved_marks.keys() if self._marks.get(i) != self._saved_marks.get(i)}
+        if self._repo is not None and changed:
+            save_marks(self._repo, {self._hash(i): self._marks.get(i) for i in changed})
+            self._saved_marks = dict(self._marks)
+
+    def _undo_click(self, index: int) -> None:
+        before, self._before_click = self._before_click, None
+        if before is None or before[0] != index:
+            return
+        self._set_mark(index, before[1] or SheetMark())
+        self._left_out = self._left_out | {index} if before[2] else self._left_out - {index}
+
+    def _open_frame(self, index: int) -> None:
+        self._undo_click(index)
+        mark = self._mark_of(index)
+        frame = (self._variant_frames[self._variant] or self._frames)[index]
+        dialog = FrameCropDialog(frame.name, self._tiles[index], mark.crop, self, repo=self._repo, seed=mark.seed)
+        source, generation = self._source, None
+
+        def on_tile(ready: int, _index: int, tile) -> None:
+            if ready == generation and tile is not None:
+                dialog.set_tile(tile)
+
+        if source is not None:
+            source.tile_ready.connect(on_tile)
+            generation = source.render_large(frame)
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            if source is not None and generation is not None:
+                source.tile_ready.disconnect(on_tile)
+                source.cancel(generation)
+        crop = dialog.crop()
+        dialog.deleteLater()
+        if accepted and crop != mark.crop:
+            self._set_mark(index, replace(mark, crop=crop))
+            if crop is not None:
+                self.pencil_btn.setChecked(True)
+
     def _on_frame_clicked(self, index: int) -> None:
+        self._before_click = (index, self._marks.get(index), index in self._left_out)
+        if self.mark_btn.isChecked():
+            tool = self.symbol_btn.currentData()
+            mark = self._mark_of(index)
+            self._set_mark(index, replace(mark, crop=None) if tool == _CROP else mark.toggled(tool))
+            return
         self._left_out ^= {index}
         self._schedule_render()
 
@@ -725,27 +942,16 @@ class ContactSheetDialog(QDialog):
         px_per_mm = self.canvas.px_per_mm() * dpr
         tiles = [self._tiles[i] for i in shown]
         turns = [self._turns[i] for i in shown]
-        sheet = ContactSheetService.render_sheet(plan, self._page, tiles, turns, px_per_mm, self.look(), draft=True, numbers=shown)
+        sheet = ContactSheetService.render_sheet(
+            plan, self._page, tiles, turns, px_per_mm, self.look(), draft=True, numbers=shown, marks=self._marks_for(shown)
+        )
         sheet = np.ascontiguousarray(sheet)
         image = QImage(sheet.data, sheet.shape[1], sheet.shape[0], sheet.strides[0], QImage.Format.Format_RGB888).copy()
         image.setDevicePixelRatio(dpr)
         self.canvas.set_image(image)
-        self.canvas.set_frames(self._frame_windows(plan, shown), self._left_out, self.pick_btn.isChecked())
-
-    def _frame_windows(self, plan: SheetPlan, shown: list[int]) -> list[tuple[int, QRectF]]:
-        if not plan.pages:
-            return []
-        page = plan.pages[self._page]
-        if page.rows:
-            return [(shown[f.slot], QRectF(f.x, f.y, f.width, f.height)) for row in page.rows for f in row.frames]
-        geometry = plan.geometry
-        windows = []
-        for strip in page.strips:
-            for slot in range(strip.first, strip.first + strip.count):
-                left = strip.x + geometry.frame_center(slot) - strip.roll_start - geometry.frame_along / 2
-                rect = QRectF(left, strip.y + geometry.image_top, geometry.frame_along, geometry.frame_across)
-                windows.append((shown[slot], rect))
-        return windows
+        self._windows = {shown[slot]: window for slot, window in frame_windows(plan, self._page)} if plan.pages else {}
+        frames = [(index, QRectF(*window)) for index, window in self._windows.items()]
+        self.canvas.set_frames(frames, self._left_out, self.pick_btn.isChecked(), self.mark_btn.isChecked())
 
     def _refresh_summary(self, plan: SheetPlan) -> None:
         pages = len(plan.pages)
@@ -831,6 +1037,7 @@ class ContactSheetDialog(QDialog):
 
     def done(self, result: int) -> None:
         self._render_timer.stop()
+        self._save_marks()
         if self._source is not None:
             for generation in self._generations:
                 self._source.cancel(generation)
@@ -850,6 +1057,7 @@ class ContactSheetDialog(QDialog):
             SHEET_ORDERS[self._order],
             self.white_btn.isChecked(),
             self.film_edges_btn.isChecked(),
+            self.pencil_btn.isChecked(),
         )
 
     def kept_frames(self) -> tuple[SheetFrame, ...]:
@@ -867,6 +1075,13 @@ class ContactSheetDialog(QDialog):
     def numbers(self) -> tuple[int, ...]:
         """Each kept frame's place on the roll, in sheet order."""
         return tuple(i for i in self._display if i not in self._left_out)
+
+    def _marks_for(self, indices: Sequence[int]) -> tuple[Optional[SheetMark], ...]:
+        return tuple(self._marks.get(i) for i in indices) if self.pencil_btn.isChecked() else ()
+
+    def marks(self) -> tuple[Optional[SheetMark], ...]:
+        """Each kept frame's pencil mark, in sheet order; empty when Pencil Marks is off."""
+        return self._marks_for(self.numbers())
 
     def breaks(self) -> tuple[int, ...]:
         return tuple(self._breaks(self.numbers()))

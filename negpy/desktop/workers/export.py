@@ -37,6 +37,7 @@ from negpy.services.export.templating import render_export_filename
 from negpy.services.export.contact_sheet import ContactSheetService
 from negpy.services.export.contact_sheet_layout import MM_PER_INCH, ContactSheetSettings, best_dpi, plan_rows, plan_sheets
 from negpy.services.film_edge.geometry import SheetFormat, film_geometry
+from negpy.services.export.contact_sheet_marks import SheetMark
 from negpy.services.export.contact_sheet_roll import SheetFrame, SheetLook, tile_params, turns_for
 from negpy.services.export.encoders import encode_jpeg
 from negpy.kernel.system.paths import apply_umask_mode, replace_file, safe_unlink
@@ -117,6 +118,8 @@ class ContactSheetJob:
     breaks: tuple[int, ...] = ()
     # Each frame's upright print aspect, which lays out the rows when Film Edges is off.
     aspects: tuple[float, ...] = ()
+    # Each frame's pencil mark; empty prints a clean sheet.
+    marks: tuple[Optional[SheetMark], ...] = ()
 
 
 def contact_sheet_paths(out_dir: str, count: int) -> list[str]:
@@ -614,7 +617,9 @@ class ExportWorker(QObject):
                     return
                 step += 1
                 self.progress.emit(step, total, f"Sheet {page_index + 1} of {len(plan.pages)}")
-                sheet = ContactSheetService.render_sheet(plan, page_index, tiles, turns, px_per_mm, job.look, numbers=job.numbers or None)
+                sheet = ContactSheetService.render_sheet(
+                    plan, page_index, tiles, turns, px_per_mm, job.look, numbers=job.numbers or None, marks=job.marks
+                )
                 del tiles
                 if self._cancel.is_set():
                     self.cancelled.emit()
