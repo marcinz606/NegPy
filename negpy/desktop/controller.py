@@ -2480,25 +2480,33 @@ class AppController(QObject):
             _component_paths(files), replace_existing=True, reselect_path=self.state.current_file_path, announce_rgb=enabled
         )
 
-    def apply_scan_setup(self, capture: str, light: str, linear_raw: Optional[bool] = None) -> None:
+    def apply_scan_setup(self, capture: Optional[str] = None, light: Optional[str] = None, linear_raw: Optional[bool] = None) -> None:
         """Store a Setup card pick on the open frame, or the selected frames, and every loaded frame
-        of the same scans. Each decodes by it, White Balance by the rig's rule unless *linear_raw* says,
-        and a Color frame on a stock the rig picks prints on its light's stock. The light becomes the
-        default for frames with no Setup yet."""
-        self.session.repo.save_global_setting("scan_setup", {"light": light})
+        of the same scans. Only what was picked changes; each scan keeps the rest of its own record.
+        A Capture or Light pick sets White Balance by the rig's rule, and a Color frame on a stock the
+        rig picks prints on its light's stock. A picked light becomes the default for frames with no Setup yet."""
+        if light is not None:
+            self.session.repo.save_global_setting("scan_setup", {"light": light})
         if not self.state.current_file_hash:
             return
         files = self.state.uploaded_files
         picked = [files[i] for i in (self.state.selected_indices or [self.state.selected_file_idx]) if 0 <= i < len(files)]
         keys = {scan_setups.setup_key(a["hash"]) for a in picked}
         targets = [a for a in files if scan_setups.setup_key(a["hash"]) in keys]
-        setup = scan_setups.ScanSetup(
-            capture, light, scan_setup_values(capture, light)[0] if linear_raw is None else bool(linear_raw), scan_setups.ORIGIN_PICKED
-        )
-        self.session.set_scan_setup(targets, setup)
+        setups: dict[str, scan_setups.ScanSetup] = {}
+        by_setup: dict[scan_setups.ScanSetup, list[dict]] = {}
+        for asset in targets:
+            key = scan_setups.setup_key(asset["hash"])
+            if key not in setups:
+                own = self.session.scan_setup_for(asset)
+                rig = scan_setups.rig(capture or own.capture, light or own.light, scan_setups.ORIGIN_PICKED)
+                setups[key] = rig if linear_raw is None else replace(rig, linear_raw=bool(linear_raw))
+            by_setup.setdefault(setups[key], []).append(asset)
+        for setup, assets in by_setup.items():
+            self.session.set_scan_setup(assets, setup)
 
-        def with_rig(config: WorkspaceConfig) -> WorkspaceConfig:
-            rigged = scan_setups.with_setup(config, setup)
+        def with_rig(config: WorkspaceConfig, file_hash: str) -> WorkspaceConfig:
+            rigged = scan_setups.with_setup(config, setups[scan_setups.setup_key(file_hash)])
             if rigged.process.linear_raw != config.process.linear_raw:
                 # The bounds were measured on the other decode.
                 rigged = replace(rigged, process=replace(rigged.process, **invalidate_local_bounds(config.process)))
@@ -2506,7 +2514,7 @@ class AppController(QObject):
 
         reload_needed = False
         open_picked = scan_setups.setup_key(self.state.current_file_hash) in keys
-        if open_picked and (rigged := with_rig(self.state.config)) != self.state.config:
+        if open_picked and (rigged := with_rig(self.state.config, self.state.current_file_hash)) != self.state.config:
             reload_needed = self.state.config.process.linear_raw != rigged.process.linear_raw
             # render=False when reloading: bounds must not be analysed on the stale decode.
             self.session.update_config(rigged, persist=True, render=not reload_needed)
@@ -2518,7 +2526,7 @@ class AppController(QObject):
                 continue
             # A frame with no saved edit decodes by its Setup when first hydrated.
             saved = self.session.repo.load_file_settings(file_hash)
-            if saved is None or (updated := with_rig(saved)) == saved:
+            if saved is None or (updated := with_rig(saved, file_hash)) == saved:
                 continue
             self.session.push_external_history(file_hash, saved, updated)
             self.session.repo.save_file_settings(file_hash, updated, file_path=asset["path"])
