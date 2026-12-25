@@ -56,9 +56,9 @@ nix develop
 
 The devshell supplies `uv`, Rust and Qt, and an environment with the `dev`, `plustek`, `pieusb` and `dimage5400` groups, and `nkscan` on x86-64 Linux. This environment is in the Nix store and is read-only (`UV_NO_SYNC`), so do not run `make install` or `uv sync` in it. The `make` targets work as usual.
 
-- `negpy_core` builds with the devshell. After a Rust edit, exit and run `nix develop` again.
+- The devshell builds `negpy_core` when it starts. After a Rust edit, exit and run `nix develop` again to rebuild it.
 - The devshell does not include the `sane` or `camera` groups, which need system libraries. To use that hardware, run `uv sync` with its group outside the devshell.
-- The devshell's Rust comes from nixpkgs, not from `negpy_core/rust-toolchain.toml`. If `clippy` gives other results than CI, run `make rust` with rustup.
+- The devshell's Rust comes from nixpkgs, not from `negpy_core/rust-toolchain.toml`. If `clippy` reports different warnings than CI, run `make rust` outside the devshell with rustup.
 - numpy, OpenCV, rawpy, Pillow, PyQt6 and wgpu come from nixpkgs, not from `uv.lock`. Some tests in `tests/test_core_*.py` compare against a pinned hash or a locked OpenCV, so they fail in the devshell. Run those tests with uv outside the devshell.
 
 
@@ -166,8 +166,8 @@ uv run pytest tests/metrics/ -m "slow" -q
 Available overrides: `NEGPY_PERF_RAW_CR2`, `NEGPY_PERF_RAW_NEF`, `NEGPY_PERF_RAW_ARW`, `NEGPY_PERF_RAW_RAF`, `NEGPY_PERF_RAW_DNG`.
 
 ### 3. Workflow (The Makefile)
-Every developer command is a `make` target:
-- `make install` (or `make sync`): sync every dependency group (see [Prerequisites](#1-prerequisites) for SANE).
+Common commands:
+- `make install`: install every dependency group (see [Prerequisites](#1-prerequisites) for SANE). `make sync` does the same.
 - `make lint`: Ruff checks.
 - `make type`: `ty` type checks.
 - `make test`: unit tests.
@@ -183,7 +183,7 @@ Every developer command is a `make` target:
 
 ### 4. Docs and display text
 
-A change keeps its docs and translations current in the same change. [CLAUDE.md](CLAUDE.md) has the full rules.
+Update the docs and translations in the same PR as the code. [CLAUDE.md](CLAUDE.md) has the full rules.
 
 - `docs/USER_GUIDE.md` describes every control. The app shows each panel's section from its ⓘ button, so update it when you add, rename or remove a control.
 - `docs/PIPELINE.md` describes what each stage does to the pixels. Update it when the order, the math or a default changes.
