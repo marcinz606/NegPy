@@ -5,7 +5,7 @@ color in a block is one measured RGB pixel. LibRaw's `half_size` bins 2x2 and ca
 block of this CFA can have no red or no blue photosite.
 """
 
-from typing import Any, Optional, Sequence, Tuple
+from typing import Any, Callable, Optional, Sequence, Tuple
 
 import negpy_core
 import numpy as np
@@ -53,7 +53,12 @@ def find_block_phase(pattern: np.ndarray) -> Optional[Tuple[int, int]]:
     return None
 
 
-def xtrans_third(raw: Any, wb: Optional[Sequence[float]] = None, user_sat: Optional[int] = None) -> Optional[np.ndarray]:
+def xtrans_third(
+    raw: Any,
+    wb: Optional[Sequence[float]] = None,
+    user_sat: Optional[int] = None,
+    window: Optional[Callable[[int, int], tuple[slice, slice]]] = None,
+) -> Optional[np.ndarray]:
     """Decode an X-Trans RAW to an (H/3, W/3, 3) uint16 buffer in sensor RGB.
 
     The levels follow LibRaw's `postprocess()` with `output_color=raw`, a linear gamma,
@@ -64,8 +69,11 @@ def xtrans_third(raw: Any, wb: Optional[Sequence[float]] = None, user_sat: Optio
     `wb` is the (R, G, B) gains, or None for a neutral decode. `user_sat` is the saturation level
     with the black level taken off, or None for the file's white level.
 
-    Returns None when the CFA is not X-Trans or its layout is unknown. The caller then needs the
-    full decode.
+    `window` gives the evenly spaced rows and columns wanted of an image of that height and width.
+    Only their blocks are decoded.
+
+    Returns None when the CFA is not X-Trans or its layout is unknown, or when `window` wants less than
+    two rows or columns. The caller then needs the full decode.
     """
     pattern = rgb_pattern(raw)
     phase = None if pattern is None else find_block_phase(pattern)
@@ -75,6 +83,16 @@ def xtrans_third(raw: Any, wb: Optional[Sequence[float]] = None, user_sat: Optio
     mosaic = raw.raw_image_visible[oy:, ox:]
     if min(mosaic.shape) < _BLOCK:
         return None
+    pattern = np.roll(pattern, (-oy, -ox), axis=(0, 1))
+    if window is not None:
+        sides = [n // _BLOCK for n in mosaic.shape]
+        blocks = [np.arange(n)[at] for n, at in zip(sides, window(*sides))]
+        ys, xs = ((_BLOCK * at[:, None] + np.arange(_BLOCK)).ravel() for at in blocks)
+        if min(ys.size, xs.size) < _PERIOD:
+            return None
+        mosaic = mosaic[np.ix_(ys, xs)]
+        # Evenly spaced blocks all have one place in the CFA or alternate between two, so their first two repeat.
+        pattern = pattern[np.ix_(ys[:_PERIOD] % _PERIOD, xs[:_PERIOD] % _PERIOD)]
 
     black = np.array((raw.black_level_per_channel or [0, 0, 0])[:3], dtype=np.float64)
     saturation = float(user_sat or raw.white_level - black.min())
@@ -84,7 +102,7 @@ def xtrans_third(raw: Any, wb: Optional[Sequence[float]] = None, user_sat: Optio
     gains /= gains.min()
     return negpy_core.xtrans_third(
         np.ascontiguousarray(mosaic),
-        np.ascontiguousarray(np.roll(pattern, (-oy, -ox), axis=(0, 1))),
+        np.ascontiguousarray(pattern),
         black.tolist(),
         (saturation / gains).tolist(),
         (gains * 65535.0 / saturation).tolist(),
