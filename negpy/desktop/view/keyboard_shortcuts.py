@@ -668,8 +668,7 @@ class ShortcutManager:
                 if getattr(right, "scan_sidebar", None) is not None and not right.scan_sidebar.wb_lock_btn.isHidden()
                 else None
             ),
-            "scan_as_roll": lambda: right.scan_output.as_roll_btn.toggle(),
-            "scan_folder_as_roll": lambda: right.scan_output.folder_roll_btn.toggle(),
+            "scan_as_roll": lambda: right.scan_output.set_as_roll(not right.scan_output.as_roll()),
             "scan_new_roll": lambda: right.scan_output.new_roll_btn.click(),
             "scanlight_light": lambda: (
                 right.scanlight_sidebar.light_btn.click() if not right.scanlight_sidebar.light_body.isHidden() else None

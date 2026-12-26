@@ -668,14 +668,15 @@ Sichtbar, solange ein Scanlight verbunden ist. Eine Vorgabe enthält die Lichtwe
 *   **IR-Verschlusszeit** und **Infrarot** (Lichter mit Infrarot-LEDs): fügt jedem Scan eine Infrarotbelichtung für die Staubentfernung hinzu, gespeichert als `_IR`-Datei. Es braucht eine Kamera, die Infrarot sieht (Vollspektrum oder umgebaut), und manuellen Fokus. Nur für Farbfilm.
 *   **Kanalverzögerung**: eine Pause zwischen den Belichtungen eines Scans, auch vor der Infrarotbelichtung, für Kameras, die sie brauchen.
 
-<!-- panel:scan_output src:3015443a -->
+<!-- panel:scan_output src:f8215929 -->
 ### Ausgabe
 
 Gilt für beide Scanner.
 
 *   **Ordner**: wo die Scans gespeichert werden.
-*   **Scan als Rolle**: der Ordner öffnet sich als Rolle, und die Bilder erscheinen beim Speichern.
-*   **Ordner als Rolle**: Scans landen im Ordner selbst. Aus schreibt in einen Unterordner **Rolle**, und ein neuer Rollenname beginnt eine neue Rolle. **+** neben Rolle springt zum nächsten Namen (`Roll001` zu `Roll002`).
+*   **Scans sind**: **Einzelne Fotos** landen im Ordner und erben keine Rolleneinstellungen, etwa für eine Schachtel gemischter Dias. **Eine Rolle** öffnet die Scans als Rolle, deren Bilder Einstellungen teilen können.
+*   **Rolle** (Eine Rolle): der Name der Rolle und ihr Unterordner. Leer lassen, damit der Ordner selbst die Rolle ist. **+** springt zum nächsten unbenutzten Namen (`Roll001` zu `Roll002`).
+*   Die Zeile darunter zeigt, wohin der nächste Scan geht. Sie warnt, wenn einzelne Fotos in einem Ordner landen würden, der schon eine Rolle ist.
 *   **Format** und **Dateiname** (Filmscanner): TIFF oder TIFF (mono) für S/W, und das Muster für den Dateinamen (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:135ca0e1 -->

@@ -910,14 +910,15 @@ Compare mentre è collegato uno Scanlight. Una preimpostazione contiene i livell
 *   **Otturatore IR** e **Infrarosso** (luci con LED a infrarossi): aggiunge a ogni scansione un'esposizione a infrarossi per la rimozione della polvere, salvata come file `_IR`. Richiede una fotocamera che veda l'infrarosso (a spettro completo o convertita) e la messa a fuoco manuale. Solo pellicola a colori.
 *   **Ritardo tra i canali**: una pausa tra le esposizioni di una scansione, infrarosso incluso, per le fotocamere che ne hanno bisogno.
 
-<!-- panel:scan_output src:3015443a -->
+<!-- panel:scan_output src:f8215929 -->
 ### Uscita
 
 Condiviso da entrambi gli scanner.
 
 *   **Cartella**: dove vengono salvate le scansioni.
-*   **Scansiona come rullino**: la cartella si apre come rullino, e i fotogrammi si caricano man mano che vengono salvati.
-*   **Cartella come rullino**: le scansioni vanno nella cartella stessa. Se disattivato, scrive in una sottocartella **Rullino**, e un nuovo nome di Rullino avvia un nuovo rullino. **+** accanto a Rullino passa al nome successivo (da `Roll001` a `Roll002`).
+*   **Scansioni**: **Foto separate** vanno nella cartella e non ereditano impostazioni di rullino, come per una scatola di diapositive miste. **Un rullino** apre le scansioni come rullino, e i suoi fotogrammi possono condividere le impostazioni.
+*   **Rullino** (Un rullino): il nome del rullino e la sua sottocartella. Lascialo vuoto perché la cartella stessa sia il rullino. **+** passa al prossimo nome non usato (da `Roll001` a `Roll002`).
+*   La riga sotto mostra dove va la prossima scansione. Avvisa quando le foto separate finirebbero in una cartella che è già un rullino.
 *   **Formato** e **Nome file** (scanner per pellicola): TIFF, oppure TIFF (mono) per il B/N, e il modello del nome file (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:135ca0e1 -->

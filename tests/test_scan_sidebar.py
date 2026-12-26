@@ -121,6 +121,8 @@ class _FakeRepo:
     def get_global_setting(self, key: str, default=None):
         return self._store.get(key, default)
 
+    read_global_setting = get_global_setting
+
     def save_global_setting(self, key: str, value) -> None:
         self._store[key] = value
 
@@ -1746,7 +1748,6 @@ def test_a_saved_debug_log_that_cannot_start_shows_off(monkeypatch: pytest.Monke
 def test_scan_as_roll_writes_into_the_roll_subfolder() -> None:
     sidebar, controller = _sidebar(FULL_DEVICE)
     sidebar.output.folder_edit.setText(_OUT)
-    sidebar.output.folder_roll_btn.setChecked(False)
     sidebar.output.roll_edit.setText("Portra 1")
 
     sidebar._on_scan()
@@ -1756,22 +1757,22 @@ def test_scan_as_roll_writes_into_the_roll_subfolder() -> None:
     assert req.output_folder == os.path.join(_OUT, "Portra 1")
 
 
-def test_scan_as_roll_off_still_writes_where_the_output_says() -> None:
+def test_separate_photos_write_into_the_folder_and_carry_no_roll_name() -> None:
     sidebar, controller = _sidebar(MINIMAL_DEVICE)
     sidebar.output.folder_edit.setText(_OUT)
-    sidebar.output.as_roll_btn.setChecked(False)
+    sidebar.output.set_as_roll(False)
 
     sidebar._on_scan()
 
     _, req = controller.started[0]
     assert req.as_roll is False
     assert req.output_folder == _OUT
+    assert req.roll_name == ""
 
 
 def test_scan_as_roll_refuses_an_unsafe_roll_name() -> None:
     sidebar, controller = _sidebar(MINIMAL_DEVICE)
     sidebar.output.folder_edit.setText(_OUT)
-    sidebar.output.folder_roll_btn.setChecked(False)
     sidebar.output.roll_edit.setText("../escape")
 
     sidebar._on_scan()
@@ -1779,7 +1780,7 @@ def test_scan_as_roll_refuses_an_unsafe_roll_name() -> None:
     assert controller.started == []
 
 
-def test_folder_as_roll_scans_into_the_output_folder_itself(tmp_path) -> None:
+def test_one_roll_with_no_name_scans_into_the_output_folder_itself(tmp_path) -> None:
     roll = tmp_path / "Portra 1"
     roll.mkdir()
     sidebar, controller = _sidebar(MINIMAL_DEVICE)
@@ -1790,7 +1791,7 @@ def test_folder_as_roll_scans_into_the_output_folder_itself(tmp_path) -> None:
     _, req = controller.started[0]
     assert req.as_roll is True
     assert req.output_folder == str(roll)
-    assert sidebar.output.roll_edit.isEnabled() is False
+    assert req.roll_name == "Portra 1"
 
 
 def test_a_scan_locks_its_setup_until_it_stops() -> None:

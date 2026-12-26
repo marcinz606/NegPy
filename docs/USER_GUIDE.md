@@ -918,8 +918,9 @@ Shown while a Scanlight is connected. A preset holds the light levels and the ca
 Shared by both scanners.
 
 *   **Folder**: where scans are saved.
-*   **Scan as Roll**: the folder opens as a roll, and frames load as they are saved.
-*   **Folder as Roll**: scans go into the folder itself. Off writes into a **Roll** subfolder, and a new Roll name starts a new roll. **+** beside Roll steps to the next name (`Roll001` to `Roll002`).
+*   **Scans are**: **Separate Photos** go into the folder and inherit no roll settings, as for a box of mixed slides. **One Roll** opens the scans as a roll, and its frames can share settings.
+*   **Roll** (One Roll): the roll's name and its subfolder. Leave it empty to make the folder itself the roll. **+** steps to the next unused name (`Roll001` to `Roll002`).
+*   The line below shows where the next scan goes. It warns when Separate Photos would land in a folder that is already a roll.
 *   **Format** and **Filename** (film scanner): TIFF, or TIFF (mono) for B&W, and the file name pattern (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip -->

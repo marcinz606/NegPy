@@ -668,14 +668,15 @@ Vises mens en Scanlight er tilkoblet. En forhåndsinnstilling inneholder lysniv�
 *   **IR-lukker** og **Infrarød** (lys med infrarøde LED-er): legger til en infrarød eksponering i hver skanning for støvfjerning, lagret som en `_IR`-fil. Det krever et kamera som ser infrarødt (fullspekter eller konvertert) og manuell fokus. Bare fargefilm.
 *   **Kanalforsinkelse**: en pause mellom eksponeringene i én skanning, også før den infrarøde, for kameraer som trenger det.
 
-<!-- panel:scan_output src:3015443a -->
+<!-- panel:scan_output src:f8215929 -->
 ### Utdata
 
 Felles for begge skannerne.
 
 *   **Mappe**: hvor skanninger lagres.
-*   **Skann som rull**: mappen åpnes som en rull, og bildene lastes inn etter hvert som de lagres.
-*   **Mappe som rull**: skanninger legges i selve mappen. Av skriver inn i en undermappe **Rull**, og et nytt rullnavn starter en ny rull. **+** ved siden av Rull går til neste navn (`Roll001` til `Roll002`).
+*   **Skanninger er**: **Separate bilder** legges i mappen og arver ingen rullinnstillinger, som for en eske med blandede lysbilder. **Én rull** åpner skanningene som en rull, og bildene i den kan dele innstillinger.
+*   **Rull** (Én rull): rullens navn og undermappe. La feltet stå tomt for å gjøre selve mappen til rullen. **+** går til neste ubrukte navn (`Roll001` til `Roll002`).
+*   Linjen under viser hvor neste skanning lagres. Den advarer når separate bilder ville havnet i en mappe som allerede er en rull.
 *   **Format** og **Filnavn** (filmskanner): TIFF, eller TIFF (mono) for S/H, og filnavnmønsteret (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:135ca0e1 -->

@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.kernel.system.text import count_of, human_bytes
-from negpy.desktop.view.sidebar.scan_output import ScanOutputPanel
+from negpy.desktop.view.sidebar.scan_output import UNSAFE_ROLL_NAME, ScanOutputPanel
 from negpy.desktop.view.styles.templates import (
     default_button_height,
     field_row,
@@ -1882,10 +1882,11 @@ class ScanSidebar(QWidget):
             return
         output_folder = self.output.target_folder()
         if output_folder is None:
-            self.status_strip.set_message(tr('Roll name must be a single safe name (not "." or "..", and no path separators).'))
+            self.status_strip.set_message(UNSAFE_ROLL_NAME)
             return
         as_roll = self.output.as_roll()
-        roll_name = self.output.roll_name() or ""
+        roll_name = (self.output.roll_name() or "") if as_roll else ""
+        self.output.commit()
 
         from negpy.desktop.workers.scan_worker import BatchRequest, ScanRequest
         from negpy.infrastructure.scanners.params import ScanParams

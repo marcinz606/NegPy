@@ -1117,7 +1117,6 @@ def test_poll_no_usb_in_usb_mode_marks_not_connected():
 
 def test_frame_number_auto_derived_from_roll_subfolder(tmp_path):
     w = _sidebar()
-    w.output.folder_roll_btn.setChecked(False)
     w.output.folder_edit.setText(str(tmp_path))
     w.output.roll_edit.setText("Roll007")
     roll_dir = tmp_path / "Roll007"
@@ -1160,7 +1159,6 @@ def test_frame_number_auto_derived_from_roll_subfolder(tmp_path):
 )
 def test_capture_rejects_unsafe_roll_name(tmp_path, roll_name):
     w = _sidebar()
-    w.output.folder_roll_btn.setChecked(False)
     w.output.folder_edit.setText(str(tmp_path))
     w.output.roll_edit.setText(roll_name)
 
@@ -1170,29 +1168,21 @@ def test_capture_rejects_unsafe_roll_name(tmp_path, roll_name):
     assert "single safe name" in w.status_strip.message().lower()
 
 
-def test_blank_roll_name_falls_back_consistently(tmp_path):
+def test_a_blank_roll_name_captures_into_the_folder_itself(tmp_path):
     w = _sidebar()
-    w.output.folder_roll_btn.setChecked(False)
     w.output.folder_edit.setText(str(tmp_path))
     w.output.roll_edit.clear()
 
     w._start_capture(retake=False)
 
     req = w.controller.start_capture.call_args.args[0]
-    assert req.roll_name == "Roll001"
-    assert req.output_folder == str(tmp_path / "Roll001")
-    assert w.output.roll_edit.text() == "Roll001"
-    saved = [
-        value
-        for key, value in (c.args for c in w.controller.session.repo.save_global_setting.call_args_list)
-        if key == "scan_output_settings"
-    ]
-    assert saved[-1]["roll_name"] == "Roll001"
+    assert req.roll_name == tmp_path.name
+    assert req.output_folder == str(tmp_path)
+    assert w.output.roll_edit.text() == ""
 
 
 def test_safe_roll_name_is_trimmed_consistently(tmp_path):
     w = _sidebar()
-    w.output.folder_roll_btn.setChecked(False)
     w.output.folder_edit.setText(str(tmp_path))
     w.output.roll_edit.setText("  Summer 2026  ")
 
@@ -2113,14 +2103,14 @@ def test_live_view_prefers_the_exact_shift_binding():
 def test_scan_as_roll_reaches_the_capture_request(tmp_path, on):
     w = _sidebar()
     w.output.folder_edit.setText(str(tmp_path))
-    w.output.as_roll_btn.setChecked(on)
+    w.output.set_as_roll(on)
 
     w._start_capture(retake=False)
 
     assert w.controller.start_capture.call_args.args[0].as_roll is on
 
 
-def test_folder_as_roll_captures_into_the_output_folder_itself(tmp_path):
+def test_one_roll_with_no_name_captures_into_the_output_folder_itself(tmp_path):
     folder = tmp_path / "Portra 400"
     folder.mkdir()
     w = _sidebar()
@@ -2132,7 +2122,6 @@ def test_folder_as_roll_captures_into_the_output_folder_itself(tmp_path):
     assert req.output_folder == str(folder)
     assert req.roll_name == "Portra 400"
     assert req.as_roll is True
-    assert not w.output.roll_edit.isEnabled()
 
 
 def _streaming_sidebar():

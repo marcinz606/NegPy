@@ -7782,7 +7782,7 @@ class AppController(QObject):
         self._batch_frame_selected = True
 
     def _record_scan_facts(self, path: str, frame: Optional[int]) -> None:
-        """Record what a scanned file's name does not carry. A Scan as Roll frame takes the Library
+        """Record what a scanned file's name does not carry. A One Roll frame takes the Library
         roll's name at export, so it records no roll name, and a rename still reaches it. A roll
         this scan creates takes the scan's film type; an existing roll keeps its Film card."""
         roll = "" if self._scan_as_roll else self._scan_roll_name
@@ -7801,10 +7801,26 @@ class AppController(QObject):
     def _discover_scanned(
         self, paths: List[str], selected: str, as_roll: bool, triplet: Optional[dict] = None, select: bool = True
     ) -> None:
-        """With *as_roll* the folder opens as a roll before discovery, which is when Half Frame splits."""
+        """With *as_roll* the folder opens as a roll before discovery, which is when Half Frame splits.
+        Without it, an open roll that *selected* is not in closes first: every loaded frame takes the
+        open roll's settings, and a virtual roll gains the files added to it."""
+        repo = self.session.repo
+        open_roll = self.state.active_roll_id
+        own_rolls = (rolls.folder_roll_id_for_path(repo, os.path.dirname(selected)), *rolls.rolls_containing_path(repo, selected))
+        if not as_roll and open_roll and open_roll not in own_rolls:
+            self.state.active_roll_id = None
+            self._announce_roll_modes(None)
+            self.request_asset_discovery(
+                paths,
+                auto_open=True,
+                replace_existing=True,
+                reselect_path=selected if select else self.state.current_file_path,
+                restore_triplets=triplet,
+            )
+            return
         if as_roll:
             folder = os.path.dirname(selected)
-            roll_id = rolls.recognize_folder(self.session.repo, folder)
+            roll_id = rolls.recognize_folder(repo, folder)
             if roll_id != self.state.active_roll_id:
                 self.state.active_roll_id = roll_id
                 self._announce_roll_modes(roll_id)
