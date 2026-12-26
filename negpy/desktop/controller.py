@@ -81,6 +81,7 @@ from negpy.desktop.workers.embedding import EmbeddingWorker
 from negpy.desktop.workers.export_view import ExportViewWorker
 from negpy.desktop.workers.scan_worker import BatchRequest, MeterRequest, PrescanRequest, RollPreviewRequest, ScanRequest, ScanWorker
 from negpy.desktop.workers.library import LibrarySearchTask, LibrarySearchWorker
+from negpy.desktop.workers.duplicates import DuplicateWorker
 from negpy.desktop.workers.hdr import HdrTask, HdrWorker
 from negpy.desktop.workers.stitch import StitchTask, StitchWorker
 from negpy.desktop.workers.triplet_probe import TripletProbeWorker
@@ -681,6 +682,9 @@ class AppController(QObject):
     stitch_requested = pyqtSignal(object)
     contact_sheet_requested = pyqtSignal(object)  # ContactSheetJob
     hdr_requested = pyqtSignal(object)
+    duplicates_requested = pyqtSignal(object)
+    # Groups of frames scanned more than once, for the view to put in front of the user.
+    duplicates_found = pyqtSignal(object)
     frame_merge_requested = pyqtSignal(list)
     trichrome_merge_requested = pyqtSignal(object)  # the three paths
     thumbnail_requested = pyqtSignal(list)
@@ -824,6 +828,9 @@ class AppController(QObject):
         self._export_folder = ""
         # (roll id, pushing frame, pushed cards, their roll fields before the push)
         self._frame_merge_trash = True
+        self._duplicates_searched = 0
+        self._waiting_duplicate_decisions: List[Tuple[Tuple[str, ...], str, str]] = []
+        self._waiting_duplicates_roll: Optional[str] = None
         self._discovery_running = False
         self._auto_open_after_discovery = False
         self._select_after_discovery: Optional[str] = None
@@ -932,6 +939,8 @@ class AppController(QObject):
         self.stitch_worker.moveToThread(self.export_thread)
         self.hdr_worker = HdrWorker()
         self.hdr_worker.moveToThread(self.export_thread)
+        self.duplicate_worker = DuplicateWorker()
+        self.duplicate_worker.moveToThread(self.export_thread)
         self.frame_merge_worker = FrameMergeWorker()
         self.frame_merge_worker.moveToThread(self.export_thread)
         self.triplet_probe_worker = TripletProbeWorker()
@@ -1290,6 +1299,12 @@ class AppController(QObject):
         self.hdr_worker.cancelled.connect(self._on_hdr_cancelled)
         self.hdr_worker.error.connect(self._on_hdr_error)
 
+        self.duplicates_requested.connect(self.duplicate_worker.run)
+        self.duplicate_worker.progress.connect(self._on_batch_progress)
+        self.duplicate_worker.found.connect(self._on_duplicates_found)
+        self.duplicate_worker.cancelled.connect(lambda: self._on_batch_cancelled("duplicates"))
+        self.duplicate_worker.error.connect(self._on_duplicates_error)
+
         self.thumbnail_requested.connect(self.thumb_worker.generate)
         self.thumbnail_cancel_requested.connect(self.thumb_worker.cancel)
         self.thumb_worker.activity.connect(self._on_thumbnail_activity)
@@ -1355,6 +1370,7 @@ class AppController(QObject):
         self.preview_load_worker.splash.connect(self._on_splash_preview)
         self.preview_load_worker.finished.connect(self._on_preview_loaded)
         self.preview_load_worker.vram_capped.connect(self._on_hq_preview_vram_capped)
+        self.preview_load_worker.stack_left_out.connect(self._on_stack_left_out)
         self.preview_load_worker.error.connect(self._on_preview_load_error)
         self.preview_load_worker.load_failed.connect(self._on_preview_load_failed)
         self.prefetch_load_requested.connect(self.prefetch_load_worker.enqueue_prefetch)
@@ -1864,6 +1880,7 @@ class AppController(QObject):
             "fade_roll": self.fade_roll_worker,
             "stitch": self.stitch_worker,
             "hdr": self.hdr_worker,
+            "duplicates": self.duplicate_worker,
             "frame_merge": self.frame_merge_worker,
             "embeddings": self.embedding_worker,
             "library_index": self.embedding_worker,
@@ -1896,6 +1913,8 @@ class AppController(QObject):
         self.batch_finished.emit()
         if self._pending_asset_discoveries and not self._discovery_running:
             QTimer.singleShot(0, self._start_next_asset_discovery)
+        elif self._waiting_duplicate_decisions:
+            QTimer.singleShot(0, self._apply_waiting_duplicate_decisions)
         self._background_baseline_timer.start()
         return True
 
@@ -1943,6 +1962,8 @@ class AppController(QObject):
             self.stitch_worker.cancel()
         elif self._active_batch == "hdr":
             self.hdr_worker.cancel()
+        elif self._active_batch == "duplicates":
+            self.duplicate_worker.cancel()
         elif self._active_batch == "frame_merge":
             self.frame_merge_worker.cancel()
         elif self._active_batch == "library_index":
@@ -3593,6 +3614,10 @@ class AppController(QObject):
                 f["decode_failed"] = message
                 self.session.asset_model.refresh()
                 return
+
+    def _on_stack_left_out(self, file_path: str, count: int) -> None:
+        if self._requested_file_path == file_path:
+            self.set_status(tr("Does not match, left out of the stack: {value}", value=count_of(count, "scan")), 8000, kind="warning")
 
     def _on_hq_preview_vram_capped(self, file_path: str, capped_long_edge: int) -> None:
         """An HQ load exceeded the GPU's VRAM budget and was downsampled instead of
@@ -7837,6 +7862,11 @@ class AppController(QObject):
         if any(f.get("stitch_paths") for f in ordered):
             self.set_status(tr("Stitching an already-stitched frame is not supported"), 4000)
             return
+        # A stitch decodes each part's primary alone, and its membership entry would take over
+        # the stack's or bracket's.
+        if any(f.get("hdr_paths") for f in ordered):
+            self.set_status(tr("Stitching a stacked or merged frame is not supported"), 4000)
+            return
         if self._begin_batch("stitch", tr("Stitching frames"), abortable=True) is None:
             return
         self.stitch_requested.emit(
@@ -7900,6 +7930,8 @@ class AppController(QObject):
             # Before the kind test: a triplet half reads as "rgb", and two halves share one path.
             if f.get("half"):
                 skipped.append(tr("{name}: a half-frame scan cannot merge", name=f["name"]))
+            elif kind == "hdr" and f.get("hdr_stack"):
+                skipped.append(tr("{name}: a stack cannot merge", name=f["name"]))
             elif kind == "hdr":
                 skipped.append(tr("{name}: a bracket would lose its shadow detail in a TIFF", name=f["name"]))
             elif kind not in MERGEABLE_KINDS:
@@ -7921,6 +7953,17 @@ class AppController(QObject):
         if not frames or any(composite_kind(f) for _, f in frames):
             return
         self.session.save_active_edit()
+        trashed, errors = self._trash_frames(frames)
+        if errors:
+            message = tr("{value} could not go to the Trash: {value1}", value=count_of(len(errors), "file"), value1=errors[0])
+            if trashed:
+                message = tr("Moved {value} to the Trash, {message}", value=count_of(trashed, "frame"), message=message)
+            self.set_status(message, 8000, kind="warning")
+        else:
+            self.set_status(tr("Moved {value} to the Trash", value=count_of(trashed, "frame")), 4000)
+
+    def _trash_frames(self, frames: list[tuple[int, dict]]) -> tuple[int, list[str]]:
+        """Trashes and unloads (index, frame) pairs. Returns how many went, and an error per refusal."""
         trashed: list[int] = []
         errors: list[str] = []
         for i, f in frames:
@@ -7935,13 +7978,7 @@ class AppController(QObject):
                 logger.warning("Move to Trash could not move the sidecar %s: %s", sidecar, error)
             trashed.append(i)
         self.session.remove_files(trashed)
-        if errors:
-            message = tr("{value} could not go to the Trash: {value1}", value=count_of(len(errors), "file"), value1=errors[0])
-            if trashed:
-                message = tr("Moved {value} to the Trash, {message}", value=count_of(len(trashed), "frame"), message=message)
-            self.set_status(message, 8000, kind="warning")
-        else:
-            self.set_status(tr("Moved {value} to the Trash", value=count_of(len(trashed), "frame")), 4000)
+        return len(trashed), errors
 
     def request_frame_merge(self, paths: list[str], trash: bool) -> None:
         """With *trash*, the sources go to the Trash once the edit has moved. Paths, not indices:
@@ -8231,32 +8268,51 @@ class AppController(QObject):
 
     # ── HDR (bracketed-exposure merge) ─────────────────────────────────
 
-    def request_hdr_merge_selected(self) -> None:
-        """Solve the selected frames into one merged bracket asset."""
-        if self._batch_busy(tr("HDR merge")):
-            return
+    def _merge_candidates(self, stack: bool) -> Optional[List[dict]]:
+        """The selected frames, in filename order, when they can be merged into one; else
+        None, with the reason on the status bar."""
         files = [self.state.uploaded_files[i] for i in sorted(set(self.state.selected_indices)) if 0 <= i < len(self.state.uploaded_files)]
         by_path = {f["path"]: f for f in files}  # half-frame assets share a path
         ordered = sorted(by_path.values(), key=lambda f: os.path.basename(f["path"]).lower())
         if len(ordered) < 2:
-            self.set_status(tr("Select two or more exposures of the same frame to merge"), 4000)
-            return
+            if stack:
+                self.set_status(tr("Select two or more scans of the same frame to stack"), 4000)
+            else:
+                self.set_status(tr("Select two or more exposures of the same frame to merge"), 4000)
+            return None
         if any(f.get("hdr_paths") for f in ordered):
             self.set_status(tr("Merging an already-merged frame is not supported"), 4000)
-            return
+            return None
         # Both are multi-file source assembly and an asset carries one primary path. The
         # composition order is definable but not wired, so refuse instead of guessing.
         if any(f.get("stitch_paths") for f in ordered):
-            self.set_status(tr("HDR merge of a stitched frame is not supported"), 4000)
-            return
+            self.set_status(
+                tr("Stacking a stitched frame is not supported") if stack else tr("HDR merge of a stitched frame is not supported"), 4000
+            )
+            return None
         if any(f.get("green_path") for f in ordered):
-            self.set_status(tr("HDR merge of a Trichrome triplet is not supported"), 4000)
-            return
+            self.set_status(
+                tr("Stacking a Trichrome triplet is not supported") if stack else tr("HDR merge of a Trichrome triplet is not supported"),
+                4000,
+            )
+            return None
         # Halves share a path, so by_path already dropped one of each pair and merging them
         # would produce a whole-frame composite. Every other assembly leaves half-frame
         # assets whole for the same reason (see _expand_half_frames).
         if any(f.get("half") for f in ordered):
-            self.set_status(tr("HDR merge of a half-frame asset is not supported"), 4000)
+            self.set_status(
+                tr("Stacking a half-frame asset is not supported") if stack else tr("HDR merge of a half-frame asset is not supported"),
+                4000,
+            )
+            return None
+        return ordered
+
+    def request_hdr_merge_selected(self) -> None:
+        """Solve the selected frames into one merged bracket asset."""
+        if self._batch_busy(tr("HDR merge")):
+            return
+        ordered = self._merge_candidates(stack=False)
+        if ordered is None:
             return
         if self._begin_batch("hdr", tr("Merging exposures"), abortable=True) is None:
             return
@@ -8266,6 +8322,137 @@ class AppController(QObject):
                 params_by_path={f["path"]: self._batch_params_for(f) for f in ordered},
             )
         )
+
+    def request_stack_selected(self) -> None:
+        """Stack the selected rescans into one frame."""
+        ordered = self._merge_candidates(stack=True)
+        if ordered is not None:
+            self.stack_frames([f["path"] for f in ordered])
+
+    def stack_frames(self, paths: List[str], reference: str = "") -> bool:
+        """Stack loaded frames, rescans of one negative, into one composite that averages them.
+
+        ``reference`` (default the first path) is the canvas the others are placed on and the
+        frame whose edit the stack starts from. Nothing is solved: a stack is a bracket whose
+        every ratio is 1.0, so it is built here rather than by the HDR worker.
+        """
+        # A running HDR merge finds its frames by path, and a stack keeps its reference's.
+        if self._batch_busy(tr("Stack Scans")):
+            return False
+        by_path = {f["path"]: f for f in self.state.uploaded_files if not f.get("half")}
+        frames = [by_path[p] for p in dict.fromkeys(paths) if p in by_path]
+        if len(frames) < 2 or any(f.get("hdr_paths") or f.get("stitch_paths") or f.get("green_path") for f in frames):
+            return False
+        ref = next((f for f in frames if f["path"] == reference), frames[0])
+        ordered = [ref, *[f for f in frames if f is not ref]]
+        frame_paths = [f["path"] for f in ordered]
+        composite = {
+            "name": hdr_name(frame_paths, stack=True),
+            "path": frame_paths[0],
+            "hash": hdr_hash([rolls.unforked_hash(f["hash"]) for f in ordered], stack=True),
+            "hdr_paths": tuple(frame_paths[1:]),
+            "hdr_ratios": (1.0,) * len(frame_paths),
+            "hdr_align": True,
+            "hdr_anchor": "",
+            "hdr_anchor_ev": ANCHOR_EV_UNSET,
+            "hdr_stack": True,
+            "process_mode": self._composite_process_mode(ordered),
+        }
+        wanted = set(frame_paths)
+        indices = [i for i, f in enumerate(self.state.uploaded_files) if f["path"] in wanted]
+        self.session.save_active_edit()
+        composite = self.session.seed_stack(ref, composite)
+        self.session.apply_composite(indices, composite)
+        self.set_status(tr("Stacked {value}", value=count_of(len(frame_paths), "scan")), 4000)
+        self.generate_missing_thumbnails()
+        return True
+
+    def request_find_duplicates(self) -> None:
+        """Look through the Film Strip's plain frames for any scanned more than once."""
+        if self._batch_busy(tr("Find Duplicates")):
+            return
+        paths = tuple(dict.fromkeys(f["path"] for f in self.state.uploaded_files if not (f.get("half") or composite_kind(f))))
+        if len(paths) < 2:
+            self.set_status(tr("Find Duplicates needs two or more single frames in the Film Strip"), 4000)
+            return
+        if self._begin_batch("duplicates", tr("Finding duplicates"), abortable=True) is None:
+            return
+        self._duplicates_searched = len(paths)
+        self.duplicates_requested.emit(paths)
+
+    def _on_duplicates_found(self, groups: list) -> None:
+        self._end_batch("duplicates")
+        if not groups:
+            self.set_status(tr("No duplicates among {value}", value=count_of(self._duplicates_searched, "frame")), 4000)
+            return
+        self.duplicates_found.emit(groups)
+
+    def _on_duplicates_error(self, message: str) -> None:
+        self._end_batch("duplicates")
+        self.set_status(message, 6000, kind="error")
+
+    def apply_duplicate_decisions(self, decisions: List[Tuple[Tuple[str, ...], str, str]]) -> None:
+        """Acts on Find Duplicates' review: per group (paths, the one kept, action), where the
+        action is "stack", "reject", "trash" or "skip" and applies to the frames not kept.
+
+        A stack or a move to the Trash changes the frames a running batch reads, so with one running
+        they wait for its end (`_end_batch`)."""
+        if self._active_batch is not None and any(action in ("stack", "trash") for _p, _k, action in decisions):
+            self._waiting_duplicate_decisions += [d for d in decisions if d[2] in ("stack", "trash")]
+            self._waiting_duplicates_roll = self.state.active_roll_id
+            decisions = [d for d in decisions if d[2] not in ("stack", "trash")]
+            self.set_status(tr("The other duplicates follow when {title} is done", title=self._active_batch_title), 5000)
+            if not decisions:
+                return
+        stacked = rejected = trashed = 0
+        doomed: set[str] = set()
+        errors: list[str] = []
+        kept_out: list[str] = []
+        loaded = {f["path"] for f in self.state.uploaded_files}
+        self.session.save_active_edit()
+        for paths, keep, action in decisions:
+            others = [p for p in paths if p != keep]
+            if action == "stack":
+                if self.stack_frames(list(paths), reference=keep):
+                    stacked += 1
+                else:
+                    kept_out.append(os.path.basename(keep))
+            elif action == "reject":
+                rejected += self.session.mark_paths(others, "excluded")
+            elif action == "trash":
+                # The kept file can be gone since the search, and then these are the last copies.
+                if keep in loaded and os.path.exists(keep):
+                    doomed.update(others)
+                else:
+                    kept_out.append(os.path.basename(keep))
+        if doomed:
+            # Indices are read here, after the stacks have moved them.
+            frames = [(i, f) for i, f in enumerate(self.state.uploaded_files) if f["path"] in doomed and not composite_kind(f)]
+            trashed, errors = self._trash_frames(frames)
+        parts = [
+            tr("Stacked {value}", value=count_of(stacked, "group")) if stacked else "",
+            tr("Rejected {value}", value=count_of(rejected, "frame")) if rejected else "",
+            tr("Moved {value} to the Trash", value=count_of(trashed, "frame")) if trashed else "",
+            tr("{value} could not go to the Trash: {value1}", value=count_of(len(errors), "file"), value1=errors[0]) if errors else "",
+            tr("{value} left as is, a file is missing: {name}", value=count_of(len(kept_out), "group"), name=kept_out[0])
+            if kept_out
+            else "",
+        ]
+        summary = ". ".join(p for p in parts if p)
+        if summary:
+            failed = bool(errors or kept_out)
+            self.set_status(summary, 8000 if failed else 5000, kind="warning" if failed else "info")
+
+    def _apply_waiting_duplicate_decisions(self) -> None:
+        if self._active_batch is not None or self._discovery_running:
+            return
+        decisions, self._waiting_duplicate_decisions = self._waiting_duplicate_decisions, []
+        if not decisions:
+            return
+        if self.state.active_roll_id != self._waiting_duplicates_roll:
+            self.set_status(tr("Another roll is open, so the other duplicates stay as they are"), 8000, kind="warning")
+            return
+        self.apply_duplicate_decisions(decisions)
 
     def _on_hdr_solved(self, payload: dict) -> None:
         self._end_batch("hdr")
@@ -10454,7 +10641,7 @@ class AppController(QObject):
                 min(frames, key=lambda p: os.path.basename(p).lower()) if frames else f["path"],
                 delivery,
                 metadata=params.metadata,
-                composite="HDR" if frames else "",
+                composite=("STACK" if f.get("hdr_stack") else "HDR") if frames else "",
                 library_roll=self._export_roll_name(f),
             )
             # `_linear` always, on top of whatever the template rendered: without it a dump
@@ -11858,7 +12045,7 @@ class AppController(QObject):
             self.render_thread.wait()
         # A long batch runs inside its slot, so quit() alone would wait for all of it.
         if self.export_thread.isRunning():
-            for worker in (self.export_worker, self.stitch_worker, self.hdr_worker, self.frame_merge_worker):
+            for worker in (self.export_worker, self.stitch_worker, self.hdr_worker, self.duplicate_worker, self.frame_merge_worker):
                 worker.cancel()
             self.export_thread.quit()
             self.export_thread.wait()

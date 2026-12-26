@@ -1139,6 +1139,22 @@ def clear_frame_overrides(repo: Any, roll_id: str, file_hash: str) -> None:
     _write(repo, store)
 
 
+def copy_card_locks(repo: Any, from_hash: str, to_hash: str) -> None:
+    """Give *to_hash* the card locks *from_hash* holds (both unforked), in every roll where it has none."""
+    store = _read(repo)
+    changed = False
+    for entry in store.values():
+        overrides, baselines = entry.get("frame_overrides", {}), entry.get("frame_baselines", {})
+        if from_hash not in overrides or to_hash in overrides:
+            continue
+        entry["frame_overrides"] = {**overrides, to_hash: list(overrides[from_hash])}
+        if from_hash in baselines:
+            entry["frame_baselines"] = {**baselines, to_hash: copy.deepcopy(baselines[from_hash])}
+        changed = True
+    if changed:
+        _write(repo, store)
+
+
 def set_frame_override(
     repo: Any, roll_id: str, file_hash: str, card_key: str, locked: bool, baseline: Optional[Dict[str, Any]] = None
 ) -> None:

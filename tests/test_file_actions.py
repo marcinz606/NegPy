@@ -117,6 +117,7 @@ def test_trashing_moves_sidecars_and_unloads_only_what_moved(tmp_path, monkeypat
     monkeypatch.setattr("negpy.desktop.controller.move_to_trash", lambda p: "refused" if p == refused else trashed.append(p) or "")
     ctrl = MagicMock()
     ctrl.state.uploaded_files = [{"path": ok}, {"path": refused}]
+    ctrl._trash_frames = AppController._trash_frames.__get__(ctrl)
     AppController.move_frames_to_trash(ctrl, [0, 1])
     assert trashed == [ok, sidecar_path_for(ok)]
     ctrl.session.remove_files.assert_called_once_with([0])
@@ -130,6 +131,7 @@ def test_a_sidecar_the_trash_refuses_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr("negpy.desktop.controller.move_to_trash", lambda p: "refused" if p == sidecar else "")
     ctrl = MagicMock()
     ctrl.state.uploaded_files = [{"path": path}]
+    ctrl._trash_frames = AppController._trash_frames.__get__(ctrl)
     AppController.move_frames_to_trash(ctrl, [0])
     ctrl.session.remove_files.assert_called_once_with([0])
     assert "1 file could not go to the Trash: refused" in ctrl.set_status.call_args.args[0]

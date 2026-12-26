@@ -1714,6 +1714,9 @@ class FileBrowser(QWidget):
         roll_menu.aboutToShow.connect(self._sync_unload_all_action)
         roll_menu.aboutToShow.connect(self._sync_save_actions)
         roll_menu.addAction(label_with_shortcut(tr("Reset Frames to Defaults…"), "reset_roll")).triggered.connect(self._on_reset_roll)
+        self.find_duplicates_action = roll_menu.addAction(label_with_shortcut(tr("Find Duplicates…"), "find_duplicates"))
+        self.find_duplicates_action.setToolTip(tr("Find frames scanned more than once, and copies of one scan"))
+        self.find_duplicates_action.triggered.connect(lambda: self.controller.request_find_duplicates())
         self.restore_removed_action = roll_menu.addAction(label_with_shortcut(tr("Restore Removed Frames…"), "restore_removed_frames"))
         self.restore_removed_action.setToolTip(tr("Bring back the frames that Remove from Roll took out of this roll"))
         self.restore_removed_action.triggered.connect(lambda: restore_removed_frames(self, self.controller))
@@ -2599,6 +2602,9 @@ class FileBrowser(QWidget):
             if multi:
                 menu.addAction(tr("Stitch Selected Frames")).triggered.connect(lambda: self.controller.request_stitch_selected())
                 self._add_hdr_merge_action(menu, state)
+                menu.addAction(label_with_shortcut(tr("Stack Scans"), "stack_scans")).triggered.connect(
+                    lambda: self.controller.request_stack_selected()
+                )
                 if trichrome_merge_indices(state.uploaded_files, state.selected_indices):
                     menu.addAction(label_with_shortcut(tr("Merge Exposures (Trichrome)"), "triplet_merge")).triggered.connect(
                         lambda: self.controller.request_trichrome_merge()
@@ -2616,7 +2622,9 @@ class FileBrowser(QWidget):
             self._add_merge_to_tiff_action(menu, state, SCOPE_FRAME)
             if active.get("stitch_paths"):
                 menu.addAction(tr("Unstitch")).triggered.connect(lambda: self.controller.request_unstitch())
-            if active.get("hdr_paths"):
+            if active.get("hdr_paths") and active.get("hdr_stack"):
+                menu.addAction(tr("Unstack Scans")).triggered.connect(lambda: self.controller.request_unmerge_hdr())
+            elif active.get("hdr_paths"):
                 self._add_hdr_anchor_menu(menu, active)
                 menu.addAction(tr("Unmerge Exposures")).triggered.connect(lambda: self.controller.request_unmerge_hdr())
             if active.get("diptych"):

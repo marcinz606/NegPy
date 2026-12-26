@@ -1271,7 +1271,7 @@ class AssetDiscoveryWorker(QObject):
                 out.append(
                     {
                         **a,
-                        "name": hdr_name([a["path"], *entry["paths"]]),
+                        "name": hdr_name([a["path"], *entry["paths"]], stack=bool(entry.get("stack"))),
                         "hash": entry["hash"],
                         # The composite hash is the bracket's own: inheriting the reference
                         # frame's legacy digest would rehome that frame's edit onto it.
@@ -1281,6 +1281,7 @@ class AssetDiscoveryWorker(QObject):
                         "hdr_align": bool(entry.get("align", True)),
                         "hdr_anchor": str(entry.get("anchor", "") or ""),
                         "hdr_anchor_ev": float(entry.get("anchor_ev", 1.0)),
+                        "hdr_stack": bool(entry.get("stack", False)),
                     }
                 )
                 attached.append(entry)
@@ -1513,6 +1514,7 @@ class PreviewLoadWorker(QObject):
     # (file_path, applied long-edge cap px): an HQ load exceeded the GPU's VRAM budget
     # and was downsampled instead of crashing. Emitted alongside `finished`.
     vram_capped = pyqtSignal(str, int)
+    stack_left_out = pyqtSignal(str, int)  # path, scans of the stack that do not match its reference
     # (file_path, message): the error carries no path, so badge attribution needs this
     load_failed = pyqtSignal(str, str)
     prefetch_finished = pyqtSignal(int, str)
@@ -1712,6 +1714,8 @@ class PreviewLoadWorker(QObject):
                 capped = metadata.get("vram_capped_long_edge")
                 if capped:
                     self.vram_capped.emit(task.file_path, int(capped))
+                if left_out := metadata.get("stack_left_out"):
+                    self.stack_left_out.emit(task.file_path, int(left_out))
                 self.finished.emit(
                     task.file_path,
                     raw,

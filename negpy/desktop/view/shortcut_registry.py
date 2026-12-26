@@ -54,6 +54,8 @@ REGISTRY: dict[str, ShortcutEntry] = {
     # fire activatedAmbiguously and kills both actions.
     "hdr_merge": ShortcutEntry("", tr("Merge selected exposures into one HDR frame"), tr("Triage")),
     "hdr_unmerge": ShortcutEntry("", tr("Unmerge an HDR frame back into its exposures"), tr("Triage")),
+    "stack_scans": ShortcutEntry("", tr("Stack selected rescans of one frame into one, averaging their noise"), tr("Triage")),
+    "find_duplicates": ShortcutEntry("", tr("Find frames scanned more than once in the roll"), tr("Triage")),
     "triplet_merge": ShortcutEntry("", tr("Merge three selected exposures into one trichrome frame"), tr("Triage")),
     "triplet_edit": ShortcutEntry("", tr("Pick the three exposures of a trichrome frame by hand"), tr("Triage")),
     "triplet_split": ShortcutEntry("", tr("Split a trichrome frame back into its three exposures"), tr("Triage")),

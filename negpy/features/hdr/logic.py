@@ -21,8 +21,10 @@ from typing import Callable, List, Optional, Sequence, Tuple
 import negpy_core
 import numpy as np
 
+from negpy.features.hdr import placement
 from negpy.features.hdr.models import ANCHOR_EV_UNSET, HdrConfig
 from negpy.features.rgbscan.logic import estimate_shift
+from negpy.kernel.system.logging import get_logger
 
 #: A sample at or above this is saturated and carries no information.
 SATURATION = 0.995
@@ -39,6 +41,17 @@ RATIO_FLOOR = 0.02
 #: the merge. The clipped fraction is not subsampled, because it picks the reference
 #: against a hard threshold and a different reference is a different white.
 MEASURE_PIXELS = 1_500_000
+#: Agreement of picture and of grain (`placement.measure`) a rescan needs with the reference to join a
+#: stack. The grain tells a rescan from a second shot of the same scene.
+STACK_AGREEMENT = 0.5
+STACK_GRAIN_AGREEMENT = 0.7
+#: Stretch (`placement.stretch_of`) beyond which the fit bends one picture onto another. Two scanners
+#: stay well below it.
+STACK_MAX_STRETCH = 1.02
+#: A scan taken down by more than this is averaged down before it is warped.
+_WARP_MIN_SCALE = 0.9
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -325,8 +338,12 @@ def merge_providers(
     ratios: Sequence[float],
     reference: int = 0,
     align: bool = True,
+    stack: bool = False,
+    left_out: Optional[List[int]] = None,
 ) -> np.ndarray:
     """Merge a bracket into one float32 image in the reference frame's units, **unscaled**.
+    With ``stack``, frames of other sizes are placed on the reference canvas (``_place``), and
+    ``left_out`` takes the index of each frame that has no place there.
 
     The render exposure is deliberately *not* applied here. It is a single multiply, while
     this is seconds of decoding and accumulation, so keeping them apart lets the expensive
@@ -357,6 +374,16 @@ def merge_providers(
 
     for i, (provider, ratio) in enumerate(zip(providers, ratios)):
         f = ref if i == reference else to_float(provider())
+        if stack and i != reference:
+            placed = _place(ref_gray, f)
+            if placed is None:
+                logger.warning("Stack: scan %d does not match the reference and is left out", i + 1)
+                if left_out is not None:
+                    left_out.append(i)
+            else:
+                _accumulate(num, den, placed, 1.0)
+            del f, placed
+            continue
         if f.shape != ref.shape:
             raise ValueError(f"bracket frames differ in shape: {f.shape}, {ref.shape}")
         if align and i != reference:
@@ -392,6 +419,28 @@ def _align(ref_gray: np.ndarray, mov: np.ndarray, max_shift: float) -> np.ndarra
     return negpy_core.warp_affine(np.ascontiguousarray(mov, dtype=np.float32), matrix.astype(np.float64), (w, h), interpolation="cubic")
 
 
+def _place(ref_gray: np.ndarray, mov: np.ndarray) -> Optional[np.ndarray]:
+    """A rescan registered onto the reference canvas, saturated where the scan does not reach, so
+    `_accumulate` gives those pixels no weight. None when the two are not scans of one frame."""
+    h, w = ref_gray.shape
+    mov = np.ascontiguousarray(mov, dtype=np.float32)
+    agreement, grain, matrix = placement.measure(ref_gray, negpy_core.mean_channels(mov))
+    if agreement < STACK_AGREEMENT or grain < STACK_GRAIN_AGREEMENT or placement.stretch_of(matrix) > STACK_MAX_STRETCH:
+        return None
+    scale = placement.scale_of(matrix)
+    if scale < _WARP_MIN_SCALE:
+        # A warp samples points, so a much larger scan is averaged down first.
+        mh, mw = mov.shape[:2]
+        size = (max(1, round(mw * scale)), max(1, round(mh * scale)))
+        mov = negpy_core.resize_area(mov, size)
+        matrix = placement.compose(matrix, placement.scale_matrix(mw / size[0], mh / size[1]))
+    placed = negpy_core.warp_affine(mov, matrix, (w, h), interpolation="cubic", border="constant")
+    covered = negpy_core.warp_affine(np.ones(mov.shape[:2], dtype=np.float32), matrix, (w, h), border="constant")
+    # A pixel on the scan's edge blends with the zero border, so it counts only whole.
+    placed[covered < 0.999] = 1.0
+    return placed
+
+
 def merge_frames(
     frames: Sequence[np.ndarray],
     ratios: Sequence[float],
@@ -417,6 +466,6 @@ def merge_bracket(decode_fn: Callable[[str], np.ndarray], reference_path: str, c
     if len(ratios) != len(paths):
         raise ValueError(f"{len(paths)} frames but {len(ratios)} ratios")
     merged = merge_providers(  # type: ignore[misc]
-        [lambda p=p: decode_fn(p) for p in paths], ratios, reference=0, align=config.hdr_align
+        [lambda p=p: decode_fn(p) for p in paths], ratios, reference=0, align=config.hdr_align, stack=config.hdr_stack
     )
     return apply_render_exposure(merged, ratios, resolve_anchor(paths, ratios, config))

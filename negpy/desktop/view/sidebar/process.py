@@ -34,7 +34,7 @@ from negpy.desktop.view.widgets.fold import group_fold, rail_fold
 from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 from negpy.features.hdr.logic import output_scale
-from negpy.features.hdr.models import ANCHOR_EV_UNSET, hdr_active
+from negpy.features.hdr.models import ANCHOR_EV_UNSET, hdr_bracket
 from negpy.features.process.models import SOURCE_ENCODING_LABELS, ProcessMode, SourceEncoding, invalidate_local_bounds
 from negpy.infrastructure.loaders.constants import SUPPORTED_TIFF_EXTENSIONS
 
@@ -523,7 +523,7 @@ class ProcessSidebar(BaseSidebar):
 
             # Greyed on a merge, not hidden: the render already ignores it, since WorkspaceConfig
             # holds that invariant, and a control that vanishes teaches nothing about why.
-            merged = hdr_active(self.state.config.hdr)
+            merged = hdr_bracket(self.state.config.hdr)
 
             self.positive_source_btn.setVisible(is_e6)
             self.positive_source_btn.setChecked(conf.positive_source)

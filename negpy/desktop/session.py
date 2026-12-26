@@ -570,6 +570,8 @@ def composite_summary(asset: Dict[str, Any]) -> str:
     kind = composite_kind(asset)
     if kind == "stitch":
         return _stitch_summary(asset)
+    if kind == "hdr" and asset.get("hdr_stack"):
+        return tr("Stack of {value}", value=count_of(len(hdr_frame_paths(asset)), "scan"))
     if kind == "hdr":
         return tr("HDR merge of {value}", value=count_of(len(hdr_frame_paths(asset)), "exposure"))
     if kind == "rgb":
@@ -1012,6 +1014,7 @@ def resolve_asset_hdr(params: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
                 hdr_align=bool(asset.get("hdr_align", True)),
                 hdr_anchor=str(asset.get("hdr_anchor", "") or ""),
                 hdr_anchor_ev=float(asset.get("hdr_anchor_ev", ANCHOR_EV_UNSET)),
+                hdr_stack=bool(asset.get("hdr_stack", False)),
             ),
         )
     return replace(params, hdr=HdrConfig())
@@ -1911,6 +1914,21 @@ class DesktopSessionManager(QObject):
         self.files_changed.emit()
         if advance_to is not None:
             self.select_file(advance_to)
+
+    def mark_paths(self, paths: List[str], mark: str) -> int:
+        """Sets a triage mark on the loaded frames at ``paths``, whatever the selection.
+        Returns how many frames took it."""
+        other = "excluded" if mark == "keeper" else "keeper"
+        wanted = set(paths)
+        hits = [f for f in self.state.uploaded_files if f.get("path") in wanted]
+        for f in hits:
+            f[mark] = True
+            f[other] = False
+            self.repo.save_file_mark(unforked_hash(f["hash"]), mark, file_path=f.get("path", ""))
+        if hits:
+            self.asset_model.refresh()
+            self.files_changed.emit()
+        return len(hits)
 
     def _stamp_scenes(self) -> None:
         """Marks each loaded frame with its scene, ``(ordinal, scene_id, name)``, or its found scene,
@@ -3135,6 +3153,29 @@ class DesktopSessionManager(QObject):
         self.files_changed.emit()
         self._persist_session()
         self.select_file(pos)
+
+    def seed_stack(self, ref: dict, stack: dict) -> dict:
+        """*stack*, a new composite, with what its reference frame has: edit, Setup, card locks, mark
+        and this roll's fork. A stack made before keeps its own."""
+        shared, ref_hash = stack["hash"], unforked_hash(ref["hash"])
+        if not self.repo.saved_hashes([shared]):
+            # As stored, without this roll's defaults: every roll the frames are in opens this edit.
+            if (saved := self.repo.load_file_settings(ref_hash)) is not None:
+                self.repo.save_file_settings(shared, saved, file_path=ref["path"])
+            if not scan_setups.load(self.repo, [shared]):
+                self.set_scan_setup([stack], self.scan_setup_for(ref))
+            rolls.copy_card_locks(self.repo, ref_hash, shared)
+            marks = self.repo.load_file_marks()
+            if ref_hash in marks and shared not in marks:
+                self.repo.save_file_mark(shared, marks[ref_hash], file_path=ref["path"])
+        roll_id = self.state.active_roll_id
+        if not roll_id:
+            return stack
+        if rolls.is_forked(self.repo, roll_id, shared):
+            return {**stack, "hash": rolls.roll_edit_hash(shared, roll_id)}
+        if ref["hash"] == rolls.roll_edit_hash(ref_hash, roll_id):
+            return {**stack, "hash": rolls.fork_edit(self.repo, roll_id, shared, ref["path"], self.config_for_asset(ref))}
+        return stack
 
     def save_active_edit(self) -> None:
         """Write the open frame's unsaved edit, so a batch reading the DB sees it."""

@@ -613,6 +613,8 @@ class ShortcutManager:
             "toggle_advance_after_mark": lambda: self.window.file_browser.act_advance_after_mark.toggle(),
             "hdr_merge": controller.request_hdr_merge_selected,
             "hdr_unmerge": controller.request_unmerge_hdr,
+            "stack_scans": controller.request_stack_selected,
+            "find_duplicates": controller.request_find_duplicates,
             "triplet_merge": controller.request_trichrome_merge,
             "triplet_edit": lambda: open_triplet_dialog(self.window, controller),
             "triplet_split": controller.request_split_triplet,

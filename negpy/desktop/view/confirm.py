@@ -199,6 +199,17 @@ def confirm_clear_heals(parent, count: int) -> bool:
     )
 
 
+def confirm_trash_duplicates(parent, count: int) -> bool:
+    """Ask before Find Duplicates moves files to the Trash."""
+    return confirm_action(
+        parent,
+        tr("Find Duplicates"),
+        tr("Move the {value} to the Trash?", value=count_of(count, "duplicate file")),
+        tr("Move to Trash"),
+        tr("The source files and their sidecars go to the Trash. The edits stay in the database, so a restored file keeps its edit."),
+    )
+
+
 def confirm_clear_clones(parent, count: int) -> bool:
     return confirm_action(
         parent, tr("Clear All Clones"), tr("Remove {value} from this image?", value=count_of(count, tr("clone stroke"))), tr("Clear")

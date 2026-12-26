@@ -14,7 +14,7 @@ from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice, ToggleM
 from negpy.desktop.view.widgets.collapsible import hidden_by_gating
 from negpy.desktop.view.widgets.fold import group_fold, rail_fold
 from negpy.desktop.view.widgets.sliders import CompactSlider
-from negpy.features.hdr.models import hdr_active
+from negpy.features.hdr.models import hdr_bracket
 from negpy.features.exposure.auto_sliders import NEUTRAL
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TUNABLE_TARGETS, apply_targets
 
@@ -419,7 +419,7 @@ class ToneSidebar(BaseSidebar):
             for w in self._global_only:
                 w.setEnabled(global_mode)
             # WorkspaceConfig holds both off on a merge; greyed so the reason can show.
-            merged = hdr_active(self.state.config.hdr)
+            merged = hdr_bracket(self.state.config.hdr)
             for action in (self.auto_density_action, self.auto_grade_action, self.auto_both_action):
                 action.setEnabled(not merged)
             # Bake is a no-op when both autos are already off, and is unreachable on a merge (the auto button is off).

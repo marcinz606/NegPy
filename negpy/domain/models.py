@@ -22,7 +22,7 @@ from negpy.features.toning.models import ToningConfig
 from negpy.features.finish.models import FinishConfig
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.features.rgbscan.models import RgbScanConfig
-from negpy.features.hdr.models import HdrConfig, hdr_active
+from negpy.features.hdr.models import HdrConfig, hdr_bracket
 from negpy.features.stitch.models import StitchConfig, stitch_active
 from negpy.features.metadata.models import MetadataConfig
 from negpy.domain.migrations import migrate_export_fmt, migrate_flat_config, migrate_paper_ratio
@@ -392,7 +392,8 @@ class WorkspaceConfig:
         # Correction would bend the canvas a second time, around a center no lens had.
         if stitch_active(self.stitch) and self.stitch.stitch_k1 != 0.0 and self.geometry.distortion_k1 != 0.0:
             object.__setattr__(self, "geometry", replace(self.geometry, distortion_k1=0.0))
-        if not hdr_active(self.hdr):
+        # A stack has one exposure, so reconstruction and the autos stay its own.
+        if not hdr_bracket(self.hdr):
             return
         if self.process.highlight_reconstruction:
             object.__setattr__(self, "process", replace(self.process, highlight_reconstruction=0))
@@ -514,6 +515,7 @@ class WorkspaceConfig:
                 hdr_align=bool(d.get("hdr_align", True)),
                 hdr_anchor=str(d.get("hdr_anchor", "") or ""),
                 hdr_anchor_ev=float(d.get("hdr_anchor_ev", 1.0)),
+                hdr_stack=bool(d.get("hdr_stack", False)),
             )
 
         def _build(build: Any, config_cls: Any) -> Any:
