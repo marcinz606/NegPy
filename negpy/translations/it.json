@@ -1951,6 +1951,7 @@
   "NegPy could not use this data folder:\n{value}\n\n{value1}\n\nSelect another folder or cancel.": "NegPy non può usare questa cartella dei dati:\n{value}\n\n{value1}\n\nSeleziona un'altra cartella oppure annulla.",
   "NegPy data folder": "Cartella dei dati di NegPy",
   "NegPy is not running from an application bundle.": "NegPy non è in esecuzione da un pacchetto applicativo.",
+  "NegPy is already open. Use the open window, or set NEGPY_USER_DIR to another folder to run a second copy with its own library.": "NegPy è già aperto. Usa la finestra aperta, oppure imposta NEGPY_USER_DIR su un'altra cartella per avviare una seconda copia con la propria libreria.",
   "NegPy meters the clear base and solves the LED levels and the shutter for this stock, then saves the preset": "NegPy misura la base trasparente e calcola i livelli dei LED e l'otturatore per questa pellicola, poi salva la preimpostazione",
   "NegPy reads every file once, so a large folder takes some time.": "NegPy legge ogni file una volta, quindi una cartella grande richiede un po' di tempo.",
   "NegPy turns scans of film into finished pictures. It works like a darkroom: you pick a paper, then set brightness, contrast and color.<br><br>The chapter menu jumps anywhere. A circle marks a task to try; Undo reverses it.": "NegPy trasforma le scansioni delle pellicole in immagini finite. Funziona come una camera oscura: scegli una carta, poi imposti luminosità, contrasto e colore.<br><br>Il menu dei capitoli porta ovunque. Un cerchio indica un compito da provare; Annulla lo inverte.",

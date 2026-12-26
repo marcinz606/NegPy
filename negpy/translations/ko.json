@@ -1951,6 +1951,7 @@
   "NegPy could not use this data folder:\n{value}\n\n{value1}\n\nSelect another folder or cancel.": "NegPy가 이 데이터 폴더를 사용하지 못했습니다:\n{value}\n\n{value1}\n\n다른 폴더를 선택하거나 취소하세요.",
   "NegPy data folder": "NegPy 데이터 폴더",
   "NegPy is not running from an application bundle.": "NegPy가 애플리케이션 번들에서 실행되고 있지 않습니다.",
+  "NegPy is already open. Use the open window, or set NEGPY_USER_DIR to another folder to run a second copy with its own library.": "NegPy가 이미 열려 있습니다. 열린 창을 사용하거나, NEGPY_USER_DIR을 다른 폴더로 설정하여 별도의 라이브러리를 가진 두 번째 NegPy를 실행하세요.",
   "NegPy meters the clear base and solves the LED levels and the shutter for this stock, then saves the preset": "NegPy가 투명 베이스를 측광하여 이 필름의 LED 레벨과 셔터를 계산한 뒤 사전 설정을 저장합니다",
   "NegPy reads every file once, so a large folder takes some time.": "NegPy가 모든 파일을 한 번 읽으므로 큰 폴더는 시간이 걸립니다.",
   "NegPy turns scans of film into finished pictures. It works like a darkroom: you pick a paper, then set brightness, contrast and color.<br><br>The chapter menu jumps anywhere. A circle marks a task to try; Undo reverses it.": "NegPy는 필름 스캔을 완성된 사진으로 만듭니다. 암실처럼 인화지를 고른 뒤 밝기, 대비, 색을 정합니다.<br><br>장 메뉴로 어디든 이동할 수 있습니다. 동그라미는 해 볼 작업이며, 실행 취소로 되돌릴 수 있습니다.",

@@ -266,8 +266,15 @@ def main() -> None:
         sys.exit(_run_headless_render(launch, override_cfg))
     handoff_name = server_name(BASE_USER_DIR)
     if hand_off(handoff_name, launch):
-        logger.info("Handed the launch paths to the running NegPy: %d", len(launch.paths))
-        sys.exit(0)
+        if launch.paths:
+            logger.info("Handed the launch paths to the running NegPy: %d", len(launch.paths))
+            sys.exit(0)
+        logger.error(
+            tr(
+                "NegPy is already open. Use the open window, or set NEGPY_USER_DIR to another folder to run a second copy with its own library."
+            )
+        )
+        sys.exit(1)
 
     try:
         apply_override(override_cfg, APP_CONFIG)
