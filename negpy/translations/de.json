@@ -2610,6 +2610,7 @@
   "Retake: capture the last frame again, without advancing the frame number": "Neu aufnehmen: Das letzte Bild erneut aufnehmen, ohne die Bildnummer weiterzuschalten",
   "Retouch": "Retusche",
   "Return every card that differs from the roll to the roll's settings": "Jede Karte, die von der Rolle abweicht, auf die Einstellungen der Rolle zurücksetzen",
+  "Return the slide after its scan, so the next scan takes the next slide.": "Das Dia nach seinem Scan auswerfen, damit der nächste Scan das nächste Dia nimmt.",
   "Return the strip after a batch, or keep it and its previews loaded when this is off.": "Nach einem Stapel zum Streifen zurückkehren. Ist die Option aus, bleiben der Streifen und seine Vorschauen geladen.",
   "Reverse": "Rückwärts",
   "Reverse Scroll Zoom": "Scroll-Zoom umkehren",

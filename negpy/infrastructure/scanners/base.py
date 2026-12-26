@@ -79,6 +79,9 @@ class ScannerCapabilities:
     roll_discovery: bool = False
     #: Previews are cut from one pass over the whole strip; previewing one frame again shows the same pixels.
     strip_pass: bool = False
+    #: One frame at a time in a gate that does not move, so there is nothing to frame. With
+    #: `can_eject` it is a slide feeder: an eject lets the next scan take in the next slide.
+    fixed_gate: bool = False
     #: Film formats the transport must be told, because it cannot measure the frame length
     #: itself. Empty when the holder fixes it.
     film_formats: tuple[str, ...] = ()

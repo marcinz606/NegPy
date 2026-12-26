@@ -2610,6 +2610,7 @@
   "Retake: capture the last frame again, without advancing the frame number": "リテイク: フレーム番号を進めずに、最後のフレームを再度キャプチャします。",
   "Retouch": "レタッチ",
   "Return every card that differs from the roll to the roll's settings": "ロールと異なるすべてのカードをロールの設定に戻します",
+  "Return the slide after its scan, so the next scan takes the next slide.": "スキャン後にスライドを排出し、次のスキャンで次のスライドを取り込みます。",
   "Return the strip after a batch, or keep it and its previews loaded when this is off.": "バッチ後にストリップを排出します。オフではストリップとそのプレビューを読み込んだままにします。",
   "Reverse": "逆方向",
   "Reverse Scroll Zoom": "逆スクロールズーム",

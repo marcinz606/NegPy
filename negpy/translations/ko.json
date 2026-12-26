@@ -2610,6 +2610,7 @@
   "Retake: capture the last frame again, without advancing the frame number": "재촬영: 프레임 번호를 올리지 않고 마지막 프레임을 다시 캡처합니다.",
   "Retouch": "리터치",
   "Return every card that differs from the roll to the roll's settings": "롤과 다른 모든 카드를 롤의 설정으로 되돌립니다.",
+  "Return the slide after its scan, so the next scan takes the next slide.": "스캔 후 슬라이드를 배출하여 다음 스캔이 다음 슬라이드를 가져오게 합니다.",
   "Return the strip after a batch, or keep it and its previews loaded when this is off.": "일괄 작업 후 스트립을 배출합니다. 끄면 스트립과 미리보기가 로드된 상태로 남습니다.",
   "Reverse": "역방향",
   "Reverse Scroll Zoom": "역방향 스크롤 줌",

@@ -965,3 +965,23 @@ def test_calibrate_runs_with_nothing_loaded_and_refuses_with_film() -> None:
     module.film_loaded = module.film_waiting = True
     with pytest.raises(RuntimeError):
         backend.calibrate(DEVICE_ID)
+
+
+# ── adapters that hold one slide ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("caps", "fixed_gate"),
+    [
+        (FakeCapabilities(framing="address", thumbnail=False, max_frames=1, eject=False), True),  # MA-21
+        (FakeCapabilities(framing="address", thumbnail=False, max_frames=1, eject=True), True),  # SF-210
+        (FakeCapabilities(framing="address", thumbnail=False, max_frames=40, eject=True), False),  # IA-20
+        (FakeCapabilities(framing="address", thumbnail=False, max_frames=0, eject=True), False),  # count not known
+        (FakeCapabilities(framing="perforation", max_frames=6), False),  # SA-21
+        (FakeCapabilities(framing="published", max_frames=1), False),  # an FH holder
+    ],
+)
+def test_only_a_one_slide_adapter_is_not_a_strip(caps, fixed_gate) -> None:
+    backend, _ = make_backend(caps=caps)
+    got = backend.list_devices()[0].capabilities
+    assert (got.fixed_gate, got.roll_discovery) == (fixed_gate, not fixed_gate)

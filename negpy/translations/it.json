@@ -2610,6 +2610,7 @@
   "Retake: capture the last frame again, without advancing the frame number": "Riprendi: acquisisci di nuovo l'ultimo fotogramma, senza far avanzare il numero di fotogramma",
   "Retouch": "Ritocco",
   "Return every card that differs from the roll to the roll's settings": "Riporta alle impostazioni del rullino ogni riquadro che differisce dal rullino",
+  "Return the slide after its scan, so the next scan takes the next slide.": "Restituisci la diapositiva dopo la scansione, così la scansione successiva prende la diapositiva successiva.",
   "Return the strip after a batch, or keep it and its previews loaded when this is off.": "Restituisci la striscia dopo un lotto; se disattivato, la tiene caricata insieme alle sue anteprime.",
   "Reverse": "Inverso",
   "Reverse Scroll Zoom": "Zoom con rotellina invertito",

@@ -596,11 +596,11 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 
 *   **Scanner**: **Filmscanner** für einen eigenen Filmscanner (die Karten Gerät, Film & Qualität und Bildausschnitt), oder **Kamera** für eine Kamera auf einem Reprostativ (die Karten Kamera und Vorgabe).
 
-<!-- panel:scan_device src:5159355f -->
+<!-- panel:scan_device src:f3e6524c -->
 ### Gerät
 
 *   **Backend**: **SANE** (Linux und macOS), **Nikon Coolscan (nkscan)** oder **pyOpticfilm (Plustek)**. Die Regler richten sich nach den Angaben des Scanners.
-*   **Gerät**: der Scanner. Mit den Pfeilen aktualisierst du die Liste. Das Auswurfmenü hat **Jetzt auswerfen** und bei einem Streifeneinzug **Auswerfen, wenn fertig**. Das gibt den Streifen nach einem Stapel zurück.
+*   **Gerät**: der Scanner. Mit den Pfeilen aktualisierst du die Liste. Das Auswurfmenü hat **Jetzt auswerfen** und bei einem Streifen- oder Diaeinzug **Auswerfen, wenn fertig**. Das gibt den Streifen nach einem Stapel zurück oder jedes Dia nach seinem Scan.
 *   **Kalibrieren** (Coolscan): misst das Licht des Scanners neu, wie Nikon Scan. Nutze es, wenn Scans nach langer Betriebszeit Streifen zeigen. Entnimm zuerst den Film. Es dauert etwa zwei Minuten.
 *   **Debug-Protokoll** (Coolscan): schreibt `nkscan.log` in den NegPy-Ordner. Für einen Fehlerbericht wähle **Trace**, wiederhole das Problem und hänge die Datei an.
 *   **Scan-Taste** (Plustek 8100 V2): startet einen Scan mit der Taste am Scanner. Eine gehaltene Taste wiederholt den Scan nicht.

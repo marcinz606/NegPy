@@ -1936,3 +1936,52 @@ def test_poll_button_skipped_when_toggle_is_off() -> None:
     sidebar.button_btn.setChecked(False)
     sidebar._poll_button()
     assert controller.button_polls == []
+
+
+# ── one-slide adapters (MA-21, SF-210) ────────────────────────────────────
+
+_SLIDE_CAPS = replace(NKSCAN_CAPS, roll_discovery=False, film_formats=(), fixed_gate=True, exposure_lock=True)
+MOUNT_DEVICE = replace(NKSCAN_DEVICE, capabilities=replace(_SLIDE_CAPS, can_eject=False))
+SLIDE_FEEDER_DEVICE = replace(NKSCAN_DEVICE, capabilities=_SLIDE_CAPS)
+_STRIP_LEFTOVERS = {
+    "backend": "nkscan",
+    "selected_frames": [2, 3],
+    "frame_offset_mm": 4.0,
+    "frame_offset_modifier_mm": 0.5,
+    "frame_offsets": {"1": 2.0},
+    "scan_window": [0.1, 0.2, 0.9, 0.8],
+}
+
+
+@pytest.mark.parametrize(("device", "kind"), [(MOUNT_DEVICE, "scan"), (SLIDE_FEEDER_DEVICE, "batch")])
+def test_a_slide_adapter_scans_its_one_frame_without_leftover_framing(device, kind) -> None:
+    sidebar, controller = _sidebar(device, settings=_STRIP_LEFTOVERS)
+    sidebar.output.folder_edit.setText(_OUT)
+    sidebar._on_scan()
+
+    got, req = controller.started[0]
+    assert got == kind
+    assert req.params.frame_offset_mm == 0.0
+    assert req.params.window is None
+    if kind == "batch":
+        assert (req.frames, req.frame_offset_modifier_mm, req.frame_offsets) == ((1,), 0.0, {})
+        assert req.eject_when_done is True
+
+
+def test_a_slide_adapter_offers_nothing_to_frame() -> None:
+    for device, ejects in ((MOUNT_DEVICE, False), (SLIDE_FEEDER_DEVICE, True)):
+        sidebar, _ = _sidebar(device)
+        assert sidebar.frame_spec_widget.isVisibleTo(sidebar) is False
+        assert sidebar.scan_window_widget.isVisibleTo(sidebar) is False
+        assert sidebar.scan_window_status.isVisibleTo(sidebar) is False
+        assert sidebar.eject_after_act.isVisible() is ejects
+
+
+def test_a_slide_adapter_meters_its_one_frame_without_asking(monkeypatch) -> None:
+    from negpy.desktop.view.sidebar import scan as scan_module
+
+    monkeypatch.setattr(scan_module.QInputDialog, "getInt", lambda *_a, **_k: pytest.fail("asked for a frame number"))
+    sidebar, controller = _sidebar(MOUNT_DEVICE, settings=_STRIP_LEFTOVERS)
+    sidebar.exposure_meter_btn.click()
+    _kind, req = controller.started[0]
+    assert (req.params.frame, req.params.frame_offset_mm, req.frame_offsets) == (1, 0.0, {})

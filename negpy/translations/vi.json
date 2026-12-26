@@ -2610,6 +2610,7 @@
   "Retake: capture the last frame again, without advancing the frame number": "Chụp lại: chụp lại khung hình cuối, không tăng số khung hình",
   "Retouch": "Sửa vết",
   "Return every card that differs from the roll to the roll's settings": "Đưa mọi mục khác với cuộn trở về cài đặt của cuộn",
+  "Return the slide after its scan, so the next scan takes the next slide.": "Trả phim dương bản ra sau khi quét, để lần quét sau lấy tấm tiếp theo.",
   "Return the strip after a batch, or keep it and its previews loaded when this is off.": "Trả dải phim ra sau một lô, hoặc giữ nó cùng các bản xem trước khi tùy chọn này tắt.",
   "Reverse": "Ngược",
   "Reverse Scroll Zoom": "Đảo chiều cuộn để thu phóng",

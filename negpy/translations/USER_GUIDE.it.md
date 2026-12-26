@@ -838,11 +838,11 @@ Esegui la scansione della pellicola direttamente in NegPy. Il riquadro **Scanner
 
 *   **Scanner**: **Scanner per pellicola** per uno scanner dedicato alle pellicole (i riquadri Dispositivo, Pellicola e qualità e Inquadratura), oppure **Fotocamera** per una fotocamera su uno stativo di riproduzione (i riquadri Fotocamera e Preimpostazione).
 
-<!-- panel:scan_device src:5159355f -->
+<!-- panel:scan_device src:f3e6524c -->
 ### Dispositivo
 
 *   **Backend**: **SANE** (Linux e macOS), **Nikon Coolscan (nkscan)** o **pyOpticfilm (Plustek)**. I controlli seguono ciò che lo scanner riporta.
-*   **Dispositivo**: lo scanner; le frecce aggiornano l'elenco. Il menu di espulsione ha **Espelli ora** e, su un alimentatore di strisce, **Espelli al termine**, che restituisce la striscia dopo un lotto.
+*   **Dispositivo**: lo scanner; le frecce aggiornano l'elenco. Il menu di espulsione ha **Espelli ora** e, su un alimentatore di strisce o di diapositive, **Espelli al termine**, che restituisce la striscia dopo un lotto, o ogni diapositiva dopo la sua scansione.
 *   **Calibra** (Coolscan): misura di nuovo la luce dello scanner, come Nikon Scan. Usalo quando le scansioni mostrano bande dopo molto tempo acceso. Togli prima la pellicola. Richiede circa due minuti.
 *   **Registro di debug** (Coolscan): scrive `nkscan.log` nella cartella di NegPy. Per una segnalazione di bug, imposta **Trace**, ripeti il problema e allega il file.
 *   **Pulsante di scansione** (Plustek 8100 V2): avvia una scansione con il pulsante dello scanner. Tenendo premuto il pulsante la scansione non si ripete.

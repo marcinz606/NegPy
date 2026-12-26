@@ -224,6 +224,10 @@ def _reaches_a_strip(caps: ScannerCapabilities) -> bool:
     return caps.adapter_frame_capacity is not None or caps.roll_discovery
 
 
+def _feeds_slides(caps: ScannerCapabilities) -> bool:
+    return caps.fixed_gate and caps.can_eject
+
+
 def estimated_frame_bytes(
     caps: ScannerCapabilities,
     dpi: int,
@@ -1135,13 +1139,18 @@ class ScanSidebar(QWidget):
         # counts slots or measures them off the film.
         is_strip = _reaches_a_strip(caps)
         self.frame_spec_widget.setVisible(is_strip)
-        self.eject_after_act.setVisible(is_strip and caps.can_eject)
+        self.eject_after_act.setVisible((is_strip or caps.fixed_gate) and caps.can_eject)
+        self.eject_after_act.setToolTip(
+            tr("Return the slide after its scan, so the next scan takes the next slide.")
+            if _feeds_slides(caps)
+            else tr("Return the strip after a batch, or keep it and its previews loaded when this is off.")
+        )
         if is_strip:
             self._sync_frame_spec()
 
         # Scan window: crop UI for every backend but pyOpticfilm, which uses Prescan instead;
-        # both wrote the same scan_window setting.
-        use_window = self._current_backend_id() != "plustek"
+        # both wrote the same scan_window setting. A fixed gate has nothing to frame.
+        use_window = self._current_backend_id() != "plustek" and not caps.fixed_gate
         self.scan_window_widget.setVisible(use_window)
         self.scan_window_status.setVisible(use_window)
         if use_window:
@@ -1621,15 +1630,18 @@ class ScanSidebar(QWidget):
         device = self._current_device()
         if device is None or not device.capabilities.exposure_lock:
             return
-        frame, ok = QInputDialog.getInt(self, tr("Exposure Lock"), tr("Meter frame:"), self._settings.exposure_lock_frame or 2, 1, 99)
-        if not ok:
-            return
+        frame = 1
+        if _reaches_a_strip(device.capabilities):
+            frame, ok = QInputDialog.getInt(self, tr("Exposure Lock"), tr("Meter frame:"), self._settings.exposure_lock_frame or 2, 1, 99)
+            if not ok:
+                return
+        offset, drift, per_frame = self._strip_offsets(device)
         params = ScanParams(
             dpi=self._dpi(),
             depth=16,
             capture_ir=False,
             frame=frame,
-            frame_offset_mm=self._settings.frame_offset_mm,
+            frame_offset_mm=offset,
             film_format=self._film_format(),
             film_type=self._film_type(),
             lock_white_balance=self._wb_lock_param(),
@@ -1639,8 +1651,8 @@ class ScanSidebar(QWidget):
                 MeterRequest(
                     device_id=device.id,
                     params=params,
-                    frame_offset_modifier_mm=self._settings.frame_offset_modifier_mm,
-                    frame_offsets=self._settings.frame_offsets,
+                    frame_offset_modifier_mm=drift,
+                    frame_offsets=per_frame,
                 )
             )
         except RuntimeError as e:
@@ -1677,14 +1689,21 @@ class ScanSidebar(QWidget):
         self._save_settings()
         self._update_exposure_lock_status()
 
+    def _strip_offsets(self, device: ScannerDevice | None) -> tuple[float, float, dict[int, float]]:
+        """Offset, Drift and the per-frame offsets. They place frames on a strip, so one saved for a
+        strip does not move the frame of a device that holds one."""
+        if device is None or not _reaches_a_strip(device.capabilities):
+            return 0.0, 0.0, {}
+        s = self._settings
+        return s.frame_offset_mm, s.frame_offset_modifier_mm, s.frame_offsets
+
     def _update_scan_window_status(self) -> None:
         from negpy.infrastructure.scanners.params import scan_window_to_area
 
-        offset = self._settings.frame_offset_mm
-        offset_txt = f"  ·  offset {offset:.1f} mm" if offset else ""
-        drift = self._settings.frame_offset_modifier_mm
-        offset_txt += f"  ·  drift {drift:+.2f} mm/frame" if drift else ""
         device = self._current_device()
+        offset, drift, _per_frame = self._strip_offsets(device)
+        offset_txt = f"  ·  offset {offset:.1f} mm" if offset else ""
+        offset_txt += f"  ·  drift {drift:+.2f} mm/frame" if drift else ""
         if device is not None and _reaches_a_strip(device.capabilities):
             n_windows = len(self._settings.frame_windows)
             win_txt = count_of(n_windows, "window") if n_windows else tr("Full frame")
@@ -1747,7 +1766,7 @@ class ScanSidebar(QWidget):
         )
         if not _reaches_a_strip(caps):
             frames = (1,)
-            base_window = self._settings.scan_window
+            base_window = None if caps.fixed_gate else self._settings.scan_window
         dpi = self._dpi()
         depth = int(self.depth_btn.currentData() or 16)
         capture_ir = self._ir_on()
@@ -1843,6 +1862,11 @@ class ScanSidebar(QWidget):
             capacity=device.capabilities.adapter_frame_capacity,
             whole_strip=device.capabilities.roll_discovery,
         )
+        # A slide feeder scans the slide in the gate. As a batch, it ejects after the scan.
+        batch = _reaches_a_strip(device.capabilities) or _feeds_slides(device.capabilities)
+        if device.capabilities.fixed_gate:
+            frames, base_window = (1,), None
+        offset, drift, per_frame = self._strip_offsets(device)
         exposure_time_us = (
             self._settings.exposure_time_us if self._settings.exposure_time_us is not None and not self.exposure_slider.isHidden() else None
         )
@@ -1856,7 +1880,7 @@ class ScanSidebar(QWidget):
             auto_exposure=auto_exposure,
             exposure_time_us=exposure_time_us,
             window=base_window,
-            frame_offset_mm=self._settings.frame_offset_mm,
+            frame_offset_mm=offset,
             clean=self._ice_on(),
             samples=self._samples(),
             superfine=self._caps_superfine and self.superfine_btn.isChecked(),
@@ -1874,7 +1898,7 @@ class ScanSidebar(QWidget):
         self.set_scanning(True)
 
         try:
-            if _reaches_a_strip(device.capabilities):
+            if batch:
                 self.controller.start_batch(
                     BatchRequest(
                         device_id=device.id,
@@ -1884,8 +1908,8 @@ class ScanSidebar(QWidget):
                         output_format=fmt,
                         frames=frames,
                         frame_windows=frame_windows,
-                        frame_offset_modifier_mm=self._settings.frame_offset_modifier_mm,
-                        frame_offsets=self._settings.frame_offsets,
+                        frame_offset_modifier_mm=drift,
+                        frame_offsets=per_frame,
                         eject_when_done=self._settings.eject_after_batch,
                         as_roll=as_roll,
                         roll_name=roll_name,

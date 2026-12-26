@@ -81,9 +81,18 @@ def _close_units(units: dict[str, Any]) -> None:
     units.clear()
 
 
+def _single_gate(caps: Any) -> bool:
+    """Whether the adapter holds one slide at a time (MA-21, SF-210), not a strip or a cartridge.
+
+    An IA-20 is also framed by address, but it reports the 40 frames of a cartridge. A count of 0 is
+    not known, and then the frames are searched for."""
+    return str(caps.framing) == "address" and int(caps.max_frames) == 1
+
+
 def _caps_for(caps: Any) -> ScannerCapabilities:
     lo, hi = (int(v) for v in caps.x_dpi_range)
     optical = int(caps.optical_dpi)
+    single = _single_gate(caps)
     dpi = tuple(sorted({*dpi_stops_in_range(lo, hi), optical}))
     return ScannerCapabilities(
         ir_channel=True,
@@ -103,7 +112,8 @@ def _caps_for(caps: Any) -> ScannerCapabilities:
         can_eject=bool(caps.eject),
         exposure_time_us=None,
         hw_clean=True,
-        roll_discovery=True,
+        roll_discovery=not single,
+        fixed_gate=single,
         strip_pass=bool(caps.thumbnail),
         # Only when the holder or adapter does not set the format.
         film_formats=tuple(caps.film_formats),

@@ -596,11 +596,11 @@ Fanen **Prøve** viser på skjermen hvordan bildet vil se ut når det skrives ut
 
 *   **Skanner**: **Filmskanner** for en egen filmskanner (kortene Enhet, Film og kvalitet og Innramming), eller **Kamera** for et kamera på et reprostativ (kortene Kamera og Forhåndsinnstilling).
 
-<!-- panel:scan_device src:5159355f -->
+<!-- panel:scan_device src:f3e6524c -->
 ### Enhet
 
 *   **Motor**: **SANE** (Linux og macOS), **Nikon Coolscan (nkscan)** eller **pyOpticfilm (Plustek)**. Kontrollene følger det skanneren rapporterer.
-*   **Enhet**: skanneren; pilene oppdaterer listen. Utmatingsmenyen har **Mat ut nå** og, på en stripemater, **Mat ut når ferdig**, som returnerer stripen etter en satsvis kjøring.
+*   **Enhet**: skanneren; pilene oppdaterer listen. Utmatingsmenyen har **Mat ut nå** og, på en stripe- eller diasmater, **Mat ut når ferdig**, som returnerer stripen etter en satsvis kjøring, eller hvert dias etter skanningen.
 *   **Kalibrer** (Coolscan): måler skannerens lys på nytt, som Nikon Scan. Bruk den når skanninger viser striper etter lang tid på. Ta ut filmen først. Det tar omtrent to minutter.
 *   **Feilsøkingslogg** (Coolscan): skriver `nkscan.log` i NegPy-mappen. For en feilrapport angir du **Trace**, gjentar problemet og legger ved filen.
 *   **Skanneknapp** (Plustek 8100 V2): starter en skanning med knappen på skanneren. En knapp som holdes inne, gjentar ikke skanningen.

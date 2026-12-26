@@ -844,7 +844,7 @@ Scan film straight into NegPy. The **Scanner** card picks the scanner; the tab t
 ### Device
 
 *   **Backend**: **SANE** (Linux and macOS), **Nikon Coolscan (nkscan)** or **pyOpticfilm (Plustek)**. The controls follow what the scanner reports.
-*   **Device**: the scanner; the arrows refresh the list. The eject menu has **Eject Now** and, on a strip feeder, **Eject When Done**, which returns the strip after a batch.
+*   **Device**: the scanner; the arrows refresh the list. The eject menu has **Eject Now** and, on a strip or slide feeder, **Eject When Done**, which returns the strip after a batch, or each slide after its scan.
 *   **Calibrate** (Coolscan): measures the scanner's light again, as Nikon Scan does. Use it when scans show bands after the scanner is on for a long time. Remove the film first. It takes about two minutes.
 *   **Debug log** (Coolscan): writes `nkscan.log` in the NegPy folder. For a bug report, set **Trace**, repeat the problem and attach the file.
 *   **Scan Button** (Plustek 8100 V2): starts a scan from the scanner's own button. A held button does not repeat the scan.

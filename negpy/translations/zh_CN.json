@@ -2610,6 +2610,7 @@
   "Retake: capture the last frame again, without advancing the frame number": "重拍：再次采集上一帧，不增加帧号",
   "Retouch": "修复",
   "Return every card that differs from the roll to the roll's settings": "将所有偏离胶卷的卡片恢复为胶卷设置",
+  "Return the slide after its scan, so the next scan takes the next slide.": "扫描后退回幻灯片，以便下次扫描取下一张。",
   "Return the strip after a batch, or keep it and its previews loaded when this is off.": "批次完成后退片；关闭此项时保留胶片及其预览。",
   "Reverse": "反向",
   "Reverse Scroll Zoom": "反向滚轮缩放",

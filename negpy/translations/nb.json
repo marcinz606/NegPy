@@ -2610,6 +2610,7 @@
   "Retake: capture the last frame again, without advancing the frame number": "Ta på nytt: ta opp det siste bildet igjen, uten å gå videre i bildenummeret",
   "Retouch": "Retusj",
   "Return every card that differs from the roll to the roll's settings": "Sett hvert kort som er ulikt rullen, tilbake til rullens innstillinger",
+  "Return the slide after its scan, so the next scan takes the next slide.": "Returner diaset etter skanningen, så neste skanning tar neste dias.",
   "Return the strip after a batch, or keep it and its previews loaded when this is off.": "Returner stripen etter en satsvis kjøring, eller behold den og forhåndsvisningene innlastet når dette er av.",
   "Reverse": "Bakover",
   "Reverse Scroll Zoom": "Omvendt rullezoom",
