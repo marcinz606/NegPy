@@ -29,6 +29,9 @@ class _FakeGPUWidget:
     def presents_to_screen(self) -> bool:
         return self._to_screen
 
+    def film_coming(self) -> bool:
+        return False
+
 
 class _FakeCanvas(QWidget):
     """Stands in for ImageCanvas: owns the background color and the GPU widget."""

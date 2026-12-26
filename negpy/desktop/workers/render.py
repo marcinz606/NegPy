@@ -32,6 +32,7 @@ from negpy.features.lens.models import LensCorrections
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections
 from negpy.features.hdr.models import HdrConfig, hdr_active
 from negpy.features.geometry.batch_autocrop import CropEvidence, detect_crop_candidate, resolve_roll_crops
+from negpy.features.geometry.logic import fit_crop_to_photo
 from negpy.features.process.capture_color import wb_only_cam_xyz
 from negpy.features.process.sensor import apply_sensor_correction, effective_sensor_matrix
 from negpy.features.process.logic import effective_highlight_reconstruction, effective_linear_raw, highlight_reconstruction_bakes_wb
@@ -113,6 +114,21 @@ class _DecodeGate:
 _DECODE_MEMORY_GATE = _DecodeGate()
 
 
+_SCOPE_METRICS = (
+    "histogram_raw",
+    "histogram_density",
+    "density_parade",
+    "scan_full_scale",
+    "histogram_color",
+    "waveform",
+    "waveform_color",
+    "waveform_parade",
+    "vectorscope",
+    "scope_subset",
+    "scope_lut",
+)
+
+
 @dataclass(frozen=True)
 class RenderTask:
     """Immutable rendering request payload."""
@@ -128,6 +144,12 @@ class RenderTask:
     # True while the crop tool is active: show the full uncropped frame instead of
     # the final crop.
     crop_preview_full: bool = False
+    # With crop_preview_full: the whole film before Fine Rotation, Tilt and Swing, which the canvas applies.
+    rotation_view: bool = False
+    # A Fine Rotation drag: the scopes keep the print's last reading.
+    hold_scopes: bool = False
+    # A drag that warps the frame keeps the meter and the auto crop of the frame before it. A settled render follows.
+    hold_meter: bool = False
     # Display-only first paint (embedded-JPEG splash): its analysis must not persist.
     ephemeral: bool = False
     # Identity of everything that shaped these pixels; non-empty makes the result
@@ -493,8 +515,10 @@ class RenderWorker(QObject):
                         ir_buffer=task.ir_buffer,
                         detect_buffer=task.detect_buffer,
                         crop_preview_full=task.crop_preview_full,
+                        rotation_view=task.rotation_view,
                         cam_xyz=task.cam_xyz,
                         camera_wb=task.camera_wb,
+                        hold_meter=task.hold_meter,
                         gain_slices=task.gain_slices,
                         source_orientation=task.source_orientation,
                         film_base=task.film_base,
@@ -561,6 +585,11 @@ class RenderWorker(QObject):
             metrics["compare_key"] = task.compare_key
             metrics["interactive"] = task.interactive
             metrics["crop_preview_full"] = task.crop_preview_full
+            # The geometry this film was rendered under, so the canvas can place it ahead of the next render.
+            metrics["rotation_view"] = task.config.geometry if task.rotation_view else None
+            if task.hold_scopes:
+                for key in _SCOPE_METRICS:
+                    metrics.pop(key, None)
             metrics["config_override"] = task.config_override
             metrics["pool_stamp"] = task.pool_stamp
             metrics["flat_intent"] = task.config.exposure.render_intent == RenderIntent.FLAT
@@ -2133,6 +2162,7 @@ class BatchAutoCropWorker(QObject):
                 return
             evidence = [item for item in candidates if item is not None]
             source_by_key = {item.key: task.frames[i] for i, item in enumerate(candidates) if item is not None}
+            evidence_by_key = {item.key: item for item in evidence}
             resolved = resolve_roll_crops(evidence)
             if self._emit_cancelled_if_requested(generation):
                 return
@@ -2143,11 +2173,20 @@ class BatchAutoCropWorker(QObject):
                 if source is None:
                     logger.warning("Auto-crop all frames ignored result with unknown key %s", crop.key)
                     continue
+                geometry = source.config.geometry
+                keystone = keystone_by_key.get(crop.key, (geometry.converge_v, geometry.converge_h))
+                turned = replace(
+                    geometry,
+                    rotation=0,  # the evidence's canvas is already upright
+                    fine_rotation=geometry.fine_rotation + crop.correction_angle,
+                    converge_v=keystone[0],
+                    converge_h=keystone[1],
+                )
                 results.append(
                     BatchAutoCropResult(
                         file_info=source.file_info,
                         fingerprint=source.fingerprint,
-                        crop_rect=crop.crop_rect,
+                        crop_rect=fit_crop_to_photo(crop.crop_rect, evidence_by_key[crop.key].canvas_shape, turned),
                         correction_angle=crop.correction_angle,
                         confidence=crop.confidence,
                         calibrated=crop.calibrated,

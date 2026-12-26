@@ -783,7 +783,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
         import wgpu
 
         from negpy.desktop.session import AppState
-        from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
+        from negpy.desktop.view.canvas.gpu_widget import _UNIFORM_FLOATS, GPUCanvasWidget
         from negpy.desktop.view.canvas.widget import ImageCanvas
         from negpy.infrastructure.gpu.device import GPUDevice
         from negpy.infrastructure.gpu.resources import GPUTexture
@@ -815,7 +815,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
             gw.set_compare_state(before_tex, state.compare_before_rect, (40, 20, 300, 140), 0.4, 1, redraw=False)
             gw.display_rotation, gw.display_flip_h = 1, True
             gw._draw_frame()
-            u = struct.unpack("24f", gw.device.queue.write_buffer.call_args.args[2])
+            u = struct.unpack_from("24f", gw.device.queue.write_buffer.call_args.args[2])
             self.assertAlmostEqual(u[3], u[2] * 2.0, places=4)
             self.assertEqual(int(round(u[20])), 5)
 
@@ -823,7 +823,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
             canvas._compare_awaiting_edit, state.compare_mode, state.compare_hold = True, False, True
             gw.set_compare_state(before_tex, state.compare_before_rect, None, 0.4, 2, redraw=False)
             gw._draw_frame()
-            u_hold = struct.unpack("24f", gw.device.queue.write_buffer.call_args.args[2])
+            u_hold = struct.unpack_from("24f", gw.device.queue.write_buffer.call_args.args[2])
             self.assertAlmostEqual(u_hold[3], u_hold[2] * 2.0, places=4)
             vp = canvas.overlay._view_rect_for_size(200, 400)
             hr = canvas.overlay._compare_hold_target_rect()
@@ -852,7 +852,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
         gw = live_canvas.gpu_widget
         gw.isVisible = lambda: True
         gw.device = dev
-        gw.uniform_buffer = dev.create_buffer(size=96, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
+        gw.uniform_buffer = dev.create_buffer(size=4 * _UNIFORM_FLOATS, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
         gw._dummy_before_tex = dev.create_texture(
             size=(1, 1, 1),
             format=wgpu.TextureFormat.rgba32float,

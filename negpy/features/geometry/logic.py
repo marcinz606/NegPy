@@ -2,7 +2,8 @@ from negpy.kernel.system.i18n import tr
 import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import Callable, Dict, List, Optional, Tuple
+from itertools import combinations
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import negpy_core
 import numpy as np
@@ -18,6 +19,7 @@ from negpy.features.geometry.models import (
 )
 from negpy.kernel.image.logic import apply_geometry_orientation, get_luminance
 from negpy.kernel.image.validation import ensure_image
+from negpy.kernel.system.config import render_scale_factor
 
 AUTOCROP_DETECT_RES = 1800
 
@@ -988,6 +990,265 @@ def map_coords_to_geometry(
     # Not clamped: a vertex off the frame (a Card Edge drawn from outside, a large Oval)
     # must keep its place, as the overlay draws it.
     return float(px / max(w, 1)), float(py / max(h, 1))
+
+
+def crop_roi(geometry: GeometryConfig, shape: Tuple[int, int], scale_factor: float) -> Optional[ROI]:
+    """The crop in the pixels of a turned frame of `shape`, or None where nothing crops it."""
+    h, w = shape
+    offset = geometry.autocrop_offset
+    if geometry.crop_rect:
+        return get_manual_rect_coords((h, w), geometry.crop_rect, offset_px=offset, scale_factor=scale_factor)
+    if geometry.crop_to_valid and not geometry.crop_from_auto:
+        valid = compute_geometry_crop_rect(geometry.fine_rotation, geometry.converge_v, geometry.converge_h, w, h)
+        return get_manual_rect_coords((h, w), valid, offset_px=offset, scale_factor=scale_factor)
+    if offset > 0:
+        return apply_margin_to_roi((0, h, 0, w), h, w, offset * scale_factor)
+    return None
+
+
+def frame_to_film_matrix(geometry: GeometryConfig, w: int, h: int) -> np.ndarray:
+    """Undoes Tilt, Swing and Fine Rotation on a w x h frame, in 0..1 coordinates. Lens distortion is left out:
+    it is radial, so a turn about its center does not change it."""
+    a = math.radians(geometry.fine_rotation)
+    c, s = math.cos(a), math.sin(a)
+    to_px = np.array([[w, 0.0, -w / 2.0], [0.0, h, -h / 2.0], [0.0, 0.0, 1.0]])
+    turn = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    return np.linalg.inv(to_px) @ turn @ to_px @ keystone_inverse_normalized(geometry.converge_v, geometry.converge_h)
+
+
+def _unwarp_point(px: float, py: float, geometry: GeometryConfig, w: int, h: int) -> Tuple[float, float]:
+    """Undo keystone, distortion and fine rotation: where an output point lies in the oriented frame."""
+    p = np.linalg.inv(keystone_matrix(geometry.converge_v, geometry.converge_h, w, h)) @ np.array([px, py, 1.0])
+    x, y = float(p[0] / p[2]), float(p[1] / p[2])
+    if abs(geometry.distortion_k1) >= _DISTORT_EPS:
+        cx, cy, halfdiag = _radial_center(w, h)
+        s = compute_distortion_scale(geometry.distortion_k1, w, h)
+        dx, dy = s * (x - cx), s * (y - cy)
+        gain = 1.0 + geometry.distortion_k1 * (dx * dx + dy * dy) / (halfdiag * halfdiag)
+        x, y = cx + dx * gain, cy + dy * gain
+    p = negpy_core.rotation_matrix((w / 2.0, h / 2.0), -geometry.fine_rotation, 1.0) @ np.array([x, y, 1.0])
+    return float(p[0]), float(p[1])
+
+
+def carry_rect(
+    rect: Tuple[float, float, float, float], shape: Tuple[int, ...], before: GeometryConfig, after: GeometryConfig
+) -> Tuple[float, float, float, float]:
+    """A crop found under `before`, on the same film under `after`, for two geometries that differ only by
+    fine rotation, tilt, swing or distortion. It keeps its shape and stays in the frame. `shape` is the source's."""
+    h, w = shape[:2] if before.rotation % 2 == 0 else (shape[1], shape[0])
+
+    def moved(nx: float, ny: float) -> np.ndarray:
+        x, y = _unwarp_point(nx * w, ny * h, before, w, h)
+        nx, ny = map_coords_to_geometry(
+            x / w,
+            y / h,
+            (h, w),
+            fine_rotation=after.fine_rotation,
+            distortion_k1=after.distortion_k1,
+            converge_v=after.converge_v,
+            converge_h=after.converge_h,
+        )
+        return np.array([nx * w, ny * h])
+
+    x1, y1, x2, y2 = rect
+    tl, tr_, br, bl = moved(x1, y1), moved(x2, y1), moved(x2, y2), moved(x1, y2)
+    wide = (np.linalg.norm(tr_ - tl) + np.linalg.norm(br - bl)) / (2.0 * w * (x2 - x1))
+    tall = (np.linalg.norm(bl - tl) + np.linalg.norm(br - tr_)) / (2.0 * h * (y2 - y1))
+    scale = min(wide, tall, 1.0 / (x2 - x1), 1.0 / (y2 - y1))
+    half_w, half_h = scale * (x2 - x1) / 2.0, scale * (y2 - y1) / 2.0
+    cx, cy = moved((x1 + x2) / 2.0, (y1 + y2) / 2.0) / (w, h)
+    cx, cy = min(max(cx, half_w), 1.0 - half_w), min(max(cy, half_h), 1.0 - half_h)
+    return (float(cx - half_w), float(cy - half_h), float(cx + half_w), float(cy + half_h))
+
+
+_Rect = Tuple[float, float, float, float]
+
+# Output pixels a crop keeps clear of the photo's turned edge, where the warp blends in the repeated edge.
+_PHOTO_EDGE_INSET_PX = 2.0
+# Below this share of its size, a resized box has collapsed onto the corner it holds, which sits on the photo's edge.
+_MIN_RESIZE = 0.05
+_MIN_DRAWN = 0.5  # of the nearest box that keeps the drawn shape, on either side
+_SLIDES = ((1.0, 0.0, 1.0, 0.0), (0.0, 1.0, 0.0, 1.0))  # the ways a box moves at one size, over (x1, y1, x2, y2)
+
+
+@lru_cache(maxsize=64)
+def _photo_edges(
+    fine_rotation: float, converge_v: float, converge_h: float, distortion_k1: float, w: int, h: int, inset: float
+) -> np.ndarray:
+    """The part of a w x h canvas that a turned photo covers, as rows (nx, ny, d): a point is on the photo where
+    nx*x + ny*y <= d for each row. A side that the lens correction bends is taken at its innermost point."""
+    rows = [(-1.0, 0.0, 0.0), (1.0, 0.0, float(w)), (0.0, -1.0, 0.0), (0.0, 1.0, float(h))]
+    steps = np.linspace(0.0, 1.0, 2 if abs(distortion_k1) < _DISTORT_EPS else 17)
+    corners = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
+    for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1]):
+        side = np.array(
+            [
+                map_coords_to_geometry(
+                    ax + t * (bx - ax),
+                    ay + t * (by - ay),
+                    (h, w),
+                    fine_rotation=fine_rotation,
+                    distortion_k1=distortion_k1,
+                    converge_v=converge_v,
+                    converge_h=converge_h,
+                )
+                for t in steps
+            ]
+        ) * (w, h)
+        ex, ey = side[-1] - side[0]
+        out = np.array([ey, -ex]) / math.hypot(ex, ey)
+        rows.append((out[0], out[1], float((side @ out).min()) - inset * float(np.abs(out).sum())))
+    return np.array(rows)
+
+
+def _turned_photo(shape: Tuple[int, ...], geometry: GeometryConfig) -> Tuple[np.ndarray, np.ndarray]:
+    """(_photo_edges, canvas size) for a source of `shape`. An outward Crop Offset moves the edges in, because
+    each render adds it to the crop."""
+    h, w = shape[:2] if geometry.rotation % 2 == 0 else (shape[1], shape[0])
+    inset = _PHOTO_EDGE_INSET_PX + max(0.0, -geometry.autocrop_offset * render_scale_factor((h, w)))
+    edges = _photo_edges(geometry.fine_rotation, geometry.converge_v, geometry.converge_h, geometry.distortion_k1, w, h, inset)
+    return edges, np.array([w, h], dtype=float)
+
+
+def _nearest_box(
+    box: np.ndarray, moves: Sequence[Sequence[float]], edges: np.ndarray, least: Sequence[float] = (0.0, 0.0)
+) -> Optional[np.ndarray]:
+    """The box (x1, y1, x2, y2) nearest `box` that the photo covers, `least` wide and high, changed only along
+    `moves`, or None where there is none. `box` itself where the photo covers it."""
+    n, near = edges[:, :2], 1e-6
+    # Each edge limits the box corner that reaches furthest past it. The last two rows keep the size.
+    rows = np.vstack([np.hstack([np.minimum(n, 0.0), np.maximum(n, 0.0)]), (1.0, 0.0, -1.0, 0.0), (0.0, 1.0, 0.0, -1.0)])
+    spare = np.concatenate([edges[:, 2], np.negative(least)]) - rows @ box
+    if (spare >= -near).all():
+        return box
+    along = np.linalg.qr(np.array(moves, dtype=float).T)[0]
+    rows = rows @ along
+    size = np.linalg.norm(rows, axis=1)
+    fixed = size < 1e-9
+    if (spare[fixed] < -near).any():
+        return None
+    rows, spare = rows[~fixed] / size[~fixed, None], spare[~fixed] / size[~fixed]
+    # The nearest box touches some set of the limits, so try each set and keep the nearest that breaks no limit.
+    found = []
+    for count in range(1, along.shape[1] + 1):
+        sets = np.array(list(combinations(range(len(rows)), count)))
+        gram = rows[sets] @ rows[sets].transpose(0, 2, 1)
+        apart = np.linalg.det(gram) > 1e-12
+        pull = np.linalg.solve(gram[apart], spare[sets[apart]][..., None])
+        steps = (pull.transpose(0, 2, 1) @ rows[sets[apart]])[:, 0]
+        found.append(steps[(steps @ rows.T <= spare + near).all(axis=1)])
+    steps = np.vstack(found)
+    return box + along @ steps[np.argmin((steps**2).sum(axis=1))] if len(steps) else None
+
+
+def _normalized(box: np.ndarray, size: np.ndarray) -> _Rect:
+    x1, y1, x2, y2 = np.clip(box / np.tile(size, 2), 0.0, 1.0)
+    return float(x1), float(y1), float(x2), float(y2)
+
+
+def fit_crop_to_photo(rect: _Rect, shape: Tuple[int, ...], geometry: GeometryConfig) -> _Rect:
+    """`rect` shrunk about its center until the turned photo covers it, in its own shape. Unchanged with no Fine
+    Rotation, or where the photo covers it. `shape` is the source's.
+
+    A crop near a corner of the frame would shrink to nothing, because the frame turns about its own center and
+    the photo can leave the crop's center. It never shrinks below the box that fits in itself when turned by the
+    same angle: past that size it moves instead."""
+    if geometry.fine_rotation == 0.0:
+        return rect
+    edges, size = _turned_photo(shape, geometry)
+    low, high = np.array(rect[:2]) * size, np.array(rect[2:]) * size
+    center, half = (low + high) / 2.0, (high - low) / 2.0
+    if (half <= 0.0).any():
+        return rect
+    n, d = edges[:, :2], edges[:, 2]
+    reach = np.abs(n) @ half
+    room = float(((d - n @ center) / reach).min())
+    if room >= 1.0:
+        return rect
+    a = math.radians(abs(geometry.fine_rotation))
+    turned = half * math.cos(a) + half[::-1] * math.sin(a)
+    least = min(float((half / turned).min()), float(((d - n @ (size / 2.0)) / reach).min()))
+    scale = max(room, least)
+    box = np.concatenate([center - half * scale, center + half * scale])
+    spot = _nearest_box(box, _SLIDES, edges) if scale > 0.0 else None
+    return rect if spot is None else _normalized(spot, size)
+
+
+def _warps(geometry: GeometryConfig) -> Dict[str, float]:
+    return {f: getattr(geometry, f) for f in ("fine_rotation", "converge_v", "converge_h", "distortion_k1")}
+
+
+def turns_found_crop(before: GeometryConfig, after: GeometryConfig) -> bool:
+    """`after` only turns, tilts, swings or distorts a photo that Auto Crop has found the crop of. Square Before Crop
+    looks for it again."""
+    if not (before.crop_from_auto and after.crop_from_auto) or before.crop_rect is None or before.crop_rect != after.crop_rect:
+        return False
+    old, new = autocrop_detection_key(before), autocrop_detection_key(after)
+    warped = autocrop_detection_key(replace(before, **_warps(after)))
+    return before.crop_detect_key == old != new == warped and not squares_on_arm(after)
+
+
+def turned_crop(start: GeometryConfig, geometry: GeometryConfig, shape: Tuple[int, ...]) -> GeometryConfig:
+    """`geometry` with the crop of `start`, both of one photo, kept on the photo. An auto crop goes with its film, and
+    a drawn one stays where it is. `shape` is the source's."""
+    rect = start.crop_rect
+    if rect is None:
+        return geometry
+    if not geometry.crop_from_auto:
+        return replace(geometry, crop_rect=fit_crop_to_photo(rect, shape, geometry))
+    if _warps(start) != _warps(geometry):
+        rect = fit_crop_to_photo(carry_rect(rect, shape, start, geometry), shape, geometry)
+    return replace(geometry, crop_rect=rect, crop_detect_key=autocrop_detection_key(geometry))
+
+
+def slide_crop_on_photo(rect: _Rect, shape: Tuple[int, ...], geometry: GeometryConfig) -> _Rect:
+    """`rect` at the nearest place where the turned photo covers it, at the same size when that fits."""
+    if geometry.fine_rotation == 0.0:
+        return rect
+    edges, size = _turned_photo(shape, geometry)
+    box = np.array(rect) * np.tile(size, 2)
+    spot = _nearest_box(box, _SLIDES, edges)
+    if spot is None:
+        return fit_crop_to_photo(rect, shape, geometry)
+    return rect if spot is box else _normalized(spot, size)
+
+
+def resize_crop_on_photo(
+    rect: _Rect,
+    sides: Sequence[int],
+    keep_ratio: bool,
+    shape: Tuple[int, ...],
+    geometry: GeometryConfig,
+    start: Optional[_Rect] = None,
+) -> _Rect:
+    """The box nearest `rect` that the turned photo covers, where a drag set the `sides` (0 to 3, as in `rect`) and
+    the other sides stay. With `keep_ratio` it keeps the shape of `rect`.
+
+    The nearest box can be flat. So one that starts from the crop `start` gets no smaller than it on either side,
+    unless `rect` is, and a new one no smaller than half the nearest box in the shape of `rect`."""
+    if geometry.fine_rotation == 0.0:
+        return rect
+    edges, size = _turned_photo(shape, geometry)
+    box = np.array(rect) * np.tile(size, 2)
+    asked = box[2:] - box[:2]
+    moves, least = np.eye(4)[list(sides)], np.zeros(2)
+    if keep_ratio:
+        outward = np.append(-asked, asked)
+        moves = np.array([np.where(np.isin(range(4), sides), outward, 0.0)])
+        if len(sides) == 4:
+            moves = np.vstack([_SLIDES, moves])
+    elif len(sides) == 4:
+        shaped = _nearest_box(box, np.vstack([_SLIDES, np.append(-asked, asked)]), edges)
+        least = least if shaped is None else _MIN_DRAWN * (shaped[2:] - shaped[:2])
+    elif start is not None and all(abs(start[i] - rect[i]) < 1e-6 for i in range(4) if i not in sides):
+        least = np.minimum(asked, (np.array(start[2:]) - start[:2]) * size)
+    spot = _nearest_box(box, moves, edges, least)
+    if spot is box:
+        return rect
+    if spot is None or ((spot[2:] - spot[:2]) < _MIN_RESIZE * asked).any():
+        if len(sides) < 4:
+            return resize_crop_on_photo(rect, range(4), keep_ratio, shape, geometry)
+    return rect if spot is None else _normalized(spot, size)
 
 
 def solve_keystone_from_edges(

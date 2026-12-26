@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import QStackedLayout, QMenu, QWidget, QPinchGesture, QGest
 from PyQt6.QtGui import QCursor, QImage, QMouseEvent, QNativeGestureEvent, QPainter, QColor, QWheelEvent
 from PyQt6.QtCore import QEvent, QRectF, QSize, pyqtSignal, Qt, QPointF
 from negpy.desktop.session import ToolMode, AppState
+from negpy.desktop.view.canvas.film_view import FilmView
 from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
 from negpy.desktop.view.canvas.hud import CanvasHud
 from negpy.desktop.view.canvas.analysis_plate import AnalysisPlate
@@ -306,7 +307,11 @@ class ImageCanvas(QWidget):
         vw = max(1.0, self.width() * dpr)
         vh = max(1.0, self.height() * dpr)
         margin = 2.0 * FIT_MARGIN * dpr
-        return min(max(1.0, vw - margin) / max(1, img_w), max(1.0, vh - margin) / max(1, img_h))
+        scale = 1.0
+        if self.film is not None:
+            fit_w, fit_h, _x, _y, pic_w, _h = self.film.placement
+            scale, img_w, img_h = pic_w / max(1, img_w), fit_w, fit_h
+        return scale * min(max(1.0, vw - margin) / max(1, img_w), max(1.0, vh - margin) / max(1, img_h))
 
     def _source_scale(self) -> float:
         """Rendered-buffer pixels per source pixel. Below 1 when the frame rendered
@@ -394,6 +399,8 @@ class ImageCanvas(QWidget):
 
     def _sync_navigator(self) -> None:
         """Shown while part of the frame is off screen, in a view whose geometry the map shares."""
+        if self.film is not None and self.state.active_tool != ToolMode.CROP_MANUAL:
+            return  # a drag keeps the print's map until the print is back
         view = self.overlay._view_rect
         dims = self.display_size()
         visible = visible_part(view, QRectF(self.rect()))
@@ -468,6 +475,7 @@ class ImageCanvas(QWidget):
         self._last_buffer = None
         self._last_content_rect = None
         self._reset_compare_surface()
+        self._set_film(None)
         self.gpu_widget.clear()
         self.overlay.on_file_changed()
         self.overlay.update_buffer(None, "sRGB", None)
@@ -482,6 +490,7 @@ class ImageCanvas(QWidget):
         """
         self._last_buffer = None
         self._reset_compare_surface()
+        self._set_film(None)
         self.gpu_widget.clear()
         self.overlay.drop_gpu_texture()
         self._drop_preserved_edit()
@@ -534,7 +543,10 @@ class ImageCanvas(QWidget):
                 arr = buf.readback_region(x, y, 1, 1)
             except Exception:
                 return None
-            return (float(arr[0, 0, 0]), float(arr[0, 0, 1]), float(arr[0, 0, 2]))
+            rgb = np.asarray(arr, dtype=np.float32)[0, :, :3]
+            if use_gpu and self.film is not None:
+                rgb = self.film.vignetted(rgb, np.array([nx]), np.array([ny]))
+            return (float(rgb[0, 0]), float(rgb[0, 1]), float(rgb[0, 2]))
         if isinstance(buf, np.ndarray):
             h, w = buf.shape[:2]
             x, y = _xy(w, h)
@@ -777,6 +789,7 @@ class ImageCanvas(QWidget):
         content_rect: Optional[Tuple[int, int, int, int]] = None,
         monitor_icc_bytes: Optional[bytes] = None,
         proof: Optional[tuple] = None,
+        film: Optional[FilmView] = None,
     ) -> None:
         """
         Switches between CPU and GPU rendering paths.
@@ -787,7 +800,12 @@ class ImageCanvas(QWidget):
         self._last_buffer = buffer
         self._last_content_rect = content_rect
         self._reset_compare_surface()
-        if self.state.gpu_enabled and not self.state.gpu_viewport_failed and isinstance(buffer, GPUTexture):
+        on_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed and isinstance(buffer, GPUTexture)
+        # The host path shows the frame as it is.
+        film = film if on_gpu else None
+        film_swapped = (film is None) != (self.film is None)
+        self._set_film(film)
+        if on_gpu:
             # A shown canvas paints its last bitmap first, which must not be another photo's.
             photo = self.state.current_file_hash
             stale_bitmap = self.gpu_widget.isHidden() and photo != self._bitmap_photo
@@ -798,7 +816,8 @@ class ImageCanvas(QWidget):
                 self.gpu_widget.update_texture(buffer)
             else:
                 self.gpu_widget.update_texture(buffer, content_rect)
-            if stale_bitmap:
+            # The overlay paints at once, and a requested draw comes later: marks of one view over the picture of another.
+            if stale_bitmap or film_swapped:
                 self.gpu_widget._draw_now()
             self.overlay.update_buffer(
                 None,
@@ -841,6 +860,21 @@ class ImageCanvas(QWidget):
         # shifts the fit scale. Refresh the true-zoom readout for the new buffer.
         self.zoom_changed.emit(self.zoom_level)
 
+    @property
+    def film(self) -> Optional[FilmView]:
+        return self.overlay.film
+
+    def _set_film(self, film: Optional[FilmView]) -> None:
+        self.gpu_widget.film = self.overlay.film = film
+
+    def show_film(self, film: FilmView) -> None:
+        """Move the whole film on screen, without a new render."""
+        cropped = self.film is not None and (self.film.paper is None) != (film.paper is None)
+        self.gpu_widget.show_film(film)
+        if cropped:
+            self.gpu_widget._draw_now()  # as in update_buffer
+        self.overlay.show_film(film)
+
     def rotate_display(self, direction: int) -> None:
         """Turn the live viewport buffer immediately while the settle render runs."""
         import numpy as np
@@ -850,6 +884,8 @@ class ImageCanvas(QWidget):
         gpu_before = buf is None and isinstance(self.state.compare_before, GPUTexture)
         if not turns or (buf is None and not gpu_before):
             return
+        if self.film is not None:
+            self._set_film(self.film.rotated(turns))
         if self.state.gpu_enabled and not self.state.gpu_viewport_failed and (isinstance(buf, GPUTexture) or gpu_before):
             if isinstance(buf, GPUTexture):
                 self.preserve_gpu_edit(mark_awaiting_on_fail=False)
@@ -868,6 +904,8 @@ class ImageCanvas(QWidget):
         gpu_before = buf is None and isinstance(self.state.compare_before, GPUTexture)
         if buf is None and not gpu_before:
             return
+        if self.film is not None:
+            self._set_film(self.film.flipped(horizontal))
         if self.state.gpu_enabled and not self.state.gpu_viewport_failed and (isinstance(buf, GPUTexture) or gpu_before):
             if isinstance(buf, GPUTexture):
                 self.preserve_gpu_edit(mark_awaiting_on_fail=False)

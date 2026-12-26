@@ -673,6 +673,7 @@ class CompactSlider(BaseSlider):
                 self._scrub_active = False
                 if self._scrubbing:
                     self._on_committed()
+                    self.dragEnded.emit()
                 return True
         return super().eventFilter(obj, event)
 

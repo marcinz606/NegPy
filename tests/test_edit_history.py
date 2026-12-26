@@ -196,6 +196,7 @@ def test_crop_controller_drag_undo_keeps_the_earlier_edit(session) -> None:
         state=session.state,
         session=session,
         crop_edits_blocked=lambda: False,
+        end_rotation_drag=lambda: None,
         _render_debounce=SimpleNamespace(stop=lambda: None),
         _lock_roll_card=lambda _: None,
         reset_all_peeks=lambda: None,

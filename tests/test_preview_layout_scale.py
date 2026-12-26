@@ -18,7 +18,7 @@ from negpy.services.rendering.gpu_engine import GPUEngine
 
 def _dims(settings: WorkspaceConfig, cw: int, ch: int, size_ref):
     engine = GPUEngine.__new__(GPUEngine)
-    return engine._calculate_layout_dims(settings, cw, ch, size_ref)
+    return engine.layout_dims(settings, cw, ch, size_ref)
 
 
 class TestPreviewLayoutScale(unittest.TestCase):

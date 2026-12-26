@@ -1346,9 +1346,12 @@ class ActionToolbar(QWidget):
             panel = self._find_widget("controls_panel")
             if panel is not None:
                 panel.modified_synced.disconnect(self._sync_tool_slider)
-            self._tool_slider.setParent(None)
-            self._tool_slider.deleteLater()
+            mirror = self._tool_slider
             self._tool_slider = self._tool_slider_source = None
+            if mirror.slider.isSliderDown():
+                mirror.dragEnded.emit()  # its release goes with it
+            mirror.setParent(None)
+            mirror.deleteLater()
         source = self._find_widget(path)
         if source is None:
             return
@@ -1356,6 +1359,8 @@ class ActionToolbar(QWidget):
         mirror.setValue(source.value())
         mirror.setFixedHeight(default_button_height())
         mirror.setFixedWidth(mirror.sizeHint().width())
+        mirror.dragStarted.connect(source.dragStarted)
+        mirror.dragEnded.connect(source.dragEnded)
         mirror.valueChanged.connect(lambda v, s=source: s.mirror_value(v, commit=False))
         mirror.valueCommitted.connect(lambda v, s=source: s.mirror_value(v, commit=True))
         # setValue does not emit, so the two never echo.
@@ -1540,7 +1545,7 @@ class ActionToolbar(QWidget):
             self._peek_toggles[flag](force=True)
         else:
             if state.compare_mode:
-                self.controller.exit_compare()
+                self.controller.close_compare()
             for peek, toggle in self._peek_toggles.items():
                 if getattr(state, peek):
                     toggle(force=False)

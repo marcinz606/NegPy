@@ -434,6 +434,7 @@ def test_the_geometry_reset_keeps_the_crop():
     cfg = panel.controller.state.config
     geometry = replace(cfg.geometry, rotation=1, crop_rect=(0.1, 0.1, 0.9, 0.9), crop_from_auto=True, autocrop_ratio="4:3")
     panel.controller.state.config = replace(cfg, geometry=geometry)
+    panel.controller.keep_crop_on_photo.side_effect = lambda turned: turned
 
     ControlsPanel._reset_geometry_fields(panel)
 

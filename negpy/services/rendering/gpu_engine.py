@@ -52,11 +52,10 @@ from negpy.features.geometry.logic import (
     apply_fine_rotation,
     apply_keystone,
     keystone_inverse_normalized,
-    apply_margin_to_roi,
     apply_radial_distortion,
     compute_distortion_scale,
-    compute_geometry_crop_rect,
-    get_manual_rect_coords,
+    crop_roi,
+    frame_to_film_matrix,
 )
 from negpy.features.geometry.models import GeometryConfig, crops_frame
 from negpy.features.lab.logic import (
@@ -129,6 +128,7 @@ from negpy.kernel.system.override import INTEGRATED_GPU_TEXTURE_CAP_DEFAULT
 from negpy.kernel.system.paths import get_resource_path
 from negpy.kernel.system import timing
 from negpy.services.rendering.base_read import NOT_READ, base_log_for, cached_base_log
+from negpy.services.rendering.source_identity import without_size
 from negpy.services.export.print import PrintService
 from negpy.services.view.coordinate_mapping import CoordinateMapping
 
@@ -292,10 +292,54 @@ def _keystone_inverse_bytes(converge_v: float, converge_h: float) -> bytes:
     return struct.pack("ffff", m[0, 0], m[0, 1], m[0, 2], m[1, 0]) + struct.pack("ffff", m[1, 1], m[1, 2], m[2, 0], m[2, 1])
 
 
+def _film_geometry(geometry: GeometryConfig) -> GeometryConfig:
+    """The geometry a film view draws: no turn, tilt or swing, and no crop. They all move without a new render."""
+    return replace(
+        geometry,
+        fine_rotation=0.0,
+        converge_v=0.0,
+        converge_h=0.0,
+        crop_rect=None,
+        crop_detect_key="",
+        crop_to_valid=False,
+        autocrop_offset=0,
+    )
+
+
+def _plane_on_film(plane: np.ndarray, geometry: GeometryConfig, frame: Tuple[int, int, int, int], shape: Tuple[int, int]) -> np.ndarray:
+    """A plane over `frame` (x, y, w, h) of the turned frame, over the whole film before the turn. Outside the
+    frame it repeats its edge, as the shader does."""
+    h, w = shape
+    x, y, fw, fh = frame
+    rows, cols = max(2, round(plane.shape[0] * h / fh)), max(2, round(plane.shape[1] * w / fw))
+    sx, sy = fw / plane.shape[1], fh / plane.shape[0]
+    to_frame = np.array([[sx / w, 0.0, (x + 0.5 * sx) / w], [0.0, sy / h, (y + 0.5 * sy) / h], [0.0, 0.0, 1.0]])
+    to_pixels = np.array([[cols, 0.0, -0.5], [0.0, rows, -0.5], [0.0, 0.0, 1.0]])
+    m = to_pixels @ frame_to_film_matrix(geometry, w, h) @ to_frame
+    return negpy_core.warp_perspective(np.ascontiguousarray(plane, dtype=np.float32), m, (cols, rows))
+
+
+def _warps(g: GeometryConfig) -> tuple:
+    return g.fine_rotation, g.converge_v, g.converge_h, g.distortion_k1, g.crop_rect
+
+
+def _same_but_turned(built: Optional[tuple], wanted: tuple) -> bool:
+    """Whether the keys of two mask planes, or of two diffusion grids, differ only by the turn and the crop."""
+    if built is None or built[0] is None or wanted[0] is None:
+        return False
+    return _still(built[0]) == _still(wanted[0]) and built[1:-1] == wanted[1:-1]
+
+
+def _still(analysis_key: tuple) -> tuple:
+    """What a held meter compares: neither the warps nor the size of the buffer."""
+    return without_size(analysis_key[0]), *analysis_key[1:-1]
+
+
 def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, film_base: Optional[tuple] = None) -> tuple:
     """Identity of the auto-exposure analysis: only the fields the meter reads, including every geometry field that moves
     which pixels land in the metered region. White/black point offsets and trims apply downstream as uniforms and must not
-    invalidate it. The roll's film base is in it because the cached densities are read above it."""
+    invalidate it. The roll's film base is in it because the cached densities are read above it.
+    The warps come last, with the auto crop that follows them, so a held meter compares the rest."""
     e = settings.exposure
     p = settings.process
     g = settings.geometry
@@ -326,18 +370,15 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
         g.rotation,
         g.flip_horizontal,
         g.flip_vertical,
-        g.crop_rect,
+        (g.autocrop_ratio, g.autocrop_mode, g.autocrop_rebate_trim) if g.crop_from_auto else g.crop_rect,
         g.autocrop_offset,
-        g.fine_rotation,
-        g.converge_v,
-        g.converge_h,
-        g.distortion_k1,
         g.crop_to_valid,
         g.crop_from_auto,
         e.cast_removal_strength > 0.0,
         e.auto_exposure,
         e.auto_normalize_contrast,
         exposure_models.TARGETS_REVISION,
+        _warps(g),
     )
 
 
@@ -471,6 +512,8 @@ class GPUEngine:
         # (key, bounds, metered_anchor, textural_range, neutral_axis, shadow_point,
         # highlight_point): the per-source meter cache, so creative-slider previews skip the analysis.
         self._analysis_cache: Optional[tuple] = None
+        # The analysis key the stage textures were rendered with.
+        self._last_analysis_key: Optional[tuple] = None
         # (analysis_key, per-channel clipped fractions) for the scan-exposure warning.
         self._clip_cache: Optional[tuple] = None
         # (key, prefiltered grid, clip fractions), keyed without the clip sliders.
@@ -485,6 +528,8 @@ class GPUEngine:
         # otherwise resume past the layout pass.
         self._last_render_size_ref: Optional[float] = None
         self._last_full_frame: bool = False
+        self._last_film_geometry: Optional[GeometryConfig] = None
+        self._film_planes: Dict[str, Tuple[tuple, np.ndarray]] = {}
         self._last_cam_inputs: Optional[tuple] = None
         # (key, (histogram_density, density_parade, scan_full_scale)): scan-side bins read
         # tex_norm and tex_geom only, so exposure-and-later changes reuse them.
@@ -516,8 +561,9 @@ class GPUEngine:
         self._local_ev_key: Optional[Tuple] = None
         # (key, maps): mask raster, keyed without grade; grade only rescales plane 1 at upload.
         self._local_maps_cache: Optional[Tuple[Tuple, Optional[np.ndarray]]] = None
-        self._mask_plane: Optional[Tuple[Tuple, np.ndarray, float]] = None
-        self._diffusion_grid: Optional[Tuple[Tuple, np.ndarray]] = None
+        # The key of each, the plane or grid, and where it lies on the film.
+        self._mask_plane: Optional[Tuple[Tuple, np.ndarray, float, tuple]] = None
+        self._diffusion_grid: Optional[Tuple[Tuple, np.ndarray, tuple]] = None
         self._diffusion_plane: Optional[Tuple[Tuple, Optional[np.ndarray]]] = None
         # Identity of the plane currently sitting in the contrast_mask texture.
         self._mask_tex_key: Optional[Tuple] = None
@@ -643,7 +689,7 @@ class GPUEngine:
             return True
         if render_size_ref:
             return False
-        paper_w, paper_h, *_ = self._calculate_layout_dims(settings, w_rot, h_rot, None)
+        paper_w, paper_h, *_ = self.layout_dims(settings, w_rot, h_rot, None)
         return max(paper_w, paper_h) > max_tex
 
     def _drop_sources(self) -> None:
@@ -661,6 +707,7 @@ class GPUEngine:
         self._tex_cache.clear()
         self._tex_gen.clear()
         self._bind_group_cache.clear()
+        self._last_analysis_key = None
         self._current_source_hash = None
         self._last_settings = None
         self._last_cam_inputs = None
@@ -751,6 +798,22 @@ class GPUEngine:
             "size": self._uniform_sizes[name],
         }
 
+    def drop_held_meter(self, geometry: GeometryConfig) -> None:
+        """Forget readings of another turn than `geometry`, which a full render has. A tiled or CPU render leaves
+        this cache alone, and the next drag would hold them."""
+        if self._analysis_cache is not None and self._analysis_cache[0][-1] != _warps(geometry):
+            self._analysis_cache = None
+
+    def _film_plane(self, name: str, key: tuple, plane: Optional[np.ndarray], shape: Tuple[int, int]) -> Optional[np.ndarray]:
+        """_plane_on_film for the (geometry, frame) in `key`, kept until the key changes."""
+        if plane is None:
+            return None
+        kept = self._film_planes.get(name)
+        if kept is None or kept[0] != key:
+            geometry, frame = key[1]
+            kept = self._film_planes[name] = (key, _plane_on_film(plane, geometry, frame, shape))
+        return kept[1]
+
     def process_to_texture(
         self,
         img: np.ndarray,
@@ -770,7 +833,9 @@ class GPUEngine:
         render_size_ref: Optional[float] = None,
         source_hash: Optional[str] = None,
         readback_metrics: bool = True,
-        vignette_full_crop: Optional[Tuple[int, int, int, int]] = None,
+        # Keep the cached meter readings when only the warps differ from the frame they came from.
+        hold_meter: bool = False,
+        vignette_full_crop: Optional[Tuple[float, float, float, float]] = None,
         local_maps: Optional[np.ndarray] = None,
         analysis_source_hash: Optional[str] = None,
         cam_xyz: Optional[list] = None,
@@ -789,6 +854,9 @@ class GPUEngine:
         # Subset of GPU scope passes to run during an interactive drag ("hist", "waveform",
         # "vectorscope", "color_hist"); None runs every scope pass.
         interactive_scopes: Optional[frozenset[str]] = None,
+        # With full_frame, render the film before Fine Rotation, Tilt and Swing, which the canvas then applies, as it
+        # does the vignette. Every meter and plane still reads the edit.
+        film_view: bool = False,
         # The texture the canvas samples now; a preview-size output is never written into it.
         displayed_output: Any = None,
         scope_lut: Optional[np.ndarray] = None,
@@ -814,6 +882,10 @@ class GPUEngine:
 
         h, w = img.shape[:2]
         k1_eff = settings.geometry.distortion_k1
+        drawn_geometry = settings.geometry
+        if film_view:
+            drawn_geometry = _film_geometry(settings.geometry)
+            settings = replace(settings, finish=replace(settings.finish, vignette_stops=0.0))
         source_tex = self._get_intermediate_texture(
             w,
             h,
@@ -833,7 +905,10 @@ class GPUEngine:
         elif tiling_mode:
             start_stage = 0
         else:
-            start_stage = self._detect_invalidated_stage(settings, scale_factor, render_size_ref, full_frame, cam_inputs)
+            drawn = replace(settings, geometry=drawn_geometry)
+            start_stage = self._detect_invalidated_stage(drawn, scale_factor, render_size_ref, full_frame, cam_inputs)
+            if film_view and settings.geometry != self._last_film_geometry:
+                start_stage = min(start_stage, 1)  # the meters and the planes read the edit's geometry
         if start_stage <= 1 or source_hash is None:
             self._density_metrics_cache = None
 
@@ -856,25 +931,7 @@ class GPUEngine:
             # calls, this invariant must be re-checked.
             assert w_rot > 0 and h_rot > 0
             actual_full_dims, orig_shape = (w_rot, h_rot), (h, w)
-            if settings.geometry.crop_rect:
-                roi = get_manual_rect_coords(
-                    (h_rot, w_rot),
-                    settings.geometry.crop_rect,
-                    offset_px=settings.geometry.autocrop_offset,
-                    scale_factor=scale_factor,
-                )
-            elif settings.geometry.crop_to_valid and not settings.geometry.crop_from_auto:
-                valid_rect = compute_geometry_crop_rect(
-                    settings.geometry.fine_rotation, settings.geometry.converge_v, settings.geometry.converge_h, w_rot, h_rot
-                )
-                roi = get_manual_rect_coords(
-                    (h_rot, w_rot), valid_rect, offset_px=settings.geometry.autocrop_offset, scale_factor=scale_factor
-                )
-            elif settings.geometry.autocrop_offset > 0:
-                margin = settings.geometry.autocrop_offset * scale_factor
-                roi = apply_margin_to_roi((0, h_rot, 0, w_rot), h_rot, w_rot, margin)
-            else:
-                roi = (0, h_rot, 0, w_rot)
+            roi = crop_roi(settings.geometry, (h_rot, w_rot), scale_factor) or (0, h_rot, 0, w_rot)
         # roi stays the real crop throughout, for the meter, the contrast mask and the
         # reported overlay -- all of which the crop tool's full_frame preview must still
         # match the CPU engine on. Only the render's own dispatch extent (the late,
@@ -924,6 +981,16 @@ class GPUEngine:
         density_above_base_value = None  # (Dmin, Dmed, Dmax) above the clear base; the cache keeps it across skipped analyses
         if analysis_source_hash is not None and not tiling_mode:
             analysis_key = _analysis_cache_key(settings, analysis_source_hash, film_base)
+            cached = self._analysis_cache
+            if hold_meter and cached is not None and cached[0] != analysis_key and _still(cached[0]) == _still(analysis_key):
+                # Held readings take a key that no measured frame has, so a settled frame never reads them.
+                analysis_key = (*analysis_key[:-1], None)
+                if self._clip_cache is not None and self._clip_cache[0] == cached[0]:
+                    self._clip_cache = (analysis_key, self._clip_cache[1])
+                self._analysis_cache = (analysis_key, *cached[1:])
+            if analysis_key != self._last_analysis_key:
+                # Settings alone do not show that the last frame's readings were held.
+                start_stage = min(start_stage, 1)
             (
                 bounds_override,
                 metered_anchor_override,
@@ -1157,6 +1224,8 @@ class GPUEngine:
         y1_f, x1_f = max(0, y1_f), max(0, x1_f)
         y2_f, x2_f = min(h_rot, y2_f), min(w_rot, x2_f)
         frame_rect = (x1_f, y1_f, x2_f - x1_f, y2_f - y1_f)
+        # Where the planes lie on the film: the geometry they are built with, and its crop.
+        mask_place = diff_place = place = (settings.geometry, frame_rect)
         mask_rect = None
         if settings.exposure.contrast_mask_strength > 0.0 and render_path(settings.process) is RenderPath.PRINT:
             if tiling_mode:
@@ -1172,13 +1241,16 @@ class GPUEngine:
                 mask_key = (
                     analysis_key,
                     bounds,
-                    roi,
                     (h_rot, w_rot),
-                    (geo.rotation, geo.fine_rotation, geo.flip_horizontal, geo.flip_vertical, geo.converge_v, geo.converge_h, k1_eff),
+                    (geo.rotation, geo.flip_horizontal, geo.flip_vertical, k1_eff),
                     bw_weights,
+                    (roi, geo.fine_rotation, geo.converge_v, geo.converge_h),
                 )
-                if self._mask_plane is None or self._mask_plane[0] != mask_key:
-                    self._mask_plane = (
+                built = self._mask_plane
+                if built is not None and film_view and hold_meter and _same_but_turned(built[0], mask_key):
+                    mask_key, mask_place = built[0], built[3]  # it turns with the film until the release
+                elif built is None or built[0] != mask_key:
+                    built = self._mask_plane = (
                         mask_key,
                         *contrast_mask_plane(
                             img,
@@ -1188,9 +1260,9 @@ class GPUEngine:
                             bw_weights=bw_weights,
                             **geometry_kwargs(settings.geometry, k1_eff),
                         ),
+                        place,
                     )
-                mask_plane = self._mask_plane[1]
-                mask_centre = self._mask_plane[2]
+                mask_plane, mask_centre = built[1], built[2]
                 mask_rect = frame_rect
 
         mask_uniform = None
@@ -1226,13 +1298,16 @@ class GPUEngine:
                 diff_weights = plane_weights(settings.process, settings.exposure)
                 grid_key = (
                     analysis_key,
-                    roi,
                     (h_rot, w_rot),
-                    (geo.rotation, geo.fine_rotation, geo.flip_horizontal, geo.flip_vertical, geo.converge_v, geo.converge_h, k1_eff),
+                    (geo.rotation, geo.flip_horizontal, geo.flip_vertical, k1_eff),
+                    (roi, geo.fine_rotation, geo.converge_v, geo.converge_h),
                 )
                 # The blur is keyed without bounds, so a trim drag only re-normalizes the grid.
-                if self._diffusion_grid is None or self._diffusion_grid[0] != grid_key:
-                    self._diffusion_grid = (
+                built = self._diffusion_grid
+                if built is not None and film_view and hold_meter and _same_but_turned(built[0], grid_key):
+                    grid_key, diff_place = built[0], built[2]
+                elif built is None or built[0] != grid_key:
+                    built = self._diffusion_grid = (
                         grid_key,
                         diffusion_grid(
                             img,
@@ -1240,17 +1315,29 @@ class GPUEngine:
                             roi_norm=normalized_roi(roi, (h_rot, w_rot)),
                             **geometry_kwargs(geo, k1_eff),
                         ),
+                        place,
                     )
                 diff_key = (grid_key, tuple(diff_bounds.floors), tuple(diff_bounds.ceils), diff_weights)
                 # A None plane (an unmetered frame) is cached under its key like any other.
                 cached = self._diffusion_plane
                 if cached is None or cached[0] != diff_key:
-                    cached = (diff_key, diffusion_plane(self._diffusion_grid[1], diff_bounds, diff_weights))
+                    cached = (diff_key, diffusion_plane(built[1], diff_bounds, diff_weights))
                     self._diffusion_plane = cached
                 diff_plane = cached[1]
                 diff_rect = frame_rect
             if diff_rect is not None and (diff_rect[2] < 1 or diff_rect[3] < 1):
                 diff_plane = None
+        if film_view:
+            # From here on the geometry is only where the film is drawn.
+            if mask_plane is not None or diff_plane is not None:
+                size = (h_rot, w_rot)
+                mask_key, diff_key = (mask_key, mask_place), (diff_key, diff_place)
+                mask_plane = self._film_plane("mask", mask_key, mask_plane, size)
+                diff_plane = self._film_plane("diffusion", diff_key, diff_plane, size)
+                mask_rect = diff_rect = (0, 0, w_rot, h_rot)
+                mask_uniform = None if mask_plane is None else (mask_centre, 0.0, 0.0, float(w_rot), float(h_rot))
+            self._last_film_geometry = settings.geometry
+            settings = replace(settings, geometry=drawn_geometry)
         plane_rect = mask_rect if mask_plane is not None else diff_rect
         plane_tex_key = (mask_key if mask_plane is not None else None, diff_key if diff_plane is not None else None)
 
@@ -1268,7 +1355,7 @@ class GPUEngine:
                 needs_textural,
             )
 
-        pw, ph, cw, ch, ox, oy, _ = self._calculate_layout_dims(settings, crop_w, crop_h, render_size_ref)
+        pw, ph, cw, ch, ox, oy, _ = self.layout_dims(settings, crop_w, crop_h, render_size_ref)
 
         self._upload_unified_uniforms(
             settings,
@@ -1681,7 +1768,7 @@ class GPUEngine:
         tex_for_layout = tex_finish
 
         if not tiling_mode and apply_layout and not full_frame:
-            paper_w, paper_h, content_w, content_h, off_x, off_y, _ = self._calculate_layout_dims(settings, crop_w, crop_h, render_size_ref)
+            paper_w, paper_h, content_w, content_h, off_x, off_y, _ = self.layout_dims(settings, crop_w, crop_h, render_size_ref)
             tex_final = self._get_intermediate_texture(
                 paper_w,
                 paper_h,
@@ -2047,6 +2134,7 @@ class GPUEngine:
                 logger.error(f"GPU Engine metrics error: {e}")
 
         self._last_settings = settings
+        self._last_analysis_key = analysis_key
         self._last_targets_rev = exposure_models.TARGETS_REVISION
         self._last_scale_factor = scale_factor
         self._last_render_size_ref = render_size_ref
@@ -2067,7 +2155,7 @@ class GPUEngine:
         tiling_mode: bool,
         render_size_ref: Optional[float],
         scale_factor: float,
-        vignette_full_crop: Optional[Tuple[int, int, int, int]] = None,
+        vignette_full_crop: Optional[Tuple[float, float, float, float]] = None,
         tile_place: Optional[Tuple[int, int, int, int]] = None,
         full_frame: bool = False,
         metered_anchor: Optional[float] = None,
@@ -2717,7 +2805,7 @@ class GPUEngine:
             float(paper[2]),
         )
 
-        pw, ph, cw, ch, ox, oy, _ = self._calculate_layout_dims(settings, crop_w, crop_h, render_size_ref)
+        pw, ph, cw, ch, ox, oy, _ = self.layout_dims(settings, crop_w, crop_h, render_size_ref)
         color_hex = PrintService.effective_border_color(settings.finish, settings.toning).lstrip("#")
         # The layout pass writes scene-linear values that output_encode encodes after it.
         bg = tuple(float(v) for v in working_oetf_decode(np.array([int(color_hex[i : i + 2], 16) / 255.0 for i in (0, 2, 4)], np.float32)))
@@ -2745,9 +2833,8 @@ class GPUEngine:
             raise RuntimeError("GPU device lost")
         self.gpu.device.queue.write_buffer(self._buffers["unified_u"].buffer, 0, full_buffer)
 
-    def _calculate_layout_dims(
-        self, settings: WorkspaceConfig, cw: int, ch: int, size_ref: Optional[float]
-    ) -> Tuple[int, int, int, int, int, int, int]:
+    @staticmethod
+    def layout_dims(settings: WorkspaceConfig, cw: int, ch: int, size_ref: Optional[float]) -> Tuple[int, int, int, int, int, int, int]:
         """Calculates final paper and image dimensions based on print settings.
         Returns (paper_w, paper_h, content_w, content_h, off_x, off_y, dpi).
 
@@ -2828,7 +2915,7 @@ class GPUEngine:
         # layout from the size the content can fill; the display shader does the rest.
         if size_ref and cw > 0 and ch > 0 and (content_w > cw or content_h > ch):
             fit = min(cw / content_w, ch / content_h)
-            return self._calculate_layout_dims(settings, cw, ch, size_ref * fit)
+            return GPUEngine.layout_dims(settings, cw, ch, size_ref * fit)
 
         max_tex = APP_CONFIG.max_texture_size if size_ref else None
         if max_tex is not None:
@@ -3286,27 +3373,11 @@ class GPUEngine:
 
         rot = settings.geometry.rotation % 4
         w_rot, h_rot = (h, w) if rot in (1, 3) else (w, h)
-        if settings.geometry.crop_rect:
-            roi = get_manual_rect_coords(
-                (h_rot, w_rot),
-                settings.geometry.crop_rect,
-                offset_px=settings.geometry.autocrop_offset,
-                scale_factor=scale_factor,
-            )
-        elif settings.geometry.crop_to_valid and not settings.geometry.crop_from_auto:
-            valid_rect = compute_geometry_crop_rect(
-                settings.geometry.fine_rotation, settings.geometry.converge_v, settings.geometry.converge_h, w_rot, h_rot
-            )
-            roi = get_manual_rect_coords((h_rot, w_rot), valid_rect, offset_px=settings.geometry.autocrop_offset, scale_factor=scale_factor)
-        elif settings.geometry.autocrop_offset > 0:
-            margin = settings.geometry.autocrop_offset * scale_factor
-            roi = apply_margin_to_roi((0, h_rot, 0, w_rot), h_rot, w_rot, margin)
-        else:
-            roi = (0, h_rot, 0, w_rot)
+        roi = crop_roi(settings.geometry, (h_rot, w_rot), scale_factor) or (0, h_rot, 0, w_rot)
         y1, y2, x1, x2 = roi
         crop_w, crop_h = x2 - x1, y2 - y1
 
-        paper_w, paper_h, content_w, content_h, off_x, off_y, _ = self._calculate_layout_dims(settings, crop_w, crop_h, render_size_ref)
+        paper_w, paper_h, content_w, content_h, off_x, off_y, _ = self.layout_dims(settings, crop_w, crop_h, render_size_ref)
         # Before the meters, which leave the GPU idle: the system takes a while to hand over this much memory.
         frames = self._frame_buffers((crop_w, crop_h), (content_w, content_h), (paper_w, paper_h)) if to_texture else None
 
@@ -3664,6 +3735,7 @@ class GPUEngine:
         # The stage textures a resume would paint onto are gone, local_ev included, so the
         # next frame must re-upload and start from stage 0.
         self._local_maps_cache = None
+        self._film_planes.clear()
         if collect:
             gc.collect()
         logger.info("GPUEngine: VRAM resources released")

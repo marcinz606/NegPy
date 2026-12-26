@@ -65,6 +65,8 @@ class LensSidebar(BaseSidebar):
         self.metadata_distortion_btn.toggled.connect(lambda enabled: self._set_metadata_lens("lens_distortion_from_metadata", enabled))
         self.metadata_ca_btn.toggled.connect(lambda enabled: self._set_metadata_lens("lens_ca_from_metadata", enabled))
         self.distortion_slider.valueChanged.connect(lambda _v: self.controller.show_rotation_guide())
+        self.distortion_slider.dragStarted.connect(self.controller.begin_warp_drag)
+        self.distortion_slider.dragEnded.connect(self.controller.finish_warp_drag)
         self.distortion_slider.valueChanged.connect(
             lambda v: self.controller.set_roll_default("lens", persist=False, readback_metrics=False, distortion_k1=v)
         )
