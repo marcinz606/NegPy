@@ -42,6 +42,7 @@ from negpy.infrastructure.scanners.base import ScannerCapabilities, ScannerDevic
 from negpy.infrastructure.scanners.params import (
     ANALOG_GAIN_EV_RANGE,
     DEFAULT_N_PASSES,
+    FILM_FORMAT_NEEDED,
     FILM_TYPES,
     FilmType,
     MAX_N_PASSES,
@@ -414,7 +415,7 @@ class ScanSidebar(QWidget):
 
         # Frame length, for a transport that measures the strip and cannot infer it.
         self.format_combo = StepCombo()
-        self.format_combo.setToolTip(wrap_tooltip(tr("Frame length on the loaded film; Auto where the holder fixes it")))
+        self.format_combo.setToolTip(wrap_tooltip(tr("Frame size of the loaded film, which the scanner cannot tell from this holder")))
         # Not "Format": the output file format owns that label in the Output card.
         self.film_format_widget = self._row_widget(field_row(tr("Film format"), self.format_combo))
         quality.addWidget(self.film_format_widget)
@@ -1127,7 +1128,7 @@ class ScanSidebar(QWidget):
         self.format_combo.clear()
         show_formats = bool(caps.film_formats)
         if show_formats:
-            self.format_combo.addItem(tr("Auto"), None)
+            self.format_combo.addItem(tr("Not Set"), None)
             for film_format in caps.film_formats:
                 self.format_combo.addItem(film_format_label(film_format), film_format)
             idx = self.format_combo.findData(self._settings.film_format)
@@ -1465,6 +1466,14 @@ class ScanSidebar(QWidget):
     def _film_format(self) -> str | None:
         return self.format_combo.currentData() if self._caps_film_formats else None
 
+    def _needs_film_format(self) -> bool:
+        """Ask for the film format where the holder does not set it and the user has not."""
+        if not self._caps_film_formats or self._film_format() is not None:
+            return False
+        self.status_strip.set_message(tr(FILM_FORMAT_NEEDED))
+        self.format_combo.setFocus()
+        return True
+
     def _on_ae_toggled(self) -> None:
         self.exposure_slider.setEnabled(not self.ae_btn.isChecked())
         self._update_settings_from_ui()
@@ -1510,6 +1519,8 @@ class ScanSidebar(QWidget):
         if device is None:
             return
 
+        if self._needs_film_format():
+            return
         if _reaches_a_strip(device.capabilities):
             from negpy.desktop.view.widgets.strip_preview_dialog import StripPreviewDialog
 
@@ -1671,7 +1682,7 @@ class ScanSidebar(QWidget):
         from negpy.infrastructure.scanners.params import ScanParams
 
         device = self._current_device()
-        if device is None or not device.capabilities.exposure_lock:
+        if device is None or not device.capabilities.exposure_lock or self._needs_film_format():
             return
         frame = 1
         if _reaches_a_strip(device.capabilities):
@@ -1897,7 +1908,7 @@ class ScanSidebar(QWidget):
             self.status_strip.set_message(tr("Filename pattern must include the sequence number ({{ seq }})"))
             return
 
-        if self._frame_spec() is None:
+        if self._frame_spec() is None or self._needs_film_format():
             return
         self._update_settings_from_ui()
         frames, frame_windows, base_window = resolve_batch_selection(
@@ -2125,7 +2136,7 @@ class ScanSidebar(QWidget):
             superfine=self._caps_superfine and self.superfine_btn.isChecked(),
             grain_dissolver=self._grain_dissolver(),
             button_scan=self._caps_button_scan and self.button_btn.isChecked(),
-            film_format=self._film_format(),
+            film_format=self._film_format() or self._settings.film_format,
             film_type=self._film_type(),
             selected_frames=(spec if (spec := self._frame_spec()) is not None else self._settings.selected_frames),
             output_format=str(self.fmt_btn.currentData()),

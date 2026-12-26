@@ -168,6 +168,11 @@ FILM_FORMATS: dict[str, tuple[str, str]] = {
 }
 
 
+FILM_FORMAT_NEEDED = mark(
+    "Set Film format on the Film & Quality card, then try again. The scanner cannot tell the frame size from this holder."
+)
+
+
 def film_format_label(film_format: str) -> str:
     """The display name of *film_format*, or the key itself for one this table does not name."""
     entry = FILM_FORMATS.get(film_format)

@@ -609,11 +609,11 @@ NegPy hält macOS und Windows während des Scans wach. Schalte unter Linux vor e
 
 **Plustek**: Der OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 und 7600i v2 funktionieren. Probiere bei anderen Modellen SANE. Richte unter Windows zuerst den USB-Treiber ein ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: braucht kein SANE. Unter Linux braucht USB eine udev-Regel für den Hersteller `04b0`.
 
-<!-- panel:scan_quality src:38cb0aeb -->
+<!-- panel:scan_quality src:19166f73 -->
 ### Film & Qualität
 
 *   **Film**: Farbnegativ, S/W-Negativ, Dia oder Kodachrome. Er bestimmt die Bilderkennung, die Messung, ob Infrarot angeboten wird und den Filmmodus jedes neuen Bildes.
-*   **Filmformat**: die Bildlänge (35mm, 6×6, 6×4.5 und andere). Es setzt auch das Zuschnittverhältnis jedes neuen Bildes. **Auto** funktioniert, wenn der Halter sie festlegt.
+*   **Filmformat**: die Bildlänge (35mm, 6×6, 6×4.5 und andere). Es setzt auch das Zuschnittverhältnis jedes neuen Bildes. Ausgeblendet, wenn der Halter sie festlegt.
 *   **Auflösung** und **Bittiefe**: dpi und Bits pro Kanal des Scans.
 *   **Scanmodus** (Plustek): **Mehrfachdurchgang** mittelt mehrere Scans für weniger Rauschen. **Adaptive Mehrfachbelichtung** verbindet eine kurze und eine lange Belichtung für mehr Umfang, die lange wird für jedes Bild bestimmt. **Feste Mehrfachbelichtung** nutzt wie SilverFast bei jedem Bild die eine lange Belichtung des Scanners (8200i SE, 8100 V2 und 8300i SE). Der 7600i v2 und der 8200i bieten Adaptive Mehrfachbelichtung, aber keinen Mehrfachdurchgang.
 *   **Samples** (Coolscan, Dimage Scan Dual IV): liest jede Zeile mehrfach, für weniger Rauschen in den Schatten. Langsamer.

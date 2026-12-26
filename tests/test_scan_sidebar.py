@@ -190,7 +190,7 @@ _OUT = tempfile.gettempdir()  # an existing absolute folder: Scan refuses any ot
 
 
 def _sidebar(device: ScannerDevice | None = None, settings: dict | None = None) -> tuple[ScanSidebar, _FakeController]:
-    controller = _FakeController(settings)
+    controller = _FakeController({"film_format": "135", **(settings or {})})
     sidebar = ScanSidebar(controller)
     if device is not None:
         sidebar._on_devices_ready([device])
@@ -837,7 +837,27 @@ def test_a_measured_strip_device_shows_the_nkscan_controls() -> None:
 
 def test_the_format_combo_names_each_format() -> None:
     sidebar, _ = _sidebar(NKSCAN_DEVICE)
-    assert [sidebar.format_combo.itemText(i) for i in range(sidebar.format_combo.count())] == ["Auto", "35mm", "6×6"]
+    assert [sidebar.format_combo.itemText(i) for i in range(sidebar.format_combo.count())] == ["Not Set", "35mm", "6×6"]
+
+
+def test_nothing_runs_until_the_film_format_is_set() -> None:
+    device = replace(NKSCAN_DEVICE, capabilities=replace(NKSCAN_CAPS, exposure_lock=True))
+    sidebar, controller = _sidebar(device, settings={"film_format": None})
+    sidebar.output.folder_edit.setText(_OUT)
+    for start in (sidebar._on_scan, sidebar._on_meter_frame, sidebar._on_set_scan_window):
+        sidebar.status_strip.set_message("")
+        start()
+        assert "Set Film format" in sidebar.status_strip.message()
+    assert controller.started == []
+    sidebar.format_combo.setCurrentIndex(sidebar.format_combo.findData("66"))
+    assert _scan_params(sidebar, controller).params.film_format == "66"
+
+
+def test_the_film_format_survives_a_holder_that_sets_its_own() -> None:
+    fixed = replace(NKSCAN_DEVICE, capabilities=replace(NKSCAN_CAPS, film_formats=()))
+    sidebar, controller = _sidebar(fixed, settings={"film_format": "66"})
+    assert _scan_params(sidebar, controller).params.film_format is None
+    assert sidebar.settings.film_format == "66"
 
 
 _WB_DEVICE = replace(NKSCAN_DEVICE, capabilities=replace(NKSCAN_CAPS, white_balance_lock=True))

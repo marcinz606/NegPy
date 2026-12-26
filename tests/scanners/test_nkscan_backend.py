@@ -735,6 +735,14 @@ def test_deband_reaches_the_scan_and_shows_only_where_the_rows_scan_together() -
         assert module.opened[-1].scans[-1]["deband"] is deband
 
 
+def test_a_missing_film_format_says_what_to_do() -> None:
+    backend, module = make_backend()
+    module.scan_error = module.UnsupportedError("x", op="film format", reason="this holder does not fix it (try: 645, 66)")
+    with pytest.raises(RuntimeError, match="Set Film format") as caught:
+        _scan(backend)
+    assert "645" not in str(caught.value)
+
+
 def test_the_backend_offers_analog_gain() -> None:
     backend, _ = make_backend()
     assert backend.list_devices()[0].capabilities.analog_gain

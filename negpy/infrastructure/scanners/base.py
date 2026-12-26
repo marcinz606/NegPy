@@ -84,7 +84,7 @@ class ScannerCapabilities:
     fixed_gate: bool = False
     #: Film formats the transport must be told, because it cannot measure the frame length
     #: itself. Empty when the holder fixes it.
-    film_formats: tuple[str, ...] = ()
+    film_formats: tuple[str, ...] = ()  # not empty = a scan needs one of these
     #: Film types the transport takes, as `params.FILM_TYPES` keys. Empty when it is told
     #: nothing about the film and reads whatever is loaded.
     film_types: tuple[str, ...] = ()

@@ -31,6 +31,7 @@ from negpy.infrastructure.scanners.base import (
 )
 from negpy.infrastructure.scanners.params import (
     ANALOG_GAIN_EV_RANGE,
+    FILM_FORMAT_NEEDED,
     FILM_FORMATS as FILM_FORMAT_TABLE,
     FILM_TYPES,
     ScanMode,
@@ -813,6 +814,8 @@ class NkscanBackend:
         except nk.TransientError as exc:
             raise TransientScanError(str(exc)) from exc
         except nk.UnsupportedError as exc:
+            if getattr(exc, "op", "") == "film format":
+                raise RuntimeError(tr(FILM_FORMAT_NEEDED)) from exc
             raise RuntimeError(f"{getattr(exc, 'op', 'operation')}: {getattr(exc, 'reason', exc)}") from exc
         except nk.ScannerError as exc:
             raise RuntimeError(str(exc)) from exc
