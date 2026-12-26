@@ -1062,10 +1062,29 @@ def test_a_saved_ir_and_ice_pair_comes_back_as_ice_alone() -> None:
     assert sidebar.dust_btn.currentData() == "ice"
 
 
-def test_kodachrome_blocks_infrared_too() -> None:
+def test_kodachrome_turns_ice_off_until_the_user_asks_for_it() -> None:
     sidebar, _ = _sidebar(NKSCAN_DEVICE)
+    sidebar.dust_btn.setCurrentIndex(sidebar.dust_btn.findData("ice"))
     sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("kodachrome"))
-    assert sidebar.dust_btn.isEnabled() is False
+    assert sidebar.dust_btn.isEnabled() is True
+    assert sidebar.settings.clean is False
+    assert "Kodachrome" in sidebar.dust_btn._tips[2]
+
+    sidebar.dust_btn.setCurrentIndex(sidebar.dust_btn.findData("ice"))
+    assert sidebar.settings.clean is True
+
+
+def test_ice_asked_for_on_kodachrome_is_restored() -> None:
+    sidebar, _ = _sidebar(NKSCAN_DEVICE, settings={"backend": "nkscan", "film_type": "kodachrome", "clean": True})
+    assert sidebar.dust_btn.currentData() == "ice"
+
+
+def test_leaving_black_and_white_drops_its_tooltip() -> None:
+    sidebar, _ = _sidebar(NKSCAN_DEVICE)
+    tip = sidebar.dust_btn.toolTip()
+    for film in ("mono", "negative"):
+        sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData(film))
+    assert sidebar.dust_btn.toolTip() == tip
 
 
 def test_a_saved_bw_film_greys_ir_and_ice_out_on_the_device_it_is_switched_to() -> None:

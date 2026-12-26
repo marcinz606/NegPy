@@ -609,7 +609,7 @@ NegPy hält macOS und Windows während des Scans wach. Schalte unter Linux vor e
 
 **Plustek**: Der OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 und 7600i v2 funktionieren. Probiere bei anderen Modellen SANE. Richte unter Windows zuerst den USB-Treiber ein ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: braucht kein SANE. Unter Linux braucht USB eine udev-Regel für den Hersteller `04b0`.
 
-<!-- panel:scan_quality src:d35d2039 -->
+<!-- panel:scan_quality src:d5872958 -->
 ### Film & Qualität
 
 *   **Film**: Farbnegativ, S/W-Negativ, Dia oder Kodachrome. Er bestimmt die Bilderkennung, die Messung, ob Infrarot angeboten wird und den Filmmodus jedes neuen Bildes.
@@ -618,7 +618,7 @@ NegPy hält macOS und Windows während des Scans wach. Schalte unter Linux vor e
 *   **Scanmodus** (Plustek): **Mehrfachdurchgang** mittelt mehrere Scans für weniger Rauschen. **Adaptive Mehrfachbelichtung** verbindet eine kurze und eine lange Belichtung für mehr Umfang, die lange wird für jedes Bild bestimmt. **Feste Mehrfachbelichtung** nutzt wie SilverFast bei jedem Bild die eine lange Belichtung des Scanners (8200i SE, 8100 V2 und 8300i SE). Der 7600i v2 und der 8200i bieten Adaptive Mehrfachbelichtung, aber keinen Mehrfachdurchgang.
 *   **Samples** (Coolscan, Dimage Scan Dual IV): liest jede Zeile mehrfach, für weniger Rauschen in den Schatten. Langsamer.
 *   **Qualitätsprofil** (Plustek 8100 V2): ein Profil für Tempo, weniger Rauschen oder mehr Details in dichtem Film wählen. Jedes Profil setzt Scanmodus, Durchgänge, Samples und Auto-Belichtung. Eine Änderung an einem Regler erzeugt ein benutzerdefiniertes Profil.
-*   **Infrarot**: **IR** scannt einen Infrarotkanal für die Staubentfernung auf der Karte Retusche. **ICE** (Coolscan) entfernt den Staub stattdessen im Scanner. Ein Scanner ohne ICE zeigt nur einen **IR**-Schalter. Nicht für S/W oder Kodachrome.
+*   **Infrarot**: **IR** scannt einen Infrarotkanal für die Staubentfernung auf der Karte Retusche. **ICE** (Coolscan) entfernt den Staub stattdessen im Scanner. Ein Scanner ohne ICE zeigt nur einen **IR**-Schalter. Nicht für S/W. Bei Kodachrome sind beide zunächst aus, weil ICE dort feine Details löschen kann.
 *   **Superfine** (Coolscan): scannt eine Zeile pro Durchgang. Langsamer.
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): bewegt den Diffusor des Scanners in den Lichtweg, für weicheres Korn und gleichmäßigeres Licht. Langsamer. Vorschauen scannen ohne ihn.
 *   **Autofokus**, **Auto-Belichtung** und **Belichtung**: Fokus und Belichtung am Scanner, vor dem Scan.

@@ -111,15 +111,16 @@ class FilmType(StrEnum):
 
 
 #: Label for each film type, and whether infrared can see dust through it. Silver grain stops
-#: infrared as it stops light, and Kodachrome's dyes do the same, so the mask comes back as the
-#: picture rather than the dust on it.
+#: infrared as it stops light, so the mask comes back as the picture rather than the dust on it.
+#: Kodachrome's cyan dye leaks into infrared, which ICE calibrates out, but it can take fine
+#: detail for dust (`ir_needs_care`).
 #: Plain `str` keys, not the enum: these cross into Qt as combo data, and a QVariant holding a
 #: StrEnum does not compare equal to the string a caller looks it up with.
 FILM_TYPES: dict[str, tuple[str, bool]] = {
     FilmType.NEGATIVE.value: (mark("Color negative"), True),
     FilmType.MONO.value: (mark("B&W negative"), False),
     FilmType.POSITIVE.value: (mark("Slide"), True),
-    FilmType.KODACHROME.value: ("Kodachrome", False),
+    FilmType.KODACHROME.value: ("Kodachrome", True),
 }
 
 
@@ -130,6 +131,11 @@ def film_reads_positive(film_type: str) -> bool:
 
 def film_passes_infrared(film_type: str) -> bool:
     return FILM_TYPES.get(film_type, ("", True))[1]
+
+
+def ir_needs_care(film_type: str) -> bool:
+    """Whether infrared works on this film but the user has to ask for it."""
+    return film_type == FilmType.KODACHROME.value
 
 
 def film_is_single_record(film_type: str) -> bool:

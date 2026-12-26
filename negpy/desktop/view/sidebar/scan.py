@@ -50,6 +50,7 @@ from negpy.infrastructure.scanners.params import (
     film_format_label,
     film_is_single_record,
     film_passes_infrared,
+    ir_needs_care,
     locks_white_balance,
 )
 from negpy.infrastructure.scanners import nkscan_log
@@ -406,7 +407,7 @@ class ScanSidebar(QWidget):
 
         # What is on the film: it decides which way the frame boundaries read on a strip, and
         # whether an IR pass has anything to see.
-        self.film_type_btn = StepCombo.of([], tr("What is on the film, because silver and Kodachrome block infrared"))
+        self.film_type_btn = StepCombo.of([], tr("What is on the film, because the silver in B&W film blocks infrared"))
         self.film_type_widget = self._row_widget(field_row(tr("Film"), self.film_type_btn))
         quality.addWidget(self.film_type_widget)
 
@@ -479,7 +480,7 @@ class ScanSidebar(QWidget):
             data=("off", "ir", "ice"),
         )
         self.dust_btn.set_choice_tooltip(1, tr("Scan a separate infrared channel for dust detection"))
-        self.dust_btn.set_choice_tooltip(2, tr("Remove dust and scratches with the infrared channel while scanning, baked into the file"))
+        self._dust_tip = self.dust_btn.toolTip()
         self.dust_widget = self._row_widget(field_row(tr("Infrared"), self.dust_btn))
         self.dust_widget.setVisible(False)
         quality.addWidget(self.dust_widget)
@@ -1196,6 +1197,8 @@ class ScanSidebar(QWidget):
         return str(self.film_type_btn.currentData() or default) if self._caps_film_types else default
 
     def _on_film_type_changed(self) -> None:
+        if ir_needs_care(self._film_type()):
+            self._drop_infrared()
         self._apply_film_type_to_ir()
         self._apply_film_type_to_format()
         self._show_wb_lock()
@@ -1229,16 +1232,22 @@ class ScanSidebar(QWidget):
         return self._wb_lock() if self._caps_wb_lock else None
 
     def _apply_film_type_to_ir(self) -> None:
-        """Silver grain and Kodachrome's dyes stop infrared, so its mask comes back as the
-        picture rather than the dust on it. Both controls go with the film, not the scanner."""
+        """Silver grain stops infrared, so its mask comes back as the picture rather than the
+        dust on it. Both controls go with the film, not the scanner."""
         passes = film_passes_infrared(self._film_type())
         self.ir_btn.setEnabled(self._device_ir and passes)
         self.dust_btn.setEnabled(self._caps_clean and passes)
+        self.dust_btn.setToolTip(self._dust_tip)
+        self.dust_btn.set_choice_tooltip(
+            2,
+            tr("Remove dust in the scanner, but check the result, because ICE can erase fine detail on Kodachrome")
+            if ir_needs_care(self._film_type())
+            else tr("Remove dust and scratches with the infrared channel while scanning, baked into the file"),
+        )
+        if self._device_ir:
+            self.ir_btn.setToolTip(tr("Scan a separate infrared channel for dust detection"))
         if not passes:
-            self._drop_ir()
-            self.dust_btn.blockSignals(True)
-            self.dust_btn.setCurrentIndex(self.dust_btn.findData("off"))
-            self.dust_btn.blockSignals(False)
+            self._drop_infrared()
         if not passes and (self._device_ir or self._caps_clean):
             reason = tr("{value} blocks infrared", value=tr(FILM_TYPES[self._film_type()][0]))
             self.ir_btn.setToolTip(reason)
@@ -1262,6 +1271,13 @@ class ScanSidebar(QWidget):
 
     def _ice_on(self) -> bool:
         return self._caps_clean and self.dust_btn.currentData() == "ice"
+
+    def _drop_infrared(self) -> None:
+        """Turn off IR and ICE."""
+        self._drop_ir()
+        self.dust_btn.blockSignals(True)
+        self.dust_btn.setCurrentIndex(self.dust_btn.findData("off"))
+        self.dust_btn.blockSignals(False)
 
     def _drop_ir(self) -> None:
         self.ir_btn.blockSignals(True)

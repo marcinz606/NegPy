@@ -590,10 +590,10 @@ def test_ir_on_black_and_white_is_refused_before_the_unit_moves() -> None:
     assert module.opened == []
 
 
-def test_ice_on_kodachrome_is_refused_too() -> None:
-    backend, _ = make_backend()
-    with pytest.raises(RuntimeError, match="Kodachrome blocks infrared"):
-        _scan(backend, ScanParams(dpi=1000, depth=16, capture_ir=False, clean=True, film_type="kodachrome"))
+def test_ice_on_kodachrome_reaches_the_unit() -> None:
+    backend, module = make_backend()
+    _scan(backend, ScanParams(dpi=1000, depth=16, capture_ir=False, clean=True, film_type="kodachrome"))
+    assert module.opened[-1].scans[-1]["clean"] is True
 
 
 def test_black_and_white_still_scans_without_ir() -> None:
