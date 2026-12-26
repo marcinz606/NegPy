@@ -188,6 +188,9 @@ FRAME_MAX_PX = INTEGRATED_GPU_TEXTURE_CAP_DEFAULT**2
 # A direct frame keeps an image-size rgba32float texture chain for stage resume.
 # Above this pixel count, tiling bounds the complete working set.
 TILING_THRESHOLD_PX = 12_000_000
+# The longest side of a direct frame or paper, even where the GPU allows more.
+# A paper has no pixel budget of its own, and longer ones take gigabytes.
+DIRECT_MAX_EDGE = 8192
 HISTOGRAM_BINS = 256
 # Metrics buffer in u32 words: RGBL output and density histograms, joint RGB histogram, luma waveform, a*b* vectorscope,
 # waveform RGB sums, RGB parade, scan-side density parade, scan full-scale columns. 256 B-aligned offsets, mirrored as WGSL array lengths. Append-only.
@@ -628,13 +631,16 @@ class GPUEngine:
         # Bind groups keyed by id() never match a destroyed view again; drop, don't leak.
         self._bind_group_cache.clear()
 
+    def _max_direct_edge(self) -> int:
+        return min(self.gpu.limits.get("max-texture-dimension-2d", DIRECT_MAX_EDGE), DIRECT_MAX_EDGE)
+
     def requires_tiling(self, img: np.ndarray, settings: WorkspaceConfig, render_size_ref: Optional[float] = None) -> bool:
         """True when a direct texture chain exceeds a device or working-set limit.
 
-        An export paper larger than the texture limit tiles too: the tiled path assembles
-        it in host memory, so the export keeps the size the user asked for."""
+        An export paper over the edge limit tiles too: the tiled path assembles it in host
+        memory, so the export keeps the size the user asked for."""
         h, w = img.shape[:2]
-        max_tex = self.gpu.limits.get("max_texture_dimension_2d", 8192)
+        max_tex = self._max_direct_edge()
         if APP_CONFIG.max_texture_size is not None:
             max_tex = min(max_tex, APP_CONFIG.max_texture_size)
         rot = settings.geometry.rotation % 4
@@ -682,7 +688,7 @@ class GPUEngine:
         device = self.gpu.device
         self._sampler = device.create_sampler(min_filter="linear", mag_filter="linear")
 
-        hw_min = self.gpu.limits.get("min_uniform_buffer_offset_alignment", 256)
+        hw_min = self.gpu.limits.get("min-uniform-buffer-offset-alignment", 256)
         self._alignment = max(256, hw_min)
 
         for name, path in self._shaders.items():
@@ -3253,7 +3259,7 @@ class GPUEngine:
                 converge_h=settings.geometry.converge_h,
             )
 
-        preview_scale = APP_CONFIG.preview_render_size / max(h, w)
+        preview_scale = min(APP_CONFIG.preview_render_size, self._max_direct_edge()) / max(h, w)
         img_small = negpy_core.resize_linear(np.ascontiguousarray(img, dtype=np.float32), (int(w * preview_scale), int(h * preview_scale)))
 
         # This render meters the whole frame for the tiles; the CLAHE CDF it leaves behind
