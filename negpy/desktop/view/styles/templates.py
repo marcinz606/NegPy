@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from negpy.desktop.view.styles.fonts import ui_font_family
+from negpy.desktop.view.styles.fonts import complete_mac_font, ui_font_family
 from negpy.desktop.view.styles.theme import THEME
 
 _CHOICE_LABELS = {
@@ -123,6 +123,13 @@ def load_stylesheet() -> str:
     # the absolute icon path, with forward slashes for Qt.
     qss = qss.replace("__CHEVRON_DOWN_ICON__", get_resource_path("media/icons/chevron_down.svg").replace("\\", "/"))
     return qss.replace("__UI_FONT__", ui_font_family())
+
+
+def apply_theme(app: QApplication) -> None:
+    """The style sheet, font and palette of the whole app, in the order they need."""
+    app.setStyleSheet(load_stylesheet())
+    complete_mac_font(app)
+    app.setPalette(themed_palette(app.palette()))
 
 
 def default_button_height() -> int:
