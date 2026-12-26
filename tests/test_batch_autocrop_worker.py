@@ -186,7 +186,7 @@ def test_batch_autocrop_applies_flatfield_and_crop_free_geometry(qapp, monkeypat
         captured["detected_image"] = transformed.copy()
         captured["target_ratio"] = target_ratio
         captured["rebate_trim"] = rebate_trim
-        return SimpleNamespace(key=key)
+        return SimpleNamespace(key=key, canvas_shape=(8, 12))
 
     monkeypatch.setattr(lens_module, "apply_flatfield", _apply_flatfield)
     monkeypatch.setattr(render_workers, "GeometryProcessor", _GeometryProcessor)
@@ -258,7 +258,7 @@ def test_batch_autocrop_per_file_failure_does_not_abort_roll(qapp, monkeypatch) 
 
     def _detect(key, _transformed, *, target_ratio, rebate_trim=1.0):
         detected.append(key)
-        return SimpleNamespace(key=key)
+        return SimpleNamespace(key=key, canvas_shape=(8, 12))
 
     def _resolve(evidence):
         assert len(evidence) == 1
@@ -364,7 +364,7 @@ def test_batch_autocrop_propagates_resolved_payload_to_source_frames(qapp, monke
     monkeypatch.setattr(
         render_workers,
         "detect_crop_candidate",
-        lambda key, _image, *, target_ratio, rebate_trim=1.0: SimpleNamespace(key=key),
+        lambda key, _image, *, target_ratio, rebate_trim=1.0: SimpleNamespace(key=key, canvas_shape=(800, 1200)),
     )
 
     def _resolve(evidence):

@@ -44,8 +44,14 @@ from negpy.features.exposure.models import RenderIntent
 from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.lab.logic import apply_resize_sharpening
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections, prepare_lens_source
-from negpy.features.geometry.logic import autocrop_detection_key, meter_detection_key, resolve_autocrop_rect, resolve_meter_rect
-from negpy.features.geometry.models import crops_frame, squares_on_arm
+from negpy.features.geometry.logic import (
+    autocrop_detection_key,
+    fit_crop_to_photo,
+    meter_detection_key,
+    resolve_autocrop_rect,
+    resolve_meter_rect,
+)
+from negpy.features.geometry.models import GeometryConfig, crops_frame, squares_on_arm
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.retouch.logic import (
     apply_hair_inpaint,
@@ -87,6 +93,7 @@ from negpy.domain.interfaces import PipelineContext
 from negpy.services.rendering.base_read import NOT_READ, base_log_for, cached_base_log
 from negpy.services.rendering.engine import DarkroomEngine
 from negpy.services.rendering.gpu_engine import GPUEngine
+from negpy.services.rendering.source_identity import size_token, without_size
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.infrastructure.gpu.resources import GPUTexture
@@ -251,6 +258,7 @@ def _resolve_armed_autocrop(img: np.ndarray, settings: WorkspaceConfig) -> Tuple
     if rect is None and not tried:
         return settings, None
     if rect is not None:
+        rect = fit_crop_to_photo(rect, img.shape, geom)
         geom = dc_replace(geom, crop_rect=rect, crop_detect_key=key)
     return dc_replace(settings, geometry=geom), ArmedCrop(rect, key, skew, tried)
 
@@ -266,6 +274,11 @@ class MeterBox(NamedTuple):
     geometry_key: str  # autocrop_detection_key of that geometry, which the controller can check
 
 
+def _uses_meter_rect(settings: WorkspaceConfig) -> bool:
+    geom = settings.geometry
+    return not (crops_frame(geom) or geom.crop_from_auto or settings.process.analysis_rect is not None)
+
+
 def _resolve_meter_rect(
     img: np.ndarray, settings: WorkspaceConfig, memo: Optional[Dict[Tuple[str, str], Any]] = None, source_key: str = ""
 ) -> Tuple[WorkspaceConfig, Optional[MeterBox]]:
@@ -274,7 +287,7 @@ def _resolve_meter_rect(
     what to freeze, or None. `memo` holds detections by (source_key, key) for renders that arrive before
     the freeze, which would otherwise each detect again."""
     geom, proc = settings.geometry, settings.process
-    if crops_frame(geom) or geom.crop_from_auto or proc.analysis_rect is not None:
+    if not _uses_meter_rect(settings):
         return settings, None
     key = meter_detection_key(geom, img.shape)
     if proc.meter_key == key:
@@ -290,6 +303,10 @@ def _resolve_meter_rect(
     stale = invalidate_local_bounds(proc) if rect != proc.meter_rect else {}
     resolved = dc_replace(proc, meter_rect=rect, meter_key=key, **stale)
     return dc_replace(settings, process=resolved), MeterBox(rect, key, autocrop_detection_key(geom))
+
+
+def _unwarped(geometry: GeometryConfig) -> GeometryConfig:
+    return dc_replace(geometry, fine_rotation=0.0, converge_v=0.0, converge_h=0.0, distortion_k1=0.0)
 
 
 def _camera_token(cam_xyz: Optional[list], camera_wb: Optional[list]) -> str:
@@ -505,6 +522,8 @@ class ImageProcessor:
         # creative slider moves.
         self._precorrect_cache = _TwoSlotCache(resolution=1)
         self._meter_memo: Dict[Tuple[str, str], Any] = {}
+        # (source and geometry without its warps, meter rect) of the last frame that resolved one.
+        self._held_meter_rect: Optional[Tuple[Tuple[str, str], Any]] = None
 
         # Source-space dust detection cache. Geometry is out of the key because strokes are
         # source-normalized, and resolution is out so an export reuses the preview regions.
@@ -822,6 +841,30 @@ class ImageProcessor:
             score = negpy_core.resize_linear(score, (shape[1], shape[0]))
         return score, hair
 
+    @staticmethod
+    def _still_key(img: np.ndarray, geometry: GeometryConfig, source_key: str) -> Tuple[str, str]:
+        # A drag on a high resolution preview renders its smaller copy.
+        return without_size(source_key), meter_detection_key(_unwarped(geometry), img.shape)
+
+    def _meter_rect(
+        self, img: np.ndarray, settings: WorkspaceConfig, source_key: str, hold: bool
+    ) -> Tuple[WorkspaceConfig, Optional[MeterBox]]:
+        """_resolve_meter_rect. With `hold`, a frame that differs only by its warps keeps the last rect,
+        and reports nothing to freeze."""
+        if not _uses_meter_rect(settings):
+            self._held_meter_rect = None
+            return settings, None
+        proc = settings.process
+        still_key = self._still_key(img, settings.geometry, source_key)
+        held = self._held_meter_rect
+        if hold and held is not None and held[0] == still_key:
+            rect = held[1]
+            stale = invalidate_local_bounds(proc) if rect != proc.meter_rect else {}
+            return dc_replace(settings, process=dc_replace(proc, meter_rect=rect, **stale)), None
+        settings, resolved = _resolve_meter_rect(img, settings, self._meter_memo, source_key)
+        self._held_meter_rect = (still_key, settings.process.meter_rect)
+        return settings, resolved
+
     def run_pipeline(
         self,
         img: ImageBuffer,
@@ -834,6 +877,7 @@ class ImageProcessor:
         ir_buffer: Optional[np.ndarray] = None,
         detect_buffer: Optional[np.ndarray] = None,
         crop_preview_full: bool = False,
+        rotation_view: bool = False,
         wants_uv_grid: bool = True,
         skip_flatfield: bool = False,
         source_baked: bool = False,
@@ -842,6 +886,7 @@ class ImageProcessor:
         cache_stages: bool = True,
         gain_slices: tuple = (),
         source_orientation: int = 1,
+        hold_meter: bool = False,
         film_base: Optional[tuple] = None,
         wants_fade_grid: bool = False,
         interactive_scopes: Optional[frozenset[str]] = None,
@@ -852,6 +897,7 @@ class ImageProcessor:
         """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. A tiled frame is an
         ndarray unless ``tiled_to_texture``, for a caller that shows it from the GPU. ``source_baked``:
         *img* already holds every source repair. ``skip_flatfield``: *img* is already flat-fielded.
+        ``hold_meter``: mid-drag, a change of rotation, tilt, swing or distortion keeps the last readings.
         ``gain_slices`` and ``source_orientation``: the ``slice_half`` cuts and the EXIF orientation
         of *img*, for the flat-field gain."""
         # Flat-field is a source pre-correction, before geometry and crop. Folding its token
@@ -918,12 +964,14 @@ class ImageProcessor:
                     hair_masks = auto_hairs + manual_routed  # never mutate the cached list
             hair_token = hair_bake_token(orig_ret) if hair_masks else ""
 
-        source_hash = base_hash + hair_token + f"|res{w_cols}x{h_orig}" + _camera_token(cam_xyz, camera_wb)
+        source_hash = base_hash + hair_token + size_token(w_cols, h_orig) + _camera_token(cam_xyz, camera_wb)
 
         scale_factor = render_scale_factor(img.shape)
 
         settings, resolved_crop = _resolve_armed_autocrop(img, settings)
-        settings, resolved_meter = _resolve_meter_rect(img, settings, self._meter_memo, source_hash)
+        settings, resolved_meter = self._meter_rect(img, settings, source_hash, hold_meter)
+        if self.engine_gpu and not hold_meter:
+            self.engine_gpu.drop_held_meter(settings.geometry)
         timing.lap("auto crop/meter area")
 
         context = PipelineContext(
@@ -1006,9 +1054,11 @@ class ImageProcessor:
                             analysis_source_hash=source_hash,
                             cam_xyz=cam_xyz,
                             camera_wb=camera_wb,
+                            hold_meter=hold_meter,
                             film_base=film_base,
                             source_base_log=source_base,
                             full_frame=crop_preview_full,
+                            film_view=rotation_view,
                             interactive_scopes=interactive_scopes,
                             displayed_output=displayed_output,
                             scope_lut=scope_lut,

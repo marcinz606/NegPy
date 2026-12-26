@@ -5,7 +5,8 @@ import os
 import sys
 import time
 from dataclasses import replace
-from typing import Any, Dict, List, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import negpy_core
 import numpy as np
@@ -32,6 +33,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from negpy.desktop.auto_sliders import shown_values
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.session import RETOUCH_TOOLS, UNCROPPED_PREVIEW_TOOLS, AppState, ToolMode
+from negpy.desktop.view.canvas.film_view import FilmView
 from negpy.desktop.view.canvas.crop_guides import CropGuide, guide_shapes
 from negpy.desktop.view.canvas.printing_notes import notes_outline, notes_sheet, paint_card, paint_map
 from negpy.desktop.view.styles.color_vision import palette_for
@@ -69,7 +71,9 @@ from negpy.features.exposure.papers import profiles_for_mode
 from negpy.features.geometry.logic import (
     compute_geometry_crop_rect,
     flip_pixel_rect,
+    resize_crop_on_photo,
     rotation_drag_angle,
+    slide_crop_on_photo,
     smooth_polyline,
     straighten_delta_degrees,
     translate_normalized_rect,
@@ -94,10 +98,12 @@ _EDGE_HANDLE_LENGTH_PX = 14.0
 _EDGE_HANDLE_THICKNESS_PX = 4.0
 _AUTO_PAN_EDGE_ZONE_FRACTION = 0.02
 _AUTO_PAN_INTERVAL_MS = 16
+_LATE_PAINT_MS = 100
 _AUTO_PAN_MAX_SPEED_PX_S = 1200.0
 _AUTO_PAN_SPEED_MULTIPLIER = 4.0
 _AUTO_PAN_MAX_TICK_S = 0.05
 _CROP_MIN_SCREEN_PX = 24.0
+_NormRect = Tuple[float, float, float, float]
 # Drag distance required before an outside-the-rect press starts redrawing an
 # existing crop (stray-click guard).
 _CROP_REDRAW_SLOP_PX = 16.0
@@ -558,6 +564,8 @@ class CanvasOverlay(QWidget):
         self._qimage: Optional[QImage] = None
         self._current_size: Optional[Tuple[int, int]] = None
         self._content_rect: Optional[Tuple[int, int, int, int]] = None
+        # Set while the canvas shows the whole film, turned.
+        self.film: Optional[FilmView] = None
 
         # Crop tool interaction state: corner or single-edge resize, interior move,
         # edge-midpoint rotate, or fresh draw (outside the existing rect).
@@ -689,6 +697,9 @@ class CanvasOverlay(QWidget):
         self.fit_margin: float = 0.0
 
         self._view_rect: QRectF = QRectF()
+        # Where half-drawn points are pinned: the picture in the view, which is the crop in a film view.
+        self._pin_rect: QRectF = QRectF()
+        self._pinned_film: Optional[FilmView] = None
 
         self._display_cs: str = ""
         self._monitor_icc_bytes: Optional[bytes] = None
@@ -729,6 +740,12 @@ class CanvasOverlay(QWidget):
         self._auto_pan_timer.setInterval(_AUTO_PAN_INTERVAL_MS)
         self._auto_pan_timer.timeout.connect(self._auto_pan_tick)
 
+        # A paint that waits for a picture comes without it if the draw fails.
+        self._late_paint = QTimer(self)
+        self._late_paint.setSingleShot(True)
+        self._late_paint.setInterval(_LATE_PAINT_MS)
+        self._late_paint.timeout.connect(self.update)
+
         self.setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         # Widget-context shortcuts (Enter finish, Backspace take-back) need focus, which
@@ -757,6 +774,14 @@ class CanvasOverlay(QWidget):
 
         if sys.platform == "win32":
             self.setAttribute(Qt.WidgetAttribute.WA_StaticContents, False)
+
+    def _update_with_film(self) -> None:
+        """Paint again, but with the next picture while one is on its way: until then nothing on screen moves."""
+        gpu = getattr(self.parent(), "gpu_widget", None)
+        if gpu is None or not gpu.film_coming():
+            self.update()
+        elif not self._late_paint.isActive():
+            self._late_paint.start()
 
     def set_probe_reading(self, reading: Optional[Any]) -> None:
         self._probe_reading = reading
@@ -791,13 +816,20 @@ class CanvasOverlay(QWidget):
         self.update()
 
     def show_rotation_grid(self) -> None:
-        """Show the rule-of-thirds alignment grid while Fine Rot is adjusted; lingers 1s."""
+        """Show the rule-of-thirds alignment grid while Fine Rot is adjusted. After a drag it goes with the
+        release; after a key, a typed value or a wheel step it lingers 1s."""
         self._rotation_grid_visible = True
         self._rotation_grid_timer.start(1000)
-        self.update()
+        self._update_with_film()
 
     def _hide_rotation_grid(self) -> None:
         self._rotation_grid_visible = False
+        self.update()
+
+    def hide_rotation_guides(self) -> None:
+        self._rotation_grid_timer.stop()
+        self._crop_preview_timer.stop()
+        self._rotation_grid_visible = self._crop_preview_visible = False
         self.update()
 
     def show_crop_preview(self) -> None:
@@ -863,6 +895,7 @@ class CanvasOverlay(QWidget):
             self._keystone_draw_p2 = None
         if mode != ToolMode.ZONE_PLACE:
             self._pin_drag_index = None
+        self._pin_rect = self._gesture_rect()
         self.sync_retouch_hover()
 
     def clear_keystone_lines(self) -> None:
@@ -984,8 +1017,7 @@ class CanvasOverlay(QWidget):
             self._qimage = None
             self._current_size = gpu_size
 
-        if self._tool_mode == ToolMode.CROP_MANUAL and self._crop_drag_mode is None:
-            self._crop_rect_norm = self.state.config.geometry.crop_rect
+        self._sync_crop_rect()
         if self._tool_mode == ToolMode.ANALYSIS_DRAW and self._analysis_drag_mode is None:
             self._analysis_rect_norm = self.state.config.process.analysis_rect
 
@@ -1026,8 +1058,7 @@ class CanvasOverlay(QWidget):
         self._zone_cells = None
         self._frame_washes = {}
         self._compare_qimage_cache = None
-        if self._tool_mode == ToolMode.CROP_MANUAL and self._crop_drag_mode is None:
-            self._crop_rect_norm = self.state.config.geometry.crop_rect
+        self._sync_crop_rect()
         if self._tool_mode == ToolMode.ANALYSIS_DRAW and self._analysis_drag_mode is None:
             self._analysis_rect_norm = self.state.config.process.analysis_rect
 
@@ -1101,6 +1132,7 @@ class CanvasOverlay(QWidget):
             if self._display_buffer is not None:
                 self._display_buffer = np.fliplr(self._display_buffer) if horizontal else np.flipud(self._display_buffer)
         self._clear_display_caches_after_transform()
+        self._recalc_view_rect()
         self.update()
 
     def content_aligned(self) -> bool:
@@ -1114,7 +1146,7 @@ class CanvasOverlay(QWidget):
 
     def _host_buffer(self) -> Optional[np.ndarray]:
         """The displayed frame as NumPy, in working space. Reads the GPU texture back on
-        first ask and holds it until the next frame replaces it."""
+        first ask and holds it until the next frame replaces it. A film is here as rendered: see `shown_frame`."""
         if self._display_buffer is None and self._gpu_texture is not None and not self._edit_pending():
             try:
                 buf = self._gpu_texture.read_rgb()
@@ -1131,6 +1163,11 @@ class CanvasOverlay(QWidget):
         elif self._display_buffer is not None and not self._display_buffer.flags.c_contiguous:
             self._display_buffer = np.ascontiguousarray(self._display_buffer)
         return self._display_buffer
+
+    def shown_frame(self) -> Optional[np.ndarray]:
+        """The displayed frame as NumPy, a film as the canvas lays it out."""
+        buf = self._host_buffer()
+        return buf if buf is None or self.film is None else self.film.picture(buf)
 
     def _host_qimage(self) -> Optional[QImage]:
         """The displayed frame under its own display transform. `_qimage` already is one
@@ -1166,8 +1203,26 @@ class CanvasOverlay(QWidget):
         center_y = (h / 2) + (self.pan_y * h)
         return QRectF(center_x - (final_w / 2), center_y - (final_h / 2), final_w, final_h)
 
+    def _sync_crop_rect(self) -> None:
+        if self._tool_mode == ToolMode.CROP_MANUAL and self._crop_drag_mode in (None, "rotate"):
+            self._crop_rect_norm = self.film.rect if self.film is not None else self.state.config.geometry.crop_rect
+
+    def show_film(self, film: FilmView) -> None:
+        self.film = film
+        self._sync_crop_rect()
+        self._recalc_view_rect()
+        self._update_with_film()
+
+    def _picture_rect(self, img_w: int, img_h: int) -> QRectF:
+        if self.film is None:
+            return self._view_rect_for_size(img_w, img_h)
+        fit_w, fit_h, x, y, w, h = self.film.placement
+        fit = self._view_rect_for_size(fit_w, fit_h)
+        s = fit.width() / fit_w
+        return QRectF(fit.x() + x * s, fit.y() + y * s, w * s, h * s)
+
     def _recalc_view_rect(self) -> None:
-        old_rect = self._view_rect
+        old_rect, old_pin = self._view_rect, self._pin_rect
         size = None
         if self._qimage:
             size = self._qimage.size()
@@ -1175,22 +1230,30 @@ class CanvasOverlay(QWidget):
             size = QSize(self._current_size[0], self._current_size[1])
 
         if size is None or size.isNull():
-            self._view_rect = QRectF()
+            self._view_rect = self._pin_rect = QRectF()
             return
 
-        self._view_rect = self._view_rect_for_size(size.width(), size.height())
+        self._view_rect = self._picture_rect(size.width(), size.height())
+        self._pin_rect = self._gesture_rect()
         if not self._in_viewport(self._mouse_pos):
             self._mouse_pos = self._parked_mouse_pos()
         if self._view_rect != old_rect:
             self._heal_hover_key = None
             if self._tool_mode == ToolMode.SCRATCH_LINE:
                 self._clear_line_hover()
-        self._remap_inflight_points(old_rect)
+        self._remap_inflight_points(old_pin, self._pin_rect)
+        self._pinned_film = self.film
 
-    def _remap_inflight_points(self, old: QRectF) -> None:
-        """Repin in-progress screen points to the image when the view rect changes
+    def _gesture_rect(self) -> QRectF:
+        """What the points of a gesture stay on: the crop, or all that is shown in a tool for the uncropped frame."""
+        if self._tool_mode in UNCROPPED_PREVIEW_TOOLS:
+            return self._view_rect
+        box = self._film_box()
+        return self._content_view_rect() if box is None else box
+
+    def _remap_inflight_points(self, old: QRectF, new: QRectF) -> None:
+        """Repin in-progress screen points to the image when its rect on screen changes
         (zoom/pan/resize mid-draw), so the preview tracks the image, not the screen."""
-        new = self._view_rect
         if old.isEmpty() or new.isEmpty() or old == new:
             return
 
@@ -1211,10 +1274,12 @@ class CanvasOverlay(QWidget):
             self._heal_drag_pts = [remap(p) for p in self._heal_drag_pts]
         if self._exclude_drag_pts:
             self._exclude_drag_pts = [remap(p) for p in self._exclude_drag_pts]
-        if self._rotate_center is not None:
-            self._rotate_center = remap(self._rotate_center)
-        if self._rotate_press is not None:
-            self._rotate_press = remap(self._rotate_press)
+        # A new film view is a refit as the hand turns it. A pivot that followed would feed the angle back into itself.
+        if self.film is self._pinned_film:
+            if self._rotate_center is not None:
+                self._rotate_center = remap(self._rotate_center)
+            if self._rotate_press is not None:
+                self._rotate_press = remap(self._rotate_press)
         if self._local_edit_verts is not None:
             self._local_edit_verts = [remap(p) for p in self._local_edit_verts]
         if self._straighten_p1 is not None:
@@ -1232,6 +1297,10 @@ class CanvasOverlay(QWidget):
             self._crop_draw_p1 = remap(self._crop_draw_p1)
         if self._crop_draw_p2 is not None:
             self._crop_draw_p2 = remap(self._crop_draw_p2)
+        if self._analysis_draw_p1 is not None:
+            self._analysis_draw_p1 = remap(self._analysis_draw_p1)
+        if self._analysis_draw_p2 is not None:
+            self._analysis_draw_p2 = remap(self._analysis_draw_p2)
 
     def _begin_auto_pan(self, pos: QPointF) -> None:
         self._auto_pan_active = True
@@ -1320,7 +1389,9 @@ class CanvasOverlay(QWidget):
                 float(np.clip(pos.x(), self._view_rect.left(), self._view_rect.right())),
                 float(np.clip(pos.y(), self._view_rect.top(), self._view_rect.bottom())),
             )
-            rect = self._apply_aspect_and_min(self._crop_anchor_screen, cur_screen)
+            anchor = self._crop_anchor_screen
+            moved = (2 if cur_screen.x() >= anchor.x() else 0, 3 if cur_screen.y() >= anchor.y() else 1)
+            rect = self._resized_on_photo(self._apply_aspect_and_min(anchor, cur_screen), moved)
             self._crop_rect_norm = rect
             self.crop_rect_changed.emit(*rect, False)
             self.update()
@@ -1341,13 +1412,18 @@ class CanvasOverlay(QWidget):
             min_w = min(_CROP_MIN_SCREEN_PX / self._view_rect.width(), 1.0)
             min_h = min(_CROP_MIN_SCREEN_PX / self._view_rect.height(), 1.0)
             if self._crop_edge_which == "left":
+                moved = 0
                 new_rect = (float(np.clip(cursor_nx, 0.0, max(0.0, x2 - min_w))), y1, x2, y2)
             elif self._crop_edge_which == "right":
+                moved = 2
                 new_rect = (x1, y1, float(np.clip(cursor_nx, min(1.0, x1 + min_w), 1.0)), y2)
             elif self._crop_edge_which == "top":
+                moved = 1
                 new_rect = (x1, float(np.clip(cursor_ny, 0.0, max(0.0, y2 - min_h))), x2, y2)
             else:
+                moved = 3
                 new_rect = (x1, y1, x2, float(np.clip(cursor_ny, min(1.0, y1 + min_h), 1.0)))
+            new_rect = self._resized_on_photo(new_rect, (moved,))
             self._crop_rect_norm = new_rect
             self.crop_rect_changed.emit(*new_rect, False)
             self.update()
@@ -1360,6 +1436,8 @@ class CanvasOverlay(QWidget):
             dx = (curr_norm[0] - self._crop_press_norm[0]) * sensitivity
             dy = (curr_norm[1] - self._crop_press_norm[1]) * sensitivity
             new_rect = translate_normalized_rect(self._crop_orig_rect, dx, dy)
+            if self.state.preview_raw is not None:
+                new_rect = slide_crop_on_photo(new_rect, self.state.preview_raw.shape, self.state.config.geometry)
             if any(abs(a - b) > 5e-4 for a, b in zip(new_rect, self._crop_rect_norm or new_rect)):
                 self._crop_rect_norm = new_rect
                 self.crop_rect_changed.emit(*new_rect, False)
@@ -1406,6 +1484,8 @@ class CanvasOverlay(QWidget):
         return False
 
     def paintEvent(self, event) -> None:
+        if event.rect().contains(self.rect()):
+            self._late_paint.stop()
         painter = QPainter(self)
 
         parent_bg = getattr(self.parent(), "_bg_color", QColor(THEME.canvas_bg_black))
@@ -1432,7 +1512,23 @@ class CanvasOverlay(QWidget):
             if self._qimage:
                 painter.drawImage(self._view_rect, self._qimage)
 
-        self._draw_ui(painter)
+        with self._as_on_screen():
+            self._draw_ui(painter)
+
+    @contextmanager
+    def _as_on_screen(self) -> Iterator[None]:
+        """Paint for the film the canvas shows. The newest one is a draw ahead, and marks for it leave the picture."""
+        newest, rect = self.film, self._view_rect
+        gpu = getattr(self.parent(), "gpu_widget", None)
+        behind = gpu is not None and newest is not None and not rect.isEmpty() and not gpu.presents_to_screen()
+        shown = gpu.film_on_screen() if behind else None
+        if shown is not None and shown.paper == newest.paper and np.array_equal(shown.to_texture, newest.to_texture):
+            self.film = shown
+            self._view_rect = self._picture_rect(1, 1)
+        try:
+            yield
+        finally:
+            self.film, self._view_rect = newest, rect
 
     def _draw_ui(self, painter: QPainter) -> None:
         content_aligned = self.content_aligned()
@@ -1475,7 +1571,8 @@ class CanvasOverlay(QWidget):
             and not self.state.canvas_value("splash")
             and not self.state.canvas_value("flat_intent")
         ):
-            self._draw_dust_overlay(painter)
+            with self._on_film(painter, inside_print=True):
+                self._draw_dust_overlay(painter)
 
         if self._tool_mode == ToolMode.CROP_MANUAL:
             self._draw_crop_tool(painter)
@@ -1531,7 +1628,8 @@ class CanvasOverlay(QWidget):
                 painter.drawLine(QPointF(self._mouse_pos.x(), visible_rect.top()), QPointF(self._mouse_pos.x(), visible_rect.bottom()))
 
         if self.state.config.local.masks and (self.state.local_masks_shown or self._tool_mode in _SHAPE_FOR_TOOL):
-            self._draw_local_masks(painter)
+            with self._on_film(painter):
+                self._draw_local_masks(painter)
         else:
             # Hit-testing reads these, so a hidden mask keeps no handle to grab.
             self._local_mask_screen_polys = []
@@ -1598,10 +1696,19 @@ class CanvasOverlay(QWidget):
         if self.state.printing_notes and content_aligned and not self.state.test_strip and not self._compare_split_active():
             self._draw_printing_notes(painter)
 
-        if self._rotation_grid_visible:
-            self._draw_rotation_grid(painter, visible_rect)
+        window = None if self._tool_mode == ToolMode.CROP_MANUAL else self._film_box()
+        if window is not None and self.film is not None and self.film.paper is None:
+            around, inside = self._shown_area(), QPainterPath()
+            inside.addRect(window)
+            painter.setBrush(with_alpha(THEME.mark_shadow, 180))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawPath(around.subtracted(inside))
+            _draw_dashed_frame(painter, window)
 
-        if self._crop_preview_visible and self._crop_preview_rect:
+        if self._rotation_grid_visible:
+            self._draw_rotation_grid(painter, self._film_box() or visible_rect)
+
+        if self._crop_preview_visible and self._crop_preview_rect and window is None:
             self._draw_crop_preview(painter, self._content_view_rect())
 
         if gpu_split_clipped:
@@ -1626,7 +1733,12 @@ class CanvasOverlay(QWidget):
         # of the exclusion ladder above. It is suppressed wherever something else replaced the
         # frame with a *different* QImage than `_qimage` holds (the test strip's mosaic, the raw
         # IR layer), because magnifying `_qimage` there would show pixels that are not on screen.
-        if self.state.grain_focuser and not self.state.test_strip and self.state.dust_overlay_mode != "ir":
+        if (
+            self.state.grain_focuser
+            and (self.film is None or self.film.paper is None)
+            and not self.state.test_strip
+            and self.state.dust_overlay_mode != "ir"
+        ):
             self._draw_grain_loupe(painter)
 
         if self.state.cursor_probe and content_aligned and not self.state.test_strip and self._tool_mode in _PROBE_TOOLS:
@@ -1635,6 +1747,43 @@ class CanvasOverlay(QWidget):
         # Over everything: the marks above describe the edit, not the baseline.
         if self._compare_hold_active() and content_aligned and not self.state.test_strip:
             self._draw_compare_hold(painter)
+
+    def _film_box(self) -> Optional[QRectF]:
+        """Screen rect of the crop in the whole film. The crop tool has its own, ahead of the film's in a drag."""
+        if self.film is None:
+            return None
+        x1, y1, x2, y2 = (self._tool_mode == ToolMode.CROP_MANUAL and self._crop_rect_norm) or self.film.crop
+        return QRectF(self._norm_to_screen(x1, y1), self._norm_to_screen(x2, y2))
+
+    def _shown_area(self) -> QPainterPath:
+        """What the canvas shows of the picture: the frame, or the turned film."""
+        area = QPainterPath()
+        if self.film is None:
+            area.addRect(self._view_rect)
+        else:
+            area.addPolygon(QPolygonF([self._norm_to_screen(x, y) for x, y in self.film.shown()]))
+            area.closeSubpath()
+        return area
+
+    @contextmanager
+    def _on_film(self, painter: QPainter, inside_print: bool = False) -> Iterator[None]:
+        """Marks placed through the uv grid, which a film view has from before its turn. `inside_print` keeps a
+        layer of the whole film off the border and past the crop."""
+        if self.film is None or self._view_rect.isEmpty():
+            yield
+            return
+        v = self._view_rect
+        to_screen = np.array([[v.width(), 0.0, v.x()], [0.0, v.height(), v.y()], [0.0, 0.0, 1.0]])
+        m = to_screen @ np.linalg.inv(self.film.to_film) @ np.linalg.inv(to_screen)
+        painter.save()
+        if inside_print and self.film.paper is not None:
+            painter.setClipRect(self._film_box())
+        # QTransform multiplies row vectors.
+        painter.setTransform(QTransform(*(float(n) for n in m.T.ravel())), True)
+        try:
+            yield
+        finally:
+            painter.restore()
 
     def _draw_grid(self, painter: QPainter, rect: QRectF, divisions: int, alpha: int) -> None:
         """Even N×N reference grid (interior lines only) across `rect`, screen-aligned."""
@@ -2379,6 +2528,16 @@ class CanvasOverlay(QWidget):
                 p = QPointF(rect.x() + at[0] * rect.width(), rect.y() + at[1] * rect.height())
                 draw_point_mark(painter, p, label, QColor(THEME.mark_photo))
 
+    def _on_shown_picture(self, pos: QPointF) -> Optional[Tuple[float, float]]:
+        """`pos` in the 0..1 coordinates of the picture on the canvas, or None when it is off it."""
+        v = self._view_rect
+        if v.isEmpty():
+            return None
+        x, y = (pos.x() - v.x()) / v.width(), (pos.y() - v.y()) / v.height()
+        if self.film is not None:
+            x, y = self.film.on_film(x, y)
+        return (x, y) if 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 else None
+
     def _draw_grain_loupe(self, painter: QPainter) -> None:
         """The darkroom grain magnifier: a circular window at the cursor showing the frame's
         export pixels 1:1 on device pixels, with an acutance figure so sharpness is a number.
@@ -2388,7 +2547,8 @@ class CanvasOverlay(QWidget):
         canvas frame at `_LOUPE_PREVIEW_MAG` and the badge says so.
         """
         rect = self._content_view_rect()
-        if rect.isEmpty() or not self._in_viewport(self._mouse_pos) or not self._view_rect.contains(self._mouse_pos):
+        on_picture = self._on_shown_picture(self._mouse_pos)
+        if rect.isEmpty() or not self._in_viewport(self._mouse_pos) or on_picture is None:
             return
         mx, my = self._mouse_pos.x(), self._mouse_pos.y()
         export_side = 2.0 * _LOUPE_RADIUS_PX * self.devicePixelRatioF()
@@ -2396,6 +2556,7 @@ class CanvasOverlay(QWidget):
         # Export pixels stand in only for the print: a peek or the uncropped tool view is another frame.
         on_print = self.state.peek_frame is None and not self.state.canvas_value("crop_preview_full")
         shows_export = bool(self.state.canvas_value("export_view"))
+        on_canvas = QRectF(self._view_rect)
         if shows_export or view is None or not on_print:
             img, buf = self._host_qimage(), self._host_buffer()
             if img is None:
@@ -2407,8 +2568,17 @@ class CanvasOverlay(QWidget):
                 tail = tr("rendering export…") if on_print else tr("preview res")
             # Buffer px per screen px: the loupe works in buffer space, not content space.
             scale = img.width() / self._view_rect.width()
-            cx, cy = (mx - self._view_rect.x()) * scale, (my - self._view_rect.y()) * scale
-            src = loupe_src_rect(img.width(), img.height(), cx, cy, side)
+            src = loupe_src_rect(img.width(), img.height(), on_picture[0] * img.width(), on_picture[1] * img.height(), side)
+            if self.film is not None and buf is not None and self.film.vignette[0] != 0.0:
+                # The vignette moves on the film with each step of a drag, so only the pixels near the glass get it.
+                (w, h), pad = (img.width(), img.height()), int(side)
+                left, top = max(0, int(src.x()) - pad), max(0, int(src.y()) - pad)
+                near = buf[top : int(src.bottom()) + pad, left : int(src.right()) + pad]
+                buf = np.ascontiguousarray(self.film.vignetted_part(near, left, top, (w, h)))
+                img = ImageConverter.to_qimage(buf, self._display_cs, self._monitor_icc_bytes, self._proof)
+                sx, sy = on_canvas.width() / w, on_canvas.height() / h
+                on_canvas = QRectF(on_canvas.x() + left * sx, on_canvas.y() + top * sy, img.width() * sx, img.height() * sy)
+                src.translate(-left, -top)
         else:
             buf = view["buffer"]
             h, w = buf.shape[:2]
@@ -2429,7 +2599,14 @@ class CanvasOverlay(QWidget):
         # Nearest neighbour on purpose: running out of data must look like it. Smoothing would
         # invent grain that is not in the scan.
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
-        painter.drawImage(dest, img, src)
+        if self.film is None:
+            painter.drawImage(dest, img, src)
+        else:
+            painter.translate(self._mouse_pos)
+            painter.scale(dest.width() * scale / side, dest.width() * scale / side)
+            painter.translate(-self._mouse_pos)
+            with self._on_film(painter):
+                painter.drawImage(on_canvas, img)
         painter.restore()
 
         pen = QPen(with_alpha(THEME.mark_photo, 200), 1.5)
@@ -3359,9 +3536,27 @@ class CanvasOverlay(QWidget):
         y1, y2 = sorted((c1[1], c2[1]))
         return (x1, y1, x2, y2)
 
+    def _resized_on_photo(self, rect: _NormRect, sides: Tuple[int, ...]) -> _NormRect:
+        """`rect` stopped at the photo's edge, after a drag that moves its `sides` (0 to 3, as in `rect`)."""
+        raw, x1, y1, x2, y2 = self.state.preview_raw, *rect
+        if raw is None:
+            return rect
+        locked = len(sides) > 1 and self._oriented_target_ratio(x2 - x1, y2 - y1) is not None
+        return resize_crop_on_photo(rect, sides, locked, raw.shape, self.state.config.geometry, self._crop_orig_rect)
+
+    def _drawn_crop(self) -> QRectF:
+        """The new crop box under the drag, on screen."""
+        start = self._crop_draw_p1
+        box = QRectF(start, self._crop_draw_p2 or start).normalized().intersected(self._view_rect)
+        if self.state.config.geometry.fine_rotation == 0.0 or box.isEmpty():
+            return box
+        asked = (*self._screen_to_norm(box.topLeft()), *self._screen_to_norm(box.bottomRight()))
+        x1, y1, x2, y2 = self._resized_on_photo(asked, (0, 1, 2, 3))
+        return QRectF(self._norm_to_screen(x1, y1), self._norm_to_screen(x2, y2))
+
     def _draw_crop_tool(self, painter: QPainter) -> None:
         if self._crop_drag_mode == "draw" and self._crop_draw_p1 is not None and self._crop_draw_armed:
-            rect = QRectF(self._crop_draw_p1, self._crop_draw_p2 or self._crop_draw_p1).normalized().intersected(self._view_rect)
+            rect = self._drawn_crop()
             pen = QPen(QColor(THEME.mark_photo), 1, Qt.PenStyle.DashLine)
             pen.setCosmetic(True)
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -3375,9 +3570,8 @@ class CanvasOverlay(QWidget):
             return
         poly = QPolygonF([corners["tl"], corners["tr"], corners["br"], corners["bl"]])
 
-        # Dim everything outside the crop rect: full view rect minus the crop polygon.
-        outer = QPainterPath()
-        outer.addRect(self._view_rect)
+        # Dim everything outside the crop rect: the shown picture minus the crop polygon.
+        outer = self._shown_area()
         inner = QPainterPath()
         inner.addPolygon(poly)
         painter.setBrush(with_alpha(THEME.mark_shadow, 180))
@@ -3647,12 +3841,16 @@ class CanvasOverlay(QWidget):
         it, and the recipe in a band below. None when there is nothing to annotate.
 
         Converted for sRGB, not the monitor: the sheet is saved as an untagged JPEG."""
-        buf = self._host_buffer()
+        if self.film is not None and self._tool_mode != ToolMode.CROP_MANUAL:
+            return None  # a drag, or its print on the way: the masks have no place on it yet
+        buf = self.shown_frame()
         if buf is None:
             return None
         img = ImageConverter.to_qimage(buf, self._display_cs, None, self._proof)
         with self.state.metrics_lock:
             uv_grid = self.state.last_metrics.get("uv_grid")
+        if self.film is not None and uv_grid is not None:
+            uv_grid = self.film.turned(uv_grid)
         if uv_grid is None and self.state.config.local.masks:
             return None
         return notes_sheet(
@@ -3738,14 +3936,11 @@ class CanvasOverlay(QWidget):
         return [QPointF(cx, cy), QPointF(p2.x(), cy), QPointF(cx, p2.y())]
 
     def _map_to_image_coords(self, screen_pos: QPointF) -> Optional[Tuple[float, float]]:
-        rect = self._content_view_rect()
-        if rect.isEmpty() or not rect.contains(screen_pos):
+        coords = self._map_to_image_coords_unbounded(screen_pos)
+        # Tools clamp a stroke to the picture's edge, which can come out a rounding error past 1.
+        if coords is None or not all(-1e-6 <= c <= 1.0 + 1e-6 for c in coords):
             return None
-
-        nb_x = (screen_pos.x() - rect.x()) / rect.width()
-        nb_y = (screen_pos.y() - rect.y()) / rect.height()
-
-        return float(np.clip(nb_x, 0, 1)), float(np.clip(nb_y, 0, 1))
+        return min(max(coords[0], 0.0), 1.0), min(max(coords[1], 0.0), 1.0)
 
     def image_coords_at(self, screen_pos: QPointF) -> Optional[Tuple[float, float]]:
         """Viewport-normalized coordinates of a widget position, or None off the frame."""
@@ -3760,7 +3955,8 @@ class CanvasOverlay(QWidget):
         rect = self._content_view_rect()
         if rect.isEmpty():
             return None
-        return (screen_pos.x() - rect.x()) / rect.width(), (screen_pos.y() - rect.y()) / rect.height()
+        x, y = (screen_pos.x() - rect.x()) / rect.width(), (screen_pos.y() - rect.y()) / rect.height()
+        return (x, y) if self.film is None else self.film.on_film(x, y)
 
     def _record_event_pos(self, pos: QPointF) -> bool:
         next_pos = pos if self._in_viewport(pos) else self._parked_mouse_pos()
@@ -3928,9 +4124,10 @@ class CanvasOverlay(QWidget):
         # frame edge, and outside the content rect entirely once a print border insets it.
         # _update_crop_hover_cursor hit-tests them by distance and offers the resize, so a press
         # within the same grab radius must take it.
-        if self._tool_mode == ToolMode.CROP_MANUAL and self._view_rect.adjusted(
-            -_CROP_HANDLE_PX, -_CROP_HANDLE_PX, _CROP_HANDLE_PX, _CROP_HANDLE_PX
-        ).contains(event.position()):
+        grab = self._view_rect.adjusted(-_CROP_HANDLE_PX, -_CROP_HANDLE_PX, _CROP_HANDLE_PX, _CROP_HANDLE_PX)
+        if self._tool_mode == ToolMode.CROP_MANUAL and (
+            grab.contains(event.position()) or self._hit_test_rotation_handle(event.position())
+        ):
             self._start_crop_drag(event.position())
             if self._crop_drag_mode in ("corner", "edge", "move", "draw"):
                 self._begin_auto_pan(event.position())
@@ -4017,6 +4214,7 @@ class CanvasOverlay(QWidget):
             anchor_name = {"tl": "br", "tr": "bl", "br": "tl", "bl": "tr"}[corner]
             self._crop_drag_mode = "corner"
             self._crop_anchor_screen = corners[anchor_name]
+            self._crop_orig_rect = self._crop_rect_norm
             self.setCursor(Qt.CursorShape.SizeFDiagCursor if corner in ("tl", "br") else Qt.CursorShape.SizeBDiagCursor)
             return
 
@@ -4173,7 +4371,8 @@ class CanvasOverlay(QWidget):
             if self._rotate_current is None or abs(angle - self._rotate_current) > 5e-3:
                 self._rotate_current = angle
                 self.crop_rotation_changed.emit(angle, False)
-                self.update()
+                self._sync_crop_rect()
+                self._update_with_film()
             event.accept()
             return
 
@@ -4196,9 +4395,18 @@ class CanvasOverlay(QWidget):
                 return masks[idx], pts
         return None
 
+    def _before_turn(self, pos: QPointF) -> QPointF:
+        """`pos` where the marks of _on_film have it: on the film before the canvas turns it."""
+        if self.film is None or self._view_rect.isEmpty():
+            return pos
+        v = self._view_rect
+        x, y = self.film.on_film((pos.x() - v.x()) / v.width(), (pos.y() - v.y()) / v.height())
+        return QPointF(v.x() + x * v.width(), v.y() + y * v.height())
+
     def _try_select_mask_at(self, pos: QPointF) -> bool:
         """Select the mask at `pos`, inside its outline. A card edge has no inside, so
         it hits near its axis. Returns True if a mask is hit."""
+        pos = self._before_turn(pos)
         masks = self.state.config.local.masks
         for i, poly_pts in enumerate(self._local_mask_screen_polys):
             if i >= len(masks):
@@ -4237,21 +4445,22 @@ class CanvasOverlay(QWidget):
         selected = self._selected_mask()
         if selected is None or selected[0].shape != MaskShape.POLYGON:
             return False
-        vi = self._hit_local_vertex(pos, selected[1])
+        vi = self._hit_local_vertex(self._before_turn(pos), selected[1])
         if vi is None:
             return False
         self.local_vertex_deleted.emit(getattr(self.state, "local_selected_mask", -1), vi)
         return True
 
     def _try_start_vertex_edit(self, pos: QPointF) -> bool:
-        """Grab a selected-mask vertex, or insert one at an edge midpoint; True if started."""
+        """Grab a selected-mask vertex, or insert one at an edge midpoint; True if there is one."""
         selected = self._selected_mask()
         if selected is None:
             return False
         mask, pts = selected
-        vi = self._hit_local_vertex(pos, pts)
+        at = self._before_turn(pos)
+        vi = self._hit_local_vertex(at, pts)
         if vi is None and mask.shape == MaskShape.POLYGON:
-            ei = self._hit_local_edge_midpoint(pos, pts)
+            ei = self._hit_local_edge_midpoint(at, pts)
             if ei is not None:
                 pts = list(pts)
                 a, b = pts[ei], pts[(ei + 1) % len(pts)]
@@ -4259,6 +4468,8 @@ class CanvasOverlay(QWidget):
                 vi = ei + 1
         if vi is None:
             return False
+        if self.film is not None:
+            return True  # its handles move when the print lands, so this press grabs nothing
         self._local_edit_verts = list(pts)
         self._local_drag_vertex = vi
         # The oval centre moves its axes with it. All other handles move alone.
@@ -4555,7 +4766,7 @@ class CanvasOverlay(QWidget):
         """Bring the tool cursor and the hovered repair up to date, and repaint."""
         self._sync_tool_cursor()
         self._sync_heal_hover()
-        self.update()
+        self._update_with_film()
 
     def set_menu_pos(self, pos: Optional[QPointF]) -> None:
         self._menu_pos = pos
@@ -4809,8 +5020,7 @@ class CanvasOverlay(QWidget):
                 self.update()
                 event.accept()
                 return
-            r = QRectF(self._crop_draw_p1, self._crop_draw_p2 or self._crop_draw_p1).normalized()
-            r = r.intersected(self._view_rect)
+            r = self._drawn_crop()
             if r.width() > 5 and r.height() > 5:
                 c1 = self._screen_to_norm(r.topLeft())
                 c2 = self._screen_to_norm(r.bottomRight())

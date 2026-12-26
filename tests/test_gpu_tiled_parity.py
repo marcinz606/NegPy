@@ -182,7 +182,7 @@ class TestGpuTiledParity(unittest.TestCase):
         long_edge = float(max(self.img.shape[:2]))
         for settings in (base, replace(base, finish=replace(base.finish, border_size=0.5))):
             res, metrics = self.engine._process_tiled(self.img, settings, scale_factor=1.0, render_size_ref=long_edge)
-            expected = self.engine._calculate_layout_dims(settings, self.img.shape[1], self.img.shape[0], long_edge)
+            expected = self.engine.layout_dims(settings, self.img.shape[1], self.img.shape[0], long_edge)
             paper_w, paper_h, content_w, content_h, off_x, off_y, _ = expected
             self.assertEqual(res.shape[:2], (paper_h, paper_w))
             self.assertEqual(metrics["content_rect"], (off_x, off_y, content_w, content_h))

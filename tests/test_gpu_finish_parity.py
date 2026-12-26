@@ -101,7 +101,7 @@ class TestGpuFinishParity(unittest.TestCase):
         img = _test_image()
         gpu = self._render(processor, settings, img, prefer_gpu=True, size_ref=512.0)
 
-        pw, ph, cw, ch, ox, oy, dpi = processor.engine_gpu._calculate_layout_dims(settings, img.shape[1], img.shape[0], 512.0)
+        pw, ph, cw, ch, ox, oy, dpi = processor.engine_gpu.layout_dims(settings, img.shape[1], img.shape[0], 512.0)
         self.assertEqual(gpu.shape[:2], (ph, pw))
         # Bottom border (weight 2) is thicker than top
         self.assertGreater(ph - oy - ch, oy)

@@ -2696,7 +2696,7 @@ class TestAppController(unittest.TestCase):
         ]
         state.current_file_path = "/tmp/a.dng"
         state.current_file_hash = "hA"
-        state.last_metrics = {"source_hash": "hA"}
+        state.last_metrics = {"source_hash": "hA", "crop_preview_full": True, "rotation_view": True}
 
         cached = np.zeros((2, 2, 3), dtype=np.float32)
         self.controller._render_memo.store("hB", self.controller._render_memo_key(), {"base_positive": cached, "content_rect": None})
@@ -2705,6 +2705,7 @@ class TestAppController(unittest.TestCase):
 
         self.assertIs(state.last_metrics["base_positive"], cached)
         self.assertEqual(state.last_metrics["source_hash"], "hB")
+        self.assertFalse(state.last_metrics["crop_preview_full"] or state.last_metrics["rotation_view"])
 
     def test_pending_render_is_dispatched_after_a_dropped_frame(self):
         """A render queued behind the stale one must still be started."""
@@ -8859,10 +8860,12 @@ class TestSplashPreviewRaceGuard(unittest.TestCase):
         panel = self._panel(requested_path="b.dng", hash_for_path="h2")
         panel.state.last_metrics["splash"] = False
         panel.state.last_metrics["source_hash"] = "h1"  # a different file's render
+        panel.state.last_metrics["rotation_view"] = True
 
         AppController._on_splash_preview(panel, "b.dng", "RAW", (100, 100))
 
         self.assertEqual(panel.state.last_metrics["base_positive"], "RAW")
+        self.assertFalse(panel.state.last_metrics["rotation_view"])
 
     def test_splash_ignored_for_a_stale_navigation_request(self):
         panel = self._panel(requested_path="b.dng")

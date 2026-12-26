@@ -145,7 +145,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let midpoint = 1.0 - params.vignette_size;
     let t = clamp((d - midpoint) / max(1e-6, 1.0 - midpoint), 0.0, 1.0);
 
-    // Smooth cosine falloff
+    // Smooth cosine falloff. The canvas draws the same one on a film view (vignette_gain in gpu_widget.py).
     let factor = 0.5 * (1.0 - cos(t * 3.14159265));
 
     if (params.vignette_stops != 0.0) {

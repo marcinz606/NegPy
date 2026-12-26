@@ -26,6 +26,7 @@ def ctrl(tmp_path):
     c.state = session.state
     c._active_batch = None
     c.request_render = MagicMock()
+    c.end_rotation_drag = MagicMock()
     c.tool_sync_requested = MagicMock()
     c.loading_started = MagicMock()
     c._peek_sections = None
