@@ -113,8 +113,22 @@
       # while upstream's pyproject.toml declares
       # name = "wgpu", so pythonMetadataCheckPhase can't find dist-info under
       # "wgpu-py" and fails the build. Skip that check.
+      #
+      # nixpkgs' rendercanvas 2.7.2 (a wgpu dependency) pins flit_core <4, but
+      # nixpkgs now ships flit_core 4.x, so its build fails. Relax the bound.
+      # TODO: remove the rendercanvas override once NixOS/nixpkgs#607278 lands.
       wgpu = hacks.nixpkgsPrebuilt {
-        from = (python3Packages.wgpu-py or python3Packages.wgpu).overrideAttrs {dontCheckPythonMetadata = true;};
+        from =
+          ((python3Packages.wgpu-py or python3Packages.wgpu).override {
+            rendercanvas = python3Packages.rendercanvas.overrideAttrs (old: {
+              postPatch =
+                (old.postPatch or "")
+                + ''
+                  substituteInPlace pyproject.toml \
+                    --replace-quiet 'flit_core >=3.2,<4' 'flit_core >=3.2'
+                '';
+            });
+          }).overrideAttrs {dontCheckPythonMetadata = true;};
         prev = prev.wgpu;
       };
     };
