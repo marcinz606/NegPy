@@ -132,6 +132,12 @@ def film_passes_infrared(film_type: str) -> bool:
     return FILM_TYPES.get(film_type, ("", True))[1]
 
 
+def film_is_single_record(film_type: str) -> bool:
+    """Whether one gray plane holds the whole picture. "" is a device that takes no film type,
+    where only the user knows."""
+    return film_type in ("", FilmType.MONO.value)
+
+
 def locks_white_balance(film_type: str) -> bool:
     """The default White Balance lock, as Nikon Scan sets it: a negative is metered per channel,
     for the most range in each, and a slide keeps the unit's balance."""

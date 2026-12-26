@@ -48,12 +48,13 @@ from negpy.infrastructure.scanners.params import (
     MIN_N_PASSES,
     MultiExposureMode,
     film_format_label,
+    film_is_single_record,
     film_passes_infrared,
     locks_white_balance,
 )
 from negpy.infrastructure.scanners import nkscan_log
 from negpy.infrastructure.scanners.registry import DEFAULT_BACKEND_ID, backend_choices
-from negpy.infrastructure.scanners.settings import OUTPUT_FORMATS, ScannerSettings
+from negpy.infrastructure.scanners.settings import MONO_TIFF, OUTPUT_FORMATS, ScannerSettings
 
 
 class ScanCaptureMode(StrEnum):
@@ -1097,6 +1098,7 @@ class ScanSidebar(QWidget):
         # Last: it gates IR and ICE on the film, so it needs both the ICE capability and the
         # film list this device offers, which are read further up.
         self._apply_film_type_to_ir()
+        self._apply_film_type_to_format()
         self._show_wb_lock()
 
         self._caps_film_formats = tuple(caps.film_formats)
@@ -1186,6 +1188,7 @@ class ScanSidebar(QWidget):
 
     def _on_film_type_changed(self) -> None:
         self._apply_film_type_to_ir()
+        self._apply_film_type_to_format()
         self._show_wb_lock()
         self._update_settings_from_ui()
 
@@ -1231,6 +1234,17 @@ class ScanSidebar(QWidget):
             reason = tr("{value} blocks infrared", value=tr(FILM_TYPES[self._film_type()][0]))
             self.ir_btn.setToolTip(reason)
             self.dust_btn.setToolTip(reason)
+
+    def _apply_film_type_to_format(self) -> None:
+        """One gray plane drops the color of any film with more than one record."""
+        allowed = film_is_single_record(self._told_film_type())
+        mono = self.fmt_btn.findData(MONO_TIFF)
+        self.fmt_btn.set_item_enabled(mono, allowed)
+        self.fmt_btn.set_item_tooltip(mono, "" if allowed else tr("Black and white film only"))
+        if not allowed and self.fmt_btn.currentIndex() == mono:
+            self.fmt_btn.blockSignals(True)
+            self.fmt_btn.setCurrentIndex(self.fmt_btn.findData("TIFF"))
+            self.fmt_btn.blockSignals(False)
 
     def _ir_on(self) -> bool:
         if self._caps_clean:

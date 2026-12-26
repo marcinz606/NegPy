@@ -1471,6 +1471,35 @@ def test_the_format_combo_offers_the_mono_tiff() -> None:
     assert offered == ["TIFF", "TIFF (mono)"]
 
 
+@pytest.mark.parametrize("film", ["negative", "positive", "kodachrome"])
+def test_color_film_cannot_be_written_as_a_mono_tiff(film: str) -> None:
+    sidebar, controller = _sidebar(NKSCAN_DEVICE, settings={"backend": "nkscan", "film_type": "mono", "output_format": "TIFF (mono)"})
+    mono = sidebar.fmt_btn.findData("TIFF (mono)")
+    assert sidebar.fmt_btn.is_item_enabled(mono) and sidebar.fmt_btn.currentIndex() == mono
+
+    sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData(film))
+
+    assert not sidebar.fmt_btn.is_item_enabled(mono)
+    assert sidebar.settings.output_format == "TIFF"
+    sidebar.output.folder_edit.setText(_OUT)
+    sidebar._on_scan()
+    _kind, req = controller.started[0]
+    assert req.output_format == "TIFF"
+
+    sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("mono"))
+    assert sidebar.fmt_btn.is_item_enabled(mono)
+
+
+def test_a_saved_mono_tiff_does_not_open_on_color_film() -> None:
+    sidebar, _ = _sidebar(NKSCAN_DEVICE, settings={"backend": "nkscan", "film_type": "negative", "output_format": "TIFF (mono)"})
+    assert sidebar.fmt_btn.currentData() == "TIFF"
+
+
+def test_a_device_that_takes_no_film_type_keeps_the_mono_tiff() -> None:
+    sidebar, _ = _sidebar(SE_DEVICE, settings={"backend": "plustek", "output_format": "TIFF (mono)"})
+    assert sidebar.fmt_btn.currentData() == "TIFF (mono)"
+
+
 def test_the_chosen_format_reaches_the_batch_request() -> None:
     sidebar, controller = _sidebar(LS50_DEVICE)
     sidebar.output.folder_edit.setText(_OUT)
