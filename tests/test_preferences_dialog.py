@@ -1,12 +1,15 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
 from PyQt6.QtWidgets import QDialog
 
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.preferences_dialog import NUMBER_ROWS, PreferencesDialog, default_for, row_ceiling, row_recommendation
+from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.override import Machine
 from tests.conftest import FakeController, FakeRepo
+
+_MODULE = "negpy.desktop.view.widgets.preferences_dialog"
 
 
 def _dlg(pinned=None, **settings) -> PreferencesDialog:
@@ -22,12 +25,13 @@ class TestPreferencesDialog(unittest.TestCase):
     def test_each_control_sits_in_the_card_of_its_subject(self):
         dlg = _dlg()
         cards = {card.toggle_button.accessibleName(): card for card in dlg.findChildren(CollapsibleSection)}
-        self.assertEqual(list(cards), ["Interface", "Canvas & Film Strip", "Frames & Edits", "Performance"])
+        self.assertEqual(list(cards), ["Interface", "Canvas & Film Strip", "Frames & Edits", "Performance", "ML Models"])
         for title, controls in {
             "Interface": (dlg.language_combo, dlg.vision_combo, dlg.shortcut_hints_box),
             "Canvas & Film Strip": (dlg.canvas_combo, dlg.strip_scrollbar_box, dlg.sticky_zoom_box),
-            "Frames & Edits": (dlg.sticky_settings_box, dlg.auto_thumbnails_box, dlg.semantic_box),
+            "Frames & Edits": (dlg.sticky_settings_box, dlg.auto_thumbnails_box),
             "Performance": (dlg.gpu_box, dlg.vram_warning_box, *dlg._spins.values()),
+            "ML Models": (dlg.semantic_box, dlg.auto_orient_box, dlg.orient_model_combo),
         }.items():
             for control in controls:
                 self.assertTrue(cards[title].isAncestorOf(control), title)
@@ -174,6 +178,90 @@ class TestPreferencesDialog(unittest.TestCase):
                 dlg.semantic_box.setChecked(True)
         self.assertFalse(dlg.semantic_box.isChecked())
         dlg.session.set_semantic_search_enabled.assert_not_called()
+
+    def test_each_model_feature_has_its_download_note_right_below_until_the_model_is_here(self):
+        for clip_ready, orient_ready in ((False, False), (True, False), (False, True), (True, True)):
+            with (
+                self.subTest(clip=clip_ready, orient=orient_ready),
+                patch(f"{_MODULE}.semantic_model.clip_model_ready", return_value=clip_ready),
+                patch(f"{_MODULE}.orient_model_available", return_value=orient_ready),
+            ):
+                dlg = _dlg()
+                grid = dlg.semantic_box.parentWidget().layout()
+                self.assertIs(dlg.auto_orient_box.parentWidget().layout(), grid)
+                for box, ready, size in ((dlg.semantic_box, clip_ready, "150 MB"), (dlg.auto_orient_box, orient_ready, "43 MB")):
+                    row, column, _, _ = grid.getItemPosition(grid.indexOf(box))
+                    below = grid.itemAtPosition(row + 1, column).widget()
+                    self.assertEqual(below.isHidden(), ready)
+                    self.assertIn(size, below.text())
+
+    def test_auto_orient_asks_for_its_model_and_stays_off_without_it(self):
+        for ready, answer, on in (
+            (True, None, True),
+            (False, QDialog.DialogCode.Accepted, True),
+            (False, QDialog.DialogCode.Rejected, False),
+        ):
+            controller = FakeController(FakeRepo())
+            controller.session.state.auto_orient_new = False
+            with (
+                self.subTest(ready=ready, answer=answer),
+                patch(f"{_MODULE}.orient_model_available", return_value=ready),
+                patch(f"{_MODULE}.OrientDownloadDialog") as dialog_cls,
+            ):
+                dialog_cls.return_value.exec.return_value = answer
+                dlg = PreferencesDialog(controller, None)
+                dlg.auto_orient_box.setChecked(True)
+                self.assertEqual(dialog_cls.called, not ready)
+                self.assertEqual(dlg.auto_orient_box.isChecked(), on)
+                self.assertEqual(controller.session.set_auto_orient_new.call_args_list[-1:], [call(True)] if on else [call(False)])
+
+    def test_the_auto_orient_model_combo_opens_on_the_model_in_use(self):
+        for name in ("full", "lite"):
+            with self.subTest(name), patch.object(APP_CONFIG, "orient_model", name):
+                self.assertEqual(_dlg().orient_model_combo.currentData(), name)
+
+    def test_choosing_an_auto_orient_model_fetches_a_missing_one_and_keeps_the_old_one_without_it(self):
+        accepted, rejected = QDialog.DialogCode.Accepted, QDialog.DialogCode.Rejected
+        for here, answer, used in (
+            ({"full", "lite"}, None, "lite"),
+            ({"full"}, accepted, "lite"),
+            (set(), accepted, "lite"),
+            ({"lite"}, None, "lite"),
+            ({"full"}, rejected, "full"),
+            (set(), rejected, "full"),
+        ):
+            here = set(here)
+
+            def fetch(*_args, model, **_kw):
+                here.update({model} if answer == accepted else ())
+                return MagicMock(exec=lambda: answer)
+
+            with (
+                self.subTest(here=set(here), answer=answer),
+                patch.object(APP_CONFIG, "orient_model", "full"),
+                patch(f"{_MODULE}.orient_model_available", side_effect=lambda model=None: (model or APP_CONFIG.orient_model) in here),
+                patch(f"{_MODULE}.OrientDownloadDialog", side_effect=fetch) as dialog_cls,
+            ):
+                dlg = _dlg()
+                dlg.orient_model_combo.setCurrentIndex(dlg.orient_model_combo.findData("lite"))
+                self.assertEqual([c.kwargs["model"] for c in dialog_cls.call_args_list], [] if answer is None else ["lite"])
+                self.assertEqual((APP_CONFIG.orient_model, dlg.orient_model_combo.currentData()), (used, used))
+                self.assertEqual(dlg.repo.data.get("orient_model"), "lite" if used == "lite" else None)
+                self.assertEqual(dlg._orient_hint.isHidden(), used in here)
+
+    def test_the_auto_orient_download_note_goes_once_its_box_fetched_the_model(self):
+        here = []
+        with (
+            patch(f"{_MODULE}.orient_model_available", side_effect=lambda model=None: bool(here)),
+            patch(f"{_MODULE}.OrientDownloadDialog") as dialog_cls,
+        ):
+            dialog_cls.return_value.exec.side_effect = lambda: here.append(1) or QDialog.DialogCode.Accepted
+            controller = FakeController(FakeRepo())
+            controller.session.state.auto_orient_new = False
+            dlg = PreferencesDialog(controller, None)
+            self.assertFalse(dlg._orient_hint.isHidden())
+            dlg.auto_orient_box.setChecked(True)
+        self.assertTrue(dlg._orient_hint.isHidden())
 
     def test_the_restart_hint_waits_for_a_startup_change(self):
         dlg = _dlg()

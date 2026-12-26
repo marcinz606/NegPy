@@ -18,7 +18,7 @@ En mapperull inneholder bare filene i sin egen mappe. En fil du legger til fra e
 
 Bruk filmstripen for å lagre bildene i filmstripen som en rull. **Lagre i mapperull** gjør bilder som alle kommer fra én mappe, til rullen for den mappen. De andre filene i mappen vises som fjernet. **Lagre som virtuell rull…** beholder nøyaktig disse bildene, fra hvilke som helst mapper. Lagre i mapperull gjør også en virtuell rull fra én mappe til rullen for den mappen. Den nye rullen starter med den åpne rullens innstillinger, kortlåser og redigeringene som bare ble gjort i den rullen. Et bilde har én redigering i hver rull som inneholder det. Høyreklikk → **Rediger uavhengig i denne rullen** gir det en egen redigering i én rull.
 
-<!-- panel:frames src:8ed50a30 -->
+<!-- panel:frames src:d42daa73 -->
 ### Filmstripe
 
 **Filmstripen** under verktøylinjen viser de åpne bildene på én rad. Dra den øvre kanten av verktøylinjen opp for å gjøre bildene større.
@@ -28,7 +28,7 @@ Raden **Rull** på verktøylinjen inneholder:
 *   Navnet på rullen og antallet bilder, beholdte og forkastede.
 *   **Filterfeltet**: skriv en del av et filnavn, eller uttrykk som `film:portra iso:>=400` (se nedenfor). Søkeknappen, eller **Enter**, søker i hele biblioteket.
 *   **Sorter**: etter navn, dato, scene, eller etter rull og bildenummer.
-*   **Arkfilter**: alle bilder, bare beholdte, skjul forkastede, eller bare umerkede. Knappen er uthevet mens et filter skjuler bilder.
+*   **Arkfilter**: alle bilder, bare beholdte, skjul forkastede, bare umerkede, eller bildene Autoroter var usikker på. Knappen er uthevet mens et filter skjuler bilder.
 *   **Rullinnstillinger** (merkelappen): detaljer om utstyr og film for dette bildet, utvalget eller rullen.
 *   **Bruk**: kopierer valgte innstillinger fra dette bildet til utvalget eller rullen.
 *   **⋮**: **Legg til filer…**, **Legg til mappe…**, **Lagre i mapperull**, **Lagre som virtuell rull…**, **Oppdater miniatyrbilder**, **Aktiv mappe** (laster inn nye filer som en skanner lagrer i mappen til det nyeste bildet), **Last ut…**, **Last ut alle…** (tømmer filmstripen; rullen blir værende i biblioteket), **Tilbakestill bilder til standard…**, **Gjenopprett fjernede bilder…** og **Veiledning for filmstripen…**.
@@ -49,7 +49,7 @@ Et vanlig ord samsvarer med filnavnet. `field:value`-uttrykk samsvarer med bilde
 | `scene:beach` | bilder i en scene |
 | `keeper:` · `rejected:` · `edited:` | merkede eller redigerte bilder |
 
-Uttrykk kan kombineres: `film:portra iso:>=400 -rejected:`. Metadatauttrykk samsvarer bare med bilder der du har fylt ut metadataene. **Søk etter betydning** (slå det på i Innstillinger → Bilder og redigeringer) finner bilder etter en beskrivelse, for eksempel "en hund på en strand".
+Uttrykk kan kombineres: `film:portra iso:>=400 -rejected:`. Metadatauttrykk samsvarer bare med bilder der du har fylt ut metadataene. **Søk etter betydning** (slå det på i Innstillinger → ML-modeller) finner bilder etter en beskrivelse, for eksempel "en hund på en strand".
 
 <!-- panel:analysis src:56068bbc -->
 ## 3. Analyseavlesning
@@ -109,7 +109,7 @@ Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt e
 
 Når denne fanen åpnes, går kortene Filtrering, Tone og Papirrespons tilbake til **Global**, så disse kontrollene endrer hele bildet.
 
-<!-- panel:autocrop src:33ceed8a -->
+<!-- panel:autocrop src:ddc1a630 -->
 ### 4.1 Beskjæring
 
 Velg den delen av bildet du vil beholde, selv eller med autobeskjæring.
@@ -121,21 +121,27 @@ Velg den delen av bildet du vil beholde, selv eller med autobeskjæring.
 *   **Modus** (folden Innstillinger for autobeskjæring): **Bare bildet** beskjærer til bildet. **Filmkant** beholder hele filmen med kanten og hullene.
 *   **Beskjæringsforskyvning** og **Justering av filmkant** (folden under Modus): flytter beskjæringen innenfor (positiv) eller utenfor (negativ) den funne kanten, og angir hvor langt den skjærer inn i filmkanten (Bare bildet). 0 % stopper ved filmkanten og 100 % ved bildekanten; over 100 % skjærer inn i bildet for å fjerne en hvit kant.
 *   **Rett opp først**: retter bildet etter filmkantene før autobeskjæring beskjærer det.
+*   **Snu etter beskjæring**: snur bildet rett vei etter at autobeskjæring har beskåret det. Et bilde du selv har rotert, blir stående som det er.
 *   **Beskjær alle bilder** (Bare bildet): beskjærer alle bilder sammen. Tydelige bilder hjelper utydelige, og beskjæringer du har tegnet, blir stående.
 
 Autobeskjæring krever at skannerlyset eller holderen er den lyseste delen av skanningen. Den lar et bilde være i fred når bildet er like lyst som lyset, eller når neste bilde fyller en stor del av én side. Beskjær et slikt bilde selv, eller bruk **Filmkant** og juster innover.
 
-<!-- panel:geometry src:4e776c3d -->
+<!-- panel:geometry src:b71b38ab -->
 ### 4.2 Rett opp
 
 Drei bildet og sett det i vater.
 
 *   **Roter** og **Speilvend**: drei bildet en kvart omdreining, eller speilvend det. Verktøylinjen har de samme knappene.
+*   **Autoroter**: snur bildet, eller alle valgte bilder, rett vei i kvarte omdreininger. Et bilde uten en tydelig vei opp blir stående som det er; **Autoroter usikker** i arkfilteret viser bare de bildene. **Autoroter rullen** (kortet Oppsett i fanen Rull) snur alle bildene.
 *   **Vater**: tegn en linje langs horisonten eller en loddrett kant, så roteres bildet til det er i vater.
 *   **Rett mot film** (også på linjen i fanen Geometri): retter bildet inn etter kantene på filmen. Den ser bort fra innholdet i bildet, så et bilde tatt på skrå blir stående på skrå.
 *   **Finrotasjon**: dreier bildet litt. Positiv er med klokken. En beskjæring du har tegnet, krymper for å holde seg innenfor skanningen, også med Tilt og Sving. Den vokser igjen når du dreier tilbake, helt til du lukker NegPy.
 *   **Tilt** og **Sving** (fold): rett opp en bygning fotografert nedenfra (Tilt) eller en vegg fotografert fra siden (Sving). **Tegn linjer** angir begge ut fra linjer langs de fire filmkantene.
 *   **Beskjær tomme hjørner**: beskjærer bort de tomme hjørnene som rotasjon, Tilt og Sving etterlater.
+
+NegPy snur også hvert nye bilde rett vei én gang, første gang du laster det. NegPy husker resultatet og bruker det hver gang du åpner eller eksporterer bildet. Dette regnes ikke som en redigering, så bildet følger fortsatt standardene dine. Et bilde du har redigert eller snudd, blir som det er. For å slippe dette slår du av **Autoroter nye bilder** i Innstillinger → ML-modeller.
+
+Autoroter trenger en liten modell (43 MB). NegPy tilbyr nedlastingen første gang modellen trengs. Innstillinger → ML-modeller har også modellen **Lite**: en mindre nedlasting (10 MB) og raskere på de fleste datamaskiner, men usikker på noen flere bilder.
 
 Beskjær før en stor Tilt eller Sving, ellers kan filmkanten komme til syne og gjøre kopien mørkere. Objektivforvrengning rettes i **Optikk** ([§10.7](#107-optics)).
 
@@ -326,7 +332,7 @@ En **arbeidskopi** er en versjon av dette bildet som du beholder under et navn, 
 
 Hver endring du har gjort, den nyeste øverst (de siste 100). **Nå** markerer den gjeldende tilstanden; etter en angring vises senere trinn som **Angret** til neste redigering. Klikk et trinn for å gå tilbake til det. **⋮** eller høyreklikk → **Eksporter denne versjonen…** eksporterer en tidligere tilstand. **Sammenlign med dette trinnet** åpner **Før / etter** med det trinnet til venstre, på den gjeldende beskjæringen din. Trykk `\` for å lukke den.
 
-<!-- panel:film src:7a8251e0 -->
+<!-- panel:film src:5697c73c -->
 ### 10.1 Oppsett
 
 Hva filmen er, og hvordan du skannet den. Disse valgene bestemmer hvilke kort og kontroller som vises.
@@ -340,6 +346,7 @@ Hva filmen er, og hvordan du skannet den. Disse valgene bestemmer hvilke kort og
 *   **Hvitt lys / Smalbåndslys** (ikke for et S/H-negativ): lyset bak negativet, for eksempel en lysboks (hvitt) eller en Scanlight (smalbånd). Et valg er også lyset for nye filer.
 *   **Hvitbalanse** (kamera): **Kamera-WB** bruker kameraets hvitbalanse. **Lineær RAW** dekoder nøytralt, for smalbåndslys. Kamera og Lys stiller den inn.
 *   **Bruk på hele rullen**: gir hvert bilde på rullen valgene til dette bildet.
+*   **Autoroter rullen**: snur alle bildene rett vei (§4.2).
 
 Hvert bilde beholder sine egne valg, så en rull kan blande bilder fra kamera og filmskanner. Et valg endrer de valgte bildene og beholder et kopipapir du har valgt selv.
 

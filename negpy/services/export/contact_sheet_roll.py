@@ -224,12 +224,12 @@ def _crop_fractions(config: WorkspaceConfig) -> tuple[float, float]:
     return max(1e-3, x2 - x1), max(1e-3, y2 - y1)
 
 
-def upright_aspect(frame: SheetFrame, tile_shape: Optional[tuple[int, int]] = None) -> Optional[float]:
-    """Width over height of the whole picture after the user's rotation, uncropped."""
+def upright_aspect(frame: SheetFrame, tile_shape: Optional[tuple[int, int]] = None, tile_rotation: Optional[int] = None) -> Optional[float]:
+    """Width over height of the whole picture as rotated in its edit, or by *tile_rotation*, uncropped."""
     size = frame.facts.scan_size
     if size and size[0] > 0 and size[1] > 0:
         w, h = size
-        if frame.config.geometry.rotation % 2:
+        if (frame.config.geometry.rotation if tile_rotation is None else tile_rotation) % 2:
             w, h = h, w
         return w / h
     if tile_shape and tile_shape[0] > 0 and tile_shape[1] > 0:
@@ -258,9 +258,13 @@ def cropped_aspect(frame: SheetFrame) -> Optional[float]:
     return max(aspect, 1 / aspect)
 
 
-def turns_for(frame: SheetFrame, geometry: FilmGeometry, tile_shape: Optional[tuple[int, int]] = None) -> int:
+def turns_for(
+    frame: SheetFrame, geometry: FilmGeometry, tile_shape: Optional[tuple[int, int]] = None, tile_rotation: Optional[int] = None
+) -> int:
+    """*tile_rotation*: what the tile was drawn with, when known. Orient After Crop can turn it while it renders."""
     geo = frame.config.geometry
-    return frame_turns(upright_aspect(frame, tile_shape), geometry, geo.rotation, geo.flip_horizontal, geo.flip_vertical)
+    rotation = geo.rotation if tile_rotation is None else tile_rotation
+    return frame_turns(upright_aspect(frame, tile_shape, tile_rotation), geometry, rotation, geo.flip_horizontal, geo.flip_vertical)
 
 
 def _effective_format(frame: SheetFrame) -> str:

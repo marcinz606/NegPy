@@ -72,6 +72,23 @@ def test_the_strip_gives_way_to_a_message_when_a_filter_hides_everything(qapp):
     assert "No frames match the Keepers filter" in browser.empty_label.text()
 
 
+def test_the_auto_orient_filter_is_named_and_lasts_one_session(qapp):
+    """Its frames are few and soon turned, so the next start must not open on an empty strip."""
+    files = _files(4)
+    files[1]["upright"], files[2]["upright"] = 0, None
+    browser = _browser(qapp, repo=_Repo(sheet_filter="unrejected"), files=files)
+
+    browser.act_sheet_unsure.trigger()
+    assert browser.session.asset_model.visible_actual_indices() == {2}
+    assert browser.act_sheet_unsure.isChecked() and browser.sheet_btn.property("filtering") is True
+    assert browser.session.repo.get_global_setting("sheet_filter") == "unrejected"
+
+    files[2]["upright"] = 1
+    browser.session.asset_model.refresh()
+    browser.sync_ui()
+    assert "No frames match the Auto Orient Not Sure filter" in browser.empty_label.text()
+
+
 def test_clearing_from_the_empty_state_brings_every_frame_back(qapp):
     browser = _browser(qapp, repo=_Repo(sheet_filter="keepers"))
     browser._clear_frame_filters()

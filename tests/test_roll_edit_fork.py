@@ -21,6 +21,7 @@ def _controller(roll_entries: dict):
     from negpy.desktop.controller import AppController
 
     ctrl = AppController.__new__(AppController)
+    ctrl._orient_unseen = set()
     ctrl.session = MagicMock()
     settings_store = {rolls.ROLLS_KEY: roll_entries}
     ctrl.session.repo.get_global_setting.side_effect = lambda key, default=None: settings_store.get(key, default)

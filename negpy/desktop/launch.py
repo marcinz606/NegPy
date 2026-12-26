@@ -98,6 +98,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--quit-after-export", action="store_true")
     parser.add_argument("--auto-crop", action="store_true")
     parser.add_argument("--film-mode", choices=(*FILM_MODES, FILM_MODE_AUTO))
+    parser.add_argument("--auto-orient", action="store_true")
     parser.add_argument("--render", action="store_true")
     parser.add_argument("paths", nargs="*")
     return parser

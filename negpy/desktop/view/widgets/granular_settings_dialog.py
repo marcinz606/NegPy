@@ -523,6 +523,8 @@ def open_sync_bounds_dialog(parent, session) -> None:
         session.sync_selected_settings([], dlg.bounds_flags(), dlg.scope())
 
 
+# A photo's own way up, as Auto Orient found it: no setting to hand to other photos.
+_ROTATION_ROW_IDS = frozenset({"geometry.rotation"})
 # One frame's placement on its film: the full picker starts these off, so a copy to the roll
 # never crops or turns every frame alike by default.
 _PLACEMENT_ROW_IDS = frozenset({"geometry.crop_rect"} | {r.id for title, rows in CATALOG if title == "Straighten" for r in rows})
@@ -562,6 +564,8 @@ def open_apply_dialog(parent, session, rows=None, title: str = "") -> tuple[list
         dlg.limit_to_rows([r.id for r in rows])
         # One card lists every row: a value set back to its default must reach the roll too.
         dlg.show_unchanged_settings()
+        if session.rotation_is_found(session.state.selected_file_idx, source_cfg):
+            dlg.uncheck_rows(_ROTATION_ROW_IDS)
     else:
         dlg.uncheck_rows(_PLACEMENT_ROW_IDS)
     if title:
@@ -739,6 +743,8 @@ def open_paste_dialog(parent, controller) -> None:
         dlg.limit_to_rows([r.id for r in card_rows])
         if state.clipboard_whole_card:
             dlg.set_checked_rows([r.id for r in card_rows])
+    if state.clipboard_rotation_found:
+        dlg.uncheck_rows(_ROTATION_ROW_IDS)
     if dlg.exec() == QDialog.DialogCode.Accepted:
         session.apply_pasted_fields(dlg.selected(), include_bounds=dlg.paste_bounds())
 

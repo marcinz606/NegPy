@@ -1,3 +1,4 @@
+import itertools
 import os
 import sys
 import tempfile
@@ -28,10 +29,13 @@ from negpy.domain.models import (
     ExportResolutionMode,
     WorkspaceConfig,
 )
+from negpy.features.geometry.models import GeometryConfig
 from negpy.features.process.models import DemosaicMode
 from negpy.infrastructure.scanners.params import ScanParams
+from negpy.kernel.image.logic import apply_geometry_orientation
 from negpy.services.assets import rolls
-from negpy.services.assets.thumbnails import asset_thumbnail_key
+from negpy.services.assets.thumbnail_fingerprint import QUICK, placed, placed_orientation, read_mark, write_mark
+from negpy.services.assets.thumbnails import asset_thumbnail_key, turn_placeholder
 from negpy.services.rendering.preview_manager import PreviewManager
 
 if not QApplication.instance():
@@ -2474,7 +2478,7 @@ class TestAppController(unittest.TestCase):
         state = self.mock_session_manager.state
         state.uploaded_files = [{"name": "cut.dng", "path": "/tmp/cut.dng", "hash": "h1"}]
         key = asset_thumbnail_key(state.uploaded_files[0])
-        broken = MagicMock(spec=Image.Image)
+        broken = MagicMock(spec=Image.Image, info={})
         broken.convert.side_effect = OSError("broken data stream when reading image file")
         self.controller._apply_thumbnails({key: broken})
 
@@ -5958,6 +5962,7 @@ class TestDiscoveryProgressPopup(unittest.TestCase):
     def test_thumbnail_queue_does_not_delay_a_new_folder_discovery(self):
         state = self.mock_session_manager.state
         state.uploaded_files = [{"name": "old.dng", "path": "/old.dng", "hash": "old"}]
+        self.mock_session_manager.stored_mode_and_orientation.return_value = ("", (0, False, False))
         self.controller.generate_missing_thumbnails()
         self.assertIsNone(self.controller._active_batch)
 
@@ -7754,81 +7759,115 @@ class TestRotateThumbnails(unittest.TestCase):
 
         self.assertNotIn("hash1-v3", self.mock_session_manager.state.stale_thumbnails)
 
-    def test_rotate_before_decode_finishes_corrects_the_stale_delivery(self):
-        """A frame with no cached thumbnail yet is still being decoded by
-        generate_missing_thumbnails; that decode's own (orientation-blind) result,
-        landing after the rotate, must come out corrected rather than stale."""
+    def _unopened_frame(self, **geometry) -> str:
+        """The key of the one frame of the roll, with an edit that turns it by *geometry*."""
         asset = {"name": "f1.dng", "path": "/roll/f1.dng", "hash": "h1"}
-        key = asset_thumbnail_key(asset)
         self.mock_session_manager.state.uploaded_files = [asset]
+        self.mock_session_manager.config_for_asset.return_value = replace(WorkspaceConfig(), geometry=GeometryConfig(**geometry))
         self.controller.asset_store.get_thumbnail.return_value = None  # still mid-decode
+        return asset_thumbnail_key(asset)
+
+    @staticmethod
+    def _decoded(mark=placed((0, False, False))):
+        """What the thumbnail worker sends: the picture as the file stands, green in its top right corner."""
+        img = Image.new("RGB", (4, 2), (0, 0, 0))
+        img.putpixel((3, 0), (0, 255, 0))
+        if mark is not None:
+            write_mark(img, mark)
+        return img
+
+    def test_a_thumbnail_decoded_during_a_turn_comes_out_turned(self):
+        """A frame with no cached thumbnail yet is still being decoded by generate_missing_thumbnails.
+        That decode knows nothing of the turn, so the strip turns it, on disk too."""
+        key = self._unopened_frame(rotation=1)
 
         self.controller.rotate_thumbnails([key], 1)
+        self.assertNotIn(key, self.mock_session_manager.state.thumbnails)
+        self.controller._apply_thumbnails({key: self._decoded()})
 
-        self.controller.asset_store.save_thumbnail.assert_not_called()
+        self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 0, 0), (0, 255, 0))
+        self._assert_saved(key, (1, False, False))
+
+    def _assert_saved(self, key: str, orientation) -> None:
+        """The last copy on disk stands in *orientation* and says so."""
+        self.controller.asset_store.save_thumbnail.assert_called_once()
+        call = self.controller.asset_store.save_thumbnail.call_args
+        self.assertEqual((call.args[0], call.kwargs["fingerprint"]), (key, placed(orientation)))
+        upright = np.asarray(self._decoded())
+        np.testing.assert_array_equal(np.asarray(call.args[1]), apply_geometry_orientation(upright, *orientation))
+
+    def test_a_thumbnail_sent_again_is_turned_once(self):
+        key = self._unopened_frame(rotation=1)
+        self.controller.rotate_thumbnails([key], 1)
+
+        for _ in range(2):  # the second one after clear_thumbnail_cache, say
+            self.controller._apply_thumbnails({key: self._decoded()})
+            self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 0, 0), (0, 255, 0))
+
+    def test_a_turn_outlives_a_roll_closed_before_the_thumbnail_was_made(self):
+        key = self._unopened_frame(rotation=1)
+        files = self.mock_session_manager.state.uploaded_files
+        self.controller.rotate_thumbnails([key], 1)
+
+        self.mock_session_manager.state.uploaded_files = []
+        self.controller._apply_thumbnails({key: self._decoded()})
         self.assertNotIn(key, self.mock_session_manager.state.thumbnails)
 
-        # The in-flight decode's own result lands afterward, in the old orientation.
-        stale = Image.new("RGB", (4, 2), (0, 0, 0))
-        stale.putpixel((3, 0), (0, 255, 0))
-        self.controller._apply_thumbnails({key: stale})
-
-        saved_key, saved_img = self.controller.asset_store.save_thumbnail.call_args.args
-        self.assertEqual(saved_key, key)
-        self.assertEqual(saved_img.size, (2, 4))
-        self.assertEqual(saved_img.getpixel((0, 0)), (0, 255, 0))
+        self.mock_session_manager.state.uploaded_files = files
+        self.controller._apply_thumbnails({key: self._decoded()})
         self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 0, 0), (0, 255, 0))
 
-    def test_rotate_correction_is_not_replayed_a_second_time(self):
-        asset = {"name": "f1.dng", "path": "/roll/f1.dng", "hash": "h1"}
-        key = asset_thumbnail_key(asset)
-        self.mock_session_manager.state.uploaded_files = [asset]
-        self.controller.asset_store.get_thumbnail.return_value = None
+    def test_a_thumbnail_turns_and_mirrors_as_the_print_does(self):
+        """Whichever way it was stored."""
+        ways = list(itertools.product(range(4), (False, True), (False, True)))
+        for stands, (rotation, flip_h, flip_v) in itertools.product(ways, ways):
+            with self.subTest(stands=stands, rotation=rotation, flip_h=flip_h, flip_v=flip_v):
+                key = self._unopened_frame(rotation=rotation, flip_horizontal=flip_h, flip_vertical=flip_v)
+                stored = turn_placeholder(self._decoded(), stands)
+                self.assertEqual(placed_orientation(read_mark(stored)), stands)
+                self.controller._apply_thumbnails({key: stored})
 
-        self.controller.rotate_thumbnails([key], 1)
-        self.controller._apply_thumbnails({key: Image.new("RGB", (4, 2), (0, 0, 0))})
-        self.controller.asset_store.save_thumbnail.reset_mock()
+                shown = np.rot90(np.asarray(self._decoded()), rotation)
+                shown = np.fliplr(shown) if flip_h else shown
+                shown = np.flipud(shown) if flip_v else shown
+                y, x = np.argwhere(shown[..., 1] == 255)[0]
+                icon = self.mock_session_manager.state.thumbnails[key]
+                self.assertEqual(icon.availableSizes()[0].height(), shown.shape[0])
+                self.assertEqual(self._icon_pixel(icon, int(x), int(y)), (0, 255, 0))
 
-        # A later, unrelated re-delivery for the same key (e.g. clear_thumbnail_cache)
-        # must not be turned again — the correction was a one-time catch-up.
-        self.controller._apply_thumbnails({key: Image.new("RGB", (2, 4), (0, 0, 0))})
+    def test_a_placeholder_on_disk_turns_with_its_frame(self):
+        """The strip shows the same picture, unless the frame's print is there already: that one turns by itself."""
+        for rendered, corner in ((False, (0, 255, 0)), (True, (255, 0, 0))):
+            with self.subTest(rendered=rendered):
+                key = self._unopened_frame(rotation=1)
+                self.controller.asset_store.reset_mock()
+                self.controller.asset_store.get_thumbnail.return_value = self._decoded()
+                self.mock_session_manager.state.thumbnails[key] = self._corner_icon(corner=(255, 0, 0))
+                self.mock_session_manager.state.rendered_thumbnails = {key} if rendered else set()
 
-        self.controller.asset_store.save_thumbnail.assert_not_called()
-
-    def test_rotate_correction_reaches_the_stored_thumbnail_of_a_frame_that_left_the_roll(self):
-        """The decode wrote it unturned, and the next opening of the roll reads it back as it is."""
-        asset = {"name": "f1.dng", "path": "/roll/f1.dng", "hash": "h1"}
-        key = asset_thumbnail_key(asset)
-        self.mock_session_manager.state.uploaded_files = [asset]
-        self.controller.asset_store.get_thumbnail.return_value = None
-
-        self.controller.rotate_thumbnails([key], 1)
-        self.mock_session_manager.state.uploaded_files = []  # removed before the decode lands
-
-        self.controller._apply_thumbnails({key: Image.new("RGB", (4, 2), (0, 0, 0))})
-
-        saved_key, saved_img = self.controller.asset_store.save_thumbnail.call_args.args
-        self.assertEqual((saved_key, saved_img.size), (key, (2, 4)))
-        self.assertNotIn(key, self.mock_session_manager.state.thumbnails)
-        self.assertNotIn(key, self.controller._thumbnail_pending_correction)
-
-    def test_rotate_correction_waits_for_the_decode_while_other_rolls_are_open(self):
-        """The thumbnail can still come in, or be written unturned and served when the roll opens again."""
-        assets = [{"name": f"f{i}.dng", "path": f"/roll/f{i}.dng", "hash": f"h{i}"} for i in range(3)]
-        self.controller.thumbnail_requested.disconnect()
-        self.controller.asset_store.get_thumbnail.return_value = None
-        self.controller.asset_store.get_thumbnail_fingerprint.return_value = None
-        key = asset_thumbnail_key(assets[0])
-
-        for i, asset in enumerate(assets):
-            self.mock_session_manager.state.uploaded_files = [asset]
-            self.controller.generate_missing_thumbnails()
-            if i == 0:
                 self.controller.rotate_thumbnails([key], 1)
-        self.assertEqual(self.controller._thumbnail_pending_correction, {key: [Image.Transpose.ROTATE_90]})
-        self.controller._apply_thumbnails({key: Image.new("RGB", (4, 2), (0, 0, 0))})
-        self.assertEqual(self.controller._thumbnail_pending_correction, {})
-        self.assertEqual(self.controller.asset_store.save_thumbnail.call_args.args[1].size, (2, 4))
+
+                self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 0, 0), corner)
+                self._assert_saved(key, (1, False, False))
+
+    def test_a_rendered_thumbnail_is_shown_as_it_is_stored(self):
+        """A rendered one, and one from before the mark, already stand as their frame does."""
+        for mark in ("a-render", QUICK, None):
+            with self.subTest(mark=mark):
+                key = self._unopened_frame(rotation=1)
+                self.controller._apply_thumbnails({key: self._decoded(mark)})
+                self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 3, 0), (0, 255, 0))
+
+    def test_a_thumbnail_read_from_disk_before_its_turn_is_read_again(self):
+        key = self._unopened_frame(rotation=1)
+        before = self._decoded("a-render")
+        self.controller.asset_store.get_thumbnail.return_value = before
+
+        self.controller.rotate_thumbnails([key], 1)
+        self.controller.asset_store.get_thumbnail.return_value = self.controller.asset_store.save_thumbnail.call_args.args[1]
+        self.controller._apply_thumbnails({key: before})
+
+        self.assertEqual(self._icon_pixel(self.mock_session_manager.state.thumbnails[key], 0, 0), (0, 255, 0))
 
 
 class TestLibraryIndexing(unittest.TestCase):

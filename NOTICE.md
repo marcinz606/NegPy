@@ -124,3 +124,27 @@ NegPy ships that data unmodified inside the tzfpy package:
 
 The tzdata package (Apache License 2.0) provides the IANA time zone database, which is in
 the public domain, for platforms without a system copy.
+
+Auto Orient runs in the photo-upright package (Apache License 2.0,
+https://github.com/woodychow/photo-upright). NegPy downloads its models on first use.
+The full model, from
+https://github.com/woodychow/photo-upright/releases/tag/model-full-v0.1.0-alpha,
+fine-tunes DINOv2-small (Copyright (c) Meta Platforms, Inc., Apache License 2.0,
+https://github.com/facebookresearch/dinov2). The lite model, from
+https://github.com/woodychow/photo-upright/releases/tag/model-v0.1.0-alpha,
+fine-tunes timm's EfficientViT-B1 architecture and ImageNet-1K weights
+(Copyright (c) MIT Han Lab / Ross Wightman / Hugging Face, Apache License 2.0,
+https://github.com/mit-han-lab/efficientvit and
+https://github.com/huggingface/pytorch-image-models). DINOv2 and
+deep-image-orientation-detection (Copyright (c) Duarte Barbosa, MIT License,
+https://github.com/DuarteBarbosa/deep-image-orientation-detection) were its
+teachers in training, and the latter also helped pick the photos for the full
+model. The models were trained on photos
+from Open Images (CC BY 2.0,
+https://storage.googleapis.com/openimages/web/index.html), some of them picked
+with TextOCR (https://textvqa.org/textocr/), Wikimedia Commons (CC BY, CC0 or
+public domain, https://commons.wikimedia.org), CORD v2 receipts (CC BY 4.0,
+https://huggingface.co/datasets/naver-clova-ix/cord-v2) and Poly Haven textures
+(CC0, https://polyhaven.com/textures). The release that holds a model lists
+the author and licence of each photo. No training images or teacher weights are
+distributed with NegPy.

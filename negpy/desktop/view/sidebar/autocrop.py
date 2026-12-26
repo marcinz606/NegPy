@@ -92,19 +92,23 @@ class AutocropSidebar(BaseSidebar):
 
         square_tip = tr("Square First: straighten the frame to its film edges before Auto Crop crops it.")
         self.square_btn = self._small_toggle("fa5s.ruler-combined", tr("Square First"), conf.autocrop_square, square_tip)
+        orient_tip = tr("Orient After Crop: turn the picture upright after Auto Crop crops it.")
+        self.orient_btn = self._small_toggle("mdi6.compass-outline", tr("Orient After Crop"), conf.autocrop_orient, orient_tip)
+        prep_row = QHBoxLayout()
+        prep_row.addWidget(self.square_btn, 1)
+        prep_row.addWidget(self.orient_btn, 1)
+
         all_tip = tr("Crop all frames together: clear frames help unclear ones, and crops that you drew stay.")
         self.auto_crop_all_btn = self._labeled_action("fa5s.layer-group", tr("Crop All Frames"), all_tip)
         self.auto_crop_all_btn.setEnabled(conf.autocrop_mode == AutocropMode.IMAGE)
-        run_row = QHBoxLayout()
-        run_row.addWidget(self.square_btn, 1)
-        run_row.addWidget(self.auto_crop_all_btn, 1)
 
         header, self.settings_fold = group_fold(
             "autocrop_settings",
             tr("Auto Crop Settings"),
             mode_row,
             rail_fold("autocrop_offset", mode_row, self.offset_slider, self.rebate_trim_slider),
-            run_row,
+            prep_row,
+            self.auto_crop_all_btn,
         )
         self.layout.addLayout(header)
         self.layout.addWidget(self.settings_fold)
@@ -134,6 +138,7 @@ class AutocropSidebar(BaseSidebar):
         self.guide_orient_btn.clicked.connect(self.controller.cycle_crop_guide_orientation)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         self.square_btn.toggled.connect(lambda on: self.controller.set_crop_settings(autocrop_square=bool(on)))
+        self.orient_btn.toggled.connect(lambda on: self.controller.set_orient_after_crop(bool(on)))
         self.auto_crop_all_btn.clicked.connect(self.controller.request_batch_auto_crop)
 
         self.offset_slider.valueChanged.connect(
@@ -182,6 +187,8 @@ class AutocropSidebar(BaseSidebar):
             self.auto_frame_btn.setChecked(conf.crop_from_auto)
             self.square_btn.setChecked(conf.autocrop_square)
             self.square_btn.setProperty("edited", conf.autocrop_square)
+            self.orient_btn.setChecked(conf.autocrop_orient)
+            self.orient_btn.setProperty("edited", conf.autocrop_orient)
         finally:
             self.block_signals(False)
 
@@ -197,6 +204,7 @@ class AutocropSidebar(BaseSidebar):
             self.rebate_trim_slider,
             self.auto_frame_btn,
             self.square_btn,
+            self.orient_btn,
             self.auto_crop_all_btn,
         ):
             w.blockSignals(blocked)

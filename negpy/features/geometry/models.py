@@ -114,6 +114,8 @@ class GeometryConfig:
     lens_distortion_from_metadata: bool = False
     lens_ca_from_metadata: bool = False
     rotation: int = 0
+    # Set by Rotate, so that a photo turned back to 0 by hand still counts as turned by hand.
+    rotated_by_hand: bool = False
     fine_rotation: float = 0.0
     flip_horizontal: bool = False
     flip_vertical: bool = False
@@ -139,6 +141,10 @@ class GeometryConfig:
     autocrop_square: bool = False
     # This arm's squaring has run, found an angle or not; a new arm (with_auto_crop) clears it.
     autocrop_squared: bool = False
+    # Orient After Crop: Auto Crop turns a freshly armed frame upright after cropping.
+    autocrop_orient: bool = False
+    # This arm's orientation check has run, turned the frame or not; a new arm (with_auto_crop) clears it.
+    autocrop_oriented: bool = False
 
     # One normalized rect in transformed-image space, auto or manual. `crop_from_auto`
     # doubles as Auto Crop's armed state:
@@ -186,10 +192,28 @@ def squares_on_arm(geometry: GeometryConfig) -> bool:
     return geometry.autocrop_square and not geometry.autocrop_squared and not holds_own_skew(geometry)
 
 
+def may_auto_orient(geometry: GeometryConfig) -> bool:
+    """The frame has no coarse rotation of its own, and nobody turned it back to 0 by hand."""
+    return geometry.rotation == 0 and not geometry.rotated_by_hand
+
+
+def orients_on_arm(geometry: GeometryConfig) -> bool:
+    """Orient After Crop turns this frame upright after its crop resolves: on, not yet run
+    for this arm, and not a frame with a rotation of its own."""
+    return geometry.autocrop_orient and not geometry.autocrop_oriented and may_auto_orient(geometry)
+
+
 def with_auto_crop(config: "WorkspaceConfig", on: bool) -> "WorkspaceConfig":
     """*config* with Auto Crop on (armed) or off (uncropped). Every path that turns it on or
     off goes through here: a rect kept across the switch would read as the other kind."""
-    geometry = replace(config.geometry, crop_rect=None, crop_from_auto=on, crop_detect_key="", autocrop_squared=False)
+    geometry = replace(
+        config.geometry,
+        crop_rect=None,
+        crop_from_auto=on,
+        crop_detect_key="",
+        autocrop_squared=False,
+        autocrop_oriented=False,
+    )
     return replace(config, geometry=geometry, process=replace(config.process, **invalidate_local_bounds(config.process)))
 
 

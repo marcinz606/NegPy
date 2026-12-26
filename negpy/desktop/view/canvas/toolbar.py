@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.proof_session import ProofSession
-from negpy.desktop.session import ZONE_STYLES, ToolMode, flipped_config, rotated_config
+from negpy.desktop.session import ZONE_STYLES, ToolMode, flipped_config, hand_rotated_config
 from negpy.desktop.view.canvas.hud import INFO_LEVEL_LABELS
 from negpy.desktop.view.canvas.overlay import zone_colors
 from negpy.desktop.view.canvas.zone_legend import ZoneLegend
@@ -1185,6 +1185,12 @@ class ActionToolbar(QWidget):
         self._tip(self.btn_lt_reject, tr("Reject the selected frames: batch export skips them"), "toggle_reject")
         self.btn_lt_reject.clicked.connect(lambda: self._mark_selection("excluded"))
         turn = [
+            self._action_button(
+                _icon("mdi6.compass-outline"),
+                tr("Auto Orient"),
+                "auto_orient",
+                lambda: self.controller.request_batch_auto_orient(assets=self._selected_frames()),
+            ),
             self._action_button(_icon("mdi6.rotate-left"), tr("Rotate CCW"), "rotate_ccw", lambda: self.rotate(1)),
             self._action_button(_icon("mdi6.rotate-right"), tr("Rotate CW"), "rotate_cw", lambda: self.rotate(-1)),
             self._action_button(_icon("mdi6.flip-horizontal"), tr("Flip Horizontal"), "flip_h", lambda: self.flip("horizontal")),
@@ -1753,7 +1759,7 @@ class ActionToolbar(QWidget):
         # screen" once there is one, the same rule toggle_mark already uses.
         include_active = not state.selected_indices or state.selected_file_idx in state.selected_indices
         if include_active:
-            new_config = rotated_config(state.config, direction)
+            new_config = hand_rotated_config(state.config, direction)
             self.session.update_config(new_config, persist=True, render=False)
             self.controller.rotate_active_display(direction)
             self.controller.config_updated.emit()
@@ -1773,6 +1779,11 @@ class ActionToolbar(QWidget):
         state = self.session.state
         # See rotate(): a multi-selection that excludes the active frame skips it too.
         include_active = not state.selected_indices or state.selected_file_idx in state.selected_indices
+        # A multi-selection flips every other selected frame too, each by its own
+        # current geometry rather than a copy of the active frame's new one. They go first: a frame
+        # with no edit takes the open frame's mirror once that is saved, and would be mirrored twice.
+        before = self.controller.thumbnail_turn_snapshot()
+        touched = self.session.flip_selected_frames(horizontal, active_included=include_active)
         if include_active:
             new_config = flipped_config(state.config, horizontal)
             self.session.update_config(new_config, persist=True, render=False)
@@ -1781,10 +1792,6 @@ class ActionToolbar(QWidget):
         else:
             self.btn_flip_h.setChecked(state.config.geometry.flip_horizontal)
             self.btn_flip_v.setChecked(state.config.geometry.flip_vertical)
-        # A multi-selection flips every other selected frame too, each by its own
-        # current geometry rather than a copy of the active frame's new one.
-        before = self.controller.thumbnail_turn_snapshot()
-        touched = self.session.flip_selected_frames(horizontal, active_included=include_active)
         if touched:
             self.controller.flip_thumbnails(touched, horizontal, before)
         if include_active:

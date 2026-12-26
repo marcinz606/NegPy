@@ -51,8 +51,10 @@ from negpy.features.geometry.logic import (
     meter_detection_key,
     resolve_autocrop_rect,
     resolve_meter_rect,
+    rotate_geometry_and_analysis,
 )
-from negpy.features.geometry.models import crops_frame, squares_on_arm
+from negpy.features.geometry.models import crops_frame, orients_on_arm, squares_on_arm
+from negpy.features.geometry.orient import orient_turns_for_linear
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.retouch.logic import (
     apply_hair_inpaint,
@@ -232,12 +234,14 @@ class ArmedCrop(NamedTuple):
     key: str  # autocrop_detection_key of the geometry the rect was found on
     skew: Optional[Tuple[float, float, float]]  # Fine Rotation, Tilt, Swing squared to; None if not measured
     squared: bool  # Square Before Crop ran for this arm
+    turn: int = 0  # CCW quarter-turns Orient After Crop applied
+    oriented: bool = False  # Orient After Crop ran for this arm
 
 
 def _resolve_armed_autocrop(img: np.ndarray, settings: WorkspaceConfig) -> Tuple[WorkspaceConfig, Optional[ArmedCrop]]:
     """Turn an armed Auto Crop (no rect yet, or a stale key) into a rect, once, before either
     engine runs: per render, a preview and a full-res export can find different edges. Returns
-    this render's settings (marked squared when Square Before Crop ran) and what to freeze, or None."""
+    this render's settings (marked squared/oriented when those ran) and what to freeze, or None."""
     geom = settings.geometry
     if not geom.crop_from_auto:
         return settings, None
@@ -256,12 +260,24 @@ def _resolve_armed_autocrop(img: np.ndarray, settings: WorkspaceConfig) -> Tuple
         # pipeline) does not fit again.
         geom = dc_replace(geom, autocrop_squared=True)
     rect = resolve_autocrop_rect(img, geom, APP_CONFIG.preview_render_size)
-    if rect is None and not tried:
+    turn = 0
+    tried_orient = orients_on_arm(geom)
+    if tried_orient:
+        turn = orient_turns_for_linear(img, geom, settings.process.process_mode, crop_rect=rect)
+        geom = dc_replace(geom, autocrop_oriented=True)
+    if rect is None and not tried and not tried_orient:
         return settings, None
     if rect is not None:
         rect = fit_crop_to_photo(rect, img.shape, geom)
         geom = dc_replace(geom, crop_rect=rect, crop_detect_key=key)
-    return dc_replace(settings, geometry=geom), ArmedCrop(rect, key, skew, tried)
+    proc = settings.process
+    if turn:
+        geom, new_analysis = rotate_geometry_and_analysis(geom, proc.analysis_rect, turn)
+        key = autocrop_detection_key(geom)
+        if proc.analysis_rect is not None:
+            proc = dc_replace(proc, analysis_rect=new_analysis)
+    found = None if rect is None else geom.crop_rect
+    return dc_replace(settings, geometry=geom, process=proc), ArmedCrop(found, key, skew, tried, turn, tried_orient)
 
 
 _METER_MEMO_SIZE = 64
@@ -2066,8 +2082,10 @@ class ImageProcessor:
         gutter_thickness: float = 0.0,
         split_axis: str = "x",
         keep_source: bool = False,
+        on_rotation: Optional[Callable[[int], None]] = None,
     ) -> Optional[np.ndarray]:
         """Render a file (with its edits) to a small sRGB uint8 RGB array for tiling.
+        *on_rotation* gets the rotation it is drawn with, which Orient After Crop can change.
 
         Mirrors the export render path but at small resolution and in display space,
         so a contact-sheet tile matches the on-canvas look. Returns None on failure.
@@ -2130,6 +2148,8 @@ class ImageProcessor:
             f32_buffer = self._clone_bake(f32_buffer, params)
 
             params, _ = _resolve_armed_autocrop(f32_buffer, params)
+            if on_rotation is not None:
+                on_rotation(params.geometry.rotation)
             params, _ = _resolve_meter_rect(f32_buffer, params)
 
             if self._is_flat(params):

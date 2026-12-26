@@ -6,10 +6,13 @@ mask. The stored mode is the answer the canvas uses, so the filmstrip uses it to
 """
 
 import unittest
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager
+from negpy.domain.models import WorkspaceConfig
+from negpy.features.geometry.models import GeometryConfig
 
 SLIDE = {"name": "a.nef", "path": "/f/a.nef", "hash": "hash-a"}
 FRESH = {"name": "b.nef", "path": "/f/b.nef", "hash": "hash-b"}
@@ -19,7 +22,7 @@ def _controller(stored: dict):
     c = MagicMock()
     c.state.uploaded_files = [dict(SLIDE), dict(FRESH)]
     c.state.thumbnails = {}
-    c.session.stored_process_mode = lambda asset: stored.get(asset["hash"], "")
+    c.session.stored_mode_and_orientation = lambda asset: (stored.get(asset["hash"], ""), (0, False, False))
     return c
 
 
@@ -161,6 +164,7 @@ class StoredMode(unittest.TestCase):
         saved.process.process_mode = "Transparency"
 
         with patch("negpy.desktop.session.load_or_promote", return_value=saved):
+            session.stored_mode_and_orientation = lambda asset: DesktopSessionManager.stored_mode_and_orientation(session, asset)
             self.assertEqual(DesktopSessionManager.stored_process_mode(session, dict(SLIDE)), "Transparency")
 
     def test_an_undecided_frame_answers_nothing(self):
@@ -169,7 +173,24 @@ class StoredMode(unittest.TestCase):
         session = MagicMock()
 
         with patch("negpy.desktop.session.load_or_promote", return_value=None):
+            session.stored_mode_and_orientation = lambda asset: DesktopSessionManager.stored_mode_and_orientation(session, asset)
             self.assertEqual(DesktopSessionManager.stored_process_mode(session, dict(FRESH)), "")
+
+    def test_a_frame_is_turned_by_its_edit_else_by_auto_orient(self):
+        def stands(saved, **asset) -> tuple:
+            with patch("negpy.desktop.session.load_or_promote", return_value=saved):
+                return DesktopSessionManager.stored_mode_and_orientation(MagicMock(), {**FRESH, **asset})[1]
+
+        def edit(**geometry) -> WorkspaceConfig:
+            return replace(WorkspaceConfig(), geometry=GeometryConfig(**geometry))
+
+        self.assertEqual(stands(None), (0, False, False))
+        self.assertEqual(stands(None, upright=None), (0, False, False))
+        self.assertEqual(stands(None, upright=0), (0, False, False))
+        self.assertEqual(stands(None, upright=3), (3, False, False))
+        self.assertEqual(stands(edit(), upright=3), (0, False, False))
+        self.assertEqual(stands(edit(rotation=2)), (2, False, False))
+        self.assertEqual(stands(edit(flip_horizontal=True)), (0, True, False))
 
 
 if __name__ == "__main__":
@@ -184,7 +205,7 @@ class ResumedQueue(unittest.TestCase):
         controller._thumbnail_backlog = []
         AppController.generate_missing_thumbnails(controller)
         controller.thumbnail_requested.emit.reset_mock()
-        controller.session.stored_process_mode = MagicMock(side_effect=lambda asset: "fresh")
+        controller.session.stored_mode_and_orientation = MagicMock(side_effect=lambda asset: ("fresh", (0, False, False)))
         return controller
 
     def test_resume_resends_the_stamped_frames_still_missing(self):
@@ -195,7 +216,7 @@ class ResumedQueue(unittest.TestCase):
             AppController.generate_missing_thumbnails(controller, reuse_stamps=True)
 
         self.assertEqual([(f["hash"], f["process_mode"]) for f in _emitted(controller)], [("hash-a", "Transparency")])
-        controller.session.stored_process_mode.assert_not_called()
+        controller.session.stored_mode_and_orientation.assert_not_called()
 
     def test_resume_stamps_again_when_a_frame_joined_the_queue(self):
         controller = self._paused({})
@@ -205,4 +226,4 @@ class ResumedQueue(unittest.TestCase):
             AppController.generate_missing_thumbnails(controller, reuse_stamps=True)
 
         self.assertEqual(len(_emitted(controller)), 3)
-        self.assertEqual(controller.session.stored_process_mode.call_count, 3)
+        self.assertEqual(controller.session.stored_mode_and_orientation.call_count, 3)

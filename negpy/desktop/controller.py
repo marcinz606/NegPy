@@ -5,7 +5,7 @@ import os
 import time
 from collections import Counter
 from dataclasses import dataclass, fields, replace
-from typing import Any, Callable, Collection, Dict, List, NamedTuple, Optional, Set, Tuple, Union
+from typing import Any, Callable, Collection, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple, Union
 
 import negpy_core
 import numpy as np
@@ -32,10 +32,13 @@ from negpy.desktop.session import (
     can_edit_triplet,
     composite_kind,
     is_plain_triplet,
+    trichrome_doubt,
     trichrome_merge_indices,
     resolve_asset_hdr,
     resolve_asset_rgbscan,
     resolve_asset_stitch,
+    resolve_asset_upright,
+    rotated_config,
 )
 from negpy.desktop.workers.contact_sheet import ContactSheetPreview
 from negpy.desktop.workers.export import (
@@ -61,6 +64,10 @@ from negpy.desktop.workers.render import (
     BatchAutoCropResult,
     BatchAutoCropTask,
     BatchAutoCropWorker,
+    BatchOrientInput,
+    BatchOrientResult,
+    BatchOrientTask,
+    BatchOrientWorker,
     NormalizationInput,
     NormalizationTask,
     NormalizationWorker,
@@ -189,6 +196,7 @@ from negpy.features.geometry.logic import (
     flip_pixel_rect,
     has_manual_crop,
     match_orientation,
+    rotate_geometry_and_analysis,
     same_warps,
     solve_keystone_from_edges,
     turn_pixel_rect,
@@ -200,8 +208,15 @@ from negpy.features.geometry.models import (
     AutocropMode,
     GeometryConfig,
     crops_frame,
+    orients_on_arm,
     squares_on_arm,
     with_auto_crop,
+)
+from negpy.features.geometry.orient import (
+    orient_model_available,
+    orient_prediction_for_linear,
+    orientation_key,
+    upright_rotation,
 )
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.geometry.processor import CropProcessor, GeometryProcessor
@@ -233,15 +248,17 @@ from negpy.desktop.settings_catalog import (
     meter_bakes,
     meter_inputs_key,
 )
-from negpy.services.assets.thumbnails import asset_thumbnail_key, orientation_transposes
+from negpy.services.assets.thumbnails import AS_THE_FILE_STANDS, asset_thumbnail_key, turn_placeholder, turned_image
 from negpy.services.assets.thumbnail_fingerprint import (
     NON_PIXEL_SECTIONS,
-    OLD_QUICK as THUMB_OLD_QUICK,
     OUT_OF_DATE as THUMB_OUT_OF_DATE,
-    QUICK as THUMB_QUICK,
-    decode_comment,
+    UPRIGHT,
     is_current as thumbnail_is_current,
     is_quick as thumbnail_is_quick,
+    placed_orientation,
+    read_mark,
+    standing,
+    stands_as,
     thumbnail_fingerprint,
 )
 from negpy.services.assets import semantic_model
@@ -281,7 +298,7 @@ logger = get_logger(__name__)
 _BUSY_TOAST_MS = 30000
 # Batch owners that share norm_thread (and its CPU) with the background thumbnail
 # refresh — the only ones a running refresh actually needs to get out of the way of.
-_NORM_THREAD_BATCH_OWNERS = frozenset({"autocrop", "normalization", "fade_roll"})
+_NORM_THREAD_BATCH_OWNERS = frozenset({"autocrop", "normalization", "fade_roll", "orient"})
 
 
 class BackgroundBaseline(NamedTuple):
@@ -367,6 +384,27 @@ def _component_paths(files: List[Dict]) -> List[str]:
     return list(dict.fromkeys(paths))
 
 
+def _in_strip_order(assets: List[dict], strip: List[dict]) -> List[dict]:
+    """*assets* in *strip* order. Roll smoothing reads frames in scan order, and a selection comes in click order."""
+    position = {asset.get("hash"): index for index, asset in enumerate(strip)}
+    return sorted(assets, key=lambda asset: position.get(asset.get("hash"), len(position)))
+
+
+def _found_upright(result: BatchOrientResult) -> int:
+    """The stored rotation that shows the frame upright without mirrors: *result*'s turns are relative to how it stood."""
+    rotation, flip_h, flip_v = result.orientation
+    stood = GeometryConfig(rotation=rotation, flip_horizontal=flip_h, flip_vertical=flip_v)
+    return upright_rotation(rotate_geometry_and_analysis(stood, None, int(result.turns_ccw) % 4)[0])
+
+
+def _stood_upright(config: WorkspaceConfig, upright: int) -> Tuple[WorkspaceConfig, int]:
+    """*config* turned to *upright* (see `_found_upright`), and the quarter-turns CCW that takes on screen."""
+    turned = resolve_asset_upright(config, {"upright": upright})
+    turns = (turned.geometry.rotation - config.geometry.rotation) % 4
+    mirrored = config.geometry.flip_horizontal != config.geometry.flip_vertical
+    return turned, -turns % 4 if mirrored else turns
+
+
 def _autocrop_fingerprint(config: WorkspaceConfig, workspace_color_space: str) -> tuple:
     """Identity of every setting that changes detection pixels or crop coordinates."""
     geometry = config.geometry
@@ -374,10 +412,12 @@ def _autocrop_fingerprint(config: WorkspaceConfig, workspace_color_space: str) -
     rgbscan = config.rgbscan
     return (
         int(geometry.rotation),
+        bool(geometry.rotated_by_hand),
         round(float(geometry.fine_rotation), 7),
         round(float(geometry.converge_v), 7),
         round(float(geometry.converge_h), 7),
         bool(geometry.autocrop_square),
+        bool(geometry.autocrop_orient),
         bool(geometry.flip_horizontal),
         bool(geometry.flip_vertical),
         str(geometry.autocrop_mode),
@@ -487,6 +527,8 @@ _THUMBNAIL_REFRESH_MEMORY_RETRY_MS = 5000
 _THUMBNAIL_READ_BOUND_DECODE_S = 3.0
 # Frames checked per event-loop turn; each costs a config hydration.
 _STALE_SEED_CHUNK = 16
+# Placeholders straightened per turn; each that turned costs a JPEG write.
+_STRAIGHTEN_CHUNK = 4
 
 
 def thumbnail_refresh_progress_text(
@@ -635,6 +677,10 @@ class AppController(QObject):
     # The Fade card's hint after Estimate Roll, and the frame names its tooltip lists.
     fade_roll_hint = pyqtSignal(str, str, str)
     batch_autocrop_requested = pyqtSignal(BatchAutoCropTask)
+    batch_orient_requested = pyqtSignal(BatchOrientTask)
+    first_orient_requested = pyqtSignal(BatchOrientTask)
+    # Auto Orient has no model yet. Carries what to run after the download, or None when new photos wait for it.
+    orient_model_needed = pyqtSignal(object)
     thumbnail_render_requested = pyqtSignal(ThumbnailRenderTask)
     thumbnail_refresh_state_changed = pyqtSignal(bool)  # a background refresh started/stopped running
     analysis_buffer_preview_requested = pyqtSignal(float)
@@ -846,10 +892,15 @@ class AppController(QObject):
         # (roll id, scene id, frame hashes, their meter inputs, whether a baseline existed) of the
         # running background Roll Analysis.
         self._background_baseline: Optional[BackgroundBaseline] = None
+        # Auto Orient looks at a photo once, when it is new: the loaded frames that still wait, the
+        # background run's token, and the open photo's result until its preview lands.
+        self._orient_unseen: set[str] = set()  # hashes of the frames that wait for their first look
+        self._first_orient_token: Optional[int] = None
+        self._first_look: Optional[Tuple[int, BatchOrientResult]] = None
         self._background_baseline_timer = QTimer(self)
         self._background_baseline_timer.setSingleShot(True)
         self._background_baseline_timer.setInterval(2000)
-        self._background_baseline_timer.timeout.connect(self._run_background_baseline)
+        self._background_baseline_timer.timeout.connect(self._run_background_passes)
         # Per frame hash, what the last background check read: (render path, waits for Auto Crop, meter inputs).
         self._baseline_seen: Dict[str, tuple] = {}
         # True while a hot-folder-triggered discovery owns the batch lane. Thumbnail
@@ -863,6 +914,8 @@ class AppController(QObject):
         # The roll the running Estimate Roll reads.
         self._fade_roll_target: Optional[str] = None
         self._autocrop_cancel_requested = False
+        self._orient_batch_token: Optional[int] = None
+        self._orient_cancel_requested = False
         # The analysis a run of Auto-crop all frames was started for, run when it finishes.
         self._analysis_after_crop: Optional[Callable[[], None]] = None
         # Background thumbnail refresh runs off the shared batch lane entirely — it must
@@ -877,6 +930,7 @@ class AppController(QObject):
         self._stale_seed_pending: list[dict] = []
         # Thumbnail keys of loaded frames that show a first preview: nothing has rendered them yet.
         self._first_previews: set[str] = set()
+        self._straighten_pending: Dict[str, dict] = {}
         self._dotted_refresh_waiting = False
         # A stop holds for the first previews it left, until automatic updates ask for all of them again.
         self._first_previews_stopped = False
@@ -889,14 +943,9 @@ class AppController(QObject):
         # [decode seconds, render seconds, frames] of the running refresh.
         self._thumbnail_render_timing = [0.0, 0.0, 0]
         self.flush_export_settings: Optional[Callable[[], None]] = None
-        # A rotate/flip on a frame with no cached thumbnail yet (generate_missing_thumbnails
-        # is still decoding it) has nothing to turn; the pending turn recorded here is applied
-        # to that decode's own result instead, once it lands — the disk cache it writes is
-        # otherwise permanent, since get_thumbnail_worker serves it straight back on every
-        # later request without re-deriving orientation.
-        self._thumbnail_pending_correction: Dict[str, List[Any]] = {}
-        # Thumbnail key to the turns asked for with each first preview that is being made again.
-        self._quick_remakes: Dict[str, List[Any]] = {}
+        # Thumbnails turned on disk before the film strip had them: the thumbnail worker may have
+        # read the file before the turn, so the strip reads it again.
+        self._thumbnails_turned_unshown: Set[str] = set()
 
         # Which caller owns the embedding batch currently running on the shared
         # EmbeddingWorker -- "embeddings" (in-session) or "library_index" (whole
@@ -952,6 +1001,10 @@ class AppController(QObject):
         self.bg_norm_worker.moveToThread(self.norm_thread)
         self.batch_autocrop_worker = BatchAutoCropWorker(self.batch_autocrop_preview_service)
         self.batch_autocrop_worker.moveToThread(self.norm_thread)
+        self.batch_orient_worker = BatchOrientWorker(self.batch_autocrop_preview_service)
+        self.batch_orient_worker.moveToThread(self.norm_thread)
+        self.first_orient_worker = BatchOrientWorker(self.preview_service)
+        self.first_orient_worker.moveToThread(self.norm_thread)
         self.thumbnail_render_worker = ThumbnailRenderWorker(self.thumbnail_render_preview_service, self.preview_service)
         self.thumbnail_render_worker.moveToThread(self.norm_thread)
         self.fade_roll_worker = FadeRollWorker(self.preview_service)
@@ -1303,14 +1356,25 @@ class AppController(QObject):
         self.fade_roll_worker.error.connect(self._on_fade_roll_error)
         self.bg_norm_worker.finished.connect(self._on_background_baseline)
         self.bg_norm_worker.progress.connect(self._on_background_baseline_progress)
-        self.bg_norm_worker.cancelled.connect(self._on_background_baseline_ended)
-        self.bg_norm_worker.error.connect(self._on_background_baseline_ended)
+        self.bg_norm_worker.cancelled.connect(self._on_background_baseline_cancelled)
+        self.bg_norm_worker.error.connect(self._on_background_baseline_failed)
 
         self.batch_autocrop_requested.connect(self.batch_autocrop_worker.process)
         self.batch_autocrop_worker.progress.connect(self._on_batch_autocrop_progress)
         self.batch_autocrop_worker.finished.connect(self._on_batch_autocrop_finished)
         self.batch_autocrop_worker.cancelled.connect(self._on_batch_autocrop_cancelled)
         self.batch_autocrop_worker.error.connect(self._on_batch_autocrop_error)
+
+        self.batch_orient_requested.connect(self.batch_orient_worker.process)
+        self.batch_orient_worker.progress.connect(self._on_batch_orient_progress)
+        self.batch_orient_worker.finished.connect(self._on_batch_orient_finished)
+        self.batch_orient_worker.cancelled.connect(self._on_batch_orient_cancelled)
+        self.batch_orient_worker.error.connect(self._on_batch_orient_error)
+        self.first_orient_requested.connect(self.first_orient_worker.process)
+        self.first_orient_worker.finished.connect(self._on_first_orient_finished)
+        self.first_orient_worker.cancelled.connect(self._on_first_orient_cancelled)
+        self.first_orient_worker.error.connect(self._on_first_orient_error)
+        self.bg_norm_worker.oriented.connect(self._turn_new_frames)
 
         self.thumbnail_render_requested.connect(self.thumbnail_render_worker.process)
         self.thumbnail_render_worker.frame_started.connect(self._on_thumbnail_render_frame_started)
@@ -1320,8 +1384,10 @@ class AppController(QObject):
         self.thumbnail_render_worker.cancelled.connect(self._on_thumbnail_render_cancelled)
         self.thumbnail_render_worker.error.connect(self._on_thumbnail_render_error)
         self.session.frames_edited_offscreen.connect(self._on_frames_edited_offscreen)
+        self.session.carried_turn_changed.connect(lambda: self._straighten_thumbnails(self.state.uploaded_files))
         self.session.auto_thumbnail_refresh_changed.connect(self._on_auto_thumbnail_refresh_changed)
         self.session.auto_roll_average_changed.connect(self._on_auto_roll_average_changed)
+        self.session.auto_orient_new_changed.connect(self._on_auto_orient_new_changed)
 
         self.asset_discovery_requested.connect(self.discovery_worker.process)
         self.discovery_worker.progress.connect(self._on_discovery_progress)
@@ -1339,6 +1405,7 @@ class AppController(QObject):
 
         self.preview_load_requested.connect(self.preview_load_worker.process)
         self.preview_load_worker.splash.connect(self._on_splash_preview)
+        self.preview_load_worker.oriented.connect(self._on_first_look)
         self.preview_load_worker.finished.connect(self._on_preview_loaded)
         self.preview_load_worker.vram_capped.connect(self._on_hq_preview_vram_capped)
         self.preview_load_worker.error.connect(self._on_preview_load_error)
@@ -1471,43 +1538,34 @@ class AppController(QObject):
             # tell a slide from a negative reliably, and inverting a positive is what put
             # negatives in the filmstrip. They are copies because these dicts cross to a
             # worker thread and uploaded_files must not grow a stale mode.
-            stamped = {
-                k: {**f, "process_mode": self.session.stored_process_mode(f), "remake": self._quick_remake_turns(f, k)}
-                for k, f in zip(keys, missing)
-            }
+            stamped = {}
+            for k, f in zip(keys, missing):
+                mode, orientation = self.session.stored_mode_and_orientation(f)
+                stamped[k] = {**f, "process_mode": mode, "orientation": orientation}
         self._thumbnail_backlog = [stamped[k] for k in keys]
         self.thumbnail_requested.emit(list(self._thumbnail_backlog))
 
-    def _quick_remake_turns(self, asset: dict, key: str) -> Optional[list]:
-        """The turns for a stored OLD_QUICK thumbnail that the worker makes again, None to keep the stored one.
-        A frame turned since it was asked for has that turn waiting for the result, so the same turns go out again."""
-        if self.asset_store.get_thumbnail_fingerprint(key) != THUMB_OLD_QUICK:
-            return None
-        if key not in self._quick_remakes or key not in self._thumbnail_pending_correction:
-            self._thumbnail_pending_correction.pop(key, None)  # the settings hold every turn made so far
-            # A whole-frame scan of joined halves stands as its file does: each half has its own turn.
-            joined = self.diptych_pair(asset) is not None
-            self._quick_remakes[key] = [] if joined else orientation_transposes(self._config_for_batch_asset(asset).geometry)
-        return self._quick_remakes[key]
-
-    def thumbnail_turn_snapshot(self) -> dict[str, Optional[bool]]:
-        """Per selected frame but the active one: whether its stored thumbnail shows its settings,
-        None for a quick or unfingerprinted one. Take it before a batch turn writes the geometry."""
-        if self.session.selection_is_open_frame():
-            return {}
+    def thumbnail_turn_snapshot(self, assets: Optional[List[dict]] = None) -> dict[str, Optional[bool]]:
+        """Per selected frame, or per one of *assets*, but the active one: whether its stored thumbnail
+        shows its settings, None for a quick or unfingerprinted one. Take it before a batch turn writes
+        the geometry."""
+        if assets is None:
+            if self.session.selection_is_open_frame():
+                return {}
+            files = self.state.uploaded_files
+            assets = [files[i] for i in self.state.selected_indices if 0 <= i < len(files)]
         result: dict[str, Optional[bool]] = {}
-        for idx in self.state.selected_indices:
-            if not 0 <= idx < len(self.state.uploaded_files):
-                continue
-            asset = self.state.uploaded_files[idx]
+        for asset in assets:
             if asset.get("hash") == self.state.current_file_hash or self.diptych_pair(asset) is not None:
                 continue
             key = asset_thumbnail_key(asset)
             stored = self.asset_store.get_thumbnail_fingerprint(key)
-            if stored is None or thumbnail_is_quick(stored):
+            if key in self.state.stale_thumbnails:
+                result[key] = False
+            elif stored is None or thumbnail_is_quick(stored):
                 result[key] = None
             else:
-                result[key] = key not in self.state.stale_thumbnails and self._thumbnail_matches(asset, stored)
+                result[key] = self._thumbnail_matches(asset, stored)
         return result
 
     def _turned_fingerprint(self, asset: Optional[dict]) -> Optional[str]:
@@ -1522,12 +1580,10 @@ class AppController(QObject):
         """Turns each cached thumbnail in place by one step. Memory and disk turn from
         their OWN current content, never from each other: a frame that rendered on
         the canvas has a memory icon ahead of its disk JPEG (persisted lazily), and
-        deriving one from the other would clobber whichever is more current. A frame
-        with no disk-cached thumbnail yet, or one that is made again, is still mid-decode
-        in generate_missing_thumbnails, so the turn is queued instead and replayed onto
-        that decode's own result in _apply_thumbnails."""
+        deriving one from the other would clobber whichever is more current. One whose mark says
+        how it stands follows that instead, and one still to be made comes out turned (_apply_thumbnails)."""
         changed = False
-        assets = {asset_thumbnail_key(a): a for a in self.state.uploaded_files} if before else {}
+        assets = {asset_thumbnail_key(a): a for a in self.state.uploaded_files}
         for key in keys:
             icon = self.state.thumbnails.get(key)
             sizes = icon.availableSizes() if icon is not None else []
@@ -1535,43 +1591,63 @@ class AppController(QObject):
                 self.state.thumbnails[key] = QIcon(icon.pixmap(sizes[0]).transformed(qt_transform))
                 changed = True
             cached = self.asset_store.get_thumbnail(key)
-            mark = decode_comment(cached.info.get("comment")) if cached is not None else None
-            # A turn that waits already is replayed onto the picture as it was made, so the next one waits too.
-            in_place = sizes or (mark != THUMB_OLD_QUICK and key not in self._thumbnail_pending_correction)
-            if cached is not None and in_place:
+            if cached is None:
+                continue
+            stamp, matched = read_mark(cached), before.get(key) if before is not None else None
+            stood = self._stand_thumbnail(assets[key], key, cached, bool(matched)) if key in assets else cached
+            quick = thumbnail_is_quick(stamp)
+            if stands_as(stamp) is not None or stood is not cached:
+                if sizes and key not in self.state.rendered_thumbnails:
+                    self._set_thumbnail(key, stood)
+            elif not quick or sizes:  # a quick one that does not say how it stands gets its mark as it is shown
                 # Stale unless ``before`` shows it matched the old geometry; a quick one keeps its mark.
-                fingerprint = mark if thumbnail_is_quick(mark) else None
-                matched = before.get(key) if before is not None else None
-                if matched is not None:
+                fingerprint = stamp if quick else None
+                if matched is not None and not quick:
                     fingerprint = self._turned_fingerprint(assets.get(key)) if matched else THUMB_OUT_OF_DATE
                 self.asset_store.save_thumbnail(key, cached.transpose(pil_transpose), fingerprint=fingerprint)
-            else:
-                self._thumbnail_pending_correction.setdefault(key, []).append(pil_transpose)
+                if not sizes:
+                    self._thumbnails_turned_unshown.add(key)
         return changed
 
     def rotate_thumbnails(self, keys: list, direction: int, before: Optional[dict[str, Optional[bool]]] = None) -> None:
         """Turns each cached thumbnail in place by a quarter-turn, for a batch
-        rotate on frames that are not the active one."""
+        rotate on frames that are not the active one. One already turned by its render goes stale instead."""
         from PIL import Image
 
         turns = direction % 4
         if not turns or not keys:
             return
+        keys, drawn = self._leave_turned_by_render(keys, before)
         pil_transpose = {1: Image.Transpose.ROTATE_90, 2: Image.Transpose.ROTATE_180, 3: Image.Transpose.ROTATE_270}[turns]
         qt_transform = QTransform().rotate(-90 * direction)
         changed = self._turn_thumbnails(keys, qt_transform, pil_transpose, before)
         # push_external_history flagged these stale for the bulk geometry write; the turn
         # above already brings the cached bitmap into agreement with it, so no render is owed.
         self._clear_turned_stale_flags(keys, before)
-        if changed:
+        self._show_turned_thumbnails(changed, drawn)
+
+    def _leave_turned_by_render(self, keys: list, before: Optional[dict[str, Optional[bool]]]) -> Tuple[list, Set[str]]:
+        """*keys* without the thumbnails that Orient After Crop turned as they were drawn, and those, which go stale."""
+        stored = {k: self.asset_store.get_thumbnail_fingerprint(k) for k in keys if k in (before or {})}
+        drawn = {k for k, mark in stored.items() if mark and mark.endswith(UPRIGHT)}
+        self.state.stale_thumbnails |= drawn
+        return [k for k in keys if k not in drawn], drawn
+
+    def _show_turned_thumbnails(self, changed: bool, drawn: Set[str]) -> None:
+        if changed or drawn:
             self.session.asset_model.refresh()
+        self._render_dotted(drawn)
+
+    def _render_dotted(self, keys: Iterable[str]) -> None:
+        """With automatic updates on, renders those of *keys* that show a stale dot."""
+        stale = self.state.stale_thumbnails.intersection(keys)
+        if self.state.auto_thumbnail_refresh and stale:
+            self.refresh_thumbnails_for([a["hash"] for a in self.state.uploaded_files if asset_thumbnail_key(a) in stale])
 
     def _clear_turned_stale_flags(self, keys: list, before: Optional[dict[str, Optional[bool]]]) -> None:
         """A thumbnail already stale before the turn stays flagged."""
         self.state.stale_thumbnails.difference_update(k for k in keys if before is None or before.get(k) is not False)
-        stale = self.state.stale_thumbnails.intersection(keys)
-        if self.state.auto_thumbnail_refresh and stale:
-            self.refresh_thumbnails_for([a["hash"] for a in self.state.uploaded_files if asset_thumbnail_key(a) in stale])
+        self._render_dotted(keys)
 
     def flip_thumbnails(self, keys: list, horizontal: bool, before: Optional[dict[str, Optional[bool]]] = None) -> None:
         """Mirrors each cached thumbnail in place. See _turn_thumbnails for why
@@ -1582,10 +1658,11 @@ class AppController(QObject):
             return
         pil_transpose = Image.Transpose.FLIP_LEFT_RIGHT if horizontal else Image.Transpose.FLIP_TOP_BOTTOM
         qt_transform = QTransform().scale(-1, 1) if horizontal else QTransform().scale(1, -1)
+        # Mirrored top to bottom, a photo still gets its turn upright after the crop.
+        keys, drawn = (keys, set()) if horizontal else self._leave_turned_by_render(keys, before)
         changed = self._turn_thumbnails(keys, qt_transform, pil_transpose, before)
         self._clear_turned_stale_flags(keys, before)
-        if changed:
-            self.session.asset_model.refresh()
+        self._show_turned_thumbnails(changed, drawn)
 
     def clear_thumbnail_cache(self) -> None:
         """Drops cached thumbnails on disk and in memory, then regenerates loaded ones."""
@@ -1598,6 +1675,44 @@ class AppController(QObject):
         self.state.stale_thumbnails.clear()
         self.session.asset_model.refresh()
         self.generate_missing_thumbnails()
+
+    def _orientation_of(self, asset: dict) -> Tuple[int, bool, bool]:
+        """How a placeholder of *asset* must stand. A diptych joins its halves, whatever the whole scan's own turn."""
+        if self.diptych_pair(asset) is not None:
+            return AS_THE_FILE_STANDS
+        return orientation_key(self._config_for_batch_asset(asset).geometry)
+
+    def _straighten_thumbnails(self, assets: List[dict]) -> None:
+        """For frames that may stand another way than their thumbnails: after a reset, a synced rotation, or a
+        mirror that carries from the open frame to frames with no edit. Runs a few at a time."""
+        was_idle = not self._straighten_pending
+        self._straighten_pending.update({a["hash"]: a for a in assets if a.get("hash")})
+        if was_idle and self._straighten_pending:
+            QTimer.singleShot(0, self._straighten_chunk)
+
+    def _straighten_chunk(self) -> None:
+        loaded = {a.get("hash") for a in self.state.uploaded_files}
+        chunk = [self._straighten_pending.pop(h) for h in list(self._straighten_pending)[:_STRAIGHTEN_CHUNK]]
+        turned = [asset_thumbnail_key(a) for a in chunk if a["hash"] in loaded and self._straighten_thumbnail(a)]
+        if turned:
+            self.session.asset_model.refresh_thumbnails(turned)
+        if self._straighten_pending:
+            QTimer.singleShot(0, self._straighten_chunk)
+
+    def _straighten_thumbnail(self, asset: dict) -> bool:
+        """Whether the strip changed. One it does not show yet comes out right in _apply_thumbnails."""
+        key = asset_thumbnail_key(asset)
+        if key not in self.state.thumbnails:
+            return False
+        stored = self.asset_store.get_thumbnail_fingerprint(key)
+        if stored is None or stands_as(stored) == self._orientation_of(asset):
+            return False
+        # The strip may show a print that the store does not hold yet.
+        if key in self.state.rendered_thumbnails and (thumbnail_is_quick(stored) or asset["hash"] == self.state.current_file_hash):
+            return False
+        cached = self.asset_store.get_thumbnail(key)
+        stood = self._stand_thumbnail(asset, key, cached) if cached is not None else None
+        return stood is not cached and self._set_thumbnail(key, stood)
 
     def _set_thumbnail(self, key: str, pil_img: Any) -> bool:
         """False when the image will not decode. PIL decodes lazily, so a truncated
@@ -1614,31 +1729,64 @@ class AppController(QObject):
         """Commit completed thumbnails to the filmstrip. Returns the
         keys whose image would not decode."""
         broken = set()
-        loaded = {asset_thumbnail_key(f) for f in self.state.uploaded_files}
+        loaded = {asset_thumbnail_key(f): f for f in self.state.uploaded_files}
         for key, pil_img in new_thumbs.items():
             # A frame that already rendered on the canvas has the correct inverted
             # thumbnail, so keep this batch from overwriting it with the placeholder.
-            if pil_img and key not in self.state.rendered_thumbnails:
-                pending = self._thumbnail_pending_correction.pop(key, None)
-                self._quick_remakes.pop(key, None)
-                if pending:
-                    for pil_transpose in pending:
-                        pil_img = pil_img.transpose(pil_transpose)
-                    # This decode's own disk write (inside get_thumbnail_worker) already
-                    # landed in the old orientation and is served back verbatim from then
-                    # on, so it needs the same correction, not just the in-memory icon. That
-                    # holds for a frame whose roll was left since, too.
-                    self.asset_store.save_thumbnail(key, pil_img, fingerprint=THUMB_QUICK)
-                if key not in loaded:
-                    continue
+            if pil_img and key in loaded and key not in self.state.rendered_thumbnails:
+                if key in self._thumbnails_turned_unshown:
+                    self._thumbnails_turned_unshown.discard(key)
+                    pil_img = self.asset_store.get_thumbnail(key) or pil_img
+                pil_img = self._stand_thumbnail(loaded[key], key, pil_img)  # turned while it was made, or since
                 if not self._set_thumbnail(key, pil_img):
                     broken.add(key)
-                elif thumbnail_is_quick(decode_comment(pil_img.info.get("comment"))):
+                elif thumbnail_is_quick(read_mark(pil_img)):
                     self._first_previews.add(key)
                     # Asked for again with each one: a new request ends the queue of the last, which uses this up.
                     self._dotted_refresh_waiting = True
         self.session.asset_model.refresh_thumbnails(new_thumbs.keys())
         return broken
+
+    def _stand_thumbnail(self, asset: dict, key: str, img: Any, matched: bool = False) -> Any:
+        """*img* turned to how its frame stands, and saved so. *matched*: it showed its frame's settings before the
+        frame turned. One whose way nothing tells comes back as it is."""
+        stored, wanted = read_mark(img), self._orientation_of(asset)
+        if placed_orientation(stored) is not None:
+            return turn_placeholder(img, wanted, self.asset_store, key)
+        if stored is None or stored.endswith(UPRIGHT) or thumbnail_is_quick(stored) or self.diptych_pair(asset) is not None:
+            return img
+        recorded = stands_as(stored)
+        stands = recorded or self._older_thumbnail_stands(asset, stored)
+        if stands is None or recorded == wanted:
+            return img
+        if not matched and self.session.repo.load_file_settings(asset["hash"]) is None:
+            matched = thumbnail_is_current(stored, self._fingerprint_as_drawn(asset, stands))
+        if matched:
+            self.state.stale_thumbnails.discard(key)
+        fingerprint = self.thumbnail_fingerprint_for(self._config_for_batch_asset(asset)) if matched else stored
+        turned = turned_image(img, stands, wanted)
+        self.asset_store.save_thumbnail(key, turned, fingerprint=standing(fingerprint, wanted))
+        return turned
+
+    def _older_thumbnail_stands(self, asset: dict, stored: str) -> Optional[Tuple[int, bool, bool]]:
+        """How a rendered thumbnail stands whose mark does not say. An older NegPy knows no turn from Auto Orient, and
+        draws a photo with no edit as scanned, with the mirrors carried to it then: those that its settings match,
+        else today's. None for any other photo, and for a picture turned since it was drawn."""
+        if stored == THUMB_OUT_OF_DATE or asset.get("upright") is None or self.session.repo.load_file_settings(asset["hash"]) is not None:
+            return None
+        now = orientation_key(self._config_for_batch_asset(asset).geometry)
+        scanned = self.session.config_for_asset({**asset, "upright": None}).geometry.rotation
+        guesses = [now, *((scanned, flip_h, flip_v) for flip_h in (False, True) for flip_v in (False, True))]
+        return next((o for o in guesses if thumbnail_is_current(stored, self._fingerprint_as_drawn(asset, o))), (scanned, *now[1:]))
+
+    def _fingerprint_as_drawn(self, asset: dict, stands: Tuple[int, bool, bool]) -> str:
+        """The fingerprint of *asset*, a photo with no edit, drawn with today's settings but standing so."""
+        config = self.session.config_for_asset({**asset, "upright": None})  # not the open photo's live one, which is turned
+        rotation, flip_h, flip_v = stands
+        turns = rotation - config.geometry.rotation
+        geometry = replace(config.geometry, flip_horizontal=flip_h, flip_vertical=flip_v, autocrop_orient=False)
+        config = replace(config, geometry=geometry)
+        return self.thumbnail_fingerprint_for(rotated_config(config, turns if flip_h == flip_v else -turns) if turns else config)
 
     def _on_thumbnail_activity(self, key: str) -> None:
         was_active = self._thumbnail_queue_active
@@ -1783,7 +1931,6 @@ class AppController(QObject):
                 self.state.rendered_thumbnails.add(key)
                 self.state.stale_thumbnails.discard(key)
                 self._first_previews.discard(key)
-                self._thumbnail_pending_correction.pop(key, None)
                 self._check_landed_render(key, self._renders_landing.pop(key, None))
         self.session.asset_model.refresh_thumbnails(new_thumbs.keys())
         if self.canvas is not None:
@@ -1871,6 +2018,7 @@ class AppController(QObject):
             self._preempt_background_thumbnail_refresh()
         if self._background_baseline is not None:
             self.bg_norm_worker.cancel()
+        self._cancel_first_orient()
         self._batch_serial += 1
         self._active_batch = owner
         self._active_batch_title = title
@@ -1965,6 +2113,9 @@ class AppController(QObject):
         elif self._active_batch == "autocrop":
             self._autocrop_cancel_requested = True
             self.batch_autocrop_worker.cancel(self._autocrop_batch_token)
+        elif self._active_batch == "orient":
+            self._orient_cancel_requested = True
+            self.batch_orient_worker.cancel(self._orient_batch_token)
         elif self._active_batch == "stitch":
             self.stitch_worker.cancel()
         elif self._active_batch == "hdr":
@@ -2441,6 +2592,7 @@ class AppController(QObject):
                 continue
             seed = self.state.config if forked == current else self.session.config_for_asset(asset)
             asset["hash"] = rolls.fork_edit(self.session.repo, roll_id, from_hash, asset["path"], seed)
+            self._pass_on_first_look(forked, asset["hash"])
             any_moved = True
             moved = moved or forked == current
         return any_moved, moved
@@ -3123,6 +3275,7 @@ class AppController(QObject):
             self.session.state.uploaded_files.clear()
             self.session.state.rendered_thumbnails.clear()
             self.session.add_files([], validated_info=valid_assets)
+            self._note_unseen_frames()
             self._forget_unloaded_frames()
             self.generate_missing_thumbnails()
             self._seed_stale_thumbnails(list(self.session.state.uploaded_files), restart=True)
@@ -3157,6 +3310,7 @@ class AppController(QObject):
         if valid_assets:
             first_new_idx = len(self.session.state.uploaded_files)
             self.session.add_files([], validated_info=valid_assets)
+            self._note_unseen_frames()
             if roll_note:
                 self.set_status(roll_note, 6000)
             self.generate_missing_thumbnails()
@@ -3563,6 +3717,7 @@ class AppController(QObject):
             lens_corrections=metadata_lens_corrections(self.state.config),
             lens_flatfield=self.state.config.flatfield,
             ice=ice_settings(self.state.config),
+            orient=self._first_look_input(),
         )
         self.preview_load_state.set_foreground_sig(self._prefetch_gen, _task_decode_sig(fg_task))
         self.preview_load_requested.emit(fg_task)
@@ -3691,6 +3846,7 @@ class AppController(QObject):
         self.state.source_cs = source_cs
         self._apply_detected_mode(detected_mode)
         self._store_source_color(source_color)
+        self._turn_first_look(generation)
         self._fit_unseen_turn()
         self.preview_loaded.emit()
         self.config_updated.emit()
@@ -4877,6 +5033,214 @@ class AppController(QObject):
         self.set_status(tr("Square to Film: {changes}", changes=", ".join(parts)), 4000)
         self.request_render()
 
+    def auto_orient_selection(self) -> None:
+        """Turns the frames that Rotate would: the open one, or the selection once it is anything else."""
+        if self.session.selection_is_open_frame():
+            self.auto_orient_frame()
+            return
+        files = self.state.uploaded_files
+        self.request_batch_auto_orient(assets=[files[i] for i in self.state.selected_indices if 0 <= i < len(files)])
+
+    def auto_orient_frame(self) -> None:
+        """Turn the open frame upright in 90-degree steps from its picture content."""
+        raw = self.state.preview_raw
+        if raw is None or self._diptych_blocks_canvas():
+            return
+        if not orient_model_available():
+            self.orient_model_needed.emit(self.auto_orient_frame)
+            return
+        config = self.state.config
+        source = flatfield_source(raw, config, self._preview_gain_slices(None), orientation=self.state.preview_orientation)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            pred = orient_prediction_for_linear(source, config.geometry, config.process.process_mode)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if pred is None:
+            self.set_status(tr("Auto Orient failed; see the log"), 5000, kind="error")
+            return
+        file_hash = self.state.current_file_hash or ""
+        self._orient_unseen.discard(file_hash)
+        if pred.unsure:
+            self.session.store_upright({file_hash: None})
+            self.set_status(tr("Auto Orient cannot tell which way is up; turn the frame by hand"), 4000)
+            self.session.refresh_unsure_frames()
+            return
+        turns = pred.turns_ccw
+        new_config = rotated_config(config, turns)
+        self.session.store_upright({file_hash: upright_rotation(new_config.geometry)})
+        if not turns:
+            self.set_status(tr("Auto Orient: the frame is already upright"), 3000)
+            self.session.refresh_unsure_frames()
+            return
+        self.session.update_config(new_config, persist=True, render=False)
+        self._turn_open_photo(turns)
+        labels = {1: tr("90° CCW"), 2: tr("180°"), 3: tr("90° CW")}
+        self.set_status(tr("Auto Orient: rotated {value}", value=labels[turns]), 3000)
+        self.config_updated.emit()
+        self.rerender_active_view()
+        self.session.refresh_unsure_frames()
+
+    def request_batch_auto_orient(self, *, assets: Optional[List[dict]] = None) -> bool:
+        """Orient the selected frames, or every open frame when *assets* is None."""
+        if self._batch_busy(tr("Auto Orient")):
+            return False
+        targets = self.state.uploaded_files if assets is None else _in_strip_order(assets, self.state.uploaded_files)
+        if not targets:
+            self.set_status(tr("No frames to orient"), 3000)
+            return False
+        if not orient_model_available():
+            self.orient_model_needed.emit(lambda: self.request_batch_auto_orient(assets=assets))
+            return False
+        seen_hashes: set[str] = set()
+        frames: list[BatchOrientInput] = []
+        for asset in targets:
+            h = asset.get("hash") or ""
+            if not h or h in seen_hashes:
+                continue
+            seen_hashes.add(h)
+            if self.diptych_pair(asset) is not None:  # its halves turn, in Half Frame Mode
+                continue
+            frames.append(BatchOrientInput(file_info=asset, config=self._config_for_batch_asset(asset)))
+        if not frames:
+            self.set_status(tr("No frames to orient"), 3000)
+            return False
+        token = self._begin_batch("orient", tr("Auto-orienting frames"), abortable=True)
+        if token is None:
+            return False
+        self._orient_batch_token = token
+        self._orient_cancel_requested = False
+        self.set_status(tr("Auto orienting {value}…", value=count_of(len(frames), "frame")))
+        self.batch_orient_requested.emit(
+            BatchOrientTask(frames=frames, workspace_color_space=self.state.workspace_color_space, generation=token)
+        )
+        return True
+
+    def _on_batch_orient_progress(self, current: int, total: int, name: str) -> None:
+        self.set_status(tr("Auto Orient {current}/{total}: {name}", current=current, total=total, name=name))
+        self.status_progress_requested.emit(current, total)
+        self.batch_progress.emit(current, total, name)
+
+    def _on_batch_orient_finished(self, results: list[BatchOrientResult]) -> None:
+        token = self._orient_batch_token
+        if self._active_batch != "orient" or token is None or token != self._active_batch_token:
+            return
+        if self._orient_cancel_requested:
+            self._on_batch_orient_cancelled()
+            return
+        try:
+            counts = self._write_orient_results(results)
+        finally:
+            self._end_batch("orient", token)
+            self._orient_batch_token = None
+            self._orient_cancel_requested = False
+            self.status_progress_requested.emit(0, 0)
+        self.set_status(
+            tr(
+                "Auto Orient: rotated {rotated}, upright {upright}, not sure {unsure}, kept {kept}, failed {failed}",
+                **counts,
+            )
+            if counts["failed"]
+            else tr("Auto Orient: rotated {rotated}, upright {upright}, not sure {unsure}, kept {kept}", **counts),
+            5000,
+            kind="warning" if counts["failed"] else "info",
+        )
+
+    def _write_orient_results(self, results: list[BatchOrientResult], background: bool = False) -> Dict[str, int]:
+        """Turn each frame its result and remember the way up it found. A frame with no saved edit stays
+        without one: it opens that way up (resolve_asset_upright). A *background* turn is no undo step
+        (stand_upright). Returns how many of the loaded frames had each outcome."""
+        counts = dict.fromkeys(("rotated", "upright", "unsure", "kept", "failed"), 0)
+        found: Dict[str, Optional[int]] = {}
+        turned: Dict[int, List[str]] = {1: [], 2: [], 3: []}
+        loaded = {f.get("hash"): f for f in self.state.uploaded_files}
+        before = self.thumbnail_turn_snapshot([loaded[r.file_info["hash"]] for r in results if r.file_info["hash"] in loaded])
+        repo = self.session.repo
+        active_changed = saved = False
+        for res in results:
+            file_hash = res.file_info["hash"]
+            asset = loaded.get(file_hash)
+            self._orient_unseen -= {file_hash, rolls.unforked_hash(file_hash)} if background else {file_hash}
+            if res.failed or res.unsure:
+                if asset is not None:
+                    counts["failed" if res.failed else "unsure"] += 1
+                if not res.failed:
+                    found[file_hash] = None
+                continue
+            upright = _found_upright(res)
+            edit = repo.load_file_settings(file_hash)
+            latest = edit if asset is None else self._config_for_batch_asset(asset)
+            if not background and edit is not None and latest.geometry.rotation != res.orientation[0]:  # turned during the run
+                counts["kept"] += asset is not None
+                continue
+            found[file_hash] = upright
+            if asset is None:  # closed since; it opens upright next time
+                if edit is not None:
+                    self.session.stand_upright(file_hash, upright)
+                continue
+            updated, turns = _stood_upright(latest, upright)
+            if not turns:
+                counts["upright"] += 1
+                continue
+            counts["rotated"] += 1
+            is_open = file_hash == self.state.current_file_hash
+            shown = self.state.config
+            if background:
+                self.session.stand_upright(file_hash, upright)
+                saved = saved or edit is not None
+            elif is_open:
+                self.session.store_upright({file_hash: upright})  # first, or the saved turn counts as one by hand
+                self.session.persist_active_batch_config(updated)
+            elif edit is not None:
+                self.session.push_external_history(file_hash, latest, updated)
+                repo.save_file_settings(file_hash, updated, file_path=asset["path"])
+                saved = True
+            if is_open:
+                self._carry_peek(shown)
+                self._turn_open_photo(turns)
+                active_changed = True
+            else:
+                turned[turns].append(asset_thumbnail_key(asset))
+                if not self._thumbnail_render_user_cancelled:  # it draws the unturned photo
+                    self._thumbnail_render_resume |= {file_hash} & self._thumbnail_render_pending
+        self.session.store_upright(found)
+        for turns, keys in turned.items():
+            self.rotate_thumbnails(keys, turns, before)
+        # One that needs no turn may still have a picture from before a mirror was carried to it.
+        self._straighten_thumbnails([loaded[file_hash] for file_hash in found if file_hash in loaded])
+        if saved:
+            self.session.settings_saved.emit()
+        if active_changed:
+            self.config_updated.emit()
+            if background and self.state.proof is not None:  # nobody asked for this turn, so the view stays open
+                self.state.proof.frames.clear()
+                self._print_proof()
+            else:
+                self.rerender_active_view()
+        self.session.refresh_unsure_frames()
+        return counts
+
+    def _on_batch_orient_cancelled(self) -> None:
+        token = self._orient_batch_token
+        if token is None:
+            return
+        self._end_batch("orient", token)
+        self._orient_batch_token = None
+        self._orient_cancel_requested = False
+        self.status_progress_requested.emit(0, 0)
+        self.set_status(tr("Auto Orient aborted; no frames were rotated"), 4000)
+
+    def _on_batch_orient_error(self, message: str) -> None:
+        token = self._orient_batch_token
+        if token is None:
+            return
+        self._end_batch("orient", token)
+        self._orient_batch_token = None
+        self._orient_cancel_requested = False
+        self.status_progress_requested.emit(0, 0)
+        logger.error("Batch Auto Orient failed: %s", message)
+        self.set_status(tr("Auto Orient failed: {message}", message=message), 5000, kind="error")
+
     def handle_keystone_line_marked(self, edge: str, nx1: float, ny1: float, nx2: float, ny2: float) -> None:
         if self.state.active_tool != ToolMode.KEYSTONE_LINES:
             return
@@ -5079,7 +5443,7 @@ class AppController(QObject):
 
         frames: list[BatchAutoCropInput] = []
         preflight_skipped = 0
-        for asset in self.state.uploaded_files if assets is None else assets:
+        for asset in self.state.uploaded_files if assets is None else _in_strip_order(assets, self.state.uploaded_files):
             config = self._config_for_batch_asset(asset)
             if has_manual_crop(config.geometry) or config.geometry.autocrop_mode != AutocropMode.IMAGE:
                 preflight_skipped += 1
@@ -5140,6 +5504,7 @@ class AppController(QObject):
         failed = 0
         active_changed = False
         changed_hashes: list[str] = []
+        turned: Dict[str, int] = {}
         try:
             for result in results:
                 asset = result.file_info
@@ -5174,6 +5539,8 @@ class AppController(QObject):
                         continue
 
                     new_geometry = replace(base_geometry, fine_rotation=float(fine_rotation))
+                    if result.oriented:
+                        new_geometry = replace(new_geometry, autocrop_oriented=True)
                     # Kept auto under the key it was found for, so a later Crop-card change re-detects it.
                     new_geometry = replace(
                         new_geometry,
@@ -5182,9 +5549,18 @@ class AppController(QObject):
                         crop_detect_key=autocrop_detection_key(new_geometry),
                     )
                     new_process = replace(latest.process, **invalidate_local_bounds(latest.process))
+                    if result.oriented and result.orient_turns:
+                        new_geometry, new_analysis = rotate_geometry_and_analysis(
+                            new_geometry, new_process.analysis_rect, result.orient_turns
+                        )
+                        new_geometry = replace(new_geometry, crop_detect_key=autocrop_detection_key(new_geometry))
+                        if new_process.analysis_rect is not None:
+                            new_process = replace(new_process, analysis_rect=new_analysis)
                     updated = replace(latest, geometry=new_geometry, process=new_process)
+                    upright = {asset["hash"]: upright_rotation(new_geometry)} if result.oriented and result.orient_turns else {}
                     if asset.get("hash") == self.state.current_file_hash:
                         before = self.state.config
+                        self._store_crop_turns(upright)
                         self.session.persist_active_batch_config(updated)
                         self._carry_peek(before)
                         active_changed = True
@@ -5192,6 +5568,7 @@ class AppController(QObject):
                         self.session.repo.save_file_settings(asset["hash"], updated, file_path=asset["path"])
                         self.session.push_external_history(asset["hash"], latest, updated)
                         changed_hashes.append(asset["hash"])
+                    turned |= upright
                     saved += 1
                 except Exception:
                     failed += 1
@@ -5202,6 +5579,7 @@ class AppController(QObject):
             self._autocrop_cancel_requested = False
             self.status_progress_requested.emit(0, 0)
 
+        self._store_crop_turns(turned)
         if changed_hashes:
             self.session.frames_edited_offscreen.emit(changed_hashes)
 
@@ -5227,6 +5605,8 @@ class AppController(QObject):
         if active_changed:
             self.config_updated.emit()
             self.request_render()
+        if turned:
+            self.session.refresh_unsure_frames()
         then, self._analysis_after_crop = self._analysis_after_crop, None
         if then is not None:
             then()
@@ -5297,6 +5677,10 @@ class AppController(QObject):
         self.refresh_thumbnails_for([a["hash"] for a in assets])
 
     def thumbnail_fingerprint_for(self, config: WorkspaceConfig) -> str:
+        geometry = config.geometry
+        if geometry.autocrop_orient and not (geometry.crop_from_auto and orients_on_arm(geometry) and orient_model_available()):
+            # It turns nothing as it draws.
+            config = replace(config, geometry=replace(geometry, autocrop_orient=False))
         return thumbnail_fingerprint(
             config,
             workspace_color_space=self.state.workspace_color_space,
@@ -5385,10 +5769,11 @@ class AppController(QObject):
 
     def _on_frames_edited_offscreen(self, hashes: list[str]) -> None:
         self.session.refresh_average_marks(set(hashes))
+        wanted = set(hashes)
+        self._straighten_thumbnails([a for a in self.state.uploaded_files if a.get("hash") in wanted])
         if self.state.auto_thumbnail_refresh:
             self.refresh_thumbnails_for(hashes)
             return
-        wanted = set(hashes)
         # refresh_thumbnails_for skips the active frame and diptychs, so a dot on them would never clear.
         keys = {
             asset_thumbnail_key(a)
@@ -6501,6 +6886,159 @@ class AppController(QObject):
         self.status_progress_requested.emit(0, 0)
         self.request_render()
 
+    def _note_unseen_frames(self) -> None:
+        """Queue every loaded frame that Auto Orient never looked at and that has no saved edit, and a trichrome
+        that it only knows as an unclear red exposure. The open frame reads its own (_first_look_input), and the
+        background takes the rest. A frame closed before its look still waits when it comes back, edited or not."""
+        if not self.state.auto_orient_new:
+            return
+        repo = self.session.repo
+        loaded = {f["hash"]: f for f in self.state.uploaded_files if f.get("hash") and self.diptych_pair(f) is None}
+        known = repo.saved_hashes(list(loaded))
+        looked = repo.load_upright_turns([key for h in loaded for key in (rolls.unforked_hash(h), trichrome_doubt(rolls.unforked_hash(h)))])
+        for file_hash, asset in loaded.items():
+            key = rolls.unforked_hash(file_hash)
+            if key not in looked:
+                new = file_hash not in known
+            else:
+                new = looked[key] is None and is_plain_triplet(asset) and trichrome_doubt(key) not in looked
+            if new:
+                self._orient_unseen.add(file_hash)
+        if self._orient_unseen & loaded.keys() and not orient_model_available():
+            self.orient_model_needed.emit(None)
+
+    def _waiting_frames(self) -> set[str]:
+        """The loaded frames that get their first look now. One turned by hand gets none, unless Undo takes that turn back."""
+        files = self.state.uploaded_files
+        loaded = {f["hash"] for f in files if f.get("hash") in self._orient_unseen and self.diptych_pair(f) is None}
+        edits = self.session.repo.load_file_settings_many(list(loaded))
+        edits[self.state.current_file_hash or ""] = self.state.config  # Undo saves later
+        return loaded - {file_hash for file_hash, config in edits.items() if config.geometry.rotated_by_hand}
+
+    def _pass_on_first_look(self, old_hash: str, new_hash: str) -> None:
+        """A waiting frame got an edit of its own for one roll. The old hash waits on, for when it shows again."""
+        if old_hash in self._orient_unseen:
+            self._orient_unseen.add(new_hash)
+
+    def _on_auto_orient_new_changed(self, on: bool) -> None:
+        if on:
+            self._note_unseen_frames()
+            self._background_baseline_timer.start()
+        else:
+            self._orient_unseen.clear()
+            self._cancel_first_orient()
+
+    def _first_look_input(self) -> Optional[BatchOrientInput]:
+        """What the open photo's load reads for Auto Orient, or None when it is not new."""
+        idx = self.state.selected_file_idx
+        if self.state.current_file_hash not in self._orient_unseen or self.state.config.geometry.rotated_by_hand:
+            return None
+        if not orient_model_available():
+            return None
+        if not 0 <= idx < len(self.state.uploaded_files) or self.active_diptych() is not None:
+            return None
+        return BatchOrientInput(file_info=self.state.uploaded_files[idx], config=self.state.config)
+
+    def _on_first_look(self, result: BatchOrientResult, generation: int) -> None:
+        self._first_look = (generation, result)
+
+    def _turn_first_look(self, generation: Optional[int]) -> None:
+        """Turn a photo opened for the first time before its first render. Like the film check it is no
+        edit: Undo has no step for it. When it could not tell, the frame waits for the rest of its roll."""
+        look, self._first_look = self._first_look, None
+        if look is None or look[0] != generation:
+            return
+        result = look[1]
+        file_hash = result.file_info["hash"]
+        config = self.state.config
+        if result.failed or file_hash != self.state.current_file_hash or file_hash not in self._orient_unseen:
+            return
+        if config.geometry.rotated_by_hand:  # while it loaded
+            return
+        if self._active_batch == "autocrop":  # it drops the crop of a frame that turned meanwhile
+            return
+        if result.unsure:
+            self.session.store_upright({file_hash: None})
+            return
+        self._orient_unseen -= {file_hash, rolls.unforked_hash(file_hash)}
+        upright = _found_upright(result)
+        _turned, turns = _stood_upright(config, upright)
+        if turns:
+            self.session.stand_upright(file_hash, upright)
+            self._transform_active_thumbnail(QTransform().rotate(-90 * turns))
+        self.session.store_upright({file_hash: upright})
+
+    def _run_background_passes(self) -> None:
+        """The roll average first: it decodes the roll, and Auto Orient reads the new frames off that."""
+        self._run_background_baseline()
+        if self._background_baseline is None:
+            self._run_first_orient()
+
+    def look_at_new_frames(self) -> None:
+        """The Auto Orient model just arrived: turn the photos that waited for it."""
+        self._background_baseline_timer.stop()
+        self._run_background_passes()
+
+    def _run_first_orient(self) -> None:
+        """Auto Orient over the new frames the roll average did not decode, without a dialog or progress bar."""
+        if self._active_batch is not None or self._first_orient_token is not None or not orient_model_available():
+            return
+        waiting = self._waiting_frames()
+        frames = [
+            BatchOrientInput(file_info=f, config=self._config_for_batch_asset(f))
+            for f in self.state.uploaded_files
+            if f.get("hash") in waiting
+        ]
+        if not frames:
+            return
+        self._preempt_background_thumbnail_refresh()  # its pictures then come out upright
+        self._batch_serial += 1
+        self._first_orient_token = self._batch_serial
+        self.first_orient_requested.emit(
+            BatchOrientTask(
+                frames=frames, workspace_color_space=self.state.workspace_color_space, generation=self._first_orient_token, background=True
+            )
+        )
+
+    def _cancel_first_orient(self) -> None:
+        if self._first_orient_token is not None:
+            self.first_orient_worker.cancel(self._first_orient_token)
+
+    def _on_first_orient_finished(self, results: list[BatchOrientResult]) -> None:
+        self._first_orient_token = None
+        self._turn_new_frames(results)
+        if self._orient_unseen:  # frames that arrived during the run
+            self._background_baseline_timer.start()
+
+    def _on_first_orient_cancelled(self) -> None:
+        self._first_orient_token = None
+        self._resume_first_orient()
+
+    def _resume_first_orient(self) -> None:
+        """After a cancelled run: a new one waits for it to end, so the batch's own restart can come too early."""
+        if self._orient_unseen:
+            self._background_baseline_timer.start()
+
+    def _on_first_orient_error(self, _message: str) -> None:
+        self._first_orient_token = None
+
+    def _turn_new_frames(self, results: list[BatchOrientResult]) -> None:
+        """A background look at new frames landed: those turned by hand or by a button since keep theirs."""
+        if self._active_batch == "autocrop":  # as in _turn_first_look; the look after the run turns them
+            return
+        settled = {f.get("hash") for f in self.state.uploaded_files} - self._waiting_frames()
+        counts = self._write_orient_results([r for r in results if r.file_info["hash"] not in settled], background=True)
+        turned, unsure = count_of(counts["rotated"], "new frame"), counts["unsure"]
+        if counts["rotated"] and unsure:
+            text = tr(
+                "Auto Orient turned {value} upright and is not sure about {unsure}; see the Sheet filter", value=turned, unsure=unsure
+            )
+            self.set_status(text, 6000)
+        elif unsure:
+            self.set_status(tr("Auto Orient is not sure about {value}; see the Sheet filter", value=count_of(unsure, "new frame")), 6000)
+        elif counts["rotated"]:
+            self.set_status(tr("Auto Orient turned {value} upright", value=turned), 4000)
+
     def _run_background_baseline(self) -> None:
         """Measures the roll baseline, then each scene's, one per run, without a dialog or
         progress bar and without turning any frame's Use Average on. A scope runs while one of its
@@ -6535,6 +7073,7 @@ class AppController(QObject):
                 frames=[NormalizationInput(file_info=f, config=configs[f["hash"]]) for f in frames],
                 workspace_color_space=self.state.workspace_color_space,
                 background=True,
+                orient=frozenset(self._waiting_frames() & set(hashes)) if orient_model_available() else frozenset(),
             )
         )
         self.config_updated.emit()
@@ -6556,6 +7095,8 @@ class AppController(QObject):
         edits.add(self.state.current_file_hash or "")
         frames = (f for f in self.state.uploaded_files if f.get("hash") in edits)
         if any(self._baseline_seen.get(f["hash"]) != self._baseline_inputs(f, self._config_for_batch_asset(f)) for f in frames):
+            self._background_baseline_timer.start()
+        elif self._orient_unseen & edits and orient_model_available() and self._waiting_frames() & edits:  # Undo took a turn by hand back
             self._background_baseline_timer.start()
 
     def _on_auto_roll_average_changed(self, on: bool) -> None:
@@ -6624,6 +7165,14 @@ class AppController(QObject):
         if self._shares_progress_bar():
             self.status_progress_requested.emit(0, 0)
         self.config_updated.emit()
+
+    def _on_background_baseline_cancelled(self) -> None:
+        self._on_background_baseline_ended()
+        self._resume_first_orient()
+
+    def _on_background_baseline_failed(self, message: str) -> None:
+        self._on_background_baseline_ended()
+        self._run_first_orient()  # its new frames still wait
 
     def _refresh_riding_frames(self, scene_id: Optional[str], floors: tuple, ceils: tuple, axis: Optional[tuple]) -> int:
         """A frame that rides Use Average on this scene's or the roll's baseline, or on none yet
@@ -7119,6 +7668,13 @@ class AppController(QObject):
         """Store a camera RAW's fade white on the active frame. It is a reading of this frame's
         decode, which no roll holds, so it locks no card."""
         self._edit_card("fade", "process", True, True, white)
+
+    def set_orient_after_crop(self, on: bool) -> None:
+        if on and not orient_model_available():
+            self.config_updated.emit()  # the toggle shows off until the model is here
+            self.orient_model_needed.emit(lambda: self.set_crop_settings(autocrop_orient=True))
+            return
+        self.set_crop_settings(autocrop_orient=on)
 
     def set_crop_settings(self, persist: bool = True, readback_metrics: bool = True, **changes) -> None:
         """Auto Crop's detection settings on the active frame. A change re-detects the crop
@@ -7784,9 +8340,15 @@ class AppController(QObject):
         indices = [i for i, f in enumerate(self.state.uploaded_files) if f["path"] in wanted]
         self.session.inherit_scan_setup(composite, files[0])
         self.session.apply_composite(indices, composite)
+        self._queue_first_look()
         self.set_status(tr("Stitched {value}", value=count_of(len(files), "frame")), 4000)
         # The composite bypasses asset discovery, so nothing else queues its thumbnail.
         self.generate_missing_thumbnails()
+
+    def _queue_first_look(self) -> None:
+        """A new composite or an unsplit scan bypasses asset discovery, which would queue its first look."""
+        self._note_unseen_frames()
+        self._background_baseline_timer.start()
 
     def _on_stitch_cancelled(self) -> None:
         self._on_batch_cancelled("stitch")
@@ -7904,6 +8466,7 @@ class AppController(QObject):
         repo = self.session.repo
         index_by_path = {f["path"]: i for i, f in enumerate(self.state.uploaded_files) if composite_kind(f)}
         replacements: dict[int, dict] = {}
+        unseen: set[str] = set()
         failed = 0
         kept = 0
         already: list[str] = []
@@ -7927,7 +8490,8 @@ class AppController(QObject):
             # A stitch's hash keeps its "#stitch" suffix; only a roll fork is stripped.
             old_hash = rolls.unforked_hash(r.asset["hash"])
             try:
-                config = repo.load_file_settings(old_hash) or self.session.config_for_asset({**r.asset, "hash": old_hash})
+                stands = {"hash": old_hash, "upright": repo.load_upright_turns([old_hash]).get(old_hash)}  # maybe found since
+                config = repo.load_file_settings(old_hash) or self.session.config_for_asset({**r.asset, **stands})
                 # Only a trashed source leaves its roll; a kept one is still a frame there.
                 keep = not self._frame_merge_trash
                 carry_edit(repo, old_hash, primary, r.new_hash, r.out_path, [] if keep else parts, config, r.kind, keep)
@@ -7951,6 +8515,8 @@ class AppController(QObject):
             self._apply_roll_forks([new_asset])
             if primary in index_by_path:
                 replacements[index_by_path[primary]] = new_asset
+                if r.asset["hash"] in self._orient_unseen:  # the merge took over its unturned edit
+                    unseen.add(new_asset["hash"])
             if self._frame_merge_trash:
                 for path in (primary, *parts, *sidecars):
                     if os.path.exists(path) and (error := move_to_trash(path)):
@@ -7960,6 +8526,7 @@ class AppController(QObject):
             self.session.replace_assets(replacements)
         else:
             self.session.insert_assets(replacements)
+        self._orient_unseen |= unseen
         self.generate_missing_thumbnails()
 
         merged = len(results) - failed - len(already)
@@ -8052,6 +8619,7 @@ class AppController(QObject):
         if not indices:
             return
         self.session.apply_composite(sorted(indices), asset)
+        self._queue_first_look()
         if released:
             self.request_asset_discovery(released, rgb_scan=False)
         self.generate_missing_thumbnails()
@@ -8203,6 +8771,7 @@ class AppController(QObject):
         indices = [i for i, f in enumerate(self.state.uploaded_files) if f["path"] in wanted]
         self.session.inherit_scan_setup(composite, ordered[0])
         self.session.apply_composite(indices, composite)
+        self._queue_first_look()
         stops = math.log2(max(ratios) / min(ratios)) if min(ratios) > 0 else 0.0
         self.set_status(tr("Merged {value} exposures spanning {stops:.1f} stops", value=len(files), stops=stops), 4000)
         # The composite bypasses asset discovery, so nothing else queues its thumbnail.
@@ -8332,6 +8901,7 @@ class AppController(QObject):
             self._measured_half_rows.discard(half)
         asset["diptych"] = False
         self._active_diptych_memo = ("", None)
+        self._queue_first_look()
         self.session.asset_model.refresh()
         if file_hash == self.state.current_file_hash and asset.get("path"):
             self.load_file(asset["path"])
@@ -8353,6 +8923,7 @@ class AppController(QObject):
             self.session.end_frame_previews()
         seed = self.state.config if is_active else self.session.config_for_asset(asset)
         asset["hash"] = rolls.fork_edit(self.session.repo, roll_id, from_hash, path, seed)
+        self._pass_on_first_look(from_hash, asset["hash"])
         self.session.asset_model.refresh()
         if is_active:
             self._reselect_active_frame()
@@ -9600,6 +10171,16 @@ class AppController(QObject):
         if canvas is not None:
             canvas.rotate_display(direction)
 
+    def _turn_open_photo(self, turns: int) -> None:
+        """rotate_active_display after Auto Orient. While the photo loads, the canvas still shows the one
+        before it, so only the thumbnail turns."""
+        with self.state.metrics_lock:
+            shown = self.state.last_metrics.get("source_hash")
+        if shown == self.state.current_file_hash:
+            self.rotate_active_display(turns)
+        else:
+            self._transform_active_thumbnail(QTransform().rotate(-90 * turns))
+
     def flip_active_display(self, horizontal: bool) -> None:
         """Mirror the active frame's displayed pixels, UV grid and filmstrip icon immediately
         while the authoritative settle render runs in the background."""
@@ -10156,9 +10737,21 @@ class AppController(QObject):
             params = self.session.config_for_asset(f)
         else:
             # The roll and frame number belong to the frame, never to the open one.
-            own = self.session.config_for_asset(f).metadata
+            fresh = self.session.config_for_asset(f)
+            own = fresh.metadata
             meta = replace(self.state.config.metadata, capture_roll=own.capture_roll, capture_frame=own.capture_frame)
             params = self._with_frame_setup(replace(self.state.config, metadata=meta), f)
+            open_idx = self.state.selected_file_idx
+            shown = self.state.uploaded_files[open_idx] if 0 <= open_idx < len(self.state.uploaded_files) else {}
+            after_crop = params.geometry.autocrop_oriented
+            if after_crop and params.geometry.crop_from_auto:  # it looks at each frame too, once it finds that frame's crop
+                params = with_auto_crop(params, True)
+            if after_crop or "upright" in f or "upright" in shown:  # so the open one's turn is its own, but not its mirrors
+                mirrors = {name: getattr(params.geometry, name) for name in ("flip_horizontal", "flip_vertical")}
+                stands = resolve_asset_upright(replace(fresh, geometry=replace(fresh.geometry, **mirrors)), f).geometry
+                geometry, rect = match_orientation(params.geometry, params.process.analysis_rect, stands)
+                params = replace(params, geometry=geometry, process=replace(params.process, analysis_rect=rect))
+            params = replace(params, geometry=replace(params.geometry, rotated_by_hand=False))
         params = self._with_sibling_crosstalk(params, f)
         return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(params, f), f), f)
 
@@ -11400,8 +11993,8 @@ class AppController(QObject):
         resolved = metrics.get("autocrop_resolved")
         if resolved is None:
             return
-        rect, key, skew, squared = resolved
-        if rect is None and not squared:
+        rect, key, skew, squared, turn, oriented = resolved
+        if rect is None and not squared and not oriented:
             return
         geom = self.state.config.geometry
         if not geom.crop_from_auto:
@@ -11413,19 +12006,40 @@ class AppController(QObject):
             if skew is not None:
                 geom = replace(geom, fine_rotation=skew[0], converge_v=skew[1], converge_h=skew[2])
             geom = replace(geom, autocrop_squared=True)  # the fit runs once per arm, found or not
-        # The key was taken on the squared geometry, so it is checked against that.
+        proc = self.state.config.process
+        if oriented:
+            if not orients_on_arm(geom):
+                return
+            geom = replace(geom, autocrop_oriented=True)
+            if turn:
+                geom, new_analysis = rotate_geometry_and_analysis(geom, proc.analysis_rect, turn)
+                if proc.analysis_rect is not None:
+                    proc = replace(proc, analysis_rect=new_analysis)
+        # The key was taken on the squared/oriented geometry, so it is checked against that.
         if autocrop_detection_key(geom) != key:
             return
         if rect is not None:
             geom = replace(geom, crop_rect=tuple(float(v) for v in rect), crop_detect_key=key)
-        if geom == self.state.config.geometry:
+        if geom == self.state.config.geometry and proc == self.state.config.process:
             return
         new_geo = geom
         # record_history=False: tail of the Auto press, not a second edit to undo past.
         before = self.state.config
-        self.session.update_config(replace(self.state.config, geometry=new_geo), persist=True, render=False, record_history=False)
+        if turn:
+            self._store_crop_turns({self.state.current_file_hash or "": upright_rotation(geom)})
+        self.session.update_config(
+            replace(self.state.config, geometry=new_geo, process=proc), persist=True, render=False, record_history=False
+        )
         self._carry_render_identity(before)
         self.config_updated.emit()
+        if turn:
+            self.session.refresh_unsure_frames()
+
+    def _store_crop_turns(self, upright: Dict[str, int]) -> None:
+        """Orient After Crop turned these photos, so their way up is known: the turn is no edit, and they get no first look.
+        Call it before the edit is saved, or a carried Rotation takes the turn for one by hand."""
+        self._orient_unseen -= upright.keys()
+        self.session.store_upright(upright)
 
     def _freeze_resolved_meter(self, metrics: Dict[str, Any]) -> None:
         """Store the meter rect this render resolved, so nothing detects it a second time. The render
@@ -11815,6 +12429,8 @@ class AppController(QObject):
             logger.exception("Saving the active frame's thumbnail on exit failed")
         self._autocrop_cancel_requested = True
         self.batch_autocrop_worker.cancel(self._autocrop_batch_token)
+        self.batch_orient_worker.cancel(self._orient_batch_token)
+        self._cancel_first_orient()
         self.thumbnail_render_worker.cancel(self._thumbnail_render_generation)
         if self.norm_thread.isRunning():
             self.norm_worker.cancel()

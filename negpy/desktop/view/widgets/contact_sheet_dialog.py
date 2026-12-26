@@ -27,6 +27,7 @@ from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog, ha
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, align_slider_columns
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.interfaces import IRepository
+from negpy.features.geometry.models import orients_on_arm
 from negpy.services.export.contact_sheet import ContactSheetService
 from negpy.services.export.contact_sheet_layout import (
     DEFAULT_PAPER,
@@ -47,7 +48,7 @@ from negpy.services.export.contact_sheet_layout import (
     plan_sheets,
     snap_paper,
 )
-from negpy.services.film_edge.geometry import FRAME_SIZES_120, SheetFormat, film_geometry
+from negpy.services.film_edge.geometry import FRAME_SIZES_120, FilmGeometry, SheetFormat, film_geometry
 from negpy.services.export.contact_sheet_roll import (
     SheetFrame,
     SheetLook,
@@ -308,6 +309,7 @@ class ContactSheetDialog(QDialog):
         self._variant = _EDITED_TILES
         self._tile_sets: list[list[Optional[np.ndarray]]] = [[None] * len(self._frames) for _ in self._variant_frames]
         self._shape_sets: list[list[Optional[tuple[int, int]]]] = [[None] * len(self._frames) for _ in self._variant_frames]
+        self._rotation_sets: list[list[Optional[int]]] = [[None] * len(self._frames) for _ in self._variant_frames]  # as drawn
         self._tiles_done = [0] * len(self._variant_frames)
         self._generations: dict[int, int] = {}
         self._tiles = self._tile_sets[_EDITED_TILES]
@@ -631,7 +633,7 @@ class ContactSheetDialog(QDialog):
     def _film_changed(self) -> None:
         geometry = self._geometry()
         self._look = self._look_for(self._format)
-        self._turns = [turns_for(frame, geometry, shape) if shape else 0 for frame, shape in zip(self._frames, self._tile_shapes)]
+        self._turns = self._turns_on(geometry)
         aspects = None if self.film_edges_btn.isChecked() else self._aspects(self.numbers())
         width, height = better_orientation(*self._paper, geometry, len(self.kept_frames()), self._label_on(), aspects)
         self._set_paper(width, height, snap=False)
@@ -686,13 +688,17 @@ class ContactSheetDialog(QDialog):
         self._tiles = self._tile_sets[variant]
         self._tile_shapes = self._shape_sets[variant]
         geometry = self._geometry()
-        self._turns = [turns_for(frame, geometry, shape) if shape else 0 for frame, shape in zip(self._frames, self._tile_shapes)]
+        self._turns = self._turns_on(geometry)
         self.proof_label.setText(proof.note if proofing else proof.reason)
         self.proof_label.setVisible(bool(self.proof_label.text()))
         self._request_tiles(variant)
         self._schedule_render()
 
-    def _on_tile_ready(self, generation: int, index: int, tile) -> None:
+    def _turns_on(self, geometry: FilmGeometry) -> list[int]:
+        drawn = zip(self._frames, self._tile_shapes, self._rotation_sets[self._variant])
+        return [turns_for(frame, geometry, shape, rotation) if shape else 0 for frame, shape, rotation in drawn]
+
+    def _on_tile_ready(self, generation: int, index: int, tile, rotation: Optional[int] = None) -> None:
         variant = self._generations.get(generation)
         if variant is None or not 0 <= index < len(self._frames):
             return
@@ -700,10 +706,11 @@ class ContactSheetDialog(QDialog):
         if tile is not None:
             self._tile_sets[variant][index] = tile
             self._shape_sets[variant][index] = tile.shape[:2]
+            self._rotation_sets[variant][index] = rotation
         if variant != self._variant:
             return
         if tile is not None:
-            self._turns[index] = turns_for(self._frames[index], self._geometry(), tile.shape[:2])
+            self._turns[index] = turns_for(self._frames[index], self._geometry(), tile.shape[:2], rotation)
         if not self._render_timer.isActive():
             self._render_timer.start(_TILE_REPAINT_MS)
 
@@ -756,7 +763,11 @@ class ContactSheetDialog(QDialog):
         self.next_btn.setEnabled(self._page < pages - 1)
         self.page_label.setText(tr("Sheet {value} of {pages}", value=self._page + 1, pages=pages))
         final = plan if not self.pick_btn.isChecked() else self.plan()
-        self.export_btn.setEnabled(bool(final.pages))
+        done = self._tiles_done[self._variant]
+        drawing = self._source is not None and done < len(self._frames)
+        # Orient After Crop decides while a tile is drawn how wide that frame prints.
+        waits = drawing and any(g.crop_from_auto and orients_on_arm(g) for g in (f.config.geometry for f in self.kept_frames()))
+        self.export_btn.setEnabled(bool(final.pages) and (self.film_edges_btn.isChecked() or not waits))
         if not final.pages:
             self.summary_label.setText(final.reason)
             set_hint_kind(self.summary_label, "warning")
@@ -790,8 +801,7 @@ class ContactSheetDialog(QDialog):
             )
         if self._left_out:
             text = tr("{summary} · {value} left out", summary=text, value=len(self._left_out))
-        done = self._tiles_done[self._variant]
-        if self._source is not None and done < len(self._frames):
+        if drawing:
             text = tr("{summary} · preview {value}/{total}", summary=text, value=done, total=len(self._frames))
         self.summary_label.setText(text)
 

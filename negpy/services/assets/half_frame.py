@@ -358,7 +358,7 @@ def diptych_configs(repo: Any, file_hash: Optional[str]) -> Optional[tuple[Any, 
     """The two halves' saved edits for a whole-frame scan, or None when it has none.
 
     A half with no saved edit takes its sibling's, so a scan where only one side was
-    worked on still renders as a consistent pair. Any ``#``-suffixed hash is rejected:
+    worked on still renders as a consistent pair. It keeps the way up Auto Orient found. Any ``#``-suffixed hash is rejected:
     a half is not a diptych, and a composite's base is its reference frame, whose half
     edits are not the composite's. A scan the user never split is rejected too — see
     `split_scans`.
@@ -370,7 +370,21 @@ def diptych_configs(repo: Any, file_hash: Optional[str]) -> Optional[tuple[Any, 
     first, second = found.get(keys[0]), found.get(keys[1])
     if first is None and second is None:
         return None
-    return (first or second, second or first)
+    if first is None:
+        return _borrowed_half(repo, keys[0], second), second
+    return first, second or _borrowed_half(repo, keys[1], first)
+
+
+def _borrowed_half(repo: Any, half: str, sibling: Any) -> Any:
+    from negpy.features.geometry.logic import match_orientation
+    from negpy.features.geometry.orient import rotation_from_upright
+
+    upright = repo.load_upright_turns([half]).get(half)
+    if upright is None:
+        return sibling
+    target = replace(sibling.geometry, rotation=rotation_from_upright(upright, sibling.geometry))
+    geometry, analysis_rect = match_orientation(sibling.geometry, sibling.process.analysis_rect, target)
+    return replace(sibling, geometry=geometry, process=replace(sibling.process, analysis_rect=analysis_rect))
 
 
 def _luma(buf: np.ndarray) -> np.ndarray:

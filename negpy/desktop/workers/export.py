@@ -595,6 +595,7 @@ class ExportWorker(QObject):
                     step += 1
                     self.progress.emit(step, total, os.path.splitext(frame.name)[0])
                     next_path = job.frames[indices[n + 1]].asset.get("path") if n + 1 < len(indices) else None
+                    rotations: list[int] = []
                     tile = self._processor.render_display_array(
                         info["path"],
                         tile_params(frame.config),
@@ -609,12 +610,13 @@ class ExportWorker(QObject):
                         gutter_thickness=float(info.get("gutter_thickness") or 0.0),
                         split_axis=str(info.get("split_axis") or "x"),
                         keep_source=next_path == info.get("path"),
+                        on_rotation=rotations.append,
                     )
                     if tile is None:
                         # The frame prints blank so the numbering stays in step.
                         self.error.emit(tr("{name}: could not be rendered for the contact sheet", name=frame.name))
                         continue
-                    turns[index] = turns_for(frame, geometry, tile.shape[:2])
+                    turns[index] = turns_for(frame, geometry, tile.shape[:2], next(iter(rotations), None))
                     tiles[index] = tile
 
                 if self._cancel.is_set():

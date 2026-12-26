@@ -58,6 +58,8 @@ class AppConfig:
     # Rendered frames kept for instant navigate-back, tens of MB of VRAM each at
     # preview_render_size=1600. HQ frames stay on the full-res budget above.
     render_memo_max_entries: int = 8
+    # The model Auto Orient runs, a key of photo_upright.MODELS. Set in Preferences.
+    orient_model: str = "full"
     # Canvas zoom (1.0 = 100%)
     canvas_zoom_min: float = 0.25
     canvas_zoom_max: float = 8.0

@@ -86,6 +86,7 @@ class LaunchRecipe:
     quit_after_export: bool = False
     auto_crop: bool = False  # --render only: arm Auto Crop on a frame with no crop of its own
     film_mode: Optional[str] = None  # --render only: the Film Mode of a scan with no saved edit
+    auto_orient: bool = False  # --render only: turn an unrotated frame upright
     # Set by the window when this recipe came with the launch that started NegPy.
     started_app: bool = False
 
