@@ -90,6 +90,8 @@ class ScannerCapabilities:
     film_types: tuple[str, ...] = ()
     max_samples: int = 1  # per-line multi-sample bound; 1 = single read
     superfine: bool = False  # one line per pass, slower, owes the host no registration
+    #: The bands that the CCD rows leave in a fast pass can be removed (`ScanParams.deband`).
+    deband: bool = False
     #: A diffuser the transport can move into the light path (Minolta's Grain Dissolver).
     grain_dissolver: bool = False
     button_scan: bool = False  # front-panel buttons the backend can poll (`poll_button`)

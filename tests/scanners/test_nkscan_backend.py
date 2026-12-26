@@ -727,6 +727,14 @@ def test_a_held_device_refuses_a_stateless_meter() -> None:
 # ── analog gain ───────────────────────────────────────────────────────────
 
 
+def test_deband_reaches_the_scan_and_shows_only_where_the_rows_scan_together() -> None:
+    backend, module = make_backend()
+    assert backend.list_devices()[0].capabilities.deband is bool(module.caps.multi_line)
+    for deband in (True, False):
+        _scan(backend, dataclasses.replace(_PARAMS, deband=deband))
+        assert module.opened[-1].scans[-1]["deband"] is deband
+
+
 def test_the_backend_offers_analog_gain() -> None:
     backend, _ = make_backend()
     assert backend.list_devices()[0].capabilities.analog_gain

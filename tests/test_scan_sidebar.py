@@ -852,6 +852,7 @@ def _scan_params(sidebar, controller):
 
 def test_the_white_balance_lock_starts_from_the_film() -> None:
     sidebar, controller = _sidebar(_WB_DEVICE)
+    sidebar.advanced_fold.set_open(True)
     assert sidebar.wb_lock_btn.isVisibleTo(sidebar) is True
     assert _scan_params(sidebar, controller).params.lock_white_balance is False
     sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("positive"))
@@ -875,6 +876,40 @@ def test_a_device_without_the_lock_hides_it_and_sends_none() -> None:
     sidebar, controller = _sidebar(NKSCAN_DEVICE)
     assert sidebar.wb_lock_btn.isVisibleTo(sidebar) is False
     assert _scan_params(sidebar, controller).params.lock_white_balance is None
+
+
+_ADVANCED_DEVICE = replace(NKSCAN_DEVICE, capabilities=replace(NKSCAN_CAPS, analog_gain=True, white_balance_lock=True, deband=True))
+
+
+def test_the_advanced_settings_start_folded_and_hide_where_the_device_has_none() -> None:
+    sidebar, _ = _sidebar(_ADVANCED_DEVICE)
+    controls = (sidebar.analog_gain_slider, sidebar.wb_lock_btn, sidebar.deband_btn)
+    assert sidebar.advanced_fold.button.isVisibleTo(sidebar) is True
+    assert not any(c.isVisibleTo(sidebar) for c in controls)
+    sidebar.advanced_fold.set_open(True)
+    assert all(c.isVisibleTo(sidebar) for c in controls)
+
+    plain, _ = _sidebar(MINIMAL_DEVICE)
+    assert plain.advanced_fold.button.isVisibleTo(plain) is False
+
+
+def test_remove_bands_reaches_the_request_and_hides_with_superfine() -> None:
+    sidebar, controller = _sidebar(_ADVANCED_DEVICE)
+    assert _scan_params(sidebar, controller).params.deband is True
+    sidebar.superfine_btn.setChecked(True)
+    assert sidebar.deband_btn.isHidden() is True
+    sidebar.superfine_btn.setChecked(False)
+    assert sidebar.deband_btn.isHidden() is False
+    sidebar.deband_btn.setChecked(False)
+    assert sidebar.settings.deband is False
+    assert _scan_params(sidebar, controller).params.deband is False
+
+
+def test_a_device_without_remove_bands_keeps_the_saved_choice() -> None:
+    sidebar, _ = _sidebar(NKSCAN_DEVICE, settings={"backend": "nkscan", "deband": False})
+    sidebar._update_settings_from_ui()
+    assert sidebar.deband_btn.isHidden() is True
+    assert sidebar.settings.deband is False
 
 
 def test_the_request_names_the_film_only_where_the_device_takes_one() -> None:

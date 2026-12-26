@@ -851,7 +851,7 @@ NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la 
 
 **Plustek**: funzionano OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 e 7600i v2; per altri modelli, prova SANE. Su Windows, installa prima il driver USB ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: non richiede SANE. Su Linux, l'USB richiede una regola udev per il produttore `04b0`.
 
-<!-- panel:scan_quality src:d5872958 -->
+<!-- panel:scan_quality src:38cb0aeb -->
 ### Pellicola e qualità
 
 *   **Pellicola**: Negativo a colori, Negativo B/N, Diapositiva o Kodachrome. Stabilisce il rilevamento dei fotogrammi, la misurazione, la disponibilità dell'infrarosso e la Modalità pellicola di ogni nuovo fotogramma.
@@ -864,8 +864,10 @@ NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la 
 *   **Superfine** (Coolscan): scansiona una riga per passata. Più lento.
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): porta il diffusore dello scanner nel percorso della luce, per una grana più morbida e una luce più uniforme. Più lento. Le anteprime vengono acquisite senza.
 *   **Autofocus**, **Esposizione automatica** ed **Esposizione**: messa a fuoco ed esposizione sullo scanner, prima della scansione.
+*   **Avanzate** (Coolscan): apre le impostazioni seguenti.
 *   **Guadagno analogico** (Coolscan): più o meno esposizione dello scanner rispetto a quella misurata, in stop. La freccia apre **Rosso**, **Verde** e **Blu**, uno per canale.
 *   **Blocca bilanciamento del bianco** (Coolscan): mantiene il bilanciamento del colore dello scanner durante la misurazione. Se disattivato, misura ogni canale separatamente, per la massima gamma. È attivo per le diapositive e disattivato per i negativi.
+*   **Rimuovi bande** (Coolscan): rimuove le strisce sottili che le righe del sensore possono lasciare quando scansionano insieme. Compare solo dove la scansione può averne, quindi non con **Superfine**.
 
 <!-- panel:scan_framing src:945dad86 -->
 ### Inquadratura

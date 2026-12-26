@@ -91,6 +91,9 @@ class ScanParams:
     # None takes the film's default (`locks_white_balance`). Only a backend with
     # ScannerCapabilities.white_balance_lock reads it.
     lock_white_balance: bool | None = None
+    # Remove the bands that the CCD rows leave in a fast pass; a superfine pass has none. Only a
+    # backend with ScannerCapabilities.deband reads it.
+    deband: bool = True
 
     @property
     def has_analog_gain(self) -> bool:

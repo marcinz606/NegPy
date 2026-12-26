@@ -34,7 +34,7 @@ from negpy.desktop.view.styles.templates import (
     wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
-from negpy.desktop.view.widgets.fold import rail_fold
+from negpy.desktop.view.widgets.fold import group_fold, rail_fold
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 from negpy.desktop.view.widgets.step_combo import StepCombo
@@ -278,6 +278,7 @@ class ScanSidebar(QWidget):
         self._caps_superfine = False
         self._caps_grain_dissolver = False
         self._caps_wb_lock = False
+        self._caps_deband = False
         self._caps_max_samples = 1
         self._caps_quality_presets = False
         self._caps_button_scan = False
@@ -500,9 +501,14 @@ class ScanSidebar(QWidget):
             tr("Lock White Balance"),
             tr("Keep the scanner's own color balance. Off sets each color channel apart for the most range, as for a negative."),
         )
+        self.deband_btn = tool_toggle(
+            "fa5s.grip-lines-vertical",
+            tr("Remove Bands"),
+            tr("Remove the fine stripes that the sensor rows can leave when they scan together."),
+        )
         for row_btns in (
             (self.ir_btn, self.superfine_btn),
-            (self.autofocus_btn, self.ae_btn, self.grain_dissolver_btn, self.wb_lock_btn),
+            (self.autofocus_btn, self.ae_btn, self.grain_dissolver_btn),
         ):
             row = QHBoxLayout()
             for btn in row_btns:
@@ -534,9 +540,15 @@ class ScanSidebar(QWidget):
             slider.setToolTip(tip)
             self.channel_gain_sliders += (slider,)
         self.channel_gain_fold = rail_fold("scan_channel_gain", self.analog_gain_slider, *self.channel_gain_sliders)
-        quality.addWidget(self.analog_gain_slider)
-        quality.addWidget(self.channel_gain_fold)
-        self._set_analog_gain_visible(False)
+        advanced_toggles = QHBoxLayout()
+        for btn in (self.wb_lock_btn, self.deband_btn):
+            advanced_toggles.addWidget(btn, 1)
+        advanced_header, self.advanced_fold = group_fold(
+            "scan_advanced", tr("Advanced"), self.analog_gain_slider, self.channel_gain_fold, advanced_toggles
+        )
+        quality.addLayout(advanced_header)
+        quality.addWidget(self.advanced_fold)
+        self._sync_advanced(None)
         layout.addWidget(self.quality_body)
 
         self.framing_body, framing = self._body()
@@ -642,7 +654,8 @@ class ScanSidebar(QWidget):
         self.eject_after_act.toggled.connect(lambda: self._update_settings_from_ui())
         self.ae_btn.toggled.connect(lambda: self._on_ae_toggled())
         self.dust_btn.currentChanged.connect(lambda _i: self._on_ir_toggled(self.dust_btn.currentData() == "ir"))
-        self.superfine_btn.toggled.connect(lambda: self._update_settings_from_ui())
+        self.superfine_btn.toggled.connect(lambda: self._on_superfine_toggled())
+        self.deband_btn.toggled.connect(lambda: self._update_settings_from_ui())
         self.grain_dissolver_btn.toggled.connect(lambda: self._update_settings_from_ui())
         self.wb_lock_btn.toggled.connect(lambda: self._on_wb_lock_toggled())
         self.button_btn.toggled.connect(lambda: self._update_settings_from_ui())
@@ -892,7 +905,6 @@ class ScanSidebar(QWidget):
             self.scan_window_widget.setVisible(False)
             self.scan_window_status.setVisible(False)
             self._set_exposure_lock_visible(False)
-            self._set_analog_gain_visible(False)
             self.exposure_slider.setVisible(False)
             self.autofocus_btn.setVisible(False)
             self.ae_btn.setVisible(False)
@@ -901,7 +913,6 @@ class ScanSidebar(QWidget):
             self.dust_widget.setVisible(False)
             self.superfine_btn.setVisible(False)
             self.grain_dissolver_btn.setVisible(False)
-            self.wb_lock_btn.setVisible(False)
             self.samples_widget.setVisible(False)
             self.quality_widget.setVisible(False)
             self.quality_hint.setVisible(False)
@@ -914,6 +925,8 @@ class ScanSidebar(QWidget):
             self._caps_superfine = False
             self._caps_grain_dissolver = False
             self._caps_wb_lock = False
+            self._caps_deband = False
+            self._sync_advanced(None)
             self._caps_max_samples = 1
             self._caps_quality_presets = False
             self._caps_button_scan = False
@@ -1061,6 +1074,10 @@ class ScanSidebar(QWidget):
         self.superfine_btn.setVisible(self._caps_superfine)
         self.superfine_btn.setChecked(self._caps_superfine and self._settings.superfine)
         self.superfine_btn.blockSignals(False)
+        self._caps_deband = bool(caps.deband)
+        self.deband_btn.blockSignals(True)
+        self.deband_btn.setChecked(self._settings.deband)
+        self.deband_btn.blockSignals(False)
 
         self._caps_grain_dissolver = bool(caps.grain_dissolver)
         self.grain_dissolver_btn.blockSignals(True)
@@ -1098,7 +1115,6 @@ class ScanSidebar(QWidget):
         self.film_type_btn.blockSignals(False)
 
         self._caps_wb_lock = bool(caps.white_balance_lock)
-        self.wb_lock_btn.setVisible(self._caps_wb_lock)
 
         # Last: it gates IR and ICE on the film, so it needs both the ICE capability and the
         # film list this device offers, which are read further up.
@@ -1168,7 +1184,7 @@ class ScanSidebar(QWidget):
         if caps.exposure_lock:
             self._update_exposure_lock_status()
 
-        self._set_analog_gain_visible(caps.analog_gain)
+        self._sync_advanced(caps)
         for gain_slider, value in zip(
             (self.analog_gain_slider, *self.channel_gain_sliders), (self._settings.analog_gain_ev, *self._settings.channel_gain_ev)
         ):
@@ -1600,9 +1616,20 @@ class ScanSidebar(QWidget):
         self.exposure_lock_widget.setVisible(visible)
         self.exposure_lock_status.setVisible(visible)
 
-    def _set_analog_gain_visible(self, visible: bool) -> None:
-        self.analog_gain_slider.setVisible(visible)
-        self.channel_gain_fold.setVisible(visible and self.channel_gain_fold.is_open())
+    def _sync_advanced(self, caps: ScannerCapabilities | None) -> None:
+        """Show each Advanced control where the device has it. A Superfine pass leaves no bands to remove."""
+        gain = caps is not None and caps.analog_gain
+        self.analog_gain_slider.setVisible(gain)
+        self.channel_gain_fold.setVisible(gain and self.channel_gain_fold.is_open())
+        self.wb_lock_btn.setVisible(self._caps_wb_lock)
+        deband = self._caps_deband and not (self._caps_superfine and self.superfine_btn.isChecked())
+        self.deband_btn.setVisible(deband)
+        self.advanced_fold.content.setVisible(gain or self._caps_wb_lock or deband)
+
+    def _on_superfine_toggled(self) -> None:
+        device = self._current_device()
+        self._sync_advanced(device.capabilities if device else None)
+        self._update_settings_from_ui()
 
     def _analog_gain(self) -> tuple[float, tuple[float, float, float]]:
         """(all channels, (red, green, blue)) in stops; the saved values while the device has no Analog Gain."""
@@ -1907,6 +1934,7 @@ class ScanSidebar(QWidget):
             lock_white_balance=self._wb_lock_param(),
             analog_gain_ev=self._settings.analog_gain_ev if device.capabilities.analog_gain else 0.0,
             channel_gain_ev=self._settings.channel_gain_ev if device.capabilities.analog_gain else (0.0, 0.0, 0.0),
+            deband=self._settings.deband,
         )
 
         self._update_settings_from_ui()
@@ -2105,6 +2133,7 @@ class ScanSidebar(QWidget):
             eject_after_batch=self.eject_after_act.isChecked(),
             analog_gain_ev=analog_gain_ev,
             channel_gain_ev=channel_gain_ev,
+            deband=self.deband_btn.isChecked() if self._caps_deband else self._settings.deband,
         )
         self._sync_quality_preset()
         self._update_summary()

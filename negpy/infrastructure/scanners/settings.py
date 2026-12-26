@@ -73,6 +73,7 @@ class ScannerSettings:
     # White Balance lock per film type, only where it differs from the film's default
     # (params.locks_white_balance).
     white_balance_lock: dict[str, bool] = field(default_factory=dict)
+    deband: bool = True
 
     def __post_init__(self) -> None:
         # JSON round-trips tuples as lists and dict keys as strings; coerce back.

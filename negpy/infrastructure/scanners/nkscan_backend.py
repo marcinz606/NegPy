@@ -122,6 +122,7 @@ def _caps_for(caps: Any) -> ScannerCapabilities:
         # One read mode means no Superfine to switch: every pass on the unit is already one
         # line at a time.
         superfine=bool(caps.multi_line),
+        deband=bool(caps.multi_line),
         exposure_lock=True,
         analog_gain=True,
         white_balance_lock=True,
@@ -518,6 +519,7 @@ class NkscanBackend:
                 superfine=bool(params.superfine),
                 infrared=bool(params.capture_ir),
                 clean=bool(params.clean),
+                deband=bool(params.deband),
                 exposures=exposures,
                 progress=report,
                 **metering,

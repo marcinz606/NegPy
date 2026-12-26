@@ -866,8 +866,10 @@ NegPy keeps macOS and Windows awake while it scans. On Linux, turn off automatic
 *   **Infrared**: **IR** scans an infrared channel, for dust removal on the Retouch card. **ICE** (Coolscan) removes the dust in the scanner instead. A scanner without ICE shows one **IR** toggle. Not for B&W. Both start off for Kodachrome, where ICE can erase fine detail.
 *   **Superfine** (Coolscan): scans one line per pass. Slower.
 *   **Autofocus**, **Auto-exposure** and **Exposure**: focus and exposure on the scanner, before the scan.
+*   **Advanced** (Coolscan): opens the settings below.
 *   **Analog Gain** (Coolscan): more or less scanner exposure than the metered one, in stops. The chevron opens **Red**, **Green** and **Blue**, one per channel.
 *   **Lock White Balance** (Coolscan): keeps the scanner's own color balance when it meters. Off meters each channel apart, for the most range. It starts on for slides and off for negatives.
+*   **Remove Bands** (Coolscan): removes the fine stripes that the sensor rows can leave when they scan together. Hidden where a scan has none, as with **Superfine**.
 
 <!-- panel:scan_framing -->
 ### Framing
