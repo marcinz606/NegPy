@@ -1,6 +1,7 @@
 """A drag of rotation, tilt, swing or distortion keeps the meter readings of the frame before it.
 The frame after the drag measures again, and equals a frame that no drag came before."""
 
+import math
 from dataclasses import replace
 from unittest.mock import MagicMock
 
@@ -9,9 +10,11 @@ import pytest
 
 import negpy.services.rendering.gpu_engine as gpu_engine
 import negpy.services.rendering.image_processor as image_processor
+from negpy.domain.interfaces import PipelineContext
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.geometry.logic import carry_rect, frame_to_film_matrix, turned_crop
 from negpy.features.geometry.models import GeometryConfig, with_auto_crop
+from negpy.features.geometry.processor import GeometryProcessor
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.services.view.coordinate_mapping import CoordinateMapping
 
@@ -202,6 +205,16 @@ def test_a_print_slider_drag_leaves_the_readings_filed_as_measured(bench, monkey
 
 
 @needs_gpu
+def test_a_tilt_drag_that_shrinks_a_drawn_crop_keeps_the_readings(bench):
+    start = _crops()["own crop"]
+    x1, y1, x2, y2 = start.geometry.crop_rect
+    _, before = bench.render(start)
+    smaller = (x1 + 0.02, y1 + 0.02, x2 - 0.02, y2 - 0.02)
+    _, held = bench.render(_sub(start, "geometry", converge_v=6.0, crop_rect=smaller), hold=True)
+    assert held["metered_anchor"] == before["metered_anchor"]
+
+
+@needs_gpu
 @pytest.mark.parametrize("change", [("geometry", {"flip_horizontal": True}), ("process", {"analysis_buffer": 0.2})])
 def test_a_drag_frame_with_another_change_measures(bench, change):
     start = _crops()["own crop"]
@@ -225,7 +238,7 @@ _CARRIED = [
 @pytest.mark.parametrize("turns", [0, 1])
 @pytest.mark.parametrize("warp", _CARRIED, ids=str)
 def test_a_carried_crop_stays_on_its_film(warp, turns):
-    """The film under the middle of the crop is the same film after the warp, and the way back is exact."""
+    """The crop holds no film that it did not hold before the warp, and nearly all of what it did."""
     before = GeometryConfig(rotation=turns, fine_rotation=1.0, converge_v=-1.0, distortion_k1=0.01)
     after = replace(before, **warp)
     shape, rect = (400, 600, 3), (0.25, 0.3, 0.65, 0.7)
@@ -246,9 +259,26 @@ def test_a_carried_crop_stays_on_its_film(warp, turns):
         )
         return CoordinateMapping.map_click_to_raw(nx, ny, grid)
 
-    assert in_source((x1 + x2) / 2, (y1 + y2) / 2, after) == pytest.approx(in_source(0.45, 0.5, before), abs=0.004)
+    assert in_source((x1 + x2) / 2, (y1 + y2) / 2, after) == pytest.approx(in_source(0.45, 0.5, before), abs=0.01)
+    assert (x2 - x1) * (y2 - y1) > 0.85 * (0.65 - 0.25) * (0.7 - 0.3)
     assert (x2 - x1) / (y2 - y1) == pytest.approx((0.65 - 0.25) / (0.7 - 0.3))
     assert carry_rect(rect, shape, before, before) == pytest.approx(rect, abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    "warp", [{"converge_v": 10.0}, {"converge_h": -10.0}, {"converge_v": 5.0, "converge_h": 5.0}, {"distortion_k1": 0.1}], ids=str
+)
+def test_a_carried_crop_takes_in_nothing_around_its_film(warp):
+    """Tilt and Swing narrow the film at one end, where the scanner bed would show beside it."""
+    shape, rect = (400, 600), (0.15, 0.15, 0.85, 0.85)
+    film = np.zeros((*shape, 3), np.float32)
+    film[60:340, 90:510] = 1.0
+    after = GeometryConfig(**warp)
+    out = GeometryProcessor(after).process(film, PipelineContext(scale_factor=1.0, original_size=(600, 400), process_mode="C41"))
+    x1, y1, x2, y2 = carry_rect(rect, shape, GeometryConfig(), after)
+    held = out[math.ceil(y1 * 400) + 1 : math.floor(y2 * 400) - 1, math.ceil(x1 * 600) + 1 : math.floor(x2 * 600) - 1]
+    assert held.min() > 0.99
+    assert (x2 - x1) * (y2 - y1) > 0.75 * 0.7 * 0.7
 
 
 def test_a_turned_crop_keeps_its_size_and_a_full_one_stays_in_the_frame():

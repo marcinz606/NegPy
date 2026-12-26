@@ -15,6 +15,7 @@ from negpy.features.geometry.models import (
     AspectRatio,
     AutocropMode,
     GeometryConfig,
+    holds_own_skew,
     squares_on_arm,
 )
 from negpy.kernel.image.logic import apply_geometry_orientation, get_luminance
@@ -1034,7 +1035,8 @@ def carry_rect(
     rect: Tuple[float, float, float, float], shape: Tuple[int, ...], before: GeometryConfig, after: GeometryConfig
 ) -> Tuple[float, float, float, float]:
     """A crop found under `before`, on the same film under `after`, for two geometries that differ only by
-    fine rotation, tilt, swing or distortion. It keeps its shape and stays in the frame. `shape` is the source's."""
+    fine rotation, tilt, swing or distortion. It keeps its shape and stays in the frame. A turn keeps its size, and
+    the other warps fit it inside the film it held. `shape` is the source's."""
     h, w = shape[:2] if before.rotation % 2 == 0 else (shape[1], shape[0])
 
     def moved(nx: float, ny: float) -> np.ndarray:
@@ -1051,12 +1053,18 @@ def carry_rect(
         return np.array([nx * w, ny * h])
 
     x1, y1, x2, y2 = rect
-    tl, tr_, br, bl = moved(x1, y1), moved(x2, y1), moved(x2, y2), moved(x1, y2)
-    wide = (np.linalg.norm(tr_ - tl) + np.linalg.norm(br - bl)) / (2.0 * w * (x2 - x1))
-    tall = (np.linalg.norm(bl - tl) + np.linalg.norm(br - tr_)) / (2.0 * h * (y2 - y1))
+    xs, ys = (x1, (x1 + x2) / 2.0, x2), (y1, (y1 + y2) / 2.0, y2)
+    film = np.array([[moved(x, y) for x in xs] for y in ys])
+    across, down = (film[:, 2] - film[:, 0]).sum(axis=0), (film[2] - film[0]).sum(axis=0)
+    a = math.atan2(across[1] - down[0], across[0] + down[1])
+    turn = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    level = film @ turn  # the film with its turn taken out
+    low = np.array([level[:, 0, 0].max(), level[0, :, 1].max()])
+    high = np.array([level[:, 2, 0].min(), level[2, :, 1].min()])
+    wide, tall = (high - low) / (w * (x2 - x1), h * (y2 - y1))
     scale = min(wide, tall, 1.0 / (x2 - x1), 1.0 / (y2 - y1))
     half_w, half_h = scale * (x2 - x1) / 2.0, scale * (y2 - y1) / 2.0
-    cx, cy = moved((x1 + x2) / 2.0, (y1 + y2) / 2.0) / (w, h)
+    cx, cy = turn @ ((low + high) / 2.0) / (w, h)
     cx, cy = min(max(cx, half_w), 1.0 - half_w), min(max(cy, half_h), 1.0 - half_h)
     return (float(cx - half_w), float(cy - half_h), float(cx + half_w), float(cy + half_h))
 
@@ -1147,13 +1155,13 @@ def _normalized(box: np.ndarray, size: np.ndarray) -> _Rect:
 
 
 def fit_crop_to_photo(rect: _Rect, shape: Tuple[int, ...], geometry: GeometryConfig) -> _Rect:
-    """`rect` shrunk about its center until the turned photo covers it, in its own shape. Unchanged with no Fine
-    Rotation, or where the photo covers it. `shape` is the source's.
+    """`rect` shrunk about its center until the warped photo covers it, in its own shape. Unchanged with no Fine
+    Rotation, Tilt or Swing, or where the photo covers it. `shape` is the source's.
 
     A crop near a corner of the frame would shrink to nothing, because the frame turns about its own center and
     the photo can leave the crop's center. It never shrinks below the box that fits in itself when turned by the
     same angle: past that size it moves instead."""
-    if geometry.fine_rotation == 0.0:
+    if not holds_own_skew(geometry):
         return rect
     edges, size = _turned_photo(shape, geometry)
     low, high = np.array(rect[:2]) * size, np.array(rect[2:]) * size
@@ -1178,6 +1186,10 @@ def _warps(geometry: GeometryConfig) -> Dict[str, float]:
     return {f: getattr(geometry, f) for f in ("fine_rotation", "converge_v", "converge_h", "distortion_k1")}
 
 
+def same_warps(a: GeometryConfig, b: GeometryConfig) -> bool:
+    return _warps(a) == _warps(b)
+
+
 def turns_found_crop(before: GeometryConfig, after: GeometryConfig) -> bool:
     """`after` only turns, tilts, swings or distorts a photo that Auto Crop has found the crop of. Square Before Crop
     looks for it again."""
@@ -1196,14 +1208,14 @@ def turned_crop(start: GeometryConfig, geometry: GeometryConfig, shape: Tuple[in
         return geometry
     if not geometry.crop_from_auto:
         return replace(geometry, crop_rect=fit_crop_to_photo(rect, shape, geometry))
-    if _warps(start) != _warps(geometry):
+    if not same_warps(start, geometry):
         rect = fit_crop_to_photo(carry_rect(rect, shape, start, geometry), shape, geometry)
     return replace(geometry, crop_rect=rect, crop_detect_key=autocrop_detection_key(geometry))
 
 
 def slide_crop_on_photo(rect: _Rect, shape: Tuple[int, ...], geometry: GeometryConfig) -> _Rect:
     """`rect` at the nearest place where the turned photo covers it, at the same size when that fits."""
-    if geometry.fine_rotation == 0.0:
+    if not holds_own_skew(geometry):
         return rect
     edges, size = _turned_photo(shape, geometry)
     box = np.array(rect) * np.tile(size, 2)
@@ -1226,7 +1238,7 @@ def resize_crop_on_photo(
 
     The nearest box can be flat. So one that starts from the crop `start` gets no smaller than it on either side,
     unless `rect` is, and a new one no smaller than half the nearest box in the shape of `rect`."""
-    if geometry.fine_rotation == 0.0:
+    if not holds_own_skew(geometry):
         return rect
     edges, size = _turned_photo(shape, geometry)
     box = np.array(rect) * np.tile(size, 2)

@@ -3548,10 +3548,13 @@ class CanvasOverlay(QWidget):
         """The new crop box under the drag, on screen."""
         start = self._crop_draw_p1
         box = QRectF(start, self._crop_draw_p2 or start).normalized().intersected(self._view_rect)
-        if self.state.config.geometry.fine_rotation == 0.0 or box.isEmpty():
+        if box.isEmpty():
             return box
         asked = (*self._screen_to_norm(box.topLeft()), *self._screen_to_norm(box.bottomRight()))
-        x1, y1, x2, y2 = self._resized_on_photo(asked, (0, 1, 2, 3))
+        held = self._resized_on_photo(asked, (0, 1, 2, 3))
+        if held is asked:
+            return box
+        x1, y1, x2, y2 = held
         return QRectF(self._norm_to_screen(x1, y1), self._norm_to_screen(x2, y2))
 
     def _draw_crop_tool(self, painter: QPainter) -> None:
