@@ -21,6 +21,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def qapp():
+    from PyQt6 import sip
+    from PyQt6.QtCore import QThreadPool
     from PyQt6.QtWidgets import QApplication
     import sys
 
@@ -32,6 +34,16 @@ def qapp():
     yield app
     app.quit()
     app.processEvents()
+    # With the app, PyQt deletes the signals of a job that still runs in the pool. The events above can start one.
+    QThreadPool.globalInstance().waitForDone()
+    # As main() does on quit: PyQt's exit cleanup crashes when deleting a leftover window runs Python code.
+    for widget in [w for w in app.topLevelWidgets() if w.parent() is None and sip.ispyowned(w)]:
+        if not sip.isdeleted(widget):
+            sip.delete(widget)
+    # An interrupted run comes here after the run loop hook, and the events above can open a new device.
+    from negpy.infrastructure.gpu.device import GPUDevice
+
+    GPUDevice.destroy_singleton()
 
 
 @pytest.fixture(autouse=True)
@@ -161,22 +173,10 @@ def dialog_classes() -> list[tuple[Path, ast.ClassDef]]:
 
 @pytest.hookimpl(hookwrapper=True, trylast=True)
 def pytest_runtestloop(session):
-    """Stop background threads before pytest-cov generates its coverage report.
-
-    trylast=True means this wrapper's post-yield runs *before* pytest-cov's,
-    giving us a window to quit Qt threads and destroy the wgpu device before
-    GC destroys the Qt thread wrappers — preventing the SIGABRT on CI.
-    """
+    """Destroys the wgpu device before pytest-cov writes its report (trylast puts this ahead of it):
+    a device that is alive when GC destroys the Qt thread wrappers aborts the process on CI.
+    No Qt events run here: a pending timer can reach a window that ``qapp`` has deleted."""
     yield
-    try:
-        from PyQt6.QtWidgets import QApplication
-
-        app = QApplication.instance()
-        if app:
-            app.quit()
-            app.processEvents()
-    except Exception:
-        pass
     try:
         from negpy.infrastructure.gpu.device import GPUDevice
 
