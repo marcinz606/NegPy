@@ -201,6 +201,7 @@ from negpy.features.geometry.logic import (
     flip_pixel_rect,
     has_manual_crop,
     match_orientation,
+    same_warps,
     solve_keystone_from_edges,
     turn_pixel_rect,
     turned_crop,
@@ -3963,7 +3964,7 @@ class AppController(QObject):
             restored = _reverted_tool_config(entry[0], self.state.config, entry[2])
             if entry[0] == ToolMode.CROP_MANUAL:  # the photo can be tilted since
                 before = match_orientation(entry[2].geometry, None, restored.geometry)[0]
-                restored = replace(restored, geometry=self._keep_found_crop(restored.geometry, before))
+                restored = replace(restored, geometry=self._keep_warped_crop(restored.geometry, before))
             if restored != self.state.config:
                 if entry[0] == ToolMode.CROP_MANUAL and _crop_kind(restored) != _crop_kind(self.state.config):
                     self._crop_bounds_dirty = True  # a crop cleared meanwhile left the bounds of the whole frame
@@ -4917,9 +4918,12 @@ class AppController(QObject):
                 return geometry
         return start
 
-    def _keep_found_crop(self, geometry: GeometryConfig, before: Optional[GeometryConfig] = None) -> GeometryConfig:
-        """keep_crop_on_photo for an auto crop alone: Tilt, Swing and Distortion leave a drawn one."""
-        return self.keep_crop_on_photo(geometry, before) if geometry.crop_from_auto else geometry
+    def _keep_warped_crop(self, geometry: GeometryConfig, before: Optional[GeometryConfig] = None) -> GeometryConfig:
+        """keep_crop_on_photo, but a drawn crop stays as it is when it is new or when no warp changed."""
+        before = before or self.state.config.geometry
+        if not geometry.crop_from_auto and (same_warps(before, geometry) or not _same_rect(before.crop_rect, geometry.crop_rect)):
+            return geometry
+        return self.keep_crop_on_photo(geometry, before)
 
     def _fit_unseen_turn(self) -> None:
         """The photo is here: limit the crop of a turn that was made while it loaded."""
@@ -5039,7 +5043,7 @@ class AppController(QObject):
         except ValueError as exc:
             self.set_status(str(exc), 3000, "warning")
             return
-        new_geo = self._keep_found_crop(replace(geo, converge_v=converge_v, converge_h=converge_h))
+        new_geo = self._keep_warped_crop(replace(geo, converge_v=converge_v, converge_h=converge_h))
         self._crop_bounds_dirty = True
         self.session.update_config(replace(self.state.config, geometry=new_geo), persist=True)
         self._keystone_lines = {}
@@ -8312,7 +8316,7 @@ class AppController(QObject):
         how the HDR render exposure shipped writing a value that never reached the canvas.
         """
         if config.geometry != self.state.config.geometry:
-            config = replace(config, geometry=self._keep_found_crop(config.geometry))
+            config = replace(config, geometry=self._keep_warped_crop(config.geometry))
         needs_decode = source_token(config) != source_token(self.state.config)
         # render=False on the decode branch: state_changed would analyse bounds against
         # the stale pre-reload buffer.

@@ -280,12 +280,12 @@ Quando questa scheda si apre, i riquadri Filtratura, Tono e Risposta della carta
 
 Due riquadri: **Ritaglio** stabilisce la parte dell'immagine che conservi, e **Raddrizza** la ruota e la livella. Entrambi contengono i valori propri di questo fotogramma. Il loro pulsante **Applica ai fotogrammi** li copia sulla selezione o sull'intero rullino ([§1](#fotogramma-o-rullino)).
 
-<!-- panel:autocrop src:a4b0166f -->
+<!-- panel:autocrop src:33ceed8a -->
 ### 4.1 Ritaglio
 
 Scegli la parte dell'immagine da conservare, a mano o con il Ritaglio automatico.
 
-*   **Disegna**: trascina un ritaglio sull'immagine. Trascina un angolo per ridimensionarlo, l'interno per spostarlo o fuori dal riquadro per ruotarlo. `Invio` o **Fatto** conserva il ritaglio, e `Esc` ripristina il ritaglio precedente. Su un'immagine ruotata, il ritaglio si ferma al bordo della scansione. La **×** rimuove un ritaglio che hai disegnato. Disegnare disattiva il Ritaglio automatico.
+*   **Disegna**: trascina un ritaglio sull'immagine. Trascina un angolo per ridimensionarlo, l'interno per spostarlo o fuori dal riquadro per ruotarlo. `Invio` o **Fatto** conserva il ritaglio, e `Esc` ripristina il ritaglio precedente. Su un'immagine ruotata o inclinata, il ritaglio si ferma al bordo della scansione. La **×** rimuove un ritaglio che hai disegnato. Disegnare disattiva il Ritaglio automatico.
 *   **Ritaglio automatico** (anche sulla barra della scheda Geometria): trova i bordi dell'immagine e ritaglia su di essi. Cerca una sola volta: quando ruoti o inclini l'immagine, il ritaglio si muove con essa. Per cercare di nuovo, disattiva e riattiva Ritaglio automatico.
 *   **Proporzioni**: la forma del ritaglio, come `3:2` o `1:1`, ruotata per adattarsi al fotogramma. **Libero** usa la forma che trova NegPy, e puoi trascinare un lato alla volta. **Rileva** sceglie la forma standard più vicina.
 *   **Guida**: linee di composizione, come i terzi, mentre disegni. Il pulsante di rotazione le ruota.
@@ -296,7 +296,7 @@ Scegli la parte dell'immagine da conservare, a mano o con il Ritaglio automatico
 
 Il Ritaglio automatico richiede che la luce dello scanner o il supporto sia la parte più luminosa della scansione. Lascia stare un fotogramma quando l'immagine è luminosa quanto la luce, o quando il fotogramma successivo occupa gran parte di un lato. Ritaglia a mano un fotogramma del genere, oppure usa **Bordo della pellicola** e rifila verso l'interno.
 
-<!-- panel:geometry src:b9ee1cbe -->
+<!-- panel:geometry src:d2d44e95 -->
 ### 4.2 Raddrizza
 
 Ruota l'immagine e mettila in bolla.
@@ -304,7 +304,7 @@ Ruota l'immagine e mettila in bolla.
 *   **Ruota** e **Rifletti**: ruotano l'immagine di un quarto di giro o la specchiano. La barra degli strumenti ha gli stessi pulsanti.
 *   **Livella**: traccia una linea lungo l'orizzonte o un bordo verticale, e l'immagine ruota per metterla in bolla.
 *   **Allinea alla pellicola** (anche sulla barra della scheda Geometria): allinea l'immagine ai bordi della pellicola. Ignora il contenuto dell'immagine, quindi una foto scattata inclinata resta inclinata.
-*   **Rotazione fine**: ruota l'immagine di piccole quantità. Positivo è in senso orario. Un ritaglio che hai disegnato si riduce per restare dentro la scansione, e si allarga di nuovo quando ruoti indietro.
+*   **Rotazione fine**: ruota l'immagine di piccole quantità. Positivo è in senso orario. Un ritaglio che hai disegnato si riduce per restare dentro la scansione, anche con Basculaggio e Brandeggio. Si allarga di nuovo quando ruoti indietro, finché non chiudi NegPy.
 *   **Basculaggio** e **Brandeggio** (sezione ripiegabile): raddrizzano un edificio ripreso dal basso (Basculaggio) o un muro ripreso di lato (Brandeggio). **Traccia linee** imposta entrambi da linee lungo i quattro bordi della pellicola.
 *   **Ritaglia gli angoli vuoti**: elimina gli angoli vuoti lasciati da rotazione, Basculaggio e Brandeggio.
 

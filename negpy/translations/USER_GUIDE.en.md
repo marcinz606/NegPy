@@ -287,7 +287,7 @@ Two cards: **Crop** sets the part of the picture you keep, and **Straighten** tu
 
 Choose the part of the picture to keep, by hand or with Auto Crop.
 
-*   **Draw**: drag a crop on the picture. Drag a corner to resize it, the inside to move it, or outside the box to rotate. `Enter` or **Done** keeps the crop, and `Esc` puts back the crop you had before. On a turned picture, the crop stops at the edge of the scan. The **×** removes a crop you drew. Drawing turns Auto Crop off.
+*   **Draw**: drag a crop on the picture. Drag a corner to resize it, the inside to move it, or outside the box to rotate. `Enter` or **Done** keeps the crop, and `Esc` puts back the crop you had before. On a turned or tilted picture, the crop stops at the edge of the scan. The **×** removes a crop you drew. Drawing turns Auto Crop off.
 *   **Auto Crop** (also on the Geometry tab's bar): finds the edges of the picture and crops to them. It looks once: when you turn or tilt the picture, the crop goes with it. To look again, turn Auto Crop off and on.
 *   **Ratio**: the crop shape, such as `3:2` or `1:1`, turned to fit the frame. **Free** uses the shape NegPy finds, and you can drag one side at a time. **Detect** picks the nearest standard shape.
 *   **Guide**: composition lines, such as thirds, while you draw. The rotate button turns them.
@@ -306,7 +306,7 @@ Turn the picture and make it level.
 *   **Rotate** and **Flip**: turn the picture a quarter turn, or mirror it. The toolbar has the same buttons.
 *   **Level**: draw a line along the horizon or a vertical edge, and the picture turns to make it level.
 *   **Square to Film** (also on the Geometry tab's bar): lines the picture up with the edges of the film. It ignores what is in the picture, so a photo taken at a tilt stays tilted.
-*   **Fine Rotation**: turns the picture by small amounts. Positive is clockwise. A crop you drew shrinks to stay inside the scan, and grows back when you turn back.
+*   **Fine Rotation**: turns the picture by small amounts. Positive is clockwise. A crop you drew shrinks to stay inside the scan, also with Tilt and Swing. It grows back when you turn back, until you close NegPy.
 *   **Tilt** and **Swing** (fold): straighten a building shot from below (Tilt) or a wall shot from one side (Swing). **Draw Lines** sets both from lines along the four film edges.
 *   **Crop Empty Corners**: crops away the empty corners that rotation, Tilt and Swing leave.
 

@@ -46,6 +46,8 @@ _WARPS = [
     {"fine_rotation": 6.0, "distortion_k1": 0.1},
     {"fine_rotation": -6.0, "distortion_k1": -0.1, "converge_v": -10.0},
     {"fine_rotation": 6.0, "autocrop_offset": -20},
+    {"converge_v": 12.0},
+    {"converge_h": -8.0},
 ]
 
 
@@ -86,8 +88,8 @@ def test_a_fitted_crop_holds_only_the_photo_in_its_own_shape(rect, warp):
 def test_a_crop_the_photo_covers_is_left_alone():
     inner = (0.3, 0.3, 0.7, 0.7)
     assert fit_crop_to_photo(inner, _SHAPE, GeometryConfig(fine_rotation=10.0)) is inner
-    # Tilt alone does not confine a crop: Crop Empty Corners is the control for that.
-    for geometry in (GeometryConfig(), GeometryConfig(converge_v=15.0)):
+    # Distortion alone scales to fill the frame, so it leaves no edge to stay clear of.
+    for geometry in (GeometryConfig(), GeometryConfig(distortion_k1=0.1)):
         assert fit_crop_to_photo(_WIDE, _SHAPE, geometry) is _WIDE
         assert slide_crop_on_photo(_WIDE, _SHAPE, geometry) is _WIDE
         assert resize_crop_on_photo(_WIDE, (2, 3), False, _SHAPE, geometry) is _WIDE
@@ -163,6 +165,14 @@ def test_a_box_beside_the_photo_has_no_area():
     x1, y1, x2, y2 = resize_crop_on_photo((0.0, 0.0, 0.02, 0.03), (0, 1, 2, 3), False, _SHAPE, GeometryConfig(fine_rotation=20.0))
     assert 0.0 <= x2 - x1 < 1e-6 or 0.0 <= y2 - y1 < 1e-6
     assert x2 - x1 > -1e-9 and y2 - y1 > -1e-9
+
+
+@pytest.mark.parametrize("tilt", [{"converge_v": 10.0}, {"converge_h": -10.0}], ids=str)
+def test_the_first_step_of_a_turn_on_a_tilted_photo_does_not_jump(tilt):
+    drawn = (0.02, 0.02, 0.98, 0.98)
+    straight, turned = (fit_crop_to_photo(drawn, _SHAPE, GeometryConfig(fine_rotation=a, **tilt)) for a in (0.0, 0.01))
+    assert straight != drawn
+    assert turned == pytest.approx(straight, abs=5e-4)
 
 
 def test_a_crop_shrinks_about_its_own_center():
@@ -670,11 +680,32 @@ def test_a_slider_let_go_where_it_was_looks_for_nothing(ctl):
     assert ctl.state.config.geometry.crop_rect == before.crop_rect and not _looks_again(ctl)
 
 
-@pytest.mark.parametrize("warp", [_tilt, _swing, _distort, _keystone_lines])
-def test_a_warp_leaves_a_drawn_crop(ctl, warp):
-    _set(ctl, fine_rotation=8.0)
+@pytest.mark.parametrize("angle", [0.0, 8.0])
+@pytest.mark.parametrize("warp", [_tilt, _swing, _keystone_lines])
+def test_a_warp_keeps_a_drawn_crop_on_the_photo(ctl, warp, angle):
+    drawn = (0.02, 0.02, 0.98, 0.98)
+    _set(ctl, crop_rect=drawn)
+    _slider(ctl, angle)
+    before = ctl.state.config.geometry.crop_rect
     warp(ctl, 8.0)
+    after = ctl.state.config.geometry
+    assert after.crop_rect == fit_crop_to_photo(drawn, _SHAPE, after) != before
+    assert _on_photo(after.crop_rect, after)
+    warp(ctl, 0.0)
+    assert ctl.state.config.geometry.crop_rect == before
+
+
+def test_a_saved_crop_past_the_edge_waits_for_a_warp(ctl):
+    """An edit of another geometry field changes no crop."""
+    _set(ctl, converge_v=10.0)
+    ctl.apply_config(replace(ctl.state.config, geometry=replace(ctl.state.config.geometry, autocrop_offset=3)))
     assert ctl.state.config.geometry.crop_rect == _WIDE
+
+
+def test_a_paste_of_a_tilt_and_a_crop_keeps_the_pasted_crop(ctl):
+    pasted = replace(ctl.state.config.geometry, converge_v=10.0, crop_rect=(0.0, 0.0, 1.0, 1.0))
+    ctl.apply_config(replace(ctl.state.config, geometry=pasted))
+    assert ctl.state.config.geometry.crop_rect == (0.0, 0.0, 1.0, 1.0)
 
 
 @pytest.mark.parametrize("change", [{"autocrop_rebate_trim": 0.5}, {"autocrop_ratio": "1:1"}, {"autocrop_mode": "film"}], ids=str)

@@ -342,7 +342,7 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
     """Identity of the auto-exposure analysis: only the fields the meter reads, including every geometry field that moves
     which pixels land in the metered region. White/black point offsets and trims apply downstream as uniforms and must not
     invalidate it. The roll's film base is in it because the cached densities are read above it.
-    The warps come last, with the auto crop that follows them, so a held meter compares the rest."""
+    The warps come last, with the crop that follows them, so a held meter compares the rest."""
     e = settings.exposure
     p = settings.process
     g = settings.geometry
@@ -373,7 +373,7 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
         g.rotation,
         g.flip_horizontal,
         g.flip_vertical,
-        (g.autocrop_ratio, g.autocrop_mode, g.autocrop_rebate_trim) if g.crop_from_auto else g.crop_rect,
+        (g.autocrop_ratio, g.autocrop_mode, g.autocrop_rebate_trim) if g.crop_from_auto else g.crop_rect is None,
         g.autocrop_offset,
         g.crop_to_valid,
         g.crop_from_auto,

@@ -1491,7 +1491,8 @@ def test_the_vignette_of_a_straight_film_is_the_one_of_its_print(qapp, processor
         film = processor.run_pipeline(img, cfg, "waves", render_size_ref=300.0, crop_preview_full=True, rotation_view=True)[0]
         view = replace(_at_frame_size(film_view(cfg.geometry, img.shape)), vignette=_vignette(cfg))
         box = np.clip(_draw(film.readback()[..., :3].copy(), film=view), 0.0, 1.0)[y1:y2, x1:x2]
-        np.testing.assert_allclose(box, print_, atol=2e-3)
+        # Size 0 is a step at the corner, where the GPU's rounding shows most.
+        np.testing.assert_allclose(box, print_, atol=5e-3)
 
 
 @needs_gpu
