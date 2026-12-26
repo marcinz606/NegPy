@@ -51,7 +51,7 @@ from negpy.features.geometry.logic import (
     resolve_autocrop_rect,
     resolve_meter_rect,
 )
-from negpy.features.geometry.models import GeometryConfig, crops_frame, squares_on_arm
+from negpy.features.geometry.models import crops_frame, squares_on_arm
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.retouch.logic import (
     apply_hair_inpaint,
@@ -303,10 +303,6 @@ def _resolve_meter_rect(
     stale = invalidate_local_bounds(proc) if rect != proc.meter_rect else {}
     resolved = dc_replace(proc, meter_rect=rect, meter_key=key, **stale)
     return dc_replace(settings, process=resolved), MeterBox(rect, key, autocrop_detection_key(geom))
-
-
-def _unwarped(geometry: GeometryConfig) -> GeometryConfig:
-    return dc_replace(geometry, fine_rotation=0.0, converge_v=0.0, converge_h=0.0, distortion_k1=0.0)
 
 
 def _camera_token(cam_xyz: Optional[list], camera_wb: Optional[list]) -> str:
@@ -841,11 +837,6 @@ class ImageProcessor:
             score = negpy_core.resize_linear(score, (shape[1], shape[0]))
         return score, hair
 
-    @staticmethod
-    def _still_key(img: np.ndarray, geometry: GeometryConfig, source_key: str) -> Tuple[str, str]:
-        # A drag on a high resolution preview renders its smaller copy.
-        return without_size(source_key), meter_detection_key(_unwarped(geometry), img.shape)
-
     def _meter_rect(
         self, img: np.ndarray, settings: WorkspaceConfig, source_key: str, hold: bool
     ) -> Tuple[WorkspaceConfig, Optional[MeterBox]]:
@@ -855,7 +846,9 @@ class ImageProcessor:
             self._held_meter_rect = None
             return settings, None
         proc = settings.process
-        still_key = self._still_key(img, settings.geometry, source_key)
+        still = dc_replace(settings.geometry, fine_rotation=0.0, converge_v=0.0, converge_h=0.0, distortion_k1=0.0)
+        # A drag on a high resolution preview renders its smaller copy.
+        still_key = without_size(source_key), meter_detection_key(still, img.shape)
         held = self._held_meter_rect
         if hold and held is not None and held[0] == still_key:
             rect = held[1]

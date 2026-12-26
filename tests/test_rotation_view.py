@@ -373,30 +373,20 @@ def test_every_kind_of_crop_shows_the_film(ctl, crop):
     assert _frame(ctl, readback_metrics=False).rotation_view
 
 
+_MASKED = replace(_cropped(), local=LocalAdjustmentsConfig(masks=(LocalMask(vertices=((0.1, 0.1), (0.4, 0.1), (0.2, 0.4))),)))
+
+
 @pytest.mark.parametrize(
-    "state, reads",
-    [
-        ({}, False),
-        ({"active_tool": ToolMode.DUST_PICK}, True),
-        ({"dust_overlay_mode": "detected"}, True),
-        (
-            {
-                "config": replace(
-                    _cropped(), local=LocalAdjustmentsConfig(masks=(LocalMask(vertices=((0.1, 0.1), (0.4, 0.1), (0.2, 0.4))),))
-                ),
-                "local_masks_shown": True,
-            },
-            True,
-        ),
-    ],
+    "marks",
+    [{}, {"active_tool": ToolMode.DUST_PICK}, {"dust_overlay_mode": "detected"}, {"config": _MASKED, "local_masks_shown": True}],
     ids=["plain", "tool", "dust overlay", "masks"],
 )
-def test_the_metrics_come_back_only_for_marks_that_follow_the_film(ctl, state, reads):
-    for name, value in state.items():
+def test_the_metrics_come_back_only_for_marks_that_follow_the_film(ctl, marks):
+    for name, value in marks.items():
         setattr(ctl.state, name, value)
     ctl.move_rotation(1.5)
     drag = _frame(ctl, readback_metrics=False)
-    assert drag.rotation_view and drag.readback_metrics is reads
+    assert drag.rotation_view and drag.readback_metrics is bool(marks)
 
 
 @pytest.mark.parametrize("release", ["commit", "back at the start", "crop tool"])

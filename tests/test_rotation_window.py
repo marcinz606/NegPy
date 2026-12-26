@@ -101,6 +101,20 @@ class _App:
             self.slider.slider.setValue(self.slider._to_int(angle))
             QTest.qWait(40)
 
+    def drag(self, *angles: float) -> None:
+        """Take the slider, turn it, and wait for the film."""
+        self.slider.slider.setSliderDown(True)
+        self.turn(*angles)
+        _until(lambda: self.canvas.film is not None, "the film arrives")
+
+    def release(self) -> None:
+        self.slider.slider.setSliderDown(False)
+        self.settle()
+
+    def crop_tool(self) -> None:
+        self.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+        self.settle()
+
     def mouse(self, kind: QEvent.Type, pos: QPointF) -> None:
         button = Qt.MouseButton.LeftButton
         QTest.qWait(1)
@@ -195,8 +209,7 @@ def test_a_drag_with_the_controls_that_read_the_crop_takes_one_render(app, monke
     app.canvas.show_film(replace(film, vignette=(0.0, 0.7, 0.2)))
     assert sum(dark) < 0.8 * sum(app.canvas.get_pixel_rgb(*film.on_film(film.crop[0] + 0.01, film.crop[1] + 0.01)))
 
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
     assert not tasks[-1].hold_meter and tasks[-1].rotation_view == (tool == ToolMode.CROP_MANUAL)
 
 
@@ -214,8 +227,7 @@ def test_a_large_print_turns_gives_way_to_the_film_and_comes_back(app, monkeypat
     assert widget._pivot == pytest.approx(((0.5 - 0.5) / 0.4, (0.5 - 0.2) / 0.6))
     _until(lambda: app.canvas.film is not None, "the film arrives")
     assert _shows(app.canvas.film, app.ctl.hand_geometry)
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
     assert app.canvas.film is None and isinstance(app.state.last_metrics["base_positive"], RgbFrame)
     assert widget._turn() == 0.0 and app.state.config.geometry.fine_rotation == pytest.approx(-4.0)
 
@@ -223,24 +235,20 @@ def test_a_large_print_turns_gives_way_to_the_film_and_comes_back(app, monkeypat
 def test_the_film_in_the_drag_is_the_one_in_the_hand(app):
     """The edit is a step behind when another control renders the film again."""
     app.open()
-    app.slider.slider.setSliderDown(True)
-    app.turn(3.0)
-    _until(lambda: app.canvas.film is not None, "the film arrives")
+    app.drag(3.0)
     app.ctl.move_rotation(-5.0)
     app.ctl._film = None
     app.updates.clear()
     app.ctl.request_render(readback_metrics=False)
     _until(lambda: app.updates, "the film again")
     assert _shows(app.updates[-1], replace(app.state.config.geometry, fine_rotation=-5.0))
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
 
 
 @pytest.mark.parametrize("handle", ["top", "bottom", "left", "right"])
 def test_the_photo_turns_as_far_as_the_hand_on_an_off_center_crop(app, handle):
     app.open()
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     start = app.overlay._crop_rotation_handle_points()[handle]
     app.mouse(QEvent.Type.MouseButtonPress, start)
     assert app.overlay._crop_drag_mode == "rotate"
@@ -259,8 +267,7 @@ def test_the_photo_turns_as_far_as_the_hand_on_an_off_center_crop(app, handle):
 @pytest.mark.parametrize("crop", [None, (0.0, 0.0, 1.0, 1.0), (0.02, 0.02, 0.98, 0.98)])
 def test_every_rotation_handle_takes_a_press(app, crop):
     app.open(crop=(0.0, 0.0, 1.0, 1.0) if crop is None else crop)
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     for handle, pos in app.overlay._crop_rotation_handle_points().items():
         app.mouse(QEvent.Type.MouseButtonPress, pos)
         assert app.overlay._crop_drag_mode == "rotate", handle
@@ -277,9 +284,7 @@ def test_an_auto_crop_is_found_once_and_goes_with_its_film(app, monkeypatch, too
     app.settle()
     looked: list = []
     monkeypatch.setattr(image_processor, "resolve_autocrop_rect", lambda *a, **kw: looked.append(a))
-    app.slider.slider.setSliderDown(True)
-    app.turn(4.0, 9.0)
-    _until(lambda: app.canvas.film is not None, "the film arrives")
+    app.drag(4.0, 9.0)
     in_hand = app.canvas.film.crop
     assert np.abs(np.subtract(in_hand, start.crop_rect)).max() > 0.01
     app.slider.slider.setSliderDown(False)
@@ -296,15 +301,13 @@ def test_an_auto_crop_is_found_once_and_goes_with_its_film(app, monkeypatch, too
 
     app.slider.slider.setSliderDown(True)
     app.turn(0.0)
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
     assert app.state.config.geometry.crop_rect == start.crop_rect and looked == []
 
 
 def test_a_slider_without_a_photo_does_nothing(app):
     app.open()
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     assert app.canvas.film is not None
     app.state.preview_raw = app.state.preview_proxy = None
     app.slider.slider.setSliderDown(True)
@@ -319,9 +322,7 @@ def test_a_slider_without_a_photo_does_nothing(app):
 def test_the_marks_move_with_a_picture_turned_in_place(app, turn):
     app.open()
     app.canvas.set_zoom(1.5)
-    app.slider.slider.setSliderDown(True)
-    app.turn(5.0)
-    _until(lambda: app.canvas.film is not None, "the film arrives")
+    app.drag(5.0)
     film = app.canvas.film
     app.canvas.flip_display(True) if turn == "mirror" else app.canvas.rotate_display(1)
     moved = film.flipped(True) if turn == "mirror" else film.rotated(1)
@@ -329,15 +330,13 @@ def test_the_marks_move_with_a_picture_turned_in_place(app, turn):
     rect = app.overlay._view_rect
     assert app.canvas.gpu_widget.film is app.canvas.film
     assert (rect.x(), rect.y(), rect.width(), rect.height()) == pytest.approx(_drawn(app))
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
 
 
 @pytest.mark.parametrize("name", ["rotation", "flip_horizontal"])
 def test_a_quarter_turn_or_flip_taken_back_reads_the_film_as_it_was_rendered(app, name):
     app.open()
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     turned = replace(app.state.config, geometry=replace(app.state.config.geometry, **{name: 1}))
     app.ctl.apply_config(turned, persist=False)
     app.settle()
@@ -366,9 +365,7 @@ def _drawn(app) -> tuple:
 
 def test_a_print_that_lands_under_the_hand_is_at_its_angle(app):
     app.open()
-    app.slider.slider.setSliderDown(True)
-    app.turn(1.0)
-    _until(lambda: app.canvas.film is not None, "the film arrives")
+    app.drag(1.0)
     app.turn(6.0)
     app.updates.clear()
     app.ctl.request_render()
@@ -376,15 +373,12 @@ def test_a_print_that_lands_under_the_hand_is_at_its_angle(app):
     widget = app.canvas.gpu_widget
     assert app.canvas.film is None
     assert widget.displayed_angle() == pytest.approx(-6.0)
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
 
 
 def test_a_print_that_lands_after_the_slider_is_taken_again_does_not_show(app, monkeypatch):
     app.open()
-    app.slider.slider.setSliderDown(True)
-    app.turn(3.0)
-    _until(lambda: app.canvas.film is not None, "the film arrives")
+    app.drag(3.0)
     app.settle()
     emit, held = app.ctl._emit_render, []
     monkeypatch.setattr(app.ctl, "_emit_render", held.append)
@@ -398,8 +392,7 @@ def test_a_print_that_lands_after_the_slider_is_taken_again_does_not_show(app, m
     _until(lambda: app.updates, "the next frame")
     app.settle()
     assert len(app.updates) == 1 and _shows(app.updates[0], app.ctl.hand_geometry)
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
     assert app.canvas.film is None and app.canvas.gpu_widget.displayed_angle() == pytest.approx(-5.0)
 
 
@@ -416,8 +409,7 @@ def test_an_auto_crop_goes_on_from_where_the_last_drag_left_it(app, monkeypatch)
     carried = fit_crop_to_photo(carry_rect(geometry.crop_rect, (400, 600), geometry, hand), (400, 600), hand)
     assert hand.crop_rect == pytest.approx(carried, abs=2e-3)
     monkeypatch.undo()
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
 
 
 @pytest.mark.parametrize("tool", [ToolMode.NONE, ToolMode.CROP_MANUAL])
@@ -444,8 +436,7 @@ def test_a_copy_that_is_let_go_after_a_pause_measures_its_last_step(app, name, t
 @pytest.mark.parametrize("name", ["fine_rot_slider", "converge_v_slider"])
 def test_a_wheel_step_in_the_crop_tool_turns_and_measures(app, name):
     app.open()
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     slider = getattr(app.sidebar, name).slider
     app.updates.clear()
     for _ in range(3):
@@ -462,8 +453,7 @@ def test_a_corner_dragged_after_a_turn_stays_where_it_was_dropped(app):
     app.slider.slider.setSliderDown(True)
     app.turn(3.0)
     app.slider.slider.setSliderDown(False)
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     x1, y1, x2, y2 = app.state.config.geometry.crop_rect
     for corner in ((x2 - 0.1, y2 - 0.1), (x2 - 0.2, y2 - 0.2)):
         box = app.overlay._crop_rect_norm
@@ -499,8 +489,7 @@ def test_a_panel_that_hides_under_the_hand_keeps_the_drag(app):
 
 def test_escape_under_the_hand_takes_the_angle_back(app):
     app.open()
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     copy = app.win.toolbar._tool_slider
     copy.slider.setSliderDown(True)
     copy.slider.setValue(copy._to_int(5.0))
@@ -515,16 +504,14 @@ def test_escape_under_the_hand_takes_the_angle_back(app):
 
 def test_a_zoomed_in_crop_tool_stays_on_its_detail_until_the_canvas_fits(app):
     app.open()
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     app.canvas.set_zoom(4.0)
     before = _drawn(app)
     app.slider.slider.setSliderDown(True)
     for angle in (3.0, 9.0, 14.0):
         app.turn(angle)
         assert _drawn(app) == before and _shows(app.canvas.film, app.ctl.hand_geometry)
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
     assert _drawn(app) == before
 
     app.canvas.fit_to_window()
@@ -539,15 +526,11 @@ def test_a_zoomed_in_crop_tool_stays_on_its_detail_until_the_canvas_fits(app):
 def test_a_canvas_next_to_its_fit_shows_all_of_the_film(app, zoom):
     app.open(crop=None)
     app.canvas.set_zoom(zoom)
-    app.slider.slider.setSliderDown(True)
-    app.turn(14.0)
-    _until(lambda: app.canvas.film is not None, "the film arrives")
+    app.drag(14.0)
     assert app.canvas.film.placement == film_view(app.ctl.hand_geometry, (400, 600)).placement
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
 
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     app.canvas.set_zoom(4.0)
     app.turn(30.0)
     app.settle()
@@ -559,8 +542,7 @@ def test_a_canvas_next_to_its_fit_shows_all_of_the_film(app, zoom):
 
 def test_a_film_that_lands_while_its_source_loads_again_is_dropped(app):
     app.open()
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     app.updates.clear()
     raw, app.state.preview_raw = app.state.preview_raw, None
     app.win._on_image_updated()
@@ -570,8 +552,7 @@ def test_a_film_that_lands_while_its_source_loads_again_is_dropped(app):
 
 def test_a_peek_in_the_crop_tool_is_not_drawn_as_a_film(app):
     app.open()
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     app.updates.clear()
     app.ctl.toggle_negative_peek(True)
     app.ctl.toggle_negative_peek(False)
@@ -597,8 +578,7 @@ def test_the_split_turns_both_halves_with_the_render(app):
     app.slider.slider.setSliderDown(True)
     app.slider.slider.setValue(app.slider._to_int(5.0))
     assert not app.canvas.gpu_widget._turning and app.canvas.gpu_widget._turn() == 0.0
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
     assert app.updates and not any(app.updates), "the film would cover the other half"
 
 
@@ -607,15 +587,11 @@ def test_a_zoomed_drag_keeps_the_navigator(app):
     app.canvas.set_zoom(3.0)
     app.settle()
     assert app.canvas.navigator.isVisible()
-    app.slider.slider.setSliderDown(True)
-    app.turn(5.0)
-    _until(lambda: app.canvas.film is not None, "the film arrives")
+    app.drag(5.0)
     assert app.canvas.navigator.isVisible()
-    app.slider.slider.setSliderDown(False)
-    app.settle()
+    app.release()
     assert app.canvas.film is None and app.canvas.navigator.isVisible()
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     assert app.canvas.film is not None and not app.canvas.navigator.isVisible()
 
 
@@ -628,9 +604,7 @@ def test_the_layer_of_the_whole_film_stays_inside_the_print(app, monkeypatch):
         drawn.append(painter.transform().map(painter.clipPath()).boundingRect())
 
     monkeypatch.setattr(app.overlay, "_draw_dust_overlay", note)
-    app.slider.slider.setSliderDown(True)
-    app.turn(5.0)
-    _until(lambda: app.canvas.film is not None, "the film arrives")
+    app.drag(5.0)
     app.slider.slider.setSliderDown(False)
     box = app.overlay._film_box()
     drawn.clear()
@@ -642,8 +616,7 @@ def test_the_layer_of_the_whole_film_stays_inside_the_print(app, monkeypatch):
 def test_the_loupe_of_the_crop_tool_shows_the_turned_picture(app, monkeypatch):
     """At the pointer, the loupe and the canvas have the same film."""
     app.open(crop=(0.2, 0.2, 0.8, 0.8))
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     app.ctl.apply_config(replace(app.state.config, geometry=replace(app.state.config.geometry, fine_rotation=20.0)))
     app.settle()
     frame, at = app.overlay._view_rect, (0.7, 0.3)
@@ -728,8 +701,7 @@ def test_a_pin_and_the_notes_in_the_crop_tool_have_the_picture_on_screen(app, mo
         return _pixels(app.win._reference_snapshot()), _pixels(sheets[-1][0]), sheets[-1][1]
 
     pin, notes, places = taken()
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     assert app.canvas.film is not None
     for whole, print_ in zip(taken(), (pin, notes, places)):
         h, w = whole.shape[:2]
@@ -766,8 +738,7 @@ def test_a_pin_before_the_print_lands_is_that_print(app, monkeypatch):
 @pytest.mark.parametrize("auto", [False, True])
 def test_the_box_stays_with_the_film_under_the_canvas_handle(app, auto):
     app.open(auto=auto)
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     before = app.overlay._crop_rect_norm
     at = QPointF(app.overlay._crop_rotation_handle_points()["right"])
     app.mouse(QEvent.Type.MouseButtonPress, at)
@@ -780,9 +751,7 @@ def test_the_box_stays_with_the_film_under_the_canvas_handle(app, auto):
 
 
 def _release_before_the_print(app, angle: float) -> None:
-    app.slider.slider.setSliderDown(True)
-    app.turn(angle / 2.0, angle)
-    _until(lambda: app.canvas.film is not None, "the film arrives")
+    app.drag(angle / 2.0, angle)
     app.slider.slider.setSliderDown(False)
 
 
@@ -825,8 +794,7 @@ def test_a_point_set_before_the_whole_frame_lands_stays_on_the_photo(app, tool):
     app.slider.slider.setSliderDown(True)
     app.turn(5.0)
     app.slider.slider.setSliderDown(False)
-    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-    app.settle()
+    app.crop_tool()
     ov = app.overlay
     app.ctl.set_active_tool(tool)
     rect, at = ov._view_rect, ov._norm_to_screen(0.4, 0.35)
@@ -877,9 +845,7 @@ def test_the_marks_of_the_drag_are_on_the_turned_film(app, monkeypatch):
     app.settle()
     turns = []
     monkeypatch.setattr(app.overlay, "_draw_local_masks", lambda painter: turns.append(painter.transform()))
-    app.slider.slider.setSliderDown(True)
-    app.turn(10.0)
-    _until(lambda: app.canvas.film is not None, "the film arrives")
+    app.drag(10.0)
     app.overlay.hide_rotation_guides()
     shot = QImage(app.overlay.size(), QImage.Format.Format_ARGB32_Premultiplied)
     shot.fill(0)
@@ -902,14 +868,11 @@ def test_each_zoomed_drag_starts_from_its_own_print(app):
         app.open(border=border)
         app.canvas.set_zoom(2.0)
         layout = app.win._print_layout
-        app.slider.slider.setSliderDown(True)
-        app.turn(5.0)
-        _until(lambda: app.canvas.film is not None, "the film arrives")
+        app.drag(5.0)
         film = app.canvas.film
         assert film.placement[4] == pytest.approx(600 * print_film_scale(film_view(app.state.config.geometry, (400, 600)), layout))
         sizes.append(film.placement[4])
-        app.slider.slider.setSliderDown(False)
-        app.settle()
+        app.release()
     assert sizes[1] < sizes[0] - 2.0
 
 
@@ -945,8 +908,7 @@ def test_the_marks_are_painted_once_for_each_picture(app, monkeypatch, handle):
     app.open()
     gpu, at = app.canvas.gpu_widget, QPointF()
     if handle == "canvas":
-        app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
-        app.settle()
+        app.crop_tool()
         at = QPointF(app.overlay._crop_rotation_handle_points()["right"])
         app.mouse(QEvent.Type.MouseButtonPress, at)
         app.mouse(QEvent.Type.MouseMove, at + QPointF(0.0, 10.0))
