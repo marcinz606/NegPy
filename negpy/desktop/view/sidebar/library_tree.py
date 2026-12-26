@@ -125,11 +125,11 @@ class _DiskCheckSignals(QObject):
 
 class _DiskCheck(QRunnable):
     """Looks up which folders and files are gone off the UI thread: a dead network path can block for long.
-    A folder roll gets True when its folder is gone; a virtual roll gets (a folder is gone, count of gone frames)."""
+    A folder roll gets True when its folder is gone; a virtual roll gets (a folder is gone, count of gone frames).
+    Keeps QRunnable's auto-delete: the pool then owns a started check, so it outlives a tree that goes away first."""
 
     def __init__(self, paths: dict[str, Any]) -> None:
         super().__init__()
-        self.setAutoDelete(False)
         self.paths = paths
         self.signals = _DiskCheckSignals()
 
@@ -594,7 +594,6 @@ class LibraryTree(QWidget):
         QThreadPool.globalInstance().start(check)
 
     def _apply_folder_check(self, result: dict) -> None:
-        # _disk_check stays set: QThreadPool may still hold the runnable. The next check replaces it.
         self._checking = False
         changed = False
         for item in self._roll_items():

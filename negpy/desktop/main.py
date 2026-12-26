@@ -5,7 +5,7 @@ import re
 import sys
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, Qt, qInstallMessageHandler
+from PyQt6.QtCore import QEvent, QObject, Qt, QThreadPool, qInstallMessageHandler
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QProxyStyle, QStyle, QWidget
 
@@ -369,6 +369,8 @@ def main() -> None:
 
         exit_code = app.exec()
         controller.cleanup()
+        # PyQt's at-exit cleanup deletes the signals of a job that still runs in the pool.
+        QThreadPool.globalInstance().waitForDone()
         # PyQt's at-exit cleanup walks sip's wrapper map while it deletes these, and the Python
         # code their destructors run (event filters, the proxy style) can reallocate the map.
         for widget in [w for w in app.topLevelWidgets() if w.parent() is None and sip.ispyowned(w)]:
