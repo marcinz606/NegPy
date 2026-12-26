@@ -43,6 +43,7 @@ from negpy.desktop.workers.export import (
     ExportWorker,
     LinearOutputTask,
     find_export_conflicts,
+    resolve_export_target_path,
     resolve_output_dir,
 )
 from negpy.desktop.workers.fade_roll import FadeRollResult, FadeRollTask, FadeRollWorker
@@ -104,6 +105,7 @@ from negpy.desktop.workers.capture_worker import (
 )
 from negpy.domain.models import (
     PROOF_INTENT_LABELS,
+    AspectRatio,
     ColorSpace,
     ExportConfig,
     ExportFormat,
@@ -135,6 +137,8 @@ from negpy.services.assets.rehome import (
     relink_folder_roll,
 )
 from negpy.services.assets.sensor import SensorProfiles
+from negpy.services.assets.resolve_bridge import import_still
+from negpy.services.assets.resolve_roundtrip import ensure_roundtrip_dir
 from negpy.services.export.contact_sheet_layout import ContactSheetSettings
 from negpy.services.export.contact_sheet_roll import (
     FrameFacts,
@@ -198,6 +202,7 @@ from negpy.features.geometry.logic import (
     autocrop_detection_key,
     detect_closest_aspect_ratio,
     enforce_roi_aspect_ratio,
+    fit_roi_to_ratio,
     flip_pixel_rect,
     has_manual_crop,
     match_orientation,
@@ -215,6 +220,7 @@ from negpy.features.geometry.models import (
     squares_on_arm,
     with_auto_crop,
 )
+from negpy.features.geometry.social import CropTemplate
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.geometry.processor import CropProcessor, GeometryProcessor
 from negpy.domain.interfaces import PipelineContext
@@ -822,6 +828,8 @@ class AppController(QObject):
         self._export_start_time = 0.0
         self._export_errors: list[str] = []
         self._export_folder = ""
+        # (TIFF path, timeline stem) while a full-resolution render is going to Resolve.
+        self._resolve_roundtrip_pending: Optional[tuple[str, str]] = None
         # (roll id, pushing frame, pushed cards, their roll fields before the push)
         self._frame_merge_trash = True
         self._discovery_running = False
@@ -1907,6 +1915,7 @@ class AppController(QObject):
         self._end_batch(owner)
 
     def _on_export_batch_cancelled(self) -> None:
+        self._resolve_roundtrip_pending = None
         owner = self._active_batch if self._active_batch in ("export", "contact_sheet") else "export"
         self._on_batch_cancelled(owner)
 
@@ -5145,6 +5154,32 @@ class AppController(QObject):
         """Close the analysis-region tool (double-click inside the region)."""
         if self.state.active_tool == ToolMode.ANALYSIS_DRAW:
             self.set_active_tool(ToolMode.NONE)
+
+    def apply_crop_template(self, template: CropTemplate) -> None:
+        """Set a named manual crop. The template's ratio keeps its own orientation: a Story
+        9:16 stays portrait on a landscape scan. The current crop footprint, or the frame,
+        is the area the largest matching box is fitted into."""
+        if self.refuse_crop_edit():
+            return
+        img = self.state.preview_raw
+        if img is None:
+            return
+        geom = self.state.config.geometry
+        h, w = img.shape[:2]
+        if geom.rotation in (1, 3):
+            h, w = w, h
+        nx1, ny1, nx2, ny2 = geom.crop_rect or (0.0, 0.0, 1.0, 1.0)
+        roi = (round(ny1 * h), round(ny2 * h), round(nx1 * w), round(nx2 * w))
+        y1, y2, x1, x2 = fit_roi_to_ratio(roi, template.ratio)
+        new_geo = replace(
+            geom,
+            crop_rect=(x1 / w, y1 / h, x2 / w, y2 / h),
+            crop_from_auto=False,
+            crop_detect_key="",
+            autocrop_ratio=canonical_crop_ratio(template.ratio),
+        )
+        self.session.update_config(replace(self.state.config, geometry=new_geo), persist=True)
+        self._render_crop_change()
 
     def crop_edits_blocked(self) -> bool:
         """Auto-crop all frames reads and writes every frame's crop, so crop edits wait for it."""
@@ -8740,11 +8775,12 @@ class AppController(QObject):
         # A Blend frame is one RAW lit by all three LEDs, so it enters as a single capture does.
         single = bool(req is not None and (getattr(req, "single_capture", False) or getattr(req, "blend_capture", False)))
         channels = tuple(getattr(req, "channels", ("R", "G", "B")) or ()) if req is not None else ("R", "G", "B")
+        manual = bool(req is not None and getattr(req, "manual_rgb", False))
         light = scan_setups.NARROWBAND if rgb and not white else scan_setups.WHITE
         self._name_scan_setups(main, scan_setups.rig(scan_setups.CAMERA, light, scan_setups.ORIGIN_CAPTURE))
         if rgb and not white and single:
             record_capture_mode(self.session.repo, main[0], BLEND if getattr(req, "blend_capture", False) else SINGLE)
-        if rgb and not white and not single and channels != ("R", "G", "B"):
+        if rgb and not white and not single and (channels != ("R", "G", "B") or manual):
             # A subset of the frame's exposures. Once the frame's three visible files exist it
             # re-enters discovery as one triplet, with its saved record dropped first: a re-shot
             # channel changes a member's hash on purpose, and the record's hashes would refuse it.
@@ -8752,11 +8788,37 @@ class AppController(QObject):
             base, ext = os.path.splitext(main[0])
             siblings = [f"{base.rsplit('_', 1)[0]}_{letter}{ext}" for letter in ("R", "G", "B")]
             as_roll = bool(getattr(req, "as_roll", False))
+            capture_roll = getattr(req, "roll_name", "") if req is not None else ""
+            capture_frame = getattr(req, "frame_number", None) if req is not None else None
             if all(os.path.exists(p) for p in siblings):
+                if manual:
+                    folder = os.path.dirname(siblings[0])
+                    target_roll = (
+                        rolls.recognize_folder(self.session.repo, folder)
+                        if as_roll
+                        else rolls.folder_roll_id_for_path(self.session.repo, folder)
+                    )
+                    self._save_rgb_scan_mode(True, target_roll)
+                    self._pending_capture_imports[_capture_import_key(siblings[0])] = _PendingCaptureImport(
+                        process_mode=ProcessMode.C41,
+                        capture_roll=capture_roll,
+                        capture_frame=capture_frame,
+                        **_rig_fields("narrowband"),
+                    )
                 forget_triplets(self.session.repo, [siblings[0]])
                 extra = [p for p in paths if p not in siblings]
                 self._discover_scanned(siblings + extra, siblings[0], as_roll, {siblings[0]: siblings[1:]})
             else:
+                if manual:
+                    # Keep the channel as a normal C-41 frame until its two siblings arrive; the
+                    # completed RGB frame is regrouped below. The manual sequence can be paused
+                    # between shots, so the files are visible instead of hidden in staging.
+                    self._pending_capture_imports[_capture_import_key(main[0])] = _PendingCaptureImport(
+                        process_mode=ProcessMode.C41,
+                        capture_roll=capture_roll,
+                        capture_frame=capture_frame,
+                        **_rig_fields("narrowband"),
+                    )
                 self._discover_scanned(list(paths), main[0], as_roll, None, select=False)
             return
         # RGB-Scan (triplet merge) is on only for an RGB triplet. It belongs to the roll of the
@@ -10563,6 +10625,95 @@ class AppController(QObject):
             ]
         )
 
+    def request_resolve_roundtrip(self) -> None:
+        """Render the current frame to 16-bit TIFF and hand it to Resolve for AI UltraNR."""
+        if self._batch_busy("export"):
+            return
+        if not self.state.current_file_path or not self.state.current_file_hash:
+            return
+        file_info = next(
+            (f for f in self.state.uploaded_files if f.get("hash") == self.state.current_file_hash),
+            None,
+        )
+        if file_info is None:
+            file_info = {
+                "name": os.path.basename(self.state.current_file_path),
+                "path": self.state.current_file_path,
+                "hash": self.state.current_file_hash,
+            }
+        if self.state.bake_on_export:
+            self._bake_auto_density_grade_for_export([file_info])
+        file_info, diptych = self._diptych_task(file_info)
+        params = self.state.config
+        if self.state.flat_output:
+            params = flat_master_config(params)
+
+        roundtrip_dir = ensure_roundtrip_dir(self.state.current_file_hash)
+        export_conf = replace(
+            self.state.config.export,
+            export_path=roundtrip_dir,
+            export_fmt=ExportFormat.TIFF,
+            export_bit_depth=16,
+            export_resolution_mode=ExportResolutionMode.ORIGINAL,
+            paper_aspect_ratio=AspectRatio.ORIGINAL,
+            output_mode=ExportPresetOutputMode.ABSOLUTE,
+            output_subfolder="",
+            filename_pattern="{{ original_name }}_negpy",
+            overwrite=True,
+            export_sidecars_enabled=False,
+            icc_input_path=self.effective_input_icc(),
+            icc_output_path=self.state.icc_output_path,
+        )
+        bounds_override = None
+        if diptych is None and file_info.get("hash") == self.state.current_file_hash:
+            with self.state.metrics_lock:
+                bounds_override = self.state.last_metrics.get("log_bounds")
+        task = ExportTask(
+            file_info=file_info,
+            params=params,
+            export_settings=preset_from_export_config(export_conf),
+            gpu_enabled=self.state.gpu_enabled,
+            bounds_override=bounds_override,
+            source_exif=self.state.source_exif.get(self.state.current_file_hash or ""),
+            metadata_config=self.state.config.metadata,
+            working_color_space=self.state.workspace_color_space,
+            diptych=diptych,
+        )
+        path = resolve_export_target_path(task)
+        self._resolve_roundtrip_pending = (path, os.path.splitext(os.path.basename(self.state.current_file_path))[0])
+        self._run_export_tasks([task])
+
+    def _finish_resolve_roundtrip(self, path: str, stem: str) -> None:
+        """After the TIFF lands, add it to the current Resolve project and open the Color page."""
+        if not os.path.isfile(path):
+            QMessageBox.warning(
+                None,
+                tr("Resolve AI"),
+                tr("The rendered TIFF is missing:\n{path}", path=path),
+            )
+            return
+        result = import_still(path, stem)
+        if result.ok:
+            self.set_status(
+                tr(
+                    "Sent to Resolve: {project} / {timeline}. Apply AI UltraNR there, export a TIFF, then use Bring Back.",
+                    project=result.project,
+                    timeline=result.timeline,
+                ),
+                10000,
+                kind="info",
+            )
+        else:
+            QMessageBox.warning(
+                None,
+                tr("Resolve AI"),
+                tr(
+                    "Could not add the TIFF to Resolve: {detail}\n\nThe file is saved at:\n{path}",
+                    detail=result.detail,
+                    path=path,
+                ),
+            )
+
     def request_export_selected(self) -> None:
         """Batch-exports the currently selected files using the current export settings."""
         selected = [self.state.uploaded_files[i] for i in self.state.selected_indices if 0 <= i < len(self.state.uploaded_files)]
@@ -11715,6 +11866,10 @@ class AppController(QObject):
         self._end_batch(owner)
         folder, self._export_folder = self._export_folder, ""
         self.export_finished.emit(elapsed, list(self._export_errors), folder)
+        pending, self._resolve_roundtrip_pending = self._resolve_roundtrip_pending, None
+        if pending is not None and owner == "export" and not self._export_errors:
+            path, stem = pending
+            QTimer.singleShot(0, lambda p=path, s=stem: self._finish_resolve_roundtrip(p, s))
         quit_pending, self._launch_quit_pending = self._launch_quit_pending, None
         if quit_pending is not None and owner == "export" and not self._export_errors:
             self.launch_export_done.emit(quit_pending)

@@ -1130,15 +1130,15 @@ class ControlsPanel(QWidget):
     _optics_held_by: Optional[str] = None
 
     def _sync_scan_setup(self) -> None:
-        """The scanning setup decides which rig cards show: Raw Decode and Optics are a camera's,
-        Trichrome a narrowband camera's. A card or row that holds a setting stays in view."""
+        """The scanning setup decides which rig cards show: Raw Decode and Optics are a camera's.
+        Trichrome (RGB Scan) stays visible so a roll can join three imported R/G/B exposures
+        even when no camera or Scanlight is attached. A card or row that holds a setting stays
+        in view."""
         state = self.controller.state
         capture, light = resolved_rig(self.controller.session)
         camera = capture == "camera"
         cfg = state.config
-        self.trichrome_sidebar.setVisible(
-            (camera and light == "narrowband") or bool(self.controller.rgb_scan_mode_for_roll(state.active_roll_id))
-        )
+        self.trichrome_sidebar.setVisible(True)
         self.sensor_section.setVisible(self.sensor_sidebar.has_controls())
         self.fade_section.setVisible(render_path(cfg.process) is not RenderPath.PRINT)
         raw_decode_edited = cfg.process.highlight_reconstruction != _DEFAULT_PROCESS.highlight_reconstruction

@@ -80,6 +80,65 @@ def test_camera_control_slot_failure_is_recoverable(slot, args, caplog):
     assert f"{slot} failed" in caplog.text
 
 
+def test_manual_rgb_captures_one_channel_without_touching_a_scanlight(tmp_path, monkeypatch):
+    import negpy.desktop.workers.capture_worker as capture_worker_module
+    from negpy.infrastructure.capture.base import Channel
+
+    worker = CaptureWorker()
+    taken = []
+
+    class Camera:
+        pass
+
+    monkeypatch.setattr(worker, "_acquire_camera", lambda: Camera())
+    monkeypatch.setattr(worker, "_ensure_light", lambda _port: (_ for _ in ()).throw(AssertionError("no Scanlight")))
+    monkeypatch.setattr(worker, "_report_clipping", lambda _path: None)
+    monkeypatch.setattr(
+        capture_worker_module,
+        "capture_manual_channel",
+        lambda camera, **kwargs: taken.append(kwargs) or str(tmp_path / "Roll01_Frame007_R.ARW"),
+    )
+    finished = []
+    worker.finished.connect(finished.append)
+
+    assert worker.run_capture(
+        CaptureRequest(
+            roll_name="Roll01",
+            frame_number=7,
+            output_folder=str(tmp_path),
+            levels=(0, 0, 0),
+            rgb_mode=True,
+            manual_rgb=True,
+            channels=("R",),
+        )
+    )
+
+    assert taken and taken[0]["channel"] is Channel.RED
+    assert taken[0]["frame_number"] == 7
+    assert finished == [[str(tmp_path / "Roll01_Frame007_R.ARW")]]
+    assert not (tmp_path / "Roll01_Frame007_R.ARW").exists()  # patched capture did not write
+
+
+def test_a_failed_manual_rgb_channel_does_not_delete_earlier_channels(tmp_path):
+    worker = CaptureWorker()
+    earlier = [tmp_path / f"Roll01_Frame001_{letter}.ARW" for letter in ("R", "G")]
+    for path in earlier:
+        path.write_bytes(b"earlier")
+    req = CaptureRequest(
+        roll_name="Roll01",
+        frame_number=1,
+        output_folder=str(tmp_path),
+        levels=(0, 0, 0),
+        manual_rgb=True,
+        rgb_mode=True,
+        channels=("G",),
+    )
+
+    worker._cleanup_partial_frame(req)
+
+    assert all(path.exists() for path in earlier)
+
+
 def test_normal_capture_cancel_before_promotion_preserves_retake(tmp_path, monkeypatch):
     existing = tmp_path / "Roll01_Frame007.ARW"
     existing.write_bytes(b"existing-good-raw")

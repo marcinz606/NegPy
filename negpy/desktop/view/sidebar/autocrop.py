@@ -10,6 +10,7 @@ from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import clearable_tool_toggle, field_row, wrap_tooltip
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.models import CROP_RATIO_CHOICES, canonical_crop_ratio
+from negpy.desktop.view.widgets.crop_templates import instagram_crop_button
 from negpy.desktop.view.widgets.fold import group_fold, rail_fold
 from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.features.geometry.logic import has_manual_crop
@@ -43,6 +44,8 @@ class AutocropSidebar(BaseSidebar):
         self.ratio_combo.setToolTip(wrap_tooltip(tr("Shape of the crop, for Auto Crop and the crop tool.")))
         self.detect_ratio_btn = self._icon_action("fa5s.crosshairs", tr("Detect closest aspect ratio from the film frame"))
         self.layout.addLayout(field_row(tr("Ratio"), self.ratio_combo, self.detect_ratio_btn))
+        self.instagram_btn = instagram_crop_button(self.controller)
+        self.layout.addWidget(self.instagram_btn)
 
         self.guide_combo = StepCombo()
         for guide, label in GUIDE_LABELS.items():

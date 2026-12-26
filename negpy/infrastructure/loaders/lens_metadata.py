@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from functools import lru_cache, partial
 from itertools import islice
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 import tifffile
@@ -195,18 +195,47 @@ _READERS: dict[str, Callable[[str], LensMetadata]] = {
 }
 
 
+@lru_cache(maxsize=64)
+def _is_camera_raw(file_path: str, mtime_ns: int, size: int) -> bool:
+    """Lensfun only fills raw captures; rendered TIFFs and JPEGs must stay untouched."""
+    try:
+        from negpy.infrastructure.loaders.factory import LoaderFactory
+
+        return LoaderFactory().is_camera_raw(file_path)
+    except Exception:
+        return False
+
+
+@lru_cache(maxsize=128)
+def _read_lensfun_cached(file_path: str, mtime_ns: int, size: int) -> Optional[LensMetadata]:
+    try:
+        from negpy.infrastructure.loaders.lensfun_profiles import read_lensfun_metadata
+
+        return read_lensfun_metadata(file_path)
+    except Exception:
+        return None
+
+
 def read_lens_metadata(file_path: str | None) -> LensMetadata:
     """Inspect source metadata without decoding pixels; cache against the file revision."""
     if not file_path:
         return LensMetadata(reason=mark("Load a source file to check for embedded lens correction data."))
-    reader = _READERS.get(os.path.splitext(file_path)[1].lower())
-    if reader is None:
-        return LensMetadata(reason=mark("Embedded lens correction is not supported for this file type."))
     try:
         stat = os.stat(file_path)
-        return _read_cached(os.path.abspath(file_path), stat.st_mtime_ns, stat.st_size, reader)
     except OSError:
         return LensMetadata(reason=mark("Cannot read source lens metadata."))
+    absolute = os.path.abspath(file_path)
+    reader = _READERS.get(os.path.splitext(file_path)[1].lower())
+    lens = _read_cached(absolute, stat.st_mtime_ns, stat.st_size, reader) if reader is not None else None
+    if lens is not None and lens.available:
+        return lens
+    if _is_camera_raw(absolute, stat.st_mtime_ns, stat.st_size):
+        fallback = _read_lensfun_cached(absolute, stat.st_mtime_ns, stat.st_size)
+        if fallback is not None and fallback.available:
+            return fallback
+    if lens is not None:
+        return lens
+    return LensMetadata(reason=mark("Embedded lens correction is not supported for this file type."))
 
 
 @lru_cache(maxsize=128)

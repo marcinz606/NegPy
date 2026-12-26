@@ -391,9 +391,19 @@ class ScanlightSidebar(QWidget):
         self._set_conn_status(self.light_status, None, tr("Light"))
         # RGB scanning needs the Scanlight. Without it, in normal white-light mode, this hint
         # sits with the connection status. The light poll hides it in RGB mode.
-        self._rgb_hint = hint_label(tr("You can also connect the Scanlight to scan in RGB."))
+        self._rgb_hint = hint_label(tr("Connect a Scanlight for automatic RGB, or use RGB Scan (manual) below."))
         self._rgb_hint.setVisible(False)
         cam.addWidget(self._rgb_hint)
+        self.manual_rgb_btn = labeled_toggle(
+            "fa5s.adjust",
+            tr("RGB Scan (manual)"),
+            self._settings.manual_rgb,
+            tr("Scan three single exposures with an external red, green and blue light or filters, then merge them into one frame."),
+        )
+        cam.addWidget(self.manual_rgb_btn)
+        self._manual_rgb_hint = hint_label(tr("Manual RGB: set the light to {color} and click Scan.", color=tr("red")))
+        self._manual_rgb_hint.setVisible(False)
+        cam.addWidget(self._manual_rgb_hint)
         self.capture_delay_slider = LogSlider(tr("Capture Delay"), 0, 10, 0, log_floor=0.1, unit=" s")
         self.capture_delay_slider.setValue(self._settings.capture_delay_s)
         self.capture_delay_slider.setToolTip(tr("Wait this long after Scan or Retake before the shot, so a shaky table can settle."))
@@ -610,6 +620,7 @@ class ScanlightSidebar(QWidget):
         foot.addWidget(self.scan_btn)
         layout.addWidget(self.footer)
 
+        self._refresh_manual_rgb_controls()
         self._apply_gating()
         layout.addStretch()
 
@@ -634,6 +645,7 @@ class ScanlightSidebar(QWidget):
         # Typing an invalid path greys Scan immediately (with the reason), not on the next click.
         self.output.changed.connect(self._apply_gating)
         self.inter_exposure_delay_slider.valueChanged.connect(self._update_settings_from_ui)
+        self.manual_rgb_btn.toggled.connect(self._on_manual_rgb_toggled)
         self.capture_delay_slider.valueChanged.connect(self._update_settings_from_ui)
         self.capture_delay_slider.valueChanged.connect(self.lv_window.set_capture_delay)
         self.lv_window.captureDelayChanged.connect(self._on_lv_capture_delay)
@@ -1681,6 +1693,8 @@ class ScanlightSidebar(QWidget):
         """Push the framing light back after a scan, which ends with the Scanlight off (the
         capture service turns it off in its finally). Only while Live View streams, or when
         Keep Light On asks for it to frame the next shot on the camera's screen."""
+        if self._manual_rgb_on():
+            return
         if self.lv_btn.isChecked() or self._settings.keep_light_on:
             self._push_light()
         else:
@@ -2070,6 +2084,8 @@ class ScanlightSidebar(QWidget):
             logger.info("S button ignored: Scan is not ready (%s)", self.scan_btn.toolTip())
 
     def _on_retake(self) -> None:
+        if self._manual_rgb_on():
+            return
         if not self._scanning:
             self._start_capture(retake=True)
 
@@ -2106,6 +2122,61 @@ class ScanlightSidebar(QWidget):
         if not self._rgb_mode:
             return True
         return not (s.shutter_w if s.white_mode else s.shutter_r)
+
+    def _manual_rgb_on(self) -> bool:
+        """Manual RGB is the no-Scanlight path; an attached Scanlight takes over automatically."""
+        return bool(self._settings.manual_rgb and not self._rgb_mode)
+
+    def _reset_manual_rgb(self) -> None:
+        self._manual_rgb_frame = None
+        self._manual_rgb_channel = "R"
+
+    def _manual_rgb_color(self) -> str:
+        return tr({"R": "red", "G": "green", "B": "blue"}.get(self._manual_rgb_channel, "red"))
+
+    def _scan_idle_label(self) -> str:
+        if self._manual_rgb_on():
+            return f"{tr('Scan')} {self._manual_rgb_channel}"
+        return tr("Scan")
+
+    def _refresh_manual_rgb_controls(self) -> None:
+        """Show manual RGB only when no Scanlight is driving the automatic Trichrome path."""
+        visible = not self._rgb_mode
+        self.manual_rgb_btn.blockSignals(True)
+        self.manual_rgb_btn.setChecked(self._settings.manual_rgb)
+        self.manual_rgb_btn.blockSignals(False)
+        self.manual_rgb_btn.setVisible(visible)
+        active = visible and self._settings.manual_rgb
+        self._manual_rgb_hint.setVisible(active)
+        if active:
+            self._manual_rgb_hint.setText(tr("Manual RGB: set the light to {color} and click Scan.", color=self._manual_rgb_color()))
+        if not self._scanning:
+            self.scan_btn.setText(icon_text(self._scan_idle_label()))
+            self.lv_window.scan_btn.setText(icon_text(self._scan_idle_label()))
+
+    def _on_manual_rgb_toggled(self, on: bool) -> None:
+        self._settings = replace(self._settings, manual_rgb=on)
+        self._save_settings()
+        self._reset_manual_rgb()
+        self._manual_rgb_key = None
+        self._refresh_manual_rgb_controls()
+        self._apply_gating()
+        if on:
+            self._set_status(tr("Manual RGB: set the light to {color} and click Scan.", color=tr("red")))
+
+    @pyqtSlot(list)
+    def _on_manual_rgb_finished(self, paths: list) -> None:
+        channel = self._manual_rgb_channel
+        self.set_scanning(False)
+        if channel in ("R", "G"):
+            self._manual_rgb_channel = "G" if channel == "R" else "B"
+            self._refresh_manual_rgb_controls()
+            self._set_status(tr("Manual RGB: set the light to {color} and click Scan.", color=self._manual_rgb_color()))
+            return
+        self._manual_rgb_frame = None
+        self._manual_rgb_channel = "R"
+        self._refresh_manual_rgb_controls()
+        self._set_status(tr("Captured the RGB exposures. Merging in NegPy…"))
 
     def _start_capture(self, retake: bool) -> None:
         if self._calibrating_preset:
@@ -2153,8 +2224,19 @@ class ScanlightSidebar(QWidget):
         # next free number and a retake overwrites the last one. The service creates the subfolder
         # before writing.
         last = self._last_frame_number(roll_folder, roll)
-        frame_number = max(1, last if retake else last + 1)
+        manual = self._manual_rgb_on()
+        if manual:
+            key = (roll_folder, roll)
+            if self._manual_rgb_key != key:
+                self._reset_manual_rgb()
+                self._manual_rgb_key = key
+            if self._manual_rgb_frame is None:
+                self._manual_rgb_frame = max(1, last + 1)
+            frame_number = self._manual_rgb_frame
+        else:
+            frame_number = max(1, last if retake else last + 1)
         rgb = self._rgb_mode
+        request_rgb = rgb or manual
         single = rgb and not s.white_mode and s.single_capture
         preset = (
             self._presets.get(self.preset_combo.currentData()) if single and self._preset_selected() and not self._manual_mode else None
@@ -2166,6 +2248,8 @@ class ScanlightSidebar(QWidget):
         if triplet and retake and not channels and not (s.infrared and self._light_has_ir):
             self._set_status(tr("Select an exposure to shoot again in Live View: R, G, B or IR"))
             return
+        if manual:
+            channels = (self._manual_rgb_channel,)
         shutter_ir = s.shutter_ir
         offered = self._shutter_labels()
         if shutter_ir and offered and shutter_ir not in offered:
@@ -2193,7 +2277,8 @@ class ScanlightSidebar(QWidget):
             shutter_w=s.shutter_w,
             white_process_mode=s.white_process_mode,
             is_retake=retake,
-            rgb_mode=rgb,
+            rgb_mode=request_rgb,
+            manual_rgb=manual,
             # Only the RGB triplet forces the preset's ISO/aperture. White-light and normal
             # scanning leave the body free, since the operator sets those in the live view.
             iso=s.iso if rgb and not s.white_mode else "",
@@ -2207,7 +2292,13 @@ class ScanlightSidebar(QWidget):
             shutter_ir=shutter_ir,
             infrared=s.infrared and rgb and self._light_has_ir,
             capture_delay_s=s.capture_delay_s,
-            end_light=(self._framing_light() or (0, 0, 0, 0)) if self.lv_btn.isChecked() or s.keep_light_on else (0, 0, 0, 0),
+            end_light=(
+                (0, 0, 0, 0)
+                if manual
+                else (self._framing_light() or (0, 0, 0, 0))
+                if self.lv_btn.isChecked() or s.keep_light_on
+                else (0, 0, 0, 0)
+            ),
             advance_film=dock and s.film_transport == "next",
             whole_strip=dock and s.film_transport == "strip" and not retake,
             strip_flat=dock and s.film_transport == "strip" and s.strip_flat and not retake,
@@ -2499,7 +2590,12 @@ class ScanlightSidebar(QWidget):
         self.scan_btn.setEnabled(can_scan or self._scanning)
         # Which exposures Retake shoots: R, G and B for a triplet preset, IR with infrared LEDs.
         triplet = self._triplet_active()
-        can_retake = can_scan and (not triplet or bool(self.lv_window.selected_rgb()) or (self._settings.infrared and self._light_has_ir))
+        manual = self._manual_rgb_on()
+        can_retake = (
+            can_scan
+            and not manual
+            and (not triplet or bool(self.lv_window.selected_rgb()) or (self._settings.infrared and self._light_has_ir))
+        )
         self.retake_btn.setEnabled(can_retake and not self._scanning)
         self.eject_btn.setEnabled(not self._scanning)
         self.retake_btn.setToolTip(
@@ -2651,10 +2747,14 @@ class ScanlightSidebar(QWidget):
             return
         self._light_polled = True  # the first answer shows the hint, even for white light
         self._rgb_mode = on
+        if on:
+            self._reset_manual_rgb()
+            self._manual_rgb_key = None
         self.light_body.setVisible(on)
         self.keep_light_btn.setVisible(on)
         self.dock_body.setVisible(on and self._light_moves_film)
         self._rgb_hint.setVisible(not on)
+        self._refresh_manual_rgb_controls()
         self.cards_changed.emit()
         if not on:
             self._set_status("")  # drop a lingering "Light: R… G… B…" — there's no Scanlight now
@@ -2667,7 +2767,7 @@ class ScanlightSidebar(QWidget):
         else:
             self.status_strip.stop_progress()
             self._capturing = ()
-        self.scan_btn.setText(icon_text(tr("Stop") if active else tr("Scan")))
+        self.scan_btn.setText(icon_text(tr("Stop") if active else self._scan_idle_label()))
         self.scan_btn.setIcon(
             qta.icon("fa5s.stop" if active else "fa5s.camera", color=THEME.text_primary if active else THEME.text_on_accent)
         )
@@ -2677,6 +2777,8 @@ class ScanlightSidebar(QWidget):
         style.unpolish(self.scan_btn)
         style.polish(self.scan_btn)
         self.lv_window.set_scanning(active)
+        if not active:
+            self.lv_window.scan_btn.setText(icon_text(self._scan_idle_label()))
         self._apply_gating()  # a running scan locks the "+" calibration button
 
     def _update_settings_from_ui(self) -> None:

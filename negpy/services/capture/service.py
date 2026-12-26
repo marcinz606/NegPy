@@ -184,6 +184,36 @@ def capture_single(
     )
 
 
+def capture_manual_channel(
+    camera: Camera,
+    *,
+    roll_name: str,
+    frame_number: int,
+    output_folder: str,
+    channel: Channel,
+    shutter: Optional[str] = None,
+    min_raw_bytes: int = 8 * 1024 * 1024,
+    max_raw_bytes: int = 256 * 1024 * 1024,
+    cancel: Optional[threading.Event] = None,
+) -> str:
+    """One exposure of a manually lit R/G/B frame, written as the frame's `_<letter>` file.
+
+    The operator changes the physical filter or light between shots; NegPy does not drive a
+    Scanlight or turn any LED. The three files are what the normal RGB triplet grouper expects.
+    """
+    os.makedirs(output_folder, exist_ok=True)
+    stem = os.path.join(output_folder, f"{roll_name}_Frame{frame_number:03d}_{channel.letter}")
+    logger.info("capturing manual RGB %s channel → %s", channel.letter, stem)
+    return _capture_validated_single(
+        camera,
+        final_stem=stem,
+        shutter=shutter,
+        min_raw_bytes=min_raw_bytes,
+        max_raw_bytes=max_raw_bytes,
+        cancel=cancel,
+    )
+
+
 def _promote_triplet(staged_paths: dict[Channel, str], output_folder: str) -> dict[Channel, str]:
     """Replace a frame's three channel files as one recoverable operation.
 

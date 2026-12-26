@@ -1,3 +1,14 @@
+Lens corrections for camera RAW files without embedded lens data come from the Lensfun
+lens database through lensfunpy. lensfunpy is MIT licensed. The Lensfun library it uses
+is LGPL-3.0, and the lens database is CC BY-SA 3.0:
+
+  https://github.com/letmaik/lensfunpy
+  https://lensfun.github.io/
+  https://creativecommons.org/licenses/by-sa/3.0/
+
+The database is distributed with NegPy under GPL v3, which Creative Commons lists as a
+BY-SA compatible license. Lensfun is a separate project and is not affiliated with NegPy.
+
 The IR dust reconstruction in negpy/features/retouch/logic.py ports algorithm
 concepts (continuous defect score, score-weighted multiscale reconstruction,
 original-floor writer rule, interior-radius routing with feathered compositing)

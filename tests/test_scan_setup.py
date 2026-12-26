@@ -188,11 +188,11 @@ class TestRigCards(unittest.TestCase):
         panel._sync_all_sidebars()
         return panel
 
-    def test_a_film_scanner_hides_the_camera_cards(self):
+    def test_a_film_scanner_hides_the_camera_cards_but_keeps_rgb_scan(self):
         panel = self._panel({"capture": "scanner", "light": "narrowband"})
         self.assertTrue(panel.demosaic_section.isHidden())
         self.assertTrue(panel.optics_section.isHidden())
-        self.assertTrue(panel.trichrome_sidebar.isHidden())
+        self.assertFalse(panel.trichrome_sidebar.isHidden())
         self.assertTrue(panel.sensor_sidebar.light_fold.content.isHidden())
         self.assertTrue(panel.sensor_sidebar.narrowband_fold.content.isHidden())
         self.assertFalse(panel.sensor_section.isHidden(), "crosstalk stays")
@@ -204,10 +204,11 @@ class TestRigCards(unittest.TestCase):
         self.assertFalse(panel.sensor_sidebar.light_fold.content.isHidden())
         self.assertFalse(panel.sensor_sidebar.narrowband_fold.content.isHidden())
 
-    def test_a_white_light_camera_hides_the_narrowband_rows(self):
+    def test_a_white_light_camera_hides_the_narrowband_rows_but_keeps_rgb_scan(self):
         panel = self._panel({"capture": "camera", "light": "white"})
         self.assertFalse(panel.demosaic_section.isHidden())
-        self.assertTrue(panel.trichrome_sidebar.isHidden())
+        # RGB Scan / Trichrome stays reachable for imported triplets without a Scanlight.
+        self.assertFalse(panel.trichrome_sidebar.isHidden())
         self.assertTrue(panel.sensor_sidebar.light_fold.content.isHidden())
 
     def test_a_setting_keeps_its_control_in_view(self):

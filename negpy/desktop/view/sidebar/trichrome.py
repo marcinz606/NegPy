@@ -71,11 +71,14 @@ class TrichromeSidebar(BaseSidebar):
         try:
             self.enable_btn.setChecked(self.controller.rgb_scan_mode_for_roll(self.state.active_roll_id))
             self._sync_buttons()
+            mode_on = self.controller.rgb_scan_mode_for_roll(self.state.active_roll_id)
             if is_rgb_triplet(conf):
                 parts = [os.path.basename(p) for p in (self.state.current_file_path or "", conf.green_path, conf.blue_path) if p]
                 self.hint.setText(tr("Assembled from {others} and {last}.", others=", ".join(parts[:-1]), last=parts[-1]))
-            else:
+            elif mode_on:
                 self.hint.setText(tr("This frame is one exposure, not a Trichrome triplet."))
+            else:
+                self.hint.setText(tr("RGB Scan: turn on Trichrome Mode to join three exposures (red, green and blue)."))
         finally:
             self.block_signals(False)
 

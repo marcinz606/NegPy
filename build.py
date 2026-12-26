@@ -41,6 +41,8 @@ params = [
     "--noconfirm",
     # Hidden imports
     "--hidden-import=rawpy",
+    "--hidden-import=lensfunpy",
+    "--hidden-import=negpy.infrastructure.loaders.lensfun_profiles",
     "--hidden-import=numpy",
     "--hidden-import=PIL",
     "--hidden-import=PIL.Image",
@@ -99,6 +101,7 @@ params = [
     "--collect-all=rawpy",
     "--collect-all=imageio",
     "--collect-all=imagecodecs",
+    "--collect-all=lensfunpy",
     "--collect-all=onnxruntime",
     # Data files
     "--add-data=negpy/features/exposure/shaders:negpy/features/exposure/shaders",
@@ -417,10 +420,53 @@ def _nm_symbols(path: str, *, defined: bool) -> frozenset[str]:
 
 
 @functools.lru_cache(maxsize=None)
-def _dylib_load_basenames(path: str) -> frozenset[str]:
-    """Basenames a Mach-O file references via LC_LOAD_DYLIB (its real, linked-in dependencies)."""
+def _rpath_dylib_basenames(path: str) -> frozenset[str]:
+    """Basenames a Mach-O file loads through @rpath (the dependencies the canonical collapse affects)."""
     out = subprocess.run(["otool", "-L", path], capture_output=True, text=True, check=True).stdout
-    return frozenset(os.path.basename(line.split()[0]) for line in out.splitlines()[1:] if line.strip())
+    return frozenset(
+        os.path.basename(dep) for line in out.splitlines()[1:] if line.strip() and (dep := line.split()[0]).startswith("@rpath/")
+    )
+
+
+def fix_lensfunpy_dylib_collisions() -> None:
+    """Keep lensfunpy's GLib/gettext stack together instead of resolving to other packages' copies.
+
+    PyInstaller merges same-named dylibs from cv2, gphoto2, imagecodecs and lensfunpy into one
+    canonical @rpath target. That is wrong for libintl: lensfunpy carries the GLib-ABI 10.x
+    library with the g_libintl_* entry points, while gphoto2's 13.x copy does not. Point
+    lensfunpy's extension and its private dylibs at their sibling copies with @loader_path,
+    leaving the canonical symlinks for every other package untouched. Like the lcms2 fix, this
+    must run before the collision check and final signing.
+    """
+    frameworks = os.path.join("dist", f"{APP_NAME}.app", "Contents", "Frameworks")
+    package = os.path.join(frameworks, "lensfunpy")
+    local_dir = next(
+        (
+            p
+            for p in (os.path.join(package, "__dot__dylibs"), os.path.join(package, ".dylibs"))
+            if os.path.isdir(p) and not os.path.islink(p)
+        ),
+        None,
+    )
+    if local_dir is None:
+        return
+    local = {name: os.path.join(local_dir, name) for name in os.listdir(local_dir) if name.endswith(".dylib")}
+    if not local:
+        return
+    consumers = glob.glob(os.path.join(package, "_lensfun*.so")) + list(local.values())
+    for consumer in consumers:
+        out = subprocess.run(["otool", "-L", consumer], capture_output=True, text=True, check=True).stdout
+        for line in out.splitlines()[1:]:
+            if not line.strip():
+                continue
+            dep = line.split()[0]
+            target = local.get(os.path.basename(dep))
+            if target is None:
+                continue
+            new_dep = f"@loader_path/{os.path.relpath(target, os.path.dirname(consumer))}"
+            if dep != new_dep:
+                subprocess.run(["install_name_tool", "-change", dep, new_dep, consumer], check=True)
+    print(f"Localized {len(local)} lensfunpy dylibs under {os.path.relpath(local_dir, frameworks)}")
 
 
 def check_bundled_dylib_collisions():
@@ -436,7 +482,8 @@ def check_bundled_dylib_collisions():
     (that fix's own consumer glob missed a real libjpeg collision on first
     pass -- see the doc). Raises rather than warns, so a future dependency
     bump that silently drops a symbol fails the build instead of shipping
-    broken silently.
+    broken silently. Loads that use @loader_path are already pinned to their
+    neighbor and are not @rpath collisions.
 
     Does not check libraries PyInstaller fails to bundle at all -- that is a
     different failure mode (absence, not a collision); see LIBLCMS2_DYLIB_COLLISION.md.
@@ -470,7 +517,7 @@ def check_bundled_dylib_collisions():
         for consumer in all_files:
             if os.path.islink(consumer) or os.path.realpath(consumer) == canonical_real or consumer in distinct:
                 continue
-            if basename not in _dylib_load_basenames(consumer):
+            if basename not in _rpath_dylib_basenames(consumer):
                 continue
             needed = _nm_symbols(consumer, defined=False) & provided_anywhere
             missing = needed - exports
@@ -560,6 +607,7 @@ def build():
         package_windows()
     elif is_macos:
         fix_lcms2_dylib_collision()
+        fix_lensfunpy_dylib_collisions()
         check_bundled_dylib_collisions()
         codesign_macos_app()
         package_macos()

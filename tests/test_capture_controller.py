@@ -255,6 +255,31 @@ def test_an_infrared_shot_alone_keeps_the_rolls_modes_and_import_settings(tmp_pa
     assert controller._pending_capture_imports == {}
 
 
+def test_a_manual_rgb_channel_imports_as_c41_and_leaves_the_roll_mode_alone(tmp_path):
+    path = str(tmp_path / "Roll001_Frame001_R.ARW")
+    open(path, "wb").close()
+
+    c = _run([path], channels=("R",), manual_rgb=True, as_roll=False)
+
+    c.request_asset_discovery.assert_called_once_with([path], restore_triplets=None)
+    pending = c._pending_capture_imports[os.path.normcase(os.path.abspath(path))]
+    assert pending.process_mode == ProcessMode.C41
+    assert not c.session.repo.save_global_setting.called  # no turntable: one channel is not a frame yet
+
+
+def test_the_last_manual_rgb_channel_joins_the_trio_and_turns_merge_on(tmp_path):
+    paths = [str(tmp_path / f"Roll001_Frame001_{letter}.ARW") for letter in ("R", "G", "B")]
+    for p in paths:
+        open(p, "wb").close()
+
+    c = _run([paths[2]], channels=("B",), manual_rgb=True, as_roll=False)
+
+    c.session.repo.save_global_setting.assert_any_call("rgbscan_mode", True)
+    c.request_asset_discovery.assert_called_once_with(paths, restore_triplets={paths[0]: paths[1:]})
+    pending = c._pending_capture_imports[os.path.normcase(os.path.abspath(paths[0]))]
+    assert pending.process_mode == ProcessMode.C41
+
+
 def test_a_re_shot_channel_re_enters_discovery_with_its_siblings_as_one_triplet(tmp_path):
     paths = [str(tmp_path / f"Roll001_Frame001_{letter}.ARW") for letter in ("R", "G", "B")]
     for p in paths:

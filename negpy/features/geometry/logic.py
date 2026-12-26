@@ -655,6 +655,34 @@ def _resolve_ratio_dims(cw: int, ch: int, target_ratio_str: str) -> Tuple[float,
     return float(cw), cw / target_aspect
 
 
+def fit_roi_to_ratio(roi: ROI, target_ratio_str: str) -> ROI:
+    """Largest box of *target_ratio_str* inside *roi*, keeping the ratio's own orientation.
+
+    Unlike enforce_roi_aspect_ratio(), this does not flip a portrait ratio to landscape for a
+    landscape footprint. Social crops need 4:5 and 9:16 to stay portrait on a landscape scan.
+    """
+    y1, y2, x1, x2 = roi
+    cw, ch = x2 - x1, y2 - y1
+    if cw <= 0 or ch <= 0 or target_ratio_str in ("Free", "Original"):
+        return roi
+    try:
+        w_r, h_r = map(float, target_ratio_str.split(":"))
+        ratio = w_r / h_r if h_r else 1.5
+    except ValueError:
+        ratio = 1.5
+    if ratio <= 0:
+        return roi
+    if cw / ch > ratio:
+        target_w, target_h = ch * ratio, float(ch)
+    else:
+        target_w, target_h = float(cw), cw / ratio
+    nx1 = int(round(x1 + (cw - target_w) / 2.0))
+    ny1 = int(round(y1 + (ch - target_h) / 2.0))
+    nx2 = min(x2, nx1 + int(round(target_w)))
+    ny2 = min(y2, ny1 + int(round(target_h)))
+    return max(y1, ny1), min(y2, ny2), max(x1, nx1), min(x2, nx2)
+
+
 def enforce_roi_aspect_ratio(
     roi: ROI,
     h: int,
