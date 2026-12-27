@@ -43,6 +43,7 @@ from negpy.desktop.workers.export import (
     ExportWorker,
     LinearOutputTask,
     find_export_conflicts,
+    is_unset_output_path,
     resolve_output_dir,
 )
 from negpy.desktop.workers.fade_roll import FadeRollResult, FadeRollTask, FadeRollWorker
@@ -10218,7 +10219,7 @@ class AppController(QObject):
         from PyQt6.QtWidgets import QFileDialog
 
         for p in presets:
-            if p.output_mode == ExportPresetOutputMode.ABSOLUTE and not p.output_path.strip():
+            if p.output_mode == ExportPresetOutputMode.ABSOLUTE and is_unset_output_path(p.output_path):
                 new_path = QFileDialog.getExistingDirectory(
                     None, tr("Select output folder for preset '{name}'", name=p.name), os.path.expanduser("~")
                 )
@@ -10332,7 +10333,7 @@ class AppController(QObject):
         export_path = self.state.config.export.export_path
         if self.state.config.export.output_mode != ExportPresetOutputMode.ABSOLUTE:
             return export_path  # path irrelevant when the destination follows the source folder
-        if export_path.strip().lower() in ["export", "/export", ""]:
+        if is_unset_output_path(export_path):
             from PyQt6.QtWidgets import QFileDialog
 
             new_path = QFileDialog.getExistingDirectory(None, tr("Select Export Directory"), os.path.expanduser("~"))
