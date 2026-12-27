@@ -31,6 +31,7 @@ from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, align_slider_columns
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.interfaces import IRepository
+from negpy.kernel.system.logging import get_logger
 from negpy.services.export.contact_sheet import ContactSheetService, frame_windows, tile_rect
 from negpy.services.export.contact_sheet_layout import (
     DEFAULT_PAPER,
@@ -71,11 +72,14 @@ from negpy.services.export.contact_sheet_roll import (
     creation_order,
     frame_order,
     print_aspect,
+    print_token,
     scene_breaks,
     scene_of,
     scene_order,
     turns_for,
 )
+
+logger = get_logger(__name__)
 
 _GUIDE_KEY = "contact_sheet"
 _FORMATS: tuple[SheetFormat, ...] = (SheetFormat.FULL_FRAME, SheetFormat.HALF_FRAME, SheetFormat.MEDIUM)
@@ -90,7 +94,7 @@ _CROP = "crop"
 _CANVAS_PAD = 28.0
 # A press that moves less than this is a click.
 _DRAG_PX = 4.0
-_TILE_REPAINT_MS = 120
+_REPAINT_MS = 120
 
 
 class PreviewTiles(Protocol):
@@ -399,7 +403,8 @@ class ContactSheetDialog(QDialog):
         self._plan: Optional[SheetPlan] = None
         self._look = look_for(film_format)
         self._left_out: set[int] = {i for i, frame in enumerate(self._frames) if frame.asset.get("excluded")}
-        saved = load_marks(repo, [self._hash(i) for i in range(len(self._frames))]) if repo is not None else {}
+        self._prints = {self._hash(i): print_token(frame.config) for i, frame in enumerate(self._frames)}
+        saved = load_marks(repo, self._prints) if repo is not None else {}
         self._marks: dict[int, SheetMark] = {i: saved[self._hash(i)] for i in range(len(self._frames)) if self._hash(i) in saved}
         self._saved_marks = dict(self._marks)
         self._windows: dict[int, Rect] = {}
@@ -761,6 +766,8 @@ class ContactSheetDialog(QDialog):
         return self._marks.get(index) or SheetMark(seed=mark_seed(self._hash(index)))
 
     def _on_crop_dragged(self, index: int, rect: QRectF) -> None:
+        # The first press of a double-click can move far enough to count as a drag.
+        self._before_click = (index, self._marks.get(index), index in self._left_out)
         shape, window = self._tile_shapes[index], self._windows.get(index)
         if shape is None or window is None:
             return
@@ -774,13 +781,20 @@ class ContactSheetDialog(QDialog):
     def _clear_marks(self) -> None:
         if confirm_action(self, tr("Clear Pencil Marks"), tr("Remove every pencil mark from these frames?"), tr("Clear")):
             self._marks.clear()
+            # Every frame then differs, so the save also forgets crop lines that load_marks left out.
+            self._saved_marks = dict.fromkeys(range(len(self._frames)), SheetMark())
             self.mark_btn.clear_btn.hide()
             self._schedule_render()
 
     def _save_marks(self) -> None:
         changed = {i for i in self._marks.keys() | self._saved_marks.keys() if self._marks.get(i) != self._saved_marks.get(i)}
         if self._repo is not None and changed:
-            save_marks(self._repo, {self._hash(i): self._marks.get(i) for i in changed})
+            try:
+                save_marks(self._repo, {self._hash(i): self._marks.get(i) for i in changed}, self._prints)
+            except Exception:
+                # done() saves, so an error here would keep the modal dialog open.
+                logger.exception("Failed to save the contact sheet pencil marks")
+                return
             self._saved_marks = dict(self._marks)
 
     def _undo_click(self, index: int) -> None:
@@ -922,7 +936,7 @@ class ContactSheetDialog(QDialog):
         if tile is not None:
             self._turns[index] = turns_for(self._frames[index], self._geometry(), tile.shape[:2])
         if not self._render_timer.isActive():
-            self._render_timer.start(_TILE_REPAINT_MS)
+            self._render_timer.start(_REPAINT_MS)
 
     def _schedule_render(self) -> None:
         self._render_timer.start(0)
@@ -1004,7 +1018,8 @@ class ContactSheetDialog(QDialog):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if not self.canvas.dragging():
-            self._schedule_render()
+            # Each size draws every mark again, so a resize repaints once it pauses; the canvas scales the old image.
+            self._render_timer.start(0 if self._plan is None else _REPAINT_MS)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):

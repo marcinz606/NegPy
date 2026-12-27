@@ -4,16 +4,16 @@ import math
 import zlib
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Mapping, Optional
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from negpy.domain.interfaces import IRepository
+from negpy.domain.interfaces import PENCIL_MARKS_KEY, IRepository
 from negpy.services.assets.rolls import unforked_hash
 from negpy.services.film_edge.paint import RGB, blend, clip_box, px
 
-MARKS_KEY = "contact_sheet_marks"
+MARKS_KEY = PENCIL_MARKS_KEY
 
 BOX, CIRCLE, CROSS = "box", "circle", "cross"
 SYMBOLS = (BOX, CIRCLE, CROSS)
@@ -24,6 +24,8 @@ SYMBOL_RGB = {BOX: PENCIL_YELLOW, CIRCLE: PENCIL_YELLOW, CROSS: PENCIL_RED}
 
 # The smallest crop side, as a fraction of the print; a shorter drag is a slip of the hand.
 MIN_CROP = 0.04
+# A side dragged down to exactly MIN_CROP can round to just under it.
+_CROP_ROUNDING = 1e-6
 # Pencil width as a fraction of the frame's short side, held between the two limits.
 _WIDTH_OF_FRAME = 0.052
 _WIDTH_LIMITS = (0.8, 2.2)
@@ -33,8 +35,6 @@ _GRAIN_MM = 0.14
 _LOOP_SQUARENESS = 4.5
 _LOOP_REACH = 1.2
 _OPACITY = 0.95
-# Pixels per mm under which a sheet is a screen preview: every export DPI is over it.
-_PREVIEW_SCALE = 5.5
 
 Rect = tuple[float, float, float, float]  # x, y, width, height
 Edges = tuple[float, float, float, float]  # x0, y0, x1, y1
@@ -42,7 +42,8 @@ Edges = tuple[float, float, float, float]  # x0, y0, x1, y1
 
 @dataclass(frozen=True)
 class SheetMark:
-    """`crop` is in fractions of the upright print, so it holds for any strip turn, order or paper."""
+    """`crop` is in fractions of the upright print, so it holds for any strip turn, order or paper, but only
+    while the frame's `print_token` stays the same."""
 
     symbol: str = ""
     crop: Optional[Edges] = None
@@ -70,7 +71,8 @@ def valid_crop(value: Any) -> Optional[Edges]:
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in value):
         return None
     x0, y0, x1, y1 = (min(1.0, max(0.0, float(v))) for v in value)
-    return (x0, y0, x1, y1) if x1 - x0 >= MIN_CROP and y1 - y0 >= MIN_CROP else None
+    smallest = MIN_CROP - _CROP_ROUNDING
+    return (x0, y0, x1, y1) if x1 - x0 >= smallest and y1 - y0 >= smallest else None
 
 
 def _store(repo: IRepository) -> dict[str, Any]:
@@ -78,27 +80,29 @@ def _store(repo: IRepository) -> dict[str, Any]:
     return dict(saved) if isinstance(saved, Mapping) else {}
 
 
-def load_marks(repo: IRepository, hashes: Iterable[str]) -> dict[str, SheetMark]:
-    """The saved mark of each of *hashes* that has one."""
+def load_marks(repo: IRepository, prints: Mapping[str, str]) -> dict[str, SheetMark]:
+    """The saved mark of each frame that has one. *prints* maps a frame's hash to its `print_token`: crop lines
+    saved under another token would frame another part of the picture, so they are left out."""
     store = _store(repo)
     marks = {}
-    for file_hash in hashes:
+    for file_hash, token in prints.items():
         entry = store.get(unforked_hash(file_hash))
         if not isinstance(entry, Mapping):
             continue
         symbol = entry.get("symbol")
-        mark = SheetMark(symbol if symbol in SYMBOLS else "", valid_crop(entry.get("crop")), mark_seed(file_hash))
+        crop = valid_crop(entry.get("crop")) if entry.get("print", token) == token else None
+        mark = SheetMark(symbol if symbol in SYMBOLS else "", crop, mark_seed(file_hash))
         if mark:
             marks[file_hash] = mark
     return marks
 
 
-def save_marks(repo: IRepository, marks: Mapping[str, Optional[SheetMark]]) -> None:
-    """Writes the given frames' marks, None to forget one; every other frame's entry stays."""
+def save_marks(repo: IRepository, marks: Mapping[str, Optional[SheetMark]], prints: Mapping[str, str]) -> None:
+    """Writes the given frames' marks, None to forget one; every other frame's entry stays. *prints* as in `load_marks`."""
     store = _store(repo)
     for file_hash, mark in marks.items():
         if mark:
-            store[unforked_hash(file_hash)] = mark.to_dict()
+            store[unforked_hash(file_hash)] = {**mark.to_dict(), "print": prints[file_hash]}
         else:
             store.pop(unforked_hash(file_hash), None)
     repo.save_global_setting(MARKS_KEY, store)
@@ -233,10 +237,10 @@ def pencil_rectangle(size: tuple[float, float], width: float, s: float, seed: in
 _preview_coverage = lru_cache(maxsize=256)(_mark_coverage)
 
 
-def draw_mark(canvas: np.ndarray, mark: SheetMark, window: Rect, crop: Optional[Rect], s: float) -> None:
+def draw_mark(canvas: np.ndarray, mark: SheetMark, window: Rect, crop: Optional[Rect], s: float, draft: bool = False) -> None:
     """Draws *mark* over the frame at *window*; *crop* is its crop on the paper."""
     x, y, w, h = window
-    coverage = _preview_coverage if s < _PREVIEW_SCALE else _mark_coverage
+    coverage = _preview_coverage if draft else _mark_coverage
     size = (round(w, 3), round(h, 3))
     layers = []
     if crop is not None:

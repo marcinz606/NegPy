@@ -2,14 +2,15 @@ import numpy as np
 import pytest
 
 from negpy.services.export.contact_sheet import ContactSheetService, frame_windows, tile_rect
-from negpy.services.export.contact_sheet_layout import DPI_CHOICES, MM_PER_INCH, plan_rows, plan_sheets
+from negpy.services.export.contact_sheet_layout import MM_PER_INCH, plan_rows, plan_sheets
 from negpy.services.export.contact_sheet_marks import (
-    _PREVIEW_SCALE,
     BOX,
     CIRCLE,
     CROSS,
     MARKS_KEY,
+    MIN_CROP,
     SheetMark,
+    _preview_coverage,
     load_marks,
     mark_seed,
     save_marks,
@@ -99,8 +100,20 @@ def test_the_preview_and_the_export_agree_on_the_place():
     assert _bounds_mm(_red(small), 5.0) == pytest.approx(_bounds_mm(_red(large)), abs=0.6)
 
 
-def test_every_export_resolution_is_over_the_preview_scale():
-    assert min(DPI_CHOICES) / MM_PER_INCH > _PREVIEW_SCALE
+def test_a_preview_draws_each_mark_once_at_any_scale_and_an_export_keeps_none():
+    plan = plan_sheets(120, 80, GEO, 2)
+    marks = (SheetMark(CIRCLE, (0.1, 0.1, 0.6, 0.6), seed=11), SheetMark(CROSS, seed=12))
+
+    def render(draft):
+        return ContactSheetService.render_sheet(plan, 0, [GREY, GREY], [0, 0], 8.0, SheetLook(), draft=draft, marks=marks)
+
+    _preview_coverage.cache_clear()
+    render(False)
+    assert _preview_coverage.cache_info().currsize == 0
+    first = render(True)
+    assert np.array_equal(first, render(True))
+    info = _preview_coverage.cache_info()
+    assert (info.misses, info.hits) == (3, 3)
 
 
 @pytest.mark.parametrize("k", range(4))
@@ -132,14 +145,28 @@ def test_valid_crop_clamps_and_rejects():
         assert valid_crop(bad) is None
 
 
+def test_the_smallest_crop_survives_rounding():
+    for i in range(1000):
+        right = 0.3 + 0.0005 * i
+        assert valid_crop([right - MIN_CROP, 0.2, right, 0.6]) is not None
+
+
+def test_crop_lines_hold_only_while_the_print_does():
+    repo = Repo()
+    crop = (0.1, 0.1, 0.5, 0.5)
+    save_marks(repo, {"a": SheetMark(BOX, crop), "b": SheetMark(crop=crop)}, {"a": "p1", "b": "p1"})
+    assert load_marks(repo, {"a": "p1", "b": "p1"}) == {"a": SheetMark(BOX, crop), "b": SheetMark(crop=crop)}
+    assert load_marks(repo, {"a": "p2", "b": "p2"}) == {"a": SheetMark(BOX)}
+
+
 def test_a_save_keeps_other_frames_and_shares_a_fork():
     repo = Repo({"other": {"symbol": "box", "crop": None}, "gone": {"symbol": "box", "crop": None}})
-    save_marks(repo, {"a#roll:7": SheetMark(CROSS, (0.1, 0.1, 0.5, 0.5)), "gone": None})
+    save_marks(repo, {"a#roll:7": SheetMark(CROSS, (0.1, 0.1, 0.5, 0.5)), "gone": None}, {"a#roll:7": "p", "gone": "p"})
     assert set(repo.data[MARKS_KEY]) == {"other", "a"}
-    assert load_marks(repo, ["a", "gone"]) == {"a": SheetMark(CROSS, (0.1, 0.1, 0.5, 0.5))}
-    assert load_marks(repo, ["a"])["a"].seed == mark_seed("a#roll:7")
+    assert load_marks(repo, {"a": "p", "gone": "p"}) == {"a": SheetMark(CROSS, (0.1, 0.1, 0.5, 0.5))}
+    assert load_marks(repo, {"a": "p"})["a"].seed == mark_seed("a#roll:7")
 
 
 def test_a_damaged_entry_loads_as_no_mark():
-    assert load_marks(Repo({"a": "box", "b": {"symbol": "blob", "crop": [1]}}), ["a", "b"]) == {}
-    assert load_marks(Repo("broken"), ["a"]) == {}
+    assert load_marks(Repo({"a": "box", "b": {"symbol": "blob", "crop": [1]}}), {"a": "p", "b": "p"}) == {}
+    assert load_marks(Repo("broken"), {"a": "p"}) == {}

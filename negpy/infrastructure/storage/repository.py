@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, List, Optional
 import numpy as np
 from negpy.domain.models import ExportPreset, WorkspaceConfig
-from negpy.domain.interfaces import IRepository
+from negpy.domain.interfaces import PENCIL_MARKS_KEY, IRepository
 
 
 class StorageRepository(IRepository):
@@ -397,7 +397,7 @@ class StorageRepository(IRepository):
         return None
 
     def rehome_file_settings(self, old_hash: str, new_hash: str, file_path: str) -> None:
-        """Move settings, undo history and triage mark from old_hash to new_hash (with
+        """Move settings, undo history, triage and pencil marks from old_hash to new_hash (with
         updated path). No-op if new_hash already holds an edit — a live edit is never
         clobbered by a rehome."""
         if old_hash == new_hash:
@@ -421,6 +421,13 @@ class StorageRepository(IRepository):
             conn.execute("UPDATE OR REPLACE work_prints SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
             conn.execute("UPDATE OR REPLACE file_marks SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
             conn.execute("UPDATE OR REPLACE scan_setups SET file_hash = ? WHERE file_hash = ?", (new_hash, old_hash))
+        self._copy_pencil_mark(old_hash, new_hash, keep=False)
+
+    def _copy_pencil_mark(self, old_hash: str, new_hash: str, keep: bool) -> None:
+        store = self.read_global_setting(PENCIL_MARKS_KEY)
+        if isinstance(store, dict) and old_hash in store:
+            kept = {k: v for k, v in store.items() if keep or k != old_hash}
+            self.save_global_setting(PENCIL_MARKS_KEY, {**kept, new_hash: store[old_hash]})
 
     def copy_file_edits(
         self,
@@ -429,7 +436,7 @@ class StorageRepository(IRepository):
         file_path: str,
         transform: Callable[[WorkspaceConfig], WorkspaceConfig],
     ) -> bool:
-        """Copy settings, undo history, work prints and triage mark from old_hash to new_hash,
+        """Copy settings, undo history, work prints, triage and pencil marks from old_hash to new_hash,
         each edit passed through *transform*. The old rows stay. Returns False, copying
         nothing, when new_hash already holds an edit."""
         if old_hash == new_hash:
@@ -475,6 +482,7 @@ class StorageRepository(IRepository):
                 "SELECT ?, capture, light, linear_raw, origin, ? FROM scan_setups WHERE file_hash = ?",
                 (new_hash, file_path, old_hash),
             )
+        self._copy_pencil_mark(old_hash, new_hash, keep=True)
         return True
 
     def save_work_print(self, file_hash: str, name: str, settings: WorkspaceConfig) -> None:
@@ -744,11 +752,13 @@ class StorageRepository(IRepository):
 
     def clear_saved_edits(self) -> None:
         """Drop per-image looks: saved edits, their undo history, work prints, keep/reject
-        marks and scan setups. Rig calibration, export presets, and app preferences are
+        marks, pencil marks and scan setups. Rig calibration, export presets, and app preferences are
         left intact — so a reloaded image starts from defaults without losing the
         user's tooling. Flat-field profiles live in the file store
         (APP_CONFIG.flatfield_dir), not here, so they are untouched too."""
         self._wipe(self.edits_db_path, ["file_settings", "edit_history", "work_prints", "file_marks", "scan_setups"])
+        if self.read_global_setting(PENCIL_MARKS_KEY):
+            self.save_global_setting(PENCIL_MARKS_KEY, {})
 
     def reset_everything(self) -> None:
         """Full clean slate: every table in both databases. Export presets, rig

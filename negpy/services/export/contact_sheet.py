@@ -88,6 +88,7 @@ def _draw_marks(
     turns: Sequence[int],
     marks: Sequence[Optional[SheetMark]],
     s: float,
+    draft: bool,
 ) -> None:
     upright = bool(plan.pages[page].rows)
     for slot, window in frame_windows(plan, page):
@@ -101,7 +102,7 @@ def _draw_marks(
             x, y, w, h = tile_rect(tile.shape[:2], k, window)
             x0, y0, x1, y1 = turn_edges(mark.crop, k)
             crop = (x + x0 * w, y + y0 * h, (x1 - x0) * w, (y1 - y0) * h)
-        draw_mark(canvas, mark, window, crop, s)
+        draw_mark(canvas, mark, window, crop, s, draft)
 
 
 def _place_tile(canvas: np.ndarray, tile: np.ndarray, box: tuple[int, int, int, int]) -> None:
@@ -234,7 +235,7 @@ class ContactSheetService:
         for row in plan.pages[page].rows:
             _draw_row(canvas, row, tiles, s, look)
         # After every frame, so no neighbor covers a mark.
-        _draw_marks(canvas, plan, page, tiles, turns, marks, s)
+        _draw_marks(canvas, plan, page, tiles, turns, marks, s, draft)
         if plan.label and look.label:
             _draw_label(canvas, plan, page, s, look, pal)
         return canvas

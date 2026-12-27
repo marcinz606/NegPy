@@ -600,3 +600,59 @@ def test_a_new_crop_turns_the_pencil_marks_on(dialog, monkeypatch):
     _answer(monkeypatch, (0.1, 0.1, 0.5, 0.5))
     _double_click(d, 0)
     assert d.marks()[0].crop == (0.1, 0.1, 0.5, 0.5)
+
+
+def test_a_shaky_double_click_with_the_crop_tool_changes_nothing(dialog, monkeypatch):
+    tiles = FakeTiles()
+    d = dialog(4, tiles=tiles)
+    tiles.tile_ready.emit(1, 1, np.zeros((200, 300, 3), np.uint8))
+    _tool(d, BOX)
+    _drag(d.canvas, _at(d, 1), _at(d, 1))
+    _tool(d, "crop")
+    _drag(d.canvas, _at(d, 1, 0.2, 0.2), _at(d, 1, 0.6, 0.7))
+    before = d.marks()[1]
+    assert before.symbol == BOX and before.crop
+    _answer(monkeypatch, None, QDialog.DialogCode.Rejected)
+    start = _at(d, 1)
+    _drag(d.canvas, start, QPointF(start.x() + 5, start.y() + 5))
+    d.canvas.mouseDoubleClickEvent(_mouse(QEvent.Type.MouseButtonDblClick, start))
+    assert d.marks()[1] == before
+
+
+def test_a_failed_save_of_the_marks_still_closes_the_dialog(dialog):
+    class LockedRepo(MarkRepo):
+        def save_global_setting(self, key, value):
+            raise OSError("database is locked")
+
+    tiles = FakeTiles()
+    d = dialog(4, repo=LockedRepo(), tiles=tiles)
+    d.show()
+    d._set_mark(1, SheetMark(BOX))
+    d.cancel_btn.click()
+    assert not d.isVisible() and tiles.cancelled == [1]
+
+
+def _turned(frames, **geometry):
+    return [replace(f, config=replace(f.config, geometry=replace(f.config.geometry, **geometry))) for f in frames]
+
+
+def test_crop_lines_go_when_the_photo_is_turned_and_the_symbol_stays(dialog):
+    repo = MarkRepo()
+    d = dialog(2, repo=repo)
+    d._set_mark(0, SheetMark(BOX, (0.1, 0.1, 0.5, 0.5)))
+    d.reject()
+    assert dialog(2, repo=repo).marks()[0].crop == (0.1, 0.1, 0.5, 0.5)
+    assert dialog(frames=_turned(_frames(2), rotation=1), repo=repo).marks()[0] == SheetMark(BOX)
+
+
+def test_clearing_the_marks_also_forgets_crop_lines_of_a_turned_photo(dialog, monkeypatch):
+    monkeypatch.setattr("negpy.desktop.view.widgets.contact_sheet_dialog.confirm_action", lambda *_a, **_k: True)
+    repo = MarkRepo()
+    d = dialog(2, repo=repo)
+    d._set_mark(0, SheetMark(crop=(0.1, 0.1, 0.5, 0.5)))
+    d.reject()
+    turned = dialog(frames=_turned(_frames(2), rotation=1), repo=repo)
+    turned._set_mark(1, SheetMark(BOX))
+    turned.mark_btn.clear_btn.click()
+    turned.reject()
+    assert set(repo.data[MARKS_KEY]) == {"elsewhere"}
