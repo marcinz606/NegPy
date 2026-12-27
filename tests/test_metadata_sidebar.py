@@ -196,6 +196,13 @@ class TestCapturePlace:
         assert sidebar.place_edit.text() == "Tokyo, Japan"
         assert sidebar.state.config.metadata.gps_latitude is None
 
+    def test_canceled_typing_puts_the_stored_place_back(self, sidebar: MetadataSidebar) -> None:
+        _set_metadata(sidebar, location_city="Kyoto", gps_latitude=35.0116, gps_longitude=135.7681)
+        sidebar.place_edit.setText("48.85, 2")
+        sidebar.place_edit.cancel_typing()
+        assert sidebar.place_edit.text() == "Kyoto"
+        assert sidebar.state.config.metadata.gps_latitude == 35.0116
+
     def test_clear_empties_position_and_names(self, sidebar: MetadataSidebar) -> None:
         _set_metadata(sidebar, location_city="Tokyo", gps_latitude=35.0, gps_longitude=139.0)
         sidebar._on_place_clear()

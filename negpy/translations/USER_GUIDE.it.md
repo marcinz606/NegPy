@@ -90,7 +90,7 @@ Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il s
 *   **Sonda sul cursore** (`Maiusc+I`, menu **Sovrapposizioni**): mostra la densità e la zona sotto il puntatore.
 *   **Trova** (`Ctrl+K`): trova per nome qualsiasi cursore, riquadro o azione, oppure con la parola usata da un'altra app (*contrasto* trova **Gradazione ISO-R**).
 
-`Esc` chiude qualsiasi sbirciata, divisione o striscia di prova.
+`Esc` chiude qualsiasi sbirciata, divisione o striscia di prova. Mentre scrivi in una casella, il primo `Esc` esce dalla casella. In una casella di ricerca o di filtro cancella anche la ricerca.
 
 ### Scegli il migliore
 

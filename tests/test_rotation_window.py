@@ -982,3 +982,34 @@ def test_the_marks_do_not_wait_for_a_photo_shown_another_way(app, monkeypatch, c
     monkeypatch.setattr(app.canvas.gpu_widget, "film_on_screen", lambda: replace(film, **{change: old}))
     app.canvas.grab()
     assert painted[-1][0] is film
+
+
+def test_escape_while_typing_keeps_the_crop_and_drops_a_typed_angle(app):
+    app.open()
+    app.win.activateWindow()
+    _until(lambda: QApplication.activeWindow() is app.win, "the window is in front")
+    app.ctl.set_active_tool(ToolMode.CROP_MANUAL)
+    search, angle = app.win.file_browser.search_input, app.slider.spin
+
+    app.win.toolbar.set_mode("photo")
+    app.win.set_film_strip_expanded(False)
+    app.win.focus_search()
+    assert search.hasFocus() and app.win.toolbar.mode() == "roll"
+    QTest.keyClicks(search, "zzz")
+    QTest.keyClick(search, Qt.Key.Key_Escape)
+    assert app.win.canvas.overlay.hasFocus()
+    assert not search.hasFocus() and app.state.active_tool == ToolMode.CROP_MANUAL
+    assert search.text() == "" and app.win.toolbar.mode() == "photo" and not app.win.film_strip_expanded()
+
+    app.win.focus_search()
+    app.ctl.library_search_finished.emit(3)
+    QTest.keyClick(search, Qt.Key.Key_Escape)
+    assert app.win.toolbar.mode() == "roll" and app.win.film_strip_expanded()
+
+    angle.setFocus()
+    angle.selectAll()
+    QTest.keyClicks(angle, "3")
+    QTest.keyClick(angle, Qt.Key.Key_Escape)
+    assert not angle.hasFocus() and app.state.active_tool == ToolMode.NONE
+    app.settle()
+    assert app.state.config.geometry.fine_rotation == 0.0

@@ -170,6 +170,7 @@ class MainWindow(QMainWindow):
         # (print layout, print pixels per film pixel) of a Fine Rotation drag, or () when it began on a fitted canvas.
         self._film_layout: Optional[tuple] = None
         self._launch_request = None
+        self._strip_opened_for_search = False
         controller.launch_export_done.connect(self._on_launch_export_done)
 
         self._restore_window_geometry()
@@ -547,6 +548,7 @@ class MainWindow(QMainWindow):
         return not self.file_browser.isHidden()
 
     def set_film_strip_expanded(self, expanded: bool, persist: bool = True) -> None:
+        self._strip_opened_for_search = False
         if not expanded and self.film_strip_expanded():
             self._strip_open_height = self.strip_pane.height()
         self.file_browser.setVisible(expanded)
@@ -560,10 +562,25 @@ class MainWindow(QMainWindow):
 
     def focus_search(self) -> None:
         """The filter sits on the toolbar's Roll row and filters the strip, which opens for it."""
-        self.toolbar.set_mode("roll")
+        self.toolbar.set_mode("roll", for_search=True)
         if not self.film_strip_expanded():
-            self.set_film_strip_expanded(True)
+            # The Light Table hides the strip only while it is up, so nothing is saved then.
+            self.set_film_strip_expanded(True, persist=not self.light_table_active())
+            self._strip_opened_for_search = True
         self.file_browser.focus_search()
+
+    def _keep_search_open(self, found: int) -> None:
+        """A library search put its results in the strip, so ending the search must not hide them."""
+        if found:
+            self._strip_opened_for_search = False
+            self.toolbar.keep_search_mode()
+
+    def leave_search(self) -> None:
+        """Show every frame again, and put back the toolbar row and the strip that focus_search changed."""
+        self.file_browser.clear_search()
+        self.toolbar.leave_search_mode()
+        if self._strip_opened_for_search:
+            self.set_film_strip_expanded(False, persist=not self.light_table_active())
 
     def reveal_strip_widget(self, target: QWidget) -> None:
         """Bring a toolbar or Film Strip control into view, for the tour."""
@@ -719,6 +736,7 @@ class MainWindow(QMainWindow):
         library.folder_roll_created.connect(lambda _path: self.right_panel.show_tab_by_key("roll"))
         self.controller.library_cleared.connect(library.reload)
         self.controller.library_cleared.connect(self.controller.invalidate_library_walk)
+        self.controller.library_search_finished.connect(self._keep_search_open)
         # Found scenes are reviewed on the Light Table, where Scene sort shows each as one block.
         self.controller.scenes_detected.connect(lambda: self.set_light_table(True))
         self.update_notice.update_found.connect(self.toolbar.set_update_available)

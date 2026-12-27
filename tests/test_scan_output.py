@@ -117,3 +117,12 @@ def test_new_roll_steps_past_used_names_only(qapp, tmp_path):
     assert panel.roll_edit.text() == "Roll003"
     assert repo.store[SETTINGS_KEY]["roll_name"] == "Roll003"
     assert panel.target_folder() == os.path.join(str(tmp_path), "Roll003")
+
+
+def test_canceled_typing_puts_the_saved_folder_and_roll_back(qapp):
+    panel = ScanOutputPanel(_Repo({SETTINGS_KEY: {"output_folder": "/scans", "roll_name": "Portra"}}))
+    panel.folder_edit.setText("/sc")
+    panel.folder_edit.cancel_typing()
+    panel.roll_edit.setText("Po")
+    panel.roll_edit.cancel_typing()
+    assert (panel.folder_edit.text(), panel.roll_edit.text()) == ("/scans", "Portra")
