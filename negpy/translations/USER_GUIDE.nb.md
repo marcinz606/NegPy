@@ -596,11 +596,11 @@ Fanen **Prøve** viser på skjermen hvordan bildet vil se ut når det skrives ut
 
 *   **Skanner**: **Filmskanner** for en egen filmskanner (kortene Enhet, Film og kvalitet og Innramming), eller **Kamera** for et kamera på et reprostativ (kortene Kamera og Forhåndsinnstilling).
 
-<!-- panel:scan_device src:5159355f -->
+<!-- panel:scan_device src:f3e6524c -->
 ### Enhet
 
 *   **Motor**: **SANE** (Linux og macOS), **Nikon Coolscan (nkscan)** eller **pyOpticfilm (Plustek)**. Kontrollene følger det skanneren rapporterer.
-*   **Enhet**: skanneren; pilene oppdaterer listen. Utmatingsmenyen har **Mat ut nå** og, på en stripemater, **Mat ut når ferdig**, som returnerer stripen etter en satsvis kjøring.
+*   **Enhet**: skanneren; pilene oppdaterer listen. Utmatingsmenyen har **Mat ut nå** og, på en stripe- eller diasmater, **Mat ut når ferdig**, som returnerer stripen etter en satsvis kjøring, eller hvert dias etter skanningen.
 *   **Kalibrer** (Coolscan): måler skannerens lys på nytt, som Nikon Scan. Bruk den når skanninger viser striper etter lang tid på. Ta ut filmen først. Det tar omtrent to minutter.
 *   **Feilsøkingslogg** (Coolscan): skriver `nkscan.log` i NegPy-mappen. For en feilrapport angir du **Trace**, gjentar problemet og legger ved filen.
 *   **Skanneknapp** (Plustek 8100 V2): starter en skanning med knappen på skanneren. En knapp som holdes inne, gjentar ikke skanningen.
@@ -609,21 +609,23 @@ NegPy holder macOS og Windows våkne mens den skanner. På Linux slår du av aut
 
 **Plustek**: OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 og 7600i v2 virker; for andre modeller kan du prøve SANE. På Windows setter du først opp USB-driveren ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: trenger ikke SANE. På Linux krever USB en udev-regel for leverandøren `04b0`.
 
-<!-- panel:scan_quality src:d35d2039 -->
+<!-- panel:scan_quality src:19166f73 -->
 ### Film og kvalitet
 
 *   **Film**: fargenegativ, S/H-negativ, dias eller Kodachrome. Den styrer bildeoppdaging, måling, om infrarødt tilbys og filmmodusen til hvert nytt bilde.
-*   **Filmformat**: bildelengden (35mm, 6×6, 6×4.5 og andre). Det setter også beskjæringsforholdet til hvert nytt bilde. **Auto** virker der holderen bestemmer den.
+*   **Filmformat**: bildelengden (35mm, 6×6, 6×4.5 og andre). Det setter også beskjæringsforholdet til hvert nytt bilde. Skjult der holderen bestemmer den.
 *   **Oppløsning** og **Bitdybde**: skanningens dpi og bit per kanal.
 *   **Skannemodus** (Plustek): **Flerpassering** tar gjennomsnittet av flere skanninger for mindre støy; **Adaptiv multieksponering** kombinerer en kort og en lang eksponering for større omfang, med den lange eksponeringen angitt ut fra hvert bilde; **Fast multieksponering** bruker skannerens ene lange eksponering på hvert bilde, slik SilverFast gjør (8200i SE, 8100 V2 og 8300i SE). 7600i v2 og 8200i tilbyr adaptiv multieksponering, men ikke flerpassering.
 *   **Prøver** (Coolscan, Dimage Scan Dual IV): leser hver linje flere ganger, for mindre støy i skyggene. Tregere.
 *   **Kvalitetsprofil** (Plustek 8100 V2): velg en profil for fart, mindre støy eller flere detaljer i tett film. Hver profil setter skannemodus, passeringer, prøver og autoeksponering. En endring på en kontroll gir en egendefinert profil.
-*   **Infrarød**: **IR** skanner en infrarød kanal, for støvfjerning på kortet Retusj. **ICE** (Coolscan) fjerner i stedet støvet i skanneren. En skanner uten ICE viser én **IR**-bryter. Ikke for S/H eller Kodachrome.
+*   **Infrarød**: **IR** skanner en infrarød kanal, for støvfjerning på kortet Retusj. **ICE** (Coolscan) fjerner i stedet støvet i skanneren. En skanner uten ICE viser én **IR**-bryter. Ikke for S/H. For Kodachrome starter begge av, fordi ICE kan slette fine detaljer der.
 *   **Superfin** (Coolscan): skanner én linje per passering. Tregere.
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): flytter skannerens diffusor inn i lysbanen, for mykere korn og jevnere lys. Tregere. Forhåndsvisninger skannes uten den.
 *   **Autofokus**, **Autoeksponering** og **Eksponering**: fokus og eksponering på skanneren, før skanningen.
+*   **Avansert** (Coolscan): åpner innstillingene nedenfor.
 *   **Analog forsterkning** (Coolscan): mer eller mindre skannereksponering enn den målte, i blendertrinn. Pilen åpner **Rød**, **Grønn** og **Blå**, én per kanal.
 *   **Lås hvitbalanse** (Coolscan): beholder skannerens egen fargebalanse når den måler. Av måler hver kanal for seg, for størst omfang. Den er på for dias og av for negativer.
+*   **Fjern striper** (Coolscan): fjerner de fine stripene som sensorradene kan etterlate når de skanner sammen. Vises bare der skanningen kan ha dem, altså ikke med **Superfin**.
 
 <!-- panel:scan_framing src:945dad86 -->
 ### Innramming
@@ -666,14 +668,15 @@ Vises mens en Scanlight er tilkoblet. En forhåndsinnstilling inneholder lysniv�
 *   **IR-lukker** og **Infrarød** (lys med infrarøde LED-er): legger til en infrarød eksponering i hver skanning for støvfjerning, lagret som en `_IR`-fil. Det krever et kamera som ser infrarødt (fullspekter eller konvertert) og manuell fokus. Bare fargefilm.
 *   **Kanalforsinkelse**: en pause mellom eksponeringene i én skanning, også før den infrarøde, for kameraer som trenger det.
 
-<!-- panel:scan_output src:3015443a -->
+<!-- panel:scan_output src:f8215929 -->
 ### Utdata
 
 Felles for begge skannerne.
 
 *   **Mappe**: hvor skanninger lagres.
-*   **Skann som rull**: mappen åpnes som en rull, og bildene lastes inn etter hvert som de lagres.
-*   **Mappe som rull**: skanninger legges i selve mappen. Av skriver inn i en undermappe **Rull**, og et nytt rullnavn starter en ny rull. **+** ved siden av Rull går til neste navn (`Roll001` til `Roll002`).
+*   **Skanninger er**: **Separate bilder** legges i mappen og arver ingen rullinnstillinger, som for en eske med blandede lysbilder. **Én rull** åpner skanningene som en rull, og bildene i den kan dele innstillinger.
+*   **Rull** (Én rull): rullens navn og undermappe. La feltet stå tomt for å gjøre selve mappen til rullen. **+** går til neste ubrukte navn (`Roll001` til `Roll002`).
+*   Linjen under viser hvor neste skanning lagres. Den advarer når separate bilder ville havnet i en mappe som allerede er en rull.
 *   **Format** og **Filnavn** (filmskanner): TIFF, eller TIFF (mono) for S/H, og filnavnmønsteret (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:135ca0e1 -->

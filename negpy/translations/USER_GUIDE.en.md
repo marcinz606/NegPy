@@ -112,7 +112,7 @@ If Windows blocks the default data folder, NegPy suggests `%LOCALAPPDATA%\NegPy\
 
 Scripts and other tools can start NegPy from the command line, for example to open a scan for editing or to make previews.
 
-`NegPy <file> [<file>…]` opens the files and shows the first one. A folder opens all of its images. If NegPy is already open, the files open in that window and the window comes to the front. On Linux, **Open With NegPy** in a file manager also opens the files.
+`NegPy <file> [<file>…]` opens the files and shows the first one. A folder opens all of its images. If NegPy is already open, the files open in that window and the window comes to the front. On Linux, **Open With NegPy** in a file manager also opens the files. A second start with no files stops with an error, because one copy of NegPy uses a data folder at a time.
 
 The command can also set how NegPy exports these files, so the next step of the workflow finds the result. The settings apply until you close NegPy, and only to these files:
 
@@ -844,7 +844,7 @@ Scan film straight into NegPy. The **Scanner** card picks the scanner; the tab t
 ### Device
 
 *   **Backend**: **SANE** (Linux and macOS), **Nikon Coolscan (nkscan)** or **pyOpticfilm (Plustek)**. The controls follow what the scanner reports.
-*   **Device**: the scanner; the arrows refresh the list. The eject menu has **Eject Now** and, on a strip feeder, **Eject When Done**, which returns the strip after a batch.
+*   **Device**: the scanner; the arrows refresh the list. The eject menu has **Eject Now** and, on a strip or slide feeder, **Eject When Done**, which returns the strip after a batch, or each slide after its scan.
 *   **Calibrate** (Coolscan): measures the scanner's light again, as Nikon Scan does. Use it when scans show bands after the scanner is on for a long time. Remove the film first. It takes about two minutes.
 *   **Debug log** (Coolscan): writes `nkscan.log` in the NegPy folder. For a bug report, set **Trace**, repeat the problem and attach the file.
 *   **Scan Button** (Plustek 8100 V2): starts a scan from the scanner's own button. A held button does not repeat the scan.
@@ -857,17 +857,19 @@ NegPy keeps macOS and Windows awake while it scans. On Linux, turn off automatic
 ### Film & Quality
 
 *   **Film**: Color negative, B&W negative, Slide or Kodachrome. It sets frame detection, metering, whether infrared is offered and each new frame's Film Mode.
-*   **Film format**: the frame length (35mm, 6×6, 6×4.5 and others). It also sets each new frame's crop ratio. **Auto** works where the holder sets it.
+*   **Film format**: the frame length (35mm, 6×6, 6×4.5 and others). It also sets each new frame's crop ratio. Hidden where the holder sets it.
 *   **Resolution** and **Bit depth**: the scan's dpi and bits per channel.
 *   **Scan mode** (Plustek): **Multi-Pass** averages several scans for less noise; **Adaptive Multi-Exposure** combines a short and a long exposure for more range, with the long exposure set from each frame; **Fixed Multi-Exposure** uses the scanner's one long exposure on every frame, as SilverFast does (8200i SE, 8100 V2 and 8300i SE). The 7600i v2 and 8200i offer Adaptive Multi-Exposure but not Multi-Pass.
 *   **Samples** (Coolscan, Dimage Scan Dual IV): reads each line several times, for less noise in the shadows. Slower.
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): moves the scanner's diffuser into the light, for softer grain and an even light. Slower. Previews scan without it.
 *   **Quality profile** (Plustek 8100 V2): choose a preset for speed, lower noise, or more detail in dense film. Each preset sets scan mode, passes, samples, and auto-exposure. Change a control to make a custom profile.
-*   **Infrared**: **IR** scans an infrared channel, for dust removal on the Retouch card. **ICE** (Coolscan) removes the dust in the scanner instead. A scanner without ICE shows one **IR** toggle. Not for B&W or Kodachrome.
+*   **Infrared**: **IR** scans an infrared channel, for dust removal on the Retouch card. **ICE** (Coolscan) removes the dust in the scanner instead. A scanner without ICE shows one **IR** toggle. Not for B&W. Both start off for Kodachrome, where ICE can erase fine detail.
 *   **Superfine** (Coolscan): scans one line per pass. Slower.
 *   **Autofocus**, **Auto-exposure** and **Exposure**: focus and exposure on the scanner, before the scan.
+*   **Advanced** (Coolscan): opens the settings below.
 *   **Analog Gain** (Coolscan): more or less scanner exposure than the metered one, in stops. The chevron opens **Red**, **Green** and **Blue**, one per channel.
 *   **Lock White Balance** (Coolscan): keeps the scanner's own color balance when it meters. Off meters each channel apart, for the most range. It starts on for slides and off for negatives.
+*   **Remove Bands** (Coolscan): removes the fine stripes that the sensor rows can leave when they scan together. Hidden where a scan has none, as with **Superfine**.
 
 <!-- panel:scan_framing -->
 ### Framing
@@ -916,8 +918,9 @@ Shown while a Scanlight is connected. A preset holds the light levels and the ca
 Shared by both scanners.
 
 *   **Folder**: where scans are saved.
-*   **Scan as Roll**: the folder opens as a roll, and frames load as they are saved.
-*   **Folder as Roll**: scans go into the folder itself. Off writes into a **Roll** subfolder, and a new Roll name starts a new roll. **+** beside Roll steps to the next name (`Roll001` to `Roll002`).
+*   **Scans are**: **Separate Photos** go into the folder and inherit no roll settings, as for a box of mixed slides. **One Roll** opens the scans as a roll, and its frames can share settings.
+*   **Roll** (One Roll): the roll's name and its subfolder. Leave it empty to make the folder itself the roll. **+** steps to the next unused name (`Roll001` to `Roll002`).
+*   The line below shows where the next scan goes. It warns when Separate Photos would land in a folder that is already a roll.
 *   **Format** and **Filename** (film scanner): TIFF, or TIFF (mono) for B&W, and the file name pattern (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip -->

@@ -596,11 +596,11 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 
 *   **Scanner**: **Filmscanner** für einen eigenen Filmscanner (die Karten Gerät, Film & Qualität und Bildausschnitt), oder **Kamera** für eine Kamera auf einem Reprostativ (die Karten Kamera und Vorgabe).
 
-<!-- panel:scan_device src:5159355f -->
+<!-- panel:scan_device src:f3e6524c -->
 ### Gerät
 
 *   **Backend**: **SANE** (Linux und macOS), **Nikon Coolscan (nkscan)** oder **pyOpticfilm (Plustek)**. Die Regler richten sich nach den Angaben des Scanners.
-*   **Gerät**: der Scanner. Mit den Pfeilen aktualisierst du die Liste. Das Auswurfmenü hat **Jetzt auswerfen** und bei einem Streifeneinzug **Auswerfen, wenn fertig**. Das gibt den Streifen nach einem Stapel zurück.
+*   **Gerät**: der Scanner. Mit den Pfeilen aktualisierst du die Liste. Das Auswurfmenü hat **Jetzt auswerfen** und bei einem Streifen- oder Diaeinzug **Auswerfen, wenn fertig**. Das gibt den Streifen nach einem Stapel zurück oder jedes Dia nach seinem Scan.
 *   **Kalibrieren** (Coolscan): misst das Licht des Scanners neu, wie Nikon Scan. Nutze es, wenn Scans nach langer Betriebszeit Streifen zeigen. Entnimm zuerst den Film. Es dauert etwa zwei Minuten.
 *   **Debug-Protokoll** (Coolscan): schreibt `nkscan.log` in den NegPy-Ordner. Für einen Fehlerbericht wähle **Trace**, wiederhole das Problem und hänge die Datei an.
 *   **Scan-Taste** (Plustek 8100 V2): startet einen Scan mit der Taste am Scanner. Eine gehaltene Taste wiederholt den Scan nicht.
@@ -609,21 +609,23 @@ NegPy hält macOS und Windows während des Scans wach. Schalte unter Linux vor e
 
 **Plustek**: Der OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 und 7600i v2 funktionieren. Probiere bei anderen Modellen SANE. Richte unter Windows zuerst den USB-Treiber ein ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: braucht kein SANE. Unter Linux braucht USB eine udev-Regel für den Hersteller `04b0`.
 
-<!-- panel:scan_quality src:d35d2039 -->
+<!-- panel:scan_quality src:19166f73 -->
 ### Film & Qualität
 
 *   **Film**: Farbnegativ, S/W-Negativ, Dia oder Kodachrome. Er bestimmt die Bilderkennung, die Messung, ob Infrarot angeboten wird und den Filmmodus jedes neuen Bildes.
-*   **Filmformat**: die Bildlänge (35mm, 6×6, 6×4.5 und andere). Es setzt auch das Zuschnittverhältnis jedes neuen Bildes. **Auto** funktioniert, wenn der Halter sie festlegt.
+*   **Filmformat**: die Bildlänge (35mm, 6×6, 6×4.5 und andere). Es setzt auch das Zuschnittverhältnis jedes neuen Bildes. Ausgeblendet, wenn der Halter sie festlegt.
 *   **Auflösung** und **Bittiefe**: dpi und Bits pro Kanal des Scans.
 *   **Scanmodus** (Plustek): **Mehrfachdurchgang** mittelt mehrere Scans für weniger Rauschen. **Adaptive Mehrfachbelichtung** verbindet eine kurze und eine lange Belichtung für mehr Umfang, die lange wird für jedes Bild bestimmt. **Feste Mehrfachbelichtung** nutzt wie SilverFast bei jedem Bild die eine lange Belichtung des Scanners (8200i SE, 8100 V2 und 8300i SE). Der 7600i v2 und der 8200i bieten Adaptive Mehrfachbelichtung, aber keinen Mehrfachdurchgang.
 *   **Samples** (Coolscan, Dimage Scan Dual IV): liest jede Zeile mehrfach, für weniger Rauschen in den Schatten. Langsamer.
 *   **Qualitätsprofil** (Plustek 8100 V2): ein Profil für Tempo, weniger Rauschen oder mehr Details in dichtem Film wählen. Jedes Profil setzt Scanmodus, Durchgänge, Samples und Auto-Belichtung. Eine Änderung an einem Regler erzeugt ein benutzerdefiniertes Profil.
-*   **Infrarot**: **IR** scannt einen Infrarotkanal für die Staubentfernung auf der Karte Retusche. **ICE** (Coolscan) entfernt den Staub stattdessen im Scanner. Ein Scanner ohne ICE zeigt nur einen **IR**-Schalter. Nicht für S/W oder Kodachrome.
+*   **Infrarot**: **IR** scannt einen Infrarotkanal für die Staubentfernung auf der Karte Retusche. **ICE** (Coolscan) entfernt den Staub stattdessen im Scanner. Ein Scanner ohne ICE zeigt nur einen **IR**-Schalter. Nicht für S/W. Bei Kodachrome sind beide zunächst aus, weil ICE dort feine Details löschen kann.
 *   **Superfine** (Coolscan): scannt eine Zeile pro Durchgang. Langsamer.
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): bewegt den Diffusor des Scanners in den Lichtweg, für weicheres Korn und gleichmäßigeres Licht. Langsamer. Vorschauen scannen ohne ihn.
 *   **Autofokus**, **Auto-Belichtung** und **Belichtung**: Fokus und Belichtung am Scanner, vor dem Scan.
+*   **Erweitert** (Coolscan): öffnet die folgenden Einstellungen.
 *   **Analoge Verstärkung** (Coolscan): mehr oder weniger Scanner-Belichtung als die gemessene, in Blenden. Der Pfeil öffnet **Rot**, **Grün** und **Blau**, einen Regler pro Kanal.
 *   **Weißabgleich sperren** (Coolscan): behält bei der Messung die eigene Farbbalance des Scanners. Aus misst jeden Kanal einzeln, für den größten Umfang. Es ist bei Dias an und bei Negativen aus.
+*   **Streifen entfernen** (Coolscan): entfernt die feinen Streifen, die die Sensorzeilen beim gemeinsamen Scannen hinterlassen können. Erscheint nur, wo der Scan welche haben kann, also nicht mit **Superfine**.
 
 <!-- panel:scan_framing src:945dad86 -->
 ### Bildausschnitt
@@ -666,14 +668,15 @@ Sichtbar, solange ein Scanlight verbunden ist. Eine Vorgabe enthält die Lichtwe
 *   **IR-Verschlusszeit** und **Infrarot** (Lichter mit Infrarot-LEDs): fügt jedem Scan eine Infrarotbelichtung für die Staubentfernung hinzu, gespeichert als `_IR`-Datei. Es braucht eine Kamera, die Infrarot sieht (Vollspektrum oder umgebaut), und manuellen Fokus. Nur für Farbfilm.
 *   **Kanalverzögerung**: eine Pause zwischen den Belichtungen eines Scans, auch vor der Infrarotbelichtung, für Kameras, die sie brauchen.
 
-<!-- panel:scan_output src:3015443a -->
+<!-- panel:scan_output src:f8215929 -->
 ### Ausgabe
 
 Gilt für beide Scanner.
 
 *   **Ordner**: wo die Scans gespeichert werden.
-*   **Scan als Rolle**: der Ordner öffnet sich als Rolle, und die Bilder erscheinen beim Speichern.
-*   **Ordner als Rolle**: Scans landen im Ordner selbst. Aus schreibt in einen Unterordner **Rolle**, und ein neuer Rollenname beginnt eine neue Rolle. **+** neben Rolle springt zum nächsten Namen (`Roll001` zu `Roll002`).
+*   **Scans sind**: **Einzelne Fotos** landen im Ordner und erben keine Rolleneinstellungen, etwa für eine Schachtel gemischter Dias. **Eine Rolle** öffnet die Scans als Rolle, deren Bilder Einstellungen teilen können.
+*   **Rolle** (Eine Rolle): der Name der Rolle und ihr Unterordner. Leer lassen, damit der Ordner selbst die Rolle ist. **+** springt zum nächsten unbenutzten Namen (`Roll001` zu `Roll002`).
+*   Die Zeile darunter zeigt, wohin der nächste Scan geht. Sie warnt, wenn einzelne Fotos in einem Ordner landen würden, der schon eine Rolle ist.
 *   **Format** und **Dateiname** (Filmscanner): TIFF oder TIFF (mono) für S/W, und das Muster für den Dateinamen (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:135ca0e1 -->

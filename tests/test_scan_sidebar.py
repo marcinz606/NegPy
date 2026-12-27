@@ -121,6 +121,8 @@ class _FakeRepo:
     def get_global_setting(self, key: str, default=None):
         return self._store.get(key, default)
 
+    read_global_setting = get_global_setting
+
     def save_global_setting(self, key: str, value) -> None:
         self._store[key] = value
 
@@ -190,7 +192,7 @@ _OUT = tempfile.gettempdir()  # an existing absolute folder: Scan refuses any ot
 
 
 def _sidebar(device: ScannerDevice | None = None, settings: dict | None = None) -> tuple[ScanSidebar, _FakeController]:
-    controller = _FakeController(settings)
+    controller = _FakeController({"film_format": "135", **(settings or {})})
     sidebar = ScanSidebar(controller)
     if device is not None:
         sidebar._on_devices_ready([device])
@@ -837,7 +839,27 @@ def test_a_measured_strip_device_shows_the_nkscan_controls() -> None:
 
 def test_the_format_combo_names_each_format() -> None:
     sidebar, _ = _sidebar(NKSCAN_DEVICE)
-    assert [sidebar.format_combo.itemText(i) for i in range(sidebar.format_combo.count())] == ["Auto", "35mm", "6×6"]
+    assert [sidebar.format_combo.itemText(i) for i in range(sidebar.format_combo.count())] == ["Not Set", "35mm", "6×6"]
+
+
+def test_nothing_runs_until_the_film_format_is_set() -> None:
+    device = replace(NKSCAN_DEVICE, capabilities=replace(NKSCAN_CAPS, exposure_lock=True))
+    sidebar, controller = _sidebar(device, settings={"film_format": None})
+    sidebar.output.folder_edit.setText(_OUT)
+    for start in (sidebar._on_scan, sidebar._on_meter_frame, sidebar._on_set_scan_window):
+        sidebar.status_strip.set_message("")
+        start()
+        assert "Set Film format" in sidebar.status_strip.message()
+    assert controller.started == []
+    sidebar.format_combo.setCurrentIndex(sidebar.format_combo.findData("66"))
+    assert _scan_params(sidebar, controller).params.film_format == "66"
+
+
+def test_the_film_format_survives_a_holder_that_sets_its_own() -> None:
+    fixed = replace(NKSCAN_DEVICE, capabilities=replace(NKSCAN_CAPS, film_formats=()))
+    sidebar, controller = _sidebar(fixed, settings={"film_format": "66"})
+    assert _scan_params(sidebar, controller).params.film_format is None
+    assert sidebar.settings.film_format == "66"
 
 
 _WB_DEVICE = replace(NKSCAN_DEVICE, capabilities=replace(NKSCAN_CAPS, white_balance_lock=True))
@@ -852,6 +874,7 @@ def _scan_params(sidebar, controller):
 
 def test_the_white_balance_lock_starts_from_the_film() -> None:
     sidebar, controller = _sidebar(_WB_DEVICE)
+    sidebar.advanced_fold.set_open(True)
     assert sidebar.wb_lock_btn.isVisibleTo(sidebar) is True
     assert _scan_params(sidebar, controller).params.lock_white_balance is False
     sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("positive"))
@@ -875,6 +898,40 @@ def test_a_device_without_the_lock_hides_it_and_sends_none() -> None:
     sidebar, controller = _sidebar(NKSCAN_DEVICE)
     assert sidebar.wb_lock_btn.isVisibleTo(sidebar) is False
     assert _scan_params(sidebar, controller).params.lock_white_balance is None
+
+
+_ADVANCED_DEVICE = replace(NKSCAN_DEVICE, capabilities=replace(NKSCAN_CAPS, analog_gain=True, white_balance_lock=True, deband=True))
+
+
+def test_the_advanced_settings_start_folded_and_hide_where_the_device_has_none() -> None:
+    sidebar, _ = _sidebar(_ADVANCED_DEVICE)
+    controls = (sidebar.analog_gain_slider, sidebar.wb_lock_btn, sidebar.deband_btn)
+    assert sidebar.advanced_fold.button.isVisibleTo(sidebar) is True
+    assert not any(c.isVisibleTo(sidebar) for c in controls)
+    sidebar.advanced_fold.set_open(True)
+    assert all(c.isVisibleTo(sidebar) for c in controls)
+
+    plain, _ = _sidebar(MINIMAL_DEVICE)
+    assert plain.advanced_fold.button.isVisibleTo(plain) is False
+
+
+def test_remove_bands_reaches_the_request_and_hides_with_superfine() -> None:
+    sidebar, controller = _sidebar(_ADVANCED_DEVICE)
+    assert _scan_params(sidebar, controller).params.deband is True
+    sidebar.superfine_btn.setChecked(True)
+    assert sidebar.deband_btn.isHidden() is True
+    sidebar.superfine_btn.setChecked(False)
+    assert sidebar.deband_btn.isHidden() is False
+    sidebar.deband_btn.setChecked(False)
+    assert sidebar.settings.deband is False
+    assert _scan_params(sidebar, controller).params.deband is False
+
+
+def test_a_device_without_remove_bands_keeps_the_saved_choice() -> None:
+    sidebar, _ = _sidebar(NKSCAN_DEVICE, settings={"backend": "nkscan", "deband": False})
+    sidebar._update_settings_from_ui()
+    assert sidebar.deband_btn.isHidden() is True
+    assert sidebar.settings.deband is False
 
 
 def test_the_request_names_the_film_only_where_the_device_takes_one() -> None:
@@ -1062,10 +1119,29 @@ def test_a_saved_ir_and_ice_pair_comes_back_as_ice_alone() -> None:
     assert sidebar.dust_btn.currentData() == "ice"
 
 
-def test_kodachrome_blocks_infrared_too() -> None:
+def test_kodachrome_turns_ice_off_until_the_user_asks_for_it() -> None:
     sidebar, _ = _sidebar(NKSCAN_DEVICE)
+    sidebar.dust_btn.setCurrentIndex(sidebar.dust_btn.findData("ice"))
     sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("kodachrome"))
-    assert sidebar.dust_btn.isEnabled() is False
+    assert sidebar.dust_btn.isEnabled() is True
+    assert sidebar.settings.clean is False
+    assert "Kodachrome" in sidebar.dust_btn._tips[2]
+
+    sidebar.dust_btn.setCurrentIndex(sidebar.dust_btn.findData("ice"))
+    assert sidebar.settings.clean is True
+
+
+def test_ice_asked_for_on_kodachrome_is_restored() -> None:
+    sidebar, _ = _sidebar(NKSCAN_DEVICE, settings={"backend": "nkscan", "film_type": "kodachrome", "clean": True})
+    assert sidebar.dust_btn.currentData() == "ice"
+
+
+def test_leaving_black_and_white_drops_its_tooltip() -> None:
+    sidebar, _ = _sidebar(NKSCAN_DEVICE)
+    tip = sidebar.dust_btn.toolTip()
+    for film in ("mono", "negative"):
+        sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData(film))
+    assert sidebar.dust_btn.toolTip() == tip
 
 
 def test_a_saved_bw_film_greys_ir_and_ice_out_on_the_device_it_is_switched_to() -> None:
@@ -1471,6 +1547,35 @@ def test_the_format_combo_offers_the_mono_tiff() -> None:
     assert offered == ["TIFF", "TIFF (mono)"]
 
 
+@pytest.mark.parametrize("film", ["negative", "positive", "kodachrome"])
+def test_color_film_cannot_be_written_as_a_mono_tiff(film: str) -> None:
+    sidebar, controller = _sidebar(NKSCAN_DEVICE, settings={"backend": "nkscan", "film_type": "mono", "output_format": "TIFF (mono)"})
+    mono = sidebar.fmt_btn.findData("TIFF (mono)")
+    assert sidebar.fmt_btn.is_item_enabled(mono) and sidebar.fmt_btn.currentIndex() == mono
+
+    sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData(film))
+
+    assert not sidebar.fmt_btn.is_item_enabled(mono)
+    assert sidebar.settings.output_format == "TIFF"
+    sidebar.output.folder_edit.setText(_OUT)
+    sidebar._on_scan()
+    _kind, req = controller.started[0]
+    assert req.output_format == "TIFF"
+
+    sidebar.film_type_btn.setCurrentIndex(sidebar.film_type_btn.findData("mono"))
+    assert sidebar.fmt_btn.is_item_enabled(mono)
+
+
+def test_a_saved_mono_tiff_does_not_open_on_color_film() -> None:
+    sidebar, _ = _sidebar(NKSCAN_DEVICE, settings={"backend": "nkscan", "film_type": "negative", "output_format": "TIFF (mono)"})
+    assert sidebar.fmt_btn.currentData() == "TIFF"
+
+
+def test_a_device_that_takes_no_film_type_keeps_the_mono_tiff() -> None:
+    sidebar, _ = _sidebar(SE_DEVICE, settings={"backend": "plustek", "output_format": "TIFF (mono)"})
+    assert sidebar.fmt_btn.currentData() == "TIFF (mono)"
+
+
 def test_the_chosen_format_reaches_the_batch_request() -> None:
     sidebar, controller = _sidebar(LS50_DEVICE)
     sidebar.output.folder_edit.setText(_OUT)
@@ -1643,7 +1748,6 @@ def test_a_saved_debug_log_that_cannot_start_shows_off(monkeypatch: pytest.Monke
 def test_scan_as_roll_writes_into_the_roll_subfolder() -> None:
     sidebar, controller = _sidebar(FULL_DEVICE)
     sidebar.output.folder_edit.setText(_OUT)
-    sidebar.output.folder_roll_btn.setChecked(False)
     sidebar.output.roll_edit.setText("Portra 1")
 
     sidebar._on_scan()
@@ -1653,22 +1757,22 @@ def test_scan_as_roll_writes_into_the_roll_subfolder() -> None:
     assert req.output_folder == os.path.join(_OUT, "Portra 1")
 
 
-def test_scan_as_roll_off_still_writes_where_the_output_says() -> None:
+def test_separate_photos_write_into_the_folder_and_carry_no_roll_name() -> None:
     sidebar, controller = _sidebar(MINIMAL_DEVICE)
     sidebar.output.folder_edit.setText(_OUT)
-    sidebar.output.as_roll_btn.setChecked(False)
+    sidebar.output.set_as_roll(False)
 
     sidebar._on_scan()
 
     _, req = controller.started[0]
     assert req.as_roll is False
     assert req.output_folder == _OUT
+    assert req.roll_name == ""
 
 
 def test_scan_as_roll_refuses_an_unsafe_roll_name() -> None:
     sidebar, controller = _sidebar(MINIMAL_DEVICE)
     sidebar.output.folder_edit.setText(_OUT)
-    sidebar.output.folder_roll_btn.setChecked(False)
     sidebar.output.roll_edit.setText("../escape")
 
     sidebar._on_scan()
@@ -1676,7 +1780,7 @@ def test_scan_as_roll_refuses_an_unsafe_roll_name() -> None:
     assert controller.started == []
 
 
-def test_folder_as_roll_scans_into_the_output_folder_itself(tmp_path) -> None:
+def test_one_roll_with_no_name_scans_into_the_output_folder_itself(tmp_path) -> None:
     roll = tmp_path / "Portra 1"
     roll.mkdir()
     sidebar, controller = _sidebar(MINIMAL_DEVICE)
@@ -1687,7 +1791,7 @@ def test_folder_as_roll_scans_into_the_output_folder_itself(tmp_path) -> None:
     _, req = controller.started[0]
     assert req.as_roll is True
     assert req.output_folder == str(roll)
-    assert sidebar.output.roll_edit.isEnabled() is False
+    assert req.roll_name == "Portra 1"
 
 
 def test_a_scan_locks_its_setup_until_it_stops() -> None:
@@ -1907,3 +2011,52 @@ def test_poll_button_skipped_when_toggle_is_off() -> None:
     sidebar.button_btn.setChecked(False)
     sidebar._poll_button()
     assert controller.button_polls == []
+
+
+# ── one-slide adapters (MA-21, SF-210) ────────────────────────────────────
+
+_SLIDE_CAPS = replace(NKSCAN_CAPS, roll_discovery=False, film_formats=(), fixed_gate=True, exposure_lock=True)
+MOUNT_DEVICE = replace(NKSCAN_DEVICE, capabilities=replace(_SLIDE_CAPS, can_eject=False))
+SLIDE_FEEDER_DEVICE = replace(NKSCAN_DEVICE, capabilities=_SLIDE_CAPS)
+_STRIP_LEFTOVERS = {
+    "backend": "nkscan",
+    "selected_frames": [2, 3],
+    "frame_offset_mm": 4.0,
+    "frame_offset_modifier_mm": 0.5,
+    "frame_offsets": {"1": 2.0},
+    "scan_window": [0.1, 0.2, 0.9, 0.8],
+}
+
+
+@pytest.mark.parametrize(("device", "kind"), [(MOUNT_DEVICE, "scan"), (SLIDE_FEEDER_DEVICE, "batch")])
+def test_a_slide_adapter_scans_its_one_frame_without_leftover_framing(device, kind) -> None:
+    sidebar, controller = _sidebar(device, settings=_STRIP_LEFTOVERS)
+    sidebar.output.folder_edit.setText(_OUT)
+    sidebar._on_scan()
+
+    got, req = controller.started[0]
+    assert got == kind
+    assert req.params.frame_offset_mm == 0.0
+    assert req.params.window is None
+    if kind == "batch":
+        assert (req.frames, req.frame_offset_modifier_mm, req.frame_offsets) == ((1,), 0.0, {})
+        assert req.eject_when_done is True
+
+
+def test_a_slide_adapter_offers_nothing_to_frame() -> None:
+    for device, ejects in ((MOUNT_DEVICE, False), (SLIDE_FEEDER_DEVICE, True)):
+        sidebar, _ = _sidebar(device)
+        assert sidebar.frame_spec_widget.isVisibleTo(sidebar) is False
+        assert sidebar.scan_window_widget.isVisibleTo(sidebar) is False
+        assert sidebar.scan_window_status.isVisibleTo(sidebar) is False
+        assert sidebar.eject_after_act.isVisible() is ejects
+
+
+def test_a_slide_adapter_meters_its_one_frame_without_asking(monkeypatch) -> None:
+    from negpy.desktop.view.sidebar import scan as scan_module
+
+    monkeypatch.setattr(scan_module.QInputDialog, "getInt", lambda *_a, **_k: pytest.fail("asked for a frame number"))
+    sidebar, controller = _sidebar(MOUNT_DEVICE, settings=_STRIP_LEFTOVERS)
+    sidebar.exposure_meter_btn.click()
+    _kind, req = controller.started[0]
+    assert (req.params.frame, req.params.frame_offset_mm, req.frame_offsets) == (1, 0.0, {})

@@ -91,6 +91,9 @@ class ScanParams:
     # None takes the film's default (`locks_white_balance`). Only a backend with
     # ScannerCapabilities.white_balance_lock reads it.
     lock_white_balance: bool | None = None
+    # Remove the bands that the CCD rows leave in a fast pass; a superfine pass has none. Only a
+    # backend with ScannerCapabilities.deband reads it.
+    deband: bool = True
 
     @property
     def has_analog_gain(self) -> bool:
@@ -111,15 +114,16 @@ class FilmType(StrEnum):
 
 
 #: Label for each film type, and whether infrared can see dust through it. Silver grain stops
-#: infrared as it stops light, and Kodachrome's dyes do the same, so the mask comes back as the
-#: picture rather than the dust on it.
+#: infrared as it stops light, so the mask comes back as the picture rather than the dust on it.
+#: Kodachrome's cyan dye leaks into infrared, which ICE calibrates out, but it can take fine
+#: detail for dust (`ir_needs_care`).
 #: Plain `str` keys, not the enum: these cross into Qt as combo data, and a QVariant holding a
 #: StrEnum does not compare equal to the string a caller looks it up with.
 FILM_TYPES: dict[str, tuple[str, bool]] = {
     FilmType.NEGATIVE.value: (mark("Color negative"), True),
     FilmType.MONO.value: (mark("B&W negative"), False),
     FilmType.POSITIVE.value: (mark("Slide"), True),
-    FilmType.KODACHROME.value: ("Kodachrome", False),
+    FilmType.KODACHROME.value: ("Kodachrome", True),
 }
 
 
@@ -130,6 +134,17 @@ def film_reads_positive(film_type: str) -> bool:
 
 def film_passes_infrared(film_type: str) -> bool:
     return FILM_TYPES.get(film_type, ("", True))[1]
+
+
+def ir_needs_care(film_type: str) -> bool:
+    """Whether infrared works on this film but the user has to ask for it."""
+    return film_type == FilmType.KODACHROME.value
+
+
+def film_is_single_record(film_type: str) -> bool:
+    """Whether one gray plane holds the whole picture. "" is a device that takes no film type,
+    where only the user knows."""
+    return film_type in ("", FilmType.MONO.value)
 
 
 def locks_white_balance(film_type: str) -> bool:
@@ -151,6 +166,11 @@ FILM_FORMATS: dict[str, tuple[str, str]] = {
     "68": ("6×8", "7:5"),
     "69": ("6×9", "3:2"),
 }
+
+
+FILM_FORMAT_NEEDED = mark(
+    "Set Film format on the Film & Quality card, then try again. The scanner cannot tell the frame size from this holder."
+)
 
 
 def film_format_label(film_format: str) -> str:

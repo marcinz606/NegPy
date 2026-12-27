@@ -43,7 +43,7 @@ from negpy.desktop.view.sidebar.calibration_window import (
 )
 from negpy.desktop.view.sidebar.live_view_window import LiveViewWindow, SettingStepper
 from negpy.desktop.view.sidebar.roi_image import zebra_image
-from negpy.desktop.view.sidebar.scan_output import ScanOutputPanel
+from negpy.desktop.view.sidebar.scan_output import UNSAFE_ROLL_NAME, ScanOutputPanel
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import (
     ICON_BUTTON_WIDTH,
@@ -2131,10 +2131,9 @@ class ScanlightSidebar(QWidget):
 
         roll = self.output.roll_name()
         if roll is None:
-            self._set_status(tr('Roll name must be a single safe name (not "." or "..", and no path separators).'))
+            self._set_status(UNSAFE_ROLL_NAME)
             return
-        if not self.output.folder_is_roll():
-            self.output.set_roll_text(roll)
+        self.output.commit()
 
         # Capture happens *inside* the live-view session, because the body grants one PTP claim.
         # The preview pauses for the shot and resumes, with no teardown and no reconnect.

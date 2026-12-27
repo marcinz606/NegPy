@@ -838,11 +838,11 @@ Esegui la scansione della pellicola direttamente in NegPy. Il riquadro **Scanner
 
 *   **Scanner**: **Scanner per pellicola** per uno scanner dedicato alle pellicole (i riquadri Dispositivo, Pellicola e qualità e Inquadratura), oppure **Fotocamera** per una fotocamera su uno stativo di riproduzione (i riquadri Fotocamera e Preimpostazione).
 
-<!-- panel:scan_device src:5159355f -->
+<!-- panel:scan_device src:f3e6524c -->
 ### Dispositivo
 
 *   **Backend**: **SANE** (Linux e macOS), **Nikon Coolscan (nkscan)** o **pyOpticfilm (Plustek)**. I controlli seguono ciò che lo scanner riporta.
-*   **Dispositivo**: lo scanner; le frecce aggiornano l'elenco. Il menu di espulsione ha **Espelli ora** e, su un alimentatore di strisce, **Espelli al termine**, che restituisce la striscia dopo un lotto.
+*   **Dispositivo**: lo scanner; le frecce aggiornano l'elenco. Il menu di espulsione ha **Espelli ora** e, su un alimentatore di strisce o di diapositive, **Espelli al termine**, che restituisce la striscia dopo un lotto, o ogni diapositiva dopo la sua scansione.
 *   **Calibra** (Coolscan): misura di nuovo la luce dello scanner, come Nikon Scan. Usalo quando le scansioni mostrano bande dopo molto tempo acceso. Togli prima la pellicola. Richiede circa due minuti.
 *   **Registro di debug** (Coolscan): scrive `nkscan.log` nella cartella di NegPy. Per una segnalazione di bug, imposta **Trace**, ripeti il problema e allega il file.
 *   **Pulsante di scansione** (Plustek 8100 V2): avvia una scansione con il pulsante dello scanner. Tenendo premuto il pulsante la scansione non si ripete.
@@ -851,21 +851,23 @@ NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la 
 
 **Plustek**: funzionano OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 e 7600i v2; per altri modelli, prova SANE. Su Windows, installa prima il driver USB ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: non richiede SANE. Su Linux, l'USB richiede una regola udev per il produttore `04b0`.
 
-<!-- panel:scan_quality src:d35d2039 -->
+<!-- panel:scan_quality src:19166f73 -->
 ### Pellicola e qualità
 
 *   **Pellicola**: Negativo a colori, Negativo B/N, Diapositiva o Kodachrome. Stabilisce il rilevamento dei fotogrammi, la misurazione, la disponibilità dell'infrarosso e la Modalità pellicola di ogni nuovo fotogramma.
-*   **Formato della pellicola**: la lunghezza del fotogramma (35mm, 6×6, 6×4.5 e altri). Imposta anche le proporzioni del ritaglio di ogni nuovo fotogramma. **Auto** funziona dove il supporto la fissa.
+*   **Formato della pellicola**: la lunghezza del fotogramma (35mm, 6×6, 6×4.5 e altri). Imposta anche le proporzioni del ritaglio di ogni nuovo fotogramma. Nascosto dove la fissa il supporto.
 *   **Risoluzione** e **Profondità di bit**: i dpi della scansione e i bit per canale.
 *   **Modalità di scansione** (Plustek): **Multipassata** fa la media di più scansioni per meno rumore; **Multiesposizione adattiva** combina un'esposizione breve e una lunga per una gamma maggiore, con l'esposizione lunga impostata in base a ogni fotogramma; **Multiesposizione fissa** usa l'unica esposizione lunga dello scanner su ogni fotogramma, come fa SilverFast (8200i SE, 8100 V2 e 8300i SE). Il 7600i v2 e l'8200i offrono la Multiesposizione adattiva ma non la Multipassata.
 *   **Campioni** (Coolscan, Dimage Scan Dual IV): legge ogni riga più volte, per meno rumore nelle ombre. Più lento.
 *   **Profilo di qualità** (Plustek 8100 V2): scegli un profilo per velocità, meno rumore o più dettagli nelle pellicole dense. Ogni profilo imposta modalità di scansione, passate, campioni ed esposizione automatica. Cambia un comando per ottenere un profilo personalizzato.
-*   **Infrarosso**: **IR** scansiona un canale infrarosso, per la rimozione della polvere nel riquadro Ritocco. **ICE** (Coolscan) rimuove invece la polvere nello scanner. Uno scanner senza ICE mostra un unico interruttore **IR**. Non per B/N o Kodachrome.
+*   **Infrarosso**: **IR** scansiona un canale infrarosso, per la rimozione della polvere nel riquadro Ritocco. **ICE** (Coolscan) rimuove invece la polvere nello scanner. Uno scanner senza ICE mostra un unico interruttore **IR**. Non per B/N. Con Kodachrome entrambi partono disattivati, perché ICE può cancellare i dettagli fini.
 *   **Superfine** (Coolscan): scansiona una riga per passata. Più lento.
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): porta il diffusore dello scanner nel percorso della luce, per una grana più morbida e una luce più uniforme. Più lento. Le anteprime vengono acquisite senza.
 *   **Autofocus**, **Esposizione automatica** ed **Esposizione**: messa a fuoco ed esposizione sullo scanner, prima della scansione.
+*   **Avanzate** (Coolscan): apre le impostazioni seguenti.
 *   **Guadagno analogico** (Coolscan): più o meno esposizione dello scanner rispetto a quella misurata, in stop. La freccia apre **Rosso**, **Verde** e **Blu**, uno per canale.
 *   **Blocca bilanciamento del bianco** (Coolscan): mantiene il bilanciamento del colore dello scanner durante la misurazione. Se disattivato, misura ogni canale separatamente, per la massima gamma. È attivo per le diapositive e disattivato per i negativi.
+*   **Rimuovi bande** (Coolscan): rimuove le strisce sottili che le righe del sensore possono lasciare quando scansionano insieme. Compare solo dove la scansione può averne, quindi non con **Superfine**.
 
 <!-- panel:scan_framing src:945dad86 -->
 ### Inquadratura
@@ -908,14 +910,15 @@ Compare mentre è collegato uno Scanlight. Una preimpostazione contiene i livell
 *   **Otturatore IR** e **Infrarosso** (luci con LED a infrarossi): aggiunge a ogni scansione un'esposizione a infrarossi per la rimozione della polvere, salvata come file `_IR`. Richiede una fotocamera che veda l'infrarosso (a spettro completo o convertita) e la messa a fuoco manuale. Solo pellicola a colori.
 *   **Ritardo tra i canali**: una pausa tra le esposizioni di una scansione, infrarosso incluso, per le fotocamere che ne hanno bisogno.
 
-<!-- panel:scan_output src:3015443a -->
+<!-- panel:scan_output src:f8215929 -->
 ### Uscita
 
 Condiviso da entrambi gli scanner.
 
 *   **Cartella**: dove vengono salvate le scansioni.
-*   **Scansiona come rullino**: la cartella si apre come rullino, e i fotogrammi si caricano man mano che vengono salvati.
-*   **Cartella come rullino**: le scansioni vanno nella cartella stessa. Se disattivato, scrive in una sottocartella **Rullino**, e un nuovo nome di Rullino avvia un nuovo rullino. **+** accanto a Rullino passa al nome successivo (da `Roll001` a `Roll002`).
+*   **Scansioni**: **Foto separate** vanno nella cartella e non ereditano impostazioni di rullino, come per una scatola di diapositive miste. **Un rullino** apre le scansioni come rullino, e i suoi fotogrammi possono condividere le impostazioni.
+*   **Rullino** (Un rullino): il nome del rullino e la sua sottocartella. Lascialo vuoto perché la cartella stessa sia il rullino. **+** passa al prossimo nome non usato (da `Roll001` a `Roll002`).
+*   La riga sotto mostra dove va la prossima scansione. Avvisa quando le foto separate finirebbero in una cartella che è già un rullino.
 *   **Formato** e **Nome file** (scanner per pellicola): TIFF, oppure TIFF (mono) per il B/N, e il modello del nome file (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:135ca0e1 -->

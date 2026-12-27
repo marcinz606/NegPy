@@ -107,6 +107,40 @@ def test_scan_without_as_roll_creates_no_roll():
     c.request_asset_discovery.assert_called_once_with(["/out/a.tif"], restore_triplets=None)
 
 
+@pytest.mark.parametrize("kind", ["folder", "virtual"])
+def test_a_separate_scan_closes_an_open_roll_it_is_not_in(kind):
+    c = _controller(as_roll=False)
+    repo = c.session.repo
+    roll_id = recognize_folder(repo, "/film/Roll1") if kind == "folder" else rolls.create_virtual_roll(repo, "Picks", ["/out/old.tif"])
+    c.state.active_roll_id = roll_id
+    before = dict(roll_for_id(repo, roll_id))
+
+    AppController._on_scan_frame_done(c, 1, "/out/a.tif")
+    AppController._on_scan_frame_done(c, 2, "/out/b.tif")
+
+    assert c.state.active_roll_id is None
+    c._announce_roll_modes.assert_called_once_with(None)
+    first, second = c.request_asset_discovery.call_args_list
+    assert first.args == (["/out/a.tif"],)
+    assert first.kwargs["replace_existing"] is True and first.kwargs["reselect_path"] == "/out/a.tif"
+    assert second.args == (["/out/b.tif"],) and "replace_existing" not in second.kwargs
+    assert saved_rolls(repo) == {roll_id: before}
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_a_separate_scan_into_the_open_rolls_own_folder_keeps_it_open(removed):
+    c = _controller(as_roll=False)
+    roll_id = recognize_folder(c.session.repo, "/out")
+    if removed:
+        rolls.remove_members(c.session.repo, roll_id, ["/out/a.tif"], [])
+    c.state.active_roll_id = roll_id
+
+    AppController._on_scan_finished(c, "/out/a.tif")
+
+    assert c.state.active_roll_id == roll_id
+    c.request_asset_discovery.assert_called_once_with(["/out/a.tif"], restore_triplets=None)
+
+
 def test_capture_triplet_reaches_the_roll_open():
     req = SimpleNamespace(white_mode=False, rgb_mode=True, white_process_mode="auto", roll_name="R1", frame_number=1, as_roll=True)
     c = _controller(capture_req=req)
