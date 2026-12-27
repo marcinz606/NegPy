@@ -104,10 +104,14 @@ class Dimage5400Session:
         return self._backend._scan_with(self._scanner, params, progress, cancel)
 
     def eject(self) -> bool:
-        self._require_open()
-        with self._backend._mapped_errors():
-            self._scanner.eject()
-        return True
+        if self._closed:
+            return False
+        try:
+            with self._backend._mapped_errors():
+                self._scanner.eject()
+            return True
+        finally:
+            self.close()
 
     def close(self) -> None:
         if self._closed:

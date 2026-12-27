@@ -141,14 +141,14 @@ def test_driver_errors_are_typed_for_retry(fake, error, expected) -> None:
 
 def test_a_session_holds_one_handle_and_ejects(fake) -> None:
     backend = Dimage5400Backend()
-    with backend.open_session(DEVICE_ID) as session:
-        session.scan(ScanParams(dpi=675, depth=16, capture_ir=False), lambda *_: None, threading.Event())
-        session.scan(ScanParams(dpi=675, depth=16, capture_ir=False), lambda *_: None, threading.Event())
-        assert session.eject() is True
-        held = _FakeScanner.instances[-1]
-        with pytest.raises(RuntimeError, match="already held"):
-            backend.open_session(DEVICE_ID)
+    session = backend.open_session(DEVICE_ID)
+    session.scan(ScanParams(dpi=675, depth=16, capture_ir=False), lambda *_: None, threading.Event())
+    session.scan(ScanParams(dpi=675, depth=16, capture_ir=False), lambda *_: None, threading.Event())
+    assert session.eject() is True
+    held = _FakeScanner.instances[-1]
     assert held.ejected and held.closed
+    assert session.eject() is False
+    backend.open_session(DEVICE_ID).close()
 
 
 def test_the_5400_ii_offers_no_grain_dissolver(fake) -> None:
