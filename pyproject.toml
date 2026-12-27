@@ -16,9 +16,10 @@ dependencies = [
     "imageio==2.37.3",
     "jinja2==3.1.6",
     "numpy==2.4.4",
-    # Pinned below its latest release: 1.24.0+ dropped macOS x86_64 wheels entirely,
-    # which breaks install on an Intel Mac. 1.23.2 is the last version with one.
-    "onnxruntime==1.23.2",
+    # 1.32.0 runs larger models faster on an M4. Intel Macs can't have it: 1.23.2 is the
+    # last version with macOS x86_64 wheels.
+    "onnxruntime==1.32.0 ; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "onnxruntime==1.23.2 ; sys_platform != 'darwin' or platform_machine != 'arm64'",
     "pillow==12.2.0",
     "pyqt6==6.11.0",
     "pyqt6-charts==6.11.0",

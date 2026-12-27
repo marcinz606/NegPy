@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+# ONNX Runtime sends usage data to Microsoft unless this is set before its first import.
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
+
 # Bumped whenever the model or preprocessing changes, so a retired model's cached
 # embeddings are never compared against a new model's (repository.py's
 # image_embeddings.model_version). It also names the download cache directory below.
