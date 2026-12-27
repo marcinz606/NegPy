@@ -2,7 +2,7 @@ from negpy.kernel.system.i18n import tr
 from PyQt6.QtWidgets import QHBoxLayout
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.view.widgets.fold import group_fold, rail_fold
-from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.auto_sliders import auto_masking_share, shown_masking, stored_masking
 from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, field_label, hint_label, section_subheader
@@ -26,17 +26,15 @@ class LabSidebar(BaseSidebar):
         self.layout.addWidget(self.color_header)
 
         self.saturation_slider = CompactSlider(tr("Chroma"), 0.0, 2.0, default.saturation, value=conf.saturation, has_neutral=True)
-        self.layout.addWidget(self.saturation_slider)
 
         self.skin_protection_slider = CompactSlider(tr("Skin Protection"), 0.0, 1.0, default.skin_protection, value=conf.skin_protection)
         self.chroma_denoise_slider = CompactSlider(tr("Chroma Denoise"), 0.0, 5.0, default.chroma_denoise, value=conf.chroma_denoise)
         self.chroma_fold = rail_fold("lab_chroma", self.saturation_slider, self.skin_protection_slider, self.chroma_denoise_slider)
-        self.layout.addWidget(self.chroma_fold)
+        self.layout.addLayout(slider_rows(self.saturation_slider, self.chroma_fold))
 
         self.layout.addWidget(section_subheader(tr("DETAIL")))
 
         self.sharpen_slider = CompactSlider(tr("Sharpening"), 0.0, 1.0, default.sharpen, value=conf.sharpen)
-        self.layout.addWidget(self.sharpen_slider)
 
         method_row = QHBoxLayout()
         method_row.addWidget(field_label(tr("Method")))
@@ -58,19 +56,17 @@ class LabSidebar(BaseSidebar):
         self.sharpen_masking_slider = CompactSlider(tr("Masking"), 0.0, 1.0, conf.sharpen_masking)
         self.auto_masking_hint = hint_label("")
         self.auto_masking_hint.setVisible(False)
-        self.layout.addWidget(
-            rail_fold(
-                "lab_sharpen",
-                self.sharpen_slider,
-                method_row,
-                self.sharpen_radius_slider,
-                self.sharpen_masking_slider,
-                self.auto_masking_hint,
-            )
+        sharpen_fold = rail_fold(
+            "lab_sharpen",
+            self.sharpen_slider,
+            method_row,
+            self.sharpen_radius_slider,
+            self.sharpen_masking_slider,
+            self.auto_masking_hint,
         )
 
         self.clahe_slider = CompactSlider(tr("CLAHE"), 0.0, 1.0, default.clahe_strength, value=conf.clahe_strength)
-        self.layout.addWidget(self.clahe_slider)
+        self.layout.addLayout(slider_rows(self.sharpen_slider, sharpen_fold, self.clahe_slider))
 
         self.glow_slider = CompactSlider(tr("Glow"), 0.0, 1.0, default.glow_amount, value=conf.glow_amount)
         self.halation_slider = CompactSlider(tr("Halation"), 0.0, 1.0, default.halation_strength, value=conf.halation_strength)

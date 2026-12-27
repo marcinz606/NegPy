@@ -1,7 +1,7 @@
 from negpy.kernel.system.i18n import tr
 from dataclasses import replace
 
-from PyQt6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout
+from PyQt6.QtWidgets import QDialog, QHBoxLayout
 
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.auto_sliders import grade_softest_reached, shown_values, stored_value
@@ -13,7 +13,7 @@ from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice, ToggleMenuButton
 from negpy.desktop.view.widgets.collapsible import hidden_by_gating
 from negpy.desktop.view.widgets.fold import group_fold, rail_fold
-from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.features.hdr.models import hdr_active
 from negpy.features.exposure.auto_sliders import NEUTRAL
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TUNABLE_TARGETS, apply_targets
@@ -139,16 +139,10 @@ class ToneSidebar(BaseSidebar):
         )
         self.auto_merged_hint.setVisible(False)
         self.layout.addWidget(self.auto_merged_hint)
-        self.layout.addWidget(self.density_slider)
 
         self.shadow_density_slider = CompactSlider(tr("Shadows Density"), -1.0, 1.0, conf.shadow_density)
         self.highlight_density_slider = CompactSlider(tr("Highlights Density"), -1.0, 1.0, conf.highlight_density)
-        self.layout.addWidget(rail_fold("tone_density", self.density_slider, self.shadow_density_slider, self.highlight_density_slider))
-
-        grade_row = QVBoxLayout()
-        grade_row.addWidget(self.grade_slider)
-        grade_row.addWidget(self.grade_trim_slider)
-        self.layout.addLayout(grade_row)
+        density_fold = rail_fold("tone_density", self.density_slider, self.shadow_density_slider, self.highlight_density_slider)
 
         self.shadow_grade_slider = CompactSlider(
             tr("Shadows Grade"), -50.0, 50.0, default.shadow_grade, value=conf.shadow_grade, step=1.0, inverted=True, unit=" R"
@@ -158,7 +152,9 @@ class ToneSidebar(BaseSidebar):
         )
         self.split_grade_fold = rail_fold("tone_split_grade", self.grade_slider, self.shadow_grade_slider, self.highlight_grade_slider)
         self.split_grade_fold.attach(self.grade_trim_slider)
-        self.layout.addWidget(self.split_grade_fold)
+        self.layout.addLayout(
+            slider_rows(self.density_slider, density_fold, self.grade_slider, self.grade_trim_slider, self.split_grade_fold)
+        )
 
         self.contrast_mask_slider = CompactSlider(
             tr("Contrast Mask"), 0.0, 1.0, default.contrast_mask_strength, value=conf.contrast_mask_strength
@@ -427,7 +423,7 @@ class ToneSidebar(BaseSidebar):
             self.auto_merged_hint.setVisible(merged)
 
             for i, fields in enumerate(self._channel_fields, start=1):
-                self.ch_btn.set_edited(i, any(getattr(conf, f) != 0.0 for f in fields))
+                self.ch_btn.set_edited(i, sum(getattr(conf, f) != 0.0 for f in fields))
             self._sync_driven()
             self.contrast_mask_slider.setValue(conf.contrast_mask_strength)
             self.diffusion_slider.setValue(conf.diffusion)

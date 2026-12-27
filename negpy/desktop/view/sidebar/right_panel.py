@@ -434,7 +434,7 @@ class RightPanel(QWidget):
         self._tab_tooltips: list[str] = []
         self._section_tab_index: dict[str, int] = {}
         self._tab_sections: dict[int, list[str]] = {}
-        self._tab_edited: list[bool] = []
+        self._tab_edits: list[int] = []
         self._active_index = 0
 
         for i, (key, label, tooltip, content, section_attrs) in enumerate(tab_specs):
@@ -449,7 +449,7 @@ class RightPanel(QWidget):
             self._tab_buttons.append(btn)
             self._tab_keys.append(key)
             self._tab_tooltips.append(tooltip)
-            self._tab_edited.append(False)
+            self._tab_edits.append(0)
             if section_attrs:
                 self._tab_sections[i] = section_attrs
             for attr in section_attrs:
@@ -889,7 +889,7 @@ class RightPanel(QWidget):
         self.zone_placement.apply_clicked.connect(self.controller.apply_zone_placement)
         self.zone_placement.remove_clicked.connect(self.controller.remove_zone_pin)
         self.controller.tone_drag_changed.connect(self.curve_widget.set_active_param)
-        self.controls_panel.modified_synced.connect(self._sync_tab_edited)
+        self.controls_panel.modified_synced.connect(self._sync_tab_edits)
 
         # The sync_ui calls scan gear/template files; never per drag tick.
         self._sync_debounce = QTimer()
@@ -909,7 +909,7 @@ class RightPanel(QWidget):
         self._sync_film_base()
 
     def _sync_film_base(self) -> None:
-        """Film Base sits on the Readouts header: armed state, the dot and × for a picked base, and none on a slide."""
+        """Film Base sits on the Readouts header: armed state, the × for a picked base, and none on a slide."""
         from negpy.desktop.session import ToolMode
         from negpy.features.process.path import RenderPath, render_path
 
@@ -920,18 +920,13 @@ class RightPanel(QWidget):
         self.film_base_btn.setChecked(state.active_tool == ToolMode.FILM_BASE)
         self.film_base_btn.blockSignals(False)
         self.film_base_btn.setVisible(negative)
-        self.film_base_btn.edited_dot.set_active(has_base)
         self.clear_film_base_btn.setVisible(has_base)
 
-    def _sync_tab_edited(self) -> None:
-        """Mark control-group tabs whose sections have edits (corner dot, like edited sliders)."""
+    def _sync_tab_edits(self) -> None:
+        """Count the edits of each control-group tab's sections on the tab."""
         for i, attrs in self._tab_sections.items():
-            self._tab_edited[i] = any(getattr(getattr(self.controls_panel, a), "modified_count", 0) for a in attrs)
-        self._refresh_tab_dots()
-
-    def _refresh_tab_dots(self) -> None:
-        for i, btn in enumerate(self._tab_buttons):
-            btn.set_marked(self._tab_edited[i])
+            self._tab_edits[i] = sum(getattr(getattr(self.controls_panel, a), "modified_count", 0) for a in attrs)
+            self._tab_buttons[i].set_edits(self._tab_edits[i])
 
     def _switch_tab(self, index: int) -> None:
         self._active_index = index

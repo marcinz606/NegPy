@@ -8,7 +8,7 @@ from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import field_row, section_subheader, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import show_while
-from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
+from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 
 
@@ -24,12 +24,11 @@ class FinishSidebar(BaseSidebar):
         self.layout.addWidget(section_subheader(tr("VIGNETTE")))
 
         self.vignette_burn_slider = CompactSlider(tr("Burn"), -2.0, 2.0, default.vignette_stops, value=conf.vignette_stops, unit=" st")
-        self.layout.addWidget(self.vignette_burn_slider)
 
         self.vignette_size_slider = CompactSlider(tr("Size"), 0.0, 1.0, default.vignette_size, value=conf.vignette_size)
         self.vignette_roundness_slider = CompactSlider(tr("Roundness"), 0.0, 1.0, default.vignette_roundness, value=conf.vignette_roundness)
         vignette_rail = SliderGroup(self.vignette_size_slider, self.vignette_roundness_slider)
-        self.layout.addWidget(vignette_rail)
+        self.layout.addLayout(slider_rows(self.vignette_burn_slider, vignette_rail))
 
         self.layout.addWidget(section_subheader(tr("FILED CARRIER")))
         self.carrier_width_slider = CompactSlider(tr("Width"), 0.0, 5.0, default.carrier_width, value=conf.carrier_width)
@@ -38,14 +37,13 @@ class FinishSidebar(BaseSidebar):
         )
         self.carrier_rough_slider = CompactSlider(tr("Roughness"), 0.0, 1.0, default.carrier_rough, value=conf.carrier_rough)
         self.carrier_rough_slider.setToolTip(tr("How rough the outer edge of the black frame is."))
-        self.layout.addWidget(self.carrier_width_slider)
 
         self.carrier_flare_slider = CompactSlider(tr("Flare"), 0.0, 1.0, default.carrier_flare, value=conf.carrier_flare)
         self.carrier_flare_slider.setToolTip(tr("A soft gray glow just outside the black frame. 0 is off."))
         self.carrier_corner_slider = CompactSlider(tr("Corners"), 0.0, 1.0, default.carrier_corner, value=conf.carrier_corner)
         self.carrier_corner_slider.setToolTip(tr("How round the corners of the black frame are."))
         carrier_rail = SliderGroup(self.carrier_rough_slider, self.carrier_flare_slider, self.carrier_corner_slider)
-        self.layout.addWidget(carrier_rail)
+        self.layout.addLayout(slider_rows(self.carrier_width_slider, carrier_rail))
 
         self.layout.addWidget(section_subheader(tr("BORDER")))
 
@@ -54,7 +52,6 @@ class FinishSidebar(BaseSidebar):
             tr("Bottom Weight"), 1.0, 2.0, default.border_bottom_weight, value=conf.border_bottom_weight
         )
         self.bottom_weight_slider.setToolTip(wrap_tooltip(tr("Makes the bottom border wider than the others, as in a picture mat.")))
-        self.layout.addWidget(self.border_slider)
 
         self.border_color_btn = StepCombo.of(
             [tr("Paper White"), tr("Custom")],
@@ -66,7 +63,7 @@ class FinishSidebar(BaseSidebar):
         self.color_btn = self._icon_action("fa5s.square", tr("Pick the custom border color…"))
         self._update_color_btn(conf.border_color)
         border_rail = SliderGroup(self.bottom_weight_slider, field_row(tr("Color"), self.border_color_btn, self.color_btn))
-        self.layout.addWidget(border_rail)
+        self.layout.addLayout(slider_rows(self.border_slider, border_rail))
         # Each effect is off at 0, and its shape controls with it.
         self._sync_rails = (
             show_while(self.vignette_burn_slider, vignette_rail),

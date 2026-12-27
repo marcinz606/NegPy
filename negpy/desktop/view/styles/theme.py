@@ -38,8 +38,8 @@ class ThemeConfig:
     bg_primary_hover: str = "#824747"
     # An edited card's frame-scope stripe and lit Frame icon; a roll-scope card takes border_checked_hover.
     border_scope_frame: str = "#5D4B24"
-    # The dot on an edited control. A warning takes a sign in warn_amber, never a dot.
-    mark_edited: str = "#C79A3A"
+    # The name of an edited control. A warning takes a sign in warn_amber.
+    mark_edited: str = "#FFFFFF"
     # The canvas strip's job bar: the one warm red bright enough to read as progress.
     progress_fill: str = "#9C3B3B"
     bg_accent_muted: str = "#3F3939"
@@ -111,6 +111,11 @@ class ThemeConfig:
     filter_cyan: str = "#00B1B1"
     filter_magenta: str = "#B100B1"
     filter_yellow: str = "#B1B100"
+    # What the Temperature slider's handle turns to at its cool and warm ends.
+    temp_cool: str = "#6F92FF"
+    temp_warm: str = "#FF9A3C"
+    # The line from a slider's default to its handle.
+    slider_fill: str = "#7A7A7A"
     # Dodge & Burn: the same amber and blue on the overlay, the mask list and the printing notes.
     dodge: str = "#E8C84A"
     burn: str = "#4A8FE8"

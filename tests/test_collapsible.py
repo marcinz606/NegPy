@@ -320,3 +320,21 @@ def test_the_compare_eye_sits_left_of_reset_and_shows_with_it(qapp) -> None:
     assert not eye.isHidden()
     section.set_modified(0)
     assert eye.isHidden()
+
+
+@pytest.mark.parametrize("collapsible", [True, False])
+def test_the_guide_button_keeps_one_place_at_the_end_of_every_header(qapp, collapsible) -> None:
+    plain = CollapsibleSection("Plain", info=True)
+    full = CollapsibleSection("Full", info=True, collapsible=collapsible)
+    full.add_header_toggle("fa5s.adjust", "Toggle")
+    full.add_header_button("fa5s.clone", "Copy", on_hover=True)
+    full.add_compare_button("Hold")
+    full.set_scope_buttons(True, "frame")
+    full.set_modified(2)
+    for section in (plain, full):
+        section.resize(420, 60)
+        section.show()
+    qapp.processEvents()
+
+    assert full.info_btn.x() == plain.info_btn.x()
+    assert full.roll_btn.x() < full.info_btn.x()

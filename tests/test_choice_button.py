@@ -212,8 +212,10 @@ def test_segmented_focus_ring_only_follows_tab(qapp):
 
 def test_segmented_edited_marks_each_choice(qapp):
     seg = _segmented()
-    seg.set_edited(2, True)
+    hint = seg.sizeHint()
+    seg.set_edited(2, 3)
     assert seg.is_edited(2) and not seg.is_edited(0)
+    assert seg.sizeHint() == hint
 
 
 def test_segmented_ignores_the_wheel(qapp):

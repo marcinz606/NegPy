@@ -3,7 +3,7 @@ from PyQt6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt, QVariantAni
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QToolTip, QWidget
 
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, EditedDot, default_button_height, tool_toggle_qss, wrap_tooltip
+from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, default_button_height, paint_edit_count, tool_toggle_qss, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
 
 
@@ -51,7 +51,6 @@ class _MenuButton(QPushButton):
         self.setFixedHeight(default_button_height())
         self.setToolTip(wrap_tooltip(tooltip))
         self.plain_tooltip = tooltip
-        self.edited_dot = EditedDot(self)
 
     def _dismissed_by_press_on_button(self) -> bool:
         pressed = bool(QApplication.mouseButtons() & Qt.MouseButton.LeftButton)
@@ -80,7 +79,6 @@ class MenuButton(_MenuButton):
         super().__init__(tooltip, parent)
         self._chevron = qta.icon("fa5s.chevron-down", color=THEME.text_secondary, color_disabled=THEME.text_muted)
         self._chevron_size = THEME.font_size_small
-        # The chevron sits clear of the edited dot in the top-right corner.
         self._chevron_inset = THEME.space_2xl
         self.setStyleSheet(
             f"QPushButton {{font-size: {THEME.font_size_base}px;"
@@ -150,7 +148,6 @@ class SegmentedChoice(QWidget):
     currentChanged = pyqtSignal(int)
 
     _ICON = 14
-    _DOT = 5
     _SLIDE_MS = 120
 
     def __init__(
@@ -165,7 +162,7 @@ class SegmentedChoice(QWidget):
         self._choices = tuple(choices)
         self._data = tuple(data) if data is not None else tuple(range(len(self._choices)))
         self._icon_only = frozenset(icon_only)
-        self._edited = [False] * len(self._choices)
+        self._edited = [0] * len(self._choices)
         self._enabled = [True] * len(self._choices)
         self._tips = [""] * len(self._choices)
         self._index = 0
@@ -210,12 +207,12 @@ class SegmentedChoice(QWidget):
         self.update()
         self.currentChanged.emit(index)
 
-    def set_edited(self, index: int, edited: bool) -> None:
-        self._edited[index] = edited
+    def set_edited(self, index: int, count: int) -> None:
+        self._edited[index] = count
         self.update()
 
     def is_edited(self, index: int) -> bool:
-        return self._edited[index]
+        return self._edited[index] > 0
 
     def set_choice_enabled(self, index: int, enabled: bool) -> None:
         self._enabled[index] = enabled
@@ -361,6 +358,9 @@ class SegmentedChoice(QWidget):
             p.setFont(font)
             show_label = i not in self._icon_only
             show_icon = bool(icon_name) and (icons or not show_label)
+            if self._edited[i]:
+                # Drawn in the segment's own padding, so an edit never moves the other segments.
+                label = f"{label} · {self._edited[i]}"
             text_w = QFontMetrics(font).horizontalAdvance(label) if show_label else 0
             icon_w = self._ICON if show_icon else 0
             gap = THEME.space_md if (show_icon and show_label) else 0
@@ -375,7 +375,6 @@ class SegmentedChoice(QWidget):
                 fg = THEME.text_muted if not usable else (THEME.text_primary if current else THEME.text_secondary)
                 p.setPen(QColor(fg))
                 p.drawText(QRectF(x + icon_w + gap, r.top(), text_w + 1, r.height()), Qt.AlignmentFlag.AlignVCenter, label)
-            if self._edited[i]:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(THEME.mark_edited))
-                p.drawEllipse(QRectF(r.right() - self._DOT - THEME.space_sm, r.top() + THEME.space_sm, self._DOT, self._DOT))
+            if self._edited[i] and not show_label:
+                top = r.center().y() - self._ICON / 2 - THEME.space_xs
+                paint_edit_count(p, x + icon_w + THEME.space_xs, top, self._edited[i], THEME.text_primary if usable else THEME.text_muted)

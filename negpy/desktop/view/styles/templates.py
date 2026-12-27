@@ -5,8 +5,8 @@ import html
 import math
 
 import qtawesome as qta
-from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
-from PyQt6.QtGui import QColor, QIcon, QIconEngine, QImage, QLinearGradient, QPainter, QPalette, QPixmap
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QIconEngine, QImage, QLinearGradient, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -221,8 +221,7 @@ class _LabeledButton(QPushButton):
 
 def tool_toggle(icon_name: str, label: str, tooltip: str, align_left: bool = False) -> QPushButton:
     """Checkable tool button; empty label keeps it icon-only, empty icon_name keeps it text-only.
-    align_left lines the label up with toggles stacked above or below it; centered by default.
-    Carries an edited_dot like labeled_toggle, for a tool whose effect outlives its checked state."""
+    align_left lines the label up with toggles stacked above or below it; centered by default."""
     btn = _LabeledButton(icon_text(label) if icon_name else label)
     btn.setCheckable(True)
     if icon_name:
@@ -231,7 +230,6 @@ def tool_toggle(icon_name: str, label: str, tooltip: str, align_left: bool = Fal
     btn.setFixedHeight(default_button_height())
     btn.setToolTip(wrap_tooltip(tooltip))
     btn.plain_tooltip = tooltip
-    btn.edited_dot = EditedDot(btn)
     return btn
 
 
@@ -252,7 +250,7 @@ class _PinRight(QObject):
 
 def clearable_tool_toggle(icon_name: str, label: str, tooltip: str, clear_tooltip: str) -> QPushButton:
     """tool_toggle for a tool that leaves a saved result. btn.clear_btn, an inline × at its right
-    edge, clears that result; show it while the result exists, in place of the edited dot."""
+    edge, clears that result; show it while the result exists."""
     btn = tool_toggle(icon_name, label, tooltip)
     inset = THEME.space_sm
     # Both sides, so the label stays centered and never runs under the ×.
@@ -275,7 +273,6 @@ def labeled_toggle(icon_name: str, label: str, checked: bool, tooltip: str) -> Q
     btn.setFixedHeight(default_button_height())
     btn.setToolTip(wrap_tooltip(tooltip))
     btn.plain_tooltip = tooltip
-    btn.edited_dot = EditedDot(btn)
     return btn
 
 
@@ -440,30 +437,6 @@ def header_button(icon: QIcon, tooltip: str) -> QPushButton:
     return btn
 
 
-STEP_ARROW_WIDTH = 14
-
-
-def step_arrow(up: bool, tooltip: str) -> QPushButton:
-    """Half of a slider's step pair: a flat chevron, half a row tall, that repeats while held.
-    It takes no focus, so the value field keeps its own."""
-    btn = QPushButton()
-    btn.setIcon(
-        qta.icon(
-            "fa5s.chevron-up" if up else "fa5s.chevron-down",
-            color=THEME.text_hint,
-            color_active=THEME.text_primary,
-            color_disabled=THEME.text_muted,
-        )
-    )
-    btn.setFixedSize(STEP_ARROW_WIDTH, HEADER_BUTTON_SIZE // 2 - 2)
-    btn.setIconSize(QSize(8, 8))
-    btn.setObjectName("collapsible_reset_btn")
-    btn.setAutoRepeat(True)
-    btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    btn.setToolTip(wrap_tooltip(tooltip))
-    return btn
-
-
 def wrap_tooltip(text: str, footer: str = "") -> str:
     """Plain-text tooltips never word-wrap in Qt; rich text does. Wrap in <qt> so
     long tooltips break into lines instead of spanning the screen. Text that
@@ -556,23 +529,40 @@ def labeled_toggle_qss() -> str:
     return f"font-size: {THEME.font_size_base}px; padding: 6px 8px;"
 
 
-class EditedDot(QLabel):
-    """Dot marking an edited (non-default) control. Standalone for layouts;
-    pass overlay_on to pin it to a widget's top-right corner instead."""
+def paint_edit_count(p: QPainter, x: float, top: float, count: int, color: str = THEME.text_primary) -> None:
+    """The number of edits behind a tab or an icon, raised at its right."""
+    font = edit_count_font()
+    p.setFont(font)
+    p.setPen(QColor(color))
+    p.drawText(QPointF(x, top + QFontMetrics(font).capHeight()), edit_count_text(count))
 
-    def __init__(self, overlay_on: QWidget | None = None, margin: int = 4, color: str = THEME.mark_edited) -> None:
-        super().__init__(overlay_on)
-        self._margin = margin
+
+def edit_count_text(count: int) -> str:
+    return str(count) if count < 100 else "99+"
+
+
+def edit_count_font() -> QFont:
+    font = QFont(ui_font_family())
+    font.setPixelSize(THEME.font_size_micro)
+    font.setWeight(QFont.Weight(THEME.weight_semibold))
+    return font
+
+
+class CornerDot(QLabel):
+    """Dot pinned to a widget's top-right corner."""
+
+    _MARGIN = 4
+
+    def __init__(self, parent: QWidget, color: str) -> None:
+        super().__init__(parent)
         self.setFixedSize(8, 8)
         self.setStyleSheet(f"background-color: {color}; border-radius: 4px;")
         self.hide()
-        if overlay_on is not None:
-            overlay_on.installEventFilter(self)
+        parent.installEventFilter(self)
 
     def set_active(self, active: bool) -> None:
         self.setVisible(active)
-        if self.parent() is not None:
-            self._reposition()
+        self._reposition()
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if obj is self.parent() and event.type() == QEvent.Type.Resize:
@@ -581,7 +571,7 @@ class EditedDot(QLabel):
 
     def _reposition(self) -> None:
         parent = self.parent()
-        self.move(parent.width() - self.width() - self._margin, self._margin)
+        self.move(parent.width() - self.width() - self._MARGIN, self._MARGIN)
 
 
 class StatusStrip(QWidget):
@@ -764,11 +754,6 @@ def slider_value_qss(color: str = THEME.text_primary) -> str:
         f"QDoubleSpinBox:focus {{border-bottom: 1px solid {THEME.border_focus};}}"
         f"QDoubleSpinBox:disabled {{color: {THEME.text_muted};}}"
     )
-
-
-def slider_handle_qss(color: str) -> str:
-    """Recolors the handle only; geometry cascades from the app-wide QSlider style."""
-    return f"QSlider::handle:horizontal {{background: {color};}}"
 
 
 def is_text_input_focused() -> bool:
