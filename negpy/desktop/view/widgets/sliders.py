@@ -204,19 +204,18 @@ class _PillSlider(QSlider):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.translate(0, (self.height() - h) // 2)
-        edge = QPen(QColor(THEME.border_color if live else THEME.border_primary), 1)
+        edge = QPen(QColor(THEME.border_primary if live else THEME.border_input), 1)
         outer = QRectF(0.5, 0.5, w - 1, h - 1)
         bar = outer.adjusted(self.END_WIDTH, 0, -self.END_WIDTH, 0)
         radius = outer.height() / 2
 
         # Each end is its half of one outer pill, so the outer edge runs straight past the bar.
         for end in (-1, 1):
-            if not live:
-                fill = THEME.bg_header
-            elif self._held_end == end:
-                fill = THEME.border_hover
-            else:
-                fill = THEME.bg_menu_selected if self._hover_end == end and not self.isSliderDown() else THEME.bg_selected
+            fill = THEME.bg_input
+            if live and self._held_end == end:
+                fill = THEME.bg_hover
+            elif live and self._hover_end == end and not self.isSliderDown():
+                fill = THEME.border_input
             p.setClipRect(QRectF(0 if end < 0 else w / 2, 0, w / 2, h))
             p.setPen(edge)
             p.setBrush(QColor(fill))
