@@ -621,6 +621,7 @@ class AppController(QObject):
     image_updated = pyqtSignal()
     rotation_live = pyqtSignal(object)  # the geometry under the hand, ahead of any render
     rotation_live_ended = pyqtSignal()
+    render_starting = pyqtSignal()  # the canvas can turn the print on screen until the render lands
     film_moved = pyqtSignal()  # the whole film on screen has a new place: another angle, or the print it waits for
     roll_folder_missing = pyqtSignal(str)  # a roll was opened but its folder, or every folder of its frames, is gone
     preview_loaded = pyqtSignal()
@@ -1008,6 +1009,7 @@ class AppController(QObject):
         self._unsettled: bool = False  # the edit's last frame is one of a drag
         # (buffer, _film_render_key, Fine Rotation) of the last render asked for, or None when that is not the whole film.
         self._film: Optional[tuple] = None
+        self._other_view_runs: bool = False
         self.print_awaited: bool = False  # the last render asked for shows the edit's print
         # Per photo: the geometry with the crop as it was drawn or found, the one with that crop as the last turn left
         # it, and the shape of the preview it was turned on.
@@ -3364,6 +3366,7 @@ class AppController(QObject):
         Dispatches RAW decode to a background worker to keep the UI thread free.
         """
         self._prefetch_gen += 1
+        self._geometry_turn_gen += 1  # the cleanup below frees the texture of a render from before it
         self.preview_load_state.expect_generation(self._prefetch_gen, file_path)
         self._cancel_neighbor_prefetch()
         self._foreground_preview_generation = self._prefetch_gen
@@ -9034,16 +9037,17 @@ class AppController(QObject):
         """True while the shared GPU output texture holds, or will hold, another render than the edit on screen."""
         return self._shown_pool_stamp != self._pool_overwrites
 
+    def picture_is_whole(self) -> bool:
+        """Whether the canvas can draw its picture again: no proof or compare render has its texture."""
+        shown = self.state.canvas_value("base_positive")
+        return not (isinstance(shown, GPUTexture) and shown.pooled and self._pool_overwritten())
+
     def repaint_display(self) -> None:
         """Repaint the frame on screen through the current display transform, before the render
         that follows lands. Skipped while the shared GPU output texture holds another render, and
         after a turn or flip, when base_positive is still the frame from before it."""
-        if self.state.last_metrics.get("display_orient") is not None:
-            return
-        shown = self.state.canvas_value("base_positive")
-        if isinstance(shown, GPUTexture) and shown.pooled and self._pool_overwritten():
-            return
-        self.display_transform_changed.emit()
+        if self.state.last_metrics.get("display_orient") is None and self.picture_is_whole():
+            self.display_transform_changed.emit()
 
     def _apply_monitor_profile(self) -> None:
         """Resolve the effective display profile (override else detected), push it to
@@ -9164,9 +9168,13 @@ class AppController(QObject):
                 self._dispatched_render_state = self._render_state()
                 return
         after_film, self._film = self._film, film
-        self.print_awaited = config_override is None and not ephemeral and not crop_preview_full
-        if self.print_awaited and after_film is not None and after_film[1][0] == self.state.current_file_hash:
-            self.film_moved.emit()
+        # Another view, or a tool that shows the uncropped scan, leaves the picture on screen in its place.
+        if plain and not ephemeral and (rotation_view or not crop_preview_full):
+            self.print_awaited = not rotation_view
+            if self.print_awaited and after_film is not None and after_film[1][0] == self.state.current_file_hash:
+                self.film_moved.emit()
+            elif after_film is None:
+                self.render_starting.emit()
 
         target_size = self.preview_long_edge(preview_raw)
 
@@ -9243,6 +9251,16 @@ class AppController(QObject):
 
         self._emit_render_task(task)
 
+    def _in_film_view(self) -> bool:
+        """The crop tool or a drag has a film view up: the film, or a print in its place under the tool."""
+        if self.state.active_tool == ToolMode.CROP_MANUAL and self.canvas is not None and self.canvas.film is not None:
+            return True
+        return bool(self.state.last_metrics.get("rotation_view")) and self.hand_geometry is not None
+
+    def other_view_lands(self) -> bool:
+        """The render that runs shows another view, or the uncropped scan of a tool."""
+        return self._is_rendering and self._other_view_runs
+
     def _render_state_unchanged(self) -> bool:
         last = self._dispatched_render_state
         return not self._render_debounce.isActive() and last is not None and all(a is b for a, b in zip(self._render_state(), last))
@@ -9271,6 +9289,7 @@ class AppController(QObject):
                 self._shared_texture_taken()
                 self._pool_overwrites += 1
         self._is_rendering = True
+        self._other_view_runs = not task.compare and (task.config_override or (task.crop_preview_full and not task.rotation_view))
         self._emit_render(task)
 
     def move_rotation(self, angle: float) -> None:
@@ -9358,10 +9377,11 @@ class AppController(QObject):
         """Start *task*. The texture on screen is read here, at dispatch, because a queued task
         starts only after the frame before it is shown or dropped."""
         with self.state.metrics_lock:
-            shown = self.state.last_metrics.get("base_positive")
+            shown, identity = self.state.last_metrics.get("base_positive"), self.state.last_metrics.get("render_identity")
         shown = shown if isinstance(shown, GPUTexture) else None
-        if shown is not task.displayed_output or task.pool_stamp != self._pool_overwrites:
-            task = replace(task, displayed_output=shown, pool_stamp=self._pool_overwrites)
+        moved = bool(identity) and identity[1].geometry != task.config.geometry
+        if (shown, moved, self._pool_overwrites) != (task.displayed_output, task.displayed_moved, task.pool_stamp):
+            task = replace(task, displayed_output=shown, displayed_moved=moved, pool_stamp=self._pool_overwrites)
         self.render_requested.emit(task)
 
     def _interactive_scopes(self) -> frozenset[str]:
@@ -11276,17 +11296,26 @@ class AppController(QObject):
                 self._in_flight_compare_key = ""
                 if isinstance(metrics.get("base_positive"), GPUTexture) or metrics.get("gpu_fallback"):
                     AppController._shared_texture_taken(self)
-            else:
-                self._shown_pool_stamp = None
+            elif (shown := self.state.last_metrics).get("base_positive") is metrics.get("base_positive"):
+                # The texture on screen. A later edit of this photo has the same crop and angle there (`displayed_moved`).
+                if shown.get("source_hash") != metrics.get("source_hash"):
+                    self._shown_pool_stamp = None
             self._dispatch_pending_render()
             AppController._continue_background_work(self)
             return
 
-        # The hand took the slider again before this print landed, and the film it asked for since is next.
-        film_shown = bool(self.state.last_metrics.get("rotation_view"))
-        if metrics.get("memo_key") and film_shown and self.hand_geometry is not None and self._film is not None:
+        # The hand took the slider again, or the crop tool opened, before this print landed, and the film it asked for
+        # since is next.
+        if metrics.get("memo_key") and self._film is not None and self._in_film_view():
             metrics["dropped"] = True
+            if self.hand_geometry is None:
+                self._freeze_resolved_auto_crop(metrics)
+            if self.state.active_tool == ToolMode.CROP_MANUAL:  # no other print comes while it is open
+                record_meters(self.state.auto_meters, self.state.current_file_hash or "", metrics)
             self._freeze_resolved_meter(metrics)  # its bounds are stored too
+            with self.state.metrics_lock:
+                if metrics.get("normalized_log") is self.state.last_metrics.get("normalized_log"):
+                    self.state.last_metrics.pop("normalized_log", None)  # a pick would read this print there
             self._dispatch_pending_render()
             return
 
@@ -11533,11 +11562,17 @@ class AppController(QObject):
         self._carry_render_identity(before)
 
     def _carry_render_identity(self, before: WorkspaceConfig) -> None:
-        """Call after a write that leaves the pixels as they are. Identity, not equality: an edit since the render breaks the chain."""
+        """Call after a write that leaves the pixels as they are. Identity, not equality: an edit since the render breaks
+        the chain. A render that found the crop has it in its config already."""
         with self.state.metrics_lock:
             identity = self.state.last_metrics.get("render_identity")
-            if isinstance(identity, tuple) and identity[0] == self.state.current_file_hash and identity[1] is before:
-                self.state.last_metrics["render_identity"] = (identity[0], self.state.config)
+            now = self.state.config
+            if (
+                isinstance(identity, tuple)
+                and identity[0] == self.state.current_file_hash
+                and (identity[1] is before or identity[1] == now)
+            ):
+                self.state.last_metrics["render_identity"] = (identity[0], now)
         dispatched = self._dispatched_render_state
         if isinstance(dispatched, tuple) and dispatched and dispatched[0] is before:
             self._dispatched_render_state = (self.state.config, *dispatched[1:])
@@ -11646,7 +11681,7 @@ class AppController(QObject):
             # navigate-back after an initial render still hits. A GPU render is not filed
             # until navigate-away, so its identity follows too.
             self._render_memo.rekey(src or self.state.current_file_hash or "", self._render_memo_key(), old_key=metrics.get("memo_key", ""))
-            if self._last_render_identity is not None:
+            if self._last_render_identity is not None and not metrics.get("dropped"):
                 self._last_render_identity = (
                     self._last_render_identity[0],
                     self._render_memo_key(),

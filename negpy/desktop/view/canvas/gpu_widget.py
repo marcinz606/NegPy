@@ -130,6 +130,12 @@ class GPUCanvasWidget(QWidget):
         self._film_asked = True
         self.canvas.request_draw(self._draw_frame)
 
+    def keep_ready(self) -> None:
+        """Draw the same picture again. With no draw for a second, macOS puts the GPU memory of an app away, and the
+        next draw has to wait for it."""
+        if self._has_drawable_texture():
+            self.canvas.request_draw(self._draw_frame)
+
     def end_turn(self) -> None:
         self._turning = False
 
@@ -804,7 +810,7 @@ class GPUCanvasWidget(QWidget):
             film_rows, around, vignette = (0.0,) * 12, self._bg, (0.0,) * 12
             if self.film is not None:
                 fw, fh, fx, fy, pw, ph = self.film.placement
-                iw = raw_ih if self.film.sideways else raw_iw
+                iw = (raw_ih if self.film.sideways else raw_iw) / self.film.covers[0]
 
             dpr = self.devicePixelRatioF()
             margin_px = 2.0 * self.fit_margin * dpr

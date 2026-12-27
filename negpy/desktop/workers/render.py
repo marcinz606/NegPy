@@ -194,6 +194,9 @@ class RenderTask:
     interactive_scopes: Optional[frozenset[str]] = None
     # The GPU texture the canvas shows when the task starts; a preview-size frame is written elsewhere.
     displayed_output: Any = None
+    # That texture has this photo under another geometry, and the canvas can turn it. A frame of any size is then
+    # written elsewhere.
+    displayed_moved: bool = False
     # Monotonic quarter-turn epoch on the controller, echoed in metrics so an in-flight
     # pre-rotation render with an empty memo_key cannot paint over a rotated viewport.
     turn_gen: int = 0
@@ -524,6 +527,7 @@ class RenderWorker(QObject):
                         film_base=task.film_base,
                         interactive_scopes=task.interactive_scopes,
                         displayed_output=task.displayed_output,
+                        displayed_moved=task.displayed_moved,
                         scope_lut=task.scope_lut,
                         tiled_to_texture=task.canvas_on_gpu,
                     )
@@ -578,7 +582,9 @@ class RenderWorker(QObject):
             metrics["source_hash"] = task.source_hash
             # The config these pixels ran on, so the thumbnail fingerprints what ran, not a later edit.
             # A crop-tool render shows the uncropped frame, which no config describes.
-            metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, task.config)
+            found = metrics.pop("autocrop_geometry", None)
+            config = task.config if found is None or task.diptych is not None else replace(task.config, geometry=found)
+            metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, config)
             metrics["ephemeral"] = task.ephemeral
             metrics["memo_key"] = task.memo_key
             metrics["compare"] = task.compare

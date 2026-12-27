@@ -1096,6 +1096,25 @@ class TestAppController(unittest.TestCase):
         self.assertIs(state.last_metrics["base_positive"], cached)
         metrics_available.assert_not_called()
 
+    def test_a_render_from_before_a_photo_is_loaded_is_not_shown(self):
+        """The load frees its texture. Back on the same photo, its key would fit again."""
+        self.controller.preview_load_requested.disconnect(self.controller.preview_load_worker.process)
+        self.controller.state.current_file_hash = "scan"
+        before = {"source_hash": "scan", "turn_gen": self.controller._geometry_turn_gen}
+        self.assertFalse(self.controller._renders_another_frame(before))
+        self.controller.load_file("scan.arw")
+        self.assertTrue(self.controller._renders_another_frame(before))
+
+    def test_a_dropped_print_leaves_the_name_of_the_one_on_screen(self):
+        """The photo is filed under it on the way out, and would open with an older picture."""
+        self.controller.state.current_file_hash = "scan"
+        for dropped, name in ((True, "on screen"), (False, "edit now")):
+            self.controller._last_render_identity = ("scan", "on screen", None)
+            bounds = SimpleNamespace(floors=(0.1, 0.1, 0.1), ceils=(0.9 + dropped, 0.9, 0.9))
+            with patch.object(self.controller, "_render_memo_key", return_value="edit now"):
+                self.controller._on_metrics_updated({"source_hash": "scan", "log_bounds": bounds, "dropped": dropped})
+            self.assertEqual(self.controller._last_render_identity[1], name)
+
     def test_preview_load_defers_neighbor_prefetch_until_render_finishes(self):
         self.controller._requested_file_path = "/tmp/a.dng"
         self.controller.request_render = MagicMock()
