@@ -245,7 +245,7 @@ class PillSlider(QSlider):
         bar = outer.adjusted(self.END_WIDTH, 0, -self.END_WIDTH, 0)
         radius = outer.height() / 2
 
-        # Each end is its half of one outer pill, so the outer edge runs straight past the bar.
+        # Each end is its half of one outer box with a button's corners, so the outer edge runs straight past the bar.
         for end in (-1, 1):
             fill = THEME.bg_input
             if live and self._held_end == end:
@@ -255,7 +255,7 @@ class PillSlider(QSlider):
             p.setClipRect(QRectF(0 if end < 0 else w / 2, 0, w / 2, h))
             p.setPen(edge)
             p.setBrush(QColor(fill))
-            p.drawRoundedRect(outer, radius, radius)
+            p.drawRoundedRect(outer, THEME.radius_md, THEME.radius_md)
         p.setClipping(False)
         p.setBrush(QColor(THEME.bg_input))
         p.drawRoundedRect(bar, radius, radius)
