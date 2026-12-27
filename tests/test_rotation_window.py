@@ -16,6 +16,7 @@ from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager, ToolMode
 from negpy.desktop.view.canvas import overlay as overlay_module
 from negpy.desktop.view.canvas.film_view import film_to_texture, film_view, print_film_scale
+from negpy.desktop.view.mac_menu_bar import MacMenuBar
 from negpy.desktop.view.main_window import MainWindow
 from negpy.desktop.view.sidebar.favourites import mirror_slider
 from negpy.desktop.view.sidebar.geometry import GeometrySidebar
@@ -1007,6 +1008,59 @@ def test_other_paints_do_not_wait(app, monkeypatch):
     app.overlay.update(QRect(10, 10, 40, 40))
     QTest.qWait(30)
     assert painted
+
+
+def test_the_mac_menus_follow_the_real_window(app):
+    """The stub in test_mac_menu_bar cannot notice a rename in the window, the session or the controller."""
+    app.open()
+    win, session = app.win, app.ctl.session
+    bar = win.mac_menus or MacMenuBar(win)
+    session.asset_model.refresh()
+    win.activateWindow()
+    _until(lambda: QApplication.activeWindow() is win, "the window is in front")
+
+    def items(menu) -> dict:
+        menu.aboutToShow.emit()
+        return {a.text(): a for a in menu.actions() if not a.isSeparator()}
+
+    assert items(bar.file_menu)["Export"].isEnabled() and items(bar.view_menu)["Fit to Window"].isEnabled()
+    app.state.clipboard = None
+    assert not items(bar.edit_menu)["Paste Settings…"].isEnabled()
+
+    # The key and the menu item are two shortcuts with one key: it runs once, not never or twice.
+    copied: list = []
+    count = lambda: copied.append(1)  # noqa: E731
+    session.settings_copied.connect(count)
+    try:
+        QTest.keyClick(win, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        assert copied == [1]
+        items(bar.edit_menu)["Copy Settings"].trigger()
+        assert copied == [1, 1]
+    finally:
+        session.settings_copied.disconnect(count)
+    assert items(bar.edit_menu)["Paste Settings…"].isEnabled()
+
+    for text, is_on in (
+        ("Before / After", lambda: app.state.compare_mode),
+        ("Film Strip", win.film_strip_expanded),
+        ("Controls", win.drawer.isVisible),
+        ("Light Table", win.light_table_active),
+        ("Reference View", win.reference_pane.isVisible),
+    ):
+        before = is_on()
+        for expected in (not before, before):
+            items(bar.view_menu)[text].trigger()
+            assert is_on() is expected, text
+            assert items(bar.view_menu)[text].isChecked() is expected, text
+    app.settle()
+
+    acts_on_selection = ("Show in Finder", "Move to Trash…")
+    session.select_file(0)
+    assert all(items(bar.file_menu)[text].isEnabled() for text in acts_on_selection)
+    session.asset_model.set_filter("no such frame", False)
+    win.file_browser._prune_selection_to_visible()
+    assert not any(items(bar.file_menu)[text].isEnabled() for text in (*acts_on_selection, "Contact Sheet…"))
+    assert items(bar.file_menu)["Export"].isEnabled() and not items(bar.edit_menu)["Reset Settings"].isEnabled()
 
 
 @pytest.mark.parametrize("change", ["paper", "to_texture"])

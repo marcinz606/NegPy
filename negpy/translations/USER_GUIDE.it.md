@@ -102,7 +102,7 @@ Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il s
 
 ### macOS e Windows
 
-`Ctrl` in questa guida corrisponde a `⌘` su macOS, dove i menu **NegPy**, **Finestra** e **Aiuto** contengono Preferenze, comandi delle finestre, la visita guidata e il controllo degli aggiornamenti.
+`Ctrl` in questa guida corrisponde a `⌘` su macOS, dove la barra dei menu contiene Preferenze (**NegPy**), l'aggiunta di fotogrammi e l'esportazione (**File**), l'annullamento e le impostazioni copiate (**Modifica**), lo zoom e le viste (**Vista**), i comandi delle finestre (**Finestra**), la visita guidata e il controllo degli aggiornamenti (**Aiuto**).
 
 Se Windows blocca la cartella dei dati predefinita, NegPy suggerisce `%LOCALAPPDATA%\NegPy\data`. Fai clic sul percorso per sceglierne un altro, poi su **Usa questa cartella**. Non viene copiato nulla. `NEGPY_USER_DIR` ha la precedenza sulla scelta.
 
