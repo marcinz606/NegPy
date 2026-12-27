@@ -2,8 +2,19 @@
 
 use super::*;
 
+/// Run `f(y, row)` on each `w`-long row of `dst`, on the calling thread when the buffer is small.
+pub(super) fn par_rows<T: Send>(dst: &mut [T], w: usize, f: impl Fn(usize, &mut [T]) + Sync) {
+    dst.par_chunks_mut(w)
+        .with_min_len(MIN_JOB_PX.div_ceil(w))
+        .enumerate()
+        .for_each(|(y, row)| f(y, row));
+}
+
 #[inline]
 pub(super) fn reflect101(idx: isize, len: usize) -> usize {
+    if idx >= 0 && (idx as usize) < len {
+        return idx as usize;
+    }
     if len <= 1 {
         return 0;
     }
@@ -67,59 +78,61 @@ impl Rng64 {
 /// Separable `3x3` `[1, 2, 1] / 4` structure filter (`sigma ≈ 0.85 px`) used ONLY inside fine-level
 /// `patch_distance` so PatchMatch compares underlying structure rather than penalizing authentic
 /// donor film grain against the smooth Screened-Poisson hole interior.
-#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 pub(super) fn smooth3_rgb(img: &[[f32; 3]], (h, w): (usize, usize)) -> Vec<[f32; 3]> {
     let n = h * w;
     let mut tmp = vec![[0.0f32; 3]; n];
-    if w >= 2 {
-        for y in 0..h {
-            let row = y * w;
-            let a0 = img[row];
-            let c0 = img[row + 1];
-            tmp[row] = [
-                0.25 * (3.0 * a0[0] + c0[0]),
-                0.25 * (3.0 * a0[1] + c0[1]),
-                0.25 * (3.0 * a0[2] + c0[2]),
-            ];
-            for x in 1..w - 1 {
-                let a = img[row + x - 1];
-                let b = img[row + x];
-                let c = img[row + x + 1];
-                tmp[row + x] = [
-                    0.25 * (a[0] + 2.0 * b[0] + c[0]),
-                    0.25 * (a[1] + 2.0 * b[1] + c[1]),
-                    0.25 * (a[2] + 2.0 * b[2] + c[2]),
-                ];
-            }
-            let al = img[row + w - 2];
-            let bl = img[row + w - 1];
-            tmp[row + w - 1] = [
-                0.25 * (al[0] + 3.0 * bl[0]),
-                0.25 * (al[1] + 3.0 * bl[1]),
-                0.25 * (al[2] + 3.0 * bl[2]),
-            ];
-        }
-    } else {
-        tmp.copy_from_slice(img);
-    }
+    par_rows(&mut tmp, w, |y, dst| smooth3_row(&img[y * w..][..w], dst));
     let mut out = vec![[0.0f32; 3]; n];
-    for y in 0..h {
-        let ym = y.saturating_sub(1) * w;
-        let yr = y * w;
-        let yp = (y + 1).min(h - 1) * w;
-        let sa = &tmp[ym..ym + w];
-        let sb = &tmp[yr..yr + w];
-        let sc = &tmp[yp..yp + w];
-        let dst = &mut out[yr..yr + w];
-        for (((d, &a), &b), &c) in dst.iter_mut().zip(sa).zip(sb).zip(sc) {
-            *d = [
-                0.25 * (a[0] + 2.0 * b[0] + c[0]),
-                0.25 * (a[1] + 2.0 * b[1] + c[1]),
-                0.25 * (a[2] + 2.0 * b[2] + c[2]),
-            ];
-        }
-    }
+    par_rows(&mut out, w, |y, dst| {
+        let row = |y: usize| &tmp[y * w..][..w];
+        smooth3_col(
+            row(y.saturating_sub(1)),
+            row(y),
+            row((y + 1).min(h - 1)),
+            dst,
+        );
+    });
     out
+}
+
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn smooth3_row(src: &[[f32; 3]], dst: &mut [[f32; 3]]) {
+    let w = src.len();
+    if w < 2 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let (a0, c0) = (src[0], src[1]);
+    dst[0] = [
+        0.25 * (3.0 * a0[0] + c0[0]),
+        0.25 * (3.0 * a0[1] + c0[1]),
+        0.25 * (3.0 * a0[2] + c0[2]),
+    ];
+    for (d, s) in dst[1..w - 1].iter_mut().zip(src.windows(3)) {
+        let (a, b, c) = (s[0], s[1], s[2]);
+        *d = [
+            0.25 * (a[0] + 2.0 * b[0] + c[0]),
+            0.25 * (a[1] + 2.0 * b[1] + c[1]),
+            0.25 * (a[2] + 2.0 * b[2] + c[2]),
+        ];
+    }
+    let (al, bl) = (src[w - 2], src[w - 1]);
+    dst[w - 1] = [
+        0.25 * (al[0] + 3.0 * bl[0]),
+        0.25 * (al[1] + 3.0 * bl[1]),
+        0.25 * (al[2] + 3.0 * bl[2]),
+    ];
+}
+
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn smooth3_col(sa: &[[f32; 3]], sb: &[[f32; 3]], sc: &[[f32; 3]], dst: &mut [[f32; 3]]) {
+    for (((d, &a), &b), &c) in dst.iter_mut().zip(sa).zip(sb).zip(sc) {
+        *d = [
+            0.25 * (a[0] + 2.0 * b[0] + c[0]),
+            0.25 * (a[1] + 2.0 * b[1] + c[1]),
+            0.25 * (a[2] + 2.0 * b[2] + c[2]),
+        ];
+    }
 }
 
 #[inline]
@@ -226,7 +239,6 @@ pub(super) fn catmull_rom_rgb(
 }
 
 /// Separable `(2*rad + 1) x (2*rad + 1)` sliding-window box filter in `O(N)` time, independent of `rad`.
-#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 pub(super) fn smooth_box_rgb(
     img: &[[f32; 3]],
     rad: isize,
@@ -236,45 +248,56 @@ pub(super) fn smooth_box_rgb(
     let inv = 1.0 / (2 * r + 1) as f32;
     let n = h * w;
     let mut tmp = vec![[0.0f32; 3]; n];
-    for y in 0..h {
-        let row = y * w;
-        let mut acc = [0.0f32; 3];
-        for k in -r..=r {
-            let v = img[row + reflect101(k, w)];
-            acc[0] += v[0];
-            acc[1] += v[1];
-            acc[2] += v[2];
-        }
-        tmp[row] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
-        for x in 1..w {
-            let v_out = img[row + reflect101(x as isize - r - 1, w)];
-            let v_in = img[row + reflect101(x as isize + r, w)];
-            acc[0] += v_in[0] - v_out[0];
-            acc[1] += v_in[1] - v_out[1];
-            acc[2] += v_in[2] - v_out[2];
-            tmp[row + x] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
-        }
-    }
+    par_rows(&mut tmp, w, |y, dst| {
+        box_row(&img[y * w..][..w], r, inv, dst);
+    });
     let mut out = vec![[0.0f32; 3]; n];
-    for x in 0..w {
-        let mut acc = [0.0f32; 3];
-        for k in -r..=r {
-            let v = tmp[reflect101(k, h) * w + x];
-            acc[0] += v[0];
-            acc[1] += v[1];
-            acc[2] += v[2];
-        }
-        out[x] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
-        for y in 1..h {
-            let v_out = tmp[reflect101(y as isize - r - 1, h) * w + x];
-            let v_in = tmp[reflect101(y as isize + r, h) * w + x];
-            acc[0] += v_in[0] - v_out[0];
-            acc[1] += v_in[1] - v_out[1];
-            acc[2] += v_in[2] - v_out[2];
-            out[y * w + x] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
+    box_cols(&tmp, r, inv, (h, w), &mut out);
+    out
+}
+
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn box_row(src: &[[f32; 3]], r: isize, inv: f32, dst: &mut [[f32; 3]]) {
+    let w = src.len();
+    let mut acc = [0.0f32; 3];
+    for k in -r..=r {
+        let v = src[reflect101(k, w)];
+        acc[0] += v[0];
+        acc[1] += v[1];
+        acc[2] += v[2];
+    }
+    dst[0] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
+    for x in 1..w {
+        let v_out = src[reflect101(x as isize - r - 1, w)];
+        let v_in = src[reflect101(x as isize + r, w)];
+        acc[0] += v_in[0] - v_out[0];
+        acc[1] += v_in[1] - v_out[1];
+        acc[2] += v_in[2] - v_out[2];
+        dst[x] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
+    }
+}
+
+/// One running sum per column, advanced a row at a time so that the walk stays in cache.
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn box_cols(src: &[[f32; 3]], r: isize, inv: f32, (h, w): (usize, usize), dst: &mut [[f32; 3]]) {
+    let row = |y: isize| src[reflect101(y, h) * w..][..w].as_flattened();
+    let mut acc = vec![0.0f32; 3 * w];
+    for k in -r..=r {
+        for (a, &v) in acc.iter_mut().zip(row(k)) {
+            *a += v;
         }
     }
-    out
+    for (y, out) in dst.chunks_exact_mut(w).enumerate() {
+        if y > 0 {
+            let (v_out, v_in) = (row(y as isize - r - 1), row(y as isize + r));
+            for ((a, &o), &i) in acc.iter_mut().zip(v_out).zip(v_in) {
+                *a += i - o;
+            }
+        }
+        for (d, &a) in out.as_flattened_mut().iter_mut().zip(&acc) {
+            *d = a * inv;
+        }
+    }
 }
 
 #[inline]

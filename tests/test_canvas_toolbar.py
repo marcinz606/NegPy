@@ -873,7 +873,7 @@ class TestViewChooser(unittest.TestCase):
         tb.session.state.compare_mode = True
         tb._sync_view_state()
         self._choose(tb, "Print")
-        tb.controller.exit_compare.assert_called_once()
+        tb.controller.close_compare.assert_called_once()
 
         tb.session.state.compare_mode = False
         tb.session.state.negative_peek = True

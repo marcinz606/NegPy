@@ -9,7 +9,7 @@ from negpy.desktop.view.sidebar.favourites import mirror_slider, sync_mirror
 from negpy.desktop.view.styles.templates import TEST_STRIP_SWEEP, field_row, gradient_icon, hint_label, labeled_toggle
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import FLAT_SCAN_HINT, hidden_by_gating
-from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.kernel.system.i18n import tr
 
@@ -42,17 +42,10 @@ class BasicSidebar(BaseSidebar):
             grid.addWidget(btn, i // 2, i % 2)
         self.layout.addLayout(grid)
 
-        # Print Density counts up as the print gets darker, so Brightness runs the other way.
-        self.brightness_slider = mirror_slider(tone.density_slider, tr("Brightness (Print Density)"), inverted=True)
-        self.brightness_slider.setToolTip(tr("How light the print is, where right is lighter: Print Density on the Tone card."))
-        self.contrast_slider = mirror_slider(tone.grade_slider, tr("Contrast (ISO-R Grade)"))
-        self._mirrors: list[tuple[CompactSlider, CompactSlider]] = [
-            (self.brightness_slider, tone.density_slider),
-            (self.contrast_slider, tone.grade_slider),
-            *((mirror_slider(src), src) for src in (color.temp_slider, lab.saturation_slider, lab.sharpen_slider)),
-        ]
-        for clone, _src in self._mirrors:
-            self.layout.addWidget(clone)
+        separation = cp.paper_sidebar.dye_separation_slider
+        sources = (tone.density_slider, tone.grade_slider, color.temp_slider, separation, lab.sharpen_slider)
+        self._mirrors: list[tuple[CompactSlider, CompactSlider]] = [(mirror_slider(src), src) for src in sources]
+        self.layout.addLayout(slider_rows(*(clone for clone, _src in self._mirrors)))
 
         self.paper_combo = StepCombo()
         self.paper_combo.setModel(cp.paper_sidebar.paper_combo.model())
@@ -98,10 +91,9 @@ class BasicSidebar(BaseSidebar):
             btn.setEnabled(gate.isEnabled())
         for clone, src in self._mirrors:
             sync_mirror(clone, src)
-            if clone is not self.brightness_slider:
-                # Past CompactSlider's own setter, which would add the reset hint a second time.
-                QWidget.setToolTip(clone, src.toolTip())
-                clone.label.setToolTip(src.toolTip())
+            # Past CompactSlider's own setter, which would add the reset hint a second time.
+            QWidget.setToolTip(clone, src.toolTip())
+            clone.label.setToolTip(src.toolTip())
         paper = self.controls.paper_sidebar.paper_combo
         self.paper_combo.setCurrentIndex(paper.currentIndex())
         self.paper_combo.setToolTip(paper.toolTip())

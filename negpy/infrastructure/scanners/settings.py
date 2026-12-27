@@ -70,6 +70,10 @@ class ScannerSettings:
     # Analog Gain in stops: all channels, then red, green and blue on top.
     analog_gain_ev: float = 0.0
     channel_gain_ev: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # White Balance lock per film type, only where it differs from the film's default
+    # (params.locks_white_balance).
+    white_balance_lock: dict[str, bool] = field(default_factory=dict)
+    deband: bool = True
 
     def __post_init__(self) -> None:
         # JSON round-trips tuples as lists and dict keys as strings; coerce back.
@@ -85,6 +89,8 @@ class ScannerSettings:
             )
         if isinstance(self.selected_frames, list):
             object.__setattr__(self, "selected_frames", tuple(self.selected_frames))
+        if isinstance(self.white_balance_lock, dict):
+            object.__setattr__(self, "white_balance_lock", {str(k): bool(v) for k, v in self.white_balance_lock.items()})
         if isinstance(self.frame_offsets, dict):
             object.__setattr__(self, "frame_offsets", {int(k): float(v) for k, v in self.frame_offsets.items()})
 
@@ -125,15 +131,15 @@ def resolve_batch_selection(
 ) -> tuple[tuple[int, ...], dict[int, Rect], Rect | None]:
     """(frames, per-frame windows, base window) for a BatchRequest. A named selection wins. Else a transport that measures
     the film gets () for every frame it finds, and a feeder every slot it holds: its frame count reads 0, so () would scan
-    nothing. Only a single-frame device reads `scan_window`."""
+    nothing. Only a single-frame device reads `scan_window`, and it ignores a selection saved for a strip."""
+    if capacity is None and not whole_strip:
+        return (), {}, settings.scan_window
     if settings.selected_frames:
         frames = tuple(sorted(settings.selected_frames))
         windows = {f: settings.frame_windows[f] for f in frames if f in settings.frame_windows}
         return frames, windows, None
     if whole_strip:
         return (), {}, None
-    if capacity is None:
-        return (), {}, settings.scan_window
     return tuple(range(1, capacity + 1)), {}, None
 
 

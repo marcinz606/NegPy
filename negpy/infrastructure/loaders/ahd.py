@@ -7,7 +7,7 @@ pixel per 2x2 cell, valid only if no black pattern is larger than the cell.
 
 import struct
 from pathlib import Path
-from typing import Any, BinaryIO, NamedTuple, Optional, Sequence
+from typing import Any, BinaryIO, Callable, NamedTuple, Optional, Sequence
 
 import negpy_core
 import numpy as np
@@ -210,6 +210,33 @@ def half_postprocess(
         return None
     from_sensor = negpy_core.half_from_sensor_f32 if as_float32 else negpy_core.half_from_sensor
     return from_sensor(*sensor)
+
+
+def half_samples(
+    raw: Any,
+    path: str,
+    window: Callable[[int, int], tuple[slice, slice]],
+    *,
+    user_wb: Optional[Sequence[float]] = None,
+    user_sat: Optional[int] = None,
+) -> Optional[np.ndarray]:
+    """The `window(height, width)` of LibRaw's `half_size` decode, decoding only the 2x2 cells of those
+    pixels and leaving `raw` as it was. None where `half_postprocess` could not tell the levels, and
+    where the cells are too few, cut by the edge, all at black or hold a zero that LibRaw repairs."""
+    if not _is_bayer(raw):
+        return None
+    sensor = _sensor(raw, path, False, user_wb, user_sat)
+    if sensor is None:
+        return None
+    mosaic, (top, left), size, *rest = sensor
+    halves = [(n + 1) // 2 for n in size]
+    rows, cols = (np.arange(n)[at] for n, at in zip(halves, window(*halves)))
+    # The last cell of an odd side is not whole.
+    if 2 * min(rows.size, cols.size) < _MIN_SIDE or 2 * rows[-1] + 1 >= size[0] or 2 * cols[-1] + 1 >= size[1]:
+        return None
+    ys, xs = ((first + 2 * at[:, None] + np.arange(2)).ravel() for first, at in ((top, rows), (left, cols)))
+    cells = mosaic[np.ix_(ys, xs)]
+    return negpy_core.half_from_sensor(cells, (0, 0), cells.shape, *rest)
 
 
 def _is_bayer(raw: Any) -> bool:

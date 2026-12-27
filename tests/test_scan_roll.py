@@ -1,8 +1,11 @@
 from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from negpy.desktop.controller import AppController
-from negpy.services.assets.capture_facts import capture_facts
+from negpy.services.assets import rolls
+from negpy.services.assets.capture_facts import capture_facts, scan_film
 from negpy.desktop.session import AppState
 from negpy.services.assets.rolls import folder_roll_id_for_path, recognize_folder, roll_defaults, roll_for_id, saved_rolls
 
@@ -19,6 +22,7 @@ def _controller(as_roll=False, capture_req=None):
     c._pending_capture_imports = {}
     c._scan_as_roll = as_roll
     c._scan_roll_name = ""
+    c._scan_film = ("", None)
     c._record_scan_facts = MethodType(AppController._record_scan_facts, c)
     c._batch_frame_selected = False
     c._last_capture_req = capture_req
@@ -103,6 +107,40 @@ def test_scan_without_as_roll_creates_no_roll():
     c.request_asset_discovery.assert_called_once_with(["/out/a.tif"], restore_triplets=None)
 
 
+@pytest.mark.parametrize("kind", ["folder", "virtual"])
+def test_a_separate_scan_closes_an_open_roll_it_is_not_in(kind):
+    c = _controller(as_roll=False)
+    repo = c.session.repo
+    roll_id = recognize_folder(repo, "/film/Roll1") if kind == "folder" else rolls.create_virtual_roll(repo, "Picks", ["/out/old.tif"])
+    c.state.active_roll_id = roll_id
+    before = dict(roll_for_id(repo, roll_id))
+
+    AppController._on_scan_frame_done(c, 1, "/out/a.tif")
+    AppController._on_scan_frame_done(c, 2, "/out/b.tif")
+
+    assert c.state.active_roll_id is None
+    c._announce_roll_modes.assert_called_once_with(None)
+    first, second = c.request_asset_discovery.call_args_list
+    assert first.args == (["/out/a.tif"],)
+    assert first.kwargs["replace_existing"] is True and first.kwargs["reselect_path"] == "/out/a.tif"
+    assert second.args == (["/out/b.tif"],) and "replace_existing" not in second.kwargs
+    assert saved_rolls(repo) == {roll_id: before}
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_a_separate_scan_into_the_open_rolls_own_folder_keeps_it_open(removed):
+    c = _controller(as_roll=False)
+    roll_id = recognize_folder(c.session.repo, "/out")
+    if removed:
+        rolls.remove_members(c.session.repo, roll_id, ["/out/a.tif"], [])
+    c.state.active_roll_id = roll_id
+
+    AppController._on_scan_finished(c, "/out/a.tif")
+
+    assert c.state.active_roll_id == roll_id
+    c.request_asset_discovery.assert_called_once_with(["/out/a.tif"], restore_triplets=None)
+
+
 def test_capture_triplet_reaches_the_roll_open():
     req = SimpleNamespace(white_mode=False, rgb_mode=True, white_process_mode="auto", roll_name="R1", frame_number=1, as_roll=True)
     c = _controller(capture_req=req)
@@ -122,11 +160,68 @@ def test_capture_triplet_reaches_the_roll_open():
 def test_start_scan_remembers_as_roll():
     c = _controller()
     c._batch_frame_selected = True
-    AppController.start_batch(c, SimpleNamespace(as_roll=True, roll_name="Roll007"))
+    params = SimpleNamespace(film_format="66")
+    AppController.start_batch(c, SimpleNamespace(as_roll=True, roll_name="Roll007", film_type="positive", params=params))
     assert c._scan_as_roll is True and c._batch_frame_selected is False
-    assert c._scan_roll_name == "Roll007"
-    AppController.start_scan(c, SimpleNamespace(as_roll=False, roll_name=""))
+    assert (c._scan_roll_name, c._scan_film) == ("Roll007", ("positive", "66"))
+    AppController.start_scan(c, SimpleNamespace(as_roll=False, roll_name="", film_type="", params=SimpleNamespace(film_format=None)))
     assert c._scan_as_roll is False and c._scan_roll_name == ""
+    assert c._scan_film == ("", None)
+
+
+def test_a_scan_as_roll_gives_the_roll_its_film_mode(monkeypatch):
+    from negpy.features.process.models import ProcessMode
+
+    c = _controller(as_roll=True)
+    c._scan_film = ("positive", "66")
+    c._roll_baseline = MethodType(AppController._roll_baseline, c)
+    monkeypatch.setattr(rolls, "recognize_folder", lambda repo, folder, name="": "roll1")
+    written = {}
+    monkeypatch.setattr(rolls, "roll_defaults", lambda repo, roll_id: {})
+    monkeypatch.setattr(rolls, "set_roll_defaults", lambda repo, roll_id, **f: written.update(roll=roll_id, **f))
+
+    AppController._record_scan_facts(c, "/out/Roll007/b.tif", 3)
+
+    assert (written["roll"], written["process_mode"]) == ("roll1", ProcessMode.E6)
+    assert scan_film(c.session.repo, "/out/Roll007/b.tif") == (ProcessMode.E6, "66")
+
+
+def test_a_scan_into_an_existing_roll_keeps_its_film_card():
+    from negpy.features.process.models import ProcessMode
+
+    c = _controller(as_roll=True)
+    c._roll_baseline = MethodType(AppController._roll_baseline, c)
+    c._scan_film = ("negative", None)
+    AppController._record_scan_facts(c, "/out/Roll007/a.tif", 1)
+    roll_id = folder_roll_id_for_path(c.session.repo, "/out/Roll007")
+    assert roll_id is not None
+    assert roll_defaults(c.session.repo, roll_id)["process_mode"] == ProcessMode.C41
+
+    rolls.set_roll_defaults(c.session.repo, roll_id, process_mode=ProcessMode.BW)
+    AppController._record_scan_facts(c, "/out/Roll007/b.tif", 2)
+
+    assert roll_defaults(c.session.repo, roll_id)["process_mode"] == ProcessMode.BW
+
+
+def test_a_scan_into_an_existing_roll_without_a_film_card_adds_none():
+    from negpy.features.process.models import ProcessMode
+
+    c = _controller(as_roll=True)
+    c._roll_baseline = MethodType(AppController._roll_baseline, c)
+    c._scan_film = ("positive", None)
+    roll_id = recognize_folder(c.session.repo, "/out/Roll007")
+
+    AppController._record_scan_facts(c, "/out/Roll007/b.tif", 2)
+
+    assert roll_defaults(c.session.repo, roll_id) == {}
+    assert scan_film(c.session.repo, "/out/Roll007/b.tif") == (ProcessMode.E6, None)
+
+
+def test_a_scan_outside_a_roll_leaves_the_roll_film_alone(monkeypatch):
+    c = _controller(as_roll=False)
+    c._scan_film = ("positive", None)
+    monkeypatch.setattr(rolls, "set_roll_defaults", lambda *a, **k: pytest.fail("no roll card"))
+    AppController._record_scan_facts(c, "/out/Roll007/b.tif", None)
 
 
 def test_a_scan_outside_a_roll_records_its_roll_name():

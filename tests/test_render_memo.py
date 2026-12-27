@@ -131,6 +131,26 @@ def test_owned_textures_are_destroyed_when_the_entry_leaves() -> None:
     assert cleared.destroyed == 1
 
 
+def test_a_texture_made_for_one_frame_is_let_go_but_not_destroyed() -> None:
+    # An HQ frame can leave the memo while the canvas shows it. Its last reference frees it.
+    m = RenderMemo(_cfg(slots=2))
+    frames = [_FakeTexture() for _ in range(4)]
+    for frame, name in zip(frames, "AABC"):
+        frame.pooled = False
+        m.store(name, "k", _gpu_payload(frame))
+    m.clear()
+    assert [frame.destroyed for frame in frames] == [0, 0, 0, 0]
+
+
+def test_full_once_another_entry_would_evict() -> None:
+    m = RenderMemo(_cfg(slots=2))
+    assert not m.full()
+    m.store("A", "k", _payload())
+    assert not m.full()
+    m.store("B", "k", _payload())
+    assert m.full()
+
+
 def test_restoring_a_frame_from_the_memo_does_not_free_its_own_texture() -> None:
     # Away, back (served from the memo), away again: the same texture is re-filed.
     m = RenderMemo(_cfg())
@@ -192,3 +212,16 @@ def test_variant_rekey_only_moves_the_measured_state() -> None:
     assert off.destroyed == on.destroyed == 0
     m.clear()
     assert off.destroyed == on.destroyed == 1
+
+
+def test_hq_frames_on_the_gpu_have_a_limit_of_their_own() -> None:
+    m = RenderMemo(_cfg(slots=8))
+    m.large_entries = True
+    m.store("host", "k", _payload())
+    for name in "ABC":
+        assert m.full() is (name == "C")
+        frame = _FakeTexture()
+        frame.pooled = False
+        m.store(name, "k", _gpu_payload(frame))
+    assert m.get("A", "k") is None
+    assert all(m.get(name, "k") is not None for name in ("host", "B", "C"))

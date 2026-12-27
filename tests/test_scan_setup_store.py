@@ -134,6 +134,32 @@ class TestSession(_WithRepo):
         self.assertEqual(self.session.scan_setup_for(self.raw).light, "narrowband")
         self.assertEqual(self.repo.load_file_settings("h1"), edit)
 
+    def test_a_merge_and_a_stitch_take_the_setup_of_their_first_frame(self):
+        from unittest.mock import MagicMock
+
+        from negpy.desktop.controller import AppController
+
+        other = {**self.raw, "name": "c.nef", "path": f"{self.tmp.name}/c.nef", "hash": "h3"}
+        self._light("white")
+        linear = scan_setups.ScanSetup("camera", "white", True, PICKED)
+        controller = MagicMock(session=self.session, state=self.session.state)
+        controller._composite_process_mode.return_value = str(ProcessMode.C41)
+        identity = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+        merge = {"files": [self.raw, other], "reference": 0, "ratios": [1.0, 0.5]}
+        stitch = {"files": [other, self.raw], "transforms": (identity,) * 2, "canvas": (9, 9), "sizes": ((9, 9),) * 2}
+        for finish, payload in ((AppController._on_hdr_solved, merge), (AppController._on_stitch_registered, stitch)):
+            self.session.state.uploaded_files = [dict(self.raw), dict(other)]
+            self.session.set_scan_setup([self.raw, other], linear)
+            finish(controller, payload)
+            composite = self.session.state.uploaded_files[0]
+            self.assertEqual(len(self.session.state.uploaded_files), 1)
+            self.assertEqual(self.session.scan_setup_for(composite), linear)
+            self.assertTrue(self.session.config_for_asset(composite).process.linear_raw)
+
+            self.session.set_scan_setup([composite], scan_setups.rig("camera", "white", PICKED))
+            self.session.inherit_scan_setup(composite, self.raw)
+            self.assertFalse(self.session.scan_setup_for(composite).linear_raw)
+
     def test_a_reset_keeps_a_picked_white_balance(self):
         self.session.store_scan_setups([self.raw])
         self.session.set_scan_setup([self.raw], scan_setups.ScanSetup("camera", "white", True, PICKED))
@@ -199,7 +225,7 @@ class TestMigration(_WithRepo):
         self.assertIsNone(self.repo.get_global_setting("last_linear_raw"))
         self.assertEqual(self.repo.get_global_setting(scan_setups.ROLL_WHITE_BALANCE_KEY), {roll_id: True})
 
-    def test_an_unedited_frame_of_the_roll_keeps_its_white_balance(self):
+    def test_a_frame_that_followed_the_roll_keeps_the_white_balance_it_rendered_with(self):
         session = DesktopSessionManager(self.repo)
         raw = {"name": "a.nef", "path": f"{self.tmp.name}/a.nef", "hash": "u1", "scanner_source": False}
         edited = {"name": "b.nef", "path": f"{self.tmp.name}/b.nef", "hash": "e1", "scanner_source": False}
@@ -216,7 +242,45 @@ class TestMigration(_WithRepo):
 
         self.assertTrue(session.scan_setup_for(raw).linear_raw)
         self.assertTrue(session.config_for_asset(raw).process.linear_raw)
-        self.assertFalse(session.scan_setup_for(edited).linear_raw)
+        self.assertTrue(session.scan_setup_for(edited).linear_raw)
+        self.assertTrue(session.config_for_asset(edited).process.linear_raw)
+
+    def test_a_lock_stays_on_a_value_the_roll_has_no_default_for(self):
+        roll_id = self._roll({}, ["own_recovery", "only_wb"])
+        rolls.set_frame_override(self.repo, roll_id, "back", "demosaic", True, baseline={"demosaic_export": "AHD"})
+        process = DEFAULT_WORKSPACE_CONFIG.process
+        for file_hash, own in (("own_recovery", {"highlight_reconstruction": 2}), ("only_wb", {}), ("back", {"demosaic_export": "AHD"})):
+            self.repo.save_file_settings(file_hash, replace(DEFAULT_WORKSPACE_CONFIG, process=replace(process, linear_raw=True, **own)))
+
+        migrate_white_balance_to_setup(self.repo)
+
+        self.assertEqual(rolls.frame_override_cards(self.repo, roll_id, "own_recovery"), {"demosaic"})
+        self.assertEqual(rolls.frame_override_cards(self.repo, roll_id, "only_wb"), set())
+        self.assertEqual(rolls.frame_override_cards(self.repo, roll_id, "back"), set())
+
+    def _followers(self, **process):
+        """One saved Camera WB edit in a Linear RAW roll, with its half, its fork and a locked frame."""
+        paths = [f"{self.tmp.name}/{n}.nef" for n in ("a", "locked")]
+        roll_id = rolls.create_virtual_roll(self.repo, "R", paths)
+        config = _c41("neutral", linear_raw=False)
+        config = replace(config, process=replace(config.process, local_floors=(0.1, 0.1, 0.1), local_ceils=(1.0, 1.0, 1.0), **process))
+        fork = rolls.roll_edit_hash("a1", roll_id)
+        for file_hash, path in (("a1", paths[0]), ("a1#2", paths[0]), (fork, paths[0]), ("l1", paths[1])):
+            self.repo.save_file_settings(file_hash, config, file_path=path)
+        rolls.set_frame_override(self.repo, roll_id, "l1", "demosaic", True)
+        store = rolls._read(self.repo)
+        store[roll_id]["defaults"] = {"linear_raw": True}
+        rolls._write(self.repo, store)
+        migrate_white_balance_to_setup(self.repo)
+        return {h: self.repo.load_file_settings(h).process for h in ("a1", "a1#2", fork, "l1")}
+
+    def test_halves_and_forks_take_the_roll_value_and_a_locked_frame_keeps_its_own(self):
+        migrated = self._followers()
+        self.assertEqual([p.linear_raw for p in migrated.values()], [True, True, True, False])
+        self.assertEqual([p.local_floors[0] for p in migrated.values()], [0.0, 0.0, 0.0, 0.1])
+
+    def test_locked_bounds_stay(self):
+        self.assertEqual(self._followers(lock_bounds=True)["a1"].local_floors, (0.1, 0.1, 0.1))
 
     def test_a_run_that_stops_part_way_keeps_the_values_and_runs_again(self):
         from unittest.mock import patch

@@ -256,7 +256,7 @@ La sezione **Letture** contiene numeri sulla scansione. Un valore ambra è un av
 
 ## Scheda Base
 
-<!-- panel:basic src:997366d1 -->
+<!-- panel:basic src:5a8c1b09 -->
 ### Base: i controlli che servono alla maggior parte dei fotogrammi
 
 La prima scheda sotto **Fotogramma**. Ogni controllo qui è lo stesso del suo riquadro, quindi una modifica appare in entrambi i posti.
@@ -265,10 +265,10 @@ La prima scheda sotto **Fotogramma**. Ogni controllo qui è lo stesso del suo ri
 *   **Prelievo BB**: fai clic su qualcosa nell'immagine che dovrebbe essere grigio, e NegPy corregge il colore.
 *   **Striscia di prova**: mostra una griglia di versioni con luminosità e contrasto diversi. Fai clic su quella che preferisci.
 *   **Ritaglio automatico**: trova i bordi dell'immagine e ritaglia su di essi.
-*   **Luminosità**: quanto è chiara la stampa. Spostala a destra per una stampa più chiara. È la **Densità di stampa** del riquadro Tono, che va in senso opposto: il numero scende quando la stampa si schiarisce.
-*   **Contrasto**: spostalo a destra per più contrasto. È la **Gradazione ISO-R** del riquadro Tono, dove un numero più basso dà più contrasto.
+*   **Densità di stampa**: quanto è chiara o scura la stampa. Più basso è più chiaro.
+*   **Gradazione ISO-R**: il contrasto. Un numero più basso dà più contrasto.
 *   **Temperatura**: rende l'immagine più calda o più fredda.
-*   **Croma**: l'intensità dei colori.
+*   **Separazione dei coloranti**: intensità del colore nella stampa. 1 è invariato.
 *   **Nitidezza**: rende più nitidi i dettagli.
 *   **Supporto di stampa**: la carta su cui viene stampata l'immagine.
 
@@ -280,13 +280,13 @@ Quando questa scheda si apre, i riquadri Filtratura, Tono e Risposta della carta
 
 Due riquadri: **Ritaglio** stabilisce la parte dell'immagine che conservi, e **Raddrizza** la ruota e la livella. Entrambi contengono i valori propri di questo fotogramma. Il loro pulsante **Applica ai fotogrammi** li copia sulla selezione o sull'intero rullino ([§1](#fotogramma-o-rullino)).
 
-<!-- panel:autocrop src:3047f00d -->
+<!-- panel:autocrop src:33ceed8a -->
 ### 4.1 Ritaglio
 
 Scegli la parte dell'immagine da conservare, a mano o con il Ritaglio automatico.
 
-*   **Disegna**: trascina un ritaglio sull'immagine. Trascina un angolo per ridimensionarlo, l'interno per spostarlo o fuori dal riquadro per ruotarlo. `Invio` o **Fatto** conserva il ritaglio, e `Esc` ripristina il ritaglio precedente. La **×** rimuove un ritaglio che hai disegnato. Disegnare disattiva il Ritaglio automatico.
-*   **Ritaglio automatico** (anche sulla barra della scheda Geometria): trova i bordi dell'immagine e ritaglia su di essi.
+*   **Disegna**: trascina un ritaglio sull'immagine. Trascina un angolo per ridimensionarlo, l'interno per spostarlo o fuori dal riquadro per ruotarlo. `Invio` o **Fatto** conserva il ritaglio, e `Esc` ripristina il ritaglio precedente. Su un'immagine ruotata o inclinata, il ritaglio si ferma al bordo della scansione. La **×** rimuove un ritaglio che hai disegnato. Disegnare disattiva il Ritaglio automatico.
+*   **Ritaglio automatico** (anche sulla barra della scheda Geometria): trova i bordi dell'immagine e ritaglia su di essi. Cerca una sola volta: quando ruoti o inclini l'immagine, il ritaglio si muove con essa. Per cercare di nuovo, disattiva e riattiva Ritaglio automatico.
 *   **Proporzioni**: la forma del ritaglio, come `3:2` o `1:1`, ruotata per adattarsi al fotogramma. **Libero** usa la forma che trova NegPy, e puoi trascinare un lato alla volta. **Rileva** sceglie la forma standard più vicina.
 *   **Guida**: linee di composizione, come i terzi, mentre disegni. Il pulsante di rotazione le ruota.
 *   **Modalità** (sezione Impostazioni del ritaglio automatico): **Solo immagine** ritaglia sull'immagine. **Bordo della pellicola** conserva l'intera pellicola con il suo bordo e le perforazioni.
@@ -296,7 +296,7 @@ Scegli la parte dell'immagine da conservare, a mano o con il Ritaglio automatico
 
 Il Ritaglio automatico richiede che la luce dello scanner o il supporto sia la parte più luminosa della scansione. Lascia stare un fotogramma quando l'immagine è luminosa quanto la luce, o quando il fotogramma successivo occupa gran parte di un lato. Ritaglia a mano un fotogramma del genere, oppure usa **Bordo della pellicola** e rifila verso l'interno.
 
-<!-- panel:geometry src:ad12a4c6 -->
+<!-- panel:geometry src:d2d44e95 -->
 ### 4.2 Raddrizza
 
 Ruota l'immagine e mettila in bolla.
@@ -304,7 +304,7 @@ Ruota l'immagine e mettila in bolla.
 *   **Ruota** e **Rifletti**: ruotano l'immagine di un quarto di giro o la specchiano. La barra degli strumenti ha gli stessi pulsanti.
 *   **Livella**: traccia una linea lungo l'orizzonte o un bordo verticale, e l'immagine ruota per metterla in bolla.
 *   **Allinea alla pellicola** (anche sulla barra della scheda Geometria): allinea l'immagine ai bordi della pellicola. Ignora il contenuto dell'immagine, quindi una foto scattata inclinata resta inclinata.
-*   **Rotazione fine**: ruota l'immagine di piccole quantità. Positivo è in senso orario.
+*   **Rotazione fine**: ruota l'immagine di piccole quantità. Positivo è in senso orario. Un ritaglio che hai disegnato si riduce per restare dentro la scansione, anche con Basculaggio e Brandeggio. Si allarga di nuovo quando ruoti indietro, finché non chiudi NegPy.
 *   **Basculaggio** e **Brandeggio** (sezione ripiegabile): raddrizzano un edificio ripreso dal basso (Basculaggio) o un muro ripreso di lato (Brandeggio). **Traccia linee** imposta entrambi da linee lungo i quattro bordi della pellicola.
 *   **Ritaglia gli angoli vuoti**: elimina gli angoli vuoti lasciati da rotazione, Basculaggio e Brandeggio.
 
@@ -841,11 +841,12 @@ Esegui la scansione della pellicola direttamente in NegPy. Il riquadro **Scanner
 
 *   **Scanner**: **Scanner per pellicola** per uno scanner dedicato alle pellicole (i riquadri Dispositivo, Pellicola e qualità e Inquadratura), oppure **Fotocamera** per una fotocamera su uno stativo di riproduzione (i riquadri Fotocamera e Preimpostazione).
 
-<!-- panel:scan_device src:2f27ee47 -->
+<!-- panel:scan_device src:f3e6524c -->
 ### Dispositivo
 
 *   **Backend**: **SANE** (Linux e macOS), **Nikon Coolscan (nkscan)** o **pyOpticfilm (Plustek)**. I controlli seguono ciò che lo scanner riporta.
-*   **Dispositivo**: lo scanner; le frecce aggiornano l'elenco. Il menu di espulsione ha **Espelli ora** e, su un alimentatore di strisce, **Espelli al termine**, che restituisce la striscia dopo un lotto.
+*   **Dispositivo**: lo scanner; le frecce aggiornano l'elenco. Il menu di espulsione ha **Espelli ora** e, su un alimentatore di strisce o di diapositive, **Espelli al termine**, che restituisce la striscia dopo un lotto, o ogni diapositiva dopo la sua scansione.
+*   **Calibra** (Coolscan): misura di nuovo la luce dello scanner, come Nikon Scan. Usalo quando le scansioni mostrano bande dopo molto tempo acceso. Togli prima la pellicola. Richiede circa due minuti.
 *   **Registro di debug** (Coolscan): scrive `nkscan.log` nella cartella di NegPy. Per una segnalazione di bug, imposta **Trace**, ripeti il problema e allega il file.
 *   **Pulsante di scansione** (Plustek 8100 V2): avvia una scansione con il pulsante dello scanner. Tenendo premuto il pulsante la scansione non si ripete.
 
@@ -853,20 +854,23 @@ NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la 
 
 **Plustek**: funzionano OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 e 7600i v2; per altri modelli, prova SANE. Su Windows, installa prima il driver USB ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: non richiede SANE. Su Linux, l'USB richiede una regola udev per il produttore `04b0`.
 
-<!-- panel:scan_quality src:97c47475 -->
+<!-- panel:scan_quality src:19166f73 -->
 ### Pellicola e qualità
 
-*   **Pellicola**: Negativo a colori, Negativo B/N, Diapositiva o Kodachrome. Stabilisce il rilevamento dei fotogrammi, la misurazione e se viene offerto l'infrarosso.
-*   **Formato della pellicola**: la lunghezza del fotogramma (135, 66, 645 e altri). **Auto** funziona dove la imposta il supporto.
+*   **Pellicola**: Negativo a colori, Negativo B/N, Diapositiva o Kodachrome. Stabilisce il rilevamento dei fotogrammi, la misurazione, la disponibilità dell'infrarosso e la Modalità pellicola di ogni nuovo fotogramma.
+*   **Formato della pellicola**: la lunghezza del fotogramma (35mm, 6×6, 6×4.5 e altri). Imposta anche le proporzioni del ritaglio di ogni nuovo fotogramma. Nascosto dove la fissa il supporto.
 *   **Risoluzione** e **Profondità di bit**: i dpi della scansione e i bit per canale.
 *   **Modalità di scansione** (Plustek): **Multipassata** fa la media di più scansioni per meno rumore; **Multiesposizione adattiva** combina un'esposizione breve e una lunga per una gamma maggiore, con l'esposizione lunga impostata in base a ogni fotogramma; **Multiesposizione fissa** usa l'unica esposizione lunga dello scanner su ogni fotogramma, come fa SilverFast (8200i SE, 8100 V2 e 8300i SE). Il 7600i v2 e l'8200i offrono la Multiesposizione adattiva ma non la Multipassata.
 *   **Campioni** (Coolscan, Dimage Scan Dual IV): legge ogni riga più volte, per meno rumore nelle ombre. Più lento.
 *   **Profilo di qualità** (Plustek 8100 V2): scegli un profilo per velocità, meno rumore o più dettagli nelle pellicole dense. Ogni profilo imposta modalità di scansione, passate, campioni ed esposizione automatica. Cambia un comando per ottenere un profilo personalizzato.
-*   **Infrarosso**: **IR** scansiona un canale infrarosso, per la rimozione della polvere nel riquadro Ritocco. **ICE** (Coolscan) rimuove invece la polvere nello scanner. Uno scanner senza ICE mostra un unico interruttore **IR**. Non per B/N o Kodachrome.
+*   **Infrarosso**: **IR** scansiona un canale infrarosso, per la rimozione della polvere nel riquadro Ritocco. **ICE** (Coolscan) rimuove invece la polvere nello scanner. Uno scanner senza ICE mostra un unico interruttore **IR**. Non per B/N. Con Kodachrome entrambi partono disattivati, perché ICE può cancellare i dettagli fini.
 *   **Superfine** (Coolscan): scansiona una riga per passata. Più lento.
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): porta il diffusore dello scanner nel percorso della luce, per una grana più morbida e una luce più uniforme. Più lento. Le anteprime vengono acquisite senza.
 *   **Autofocus**, **Esposizione automatica** ed **Esposizione**: messa a fuoco ed esposizione sullo scanner, prima della scansione.
+*   **Avanzate** (Coolscan): apre le impostazioni seguenti.
 *   **Guadagno analogico** (Coolscan): più o meno esposizione dello scanner rispetto a quella misurata, in stop. La freccia apre **Rosso**, **Verde** e **Blu**, uno per canale.
+*   **Blocca bilanciamento del bianco** (Coolscan): mantiene il bilanciamento del colore dello scanner durante la misurazione. Se disattivato, misura ogni canale separatamente, per la massima gamma. È attivo per le diapositive e disattivato per i negativi.
+*   **Rimuovi bande** (Coolscan): rimuove le strisce sottili che le righe del sensore possono lasciare quando scansionano insieme. Compare solo dove la scansione può averne, quindi non con **Superfine**.
 
 <!-- panel:scan_framing src:945dad86 -->
 ### Inquadratura
@@ -891,7 +895,7 @@ Esegue la scansione con una fotocamera su uno stativo di riproduzione, collegata
 *   **Pellicola** (con un Lento Dock): cosa fa il caricatore quando fai clic su Scansiona. **Fotogramma successivo** fa avanzare la pellicola di un fotogramma dopo ogni scansione. **Intera striscia** scansiona ogni fotogramma, poi espelle la striscia; Ferma la termina. Riprendi non sposta mai la pellicola. **Espelli** fa uscire la striscia. Il pulsante S del caricatore funziona come Scansiona.
 *   **Scatta Campo piatto**: dopo l'espulsione di un'intera striscia, fotografa il caricatore vuoto e lo salva come profilo di Campo piatto del rullino.
 
-<!-- panel:scan_light src:6e486298 -->
+<!-- panel:scan_light src:9970a886 -->
 ### Preimpostazione
 
 Compare mentre è collegato uno Scanlight. Una preimpostazione contiene i livelli della luce e l'esposizione della fotocamera per un tipo di pellicola.
@@ -907,16 +911,17 @@ Compare mentre è collegato uno Scanlight. Una preimpostazione contiene i livell
 *   **Crea profilo di diafonia del sensore** (Esposizione singola o Miscela): salva anche un profilo di diafonia del sensore usato dalle scansioni di questa preimpostazione (vedi Calibrazione, §10.7).
 *   **ISO**, **Otturatore**, **Diaframma**: l'esposizione della preimpostazione. Una modifica vale finché non scegli di nuovo la preimpostazione. Il pulsante con l'indicatore misura.
 *   **Otturatore IR** e **Infrarosso** (luci con LED a infrarossi): aggiunge a ogni scansione un'esposizione a infrarossi per la rimozione della polvere, salvata come file `_IR`. Richiede una fotocamera che veda l'infrarosso (a spettro completo o convertita) e la messa a fuoco manuale. Solo pellicola a colori.
-*   **Ritardo tra i canali**: una pausa tra le esposizioni rossa, verde e blu, per le fotocamere che ne hanno bisogno.
+*   **Ritardo tra i canali**: una pausa tra le esposizioni di una scansione o di una calibrazione, infrarosso incluso, per le fotocamere che ne hanno bisogno.
 
-<!-- panel:scan_output src:3015443a -->
+<!-- panel:scan_output src:f8215929 -->
 ### Uscita
 
 Condiviso da entrambi gli scanner.
 
 *   **Cartella**: dove vengono salvate le scansioni.
-*   **Scansiona come rullino**: la cartella si apre come rullino, e i fotogrammi si caricano man mano che vengono salvati.
-*   **Cartella come rullino**: le scansioni vanno nella cartella stessa. Se disattivato, scrive in una sottocartella **Rullino**, e un nuovo nome di Rullino avvia un nuovo rullino. **+** accanto a Rullino passa al nome successivo (da `Roll001` a `Roll002`).
+*   **Scansioni**: **Foto separate** vanno nella cartella e non ereditano impostazioni di rullino, come per una scatola di diapositive miste. **Un rullino** apre le scansioni come rullino, e i suoi fotogrammi possono condividere le impostazioni.
+*   **Rullino** (Un rullino): il nome del rullino e la sua sottocartella. Lascialo vuoto perché la cartella stessa sia il rullino. **+** passa al prossimo nome non usato (da `Roll001` a `Roll002`).
+*   La riga sotto mostra dove va la prossima scansione. Avvisa quando le foto separate finirebbero in una cartella che è già un rullino.
 *   **Formato** e **Nome file** (scanner per pellicola): TIFF, oppure TIFF (mono) per il B/N, e il modello del nome file (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:135ca0e1 -->

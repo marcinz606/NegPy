@@ -11,13 +11,13 @@ from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
 from negpy.desktop.view.canvas.widget import ImageCanvas
 from negpy.domain.models import WorkspaceConfig
 from negpy.infrastructure.gpu.device import GPUDevice
-from negpy.infrastructure.gpu.resources import GPUTexture
+from negpy.infrastructure.gpu.resources import GPUTexture, RgbFrame
 
 
-def _texture() -> GPUTexture:
+def _texture(kind: type[GPUTexture] = GPUTexture) -> GPUTexture:
     device = MagicMock()
     with patch("negpy.infrastructure.gpu.resources.GPUDevice.get", return_value=MagicMock(device=device)):
-        return GPUTexture(4, 3)
+        return kind(4, 3)
 
 
 def _drawable_widget() -> GPUCanvasWidget:
@@ -31,10 +31,11 @@ def _drawable_widget() -> GPUCanvasWidget:
     return widget
 
 
-def test_a_destroy_during_a_draw_waits_for_the_submit(qapp):
+@pytest.mark.parametrize("kind", [GPUTexture, RgbFrame])
+def test_a_destroy_during_a_draw_waits_for_the_submit(qapp, kind):
     widget = _drawable_widget()
-    texture = _texture()
-    hardware = texture.texture
+    texture = _texture(kind)
+    hardware = texture.texture or texture.view
     widget.update_texture(texture)
     worker = threading.Thread(target=texture.destroy)
     freed_at_submit = []
@@ -205,3 +206,25 @@ def test_a_clone_keeps_the_picture_when_its_source_goes_at_once(after):
     finally:
         clone.destroy()
         source.destroy()
+
+
+def test_a_packed_frame_is_not_destroyed_during_a_readback():
+    frame = _texture(RgbFrame)
+    buffer, device = frame.view, MagicMock()
+    destroyed_while_mapped = []
+    worker = threading.Thread(target=frame.destroy)
+
+    def map_sync(**_):
+        worker.start()
+        worker.join(timeout=0.2)
+        destroyed_while_mapped.append(buffer.destroy.called)
+
+    staging = device.create_buffer.return_value
+    staging.map_sync.side_effect = map_sync
+    staging.read_mapped.return_value = np.ones((3, 4, 3), np.float32).tobytes()
+    with patch("negpy.infrastructure.gpu.resources.GPUDevice.get", return_value=MagicMock(device=device)):
+        assert frame.read_rgb().all()
+    worker.join(timeout=30)
+
+    assert destroyed_while_mapped == [False]
+    buffer.destroy.assert_called_once()

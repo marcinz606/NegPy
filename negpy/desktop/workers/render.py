@@ -32,11 +32,12 @@ from negpy.features.lens.models import LensCorrections
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections
 from negpy.features.hdr.models import HdrConfig, hdr_active
 from negpy.features.geometry.batch_autocrop import CropEvidence, detect_crop_candidate, resolve_roll_crops
+from negpy.features.geometry.logic import fit_crop_to_photo
 from negpy.features.process.capture_color import wb_only_cam_xyz
 from negpy.features.process.sensor import apply_sensor_correction, effective_sensor_matrix
 from negpy.features.process.logic import effective_highlight_reconstruction, effective_linear_raw, highlight_reconstruction_bakes_wb
 from negpy.features.process.path import positive_decode
-from negpy.features.process.models import DemosaicMode
+from negpy.features.process.models import DemosaicMode, ProcessMode
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import unsupported_raw_reason
 from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source
@@ -113,6 +114,21 @@ class _DecodeGate:
 _DECODE_MEMORY_GATE = _DecodeGate()
 
 
+_SCOPE_METRICS = (
+    "histogram_raw",
+    "histogram_density",
+    "density_parade",
+    "scan_full_scale",
+    "histogram_color",
+    "waveform",
+    "waveform_color",
+    "waveform_parade",
+    "vectorscope",
+    "scope_subset",
+    "scope_lut",
+)
+
+
 @dataclass(frozen=True)
 class RenderTask:
     """Immutable rendering request payload."""
@@ -128,6 +144,12 @@ class RenderTask:
     # True while the crop tool is active: show the full uncropped frame instead of
     # the final crop.
     crop_preview_full: bool = False
+    # With crop_preview_full: the whole film before Fine Rotation, Tilt and Swing, which the canvas applies.
+    rotation_view: bool = False
+    # A Fine Rotation drag: the scopes keep the print's last reading.
+    hold_scopes: bool = False
+    # A drag that warps the frame keeps the meter and the auto crop of the frame before it. A settled render follows.
+    hold_meter: bool = False
     # Display-only first paint (embedded-JPEG splash): its analysis must not persist.
     ephemeral: bool = False
     # Identity of everything that shaped these pixels; non-empty makes the result
@@ -175,6 +197,8 @@ class RenderTask:
     # Monotonic quarter-turn epoch on the controller, echoed in metrics so an in-flight
     # pre-rotation render with an empty memo_key cannot paint over a rotated viewport.
     turn_gen: int = 0
+    # The canvas draws from the GPU, so an HQ frame need not come back to host memory.
+    canvas_on_gpu: bool = False
 
 
 @dataclass(frozen=True)
@@ -491,14 +515,17 @@ class RenderWorker(QObject):
                         ir_buffer=task.ir_buffer,
                         detect_buffer=task.detect_buffer,
                         crop_preview_full=task.crop_preview_full,
+                        rotation_view=task.rotation_view,
                         cam_xyz=task.cam_xyz,
                         camera_wb=task.camera_wb,
+                        hold_meter=task.hold_meter,
                         gain_slices=task.gain_slices,
                         source_orientation=task.source_orientation,
                         film_base=task.film_base,
                         interactive_scopes=task.interactive_scopes,
                         displayed_output=task.displayed_output,
                         scope_lut=task.scope_lut,
+                        tiled_to_texture=task.canvas_on_gpu,
                     )
 
                 # CPU renders have no in-shader histogram; bin the float output here.
@@ -528,8 +555,13 @@ class RenderWorker(QObject):
                 # Taken here because the engine recycles its stage textures next frame. Always
                 # assigned: the controller merges metrics into a running dict, so a stale entry
                 # would be filed under this asset's key.
+                wants_thumbnail = task.wants_thumbnail
+                if isinstance(result, GPUTexture) and not result.pooled and not task.interactive and not task.compare:
+                    # A settled HQ frame brings one whatever it was rendered for: leaving the photo
+                    # files the thumbnail of its last render.
+                    wants_thumbnail = True
                 metrics["thumbnail_source"] = (
-                    np.ascontiguousarray(result.readback()[:, :, :3]) if task.wants_thumbnail and isinstance(result, GPUTexture) else None
+                    self._processor.shrunk_frame(result) if wants_thumbnail and isinstance(result, GPUTexture) else None
                 )
                 timing.lap("thumbnail readback")
             h, w = task.buffer.shape[:2] if isinstance(task.buffer, np.ndarray) else (0, 0)
@@ -553,6 +585,11 @@ class RenderWorker(QObject):
             metrics["compare_key"] = task.compare_key
             metrics["interactive"] = task.interactive
             metrics["crop_preview_full"] = task.crop_preview_full
+            # The geometry this film was rendered under, so the canvas can place it ahead of the next render.
+            metrics["rotation_view"] = task.config.geometry if task.rotation_view else None
+            if task.hold_scopes:
+                for key in _SCOPE_METRICS:
+                    metrics.pop(key, None)
             metrics["config_override"] = task.config_override
             metrics["pool_stamp"] = task.pool_stamp
             metrics["flat_intent"] = task.config.exposure.render_intent == RenderIntent.FLAT
@@ -1783,7 +1820,7 @@ class PreviewLoadWorker(QObject):
                     return
             source_cs = metadata.get("color_space") or WORKING_COLOR_SPACE
             ir_preview = metadata.get("ir_preview")
-            detected_mode, source_color = self._detect(task, raw)
+            detected_mode, source_color = self._detect(task, raw, metadata.get("film"))
             logger.info(
                 "load-timing preview_worker_total %.0fms (load->buffer) %s",
                 (time.perf_counter() - t0) * 1000,
@@ -1824,26 +1861,26 @@ class PreviewLoadWorker(QObject):
             self.error.emit(message)
             self.load_failed.emit(task.file_path, message)
 
-    def _detect(self, task: PreviewLoadTask, raw) -> tuple[str, Optional[bool]]:
-        """(detected mode or "", source is color film or None), each only when the task asks for it."""
+    def _detect(self, task: PreviewLoadTask, raw, film: Optional[tuple[ProcessMode, bool]] = None) -> tuple[str, Optional[bool]]:
+        """(detected mode or "", source is color film or None), each only when the task asks for it. `film` is both, as
+        the load measured them before its white balance."""
         if not (task.detect_mode or task.detect_source):
             return "", None
         from negpy.features.process.logic import detect_process_and_source
 
         t0 = time.perf_counter()
         try:
-            if not task.use_camera_wb:
-                scan = raw
-            else:
+            re_decode = task.use_camera_wb and film is None
+            if film is None:
                 # Camera WB hides the C41 mask, so re-decode without WB. Lean: detect downsamples.
-                scan = self._preview_service.decode_for_detection(task.file_path)
-            mode, source_color = detect_process_and_source(scan)
+                film = detect_process_and_source(self._preview_service.decode_for_detection(task.file_path) if re_decode else raw)
+            mode, source_color = film
             logger.info(
                 "load-timing detect %.0fms mode=%s source_color=%s (re_decode=%s) %s",
                 (time.perf_counter() - t0) * 1000,
                 mode,
                 source_color,
-                task.use_camera_wb,
+                re_decode,
                 task.file_path,
             )
             return (str(mode) if task.detect_mode else ""), (source_color if task.detect_source else None)
@@ -2125,6 +2162,7 @@ class BatchAutoCropWorker(QObject):
                 return
             evidence = [item for item in candidates if item is not None]
             source_by_key = {item.key: task.frames[i] for i, item in enumerate(candidates) if item is not None}
+            evidence_by_key = {item.key: item for item in evidence}
             resolved = resolve_roll_crops(evidence)
             if self._emit_cancelled_if_requested(generation):
                 return
@@ -2135,11 +2173,20 @@ class BatchAutoCropWorker(QObject):
                 if source is None:
                     logger.warning("Auto-crop all frames ignored result with unknown key %s", crop.key)
                     continue
+                geometry = source.config.geometry
+                keystone = keystone_by_key.get(crop.key, (geometry.converge_v, geometry.converge_h))
+                turned = replace(
+                    geometry,
+                    rotation=0,  # the evidence's canvas is already upright
+                    fine_rotation=geometry.fine_rotation + crop.correction_angle,
+                    converge_v=keystone[0],
+                    converge_h=keystone[1],
+                )
                 results.append(
                     BatchAutoCropResult(
                         file_info=source.file_info,
                         fingerprint=source.fingerprint,
-                        crop_rect=crop.crop_rect,
+                        crop_rect=fit_crop_to_photo(crop.crop_rect, evidence_by_key[crop.key].canvas_shape, turned),
                         correction_angle=crop.correction_angle,
                         confidence=crop.confidence,
                         calibrated=crop.calibrated,

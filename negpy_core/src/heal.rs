@@ -2,6 +2,8 @@
 //!
 //! Deterministic across platforms and core counts via SplitMix64 and fixed-order relaxation.
 
+use std::ops::Range;
+
 use multiversion::multiversion;
 use rayon::prelude::*;
 
@@ -35,6 +37,10 @@ const LUMA_G: f32 = 0.6273;
 const LUMA_B: f32 = 0.0753;
 
 const R_PATCH: isize = 2; // 5x5 patches
+/// Fewest pixels that repay a rayon job of their own.
+const MIN_JOB_PX: usize = 32_768;
+/// The same for patches and solver cells, which cost far more each.
+const MIN_JOB_CELLS: usize = 512;
 const SCREEN_LAMBDA: f32 = 0.08;
 const CELL_NEUMANN: u8 = 0;
 const CELL_INTERIOR: u8 = 1;
@@ -74,7 +80,6 @@ pub struct HealStroke<'a> {
 type HealWrites = Vec<(usize, [f32; 3])>;
 type CropLog = (Vec<[f32; 3]>, Vec<f32>, Vec<f32>, Vec<bool>);
 
-#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 fn load_crop_log(
     img: &[f32],
     w: usize,
@@ -86,23 +91,37 @@ fn load_crop_log(
     let mut log_y = vec![0.0f32; n];
     let mut lin_y = vec![0.0f32; n];
     let mut non_finite = vec![false; n];
-    for y in 0..ch {
-        let row_src = (y0 + y) * w + x0;
-        for x in 0..cw {
-            let p = y * cw + x;
-            let idx = 3 * (row_src + x);
-            let px = &img[idx..idx + 3];
-            non_finite[p] = !px[0].is_finite() || !px[1].is_finite() || !px[2].is_finite();
-            let c0 = sanitize_trans(px[0]);
-            let c1 = sanitize_trans(px[1]);
-            let c2 = sanitize_trans(px[2]);
-            lin_y[p] = (c0 * LUMA_R + c1 * LUMA_G) + c2 * LUMA_B;
-            let lr = [np_logf(c0), np_logf(c1), np_logf(c2)];
-            l0[p] = lr;
-            log_y[p] = luma_log(lr);
-        }
-    }
+    l0.par_chunks_mut(cw)
+        .zip(log_y.par_chunks_mut(cw))
+        .zip(lin_y.par_chunks_mut(cw))
+        .zip(non_finite.par_chunks_mut(cw))
+        .with_min_len(MIN_JOB_PX.div_ceil(cw))
+        .enumerate()
+        .for_each(|(y, (((l0, log_y), lin_y), nf))| {
+            let src = &img[3 * ((y0 + y) * w + x0)..][..3 * cw];
+            load_row_log(src.as_chunks().0, l0, log_y, lin_y, nf);
+        });
     (l0, log_y, lin_y, non_finite)
+}
+
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn load_row_log(
+    src: &[[f32; 3]],
+    l0: &mut [[f32; 3]],
+    log_y: &mut [f32],
+    lin_y: &mut [f32],
+    non_finite: &mut [bool],
+) {
+    for (x, px) in src.iter().enumerate() {
+        non_finite[x] = !px[0].is_finite() || !px[1].is_finite() || !px[2].is_finite();
+        let c0 = sanitize_trans(px[0]);
+        let c1 = sanitize_trans(px[1]);
+        let c2 = sanitize_trans(px[2]);
+        lin_y[x] = (c0 * LUMA_R + c1 * LUMA_G) + c2 * LUMA_B;
+        let lr = [np_logf(c0), np_logf(c1), np_logf(c2)];
+        l0[x] = lr;
+        log_y[x] = luma_log(lr);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -658,10 +677,13 @@ fn compute_heal_patch(img: &[f32], (h, w): (usize, usize), s: &HealStroke) -> Op
     ))
 }
 
+/// `batches` splits `strokes` in order. The strokes of one batch all read the image as the batch
+/// finds it, so they share a wave.
 fn heal_strokes_flat(
     out: &mut [f32],
     (h, w): (usize, usize),
     strokes: &[HealStroke],
+    batches: &[Range<usize>],
 ) -> Option<()> {
     const WAVE_AREA_BUDGET: usize = 16_777_216;
     if strokes.is_empty() {
@@ -679,20 +701,22 @@ fn heal_strokes_flat(
         strokes.iter().map(stroke_write_rect).collect();
     let mut wave_of = vec![0usize; m];
     let mut max_wave = 0usize;
-    for k in 0..m {
-        let rk = strokes[k].rect;
-        let wk = write_rects[k];
+    for batch in batches {
         let mut w_idx = 0usize;
-        for j in 0..k {
-            // RAW / WAW (`write[j]` touches `read[k]`): `k` runs in a strictly later wave.
-            if rects_overlap(write_rects[j], rk) {
-                w_idx = w_idx.max(wave_of[j] + 1);
-            } else if rects_overlap(strokes[j].rect, wk) {
-                // WAR (`write[k]` touches `read[j]`): `k` runs in the same or later wave.
-                w_idx = w_idx.max(wave_of[j]);
+        for k in batch.clone() {
+            let rk = strokes[k].rect;
+            let wk = write_rects[k];
+            for j in 0..batch.start {
+                // RAW / WAW (`write[j]` touches `read[k]`): `k` runs in a strictly later wave.
+                if rects_overlap(write_rects[j], rk) {
+                    w_idx = w_idx.max(wave_of[j] + 1);
+                } else if rects_overlap(strokes[j].rect, wk) {
+                    // WAR (`write[k]` touches `read[j]`): `k` runs in the same or later wave.
+                    w_idx = w_idx.max(wave_of[j]);
+                }
             }
         }
-        wave_of[k] = w_idx;
+        wave_of[batch.clone()].fill(w_idx);
         max_wave = max_wave.max(w_idx);
     }
     let mut waves: Vec<Vec<usize>> = vec![Vec::new(); max_wave + 1];
@@ -745,6 +769,7 @@ fn heal_strokes_flat(
 
 /// Apply an ordered slice of manual heal strokes in place, parallelizing non-overlapping crops
 /// across rayon waves so the output is bit-for-bit identical to sequential stroke application.
+/// A long stroke heals as phases of sub-strokes.
 pub fn heal_strokes(out: &mut [f32], (h, w): (usize, usize), strokes: &[HealStroke]) -> Option<()> {
     if !valid_rgb_buf(out, (h, w)) {
         return None;
@@ -762,38 +787,32 @@ pub fn heal_strokes(out: &mut [f32], (h, w): (usize, usize), strokes: &[HealStro
         }
     }
 
-    let mut sub_storage: Vec<Option<Vec<SubStroke>>> = Vec::with_capacity(strokes.len());
-    let mut any_sub = false;
-    for s in strokes {
-        let sub = subdivide_long_stroke(s, (h, w));
-        if sub.is_some() {
-            any_sub = true;
-        }
-        sub_storage.push(sub);
-    }
-    if !any_sub {
-        return heal_strokes_flat(out, (h, w), strokes);
-    }
-
+    let sub_storage: Vec<Option<Vec<SubStroke>>> = strokes
+        .iter()
+        .map(|s| subdivide_long_stroke(s, (h, w)))
+        .collect();
     let mut expanded: Vec<HealStroke<'_>> = Vec::new();
+    let mut batches: Vec<Range<usize>> = Vec::new();
     for (s, maybe_subs) in strokes.iter().zip(&sub_storage) {
-        if let Some(subs) = maybe_subs {
-            for sub in subs {
-                expanded.push(HealStroke {
-                    rect: sub.rect,
-                    path: &sub.path,
-                    brush: sub.brush,
-                    avoid: sub.avoid.as_deref(),
-                });
-            }
-        } else {
+        let Some(subs) = maybe_subs else {
+            batches.push(expanded.len()..expanded.len() + 1);
             expanded.push(HealStroke {
                 rect: s.rect,
                 path: s.path,
                 brush: s.brush,
                 avoid: s.avoid,
             });
+            continue;
+        };
+        for phase in subs.chunk_by(|a, b| a.phase == b.phase) {
+            batches.push(expanded.len()..expanded.len() + phase.len());
+            expanded.extend(phase.iter().map(|sub| HealStroke {
+                rect: sub.rect,
+                path: &sub.path,
+                brush: sub.brush,
+                avoid: sub.avoid.as_deref(),
+            }));
         }
     }
-    heal_strokes_flat(out, (h, w), &expanded)
+    heal_strokes_flat(out, (h, w), &expanded, &batches)
 }

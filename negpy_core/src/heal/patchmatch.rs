@@ -15,7 +15,6 @@ pub(super) struct TargetPatch {
     pub(super) has_edge: bool,
 }
 
-#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 pub(super) fn build_target_patches(
     lvl: &Level,
     s5_img: &[[f32; 3]],
@@ -25,98 +24,117 @@ pub(super) fn build_target_patches(
     gy_s5: &[f32],
     active_list: &[(i32, i32)],
 ) -> Vec<TargetPatch> {
-    let (h, w) = (lvl.h, lvl.w);
-    let edge_span_bar = 3.5 * lvl.grain_floor.0.max(lvl.grain_floor.3) + 0.06;
-    let mut out = Vec::with_capacity(active_list.len());
-
-    for &(px, py) in active_list {
-        let mut vp_raw = [[0.0f32; 3]; 25];
-        let mut tgx = [0.0f32; 25];
-        let mut tgy = [0.0f32; 25];
-        let mut mu_p = [0.0f32; 3];
-        let mut w_sum = 0.0f32;
-        let mut collar_mask = 0u32;
-        let mut skip_mask = 0u32;
-        let mut s5_lo = [f32::INFINITY; 3];
-        let mut s5_hi = [f32::NEG_INFINITY; 3];
-        let mut k = 0usize;
-
-        for dy in -R_PATCH..=R_PATCH {
-            let ty = reflect101(py as isize + dy, h);
-            let trow = ty * w;
-            for dx in -R_PATCH..=R_PATCH {
-                let tx = reflect101(px as isize + dx, w);
-                let tp = trow + tx;
-                let excl = lvl.hole[tp] == 0 && (lvl.hard_bad[tp] & HARD_EXCL) != 0;
-                if excl {
-                    skip_mask |= 1u32 << k;
-                    k += 1;
-                    continue;
-                }
-                let sv = s5_img[tp];
-                for c in 0..3 {
-                    s5_lo[c] = s5_lo[c].min(sv[c]);
-                    s5_hi[c] = s5_hi[c].max(sv[c]);
-                }
-                let wt = if lvl.hole[tp] == 0 {
-                    collar_mask |= 1u32 << k;
-                    vp_raw[k] = lvl.img[tp];
-                    tgx[k] = gx[tp];
-                    tgy[k] = gy[tp];
-                    4.0
-                } else {
-                    vp_raw[k] = sv;
-                    tgx[k] = gx_s5[tp];
-                    tgy[k] = gy_s5[tp];
-                    1.0
-                };
-                mu_p[0] += wt * vp_raw[k][0];
-                mu_p[1] += wt * vp_raw[k][1];
-                mu_p[2] += wt * vp_raw[k][2];
-                w_sum += wt;
-                k += 1;
-            }
-        }
-        let inv_w = 1.0 / w_sum.max(1.0e-6);
-        mu_p[0] *= inv_w;
-        mu_p[1] *= inv_w;
-        mu_p[2] *= inv_w;
-        let mut vp_c = [[0.0f32; 3]; 25];
-        for i in 0..25 {
-            if ((skip_mask >> i) & 1) == 0 {
-                vp_c[i] = [
-                    vp_raw[i][0] - mu_p[0],
-                    vp_raw[i][1] - mu_p[1],
-                    vp_raw[i][2] - mu_p[2],
-                ];
-            }
-        }
-        let d0 = (s5_hi[0] - s5_lo[0]).max(0.0);
-        let d1 = (s5_hi[1] - s5_lo[1]).max(0.0);
-        let d2 = (s5_hi[2] - s5_lo[2]).max(0.0);
-        let has_edge = w_sum > 0.0 && (d0 * d0 + d1 * d1 + d2 * d2) > edge_span_bar;
-        let valid_n = (25 - skip_mask.count_ones()).max(1);
-        let int_n = valid_n.saturating_sub(collar_mask.count_ones());
-        let int_frac = int_n as f32 / valid_n as f32;
-        let tone_deadzone = int_frac * lvl.grain_floor.2;
-        let collar_w_frac = ((4.0 * collar_mask.count_ones() as f32) * inv_w).clamp(0.0, 1.0);
-
-        out.push(TargetPatch {
-            vp_c,
-            tgx,
-            tgy,
-            mu_p,
-            inv_w,
-            tone_deadzone,
-            collar_w_frac,
-            collar_mask,
-            skip_mask,
-            has_edge,
-        });
-    }
-    out
+    active_list
+        .par_iter()
+        .with_min_len(MIN_JOB_CELLS)
+        .map(|&at| build_target_patch(lvl, s5_img, gx, gy, gx_s5, gy_s5, at))
+        .collect()
 }
 
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn build_target_patch(
+    lvl: &Level,
+    s5_img: &[[f32; 3]],
+    gx: &[f32],
+    gy: &[f32],
+    gx_s5: &[f32],
+    gy_s5: &[f32],
+    (px, py): (i32, i32),
+) -> TargetPatch {
+    let (h, w) = (lvl.h, lvl.w);
+    let edge_span_bar = 3.5 * lvl.grain_floor.0.max(lvl.grain_floor.3) + 0.06;
+    let mut vp_raw = [[0.0f32; 3]; 25];
+    let mut tgx = [0.0f32; 25];
+    let mut tgy = [0.0f32; 25];
+    let mut mu_p = [0.0f32; 3];
+    let mut w_sum = 0.0f32;
+    let mut collar_mask = 0u32;
+    let mut skip_mask = 0u32;
+    let mut s5_lo = [f32::INFINITY; 3];
+    let mut s5_hi = [f32::NEG_INFINITY; 3];
+    let mut k = 0usize;
+
+    for dy in -R_PATCH..=R_PATCH {
+        let ty = reflect101(py as isize + dy, h);
+        let trow = ty * w;
+        for dx in -R_PATCH..=R_PATCH {
+            let tx = reflect101(px as isize + dx, w);
+            let tp = trow + tx;
+            let excl = lvl.hole[tp] == 0 && (lvl.hard_bad[tp] & HARD_EXCL) != 0;
+            if excl {
+                skip_mask |= 1u32 << k;
+                k += 1;
+                continue;
+            }
+            let sv = s5_img[tp];
+            for c in 0..3 {
+                s5_lo[c] = s5_lo[c].min(sv[c]);
+                s5_hi[c] = s5_hi[c].max(sv[c]);
+            }
+            let wt = if lvl.hole[tp] == 0 {
+                collar_mask |= 1u32 << k;
+                vp_raw[k] = lvl.img[tp];
+                tgx[k] = gx[tp];
+                tgy[k] = gy[tp];
+                4.0
+            } else {
+                vp_raw[k] = sv;
+                tgx[k] = gx_s5[tp];
+                tgy[k] = gy_s5[tp];
+                1.0
+            };
+            mu_p[0] += wt * vp_raw[k][0];
+            mu_p[1] += wt * vp_raw[k][1];
+            mu_p[2] += wt * vp_raw[k][2];
+            w_sum += wt;
+            k += 1;
+        }
+    }
+    let inv_w = 1.0 / w_sum.max(1.0e-6);
+    mu_p[0] *= inv_w;
+    mu_p[1] *= inv_w;
+    mu_p[2] *= inv_w;
+    let mut vp_c = [[0.0f32; 3]; 25];
+    for i in 0..25 {
+        if ((skip_mask >> i) & 1) == 0 {
+            vp_c[i] = [
+                vp_raw[i][0] - mu_p[0],
+                vp_raw[i][1] - mu_p[1],
+                vp_raw[i][2] - mu_p[2],
+            ];
+        }
+    }
+    let d0 = (s5_hi[0] - s5_lo[0]).max(0.0);
+    let d1 = (s5_hi[1] - s5_lo[1]).max(0.0);
+    let d2 = (s5_hi[2] - s5_lo[2]).max(0.0);
+    let has_edge = w_sum > 0.0 && (d0 * d0 + d1 * d1 + d2 * d2) > edge_span_bar;
+    let valid_n = (25 - skip_mask.count_ones()).max(1);
+    let int_n = valid_n.saturating_sub(collar_mask.count_ones());
+    let int_frac = int_n as f32 / valid_n as f32;
+    let tone_deadzone = int_frac * lvl.grain_floor.2;
+    let collar_w_frac = ((4.0 * collar_mask.count_ones() as f32) * inv_w).clamp(0.0, 1.0);
+
+    TargetPatch {
+        vp_c,
+        tgx,
+        tgy,
+        mu_p,
+        inv_w,
+        tone_deadzone,
+        collar_w_frac,
+        collar_mask,
+        skip_mask,
+        has_edge,
+    }
+}
+
+/// `(gain, best)`: a caller rejects every cost `c` with `c * gain >= best`.
+pub(super) type RejectBar = (f32, f32);
+pub(super) const KEEP_ALL: RejectBar = (1.0, f32::INFINITY);
+
+/// Cost of donor `e` for the target patch, and the tone shift that fits it. The terms are all
+/// non-negative and rounding is monotone, so a partial sum past `bar` proves the full cost is too:
+/// the function then returns an infinite cost.
 #[allow(clippy::too_many_arguments)]
 #[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 pub(super) fn patch_distance_tp(
@@ -130,10 +148,21 @@ pub(super) fn patch_distance_tp(
     (px, py): (i32, i32),
     e: NnfEntry,
     diag_inv: f32,
+    bar: RejectBar,
 ) -> (f32, [f32; 3]) {
     let (h, w) = (lvl.h, lvl.w);
     let (s_floor, g_floor, _, xform_grain_pen) = lvl.grain_floor;
     let inv_w = tp.inv_w;
+    let tone_shift = |mu_q: [f32; 3]| {
+        let shift = [
+            tp.mu_p[0] - mu_q[0],
+            tp.mu_p[1] - mu_q[1],
+            tp.mu_p[2] - mu_q[2],
+        ];
+        let raw_tone = shift[0] * shift[0] + shift[1] * shift[1] + shift[2] * shift[2];
+        (shift, (raw_tone - tp.tone_deadzone).max(0.0))
+    };
+    let rejected = |cost: f32| cost * bar.0 >= bar.1;
 
     if e.rot == 0 {
         let qx = e.qx_q8 >> 8;
@@ -141,6 +170,12 @@ pub(super) fn patch_distance_tp(
         let mut mu_q = [0.0f32; 3];
         let mut struct_ssd = 0.0f32;
         let mut grad_ssd = 0.0f32;
+        let ddx = (px - qx) as f32;
+        let ddy = (py - qy) as f32;
+        let dist_pen = (ddx * ddx + ddy * ddy) * diag_inv;
+        let full_cost = |struct_ssd: f32, grad_ssd: f32, tone_pen: f32| {
+            (struct_ssd + 0.90 * grad_ssd) * inv_w + 0.50 * tone_pen + 0.025 * dist_pen
+        };
 
         if tp.skip_mask == 0 && qx >= 2 && qx + 2 < w as i32 && qy >= 2 && qy + 2 < h as i32 {
             let base_x = (qx - 2) as usize;
@@ -159,8 +194,12 @@ pub(super) fn patch_distance_tp(
                 mu_q[0] *= inv_w;
                 mu_q[1] *= inv_w;
                 mu_q[2] *= inv_w;
+                let (_, tone_pen) = tone_shift(mu_q);
                 let mut k = 0usize;
                 for ry in 0..5 {
+                    if rejected(full_cost(struct_ssd, grad_ssd, tone_pen)) {
+                        return (f32::INFINITY, [0.0; 3]);
+                    }
                     let srow = (base_y + ry) * w + base_x;
                     for rx in 0..5 {
                         let sp = srow + rx;
@@ -203,8 +242,12 @@ pub(super) fn patch_distance_tp(
                 mu_q[0] *= inv_w;
                 mu_q[1] *= inv_w;
                 mu_q[2] *= inv_w;
+                let (_, tone_pen) = tone_shift(mu_q);
                 k = 0;
                 for ry in 0..5 {
+                    if rejected(full_cost(struct_ssd, grad_ssd, tone_pen)) {
+                        return (f32::INFINITY, [0.0; 3]);
+                    }
                     let srow = (base_y + ry) * w + base_x;
                     for rx in 0..5 {
                         let sp = srow + rx;
@@ -301,24 +344,29 @@ pub(super) fn patch_distance_tp(
             }
         }
 
-        let shift = [
-            tp.mu_p[0] - mu_q[0],
-            tp.mu_p[1] - mu_q[1],
-            tp.mu_p[2] - mu_q[2],
-        ];
-        let raw_tone = shift[0] * shift[0] + shift[1] * shift[1] + shift[2] * shift[2];
-        let tone_pen = (raw_tone - tp.tone_deadzone).max(0.0);
-        let ddx = (px - qx) as f32;
-        let ddy = (py - qy) as f32;
-        let dist_pen = (ddx * ddx + ddy * ddy) * diag_inv;
-
-        let cost = (struct_ssd + 0.90 * grad_ssd) * inv_w + 0.50 * tone_pen + 0.025 * dist_pen;
-        return (cost, shift);
+        return (
+            full_cost(struct_ssd, grad_ssd, tone_shift(mu_q).1),
+            tone_shift(mu_q).0,
+        );
     }
 
     let spec = &XFORM_TABLE[e.rot as usize];
     let mask = tp.collar_mask;
     let skip = tp.skip_mask;
+    let qx_f = e.qx_q8 as f32 * (1.0 / 256.0);
+    let qy_f = e.qy_q8 as f32 * (1.0 / 256.0);
+    let ddx = px as f32 - qx_f;
+    let ddy = py as f32 - qy_f;
+    let dist_pen = (ddx * ddx + ddy * ddy) * diag_inv;
+    let xform_pen =
+        (0.55 * s_floor).max((0.55 + 0.65 * tp.collar_w_frac) * xform_grain_pen) + spec.pen;
+    let full_cost = |struct_ssd: f32, grad_ssd: f32, tone_pen: f32| {
+        (struct_ssd + 0.90 * grad_ssd) * inv_w + 0.50 * tone_pen + 0.025 * dist_pen + xform_pen
+    };
+    if rejected(full_cost(0.0, 0.0, 0.0)) {
+        return (f32::INFINITY, [0.0; 3]);
+    }
+
     let mut mu_q = [0.0f32; 3];
     let mut vq_cache = [[0.0f32; 3]; 25];
     let mut k = 0usize;
@@ -349,8 +397,12 @@ pub(super) fn patch_distance_tp(
 
     let mut struct_ssd = 0.0f32;
     let mut grad_ssd = 0.0f32;
+    let (shift, tone_pen) = tone_shift(mu_q);
     k = 0;
     for dy in -R_PATCH..=R_PATCH {
+        if rejected(full_cost(struct_ssd, grad_ssd, tone_pen)) {
+            return (f32::INFINITY, [0.0; 3]);
+        }
         for dx in -R_PATCH..=R_PATCH {
             if ((skip >> k) & 1) != 0 {
                 k += 1;
@@ -387,24 +439,7 @@ pub(super) fn patch_distance_tp(
             k += 1;
         }
     }
-    let shift = [
-        tp.mu_p[0] - mu_q[0],
-        tp.mu_p[1] - mu_q[1],
-        tp.mu_p[2] - mu_q[2],
-    ];
-    let raw_tone = shift[0] * shift[0] + shift[1] * shift[1] + shift[2] * shift[2];
-    let tone_pen = (raw_tone - tp.tone_deadzone).max(0.0);
-    let qx_f = e.qx_q8 as f32 * (1.0 / 256.0);
-    let qy_f = e.qy_q8 as f32 * (1.0 / 256.0);
-    let ddx = px as f32 - qx_f;
-    let ddy = py as f32 - qy_f;
-    let dist_pen = (ddx * ddx + ddy * ddy) * diag_inv;
-    let xform_pen =
-        (0.55 * s_floor).max((0.55 + 0.65 * tp.collar_w_frac) * xform_grain_pen) + spec.pen;
-
-    let cost =
-        (struct_ssd + 0.90 * grad_ssd) * inv_w + 0.50 * tone_pen + 0.025 * dist_pen + xform_pen;
-    (cost, shift)
+    (full_cost(struct_ssd, grad_ssd, tone_pen), shift)
 }
 
 #[inline]
@@ -444,7 +479,6 @@ pub(super) fn coherence_eff(cost: f32, deg: u8, coh_gain: f32, coh_floor: f32) -
 pub(super) type VoteMaps = (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<f32>);
 
 #[allow(clippy::too_many_arguments)]
-#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 pub(super) fn vote_m_step(
     lvl: &Level,
     active_list: &[(i32, i32)],
@@ -462,7 +496,56 @@ pub(super) fn vote_m_step(
     let mut gy_vote = vec![[0.0f32; 3]; n];
     let mut w_vote = vec![0.0f32; n];
 
-    for &(px, py) in active_list {
+    // Each band sums its own rows over the patches that reach them, in list order.
+    let band = MIN_JOB_CELLS.div_ceil(w).max(16);
+    c_vote
+        .par_chunks_mut(band * w)
+        .zip(gx_vote.par_chunks_mut(band * w))
+        .zip(gy_vote.par_chunks_mut(band * w))
+        .zip(w_vote.par_chunks_mut(band * w))
+        .enumerate()
+        .for_each(|(b, (((c_vote, gx_vote), gy_vote), w_vote))| {
+            let (ya, yb) = (b * band, ((b + 1) * band).min(h));
+            let reach = |y: usize, r: isize| {
+                active_list.partition_point(|&(_, py)| (py as isize) < y as isize + r)
+            };
+            vote_band(
+                lvl,
+                &active_list[reach(ya, -R_PATCH)..reach(yb, R_PATCH)],
+                nnf,
+                shifts,
+                costs,
+                sigma_cost,
+                (rgb_gx, rgb_gy),
+                (ya, yb),
+                (c_vote, gx_vote, gy_vote, w_vote),
+            );
+        });
+    (c_vote, gx_vote, gy_vote, w_vote)
+}
+
+type VoteRows<'a> = (
+    &'a mut [[f32; 3]],
+    &'a mut [[f32; 3]],
+    &'a mut [[f32; 3]],
+    &'a mut [f32],
+);
+
+#[allow(clippy::too_many_arguments)]
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn vote_band<'a>(
+    lvl: &Level,
+    patches: &[(i32, i32)],
+    nnf: &[NnfEntry],
+    shifts: &[[f32; 3]],
+    costs: &[f32],
+    sigma_cost: f32,
+    (rgb_gx, rgb_gy): (&[[f32; 3]], &[[f32; 3]]),
+    (ya, yb): (usize, usize),
+    (c_vote, gx_vote, gy_vote, w_vote): VoteRows<'a>,
+) {
+    let (h, w) = (lvl.h, lvl.w);
+    for &(px, py) in patches {
         let p = py as usize * w + px as usize;
         let e = nnf[p];
         let sh = shifts[p];
@@ -473,7 +556,7 @@ pub(super) fn vote_m_step(
             let qy = e.qy_q8 >> 8;
             for dy in -R_PATCH..=R_PATCH {
                 let ty = py as isize + dy;
-                if ty < 0 || ty >= h as isize {
+                if ty < ya as isize || ty >= yb as isize {
                     continue;
                 }
                 let wy = (3 - dy.abs()) as f32;
@@ -487,24 +570,25 @@ pub(super) fn vote_m_step(
                     if lvl.hole[tp] == 0 {
                         continue;
                     }
+                    let vp = tp - ya * w;
                     let w_tap = wp * wy * (3 - dx.abs()) as f32;
                     let sp = sy * w + reflect101(qx as isize + dx, w);
                     let sv = lvl.img[sp];
                     let sgx = rgb_gx[sp];
                     let sgy = rgb_gy[sp];
                     for c in 0..3 {
-                        c_vote[tp][c] += w_tap * (sv[c] + sh[c]);
-                        gx_vote[tp][c] += w_tap * sgx[c];
-                        gy_vote[tp][c] += w_tap * sgy[c];
+                        c_vote[vp][c] += w_tap * (sv[c] + sh[c]);
+                        gx_vote[vp][c] += w_tap * sgx[c];
+                        gy_vote[vp][c] += w_tap * sgy[c];
                     }
-                    w_vote[tp] += w_tap;
+                    w_vote[vp] += w_tap;
                 }
             }
         } else {
             let spec = &XFORM_TABLE[e.rot as usize];
             for dy in -R_PATCH..=R_PATCH {
                 let ty = py as isize + dy;
-                if ty < 0 || ty >= h as isize {
+                if ty < ya as isize || ty >= yb as isize {
                     continue;
                 }
                 let wy = (3 - dy.abs()) as f32;
@@ -517,6 +601,7 @@ pub(super) fn vote_m_step(
                     if lvl.hole[tp] == 0 {
                         continue;
                     }
+                    let vp = tp - ya * w;
                     let w_tap = wp * wy * (3 - dx.abs()) as f32;
                     let sx_q8 = e.qx_q8 + (dx as i32) * spec.a_q8 - (dy as i32) * spec.b_q8;
                     let sy_q8 = e.qy_q8 + (dx as i32) * spec.b_q8 + (dy as i32) * spec.a_q8;
@@ -524,20 +609,42 @@ pub(super) fn vote_m_step(
                     let sgx = bilerp_rgb(rgb_gx, (h, w), sx_q8, sy_q8);
                     let sgy = bilerp_rgb(rgb_gy, (h, w), sx_q8, sy_q8);
                     for c in 0..3 {
-                        c_vote[tp][c] += w_tap * (sv[c] + sh[c]);
-                        gx_vote[tp][c] += w_tap * (spec.a_f * sgx[c] + spec.b_f * sgy[c]);
-                        gy_vote[tp][c] += w_tap * (-spec.b_f * sgx[c] + spec.a_f * sgy[c]);
+                        c_vote[vp][c] += w_tap * (sv[c] + sh[c]);
+                        gx_vote[vp][c] += w_tap * (spec.a_f * sgx[c] + spec.b_f * sgy[c]);
+                        gy_vote[vp][c] += w_tap * (-spec.b_f * sgx[c] + spec.a_f * sgy[c]);
                     }
-                    w_vote[tp] += w_tap;
+                    w_vote[vp] += w_tap;
                 }
             }
         }
     }
-    (c_vote, gx_vote, gy_vote, w_vote)
 }
 
 pub(super) type CoarseNnf<'a> = (&'a [NnfEntry], (usize, usize));
 pub(super) type OwnedNnf = (Vec<NnfEntry>, (usize, usize));
+
+/// Cost and shift of every active patch's current donor.
+fn eval_costs(
+    tps: &[TargetPatch],
+    active_list: &[(i32, i32)],
+    nnf: &[NnfEntry],
+    w: usize,
+    dist: impl Fn(&TargetPatch, (i32, i32), NnfEntry) -> (f32, [f32; 3]) + Sync,
+    costs: &mut [f32],
+    shifts: &mut [[f32; 3]],
+) {
+    let at_px = |(px, py): (i32, i32)| py as usize * w + px as usize;
+    let found: Vec<(f32, [f32; 3])> = tps
+        .par_iter()
+        .zip(active_list)
+        .with_min_len(MIN_JOB_CELLS)
+        .map(|(tp, &at)| dist(tp, at, nnf[at_px(at)]))
+        .collect();
+    for (&at, (c, sh)) in active_list.iter().zip(found) {
+        costs[at_px(at)] = c;
+        shifts[at_px(at)] = sh;
+    }
+}
 
 /// Run EM PatchMatch + screened Poisson melding at level `lvl`, updating `lvl.img` inside `lvl.hole`
 /// and returning the final `(nnf, shifts)` on `(lvl.h, lvl.w)`.
@@ -706,23 +813,20 @@ pub(super) fn solve_level(
         let tps_0 = build_target_patches(lvl, &s5_0, &gx0, &gy0, &gx_s5_0, &gy_s5_0, &active_list);
         let mut init_costs = vec![f32::INFINITY; n];
         let mut init_shifts = vec![[0.0f32; 3]; n];
-        for (idx, &(px, py)) in active_list.iter().enumerate() {
-            let p = py as usize * w + px as usize;
-            let (c, sh) = patch_distance_tp(
-                &tps_0[idx],
-                lvl,
-                &s5_0,
-                &gx0,
-                &gy0,
-                &gx_s5_0,
-                &gy_s5_0,
-                (px, py),
-                nnf[p],
-                diag_inv,
-            );
-            init_costs[p] = c;
-            init_shifts[p] = sh;
-        }
+        let dist = |tp: &TargetPatch, at, e| {
+            patch_distance_tp(
+                tp, lvl, &s5_0, &gx0, &gy0, &gx_s5_0, &gy_s5_0, at, e, diag_inv, KEEP_ALL,
+            )
+        };
+        eval_costs(
+            &tps_0,
+            &active_list,
+            &nnf,
+            w,
+            dist,
+            &mut init_costs,
+            &mut init_shifts,
+        );
         let mut ac: Vec<f32> = active_list
             .iter()
             .map(|&(px, py)| init_costs[py as usize * w + px as usize])
@@ -781,6 +885,11 @@ pub(super) fn solve_level(
                 (&lvl.img, &gx, &gy)
             };
         let tps = build_target_patches(lvl, s5_img, &gx, &gy, gx_s5, gy_s5, &active_list);
+        let dist = |tp: &TargetPatch, at, e, bar| {
+            patch_distance_tp(
+                tp, lvl, s5_img, &gx, &gy, gx_s5, gy_s5, at, e, diag_inv, bar,
+            )
+        };
         let mut costs = vec![f32::INFINITY; n];
         let mut shifts = vec![[0.0f32; 3]; n];
 
@@ -831,19 +940,7 @@ pub(super) fn solve_level(
                         && ty < h as i32
                         && donor_ok[ty as usize * w + tx as usize]
                     {
-                        sum += patch_distance_tp(
-                            &tps[p_i],
-                            lvl,
-                            s5_img,
-                            &gx,
-                            &gy,
-                            gx_s5,
-                            gy_s5,
-                            (px, py),
-                            NnfEntry::int(tx, ty),
-                            diag_inv,
-                        )
-                        .0;
+                        sum += dist(&tps[p_i], (px, py), NnfEntry::int(tx, ty), KEEP_ALL).0;
                         ok_n += 1;
                     }
                 }
@@ -855,23 +952,9 @@ pub(super) fn solve_level(
                     }
                 }
             }
-            for (idx, &(px, py)) in active_list.iter().enumerate() {
-                let tp = &tps[idx];
-                let p = py as usize * w + px as usize;
-                let mut best_e = nnf[p];
-                let mut best_eff = patch_distance_tp(
-                    tp,
-                    lvl,
-                    s5_img,
-                    &gx,
-                    &gy,
-                    gx_s5,
-                    gy_s5,
-                    (px, py),
-                    best_e,
-                    diag_inv,
-                )
-                .0;
+            let sweep = |tp: &TargetPatch, (px, py): (i32, i32)| {
+                let mut best_e = nnf[py as usize * w + px as usize];
+                let mut best_eff = dist(tp, (px, py), best_e, KEEP_ALL).0;
                 for &(odx, ody) in &offsets {
                     let tx = px + odx;
                     let ty = py + ody;
@@ -882,24 +965,13 @@ pub(super) fn solve_level(
                         && donor_ok[ty as usize * w + tx as usize]
                     {
                         let cand = NnfEntry::int(tx, ty);
-                        let c = patch_distance_tp(
-                            tp,
-                            lvl,
-                            s5_img,
-                            &gx,
-                            &gy,
-                            gx_s5,
-                            gy_s5,
-                            (px, py),
-                            cand,
-                            diag_inv,
-                        )
-                        .0;
-                        let eff = if best_global == Some((odx, ody)) {
-                            c * 0.90
+                        let gain = if best_global == Some((odx, ody)) {
+                            0.90
                         } else {
-                            c
+                            1.0
                         };
+                        let c = dist(tp, (px, py), cand, (gain, best_eff)).0;
+                        let eff = c * gain;
                         if eff < best_eff {
                             best_eff = eff;
                             best_e = cand;
@@ -919,19 +991,7 @@ pub(super) fn solve_level(
                         {
                             for xf in COARSE_XFORMS {
                                 let cand = NnfEntry::with_xform(tx, ty, xf);
-                                let c = patch_distance_tp(
-                                    tp,
-                                    lvl,
-                                    s5_img,
-                                    &gx,
-                                    &gy,
-                                    gx_s5,
-                                    gy_s5,
-                                    (px, py),
-                                    cand,
-                                    diag_inv,
-                                )
-                                .0;
+                                let c = dist(tp, (px, py), cand, (1.0, best_eff)).0;
                                 if c < best_eff {
                                     best_eff = c;
                                     best_e = cand;
@@ -940,27 +1000,28 @@ pub(super) fn solve_level(
                         }
                     }
                 }
-                nnf[p] = best_e;
+                best_e
+            };
+            let swept: Vec<NnfEntry> = tps
+                .par_iter()
+                .zip(&active_list)
+                .with_min_len(MIN_JOB_CELLS / 16)
+                .map(|(tp, &at)| sweep(tp, at))
+                .collect();
+            for (&(px, py), e) in active_list.iter().zip(swept) {
+                nnf[py as usize * w + px as usize] = e;
             }
         }
 
-        for (idx, &(px, py)) in active_list.iter().enumerate() {
-            let p = py as usize * w + px as usize;
-            let (c, sh) = patch_distance_tp(
-                &tps[idx],
-                lvl,
-                s5_img,
-                &gx,
-                &gy,
-                gx_s5,
-                gy_s5,
-                (px, py),
-                nnf[p],
-                diag_inv,
-            );
-            costs[p] = c;
-            shifts[p] = sh;
-        }
+        eval_costs(
+            &tps,
+            &active_list,
+            &nnf,
+            w,
+            |tp, at, e| dist(tp, at, e, KEEP_ALL),
+            &mut costs,
+            &mut shifts,
+        );
 
         for iter in 0..pm_iters {
             let rev = iter % 2 == 1;
@@ -1002,18 +1063,7 @@ pub(super) fn solve_level(
                     if !is_donor_valid(cand, &donor_ok, &donor_ok_rot, (h, w)) {
                         continue;
                     }
-                    let (c, sh) = patch_distance_tp(
-                        tp,
-                        lvl,
-                        s5_img,
-                        &gx,
-                        &gy,
-                        gx_s5,
-                        gy_s5,
-                        (px, py),
-                        cand,
-                        diag_inv,
-                    );
+                    let (c, sh) = dist(tp, (px, py), cand, (coh_gain, best_eff));
                     let deg = coherent_degree((px, py), cand, &nnf, &active, (h, w)).max(1);
                     let eff = coherence_eff(c, deg, coh_gain, coh_floor);
                     if eff < best_eff {
@@ -1033,18 +1083,7 @@ pub(super) fn solve_level(
                     let ry = (bqy + rng.range_i32(-rad, rad)).clamp(0, h as i32 - 1);
                     let cand0 = NnfEntry::int(rx, ry);
                     if cand0 != best_e && donor_ok[ry as usize * w + rx as usize] {
-                        let (c, sh) = patch_distance_tp(
-                            tp,
-                            lvl,
-                            s5_img,
-                            &gx,
-                            &gy,
-                            gx_s5,
-                            gy_s5,
-                            (px, py),
-                            cand0,
-                            diag_inv,
-                        );
+                        let (c, sh) = dist(tp, (px, py), cand0, (coh_gain, best_eff));
                         let deg = coherent_degree((px, py), cand0, &nnf, &active, (h, w));
                         let eff = coherence_eff(c, deg, coh_gain, coh_floor);
                         if eff < best_eff {
@@ -1057,18 +1096,7 @@ pub(super) fn solve_level(
                     if best_e.rot != 0 {
                         let cand_r = NnfEntry::with_xform(rx, ry, best_e.rot);
                         if cand_r != best_e && donor_ok_rot[ry as usize * w + rx as usize] {
-                            let (c, sh) = patch_distance_tp(
-                                tp,
-                                lvl,
-                                s5_img,
-                                &gx,
-                                &gy,
-                                gx_s5,
-                                gy_s5,
-                                (px, py),
-                                cand_r,
-                                diag_inv,
-                            );
+                            let (c, sh) = dist(tp, (px, py), cand_r, (coh_gain, best_eff));
                             let deg = coherent_degree((px, py), cand_r, &nnf, &active, (h, w));
                             let eff = coherence_eff(c, deg, coh_gain, coh_floor);
                             if eff < best_eff {
@@ -1087,18 +1115,7 @@ pub(super) fn solve_level(
                             let r_xf = 1 + (rng.next_u32() as usize % (N_XFORM - 1)) as u8;
                             let cand_x = NnfEntry::with_xform(rx, ry, r_xf);
                             if cand_x != best_e {
-                                let (c, sh) = patch_distance_tp(
-                                    tp,
-                                    lvl,
-                                    s5_img,
-                                    &gx,
-                                    &gy,
-                                    gx_s5,
-                                    gy_s5,
-                                    (px, py),
-                                    cand_x,
-                                    diag_inv,
-                                );
+                                let (c, sh) = dist(tp, (px, py), cand_x, (coh_gain, best_eff));
                                 let deg = coherent_degree((px, py), cand_x, &nnf, &active, (h, w));
                                 let eff = coherence_eff(c, deg, coh_gain, coh_floor);
                                 if eff < best_eff {
@@ -1139,18 +1156,7 @@ pub(super) fn solve_level(
                             {
                                 continue;
                             }
-                            let (c, sh) = patch_distance_tp(
-                                tp,
-                                lvl,
-                                s5_img,
-                                &gx,
-                                &gy,
-                                gx_s5,
-                                gy_s5,
-                                (px, py),
-                                cand_p,
-                                diag_inv,
-                            );
+                            let (c, sh) = dist(tp, (px, py), cand_p, (coh_gain, best_eff));
                             let deg = coherent_degree((px, py), cand_p, &nnf, &active, (h, w));
                             let eff = coherence_eff(c, deg, coh_gain, coh_floor);
                             if eff < best_eff {

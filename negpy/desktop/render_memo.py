@@ -11,6 +11,8 @@ stale memo can only ever flash briefly, never persist).
 Buffers are stored by reference under the same read-only contract as the
 preview cache. A GPU render lands here as the texture itself, retained out of the
 engine's pool on the file switch — so the memo owns those textures and frees them.
+An HQ frame, which is in no pool, is freed by its last reference instead, as the
+canvas may still show it.
 """
 
 from __future__ import annotations
@@ -19,6 +21,9 @@ from collections import OrderedDict
 from typing import Any, Optional
 
 from negpy.kernel.system.config import APP_CONFIG
+
+# The entry settings are sized from RAM, so HQ frames in GPU memory get a limit of their own.
+HQ_FRAMES_ON_GPU = 2
 
 
 class RenderMemo:
@@ -39,6 +44,14 @@ class RenderMemo:
             return max(2, int(getattr(self._app, "preview_cache_max_full_res_entries", 2)))
         return max(2, int(getattr(self._app, "render_memo_max_entries", 8)))
 
+    def full(self) -> bool:
+        """True when another entry would push the oldest one out."""
+        return len(self._entries) >= self._budget() or len(self._hq_frames_on_gpu()) >= HQ_FRAMES_ON_GPU
+
+    def _hq_frames_on_gpu(self) -> list[tuple[str, str]]:
+        """Keys of the entries that hold an HQ frame in GPU memory, oldest first."""
+        return [key for key, (_, payload) in self._entries.items() if not getattr(payload.get("base_positive"), "pooled", True)]
+
     def _dispose(self, entry: "Optional[tuple[str, dict]]", keep: "Optional[dict]" = None) -> None:
         """Free the GPU textures an entry owns; strip mosaics are arrays and pass
         through. ``keep`` spares what the replacing payload also holds — re-storing a
@@ -48,7 +61,7 @@ class RenderMemo:
         spared = [] if keep is None else list(keep.values())
         for value in entry[1].values():
             destroy = getattr(value, "destroy", None)
-            if callable(destroy) and not any(value is s for s in spared):
+            if callable(destroy) and getattr(value, "pooled", True) and not any(value is s for s in spared):
                 destroy()
 
     def store(self, file_hash: str, memo_key: str, payload: dict) -> None:
@@ -59,6 +72,8 @@ class RenderMemo:
         self._entries[key] = (memo_key, payload)
         while len(self._entries) > self._budget():
             self._dispose(self._entries.popitem(last=False)[1], keep=payload)
+        for key in self._hq_frames_on_gpu()[:-HQ_FRAMES_ON_GPU]:
+            self._dispose(self._entries.pop(key), keep=payload)
 
     def get(self, file_hash: str, memo_key: str) -> Optional[dict]:
         key = self._entry_key(file_hash, memo_key)

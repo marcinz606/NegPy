@@ -120,7 +120,7 @@ from negpy.domain.models import (
     preset_from_export_config,
     resolve_preset_export,
 )
-from negpy.services.assets.capture_facts import record_capture_facts
+from negpy.services.assets.capture_facts import record_capture_facts, scan_process_mode
 from negpy.services.assets.capture_modes import BLEND, SINGLE, record_capture_mode
 from negpy.services.assets import scan_setup as scan_setups
 from negpy.services.assets.composites import forget_composite, frame_count, part_paths, restore_maps, saved_composites, source_files
@@ -201,12 +201,16 @@ from negpy.features.geometry.logic import (
     flip_pixel_rect,
     has_manual_crop,
     match_orientation,
+    same_warps,
     solve_keystone_from_edges,
     turn_pixel_rect,
+    turned_crop,
+    turns_found_crop,
 )
 from negpy.features.geometry.models import (
     FINE_ROTATION_LIMIT,
     AutocropMode,
+    GeometryConfig,
     crops_frame,
     squares_on_arm,
     with_auto_crop,
@@ -250,7 +254,7 @@ from negpy.services.assets.thumbnail_fingerprint import (
 )
 from negpy.services.assets import semantic_model
 from negpy.features.retouch.logic import downsample_ir, trace_scratch
-from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
+from negpy.features.retouch.models import HEAL_REBUILD, HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
 from negpy.features.pickbetter.logic import (
     apply_pick,
     current_pair,
@@ -584,13 +588,23 @@ def _same_rect(a: Optional[Tuple[float, ...]], b: Optional[Tuple[float, ...]]) -
     return all(math.isclose(x, y, abs_tol=1e-9) for x, y in zip(a, b))
 
 
+def _crop_kind(config: WorkspaceConfig) -> Tuple[bool, bool]:
+    return config.geometry.crop_rect is None, config.geometry.crop_from_auto
+
+
 def _reverted_tool_config(tool: ToolMode, current: WorkspaceConfig, entry: WorkspaceConfig) -> WorkspaceConfig:
     """*current* with the fields *tool* writes put back to *entry*, in *current*'s orientation;
     other edits made meanwhile stay, turns and flips included."""
     g, analysis_rect = match_orientation(entry.geometry, entry.process.analysis_rect, current.geometry)
     if tool == ToolMode.CROP_MANUAL:
         crop_rect = current.geometry.crop_rect if _same_rect(current.geometry.crop_rect, g.crop_rect) else g.crop_rect
-        geo = replace(current.geometry, crop_rect=crop_rect, crop_from_auto=g.crop_from_auto, fine_rotation=g.fine_rotation)
+        geo = replace(
+            current.geometry,
+            crop_rect=crop_rect,
+            crop_from_auto=g.crop_from_auto,
+            crop_detect_key=g.crop_detect_key,
+            fine_rotation=g.fine_rotation,
+        )
         return replace(current, geometry=geo)
     if _same_rect(current.process.analysis_rect, analysis_rect):
         return current
@@ -605,6 +619,9 @@ class AppController(QObject):
     """
 
     image_updated = pyqtSignal()
+    rotation_live = pyqtSignal(object)  # the geometry under the hand, ahead of any render
+    rotation_live_ended = pyqtSignal()
+    film_moved = pyqtSignal()  # the whole film on screen has a new place: another angle, or the print it waits for
     roll_folder_missing = pyqtSignal(str)  # a roll was opened but its folder, or every folder of its frames, is gone
     preview_loaded = pyqtSignal()
     metrics_available = pyqtSignal(dict)
@@ -628,6 +645,7 @@ class AppController(QObject):
     analysis_buffer_preview_requested = pyqtSignal(float)
     analysis_buffer_drag_changed = pyqtSignal(bool)
     rotation_guide_requested = pyqtSignal()
+    rotation_guide_dropped = pyqtSignal()  # a drag was let go
     keystone_lines_cleared = pyqtSignal()
     crop_guide_changed = pyqtSignal()
     dust_overlay_changed = pyqtSignal()
@@ -722,12 +740,15 @@ class AppController(QObject):
     scan_started = pyqtSignal()
     scan_cancelled = pyqtSignal()
     scan_ejected = pyqtSignal(bool)
+    scan_calibrated = pyqtSignal()
+    scan_calibrate_error = pyqtSignal(str)
     scan_eject_error = pyqtSignal(str)
     scan_strip_returned = pyqtSignal(bool)  # whether the strip is back in the holder
     scan_frame_done = pyqtSignal(int, str)  # batch: frame number, rgb path
     scan_batch_finished = pyqtSignal(list)  # batch: all completed rgb paths
     scan_batch_requested = pyqtSignal(BatchRequest)
     scan_eject_requested = pyqtSignal(str)
+    scan_calibrate_requested = pyqtSignal(str)
     scan_media_poll_requested = pyqtSignal(str)
     scan_media_polled = pyqtSignal(str, object)  # device id; True, False, or None where the backend cannot tell
     scan_button_poll_requested = pyqtSignal(str)
@@ -820,6 +841,7 @@ class AppController(QObject):
         self._pending_scanned_file: Optional[str] = None
         self._scan_as_roll = False
         self._scan_roll_name = ""
+        self._scan_film: tuple[str, Optional[str]] = ("", None)
         self._batch_frame_selected = False
         self._gpu_fallback_notified = False
         self._cleaned_up = False
@@ -978,6 +1000,20 @@ class AppController(QObject):
         self._contact_sheet_folder = ""
 
         self.canvas: Any = None
+        # Set while a Fine Rotation handle is down: the photo, the edit it began from and _crop_before_turns of that,
+        # and the geometry under the hand.
+        self._turn_start: Optional[Tuple[Optional[str], GeometryConfig, GeometryConfig]] = None
+        self.hand_geometry: Optional[GeometryConfig] = None
+        self._warping: bool = False  # the handle of a slider that warps the frame is down
+        self._unsettled: bool = False  # the edit's last frame is one of a drag
+        # (buffer, _film_render_key, Fine Rotation) of the last render asked for, or None when that is not the whole film.
+        self._film: Optional[tuple] = None
+        self.print_awaited: bool = False  # the last render asked for shows the edit's print
+        # Per photo: the geometry with the crop as it was drawn or found, the one with that crop as the last turn left
+        # it, and the shape of the preview it was turned on.
+        self._crops_before_turns: Dict[Optional[str], Tuple[GeometryConfig, GeometryConfig, Tuple[int, ...]]] = {}
+        # Per photo: the geometry before a turn that was made while the photo still loaded.
+        self._turned_unseen: Dict[Optional[str], GeometryConfig] = {}
         self._is_rendering = False
         self._busy_toast = False
         self._pending_render_task: Any = None
@@ -1333,6 +1369,7 @@ class AppController(QObject):
         self.scan_requested.connect(self.scan_worker.run_scan)
         self.scan_batch_requested.connect(self.scan_worker.run_batch)
         self.scan_eject_requested.connect(self.scan_worker.eject)
+        self.scan_calibrate_requested.connect(self.scan_worker.calibrate)
         self.scan_media_poll_requested.connect(self.scan_worker.poll_media)
         self.scan_worker.media_polled.connect(self.scan_media_polled.emit)
         self.scan_button_poll_requested.connect(self.scan_worker.poll_button)
@@ -1342,6 +1379,8 @@ class AppController(QObject):
         self.scan_worker.batch_finished.connect(self._on_scan_batch_finished)
         self.scan_worker.ejected.connect(self.scan_ejected.emit)
         self.scan_worker.eject_error.connect(self.scan_eject_error.emit)
+        self.scan_worker.calibrated.connect(self.scan_calibrated.emit)
+        self.scan_worker.calibrate_error.connect(self.scan_calibrate_error.emit)
         self.scan_worker.strip_returned.connect(self.scan_strip_returned.emit)
         self.scan_roll_preview_requested.connect(self.scan_worker.run_roll_preview)
         self.scan_worker.roll_preview_ready.connect(self.scan_roll_preview_ready.emit)
@@ -1731,6 +1770,9 @@ class AppController(QObject):
                 self.state.rendered_thumbnails.add(key)
                 self.state.stale_thumbnails.discard(key)
         self.session.asset_model.refresh_thumbnails(new_thumbs.keys())
+        if self.canvas is not None:
+            # A GPU frame's zoom map is drawn from its thumbnail.
+            self.canvas.refresh_navigator()
         self._resume_background_thumbnails()
 
     def _pause_background_thumbnails(self) -> None:
@@ -2477,25 +2519,33 @@ class AppController(QObject):
             _component_paths(files), replace_existing=True, reselect_path=self.state.current_file_path, announce_rgb=enabled
         )
 
-    def apply_scan_setup(self, capture: str, light: str, linear_raw: Optional[bool] = None) -> None:
+    def apply_scan_setup(self, capture: Optional[str] = None, light: Optional[str] = None, linear_raw: Optional[bool] = None) -> None:
         """Store a Setup card pick on the open frame, or the selected frames, and every loaded frame
-        of the same scans. Each decodes by it, White Balance by the rig's rule unless *linear_raw* says,
-        and a Color frame on a stock the rig picks prints on its light's stock. The light becomes the
-        default for frames with no Setup yet."""
-        self.session.repo.save_global_setting("scan_setup", {"light": light})
+        of the same scans. Only what was picked changes; each scan keeps the rest of its own record.
+        A Capture or Light pick sets White Balance by the rig's rule, and a Color frame on a stock the
+        rig picks prints on its light's stock. A picked light becomes the default for frames with no Setup yet."""
+        if light is not None:
+            self.session.repo.save_global_setting("scan_setup", {"light": light})
         if not self.state.current_file_hash:
             return
         files = self.state.uploaded_files
         picked = [files[i] for i in (self.state.selected_indices or [self.state.selected_file_idx]) if 0 <= i < len(files)]
         keys = {scan_setups.setup_key(a["hash"]) for a in picked}
         targets = [a for a in files if scan_setups.setup_key(a["hash"]) in keys]
-        setup = scan_setups.ScanSetup(
-            capture, light, scan_setup_values(capture, light)[0] if linear_raw is None else bool(linear_raw), scan_setups.ORIGIN_PICKED
-        )
-        self.session.set_scan_setup(targets, setup)
+        setups: dict[str, scan_setups.ScanSetup] = {}
+        by_setup: dict[scan_setups.ScanSetup, list[dict]] = {}
+        for asset in targets:
+            key = scan_setups.setup_key(asset["hash"])
+            if key not in setups:
+                own = self.session.scan_setup_for(asset)
+                rig = scan_setups.rig(capture or own.capture, light or own.light, scan_setups.ORIGIN_PICKED)
+                setups[key] = rig if linear_raw is None else replace(rig, linear_raw=bool(linear_raw))
+            by_setup.setdefault(setups[key], []).append(asset)
+        for setup, assets in by_setup.items():
+            self.session.set_scan_setup(assets, setup)
 
-        def with_rig(config: WorkspaceConfig) -> WorkspaceConfig:
-            rigged = scan_setups.with_setup(config, setup)
+        def with_rig(config: WorkspaceConfig, file_hash: str) -> WorkspaceConfig:
+            rigged = scan_setups.with_setup(config, setups[scan_setups.setup_key(file_hash)])
             if rigged.process.linear_raw != config.process.linear_raw:
                 # The bounds were measured on the other decode.
                 rigged = replace(rigged, process=replace(rigged.process, **invalidate_local_bounds(config.process)))
@@ -2503,7 +2553,7 @@ class AppController(QObject):
 
         reload_needed = False
         open_picked = scan_setups.setup_key(self.state.current_file_hash) in keys
-        if open_picked and (rigged := with_rig(self.state.config)) != self.state.config:
+        if open_picked and (rigged := with_rig(self.state.config, self.state.current_file_hash)) != self.state.config:
             reload_needed = self.state.config.process.linear_raw != rigged.process.linear_raw
             # render=False when reloading: bounds must not be analysed on the stale decode.
             self.session.update_config(rigged, persist=True, render=not reload_needed)
@@ -2515,7 +2565,7 @@ class AppController(QObject):
                 continue
             # A frame with no saved edit decodes by its Setup when first hydrated.
             saved = self.session.repo.load_file_settings(file_hash)
-            if saved is None or (updated := with_rig(saved)) == saved:
+            if saved is None or (updated := with_rig(saved, file_hash)) == saved:
                 continue
             self.session.push_external_history(file_hash, saved, updated)
             self.session.repo.save_file_settings(file_hash, updated, file_path=asset["path"])
@@ -3250,6 +3300,13 @@ class AppController(QObject):
             exposure = replace(exposure, density=density, grade=grade)
         return f"{kind}:{self._render_memo_key(replace(self.state.config, exposure=exposure))}"
 
+    def _shared_texture_taken(self) -> None:
+        """A render into the shared output texture replaces the frame on screen, which can then not be
+        filed in the memo. An HQ frame has memory of its own."""
+        shown = self.state.last_metrics.get("base_positive")
+        if not isinstance(shown, GPUTexture) or shown.pooled:
+            self._last_render_identity = None
+
     def _retain_displayed_texture(self) -> Optional[GPUTexture]:
         """Spare the on-screen GPU render from the cleanup, and file it in the memo if it can be.
 
@@ -3277,7 +3334,8 @@ class AppController(QObject):
         # Sparing is still right, because the canvas keeps sampling what it already shows
         # until the new render replaces it. A reload with no splash behind it has nothing
         # else to show meanwhile.
-        if identity is not None and not self._is_rendering and self._pending_render_task is None:
+        idle = not self._is_rendering and self._pending_render_task is None
+        if identity is not None and (idle or not texture.pooled):
             source_hash, memo_key, content_rect = identity
             self._render_memo.store(
                 source_hash,
@@ -3380,6 +3438,7 @@ class AppController(QObject):
                 self.state.last_metrics["proof"] = True
                 # A crop preview is never memoized.
                 self.state.last_metrics["crop_preview_full"] = False
+                self.state.last_metrics["rotation_view"] = False
                 # These pixels are this frame's own last render. Leaving the outgoing
                 # frame's hash next to them would file them under it on the next
                 # thumbnail refresh, which reads whatever last_metrics holds.
@@ -3525,6 +3584,7 @@ class AppController(QObject):
             self.state.last_metrics.pop("display_orient", None)
             # Every base_positive writer stamps this; the border gate reads it, not the live tool.
             self.state.last_metrics["crop_preview_full"] = self.state.active_tool in UNCROPPED_PREVIEW_TOOLS
+            self.state.last_metrics["rotation_view"] = False
         self.image_updated.emit()
 
     def _on_preview_load_failed(self, file_path: str, message: str) -> None:
@@ -3586,6 +3646,7 @@ class AppController(QObject):
         if ir_preview is not None:
             ir_preview, _ = self._split_active_half(ir_preview, None)
         self.state.preview_raw = raw
+        self._film = None  # these can be the same pixels, but the frame on the canvas is gone
         self.state.preview_cam_xyz, self.state.preview_camera_wb = cam_matrix[:2] if cam_matrix else (None, None)
         self.state.preview_lens = cam_matrix[2] if cam_matrix and len(cam_matrix) > 2 else None
         self.state.preview_orientation = int(cam_matrix[4] or 1) if cam_matrix and len(cam_matrix) > 4 else 1
@@ -3605,6 +3666,7 @@ class AppController(QObject):
         self.state.source_cs = source_cs
         self._apply_detected_mode(detected_mode)
         self._store_source_color(source_color)
+        self._fit_unseen_turn()
         self.preview_loaded.emit()
         self.config_updated.emit()
         self._first_render_t0 = time.perf_counter()
@@ -3804,8 +3866,9 @@ class AppController(QObject):
 
     def toggle_hq_preview(self) -> None:
         # Resolution is in the memo key: every entry is now a permanent miss holding a
-        # full-size texture.
+        # full-size texture. The frame on screen would be another.
         self._render_memo.clear()
+        self._last_render_identity = None
         self.session.set_hq_preview(not self.state.hq_preview)
         self._render_memo.large_entries = self.state.hq_preview
         if self.state.current_file_path:
@@ -3855,9 +3918,12 @@ class AppController(QObject):
         if mode == ToolMode.CROP_MANUAL and self.state.active_tool != mode and self.refuse_crop_edit():
             self.tool_sync_requested.emit()
             return
-        # UNCROPPED_PREVIEW_TOOLS show the full uncropped frame, so
-        # entering or leaving that set must re-render to swap the preview.
-        preview_mode_changed = (self.state.active_tool in UNCROPPED_PREVIEW_TOOLS) != (mode in UNCROPPED_PREVIEW_TOOLS)
+        # UNCROPPED_PREVIEW_TOOLS show the full uncropped frame, and the crop tool shows it before the turn, so
+        # entering or leaving either must re-render to swap the preview.
+        before_and_after = (self.state.active_tool, mode)
+        preview_mode_changed = mode != self.state.active_tool and (
+            ToolMode.CROP_MANUAL in before_and_after or len({tool in UNCROPPED_PREVIEW_TOOLS for tool in before_and_after}) == 2
+        )
         leaving_crop = self.state.active_tool == ToolMode.CROP_MANUAL and mode != ToolMode.CROP_MANUAL
         leaving_zone_place = self.state.active_tool == ToolMode.ZONE_PLACE and mode != ToolMode.ZONE_PLACE
         if mode != ToolMode.KEYSTONE_LINES:
@@ -3876,6 +3942,8 @@ class AppController(QObject):
             self.session.update_config(replace(self.state.config, process=new_proc), render=False, record_history=False)
             self._crop_bounds_dirty = False
             self._carry_peek(before)
+        if leaving_crop:
+            self.end_rotation_drag()  # the tool can close under the hand
         if preview_mode_changed:
             if leaving_crop:
                 # Same spinner treatment as an initial file load: the bounds recompute and
@@ -3894,9 +3962,12 @@ class AppController(QObject):
         entry = self._tool_entry
         if entry is not None and entry[0] == self.state.active_tool and entry[1] == self.state.current_file_hash:
             restored = _reverted_tool_config(entry[0], self.state.config, entry[2])
+            if entry[0] == ToolMode.CROP_MANUAL:  # the photo can be tilted since
+                before = match_orientation(entry[2].geometry, None, restored.geometry)[0]
+                restored = replace(restored, geometry=self._keep_warped_crop(restored.geometry, before))
             if restored != self.state.config:
-                if entry[0] == ToolMode.CROP_MANUAL:
-                    self._crop_bounds_dirty = True  # leaving the tool re-meters the restored crop
+                if entry[0] == ToolMode.CROP_MANUAL and _crop_kind(restored) != _crop_kind(self.state.config):
+                    self._crop_bounds_dirty = True  # a crop cleared meanwhile left the bounds of the whole frame
                 self._render_debounce.stop()
                 self.session.update_config(restored, persist=True)
                 self.request_render()
@@ -4451,7 +4522,7 @@ class AppController(QObject):
         self.status_progress_requested.emit(0, len(overrides))
         cam_xyz, camera_wb = self._effective_cam_xyz()
         self._pool_overwrites += 1
-        self._last_render_identity = None
+        self._shared_texture_taken()
         self.strip_requested.emit(
             TestStripTask(
                 buffer=self.state.preview_raw,
@@ -4639,7 +4710,7 @@ class AppController(QObject):
         self.set_status(tr("Printing Pick Better…"), 2500)
         self.status_progress_requested.emit(0, 2)
         self._pool_overwrites += 1
-        self._last_render_identity = None
+        self._shared_texture_taken()
         self.pick_better_requested.emit(
             PickBetterTask(
                 buffer=self.state.preview_raw,
@@ -4816,18 +4887,70 @@ class AppController(QObject):
             self.reset_all_peeks()
             self.request_render()
 
+    def keep_crop_on_photo(self, geometry: GeometryConfig, before: Optional[GeometryConfig] = None) -> GeometryConfig:
+        """`geometry`, a turn of `before` (the edit), with its crop kept on the photo. Auto Crop looks once: a turn
+        takes the crop it found along. Each turn starts from the crop as it was drawn or found, so turning back
+        grows it again."""
+        photo, raw, before = self.state.current_file_hash, self.state.preview_raw, before or self.state.config.geometry
+        if geometry.crop_rect is None or (geometry.crop_from_auto and not turns_found_crop(before, geometry)):
+            return geometry
+        if raw is None:
+            self._turned_unseen.setdefault(photo, before)
+            return geometry
+        start = self._crop_before_turns(before)
+        kept = turned_crop(start, geometry, raw.shape)
+        self._crops_before_turns[photo] = (start, kept, raw.shape)
+        return kept
+
+    def _crop_before_turns(self, geometry: GeometryConfig) -> GeometryConfig:
+        """The geometry that the crop of `geometry`, an edit of the open photo, was drawn or found under."""
+        raw, known = self.state.preview_raw, self._crops_before_turns.get(self.state.current_file_hash)
+        if known is None or raw is None or geometry.crop_rect is None:
+            return geometry
+        start, kept = (match_orientation(g, None, geometry)[0] for g in known[:2])
+        if start.crop_from_auto != geometry.crop_from_auto:
+            return geometry
+        if not (_same_rect(kept.crop_rect, geometry.crop_rect) and math.isclose(kept.fine_rotation, geometry.fine_rotation)):
+            # An undo or Esc can go back to another angle: the crop is still ours when that angle moves it so,
+            # on this preview or on the one of the last turn (HQ and normal differ by a pixel or two).
+            turns = (turned_crop(start, geometry, shape).crop_rect for shape in (raw.shape, known[2]))
+            if not any(_same_rect(turn, geometry.crop_rect) for turn in turns):
+                return geometry
+        return start
+
+    def _keep_warped_crop(self, geometry: GeometryConfig, before: Optional[GeometryConfig] = None) -> GeometryConfig:
+        """keep_crop_on_photo, but a drawn crop stays as it is when it is new or when no warp changed."""
+        before = before or self.state.config.geometry
+        if not geometry.crop_from_auto and (same_warps(before, geometry) or not _same_rect(before.crop_rect, geometry.crop_rect)):
+            return geometry
+        return self.keep_crop_on_photo(geometry, before)
+
+    def _fit_unseen_turn(self) -> None:
+        """The photo is here: limit the crop of a turn that was made while it loaded."""
+        config, before = self.state.config, self._turned_unseen.pop(self.state.current_file_hash, None)
+        if before is None:
+            return
+        before = match_orientation(before, None, config.geometry)[0]
+        if _same_rect(config.geometry.crop_rect, before.crop_rect):
+            fitted = self.keep_crop_on_photo(config.geometry, before)
+            self.session.update_config(replace(config, geometry=fitted), render=False, record_history=False)
+
     def handle_crop_rotation_changed(self, angle: float, persist: bool) -> None:
         """Live-updates (persist=False) or commits (persist=True) fine rotation from the
         crop tool's edge rotation handles. Writes the same geometry.fine_rotation the
         sidebar slider drives, so handle drag and slider fine-tuning compose; the crop
-        rect is display-space and stays put while the image rotates under it."""
+        rect is display-space: the image rotates under it, and it only shrinks to stay
+        on the photo."""
         if self.state.active_tool != ToolMode.CROP_MANUAL:
             return
-        new_geo = replace(self.state.config.geometry, fine_rotation=angle)
-        # Defer the bounds recompute to crop-tool close, like the rect drag.
-        self._crop_bounds_dirty = True
+        if persist:
+            self.end_rotation_drag()
+        else:
+            self.move_rotation(angle)
+        new_geo = self.keep_crop_on_photo(replace(self.state.config.geometry, fine_rotation=angle))
+        # A turn keeps the exposure, as the Fine Rotation slider does: only a new crop marks the bounds dirty.
         self.session.update_config(replace(self.state.config, geometry=new_geo), persist=persist)
-        self.rotation_guide_requested.emit()
+        (self.rotation_guide_dropped if persist else self.rotation_guide_requested).emit()
         if persist:
             self.reset_all_peeks()
             self.request_render()
@@ -4843,7 +4966,7 @@ class AppController(QObject):
             return
         current = self.state.config.geometry.fine_rotation
         new_angle = float(np.clip(current + delta_deg, -FINE_ROTATION_LIMIT, FINE_ROTATION_LIMIT))
-        new_geo = replace(self.state.config.geometry, fine_rotation=new_angle)
+        new_geo = self.keep_crop_on_photo(replace(self.state.config.geometry, fine_rotation=new_angle))
         self.session.update_config(replace(self.state.config, geometry=new_geo), persist=True)
         self.rotation_guide_requested.emit()
         self.set_active_tool(ToolMode.NONE)
@@ -4880,6 +5003,8 @@ class AppController(QObject):
         ):
             self.set_status(tr("Square to Film: the frame is already square"), 3000)
             return
+        if not new_geo.crop_from_auto:  # the frame is square now, so Auto Crop finds its edges again
+            new_geo = self.keep_crop_on_photo(new_geo)
         self._crop_bounds_dirty = True
         self.session.update_config(replace(config, geometry=new_geo), persist=True)
         self.rotation_guide_requested.emit()
@@ -4918,7 +5043,7 @@ class AppController(QObject):
         except ValueError as exc:
             self.set_status(str(exc), 3000, "warning")
             return
-        new_geo = replace(geo, converge_v=converge_v, converge_h=converge_h)
+        new_geo = self._keep_warped_crop(replace(geo, converge_v=converge_v, converge_h=converge_h))
         self._crop_bounds_dirty = True
         self.session.update_config(replace(self.state.config, geometry=new_geo), persist=True)
         self._keystone_lines = {}
@@ -5063,6 +5188,7 @@ class AppController(QObject):
             return
         if self.state.active_tool == ToolMode.CROP_MANUAL:
             self.state.active_tool = ToolMode.NONE
+            self.end_rotation_drag()
             self.tool_sync_requested.emit()
         self._crop_bounds_dirty = False
         self._set_auto_crop(True)
@@ -5805,10 +5931,8 @@ class AppController(QObject):
         conf = self.state.config.retouch
         size = float(conf.manual_dust_size)
         # Brush size is a diameter at HEAL_SIZE_REF scale, like the pipeline radius and the
-        # overlay cursor. The trailing zeroes are the retired clone-source offset: repairs
-        # are content-aware now, but the stroke keeps its four-element shape so stored edits
-        # load unchanged.
-        stroke = ([[rx, ry] for rx, ry in raw_pts], size, 0.0, 0.0)
+        # overlay cursor. The zeroes hold the place of the clone-source offset in stored edits.
+        stroke = ([[rx, ry] for rx, ry in raw_pts], size, 0.0, 0.0, HEAL_REBUILD)
         self.session.update_config(
             replace(
                 self.state.config,
@@ -7585,6 +7709,7 @@ class AppController(QObject):
         self.scan_worker.prepare_scan()
         self._scan_as_roll = req.as_roll
         self._scan_roll_name = req.roll_name
+        self._scan_film = (req.film_type, req.params.film_format)
         self.scan_started.emit()
         self.scan_requested.emit(req)
 
@@ -7593,6 +7718,7 @@ class AppController(QObject):
         self.scan_worker.prepare_scan()
         self._scan_as_roll = req.as_roll
         self._scan_roll_name = req.roll_name
+        self._scan_film = (req.film_type, req.params.film_format)
         self._batch_frame_selected = False
         self.scan_started.emit()
         self.scan_batch_requested.emit(req)
@@ -7616,6 +7742,10 @@ class AppController(QObject):
     def eject_scanner(self, device_id: str) -> None:
         """Trigger the scanner's eject action on the worker thread."""
         self.scan_eject_requested.emit(device_id)
+
+    def calibrate_scanner(self, device_id: str) -> None:
+        """Measure the scanner's shading correction again on the worker thread."""
+        self.scan_calibrate_requested.emit(device_id)
 
     def poll_scanner_media(self, device_id: str) -> None:
         """Ask on the worker thread whether film is loaded (result via scan_media_polled)."""
@@ -7652,10 +7782,18 @@ class AppController(QObject):
         self._batch_frame_selected = True
 
     def _record_scan_facts(self, path: str, frame: Optional[int]) -> None:
-        """Record what a scanned file's name does not carry. A Scan as Roll frame takes the Library
-        roll's name at export, so it records no roll name, and a rename still reaches it."""
+        """Record what a scanned file's name does not carry. A One Roll frame takes the Library
+        roll's name at export, so it records no roll name, and a rename still reaches it. A roll
+        this scan creates takes the scan's film type; an existing roll keeps its Film card."""
         roll = "" if self._scan_as_roll else self._scan_roll_name
-        record_capture_facts(self.session.repo, path, roll, frame)
+        film_type, film_format = self._scan_film
+        record_capture_facts(self.session.repo, path, roll, frame, film_type, film_format)
+        mode = scan_process_mode(film_type)
+        folder = os.path.dirname(path)
+        if self._scan_as_roll and mode is not None and rolls.folder_roll_id_for_path(self.session.repo, folder) is None:
+            roll_id = rolls.recognize_folder(self.session.repo, folder)
+            config = with_scanner_positive_default(with_process_mode(DEFAULT_WORKSPACE_CONFIG, mode), path)
+            self._set_roll_cards(roll_id, config, process_mode=mode, positive_source=config.process.positive_source)
 
     def _on_scan_batch_finished(self, paths: list) -> None:
         self.scan_batch_finished.emit(paths)
@@ -7663,10 +7801,26 @@ class AppController(QObject):
     def _discover_scanned(
         self, paths: List[str], selected: str, as_roll: bool, triplet: Optional[dict] = None, select: bool = True
     ) -> None:
-        """With *as_roll* the folder opens as a roll before discovery, which is when Half Frame splits."""
+        """With *as_roll* the folder opens as a roll before discovery, which is when Half Frame splits.
+        Without it, an open roll that *selected* is not in closes first: every loaded frame takes the
+        open roll's settings, and a virtual roll gains the files added to it."""
+        repo = self.session.repo
+        open_roll = self.state.active_roll_id
+        own_rolls = (rolls.folder_roll_id_for_path(repo, os.path.dirname(selected)), *rolls.rolls_containing_path(repo, selected))
+        if not as_roll and open_roll and open_roll not in own_rolls:
+            self.state.active_roll_id = None
+            self._announce_roll_modes(None)
+            self.request_asset_discovery(
+                paths,
+                auto_open=True,
+                replace_existing=True,
+                reselect_path=selected if select else self.state.current_file_path,
+                restore_triplets=triplet,
+            )
+            return
         if as_roll:
             folder = os.path.dirname(selected)
-            roll_id = rolls.recognize_folder(self.session.repo, folder)
+            roll_id = rolls.recognize_folder(repo, folder)
             if roll_id != self.state.active_roll_id:
                 self.state.active_roll_id = roll_id
                 self._announce_roll_modes(roll_id)
@@ -7733,6 +7887,7 @@ class AppController(QObject):
             composite.update(green_path=triplets[0][0], blue_path=triplets[0][1], align=composite["stitch_align"])
         wanted = set(part_paths)
         indices = [i for i, f in enumerate(self.state.uploaded_files) if f["path"] in wanted]
+        self.session.inherit_scan_setup(composite, files[0])
         self.session.apply_composite(indices, composite)
         self.set_status(tr("Stitched {value}", value=count_of(len(files), "frame")), 4000)
         # The composite bypasses asset discovery, so nothing else queues its thumbnail.
@@ -8151,6 +8306,7 @@ class AppController(QObject):
         }
         wanted = set(frame_paths)
         indices = [i for i, f in enumerate(self.state.uploaded_files) if f["path"] in wanted]
+        self.session.inherit_scan_setup(composite, ordered[0])
         self.session.apply_composite(indices, composite)
         stops = math.log2(max(ratios) / min(ratios)) if min(ratios) > 0 else 0.0
         self.set_status(tr("Merged {value} exposures spanning {stops:.1f} stops", value=len(files), stops=stops), 4000)
@@ -8175,6 +8331,8 @@ class AppController(QObject):
         The alternative is every such control remembering to reload for itself, which is
         how the HDR render exposure shipped writing a value that never reached the canvas.
         """
+        if config.geometry != self.state.config.geometry:
+            config = replace(config, geometry=self._keep_warped_crop(config.geometry))
         needs_decode = source_token(config) != source_token(self.state.config)
         # render=False on the decode branch: state_changed would analyse bounds against
         # the stale pre-reload buffer.
@@ -8883,7 +9041,7 @@ class AppController(QObject):
         if self.state.last_metrics.get("display_orient") is not None:
             return
         shown = self.state.canvas_value("base_positive")
-        if isinstance(shown, GPUTexture) and self._pool_overwritten():
+        if isinstance(shown, GPUTexture) and shown.pooled and self._pool_overwritten():
             return
         self.display_transform_changed.emit()
 
@@ -8988,16 +9146,29 @@ class AppController(QObject):
         interactive = not readback_metrics and not compare_capture
         ir_buffer = self.state.preview_ir
         detect_buffer = self.state.preview_detect
-        crop_preview_full = self.state.active_tool in UNCROPPED_PREVIEW_TOOLS and not compare_capture
+        rotation_view = config_override is None and not ephemeral and not compare_capture and self._shows_film(interactive)
+        crop_preview_full = rotation_view or (self.state.active_tool in UNCROPPED_PREVIEW_TOOLS and not compare_capture)
         if (interactive or crop_preview_full) and self.state.preview_proxy is not None:
             preview_raw = self.state.preview_proxy
             # The IR and detection planes must follow the image they are read against.
             ir_buffer = self.state.preview_ir_proxy
             detect_buffer = self.state.preview_detect_proxy
+        hold_scopes = rotation_view and self.hand_geometry is not None
+        if plain and not ephemeral:
+            self._unsettled = interactive or hold_scopes
+        film = (preview_raw, self._film_render_key(), self.state.config.geometry.fine_rotation) if rotation_view else None
+        if film is not None and self._film is not None and film[0] is self._film[0] and film[1] == self._film[1]:
+            if not hold_scopes or self.film_geometry() is not self.hand_geometry:
+                self.film_moved.emit()  # the hand moves the film itself, but not for an undo under it
+            if hold_scopes and self.state.peek_frame is None:
+                self._dispatched_render_state = self._render_state()
+                return
+        after_film, self._film = self._film, film
+        self.print_awaited = config_override is None and not ephemeral and not crop_preview_full
+        if self.print_awaited and after_film is not None and after_film[1][0] == self.state.current_file_hash:
+            self.film_moved.emit()
 
-        target_size = float(APP_CONFIG.preview_render_size)
-        if self.state.hq_preview:
-            target_size = float(max(preview_raw.shape[:2]))
+        target_size = self.preview_long_edge(preview_raw)
 
         # Only a plain render of the saved edit is reproducible on navigate-back. Overrides,
         # splash and tool previews are not memoized. Interactive frames are excluded: a proxy
@@ -9024,10 +9195,14 @@ class AppController(QObject):
             gpu_enabled=self.state.gpu_enabled,
             # A drag of the edit itself reads metrics back from the proxy, so the Analysis
             # panel tracks it. An override must not replace the edit's histograms.
-            readback_metrics=readback_metrics or (interactive and config_override is None and not ephemeral),
+            readback_metrics=readback_metrics
+            or (interactive and config_override is None and not ephemeral and (not hold_scopes or self._overlays_follow_film())),
             ir_buffer=ir_buffer,
             detect_buffer=detect_buffer,
             crop_preview_full=crop_preview_full,
+            rotation_view=rotation_view,
+            hold_scopes=hold_scopes,
+            hold_meter=interactive and plain and (self._warping or self.hand_geometry is not None),
             ephemeral=ephemeral,
             memo_key=memo_key,
             compare=compare_capture,
@@ -9053,6 +9228,7 @@ class AppController(QObject):
             interactive_scopes=interactive_scopes,
             turn_gen=self._geometry_turn_gen,
             scope_lut=self.scope_proof_lut(),
+            canvas_on_gpu=self.state.gpu_enabled and not self.state.gpu_viewport_failed,
         )
 
         self._cancel_neighbor_prefetch()
@@ -9092,10 +9268,91 @@ class AppController(QObject):
                 can_clone = can_keep and not self._pool_overwritten()
                 self.compare_render_starting.emit(can_clone, can_keep)
             if task.gpu_enabled:
-                self._last_render_identity = None
+                self._shared_texture_taken()
                 self._pool_overwrites += 1
         self._is_rendering = True
         self._emit_render(task)
+
+    def move_rotation(self, angle: float) -> None:
+        """A Fine Rotation handle moved: turn the picture on screen now, and have the render that follows
+        show the whole film."""
+        if not self._turns_the_edit():
+            edit = self.state.config.geometry
+            self._turn_start = (self.state.current_file_hash, edit, self._crop_before_turns(edit))
+        (_photo, edit, start), raw = self._turn_start, self.state.preview_raw
+        turned = replace(edit, fine_rotation=angle)
+        self.hand_geometry = turned_crop(start, turned, raw.shape) if raw is not None else turned
+        self.rotation_live.emit(self.hand_geometry)
+
+    def _turns_the_edit(self) -> bool:
+        """False with no handle down, and after an undo, a quarter turn or another photo under the hand."""
+        if self._turn_start is None:
+            return False
+        (photo, began, start), edit = self._turn_start, self.state.config.geometry
+        moved = replace(began, fine_rotation=edit.fine_rotation, crop_detect_key=edit.crop_detect_key)
+        if began.crop_from_auto:
+            moved = replace(moved, crop_rect=edit.crop_rect)
+        elif self.state.preview_raw is not None:
+            moved = turned_crop(start, moved, self.state.preview_raw.shape)
+        return photo == self.state.current_file_hash and moved == edit
+
+    def end_rotation_drag(self) -> None:
+        """Before the release commits, so its render is the print again."""
+        self._turn_start = self.hand_geometry = None
+        self.rotation_live_ended.emit()
+
+    def film_geometry(self) -> GeometryConfig:
+        """The geometry the canvas shows the whole film under: the hand's, then the edit's."""
+        if self.hand_geometry is not None and self._turns_the_edit():
+            return self.hand_geometry
+        return self.state.config.geometry
+
+    def begin_warp_drag(self) -> None:
+        """A Fine Rotation, Tilt, Swing or distortion handle is down: its frames hold the meter."""
+        self._warping = True
+
+    def finish_warp_drag(self) -> None:
+        """The handle is up. A drag back to where it began commits nothing, so the settled frame has to be asked for."""
+        self.end_rotation_drag()
+        self._warping = False
+        self.rotation_guide_dropped.emit()
+        if self._unsettled:
+            self.request_render()
+
+    def preview_long_edge(self, preview: np.ndarray) -> float:
+        return float(max(preview.shape[:2]) if self.state.hq_preview else APP_CONFIG.preview_render_size)
+
+    def _shows_film(self, interactive: bool) -> bool:
+        """The crop tool and a Fine Rotation drag show the whole film, turned by the canvas, except where
+        something on the canvas is laid out for the print."""
+        st = self.state
+        turning = (
+            interactive
+            and self.hand_geometry is not None
+            and st.active_tool not in UNCROPPED_PREVIEW_TOOLS
+            and not st.zones_overlay
+            and not st.last_metrics.get("gpu_fallback")
+        )
+        return (
+            (turning or st.active_tool == ToolMode.CROP_MANUAL)
+            and st.gpu_enabled
+            and not st.gpu_viewport_failed
+            and not (st.compare_mode or st.compare_hold or st.test_strip or st.export_size_view)
+            and not (st.flat_peek or st.average_peek or st.negative_peek or st.embedded_peek or st.flatfield_peek)
+            and self.active_diptych() is None
+        )
+
+    def _film_render_key(self) -> tuple:
+        """What a render of the whole film depends on, and whether it brings the metrics back. A turn and a crop are
+        not in it: the canvas moves them."""
+        config = self.state.config
+        still = replace(config.geometry, fine_rotation=0.0, crop_rect=None, crop_detect_key="")
+        return self.state.current_file_hash, replace(config, geometry=still), self._overlays_follow_film()
+
+    def _overlays_follow_film(self) -> bool:
+        """Something drawn on the canvas reads the frame's film coordinates, which come with the metrics."""
+        st = self.state
+        return bool(st.active_tool != ToolMode.NONE or st.dust_overlay_mode != "off" or (st.config.local.masks and st.local_masks_shown))
 
     def _emit_render(self, task: RenderTask) -> None:
         """Start *task*. The texture on screen is read here, at dispatch, because a queued task
@@ -9168,14 +9425,16 @@ class AppController(QObject):
 
     def _capture_compare_before(self, metrics: Dict[str, Any]) -> None:
         """Keep the baseline render's pixels for the split. The GPU pool overwrites its
-        textures on the next frame, so clone in VRAM (or read back on CPU path) now."""
+        textures on the next frame, so clone in VRAM (or read back on CPU path) now. An HQ
+        frame has memory of its own, which is kept as it is."""
         buffer = metrics.get("base_positive")
         was_gpu_pool = isinstance(buffer, GPUTexture)
         if was_gpu_pool:
             assert isinstance(buffer, GPUTexture)
-            if self.state.gpu_enabled and not self.state.gpu_viewport_failed:
+            on_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed
+            if on_gpu and not isinstance(self.state.last_metrics.get("base_positive"), np.ndarray):
                 try:
-                    cloned = buffer.clone_gpu()
+                    cloned = buffer.clone_gpu() if buffer.pooled else buffer
                     prev = self.state.compare_before
                     self.state.compare_before = cloned
                     self.state.compare_before_rect = metrics.get("content_rect")
@@ -9230,6 +9489,12 @@ class AppController(QObject):
             self.compare_before_staged.emit(False)
         if isinstance(prev, GPUTexture):
             prev.destroy()
+
+    def close_compare(self) -> None:
+        """Turn the split off. The crop tool shows the print under a split, and the whole film without one."""
+        self.exit_compare()
+        if self._shows_film(interactive=False):
+            self.request_render(keep_overlays=True)
 
     def compare_with_history_step(self, index: int) -> None:
         """Open the split against a history step instead of the default conversion."""
@@ -9347,7 +9612,7 @@ class AppController(QObject):
         if self._card_compare_saved is not None:
             self.end_card_compare()
         if self.state.compare_mode:
-            self.exit_compare()
+            self.close_compare()
         else:
             # Mutually exclusive with flat-peek: drop it so its toggle cannot stay lit while
             # the compare baseline is on screen. toggle_flat_peek exits compare the same way.
@@ -9688,6 +9953,7 @@ class AppController(QObject):
             "base_positive": buffer,
             "content_rect": None,
             "crop_preview_full": crop_preview_full,
+            "rotation_view": False,
             "render_long_edge": int(max(buffer.shape[:2])),
             "splash": splash,
             "flat_intent": False,
@@ -10998,16 +11264,31 @@ class AppController(QObject):
         self._is_rendering = False
         self._clear_busy_toast()
 
+        if not isinstance(metrics.get("base_positive"), GPUTexture):
+            # The CPU path turns the frame itself, so each angle needs a render, also the ones asked for meanwhile.
+            if self._film is not None and self.hand_geometry is not None and self._film[2] != self.state.config.geometry.fine_rotation:
+                self._render_debounce.start()
+            self._film = None
+
         # The queue still drains — only the frame this render produced is unusable.
         if self._renders_another_frame(metrics):
+            self._film = None
             if metrics.get("compare"):
                 self._in_flight_compare_key = ""
                 if isinstance(metrics.get("base_positive"), GPUTexture) or metrics.get("gpu_fallback"):
-                    self._last_render_identity = None
+                    AppController._shared_texture_taken(self)
             else:
                 self._shown_pool_stamp = None
             self._dispatch_pending_render()
             AppController._continue_background_work(self)
+            return
+
+        # The hand took the slider again before this print landed, and the film it asked for since is next.
+        film_shown = bool(self.state.last_metrics.get("rotation_view"))
+        if metrics.get("memo_key") and film_shown and self.hand_geometry is not None and self._film is not None:
+            metrics["dropped"] = True
+            self._freeze_resolved_meter(metrics)  # its bounds are stored too
+            self._dispatch_pending_render()
             return
 
         # The baseline half of the split is stashed, never displayed: it must not reach
@@ -11016,7 +11297,7 @@ class AppController(QObject):
             compare_key = self._in_flight_compare_key or metrics.get("compare_key") or ""
             self._in_flight_compare_key = ""
             if isinstance(metrics.get("base_positive"), GPUTexture) or metrics.get("gpu_fallback"):
-                self._last_render_identity = None
+                AppController._shared_texture_taken(self)
             if metrics.get("gpu_fallback"):
                 if not self._gpu_fallback_notified:
                     self._gpu_fallback_notified = True
@@ -11077,6 +11358,7 @@ class AppController(QObject):
 
         with self.state.metrics_lock:
             self.state.last_metrics.pop("display_orient", None)
+            self.state.last_metrics.pop("gpu_fallback", None)  # of this frame, not of one before it
             self.state.last_metrics.update(metrics)
             _stamp_render_serial(self.state.last_metrics, metrics)
             self.state.last_metrics["splash"] = False
@@ -11101,10 +11383,11 @@ class AppController(QObject):
             self.set_status(tr("GPU acceleration failed. Using the CPU."), 5000, kind="warning")
 
         # A stale baseline stays up until its replacement lands, or a drag that changes it on
-        # every tick would blink the split. The fallback only outdates one held in VRAM.
+        # every tick would blink the split. An edit in host memory (the fallback, or an HQ frame too
+        # large for the GPU) outdates one held in VRAM: the canvas draws both or neither on the GPU.
         compare_before = self.state.compare_before
         if compare_before is not None and (
-            (metrics.get("gpu_fallback") and isinstance(compare_before, GPUTexture)) or self._compare_before_turn != self._compare_turn()
+            (isinstance(result, np.ndarray) and isinstance(compare_before, GPUTexture)) or self._compare_before_turn != self._compare_turn()
         ):
             self.state.compare_before_rect = None
             self.state.compare_before_key = ""
@@ -11126,7 +11409,10 @@ class AppController(QObject):
 
         # By reference, because display buffers are read-only downstream. After the repaint:
         # overwriting an entry frees the texture the canvas has just stopped sampling.
-        if memoizable and isinstance(result, np.ndarray):
+        # An HQ frame waits for load_file while there is room, and otherwise takes the place
+        # of an entry now, so that the frame on screen counts toward the budget.
+        own_texture = isinstance(result, GPUTexture) and not result.pooled
+        if memoizable and (isinstance(result, np.ndarray) or (own_texture and self._render_memo.full())):
             self._render_memo.store(
                 metrics["source_hash"],
                 metrics["memo_key"],
@@ -11136,6 +11422,10 @@ class AppController(QObject):
                     "render_long_edge": metrics.get("render_long_edge", 0),
                 },
             )
+
+        if isinstance(result, GPUTexture):
+            # The canvas has moved on from it, and an HQ frame is hundreds of MB.
+            self._spared_texture = None
 
         if should_update_thumb:
             self._thumb_config = self.state.config
@@ -11309,13 +11599,14 @@ class AppController(QObject):
         if self._renders_another_frame(metrics) or metrics.get("compare"):
             return
 
-        with self.state.metrics_lock:
-            # Keep render_identity: _carry_render_identity may have moved it on since the render.
-            self.state.last_metrics.update({k: v for k, v in metrics.items() if k != "render_identity"})
-            _stamp_render_serial(self.state.last_metrics, metrics)
-        if "ir_degenerate" in metrics:
-            self.state.ir_degenerate = bool(metrics["ir_degenerate"])
-        self.metrics_available.emit(metrics)
+        if not metrics.get("dropped"):
+            with self.state.metrics_lock:
+                # Keep render_identity: _carry_render_identity may have moved it on since the render.
+                self.state.last_metrics.update({k: v for k, v in metrics.items() if k != "render_identity"})
+                _stamp_render_serial(self.state.last_metrics, metrics)
+            if "ir_degenerate" in metrics:
+                self.state.ir_degenerate = bool(metrics["ir_degenerate"])
+            self.metrics_available.emit(metrics)
 
         # Do not persist bounds from a splash render, or from a frame with no identity of
         # its own: they are not this frame's bounds. Nor from a mid-gesture frame, which
@@ -11405,6 +11696,7 @@ class AppController(QObject):
 
     def _on_render_error(self, message: str) -> None:
         self.state.is_processing = self._is_rendering = False
+        self._film = None
         self._in_flight_compare_key = ""
         self._busy_toast = False  # the failure message below replaces the toast
         logger.error(f"Render failure: {message}")

@@ -5,14 +5,17 @@ The worker previously read task.linear_raw and passed linear_raw=True to
 load_linear_preview; both were renamed to use_camera_wb during the #210 merge.
 A wrong reference here is a silent runtime crash (not a merge conflict), so these
 tests pin the wiring:
-  - camera-WB preview (use_camera_wb=True): a lean no-WB decode (decode_for_detection)
-    before classifying, since the C41 orange mask is hidden by camera WB.
+  - camera-WB preview (use_camera_wb=True): the answer the load measured before its white
+    balance, which hides the C41 orange mask, or else a lean no-WB decode (decode_for_detection).
   - no-WB preview (use_camera_wb=False): classify the buffer we already have.
 """
 
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pytest
+from test_ahd_parity import write_cfa_dng
+from xtrans_cfa import XTRANS_CFA, write_xtrans_dng
 
 from negpy.features.rgbscan.models import RgbScanConfig
 from negpy.features.process.models import ProcessMode
@@ -233,3 +236,105 @@ def test_the_decode_orientation_rides_out_with_the_loaded_preview(qapp):
     worker.process(PreviewLoadTask(file_path="turned.ARW", workspace_color_space="Adobe RGB", use_camera_wb=False, use_splash=False))
 
     assert finished[0][6][4] == 6
+
+
+def _film_raw(path, film: str, sensor: str, black: tuple = (256,)) -> None:
+    """A raw of masked color film or of B&W film, with a white balance that hides the mask."""
+    rng = np.random.default_rng(3)
+    h, w = 1200, 1800
+    scene = rng.uniform(0.2, 1.0, size=(h // 60, w // 60, 1 if film == "bw" else 3)).repeat(60, 0).repeat(60, 1)
+    rgb = scene * ((0.5, 0.5, 0.5) if film == "bw" else (0.9, 0.45, 0.3))
+    cfa = XTRANS_CFA if sensor == "xtrans" else np.array([[0, 1], [1, 2]])
+    colors = np.tile(cfa, (h // len(cfa), w // len(cfa)))
+    mosaic = (256 + 15000 * np.take_along_axis(rgb, colors[..., None], 2)[..., 0]).astype(np.uint16)
+    if sensor == "xtrans":
+        write_xtrans_dng(path, mosaic, neutral=(0.9, 0.45, 0.3))
+    else:
+        write_cfa_dng(path, mosaic, (0, 1, 1, 2), black=black, neutral=(0.9, 0.45, 0.3))
+
+
+def _load(manager, path, **settings):
+    from negpy.desktop.workers.render import PreviewLoadTask, PreviewLoadWorker
+
+    worker, finished = PreviewLoadWorker(manager), []
+    worker.finished.connect(lambda *args: finished.append(args))
+    task = PreviewLoadTask(
+        **{
+            "file_path": str(path),
+            "workspace_color_space": "Adobe RGB",
+            "use_camera_wb": True,
+            "file_hash": "h",
+            "detect_mode": True,
+            "detect_source": True,
+            **settings,
+        }
+    )
+    worker.process(task)
+    return finished[0][5], finished[0][9]
+
+
+@pytest.mark.parametrize("sensor", ["bayer", "xtrans"])
+@pytest.mark.parametrize("film", ["c41", "bw"])
+@pytest.mark.parametrize("settings", [{}, {"use_splash": False}, {"full_resolution": True}, {"demosaic": "AHD"}, {"highlight_mode": 2}])
+def test_a_camera_wb_load_detects_the_film_without_a_second_read(tmp_path, qapp, sensor, film, settings):
+    from negpy.features.process.logic import detect_process_and_source
+    from negpy.services.rendering.preview_manager import PreviewManager
+
+    path = tmp_path / "f.dng"
+    _film_raw(path, film, sensor)
+    want = detect_process_and_source(PreviewManager().decode_for_detection(str(path)))
+    assert want == ((ProcessMode.BW, False) if film == "bw" else (ProcessMode.C41, True))
+    manager = PreviewManager()
+    with patch.object(manager, "decode_for_detection") as second_read:
+        assert _load(manager, path, **settings) == want
+        assert _load(manager, path, **settings) == want  # from the preview cache
+    second_read.assert_not_called()
+
+
+def test_a_raw_only_libraw_can_decode_is_read_again(tmp_path, qapp):
+    from negpy.services.rendering.preview_manager import PreviewManager
+
+    path = tmp_path / "f.dng"
+    _film_raw(path, "c41", "bayer", black=(200, 260, 310, 290))
+    manager = PreviewManager()
+    with patch.object(manager, "decode_for_detection", wraps=manager.decode_for_detection) as second_read:
+        assert _load(manager, path) == (ProcessMode.C41, True)
+    second_read.assert_called_once_with(str(path))
+
+
+def test_a_failed_measurement_leaves_the_load_and_the_second_read(tmp_path, qapp):
+    from negpy.services.rendering import preview_manager as pm
+
+    path = tmp_path / "f.dng"
+    _film_raw(path, "bw", "bayer")
+    manager = pm.PreviewManager()
+    with (
+        patch.object(pm, "fast_neutral_samples", side_effect=ValueError),
+        patch.object(manager, "decode_for_detection", wraps=manager.decode_for_detection) as second_read,
+    ):
+        assert _load(manager, path) == (ProcessMode.BW, False)
+    second_read.assert_called_once_with(str(path))
+
+
+@pytest.mark.parametrize("balance, measured", [((True, False), True), ((False, False), False), ((False, True), False)])
+def test_only_a_camera_wb_load_measures_the_film(tmp_path, balance, measured):
+    """Another load is classified from its own pixels, which carry no camera white balance unless it is baked in."""
+    from negpy.services.rendering.preview_manager import PreviewManager
+
+    path = tmp_path / "f.dng"
+    _film_raw(path, "c41", "bayer")
+    _, _, meta = PreviewManager().load_linear_preview(str(path), "Adobe RGB", balance[0], bake_camera_wb=balance[1])
+    assert meta["film"] == ((ProcessMode.C41, True) if measured else None)
+
+
+def test_the_film_is_measured_to_the_white_level_of_the_camera(tmp_path):
+    from negpy.services.rendering import preview_manager as pm
+
+    path = tmp_path / "f.dng"
+    _film_raw(path, "c41", "bayer")
+    with (
+        patch.object(pm, "_user_sat", return_value=9000),
+        patch.object(pm, "fast_neutral_samples", wraps=pm.fast_neutral_samples) as samples,
+    ):
+        pm.PreviewManager().load_linear_preview(str(path), "Adobe RGB", True)
+    assert samples.call_args.args[-1] == 9000

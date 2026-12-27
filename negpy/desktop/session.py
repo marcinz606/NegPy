@@ -68,7 +68,9 @@ from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.kernel.system.config import APP_CONFIG, DEFAULT_WORKSPACE_CONFIG
 from negpy.kernel.system.text import count_of
-from negpy.services.assets.capture_facts import capture_facts
+from negpy.features.geometry.models import AspectRatio
+from negpy.infrastructure.scanners.params import film_format_crop_ratio
+from negpy.services.assets.capture_facts import capture_facts, scan_film
 from negpy.services.assets.capture_modes import BLEND, SINGLE, capture_modes
 from negpy.services.assets.composites import remember_composites
 from negpy.services.assets import scan_setup as scan_setups
@@ -1610,6 +1612,12 @@ class DesktopSessionManager(QObject):
         scan_setups.save(self.repo, records)
         self._scan_setups.update({k: setup for k in records})
 
+    def inherit_scan_setup(self, composite: dict, primary: dict) -> None:
+        """Give a merge or stitch with no record and no edit yet the Setup of its *primary* frame: its
+        fresh hash would otherwise read as a camera under the default light."""
+        if not scan_setups.load(self.repo, [composite["hash"]]) and self.repo.load_file_settings(composite["hash"]) is None:
+            self.set_scan_setup([composite], self.scan_setup_for(primary))
+
     @contextmanager
     def carried_crop_kept(self) -> Iterator[None]:
         """Saves inside leave the carried crop (Auto Crop, rect, key) as it was. A Geometry
@@ -1754,8 +1762,13 @@ class DesktopSessionManager(QObject):
         return config if self._roll_sets_positive(asset) else with_scanner_positive_default(config, asset["path"])
 
     def _with_capture_facts(self, config: WorkspaceConfig, path: str) -> WorkspaceConfig:
-        """A fresh frame's scanned roll name and frame number. A saved edit already holds its own.
-        Applied before the roll's defaults, so a roll name set on the roll wins."""
+        """A fresh frame's scanned roll name, frame number, Film Mode and crop ratio. A saved edit
+        already holds its own. Applied before the roll's defaults, so a value set on the roll wins."""
+        mode, film_format = scan_film(self.repo, path)
+        if mode is not None:
+            config = with_process_mode(config, mode)
+        if (ratio := film_format_crop_ratio(film_format)) is not None:
+            config = replace(config, geometry=replace(config.geometry, autocrop_ratio=AspectRatio(ratio)))
         roll, frame = capture_facts(self.repo, path)
         if not roll and frame is None:
             return config

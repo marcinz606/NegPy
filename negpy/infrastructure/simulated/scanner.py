@@ -1,6 +1,7 @@
 """A film scanner backend with no device behind it: one device per shape of Scan panel.
 
-Feeder (frames by index, IR, eject), prescan (preview, then crop) and roll (frames found on the strip).
+Feeder (frames by index, IR, eject), prescan (preview, then crop), roll (frames found on the strip)
+and slides (one mounted slide at a time).
 """
 
 import threading
@@ -76,7 +77,32 @@ DEVICES = (
             film_types=tuple(FILM_TYPES),
             max_samples=16,
             superfine=True,
+            deband=True,
             exposure_lock=True,
+            analog_gain=True,
+            white_balance_lock=True,
+            calibrate=True,
+        ),
+    ),
+    ScannerDevice(
+        id="sim:slides",
+        vendor="Simulated",
+        model="LS-50 (slide feeder)",
+        capabilities=ScannerCapabilities(
+            ir_channel=True,
+            supported_dpi=(1000, 2000, 4000),
+            supported_depths=(16,),
+            sources=(ScanMode.NEGATIVE, ScanMode.POSITIVE),
+            max_area_mm=_AREA_MM,
+            can_eject=True,
+            hw_clean=True,
+            fixed_gate=True,
+            film_types=tuple(FILM_TYPES),
+            max_samples=16,
+            exposure_lock=True,
+            analog_gain=True,
+            white_balance_lock=True,
+            calibrate=True,
         ),
     ),
 )
@@ -127,6 +153,10 @@ class SimulatedBackend:
 
     def eject(self, device_id: str) -> bool:
         return _BY_ID[device_id].capabilities.can_eject
+
+    def calibrate(self, device_id: str) -> None:
+        if not _BY_ID[device_id].capabilities.calibrate:
+            raise RuntimeError("This scanner has no calibration")
 
     def detect_frames(self, device_id: str, *, film_format: str | None = None, film_type: str = "negative") -> int:
         return _ROLL_FRAMES

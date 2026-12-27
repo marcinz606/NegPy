@@ -234,3 +234,21 @@ def test_recipe_frames_follow_their_own_overwrite_flag(tmp_path):
     assert AppController._resolve_export_conflicts(fake, [recipe_task, plain_task]) is None
     asked = fake._prompt_overwrite_conflicts.call_args[0][0]
     assert [os.path.basename(p) for p in asked] == [os.path.basename(resolve_export_target_path(plain_task))]
+
+
+@pytest.mark.parametrize("args, code, level", [([], 1, "ERROR"), (["scan.tif"], 0, "INFO")])
+def test_a_second_launch_fails_only_when_it_has_no_files_to_hand_over(monkeypatch, caplog, args, code, level):
+    from negpy.desktop import launch, main
+
+    handed = []
+    monkeypatch.setattr(launch, "hand_off", lambda name, request: handed.append(request) or True)
+    monkeypatch.setattr(main, "setup_logging", lambda level: None)
+    monkeypatch.setattr(main, "_install_exception_hook", lambda: None)
+    monkeypatch.setattr(main.sys, "argv", ["negpy", *args])
+    monkeypatch.setattr(main.logger, "propagate", True)
+
+    with caplog.at_level("INFO"), pytest.raises(SystemExit) as stopped:
+        main.main()
+
+    assert stopped.value.code == code and len(handed) == 1
+    assert caplog.records[-1].levelname == level

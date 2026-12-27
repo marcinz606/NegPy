@@ -55,6 +55,14 @@ _DETECT_PROXY_MIN = 0.15
 # rim does not repair to a hard line.
 _MANUAL_RIM_PX = 1.5
 
+# Search strokes: only the marks the optical detector finds under the stroke are repaired. Dust is
+# dense and a scratch thin, so the detector runs on the density and on its negative. One seed bar,
+# no texture ramp: only clean grain has to stay under the bar.
+_PAINT_Z = 5.0
+# Cap on the detector size under paint, px at HEAL_SIZE_REF. The size follows the brush so a
+# mark that fills it is not its own background; the cap bounds the windows of a wide brush.
+_PAINT_SIZE_MAX = 16.0
+
 # Transport scratches: a nearly straight mark a few px wide along the film. Per pixel it sits
 # under the spot seed bar, so only integrating along the line finds it.
 #
@@ -356,6 +364,84 @@ def exclusion_token(retouch) -> str:
     if not retouch.dust_exclusion_strokes:
         return ""
     return "|ex" + hashlib.sha1(repr(retouch.dust_exclusion_strokes).encode()).hexdigest()[:12]
+
+
+def is_search_stroke(stroke: Tuple) -> bool:
+    """A painted heal stroke without the HEAL_REBUILD mark. A click rebuilds its spot either way."""
+    return len(stroke) < 5 and len(stroke[0]) > 1
+
+
+def paint_to_score(
+    plane: ImageBuffer,
+    strokes: Iterable[Tuple],
+    averaged: Optional[ImageBuffer] = None,
+) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+    """Search strokes on the detection plane → ``(score, hair_mask)`` at its shape, each
+    None when empty. The scratch pass reads ``averaged``, the same frame without the min-pooling,
+    which erases a thin bright mark. A click that finds nothing takes its own footprint. Points
+    scale by the full size, not size - 1: the edits that hold these strokes were painted so."""
+    entries: List[Tuple[List, float]] = [(list(s[0]), float(s[1])) for s in strokes]
+    if not entries:
+        return None, None
+
+    h, w = plane.shape[:2]
+    score = np.ones((h, w), dtype=np.float32)
+    hair = np.zeros((h, w), dtype=np.uint8)
+    # Brush size is a diameter at HEAL_SIZE_REF, so the footprint matches the cursor at any
+    # resolution (overlay._brush_screen_radius draws size/(2*REF)).
+    scale = max(w, h) / HEAL_SIZE_REF
+    film = film_scale((h, w))
+
+    for points, size in entries:
+        radius = max(1.0, size * scale * 0.5)
+        chain = [(float(p[0]) * w, float(p[1]) * h) for p in points]
+        if len(chain) >= 3:
+            chain = smooth_polyline(chain, closed=False)
+        pts = np.array(chain, dtype=np.float32)
+
+        base = max(1.0, min(2.0 * radius, _PAINT_SIZE_MAX * film))
+        pad = int(radius) + _texture_win(base) // 2 + 1
+        x0 = max(0, int(pts[:, 0].min()) - pad)
+        y0 = max(0, int(pts[:, 1].min()) - pad)
+        x1 = min(w, int(pts[:, 0].max()) + pad + 1)
+        y1 = min(h, int(pts[:, 1].max()) + pad + 1)
+        if x1 <= x0 or y1 <= y0:
+            continue
+
+        local = np.ascontiguousarray(np.round(pts - (x0, y0)).astype(np.int32))
+        r = max(1, int(round(radius)))
+        cover = negpy_core.stroke_cover((y1 - y0, x1 - x0), [(local, r, max(1, int(round(2.0 * radius))))])
+        if not cover.any():
+            continue
+
+        thin = plane if averaged is None else averaged
+        dust = np.ascontiguousarray(_density(plane[y0:y1, x0:x1]), dtype=np.float32)
+        scratch = np.ascontiguousarray(-_density(thin[y0:y1, x0:x1]), dtype=np.float32)
+        marks = np.zeros(cover.shape, dtype=bool)
+        for side in (dust, scratch):
+            s, hm = _detect_from_stats(_dust_stats_px(side, base), _PAINT_Z, _PAINT_Z, base, film, texture=False, proxy_min=-1.0)
+            if s is not None:
+                marks |= s <= _IR_SCORE_FLOOR + 1e-6
+            if hm is not None:
+                marks |= hm > 0
+        # Shape is read after the cut: the span of a long mark under a small brush is a speck.
+        marks &= cover > 0
+        compact, hm = split_hairs(marks.astype(np.uint8))
+        # Feather the rim inside the footprint: a mark that crosses it must not repair to a step.
+        rim = np.clip(negpy_core.distance_transform(cover, 2, 3) / _MANUAL_RIM_PX, 0.0, 1.0)
+        # The inpaint dilates its mask, so a hair stops short of the rim.
+        hairs = (hm > 0) & (rim >= 1.0) if hm is not None else np.zeros(cover.shape, dtype=bool)
+        if not compact.any() and not hairs.any():
+            # A click whose pointer moved arrives as a short stroke; past the radius it is a drag.
+            if float(np.ptp(pts, axis=0).max()) > radius:
+                continue
+            compact = cover
+        if compact.any():
+            found = (1.0 - rim * (1.0 - _mask_to_score(compact, _DETECT_PAD_PX * film))).astype(np.float32)
+            np.minimum(score[y0:y1, x0:x1], found, out=score[y0:y1, x0:x1])
+        hair[y0:y1, x0:x1][hairs] = 1
+
+    return (score if (score < 1.0).any() else None), (hair if hair.any() else None)
 
 
 def manual_bake_token(retouch) -> str:

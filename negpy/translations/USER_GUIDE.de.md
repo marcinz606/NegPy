@@ -90,7 +90,7 @@ Die Falte **Messwerte** enthält Zahlen zum Scan. Ein bernsteinfarbener Wert ist
 *   **Reparatur**: Anteil des Bildes, den die Staubentfernung neu geschrieben hat.
 *   **Gamut**: Anteil, den der Proof-Drucker nicht drucken kann, solange du einen Softproof nutzt.
 
-<!-- panel:basic src:997366d1 -->
+<!-- panel:basic src:5a8c1b09 -->
 ### Einfach: die Regler, die die meisten Bilder brauchen
 
 Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eigenen Karte, eine Änderung erscheint also an beiden Stellen.
@@ -99,22 +99,22 @@ Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eige
 *   **WB wählen**: Klicke im Bild auf etwas, das grau sein soll. NegPy korrigiert die Farbe.
 *   **Probestreifen**: zeigt ein Raster von Versionen mit unterschiedlicher Helligkeit und unterschiedlichem Kontrast. Klicke auf die Version, die dir gefällt.
 *   **Auto-Zuschnitt**: findet die Kanten des Bildes und schneidet darauf zu.
-*   **Helligkeit**: wie hell der Abzug ist. Nach rechts wird der Abzug heller. Der Regler entspricht der **Abzugsdichte** auf der Karte Ton, die andersherum läuft: Die Zahl sinkt, wenn der Abzug heller wird.
-*   **Kontrast**: Nach rechts steigt der Kontrast. Der Regler entspricht der **ISO-R-Gradation** auf der Karte Ton, wo eine kleinere Zahl mehr Kontrast gibt.
+*   **Abzugsdichte**: wie hell oder dunkel der Abzug ist. Niedriger ist heller.
+*   **ISO-R-Gradation**: der Kontrast. Eine kleinere Zahl gibt mehr Kontrast.
 *   **Temperatur**: macht das Bild wärmer oder kühler.
-*   **Chroma**: die Stärke der Farben.
+*   **Farbstofftrennung**: Farbstärke im Abzug. 1 ist unverändert.
 *   **Schärfen**: macht Details schärfer.
 *   **Papier**: das Papier, auf das das Bild abgezogen wird.
 
 Wenn sich dieser Tab öffnet, gehen die Karten Filterung, Ton und Papieransprache zurück auf **Global**. So ändern diese Regler das ganze Bild.
 
-<!-- panel:autocrop src:3047f00d -->
+<!-- panel:autocrop src:33ceed8a -->
 ### 4.1 Zuschnitt
 
 Wähle den Teil des Bildes, der bleibt, von Hand oder mit dem Auto-Zuschnitt.
 
-*   **Zeichnen**: Ziehe einen Zuschnitt auf das Bild. Ziehe an einer Ecke, um die Größe zu ändern, im Inneren, um ihn zu verschieben, oder außerhalb des Rahmens, um ihn zu drehen. `Enter` oder **Fertig** behält den Zuschnitt, `Esc` stellt den vorherigen Zuschnitt wieder her. Das **×** entfernt einen gezeichneten Zuschnitt. Beim Zeichnen wird der Auto-Zuschnitt ausgeschaltet.
-*   **Auto-Zuschnitt** (auch in der Leiste des Tabs Geometrie): findet die Ränder des Bildes und schneidet darauf zu.
+*   **Zeichnen**: Ziehe einen Zuschnitt auf das Bild. Ziehe an einer Ecke, um die Größe zu ändern, im Inneren, um ihn zu verschieben, oder außerhalb des Rahmens, um ihn zu drehen. `Enter` oder **Fertig** behält den Zuschnitt, `Esc` stellt den vorherigen Zuschnitt wieder her. Auf einem gedrehten oder geneigten Bild endet der Zuschnitt am Rand des Scans. Das **×** entfernt einen gezeichneten Zuschnitt. Beim Zeichnen wird der Auto-Zuschnitt ausgeschaltet.
+*   **Auto-Zuschnitt** (auch in der Leiste des Tabs Geometrie): findet die Ränder des Bildes und schneidet darauf zu. Er sucht nur einmal: Wenn du das Bild drehst oder neigst, geht der Zuschnitt mit. Um neu zu suchen, schalte Auto-Zuschnitt aus und wieder ein.
 *   **Verhältnis**: die Form des Zuschnitts, zum Beispiel `3:2` oder `1:1`, passend zum Bild gedreht. **Frei** nutzt die Form, die NegPy findet, und du kannst jeweils eine Seite ziehen. **Erkennen** wählt die nächste Standardform.
 *   **Hilfslinien**: Kompositionslinien, zum Beispiel Drittel, während du zeichnest. Die Dreh-Schaltfläche dreht sie.
 *   **Modus** (Falte Auto-Zuschnitt-Einstellungen): **Nur Bild** schneidet auf das Bild zu. **Filmrand** behält den ganzen Film mit Rand und Perforation.
@@ -124,7 +124,7 @@ Wähle den Teil des Bildes, der bleibt, von Hand oder mit dem Auto-Zuschnitt.
 
 Der Auto-Zuschnitt braucht die Scannerlichtquelle oder den Halter als hellsten Teil des Scans. Er lässt ein Bild unverändert, wenn das Bild so hell ist wie die Lichtquelle oder das nächste Bild einen großen Teil einer Seite füllt. Schneide ein solches Bild von Hand zu oder nutze **Filmrand** und schneide nach innen.
 
-<!-- panel:geometry src:ad12a4c6 -->
+<!-- panel:geometry src:d2d44e95 -->
 ### 4.2 Geraderichten
 
 Drehe das Bild und richte es gerade aus.
@@ -132,7 +132,7 @@ Drehe das Bild und richte es gerade aus.
 *   **Drehen** und **Spiegeln**: drehen das Bild um eine Vierteldrehung oder spiegeln es. Die Werkzeugleiste hat dieselben Schaltflächen.
 *   **Ausrichten**: Zeichne eine Linie entlang des Horizonts oder einer senkrechten Kante. Das Bild dreht sich, bis die Linie gerade ist.
 *   **An Film ausrichten** (auch in der Leiste des Tabs Geometrie): richtet das Bild an den Kanten des Films aus. Der Bildinhalt zählt dabei nicht. Ein schief fotografiertes Bild bleibt also schief.
-*   **Feindrehung**: dreht das Bild in kleinen Schritten. Positiv ist im Uhrzeigersinn.
+*   **Feindrehung**: dreht das Bild in kleinen Schritten. Positiv ist im Uhrzeigersinn. Ein gezeichneter Zuschnitt schrumpft, damit er im Scan bleibt, auch bei Neigung und Schwenkung. Er wächst wieder, wenn du zurückdrehst, bis du NegPy schließt.
 *   **Neigung** und **Schwenkung** (Falte): richten ein Gebäude aus, das von unten fotografiert wurde (Neigung), oder eine Wand, die von der Seite fotografiert wurde (Schwenkung). **Linien zeichnen** setzt beide aus Linien entlang der vier Filmkanten.
 *   **Leere Ecken zuschneiden**: schneidet die leeren Ecken ab, die Drehung, Neigung und Schwenkung hinterlassen.
 
@@ -599,11 +599,12 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 
 *   **Scanner**: **Filmscanner** für einen eigenen Filmscanner (die Karten Gerät, Film & Qualität und Bildausschnitt), oder **Kamera** für eine Kamera auf einem Reprostativ (die Karten Kamera und Vorgabe).
 
-<!-- panel:scan_device src:2f27ee47 -->
+<!-- panel:scan_device src:f3e6524c -->
 ### Gerät
 
 *   **Backend**: **SANE** (Linux und macOS), **Nikon Coolscan (nkscan)** oder **pyOpticfilm (Plustek)**. Die Regler richten sich nach den Angaben des Scanners.
-*   **Gerät**: der Scanner. Mit den Pfeilen aktualisierst du die Liste. Das Auswurfmenü hat **Jetzt auswerfen** und bei einem Streifeneinzug **Auswerfen, wenn fertig**. Das gibt den Streifen nach einem Stapel zurück.
+*   **Gerät**: der Scanner. Mit den Pfeilen aktualisierst du die Liste. Das Auswurfmenü hat **Jetzt auswerfen** und bei einem Streifen- oder Diaeinzug **Auswerfen, wenn fertig**. Das gibt den Streifen nach einem Stapel zurück oder jedes Dia nach seinem Scan.
+*   **Kalibrieren** (Coolscan): misst das Licht des Scanners neu, wie Nikon Scan. Nutze es, wenn Scans nach langer Betriebszeit Streifen zeigen. Entnimm zuerst den Film. Es dauert etwa zwei Minuten.
 *   **Debug-Protokoll** (Coolscan): schreibt `nkscan.log` in den NegPy-Ordner. Für einen Fehlerbericht wähle **Trace**, wiederhole das Problem und hänge die Datei an.
 *   **Scan-Taste** (Plustek 8100 V2): startet einen Scan mit der Taste am Scanner. Eine gehaltene Taste wiederholt den Scan nicht.
 
@@ -611,20 +612,23 @@ NegPy hält macOS und Windows während des Scans wach. Schalte unter Linux vor e
 
 **Plustek**: Der OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 und 7600i v2 funktionieren. Probiere bei anderen Modellen SANE. Richte unter Windows zuerst den USB-Treiber ein ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: braucht kein SANE. Unter Linux braucht USB eine udev-Regel für den Hersteller `04b0`.
 
-<!-- panel:scan_quality src:97c47475 -->
+<!-- panel:scan_quality src:19166f73 -->
 ### Film & Qualität
 
-*   **Film**: Farbnegativ, S/W-Negativ, Dia oder Kodachrome. Er bestimmt die Bilderkennung, die Messung und ob Infrarot angeboten wird.
-*   **Filmformat**: die Bildlänge (135, 66, 645 und andere). **Auto** funktioniert, wenn der Halter sie festlegt.
+*   **Film**: Farbnegativ, S/W-Negativ, Dia oder Kodachrome. Er bestimmt die Bilderkennung, die Messung, ob Infrarot angeboten wird und den Filmmodus jedes neuen Bildes.
+*   **Filmformat**: die Bildlänge (35mm, 6×6, 6×4.5 und andere). Es setzt auch das Zuschnittverhältnis jedes neuen Bildes. Ausgeblendet, wenn der Halter sie festlegt.
 *   **Auflösung** und **Bittiefe**: dpi und Bits pro Kanal des Scans.
 *   **Scanmodus** (Plustek): **Mehrfachdurchgang** mittelt mehrere Scans für weniger Rauschen. **Adaptive Mehrfachbelichtung** verbindet eine kurze und eine lange Belichtung für mehr Umfang, die lange wird für jedes Bild bestimmt. **Feste Mehrfachbelichtung** nutzt wie SilverFast bei jedem Bild die eine lange Belichtung des Scanners (8200i SE, 8100 V2 und 8300i SE). Der 7600i v2 und der 8200i bieten Adaptive Mehrfachbelichtung, aber keinen Mehrfachdurchgang.
 *   **Samples** (Coolscan, Dimage Scan Dual IV): liest jede Zeile mehrfach, für weniger Rauschen in den Schatten. Langsamer.
 *   **Qualitätsprofil** (Plustek 8100 V2): ein Profil für Tempo, weniger Rauschen oder mehr Details in dichtem Film wählen. Jedes Profil setzt Scanmodus, Durchgänge, Samples und Auto-Belichtung. Eine Änderung an einem Regler erzeugt ein benutzerdefiniertes Profil.
-*   **Infrarot**: **IR** scannt einen Infrarotkanal für die Staubentfernung auf der Karte Retusche. **ICE** (Coolscan) entfernt den Staub stattdessen im Scanner. Ein Scanner ohne ICE zeigt nur einen **IR**-Schalter. Nicht für S/W oder Kodachrome.
+*   **Infrarot**: **IR** scannt einen Infrarotkanal für die Staubentfernung auf der Karte Retusche. **ICE** (Coolscan) entfernt den Staub stattdessen im Scanner. Ein Scanner ohne ICE zeigt nur einen **IR**-Schalter. Nicht für S/W. Bei Kodachrome sind beide zunächst aus, weil ICE dort feine Details löschen kann.
 *   **Superfine** (Coolscan): scannt eine Zeile pro Durchgang. Langsamer.
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): bewegt den Diffusor des Scanners in den Lichtweg, für weicheres Korn und gleichmäßigeres Licht. Langsamer. Vorschauen scannen ohne ihn.
 *   **Autofokus**, **Auto-Belichtung** und **Belichtung**: Fokus und Belichtung am Scanner, vor dem Scan.
+*   **Erweitert** (Coolscan): öffnet die folgenden Einstellungen.
 *   **Analoge Verstärkung** (Coolscan): mehr oder weniger Scanner-Belichtung als die gemessene, in Blenden. Der Pfeil öffnet **Rot**, **Grün** und **Blau**, einen Regler pro Kanal.
+*   **Weißabgleich sperren** (Coolscan): behält bei der Messung die eigene Farbbalance des Scanners. Aus misst jeden Kanal einzeln, für den größten Umfang. Es ist bei Dias an und bei Negativen aus.
+*   **Streifen entfernen** (Coolscan): entfernt die feinen Streifen, die die Sensorzeilen beim gemeinsamen Scannen hinterlassen können. Erscheint nur, wo der Scan welche haben kann, also nicht mit **Superfine**.
 
 <!-- panel:scan_framing src:945dad86 -->
 ### Bildausschnitt
@@ -649,7 +653,7 @@ Scannt mit einer Kamera auf einem Reprostativ, per USB im Modus **PC Remote** ve
 *   **Film** (mit einem Lento Dock): was das Dock beim Klick auf Scan tut. **Nächstes Bild** transportiert den Film nach jedem Scan um ein Bild. **Ganzer Streifen** scannt jedes Bild und wirft den Streifen dann aus; Stopp beendet den Lauf. Neu aufnehmen bewegt den Film nie. **Auswerfen** transportiert den Streifen heraus. Die Taste S des Docks wirkt wie Scan.
 *   **Flat Field aufnehmen**: nimmt nach dem Auswerfen eines ganzen Streifens das leere Dock auf und speichert es als Flat-Field-Profil der Rolle.
 
-<!-- panel:scan_light src:6e486298 -->
+<!-- panel:scan_light src:9970a886 -->
 ### Vorgabe
 
 Sichtbar, solange ein Scanlight verbunden ist. Eine Vorgabe enthält die Lichtwerte und die Kamerabelichtung für eine Filmart.
@@ -665,16 +669,17 @@ Sichtbar, solange ein Scanlight verbunden ist. Eine Vorgabe enthält die Lichtwe
 *   **Sensor-Farbvermischungsprofil erstellen** (Einzelbelichtung oder Mischen): speichert zusätzlich ein Sensor-Farbvermischungsprofil, das die Scans dieser Vorgabe nutzen (siehe Kalibrierung, §10.7).
 *   **ISO**, **Verschlusszeit**, **Blende**: die Belichtung der Vorgabe. Eine Änderung gilt, bis du die Vorgabe erneut wählst. Die Messtaste misst.
 *   **IR-Verschlusszeit** und **Infrarot** (Lichter mit Infrarot-LEDs): fügt jedem Scan eine Infrarotbelichtung für die Staubentfernung hinzu, gespeichert als `_IR`-Datei. Es braucht eine Kamera, die Infrarot sieht (Vollspektrum oder umgebaut), und manuellen Fokus. Nur für Farbfilm.
-*   **Kanalverzögerung**: eine Pause zwischen den Belichtungen für Rot, Grün und Blau, für Kameras, die sie brauchen.
+*   **Kanalverzögerung**: eine Pause zwischen den Belichtungen eines Scans oder einer Kalibrierung, auch vor der Infrarotbelichtung, für Kameras, die sie brauchen.
 
-<!-- panel:scan_output src:3015443a -->
+<!-- panel:scan_output src:f8215929 -->
 ### Ausgabe
 
 Gilt für beide Scanner.
 
 *   **Ordner**: wo die Scans gespeichert werden.
-*   **Scan als Rolle**: der Ordner öffnet sich als Rolle, und die Bilder erscheinen beim Speichern.
-*   **Ordner als Rolle**: Scans landen im Ordner selbst. Aus schreibt in einen Unterordner **Rolle**, und ein neuer Rollenname beginnt eine neue Rolle. **+** neben Rolle springt zum nächsten Namen (`Roll001` zu `Roll002`).
+*   **Scans sind**: **Einzelne Fotos** landen im Ordner und erben keine Rolleneinstellungen, etwa für eine Schachtel gemischter Dias. **Eine Rolle** öffnet die Scans als Rolle, deren Bilder Einstellungen teilen können.
+*   **Rolle** (Eine Rolle): der Name der Rolle und ihr Unterordner. Leer lassen, damit der Ordner selbst die Rolle ist. **+** springt zum nächsten unbenutzten Namen (`Roll001` zu `Roll002`).
+*   Die Zeile darunter zeigt, wohin der nächste Scan geht. Sie warnt, wenn einzelne Fotos in einem Ordner landen würden, der schon eine Rolle ist.
 *   **Format** und **Dateiname** (Filmscanner): TIFF oder TIFF (mono) für S/W, und das Muster für den Dateinamen (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:135ca0e1 -->

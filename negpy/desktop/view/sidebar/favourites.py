@@ -22,13 +22,9 @@ def load_favourites(repo) -> list[str]:
     return [slider_id for slider_id in stored if slider_id in SLIDER_ATTRS]
 
 
-def mirror_slider(src: CompactSlider, label: str | None = None, inverted: bool | None = None) -> CompactSlider:
-    """A copy of *src* that drives it; *label* and *inverted* replace the source's own."""
+def mirror_slider(src: CompactSlider) -> CompactSlider:
+    """A copy of *src* that drives it."""
     clone = clone_slider(src)
-    if label is not None:
-        clone.label.setText(label)
-    if inverted is not None:
-        clone.set_inverted(inverted)
     # Temperature holds its anchor from dragStarted to dragEnded, so a mirrored drag needs both.
     clone.dragStarted.connect(src.dragStarted)
     clone.dragEnded.connect(src.dragEnded)

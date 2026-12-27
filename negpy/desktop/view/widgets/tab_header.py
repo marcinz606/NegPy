@@ -9,7 +9,7 @@ from typing import Iterable
 import qtawesome as qta
 from PyQt6.QtCore import QEvent, QObject, pyqtSignal
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
+from PyQt6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QPushButton, QWidget
 
 from negpy.desktop.view.confirm import confirm_reset_tab
 from negpy.desktop.view.styles.templates import header_button, wrap_tooltip
@@ -48,10 +48,7 @@ class TabHeader(CollapsibleSection):
             self._header_row.removeWidget(widget)
         self._lead_track = _Track()
         self._set_lead_visible(False)
-        self.edited_dot = QLabel()
-        self.edited_dot.setPixmap(qta.icon("fa5s.circle", color=THEME.mark_edited).pixmap(6, 6))
         self._header_row.insertWidget(0, self._lead_track)
-        self._header_row.insertWidget(1, self.edited_dot)
         self._header_row.addWidget(_Track(self.reset_btn, self.roll_revert_btn, self.apply_btn, self.cards_btn))
 
         self.reset_requested.connect(self._on_reset)
@@ -94,7 +91,6 @@ class TabHeader(CollapsibleSection):
         edited = [s for s in live if s.modified_count]
         self.set_modified(sum(s.modified_count for s in edited))
         self.set_roll_revert(any(s.roll_revert_available for s in live))
-        self.edited_dot.setVisible(bool(edited))
         self.title_label.setText(
             tr("{value} of {value1} edited", value=len(edited), value1=count_of(len(live), "card")) if edited else tr("No cards edited")
         )

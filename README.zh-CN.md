@@ -26,7 +26,7 @@
 
 NegPy 能把胶片底片和反转片的扫描件转成成品照片。我写它是因为想要一款专为胶片扫描而生的工具，而不只是做反色。它模拟胶片与相纸，并加入了冲印店扫描仪的各种便利功能。支持 Linux、macOS 和 Windows。
 
-![NegPy 主窗口](docs/media/0680.webp)
+![NegPy 主窗口](docs/media/0720.webp)
 
 [用户指南](docs/USER_GUIDE.md)介绍了每一个面板和控件（每个面板上的 ⓘ 会在应用内打开对应的指南）。[PIPELINE.md](docs/PIPELINE.md) 讲解了背后的数学原理。
 

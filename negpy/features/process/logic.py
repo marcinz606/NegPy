@@ -9,7 +9,6 @@ import negpy_core
 import numpy as np
 
 from negpy.domain.types import ImageBuffer
-from negpy.features.exposure.normalization import get_analysis_crop
 from negpy.features.process.models import DemosaicMode, ProcessConfig, ProcessMode
 from negpy.features.process.path import positive_decode
 
@@ -202,13 +201,11 @@ _PURPLE_G_DEFICIT = 0.05  # min absolute linear deficit: (R+B)/2 - G (purple mas
 _PURPLE_RB_BALANCE = 1.05  # min(R,B)/G must exceed this (both R and B above G)
 
 
-def _downsample(img: ImageBuffer, max_dim: int) -> ImageBuffer:
-    """Strided downsample so analysis stays cheap on full-res previews."""
-    longest = max(img.shape[0], img.shape[1])
-    if longest <= max_dim:
-        return img
-    step = int(np.ceil(longest / max_dim))
-    return img[::step, ::step]
+def detection_window(height: int, width: int) -> tuple[slice, slice]:
+    """The rows and columns film detection reads from a frame of this size."""
+    cut_h, cut_w = int(height * _ANALYSIS_BUFFER), int(width * _ANALYSIS_BUFFER)
+    step = max(1, int(np.ceil(max(height - 2 * cut_h, width - 2 * cut_w) / _MAX_ANALYSIS_DIM)))
+    return slice(cut_h, height - cut_h, step), slice(cut_w, width - cut_w, step)
 
 
 def _has_purple_mask(r_v: float, g_v: float, b_v: float) -> bool:
@@ -235,8 +232,12 @@ def detect_process_and_source(raw: Optional[ImageBuffer]) -> tuple[ProcessMode, 
     """(process mode, source is color film) from one pass of the scan stats; invalid input reads as C41."""
     if raw is None or raw.ndim != 3 or raw.shape[2] < 3:
         return ProcessMode.C41, True
+    return classify_film(raw[detection_window(*raw.shape[:2])])
 
-    img = _downsample(get_analysis_crop(raw[:, :, :3], _ANALYSIS_BUFFER), _MAX_ANALYSIS_DIM).astype(np.float32)
+
+def classify_film(samples: ImageBuffer) -> tuple[ProcessMode, bool]:
+    """`detect_process_and_source` from the pixels `detection_window` picks."""
+    img = samples[:, :, :3].astype(np.float32)
     img = np.clip(np.nan_to_num(img, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
     if img.size == 0:
         return ProcessMode.C41, True

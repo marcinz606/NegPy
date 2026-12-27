@@ -1,6 +1,6 @@
 import numpy as np
 
-from negpy.features.process.logic import detect_process_and_source, detect_process_mode, detect_source_color
+from negpy.features.process.logic import detect_process_and_source, detect_process_mode, detect_source_color, detection_window
 from negpy.features.process.models import ProcessMode
 
 
@@ -108,3 +108,18 @@ def test_a_camera_capture_of_bw_film_is_not_a_color_source():
 def test_a_frame_too_dark_for_a_chroma_spread_falls_back_to_correlation():
     gray = np.linspace(0.0, 0.002, 128 * 128, dtype=np.float32).reshape(128, 128)
     assert detect_process_mode(np.stack([gray, gray, gray], axis=-1)) == ProcessMode.BW
+
+
+def test_the_window_is_the_strided_centre_crop():
+    for h, w in [(0, 0), (0, 5), (1, 1), (7, 5), (290, 336), (337, 338), (1067, 1600), (3168, 4752)]:
+        rows, cols = detection_window(h, w)
+        cut_h, cut_w = int(h * 0.12), int(w * 0.12)
+        crop = np.arange(h * w).reshape(h, w)[cut_h : h - cut_h, cut_w : w - cut_w]
+        step = max(1, -(-max(crop.shape) // 256))
+        np.testing.assert_array_equal(np.arange(h * w).reshape(h, w)[rows, cols], crop[::step, ::step])
+
+
+def test_the_border_is_not_read():
+    scan = np.zeros((600, 900, 3), dtype=np.float32) + (0.9, 0.4, 0.2)
+    scan[60:-60, 90:-90] = np.linspace(0.1, 0.9, 480 * 720).reshape(480, 720, 1)
+    assert detect_process_and_source(scan) == (ProcessMode.BW, False)

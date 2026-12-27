@@ -1,16 +1,16 @@
 """The right panel's tabs."""
 
-from PyQt6.QtCore import QPointF, QRect, QRectF, Qt
+from PyQt6.QtCore import QRect, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen
 from PyQt6.QtWidgets import QAbstractButton
 import qtawesome as qta
 
 from negpy.desktop.view.styles.fonts import ui_font_family
+from negpy.desktop.view.styles.templates import edit_count_font, edit_count_text, paint_edit_count
 from negpy.desktop.view.styles.theme import THEME
 
 _STACKED_ICON = 21
 _ICON = 17
-_DOT = 6
 
 
 def _font(checked: bool) -> QFont:
@@ -20,10 +20,14 @@ def _font(checked: bool) -> QFont:
     return font
 
 
+def _count_width(count: int) -> int:
+    return THEME.space_xs + QFontMetrics(edit_count_font()).horizontalAdvance(edit_count_text(count)) if count else 0
+
+
 class PanelTab(QAbstractButton):
     """A right-panel tab. A main tab has its name under a large icon. A
     page's tab has its name beside the icon, or shows only the icon and keeps the name for the
-    tooltip and the » menu. A dot marks a tab with edits."""
+    tooltip and the » menu. A named tab counts the edits on it."""
 
     ICON_ONLY_WIDTH = 38
 
@@ -36,7 +40,7 @@ class PanelTab(QAbstractButton):
         self._stacked = stacked
         self._icon_only = icon_only
         self._divider = divider
-        self._marked = False
+        self._edits = 0
         self.setIcon(
             qta.icon(
                 icon,
@@ -51,18 +55,18 @@ class PanelTab(QAbstractButton):
 
     @staticmethod
     def min_width(labels: list[str], *, stacked: bool) -> int:
-        """Widest name at the checked weight, so a tab spills into » before its name or edit dot clips.
-        The dot overhangs the centered name by space_xs + _DOT / 2, so each side keeps that room."""
+        """Widest name at the checked weight, with room for its edit count, so a tab spills into »
+        before either clips."""
         text = max(QFontMetrics(_font(True)).horizontalAdvance(label) for label in labels)
-        return text + 2 * THEME.space_md if stacked else text + _ICON + THEME.space_md + 2 * (THEME.space_sm + THEME.space_xs + _DOT // 2)
+        return text + 2 * THEME.space_md if stacked else text + _ICON + THEME.space_md + _count_width(99) + 2 * (THEME.space_xs + 1)
 
-    def set_marked(self, marked: bool) -> None:
-        if marked != self._marked:
-            self._marked = marked
+    def set_edits(self, count: int) -> None:
+        if count != self._edits:
+            self._edits = count
             self.update()
 
-    def is_marked(self) -> bool:
-        return self._marked
+    def edits(self) -> int:
+        return self._edits
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -94,7 +98,7 @@ class PanelTab(QAbstractButton):
             text_rect = QRect((w - text_w) // 2, top + size + THEME.space_xs, text_w, fm.height())
         else:
             size = _ICON
-            left = (w - size - (THEME.space_md + text_w if text_w else 0)) // 2
+            left = (w - size - (THEME.space_md + text_w + _count_width(self._edits) if text_w else 0)) // 2
             icon_rect = QRect(left, (h - size) // 2, size, size)
             text_rect = QRect(left + size + THEME.space_md, (h - fm.height()) // 2, text_w, fm.height())
         mode = QIcon.Mode.Active if hover else QIcon.Mode.Normal
@@ -104,12 +108,8 @@ class PanelTab(QAbstractButton):
             p.setPen(QColor(THEME.text_primary if checked or hover else THEME.text_hint))
             p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, self.text())
 
-        p.setPen(Qt.PenStyle.NoPen)
-        if self._marked:
-            anchor = text_rect if text_w else icon_rect
-            p.setBrush(QColor(THEME.mark_edited))
-            # Close to the name, so the dot stays inside the chip of the narrowest tab.
-            p.drawEllipse(QPointF(anchor.right() + THEME.space_xs, anchor.top() + THEME.space_xs), _DOT / 2, _DOT / 2)
+        if self._edits and text_w:
+            paint_edit_count(p, text_rect.right() + THEME.space_xs, text_rect.top(), self._edits)
         if self.hasFocus():
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QColor(THEME.border_focus))

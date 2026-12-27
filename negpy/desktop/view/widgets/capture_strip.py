@@ -347,7 +347,7 @@ class CaptureStrip(QWidget):
             self._badge(p, thumb.right() - _BADGE - 2, thumb.y() + 3, self._clock_icon)
         if frame.own:
             p.setPen(QPen(QColor(THEME.mark_shadow), 1))
-            p.setBrush(QColor(THEME.mark_edited))
+            p.setBrush(QColor(THEME.mark_photo))
             p.drawEllipse(QPoint(thumb.x() + 8, thumb.bottom() - 7), 3, 3)
         p.setOpacity(1.0)
         name_y = self._name_y()

@@ -15,7 +15,7 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import group_fold, rail_fold
-from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.exposure.logic import per_channel_dye_separation
 from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, profiles_for_mode
@@ -98,10 +98,8 @@ class PaperSidebar(BaseSidebar):
         self.separation_damping_slider = CompactSlider(
             tr("Separation Damping"), 0.0, 1.0, default.separation_damping, value=conf.separation_damping
         )
-        self.layout.addWidget(self.dye_separation_slider)
-        self.layout.addWidget(self.dye_separation_trim_slider)
         self.separation_damping_fold = rail_fold("paper_separation", self.dye_separation_slider, self.separation_damping_slider)
-        self.layout.addWidget(self.separation_damping_fold)
+        self.layout.addLayout(slider_rows(self.dye_separation_slider, self.dye_separation_trim_slider, self.separation_damping_fold))
 
         self.midtone_gamma_slider = CompactSlider(tr("Snap"), -0.5, 0.5, default.midtone_gamma, value=conf.midtone_gamma)
 
@@ -311,7 +309,7 @@ class PaperSidebar(BaseSidebar):
             self._sync_paper_strip_btn()
 
             for i, fields in enumerate(self._channel_fields, start=1):
-                self.ch_btn.set_edited(i, any(getattr(conf, f) != 0.0 for f in fields))
+                self.ch_btn.set_edited(i, sum(getattr(conf, f) != 0.0 for f in fields))
             self.dye_separation_slider.setValue(conf.dye_separation)
             self.separation_damping_slider.setValue(conf.separation_damping)
             self._sync_damping_rail()

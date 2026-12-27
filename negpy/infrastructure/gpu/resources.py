@@ -2,7 +2,7 @@ import threading
 from typing import Optional
 
 import numpy as np
-from negpy.kernel.image.logic import rgb_to_rgba_into
+from negpy.kernel.image.logic import rgb_to_rgba_into, rgba_to_rgb_into
 import wgpu  # type: ignore
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.kernel.system.logging import get_logger
@@ -15,6 +15,9 @@ class GPUTexture:
     Hardware-backed texture wrapper.
     Defaults to rgba32float for high-dynamic-range processing.
     """
+
+    # A later render may write into it. False for a texture made for one frame.
+    pooled = True
 
     def __init__(self, width: int, height: int, format: str = "rgba32float", usage: int = 0) -> None:
         self.width, self.height, self.format = width, height, format
@@ -174,6 +177,7 @@ class GPUTexture:
                 format=self.format,
                 usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST | wgpu.TextureUsage.COPY_SRC,
             )
+            dst.pooled = False
             try:
                 enc = gpu.device.create_command_encoder()
                 enc.copy_texture_to_texture(
@@ -187,6 +191,34 @@ class GPUTexture:
             except Exception:
                 dst.destroy()
                 raise
+
+    def read_rgb(self) -> np.ndarray:
+        """The pixels as float32 RGB. Faster than ``readback`` for a large frame, and keeps no staging buffer."""
+        gpu = GPUDevice.get()
+        out = np.empty((self.height, self.width, 3), dtype=np.float32)
+        with self._lock:
+            if not gpu.device or not self.texture:
+                out.fill(0.0)
+                return out
+            bytes_per_row = (self.width * 16 + 255) & ~255
+            staging = gpu.device.create_buffer(
+                size=bytes_per_row * self.height, usage=wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.MAP_READ
+            )
+            enc = gpu.device.create_command_encoder()
+            enc.copy_texture_to_buffer(
+                {"texture": self.texture},
+                {"buffer": staging, "bytes_per_row": bytes_per_row},
+                (self.width, self.height, 1),
+            )
+            gpu.device.queue.submit([enc.finish()])
+            staging.map_sync(mode=wgpu.MapMode.READ)
+            try:
+                rows = np.frombuffer(staging.read_mapped(copy=False), dtype=np.float32).reshape((self.height, bytes_per_row // 16, 4))
+                rgba_to_rgb_into(rows, out, 0, 0)
+            finally:
+                staging.unmap()
+                staging.destroy()
+        return out
 
     def destroy(self) -> None:
         """Forces hardware resource release."""
@@ -208,6 +240,66 @@ class GPUTexture:
                     setattr(self, attr, None)
             self._region_staging_size = 0
             self._rgba_scratch = None
+
+
+class RgbFrame(GPUTexture):
+    """A finished picture as float32 RGB in a buffer, rows and pixels without gaps. No texture format
+    holds RGB alone, and an unused alpha takes a third more memory.
+
+    Never pooled. ``view`` is the buffer, which a shader binds as ``array<f32>``, and the readbacks
+    have three channels."""
+
+    pooled = False
+
+    def __init__(self, width: int, height: int) -> None:
+        self.width, self.height = width, height
+        gpu = GPUDevice.get()
+        if not gpu.device:
+            raise RuntimeError("Hardware device required")
+        self.texture = None
+        self.view = gpu.device.create_buffer(
+            size=width * height * 12, usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC | wgpu.BufferUsage.COPY_DST
+        )
+        self._lock = threading.Lock()
+        self.draw_lock = threading.Lock()
+
+    def _read(self, x: int, y: int, rw: int, rh: int) -> np.ndarray:
+        gpu = GPUDevice.get()
+        out = np.empty((rh, rw, 3), dtype=np.float32)
+        with self._lock:
+            if not gpu.device or self.view is None:
+                out.fill(0.0)
+                return out
+            row = rw * 12
+            staging = gpu.device.create_buffer(size=row * rh, usage=wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.MAP_READ)
+            enc = gpu.device.create_command_encoder()
+            if rw == self.width:
+                enc.copy_buffer_to_buffer(self.view, y * row, staging, 0, row * rh)
+            else:
+                for i in range(rh):
+                    enc.copy_buffer_to_buffer(self.view, ((y + i) * self.width + x) * 12, staging, i * row, row)
+            gpu.device.queue.submit([enc.finish()])
+            staging.map_sync(mode=wgpu.MapMode.READ)
+            try:
+                rgba_to_rgb_into(np.frombuffer(staging.read_mapped(copy=False), dtype=np.float32).reshape((rh, rw, 3)), out, 0, 0)
+            finally:
+                staging.unmap()
+                staging.destroy()
+        return out
+
+    def readback_region(self, x: int, y: int, rw: int, rh: int) -> np.ndarray:
+        return self._read(x, y, min(rw, max(1, self.width - x)), min(rh, max(1, self.height - y)))
+
+    def read_rgb(self) -> np.ndarray:
+        return self._read(0, 0, self.width, self.height)
+
+    readback = read_rgb
+
+    def destroy(self) -> None:
+        with self._lock, self.draw_lock:
+            buffer, self.view = self.view, None
+            if buffer is not None:
+                buffer.destroy()
 
 
 class GPUBuffer:

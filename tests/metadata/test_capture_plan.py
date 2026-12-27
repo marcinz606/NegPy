@@ -203,6 +203,23 @@ class TestChanges:
         assert changes["h0"]["capture_timezone"] == "Europe/Berlin"
         assert changes["h0"]["location_city"] == "" and changes["h0"]["gps_latitude"] == 52.52
 
+    def test_names_typed_without_coordinates_stay(self) -> None:
+        typed = MetadataConfig(location_city="Rome", location_country="Italy")
+        plan = CapturePlan([replace(f, metadata=typed) for f in _frames(2)])
+        plan.set_own(0, day=DAY)
+        assert plan.changes(plan.compute()[0])["h0"]["location_city"] == "Rome"
+        plan.add_references([_photo("/r/a.heic", 10, 0)])
+        plan.place("/r/a.heic", 0)
+        fields = plan.changes(plan.compute()[0])["h1"]
+        assert (fields["location_city"], fields["location_country"], fields["gps_latitude"]) == ("Rome", "Italy", 27.14)
+
+    def test_names_of_a_removed_place_go_with_it(self) -> None:
+        plan = CapturePlan(_stored(_plan(2)))
+        assert plan.frames[0].metadata.location_city == "Hurghada"
+        plan.clear_own(0, "place")
+        fields = plan.changes(plan.compute()[0])["h0"]
+        assert (fields["location_city"], fields["gps_latitude"]) == ("", None)
+
     def test_only_the_chosen_frames_are_written(self) -> None:
         plan = _plan(4)
         changes = plan.changes(plan.compute()[0], only={"h1", "h2"})
@@ -373,6 +390,50 @@ class TestPhotoWithoutOffset:
         plan = _plan(4, _photo("/r/a.heic", 10, 0), _photo("/r/early.jpg", 9, 0, gps=None, offset=None))
         plan.place("/r/a.heic", 1)
         assert plan.allowed_gaps("/r/early.jpg") == (-1, 1)
+
+
+class TestPhotoOffsetWithoutAPlace:
+    """No GPS and no chosen zone: the photo's offset says what local time is."""
+
+    def _with_photos(self, hours: int, *clocks: tuple[int, int]) -> CapturePlan:
+        plan = CapturePlan(_frames(4))
+        plan.add_references([_photo(f"/r/{n}.jpg", h, m, gps=None, offset=timedelta(hours=hours)) for n, (h, m) in enumerate(clocks)])
+        return plan
+
+    def test_a_typed_time_stays_as_typed(self) -> None:
+        for hours in (2, -5):
+            plan = self._with_photos(hours, (10, 0))
+            plan.place("/r/0.jpg", 0)
+            plan.set_typed("h3", datetime(2026, 10, 25, 11, 0))
+            assert _clock(plan) == ["09:58:00", "10:20:00", "10:40:00", "11:00:00"], hours
+            assert not any(issue.is_error for issue in plan.compute()[1])
+
+    def test_a_photo_starts_where_the_frame_times_hold_its_time(self) -> None:
+        plan = self._with_photos(2, (10, 0), (10, 40), (12, 0))
+        plan.place("/r/0.jpg", -1)
+        plan.place("/r/2.jpg", 3)
+        assert plan.suggested_gap("/r/1.jpg", plan.compute()[0]) == 0
+
+
+class TestTypedOffset:
+    """A capture date typed with a UTC offset on the Capture card keeps it."""
+
+    def test_it_is_written_back_and_comes_back(self) -> None:
+        plan = _dated("", "2026-10-25 11:00+02:00", "")
+        for _ in range(2):
+            results, issues = plan.compute()
+            assert not any(issue.is_error for issue in issues)
+            assert plan.changes(results)["h1"]["capture_date"] == "2026-10-25 11:00:00+02:00"
+            assert _clock(plan) == ["10:58:00", "11:00:00", "11:02:00"]
+            plan = CapturePlan(_stored(plan))
+        plan.set_own(1, day=date(2026, 10, 26))
+        assert plan.changes(plan.compute()[0])["h1"]["capture_date"] == "2026-10-26 11:00:00+02:00"
+
+    def test_it_wins_over_the_zone_of_the_place(self) -> None:
+        plan = _dated("2026-10-25 11:00+02:00", "", gps_latitude=40.7, gps_longitude=-74.0)
+        results, _ = plan.compute()
+        assert plan.changes(results)["h0"]["capture_date"] == "2026-10-25 11:00:00+02:00"
+        assert results["h1"].local == datetime(2026, 10, 25, 5, 2) and results["h1"].offset == timedelta(hours=-4)
 
 
 class TestTypedTimesAndDays:

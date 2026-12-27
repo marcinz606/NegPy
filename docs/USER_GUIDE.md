@@ -58,7 +58,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### Using the controls
 
-On a slider, click the value to type a number, drag the name to adjust (**Shift** for fine steps), and double-click to reset. Its arrows move one step (**Shift** for ten). A chevron hides fine-tune controls; a dot on a closed fold, a card or a tab marks a changed value. On a dropdown, **‹** and **›** step through the choices. Each card has a reset arrow and an **ⓘ** that opens its part of this guide. Hold a card's eye to see the frame without it.
+On a slider, click the value to type a number, drag the name to adjust (**Shift** for fine steps), and double-click to reset. The **-** and **+** ends move one step (**Shift** for ten); hold one to repeat. A line in the bar shows how far the value is from its default. The handles of the color sliders take the color you add. The name of a changed slider is white. A chevron hides fine-tune controls, and it is white while one of them is changed. The number on a tab, a card or a closed fold counts the changes. On a dropdown, **‹** and **›** step through the choices. Each card has a reset arrow and an **ⓘ** that opens its part of this guide. Hold a card's eye to see the frame without it.
 
 A tab with several cards has a bar such as **3 of 5 cards edited**, with reset, **Reset to Roll**, **Apply** and collapse for the whole tab. On the Roll and Metadata tabs, **Apply** gives the roll every card this frame changed. On a Frame tab, it copies the tab to other frames.
 
@@ -112,7 +112,7 @@ If Windows blocks the default data folder, NegPy suggests `%LOCALAPPDATA%\NegPy\
 
 Scripts and other tools can start NegPy from the command line, for example to open a scan for editing or to make previews.
 
-`NegPy <file> [<file>…]` opens the files and shows the first one. A folder opens all of its images. If NegPy is already open, the files open in that window and the window comes to the front. On Linux, **Open With NegPy** in a file manager also opens the files.
+`NegPy <file> [<file>…]` opens the files and shows the first one. A folder opens all of its images. If NegPy is already open, the files open in that window and the window comes to the front. On Linux, **Open With NegPy** in a file manager also opens the files. A second start with no files stops with an error, because one copy of NegPy uses a data folder at a time.
 
 The command can also set how NegPy exports these files, so the next step of the workflow finds the result. The settings apply until you close NegPy, and only to these files:
 
@@ -267,10 +267,10 @@ The first tab under **Frame**. Each control here is the same one as on its own c
 *   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color.
 *   **Test Strip**: shows a grid of versions at different brightness and contrast. Click the one you like.
 *   **Auto Crop**: finds the edges of the picture and crops to them.
-*   **Brightness**: how light the print is. Move it right for a lighter print. It is **Print Density** on the Tone card, which runs the other way, so the number goes down as the print gets lighter.
-*   **Contrast**: move it right for more contrast. It is **ISO-R Grade** on the Tone card, where a lower number gives more contrast.
+*   **Print Density**: how light or dark the print is. Lower is lighter.
+*   **ISO-R Grade**: the contrast. A lower number gives more contrast.
 *   **Temperature**: makes the picture warmer or cooler.
-*   **Chroma**: the strength of the colors.
+*   **Dye Separation**: color strength in the print. 1 is unchanged.
 *   **Sharpening**: makes detail crisper.
 *   **Print stock**: the paper the picture prints on.
 
@@ -287,8 +287,8 @@ Two cards: **Crop** sets the part of the picture you keep, and **Straighten** tu
 
 Choose the part of the picture to keep, by hand or with Auto Crop.
 
-*   **Draw**: drag a crop on the picture. Drag a corner to resize it, the inside to move it, or outside the box to rotate. `Enter` or **Done** keeps the crop, and `Esc` puts back the crop you had before. The **×** removes a crop you drew. Drawing turns Auto Crop off.
-*   **Auto Crop** (also on the Geometry tab's bar): finds the edges of the picture and crops to them.
+*   **Draw**: drag a crop on the picture. Drag a corner to resize it, the inside to move it, or outside the box to rotate. `Enter` or **Done** keeps the crop, and `Esc` puts back the crop you had before. On a turned or tilted picture, the crop stops at the edge of the scan. The **×** removes a crop you drew. Drawing turns Auto Crop off.
+*   **Auto Crop** (also on the Geometry tab's bar): finds the edges of the picture and crops to them. It looks once: when you turn or tilt the picture, the crop goes with it. To look again, turn Auto Crop off and on.
 *   **Ratio**: the crop shape, such as `3:2` or `1:1`, turned to fit the frame. **Free** uses the shape NegPy finds, and you can drag one side at a time. **Detect** picks the nearest standard shape.
 *   **Guide**: composition lines, such as thirds, while you draw. The rotate button turns them.
 *   **Mode** (Auto Crop Settings fold): **Image only** crops to the picture. **Film edge** keeps the whole film with its border and holes.
@@ -306,7 +306,7 @@ Turn the picture and make it level.
 *   **Rotate** and **Flip**: turn the picture a quarter turn, or mirror it. The toolbar has the same buttons.
 *   **Level**: draw a line along the horizon or a vertical edge, and the picture turns to make it level.
 *   **Square to Film** (also on the Geometry tab's bar): lines the picture up with the edges of the film. It ignores what is in the picture, so a photo taken at a tilt stays tilted.
-*   **Fine Rotation**: turns the picture by small amounts. Positive is clockwise.
+*   **Fine Rotation**: turns the picture by small amounts. Positive is clockwise. A crop you drew shrinks to stay inside the scan, also with Tilt and Swing. It grows back when you turn back, until you close NegPy.
 *   **Tilt** and **Swing** (fold): straighten a building shot from below (Tilt) or a wall shot from one side (Swing). **Draw Lines** sets both from lines along the four film edges.
 *   **Crop Empty Corners**: crops away the empty corners that rotation, Tilt and Swing leave.
 
@@ -847,7 +847,8 @@ Scan film straight into NegPy. The **Scanner** card picks the scanner; the tab t
 ### Device
 
 *   **Backend**: **SANE** (Linux and macOS), **Nikon Coolscan (nkscan)** or **pyOpticfilm (Plustek)**. The controls follow what the scanner reports.
-*   **Device**: the scanner; the arrows refresh the list. The eject menu has **Eject Now** and, on a strip feeder, **Eject When Done**, which returns the strip after a batch.
+*   **Device**: the scanner; the arrows refresh the list. The eject menu has **Eject Now** and, on a strip or slide feeder, **Eject When Done**, which returns the strip after a batch, or each slide after its scan.
+*   **Calibrate** (Coolscan): measures the scanner's light again, as Nikon Scan does. Use it when scans show bands after the scanner is on for a long time. Remove the film first. It takes about two minutes.
 *   **Debug log** (Coolscan): writes `nkscan.log` in the NegPy folder. For a bug report, set **Trace**, repeat the problem and attach the file.
 *   **Scan Button** (Plustek 8100 V2): starts a scan from the scanner's own button. A held button does not repeat the scan.
 
@@ -858,17 +859,20 @@ NegPy keeps macOS and Windows awake while it scans. On Linux, turn off automatic
 <!-- panel:scan_quality -->
 ### Film & Quality
 
-*   **Film**: Color negative, B&W negative, Slide or Kodachrome. It sets frame detection, metering, and whether infrared is offered.
-*   **Film format**: the frame length (135, 66, 645 and others). **Auto** works where the holder sets it.
+*   **Film**: Color negative, B&W negative, Slide or Kodachrome. It sets frame detection, metering, whether infrared is offered and each new frame's Film Mode.
+*   **Film format**: the frame length (35mm, 6×6, 6×4.5 and others). It also sets each new frame's crop ratio. Hidden where the holder sets it.
 *   **Resolution** and **Bit depth**: the scan's dpi and bits per channel.
 *   **Scan mode** (Plustek): **Multi-Pass** averages several scans for less noise; **Adaptive Multi-Exposure** combines a short and a long exposure for more range, with the long exposure set from each frame; **Fixed Multi-Exposure** uses the scanner's one long exposure on every frame, as SilverFast does (8200i SE, 8100 V2 and 8300i SE). The 7600i v2 and 8200i offer Adaptive Multi-Exposure but not Multi-Pass.
 *   **Samples** (Coolscan, Dimage Scan Dual IV): reads each line several times, for less noise in the shadows. Slower.
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): moves the scanner's diffuser into the light, for softer grain and an even light. Slower. Previews scan without it.
 *   **Quality profile** (Plustek 8100 V2): choose a preset for speed, lower noise, or more detail in dense film. Each preset sets scan mode, passes, samples, and auto-exposure. Change a control to make a custom profile.
-*   **Infrared**: **IR** scans an infrared channel, for dust removal on the Retouch card. **ICE** (Coolscan) removes the dust in the scanner instead. A scanner without ICE shows one **IR** toggle. Not for B&W or Kodachrome.
+*   **Infrared**: **IR** scans an infrared channel, for dust removal on the Retouch card. **ICE** (Coolscan) removes the dust in the scanner instead. A scanner without ICE shows one **IR** toggle. Not for B&W. Both start off for Kodachrome, where ICE can erase fine detail.
 *   **Superfine** (Coolscan): scans one line per pass. Slower.
 *   **Autofocus**, **Auto-exposure** and **Exposure**: focus and exposure on the scanner, before the scan.
+*   **Advanced** (Coolscan): opens the settings below.
 *   **Analog Gain** (Coolscan): more or less scanner exposure than the metered one, in stops. The chevron opens **Red**, **Green** and **Blue**, one per channel.
+*   **Lock White Balance** (Coolscan): keeps the scanner's own color balance when it meters. Off meters each channel apart, for the most range. It starts on for slides and off for negatives.
+*   **Remove Bands** (Coolscan): removes the fine stripes that the sensor rows can leave when they scan together. Hidden where a scan has none, as with **Superfine**.
 
 <!-- panel:scan_framing -->
 ### Framing
@@ -909,7 +913,7 @@ Shown while a Scanlight is connected. A preset holds the light levels and the ca
 *   **Create Sensor Crosstalk Profile** (Single Exposure or Blend): also saves a sensor crosstalk profile that this preset's scans use (see Calibration, §10.7).
 *   **ISO**, **Shutter**, **Aperture**: the preset's exposure. A change holds until you pick the preset again. The gauge button meters.
 *   **IR Shutter** and **Infrared** (lights with infrared LEDs): adds an infrared exposure to each scan for dust removal, saved as an `_IR` file. It needs a camera that sees infrared (full-spectrum or converted) and manual focus. Color film only.
-*   **Channel Delay**: a pause between the red, green and blue exposures, for cameras that need it.
+*   **Channel Delay**: a pause between the exposures of a scan or a calibration, infrared included, for cameras that need it.
 
 <!-- panel:scan_output -->
 ### Output
@@ -917,8 +921,9 @@ Shown while a Scanlight is connected. A preset holds the light levels and the ca
 Shared by both scanners.
 
 *   **Folder**: where scans are saved.
-*   **Scan as Roll**: the folder opens as a roll, and frames load as they are saved.
-*   **Folder as Roll**: scans go into the folder itself. Off writes into a **Roll** subfolder, and a new Roll name starts a new roll. **+** beside Roll steps to the next name (`Roll001` to `Roll002`).
+*   **Scans are**: **Separate Photos** go into the folder and inherit no roll settings, as for a box of mixed slides. **One Roll** opens the scans as a roll, and its frames can share settings.
+*   **Roll** (One Roll): the roll's name and its subfolder. Leave it empty to make the folder itself the roll. **+** steps to the next unused name (`Roll001` to `Roll002`).
+*   The line below shows where the next scan goes. It warns when Separate Photos would land in a folder that is already a roll.
 *   **Format** and **Filename** (film scanner): TIFF, or TIFF (mono) for B&W, and the file name pattern (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip -->

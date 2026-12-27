@@ -223,7 +223,8 @@ class DarkroomEngine:
         # (crop_rect, autocrop_offset) only feed context.active_roi, which is itself unused
         # for output in that mode, since CropProcessor and uv_grid ROI slicing are both bypassed.
         # Keying on them would force a full base, exposure, clahe, lab and local recompute on
-        # every crop-rect drag step.
+        # every crop-rect drag step. An auto crop is keyed: Auto Crop turned off and on can find
+        # another one at the same angle.
         geometry_key = (
             (
                 settings.geometry.rotation,
@@ -232,6 +233,7 @@ class DarkroomEngine:
                 settings.geometry.flip_vertical,
                 settings.geometry.converge_v,
                 settings.geometry.converge_h,
+                settings.geometry.crop_rect if settings.geometry.crop_from_auto else None,
             )
             if context.crop_preview_full
             else settings.geometry

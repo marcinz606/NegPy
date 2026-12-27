@@ -141,6 +141,32 @@ class TestScopeProofParity(unittest.TestCase):
         np.testing.assert_allclose(gpu_low, cpu_low, atol=0.01)
         np.testing.assert_allclose(gpu_high, cpu_high, atol=0.01)
 
+    def test_a_tiled_preview_bins_the_proof_too(self):
+        from unittest.mock import patch
+
+        from negpy.domain.models import WorkspaceConfig
+        from negpy.kernel.system.config import APP_CONFIG
+        from negpy.services.rendering.image_processor import ImageProcessor
+
+        grad = np.linspace(0.02, 0.95, 300, dtype=np.float32)
+        img = np.ascontiguousarray(np.repeat(np.repeat(grad[None, :, None], 3, axis=2), 200, axis=0))
+        proc = ImageProcessor()
+        lut = _crushing_paper_lut()
+
+        def outside_the_paper(scope_lut) -> float:
+            with patch.object(APP_CONFIG, "max_texture_size", 256):
+                _out, metrics = proc.run_pipeline(
+                    img, WorkspaceConfig(), "tiled", render_size_ref=300, prefer_gpu=True, readback_metrics=True, scope_lut=scope_lut
+                )
+            if metrics.get("histogram_raw") is None:
+                self.skipTest("render fell back to the CPU engine")
+            bins = np.asarray(metrics["histogram_raw"], dtype=float)[1]
+            black, white = (int(v * OUTPUT_HIST_BINS) for v in (lut[..., 1].min(), lut[..., 1].max()))
+            return (bins[: black - 1].sum() + bins[white + 2 :].sum()) / bins.sum()
+
+        self.assertGreater(outside_the_paper(None), 0.05)
+        self.assertEqual(outside_the_paper(lut), 0.0)
+
 
 def test_the_scope_lut_lands_back_in_the_working_space() -> None:
     """Through an sRGB proof a working-space gray stays gray, and a saturated green the export

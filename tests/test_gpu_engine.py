@@ -322,7 +322,7 @@ class TestGPUEngine(unittest.TestCase):
 class TestGpuTilingPolicy(unittest.TestCase):
     def _engine(self, max_texture: int = 8192) -> GPUEngine:
         engine = GPUEngine.__new__(GPUEngine)
-        engine.gpu = SimpleNamespace(limits={"max_texture_dimension_2d": max_texture})
+        engine.gpu = SimpleNamespace(limits={"max-texture-dimension-2d": max_texture})
         return engine
 
     def test_complete_texture_chain_has_a_pixel_budget(self):
@@ -344,6 +344,60 @@ class TestGpuTilingPolicy(unittest.TestCase):
 
         self.assertTrue(engine.requires_tiling(SimpleNamespace(shape=(900, 1100, 3)), settings))
         self.assertTrue(engine.requires_tiling(SimpleNamespace(shape=(1100, 900, 3)), rotated))
+
+    def test_a_gpu_with_larger_textures_still_tiles_a_long_paper_or_frame(self):
+        """8192 px is a ceiling of our own: untiled papers beyond it take gigabytes."""
+        from dataclasses import replace
+
+        engine = self._engine(max_texture=16384)
+        settings = WorkspaceConfig()
+
+        def paper(px):
+            return replace(settings, export=replace(settings.export, export_resolution_mode="target_px", export_target_long_edge_px=px))
+
+        small = SimpleNamespace(shape=(1000, 1500, 3))
+        self.assertFalse(engine.requires_tiling(small, paper(8192)))
+        self.assertTrue(engine.requires_tiling(small, paper(8193)))
+        self.assertTrue(engine.requires_tiling(SimpleNamespace(shape=(900, 8193, 3)), settings))
+
+    def test_the_device_reports_the_limits_the_engine_reads(self):
+        """wgpu-py spells limits with dashes, and a misspelled one silently reads as its fallback."""
+        gpu = GPUDevice.get()
+        if not gpu.is_available:
+            self.skipTest("GPU not available")
+
+        missing: list = []
+
+        class Limits(dict):
+            def get(self, name, default=None):
+                if name not in self:
+                    missing.append(name)
+                return super().get(name, default)
+
+        engine = GPUEngine()
+        engine.gpu = SimpleNamespace(device=gpu.device, limits=Limits(gpu.limits))
+        engine._init_resources()
+        engine.requires_tiling(SimpleNamespace(shape=(100, 100, 3)), WorkspaceConfig())
+        engine._frame_buffers((8, 8), (8, 8), (8, 8))
+        self.assertEqual(missing, [])
+
+    def test_the_reference_pass_of_a_tiled_render_fits_the_gpu(self):
+        """Preview size can be set above what the GPU holds."""
+        gpu = GPUDevice.get()
+        if not gpu.is_available:
+            self.skipTest("GPU not available")
+        engine = GPUEngine()
+        img = np.random.default_rng(0).random((300, 600, 3), dtype=np.float32)
+
+        with (
+            patch.object(gpu, "limits", {**gpu.limits, "max-texture-dimension-2d": 512}),
+            patch("negpy.services.rendering.gpu_engine.APP_CONFIG.preview_render_size", 1024),
+            patch.object(engine, "process_to_texture", wraps=engine.process_to_texture) as render,
+        ):
+            engine.process(img, WorkspaceConfig())
+
+        reference = render.call_args_list[0].args[0]
+        self.assertEqual(reference.shape[:2], (256, 512))
 
     def test_configured_texture_cap_triggers_tiling(self):
         engine = self._engine(max_texture=8192)

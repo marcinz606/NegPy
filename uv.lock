@@ -436,7 +436,7 @@ requires-dist = [
     { name = "imageio", specifier = "==2.37.3" },
     { name = "jinja2", specifier = "==3.1.6" },
     { name = "negpy-core", editable = "negpy_core" },
-    { name = "nkscan", marker = "extra == 'nkscan'", specifier = ">=0.21" },
+    { name = "nkscan", marker = "extra == 'nkscan'", specifier = ">=0.23.0" },
     { name = "numpy", specifier = "==2.4.4" },
     { name = "onnxruntime", specifier = "==1.23.2" },
     { name = "piexif", specifier = "==1.1.3" },
@@ -467,7 +467,7 @@ dev = [
     { name = "ty", specifier = ">=0.0.26" },
 ]
 dimage5400 = [{ name = "dimage5400", specifier = "==0.1.0" }]
-nkscan = [{ name = "nkscan", specifier = ">=0.21" }]
+nkscan = [{ name = "nkscan", specifier = ">=0.23.0" }]
 pieusb = [{ name = "pieusb", specifier = ">=0.3.7" }]
 plustek = [{ name = "pyopticfilm", specifier = ">=1.4" }]
 sane = [{ name = "python-sane", specifier = ">=2.9" }]
@@ -485,14 +485,14 @@ requires-dist = [{ name = "numpy" }]
 
 [[package]]
 name = "nkscan"
-version = "0.21.0"
+version = "0.23.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/1c/fc/b2f128ddbbdbe997b682e1de9ba29163064b9a4333159479753a08c493bc/nkscan-0.21.0.tar.gz", hash = "sha256:346e4e6200b27e239b915e2230c2d0fc2ada231c6870c900ec3e7c00b58849ef", size = 2881052, upload-time = "2026-11-26T00:08:36.673Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/65/b0/3735bdf7b779d46391977115fdcf1093a5344047c50c9e707462eb0ad7dc/nkscan-0.23.0.tar.gz", hash = "sha256:ed65c3d8c0457487c3bb4e240b681f7d68ba921f03fb835f7336867af4863f1d", size = 2893191, upload-time = "2026-12-26T20:43:21.579Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/01/5a/f69176f27765e9a889fcba872b773c1ac92bb2ded3e9d5b671aa34e2c99e/nkscan-0.21.0-cp313-abi3-macosx_10_12_x86_64.whl", hash = "sha256:b943063f677dfb8202a93e0c66fc9698b5f36a4f5a71ec1b93a54ebf2e342771", size = 3995186, upload-time = "2026-11-26T00:08:29.765Z" },
-    { url = "https://files.pythonhosted.org/packages/e9/5e/fbc32aff767ca42fabd63dd08f94a4f00df479da64f336d10969393e8257/nkscan-0.21.0-cp313-abi3-macosx_11_0_arm64.whl", hash = "sha256:465b0163aa5cb22b5d0d53fe9467f679fdce8cfe4238f411058fe77f80c15171", size = 3906234, upload-time = "2026-11-26T00:08:31.515Z" },
-    { url = "https://files.pythonhosted.org/packages/84/84/376c5467991b9c49d8d8748a69bbd335d02386742eb6b818ec50446c0f75/nkscan-0.21.0-cp313-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:406034b271156a600607c406789c324d9d2d09f9396be55cb214a3181a9d558b", size = 4140033, upload-time = "2026-11-26T00:08:33.131Z" },
-    { url = "https://files.pythonhosted.org/packages/04/2c/61dec847bdefb4bb435fbb743cd69888418f2ceb562cead0b7b1e630008e/nkscan-0.21.0-cp313-abi3-win_amd64.whl", hash = "sha256:750cae14a78758d7c2f0242192dab87bd35b0b0cfa15cf4267cbde651e897281", size = 3853864, upload-time = "2026-11-26T00:08:34.966Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/fe/fc0897d25623e15b87b288da4c0769fc56a02f1f8e7bef38d204d3b67539/nkscan-0.23.0-cp313-abi3-macosx_10_12_x86_64.whl", hash = "sha256:20d444a3c89cf78def9c2f5f2fcd5e1a472b914df60c51dd984d985a4130467a", size = 4008951, upload-time = "2026-12-26T20:43:14.766Z" },
+    { url = "https://files.pythonhosted.org/packages/70/29/b7ca4500f0cf011fae85b38508fd94d312e8052b9324b7d2b3e8ebdbb091/nkscan-0.23.0-cp313-abi3-macosx_11_0_arm64.whl", hash = "sha256:753f27b089bddf27fb7658824938e652d6c920d9b471b1e32d339e3ecc650a7f", size = 3907492, upload-time = "2026-12-26T20:43:16.57Z" },
+    { url = "https://files.pythonhosted.org/packages/33/64/8164597e9b90251577d5ccf45456db620365609a30e4bf2929d46949b462/nkscan-0.23.0-cp313-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:0606ae5bcff96e8bee03afbccf0b0f7340b7466180073617e7b9d46c29a2a795", size = 4143387, upload-time = "2026-12-26T20:43:18.099Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/08/732253c6d4c0c1273d34512e883fd43628147ee230d7a5e352b9fba05f8b/nkscan-0.23.0-cp313-abi3-win_amd64.whl", hash = "sha256:36a39748900eecbd05fa1addb9c10b2e2d5e32c0fee453d5f189b956ee99bd48", size = 3869186, upload-time = "2026-12-26T20:43:19.507Z" },
 ]
 
 [[package]]

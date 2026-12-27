@@ -1316,6 +1316,7 @@ class ControlsPanel(QWidget):
 
         cfg = self.controller.state.config
         new_geo = replace(cfg.geometry, **{f: getattr(_DEFAULT_GEOMETRY, f) for f in GEOMETRY_FIELDS})
+        new_geo = self.controller.keep_crop_on_photo(new_geo)
         self.controller.apply_config(replace(cfg, geometry=new_geo), persist=True)
 
     def _reset_crop_card(self) -> None:

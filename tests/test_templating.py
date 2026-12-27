@@ -329,3 +329,15 @@ def test_folder_is_the_source_files_folder_name():
 def test_folder_drops_path_unsafe_characters():
     conf = ExportConfig(filename_pattern="{{ folder }}_{{ original_name }}")
     assert render_export_filename("/scans/Roll:1/a.tif", conf) == "Roll1_a"
+
+
+def test_an_empty_folder_part_stays_inside_the_export_folder():
+    conf = ExportConfig(filename_pattern="{{ film }}/{{ original_name }}")
+    assert render_export_filename("/scans/DSC-01.nef", conf) == "DSC-01"
+    conf = ExportConfig(filename_pattern="Roll/{{ film }}_/{{ original_name }}")
+    assert render_export_filename("/scans/DSC-01.nef", conf) == "Roll/DSC-01"
+
+
+def test_an_empty_name_part_takes_the_original_name():
+    conf = ExportConfig(filename_pattern="Roll/{{ film }}")
+    assert render_export_filename("/scans/DSC-01.nef", conf) == "Roll/DSC-01"

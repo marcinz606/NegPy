@@ -146,35 +146,10 @@ pub(super) fn detect_point_specks(
         return vec![0u8; n];
     }
     let mut dir_devs = vec![0.0f32; n];
-    for y in 0..h {
-        let ym3 = reflect101(y as isize - 3, h);
-        let yp3 = reflect101(y as isize + 3, h);
-        let ym2 = reflect101(y as isize - 2, h);
-        let yp2 = reflect101(y as isize + 2, h);
-        let ym1 = reflect101(y as isize - 1, h);
-        let yp1 = reflect101(y as isize + 1, h);
-        let row = y * w;
-        for x in 0..w {
-            let xm3 = reflect101(x as isize - 3, w);
-            let xp3 = reflect101(x as isize + 3, w);
-            let xm2 = reflect101(x as isize - 2, w);
-            let xp2 = reflect101(x as isize + 2, w);
-            let xm1 = reflect101(x as isize - 1, w);
-            let xp1 = reflect101(x as isize + 1, w);
-            let ly = log_y[row + x];
-            let d_h = (ly - 0.5 * (log_y[row + xm3] + log_y[row + xp3])).abs();
-            let d_v = (ly - 0.5 * (log_y[ym3 * w + x] + log_y[yp3 * w + x])).abs();
-            let d_d1 = (ly - 0.5 * (log_y[ym2 * w + xm2] + log_y[yp2 * w + xp2])).abs();
-            let d_d2 = (ly - 0.5 * (log_y[yp2 * w + xm2] + log_y[ym2 * w + xp2])).abs();
-            let d_k1 = (ly - 0.5 * (log_y[ym1 * w + xm2] + log_y[yp1 * w + xp2])).abs();
-            let d_k2 = (ly - 0.5 * (log_y[yp1 * w + xm2] + log_y[ym1 * w + xp2])).abs();
-            let d_k3 = (ly - 0.5 * (log_y[ym2 * w + xm1] + log_y[yp2 * w + xp1])).abs();
-            let d_k4 = (ly - 0.5 * (log_y[yp2 * w + xm1] + log_y[ym2 * w + xp1])).abs();
-            let m4 = d_h.min(d_v).min(d_d1.min(d_d2));
-            let mk = d_k1.min(d_k2).min(d_k3.min(d_k4));
-            dir_devs[row + x] = m4.min(mk);
-        }
-    }
+    par_rows(&mut dir_devs, w, |y, dst| {
+        let row = |dy: isize| &log_y[reflect101(y as isize + dy, h) * w..][..w];
+        speck_row([-3, -2, -1, 0, 1, 2, 3].map(row), dst);
+    });
     let ext_devs: Vec<f32> = (0..n)
         .filter(|&p| hole[p] == 0 && hard_bad[p] == 0)
         .map(|p| dir_devs[p])
@@ -187,6 +162,36 @@ pub(super) fn detect_point_specks(
     (0..n)
         .map(|p| (hole[p] == 0 && (hard_bad[p] & HARD_AVOID) == 0 && dir_devs[p] > dev_bar) as u8)
         .collect()
+}
+
+/// `rows` holds the lines `y - 3 ..= y + 3`.
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn speck_row(rows: [&[f32]; 7], dst: &mut [f32]) {
+    let w = dst.len();
+    let [ym3, ym2, ym1, y0, yp1, yp2, yp3] = rows.map(|r| &r[..w]);
+    let dev = |x: usize, [xm3, xm2, xm1, xp1, xp2, xp3]: [usize; 6]| {
+        let ly = y0[x];
+        let d_h = (ly - 0.5 * (y0[xm3] + y0[xp3])).abs();
+        let d_v = (ly - 0.5 * (ym3[x] + yp3[x])).abs();
+        let d_d1 = (ly - 0.5 * (ym2[xm2] + yp2[xp2])).abs();
+        let d_d2 = (ly - 0.5 * (yp2[xm2] + ym2[xp2])).abs();
+        let d_k1 = (ly - 0.5 * (ym1[xm2] + yp1[xp2])).abs();
+        let d_k2 = (ly - 0.5 * (yp1[xm2] + ym1[xp2])).abs();
+        let d_k3 = (ly - 0.5 * (ym2[xm1] + yp2[xp1])).abs();
+        let d_k4 = (ly - 0.5 * (yp2[xm1] + ym2[xp1])).abs();
+        let m4 = d_h.min(d_v).min(d_d1.min(d_d2));
+        let mk = d_k1.min(d_k2).min(d_k3.min(d_k4));
+        m4.min(mk)
+    };
+    for x in (0..3).chain(w - 3..w) {
+        dst[x] = dev(
+            x,
+            [-3, -2, -1, 1, 2, 3].map(|dx| reflect101(x as isize + dx, w)),
+        );
+    }
+    for (x, d) in dst.iter_mut().enumerate().take(w - 3).skip(3) {
+        *d = dev(x, [x - 3, x - 2, x - 1, x + 1, x + 2, x + 3]);
+    }
 }
 
 /// Clean exterior grain power at this level, `(s_floor, g_floor, tone_floor, xform_pen)`, from
@@ -336,37 +341,25 @@ pub(super) fn downsample_level(prev: &Level) -> Level {
     }
 }
 
-#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 pub(super) fn compute_luma_gradients(
     img: &[[f32; 3]],
     (h, w): (usize, usize),
 ) -> (Vec<f32>, Vec<f32>) {
     let n = h * w;
-    let luma: Vec<f32> = img.iter().map(|&v| luma_log(v)).collect();
+    let mut luma = vec![0.0f32; n];
+    crate::par_zip(&mut luma, img, |d, &v| *d = luma_log(v));
     let mut gx = vec![0.0f32; n];
     let mut gy = vec![0.0f32; n];
-    for y in 0..h {
-        let ym = y.saturating_sub(1) * w;
-        let yr = y * w;
-        let yp = (y + 1).min(h - 1) * w;
-        if w >= 2 {
-            gx[yr] = 0.5 * (luma[yr + 1] - luma[yr]);
-            for x in 1..w - 1 {
-                gx[yr + x] = 0.5 * (luma[yr + x + 1] - luma[yr + x - 1]);
-            }
-            gx[yr + w - 1] = 0.5 * (luma[yr + w - 1] - luma[yr + w - 2]);
-        }
-        let su = &luma[ym..ym + w];
-        let sd = &luma[yp..yp + w];
-        let dst_y = &mut gy[yr..yr + w];
-        for ((dy_out, &d), &u) in dst_y.iter_mut().zip(sd).zip(su) {
-            *dy_out = 0.5 * (d - u);
-        }
-    }
+    par_rows(&mut gx, w, |y, dst| {
+        gradient_x::<1>(&luma[y * w..][..w], dst)
+    });
+    par_rows(&mut gy, w, |y, dst| {
+        let row = |y: usize| &luma[y * w..][..w];
+        gradient_y(row(y.saturating_sub(1)), row((y + 1).min(h - 1)), dst);
+    });
     (gx, gy)
 }
 
-#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
 pub(super) fn compute_rgb_gradients(
     img: &[[f32; 3]],
     (h, w): (usize, usize),
@@ -374,47 +367,38 @@ pub(super) fn compute_rgb_gradients(
     let n = h * w;
     let mut gx = vec![[0.0f32; 3]; n];
     let mut gy = vec![[0.0f32; 3]; n];
-    for y in 0..h {
-        let ym = y.saturating_sub(1) * w;
-        let yr = y * w;
-        let yp = (y + 1).min(h - 1) * w;
-        if w >= 2 {
-            let l0 = img[yr];
-            let r0 = img[yr + 1];
-            gx[yr] = [
-                0.5 * (r0[0] - l0[0]),
-                0.5 * (r0[1] - l0[1]),
-                0.5 * (r0[2] - l0[2]),
-            ];
-            for x in 1..w - 1 {
-                let l = img[yr + x - 1];
-                let r = img[yr + x + 1];
-                gx[yr + x] = [
-                    0.5 * (r[0] - l[0]),
-                    0.5 * (r[1] - l[1]),
-                    0.5 * (r[2] - l[2]),
-                ];
-            }
-            let ll = img[yr + w - 2];
-            let rl = img[yr + w - 1];
-            gx[yr + w - 1] = [
-                0.5 * (rl[0] - ll[0]),
-                0.5 * (rl[1] - ll[1]),
-                0.5 * (rl[2] - ll[2]),
-            ];
-        }
-        let su = &img[ym..ym + w];
-        let sd = &img[yp..yp + w];
-        let dst_y = &mut gy[yr..yr + w];
-        for ((dy_out, &d), &u) in dst_y.iter_mut().zip(sd).zip(su) {
-            *dy_out = [
-                0.5 * (d[0] - u[0]),
-                0.5 * (d[1] - u[1]),
-                0.5 * (d[2] - u[2]),
-            ];
-        }
-    }
+    let row = |y: usize| img[y * w..][..w].as_flattened();
+    par_rows(&mut gx, w, |y, dst| {
+        gradient_x::<3>(row(y), dst.as_flattened_mut())
+    });
+    par_rows(&mut gy, w, |y, dst| {
+        let (up, down) = (row(y.saturating_sub(1)), row((y + 1).min(h - 1)));
+        gradient_y(up, down, dst.as_flattened_mut());
+    });
     (gx, gy)
+}
+
+/// Half central difference along a row of `C` interleaved channels, one-sided at both ends.
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn gradient_x<const C: usize>(src: &[f32], dst: &mut [f32]) {
+    let n = src.len();
+    if n < 2 * C {
+        return;
+    }
+    for c in 0..C {
+        dst[c] = 0.5 * (src[c + C] - src[c]);
+        dst[n - C + c] = 0.5 * (src[n - C + c] - src[n - 2 * C + c]);
+    }
+    for ((d, &l), &r) in dst[C..n - C].iter_mut().zip(src).zip(&src[2 * C..]) {
+        *d = 0.5 * (r - l);
+    }
+}
+
+#[multiversion(targets("x86_64+avx2+fma", "aarch64+neon"))]
+fn gradient_y(up: &[f32], down: &[f32], dst: &mut [f32]) {
+    for ((d, &b), &a) in dst.iter_mut().zip(down).zip(up) {
+        *d = 0.5 * (b - a);
+    }
 }
 
 /// Valid donor centres where the 5x5 patch avoids holes, `avoid` masks and unclicked dust.

@@ -169,3 +169,12 @@ def test_capture_waits_for_the_first_presence_answer(qapp):
     assert controller.polls == 1  # one poll in flight at a time
     dlg.close()
     assert not dlg._presence_timer.isActive()
+
+
+def test_a_capture_carries_the_rigs_port_and_channel_delay(qapp, monkeypatch):
+    dlg, controller = _tethered(monkeypatch, [])
+    monkeypatch.setattr(dlg, "_rig_settings", lambda: {"port": "usb:9", "inter_exposure_delay_ms": 1500})
+
+    dlg._capture_and_save()
+
+    assert (controller.requests[0].port, controller.requests[0].inter_exposure_delay_s) == ("usb:9", 1.5)

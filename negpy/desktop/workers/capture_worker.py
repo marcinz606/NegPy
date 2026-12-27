@@ -138,6 +138,7 @@ class CalibrationRequest:
     start_levels: tuple[int, int, int] = REFERENCE_LEVELS
     start_shutter: str = REFERENCE_SHUTTER
     single_capture: bool = False  # solve for R, G and B lit together in one exposure
+    inter_exposure_delay_s: float = 0.0  # the rig's Channel Delay, between two calibration shots
     measure_sensor: bool = False  # a triplet run also measures a sensor unmix, for a Blend preset
 
 
@@ -152,6 +153,7 @@ class SensorResponseRequest:
 
     port: str = ""
     settle_s: float = 0.4
+    inter_exposure_delay_s: float = 0.0  # the rig's Channel Delay, between two shots
     cancel: threading.Event = field(default_factory=threading.Event)
 
 
@@ -163,6 +165,16 @@ class _AnySet:
 
     def is_set(self) -> bool:
         return any(e.is_set() for e in self._events)
+
+    def wait(self, timeout: float) -> bool:
+        """True as soon as any event is set, False after `timeout` seconds."""
+        deadline = time.monotonic() + timeout
+        while not self.is_set():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            self._events[0].wait(min(left, 0.1))
+        return True
 
 
 def _setting_label(info) -> str:
@@ -411,7 +423,8 @@ class CaptureWorker(QObject):
                 so a frame shot at the body's shutter never inherits the infrared one."""
                 shutter = req.shutter_ir.strip() or None
                 readable = shutter is not None and hasattr(camera, "read_settings") and hasattr(camera, "set_shutter")
-                before = camera.read_settings().get("shutter", {}).get("cur", -1) if readable else -1
+                info = camera.read_settings().get("shutter", {}) if readable else {}
+                before = -1 if _setting_label(info) == shutter else info.get("cur", -1)
                 try:
                     return service.capture_channel(
                         roll_name=req.roll_name,
@@ -428,21 +441,30 @@ class CaptureWorker(QObject):
                     )
                 finally:
                     if isinstance(before, int) and before >= 0:
+                        if req.inter_exposure_delay_s > 0:
+                            self._cancel.wait(req.inter_exposure_delay_s)  # Stop ends the wait, never the restore
                         camera.set_shutter(before)
 
             def _with_ir(paths: list) -> list:
                 """Append the frame's infrared exposure when the preset asks for one. The visible
-                exposures are on disk by now, so a failed infrared one ends the frame without it
-                instead of failing the frame, which would delete them as a partial capture."""
+                exposures are on disk by now, so a failed or stopped infrared one ends the frame without
+                it instead of failing the frame, which would delete them as a partial capture."""
                 if not req.infrared:
                     return paths
                 self.channel.emit("IR")
                 self.status.emit(tr("Capturing IR channel…"))
                 try:
+                    if paths:
+                        self._wait_between_exposures(req.inter_exposure_delay_s)
                     paths.append(_capture_ir())
                 except Exception as exc:  # noqa: BLE001
-                    logger.exception("infrared exposure failed")
-                    self.status.emit(tr("Infrared exposure failed, frame kept without it: {error}", error=exc))
+                    if not paths:
+                        raise  # a Retake of infrared alone has no frame to report
+                    if self._cancel.is_set():
+                        logger.info("stopped before the infrared exposure; frame kept without it")
+                    else:
+                        logger.exception("infrared exposure failed")
+                        self.status.emit(tr("Infrared exposure failed, frame kept without it: {error}", error=exc))
                 self.progress.emit(1.0)
                 return paths
 
@@ -500,26 +522,35 @@ class CaptureWorker(QObject):
             if tuple(req.channels) != ("R", "G", "B"):  # a subset of the visible exposures, each shot alone
                 paths = []
                 last = [ch for ch in CAPTURE_ORDER if ch.letter in req.channels][-1:]
-                for i, ch in enumerate(CAPTURE_ORDER):
-                    if ch.letter not in req.channels:
-                        continue
-                    self.channel.emit(ch.letter)
-                    self.status.emit(tr("Capturing {channel} channel…", channel=ch.letter))
-                    paths.append(
-                        service.capture_channel(
-                            roll_name=req.roll_name,
-                            frame_number=req.frame_number,
-                            output_folder=req.output_folder,
-                            channel=ch,
-                            level=req.levels[i] or 255,
-                            shutter=req.shutters[i].strip() or None,
-                            iso=req.iso or None,
-                            aperture=req.aperture or None,
-                            settle_s=req.settle_s,
-                            cancel=self._cancel,
-                            end_light=visible_end if [ch] == last else None,
+                try:
+                    for i, ch in enumerate(CAPTURE_ORDER):
+                        if ch.letter not in req.channels:
+                            continue
+                        if paths:
+                            self._wait_between_exposures(req.inter_exposure_delay_s)
+                        self.channel.emit(ch.letter)
+                        self.status.emit(tr("Capturing {channel} channel…", channel=ch.letter))
+                        paths.append(
+                            service.capture_channel(
+                                roll_name=req.roll_name,
+                                frame_number=req.frame_number,
+                                output_folder=req.output_folder,
+                                channel=ch,
+                                level=req.levels[i] or 255,
+                                shutter=req.shutters[i].strip() or None,
+                                iso=req.iso or None,
+                                aperture=req.aperture or None,
+                                settle_s=req.settle_s,
+                                cancel=self._cancel,
+                                end_light=visible_end if [ch] == last else None,
+                            )
                         )
-                    )
+                except Exception:
+                    # Each finished channel has already replaced its file, so a Stop must still report it.
+                    if not paths or not self._cancel.is_set():
+                        raise
+                    self._finish_frame(req, paths)
+                    return True
                 self._finish_frame(req, _with_ir(paths))
                 return True
 
@@ -759,6 +790,12 @@ class CaptureWorker(QObject):
             if self._cancel.wait(min(left, 1.0)):
                 raise CaptureError(tr("canceled before the first exposure"))
         self.countdown.emit(0)
+
+    def _wait_between_exposures(self, delay_s: float) -> None:
+        """Channel Delay between two exposures of one frame; Stop ends the wait as a cancellation.
+        It comes before any camera call, because the settings traffic counts as a new command too."""
+        if delay_s > 0 and self._cancel.wait(delay_s):
+            raise CaptureError(tr("Capture canceled"))
 
     def _cleanup_partial_frame(self, req: CaptureRequest) -> None:
         """After a cancelled/failed capture, delete this frame's exposures so the output
@@ -1002,7 +1039,14 @@ class CaptureWorker(QObject):
             # Half-res decode: calibration only meters a uniform base patch, so it is much
             # faster. The raw-Bayer clip check stays full-res, and the scans still decode
             # full-res.
-            service = CalibrationService(light, camera, lambda p: linear_demosaic(p, half_size=True), settle_s=req.settle_s)
+            service = CalibrationService(
+                light,
+                camera,
+                lambda p: linear_demosaic(p, half_size=True),
+                sleep=self._wait_between_exposures,  # Stop ends a wait before the next shot
+                settle_s=req.settle_s,
+                shot_delay_s=req.inter_exposure_delay_s,
+            )
             # Calibration fires several throwaway RAWs. Keep them outside the user's roll: the
             # camera replaces `.raw` with its own suffix, so deleting one guessed filename left
             # files behind and could overwrite a user file of that name. A directory boundary
@@ -1107,7 +1151,20 @@ class CaptureWorker(QObject):
                 _setting_label(aperture) if aperture.get("writable", False) else "",
                 candidates=candidates,
             )
-            service = CalibrationService(light, camera, lambda p: linear_demosaic(p, half_size=True), settle_s=req.settle_s)
+            cancel = _AnySet(req.cancel, self._cancel)
+
+            def _sleep(seconds: float) -> None:
+                if cancel.wait(seconds):
+                    raise CaptureError(tr("Capture canceled"))
+
+            service = CalibrationService(
+                light,
+                camera,
+                lambda p: linear_demosaic(p, half_size=True),
+                sleep=_sleep,
+                settle_s=req.settle_s,
+                shot_delay_s=req.inter_exposure_delay_s,
+            )
             with tempfile.TemporaryDirectory(prefix="negpy-sensor-") as scratch_dir:
                 response = service.measure_sensor_response(
                     _SENSOR_ROI,
@@ -1116,7 +1173,7 @@ class CaptureWorker(QObject):
                     start_shutter=start_shutter,
                     candidates=candidates,
                     progress=self.sensor_response_progress.emit,
-                    cancel=_AnySet(req.cancel, self._cancel),
+                    cancel=cancel,
                 )
             self.sensor_response_measured.emit(response)
         except CalibrationExposureError as e:

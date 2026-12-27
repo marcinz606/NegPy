@@ -19,7 +19,7 @@ import rawpy
 import tifffile
 
 from negpy.infrastructure.loaders import ahd
-from negpy.infrastructure.loaders.ahd import ahd_postprocess, half_postprocess, libraw_rgb_cam, postprocess_f32
+from negpy.infrastructure.loaders.ahd import ahd_postprocess, half_postprocess, half_samples, libraw_rgb_cam, postprocess_f32
 from negpy.kernel.image.logic import uint16_to_float32
 
 FIXED = dict(
@@ -131,6 +131,52 @@ def test_half_size_matches_rawpy(tmp_path, cfa, size, content):
     write_cfa_dng(path, mosaic(content, *size), CFA[cfa])
     for name, kw in SETTINGS.items():
         assert compare(path, kw, half=True), f"{name}: left to rawpy"
+
+
+@pytest.mark.parametrize("cfa", list(CFA))
+@pytest.mark.parametrize("size", [(36, 54), (37, 53), (600, 700), (1031, 517)])
+def test_half_samples_are_pixels_of_the_half_size_decode(tmp_path, cfa, size):
+    path, kw = tmp_path / "s.dng", SETTINGS["unit wb, user_sat"]
+    write_cfa_dng(path, mosaic("random", *size), CFA[cfa])
+
+    def window(height, width):
+        assert (height, width) == ((size[0] + 1) // 2, (size[1] + 1) // 2)
+        return slice(2, height - 1, 2), slice(1, width - 1, 3)
+
+    with rawpy.imread(str(path)) as r:
+        got = half_samples(r, str(path), window, **kw)
+        after = r.postprocess(**FIXED, **kw, half_size=True)
+    np.testing.assert_array_equal(got, after[window(*after.shape[:2])])
+
+
+@pytest.mark.parametrize("size", [(37, 54), (36, 53)])
+def test_half_samples_of_a_cut_cell_or_of_too_few_are_not_read(tmp_path, size):
+    path = tmp_path / "s.dng"
+    write_cfa_dng(path, mosaic("edges", *size), CFA["RGGB"])
+    whole_h, whole_w = size[0] // 2, size[1] // 2
+    with rawpy.imread(str(path)) as r:
+        for rows, cols in [(None, None), (0, whole_w), (7, whole_w), (whole_h, 7)]:
+            assert half_samples(r, str(path), lambda h, w: (slice(0, rows), slice(0, cols)), user_wb=[1, 1, 1, 1]) is None
+        assert half_samples(r, str(path), lambda h, w: (slice(0, whole_h), slice(0, whole_w)), user_wb=[1, 1, 1, 1]) is not None
+
+
+def test_half_samples_leave_pixels_that_are_not_square_to_libraw(tmp_path):
+    path = tmp_path / "s.dng"
+    write_cfa_dng(path, mosaic("edges", 64, 64), CFA["RGGB"], extra=((50718, "2I", 2, (2, 1, 1, 1), True),))
+    with rawpy.imread(str(path)) as r:
+        assert r.sizes.pixel_aspect != 1
+        assert half_samples(r, str(path), lambda h, w: (slice(0, h), slice(0, w)), user_wb=[1, 1, 1, 1]) is None
+
+
+def test_half_samples_leave_a_zero_that_libraw_repairs(tmp_path):
+    values = mosaic("edges", 64, 64)
+    values[20, 20] = 0
+    for name, here in (("s.rw2", False), ("s.dng", True)):
+        path = tmp_path / name
+        write_cfa_dng(path, values, CFA["RGGB"])
+        with rawpy.imread(str(path)) as r:
+            samples = half_samples(r, str(path), lambda h, w: (slice(0, h), slice(0, w)), user_wb=[1, 1, 1, 1])
+        assert (samples is not None) is here
 
 
 def test_half_size_leaves_hidden_black_levels_to_rawpy(tmp_path):

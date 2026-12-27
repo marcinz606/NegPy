@@ -44,7 +44,13 @@ from negpy.features.exposure.models import RenderIntent
 from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.lab.logic import apply_resize_sharpening
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections, prepare_lens_source
-from negpy.features.geometry.logic import autocrop_detection_key, meter_detection_key, resolve_autocrop_rect, resolve_meter_rect
+from negpy.features.geometry.logic import (
+    autocrop_detection_key,
+    fit_crop_to_photo,
+    meter_detection_key,
+    resolve_autocrop_rect,
+    resolve_meter_rect,
+)
 from negpy.features.geometry.models import crops_frame, squares_on_arm
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.retouch.logic import (
@@ -66,14 +72,17 @@ from negpy.features.retouch.logic import (
     ir_attenuation_onset,
     ir_gain,
     ir_ratio,
+    is_search_stroke,
     lines_to_score,
     manual_bake_token,
+    paint_to_score,
     repair_components,
     repair_coverage,
     route_wide_defects,
 )
 from negpy.features.retouch.clone import apply_clone_strokes, clone_token
 from negpy.features.retouch.heal import apply_heal_strokes
+from negpy.features.retouch.models import RetouchConfig
 from negpy.features.rgbscan.logic import merge_rgb_triplet, rgbscan_token
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.stitch.logic import stitch_composite
@@ -84,8 +93,10 @@ from negpy.domain.interfaces import PipelineContext
 from negpy.services.rendering.base_read import NOT_READ, base_log_for, cached_base_log
 from negpy.services.rendering.engine import DarkroomEngine
 from negpy.services.rendering.gpu_engine import GPUEngine
+from negpy.services.rendering.source_identity import size_token, without_size
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.gpu.device import GPUDevice
+from negpy.infrastructure.gpu.resources import GPUTexture
 from negpy.kernel.system import timing
 from negpy.kernel.image.logic import (
     apply_exif_orientation,
@@ -247,6 +258,7 @@ def _resolve_armed_autocrop(img: np.ndarray, settings: WorkspaceConfig) -> Tuple
     if rect is None and not tried:
         return settings, None
     if rect is not None:
+        rect = fit_crop_to_photo(rect, img.shape, geom)
         geom = dc_replace(geom, crop_rect=rect, crop_detect_key=key)
     return dc_replace(settings, geometry=geom), ArmedCrop(rect, key, skew, tried)
 
@@ -262,6 +274,11 @@ class MeterBox(NamedTuple):
     geometry_key: str  # autocrop_detection_key of that geometry, which the controller can check
 
 
+def _uses_meter_rect(settings: WorkspaceConfig) -> bool:
+    geom = settings.geometry
+    return not (crops_frame(geom) or geom.crop_from_auto or settings.process.analysis_rect is not None)
+
+
 def _resolve_meter_rect(
     img: np.ndarray, settings: WorkspaceConfig, memo: Optional[Dict[Tuple[str, str], Any]] = None, source_key: str = ""
 ) -> Tuple[WorkspaceConfig, Optional[MeterBox]]:
@@ -270,7 +287,7 @@ def _resolve_meter_rect(
     what to freeze, or None. `memo` holds detections by (source_key, key) for renders that arrive before
     the freeze, which would otherwise each detect again."""
     geom, proc = settings.geometry, settings.process
-    if crops_frame(geom) or geom.crop_from_auto or proc.analysis_rect is not None:
+    if not _uses_meter_rect(settings):
         return settings, None
     key = meter_detection_key(geom, img.shape)
     if proc.meter_key == key:
@@ -474,6 +491,11 @@ def _part_params(params: WorkspaceConfig, index: int) -> WorkspaceConfig:
     return dc_replace(params, rgbscan=rgbscan)
 
 
+def _search_source(img: np.ndarray, retouch: RetouchConfig) -> Optional[np.ndarray]:
+    """``img`` when a search stroke reads it after the bakes, else None: an export then frees it early."""
+    return img if any(is_search_stroke(s) for s in retouch.manual_heal_strokes) else None
+
+
 class ImageProcessor:
     """
     Coordinates multi-backend image processing.
@@ -496,6 +518,8 @@ class ImageProcessor:
         # creative slider moves.
         self._precorrect_cache = _TwoSlotCache(resolution=1)
         self._meter_memo: Dict[Tuple[str, str], Any] = {}
+        # (source and geometry without its warps, meter rect) of the last frame that resolved one.
+        self._held_meter_rect: Optional[Tuple[Tuple[str, str], Any]] = None
 
         # Source-space dust detection cache. Geometry is out of the key because strokes are
         # source-normalized, and resolution is out so an export reuses the preview regions.
@@ -525,9 +549,9 @@ class ImageProcessor:
         self._manual_inc_img: Optional[np.ndarray] = None
         self._manual_inc_heal_strokes: tuple = ()
         self._manual_inc_lines: tuple = ()
+        self._manual_inc_searched: tuple = ()
         self._manual_inc_threshold: Optional[float] = None
-        self._manual_inc_score: Optional[np.ndarray] = None
-        self._manual_inc_routed: Optional[np.ndarray] = None
+        self._manual_inc_masks: List[np.ndarray] = []
         self._manual_inc_lined: Optional[np.ndarray] = None
         self._manual_inc_out: Optional[np.ndarray] = None
         # Clone cache, keyed on input identity like the manual baseline; a strict append extends it.
@@ -697,11 +721,15 @@ class ImageProcessor:
         img: np.ndarray,
         settings: WorkspaceConfig,
         source_key: str,
+        unbaked: Optional[np.ndarray] = None,
+        detect_buffer: Optional[np.ndarray] = None,
     ) -> Tuple[np.ndarray, List[np.ndarray]]:
-        """Traced scratch lines and painted heals repaired into the linear source. Lines take the
-        score fill and wide-defect hair inpaint first; heal strokes then take the PatchMatch heal.
-        Both hold raw-frame coordinates, so this runs before geometry. Returns the repaired buffer
-        and any wide-line routed masks for hair_bake_token."""
+        """Traced scratch lines and painted heals repaired into the linear source. Lines and search
+        strokes take the score fill and hair inpaint first; heal strokes then take the PatchMatch
+        heal. All hold raw-frame coordinates, so this runs before geometry. ``unbaked`` is the source
+        before any repair and ``detect_buffer`` its min-pooled plane: search strokes detect there, so
+        preview and export find the same marks. Returns the repaired buffer and the inpainted masks
+        for hair_bake_token."""
         ret = settings.retouch
         lines = tuple(getattr(ret, "scratch_lines", []))
         heal_strokes = tuple(ret.manual_heal_strokes)
@@ -715,8 +743,9 @@ class ImageProcessor:
             return cached
 
         self._slow_step("repairing dust")
-        routed, out = self._manual_bake_incremental(img, heal_strokes, dust_spots, lines, threshold)
-        value = (out, [routed] if routed is not None else [])
+        gate = (img if unbaked is None else unbaked, detect_buffer)
+        masks, out = self._manual_bake_incremental(img, heal_strokes, dust_spots, lines, threshold, gate)
+        value = (out, masks)
         self._manual_cache.put(key, value)
         return value
 
@@ -743,30 +772,37 @@ class ImageProcessor:
         dust_spots: tuple,
         lines: tuple,
         threshold: float,
-    ) -> Tuple[Optional[np.ndarray], np.ndarray]:
-        """(routed_mask, repaired_buffer) for the current lines, legacy spots and heal strokes.
+        gate: Tuple[np.ndarray, Optional[np.ndarray]],
+    ) -> Tuple[List[np.ndarray], np.ndarray]:
+        """(inpainted_masks, repaired_buffer) for the current lines, legacy spots and heal strokes.
 
-        Two stages, each keyed on input identity like the clone cache. Lines fill first with the
-        score repair and structure-following hair inpaint on wide cores. Heal strokes then run in
-        order on that clean buffer; strict stroke appends run only the new strokes."""
+        Two stages, each keyed on input identity like the clone cache. Lines and search strokes fill
+        first with the score repair and structure-following hair inpaint on wide cores. Heal strokes
+        then run in order on that clean buffer; strict stroke appends run only the new strokes."""
+        searched = tuple(s for s in heal_strokes if is_search_stroke(s))
+        heal_strokes = tuple(s for s in heal_strokes if not is_search_stroke(s))
         cached_lined = self._manual_inc_lined
         lines_hit = (
             cached_lined is not None
             and self._manual_inc_img is img
             and self._manual_inc_lines == lines
+            and self._manual_inc_searched == searched
             and self._manual_inc_threshold == threshold
         )
         if lines_hit and cached_lined is not None:
-            score, routed, lined = self._manual_inc_score, self._manual_inc_routed, cached_lined
+            masks, lined = self._manual_inc_masks, cached_lined
         else:
-            score = lines_to_score(img, list(lines), threshold) if lines else None
+            painted, hair = self._search_score(searched, *gate, img.shape[:2]) if searched else (None, None)
+            scores = [s for s in (painted, lines_to_score(img, list(lines), threshold)) if s is not None]
+            score = np.minimum(*scores) if len(scores) == 2 else (scores[0] if scores else None)
             # floor=False: a scratch has lost emulsion and reads brighter than the film around
             # it, so its repair must be free to darken. Film-footprint supports: a line score
             # arrives at buffer resolution, where the fine rungs sit at grain scale.
             lined = img if score is None else np.asarray(repair_components(img, score, floor=False, factor=film_scale(img.shape[:2])))
             routed = route_wide_defects(score, budget=None) if score is not None else None
-            if routed is not None:
-                lined = np.asarray(apply_hair_inpaint(lined, [routed]))
+            masks = [m for m in (routed, hair) if m is not None]
+            if masks:
+                lined = np.asarray(apply_hair_inpaint(lined, masks))
 
         # Legacy (nx, ny, size) spots run as one-point strokes, ahead of the strokes.
         ordered = tuple(([[nx, ny]], size, 0.0, 0.0) for nx, ny, size in dust_spots) + heal_strokes
@@ -778,13 +814,49 @@ class ImageProcessor:
 
         self._manual_inc_img = img
         self._manual_inc_lines = lines
+        self._manual_inc_searched = searched
         self._manual_inc_threshold = threshold
-        self._manual_inc_score = score
-        self._manual_inc_routed = routed
+        self._manual_inc_masks = masks
         self._manual_inc_lined = lined
         self._manual_inc_heal_strokes = ordered
         self._manual_inc_out = out
-        return routed, out
+        return masks, out
+
+    @staticmethod
+    def _search_score(
+        strokes: tuple, unbaked: np.ndarray, detect_buffer: Optional[np.ndarray], shape: Tuple[int, int]
+    ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+        """(score at ``shape``, hair mask) of the marks under the search strokes."""
+        pooled = detect_buffer if detect_buffer is not None else _detection_downsample(unbaked)
+        h, w = pooled.shape[:2]
+        averaged = (
+            unbaked if unbaked.shape[:2] == (h, w) else negpy_core.resize_area(np.ascontiguousarray(unbaked, dtype=np.float32), (w, h))
+        )
+        score, hair = paint_to_score(pooled, strokes, averaged)
+        if score is not None and score.shape[:2] != shape:
+            score = negpy_core.resize_linear(score, (shape[1], shape[0]))
+        return score, hair
+
+    def _meter_rect(
+        self, img: np.ndarray, settings: WorkspaceConfig, source_key: str, hold: bool
+    ) -> Tuple[WorkspaceConfig, Optional[MeterBox]]:
+        """_resolve_meter_rect. With `hold`, a frame that differs only by its warps keeps the last rect,
+        and reports nothing to freeze."""
+        if not _uses_meter_rect(settings):
+            self._held_meter_rect = None
+            return settings, None
+        proc = settings.process
+        still = dc_replace(settings.geometry, fine_rotation=0.0, converge_v=0.0, converge_h=0.0, distortion_k1=0.0)
+        # A drag on a high resolution preview renders its smaller copy.
+        still_key = without_size(source_key), meter_detection_key(still, img.shape)
+        held = self._held_meter_rect
+        if hold and held is not None and held[0] == still_key:
+            rect = held[1]
+            stale = invalidate_local_bounds(proc) if rect != proc.meter_rect else {}
+            return dc_replace(settings, process=dc_replace(proc, meter_rect=rect, **stale)), None
+        settings, resolved = _resolve_meter_rect(img, settings, self._meter_memo, source_key)
+        self._held_meter_rect = (still_key, settings.process.meter_rect)
+        return settings, resolved
 
     def run_pipeline(
         self,
@@ -798,6 +870,7 @@ class ImageProcessor:
         ir_buffer: Optional[np.ndarray] = None,
         detect_buffer: Optional[np.ndarray] = None,
         crop_preview_full: bool = False,
+        rotation_view: bool = False,
         wants_uv_grid: bool = True,
         skip_flatfield: bool = False,
         source_baked: bool = False,
@@ -806,14 +879,18 @@ class ImageProcessor:
         cache_stages: bool = True,
         gain_slices: tuple = (),
         source_orientation: int = 1,
+        hold_meter: bool = False,
         film_base: Optional[tuple] = None,
         wants_fade_grid: bool = False,
         interactive_scopes: Optional[frozenset[str]] = None,
         displayed_output: Any = None,
         scope_lut: Optional[np.ndarray] = None,
+        tiled_to_texture: bool = False,
     ) -> Tuple[Any, Dict[str, Any]]:
-        """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. ``source_baked``:
+        """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. A tiled frame is an
+        ndarray unless ``tiled_to_texture``, for a caller that shows it from the GPU. ``source_baked``:
         *img* already holds every source repair. ``skip_flatfield``: *img* is already flat-fielded.
+        ``hold_meter``: mid-drag, a change of rotation, tilt, swing or distortion keeps the last readings.
         ``gain_slices`` and ``source_orientation``: the ``slice_half`` cuts and the EXIF orientation
         of *img*, for the flat-field gain."""
         # Flat-field is a source pre-correction, before geometry and crop. Folding its token
@@ -856,6 +933,7 @@ class ImageProcessor:
             hair_masks: List[np.ndarray] = []
             orig_ret = settings.retouch
             if not source_baked:
+                unbaked = _search_source(img, orig_ret)
                 img, ir_corrected_mask, ir_degenerate, ir_routed = self._ir_bake(img, ir_buffer, settings, auto_hash)
                 timing.lap("IR repair")
 
@@ -871,7 +949,7 @@ class ImageProcessor:
                 if auto_hairs:
                     img = self._hair_inpaint(img, auto_hairs, auto_hash + hair_bake_token(orig_ret), dust_label)
                 timing.lap("hair repair")
-                img, manual_routed = self._manual_bake(img, settings, repair_hash)
+                img, manual_routed = self._manual_bake(img, settings, repair_hash, unbaked, detect_buffer)
                 timing.lap("heal")
                 img = self._clone_bake(img, settings)
                 timing.lap("clone")
@@ -879,12 +957,14 @@ class ImageProcessor:
                     hair_masks = auto_hairs + manual_routed  # never mutate the cached list
             hair_token = hair_bake_token(orig_ret) if hair_masks else ""
 
-        source_hash = base_hash + hair_token + f"|res{w_cols}x{h_orig}" + _camera_token(cam_xyz, camera_wb)
+        source_hash = base_hash + hair_token + size_token(w_cols, h_orig) + _camera_token(cam_xyz, camera_wb)
 
         scale_factor = render_scale_factor(img.shape)
 
         settings, resolved_crop = _resolve_armed_autocrop(img, settings)
-        settings, resolved_meter = _resolve_meter_rect(img, settings, self._meter_memo, source_hash)
+        settings, resolved_meter = self._meter_rect(img, settings, source_hash, hold_meter)
+        if self.engine_gpu and not hold_meter:
+            self.engine_gpu.drop_held_meter(settings.geometry)
         timing.lap("auto crop/meter area")
 
         context = PipelineContext(
@@ -952,6 +1032,8 @@ class ImageProcessor:
                             source_base_log=source_base,
                             memory_bounded=True,
                             render_size_ref=render_size_ref,
+                            tiled_to_texture=tiled_to_texture,
+                            scope_lut=scope_lut,
                         )
                     else:
                         self.engine_gpu.evict_stale_textures(destroy=False)
@@ -965,9 +1047,11 @@ class ImageProcessor:
                             analysis_source_hash=source_hash,
                             cam_xyz=cam_xyz,
                             camera_wb=camera_wb,
+                            hold_meter=hold_meter,
                             film_base=film_base,
                             source_base_log=source_base,
                             full_frame=crop_preview_full,
+                            film_view=rotation_view,
                             interactive_scopes=interactive_scopes,
                             displayed_output=displayed_output,
                             scope_lut=scope_lut,
@@ -982,6 +1066,11 @@ class ImageProcessor:
         with timing.step("CPU"):
             processed = self.engine_cpu.process(img, settings, source_hash, context)
         return processed, context.metrics
+
+    def shrunk_frame(self, frame: GPUTexture) -> np.ndarray:
+        """Host pixels of a rendered frame for its thumbnail, no larger than a preview."""
+        assert self.engine_gpu is not None
+        return self.engine_gpu.read_shrunk(frame, APP_CONFIG.preview_render_size)
 
     def buffer_to_pil(self, buffer: Any, settings: WorkspaceConfig, bit_depth: int = 8) -> Image.Image:
         """Converts float32 buffer to calibrated PIL Image."""
@@ -1403,6 +1492,7 @@ class ImageProcessor:
             f32_buffer = _unmix_source(f32_buffer, params)
         timing.lap("half slice")
         auto_key, repair_key, detect_key = _bake_keys(source_hash, params, params.process.demosaic_export, ir_full is not None)
+        unbaked = _search_source(f32_buffer, params.retouch)
         f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
         timing.lap("IR repair")
         orig_ret = params.retouch
@@ -1415,7 +1505,7 @@ class ImageProcessor:
         if auto_hairs:
             f32_buffer = self._hair_inpaint(f32_buffer, auto_hairs, auto_key + hair_bake_token(orig_ret), dust_label)
         timing.lap("hair repair")
-        f32_buffer, manual_routed = self._manual_bake(f32_buffer, params, repair_key)
+        f32_buffer, manual_routed = self._manual_bake(f32_buffer, params, repair_key, unbaked)
         timing.lap("heal")
         f32_buffer = self._clone_bake(f32_buffer, params)
         timing.lap("clone")
@@ -2015,6 +2105,7 @@ class ImageProcessor:
             scale_factor = max(1.0, max(h_raw, w_raw) / float(target_long_px))
 
             auto_key, repair_key, _ = _bake_keys(source_hash, params, params.process.demosaic_export, ir_full is not None)
+            unbaked = _search_source(f32_buffer, params.retouch)
             f32_buffer, _, _, ir_routed = self._ir_bake(f32_buffer, ir_full, params, auto_key)
             orig_ret = params.retouch
             detected, hair_masks = self._detect_luma(params, f32_buffer, auto_key)
@@ -2022,7 +2113,7 @@ class ImageProcessor:
             auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
             if auto_hairs:
                 f32_buffer = self._hair_inpaint(f32_buffer, auto_hairs, auto_key + hair_bake_token(orig_ret))
-            f32_buffer, _manual_routed = self._manual_bake(f32_buffer, params, repair_key)
+            f32_buffer, _manual_routed = self._manual_bake(f32_buffer, params, repair_key, unbaked)
             f32_buffer = self._clone_bake(f32_buffer, params)
 
             params, _ = _resolve_armed_autocrop(f32_buffer, params)

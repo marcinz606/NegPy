@@ -172,3 +172,14 @@ def test_two_stocks_named_by_plain_words_stay_ambiguous():
 
     assert match_gear_for_folder("lucky_trix", library).film_stock_id == ""
     assert match_gear_for_folder("lucky_trix400", library).film_stock_id == trix.id
+
+
+def test_a_film_speed_does_not_match_a_camera_model_number():
+    """The run "100" sits inside "nikonf100"."""
+    f100 = Camera(make="Nikon", model="F100")
+    library = _library(cameras=[f100, Camera(make="Canon", model="AE-1")])
+
+    assert match_gear_for_folder("Delta 100", library).camera_id == ""
+    assert match_gear_for_folder("2026-05 Kentmere 100", library).camera_id == ""
+    assert match_gear_for_folder("Delta 100 F100", library).camera_id == f100.id
+    assert match_gear_for_folder("nikonf100_rome", library).camera_id == f100.id

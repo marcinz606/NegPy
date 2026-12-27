@@ -223,6 +223,11 @@ class FakeSession:
     def stage(self) -> None:
         self.staged += 1
 
+    def calibrate(self) -> None:
+        if self.media_loaded():
+            raise MediaError("film is loaded")
+        self.calibrations = getattr(self, "calibrations", 0) + 1
+
     def eject(self) -> bool:
         self.ejects += 1
         return self._module.with_eject
@@ -269,6 +274,7 @@ class FakeSession:
         lock_white_balance: bool | None = None,
         exposures: dict[str, int] | None = None,
         progress: Callable[..., Any] | None = None,
+        deband: bool = True,
     ) -> FakeScanResult:
         module = self._module
         # A unit whose CCD reads one line at a time refuses the fast ordering, in the recipe
@@ -292,6 +298,7 @@ class FakeSession:
                 "base_density": base_density,
                 "lock_white_balance": lock_white_balance,
                 "exposures": exposures,
+                "deband": deband,
             }
         )
         for step in range(1, module.progress_steps + 1):

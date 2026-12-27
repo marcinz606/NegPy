@@ -14,7 +14,7 @@ from PIL import Image, ImageCms
 from negpy.domain.models import ColorSpace
 from negpy.features.process.capture_color import is_source_profile
 from negpy.features.process.models import DemosaicMode
-from negpy.infrastructure.loaders.ahd import NEGPY_ALGORITHM, postprocess
+from negpy.infrastructure.loaders.ahd import NEGPY_ALGORITHM, half_samples, postprocess
 from negpy.infrastructure.loaders.negpy_demosaic import supports as negpy_demosaic_supports
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
 from negpy.infrastructure.loaders.xtrans import xtrans_third
@@ -822,6 +822,17 @@ def fast_postprocess(raw: Any, path: str, **kwargs: Any) -> np.ndarray:
         if binned is not None:
             return binned
     return raw.postprocess(**{**kwargs, "demosaic_algorithm": rawpy.DemosaicAlgorithm.PPG})
+
+
+def fast_neutral_samples(
+    raw: Any, path: str, window: Callable[[int, int], tuple[slice, slice]], user_sat: Optional[int]
+) -> Optional[np.ndarray]:
+    """The `window` of a `fast_postprocess` decode without white balance, decoding only those pixels and leaving
+    `raw` as it was. None where that is not possible, or not certain to give the same values."""
+    neutral = [1, 1, 1, 1]
+    if is_xtrans(raw):
+        return xtrans_third(raw, neutral, user_sat, window)
+    return half_samples(raw, path, window, user_wb=neutral, user_sat=user_sat)
 
 
 def camera_xyz_matrix(raw: Any) -> Optional[Sequence]:

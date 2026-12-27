@@ -391,6 +391,55 @@ fn long_diagonal_stroke_splits_into_bounded_crops() {
 }
 
 #[test]
+fn long_stroke_heals_in_few_phases_that_never_share_a_pixel() {
+    let (h, w) = (900usize, 1400usize);
+    // The last leg crosses the first one.
+    let crossing = [
+        (60i64, 450i64),
+        (1300, 450),
+        (1300, 700),
+        (400, 700),
+        (400, 60),
+    ];
+    for (path, most) in [(&crossing[..2], 2), (&crossing[..], 4)] {
+        let stroke = HealStroke {
+            rect: (0, 0, w, h),
+            path,
+            brush: 9,
+            avoid: None,
+        };
+        let subs = subdivide_long_stroke(&stroke, (h, w)).expect("a long stroke subdivides");
+        let phases = subs.last().unwrap().phase + 1;
+        assert!(phases <= most, "{phases} phases");
+        let mut full = vec![0u8; h * w];
+        rasterize_stroke_clipped(&mut full, w, h, path, 9);
+        let mut healed = vec![0u8; h * w];
+        for phase in subs.chunk_by(|a, b| a.phase == b.phase) {
+            let mut now = vec![0u8; h * w];
+            for sub in phase {
+                let (x0, y0, x1, y1) = sub.rect;
+                let (cw, ch) = (x1 - x0, y1 - y0);
+                let mut cover = vec![0u8; cw * ch];
+                rasterize_stroke_clipped(&mut cover, cw, ch, &sub.path, 9);
+                for y in 0..ch {
+                    for x in 0..cw {
+                        let (p, q) = (y * cw + x, (y0 + y) * w + x0 + x);
+                        if cover[p] != 0 {
+                            assert_eq!(now[q], 0, "two sub-strokes of a phase write one pixel");
+                            now[q] = 1;
+                        } else if full[q] != 0 && healed[q] == 0 {
+                            let masked = sub.avoid.as_ref().is_some_and(|m| m[p] != 0);
+                            assert!(masked, "an unhealed pixel is open to donors");
+                        }
+                    }
+                }
+            }
+            healed.iter_mut().zip(&now).for_each(|(a, &b)| *a |= b);
+        }
+    }
+}
+
+#[test]
 fn upsamples_rotated_coarse_nnf_centered() {
     // A 2x2 fine block upsampled from a rotated coarse donor must center at (2*cqx + 0.5, 2*cqy + 0.5),
     // matching the unrotated `2*cqx + (px & 1)` lattice mean without a -0.5 px shift.

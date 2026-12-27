@@ -18,6 +18,8 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 class _FakeTexture:
     """Stands in for GPUTexture; counts full readbacks."""
 
+    pooled = True
+
     def __init__(self, array):
         self._array = array
         self.height, self.width = array.shape[:2]
@@ -73,7 +75,9 @@ class TestWorkerAttachesTheHostCopy(unittest.TestCase):
     def _worker(self, result):
         worker = RenderWorker.__new__(RenderWorker)
         super(RenderWorker, worker).__init__()
-        worker._processor = SimpleNamespace(run_pipeline=lambda *a, **k: (result, {}))
+        worker._processor = SimpleNamespace(
+            run_pipeline=lambda *a, **k: (result, {}), shrunk_frame=lambda frame: frame.readback()[:, :, :3]
+        )
         return worker
 
     def _run(self, worker, task):
@@ -115,6 +119,19 @@ class TestWorkerAttachesTheHostCopy(unittest.TestCase):
         metrics = self._run(self._worker(tex), task)
         self.assertEqual(tex.readbacks, 1)
         self.assertIsInstance(metrics.get("thumbnail_source"), np.ndarray)
+
+    def test_a_settled_hq_frame_brings_a_copy_unasked(self):
+        """A second render of the same settings, as after a soft proof change, asks for none. It becomes
+        the photo's last render, and leaving the photo files that one's thumbnail."""
+        from dataclasses import replace
+
+        for change, copies in (({}, 1), ({"interactive": True}, 0), ({"compare": True}, 0)):
+            with self.subTest(**change):
+                tex = _FakeTexture(np.full((8, 8, 4), 0.5, dtype=np.float32))
+                tex.pooled = False
+                metrics = self._run(self._worker(tex), replace(self._task(tex, wants_thumbnail=False), **change))
+                self.assertEqual(tex.readbacks, copies)
+                self.assertEqual(metrics["thumbnail_source"] is not None, copies == 1)
 
     def test_key_is_always_assigned_so_a_stale_copy_cannot_survive(self):
         """The controller merges metrics into a running dict, so a render that produced

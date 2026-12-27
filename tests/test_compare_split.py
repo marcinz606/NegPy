@@ -384,6 +384,8 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
 
     def test_gpu_baseline_clones_in_vram_without_host_readback(self):
         class _FakeGPUTex:
+            pooled = True
+
             def __init__(self):
                 self.width, self.height = 4096, 3276
                 self.view = object()
@@ -437,10 +439,78 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
             self.assertTrue(stashed.destroyed)
             self.assertIsNone(self.controller.state.compare_before)
 
+    def test_an_hq_baseline_is_kept_without_a_copy(self):
+        class _FakeFrame:
+            pooled = False
+
+            def __init__(self):
+                self.width, self.height = 6144, 4094
+                self.view = object()
+                self.destroyed = False
+
+            def clone_gpu(self):
+                raise AssertionError("no render writes into an HQ frame, so a copy only costs memory")
+
+            readback = clone_gpu
+
+            def destroy(self):
+                self.destroyed = True
+
+        self.controller.state.gpu_enabled = True
+        self.controller.state.gpu_viewport_failed = False
+        with patch("negpy.desktop.controller.GPUTexture", _FakeFrame):
+            self.controller.toggle_compare()
+            frames = [_FakeFrame(), _FakeFrame()]
+            for frame in frames:
+                self.controller._is_rendering = False
+                self.controller._on_render_finished(None, {"base_positive": frame, "compare": True})
+                self.assertIs(self.controller.state.compare_before, frame)
+            self.assertEqual([f.destroyed for f in frames], [True, False])
+            self.controller.exit_compare()
+            self.assertTrue(frames[1].destroyed)
+
+    def test_a_host_edit_gets_a_host_baseline(self):
+        """With a border, an HQ edit can be too large for a texture when its baseline is not. The canvas
+        draws both halves on the GPU or neither."""
+
+        class _FakeFrame:
+            pooled = False
+            width, height = 2, 2
+
+            def __init__(self):
+                self.view = object()
+
+            def readback(self):
+                return np.full((2, 2, 4), 0.25, np.float32)
+
+            def destroy(self):
+                pass
+
+        self.controller.state.gpu_enabled = True
+        self.controller.state.gpu_viewport_failed = False
+        with patch("negpy.desktop.controller.GPUTexture", _FakeFrame):
+            self.controller.request_render()
+            self._finish(self.tasks[-1])
+            self.controller.toggle_compare()
+            self._finish(self.tasks[-1], base_positive=_FakeFrame())
+            self.assertIsInstance(self.controller.state.compare_before, np.ndarray)
+
+            # The edit shrinks into a texture, and so does the next baseline. Then it grows again.
+            self._finish(self.tasks[-1], base_positive=_FakeFrame())
+            self.controller._drop_compare_before()
+            self.controller._request_compare_baseline()
+            self._finish(self.tasks[-1], base_positive=_FakeFrame())
+            self.assertIsInstance(self.controller.state.compare_before, _FakeFrame)
+            self._finish(self.tasks[-1])
+            self.assertIsNone(self.controller.state.compare_before)
+            self.assertTrue(self.tasks[-1].compare, "a baseline to match is on its way")
+
     def test_gpu_hold_lifecycle_and_stale_invalidation(self):
         from dataclasses import replace
 
         class _FakeGPUTex:
+            pooled = True
+
             def __init__(self):
                 self.width, self.height = 1000, 800
                 self.view = object()
@@ -517,6 +587,8 @@ class TestControllerKeepsTheSplit(unittest.TestCase):
 
     def test_toggle_compare_reuses_fresh_hold_baseline_and_drops_mismatched_one(self):
         class _FakeGPUTex:
+            pooled = True
+
             def __init__(self):
                 self.width, self.height = 1000, 800
                 self.view = object()
@@ -587,6 +659,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
         class _FakeTex:
             width, height = W, H
             view = object()
+            pooled = True
 
             def readback(self):
                 raise AssertionError("overwritten pool texture must not be read back while awaiting edit")
@@ -710,7 +783,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
         import wgpu
 
         from negpy.desktop.session import AppState
-        from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
+        from negpy.desktop.view.canvas.gpu_widget import _UNIFORM_FLOATS, GPUCanvasWidget
         from negpy.desktop.view.canvas.widget import ImageCanvas
         from negpy.infrastructure.gpu.device import GPUDevice
         from negpy.infrastructure.gpu.resources import GPUTexture
@@ -742,7 +815,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
             gw.set_compare_state(before_tex, state.compare_before_rect, (40, 20, 300, 140), 0.4, 1, redraw=False)
             gw.display_rotation, gw.display_flip_h = 1, True
             gw._draw_frame()
-            u = struct.unpack("24f", gw.device.queue.write_buffer.call_args.args[2])
+            u = struct.unpack_from("24f", gw.device.queue.write_buffer.call_args.args[2])
             self.assertAlmostEqual(u[3], u[2] * 2.0, places=4)
             self.assertEqual(int(round(u[20])), 5)
 
@@ -750,7 +823,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
             canvas._compare_awaiting_edit, state.compare_mode, state.compare_hold = True, False, True
             gw.set_compare_state(before_tex, state.compare_before_rect, None, 0.4, 2, redraw=False)
             gw._draw_frame()
-            u_hold = struct.unpack("24f", gw.device.queue.write_buffer.call_args.args[2])
+            u_hold = struct.unpack_from("24f", gw.device.queue.write_buffer.call_args.args[2])
             self.assertAlmostEqual(u_hold[3], u_hold[2] * 2.0, places=4)
             vp = canvas.overlay._view_rect_for_size(200, 400)
             hr = canvas.overlay._compare_hold_target_rect()
@@ -779,7 +852,7 @@ class TestGPUOverlayZOrderParity(unittest.TestCase):
         gw = live_canvas.gpu_widget
         gw.isVisible = lambda: True
         gw.device = dev
-        gw.uniform_buffer = dev.create_buffer(size=96, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
+        gw.uniform_buffer = dev.create_buffer(size=4 * _UNIFORM_FLOATS, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
         gw._dummy_before_tex = dev.create_texture(
             size=(1, 1, 1),
             format=wgpu.TextureFormat.rgba32float,

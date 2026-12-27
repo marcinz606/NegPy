@@ -469,6 +469,41 @@ def test_capture_rejects_a_shutter_that_never_settles(cam, fake, tmp_path, monke
     assert fake.captures == 0
 
 
+def _drop_writes(fake, count):
+    """The body takes the next `count` writes and ignores them, as a Sony does right after a shot."""
+    settle, left = fake.settle, [count]
+
+    def drop(name, value):
+        left[0] -= 1
+        if left[0] < 0:
+            settle(name, value)
+
+    fake.settle = drop
+
+
+def test_a_shutter_write_dropped_right_after_a_shot_is_sent_again(cam, fake, tmp_path, monkeypatch):
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto._WRITE_SETTLE_S", 0.05)
+    monkeypatch.setattr(cam._set_verified.__func__, "__defaults__", (0.05, None))
+    cam.capture(str(tmp_path / "a.ARW"))
+    _drop_writes(fake, 1)
+    cam.capture(str(tmp_path / "b.ARW"), shutter="1/10")
+
+    assert fake.writes.count(("shutterspeed", "1/10")) == 2 and fake.captures == 2
+
+
+def test_only_the_first_write_of_a_property_after_a_shot_gets_a_second_try(cam, fake, tmp_path):
+    _drop_writes(fake, 99)
+
+    def sent(name, value):
+        before = len(fake.writes)
+        assert cam._set_verified(name, value, settle_s=0.05) is False
+        return len(fake.writes) - before
+
+    assert sent("iso", "200") == 1  # no shot yet
+    cam.capture(str(tmp_path / "a.ARW"))
+    assert [sent("iso", "200"), sent("shutterspeed", "1/10"), sent("iso", "200")] == [2, 2, 1]
+
+
 def test_capture_writes_the_shutter_even_when_the_body_reports_it(cam, fake, tmp_path):
     cam.capture(str(tmp_path / "f.ARW"), shutter="1/5")  # the cache says 1/5; the dial may not
     assert ("shutterspeed", "1/5") in fake.writes

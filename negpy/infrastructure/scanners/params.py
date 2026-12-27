@@ -1,4 +1,4 @@
-from negpy.kernel.system.i18n import mark
+from negpy.kernel.system.i18n import mark, tr
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -87,6 +87,13 @@ class ScanParams:
     # and blue on top. Only a backend with ScannerCapabilities.analog_gain reads it.
     analog_gain_ev: float = 0.0
     channel_gain_ev: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # Meter the visible channels by one factor, so the scan keeps the unit's own white balance.
+    # None takes the film's default (`locks_white_balance`). Only a backend with
+    # ScannerCapabilities.white_balance_lock reads it.
+    lock_white_balance: bool | None = None
+    # Remove the bands that the CCD rows leave in a fast pass; a superfine pass has none. Only a
+    # backend with ScannerCapabilities.deband reads it.
+    deband: bool = True
 
     @property
     def has_analog_gain(self) -> bool:
@@ -107,15 +114,16 @@ class FilmType(StrEnum):
 
 
 #: Label for each film type, and whether infrared can see dust through it. Silver grain stops
-#: infrared as it stops light, and Kodachrome's dyes do the same, so the mask comes back as the
-#: picture rather than the dust on it.
+#: infrared as it stops light, so the mask comes back as the picture rather than the dust on it.
+#: Kodachrome's cyan dye leaks into infrared, which ICE calibrates out, but it can take fine
+#: detail for dust (`ir_needs_care`).
 #: Plain `str` keys, not the enum: these cross into Qt as combo data, and a QVariant holding a
 #: StrEnum does not compare equal to the string a caller looks it up with.
 FILM_TYPES: dict[str, tuple[str, bool]] = {
     FilmType.NEGATIVE.value: (mark("Color negative"), True),
     FilmType.MONO.value: (mark("B&W negative"), False),
     FilmType.POSITIVE.value: (mark("Slide"), True),
-    FilmType.KODACHROME.value: ("Kodachrome", False),
+    FilmType.KODACHROME.value: ("Kodachrome", True),
 }
 
 
@@ -126,6 +134,55 @@ def film_reads_positive(film_type: str) -> bool:
 
 def film_passes_infrared(film_type: str) -> bool:
     return FILM_TYPES.get(film_type, ("", True))[1]
+
+
+def ir_needs_care(film_type: str) -> bool:
+    """Whether infrared works on this film but the user has to ask for it."""
+    return film_type == FilmType.KODACHROME.value
+
+
+def film_is_single_record(film_type: str) -> bool:
+    """Whether one gray plane holds the whole picture. "" is a device that takes no film type,
+    where only the user knows."""
+    return film_type in ("", FilmType.MONO.value)
+
+
+def locks_white_balance(film_type: str) -> bool:
+    """The default White Balance lock, as Nikon Scan sets it: a negative is metered per channel,
+    for the most range in each, and a slide keeps the unit's balance."""
+    return film_type not in (FilmType.NEGATIVE.value, FilmType.MONO.value)
+
+
+#: Label and crop ratio for each film format a transport can be told, keyed as nkscan spells
+#: it. The ratio is the frame's long side over its short side; Auto Crop orients it to the frame.
+FILM_FORMATS: dict[str, tuple[str, str]] = {
+    "135": (mark("35mm"), "3:2"),
+    "half": (mark("35mm Half Frame"), "4:3"),
+    "IX240": ("APS (IX240)", "16:9"),
+    "16": ("16mm", "4:3"),
+    "645": ("6×4.5", "4:3"),
+    "66": ("6×6", "1:1"),
+    "67": ("6×7", "5:4"),
+    "68": ("6×8", "7:5"),
+    "69": ("6×9", "3:2"),
+}
+
+
+FILM_FORMAT_NEEDED = mark(
+    "Set Film format on the Film & Quality card, then try again. The scanner cannot tell the frame size from this holder."
+)
+
+
+def film_format_label(film_format: str) -> str:
+    """The display name of *film_format*, or the key itself for one this table does not name."""
+    entry = FILM_FORMATS.get(film_format)
+    return tr(entry[0]) if entry else film_format
+
+
+def film_format_crop_ratio(film_format: str | None) -> str | None:
+    """The crop ratio of *film_format*'s frame, or None where the format is unknown."""
+    entry = FILM_FORMATS.get(film_format or "")
+    return entry[1] if entry else None
 
 
 MIN_FRAME_EXTENT_MM = 1.0  # below this a capped scan is a useless sliver

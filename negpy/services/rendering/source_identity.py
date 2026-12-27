@@ -9,6 +9,8 @@ preview service), and each used to build its own cache key by hand. A key that f
 field served the previous buffer for a setting the user had just changed.
 """
 
+import re
+
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.flatfield.logic import flatfield_token
 from negpy.features.hdr.models import hdr_token
@@ -51,3 +53,12 @@ def source_token(config: WorkspaceConfig) -> str:
         # dependency in lens_decode_token. Other frames flat-field at render time.
         parts.append(flatfield_token(config.flatfield))
     return "".join(parts)
+
+
+def size_token(width: int, height: int) -> str:
+    return f"|res{width}x{height}"
+
+
+def without_size(source_key: str) -> str:
+    """`source_key` for what does not depend on the resolution, as a normalized rect."""
+    return re.sub(r"\|res\d+x\d+", "", source_key)

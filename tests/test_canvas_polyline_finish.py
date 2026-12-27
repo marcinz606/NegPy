@@ -68,7 +68,7 @@ def test_inflight_points_track_view_rect_change() -> None:
     overlay._scratch_pts = [QPointF(50, 50)]
     old = QRectF(0, 0, 100, 100)
     overlay._view_rect = QRectF(50, 50, 200, 200)  # new zoomed/panned rect
-    overlay._remap_inflight_points(old)
+    overlay._remap_inflight_points(old, overlay._view_rect)
     # (25,25) sits at viewport-norm (0.25,0.25) -> 50 + 0.25*200 = 100
     assert overlay._lasso_pts[0] == QPointF(100, 100)
     assert overlay._lasso_pts[1] == QPointF(200, 150)
@@ -261,7 +261,7 @@ def test_keystone_lines_remap_when_view_rect_changes() -> None:
     old = QRectF(0, 0, 100, 100)
     overlay._view_rect = QRectF(50, 50, 200, 200)
 
-    overlay._remap_inflight_points(old)
+    overlay._remap_inflight_points(old, overlay._view_rect)
 
     assert overlay._keystone_lines["left"] == (QPointF(100, 100), QPointF(100, 200))
 

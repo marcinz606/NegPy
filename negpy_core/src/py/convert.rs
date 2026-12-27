@@ -192,23 +192,27 @@ fn rgba_to_rgb_into(
     if oy + h > s.dim().0 || ox + w > s.dim().1 || s.dim().2 < 3 || dc < 3 {
         return Err(PyValueError::new_err("region outside the source"));
     }
-    super::detach(py, 0, || {
-        for (y, mut drow) in d.outer_iter_mut().enumerate() {
-            let srow = s.index_axis(numpy::ndarray::Axis(0), oy + y);
-            // A padded readback has whole RGBA rows: copy them as slices when it does.
-            if let (Some(sr), Some(dr)) = (srow.as_slice(), drow.as_slice_mut()) {
-                let sc = srow.dim().1;
-                for (dp, sp) in dr.chunks_exact_mut(dc).zip(sr[ox * sc..].chunks_exact(sc)) {
-                    dp[..3].copy_from_slice(&sp[..3]);
+    super::detach(py, h * w, || {
+        use rayon::prelude::*;
+        let rows: Vec<_> = d.outer_iter_mut().enumerate().collect();
+        rows.into_par_iter()
+            .with_min_len(16)
+            .for_each(|(y, mut drow)| {
+                let srow = s.index_axis(numpy::ndarray::Axis(0), oy + y);
+                // A padded readback has whole RGBA rows: copy them as slices when it does.
+                if let (Some(sr), Some(dr)) = (srow.as_slice(), drow.as_slice_mut()) {
+                    let sc = srow.dim().1;
+                    for (dp, sp) in dr.chunks_exact_mut(dc).zip(sr[ox * sc..].chunks_exact(sc)) {
+                        dp[..3].copy_from_slice(&sp[..3]);
+                    }
+                    return;
                 }
-                continue;
-            }
-            for (x, mut dp) in drow.outer_iter_mut().enumerate() {
-                for c in 0..3 {
-                    dp[c] = srow[[ox + x, c]];
+                for (x, mut dp) in drow.outer_iter_mut().enumerate() {
+                    for c in 0..3 {
+                        dp[c] = srow[[ox + x, c]];
+                    }
                 }
-            }
-        }
+            });
     });
     Ok(())
 }

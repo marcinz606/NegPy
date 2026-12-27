@@ -5,9 +5,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import rawpy
+from test_ahd_parity import write_cfa_dng
 from xtrans_cfa import XTRANS_CFA, write_xtrans_dng
 
-from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, fast_postprocess
+from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, fast_neutral_samples, fast_postprocess
 from negpy.infrastructure.loaders.xtrans import find_block_phase, xtrans_third
 
 _BLACK = 1020
@@ -183,3 +184,44 @@ def test_xtrans_that_cannot_bin_decodes_full_size_in_one_pass(pattern: np.ndarra
 def test_fast_decode_leaves_a_decoded_source_at_full_size() -> None:
     wrapper = NonStandardFileWrapper(data=np.zeros((8, 6, 3), dtype=np.float32))
     assert fast_postprocess(wrapper, "/x.tif", gamma=(1, 1), output_bps=16).shape == (8, 6, 3)
+
+
+@pytest.mark.parametrize("margins", [(0, 0), (4, 2), (14, 6)])
+@pytest.mark.parametrize("sensor", ["bayer", "xtrans"])
+@pytest.mark.parametrize("user_sat", [None, 9000])
+def test_neutral_samples_are_pixels_of_the_fast_decode(tmp_path, sensor: str, margins: tuple, user_sat: int | None) -> None:
+    path, (top, left) = tmp_path / "s.dng", margins
+    mosaic = np.random.default_rng(1).integers(300, 16000, (300, 420), dtype=np.uint16)
+    if sensor == "xtrans":
+        write_xtrans_dng(path, mosaic, margins)
+    else:
+        active = (50829, "I", 4, (top, left, top + 300, left + 420), True)
+        write_cfa_dng(path, np.pad(mosaic, ((top, 0), (left, 0))), (0, 1, 1, 2), extra=(active,))
+
+    def window(height: int, width: int) -> tuple[slice, slice]:
+        return slice(height // 8, height - height // 8, 3), slice(width // 8, width - width // 8, 3)
+
+    with rawpy.imread(str(path)) as raw:
+        assert (raw.sizes.top_margin, raw.sizes.left_margin) == margins
+        got = fast_neutral_samples(raw, str(path), window, user_sat)
+        settings = dict(gamma=(1, 1), no_auto_bright=True, adjust_maximum_thr=0.0, output_bps=16, user_flip=0)
+        full = fast_postprocess(raw, str(path), **settings, output_color=rawpy.ColorSpace.raw, user_wb=[1, 1, 1, 1], user_sat=user_sat)
+    np.testing.assert_array_equal(got, full[window(*full.shape[:2])])
+
+
+@pytest.mark.parametrize("step", [1, 2, 3, 4])
+def test_xtrans_samples_are_pixels_of_the_whole_decode(step: int) -> None:
+    # A CFA whose whole blocks start one photosite in, on a side that then ends inside a block.
+    raw = _raw(np.random.default_rng(2).integers(0, _WHITE, (102, 132), dtype=np.uint16), np.roll(XTRANS_CFA, (1, 2), axis=(0, 1)))
+    assert find_block_phase(raw.raw_pattern) == (0, 1)
+    full = xtrans_third(raw, (2.0, 1.0, 1.5), 12000)
+    for first in (0, 1):
+        at = slice(first, None, step), slice(1 - first, None, step + 1)
+        np.testing.assert_array_equal(xtrans_third(raw, (2.0, 1.0, 1.5), 12000, lambda h, w: at), full[at])
+
+
+def test_xtrans_samples_need_two_rows_and_two_columns() -> None:
+    raw = _raw(np.full((36, 48), 5000, dtype=np.uint16))
+    for rows, cols, taken in [(2, 2, True), (1, 2, False), (2, 1, False), (0, 2, False)]:
+        got = xtrans_third(raw, window=lambda h, w: (slice(0, rows), slice(0, cols)))
+        assert (got is not None) is taken

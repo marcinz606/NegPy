@@ -42,6 +42,8 @@ class TestCanvasBufferRouting(unittest.TestCase):
             _drop_preserved_edit=MagicMock(),
             _reset_compare_surface=MagicMock(),
             _sync_gpu_compare=MagicMock(),
+            _set_film=MagicMock(),
+            film=None,
             zoom_changed=MagicMock(),
             zoom_level=1.0,
             _last_buffer=None,

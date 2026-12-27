@@ -90,7 +90,7 @@ Folden **Avlesninger** inneholder tall om skanningen. En gul verdi er en advarse
 *   **Reparer**: andel av bildet som støvfjerningen skrev om.
 *   **Fargeomfang**: andel som prøveskriveren ikke kan gjengi, under prøvetrykk på skjerm.
 
-<!-- panel:basic src:997366d1 -->
+<!-- panel:basic src:5a8c1b09 -->
 ### Grunnleggende: kontrollene de fleste bilder trenger
 
 Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt eget kort, så en endring vises begge steder.
@@ -99,22 +99,22 @@ Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt e
 *   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen.
 *   **Prøvestripe**: viser et rutenett av versjoner med ulik lyshet og kontrast. Klikk den du liker.
 *   **Autobeskjær**: finner kantene i bildet og beskjærer etter dem.
-*   **Lyshet**: hvor lys kopien er. Flytt den til høyre for en lysere kopi. Det er **Kopitetthet** på Tone-kortet, som går motsatt vei, så tallet synker når kopien blir lysere.
-*   **Kontrast**: flytt den til høyre for mer kontrast. Det er **ISO-R-gradering** på Tone-kortet, der et lavere tall gir mer kontrast.
+*   **Kopitetthet**: hvor lys eller mørk kopien er. Lavere er lysere.
+*   **ISO-R-gradering**: kontrasten. Et lavere tall gir mer kontrast.
 *   **Temperatur**: gjør bildet varmere eller kaldere.
-*   **Kroma**: styrken på fargene.
+*   **Fargestoffseparasjon**: fargestyrke i kopien. 1 er uendret.
 *   **Skarphet**: gjør detaljene skarpere.
 *   **Kopipapir**: papiret bildet kopieres på.
 
 Når denne fanen åpnes, går kortene Filtrering, Tone og Papirrespons tilbake til **Global**, så disse kontrollene endrer hele bildet.
 
-<!-- panel:autocrop src:3047f00d -->
+<!-- panel:autocrop src:33ceed8a -->
 ### 4.1 Beskjæring
 
 Velg den delen av bildet du vil beholde, selv eller med autobeskjæring.
 
-*   **Tegn**: dra en beskjæring på bildet. Dra et hjørne for å endre størrelsen, innsiden for å flytte den, eller utenfor boksen for å rotere. `Enter` eller **Ferdig** beholder beskjæringen, og `Esc` setter tilbake beskjæringen du hadde før. **×** fjerner en beskjæring du har tegnet. Tegning slår av autobeskjæring.
-*   **Autobeskjær** (også på linjen i fanen Geometri): finner kantene i bildet og beskjærer etter dem.
+*   **Tegn**: dra en beskjæring på bildet. Dra et hjørne for å endre størrelsen, innsiden for å flytte den, eller utenfor boksen for å rotere. `Enter` eller **Ferdig** beholder beskjæringen, og `Esc` setter tilbake beskjæringen du hadde før. På et dreid eller vippet bilde stopper beskjæringen ved kanten av skanningen. **×** fjerner en beskjæring du har tegnet. Tegning slår av autobeskjæring.
+*   **Autobeskjær** (også på linjen i fanen Geometri): finner kantene i bildet og beskjærer etter dem. Den leter bare én gang: når du dreier eller vipper bildet, følger beskjæringen med. Slå Autobeskjær av og på for å lete på nytt.
 *   **Forhold**: formen på beskjæringen, for eksempel `3:2` eller `1:1`, dreid for å passe bildet. **Fri** bruker formen NegPy finner, og du kan dra én side om gangen. **Oppdag** velger den nærmeste standardformen.
 *   **Veiledning**: komposisjonslinjer, for eksempel tredjedeler, mens du tegner. Roterknappen dreier dem.
 *   **Modus** (folden Innstillinger for autobeskjæring): **Bare bildet** beskjærer til bildet. **Filmkant** beholder hele filmen med kanten og hullene.
@@ -124,7 +124,7 @@ Velg den delen av bildet du vil beholde, selv eller med autobeskjæring.
 
 Autobeskjæring krever at skannerlyset eller holderen er den lyseste delen av skanningen. Den lar et bilde være i fred når bildet er like lyst som lyset, eller når neste bilde fyller en stor del av én side. Beskjær et slikt bilde selv, eller bruk **Filmkant** og juster innover.
 
-<!-- panel:geometry src:ad12a4c6 -->
+<!-- panel:geometry src:d2d44e95 -->
 ### 4.2 Rett opp
 
 Drei bildet og sett det i vater.
@@ -132,7 +132,7 @@ Drei bildet og sett det i vater.
 *   **Roter** og **Speilvend**: drei bildet en kvart omdreining, eller speilvend det. Verktøylinjen har de samme knappene.
 *   **Vater**: tegn en linje langs horisonten eller en loddrett kant, så roteres bildet til det er i vater.
 *   **Rett mot film** (også på linjen i fanen Geometri): retter bildet inn etter kantene på filmen. Den ser bort fra innholdet i bildet, så et bilde tatt på skrå blir stående på skrå.
-*   **Finrotasjon**: dreier bildet litt. Positiv er med klokken.
+*   **Finrotasjon**: dreier bildet litt. Positiv er med klokken. En beskjæring du har tegnet, krymper for å holde seg innenfor skanningen, også med Tilt og Sving. Den vokser igjen når du dreier tilbake, helt til du lukker NegPy.
 *   **Tilt** og **Sving** (fold): rett opp en bygning fotografert nedenfra (Tilt) eller en vegg fotografert fra siden (Sving). **Tegn linjer** angir begge ut fra linjer langs de fire filmkantene.
 *   **Beskjær tomme hjørner**: beskjærer bort de tomme hjørnene som rotasjon, Tilt og Sving etterlater.
 
@@ -599,11 +599,12 @@ Fanen **Prøve** viser på skjermen hvordan bildet vil se ut når det skrives ut
 
 *   **Skanner**: **Filmskanner** for en egen filmskanner (kortene Enhet, Film og kvalitet og Innramming), eller **Kamera** for et kamera på et reprostativ (kortene Kamera og Forhåndsinnstilling).
 
-<!-- panel:scan_device src:2f27ee47 -->
+<!-- panel:scan_device src:f3e6524c -->
 ### Enhet
 
 *   **Motor**: **SANE** (Linux og macOS), **Nikon Coolscan (nkscan)** eller **pyOpticfilm (Plustek)**. Kontrollene følger det skanneren rapporterer.
-*   **Enhet**: skanneren; pilene oppdaterer listen. Utmatingsmenyen har **Mat ut nå** og, på en stripemater, **Mat ut når ferdig**, som returnerer stripen etter en satsvis kjøring.
+*   **Enhet**: skanneren; pilene oppdaterer listen. Utmatingsmenyen har **Mat ut nå** og, på en stripe- eller diasmater, **Mat ut når ferdig**, som returnerer stripen etter en satsvis kjøring, eller hvert dias etter skanningen.
+*   **Kalibrer** (Coolscan): måler skannerens lys på nytt, som Nikon Scan. Bruk den når skanninger viser striper etter lang tid på. Ta ut filmen først. Det tar omtrent to minutter.
 *   **Feilsøkingslogg** (Coolscan): skriver `nkscan.log` i NegPy-mappen. For en feilrapport angir du **Trace**, gjentar problemet og legger ved filen.
 *   **Skanneknapp** (Plustek 8100 V2): starter en skanning med knappen på skanneren. En knapp som holdes inne, gjentar ikke skanningen.
 
@@ -611,20 +612,23 @@ NegPy holder macOS og Windows våkne mens den skanner. På Linux slår du av aut
 
 **Plustek**: OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 og 7600i v2 virker; for andre modeller kan du prøve SANE. På Windows setter du først opp USB-driveren ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: trenger ikke SANE. På Linux krever USB en udev-regel for leverandøren `04b0`.
 
-<!-- panel:scan_quality src:97c47475 -->
+<!-- panel:scan_quality src:19166f73 -->
 ### Film og kvalitet
 
-*   **Film**: fargenegativ, S/H-negativ, dias eller Kodachrome. Den styrer bildeoppdaging, lysmåling, og om infrarødt tilbys.
-*   **Filmformat**: bildelengden (135, 66, 645 og andre). **Auto** virker der holderen bestemmer den.
+*   **Film**: fargenegativ, S/H-negativ, dias eller Kodachrome. Den styrer bildeoppdaging, måling, om infrarødt tilbys og filmmodusen til hvert nytt bilde.
+*   **Filmformat**: bildelengden (35mm, 6×6, 6×4.5 og andre). Det setter også beskjæringsforholdet til hvert nytt bilde. Skjult der holderen bestemmer den.
 *   **Oppløsning** og **Bitdybde**: skanningens dpi og bit per kanal.
 *   **Skannemodus** (Plustek): **Flerpassering** tar gjennomsnittet av flere skanninger for mindre støy; **Adaptiv multieksponering** kombinerer en kort og en lang eksponering for større omfang, med den lange eksponeringen angitt ut fra hvert bilde; **Fast multieksponering** bruker skannerens ene lange eksponering på hvert bilde, slik SilverFast gjør (8200i SE, 8100 V2 og 8300i SE). 7600i v2 og 8200i tilbyr adaptiv multieksponering, men ikke flerpassering.
 *   **Prøver** (Coolscan, Dimage Scan Dual IV): leser hver linje flere ganger, for mindre støy i skyggene. Tregere.
 *   **Kvalitetsprofil** (Plustek 8100 V2): velg en profil for fart, mindre støy eller flere detaljer i tett film. Hver profil setter skannemodus, passeringer, prøver og autoeksponering. En endring på en kontroll gir en egendefinert profil.
-*   **Infrarød**: **IR** skanner en infrarød kanal, for støvfjerning på kortet Retusj. **ICE** (Coolscan) fjerner i stedet støvet i skanneren. En skanner uten ICE viser én **IR**-bryter. Ikke for S/H eller Kodachrome.
+*   **Infrarød**: **IR** skanner en infrarød kanal, for støvfjerning på kortet Retusj. **ICE** (Coolscan) fjerner i stedet støvet i skanneren. En skanner uten ICE viser én **IR**-bryter. Ikke for S/H. For Kodachrome starter begge av, fordi ICE kan slette fine detaljer der.
 *   **Superfin** (Coolscan): skanner én linje per passering. Tregere.
 *   **Grain Dissolver** (DiMAGE Scan Elite 5400): flytter skannerens diffusor inn i lysbanen, for mykere korn og jevnere lys. Tregere. Forhåndsvisninger skannes uten den.
 *   **Autofokus**, **Autoeksponering** og **Eksponering**: fokus og eksponering på skanneren, før skanningen.
+*   **Avansert** (Coolscan): åpner innstillingene nedenfor.
 *   **Analog forsterkning** (Coolscan): mer eller mindre skannereksponering enn den målte, i blendertrinn. Pilen åpner **Rød**, **Grønn** og **Blå**, én per kanal.
+*   **Lås hvitbalanse** (Coolscan): beholder skannerens egen fargebalanse når den måler. Av måler hver kanal for seg, for størst omfang. Den er på for dias og av for negativer.
+*   **Fjern striper** (Coolscan): fjerner de fine stripene som sensorradene kan etterlate når de skanner sammen. Vises bare der skanningen kan ha dem, altså ikke med **Superfin**.
 
 <!-- panel:scan_framing src:945dad86 -->
 ### Innramming
@@ -649,7 +653,7 @@ Skanner med et kamera på et reprostativ, koblet til med USB i **PC Remote**-mod
 *   **Film** (med en Lento Dock): hva holderen gjør når du klikker Skann. **Neste bilde** flytter filmen ett bilde etter hver skanning. **Hele stripen** skanner hvert bilde og mater så ut stripen; Stopp avslutter det. Ta på nytt flytter aldri filmen. **Mat ut** flytter stripen ut. S-knappen på holderen virker som Skann.
 *   **Ta flatfelt**: når en hel stripe er matet ut, fotograferes den tomme holderen og lagres som rullens flatfeltprofil.
 
-<!-- panel:scan_light src:6e486298 -->
+<!-- panel:scan_light src:9970a886 -->
 ### Forhåndsinnstilling
 
 Vises mens en Scanlight er tilkoblet. En forhåndsinnstilling inneholder lysnivåene og kameraeksponeringen for én type film.
@@ -665,16 +669,17 @@ Vises mens en Scanlight er tilkoblet. En forhåndsinnstilling inneholder lysniv�
 *   **Lag sensorkrysstaleprofil** (Én eksponering eller Blanding): lagrer også en sensorkrysstaleprofil som skanningene med denne forhåndsinnstillingen bruker (se Kalibrering, §10.7).
 *   **ISO**, **Lukker**, **Blender**: eksponeringen for forhåndsinnstillingen. En endring gjelder til du velger forhåndsinnstillingen igjen. Måleknappen måler.
 *   **IR-lukker** og **Infrarød** (lys med infrarøde LED-er): legger til en infrarød eksponering i hver skanning for støvfjerning, lagret som en `_IR`-fil. Det krever et kamera som ser infrarødt (fullspekter eller konvertert) og manuell fokus. Bare fargefilm.
-*   **Kanalforsinkelse**: en pause mellom den røde, grønne og blå eksponeringen, for kameraer som trenger det.
+*   **Kanalforsinkelse**: en pause mellom eksponeringene i én skanning eller kalibrering, også før den infrarøde, for kameraer som trenger det.
 
-<!-- panel:scan_output src:3015443a -->
+<!-- panel:scan_output src:f8215929 -->
 ### Utdata
 
 Felles for begge skannerne.
 
 *   **Mappe**: hvor skanninger lagres.
-*   **Skann som rull**: mappen åpnes som en rull, og bildene lastes inn etter hvert som de lagres.
-*   **Mappe som rull**: skanninger legges i selve mappen. Av skriver inn i en undermappe **Rull**, og et nytt rullnavn starter en ny rull. **+** ved siden av Rull går til neste navn (`Roll001` til `Roll002`).
+*   **Skanninger er**: **Separate bilder** legges i mappen og arver ingen rullinnstillinger, som for en eske med blandede lysbilder. **Én rull** åpner skanningene som en rull, og bildene i den kan dele innstillinger.
+*   **Rull** (Én rull): rullens navn og undermappe. La feltet stå tomt for å gjøre selve mappen til rullen. **+** går til neste ubrukte navn (`Roll001` til `Roll002`).
+*   Linjen under viser hvor neste skanning lagres. Den advarer når separate bilder ville havnet i en mappe som allerede er en rull.
 *   **Format** og **Filnavn** (filmskanner): TIFF, eller TIFF (mono) for S/H, og filnavnmønsteret (`{{ date }}`, `{{ seq }}`).
 
 <!-- panel:scan_strip src:135ca0e1 -->

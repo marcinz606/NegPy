@@ -292,7 +292,7 @@ def remap_workspace_config(config: "WorkspaceConfig", half: int, old_geom: HalfG
         return (new_points, size, sx - nx, sy - ny)
 
     retouch = config.retouch
-    heal_strokes = [stroke(*s) for s in retouch.manual_heal_strokes]
+    heal_strokes = [(*stroke(*s[:4]), *s[4:]) for s in retouch.manual_heal_strokes]
     dust_spots = [(*pt((x, y)), size) for (x, y, size) in retouch.manual_dust_spots]
     scratch_lines = [(*pt((x0, y0)), *pt((x1, y1)), width) for (x0, y0, x1, y1, width) in retouch.scratch_lines]
     clone_strokes = [(*stroke(*c[:4]), *c[4:]) for c in retouch.clone_strokes]

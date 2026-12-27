@@ -70,7 +70,7 @@ class TestScanSetupCard(unittest.TestCase):
         self.assertEqual((card.capture_btn.currentData(), card.light_btn.currentData()), ("scanner", "white"))
 
         card.light_btn.setCurrentIndex(card.light_btn.findData("narrowband"))
-        controller.apply_scan_setup.assert_called_once_with("scanner", "narrowband", None)
+        controller.apply_scan_setup.assert_called_once_with(None, "narrowband", None)
 
     def test_a_capture_read_from_the_file_says_so_until_picked(self):
         read = scan_setups.rig("scanner", "white", scan_setups.ORIGIN_FILE)
@@ -88,7 +88,7 @@ class TestScanSetupCard(unittest.TestCase):
         card = ScanSetupSidebar(controller)
         card.sync_ui()
         card.capture_btn.setCurrentIndex(card.capture_btn.findData("scanner"))
-        controller.apply_scan_setup.assert_called_with("scanner", "narrowband", None)
+        controller.apply_scan_setup.assert_called_with("scanner", None, None)
 
     def test_white_balance_shows_for_a_camera_and_keeps_the_rig(self):
         controller = _setup_controller(("camera", "white"), current_file_hash="h")
@@ -97,7 +97,7 @@ class TestScanSetupCard(unittest.TestCase):
         self.assertFalse(card.linear_raw_btn.isHidden())
         self.assertEqual(card.linear_raw_btn.currentData(), False)
         card.linear_raw_btn.setCurrentIndex(card.linear_raw_btn.findData(True))
-        controller.apply_scan_setup.assert_called_with("camera", "white", True)
+        controller.apply_scan_setup.assert_called_with(None, None, True)
 
         card = ScanSetupSidebar(_setup_controller(("scanner", "white"), current_file_hash="h"))
         card.sync_ui()
@@ -115,7 +115,7 @@ class TestScanSetupCard(unittest.TestCase):
         self.assertEqual((card.capture_btn.currentData(), card.light_btn.currentData()), ("camera", "narrowband"))
         self.assertIn("next scan", card.hint.text())
         card.light_btn.setCurrentIndex(card.light_btn.findData("white"))
-        controller.apply_scan_setup.assert_called_once_with("camera", "white", None)
+        controller.apply_scan_setup.assert_called_once_with(None, "white", None)
         card.capture_btn.setCurrentIndex(card.capture_btn.findData("scanner"))
         self.assertEqual(picked, ["scanner"])
 
@@ -328,6 +328,26 @@ class TestApplyScanSetup(unittest.TestCase):
         self.assertEqual((setup.capture, setup.light, setup.linear_raw), ("camera", "white", True))
         self.assertTrue(self.mock_session_manager.update_config.call_args.args[0].process.linear_raw)
 
+    def test_a_pick_on_several_frames_changes_only_the_picked_field(self):
+        own = {
+            "h1": scan_setups.rig("camera", "white", scan_setups.ORIGIN_PICKED),
+            "h2": scan_setups.rig("camera", "narrowband", scan_setups.ORIGIN_PICKED),
+            "h3": scan_setups.rig("scanner", "white", scan_setups.ORIGIN_FILE),
+        }
+        self.mock_session_manager.scan_setup_for.side_effect = lambda a: own[a["hash"]]
+        pakon = with_process_mode(WorkspaceConfig(), ProcessMode.C41)
+        pakon = replace(pakon, process=replace(pakon.process, linear_raw=True), exposure=replace(pakon.exposure, paper_profile="pakon"))
+        self.repo.load_file_settings.side_effect = lambda h: pakon if h == "h2" else None
+        self.mock_session_manager.state.selected_indices = [0, 1, 2]
+
+        self.controller.apply_scan_setup(linear_raw=True)
+
+        stored = {a["hash"]: c.args[1] for c in self.mock_session_manager.set_scan_setup.call_args_list for a in c.args[0]}
+        self.assertEqual({h: (s.capture, s.light) for h, s in stored.items()}, {h: (s.capture, s.light) for h, s in own.items()})
+        self.assertTrue(all(s.linear_raw for s in stored.values()))
+        self.repo.save_file_settings.assert_not_called()
+        self.assertNotIn("scan_setup", [c.args[0] for c in self.repo.save_global_setting.call_args_list])
+
     def test_the_selected_frames_and_their_other_halves_take_it(self):
         state = self.mock_session_manager.state
         state.uploaded_files.append({"name": "b2", "path": "/b.dng", "hash": "h2#2", "half": 2})
@@ -528,11 +548,11 @@ def test_the_capture_choice_reaches_the_controller():
     assert w.linear_raw_btn.currentData() is False
 
     w.linear_raw_btn.setCurrentIndex(w.linear_raw_btn.findData(True))
-    w.controller.apply_scan_setup.assert_called_with("camera", "white", True)
+    w.controller.apply_scan_setup.assert_called_with(None, None, True)
     w.controller.set_roll_default.assert_not_called()
 
     w.linear_raw_btn.setCurrentIndex(w.linear_raw_btn.findData(False))
-    w.controller.apply_scan_setup.assert_called_with("camera", "white", False)
+    w.controller.apply_scan_setup.assert_called_with(None, None, False)
 
 
 if __name__ == "__main__":

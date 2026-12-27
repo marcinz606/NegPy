@@ -82,9 +82,7 @@ class ScanSetupSidebar(BaseSidebar):
         self.linear_raw_btn.currentChanged.connect(lambda _i: self._apply(linear_raw=bool(self.linear_raw_btn.currentData())))
 
     def _apply(self, capture: Optional[str] = None, light: Optional[str] = None, linear_raw: Optional[bool] = None) -> None:
-        """A Capture or Light pick sets White Balance by the rig's rule; a White Balance pick keeps the rig."""
-        current_capture, current_light = resolved_rig(self.controller.session)
-        self.controller.apply_scan_setup(capture or current_capture, light or current_light, linear_raw)
+        self.controller.apply_scan_setup(capture, light, linear_raw)
         # With no frame open nothing re-syncs the panel, and the cards follow the setup.
         self.controller.config_updated.emit()
 

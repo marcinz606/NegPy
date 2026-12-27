@@ -590,10 +590,10 @@ def test_ir_on_black_and_white_is_refused_before_the_unit_moves() -> None:
     assert module.opened == []
 
 
-def test_ice_on_kodachrome_is_refused_too() -> None:
-    backend, _ = make_backend()
-    with pytest.raises(RuntimeError, match="Kodachrome blocks infrared"):
-        _scan(backend, ScanParams(dpi=1000, depth=16, capture_ir=False, clean=True, film_type="kodachrome"))
+def test_ice_on_kodachrome_reaches_the_unit() -> None:
+    backend, module = make_backend()
+    _scan(backend, ScanParams(dpi=1000, depth=16, capture_ir=False, clean=True, film_type="kodachrome"))
+    assert module.opened[-1].scans[-1]["clean"] is True
 
 
 def test_black_and_white_still_scans_without_ir() -> None:
@@ -725,6 +725,22 @@ def test_a_held_device_refuses_a_stateless_meter() -> None:
 
 
 # ── analog gain ───────────────────────────────────────────────────────────
+
+
+def test_deband_reaches_the_scan_and_shows_only_where_the_rows_scan_together() -> None:
+    backend, module = make_backend()
+    assert backend.list_devices()[0].capabilities.deband is bool(module.caps.multi_line)
+    for deband in (True, False):
+        _scan(backend, dataclasses.replace(_PARAMS, deband=deband))
+        assert module.opened[-1].scans[-1]["deband"] is deband
+
+
+def test_a_missing_film_format_says_what_to_do() -> None:
+    backend, module = make_backend()
+    module.scan_error = module.UnsupportedError("x", op="film format", reason="this holder does not fix it (try: 645, 66)")
+    with pytest.raises(RuntimeError, match="Set Film format") as caught:
+        _scan(backend)
+    assert "645" not in str(caught.value)
 
 
 def test_the_backend_offers_analog_gain() -> None:
@@ -939,3 +955,49 @@ def test_film_that_went_out_drops_its_frames() -> None:
 
     assert backend.frames(DEVICE_ID) == []
     assert backend.strip_pass(DEVICE_ID) is None
+
+
+def test_the_white_balance_lock_reaches_the_metering_and_the_scan() -> None:
+    backend, module = make_backend()
+    assert backend.list_devices()[0].capabilities.white_balance_lock
+    _meter(backend, dataclasses.replace(_PARAMS, lock_white_balance=False))
+    _scan(backend, dataclasses.replace(_PARAMS, lock_white_balance=True))
+    assert module.opened[-1].meters[-1]["lock_white_balance"] is False
+    assert module.opened[-1].scans[-1]["lock_white_balance"] is True
+
+
+def test_every_format_nkscan_takes_has_a_name() -> None:
+    from negpy.infrastructure.scanners.params import film_format_label
+
+    assert all(film_format_label(f) != f for f in ("135", "half", "66", "67", "69"))
+
+
+def test_calibrate_runs_with_nothing_loaded_and_refuses_with_film() -> None:
+    backend, module = make_backend()
+    assert backend.list_devices()[0].capabilities.calibrate
+    module.film_loaded = module.film_waiting = False
+    backend.calibrate(DEVICE_ID)
+    assert module.opened[-1].calibrations == 1
+    module.film_loaded = module.film_waiting = True
+    with pytest.raises(RuntimeError):
+        backend.calibrate(DEVICE_ID)
+
+
+# ── adapters that hold one slide ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("caps", "fixed_gate"),
+    [
+        (FakeCapabilities(framing="address", thumbnail=False, max_frames=1, eject=False), True),  # MA-21
+        (FakeCapabilities(framing="address", thumbnail=False, max_frames=1, eject=True), True),  # SF-210
+        (FakeCapabilities(framing="address", thumbnail=False, max_frames=40, eject=True), False),  # IA-20
+        (FakeCapabilities(framing="address", thumbnail=False, max_frames=0, eject=True), False),  # count not known
+        (FakeCapabilities(framing="perforation", max_frames=6), False),  # SA-21
+        (FakeCapabilities(framing="published", max_frames=1), False),  # an FH holder
+    ],
+)
+def test_only_a_one_slide_adapter_is_not_a_strip(caps, fixed_gate) -> None:
+    backend, _ = make_backend(caps=caps)
+    got = backend.list_devices()[0].capabilities
+    assert (got.fixed_gate, got.roll_discovery) == (fixed_gate, not fixed_gate)

@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from negpy.kernel.system.i18n import tr
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
@@ -9,7 +11,7 @@ from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import header_row, section_subheader
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import rail_fold
-from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.features.geometry.models import FINE_ROTATION_LIMIT
 
 
@@ -80,7 +82,6 @@ class GeometrySidebar(BaseSidebar):
             step=0.1,
             unit="°",
         )
-        self.layout.addWidget(self.fine_rot_slider)
 
         self.converge_v_slider = CompactSlider(tr("Tilt"), -15.0, 15.0, default.converge_v, value=conf.converge_v, step=0.1, unit="%")
         self.converge_v_slider.setToolTip(
@@ -88,7 +89,8 @@ class GeometrySidebar(BaseSidebar):
         )
         self.converge_h_slider = CompactSlider(tr("Swing"), -15.0, 15.0, default.converge_h, value=conf.converge_h, step=0.1, unit="%")
         self.converge_h_slider.setToolTip(tr("Swing: straighten a wall that narrows to one side, where positive stretches the left side."))
-        self.layout.addWidget(rail_fold("geometry_easel", self.fine_rot_slider, self.converge_v_slider, self.converge_h_slider))
+        easel_fold = rail_fold("geometry_easel", self.fine_rot_slider, self.converge_v_slider, self.converge_h_slider)
+        self.layout.addLayout(slider_rows(self.fine_rot_slider, easel_fold))
 
         self.crop_to_valid_btn = self._small_toggle(
             "fa5s.crop",
@@ -105,14 +107,16 @@ class GeometrySidebar(BaseSidebar):
         self.keystone_lines_btn.toggled.connect(self._on_keystone_lines_toggled)
 
         # Display convention is CW-positive; negate crossing into the stored convention.
-        self.fine_rot_slider.valueChanged.connect(
-            lambda v: self.update_config_section("geometry", render=True, persist=False, readback_metrics=False, fine_rotation=-v)
-        )
+        self._turning = False
+        self.fine_rot_slider.dragStarted.connect(lambda: self._set_turning(True))
+        self.fine_rot_slider.dragEnded.connect(lambda: self._set_turning(False))
+        self.fine_rot_slider.valueChanged.connect(self._on_turned)
+        self.fine_rot_slider.valueChanged.connect(lambda v: self._turn(-v, persist=False))
         self.fine_rot_slider.valueChanged.connect(lambda _v: self.controller.show_rotation_guide())
+        self.fine_rot_slider.slider.valueChanged.connect(self._on_rotation_live)
+        self.fine_rot_slider.valueCommitted.connect(lambda _v: self.controller.end_rotation_drag())
         self.fine_rot_slider.valueCommitted.connect(lambda _v: self.controller.reset_all_peeks())
-        self.fine_rot_slider.valueCommitted.connect(
-            lambda v: self.update_config_section("geometry", render=True, persist=True, readback_metrics=True, fine_rotation=-v)
-        )
+        self.fine_rot_slider.valueCommitted.connect(lambda v: self._turn(-v, persist=True))
 
         self.crop_to_valid_btn.toggled.connect(self._on_crop_to_valid_toggled)
 
@@ -129,6 +133,33 @@ class GeometrySidebar(BaseSidebar):
 
         for slider in (self.converge_v_slider, self.converge_h_slider):
             slider.valueChanged.connect(lambda _v: self.controller.show_rotation_guide())
+        for slider in (self.fine_rot_slider, self.converge_v_slider, self.converge_h_slider):
+            slider.dragStarted.connect(self.controller.begin_warp_drag)
+            slider.dragEnded.connect(self.controller.finish_warp_drag)
+
+    def _turn(self, angle: float, persist: bool) -> None:
+        turned = self.controller.keep_crop_on_photo(replace(self.state.config.geometry, fine_rotation=angle))
+        self.update_config_section(
+            "geometry",
+            render=True,
+            persist=persist,
+            readback_metrics=persist,
+            fine_rotation=angle,
+            crop_rect=turned.crop_rect,
+            crop_detect_key=turned.crop_detect_key,
+        )
+
+    def _set_turning(self, turning: bool) -> None:
+        self._turning = turning
+
+    def _on_turned(self, value: float) -> None:
+        """A drag on a copy of the slider arrives here, and never moves this handle."""
+        if self._turning:
+            self.controller.move_rotation(-value)
+
+    def _on_rotation_live(self, step: int) -> None:
+        if self.fine_rot_slider.slider.isSliderDown():
+            self.controller.move_rotation(-self.fine_rot_slider._from_int(step))
 
     def _on_straighten_toggled(self, checked: bool) -> None:
         self.controller.set_active_tool(ToolMode.STRAIGHTEN if checked else ToolMode.NONE)
@@ -152,7 +183,6 @@ class GeometrySidebar(BaseSidebar):
             self.straighten_btn.setChecked(self.state.active_tool == ToolMode.STRAIGHTEN)
             self.keystone_lines_btn.setChecked(self.state.active_tool == ToolMode.KEYSTONE_LINES)
             self.crop_to_valid_btn.setChecked(conf.crop_to_valid)
-            self.crop_to_valid_btn.edited_dot.set_active(conf.crop_to_valid)
         finally:
             self.block_signals(False)
 

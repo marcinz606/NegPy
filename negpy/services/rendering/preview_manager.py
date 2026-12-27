@@ -21,6 +21,7 @@ from negpy.infrastructure.loaders.helpers import (
     decodes_camera_wb,
     camera_xyz_matrix,
     embedded_preview,
+    fast_neutral_samples,
     fast_postprocess,
     get_best_demosaic_algorithm,
 )
@@ -43,13 +44,24 @@ from negpy.features.stitch.logic import stitch_composite
 from negpy.features.stitch.models import StitchConfig, stitch_token
 from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.memory import available_system_memory_bytes
-from negpy.features.process.logic import highlight_reconstruction_bright_gain, triplet_demosaic
-from negpy.features.process.models import DemosaicMode
+from negpy.features.process.logic import classify_film, detection_window, highlight_reconstruction_bright_gain, triplet_demosaic
+from negpy.features.process.models import DemosaicMode, ProcessMode
 from negpy.services.rendering.preview_cache import PreviewBufferCache, PreviewCacheKey, PreviewCacheUsage
 from negpy.services.rendering.prefetch_policy import PrefetchDecision, decide_prefetch
 from negpy.infrastructure.loaders.memory import PreviewMemoryEstimate
 
 logger = get_logger(__name__)
+
+
+def _film_of_open_raw(raw: Any, file_path: str, user_sat: Optional[int]) -> Optional[tuple[ProcessMode, bool]]:
+    """`detect_process_and_source(decode_for_detection(file_path))` without a second read of the file, or None where
+    that needs a decode of its own."""
+    try:
+        samples = fast_neutral_samples(raw, file_path, detection_window, user_sat)
+        return None if samples is None else classify_film(uint16_to_float32(samples))
+    except Exception:
+        logger.exception("film detection failed: %s", file_path)
+        return None
 
 
 def _file_revision(path: str) -> str:
@@ -619,6 +631,8 @@ class PreviewManager:
             wb_for_gain = None
         # NonStandardFileWrapper has no camera calibration to read; its postprocess ignores user_sat anyway.
         user_sat = None if isinstance(raw, NonStandardFileWrapper) else _user_sat(raw)
+        # The white balance hides the C41 mask from detection. Before postprocess, which changes `raw`.
+        metadata["film"] = _film_of_open_raw(raw, file_path, user_sat) if use_camera_wb else None
 
         t_pp = time.perf_counter()
         rgb = decode(

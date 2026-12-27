@@ -500,6 +500,7 @@ class CalibrationService:
         source_clip: Optional[Callable[[str, int, Roi], tuple[float, float]]] = None,
         sleep: Callable[[float], None] = time.sleep,
         settle_s: float = 0.4,
+        shot_delay_s: float = 0.0,
     ) -> None:
         self._light = light
         self._camera = camera
@@ -510,6 +511,8 @@ class CalibrationService:
         self._source_clip = source_clip
         self._sleep = sleep
         self._settle_s = settle_s
+        self._shot_delay_s = shot_delay_s  # Channel Delay: some bodies drop a shutter write right after a shot
+        self._shot_taken = False
 
     def calibrate(
         self,
@@ -855,7 +858,10 @@ class CalibrationService:
     def _capture(self, path: str, shutter: Optional[str]) -> tuple[np.ndarray, str]:
         """Capture, decode, and report *where the file landed* (the camera names it after its own
         RAW format, so the handed-in path is only a stem; the clip check must read what exists)."""
+        if self._shot_taken and self._shot_delay_s > 0:
+            self._sleep(self._shot_delay_s)
         written = self._camera.capture(path, shutter=shutter)
+        self._shot_taken = True
         return self._demosaic(written), written
 
 

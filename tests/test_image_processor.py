@@ -15,6 +15,7 @@ def test_large_preview_uses_memory_bounded_gpu_tiling() -> None:
         requires_tiling=MagicMock(return_value=True),
         process=MagicMock(return_value=(result, {"path": "tiled"})),
         process_to_texture=MagicMock(),
+        drop_held_meter=MagicMock(),
     )
     service.engine_gpu = gpu
     service.engine_cpu.process = MagicMock(side_effect=AssertionError("CPU fallback used"))
@@ -39,6 +40,7 @@ def test_gpu_failure_releases_partial_allocations_before_cpu_fallback() -> None:
         requires_tiling=MagicMock(return_value=False),
         process_to_texture=MagicMock(side_effect=RuntimeError("out of memory")),
         cleanup=MagicMock(),
+        drop_held_meter=MagicMock(),
     )
     service.engine_gpu = gpu
     service.engine_cpu.process = MagicMock(side_effect=lambda img, _settings, _source_hash, _context: img)

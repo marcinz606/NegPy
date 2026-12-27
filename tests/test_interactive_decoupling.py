@@ -78,6 +78,7 @@ class TestSettleOnlyWorkIsSkipped(unittest.TestCase):
         stub = SimpleNamespace(
             _is_rendering=True,
             _clear_busy_toast=MagicMock(),
+            _film=None,
             _first_render_t0=None,
             _pending_render_task=None,
             _thumb_config=object(),

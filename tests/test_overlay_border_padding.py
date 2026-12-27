@@ -53,7 +53,7 @@ def test_a_zoom_mid_drag_keeps_the_exclusion_stroke_and_the_rotate_handle_on_the
     overlay._rotate_center = QPointF(100, 50)
     overlay._rotate_press = QPointF(150, 50)
 
-    overlay._remap_inflight_points(old)
+    overlay._remap_inflight_points(old, overlay._view_rect)
 
     assert overlay._exclude_drag_pts == [QPointF(0, 0)]
     assert overlay._rotate_center == QPointF(100, 50)

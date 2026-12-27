@@ -107,6 +107,7 @@ def test_geometry_reset_leaves_the_roll_scoped_cards_alone(qapp):
     controller, panel = _panel()
     cfg = controller.state.config
     controller.state.config = replace(cfg, geometry=replace(cfg.geometry, fine_rotation=1.5, autocrop_offset=9, distortion_k1=0.05))
+    controller.keep_crop_on_photo.side_effect = lambda turned: turned
 
     panel.geometry_section.reset_requested.emit()
 

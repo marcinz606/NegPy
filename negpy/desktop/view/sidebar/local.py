@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import QPushButton, QHBoxLayout, QLabel, QListWidget, QList
 import qtawesome as qta
 from negpy.desktop.view.widgets.fold import group_fold
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
-from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
+from negpy.desktop.view.widgets.sliders import CYAN_TINT, MAGENTA_TINT, YELLOW_TINT, CompactSlider, SliderGroup, slider_rows
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.session import ToolMode
 from negpy.desktop.view.styles.color_vision import palette_for
@@ -103,14 +103,11 @@ class LocalSidebar(BaseSidebar):
         self.flash_slider = CompactSlider(tr("Flash"), 0.0, 1.0, 0.0)
         self.flash_slider.setToolTip(tr("Brings back detail in bright areas inside the mask, like Preflash."))
 
-        self.cyan_slider = CompactSlider(tr("Cyan"), -1.0, 1.0, 0.0, has_neutral=True)
-        self.cyan_slider.slider.setObjectName("cyan_slider")
+        self.cyan_slider = CompactSlider(tr("Cyan"), -1.0, 1.0, 0.0, has_neutral=True, tint=CYAN_TINT)
         self.cyan_slider.setToolTip(tr("Shifts the color inside the mask between cyan and red, on top of the Filtration card."))
-        self.magenta_slider = CompactSlider(tr("Magenta"), -1.0, 1.0, 0.0, has_neutral=True)
-        self.magenta_slider.slider.setObjectName("magenta_slider")
+        self.magenta_slider = CompactSlider(tr("Magenta"), -1.0, 1.0, 0.0, has_neutral=True, tint=MAGENTA_TINT)
         self.magenta_slider.setToolTip(tr("Shifts the color inside the mask between magenta and green, on top of the Filtration card."))
-        self.yellow_slider = CompactSlider(tr("Yellow"), -1.0, 1.0, 0.0, has_neutral=True)
-        self.yellow_slider.slider.setObjectName("yellow_slider")
+        self.yellow_slider = CompactSlider(tr("Yellow"), -1.0, 1.0, 0.0, has_neutral=True, tint=YELLOW_TINT)
         self.yellow_slider.setToolTip(tr("Shifts the color inside the mask between yellow and blue, on top of the Filtration card."))
 
         self._tone_keys = (MaskKey.OFF, MaskKey.HIGHLIGHTS, MaskKey.SHADOWS)
@@ -126,10 +123,7 @@ class LocalSidebar(BaseSidebar):
         self.key_softness_slider.setToolTip(tr("How gradually the tone limit takes effect: raise it if the edges look rough."))
 
         self.layout.addWidget(section_subheader(tr("SELECTED MASK")))
-        self.layout.addWidget(self.burn_slider)
-        self.layout.addWidget(self.grade_slider)
-        self.layout.addWidget(self.flash_slider)
-        self.layout.addWidget(self.feather_slider)
+        self.layout.addLayout(slider_rows(self.burn_slider, self.grade_slider, self.flash_slider, self.feather_slider))
         filtration_header, self.filtration_fold = group_fold(
             "local_filtration", tr("Filtration"), self.cyan_slider, self.magenta_slider, self.yellow_slider
         )

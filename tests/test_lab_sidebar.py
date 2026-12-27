@@ -83,7 +83,7 @@ def test_a_slider_resets_to_the_shipped_default_not_the_config_it_was_built_from
     slider = sidebar.chroma_denoise_slider
     assert slider.value() == 0.0
     assert slider.default_value() == WorkspaceConfig().lab.chroma_denoise
-    assert not slider._edited_dot.isHidden()
+    assert slider.property("edited")
 
 
 def test_skin_protection_and_the_sharpen_rail_gray_out_at_their_parents_neutral() -> None:

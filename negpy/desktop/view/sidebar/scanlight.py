@@ -43,7 +43,7 @@ from negpy.desktop.view.sidebar.calibration_window import (
 )
 from negpy.desktop.view.sidebar.live_view_window import LiveViewWindow, SettingStepper
 from negpy.desktop.view.sidebar.roi_image import zebra_image
-from negpy.desktop.view.sidebar.scan_output import ScanOutputPanel
+from negpy.desktop.view.sidebar.scan_output import UNSAFE_ROLL_NAME, ScanOutputPanel
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import (
     ICON_BUTTON_WIDTH,
@@ -64,7 +64,7 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
-from negpy.desktop.view.widgets.sliders import CompactSlider, LogSlider, SliderGroup
+from negpy.desktop.view.widgets.sliders import CompactSlider, LogSlider, SliderGroup, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.infrastructure import simulated
 from negpy.infrastructure.capture.base import BulbRelease
@@ -262,6 +262,7 @@ class ScanlightSidebar(QWidget):
         self._light_moves_film = False  # the light has a film transport: the Lento Dock
         self._strip_running = False  # a Whole Strip scan: frames finish one by one, the strip at the end
         self._capturing: tuple[str, ...] = ()  # the exposures of the capture in flight, for its status line
+        self._capturing_ir = False  # the capture in flight ends with an infrared exposure
         self._free_exposure = False  # a built-in Trichrome preset: ISO, shutter and aperture are the operator's
         self._meter_pending = False  # the card's meter pressed with Live View closed: meter once it streams
         # Advertised camera abilities (issue #621). Optimistic until a body has been opened:
@@ -480,8 +481,7 @@ class ScanlightSidebar(QWidget):
         self.g_slider.setToolTip(tr("Green LED level"))
         self.b_slider.setToolTip(tr("Blue LED level"))
         self.w_slider.setToolTip(tr("White LED, used only by white-light presets: it cannot light together with red, green and blue."))
-        for slider in (self.r_slider, self.g_slider, self.b_slider, self.w_slider):
-            recipe.addWidget(slider)
+        recipe.addLayout(slider_rows(self.r_slider, self.g_slider, self.b_slider, self.w_slider))
         self.light_btn = labeled_toggle(
             "fa5s.power-off", tr("Light On"), False, tr("Turn the Scanlight on at the framing light, or turn it off.")
         )
@@ -573,7 +573,9 @@ class ScanlightSidebar(QWidget):
         self.inter_exposure_delay_slider = CompactSlider(tr("Channel Delay"), 0, 5000, 0, step=100, precision=1, unit=" ms")
         self.inter_exposure_delay_slider.setValue(self._settings.inter_exposure_delay_ms)
         self.inter_exposure_delay_slider.setToolTip(
-            tr("Wait this long between successive trichrome channel exposures so the camera can flush the previous shot.")
+            tr(
+                "Wait this long between the exposures of a scan or a calibration, infrared included, so the camera can finish the previous shot."
+            )
         )
         rgb.addWidget(self.inter_exposure_delay_slider)
         layout.addWidget(self.light_body)
@@ -1261,6 +1263,7 @@ class ScanlightSidebar(QWidget):
                 output_folder=self.output.folder(),
                 port=s.port,
                 settle_s=_LED_SETTLE_S,
+                inter_exposure_delay_s=s.inter_exposure_delay_ms / 1000.0,
                 shutter_candidates=candidates,
                 start_levels=start_levels,
                 start_shutter=start_shutter,
@@ -2130,10 +2133,9 @@ class ScanlightSidebar(QWidget):
 
         roll = self.output.roll_name()
         if roll is None:
-            self._set_status(tr('Roll name must be a single safe name (not "." or "..", and no path separators).'))
+            self._set_status(UNSAFE_ROLL_NAME)
             return
-        if not self.output.folder_is_roll():
-            self.output.set_roll_text(roll)
+        self.output.commit()
 
         # Capture happens *inside* the live-view session, because the body grants one PTP claim.
         # The preview pauses for the shot and resumes, with no teardown and no reconnect.
@@ -2213,6 +2215,7 @@ class ScanlightSidebar(QWidget):
             shutter_ladder=self._shutter_labels(),
         )
         self._capturing = tuple(channels) + (("IR",) if req.infrared else ()) if triplet else ()
+        self._capturing_ir = req.infrared
         self._strip_running = req.whole_strip
         self.set_scanning(True)
         if triplet and channels == ("R", "G", "B"):
@@ -2246,21 +2249,30 @@ class ScanlightSidebar(QWidget):
 
     @pyqtSlot(list)
     def _on_finished(self, paths: list) -> None:
-        shot = self._capturing
+        stems = [os.path.splitext(p)[0] for p in paths]
+        # A Stop or a failed infrared exposure ends the frame early, so the files say what was shot.
+        shot = tuple(ch for ch in self._capturing if any(stem.endswith(f"_{ch}") for stem in stems))
+        ir_missing = self._capturing_ir and not any(stem.endswith("_IR") for stem in stems)
         frame = paths[0].split("_Frame")[-1][:3] if paths else ""
         if self._strip_running:  # the strip goes on: Scan stays Stop until the strip ends
             self.lv_window.flash_captured(frame)
-            self._set_status(tr("Captured frame {frame}. Inverting in NegPy…", frame=frame))
+            self._set_status(self._captured_text(frame, ir_missing))
             return
         self.set_scanning(False)
         self.lv_window.flash_captured(frame)
         whole = not shot or shot[:3] == ("R", "G", "B")
         self._set_status(
-            tr("Captured frame {frame}. Inverting in NegPy…", frame=frame)
+            self._captured_text(frame, ir_missing)
             if whole
             else tr("Captured the {channels} exposure of frame {frame}", channels=" + ".join(shot), frame=frame)
         )
         self._relight_after_capture()
+
+    @staticmethod
+    def _captured_text(frame: str, ir_missing: bool) -> str:
+        if ir_missing:
+            return tr("Captured frame {frame} without its infrared exposure.", frame=frame)
+        return tr("Captured frame {frame}. Inverting in NegPy…", frame=frame)
 
     @pyqtSlot(int, bool)
     def _on_strip_finished(self, scanned: int, at_end: bool) -> None:
@@ -2564,7 +2576,6 @@ class ScanlightSidebar(QWidget):
         self.capture_mode_row.setVisible(not self._settings.white_mode)
         self.bulb_release_rail.setVisible(self._blend_active())
         self.blend_sensor_row.setVisible(self._blend_active() and not self._preset_sensor_profile())
-        self.inter_exposure_delay_slider.setEnabled(not self._settings.single_capture and not self._blend_active())
         for slider in (self.r_slider, self.g_slider, self.b_slider):
             slider.setEnabled(editable)
         self.w_slider.setEnabled(False)  # the Scanlight can't light white with RGB → a manual RGB preset keeps W off
