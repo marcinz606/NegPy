@@ -6,12 +6,13 @@ from typing import Any, Optional, Tuple
 
 import numpy as np
 import wgpu  # type: ignore
-from PyQt6.QtCore import QEvent, QTimer
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtCore import QEvent, Qt, QTimer
+from PyQt6.QtGui import QColor, QImage, QPalette
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 from negpy.desktop.view.canvas.film_view import FilmView
 from negpy.desktop.view.styles.theme import THEME
 from rendercanvas.pyqt6 import RenderCanvas
+from rendercanvas.qt import BITMAP_FORMAT_MAP
 
 from negpy.infrastructure.display.color_mgmt import get_display_lut
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
@@ -21,6 +22,8 @@ from negpy.kernel.system.logging import get_logger
 
 logger = get_logger(__name__)
 
+# The canvas draws opaque pixels only. With an alpha channel, Qt blends each one instead of copying it.
+BITMAP_FORMAT_MAP["rgba-u8"] = QImage.Format.Format_RGBX8888
 
 _UNIFORM_FLOATS = 56
 
@@ -98,7 +101,8 @@ class GPUCanvasWidget(QWidget):
         self._film_on_screen: Optional[FilmView] = None
         # The film of a draw on its way, and the bitmap that its own replaces.
         self._film_drawn: Optional[Tuple[Optional[FilmView], Any]] = None
-        self._film_asked = False
+        self._draw_asked = False
+        self._spare_bitmap: Optional[np.ndarray] = None
 
     def film_on_screen(self) -> Optional[FilmView]:
         """The film as the canvas paints it: a draw behind `film`, until the bitmap is back from the GPU."""
@@ -107,11 +111,15 @@ class GPUCanvasWidget(QWidget):
         return self._film_on_screen
 
     def film_coming(self) -> bool:
-        """Whether a draw of the film is on its way. Its bitmap paints the overlay again too."""
-        if self.film is None or self.presents_to_screen() or not self.isVisible():
+        """Whether a draw of the film is on its way."""
+        return self.film is not None and self.picture_coming()
+
+    def picture_coming(self) -> bool:
+        """Whether a draw of the newest picture is on its way. Its bitmap paints the overlay again too."""
+        if self.presents_to_screen() or not self.isVisible():
             return False
         self.film_on_screen()
-        return self._film_asked or self._film_drawn is not None
+        return self._draw_asked or self._film_drawn is not None
 
     def _bitmap(self) -> Optional[weakref.ref]:
         """The bitmap on screen, one object for each. A strong reference would keep its memory from the next one, and
@@ -127,7 +135,7 @@ class GPUCanvasWidget(QWidget):
 
     def show_film(self, film: FilmView) -> None:
         self.film = film
-        self._film_asked = True
+        self._draw_asked = True
         self.canvas.request_draw(self._draw_frame)
 
     def keep_ready(self) -> None:
@@ -179,6 +187,10 @@ class GPUCanvasWidget(QWidget):
     def initialize_gpu(self, device: Any, adapter: Any) -> None:
         self.device = device
         self.context = self.canvas.get_context("wgpu")
+        if not self.presents_to_screen() and hasattr(self.context, "_rc_set_present_params"):
+            self.canvas._subwidget._pending_present_params = None  # the default copy
+            widget = weakref.ref(self)  # the context would keep a closed canvas and its bitmaps
+            self.context._rc_set_present_params(submethod="callback", copy_bitmap=lambda *bitmap: widget()._copy_bitmap(*bitmap))
 
         self.format = self.context.get_preferred_format(adapter).replace("-srgb", "")
         self._configure_context()
@@ -282,6 +294,18 @@ class GPUCanvasWidget(QWidget):
             address_mode_w=wgpu.AddressMode.clamp_to_edge,
         )
 
+    def _copy_bitmap(self, mapped: Any, dtype: Any, shape: Tuple[int, int, int], stride: int, channels: int) -> np.ndarray:
+        """The drawn picture out of the GPU's buffer, into the array of the picture before the one on screen. The
+        pages of a new array take several times longer than the copy."""
+        source = np.frombuffer(mapped, dtype).reshape(shape[0], stride, channels)[:, : shape[1]]
+        shown = getattr(getattr(self.canvas, "_subwidget", None), "_last_image", None)
+        shown = None if shown is None else shown[1]
+        target, self._spare_bitmap = self._spare_bitmap, shown
+        if target is None or target is shown or target.shape != shape or target.dtype != source.dtype:
+            return source.copy()
+        np.copyto(target, source)
+        return target
+
     def presents_to_screen(self) -> bool:
         """True when the frame goes to a native surface of its own, which the overlay
         must punch an alpha hole to reveal.
@@ -311,6 +335,7 @@ class GPUCanvasWidget(QWidget):
         self.display_rotation = 0
         self.display_flip_h = False
         self._drawn_compare_mode = self.compare_mode_code
+        self._draw_asked = True
         self.canvas.request_draw(self._draw_frame)
         sub = getattr(self.canvas, "_subwidget", None)
         need_first_bitmap = (
@@ -324,6 +349,15 @@ class GPUCanvasWidget(QWidget):
             finally:
                 self._force_drawing = False
             sub.update()
+        self._sync_opaque()
+
+    def _sync_opaque(self) -> None:
+        """Skip the backgrounds under the bitmap once there is one. At a fractional scale it may leave part of an edge
+        pixel to them."""
+        sub = getattr(self.canvas, "_subwidget", None)
+        if sub is not None and not self.presents_to_screen():
+            covers = getattr(sub, "_last_image", None) is not None and self.devicePixelRatioF().is_integer()
+            sub.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, covers)
 
     def swap_texture(self, tex_wrapper: Any) -> None:
         """Draw from a copy of the texture on screen. The draw lock and the view must name one texture."""
@@ -432,6 +466,7 @@ class GPUCanvasWidget(QWidget):
             subwidget = getattr(self.canvas, "_subwidget", None)
             if subwidget is not None:
                 subwidget.resizeEvent(None)
+            self._sync_opaque()
             self.resize_timer.start()
         return super().event(event)
 
@@ -763,7 +798,7 @@ class GPUCanvasWidget(QWidget):
         return (0.0, 0.0, 1.0, 1.0)
 
     def _draw_frame(self) -> None:
-        self._film_asked = False
+        self._draw_asked = False
         if not self.render_pipeline or not self.context:
             return
         if (

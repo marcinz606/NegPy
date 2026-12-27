@@ -326,7 +326,9 @@ class NegativeStatsWidget(QWidget):
             self._names[i].setText(tr(row.name))
             # A warning stays all amber, so the amber reads.
             self._values[i].setText(channel_markup(row.value.split(" · ")) if row.per_channel and not row.warn else row.value)
-            self._values[i].setStyleSheet(self._warn_css if row.warn else self._value_css)
+            css = self._warn_css if row.warn else self._value_css
+            if self._values[i].styleSheet() != css:
+                self._values[i].setStyleSheet(css)
             # Tooltip per stat (hover its name or value), not merged across the pair.
             self._names[i].setToolTip(tip)
             self._values[i].setToolTip(tip)

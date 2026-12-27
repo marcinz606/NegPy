@@ -199,14 +199,16 @@ def test_dye_separation_trim_swaps_per_channel_on_transfer_too(qapp):
 
 
 def test_mini_curve_paints_base_and_channel_traces(qapp):
+    import numpy as np
+
     from negpy.desktop.view.widgets.charts import MiniCurveWidget
 
     w = MiniCurveWidget()
     w.resize(200, 24)
-    base = [(x / 10, x / 10) for x in range(11)]
+    base = np.array([(x / 10, x / 10) for x in range(11)])
     w.set_curves(base, [base, base, base])
     assert not w.grab().isNull()
-    w.set_curves([], [])
+    w.set_curves(base[:0], [])
     assert not w.grab().isNull()
 
 

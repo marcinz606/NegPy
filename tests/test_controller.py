@@ -1389,6 +1389,29 @@ class TestAppController(unittest.TestCase):
         self.assertTrue(drag.readback_metrics)
         self.assertFalse(override.readback_metrics)
 
+    def test_the_next_drag_frame_renders_while_the_panels_take_this_one(self):
+        order = []
+        self.controller.render_requested.connect(lambda task: order.append("render"))
+        self.controller.image_updated.connect(lambda: order.append("panels"))
+        state = self.controller.state
+        state.preview_raw = np.zeros((4, 4, 3), dtype=np.float32)
+        self.controller._update_thumbnail_from_state = MagicMock()
+
+        def finish(metrics, *, drag=True):
+            self.controller._is_rendering = True
+            self.controller.request_render(readback_metrics=not drag)
+            order.clear()
+            self.controller._on_render_finished(None, metrics)
+            self.assertIsNone(self.controller._pending_render_task)
+            self.assertTrue(self.controller._is_rendering)
+            return list(order)
+
+        self.assertEqual(finish({"interactive": True}), ["render", "panels"])
+        self.assertEqual(finish({}), ["panels", "render"])
+        self.assertEqual(finish({"interactive": True}, drag=False), ["panels", "render"])
+        state.compare_mode = True
+        self.assertEqual(finish({"interactive": True}), ["panels", "render"])
+
     def test_stale_prefetch_finish_starts_the_next_queued_prefetch(self):
         from negpy.desktop.workers.render import PreviewLoadTask
 

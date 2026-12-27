@@ -184,6 +184,7 @@ class CanvasHud(QWidget):
         self._advisory_shown = False
         self._done = 0
         self._total = 0
+        self._shown_progress = (0, 0)
 
         self._message_timer = QTimer(self)
         self._message_timer.setSingleShot(True)
@@ -319,7 +320,9 @@ class CanvasHud(QWidget):
         for label in (self.lbl_left, self.lbl_right):
             self._row.setStretchFactor(label, 1 if middle else max(1, label.sizeHint().width()))
         self.setVisible(bool(left or right or self._zoom_note or self._total or middle))
-        self.update()
+        if (self._done, self._total) != self._shown_progress:
+            self._shown_progress = self._done, self._total
+            self.update()
 
     def paintEvent(self, a0) -> None:
         p = QPainter(self)

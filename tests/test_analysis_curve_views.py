@@ -24,7 +24,8 @@ from negpy.features.exposure.analysis import OUTPUT_HIST_BINS, encoded_of_zone
 def _curve(bins_at: int = 128) -> PhotometricCurveWidget:
     widget = PhotometricCurveWidget()
     widget.resize(240, 220)
-    widget._curve_pts = [(x, min(max(x, 0.0), 1.0)) for x in np.linspace(-0.1, 1.1, 121).tolist()]
+    xs = np.linspace(-0.1, 1.1, 121)
+    widget._curve_pts = np.column_stack((xs, xs.clip(0.0, 1.0)))
     bins = np.zeros((4, OUTPUT_HIST_BINS))
     bins[:, bins_at] = 5.0
     widget.set_output_histogram(bins)
@@ -104,7 +105,7 @@ def test_a_traced_zone_is_outlined_on_the_strip(qapp) -> None:
 def test_clip_marks_sit_at_the_ends_of_the_print_axis(qapp) -> None:
     widget = PhotometricCurveWidget()
     widget.resize(240, 220)
-    widget._curve_pts = [(0.0, 0.5), (1.0, 0.5)]
+    widget._curve_pts = np.array([(0.0, 0.5), (1.0, 0.5)])
     plain = widget.grab().toImage()
 
     def changed(rows) -> bool:

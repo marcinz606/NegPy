@@ -377,7 +377,7 @@ class ToneSidebar(BaseSidebar):
             default = NEUTRAL[field]
             if field in shown:
                 neutral = replace(config, exposure=replace(config.exposure, **{field: NEUTRAL[field]}))
-                default = shown_values(neutral, meters)[field]
+                default = shown_values(neutral, meters, (field,))[field]
             slider.blockSignals(True)
             slider.set_default(default)
             slider.setValue(shown.get(field, getattr(config.exposure, field)))

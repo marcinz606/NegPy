@@ -52,7 +52,7 @@ def test_show_print_false_leaves_the_density_histogram_paintable() -> None:
 
     widget = PhotometricCurveWidget()
     widget.resize(200, 120)
-    widget._curve_pts = [(0.0, 0.0), (1.0, 1.0)]
+    widget._curve_pts = np.array([(0.0, 0.0), (1.0, 1.0)])
     bins = np.zeros((4, DENSITY_HIST_BINS))
     bins[:, 10] = 1.0
     widget.set_density_histogram(bins)

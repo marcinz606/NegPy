@@ -724,6 +724,7 @@ class CanvasOverlay(QWidget):
         self._late_paint.setSingleShot(True)
         self._late_paint.setInterval(_LATE_PAINT_MS)
         self._late_paint.timeout.connect(self.update)
+        self._marks_painted = True
 
         self.setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -757,7 +758,15 @@ class CanvasOverlay(QWidget):
     def _update_with_film(self) -> None:
         """Paint again, but with the next picture while one is on its way: until then nothing on screen moves."""
         gpu = getattr(self.parent(), "gpu_widget", None)
-        if gpu is None or not gpu.film_coming():
+        self._update_late(gpu is not None and gpu.film_coming())
+
+    def update_with_picture(self) -> None:
+        """Paint again for a new picture, but not over the old one while the new one is on its way."""
+        gpu = getattr(self.parent(), "gpu_widget", None)
+        self._update_late(gpu is not None and gpu.picture_coming())
+
+    def _update_late(self, late: bool) -> None:
+        if not late:
             self.update()
         elif not self._late_paint.isActive():
             self._late_paint.start()
@@ -1001,7 +1010,9 @@ class CanvasOverlay(QWidget):
             self._analysis_rect_norm = self.state.config.process.analysis_rect
 
         self._recalc_view_rect()
-        self.sync_retouch_hover()
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
+        self.update_with_picture()
 
     def refresh_compare(self) -> None:
         """Repaint the split after the stashed baseline frame changed (or went away)."""
@@ -1013,7 +1024,13 @@ class CanvasOverlay(QWidget):
         self.sync_retouch_hover()
 
     def on_config_updated(self) -> None:
-        self.sync_retouch_hover()
+        self._sync_tool_cursor()
+        self._sync_heal_hover()
+        if self._marks_painted or self._marks_up():
+            self._update_with_film()
+        else:
+            # A repaint of the whole canvas for nothing: the new picture brings its own.
+            self._update_late(True)
 
     def on_file_changed(self) -> None:
         self._scratch_pts = []
@@ -1471,8 +1488,10 @@ class CanvasOverlay(QWidget):
         return False
 
     def paintEvent(self, event) -> None:
-        if event.rect().contains(self.rect()):
+        whole = event.rect().contains(self.rect())
+        if whole:
             self._late_paint.stop()
+        self._marks_painted = self._marks_up() or (self._marks_painted and not whole)
         painter = QPainter(self)
 
         parent_bg = getattr(self.parent(), "_bg_color", QColor(THEME.canvas_bg_black))
@@ -1518,6 +1537,36 @@ class CanvasOverlay(QWidget):
             yield
         finally:
             self.film, self._view_rect = newest, rect
+
+    def _marks_up(self) -> bool:
+        """Whether anything may be painted over or around the photo."""
+        state = self.state
+        return bool(
+            self._tool_mode != ToolMode.NONE
+            or self.film is not None
+            or self._buffer_overlay_visible
+            or self._rotation_grid_visible
+            or self._crop_preview_visible
+            or self._exclude_drag_pts
+            or (self._draws_exclusion_brush() and self._retouch_repairs_visible(self._mouse_pos))
+            or (state.local_masks_shown and state.config.local.masks)
+            or self._compare_hold_active()
+            or state.compare_mode
+            or state.dust_overlay_mode != "off"
+            or state.zones_overlay
+            or state.zone_highlight is not None
+            or state.zone_pins
+            or state.clipping_overlay
+            or state.printing_notes
+            or state.grain_focuser
+            or state.cursor_probe
+            or state.negative_peek
+            or state.embedded_peek
+            or state.flat_peek
+            or state.flatfield_peek
+            or state.export_size_view
+            or state.canvas_outline
+        )
 
     def _draw_outline(self, painter: QPainter) -> None:
         """A line around all that the canvas shows: the print with its border, or the turned film."""

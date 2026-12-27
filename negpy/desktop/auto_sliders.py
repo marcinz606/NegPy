@@ -3,10 +3,10 @@ fed by the meters of the frame's last plain render. Meters are kept per file: la
 outlives a frame switch, and a memo paint shows a frame before its own render lands.
 """
 
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Container, Dict, Mapping, Optional
 
 from negpy.domain.models import WorkspaceConfig
-from negpy.features.exposure.auto_sliders import grade_at_softest, print_shown_values, print_stored_value
+from negpy.features.exposure.auto_sliders import NEUTRAL, grade_at_softest, print_shown_values, print_stored_value
 from negpy.features.lab.logic import NEUTRAL_MASKING, effective_masking
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.transparency.logic import transfer_shown_values, transfer_stored_value
@@ -31,12 +31,13 @@ def record_meters(meters_by_file: Dict[str, Dict[str, Any]], current_hash: str, 
         meters_by_file[current_hash] = {k: metrics.get(k) for k in METER_KEYS}
 
 
-def shown_values(config: WorkspaceConfig, meters: Mapping[str, Any]) -> Dict[str, float]:
+def shown_values(config: WorkspaceConfig, meters: Mapping[str, Any], fields: Container[str] = NEUTRAL) -> Dict[str, float]:
+    """What the sliders in `fields` show, for each one that an auto drives."""
     if not meters:
         return {}
     if render_path(config.process) is RenderPath.PRINT:
-        return print_shown_values(config.exposure, config.process.process_mode, meters)
-    return transfer_shown_values(config.exposure, meters)
+        return print_shown_values(config.exposure, config.process.process_mode, meters, fields)
+    return {field: value for field, value in transfer_shown_values(config.exposure, meters).items() if field in fields}
 
 
 def grade_softest_reached(config: WorkspaceConfig, meters: Mapping[str, Any]) -> bool:

@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from negpy.desktop.auto_sliders import shown_masking, stored_masking
+from negpy.desktop.auto_sliders import shown_masking, shown_values, stored_masking
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure.auto_sliders import grade_at_softest, print_shown_values, print_stored_value
 from negpy.features.exposure.logic import (
@@ -230,3 +230,14 @@ def test_stored_grade_inverts_shown_under_the_shadow_reach_floor(stored):
     shown = print_shown_values(exposure, MODE, metrics)["grade"]
     assert shown > print_shown_values(ExposureConfig(), MODE, metrics)["grade"]
     assert print_stored_value(exposure, MODE, metrics, "grade", shown) == pytest.approx(stored, abs=1e-6)
+
+
+@pytest.mark.parametrize("process_mode", [ProcessMode.C41, ProcessMode.E6])
+def test_the_values_of_some_sliders_are_those_of_all(process_mode):
+    config = WorkspaceConfig(exposure=_edited())
+    config = replace(config, process=replace(config.process, process_mode=process_mode))
+    shown = shown_values(config, _metrics())
+    assert set(shown) == {"density", "grade", "shadow_density", "highlight_density"}
+    for field, value in shown.items():
+        assert shown_values(config, _metrics(), (field,)) == {field: value}
+    assert shown_values(config, _metrics(), ()) == {}

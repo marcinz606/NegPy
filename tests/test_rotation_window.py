@@ -1,4 +1,5 @@
-"""Fine Rotation in the real window: the sliders, the crop tool's handle, the render thread and the canvas."""
+"""Fine Rotation in the real window: the sliders, the crop tool's handle, the render thread and the canvas. Also what
+a drag of a print slider repaints there."""
 
 import math
 import time
@@ -20,6 +21,7 @@ from negpy.desktop.view.mac_menu_bar import MacMenuBar
 from negpy.desktop.view.main_window import _PANEL_FITS_TABS_KEY, MainWindow
 from negpy.desktop.view.sidebar.favourites import mirror_slider
 from negpy.desktop.view.sidebar.geometry import GeometrySidebar
+from negpy.desktop.view.sidebar.tone import ToneSidebar
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure.placement import ZonePin
 from negpy.features.finish.models import FinishConfig
@@ -1835,7 +1837,7 @@ def test_other_paints_do_not_wait(app, monkeypatch):
     """A tool cursor asks for its own small part, and a print has no film to wait for."""
     app.open()
     gpu, painted = app.canvas.gpu_widget, _painted(app, monkeypatch)
-    monkeypatch.setattr(gpu, "_film_asked", True)
+    monkeypatch.setattr(gpu, "_draw_asked", True)
     assert app.canvas.film is None and not gpu.film_coming()
     app.slider.slider.setSliderDown(True)
     app.turn(1.0, 4.0)
@@ -1843,7 +1845,7 @@ def test_other_paints_do_not_wait(app, monkeypatch):
     _until(lambda: not gpu.film_coming(), "the last picture is there")
     app.canvas.grab()
     painted.clear()
-    monkeypatch.setattr(gpu, "_film_asked", True)
+    monkeypatch.setattr(gpu, "_draw_asked", True)
     app.overlay.update(QRect(10, 10, 40, 40))
     QTest.qWait(30)
     assert painted
@@ -1978,3 +1980,127 @@ def test_a_layout_from_before_the_tab_row_grew_opens_with_every_tab_once(qapp, t
         for run in runs:
             run.win.close()
             _shut(run)
+
+
+@pytest.fixture
+def print_drag(app, monkeypatch):
+    """Print Density under the hand, its last picture on screen. Gives a step of the drag."""
+    app.open()
+    gpu, slider = app.canvas.gpu_widget, app.win.findChildren(ToneSidebar)[0].density_slider
+    monkeypatch.setattr(app.overlay, "_late_paint", QTimer(interval=60_000, singleShot=True))  # a slow GPU sets it off
+    shown = []
+    present = gpu.canvas._subwidget._rc_present_bitmap
+    monkeypatch.setattr(gpu.canvas._subwidget, "_rc_present_bitmap", lambda **kw: (present(**kw), shown.append(kw["data"])))
+
+    def step(value: float) -> np.ndarray:
+        before = len(shown)
+        slider.slider.setValue(slider._to_int(value))
+        _until(lambda: len(shown) > before and not gpu.picture_coming(), "the picture arrives")
+        app.settle()
+        return shown[-1]
+
+    slider.slider.setSliderDown(True)
+    for value in (0.9, 0.95):
+        step(value)
+    step.shown = shown
+    yield step
+    slider.slider.setSliderDown(False)
+    app.settle()
+
+
+def test_a_print_drag_paints_the_canvas_once_for_each_picture(app, print_drag, monkeypatch):
+    painted = _painted(app, monkeypatch)
+    app.canvas.grab()
+    painted.clear()
+    pictures = len(print_drag.shown)
+    for value in (1.0, 1.1, 1.2, 1.3):
+        print_drag(value)
+    assert len(painted) == len(print_drag.shown) - pictures >= 4
+
+
+def test_the_canvas_reuses_the_memory_of_its_bitmaps(app, print_drag):
+    first, second = print_drag(1.0), print_drag(1.1)
+    kept = first.copy()
+    assert first is not second and (first != second).any()
+    assert print_drag(1.2) is first and print_drag(1.3) is second
+    np.testing.assert_array_equal(print_drag(1.0), kept)
+    assert (kept[..., 3] == 255).all()
+    assert not app.canvas.gpu_widget.canvas._subwidget._last_image[0].hasAlphaChannel(), "Qt copies it without blending"
+
+
+def test_the_canvas_skips_the_backgrounds_under_its_bitmap(app, print_drag, monkeypatch):
+    """At a fractional scale the bitmap may not cover the last pixel."""
+    gpu = app.canvas.gpu_widget
+    opaque = lambda: gpu.canvas._subwidget.testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)  # noqa: E731
+    for scale, covered in ((1.0, True), (1.5, False), (2.0, True)):
+        monkeypatch.setattr(gpu, "devicePixelRatioF", lambda: scale)
+        gpu._sync_opaque()
+        assert opaque() is covered
+    monkeypatch.setattr(gpu.canvas._subwidget, "_last_image", None)
+    gpu._sync_opaque()
+    assert not opaque()
+
+
+def test_a_new_picture_raises_the_overlay_only_from_below(app, print_drag, monkeypatch):
+    raised, up = [], app.overlay.raise_
+    monkeypatch.setattr(app.overlay, "raise_", lambda: (raised.append(1), up()))
+    print_drag(1.0)
+    assert not raised
+    app.canvas.gpu_widget.raise_()
+    print_drag(1.1)
+    assert len(raised) == 1
+    assert app.canvas.children()[-3:] == [app.overlay, app.canvas.navigator, app.canvas.analysis_plate]
+
+
+_MARKS = {
+    "local_masks_shown": True,
+    "compare_mode": True,
+    "dust_overlay_mode": "repairs",
+    "zones_overlay": True,
+    "zone_highlight": 3,
+    "zone_pins": [(0.5, 0.5, 5)],
+    "clipping_overlay": True,
+    "printing_notes": True,
+    "grain_focuser": True,
+    "cursor_probe": True,
+    "negative_peek": True,
+    "embedded_peek": True,
+    "flat_peek": True,
+    "flatfield_peek": True,
+    "export_size_view": True,
+    "canvas_outline": True,
+}
+
+
+@pytest.mark.parametrize("mark", [None, "tool", "marks just gone", *_MARKS])
+def test_an_edit_repaints_the_canvas_at_once_only_under_marks(app, print_drag, monkeypatch, mark):
+    overlay, painted = app.overlay, []
+    app.canvas.grab()
+    assert not overlay._marks_up() and not overlay._marks_painted
+    monkeypatch.setattr(overlay, "update", lambda *_: painted.append(1))
+    with monkeypatch.context() as patched:
+        if mark == "tool":
+            patched.setattr(overlay, "_tool_mode", ToolMode.WB_PICK)
+        elif mark == "marks just gone":
+            patched.setattr(overlay, "_marks_painted", True)
+        elif mark is not None:
+            patched.setattr(app.state, mark, _MARKS[mark])
+            if mark == "local_masks_shown":
+                masks = LocalAdjustmentsConfig(masks=(LocalMask(vertices=((0.1, 0.1), (0.9, 0.1), (0.5, 0.9))),))
+                patched.setattr(app.state, "config", replace(app.state.config, local=masks))
+        overlay.on_config_updated()
+    assert bool(painted) is (mark is not None)
+    assert overlay._late_paint.isActive() is (mark is None), "the next picture may not come"
+    overlay._late_paint.stop()
+
+
+def test_without_marks_the_overlay_paints_nothing(app, print_drag):
+    assert not app.overlay._marks_up()
+    image = QImage(app.overlay.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(0)
+    painter = QPainter(image)
+    app.overlay._draw_ui(painter)
+    painter.end()
+    blank = QImage(image)
+    blank.fill(0)
+    assert image == blank
