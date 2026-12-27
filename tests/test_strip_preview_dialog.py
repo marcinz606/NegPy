@@ -16,7 +16,7 @@ import sys
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 
 from negpy.desktop.view.widgets.scan_preview_common import preview_positive
@@ -98,6 +98,15 @@ class _FakeController(QObject):
 
 def _rgb():
     return np.zeros((8, 8, 3), dtype=np.uint8)
+
+
+@pytest.fixture(autouse=True)
+def _destroy_dialogs():
+    """A dialog left to the garbage collector can be destroyed while another one paints, which crashes."""
+    yield
+    for window in QApplication.topLevelWidgets():
+        if isinstance(window, StripPreviewDialog):
+            _dispose(window)
 
 
 def test_builds_one_tile_per_frame() -> None:
@@ -1226,6 +1235,8 @@ def _dispose(dialog) -> None:
     dialog.reject()
     dialog.deleteLater()
     QApplication.processEvents()
+    # Outside an event loop, processEvents() leaves a deleteLater() waiting.
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_a_moved_frame_offset_re_cuts_that_frame_alone() -> None:
@@ -1286,10 +1297,8 @@ def test_moving_an_offset_arms_the_re_cut() -> None:
     dialog = _measured(controller)
 
     dialog._tiles[1].offset_slider.setValue(4)
-    armed = dialog._recut.isActive()
-    _dispose(dialog)
-
-    assert armed
+    assert dialog._recut.isActive()
+    dialog.reject()
     assert not dialog._recut.isActive()  # closing takes the pending re-cut with it
 
 
@@ -1315,8 +1324,6 @@ def test_a_re_cut_does_not_report_the_strip_as_freshly_detected() -> None:
     dialog._recut_moved_tiles()
     assert dialog.status_strip.message().startswith("Re-cutting")
     controller.deliver_all((3,))
-    _dispose(dialog)
-
     assert dialog.status_strip.message() == ""
 
 
