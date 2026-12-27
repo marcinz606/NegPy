@@ -24,6 +24,7 @@ from negpy.services.export.linear_output import (
     _linear_resolution,
     _read_source_meta_tiff,
     _source_format_label,
+    _write_ir_tiff,
     _write_tiff,
 )
 
@@ -108,9 +109,26 @@ def merged_path_for(primary_path: str, kind: str, taken: frozenset = frozenset()
     return path
 
 
+def merged_ir_path(out_path: str) -> str:
+    """The infrared sidecar `TiffLoader` reads beside the merged TIFF."""
+    return f"{os.path.splitext(out_path)[0]}_ir.tif"
+
+
+def write_merged_ir(ir: np.ndarray, primary_path: str, out_path: str, compression: TiffCompression = TiffCompression.ZIP) -> None:
+    """Write the frame's infrared plane beside *out_path*, or raise: the sources may go to the Trash next."""
+    dest = merged_ir_path(out_path)
+    if os.path.exists(dest):
+        raise FileExistsError(dest)
+    _write_ir_tiff(ir, dest, resolution=_linear_resolution(primary_path), compression=compression)
+    if not os.path.exists(dest):
+        raise MergeVerifyError(tr("{value} did not read back as written", value=os.path.basename(dest)))
+
+
 def decode_params(params: WorkspaceConfig, kind: str) -> WorkspaceConfig:
     """The params to decode *kind* with; `merged_edit` clears whatever this bakes.
     A stitch bakes its flat field: the registration is valid only on flat-fielded parts."""
+    # The decode reads infrared only for IR Removal, and the merged file must keep it.
+    params = replace(params, retouch=replace(params.retouch, ir_dust_remove=True))
     if kind == "rgb":
         return replace(params, flatfield=FlatFieldConfig(), stitch=StitchConfig(), hdr=HdrConfig())
     if kind == "stitch":

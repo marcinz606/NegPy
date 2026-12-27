@@ -202,7 +202,8 @@ wait. **Channel Delay** adds a pause between the exposures of one scan, infrared
 older bodies that lock up the USB/PTP link when a new capture command arrives too soon. Scan
 shoots the whole triplet into the next frame and never touches an existing file. In Live
 View, **R**, **G** and **B** pick which exposures Retake shoots again over the current
-frame's, so one channel of a triplet can be re-shot; Retake replaces those files. **IR**, on a
+frame's, so one channel of a triplet can be re-shot; Retake replaces those files. A Retake of the whole frame
+without infrared moves the frame's earlier `_IR` file to the Trash, because it shows the old picture. **IR**, on a
 light with infrared LEDs, is the Infrared setting and rides with Scan and Retake. **IR
 Shutter** on the card sets the infrared exposure's shutter, which an IR-cut filter leaves
 far slower than the visible channels; a step the camera does not offer falls back to the

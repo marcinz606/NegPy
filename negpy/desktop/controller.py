@@ -166,6 +166,7 @@ from negpy.services.export.frame_merge import (
     can_merge,
     describes_a_merge,
     frame_files,
+    merged_ir_path,
     merged_path_for,
     needs_camera_matrix,
     part_files,
@@ -7984,10 +7985,12 @@ class AppController(QObject):
         existing = self.session.repo.path_for_file_hash(r.new_hash)
         if not existing or existing == r.out_path or not os.path.exists(existing):
             return None
-        try:
-            os.remove(r.out_path)
-        except OSError as e:
-            logger.warning("Merge to TIFF Negative could not remove the duplicate %s: %s", r.out_path, e)
+        for duplicate in (r.out_path, merged_ir_path(r.out_path)):
+            try:
+                if os.path.exists(duplicate):
+                    os.remove(duplicate)
+            except OSError as e:
+                logger.warning("Merge to TIFF Negative could not remove the duplicate %s: %s", duplicate, e)
         return existing
 
     def _on_frame_merge_finished(self, results: list, aborted: bool) -> None:
@@ -8018,6 +8021,7 @@ class AppController(QObject):
             primary = r.asset["path"]
             parts = part_files(r.asset, r.kind)
             sidecars = [sidecar_path_for(p) for p in frame_files(r.asset, r.kind)]
+            infrared = [ir for p in (primary, *parts) if (ir := camera_ir_path(p))]
             # A stitch's hash keeps its "#stitch" suffix; only a roll fork is stripped.
             old_hash = rolls.unforked_hash(r.asset["hash"])
             try:
@@ -8046,7 +8050,7 @@ class AppController(QObject):
             if primary in index_by_path:
                 replacements[index_by_path[primary]] = new_asset
             if self._frame_merge_trash:
-                for path in (primary, *parts, *sidecars):
+                for path in (primary, *parts, *sidecars, *infrared):
                     if os.path.exists(path) and (error := move_to_trash(path)):
                         kept += 1
                         logger.warning("Merge to TIFF Negative could not move %s to the Trash: %s", path, error)

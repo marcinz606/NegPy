@@ -48,6 +48,8 @@ from negpy.domain.models import (
     export_blocked,
     preset_display_name,
 )
+from negpy.features.hdr.models import hdr_active
+from negpy.features.stitch.models import stitch_active
 from negpy.services.export.launch_recipe import GROUP_INTENT, recipe_groups, recipe_intent
 from negpy.infrastructure.display.color_spaces import ColorSpaceRegistry
 
@@ -658,7 +660,8 @@ class ExportSidebar(BaseSidebar):
             self._refresh_linear_gamma_combo()
 
         is_camera = source_type == "camera"
-        has_ir = self.state.has_ir
+        # A stitch or an HDR merge writes no infrared plane.
+        has_ir = self.state.has_ir and not stitch_active(self.state.config.stitch) and not hdr_active(self.state.config.hdr)
         lens_visible, has_lens = self._linear_lens_state(path, is_camera)
         show_corrections = is_camera or has_ir or lens_visible
         self.linear_corrections_label.setVisible(show_corrections)

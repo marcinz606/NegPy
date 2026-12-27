@@ -27,6 +27,8 @@ from negpy.infrastructure.capture.gphoto import (
 )
 from negpy.infrastructure.capture.lights import Light, open_light
 from negpy.infrastructure.capture.settings import WhiteCaptureMode
+from negpy.desktop.file_manager import move_to_trash
+from negpy.infrastructure.loaders.constants import camera_ir_path
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
 from negpy.services.capture.calibration import (
@@ -571,6 +573,11 @@ class CaptureWorker(QObject):
     def _finish_frame(self, req: CaptureRequest, paths: list) -> None:
         """Report the frame, then move the film when asked. The import starts at once; the next
         capture waits on this thread until the film is in place. A Retake never moves the film."""
+        # A Retake of the whole picture leaves an infrared shot it did not replace with no picture to match.
+        if req.is_retake and paths and tuple(req.channels) == ("R", "G", "B"):
+            stale = camera_ir_path(paths[0])
+            if stale and stale not in paths and (error := move_to_trash(stale)):
+                logger.warning("the infrared file of the earlier shot stays: %s: %s", stale, error)
         self.finished.emit(paths)
         if req.advance_film and not req.is_retake:
             self._advance_film(req.port)

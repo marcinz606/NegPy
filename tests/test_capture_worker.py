@@ -1565,3 +1565,23 @@ def test_a_failed_feed_stops_before_the_first_frame(tmp_path, monkeypatch):
     dock = StuckEntrance(frames=2)
     seen, _ = _run_strip(tmp_path, monkeypatch, dock)
     assert seen["error"] and seen["finished"] == [] and seen["strip"] == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "goes"),
+    [
+        ({"is_retake": True}, True),
+        ({"is_retake": True, "white_mode": True}, True),
+        ({"is_retake": True, "infrared": True}, False),  # replaced in place
+        ({"is_retake": True, "channels": ("G",)}, False),  # the rest of the picture stays
+        ({}, False),
+    ],
+)
+def test_a_retake_without_infrared_sets_the_old_infrared_file_aside(tmp_path, monkeypatch, fields, goes):
+    old = tmp_path / "Roll_Frame001_IR.ARW"
+    old.write_bytes(b"old")
+    trashed: list = []
+    monkeypatch.setattr("negpy.desktop.workers.capture_worker.move_to_trash", lambda p: trashed.append(p) or "")
+    _run_logged(tmp_path, monkeypatch, **fields)
+
+    assert trashed == ([str(old)] if goes else [])

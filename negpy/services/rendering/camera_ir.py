@@ -1,7 +1,6 @@
 """The infrared exposure a camera scan shoots beside its frame, as the frame's IR plane."""
 
 import os
-from dataclasses import replace
 from typing import Optional
 
 import negpy_core
@@ -93,8 +92,10 @@ def load_camera_ir(file_path: str, visible: np.ndarray, orientation: int = 1) ->
 
 
 def warp_camera_ir(ir: np.ndarray, metadata: dict, corrections: LensCorrections) -> np.ndarray:
-    """*ir* through the embedded distortion correction its frame takes."""
-    corrections = replace(corrections, ca=False)
+    """*ir* through the embedded distortion correction its frame takes. The frame's own *corrections*
+    set the fill scale, which CA changes; the green channel carries no CA."""
+    if not corrections.distortion:
+        return ir
     lens = embedded_lens(metadata, ir.shape, corrections)
     if lens is None:
         return ir

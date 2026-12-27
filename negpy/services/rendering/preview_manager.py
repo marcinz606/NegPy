@@ -699,6 +699,8 @@ class PreviewManager:
         from_uint16 = rgb.dtype == np.uint16
         full_linear = apply_exif_orientation(np.ascontiguousarray(rgb) if from_uint16 else uint16_to_float32(rgb), orientation)
         ir_full = metadata.get("ir")
+        # Read before the file is, so a RAW that lands during the decode misses the cache next time.
+        ir_token = camera_ir_token(file_path)
         if ir_full is not None:
             ir_full = apply_exif_orientation(ir_full, orientation)
         elif load_ir:
@@ -820,6 +822,7 @@ class PreviewManager:
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
             )
+            ck = replace(ck, ir_token=ir_token)
             # The cache entry aliases the returned buffer, under the same read-only contract as
             # a cache hit, so there is no defensive copy. On HQ loads that copy was a large part
             # of steady RSS.
@@ -1079,7 +1082,8 @@ class PreviewManager:
         meta = dict(meta)
         meta["camera_wb"] = None
         # Aligned to the assembled frame, whose place is the green exposure's.
-        meta["ir_preview"] = load_camera_ir(red_path, out, meta.get("orientation", 1))
+        if meta.get("ir_preview") is None:
+            meta["ir_preview"] = load_camera_ir(red_path, out, meta.get("orientation", 1))
         if merged_key is not None:
             # A freshly assembled buffer: the cache and the caller alias it, read-only.
             self._cache.put(
