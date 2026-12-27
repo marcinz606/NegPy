@@ -4,12 +4,12 @@ from typing import Optional
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.kernel.system.i18n import tr
 from PyQt6.QtCore import QSignalBlocker
-from PyQt6.QtWidgets import QHBoxLayout
+from PyQt6.QtWidgets import QHBoxLayout, QLayout
 
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, hint_label, labeled_action, section_subheader, set_toggle_suggested
 from negpy.desktop.view.widgets.fold import rail_fold
-from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.features.process.fade import RATIO_BOUNDS, RED_SURVIVAL_BOUNDS, estimate_red
 from negpy.features.process.fade_estimate import GrayMemo, auto_red_changes, run_estimate
 from negpy.features.process.path import RenderPath, render_path
@@ -125,14 +125,13 @@ class FadeSidebar(BaseSidebar):
             self.fade_estimate_hint,
             self.fade_stain_hint,
             self.fade_red_hint,
-            self.fade_neutrals_mix_slider,
-            self.fade_crossover_slider,
+            slider_rows(self.fade_neutrals_mix_slider, self.fade_crossover_slider),
             self.fade_crossover_hint,
             self.fade_roll_header,
             self.fade_roll_row,
             self.fade_roll_result_hint,
         ):
-            if isinstance(item, QHBoxLayout):
+            if isinstance(item, QLayout):
                 self.layout.addLayout(item)
             else:
                 self.layout.addWidget(item)

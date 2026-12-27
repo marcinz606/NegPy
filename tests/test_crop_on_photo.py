@@ -210,8 +210,9 @@ def ctl(qapp):
             thread.wait()
 
 
-def _set(ctl, **geometry) -> None:
+def _set(ctl, **geometry) -> GeometryConfig:
     ctl.state.config = replace(ctl.state.config, geometry=replace(ctl.state.config.geometry, **geometry))
+    return ctl.state.config.geometry
 
 
 def _slider(ctl, angle, persist=True):
@@ -303,14 +304,17 @@ def _tilted(ctl):
     _set(ctl, converge_v=6.0)
 
 
-@pytest.mark.parametrize("between", [_undo, _esc, _other_photo, _turned_frame, _flipped, _tilted])
+_BETWEEN = [(b, found) for b in (_undo, _esc, _other_photo, _turned_frame, _flipped) for found in (False, True)]
+
+
+@pytest.mark.parametrize("between, found", [*_BETWEEN, (_tilted, False)])
 @pytest.mark.parametrize("live", [False, True], ids=["commit", "drag"])
-def test_the_crop_grows_back_after(ctl, between, live):
+def test_the_crop_grows_back_after(ctl, between, found, live):
     ctl.state.current_file_hash = "frame"
-    _set(ctl, crop_rect=(0.05, 0.02, 0.9, 0.95))
-    straight = ctl.state.config.geometry
+    straight = _find(ctl) if found else _set(ctl, crop_rect=(0.05, 0.02, 0.9, 0.95))
     _slider(ctl, 10.0)
     between(ctl)
+    assert not found or not _looks_again(ctl)
     if between is _turned_frame:
         straight = rotate_geometry_and_analysis(straight, None, 1)[0]
     if between is _flipped:
@@ -760,25 +764,6 @@ def test_square_first_squares_a_photo_that_is_turned_back(ctl):
     assert not _looks_again(ctl)
     _slider(ctl, 0.0)
     assert _looks_again(ctl)
-
-
-@pytest.mark.parametrize("between", [_undo, _esc, _other_photo, _turned_frame, _flipped])
-@pytest.mark.parametrize("live", [False, True], ids=["commit", "drag"])
-def test_a_found_crop_grows_back_after(ctl, between, live):
-    ctl.state.current_file_hash = "frame"
-    straight = _find(ctl)
-    _slider(ctl, 10.0)
-    between(ctl)
-    assert not _looks_again(ctl)
-    if between is _turned_frame:
-        straight = rotate_geometry_and_analysis(straight, None, 1)[0]
-    if between is _flipped:
-        straight = toggle_flip(straight, True)
-    if live:
-        ctl.move_rotation(0.0)
-        assert ctl.hand_geometry.crop_rect == pytest.approx(straight.crop_rect)
-    _slider(ctl, 0.0)
-    assert ctl.state.config.geometry.crop_rect == pytest.approx(straight.crop_rect)
 
 
 @pytest.mark.parametrize("turned", [0.0, 6.0])

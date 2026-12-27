@@ -16,8 +16,9 @@ import sys
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtWidgets import QApplication, QLabel, QWidget
+from PyQt6.QtCore import QEvent, QObject, QPoint, Qt, pyqtSignal
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from negpy.desktop.view.widgets.scan_preview_common import preview_positive
 from negpy.desktop.view.widgets.strip_preview_dialog import (
@@ -98,6 +99,19 @@ class _FakeController(QObject):
 
 def _rgb():
     return np.zeros((8, 8, 3), dtype=np.uint8)
+
+
+def _double_click(slider, x: int | None = None) -> None:
+    QTest.mouseDClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(slider.width() // 2 if x is None else x, slider.height() // 2))
+
+
+@pytest.fixture(autouse=True)
+def _destroy_dialogs():
+    """A dialog left to the garbage collector can be destroyed while another one paints, which crashes."""
+    yield
+    for window in QApplication.topLevelWidgets():
+        if isinstance(window, StripPreviewDialog):
+            _dispose(window)
 
 
 def test_builds_one_tile_per_frame() -> None:
@@ -210,13 +224,36 @@ def test_indicator_is_absolute_per_frame_not_relative_to_the_shown_preview() -> 
 def test_offset_and_drift_sliders_reset_to_zero_on_double_click() -> None:
     dialog = StripPreviewDialog(_FakeController(), _device(3), initial_offset=2.0, initial_offset_modifier=0.5)
 
-    dialog.offset_slider.mouseDoubleClickEvent(None)
-    dialog.drift_slider.mouseDoubleClickEvent(None)
+    _double_click(dialog.offset_slider)
+    _double_click(dialog.drift_slider)
 
     assert dialog.frame_offset() == 0.0
     assert dialog.frame_offset_modifier() == 0.0
     assert dialog.offset_label.text() == "0.0 mm"  # valueChanged fired → labels refreshed
     assert dialog.drift_label.text() == "+0.00 mm/frame"
+
+
+@pytest.mark.parametrize("modifier, moved", [(Qt.KeyboardModifier.NoModifier, 0.1), (Qt.KeyboardModifier.ShiftModifier, 1.0)])
+def test_the_ends_of_the_offset_slider_step_it(monkeypatch, modifier, moved) -> None:
+    dialog = StripPreviewDialog(_FakeController(), _device(3), initial_offset=2.0)
+    monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: modifier))
+    slider = dialog.offset_slider
+
+    slider.press_end(1)
+    slider.release_end()
+    assert dialog.frame_offset() == pytest.approx(2.0 + moved)
+    slider.press_end(-1)
+    slider.release_end()
+    assert dialog.frame_offset() == pytest.approx(2.0)
+
+
+def test_a_fast_second_click_on_an_end_steps_and_does_not_reset() -> None:
+    dialog = StripPreviewDialog(_FakeController(), _device(3), initial_offset=2.0)
+
+    _double_click(dialog.offset_slider, x=4)
+    dialog.offset_slider.release_end()
+
+    assert dialog.frame_offset() == pytest.approx(1.9)
 
 
 def test_the_offset_and_drift_sliders_share_the_width_the_row_has_left() -> None:
@@ -952,7 +989,7 @@ def test_a_saved_correction_comes_back_on_its_tile() -> None:
 def test_double_clicking_a_tile_slider_clears_its_correction() -> None:
     dialog = StripPreviewDialog(_FakeController(), _device(3), initial_frame_offsets={1: 1.2})
 
-    dialog._tiles[1].offset_slider.mouseDoubleClickEvent(None)
+    _double_click(dialog._tiles[1].offset_slider)
 
     assert dialog.frame_offsets() == {}
 
@@ -1149,7 +1186,7 @@ def test_resetting_a_tile_offset_clears_its_marks() -> None:
     dialog = StripPreviewDialog(_FakeController(), _device(4), initial_frame_offsets={3: 1.5})
     tile = dialog._tiles[3]
 
-    tile.offset_slider.mouseDoubleClickEvent(None)
+    _double_click(tile.offset_slider)
 
     assert not tile.offset_slider.is_moved()
     assert tile.offset_value.isHidden()
@@ -1226,6 +1263,8 @@ def _dispose(dialog) -> None:
     dialog.reject()
     dialog.deleteLater()
     QApplication.processEvents()
+    # Outside an event loop, processEvents() leaves a deleteLater() waiting.
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_a_moved_frame_offset_re_cuts_that_frame_alone() -> None:
@@ -1286,10 +1325,8 @@ def test_moving_an_offset_arms_the_re_cut() -> None:
     dialog = _measured(controller)
 
     dialog._tiles[1].offset_slider.setValue(4)
-    armed = dialog._recut.isActive()
-    _dispose(dialog)
-
-    assert armed
+    assert dialog._recut.isActive()
+    dialog.reject()
     assert not dialog._recut.isActive()  # closing takes the pending re-cut with it
 
 
@@ -1315,8 +1352,6 @@ def test_a_re_cut_does_not_report_the_strip_as_freshly_detected() -> None:
     dialog._recut_moved_tiles()
     assert dialog.status_strip.message().startswith("Re-cutting")
     controller.deliver_all((3,))
-    _dispose(dialog)
-
     assert dialog.status_strip.message() == ""
 
 
@@ -1368,33 +1403,25 @@ def test_offset_and_drift_off_zero_are_marked_like_a_tile_offset() -> None:
     assert dialog.offset_slider.is_moved() and not dialog.drift_slider.is_moved()
 
     dialog.drift_slider.setValue(-20)
-    dialog.offset_slider.mouseDoubleClickEvent(None)
+    _double_click(dialog.offset_slider)
 
     assert dialog.drift_slider.is_moved() and not dialog.offset_slider.is_moved()
 
 
-def test_offset_and_drift_off_zero_show_a_dot_beside_their_name() -> None:
+def test_offset_and_drift_off_zero_turn_their_names_white() -> None:
+    from negpy.desktop.view.styles.theme import THEME
+
     dialog = StripPreviewDialog(_FakeController(), _device(4), initial_offset=1.5)
 
-    assert not dialog._name_dots["Offset"].isHidden() and dialog._name_dots["Drift"].isHidden()
+    def white() -> list[str]:
+        return [name for name, label in dialog._names.items() if THEME.mark_edited in label.styleSheet()]
 
-    dialog.offset_slider.mouseDoubleClickEvent(None)
+    assert white() == ["Offset"]
+
+    _double_click(dialog.offset_slider)
     dialog.drift_slider.setValue(-20)
 
-    assert dialog._name_dots["Offset"].isHidden() and not dialog._name_dots["Drift"].isHidden()
-
-
-def test_a_name_dot_stays_beside_its_name() -> None:
-    dialog = StripPreviewDialog(_FakeController(), _device(4), initial_offset=1.5)
-    dialog.resize(1200, 700)
-    dialog.show()
-    QApplication.processEvents()
-
-    dot = dialog._name_dots["Offset"]
-    name = next(w for w in dialog.findChildren(QLabel) if w.text() == "Offset")
-
-    assert name.geometry().right() < dot.geometry().x() < dialog.width() // 2
-    dialog.close()
+    assert white() == ["Drift"]
 
 
 def test_the_readings_stay_gray_off_zero() -> None:

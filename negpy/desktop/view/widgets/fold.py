@@ -9,18 +9,18 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PyQt6.QtWidgets import QAbstractButton, QHBoxLayout, QLayout, QVBoxLayout, QWidget
 import qtawesome as qta
 
-from negpy.desktop.view.styles.templates import EditedDot, FieldLabel, wrap_tooltip
+from negpy.desktop.view.styles.templates import FieldLabel, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 
 _CHEVRON = 10
-_DOT = 6
 _SIGN = 10
 
 
 class FoldButton(QAbstractButton):
-    """A chevron, and with text a sub-header that folds the group under it. A dot marks an
-    edited control behind a closed fold, and a warning sign a warning its owner reports."""
+    """A chevron, and with text a sub-header that folds the group under it. It turns white while a
+    control behind it is edited, and a closed sub-header counts the edits. A warning sign on a
+    closed fold is a warning its owner reports."""
 
     GUTTER = THEME.space_xl
 
@@ -30,7 +30,7 @@ class FoldButton(QAbstractButton):
         self.setText(text.upper())
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self._marked = False
+        self._edits = 0
         self._warning = False
         self._font = QFont(self.font())
         self._font.setPixelSize(THEME.font_size_base)
@@ -38,21 +38,21 @@ class FoldButton(QAbstractButton):
         if not text:
             self.setFixedWidth(self.GUTTER)
 
-    def set_marked(self, marked: bool, warning: bool = False) -> None:
-        if (marked, warning) != (self._marked, self._warning):
-            self._marked = marked
+    def set_marks(self, edits: int, warning: bool) -> None:
+        if (edits, warning) != (self._edits, self._warning):
+            self._edits = edits
             self._warning = warning
             self.update()
 
-    def is_marked(self) -> bool:
-        return self._marked
+    def edits(self) -> int:
+        return self._edits
 
     def is_warning(self) -> bool:
-        return self._marked and self._warning
+        return self._warning and not self._edits and not self.isChecked()
 
     def sizeHint(self) -> QSize:  # noqa: N802
         # A sub-header's mark follows its name.
-        text = QFontMetrics(self._font).horizontalAdvance(self.text()) + THEME.space_md + _SIGN if self.text() else 0
+        text = QFontMetrics(self._font).horizontalAdvance(f"{self.text()} · 99") if self.text() else 0
         return QSize(self.GUTTER + text, max(QFontMetrics(self._font).height(), _CHEVRON + 2 * THEME.space_xs))
 
     def enterEvent(self, event) -> None:
@@ -66,27 +66,24 @@ class FoldButton(QAbstractButton):
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = THEME.text_primary if self.underMouse() else THEME.text_secondary if self.text() else THEME.text_hint
+        rest = THEME.text_primary if self.underMouse() else THEME.text_secondary if self.text() else THEME.text_hint
+        color = THEME.mark_edited if self._edits else rest
+        text = f"{self.text()} · {self._edits}" if self._edits and not self.isChecked() else self.text()
         icon = qta.icon("fa5s.chevron-down" if self.isChecked() else "fa5s.chevron-right", color=color)
         top = (self.height() - _CHEVRON) // 2
         p.drawPixmap(0, top, icon.pixmap(_CHEVRON, _CHEVRON))
         if self.text():
             p.setFont(self._font)
             p.setPen(QColor(color))
-            p.drawText(QRectF(self.GUTTER, 0, self.width() - self.GUTTER, self.height()), Qt.AlignmentFlag.AlignVCenter, self.text())
-        if self._marked:
+            p.drawText(QRectF(self.GUTTER, 0, self.width() - self.GUTTER, self.height()), Qt.AlignmentFlag.AlignVCenter, text)
+        if self.is_warning():
             if self.text():
                 center = QPointF(self.GUTTER + QFontMetrics(self._font).horizontalAdvance(self.text()) + THEME.space_md, self.height() / 2)
-                center += QPointF((_SIGN if self._warning else _DOT) / 2, 0)
+                center += QPointF(_SIGN / 2, 0)
             else:
                 center = QPointF(_CHEVRON, top)
-            if self._warning:
-                sign = qta.icon("mdi6.alert", color=THEME.warn_amber).pixmap(_SIGN, _SIGN)
-                p.drawPixmap(int(center.x() - _SIGN / 2), int(center.y() - _SIGN / 2), sign)
-            else:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(THEME.mark_edited))
-                p.drawEllipse(center, _DOT / 2, _DOT / 2)
+            sign = qta.icon("mdi6.alert", color=THEME.warn_amber).pixmap(_SIGN, _SIGN)
+            p.drawPixmap(int(center.x() - _SIGN / 2), int(center.y() - _SIGN / 2), sign)
 
 
 def _names(content: QWidget) -> str:
@@ -113,11 +110,13 @@ class Fold(QWidget):
         layout.setSpacing(0)
         layout.addWidget(content)
         content.installEventFilter(self)
-        for mark in self._marks():
-            mark.installEventFilter(self)
+        self._controls = [*content.findChildren(CompactSlider), *content.findChildren(QAbstractButton)]
+        for control in self._controls:
+            control.installEventFilter(self)
         self.setVisible(False)
         self._add(button)
         self.set_open(default_open)
+        self._sync_mark()
 
     def _add(self, button: FoldButton) -> None:
         self.buttons.append(button)
@@ -162,19 +161,17 @@ class Fold(QWidget):
         self._warning = warning
         self._sync_mark()
 
-    def _marks(self) -> list[QWidget]:
-        """What marks the closed fold as edited: an edited dot, or a clearable tool's × (clearable_tool_toggle)."""
-        clears = [b.clear_btn for b in self.content.findChildren(QAbstractButton) if getattr(b, "clear_btn", None) is not None]
-        return [*self.content.findChildren(EditedDot), *clears]
-
     def _sync_mark(self) -> None:
-        edited = not self._open and any(not mark.isHidden() for mark in self._marks())
-        warning = not self._open and self._warning and not edited
+        """A control is an edit while its "edited" property is set, a clearable_tool_toggle while its × shows."""
+        edits = sum(
+            not c.isHidden() and bool(c.property("edited") or ((clear := getattr(c, "clear_btn", None)) and not clear.isHidden()))
+            for c in self._controls
+        )
         for button in self.buttons:
-            button.set_marked(edited or warning, warning)
+            button.set_marks(edits, self._warning)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if event.type() in (QEvent.Type.ShowToParent, QEvent.Type.HideToParent):
+        if event.type() in (QEvent.Type.ShowToParent, QEvent.Type.HideToParent, QEvent.Type.DynamicPropertyChange):
             if obj is self.content:
                 for button in self.buttons:
                     button.setVisible(not self.content.isHidden())
@@ -213,17 +210,7 @@ def group_fold(
     row.addWidget(button, 1)
     for btn in buttons:
         row.addWidget(btn)
-    body = QWidget()
-    body.setObjectName("collapsible_content_body")
-    layout = QVBoxLayout(body)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(THEME.space_xs)
-    for item in items:
-        if isinstance(item, QLayout):
-            layout.addLayout(item)
-        else:
-            layout.addWidget(item)
-    return row, Fold(key, body, button, default_open=default_open)
+    return row, Fold(key, SliderGroup(*items), button, default_open=default_open)
 
 
 def show_while(parent: CompactSlider, rail: QWidget, active: Callable[[float], bool] = lambda v: v != 0.0) -> Callable[[], None]:

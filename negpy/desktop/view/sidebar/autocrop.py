@@ -180,9 +180,8 @@ class AutocropSidebar(BaseSidebar):
             self.rebate_trim_slider.setValue(conf.autocrop_rebate_trim * 100.0)
             self._sync_mode_enabled(conf.autocrop_mode)
             self.auto_frame_btn.setChecked(conf.crop_from_auto)
-            self.auto_frame_btn.edited_dot.set_active(conf.crop_from_auto)
             self.square_btn.setChecked(conf.autocrop_square)
-            self.square_btn.edited_dot.set_active(conf.autocrop_square)
+            self.square_btn.setProperty("edited", conf.autocrop_square)
         finally:
             self.block_signals(False)
 

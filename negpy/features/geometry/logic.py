@@ -1041,16 +1041,7 @@ def carry_rect(
 
     def moved(nx: float, ny: float) -> np.ndarray:
         x, y = _unwarp_point(nx * w, ny * h, before, w, h)
-        nx, ny = map_coords_to_geometry(
-            x / w,
-            y / h,
-            (h, w),
-            fine_rotation=after.fine_rotation,
-            distortion_k1=after.distortion_k1,
-            converge_v=after.converge_v,
-            converge_h=after.converge_h,
-        )
-        return np.array([nx * w, ny * h])
+        return np.array(map_coords_to_geometry(x / w, y / h, (h, w), **_warps(after))) * (w, h)
 
     x1, y1, x2, y2 = rect
     xs, ys = (x1, (x1 + x2) / 2.0, x2), (y1, (y1 + y2) / 2.0, y2)
@@ -1080,29 +1071,14 @@ _SLIDES = ((1.0, 0.0, 1.0, 0.0), (0.0, 1.0, 0.0, 1.0))  # the ways a box moves a
 
 
 @lru_cache(maxsize=64)
-def _photo_edges(
-    fine_rotation: float, converge_v: float, converge_h: float, distortion_k1: float, w: int, h: int, inset: float
-) -> np.ndarray:
+def _photo_edges(w: int, h: int, inset: float, **warps: float) -> np.ndarray:
     """The part of a w x h canvas that a turned photo covers, as rows (nx, ny, d): a point is on the photo where
     nx*x + ny*y <= d for each row. A side that the lens correction bends is taken at its innermost point."""
     rows = [(-1.0, 0.0, 0.0), (1.0, 0.0, float(w)), (0.0, -1.0, 0.0), (0.0, 1.0, float(h))]
-    steps = np.linspace(0.0, 1.0, 2 if abs(distortion_k1) < _DISTORT_EPS else 17)
+    steps = np.linspace(0.0, 1.0, 2 if abs(warps["distortion_k1"]) < _DISTORT_EPS else 17)
     corners = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
     for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1]):
-        side = np.array(
-            [
-                map_coords_to_geometry(
-                    ax + t * (bx - ax),
-                    ay + t * (by - ay),
-                    (h, w),
-                    fine_rotation=fine_rotation,
-                    distortion_k1=distortion_k1,
-                    converge_v=converge_v,
-                    converge_h=converge_h,
-                )
-                for t in steps
-            ]
-        ) * (w, h)
+        side = np.array([map_coords_to_geometry(ax + t * (bx - ax), ay + t * (by - ay), (h, w), **warps) for t in steps]) * (w, h)
         ex, ey = side[-1] - side[0]
         out = np.array([ey, -ex]) / math.hypot(ex, ey)
         rows.append((out[0], out[1], float((side @ out).min()) - inset * float(np.abs(out).sum())))
@@ -1114,8 +1090,7 @@ def _turned_photo(shape: Tuple[int, ...], geometry: GeometryConfig) -> Tuple[np.
     each render adds it to the crop."""
     h, w = shape[:2] if geometry.rotation % 2 == 0 else (shape[1], shape[0])
     inset = _PHOTO_EDGE_INSET_PX + max(0.0, -geometry.autocrop_offset * render_scale_factor((h, w)))
-    edges = _photo_edges(geometry.fine_rotation, geometry.converge_v, geometry.converge_h, geometry.distortion_k1, w, h, inset)
-    return edges, np.array([w, h], dtype=float)
+    return _photo_edges(w, h, inset, **_warps(geometry)), np.array([w, h], dtype=float)
 
 
 def _nearest_box(

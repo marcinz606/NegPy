@@ -33,7 +33,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from negpy.desktop.auto_sliders import shown_values
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.session import RETOUCH_TOOLS, UNCROPPED_PREVIEW_TOOLS, AppState, ToolMode
-from negpy.desktop.view.canvas.film_view import FilmView
+from negpy.desktop.view.canvas.film_view import FilmView, NormRect
 from negpy.desktop.view.canvas.crop_guides import CropGuide, guide_shapes
 from negpy.desktop.view.canvas.printing_notes import notes_outline, notes_sheet, paint_card, paint_map
 from negpy.desktop.view.styles.color_vision import palette_for
@@ -103,7 +103,6 @@ _AUTO_PAN_MAX_SPEED_PX_S = 1200.0
 _AUTO_PAN_SPEED_MULTIPLIER = 4.0
 _AUTO_PAN_MAX_TICK_S = 0.05
 _CROP_MIN_SCREEN_PX = 24.0
-_NormRect = Tuple[float, float, float, float]
 # Drag distance required before an outside-the-rect press starts redrawing an
 # existing crop (stray-click guard).
 _CROP_REDRAW_SLOP_PX = 16.0
@@ -3536,7 +3535,7 @@ class CanvasOverlay(QWidget):
         y1, y2 = sorted((c1[1], c2[1]))
         return (x1, y1, x2, y2)
 
-    def _resized_on_photo(self, rect: _NormRect, sides: Tuple[int, ...]) -> _NormRect:
+    def _resized_on_photo(self, rect: NormRect, sides: Tuple[int, ...]) -> NormRect:
         """`rect` stopped at the photo's edge, after a drag that moves its `sides` (0 to 3, as in `rect`)."""
         raw, x1, y1, x2, y2 = self.state.preview_raw, *rect
         if raw is None:

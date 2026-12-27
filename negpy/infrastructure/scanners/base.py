@@ -79,14 +79,19 @@ class ScannerCapabilities:
     roll_discovery: bool = False
     #: Previews are cut from one pass over the whole strip; previewing one frame again shows the same pixels.
     strip_pass: bool = False
+    #: One frame at a time in a gate that does not move, so there is nothing to frame. With
+    #: `can_eject` it is a slide feeder: an eject lets the next scan take in the next slide.
+    fixed_gate: bool = False
     #: Film formats the transport must be told, because it cannot measure the frame length
     #: itself. Empty when the holder fixes it.
-    film_formats: tuple[str, ...] = ()
+    film_formats: tuple[str, ...] = ()  # not empty = a scan needs one of these
     #: Film types the transport takes, as `params.FILM_TYPES` keys. Empty when it is told
     #: nothing about the film and reads whatever is loaded.
     film_types: tuple[str, ...] = ()
     max_samples: int = 1  # per-line multi-sample bound; 1 = single read
     superfine: bool = False  # one line per pass, slower, owes the host no registration
+    #: The bands that the CCD rows leave in a fast pass can be removed (`ScanParams.deband`).
+    deband: bool = False
     #: A diffuser the transport can move into the light path (Minolta's Grain Dissolver).
     grain_dissolver: bool = False
     button_scan: bool = False  # front-panel buttons the backend can poll (`poll_button`)

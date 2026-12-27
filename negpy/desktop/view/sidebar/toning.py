@@ -3,7 +3,7 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import hint_label, section_subheader
 from negpy.desktop.view.widgets.fold import show_while
-from negpy.desktop.view.widgets.sliders import CompactSlider, HueSlider, SliderGroup
+from negpy.desktop.view.widgets.sliders import CompactSlider, HueSlider, SliderGroup, slider_rows
 from negpy.features.altprocess.models import AltProcess
 from negpy.features.process.path import is_mono
 
@@ -35,15 +35,16 @@ class ToningSidebar(BaseSidebar):
         self.copper_slider.setToolTip(tr("Copper toner, B&W negatives only: pink to brick-red tones, with weaker blacks."))
         self.vanadium_slider = CompactSlider(tr("Vanadium"), 0.0, 2.0, default.vanadium_strength, value=conf.vanadium_strength)
         self.vanadium_slider.setToolTip(tr("Vanadium toner, B&W negatives only: green midtones and highlights while blacks stay black."))
-        for slider in (
-            self.selenium_slider,
-            self.sepia_slider,
-            self.gold_slider,
-            self.blue_slider,
-            self.copper_slider,
-            self.vanadium_slider,
-        ):
-            self.layout.addWidget(slider)
+        self.layout.addLayout(
+            slider_rows(
+                self.selenium_slider,
+                self.sepia_slider,
+                self.gold_slider,
+                self.blue_slider,
+                self.copper_slider,
+                self.vanadium_slider,
+            )
+        )
 
         self.layout.addWidget(section_subheader(tr("SPLIT TONING")))
 
@@ -51,17 +52,14 @@ class ToningSidebar(BaseSidebar):
         self.shadow_str_slider = CompactSlider(
             tr("Shadow Strength"), 0.0, 1.0, default.shadow_tint_strength, value=conf.shadow_tint_strength
         )
-        self.layout.addWidget(self.shadow_str_slider)
         shadow_hue_rail = SliderGroup(self.shadow_hue_slider)
-        self.layout.addWidget(shadow_hue_rail)
 
         self.highlight_hue_slider = HueSlider("Highlight Hue", default.highlight_tint_hue, value=conf.highlight_tint_hue)
         self.highlight_str_slider = CompactSlider(
             tr("Highlight Strength"), 0.0, 1.0, default.highlight_tint_strength, value=conf.highlight_tint_strength
         )
-        self.layout.addWidget(self.highlight_str_slider)
         highlight_hue_rail = SliderGroup(self.highlight_hue_slider)
-        self.layout.addWidget(highlight_hue_rail)
+        self.layout.addLayout(slider_rows(self.shadow_str_slider, shadow_hue_rail, self.highlight_str_slider, highlight_hue_rail))
         # A hue tints nothing at strength 0.
         self._sync_hue_rails = (
             show_while(self.shadow_str_slider, shadow_hue_rail),

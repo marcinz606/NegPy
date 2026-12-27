@@ -198,7 +198,7 @@ def test_clone_sliders_follow_a_drag(qapp):
     for slider in (sb.clone_strength_slider, sb.clone_feather_slider):
         track = slider.slider
         y = track.height() // 2
-        QTest.mousePress(track, Qt.MouseButton.LeftButton, pos=QPoint(2, y))
+        QTest.mousePress(track, Qt.MouseButton.LeftButton, pos=QPoint(track.END_WIDTH + 2, y))
         QTest.mouseMove(track, QPoint(track.width() - 2, y))
         QTest.mouseRelease(track, Qt.MouseButton.LeftButton, pos=QPoint(track.width() - 2, y))
         assert slider.value() == 100.0, slider.label.text()

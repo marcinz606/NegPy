@@ -848,7 +848,7 @@ class ExportSidebar(BaseSidebar):
         )
         self.proof_save_btn = icon_button("fa5s.save", tr("Save the current proof set-up as a named preset"))
         self.proof_delete_btn = icon_button("fa5s.trash", tr("Delete the selected preset"))
-        cond_row = self._proof_row(tr("Preset"), self.proof_condition_combo, railed=True)
+        cond_row = self._proof_row(tr("Preset"), self.proof_condition_combo)
         cond_row.addWidget(self.proof_save_btn)
         cond_row.addWidget(self.proof_delete_btn)
 
@@ -903,8 +903,8 @@ class ExportSidebar(BaseSidebar):
         col.addWidget(
             SliderGroup(
                 cond_row,
-                self._proof_row(tr("Profile"), self.proof_profile_combo, railed=True),
-                self._proof_row(tr("Intent"), self.proof_intent_combo, railed=True),
+                self._proof_row(tr("Profile"), self.proof_profile_combo),
+                self._proof_row(tr("Intent"), self.proof_intent_combo),
                 self.proof_bpc_btn,
                 self.proof_paper_white_btn,
                 self.proof_ink_black_btn,
@@ -944,9 +944,9 @@ class ExportSidebar(BaseSidebar):
         self._sync_proof_controls()
 
     @staticmethod
-    def _proof_row(label: str, widget: QWidget, railed: bool = False) -> QHBoxLayout:
+    def _proof_row(label: str, widget: QWidget) -> QHBoxLayout:
         row = QHBoxLayout()
-        name = field_label(label, FIELD_LABEL_WIDTH - (SliderGroup.INDENT if railed else 0))
+        name = field_label(label, FIELD_LABEL_WIDTH)
         row.addWidget(name)
         row.addWidget(widget, 1)
         return row

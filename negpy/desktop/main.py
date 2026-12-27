@@ -5,7 +5,7 @@ import re
 import sys
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, Qt, qInstallMessageHandler
+from PyQt6.QtCore import QEvent, QObject, Qt, QThreadPool, qInstallMessageHandler
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QProxyStyle, QStyle, QWidget
 
@@ -266,8 +266,15 @@ def main() -> None:
         sys.exit(_run_headless_render(launch, override_cfg))
     handoff_name = server_name(BASE_USER_DIR)
     if hand_off(handoff_name, launch):
-        logger.info("Handed the launch paths to the running NegPy: %d", len(launch.paths))
-        sys.exit(0)
+        if launch.paths:
+            logger.info("Handed the launch paths to the running NegPy: %d", len(launch.paths))
+            sys.exit(0)
+        logger.error(
+            tr(
+                "NegPy is already open. Use the open window, or set NEGPY_USER_DIR to another folder to run a second copy with its own library."
+            )
+        )
+        sys.exit(1)
 
     try:
         apply_override(override_cfg, APP_CONFIG)
@@ -352,10 +359,9 @@ def main() -> None:
             app.setWindowIcon(QIcon(icon_path))
 
         if os.path.exists(get_resource_path("negpy/desktop/view/styles/modern_dark.qss")):
-            from negpy.desktop.view.styles.templates import load_stylesheet, themed_palette
+            from negpy.desktop.view.styles.templates import apply_theme
 
-            app.setStyleSheet(load_stylesheet())
-            app.setPalette(themed_palette(app.palette()))
+            apply_theme(app)
 
         session_manager = DesktopSessionManager(repo)
         controller = AppController(session_manager)
@@ -369,6 +375,8 @@ def main() -> None:
 
         exit_code = app.exec()
         controller.cleanup()
+        # PyQt's at-exit cleanup deletes the signals of a job that still runs in the pool.
+        QThreadPool.globalInstance().waitForDone()
         # PyQt's at-exit cleanup walks sip's wrapper map while it deletes these, and the Python
         # code their destructors run (event filters, the proxy style) can reallocate the map.
         for widget in [w for w in app.topLevelWidgets() if w.parent() is None and sip.ispyowned(w)]:

@@ -479,7 +479,7 @@ class MetadataSidebar(BaseSidebar):
         for header in self.tab_headers.values():
             header.refresh()
         for btn, key in zip(self.tabs.buttons, self.tabs.keys):
-            btn.set_marked(any(section.modified_count for section in self._tab_sections.get(key, ())))
+            btn.set_edits(sum(section.modified_count for section in self._tab_sections.get(key, ())))
         if overridden:
             set_hint_kind(self.metadata_scope_hint, "muted")
             self.metadata_scope_hint.setText(tr("Keeps its own value on: {value}", value=", ".join(overridden)))

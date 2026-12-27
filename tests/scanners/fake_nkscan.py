@@ -274,6 +274,7 @@ class FakeSession:
         lock_white_balance: bool | None = None,
         exposures: dict[str, int] | None = None,
         progress: Callable[..., Any] | None = None,
+        deband: bool = True,
     ) -> FakeScanResult:
         module = self._module
         # A unit whose CCD reads one line at a time refuses the fast ordering, in the recipe
@@ -297,6 +298,7 @@ class FakeSession:
                 "base_density": base_density,
                 "lock_white_balance": lock_white_balance,
                 "exposures": exposures,
+                "deband": deband,
             }
         )
         for step in range(1, module.progress_steps + 1):

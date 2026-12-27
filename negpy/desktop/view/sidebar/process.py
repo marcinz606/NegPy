@@ -604,7 +604,7 @@ class ProcessSidebar(BaseSidebar):
                 self.white_point_slider.setValue(getattr(conf, f"white_point_trim_{ch}"))
                 self.black_point_slider.setValue(getattr(conf, f"black_point_trim_{ch}"))
             for i, ch in enumerate(_CH_SUFFIX, start=1):
-                self.ch_btn.set_edited(i, getattr(conf, f"white_point_trim_{ch}") != 0.0 or getattr(conf, f"black_point_trim_{ch}") != 0.0)
+                self.ch_btn.set_edited(i, sum(getattr(conf, f"{point}_point_trim_{ch}") != 0.0 for point in ("white", "black")))
 
             # Locked bounds are frozen, so there is nothing left to nudge. The transfer path's
             # window is never measured, so Lock Bounds does not reach it.

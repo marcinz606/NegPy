@@ -9,7 +9,7 @@ from negpy.desktop.view.sidebar.favourites import mirror_slider, sync_mirror
 from negpy.desktop.view.styles.templates import TEST_STRIP_SWEEP, field_row, gradient_icon, hint_label, labeled_toggle
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import FLAT_SCAN_HINT, hidden_by_gating
-from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.kernel.system.i18n import tr
 
@@ -45,8 +45,7 @@ class BasicSidebar(BaseSidebar):
         separation = cp.paper_sidebar.dye_separation_slider
         sources = (tone.density_slider, tone.grade_slider, color.temp_slider, separation, lab.sharpen_slider)
         self._mirrors: list[tuple[CompactSlider, CompactSlider]] = [(mirror_slider(src), src) for src in sources]
-        for clone, _src in self._mirrors:
-            self.layout.addWidget(clone)
+        self.layout.addLayout(slider_rows(*(clone for clone, _src in self._mirrors)))
 
         self.paper_combo = StepCombo()
         self.paper_combo.setModel(cp.paper_sidebar.paper_combo.model())

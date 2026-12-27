@@ -223,3 +223,8 @@ def test_a_blob_saved_before_the_lock_loads_unlocked():
     for key in ("exposure_lock", "exposure_lock_device", "exposure_lock_frame", "exposure_lock_at"):
         saved.pop(key)
     assert ScannerSettings.from_dict(saved).exposure_lock is None
+
+
+def test_a_single_frame_device_ignores_a_selection_saved_for_a_strip() -> None:
+    settings = ScannerSettings(selected_frames=(2, 3), frame_windows={2: (0.0, 0.0, 0.5, 0.5)}, scan_window=(0.1, 0.1, 0.9, 0.9))
+    assert resolve_batch_selection(settings) == ((), {}, (0.1, 0.1, 0.9, 0.9))
