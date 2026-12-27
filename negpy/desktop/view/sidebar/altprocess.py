@@ -65,6 +65,7 @@ class AltProcessSidebar(BaseSidebar):
     def _build_lith(self, conf) -> QWidget:
         default = DEFAULT_WORKSPACE_CONFIG.altproc
         block = QWidget()
+        block.setObjectName("collapsible_content_body")
         col = QVBoxLayout(block)
         col.setContentsMargins(0, 0, 0, 0)
 
@@ -87,6 +88,7 @@ class AltProcessSidebar(BaseSidebar):
     def _build_cyanotype(self, conf) -> QWidget:
         default = DEFAULT_WORKSPACE_CONFIG.altproc
         block = QWidget()
+        block.setObjectName("collapsible_content_body")
         col = QVBoxLayout(block)
         col.setContentsMargins(0, 0, 0, 0)
 
@@ -125,6 +127,7 @@ class AltProcessSidebar(BaseSidebar):
     def _build_sabattier(self, conf) -> QWidget:
         default = DEFAULT_WORKSPACE_CONFIG.altproc
         block = QWidget()
+        block.setObjectName("collapsible_content_body")
         col = QVBoxLayout(block)
         col.setContentsMargins(0, 0, 0, 0)
 

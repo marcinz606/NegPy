@@ -268,9 +268,9 @@ def test_kelvin_slider_handle_tracks_temperature(qapp):
 
     s = KelvinSlider("Temperature")
     s.setValue(3000)
-    warm_qss = s.slider.styleSheet()
+    assert s.slider.handle_color == warm.name()
     s.setValue(12000)
-    assert s.slider.styleSheet() != warm_qss
+    assert s.slider.handle_color == cool.name()
     s.timer.stop()
 
 
@@ -292,16 +292,16 @@ def test_compact_slider_edited_dot_and_locked_style(qapp):
     assert not slider._edited_dot.isVisibleTo(slider)
 
 
-def test_kelvin_slider_locked_handle_is_muted(qapp):
+def test_a_locked_slider_drops_its_handle_color(qapp):
     s = KelvinSlider("Temperature")
-    live_qss = s.slider.styleSheet()
+    s.resize(360, 21)
+    s.show()
+    x, y = round(s.slider._handle_x()), s.slider.height() // 2
+    live = s.slider.grab().toImage().pixelColor(x, y).name()
+    assert live == s.slider.handle_color
 
     s.setEnabled(False)
-    assert THEME.text_muted in s.slider.styleSheet()
-    assert s.slider.styleSheet() != live_qss
-
-    s.setEnabled(True)
-    assert s.slider.styleSheet() == live_qss
+    assert s.slider.grab().toImage().pixelColor(x, y).name() == THEME.border_color
     s.timer.stop()
 
 
@@ -358,6 +358,34 @@ def test_align_slider_columns_starts_grouped_tracks_at_same_x(qapp):
     qapp.processEvents()
 
     assert alone.slider.mapTo(root, alone.slider.rect().topLeft()).x() == grouped.slider.mapTo(root, grouped.slider.rect().topLeft()).x()
+    assert alone.slider.width() == grouped.slider.width()
+
+
+def test_a_slider_group_paints_a_tray_and_none_while_its_members_are_hidden(qapp):
+    from PyQt6.QtWidgets import QVBoxLayout, QWidget
+
+    from negpy.desktop.view.widgets.sliders import SliderGroup
+
+    root = QWidget()
+    layout = QVBoxLayout(root)
+    slider = CompactSlider("Size", 0.0, 1.0, 0.5)
+    group = SliderGroup(slider)
+    layout.addWidget(group)
+    layout.addStretch()
+    root.resize(400, 200)
+    root.show()
+    qapp.processEvents()
+    image, y = root.grab().toImage(), group.geometry().center().y()
+    assert image.pixelColor(group.x() + 3, y).lightness() > image.pixelColor(group.x() - 3, y).lightness()
+    shown = group.height()
+
+    slider.hide()
+    qapp.processEvents()
+    assert group.height() == 0
+
+    slider.show()
+    qapp.processEvents()
+    assert group.height() == shown
 
 
 def test_label_text_sits_against_the_track(qapp):

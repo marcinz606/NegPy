@@ -151,17 +151,6 @@ QSlider::groove:horizontal {
     border-radius: 2px;
 }
 
-QSlider#neutral_slider::groove:horizontal,
-QSlider#cyan_slider::groove:horizontal,
-QSlider#magenta_slider::groove:horizontal,
-QSlider#yellow_slider::groove:horizontal {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @border_primary, stop:0.49 @border_primary, stop:0.5 @slider_disabled, stop:0.51 @border_primary, stop:1 @border_primary);
-}
-
-QSlider#cyan_slider::handle:horizontal { background: @filter_cyan; }
-QSlider#magenta_slider::handle:horizontal { background: @filter_magenta; }
-QSlider#yellow_slider::handle:horizontal { background: @filter_yellow; }
-
 QSlider::handle:horizontal {
     background: @text_secondary;
     border: none;
@@ -184,10 +173,6 @@ QSlider::sub-page:horizontal {
    widget.setEnabled(False); no per-callsite changes needed. */
 QSlider::handle:horizontal:disabled { background: @slider_disabled; }
 QSlider::groove:horizontal:disabled { background: @border_input; }
-
-QSlider#cyan_slider::handle:horizontal:disabled,
-QSlider#magenta_slider::handle:horizontal:disabled,
-QSlider#yellow_slider::handle:horizontal:disabled { background: @slider_disabled; }
 
 QListView {
     background-color: @bg_dark;
@@ -422,6 +407,11 @@ QPushButton#collapsible_header[scope="roll"] {
    otherwise pick up the global `QWidget` @bg_dark fill and read darker than
    sections whose content is a custom subclass. */
 QWidget#collapsible_content_body {
+    background: transparent;
+}
+
+/* A plain container in a slider tray lets the tray show through. */
+SliderGroup .QWidget {
     background: transparent;
 }
 

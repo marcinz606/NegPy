@@ -1,4 +1,4 @@
-"""Fine-tune controls folded behind a chevron: a rail under its parent control, or a group under its sub-header."""
+"""Fine-tune controls folded behind a chevron: a rail (a SliderGroup tray) under its parent control, or a group under its sub-header."""
 
 from negpy.kernel.system.i18n import tr
 
