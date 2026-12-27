@@ -574,7 +574,9 @@ class ScanlightSidebar(QWidget):
         self.inter_exposure_delay_slider = CompactSlider(tr("Channel Delay"), 0, 5000, 0, step=100, precision=1, unit=" ms")
         self.inter_exposure_delay_slider.setValue(self._settings.inter_exposure_delay_ms)
         self.inter_exposure_delay_slider.setToolTip(
-            tr("Wait this long between the exposures of one scan, infrared included, so the camera can finish the previous shot.")
+            tr(
+                "Wait this long between the exposures of a scan or a calibration, infrared included, so the camera can finish the previous shot."
+            )
         )
         rgb.addWidget(self.inter_exposure_delay_slider)
         layout.addWidget(self.light_body)
@@ -1262,6 +1264,7 @@ class ScanlightSidebar(QWidget):
                 output_folder=self.output.folder(),
                 port=s.port,
                 settle_s=_LED_SETTLE_S,
+                inter_exposure_delay_s=s.inter_exposure_delay_ms / 1000.0,
                 shutter_candidates=candidates,
                 start_levels=start_levels,
                 start_shutter=start_shutter,

@@ -8,6 +8,7 @@ fails unless the event queue was drained.
 import json
 import logging
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -467,6 +468,38 @@ def test_capture_rejects_a_shutter_that_never_settles(cam, fake, tmp_path, monke
         cam.capture(str(tmp_path / "f.ARW"), shutter="1/10")
 
     assert fake.captures == 0
+
+
+def _drop_writes(fake, count):
+    """The body takes the next `count` writes and ignores them, as a Sony does right after a shot."""
+    settle, left = fake.settle, [count]
+
+    def drop(name, value):
+        left[0] -= 1
+        if left[0] < 0:
+            settle(name, value)
+
+    fake.settle = drop
+
+
+def test_a_shutter_write_dropped_right_after_a_shot_is_sent_again(cam, fake, tmp_path, monkeypatch):
+    monkeypatch.setattr("negpy.infrastructure.capture.gphoto._WRITE_SETTLE_S", 0.05)
+    monkeypatch.setattr(cam._set_verified.__func__, "__defaults__", (0.05, None))
+    cam.capture(str(tmp_path / "a.ARW"))
+    _drop_writes(fake, 1)
+    cam.capture(str(tmp_path / "b.ARW"), shutter="1/10")
+
+    assert fake.writes.count(("shutterspeed", "1/10")) == 2 and fake.captures == 2
+
+
+@pytest.mark.parametrize("shot_age", [None, 60.0])
+def test_a_write_away_from_a_shot_is_sent_once(cam, fake, shot_age):
+    if shot_age is not None:
+        cam._shot_at = time.monotonic() - shot_age
+    _drop_writes(fake, 9)
+
+    assert cam._set_verified("iso", "200", settle_s=0.05) is False
+    assert fake.writes.count(("iso", "200")) == 1
 
 
 def test_capture_writes_the_shutter_even_when_the_body_reports_it(cam, fake, tmp_path):

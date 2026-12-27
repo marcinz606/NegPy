@@ -138,6 +138,7 @@ class CalibrationRequest:
     start_levels: tuple[int, int, int] = REFERENCE_LEVELS
     start_shutter: str = REFERENCE_SHUTTER
     single_capture: bool = False  # solve for R, G and B lit together in one exposure
+    inter_exposure_delay_s: float = 0.0  # the rig's Channel Delay, between two calibration shots
     measure_sensor: bool = False  # a triplet run also measures a sensor unmix, for a Blend preset
 
 
@@ -152,6 +153,7 @@ class SensorResponseRequest:
 
     port: str = ""
     settle_s: float = 0.4
+    inter_exposure_delay_s: float = 0.0  # the rig's Channel Delay, between two shots
     cancel: threading.Event = field(default_factory=threading.Event)
 
 
@@ -411,7 +413,8 @@ class CaptureWorker(QObject):
                 so a frame shot at the body's shutter never inherits the infrared one."""
                 shutter = req.shutter_ir.strip() or None
                 readable = shutter is not None and hasattr(camera, "read_settings") and hasattr(camera, "set_shutter")
-                before = camera.read_settings().get("shutter", {}).get("cur", -1) if readable else -1
+                info = camera.read_settings().get("shutter", {}) if readable else {}
+                before = -1 if _setting_label(info) == shutter else info.get("cur", -1)
                 try:
                     return service.capture_channel(
                         roll_name=req.roll_name,
@@ -428,6 +431,8 @@ class CaptureWorker(QObject):
                     )
                 finally:
                     if isinstance(before, int) and before >= 0:
+                        if req.inter_exposure_delay_s > 0:
+                            self._cancel.wait(req.inter_exposure_delay_s)  # Stop ends the wait, never the restore
                         camera.set_shutter(before)
 
             def _with_ir(paths: list) -> list:
@@ -1024,7 +1029,14 @@ class CaptureWorker(QObject):
             # Half-res decode: calibration only meters a uniform base patch, so it is much
             # faster. The raw-Bayer clip check stays full-res, and the scans still decode
             # full-res.
-            service = CalibrationService(light, camera, lambda p: linear_demosaic(p, half_size=True), settle_s=req.settle_s)
+            service = CalibrationService(
+                light,
+                camera,
+                lambda p: linear_demosaic(p, half_size=True),
+                sleep=self._wait_between_exposures,  # Stop ends a wait before the next shot
+                settle_s=req.settle_s,
+                shot_delay_s=req.inter_exposure_delay_s,
+            )
             # Calibration fires several throwaway RAWs. Keep them outside the user's roll: the
             # camera replaces `.raw` with its own suffix, so deleting one guessed filename left
             # files behind and could overwrite a user file of that name. A directory boundary
@@ -1129,7 +1141,19 @@ class CaptureWorker(QObject):
                 _setting_label(aperture) if aperture.get("writable", False) else "",
                 candidates=candidates,
             )
-            service = CalibrationService(light, camera, lambda p: linear_demosaic(p, half_size=True), settle_s=req.settle_s)
+
+            def _sleep(seconds: float) -> None:
+                if req.cancel.wait(seconds):
+                    raise CaptureError(tr("Capture canceled"))
+
+            service = CalibrationService(
+                light,
+                camera,
+                lambda p: linear_demosaic(p, half_size=True),
+                sleep=_sleep,
+                settle_s=req.settle_s,
+                shot_delay_s=req.inter_exposure_delay_s,
+            )
             with tempfile.TemporaryDirectory(prefix="negpy-sensor-") as scratch_dir:
                 response = service.measure_sensor_response(
                     _SENSOR_ROI,

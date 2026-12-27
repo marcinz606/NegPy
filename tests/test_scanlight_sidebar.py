@@ -2254,9 +2254,11 @@ def test_calibration_request_carries_the_window_capture_mode(monkeypatch):
     monkeypatch.setattr(w, "_settings_json", lambda: {"shutter": {"options": [{"label": "1/250"}, {"label": "1/60"}]}})
     w.calib_window.capture_btn.setCurrentIndex(1)
 
+    w.inter_exposure_delay_slider.setValue(1500)
     w._on_calibrate_new_preset("Portra 400")
 
     assert w.controller.start_calibration.call_args[0][0].single_capture
+    assert w.controller.start_calibration.call_args[0][0].inter_exposure_delay_s == 1.5
     assert not w.calib_window.capture_btn.isEnabled()  # locked with the other inputs while it meters
 
 

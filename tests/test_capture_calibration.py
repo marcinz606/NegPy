@@ -398,6 +398,25 @@ def test_calibrate_measures_spread_matching_the_channel_responses():
 # ---- linearity limit vs. plateau: separately budgeted --------------------
 
 
+def test_channel_delay_separates_the_calibration_shots():
+    light, cam = FakeLight(), FakeCamera()
+    log: list = []
+    capture = cam.capture
+    cam.capture = lambda *a, **k: (log.append("shot"), capture(*a, **k))[1]
+    service = CalibrationService(
+        light,
+        cam,
+        _make_demosaic(light, cam),
+        source_clip=lambda *_a: (0.0, 0.0),
+        sleep=lambda s: log.append(s) if s == 1.5 else None,
+        shot_delay_s=1.5,
+    )
+    _calibrate(service)
+
+    shots = log.count("shot")
+    assert shots > 3 and log == ["shot"] + [1.5, "shot"] * (shots - 1)
+
+
 def test_calibrate_survives_a_raw_source_reading_past_only_the_linearity_limit():
     # A body's calibrated linearity limit routinely undershoots true saturation, so a channel
     # sitting past it while never actually piling up must not false-abort a clean run (the bug a
