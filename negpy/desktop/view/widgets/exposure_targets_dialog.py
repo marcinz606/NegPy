@@ -159,5 +159,5 @@ class ExposureTargetsDialog(QDialog):
 
     def _restore_defaults(self) -> None:
         for key, slider in self._sliders.items():
-            slider.setValue(_shown(key, DEFAULT_TARGETS[key]))  # setValue doesn't re-emit; preview once below
+            slider.replace_value(_shown(key, DEFAULT_TARGETS[key]))  # it doesn't re-emit; preview once below
         self._emit_preview()
