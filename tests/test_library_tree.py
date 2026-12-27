@@ -1,6 +1,10 @@
+import gc
+import threading
+import weakref
 from unittest.mock import MagicMock
 
 import pytest
+from PyQt6 import sip
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QThreadPool, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QIcon
 from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QInputDialog, QMainWindow, QMessageBox, QWidget
@@ -886,6 +890,28 @@ def test_a_result_resets_the_check_flag_and_keeps_the_runnable(widget, tree_dirs
     widget._apply_folder_check({})
 
     assert not widget._checking and widget._disk_check is stub
+
+
+def test_a_check_outlives_a_tree_that_goes_away_before_it_runs(qapp, tmp_path, tree_dirs, monkeypatch):
+    pool, gate, ran = QThreadPool(), threading.Event(), []
+    pool.setMaxThreadCount(1)
+    monkeypatch.setattr("negpy.desktop.view.sidebar.library_tree.QThreadPool.globalInstance", lambda: pool)
+    monkeypatch.setattr("negpy.desktop.view.sidebar.library_tree._disk_state", lambda path: ran.append(path) or False)
+    tree = _make(tmp_path)
+    recognize_folder(tree.repo, str(tree_dirs / "roll_a"))
+    pool.start(gate.wait)
+    try:
+        tree.reload()
+        assert not sip.ispyowned(tree._disk_check)
+        gone = weakref.ref(tree)
+        del tree
+        gc.collect()
+        assert gone() is None and not ran
+    finally:
+        gate.set()
+        pool.waitForDone()
+
+    assert ran == [str(tree_dirs / "roll_a")]
 
 
 def test_reload_during_a_check_is_harmless(widget, tree_dirs, monkeypatch):
