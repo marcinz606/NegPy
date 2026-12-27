@@ -2578,8 +2578,6 @@ class ScanlightSidebar(QWidget):
         self.capture_mode_row.setVisible(not self._settings.white_mode)
         self.bulb_release_rail.setVisible(self._blend_active())
         self.blend_sensor_row.setVisible(self._blend_active() and not self._preset_sensor_profile())
-        one_exposure = self._settings.single_capture or self._blend_active()
-        self.inter_exposure_delay_slider.setEnabled(not one_exposure or (self._settings.infrared and self._light_has_ir))
         for slider in (self.r_slider, self.g_slider, self.b_slider):
             slider.setEnabled(editable)
         self.w_slider.setEnabled(False)  # the Scanlight can't light white with RGB → a manual RGB preset keeps W off

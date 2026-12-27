@@ -124,8 +124,6 @@ _POINT_GRID_SPAN = (0.92, 0.855)
 
 #: A property write is asynchronous; poll this long for the body to report it back.
 _WRITE_SETTLE_S = 3.0
-#: A body can drop a property write that comes this soon after a still, so such a write gets a second try.
-_POST_SHOT_WRITE_S = 2.0
 #: The magnifier takes a second or two to engage, which the same wait covers.
 _EVENT_DRAIN_S = 1.0
 #: The quiet window that ends an event drain. Fujifilm bodies deliver post-shot events with
@@ -440,7 +438,7 @@ class GphotoCamera:
         self._drain_silence_ms = _DRAIN_SILENCE_MS
         self._drain_budget_s = _EVENT_DRAIN_S
         self._drain_owed.clear()  # a fresh body owes nothing until it has taken a shot
-        self._shot_at: Optional[float] = None  # when the last still finished downloading (monotonic)
+        self._written_since_shot: Optional[set[str]] = None  # property names; None before the first still
         self._magnifier: Optional[_Magnifier] = None
         self._magnifier_ratios: Optional[tuple[str, str]] = None
         self._magnifier_step = ""  # the choice a click selects
@@ -650,11 +648,15 @@ class GphotoCamera:
         `match` decides when the read-back counts as the value landing; it defaults to
         equality. The magnifier needs its own test, because the body echoes a position
         alongside the ratio and clamps that position to keep the box inside the frame.
+
+        A body can drop a write that follows a still, so a property's first write after one gets a second try.
         """
-        after_shot = self._shot_at is not None and time.monotonic() - self._shot_at < _POST_SHOT_WRITE_S
+        first_after_shot = self._written_since_shot is not None and name not in self._written_since_shot
+        if self._written_since_shot is not None:
+            self._written_since_shot.add(name)
         settled = self._write_and_settle(name, value, settle_s, match)
-        if settled is None and after_shot:
-            logger.info("gphoto2: writing %s again; the first write came right after a shot", name)
+        if settled is None and first_after_shot:
+            logger.info("gphoto2: writing %s again; the body dropped its first write after a shot", name)
             settled = self._write_and_settle(name, value, settle_s, match)
         return bool(settled)
 
@@ -1064,7 +1066,7 @@ class GphotoCamera:
                     t_shot = time.perf_counter()
                     _require_raw(path.name)
                     data = self._download(camera, path)
-                    self._shot_at = time.monotonic()
+                    self._written_since_shot = set()
                     t_download = time.perf_counter()
                 except BaseException:
                     # A failed shot drains inline, still under the lock: the error must leave a
@@ -1159,7 +1161,7 @@ class GphotoCamera:
                         on_closed()
                     path = self._wait_for_raw(camera)
                     data = self._download(camera, path)
-                    self._shot_at = time.monotonic()
+                    self._written_since_shot = set()
                     if keep_bulb and name is not None and bulb is not None:
                         self._bulb_held, kept = (name, bulb, before), True
                 except BaseException:

@@ -630,7 +630,7 @@ def test_sensor_response_keeps_a_session_it_did_not_open_and_restores_the_light(
         worker.shutdown()
 
 
-@pytest.mark.parametrize("run", ["calibration", "sensor"])
+@pytest.mark.parametrize("run", ["calibration", "sensor", "sensor_at_quit"])
 def test_stop_during_channel_delay_ends_a_measurement_before_its_next_shot(tmp_path, monkeypatch, run):
     monkeypatch.setenv("NEGPY_SIMULATE_HARDWARE", "1")
     worker = CaptureWorker()
@@ -641,8 +641,7 @@ def test_stop_during_channel_delay_ends_a_measurement_before_its_next_shot(tmp_p
 
     class PressedStop(threading.Event):
         def wait(self, timeout=None):
-            if timeout == 1.5:
-                self.set()
+            (worker._cancel if run == "sensor_at_quit" else self).set()
             return self.is_set()
 
     stop = PressedStop()
@@ -655,7 +654,7 @@ def test_stop_during_channel_delay_ends_a_measurement_before_its_next_shot(tmp_p
             return capture(*args, **kwargs)
 
         monkeypatch.setattr(camera, "capture", _shoot)
-        if run == "sensor":
+        if run != "calibration":
             worker.measure_sensor_response(SensorResponseRequest(settle_s=0, inter_exposure_delay_s=1.5, cancel=stop))
         else:
             worker._cancel = stop

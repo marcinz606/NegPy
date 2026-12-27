@@ -166,6 +166,16 @@ class _AnySet:
     def is_set(self) -> bool:
         return any(e.is_set() for e in self._events)
 
+    def wait(self, timeout: float) -> bool:
+        """True as soon as any event is set, False after `timeout` seconds."""
+        deadline = time.monotonic() + timeout
+        while not self.is_set():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            self._events[0].wait(min(left, 0.1))
+        return True
+
 
 def _setting_label(info) -> str:
     """The current label of one `read_settings` entry, "" when it has none."""
@@ -1141,9 +1151,10 @@ class CaptureWorker(QObject):
                 _setting_label(aperture) if aperture.get("writable", False) else "",
                 candidates=candidates,
             )
+            cancel = _AnySet(req.cancel, self._cancel)
 
             def _sleep(seconds: float) -> None:
-                if req.cancel.wait(seconds):
+                if cancel.wait(seconds):
                     raise CaptureError(tr("Capture canceled"))
 
             service = CalibrationService(
@@ -1162,7 +1173,7 @@ class CaptureWorker(QObject):
                     start_shutter=start_shutter,
                     candidates=candidates,
                     progress=self.sensor_response_progress.emit,
-                    cancel=_AnySet(req.cancel, self._cancel),
+                    cancel=cancel,
                 )
             self.sensor_response_measured.emit(response)
         except CalibrationExposureError as e:

@@ -8,7 +8,6 @@ fails unless the event queue was drained.
 import json
 import logging
 import os
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -492,14 +491,17 @@ def test_a_shutter_write_dropped_right_after_a_shot_is_sent_again(cam, fake, tmp
     assert fake.writes.count(("shutterspeed", "1/10")) == 2 and fake.captures == 2
 
 
-@pytest.mark.parametrize("shot_age", [None, 60.0])
-def test_a_write_away_from_a_shot_is_sent_once(cam, fake, shot_age):
-    if shot_age is not None:
-        cam._shot_at = time.monotonic() - shot_age
-    _drop_writes(fake, 9)
+def test_only_the_first_write_of_a_property_after_a_shot_gets_a_second_try(cam, fake, tmp_path):
+    _drop_writes(fake, 99)
 
-    assert cam._set_verified("iso", "200", settle_s=0.05) is False
-    assert fake.writes.count(("iso", "200")) == 1
+    def sent(name, value):
+        before = len(fake.writes)
+        assert cam._set_verified(name, value, settle_s=0.05) is False
+        return len(fake.writes) - before
+
+    assert sent("iso", "200") == 1  # no shot yet
+    cam.capture(str(tmp_path / "a.ARW"))
+    assert [sent("iso", "200"), sent("shutterspeed", "1/10"), sent("iso", "200")] == [2, 2, 1]
 
 
 def test_capture_writes_the_shutter_even_when_the_body_reports_it(cam, fake, tmp_path):
