@@ -66,7 +66,7 @@ class PillSlider(QSlider):
     stepPressed = pyqtSignal(int)
     stepReleased = pyqtSignal()
 
-    HEIGHT = 18
+    HEIGHT = 20
     END_WIDTH = 17
     _HANDLE = HEIGHT - 2
     _SIGN = 8

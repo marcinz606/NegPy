@@ -65,7 +65,7 @@ _MAX_MEASURED_OFFSET_TENTHS = 100
 _TILE_H = 140  # default tile height; width follows the device aspect
 _TILE_H_MIN, _TILE_H_MAX = 90, 340  # what the size slider spans
 _GRID_MARGIN = 36  # dialog width the strip grid does not get: frame, scrollbar, padding
-_TILE_SLIDER_H = 18  # the per-frame offset slider under each tile
+_TILE_SLIDER_H = PillSlider.HEIGHT  # the per-frame offset slider under each tile
 _TILES_PER_ROW = 6  # columns assumed before the grid has a width to measure
 # A measuring transport reports its frame count only as previews arrive, so ask for a roll's
 # worth (80 half frames on a 40-exposure roll) and keep the tiles it answers with.
