@@ -209,7 +209,10 @@ far slower than the visible channels; a step the camera does not offer falls bac
 camera's shutter. Infrared needs a light with infrared LEDs and a camera that passes 850 nm,
 a full-spectrum or IR-converted body: a stock camera's IR-cut filter leaves the infrared
 frame at noise. Set the lens to manual focus: autofocus hunts on the dark infrared frame and
-times out. An `_IR` file stays its own frame in the Film Strip. Each scanned frame
+times out. NegPy pairs the `_IR` file with the frame it was shot for, by name and folder:
+`Frame001_IR` with `Frame001`, or with the red exposure `Frame001_R` of a triplet. It aligns the
+infrared shot to the picture for **IR Removal** on the Retouch card, and the Film Strip hides the
+file. An `_IR` file with no such frame beside it shows as a frame of its own. Each scanned frame
 takes the decode its light implies: white light keeps the camera's white balance, Trichrome
 and Single Exposure decode Linear RAW; a frame already edited keeps its own.
 

@@ -191,7 +191,7 @@ def _companion_source_paths(task: "ExportTask") -> tuple:
     info = task.file_info
     cfg = task.params
     triplets = tuple(part for pair in cfg.stitch.stitch_triplets for part in pair)
-    from negpy.infrastructure.loaders.constants import IR_SIDECAR_SUFFIXES, SUPPORTED_TIFF_EXTENSIONS
+    from negpy.infrastructure.loaders.constants import IR_SIDECAR_SUFFIXES, SUPPORTED_TIFF_EXTENSIONS, camera_ir_path
 
     stem = os.path.splitext(info["path"])[0]
     # Constructed names, so only ones that exist count: a target merely spelled like
@@ -211,6 +211,7 @@ def _companion_source_paths(task: "ExportTask") -> tuple:
             *cfg.stitch.stitch_paths,
             *triplets,
             *ir_sidecars,
+            *(camera_ir_path(part) for part in (info["path"], *cfg.stitch.stitch_paths)),
         )
         if p
     )

@@ -9,6 +9,7 @@ from negpy.desktop.view.styles.templates import field_label, hint_label, wrap_to
 from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.features.lens.models import LensMetadata
 from negpy.features.stitch.models import stitch_active
+from negpy.infrastructure.loaders.constants import camera_ir_path
 from negpy.infrastructure.loaders.lens_metadata import read_lens_metadata
 from negpy.services.rendering.lens import metadata_lens_corrections
 
@@ -86,7 +87,7 @@ class LensSidebar(BaseSidebar):
         requested = replace(config, geometry=replace(config.geometry, lens_distortion_from_metadata=True, lens_ca_from_metadata=True))
         if not metadata_lens_corrections(requested):
             lens = LensMetadata(reason=tr("Embedded lens correction is unavailable for composites."))
-        if self.state.has_ir:
+        if self.state.has_ir and not camera_ir_path(self.state.current_file_path or ""):
             lens = LensMetadata(reason=tr("Embedded lens correction is unavailable for RGB+IR sources."))
         for button, enabled, available in (
             (self.metadata_distortion_btn, config.geometry.lens_distortion_from_metadata, lens.distortion),

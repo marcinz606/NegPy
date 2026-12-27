@@ -716,13 +716,15 @@ class ExportSidebar(BaseSidebar):
     def _linear_lens_state(self, path: str, is_camera: bool) -> tuple[bool, bool]:
         """(visible, enabled): visible for an embedded profile or a nonzero k1, enabled when Optics has one on."""
         from negpy.features.lens.models import LensMetadata
+        from negpy.infrastructure.loaders.constants import camera_ir_path
         from negpy.infrastructure.loaders.lens_metadata import read_lens_metadata
         from negpy.services.rendering.lens import metadata_lens_corrections
 
         config = self.state.config
         geometry = config.geometry
         requested = replace(config, geometry=replace(geometry, lens_distortion_from_metadata=True, lens_ca_from_metadata=True))
-        single = bool(path) and is_camera and not self.state.has_ir and bool(metadata_lens_corrections(requested))
+        own_ir = self.state.has_ir and not camera_ir_path(path)
+        single = bool(path) and is_camera and not own_ir and bool(metadata_lens_corrections(requested))
         embedded = read_lens_metadata(path) if single else LensMetadata()
         on = metadata_lens_corrections(config)
         embedded_on = on.distortion and embedded.distortion or on.ca and embedded.ca

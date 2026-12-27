@@ -428,6 +428,11 @@ class RenderWorker(QObject):
         switch is dead time on the navigation path."""
         self._processor.cleanup(collect=False, retain=retain)
 
+    @pyqtSlot(str)
+    def set_ir_token(self, token: str) -> None:
+        """The infrared RAW of the frame the next renders show, so a retaken one repairs anew."""
+        self._processor.preview_ir_token = token
+
     def destroy_all(self) -> None:
         """Full teardown of processing resources."""
         self._processor.destroy_all()
@@ -1055,7 +1060,7 @@ class AssetDiscoveryWorker(QObject):
                 logger.error(f"Discovery error for {path}: {e}")
         # Half-frame re-discovery passes both halves' identical paths, so hash once.
         discovered_paths = list(dict.fromkeys(discovered_paths))
-        # IR companions ride along with their main TIFF; they are never assets of their own.
+        # IR companions ride along with their main file; they are never assets of their own.
         discovered_paths = [p for p in discovered_paths if not is_ir_sidecar_path(p)]
 
         valid_assets = []
@@ -1345,7 +1350,7 @@ class AssetDiscoveryWorker(QObject):
         by_time = len(times) == len(ordered)
         ordered = capture_ordered(ordered, times)
 
-        # An infrared exposure shot beside a triplet (`_IR`) stays its own frame: gray, it would
+        # An infrared exposure (`_IR`) without its frame beside it never joins a triplet: gray, it would
         # classify as a channel and shift every chunk after it.
         candidates = [p for p in ordered if not os.path.splitext(os.path.basename(p))[0].lower().endswith("_ir")]
         probes = [probes_by_path.get(p) for p in candidates]
@@ -1431,6 +1436,7 @@ def peek_preview_task(preview_service: Any, task: PreviewLoadTask) -> Optional[t
     """The cached ``(buffer, dims, metadata)`` the prefetch of *task* leaves, or None. Never decodes."""
     if is_rgb_triplet(task.rgbscan):
         return preview_service.peek_linear_preview_rgb(
+            task.file_path,
             task.rgbscan,
             task.workspace_color_space,
             use_camera_wb=task.use_camera_wb,
@@ -1921,6 +1927,7 @@ def _peek_asset_preview_with_meta(
         return None
     if is_rgb_triplet(config.rgbscan):
         hit = preview_service.peek_linear_preview_rgb(
+            file_info["path"],
             config.rgbscan,
             workspace_color_space,
             use_camera_wb=not effective_linear_raw(config.process),

@@ -562,6 +562,7 @@ class TestThumbnailRefreshController:
         live._cache.put(
             _linear_preview_key(
                 task.file_hash,
+                task.file_path,
                 color_space=task.workspace_color_space,
                 use_camera_wb=task.use_camera_wb,
                 full_resolution=task.full_resolution,

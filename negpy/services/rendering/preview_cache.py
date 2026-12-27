@@ -41,6 +41,7 @@ class PreviewCacheKey:
     highlight_mode: int = 0
     bake_camera_wb: bool = False
     lens_token: str = ""
+    ir_token: str = ""  # the infrared RAW beside the frame, which its hash does not cover
 
     def as_tuple(self) -> Hashable:
         return (
@@ -58,6 +59,7 @@ class PreviewCacheKey:
             self.highlight_mode,
             self.bake_camera_wb,
             self.lens_token,
+            self.ir_token,
         )
 
 
