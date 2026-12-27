@@ -181,9 +181,12 @@ class SensorCalibrationDialog(QDialog):
         self._pin_close()
         self.profile_saved.emit(name)
 
-    def _light_port(self) -> str:
+    def _rig_settings(self) -> dict:
         settings = self._repo.get_global_setting("scanlight_settings", default={}) if self._repo is not None else {}
-        return str(settings.get("port", "")) if isinstance(settings, dict) else ""
+        return settings if isinstance(settings, dict) else {}
+
+    def _light_port(self) -> str:
+        return str(self._rig_settings().get("port", ""))
 
     def _missing_hardware(self) -> str:
         """Why Capture from Camera cannot run, "" when it can."""
@@ -218,7 +221,11 @@ class SensorCalibrationDialog(QDialog):
 
         if not confirm_sensor_capture(self):
             return
-        self._capture = SensorResponseRequest(port=self._light_port(), settle_s=_LED_SETTLE_S)
+        self._capture = SensorResponseRequest(
+            port=self._light_port(),
+            settle_s=_LED_SETTLE_S,
+            inter_exposure_delay_s=(self._rig_settings().get("inter_exposure_delay_ms") or 0) / 1000.0,
+        )
         self._refresh()
         self._show_result(tr("Waiting for the camera…"))
         self._controller.start_sensor_response(self._capture)

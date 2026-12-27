@@ -438,6 +438,7 @@ class GphotoCamera:
         self._drain_silence_ms = _DRAIN_SILENCE_MS
         self._drain_budget_s = _EVENT_DRAIN_S
         self._drain_owed.clear()  # a fresh body owes nothing until it has taken a shot
+        self._written_since_shot: Optional[set[str]] = None  # property names; None before the first still
         self._magnifier: Optional[_Magnifier] = None
         self._magnifier_ratios: Optional[tuple[str, str]] = None
         self._magnifier_step = ""  # the choice a click selects
@@ -647,7 +648,21 @@ class GphotoCamera:
         `match` decides when the read-back counts as the value landing; it defaults to
         equality. The magnifier needs its own test, because the body echoes a position
         alongside the ratio and clamps that position to keep the box inside the frame.
+
+        A body can drop a write that follows a still, so a property's first write after one gets a second try.
         """
+        first_after_shot = self._written_since_shot is not None and name not in self._written_since_shot
+        if self._written_since_shot is not None:
+            self._written_since_shot.add(name)
+        settled = self._write_and_settle(name, value, settle_s, match)
+        if settled is None and first_after_shot:
+            logger.info("gphoto2: writing %s again; the body dropped its first write after a shot", name)
+            settled = self._write_and_settle(name, value, settle_s, match)
+        return bool(settled)
+
+    def _write_and_settle(self, name: str, value: str, settle_s: float, match: Optional[Any]) -> Optional[bool]:
+        """One write for `_set_verified`: True once the body reports it, False on a refusal or a
+        read error, None when the body took the write and never reported it."""
         accepts = match or (lambda got: got == value)
 
         try:
@@ -689,7 +704,7 @@ class GphotoCamera:
                 return True
             time.sleep(0.1)
         logger.warning("gphoto2: %s did not settle on %r", name, value)
-        return False
+        return None
 
     def _prefer_memory_capture(self) -> None:
         """Ask the body to hand a still straight to us instead of writing it to a card.
@@ -1051,6 +1066,7 @@ class GphotoCamera:
                     t_shot = time.perf_counter()
                     _require_raw(path.name)
                     data = self._download(camera, path)
+                    self._written_since_shot = set()
                     t_download = time.perf_counter()
                 except BaseException:
                     # A failed shot drains inline, still under the lock: the error must leave a
@@ -1145,6 +1161,7 @@ class GphotoCamera:
                         on_closed()
                     path = self._wait_for_raw(camera)
                     data = self._download(camera, path)
+                    self._written_since_shot = set()
                     if keep_bulb and name is not None and bulb is not None:
                         self._bulb_held, kept = (name, bulb, before), True
                 except BaseException:

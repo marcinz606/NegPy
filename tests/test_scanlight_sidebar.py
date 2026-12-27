@@ -2175,7 +2175,7 @@ def test_single_capture_preset_is_shown_read_only_and_scans_one_exposure(tmp_pat
     _select_stored(w, monkeypatch, _rgb_preset(iso="100", aperture="f/8", single_capture=True))
     assert w.capture_btn.currentIndex() == 1 and not w.capture_btn.isEnabled()
     assert "lit together" in w.preset_hint.text()
-    assert not w.inter_exposure_delay_slider.isEnabled()  # one exposure has no channel gap
+    assert w.inter_exposure_delay_slider.isEnabled()  # a calibration shoots several exposures
 
     w.output.folder_edit.setText(str(tmp_path))
     w.output.roll_edit.setText("Roll001")
@@ -2183,16 +2183,6 @@ def test_single_capture_preset_is_shown_read_only_and_scans_one_exposure(tmp_pat
     req = w.controller.start_capture.call_args[0][0]
     assert req.single_capture and req.rgb_mode and not req.white_mode
     assert (req.levels, req.shutters[0], req.iso, req.aperture) == ((200, 100, 90), "1/5", "100", "f/8")
-
-
-def test_channel_delay_is_live_for_one_exposure_plus_infrared(monkeypatch):
-    w = _sidebar()
-    _select_stored(w, monkeypatch, _rgb_preset(single_capture=True))
-    w._light_has_ir = True
-    w._on_ir_toggled(True)
-    assert w.inter_exposure_delay_slider.isEnabled()
-    w._on_ir_toggled(False)
-    assert not w.inter_exposure_delay_slider.isEnabled()
 
 
 @pytest.mark.parametrize(
@@ -2243,9 +2233,11 @@ def test_calibration_request_carries_the_window_capture_mode(monkeypatch):
     monkeypatch.setattr(w, "_settings_json", lambda: {"shutter": {"options": [{"label": "1/250"}, {"label": "1/60"}]}})
     w.calib_window.capture_btn.setCurrentIndex(1)
 
+    w.inter_exposure_delay_slider.setValue(1500)
     w._on_calibrate_new_preset("Portra 400")
 
     assert w.controller.start_calibration.call_args[0][0].single_capture
+    assert w.controller.start_calibration.call_args[0][0].inter_exposure_delay_s == 1.5
     assert not w.calib_window.capture_btn.isEnabled()  # locked with the other inputs while it meters
 
 
@@ -2283,7 +2275,7 @@ def test_a_trichrome_preset_scans_as_blend_through_the_picked_release(tmp_path, 
     w.capture_btn.setCurrentIndex(2)
     assert w._settings.blend_capture and not w._settings.single_capture
     assert not w.bulb_release_rail.isHidden() and "Bulb" in w.preset_hint.text()
-    assert not w.inter_exposure_delay_slider.isEnabled()  # one exposure has no channel gap
+    assert w.inter_exposure_delay_slider.isEnabled()  # a calibration shoots several exposures
     w.bulb_release_btn.setCurrentIndex(w.bulb_release_btn.findData("cable"))
     assert w._settings.bulb_release is BulbRelease.CABLE
 

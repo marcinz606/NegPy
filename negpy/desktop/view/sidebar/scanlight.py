@@ -574,7 +574,9 @@ class ScanlightSidebar(QWidget):
         self.inter_exposure_delay_slider = CompactSlider(tr("Channel Delay"), 0, 5000, 0, step=100, precision=1, unit=" ms")
         self.inter_exposure_delay_slider.setValue(self._settings.inter_exposure_delay_ms)
         self.inter_exposure_delay_slider.setToolTip(
-            tr("Wait this long between the exposures of one scan, infrared included, so the camera can finish the previous shot.")
+            tr(
+                "Wait this long between the exposures of a scan or a calibration, infrared included, so the camera can finish the previous shot."
+            )
         )
         rgb.addWidget(self.inter_exposure_delay_slider)
         layout.addWidget(self.light_body)
@@ -1262,6 +1264,7 @@ class ScanlightSidebar(QWidget):
                 output_folder=self.output.folder(),
                 port=s.port,
                 settle_s=_LED_SETTLE_S,
+                inter_exposure_delay_s=s.inter_exposure_delay_ms / 1000.0,
                 shutter_candidates=candidates,
                 start_levels=start_levels,
                 start_shutter=start_shutter,
@@ -2574,8 +2577,6 @@ class ScanlightSidebar(QWidget):
         self.capture_mode_row.setVisible(not self._settings.white_mode)
         self.bulb_release_rail.setVisible(self._blend_active())
         self.blend_sensor_row.setVisible(self._blend_active() and not self._preset_sensor_profile())
-        one_exposure = self._settings.single_capture or self._blend_active()
-        self.inter_exposure_delay_slider.setEnabled(not one_exposure or (self._settings.infrared and self._light_has_ir))
         for slider in (self.r_slider, self.g_slider, self.b_slider):
             slider.setEnabled(editable)
         self.w_slider.setEnabled(False)  # the Scanlight can't light white with RGB → a manual RGB preset keeps W off

@@ -1,5 +1,6 @@
 """CaptureWorker cancellation behavior at the camera/service boundary."""
 
+import threading
 import os
 import time
 from pathlib import Path
@@ -629,6 +630,42 @@ def test_sensor_response_keeps_a_session_it_did_not_open_and_restores_the_light(
         worker.shutdown()
 
 
+@pytest.mark.parametrize("run", ["calibration", "sensor", "sensor_at_quit"])
+def test_stop_during_channel_delay_ends_a_measurement_before_its_next_shot(tmp_path, monkeypatch, run):
+    monkeypatch.setenv("NEGPY_SIMULATE_HARDWARE", "1")
+    worker = CaptureWorker()
+    outcome = {"cancelled": 0, "bad": [], "shots": 0}
+    worker.cancelled.connect(lambda: outcome.update(cancelled=outcome["cancelled"] + 1))
+    for signal in (worker.error, worker.sensor_response_failed, worker.sensor_response_measured, worker.calibration_finished):
+        signal.connect(outcome["bad"].append)
+
+    class PressedStop(threading.Event):
+        def wait(self, timeout=None):
+            (worker._cancel if run == "sensor_at_quit" else self).set()
+            return self.is_set()
+
+    stop = PressedStop()
+    try:
+        camera = worker._acquire_camera()
+        capture = camera.capture
+
+        def _shoot(*args, **kwargs):
+            outcome["shots"] += 1
+            return capture(*args, **kwargs)
+
+        monkeypatch.setattr(camera, "capture", _shoot)
+        if run != "calibration":
+            worker.measure_sensor_response(SensorResponseRequest(settle_s=0, inter_exposure_delay_s=1.5, cancel=stop))
+        else:
+            worker._cancel = stop
+            worker.run_calibration(
+                CalibrationRequest(roi=Roi(0.4, 0.4, 0.2, 0.2), output_folder=str(tmp_path), settle_s=0, inter_exposure_delay_s=1.5)
+            )
+        assert outcome == {"cancelled": int(run == "calibration"), "bad": [], "shots": 1}
+    finally:
+        worker.shutdown()
+
+
 def test_an_abandoned_sensor_response_never_touches_the_hardware(monkeypatch):
     worker = CaptureWorker()
     monkeypatch.setattr(worker, "_ensure_light", lambda _port: pytest.fail("light used"))
@@ -838,9 +875,9 @@ class _RecordingStop:
         return self.stopped
 
 
-def _run_logged(tmp_path, monkeypatch, press=False, **fields):
+def _run_logged(tmp_path, monkeypatch, press=False, log=None, **fields):
     """The frame's settings reads, shots and Channel Delay waits, in order."""
-    log: list = []
+    log = [] if log is None else log
 
     class Camera(_TripletCamera):
         def read_settings(self):
@@ -900,6 +937,25 @@ def test_stop_during_channel_delay_reports_the_exposures_already_shot(tmp_path, 
     assert [os.path.basename(p) for p in finished[0]] == [f"Roll_Frame001{ch}.ARW" for ch in shot]
     assert errors == [] and cancelled == []
     assert not [r for r in caplog.records if r.levelname == "ERROR"]  # a Stop is no failure
+
+
+@pytest.mark.parametrize("press", [False, True])
+def test_channel_delay_comes_before_the_shutter_is_put_back(tmp_path, monkeypatch, press):
+    # `press` stops the capture during that wait: the body still gets its own shutter back.
+    log, restored = [], []
+    monkeypatch.setattr(_TripletCamera, "set_shutter", lambda _self, raw: (log.append("restore"), restored.append(raw)))
+    seen, (finished, errors, _) = _run_logged(
+        tmp_path, monkeypatch, log=log, press=press, infrared=True, channels=(), is_retake=True, shutter_ir="4"
+    )
+
+    assert seen == ["read", "_IR", 1.5, "restore"] and restored == [7]
+    assert len(finished) == 1 and errors == []
+
+
+def test_no_restore_when_infrared_shoots_at_the_bodys_own_shutter(tmp_path, monkeypatch):
+    log, _ = _run_logged(tmp_path, monkeypatch, infrared=True, channels=(), is_retake=True, shutter_ir="1/60")
+
+    assert log == ["read", "_IR"]
 
 
 def test_a_failed_retake_of_infrared_alone_is_an_error(tmp_path, monkeypatch):
