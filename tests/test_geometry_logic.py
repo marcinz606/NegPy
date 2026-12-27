@@ -1901,3 +1901,48 @@ def test_resolved_autocrop_and_meter_keys_advance_across_quarter_turns_and_flips
     cfg_mf = replace(WorkspaceConfig(), geometry=mirrored_uncropped, process=replace(proc0, meter_rect=m_rect_f, meter_key=m_key_f))
     resolved_mf, box_f = _resolve_meter_rect(img, cfg_mf)
     assert box_f is None and resolved_mf is cfg_mf
+
+
+def _sprocket_camera_scan(base_rgb: tuple[float, float, float] = (0.44, 0.34, 0.24)) -> np.ndarray:
+    """Synthetic 35mm camera scan: bare-light sprocket holes along top/bottom rails, orange
+    film-base rebate, and a darker textured 3:2 exposed picture inside [48:432, 72:648]."""
+    h, w = 480, 720
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = np.empty((h, w, 3), dtype=np.float32)
+    for ch, val in enumerate(base_rgb):
+        img[..., ch] = val
+    # Textured 3:2 picture interior (384 x 576) well below film base.
+    tex = 0.14 + 0.04 * np.sin(xx / 9.0) * np.cos(yy / 11.0)
+    img[48:432, 72:648, 0] = tex[48:432, 72:648] * 0.9
+    img[48:432, 72:648, 1] = tex[48:432, 72:648] * 1.0
+    img[48:432, 72:648, 2] = tex[48:432, 72:648] * 1.1
+    # 8 periodic bare-light sprocket perforations along top (y=4..20) and bottom (y=460..476).
+    pitch = w / 8.0
+    hole_w = int(0.42 * pitch)
+    for k in range(8):
+        x0 = int(k * pitch + 0.25 * pitch)
+        x1 = min(w, x0 + hole_w)
+        img[4:20, x0:x1, :] = 1.0
+        img[460:476, x0:x1, :] = 1.0
+    return img
+
+
+def test_autocrop_image_mode_strips_sprockets_and_film_mode_keeps_them():
+    img = _sprocket_camera_scan()
+    y1_img, y2_img, x1_img, x2_img = get_autocrop_coords(img, offset_px=0, scale_factor=1.0, target_ratio_str="Free", mode="image")
+    # Image mode strips both sprocket bands and lands near the exposed picture [48:432, 72:648].
+    assert abs(y1_img - 48) <= 12 and abs(y2_img - 432) <= 12, (y1_img, y2_img, x1_img, x2_img)
+    assert abs(x1_img - 72) <= 16 and abs(x2_img - 648) <= 16, (y1_img, y2_img, x1_img, x2_img)
+
+    # Film mode preserves the full film strip including the sprocket rails.
+    y1_film, y2_film, x1_film, x2_film = get_autocrop_coords(img, offset_px=0, scale_factor=1.0, target_ratio_str="Free", mode="film")
+    assert y1_film <= 10 and y2_film >= 470, (y1_film, y2_film, x1_film, x2_film)
+
+
+def test_autocrop_renormalizes_luma_past_bright_sprockets():
+    # Dense orange base (~0.28 luma) vs bare-light sprocket holes (1.0): without stripping
+    # sprockets and re-normalizing, film base sits far below EDGE_BASE_LEVEL.
+    img = _sprocket_camera_scan(base_rgb=(0.35, 0.27, 0.16))
+    y1, y2, x1, x2 = get_autocrop_coords(img, offset_px=0, scale_factor=1.0, target_ratio_str="3:2", mode="image")
+    assert abs(y1 - 48) <= 12 and abs(y2 - 432) <= 12, (y1, y2, x1, x2)
+    assert abs(x1 - 72) <= 16 and abs(x2 - 648) <= 16, (y1, y2, x1, x2)

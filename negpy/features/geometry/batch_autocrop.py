@@ -17,10 +17,17 @@ from negpy.domain.types import ROI, ImageBuffer
 from negpy.features.geometry.logic import (
     BORDER_SIDES,
     AutocropDetection,
+    _border_inside_occupancy,
     _closest_standard_ratio,
+    _detect_sprocket_band,
     _detection_luma,
+    _enforce_ratio_by_occupancy,
     _get_threshold_autocrop_coords,
+    _picture_occupancy_profiles,
+    _place_window_by_occupancy,
+    _settle_border_ramps,
     _trim_opaque_border,
+    _trim_sprocket_band,
     apply_fine_rotation,
     get_autocrop_coords,
     detect_film_bounds_with_confidence,
@@ -66,6 +73,14 @@ _OWN_CROP_CONFIDENCE = 0.5
 _MIN_TRUSTED_FRAMES = 2
 
 
+# Minimum mean picture occupancy just inward of a measured border edge to trust that the
+# walk actually entered the exposed picture rather than stopping at a holder ramp or inside
+# a pitch-dark shadow that matches the unexposed film base.
+_MIN_INSIDE_OCCUPANCY = 0.24
+# Maximum MAD of the roll's pooled exposed picture width/height to enforce gate reconciliation.
+_MAX_PIC_GATE_MAD = 0.025
+
+
 @dataclass(frozen=True)
 class CropEvidence:
     """Single-frame evidence in the final, deskewed display coordinate space."""
@@ -97,6 +112,24 @@ class CropEvidence:
     # than the picture. The walk behind `border` has no such test, so a roll too short to
     # pool a median takes this instead -- see _resolve_border.
     bright_border: tuple[float, ...] = ()
+    # Per-side minimum inset past periodic sprocket perforations (BORDER_SIDES order, fraction
+    # of film box side). Never shrinks below these in Image mode.
+    sprocket_border: tuple[float, ...] = ()
+    # True when periodic sprocket perforations were confirmed on this frame, proving real
+    # film structure even when the scene itself is dark/low-contrast.
+    has_sprockets: bool = False
+    # Per-row and per-column [0, 1] picture occupancy profiles in canvas coordinates, used
+    # to place fixed-ratio or roll-gate windows away from leftover border/rebate.
+    row_occupancy: np.ndarray = field(
+        default_factory=lambda: np.empty(0, dtype=np.float32),
+        compare=False,
+        repr=False,
+    )
+    col_occupancy: np.ndarray = field(
+        default_factory=lambda: np.empty(0, dtype=np.float32),
+        compare=False,
+        repr=False,
+    )
     # The threshold-walk box, set only when the film detector found no box. It is what
     # single-frame Auto Crop falls back to, and only a roll where *no* frame found a box
     # ever uses it -- see _threshold_fallback_frames.
@@ -126,6 +159,17 @@ class RollCropTemplate:
     # Built from threshold boxes because no frame in the roll found a film box. The rect it
     # carries is close to the whole frame, so only the border inset makes a crop of it.
     from_fallback: bool = False
+    # Pooled post-border exposed picture gate dimensions (width/height/center/top) from frames
+    # that cleanly read opposite picture edges. Anchors single-sided dark frames and rescues
+    # over-cropped dark shadows without assuming a fixed strip position or aspect ratio.
+    pic_width: float = 0.0
+    pic_width_mad: float = 0.0
+    pic_center_x: float = 0.5
+    pic_width_samples: int = 0
+    pic_height: float = 0.0
+    pic_height_mad: float = 0.0
+    pic_top: float = 0.0
+    pic_height_samples: int = 0
 
 
 @dataclass(frozen=True)
@@ -172,6 +216,108 @@ def _bright_side_border(lum: np.ndarray, roi: ROI) -> tuple[float, ...]:
     return tuple(measured[name] for name in BORDER_SIDES)
 
 
+def _bridge_luma_for_sub(
+    lum: np.ndarray,
+    inner_roi: ROI,
+    bridge_luma: float | None,
+) -> float | None:
+    """Rescale full-frame sprocket bridge luminance into the sprocket-free sub-image scale."""
+    if bridge_luma is None or not np.isfinite(bridge_luma):
+        return None
+    sy1, sy2, sx1, sx2 = inner_roi
+    sub = lum[sy1:sy2, sx1:sx2]
+    if sub.size == 0:
+        return bridge_luma
+    sub_p995 = float(np.percentile(sub, 99.5))
+    if not np.isfinite(sub_p995) or sub_p995 <= 1e-6:
+        return bridge_luma
+    return float(bridge_luma / sub_p995)
+
+
+def _measure_box_borders(
+    image: ImageBuffer,
+    lum: np.ndarray,
+    roi: ROI,
+) -> tuple[tuple[float, ...], tuple[float, ...], tuple[float, ...], bool, np.ndarray, np.ndarray]:
+    """Measure per-side border, bright border, sprocket floor, and occupancy inside `roi`.
+
+    When periodic sprocket perforations sit on any outer edge, they are stripped before the
+    border walks and luminance is re-normalized inside the sprocket-free interior so bare
+    light through the holes does not compress the film-base-to-picture contrast. Any side
+    whose narrow interior strip still reads as flat film base or mask abstains (`NaN`) so
+    the roll template anchors it instead of treating a holder stop as a clean picture edge.
+    """
+    h, w = image.shape[:2]
+    y1, y2, x1, x2 = (int(v) for v in roi)
+    bh, bw = y2 - y1, x2 - x1
+    if bh < 16 or bw < 16:
+        empty = np.empty(0, dtype=np.float32)
+        return (
+            tuple(_side_border(lum, roi)[name] for name in BORDER_SIDES),
+            _bright_side_border(lum, roi),
+            (0.0, 0.0, 0.0, 0.0),
+            False,
+            empty,
+            empty,
+        )
+
+    inner_roi, sp_insets, _, bridge_luma = _trim_sprocket_band(lum, roi)
+    has_sprockets = any(sp_insets)
+    st, sb, sl, sr = sp_insets
+    sp_fracs = (st / bh, sb / bh, sl / bw, sr / bw)
+
+    if has_sprockets:
+        sy1, sy2, sx1, sx2 = inner_roi
+        sub_img = np.ascontiguousarray(image[sy1:sy2, sx1:sx2], dtype=np.float32)
+        sub_lum = _detection_luma(sub_img)
+        sh, sw = sy2 - sy1, sx2 - sx1
+        sub_box = (0, sh, 0, sw)
+        raw_side = _side_border(sub_lum, sub_box)
+        settled_side = _settle_border_ramps(sub_lum, sub_box, tuple(raw_side[name] for name in BORDER_SIDES))
+        raw_bright = measure_film_border(sub_lum, sub_box)
+        settled_bright = _settle_border_ramps(sub_lum, sub_box, tuple(raw_bright[name] for name in BORDER_SIDES))
+        bridge_sub = _bridge_luma_for_sub(lum, inner_roi, bridge_luma)
+        s_row_occ, s_col_occ, _ = _picture_occupancy_profiles(sub_img, sub_box, bridge_sub)
+        row_occ = np.zeros(h, dtype=np.float32)
+        col_occ = np.zeros(w, dtype=np.float32)
+        row_occ[sy1:sy2] = s_row_occ
+        col_occ[sx1:sx2] = s_col_occ
+
+        def _combine(sp_px: int, val: float, inner_ext: int, full_ext: int) -> float:
+            if not np.isfinite(val):
+                return float("nan")
+            return (sp_px + val * inner_ext) / full_ext
+
+        border = (
+            _combine(st, settled_side[0], sh, bh),
+            _combine(sb, settled_side[1], sh, bh),
+            _combine(sl, settled_side[2], sw, bw),
+            _combine(sr, settled_side[3], sw, bw),
+        )
+        bright = (
+            _combine(st, settled_bright[0], sh, bh),
+            _combine(sb, settled_bright[1], sh, bh),
+            _combine(sl, settled_bright[2], sw, bw),
+            _combine(sr, settled_bright[3], sw, bw),
+        )
+    else:
+        raw_side = _side_border(lum, roi)
+        border = _settle_border_ramps(lum, roi, tuple(raw_side[name] for name in BORDER_SIDES))
+        bright = _settle_border_ramps(lum, roi, _bright_side_border(lum, roi))
+        row_occ, col_occ, _ = _picture_occupancy_profiles(image, roi)
+
+    # Abstain (NaN) on any side whose narrow interior strip still reads as flat film base
+    # or opaque border rather than picture (such as a holder-only stop beside a deep shadow).
+    in_occ = _border_inside_occupancy(row_occ, col_occ, roi, border)
+    cleaned: list[float] = []
+    for idx, val in enumerate(border):
+        if np.isfinite(val) and val < 0.075 and in_occ[idx] < _MIN_INSIDE_OCCUPANCY:
+            cleaned.append(float("nan"))
+        else:
+            cleaned.append(val)
+    return tuple(cleaned), bright, sp_fracs, has_sprockets, row_occ, col_occ
+
+
 def _border_without_a_film_box(image: ImageBuffer) -> tuple[ROI, tuple[float, ...], tuple[float, ...]]:
     """Threshold box and border widths for a frame whose film box was never found.
 
@@ -185,7 +331,17 @@ def _border_without_a_film_box(image: ImageBuffer) -> tuple[ROI, tuple[float, ..
     """
     lum = _detection_luma(image)
     box = _trim_opaque_border(lum, _get_threshold_autocrop_coords(image, None))
-    return box, tuple(_side_border(lum, box)[name] for name in BORDER_SIDES), _bright_side_border(lum, box)
+    border, bright, _, _, _, _ = _measure_box_borders(image, lum, box)
+    return box, border, bright
+
+
+def _sprocket_rail_angle(image: ImageBuffer) -> float | None:
+    """Deskew angle fitted to periodic sprocket-hole inner edges, within automatic limits."""
+    h, w = image.shape[:2]
+    _, rail_angle, _ = _detect_sprocket_band(_detection_luma(image), (0, h, 0, w))
+    if rail_angle is None or not np.isfinite(rail_angle) or abs(rail_angle) > _MAX_AUTOMATIC_DESKEW:
+        return None
+    return float(rail_angle)
 
 
 def _edge_fit(image: ImageBuffer) -> float | None:
@@ -215,6 +371,23 @@ def _no_box_evidence(
     """A frame with no film box at any rotation; its border walk feeds the roll's fallback template."""
     h, w = image.shape[:2]
     fallback_roi, fallback_border, fallback_bright = _border_without_a_film_box(image)
+    lum = _detection_luma(image)
+    inner_roi, sp_insets, _, bridge_luma = _trim_sprocket_band(lum, fallback_roi)
+    has_sprockets = any(sp_insets)
+    y1, y2, x1, x2 = fallback_roi
+    bh, bw = max(1, y2 - y1), max(1, x2 - x1)
+    sp_fracs = (sp_insets[0] / bh, sp_insets[1] / bh, sp_insets[2] / bw, sp_insets[3] / bw)
+    if has_sprockets:
+        sy1, sy2, sx1, sx2 = inner_roi
+        sub_img = np.ascontiguousarray(image[sy1:sy2, sx1:sx2], dtype=np.float32)
+        bridge_sub = _bridge_luma_for_sub(lum, inner_roi, bridge_luma)
+        s_row_occ, s_col_occ, _ = _picture_occupancy_profiles(sub_img, (0, sy2 - sy1, 0, sx2 - sx1), bridge_sub)
+        row_occ = np.zeros(h, dtype=np.float32)
+        col_occ = np.zeros(w, dtype=np.float32)
+        row_occ[sy1:sy2] = s_row_occ
+        col_occ[sx1:sx2] = s_col_occ
+    else:
+        row_occ, col_occ, _ = _picture_occupancy_profiles(image, fallback_roi)
     return CropEvidence(
         key,
         (h, w),
@@ -228,6 +401,10 @@ def _no_box_evidence(
         vertical_edge_profile=np.asarray(detection.vertical_edge_profile, dtype=np.float32),
         border=fallback_border,
         bright_border=fallback_bright,
+        sprocket_border=sp_fracs,
+        has_sprockets=has_sprockets,
+        row_occupancy=row_occ,
+        col_occupancy=col_occ,
         fallback_roi=fallback_roi,
         reason="no_consensus",
     )
@@ -250,6 +427,8 @@ def detect_crop_candidate(
     profile, profile_contrast = _vertical_edge_profile(image)
     if w <= h:
         skew = _edge_fit(image)
+        if skew is None:
+            skew = _sprocket_rail_angle(image)
         # The roll template cannot place this frame, but the single-frame detector reads it
         # like any other. Abstaining would leave batch worse than Auto on the same frame.
         own_angle = skew if skew is not None else 0.0
@@ -282,13 +461,26 @@ def detect_crop_candidate(
     # angle, so no rect has to be remapped.
     #
     # The top-edge fit returns the whole angle; agreeing with the contour's, it replaces and confirms it.
-    # Otherwise the costly four-edge fit decides.
+    # Otherwise the four-edge fit or periodic sprocket-rail fit decides.
     fitted = _top_edge_slope(_detection_luma(image), initial.roi) if initial.roi is not None else None
     angle_confident = fitted is not None and abs(fitted - correction) <= _MAX_EDGE_FIT_DELTA
     if angle_confident:
         correction = float(np.clip(fitted, -_MAX_AUTOMATIC_DESKEW, _MAX_AUTOMATIC_DESKEW))
     else:
         skew = _edge_fit(image)
+        sp_angle = _sprocket_rail_angle(image)
+        if skew is None and sp_angle is not None:
+            # Retry the four-edge fit inside the sprocket-free strip so bright perforations
+            # do not drown out the film-gate lines.
+            inner_roi, sp_insets, _, _ = _trim_sprocket_band(_detection_luma(image), (0, h, 0, w))
+            if any(sp_insets):
+                sy1, sy2, sx1, sx2 = inner_roi
+                skew = _edge_fit(np.ascontiguousarray(image[sy1:sy2, sx1:sx2], dtype=np.float32))
+        if skew is not None and sp_angle is not None and abs(skew - sp_angle) > 0.7:
+            # Physical perforations anchor strip tilt when a scene line pulls the four-edge fit off.
+            skew = sp_angle
+        if skew is None:
+            skew = sp_angle
         if skew is not None:
             correction = skew
             angle_confident = True
@@ -320,8 +512,6 @@ def detect_crop_candidate(
     # resolve_roll_crops decides using the whole roll.
     lum = _detection_luma(corrected)
     roi = _trim_opaque_border(lum, final.roi)
-    border = tuple(_side_border(lum, roi)[name] for name in BORDER_SIDES)
-    bright_border = _bright_side_border(lum, roi)
     y1, y2, x1, x2 = roi
     if y2 <= y1 or x2 <= x1:
         return CropEvidence(
@@ -337,6 +527,7 @@ def detect_crop_candidate(
             vertical_edge_profile=np.asarray(final.vertical_edge_profile, dtype=np.float32),
             reason="invalid_geometry",
         )
+    border, bright_border, sp_fracs, has_sprockets, row_occ, col_occ = _measure_box_borders(corrected, lum, roi)
 
     confidence = float(np.clip(final.confidence, 0.0, 1.0))
     return CropEvidence(
@@ -356,6 +547,10 @@ def detect_crop_candidate(
         vertical_edge_profile=np.asarray(final.vertical_edge_profile, dtype=np.float32),
         border=border,
         bright_border=bright_border,
+        sprocket_border=sp_fracs,
+        has_sprockets=has_sprockets,
+        row_occupancy=row_occ,
+        col_occupancy=col_occ,
     )
 
 
@@ -436,6 +631,64 @@ def _roi_coverage(roi: ROI, shape: tuple[int, int]) -> float:
     return max(0.0, (y2 - y1)) * max(0.0, (x2 - x1)) / float(height * width)
 
 
+def _pool_picture_gate(
+    items: Sequence[CropEvidence],
+    use_fallback: bool,
+) -> tuple[float, float, float, int, float, float, float, int]:
+    """Pool post-border exposed picture width and height across frames whose opposite sides
+    both produced finite border measurements."""
+    p_widths: list[float] = []
+    p_centers: list[float] = []
+    p_heights: list[float] = []
+    p_tops: list[float] = []
+    for item in items:
+        if len(item.border) != len(BORDER_SIDES):
+            continue
+        box = item.fallback_roi if use_fallback else item.roi
+        if box is None:
+            continue
+        bx1, by1, bx2, by2 = _normalized_roi(box, item.canvas_shape)
+        bw, bh = bx2 - bx1, by2 - by1
+        if bw <= 0.0 or bh <= 0.0:
+            continue
+        bt, bb, bl, br = item.border
+        if np.isfinite(bl) and np.isfinite(br):
+            pw = bw * (1.0 - bl - br)
+            if 0.25 <= pw <= 1.0:
+                p_widths.append(pw)
+                p_centers.append(bx1 + bw * (bl + (1.0 - bl - br) * 0.5))
+        if np.isfinite(bt) and np.isfinite(bb):
+            ph = bh * (1.0 - bt - bb)
+            if 0.25 <= ph <= 1.0:
+                p_heights.append(ph)
+                p_tops.append(by1 + bt * bh)
+
+    if len(p_widths) >= _MIN_BORDER_SAMPLES:
+        wa = np.asarray(p_widths, dtype=np.float64)
+        ca = np.asarray(p_centers, dtype=np.float64)
+        pw_med = float(np.median(wa))
+        pw_mad = _mad(wa, pw_med)
+        pc_med = float(np.median(ca))
+        pw_n = len(p_widths)
+    else:
+        pw_med = pw_mad = 0.0
+        pc_med = 0.5
+        pw_n = len(p_widths)
+
+    if len(p_heights) >= _MIN_BORDER_SAMPLES:
+        ha = np.asarray(p_heights, dtype=np.float64)
+        ta = np.asarray(p_tops, dtype=np.float64)
+        ph_med = float(np.median(ha))
+        ph_mad = _mad(ha, ph_med)
+        pt_med = float(np.median(ta))
+        ph_n = len(p_heights)
+    else:
+        ph_med = ph_mad = pt_med = 0.0
+        ph_n = len(p_heights)
+
+    return pw_med, pw_mad, pc_med, pw_n, ph_med, ph_mad, pt_med, ph_n
+
+
 def build_roll_template(evidence: Sequence[CropEvidence]) -> RollCropTemplate | None:
     """Build a median/MAD roll template from multi-side, trustworthy detections."""
     trusted = [
@@ -448,13 +701,22 @@ def build_roll_template(evidence: Sequence[CropEvidence]) -> RollCropTemplate | 
     ]
     if len(trusted) < _MIN_TRUSTED_FRAMES < len(evidence):
         trusted = []
-    border, border_samples = _roll_border(evidence)
     from_fallback = False
     if not trusted:
         trusted = _threshold_fallback_frames(evidence)
         from_fallback = True
     if not trusted:
         return None
+
+    # On a real-box roll, pool borders from frames that actually have a film box so full-canvas
+    # fallback borders never mix into template-relative insets (prevents double-cropping).
+    if not from_fallback:
+        boxed_evidence = [item for item in evidence if item.roi is not None]
+        border, border_samples = _roll_border(boxed_evidence)
+    else:
+        border, border_samples = _roll_border(evidence)
+
+    pw_med, pw_mad, pc_med, pw_n, ph_med, ph_mad, pt_med, ph_n = _pool_picture_gate(evidence, from_fallback)
 
     rects = np.asarray([_normalized_roi(item.roi, item.canvas_shape) for item in trusted], dtype=np.float64)
     widths = rects[:, 2] - rects[:, 0]
@@ -498,6 +760,14 @@ def build_roll_template(evidence: Sequence[CropEvidence]) -> RollCropTemplate | 
         border=border,
         border_sample_count=border_samples,
         from_fallback=from_fallback,
+        pic_width=pw_med,
+        pic_width_mad=pw_mad,
+        pic_center_x=pc_med,
+        pic_width_samples=pw_n,
+        pic_height=ph_med,
+        pic_height_mad=ph_mad,
+        pic_top=pt_med,
+        pic_height_samples=ph_n,
     )
 
 
@@ -673,12 +943,234 @@ def _inset_rect_by_border(
     return _clamp_rect((x1, y1, x2, y2))
 
 
-def _apply_target_ratio(roi: ROI, shape: tuple[int, int], target_ratio: str) -> ROI:
-    """Re-impose the target ratio, which the border inset breaks by design."""
+def _reconcile_axis_border(
+    box_lo: float,
+    box_hi: float,
+    own_lo: float,
+    own_hi: float,
+    roll_lo: float,
+    roll_hi: float,
+    floor_lo: float,
+    floor_hi: float,
+    pic_len: float,
+    pic_mad: float,
+    pic_samples: int,
+    pic_lo_fallback: float,
+    occupancy: np.ndarray,
+    axis_px: int,
+    bright_lo: float = float("nan"),
+    bright_hi: float = float("nan"),
+) -> tuple[float, float]:
+    """Reconcile one axis's (start_inset, end_inset) against the roll's exposed picture gate.
+
+    Clean opposite sides within tolerance stay untouched. When one side abstained (dark edge)
+    or walked far off the roll's picture size (dark shadow over-crop or holder-only stop),
+    the clean opposite side anchors the roll's constant `pic_len`. When both sides are dark,
+    the `pic_len` window slides by picture occupancy (falling back to the roll median).
+    """
+    span = box_hi - box_lo
+    if span <= 0.0:
+        return 0.0, 0.0
+
+    # Clamp helper: never shrink below the sprocket floor on either side.
+    def _clamp_pair(lo_in: float, hi_in: float) -> tuple[float, float]:
+        lo_in = max(floor_lo, min(0.35, lo_in))
+        hi_in = max(floor_hi, min(0.35, hi_in))
+        if lo_in + hi_in >= 0.65:
+            return floor_lo, floor_hi
+        return lo_in, hi_in
+
+    lo_ok = np.isfinite(own_lo)
+    hi_ok = np.isfinite(own_hi)
+    r_lo = roll_lo if np.isfinite(roll_lo) else floor_lo
+    r_hi = roll_hi if np.isfinite(roll_hi) else floor_hi
+    has_gate = pic_samples >= _MIN_BORDER_SAMPLES and pic_len > 0.25 and pic_mad <= _MAX_PIC_GATE_MAD
+
+    if not has_gate:
+        return _clamp_pair(own_lo if lo_ok else r_lo, own_hi if hi_ok else r_hi)
+
+    target_frac = min(1.0 - floor_lo - floor_hi, pic_len / span)
+    tol = max(0.015, 4.0 * pic_mad) / span
+    has_occ = occupancy.size == axis_px and axis_px > 0
+
+    def _window_occ(lo_in: float, hi_in: float) -> float:
+        p0 = max(0, min(axis_px, int(round((box_lo + lo_in * span) * axis_px))))
+        p1 = max(p0, min(axis_px, int(round((box_hi - hi_in * span) * axis_px))))
+        return float(np.sum(occupancy[p0:p1])) if p1 > p0 else 0.0
+
+    def _pick_from_candidates(candidates: list[tuple[float, float]]) -> tuple[float, float] | None:
+        feasible = [
+            (lo_c, hi_c)
+            for lo_c, hi_c in candidates
+            if lo_c <= 0.32 and hi_c <= 0.32 and lo_c >= floor_lo - 0.008 and hi_c >= floor_hi - 0.008
+        ]
+        if not feasible:
+            return None
+        if len(feasible) == 1:
+            return _clamp_pair(*feasible[0])
+        # Multiple anchors are geometrically feasible; prefer the window that captures meaningfully
+        # more picture occupancy (avoiding leftover rebate), else smaller roll-median deviation.
+        if has_occ:
+            scored = [(_window_occ(*_clamp_pair(lo_c, hi_c)), lo_c, hi_c) for lo_c, hi_c in feasible]
+            best_s = max(s for s, _, _ in scored)
+            min_gain = 0.008 * target_frac * span * axis_px
+            near_best = [(lo_c, hi_c) for s, lo_c, hi_c in scored if best_s - s <= min_gain]
+            if len(near_best) < len(feasible):
+                feasible = near_best
+        best = min(feasible, key=lambda pair: abs(pair[0] - r_lo) + abs(pair[1] - r_hi))
+        return _clamp_pair(*best)
+
+    def _pick_anchor(cand_lo_anchor: bool, cand_hi_anchor: bool) -> tuple[float, float] | None:
+        cands: list[tuple[float, float]] = []
+        if cand_lo_anchor:
+            cands.append((own_lo, 1.0 - own_lo - target_frac))
+        if cand_hi_anchor:
+            cands.append((1.0 - own_hi - target_frac, own_hi))
+        return _pick_from_candidates(cands)
+
+    if lo_ok and hi_ok:
+        cand_frac = 1.0 - own_lo - own_hi
+        if abs(cand_frac - target_frac) <= tol:
+            return _clamp_pair(own_lo, own_hi)
+        # Disagreed with roll gate (over-cropped dark shadow or under-cropped dark edge):
+        # pick the feasible anchor that maximizes picture occupancy / agrees with the roll.
+        if cand_frac < target_frac - tol:
+            cands = [
+                (own_lo, 1.0 - own_lo - target_frac),
+                (1.0 - own_hi - target_frac, own_hi),
+            ]
+            # When the edge walk ran deep into a dark shadow while the ring measurement
+            # already stopped at the bright rebate-to-picture edge, include that proven
+            # edge as an anchor candidate as well.
+            if np.isfinite(bright_lo) and bright_lo > floor_lo and own_lo - bright_lo > 0.012:
+                cands.append((bright_lo, 1.0 - bright_lo - target_frac))
+            if np.isfinite(bright_hi) and bright_hi > floor_hi and own_hi - bright_hi > 0.012:
+                cands.append((1.0 - bright_hi - target_frac, bright_hi))
+            picked = _pick_from_candidates(cands)
+            if picked is not None:
+                return picked
+        else:
+            # Under-cropped: trust sides near the roll median as well as any side that proved
+            # a bright rebate-to-picture transition via the ring measurement (so a shifted
+            # strip can anchor on its bright side while occupancy still breaks ties if both
+            # sides are viable).
+            lo_bright = np.isfinite(bright_lo) and bright_lo > 0.0
+            hi_bright = np.isfinite(bright_hi) and bright_hi > 0.0
+            lo_clean = own_lo >= r_lo - 0.5 * tol or lo_bright
+            hi_clean = own_hi >= r_hi - 0.5 * tol or hi_bright
+            picked = _pick_anchor(lo_clean, hi_clean)
+            if picked is not None:
+                return picked
+        # Both sides under-cropped or geometrically infeasible: fall through to occupancy/roll.
+    elif lo_ok:
+        picked = _pick_anchor(True, False)
+        if picked is not None:
+            return picked
+    elif hi_ok:
+        picked = _pick_anchor(False, True)
+        if picked is not None:
+            return picked
+
+    # Neither side cleanly anchored: place a `pic_len` window by picture occupancy inside the
+    # sprocket-free span, overriding the roll median only when occupancy improves meaningfully
+    # (preventing small noise ripples on dark frames from drifting off the roll's film gate).
+    lo_fb = (pic_lo_fallback - box_lo) / span
+    fb_valid = 0.0 <= lo_fb <= 0.35 and 0.0 <= 1.0 - lo_fb - target_frac <= 0.35
+    fb_pair = _clamp_pair(lo_fb, 1.0 - lo_fb - target_frac) if fb_valid else _clamp_pair(r_lo, r_hi)
+
+    if has_occ:
+        s_px = int(round((box_lo + floor_lo * span) * axis_px))
+        e_px = int(round((box_hi - floor_hi * span) * axis_px))
+        t_px = target_frac * span * axis_px
+        if e_px - s_px > t_px + 1.0:
+            slice_occ = occupancy[s_px:e_px]
+            if slice_occ.size > 0 and float(np.max(slice_occ) - np.min(slice_occ)) > 0.12:
+                placed = _place_window_by_occupancy(s_px, e_px, t_px, occupancy, 1.0)
+                lo_in = (placed / axis_px - box_lo) / span
+                hi_in = 1.0 - lo_in - target_frac
+                occ_pair = _clamp_pair(lo_in, hi_in)
+                min_gain = 0.003 * t_px
+                if _window_occ(*occ_pair) - _window_occ(*fb_pair) > min_gain:
+                    return occ_pair
+
+    return fb_pair
+
+
+def _reconcile_gate_border(
+    rect: tuple[float, float, float, float],
+    own_border: tuple[float, ...],
+    roll_border: tuple[float, ...],
+    bright_border: tuple[float, ...],
+    sprocket_border: tuple[float, ...],
+    template: RollCropTemplate,
+    row_occ: np.ndarray,
+    col_occ: np.ndarray,
+    canvas_shape: tuple[int, int],
+) -> tuple[float, ...]:
+    """Resolve per-side border insets using roll-gate reconciliation and sprocket floors."""
+    base = _resolve_border(own_border, roll_border, bright_border)
+    if len(base) != len(BORDER_SIDES):
+        return base
+    floors = sprocket_border if len(sprocket_border) == len(BORDER_SIDES) else (0.0, 0.0, 0.0, 0.0)
+    if len(roll_border) != len(BORDER_SIDES):
+        return tuple(max(b, f) for b, f in zip(base, floors, strict=True))
+    own = own_border if len(own_border) == len(BORDER_SIDES) else (float("nan"),) * len(BORDER_SIDES)
+    bright = bright_border if len(bright_border) == len(BORDER_SIDES) else (float("nan"),) * len(BORDER_SIDES)
+    x1, y1, x2, y2 = rect
+    h, w = canvas_shape
+    bt, bb = _reconcile_axis_border(
+        y1,
+        y2,
+        own[0],
+        own[1],
+        roll_border[0],
+        roll_border[1],
+        floors[0],
+        floors[1],
+        template.pic_height,
+        template.pic_height_mad,
+        template.pic_height_samples,
+        template.pic_top,
+        row_occ,
+        h,
+        bright[0],
+        bright[1],
+    )
+    bl, br = _reconcile_axis_border(
+        x1,
+        x2,
+        own[2],
+        own[3],
+        roll_border[2],
+        roll_border[3],
+        floors[2],
+        floors[3],
+        template.pic_width,
+        template.pic_width_mad,
+        template.pic_width_samples,
+        template.pic_center_x - 0.5 * template.pic_width,
+        col_occ,
+        w,
+        bright[2],
+        bright[3],
+    )
+    return (bt, bb, bl, br)
+
+
+def _apply_target_ratio(
+    roi: ROI,
+    shape: tuple[int, int],
+    target_ratio: str,
+    row_occ: np.ndarray | None = None,
+    col_occ: np.ndarray | None = None,
+) -> ROI:
+    """Re-impose the target ratio, sliding toward picture occupancy when available."""
     h, w = shape
     ratio = target_ratio
     if ratio == "Free":
         ratio = _closest_standard_ratio(roi, (h, w), fallback="3:2").value
+    if row_occ is not None and col_occ is not None and row_occ.size == h and col_occ.size == w:
+        return _enforce_ratio_by_occupancy(roi, h, w, ratio, row_occ, col_occ, 1.0)
     return enforce_roi_aspect_ratio(roi, h, w, ratio)
 
 
@@ -716,6 +1208,37 @@ def _own_crop(item: CropEvidence) -> list[ResolvedCrop]:
     ]
 
 
+def _needs_border_enrichment(template: RollCropTemplate) -> bool:
+    return (
+        template.border_sample_count < _MIN_BORDER_SAMPLES
+        or template.pic_width_samples < _MIN_BORDER_SAMPLES
+        or template.pic_height_samples < _MIN_BORDER_SAMPLES
+    )
+
+
+def _enrich_template_borders(
+    target: RollCropTemplate,
+    donor: RollCropTemplate,
+) -> RollCropTemplate:
+    """Borrow physical border and picture-gate pools from a fuller template."""
+    use_border = target.border_sample_count < _MIN_BORDER_SAMPLES and donor.border_sample_count >= _MIN_BORDER_SAMPLES
+    use_width = target.pic_width_samples < _MIN_BORDER_SAMPLES and donor.pic_width_samples >= _MIN_BORDER_SAMPLES
+    use_height = target.pic_height_samples < _MIN_BORDER_SAMPLES and donor.pic_height_samples >= _MIN_BORDER_SAMPLES
+    return replace(
+        target,
+        border=donor.border if use_border else target.border,
+        border_sample_count=donor.border_sample_count if use_border else target.border_sample_count,
+        pic_width=donor.pic_width if use_width else target.pic_width,
+        pic_width_mad=donor.pic_width_mad if use_width else target.pic_width_mad,
+        pic_center_x=donor.pic_center_x if use_width else target.pic_center_x,
+        pic_width_samples=donor.pic_width_samples if use_width else target.pic_width_samples,
+        pic_height=donor.pic_height if use_height else target.pic_height,
+        pic_height_mad=donor.pic_height_mad if use_height else target.pic_height_mad,
+        pic_top=donor.pic_top if use_height else target.pic_top,
+        pic_height_samples=donor.pic_height_samples if use_height else target.pic_height_samples,
+    )
+
+
 def resolve_roll_crops(
     evidence: Sequence[CropEvidence],
     *,
@@ -724,10 +1247,29 @@ def resolve_roll_crops(
     """Resolve trustworthy and template-supported frames; ambiguous frames abstain."""
     # A portrait frame's rect and fitted angle describe a different canvas.
     pooled = [item for item in evidence if item.reason != "unsupported_orientation"]
-    templates = {
-        ratio: build_roll_template([item for item in pooled if item.target_ratio == ratio])
-        for ratio in dict.fromkeys(item.target_ratio for item in evidence)
-    }
+    ratios = list(dict.fromkeys(item.target_ratio for item in evidence))
+    templates = {ratio: build_roll_template([item for item in pooled if item.target_ratio == ratio]) for ratio in ratios}
+    # Share physical border and picture-gate pools between Free and a single dominant
+    # explicit ratio when one side has too few frames on its own (for example when a user
+    # switches a handful of frames between Free and 3:2 before re-running batch crop).
+    # Two different explicit ratios (such as 3:2 and 4:3) still never borrow from each other.
+    free_template = templates.get("Free")
+    if free_template is not None:
+        if free_template.border_sample_count >= _MIN_BORDER_SAMPLES:
+            for ratio in ratios:
+                if ratio == "Free":
+                    continue
+                tmpl = templates.get(ratio)
+                if tmpl is not None and _needs_border_enrichment(tmpl):
+                    templates[ratio] = _enrich_template_borders(tmpl, free_template)
+        if _needs_border_enrichment(free_template):
+            explicit_donors = [
+                tmpl
+                for ratio, tmpl in templates.items()
+                if ratio != "Free" and tmpl is not None and tmpl.border_sample_count >= _MIN_BORDER_SAMPLES
+            ]
+            if len(explicit_donors) == 1:
+                templates["Free"] = _enrich_template_borders(free_template, explicit_donors[0])
 
     # A portrait frame resolves before the roll is consulted, and whether or not the roll
     # produced a template: it took no part in either, so neither can place it.
@@ -743,6 +1285,7 @@ def resolve_roll_crops(
             continue
 
         calibrated = False
+        from_template_box = False
         # Only a fallback template reaches for the threshold box. Where the roll found real
         # boxes, a weak frame still goes to the edge profile: that reads the roll's geometry,
         # where the threshold box is near enough the whole frame to be no crop at all.
@@ -760,7 +1303,27 @@ def resolve_roll_crops(
         else:
             rect = _rect_from_edge_profile(item, template)
             if rect is None:
-                continue
+                # A dark frame (such as a night scene or dark slide) with no vertical edge
+                # contrast still carries real film evidence when periodic sprocket holes or a
+                # film-edge skew fit were confirmed. Flat noise / blank light-table shots carry
+                # neither and continue to abstain.
+                can_recover = (
+                    (item.has_sprockets or item.angle_confident)
+                    and template.sample_count >= _MIN_TRUSTED_FRAMES
+                    and template.width_mad <= 0.03
+                    and template.top_mad <= 0.03
+                )
+                if not can_recover:
+                    continue
+                rect = _clamp_rect(
+                    (
+                        template.center_x - 0.5 * template.width,
+                        template.top,
+                        template.center_x + 0.5 * template.width,
+                        template.top + template.height,
+                    )
+                )
+            from_template_box = True
             calibrated = True
             confidence = min(0.55, template.confidence * 0.72)
 
@@ -780,14 +1343,28 @@ def resolve_roll_crops(
         # re-seated partway through a roll, a handful of frames sat degrees off the median and
         # were each rotated off their own edges to meet a consensus that did not describe them.
         own_measurement = item.angle_confident or angle_trusted
-        if item.roi is None or not (own_measurement and divergence <= max(_CONFIRMED_ANGLE_TOL, angle_tol)):
+        if from_template_box or not (own_measurement and divergence <= max(_CONFIRMED_ANGLE_TOL, angle_tol)):
             target_angle = template.correction_angle
             rect = _map_rect_between_rotations(rect, item.canvas_shape, angle, target_angle)
             angle = target_angle
             calibrated = True
         angle = float(np.clip(angle, -FINE_ROTATION_LIMIT, FINE_ROTATION_LIMIT))
 
-        border = _resolve_border(item.border, template.border, item.bright_border)
+        # When `rect` came from a real-box template (not the full-canvas fallback), `item.border`
+        # was measured on the full uncropped canvas and must not be subtracted a second time.
+        own_border = (float("nan"),) * len(BORDER_SIDES) if from_template_box else item.border
+        sprocket_floor = () if from_template_box else item.sprocket_border
+        border = _reconcile_gate_border(
+            rect,
+            own_border,
+            template.border,
+            () if from_template_box else item.bright_border,
+            sprocket_floor,
+            template,
+            item.row_occupancy,
+            item.col_occupancy,
+            item.canvas_shape,
+        )
         if item.rebate_trim != 1.0:
             border = tuple(value * item.rebate_trim for value in border)
         inset = _inset_rect_by_border(rect, border)
@@ -796,7 +1373,7 @@ def resolve_roll_crops(
         if trimmed:
             # Only the inset breaks the ratio, so only the inset re-imposes it. An untrimmed
             # rect passes through exactly, keeping half-open pixel bounds.
-            roi = _apply_target_ratio(roi, item.canvas_shape, item.target_ratio)
+            roi = _apply_target_ratio(roi, item.canvas_shape, item.target_ratio, item.row_occupancy, item.col_occupancy)
         # A measured inset already lands on the rebate edge, so padding it back out by an
         # unrelated fraction would restore the rebate.
         pad_ratio = 0.0 if trimmed else safety_border

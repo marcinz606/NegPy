@@ -222,6 +222,67 @@ def _trim_film_edges(lum: np.ndarray, film_roi: ROI) -> ROI:
     return negpy_core.trim_film_edges(np.ascontiguousarray(lum, dtype=np.float32), tuple(int(v) for v in film_roi))
 
 
+def _detect_sprocket_band(lum: np.ndarray, roi: ROI) -> tuple[tuple[int, int, int, int], Optional[float], Optional[float]]:
+    """Detect periodic sprocket-hole bands along the outer edges of `roi`; negpy_core holds the rules."""
+    insets, rail_angle, bridge_luma = negpy_core.detect_sprocket_band(
+        np.ascontiguousarray(lum, dtype=np.float32), tuple(int(v) for v in roi)
+    )
+    st, sb, sl, sr = insets
+    return (int(st), int(sb), int(sl), int(sr)), rail_angle, bridge_luma
+
+
+def _trim_sprocket_band(lum: np.ndarray, roi: ROI) -> tuple[ROI, tuple[int, int, int, int], Optional[float], Optional[float]]:
+    """Inset `roi` past any detected periodic sprocket perforation rows, never collapsing the box."""
+    y1, y2, x1, x2 = (int(v) for v in roi)
+    insets, rail_angle, bridge_luma = _detect_sprocket_band(lum, (y1, y2, x1, x2))
+    st, sb, sl, sr = insets
+    if not any(insets):
+        return (y1, y2, x1, x2), (0, 0, 0, 0), rail_angle, bridge_luma
+    ny1, ny2, nx1, nx2 = y1 + st, y2 - sb, x1 + sl, x2 - sr
+    if (ny2 - ny1) < 0.6 * (y2 - y1) or (nx2 - nx1) < 0.6 * (x2 - x1):
+        return (y1, y2, x1, x2), (0, 0, 0, 0), rail_angle, bridge_luma
+    return (ny1, ny2, nx1, nx2), insets, rail_angle, bridge_luma
+
+
+def _picture_occupancy_profiles(
+    img: ImageBuffer,
+    roi: ROI,
+    bridge_luma: Optional[float] = None,
+) -> tuple[np.ndarray, np.ndarray, Optional[tuple[float, float, float]]]:
+    """Per-row and per-column `[0, 1]` picture occupancy inside `roi`; negpy_core holds the rules."""
+    rgb = np.ascontiguousarray(_ensure_color(img), dtype=np.float32)
+    return negpy_core.picture_occupancy_profiles(rgb, tuple(int(v) for v in roi), bridge_luma)
+
+
+def _border_inside_occupancy(
+    row_occ: np.ndarray,
+    col_occ: np.ndarray,
+    roi: ROI,
+    borders: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    """Mean picture occupancy in the narrow strip immediately inward of each measured border."""
+    return negpy_core.border_inside_occupancy(
+        np.ascontiguousarray(row_occ, dtype=np.float32),
+        np.ascontiguousarray(col_occ, dtype=np.float32),
+        tuple(int(v) for v in roi),
+        tuple(float(v) for v in borders),
+    )
+
+
+def _settle_border_ramps(
+    lum: np.ndarray,
+    roi: ROI,
+    borders: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    """Advance finite measured borders past soft film-gate transition ramps and rounded corners."""
+    bt, bb, bl, br = negpy_core.settle_border_ramps(
+        np.ascontiguousarray(lum, dtype=np.float32),
+        tuple(int(v) for v in roi),
+        tuple(float(v) for v in borders),
+    )
+    return (float(bt), float(bb), float(bl), float(br))
+
+
 def _find_rebate_level(lum: np.ndarray, film_roi: ROI, bed: Optional[float] = None) -> Optional[Tuple[float, float]]:
     """
     Searches the four border strips inside the film box for a rebate plateau:
@@ -811,12 +872,32 @@ def get_autocrop_coords(
     row_occ = col_occ = None
     if mode == AutocropMode.FILM:
         roi = film_roi
-    elif from_contours:
-        roi, row_occ, col_occ = _refine_roi_to_image(det, film_roi)
     else:
-        # The threshold fallback's box is too loose to refine inward, but the mask/base walk
-        # reads the edges themselves and needs no well-found box.
-        roi = _trim_film_edges(lum, film_roi)
+        inner_roi, sp_insets, _, _ = _trim_sprocket_band(lum, film_roi)
+        if any(sp_insets):
+            sy1, sy2, sx1, sx2 = inner_roi
+            sub_det = np.ascontiguousarray(det[sy1:sy2, sx1:sx2], dtype=np.float32)
+            sub_lum = _detection_luma(sub_det)
+            sub_box = (0, sy2 - sy1, 0, sx2 - sx1)
+            if from_contours:
+                sroi, s_row_occ, s_col_occ = _refine_roi_to_image(sub_det, sub_box)
+            else:
+                sroi = _trim_film_edges(sub_lum, sub_box)
+                s_row_occ = s_col_occ = None
+            roi = (sy1 + sroi[0], sy1 + sroi[1], sx1 + sroi[2], sx1 + sroi[3])
+            if s_row_occ is not None and s_col_occ is not None:
+                row_occ = np.zeros(det.shape[0], dtype=np.float32)
+                col_occ = np.zeros(det.shape[1], dtype=np.float32)
+                row_occ[sy1:sy2] = s_row_occ
+                col_occ[sx1:sx2] = s_col_occ
+            else:
+                row_occ, col_occ, _ = _picture_occupancy_profiles(det, inner_roi)
+        elif from_contours:
+            roi, row_occ, col_occ = _refine_roi_to_image(det, film_roi)
+        else:
+            # The threshold fallback's box is too loose to refine inward, but the mask/base walk
+            # reads the edges themselves and needs no well-found box.
+            roi = _trim_film_edges(lum, film_roi)
 
     roi = scale_roi_inset(film_roi, roi, rebate_trim)
     roi = _scale_roi(roi, det_scale, h, w)
