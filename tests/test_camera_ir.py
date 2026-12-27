@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from negpy.domain.models import TiffCompression, WorkspaceConfig
+from negpy.features.retouch.logic import ir_attenuation_onset, ir_defect_score, ir_detect_cutoff, ir_ratio, route_wide_defects
 from negpy.features.retouch.models import RetouchConfig
 from negpy.features.rgbscan.models import RgbScanConfig
 from negpy.infrastructure.capture.base import CAPTURE_ORDER, Channel
@@ -16,7 +17,7 @@ from negpy.infrastructure.capture.scanlight import Scanlight
 from negpy.infrastructure.simulated.gphoto import SimGphoto
 from negpy.services.capture.service import CaptureService
 from negpy.services.export.linear_output import _decode_linear
-from negpy.services.rendering.camera_ir import camera_ir_token, load_camera_ir, warp_camera_ir
+from negpy.services.rendering.camera_ir import _black_holder, camera_ir_token, load_camera_ir, warp_camera_ir
 from negpy.services.rendering.image_processor import ImageProcessor
 from negpy.services.rendering.preview_manager import PreviewManager
 
@@ -210,3 +211,43 @@ def test_a_merged_triplet_keeps_its_infrared(frame) -> None:
     assert [r.error for r in done] == [""]
     _out, _dims, meta = PreviewManager().load_linear_preview(out, "Adobe RGB")
     assert meta["ir_preview"] is not None and 0 < _specks(meta["ir_preview"]).mean() < 0.05
+
+
+def _held_film(holder: float, soft_px: int, bleed: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(visible, infrared, scratch) of a negative in a holder that infrared shows at level *holder*
+    with an edge *soft_px* wide, and whose dyes block infrared by *bleed* of their density."""
+    h, w, border = 800, 1200, 70
+    rng = np.random.default_rng(3)
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    density = 0.8 + 0.2 * np.sin(x / 61) + 0.3 * (np.sin(x / 19) * np.cos(y / 17) > 0.3) + 0.25 * (np.sin((x + 2 * y) / 37) > 0)
+    inside = np.minimum(np.minimum(x, w - 1 - x), np.minimum(y, h - 1 - y)) - border
+    scratch = (np.abs(y - 400 - 30 * np.sin(x / 40)) < 2) & (np.abs(x - 600) < 150)
+    depth = np.where(scratch, 0.45, 1.0)
+    gate, soft_gate = (inside >= 0).astype(float), np.clip(inside / soft_px + 0.5, 0.0, 1.0)
+    noise = 1.0 + 0.01 * rng.standard_normal((4, h, w))
+    visible = 10.0 ** (-density[..., None] * np.array([0.9, 1.0, 1.1])) * (depth * gate * noise[:3]).transpose(1, 2, 0) + 0.001
+    infrared = 0.9 * 10.0 ** (-bleed * (density - density.min())) * depth * soft_gate * noise[3] + holder * (1.0 - soft_gate)
+    return visible.astype(np.float32), infrared.astype(np.float32), scratch
+
+
+@pytest.mark.parametrize("holder", [0.002, 0.06, 0.15])
+@pytest.mark.parametrize("bleed", [0.0, 0.2])
+def test_a_dim_soft_edged_holder_is_no_defect(holder, bleed) -> None:
+    visible, infrared, scratch = _held_film(holder, 30, bleed)
+    ratio, _det, degenerate, _gammas = ir_ratio(_black_holder(infrared), visible)
+    score = ir_defect_score(ratio, ir_detect_cutoff(0.5, True), ir_attenuation_onset(0.5))
+    routed = route_wide_defects(score, budget=None)
+    assert not degenerate
+    assert routed is None or routed.mean() < 0.002
+    assert np.mean(score[scratch] < 1.0) > 0.95
+
+
+def test_film_without_a_holder_keeps_its_whole_infrared_plane() -> None:
+    _visible, infrared, _scratch = _held_film(0.002, 30, 0.2)
+    film = infrared[120:-120, 120:-120]
+    assert np.array_equal(_black_holder(film), film)
+
+
+def test_a_silver_image_is_still_refused() -> None:
+    visible, infrared, _scratch = _held_film(0.06, 30, 0.9)
+    assert ir_ratio(_black_holder(infrared), visible)[2]

@@ -26,6 +26,15 @@ _FILM_LEVEL = 0.9
 _FILM_PERCENTILE = 95.0
 # A film level under this fraction of full scale is sensor noise: an IR-cut filter blocks the light.
 _MIN_LEVEL = 0.005
+# Under this share of the film level a region is the holder, whose lit edge a lens blurs and never blacks out.
+_HOLDER_LEVEL = 0.5
+# Smallest holder region, as a fraction of the frame.
+_HOLDER_MIN_AREA = 0.002
+# Long edge the holder is found at, and the widest soft edge there, in px.
+_HOLDER_EDGE = 1600
+_RIM_MAX_PX = 48
+# The soft edge ends where the plane reaches this share of the level farther in.
+_RIM_END = 0.97
 # Largest difference in aspect ratio between the two shots of one frame.
 _ASPECT_TOLERANCE = 0.01
 
@@ -67,6 +76,34 @@ def _decode(path: str) -> np.ndarray:
     return negpy_core.mean_channels(np.ascontiguousarray(uint16_to_float32(ensure_rgb(rgb))))
 
 
+def _black_holder(ir: np.ndarray) -> np.ndarray:
+    """*ir* with the film holder at the frame's border and its soft edge at 0, which dust detection
+    reads as no film. A dim holder or a blurred edge otherwise scores as one large defect."""
+    h, w = ir.shape
+    shrink = min(1.0, _HOLDER_EDGE / max(h, w))
+    size = (max(1, round(w * shrink)), max(1, round(h * shrink)))
+    small = negpy_core.resize_area(np.ascontiguousarray(ir), size) if shrink < 1.0 else ir
+    dark = np.ascontiguousarray(small < _HOLDER_LEVEL * _FILM_LEVEL, dtype=np.uint8)
+    count, labels, stats, _ = negpy_core.connected_components_with_stats(dark, 8)
+    rim = np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])
+    holder = np.zeros(count, bool)
+    holder[np.unique(rim)] = True
+    holder &= np.asarray(stats)[:, 4] >= _HOLDER_MIN_AREA * dark.size
+    holder[0] = False
+    if not holder.any() or holder[labels].all():
+        return ir
+    distance = np.asarray(negpy_core.distance_transform(np.ascontiguousarray(~holder[labels], dtype=np.uint8), 2, 5))
+    # One width for the whole edge, from medians, so dust on it does not widen it.
+    levels = [
+        float(np.median(small[ring])) if (ring := (distance > d) & (distance <= d + 1)).any() else 0.0 for d in range(_RIM_MAX_PX + 1)
+    ]
+    width = next((d for d, level in enumerate(levels) if level >= _RIM_END * levels[-1]), _RIM_MAX_PX)
+    gone = np.ascontiguousarray(distance <= width + 1, dtype=np.uint8)
+    if gone.shape != ir.shape:
+        gone = negpy_core.resize_nearest(gone, (w, h))
+    return np.where(gone > 0, np.float32(0.0), ir)
+
+
 def load_camera_ir(file_path: str, visible: np.ndarray, orientation: int = 1) -> Optional[np.ndarray]:
     """The infrared plane [0, 1] of the frame at *file_path*, aligned to *visible* at its shape, or
     None without a usable one. *visible* is the whole frame, turned by EXIF *orientation* and not yet
@@ -85,7 +122,7 @@ def load_camera_ir(file_path: str, visible: np.ndarray, orientation: int = 1) ->
             logger.warning("Infrared RAW %s is black; ignored", path)
             return None
         ir = np.minimum(ir * np.float32(max(1.0, _FILM_LEVEL / level)), np.float32(1.0))
-        return align_ir(ir, visible)
+        return _black_holder(align_ir(ir, visible))
     except Exception:
         logger.exception("Infrared RAW could not be read: %s", path)
         return None
