@@ -19,6 +19,14 @@ expired-film rescue (negative2positive/src/pipeline/expiredRescue.js), Copyright
 density after the fade matrix, not on the display-encoded positive.
 https://github.com/lexluthor0304/NegativeConverter
 
+The chart shapes in negpy_core/src/chart.rs follow Qt's QStroker and QDashStroker for
+outlines and dashes, Copyright (C) The Qt Company Ltd., used under the GPL v3, and the
+gray rasterizer of the FreeType Project (which Qt paints with) for coverage, under the
+FreeType License. Modified by NegPy: coverage adds up on a grid of cells.
+Portions of this software are copyright (C) The FreeType Project (https://freetype.org).
+All rights reserved.
+https://code.qt.io/cgit/qt/qtbase.git
+
 The Plustek USB driver lives in the separate [pyopticfilm](https://github.com/jboneng/pyopticfilm) package. NegPy integrates it via `negpy/infrastructure/scanners/plustek_backend.py`. That driver includes
 material derived from or informed by the SANE Project genesys backend
 (Scanner Access Now Easy), GNU GPL:

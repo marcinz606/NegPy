@@ -1,9 +1,10 @@
 from negpy.kernel.system.i18n import tr
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import negpy_core
 import numpy as np
-from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6 import sip
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QBrush,
     QColor,
@@ -12,8 +13,10 @@ from PyQt6.QtGui import (
     QLinearGradient,
     QPainter,
     QPainterPath,
+    QPaintEngine,
     QPen,
     QPolygonF,
+    QRegion,
 )
 from PyQt6.QtWidgets import QWIDGETSIZE_MAX, QApplication, QBoxLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
@@ -76,10 +79,6 @@ def _tone_x(tone: Any, w: int) -> Any:
     return (tone - _TONE_MIN) / (_TONE_MAX - _TONE_MIN) * w
 
 
-#: Strip width in px, and how far a pen reaches past its points.
-_STRIP_PX, _PEN_REACH_PX = 32, 2.0
-
-
 def _polygon(xs: np.ndarray, ys: np.ndarray) -> QPolygonF:
     polygon = QPolygonF()
     polygon.fill(QPointF(), len(xs))
@@ -90,47 +89,149 @@ def _polygon(xs: np.ndarray, ys: np.ndarray) -> QPolygonF:
     return polygon
 
 
-def _draw_histogram_trace(
-    painter: QPainter,
+class _ChartPainter(QPainter):
+    """Paints a chart, and draws its traces and curves with negpy_core straight into the picture Qt paints on: the
+    same pixels, many times faster. Where that is not possible, Qt draws them."""
+
+    _STRIP_PX, _PEN_REACH_PX = 32, 2.0
+
+    def __init__(self, chart: QWidget, region: QRegion) -> None:
+        super().__init__(chart)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._bounds = region.boundingRect()
+        self._core_draws = False
+        self._picture = self._open_picture(region)
+
+    def _open_picture(self, region: QRegion) -> tuple | None:
+        engine, place = self.paintEngine(), self.deviceTransform()
+        if engine is None or engine.type() != QPaintEngine.Type.Raster or region.rectCount() != 1 or self.hasClipping():
+            return None
+        if place.isRotating() or min(place.m11(), place.m22()) <= 0:
+            return None
+        image = sip.cast(engine.paintDevice(), QImage)  # a raster engine paints on nothing else
+        if image.depth() != 32:
+            return None
+        # The pixels of other formats, as on a 10-bit screen, can still be kept.
+        self._core_draws = image.format() in (QImage.Format.Format_RGB32, QImage.Format.Format_ARGB32_Premultiplied)
+        # As Qt cuts a widget off at a scale such as 1.25: each edge is rounded by itself.
+        rect = region.boundingRect()
+        (x0, y0), (x1, y1) = (
+            (min(max(at.x(), 0), image.width()), min(max(at.y(), 0), image.height()))
+            for at in (place.map(rect.topLeft()), place.map(rect.bottomRight() + QPoint(1, 1)))
+        )
+        bits = sip.voidptr(int(image.constBits()), image.sizeInBytes(), True)
+        return (
+            np.frombuffer(bits, np.uint32).reshape(image.height(), -1),
+            (x0, y0, x1, y1),
+            (place.m11(), place.m22()),
+            (place.dx(), place.dy()),
+        )
+
+    def _target(self, color: QColor, span: tuple[int, int] | None = None) -> tuple[tuple, tuple] | None:
+        """negpy_core's arguments before and after the points, or None where Qt has to draw."""
+        mode = self.compositionMode()
+        if self._picture is None or not self._core_draws or mode not in (_OVER, _PLUS):
+            return None
+        px, clip, scale, offset = self._picture
+        if span is not None:
+            left, right = (self.deviceTransform().map(QPoint(x, 0)).x() for x in span)
+            x0, y0, x1, y1 = clip
+            x0 = min(max(x0, left), x1)  # the span may lie in a part of the chart that is cut off
+            clip = x0, y0, max(x0, min(x1, right)), y1
+        return (px, clip, scale, offset), (color.rgba64().premultiplied().toArgb32(), mode == _PLUS)
+
+    def pixels(self) -> tuple[tuple, np.ndarray] | None:
+        """The chart's pixels as painted so far, after the place that they hold for."""
+        if self._picture is None:
+            return None
+        px, clip, *place = self._picture
+        x0, y0, x1, y1 = clip
+        return (clip, *place), px[y0:y1, x0:x1]
+
+    def fill_under(self, xs: np.ndarray, ys: np.ndarray, floor: float, span: tuple[int, int] | None = None, sideways: bool = False) -> None:
+        """Fill a histogram's trace down to `floor` with the brush, only inside the `span` of x when one is given. A
+        `sideways` trace runs up the chart, and its floor is an x. A gradient is left to Qt."""
+        solid = self.brush().style() == Qt.BrushStyle.SolidPattern
+        target = self._target(self.brush().color(), span) if solid else None
+        if target and negpy_core.chart_fill(*target[0], *_closed(xs, ys, floor, sideways), *target[1]):
+            return
+        self.save()
+        self.setPen(Qt.PenStyle.NoPen)
+        for part in self._strips(ys if sideways else xs, span, sideways):
+            self.drawPolygon(_polygon(*_closed(xs[part], ys[part], floor, sideways)))
+        self.restore()
+
+    def stroke_line(self, xs: np.ndarray, ys: np.ndarray, spiky: bool = False, sideways: bool = False) -> None:
+        """Stroke the line through the points with the pen. A `spiky` one is a histogram's trace."""
+        pen = self.pen()
+        # Qt has a quicker way of its own for a line this thin, with other pixels.
+        thin = pen.widthF() * self.deviceTransform().m11() <= 1.0
+        if not thin and len(xs) > 2 and (target := self._target(pen.color())):
+            dashes = [] if pen.style() == Qt.PenStyle.SolidLine else [part * pen.widthF() for part in pen.dashPattern()]
+            if negpy_core.chart_stroke(*target[0], xs, ys, pen.widthF(), dashes, *target[1]):
+                return
+        if thin or not spiky:
+            self.drawPolyline(_polygon(xs, ys))
+            return
+        self.save()
+        for part in self._strips(ys if sideways else xs, sideways=sideways):
+            self.drawPolyline(_polygon(xs[part], ys[part]))
+        self.restore()
+
+    def _strips(self, along: np.ndarray, span: tuple[int, int] | None = None, sideways: bool = False) -> Iterator[slice]:
+        """The points of each strip of a trace, with the painter clipped to the strip. Qt starts a smooth shape over
+        with a larger buffer each time it proves too complex, so a spiky one goes in strips: the same pixels, several
+        times faster."""
+        x, y, w, h = self._bounds.getRect()
+        start, end = (y, y + h) if sideways else (x, x + w)
+        if span is not None:
+            start, end = max(start, span[0]), min(end, span[1])
+        ascending, n = along[0] <= along[-1], len(along)
+        order = along if ascending else along[::-1]
+        for a0 in range(start, end, self._STRIP_PX):
+            a1 = min(a0 + self._STRIP_PX, end)
+            first = max(int(np.searchsorted(order, a0 - self._PEN_REACH_PX)) - 1, 0)
+            last = min(int(np.searchsorted(order, a1 + self._PEN_REACH_PX)) + 1, n)
+            if last - first < 2:
+                continue
+            self.save()
+            self.setClipRect(QRect(x, a0, w, a1 - a0) if sideways else QRect(a0, y, a1 - a0, h))
+            yield slice(first, last) if ascending else slice(n - last, n - first)
+            self.restore()
+
+
+_OVER, _PLUS = QPainter.CompositionMode.CompositionMode_SourceOver, QPainter.CompositionMode.CompositionMode_Plus
+
+
+def _draw_histogram(
+    painter: _ChartPainter,
     xs: np.ndarray,
     ys: np.ndarray,
-    floor: float | None = None,
-    span: tuple[int, int] | None = None,
+    floor: float,
+    color: str,
+    alpha_fill: int = 0,
+    alpha_line: int = 0,
     sideways: bool = False,
 ) -> None:
-    """Stroke a histogram's trace, or fill it down to `floor`, only inside the `span` of x when one is given. A
-    `sideways` trace runs up the chart: its floor is an x, and its span is one of y.
-    Qt starts a smooth shape over with a larger buffer each time it proves too complex, so a spiky
-    trace goes in strips: the same pixels, several times faster."""
-    along, values = (ys, xs) if sideways else (xs, ys)
+    """A histogram's trace over its fill down to `floor`; an alpha of 0 leaves either one out."""
+    if alpha_fill:
+        painter.setBrush(with_alpha(color, alpha_fill))
+        painter.fill_under(xs, ys, floor, sideways=sideways)
+    if alpha_line:
+        painter.setPen(QPen(with_alpha(color, alpha_line), 1.0))
+        painter.stroke_line(xs, ys, spiky=True, sideways=sideways)
 
-    def shape(along: np.ndarray, values: np.ndarray) -> QPolygonF:
-        return _polygon(values, along) if sideways else _polygon(along, values)
 
-    if floor is None and span is None and painter.pen().widthF() * painter.deviceTransform().m11() <= 1.0:
-        painter.drawPolyline(shape(along, values))  # Qt draws a line this thin without the buffer
-        return
-    ascending = along[0] <= along[-1]
-    order = along if ascending else along[::-1]
-    n = len(along)
-    start, end = (int(order[0] - _PEN_REACH_PX), int(order[-1] + _PEN_REACH_PX) + 1) if span is None else span
-    low, high = int(values.min() - _PEN_REACH_PX), int(max(values.max(), floor or 0.0) + _PEN_REACH_PX) + 1
-    painter.save()
-    for a0 in range(start, end, _STRIP_PX):
-        a1 = min(a0 + _STRIP_PX, end)
-        first = max(int(np.searchsorted(order, a0 - _PEN_REACH_PX)) - 1, 0)
-        last = min(int(np.searchsorted(order, a1 + _PEN_REACH_PX)) + 1, n)
-        if last - first < 2:
-            continue
-        part = slice(first, last) if ascending else slice(n - last, n - first)
-        pa, pv = along[part], values[part]
-        strip = QRect(a0, low, a1 - a0, high - low)
-        painter.setClipRect(QRect(strip.y(), strip.x(), strip.height(), strip.width()) if sideways else strip)
-        if floor is None:
-            painter.drawPolyline(shape(pa, pv))
-        else:
-            painter.drawPolygon(shape(np.concatenate((pa[:1], pa, pa[-1:])), np.concatenate(([floor], pv, [floor]))))
-    painter.restore()
+def _closed(xs: np.ndarray, ys: np.ndarray, floor: float, sideways: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """The area between a trace and `floor`."""
+
+    def ends_along(along: np.ndarray) -> np.ndarray:
+        return np.concatenate((along[:1], along, along[-1:]))
+
+    def ends_down(values: np.ndarray) -> np.ndarray:
+        return np.concatenate(([floor], values, [floor]))
+
+    return (ends_down(xs), ends_along(ys)) if sideways else (ends_along(xs), ends_down(ys))
 
 
 #: A curve's points are an (n, 2) array from the curve math to the drawing: a drag makes new ones for every frame.
@@ -175,8 +276,8 @@ class PhotometricCurveWidget(QWidget):
         self._density_bins: np.ndarray | None = None
         # The array set_density_histogram last received: the same one again returns early.
         self._density_bins_src: Any = None
-        # (settings, density bins, the picture drawn from them). See _draw_backdrop.
-        self._backdrop: tuple[tuple, np.ndarray | None, QImage] | None = None
+        # (settings, density bins, the pixels drawn from them). See _draw_backdrop.
+        self._backdrop: tuple[tuple, np.ndarray | None, np.ndarray] | None = None
         self._output_counts: np.ndarray | None = None  # (4, 256) [R, G, B, L]
         # Per-channel density traces only while Peek Negative is up: the print's own output
         # histogram already carries color information the rest of the time.
@@ -318,10 +419,10 @@ class PhotometricCurveWidget(QWidget):
 
     # ── coordinate helpers ────────────────────────────────────────────────────
 
-    def _wx(self, dx: float, w: int) -> float:
+    def _wx(self, dx: Any, w: int) -> Any:
         return (dx - self._X_MIN) / (self._X_MAX - self._X_MIN) * w
 
-    def _wy(self, dy: float, h: int) -> float:
+    def _wy(self, dy: Any, h: int) -> Any:
         return _tone_y(dy, h)
 
     def _path(self, pts: np.ndarray, w: int, h: int) -> QPainterPath:
@@ -577,17 +678,26 @@ class PhotometricCurveWidget(QWidget):
 
     # ── painting ─────────────────────────────────────────────────────────────
 
+    def event(self, event) -> bool:
+        if event.type() in (QEvent.Type.Show, QEvent.Type.DynamicPropertyChange, QEvent.Type.DevicePixelRatioChange):
+            self._sync_opaque()
+        return super().event(event)
+
+    def _sync_opaque(self) -> None:
+        """Skip the backgrounds under the chart's own ground. At a fractional scale it may leave part of an edge pixel
+        to them."""
+        covers = not self.property(ON_PLATE) and self.devicePixelRatioF().is_integer()
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, covers)
+
     def paintEvent(self, event) -> None:
+        painter = _ChartPainter(self, event.region())
         view = self.view()
         if view == "print":
-            self._paint_print_view()
+            self._paint_print_view(painter)
             return
         if not len(self._curve_pts):
+            _fill_ground(painter, self)
             return
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
         w = self.width()
         h = self.height()
 
@@ -631,7 +741,7 @@ class PhotometricCurveWidget(QWidget):
             if len(self._ghost_pts):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(with_alpha(THEME.text_secondary, 90), 1, Qt.PenStyle.DashLine))
-                painter.drawPath(self._path(self._ghost_pts, w, h))
+                painter.stroke_line(self._wx(self._ghost_pts[:, 0], w), self._wy(self._ghost_pts[:, 1], h))
                 if self._ghost_pivot:
                     painter.setBrush(QBrush(with_alpha(THEME.text_secondary, 90)))
                     painter.setPen(Qt.PenStyle.NoPen)
@@ -644,11 +754,11 @@ class PhotometricCurveWidget(QWidget):
                 painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
                 for color, pts in self._channel_curves:
                     painter.setPen(QPen(color, 1.5))
-                    painter.drawPath(self._path(pts, w, h))
+                    painter.stroke_line(self._wx(pts[:, 0], w), self._wy(pts[:, 1], h))
                 painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
             else:
                 painter.setPen(QPen(QColor(THEME.text_on_accent), 1.5))
-                painter.drawPath(curve_path)
+                painter.stroke_line(self._wx(self._curve_pts[:, 0], w), self._wy(self._curve_pts[:, 1], h))
 
             # P3: Pivot crosshairs + dot
             if self._pivot_pt:
@@ -679,12 +789,10 @@ class PhotometricCurveWidget(QWidget):
 
         self._draw_labels(painter, w, h)
 
-    def _paint_print_view(self) -> None:
+    def _paint_print_view(self, painter: _ChartPainter) -> None:
         """The print's histogram across the plot, over the lying zone strip, with a guide at each zone's edge."""
         from negpy.features.exposure.analysis import encoded_of_zone
 
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
         _fill_ground(painter, self)
         painter.setPen(_guide_pen())
@@ -699,26 +807,22 @@ class PhotometricCurveWidget(QWidget):
                 painter.drawLine(mx, 0, mx, h)
         self._draw_clip_indicators(painter, w, h, across=True)
 
-    def _draw_backdrop(self, painter: QPainter, w: int, h: int) -> None:
-        """The ground, the grid and the negative's histogram, which stay as they are while a print control
-        is dragged. Kept as a picture, except at a scale of 1, where Qt's thin lines depend on where in the
-        window the chart sits. At higher scales that can still move a few pixels by 1 of 255 levels."""
-        dpr = self.devicePixelRatioF()
-        if self.property(ON_PLATE) or dpr < 2.0 or not dpr.is_integer() or painter.deviceTransform().m11() != dpr:
+    def _draw_backdrop(self, painter: _ChartPainter, w: int, h: int) -> None:
+        """The ground, the grid and the negative's histogram, which stay as they are while a print control is
+        dragged: their pixels are kept for the next paint. On the plate they are not, since it shows through."""
+        painted = None if self.property(ON_PLATE) else painter.pixels()
+        if painted is None:
             self._draw_backdrop_layers(painter, w, h)
             return
-        key = (w, h, dpr, self._log_scale, self._channel_density, self._usable_x, self._clip_colors)
-        if self._backdrop is None or self._backdrop[0] != key or self._backdrop[1] is not self._density_bins:
-            picture = QImage(round(w * dpr), round(h * dpr), QImage.Format.Format_RGB32)
-            picture.setDevicePixelRatio(dpr)
-            layers = QPainter(picture)
-            layers.setRenderHint(QPainter.RenderHint.Antialiasing)
-            self._draw_backdrop_layers(layers, w, h)
-            layers.end()
-            self._backdrop = (key, self._density_bins, picture)
-        painter.drawImage(QPoint(0, 0), self._backdrop[2])
+        place, pixels = painted
+        key = (w, h, place, self._log_scale, self._channel_density, self._usable_x, self._clip_colors)
+        if self._backdrop is not None and self._backdrop[0] == key and self._backdrop[1] is self._density_bins:
+            pixels[:] = self._backdrop[2]
+            return
+        self._draw_backdrop_layers(painter, w, h)
+        self._backdrop = (key, self._density_bins, pixels.copy())
 
-    def _draw_backdrop_layers(self, painter: QPainter, w: int, h: int) -> None:
+    def _draw_backdrop_layers(self, painter: _ChartPainter, w: int, h: int) -> None:
         _fill_ground(painter, self)
 
         # Grid at 0.25 intervals, including 0 and 1, so the axis padding reads as margin and a
@@ -794,9 +898,9 @@ class PhotometricCurveWidget(QWidget):
 
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(with_alpha(THEME.chart_mask, 165), 1, Qt.PenStyle.DashLine))
-        painter.drawPath(self._path(self._mask_pts, w, h))
+        painter.stroke_line(self._wx(self._mask_pts[:, 0], w), self._wy(self._mask_pts[:, 1], h))
 
-    def _draw_output_histogram(self, painter: QPainter, w: int, h: int, across: bool = False) -> None:
+    def _draw_output_histogram(self, painter: _ChartPainter, w: int, h: int, across: bool = False) -> None:
         """Print tones up the right edge, or `across` the plot, in line with the zone strip: luminance filled gray,
         R, G and B as lines."""
         if self._output_counts is None:
@@ -807,18 +911,11 @@ class PhotometricCurveWidget(QWidget):
         floor, scale = (h, 0.9 * h) if across else (w, self._PRINT_HIST_FRAC * w)
         for row, color_hex in enumerate((THEME.channel_red_text, THEME.channel_green_text, THEME.channel_blue_text, THEME.text_secondary)):
             data = self._hist_display(row)
-            if data is None:
-                continue
-            values = floor - data * scale
-            xs, ys = (along, values) if across else (values, along)
-            if row == 3:
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(with_alpha(color_hex, 38))
-                _draw_histogram_trace(painter, xs, ys, floor=floor, sideways=not across)
-            else:
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(QPen(with_alpha(color_hex, 190), 1.0))
-                _draw_histogram_trace(painter, xs, ys, sideways=not across)
+            if data is not None:
+                values = floor - data * scale
+                xs, ys = (along, values) if across else (values, along)
+                alphas = dict(alpha_fill=38) if row == 3 else dict(alpha_line=190)
+                _draw_histogram(painter, xs, ys, floor, color_hex, sideways=not across, **alphas)
 
     def _draw_clip_indicators(self, painter: QPainter, w: int, h: int, across: bool = False) -> None:
         """A triangle per clipped channel at the end of the print's axis: black at the bottom and white at the top,
@@ -835,7 +932,7 @@ class PhotometricCurveWidget(QWidget):
                     tri.closeSubpath()
                     painter.fillPath(tri, QBrush(QColor(color)))
 
-    def _draw_density_histogram(self, painter: QPainter, w: int, h: int) -> None:
+    def _draw_density_histogram(self, painter: _ChartPainter, w: int, h: int) -> None:
         """Luma-only merged trace normally; while Peek Negative is up (`_channel_density`),
         R, G, B and luminance traces instead, each normalized to its own peak like the
         output histogram, so a channel that clips (edge-bin spike) or sits off from the
@@ -866,31 +963,20 @@ class PhotometricCurveWidget(QWidget):
             if peak <= 0:
                 continue
             ys = bot - counts / peak * scale
-
-            c_fill = QColor(color_hex)
-            c_fill.setAlpha(alpha_fill)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(c_fill))
-            _draw_histogram_trace(painter, xs, ys, floor=bot)
+            _draw_histogram(painter, xs, ys, bot, color_hex, alpha_fill)
             if row == 3 and not self._channel_density:
                 self._shade_lost_tones(painter, xs, ys, bot, w)
+            _draw_histogram(painter, xs, ys, bot, color_hex, alpha_line=alpha_line)
 
-            c_line = QColor(color_hex)
-            c_line.setAlpha(alpha_line)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(c_line, 1.0))
-            _draw_histogram_trace(painter, xs, ys)
-
-    def _shade_lost_tones(self, painter: QPainter, xs: np.ndarray, ys: np.ndarray, bot: float, w: int) -> None:
+    def _shade_lost_tones(self, painter: _ChartPainter, xs: np.ndarray, ys: np.ndarray, bot: float, w: int) -> None:
         """Tint the negative outside the wedge's usable span: it prints as paper black (left) or paper white (right)."""
         if self._usable_x is None:
             return
         first, last = self._usable_x
         left, right = int(round(self._wx(first, w))), int(round(self._wx(last, w)))
-        painter.setPen(Qt.PenStyle.NoPen)
         for x0, x1, color in ((0, left, self._clip_colors[0]), (right, w, self._clip_colors[1])):
-            painter.setBrush(QBrush(with_alpha(color, 110)))
-            _draw_histogram_trace(painter, xs, ys, floor=bot, span=(x0, x1))
+            painter.setBrush(with_alpha(color, 110))
+            painter.fill_under(xs, ys, bot, span=(x0, x1))
 
     def _draw_zone_shading(
         self, painter: QPainter, under_curve: QPainterPath, w: int, mask: np.ndarray, strength: float, color: QColor
@@ -1823,15 +1909,13 @@ def _crest(data: list, w: int, h: int) -> tuple[np.ndarray, np.ndarray]:
     return np.arange(len(data)) * (w / max(len(data) - 1, 1)), h - 0.5 - np.asarray(data, dtype=np.float64) * (h - 2.5)
 
 
-def _draw_crest(painter: QPainter, data: list, w: int, h: int, fill: QBrush, line: QPen) -> None:
+def _draw_crest(painter: _ChartPainter, data: list, w: int, h: int, fill: QBrush, line: QPen) -> None:
     """The area under a card header's histogram, then its outline."""
     xs, ys = _crest(data, w, h)
-    painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(fill)
-    _draw_histogram_trace(painter, xs, ys, floor=h)
-    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.fill_under(xs, ys, h)
     painter.setPen(line)
-    _draw_histogram_trace(painter, xs, ys)
+    painter.stroke_line(xs, ys, spiky=True)
 
 
 class MiniHistogramWidget(QWidget):
@@ -1880,8 +1964,7 @@ class MiniHistogramWidget(QWidget):
     def paintEvent(self, event) -> None:
         if not self._data_l:
             return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter = _ChartPainter(self, event.region())
         w, h = self.width(), self.height()
         fade = QLinearGradient(0, 2, 0, h)
         fade.setColorAt(0.0, with_alpha(THEME.text_secondary, 72))
@@ -1919,8 +2002,7 @@ class MiniRGBHistogramWidget(QWidget):
     def paintEvent(self, event) -> None:
         if not self._channels:
             return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter = _ChartPainter(self, event.region())
         colors = {"r": THEME.channel_red_text, "g": THEME.channel_green_text, "b": THEME.channel_blue_text}
         for key, data in self._channels.items():
             if not data:
@@ -1950,22 +2032,17 @@ class MiniCurveWidget(QWidget):
         self._channels = channels
         self.update()
 
-    def _path(self, pts: np.ndarray, w: int, h: int) -> QPainterPath:
-        x0, x1 = PhotometricCurveWidget._X_MIN, PhotometricCurveWidget._X_MAX
-        y0, y1 = PhotometricCurveWidget._Y_MIN, PhotometricCurveWidget._Y_MAX
-        return _curve_path(pts, lambda x: (x - x0) / (x1 - x0) * w, lambda y: h - 1.0 - (y - y0) / (y1 - y0) * (h - 3.5))
-
     def paintEvent(self, event) -> None:
         if not len(self._base):
             return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter = _ChartPainter(self, event.region())
         w, h = self.width(), self.height()
         painter.setPen(QPen(with_alpha(THEME.text_hint, 50), 1.0, Qt.PenStyle.DotLine))
         painter.drawLine(QPointF(0, h - 1.0), QPointF(w, 2.5))
-        for color, pts in zip((THEME.channel_red_text, THEME.channel_green_text, THEME.channel_blue_text), self._channels):
-            painter.setPen(QPen(with_alpha(color, 135), 1.1))
-            painter.drawPath(self._path(pts, w, h))
-        painter.setPen(QPen(with_alpha(THEME.text_primary, 155), 1.25))
-        painter.drawPath(self._path(self._base, w, h))
+        x0, x1 = PhotometricCurveWidget._X_MIN, PhotometricCurveWidget._X_MAX
+        y0, y1 = PhotometricCurveWidget._Y_MIN, PhotometricCurveWidget._Y_MAX
+        colors = (THEME.channel_red_text, THEME.channel_green_text, THEME.channel_blue_text)
+        traces = [(with_alpha(color, 135), 1.1, pts) for color, pts in zip(colors, self._channels)]
+        for color, width, pts in (*traces, (with_alpha(THEME.text_primary, 155), 1.25, self._base)):
+            painter.setPen(QPen(color, width))
+            painter.stroke_line((pts[:, 0] - x0) / (x1 - x0) * w, h - 1.0 - (pts[:, 1] - y0) / (y1 - y0) * (h - 3.5))
