@@ -33,7 +33,7 @@ from negpy.desktop.view.styles.templates import (
     BAR_TRACK_BUTTON_HEIGHT,
     BAR_TRACK_PAD,
     BAR_ICON_SIZE,
-    EditedDot,
+    CornerDot,
     default_button_height,
     field_label,
     hint_label,
@@ -1743,7 +1743,7 @@ class ActionToolbar(QWidget):
 
     def set_update_available(self, version: str) -> None:
         if not hasattr(self, "_update_dot"):
-            self._update_dot = EditedDot(self.btn_overflow, color=THEME.status_success)
+            self._update_dot = CornerDot(self.btn_overflow, THEME.status_success)
         self._update_dot.set_active(True)
         # The dot on ⋯ leads to Help, where the update waits.
         self._help_menu.menuAction().setIcon(qta.icon("fa5s.download", color=THEME.status_success))

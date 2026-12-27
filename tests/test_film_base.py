@@ -262,7 +262,6 @@ def test_the_film_base_tool_sits_on_the_readouts_header_and_hides_on_a_slide(qap
     header = panel.readouts_fold.button.parentWidget()
     assert panel.film_base_btn.parentWidget() is header
     assert not panel.film_base_btn.isHidden() and not panel.clear_film_base_btn.isHidden()
-    assert not panel.film_base_btn.edited_dot.isHidden()
 
     panel.film_base_btn.click()
     controller.set_active_tool.assert_called_with(ToolMode.FILM_BASE)

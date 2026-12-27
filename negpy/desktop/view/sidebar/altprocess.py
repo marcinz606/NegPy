@@ -6,7 +6,7 @@ from negpy.desktop.view.widgets.collapsible import hidden_by_gating
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
 from negpy.desktop.view.styles.templates import field_label, hint_label
-from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
+from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.altprocess.models import AltProcess, Sensitizer
 from negpy.features.process.models import ProcessMode
@@ -80,9 +80,7 @@ class AltProcessSidebar(BaseSidebar):
         self.abruptness_slider = CompactSlider(tr("Abruptness"), 0.0, 1.0, default.lith_abruptness, value=conf.lith_abruptness)
         self.abruptness_slider.setToolTip(tr("How suddenly the shadows turn black."))
 
-        col.addWidget(self.exposure_slider)
-        col.addWidget(self.snatch_slider)
-        col.addWidget(SliderGroup(self.abruptness_slider))
+        col.addLayout(slider_rows(self.exposure_slider, self.snatch_slider, SliderGroup(self.abruptness_slider)))
         return block
 
     def _build_cyanotype(self, conf) -> QWidget:
@@ -117,11 +115,7 @@ class AltProcessSidebar(BaseSidebar):
         self.cyano_tannin_slider = CompactSlider(tr("Tannin"), 0.0, 0.5, default.cyano_tannin, value=conf.cyano_tannin)
         self.cyano_tannin_slider.setToolTip(tr("Tea or tannin toner: turns bleached areas brown, so use Bleach first for a full brown."))
 
-        col.addWidget(self.cyano_exposure_slider)
-        col.addWidget(self.cyano_scale_slider)
-
-        col.addWidget(self.cyano_bleach_slider)
-        col.addWidget(self.cyano_tannin_slider)
+        col.addLayout(slider_rows(self.cyano_exposure_slider, self.cyano_scale_slider, self.cyano_bleach_slider, self.cyano_tannin_slider))
         return block
 
     def _build_sabattier(self, conf) -> QWidget:
@@ -144,9 +138,7 @@ class AltProcessSidebar(BaseSidebar):
         )
         self.sabattier_agitation_slider.setToolTip(tr("Tray rocking after the flash: less rocking draws wider light lines along edges."))
 
-        col.addWidget(self.sabattier_strength_slider)
-        col.addWidget(self.sabattier_reexposure_slider)
-        col.addWidget(self.sabattier_agitation_slider)
+        col.addLayout(slider_rows(self.sabattier_strength_slider, self.sabattier_reexposure_slider, self.sabattier_agitation_slider))
         return block
 
     def _select_sensitizer(self, sensitizer) -> None:

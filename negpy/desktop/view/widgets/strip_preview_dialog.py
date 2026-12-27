@@ -11,8 +11,9 @@ from collections.abc import Callable
 
 import qtawesome as qta
 from PyQt6.QtCore import Qt, QTimer, pyqtSlot
-from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap, QTransform
+from PyQt6.QtGui import QPixmap, QTransform
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QFrame,
     QGridLayout,
@@ -20,9 +21,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
-    QSlider,
-    QStyle,
-    QStyleOptionSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -30,7 +28,6 @@ from PyQt6.QtWidgets import (
 from negpy.kernel.system.text import count_of, plural
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.view.styles.templates import (
-    EditedDot,
     StatusStrip,
     field_row,
     header_button,
@@ -38,6 +35,7 @@ from negpy.desktop.view.styles.templates import (
     icon_text,
     labeled_action,
     pin_dialog_default,
+    slider_label_qss,
     tool_toggle,
     wrap_tooltip,
 )
@@ -45,7 +43,7 @@ from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.desktop.view.widgets.scan_preview_common import RollPreviewSignalsMixin, preview_positive
 from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog, has_guide
-from negpy.desktop.view.widgets.sliders import _RESET_HINT
+from negpy.desktop.view.widgets.sliders import _RESET_HINT, PillSlider
 from negpy.desktop.view.widgets.scan_window_label import ScanWindowLabel
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.desktop.workers.scan_worker import RollPreviewRequest
@@ -118,41 +116,28 @@ _DRIFT_TIP = tr("Adds progressively more (or less) offset per frame position, fo
 _SIZE_TIP = tr("Tile size: the grid reflows to fit the dialog.")
 
 
-class _ResetSlider(QSlider):
-    """Horizontal QSlider that resets to a default on double-click (matches BaseSlider UX)."""
+class _StripSlider(PillSlider):
+    """A PillSlider without the CompactSlider row round it: its ends step it and a double-click on the bar resets it."""
 
     def __init__(self, default: int = 0) -> None:
-        super().__init__(Qt.Orientation.Horizontal)
-        self._default = default
+        super().__init__(default)
+        self.stepPressed.connect(self._on_step)
 
-    def mouseDoubleClickEvent(self, _event) -> None:
-        self.setValue(self._default)
+    def _on_step(self, direction: int) -> None:
+        count = 10 if QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+        self.setValue(self.value() + direction * count * self.singleStep())
 
-
-_ZERO_TICK_HALF_H = 4
-_DISCOVERY_EMPTY = tr("Finding the frames on the strip…")
-
-
-class _ZeroTickSlider(_ResetSlider):
-    """A reset slider with a tick at its default."""
+    def mouseDoubleClickEvent(self, event) -> None:
+        if self.end_at(event.position().x()):
+            self.mousePressEvent(event)
+        else:
+            self.setValue(self.default)
 
     def is_moved(self) -> bool:
-        return self.value() != self._default
+        return self.value() != self.default
 
-    def paintEvent(self, event) -> None:
-        super().paintEvent(event)
-        opt = QStyleOptionSlider()
-        self.initStyleOption(opt)
-        style = self.style()
-        groove = style.subControlRect(QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderGroove, self)
-        handle = style.subControlRect(QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderHandle, self)
-        span = groove.width() - handle.width()
-        x = groove.x() + handle.width() // 2 + QStyle.sliderPositionFromValue(self.minimum(), self.maximum(), self._default, span)
-        y = groove.center().y()
-        painter = QPainter(self)
-        painter.setPen(QPen(QColor(THEME.text_unit), 1))
-        painter.drawLine(x, y - _ZERO_TICK_HALF_H, x, y + _ZERO_TICK_HALF_H + 1)
-        painter.end()
+
+_DISCOVERY_EMPTY = tr("Finding the frames on the strip…")
 
 
 class _Tile:
@@ -164,7 +149,7 @@ class _Tile:
         label: ScanWindowLabel,
         toggle: QPushButton,
         preview_btn: QPushButton,
-        offset_slider: _ZeroTickSlider,
+        offset_slider: _StripSlider,
         widget: QWidget,
         offset_value: QLabel,
     ) -> None:
@@ -255,7 +240,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         top = QHBoxLayout()
         top.setSpacing(THEME.space_2xl)
 
-        self.offset_slider = _ZeroTickSlider()
+        self.offset_slider = _StripSlider()
         # On a measured strip, a frame moves in the two directions by one frame or less, as in
         # Nikon Scan. The transport keeps each frame on the strip and gives the offset it used.
         # A feeder cannot move back. It gives black data after one pitch from the frame start.
@@ -270,7 +255,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         self.offset_slider.setToolTip(_OFFSET_TIP if self._discovers else _FEEDER_OFFSET_TIP)
         self.offset_label = QLabel()
 
-        self.drift_slider = _ZeroTickSlider()
+        self.drift_slider = _StripSlider()
         self.drift_slider.setRange(-250, 250)  # hundredths of a mm → ±2.50 mm/frame
         self.drift_slider.setSingleStep(1)
         self.drift_slider.setPageStep(10)
@@ -280,7 +265,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         self.drift_label = QLabel()
 
         # The reading sits above the groove: beside it, the reading clips or steals the width it measures.
-        self._name_dots: dict[str, EditedDot] = {}
+        self._names: dict[str, QLabel] = {}
         for name, slider, value in (
             (mark("Offset"), self.offset_slider, self.offset_label),
             (mark("Drift"), self.drift_slider, self.drift_label),
@@ -289,9 +274,8 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
             block.setSpacing(0)
             head = QHBoxLayout()
             head.setSpacing(THEME.space_md)
-            head.addWidget(QLabel(tr(name)))
-            self._name_dots[name] = EditedDot()
-            head.addWidget(self._name_dots[name])
+            self._names[name] = QLabel(tr(name))
+            head.addWidget(self._names[name])
             head.addStretch()
             value.setStyleSheet(f"color: {THEME.text_secondary};")
             head.addWidget(value)
@@ -362,7 +346,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         self.clear_btn.clicked.connect(self._on_clear_all)
         btns.addWidget(self.clear_btn)
         btns.addStretch()
-        self.size_slider = _ResetSlider(_TILE_H)
+        self.size_slider = _StripSlider(_TILE_H)
         self.size_slider.setRange(_TILE_H_MIN, _TILE_H_MAX)
         self.size_slider.setSingleStep(10)
         self.size_slider.setPageStep(40)
@@ -449,7 +433,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         oh.addWidget(offset_value)
         grid.addWidget(overlay, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
-        offset_slider = _ZeroTickSlider()
+        offset_slider = _StripSlider()
         offset_slider.setRange(-self._measured_span_tenths(), self._measured_span_tenths())
         offset_slider.setFixedSize(self._tile_size()[0], _TILE_SLIDER_H)
         # Set before connecting, so building a tile does not refresh a half-built dialog.
@@ -669,8 +653,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         self.offset_label.setText(tr("{value:.1f} mm", value=self.frame_offset()))
         self.drift_label.setText(tr("{value:+.2f} mm/frame", value=self.frame_offset_modifier()))
         for name, slider in (("Offset", self.offset_slider), ("Drift", self.drift_slider)):
-            # setVisible, not set_active: a dot in a layout would be pinned to the dialog's corner.
-            self._name_dots[name].setVisible(slider.is_moved())
+            self._names[name].setStyleSheet(slider_label_qss(THEME.mark_edited if slider.is_moved() else THEME.text_hint))
         self._refresh_offset_indicators()
         if self._discovers and self._tiles and self._cut_moved_tiles():
             self._recut.start()

@@ -64,7 +64,7 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
-from negpy.desktop.view.widgets.sliders import CompactSlider, LogSlider, SliderGroup
+from negpy.desktop.view.widgets.sliders import CompactSlider, LogSlider, SliderGroup, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.infrastructure import simulated
 from negpy.infrastructure.capture.base import BulbRelease
@@ -481,8 +481,7 @@ class ScanlightSidebar(QWidget):
         self.g_slider.setToolTip(tr("Green LED level"))
         self.b_slider.setToolTip(tr("Blue LED level"))
         self.w_slider.setToolTip(tr("White LED, used only by white-light presets: it cannot light together with red, green and blue."))
-        for slider in (self.r_slider, self.g_slider, self.b_slider, self.w_slider):
-            recipe.addWidget(slider)
+        recipe.addLayout(slider_rows(self.r_slider, self.g_slider, self.b_slider, self.w_slider))
         self.light_btn = labeled_toggle(
             "fa5s.power-off", tr("Light On"), False, tr("Turn the Scanlight on at the framing light, or turn it off.")
         )

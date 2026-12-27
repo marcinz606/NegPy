@@ -46,6 +46,9 @@ def roll_revert_icon(color: str, cutout: str = THEME.bg_header) -> QIcon:
     )
 
 
+_CHEVRON = 12
+
+
 def _header_icon(name: str) -> QIcon:
     return qta.icon(name, color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
 
@@ -187,14 +190,6 @@ class CollapsibleSection(QWidget):
 
         btn_layout.addStretch()
 
-        self.info_btn: Optional[QPushButton] = None
-        if info:
-            # Nested in the header button, like reset_btn: it eats its own clicks, so opening the help
-            # does not also collapse the section.
-            self.info_btn = header_button(_header_icon("fa5s.info-circle"), tr("Open the {title} guide", title=title))
-            self.info_btn.clicked.connect(self.info_requested)
-            btn_layout.addWidget(self.info_btn)
-
         # Built by add_compare_button; shown with reset_btn.
         self.compare_btn: Optional[QPushButton] = None
 
@@ -221,12 +216,24 @@ class CollapsibleSection(QWidget):
         self._scope_visible = False
         self.modified_count = 0
 
+        # The guide button and the chevron end every header, so each card has them at the same place.
+        self.info_btn: Optional[QPushButton] = None
+        if info:
+            # Nested in the header button, like reset_btn: it eats its own clicks, so opening the help
+            # does not also collapse the section.
+            self.info_btn = header_button(_header_icon("fa5s.info-circle"), tr("Open the {title} guide", title=title))
+            self.info_btn.clicked.connect(self.info_requested)
+            btn_layout.addWidget(self.info_btn)
+
         self.chevron_label: Optional[QLabel] = None
         if collapsible:
             self.chevron_label = QLabel()
             self.chevron_label.setStyleSheet("background: transparent;")
             self._update_chevron(expanded)
             btn_layout.addWidget(self.chevron_label)
+        else:
+            # The place of the chevron, so the guide button lines up with the other cards.
+            btn_layout.addSpacing(_CHEVRON + btn_layout.spacing())
 
         if background_widget:
             background_widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -270,9 +277,9 @@ class CollapsibleSection(QWidget):
         if self.chevron_label is None:
             return
         if expanded:
-            self.chevron_label.setPixmap(qta.icon("fa5s.chevron-down", color=THEME.text_secondary).pixmap(12, 12))
+            self.chevron_label.setPixmap(qta.icon("fa5s.chevron-down", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
         else:
-            self.chevron_label.setPixmap(qta.icon("fa5s.chevron-right", color=THEME.text_secondary).pixmap(12, 12))
+            self.chevron_label.setPixmap(qta.icon("fa5s.chevron-right", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
 
     def set_modified(self, count: int) -> None:
         """Append count to the title when non-zero and show the reset button. The count is the
@@ -324,8 +331,12 @@ class CollapsibleSection(QWidget):
     def add_header_toggle(self, icon_name: str, tooltip: str) -> QPushButton:
         btn = header_button(_header_icon(icon_name), tooltip)
         btn.setCheckable(True)
-        self._header_row.insertWidget(self._header_row.count() - 1, btn)
+        self._add_to_header(btn)
         return btn
+
+    def _add_to_header(self, widget: QWidget) -> None:
+        last = self.info_btn or self.chevron_label
+        self._header_row.insertWidget(self._header_row.indexOf(last) if last else -1, widget)
 
     def add_compare_button(self, tooltip: str) -> QPushButton:
         """The eye left of Reset: held, the canvas shows the frame without this card."""
@@ -346,7 +357,7 @@ class CollapsibleSection(QWidget):
             btn.setSizePolicy(policy)
             btn.setVisible(False)
             self._hover_btns.append(btn)
-        self._header_row.insertWidget(self._header_row.count() - 1, btn)
+        self._add_to_header(btn)
         return btn
 
     def enterEvent(self, event) -> None:  # noqa: N802
@@ -374,7 +385,7 @@ class CollapsibleSection(QWidget):
         if self.scope_label is None:
             self.scope_label = QLabel()
             self.scope_label.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_secondary}; background: transparent;")
-            self._header_row.insertWidget(self._header_row.count() - 1, self.scope_label)
+            self._add_to_header(self.scope_label)
         self.scope_label.setText(tr("This Frame") if scope == "frame" else tr("Roll"))
         self.scope_label.setVisible(visible)
         if self.frame_btn is None:
@@ -409,7 +420,7 @@ class CollapsibleSection(QWidget):
         # Checked is display only: the pair is a readout as much as a control, so a click
         # on the half already active must not un-check it into a third, meaningless state.
         btn.clicked.connect(lambda: self._on_scope_clicked(scope))
-        self._header_row.insertWidget(self._header_row.count() - 1, btn)
+        self._add_to_header(btn)
         return btn
 
     def _on_scope_clicked(self, scope: str) -> None:

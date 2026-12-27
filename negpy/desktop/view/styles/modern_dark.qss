@@ -143,37 +143,6 @@ QSlider {
     background: transparent;
 }
 
-QSlider::groove:horizontal {
-    border: none;
-    height: 4px;
-    background: @border_primary;
-    margin: 0;
-    border-radius: 2px;
-}
-
-QSlider::handle:horizontal {
-    background: @text_secondary;
-    border: none;
-    width: 12px;
-    height: 12px;
-    margin: -4px 0;
-    border-radius: 6px;
-}
-
-QSlider::handle:horizontal:hover { background: @text_primary; }
-QSlider::handle:horizontal:pressed { background: @text_primary; }
-
-/* An even track: the handle and the value say where it is. */
-QSlider::sub-page:horizontal {
-    background: transparent;
-}
-
-/* Disabled state — grey out locked/overridden controls. Relies entirely on
-   Qt's automatic isEnabled()-driven :disabled propagation from a parent
-   widget.setEnabled(False); no per-callsite changes needed. */
-QSlider::handle:horizontal:disabled { background: @slider_disabled; }
-QSlider::groove:horizontal:disabled { background: @border_input; }
-
 QListView {
     background-color: @bg_dark;
     border: 1px solid @border_primary;
@@ -410,7 +379,7 @@ QWidget#collapsible_content_body {
     background: transparent;
 }
 
-/* A plain container in a slider tray lets the tray show through. */
+/* A plain container in a SliderGroup lets the card show through. */
 SliderGroup .QWidget {
     background: transparent;
 }

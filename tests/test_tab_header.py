@@ -237,15 +237,6 @@ def test_the_lead_track_hides_while_every_mirror_source_is_hidden():
     assert not header._lead_track.isHidden()
 
 
-def test_the_edited_dot_shows_only_while_a_card_is_edited():
-    header = TabHeader("Exposure")
-    header.bind([_card(0)])
-    assert header.edited_dot.isHidden()
-
-    header.bind([_card(1)])
-    assert not header.edited_dot.isHidden()
-
-
 def test_pick_better_leads_the_exposure_header():
     header = TabHeader("Exposure")
     panel = MagicMock()

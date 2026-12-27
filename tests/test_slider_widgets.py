@@ -3,10 +3,10 @@ from unittest.mock import MagicMock
 
 import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
-from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtGui import QColor, QMouseEvent
 
 from negpy.desktop.view.styles.theme import THEME
-from negpy.desktop.view.widgets.sliders import CompactSlider, KelvinSlider
+from negpy.desktop.view.widgets.sliders import CYAN_TINT, CompactSlider, KelvinSlider, clone_slider
 
 
 def _label_event(event_type, x: float, button=Qt.MouseButton.LeftButton, buttons=Qt.MouseButton.LeftButton):
@@ -259,37 +259,80 @@ def test_kelvin_slider_mired_travel(qapp):
     s.timer.stop()
 
 
-def test_kelvin_slider_handle_tracks_temperature(qapp):
-    from negpy.desktop.view.widgets.sliders import _kelvin_handle_color
+def test_a_tinted_handle_is_gray_at_the_default_and_takes_the_color_of_its_side(qapp):
+    s = CompactSlider("Cyan", -1.0, 1.0, 0.0, tint=CYAN_TINT)
+    assert s.slider.handle_fill().name().upper() == THEME.text_secondary
+    s.setValue(-1.0)
+    assert s.slider.handle_fill().name().upper() == THEME.channel_red
+    s.setValue(1.0)
+    assert s.slider.handle_fill().name().upper() == THEME.filter_cyan
+    s.setValue(0.1)
+    near = s.slider.handle_fill()
+    s.setValue(0.6)
+    assert QColor(THEME.text_secondary).red() > near.red() > s.slider.handle_fill().red() > 0
 
-    warm, cool = _kelvin_handle_color(3000.0), _kelvin_handle_color(12000.0)
-    assert warm.red() > warm.blue()
-    assert cool.blue() > cool.red()
+    assert clone_slider(s).slider.tint == CYAN_TINT
 
+
+def test_the_temperature_handle_is_warm_right_of_the_default_and_cool_left_of_it(qapp):
     s = KelvinSlider("Temperature")
+    assert s.slider.handle_fill().name().upper() == THEME.text_secondary
     s.setValue(3000)
-    assert s.slider.handle_color == warm.name()
+    assert s.slider.handle_fill().name().upper() == THEME.temp_warm
     s.setValue(12000)
-    assert s.slider.handle_color == cool.name()
-    s.timer.stop()
+    assert s.slider.handle_fill().name().upper() == THEME.temp_cool
 
 
-def test_compact_slider_edited_dot_and_locked_style(qapp):
+@pytest.mark.parametrize("inverted", [False, True])
+def test_a_line_runs_from_the_default_to_the_handle(qapp, inverted):
+    s = CompactSlider("Density", 0.0, 2.0, 1.0, inverted=inverted)
+    s.resize(360, 21)
+    s.show()
+    y = s.slider.height() // 2
+    middle = round(s.slider._x_from_pos(0.5))
+
+    def at(x: int) -> str:
+        return s.slider.grab().toImage().pixelColor(x, y).name().upper()
+
+    s.setValue(1.8)
+    side = -1 if inverted else 1
+    assert at(middle + side * 15) == THEME.slider_fill
+    assert at(middle - side * 15) == THEME.bg_input
+    s.setEnabled(False)
+    assert at(middle + side * 15) == THEME.bg_input
+    s.setEnabled(True)
+    s.setValue(1.0)
+    assert at(middle + side * 15) == THEME.bg_input
+
+
+def test_the_line_starts_at_a_default_that_a_new_range_moved(qapp):
+    s = CompactSlider("Gain", 0.0, 10.0, 0.0)
+    s.set_range(5.0, 10.0)
+    assert s.slider.default == 500
+    assert s.slider._pos_of(s.slider.default) == 0.0
+
+
+def test_an_edited_slider_has_a_white_name(qapp):
     slider = CompactSlider("Density", 0.0, 2.0, 1.0)
-    assert not slider._edited_dot.isVisibleTo(slider)
+    assert THEME.text_hint in slider.label.styleSheet() and not slider.property("edited")
 
-    slider.setValue(1.5)  # edited (differs from default)
-    assert slider._edited_dot.isVisibleTo(slider)
+    slider.setValue(1.5)
+    assert THEME.mark_edited in slider.label.styleSheet() and slider.property("edited")
 
     slider.setEnabled(False)
-    assert THEME.text_muted in slider.label.styleSheet()
-    assert not slider._edited_dot.isVisibleTo(slider)
+    assert THEME.text_muted in slider.label.styleSheet() and not slider.property("edited")
 
     slider.setEnabled(True)
-    assert slider._edited_dot.isVisibleTo(slider)
+    assert THEME.mark_edited in slider.label.styleSheet()
 
     slider.setValue(1.0)
-    assert not slider._edited_dot.isVisibleTo(slider)
+    assert THEME.text_hint in slider.label.styleSheet() and not slider.property("edited")
+
+
+def test_a_slider_with_its_own_name_color_keeps_it(qapp):
+    slider = CompactSlider("R", 0.0, 2.0, 1.0, color=THEME.channel_red)
+    slider.setValue(1.5)
+    assert THEME.channel_red in slider.label.styleSheet() and slider.property("edited")
 
 
 def test_a_locked_slider_drops_its_handle_color(qapp):
@@ -298,7 +341,7 @@ def test_a_locked_slider_drops_its_handle_color(qapp):
     s.show()
     x, y = round(s.slider._handle_x()), s.slider.height() // 2
     live = s.slider.grab().toImage().pixelColor(x, y).name()
-    assert live == s.slider.handle_color
+    assert live == s.slider.handle_fill().name()
 
     s.setEnabled(False)
     assert s.slider.grab().toImage().pixelColor(x, y).name() == THEME.border_color
@@ -361,7 +404,7 @@ def test_align_slider_columns_starts_grouped_tracks_at_same_x(qapp):
     assert alone.slider.width() == grouped.slider.width()
 
 
-def test_a_slider_group_paints_a_tray_and_none_while_its_members_are_hidden(qapp):
+def test_a_slider_group_draws_nothing_and_takes_no_height_while_its_members_are_hidden(qapp):
     from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
     from negpy.desktop.view.widgets.sliders import SliderGroup
@@ -376,16 +419,12 @@ def test_a_slider_group_paints_a_tray_and_none_while_its_members_are_hidden(qapp
     root.show()
     qapp.processEvents()
     image, y = root.grab().toImage(), group.geometry().center().y()
-    assert image.pixelColor(group.x() + 3, y).lightness() > image.pixelColor(group.x() - 3, y).lightness()
-    shown = group.height()
+    assert image.pixelColor(group.x() + 1, y) == image.pixelColor(group.x() - 3, y)
+    assert group.height() == slider.height()
 
     slider.hide()
     qapp.processEvents()
     assert group.height() == 0
-
-    slider.show()
-    qapp.processEvents()
-    assert group.height() == shown
 
 
 def test_label_text_sits_against_the_track(qapp):
@@ -510,7 +549,8 @@ def test_first_drag_step_arms_zero_delay_and_skips_redundant_label_qss(qapp, mon
     slider.slider.setValue(slider._to_int(1.2))
     assert slider.max_wait.interval() == _MAX_WAIT_MS
     slider.slider.setValue(slider._to_int(1.3))
-    assert qss_calls == []
+    # Once, as the name turns white.
+    assert len(qss_calls) == 1
     slider.timer.stop()
     slider.max_wait.stop()
 

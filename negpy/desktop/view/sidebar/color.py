@@ -6,9 +6,10 @@ from negpy.desktop.session import ToolMode
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
 from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, RING_AROUND_SWEEP, field_row, gradient_icon, wrap_tooltip
+from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import hidden_by_gating
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
-from negpy.desktop.view.widgets.sliders import CompactSlider, KelvinSlider
+from negpy.desktop.view.widgets.sliders import CYAN_TINT, MAGENTA_TINT, YELLOW_TINT, CompactSlider, KelvinSlider, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.exposure.logic import kelvin_to_wb, wb_to_kelvin
 from negpy.features.exposure.models import BwFilter
@@ -50,6 +51,7 @@ class ColorSidebar(BaseSidebar):
         self.color_block.setObjectName("collapsible_content_body")
         color_col = QVBoxLayout(self.color_block)
         color_col.setContentsMargins(0, 0, 0, 0)
+        color_col.setSpacing(THEME.space_lg)
 
         self.region_btn = SegmentedChoice(
             (("fa5s.globe", tr("Global")), ("fa5s.moon", tr("Shadows")), ("fa5s.sun", tr("Highlights"))),
@@ -78,16 +80,14 @@ class ColorSidebar(BaseSidebar):
         self.temp_slider = KelvinSlider(tr("Temperature"))
         self.temp_slider.setValue(self._kelvin_of(conf, 0))
         self._temp_anchor = None
-        color_col.addWidget(self.temp_slider)
 
-        self.cyan_slider = CompactSlider(tr("Cyan"), -1.0, 1.0, default.wb_cyan, value=conf.wb_cyan, has_neutral=True)
-        self.cyan_slider.slider.setObjectName("cyan_slider")
-        self.magenta_slider = CompactSlider(tr("Magenta"), -1.0, 1.0, default.wb_magenta, value=conf.wb_magenta, has_neutral=True)
-        self.magenta_slider.slider.setObjectName("magenta_slider")
-        self.yellow_slider = CompactSlider(tr("Yellow"), -1.0, 1.0, default.wb_yellow, value=conf.wb_yellow, has_neutral=True)
-        self.yellow_slider.slider.setObjectName("yellow_slider")
-        for slider in (self.cyan_slider, self.magenta_slider, self.yellow_slider):
-            color_col.addWidget(slider)
+        self.cyan_slider = CompactSlider(tr("Cyan"), -1.0, 1.0, default.wb_cyan, value=conf.wb_cyan, has_neutral=True, tint=CYAN_TINT)
+        self.magenta_slider = CompactSlider(
+            tr("Magenta"), -1.0, 1.0, default.wb_magenta, value=conf.wb_magenta, has_neutral=True, tint=MAGENTA_TINT
+        )
+        self.yellow_slider = CompactSlider(
+            tr("Yellow"), -1.0, 1.0, default.wb_yellow, value=conf.wb_yellow, has_neutral=True, tint=YELLOW_TINT
+        )
 
         # Balances each dye layer against the frame's own grays; no region scopes it.
         self.cast_removal_slider = CompactSlider(
@@ -100,7 +100,9 @@ class ColorSidebar(BaseSidebar):
         self.cast_removal_slider.setToolTip(
             tr("Cast Removal: removes a color cast that differs between the dark and bright parts of the picture. 0 is off.")
         )
-        color_col.addWidget(self.cast_removal_slider)
+        color_col.addLayout(
+            slider_rows(self.temp_slider, self.cyan_slider, self.magenta_slider, self.yellow_slider, self.cast_removal_slider)
+        )
         self.layout.addWidget(self.color_block)
 
         self.layout.addStretch()
@@ -242,7 +244,7 @@ class ColorSidebar(BaseSidebar):
             self.color_block.setVisible(not bw)
 
             for i, fields in enumerate(self._REGION_FIELDS):
-                self.region_btn.set_edited(i, any(getattr(conf, f) != 0.0 for f in fields))
+                self.region_btn.set_edited(i, sum(getattr(conf, f) != 0.0 for f in fields))
 
             self.pick_wb_btn.setChecked(self.state.active_tool == ToolMode.WB_PICK)
 

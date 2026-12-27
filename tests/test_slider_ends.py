@@ -117,7 +117,7 @@ def test_shift_steps_by_ten_and_the_range_clamps(qapp):
 def test_a_step_marks_the_row_edited(qapp):
     slider, _ = _slider()
     slider.step(1)
-    assert not slider._edited_dot.isHidden()
+    assert slider.property("edited")
 
 
 def test_a_kelvin_step_moves_by_its_own_step(qapp):

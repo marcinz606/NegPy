@@ -6,7 +6,7 @@ from negpy.desktop.view.styles.templates import FieldLabel, field_row
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import hidden_by_gating, make_section
 from negpy.desktop.view.widgets.fold import Fold, FoldButton, group_fold, rail_fold
-from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 from negpy.desktop.view.widgets.step_combo import StepCombo
 
 
@@ -53,18 +53,27 @@ def test_the_state_left_is_saved_and_comes_back():
     assert fold.is_open() and shadows.isVisibleTo(fold.parentWidget())
 
 
-def test_a_closed_fold_marks_an_edited_control_behind_it():
+def test_a_fold_counts_the_edited_controls_behind_it():
     repo, _ = _repo()
     _section, _grade, shadows, fold = _grade_card(repo)
-    assert not fold.button.is_marked()
+    assert fold.button.edits() == 0
 
     shadows.setValue(-15)
-    assert fold.button.is_marked()
+    assert fold.button.edits() == 1
+    # A control its mode hides is not on the card's count either.
+    shadows.setVisible(False)
+    assert fold.button.edits() == 0
+    shadows.setVisible(True)
     fold.set_open(True)
-    assert not fold.button.is_marked()
+    assert fold.button.edits() == 1
     shadows.setValue(0)
-    fold.set_open(False)
-    assert not fold.button.is_marked()
+    assert fold.button.edits() == 0
+
+
+def test_a_fold_built_around_an_edited_control_counts_it():
+    glow = CompactSlider("Glow", 0, 1, 0, value=0.5)
+    _header, fold = group_fold("test_built_edited", "Effects", glow)
+    assert fold.button.edits() == 1
 
 
 def test_folded_is_not_gated_but_a_hidden_rail_is():
@@ -86,7 +95,7 @@ def test_the_parent_label_gives_the_gutter_up_so_the_tracks_line_up():
     section.resize(480, 300)
     section.show()
 
-    assert grade.label.minimumWidth() + FoldButton.GUTTER + THEME.space_md == shadows.label.minimumWidth() + 8
+    assert grade.label.minimumWidth() + FoldButton.GUTTER + THEME.space_md == shadows.label.minimumWidth()
 
 
 def test_a_field_row_opens_with_the_chevron_and_stays_aligned():
@@ -118,6 +127,7 @@ def test_a_group_fold_header_folds_its_items():
     section.show()
 
     assert fold.button.text() == "EFFECTS" and not glow.isVisible()
+    assert isinstance(fold.content, SliderGroup)
     fold.button.click()
     assert glow.isVisible() and store["fold_lab_effects"] is True
     assert "Glow" in fold.button.toolTip()
@@ -209,10 +219,11 @@ def test_a_warning_marks_a_closed_fold_with_a_sign_and_an_edit_outranks_it():
     assert fold.button.is_warning()
 
     shadows.setValue(-15)
-    assert fold.button.is_marked() and not fold.button.is_warning()
+    assert fold.button.edits() and not fold.button.is_warning()
 
+    shadows.setValue(0)
     fold.set_open(True)
-    assert not fold.button.is_marked()
+    assert not fold.button.is_warning()
 
 
 def test_the_analysis_stats_report_a_warning(qapp):
@@ -232,8 +243,8 @@ def test_a_clearable_tools_visible_clear_marks_the_closed_fold():
 
     btn = clearable_tool_toggle("fa5s.crosshairs", "Dmin", "tip", "clear")
     _row, fold = group_fold("test_picks", "Pick by Hand", btn)
-    assert not fold.button.is_marked()
+    assert not fold.button.edits()
     btn.clear_btn.setVisible(True)
-    assert fold.button.is_marked()
-    fold.set_open(True)
-    assert not fold.button.is_marked()
+    assert fold.button.edits() == 1
+    btn.clear_btn.setVisible(False)
+    assert not fold.button.edits()

@@ -1,5 +1,5 @@
 import math
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from PyQt6.QtWidgets import (
     QApplication,
@@ -19,7 +19,6 @@ from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QPointF, QRectF, QEvent, QLocal
 from negpy.desktop.view.styles.theme import THEME
 from negpy.kernel.system.i18n import tr
 from negpy.desktop.view.styles.templates import (
-    EditedDot,
     FieldLabel,
     slider_label_qss,
     slider_value_qss,
@@ -38,12 +37,30 @@ _MAX_WAIT_MS = 16
 _REPEAT_DELAY_MS = 300
 _REPEAT_INTERVAL_MS = 100
 
-_HANDLE_COLORS = {"cyan_slider": THEME.filter_cyan, "magenta_slider": THEME.filter_magenta, "yellow_slider": THEME.filter_yellow}
+
+class Tint(NamedTuple):
+    """What a handle turns to at the left and right ends of its bar; it is gray at the default."""
+
+    left: str
+    right: str
 
 
-class _PillSlider(QSlider):
+CYAN_TINT = Tint(THEME.channel_red, THEME.filter_cyan)
+MAGENTA_TINT = Tint(THEME.channel_green, THEME.filter_magenta)
+YELLOW_TINT = Tint(THEME.channel_blue, THEME.filter_yellow)
+_TEMP_TINT = Tint(THEME.temp_cool, THEME.temp_warm)
+# Under 1, so a small move off the default already shows its color.
+_TINT_GAMMA = 0.6
+
+
+def _mix(a: str, b: str, t: float) -> QColor:
+    ca, cb = QColor(a), QColor(b)
+    return QColor(*(round(x + (y - x) * t) for x, y in zip(ca.getRgb()[:3], cb.getRgb()[:3])))
+
+
+class PillSlider(QSlider):
     """A dark bar with a round handle between two ends that step the value: - and +, + where the
-    number rises. Owns its drag, because Qt's follows the style sheet's groove."""
+    number rises. A line runs from the default to the handle."""
 
     # The value direction (1 or -1) of a pressed end, again for each repeat while it is held.
     stepPressed = pyqtSignal(int)
@@ -53,13 +70,14 @@ class _PillSlider(QSlider):
     END_WIDTH = 17
     _HANDLE = HEIGHT - 2
     _SIGN = 8
+    _FILL = 4
 
-    def __init__(self, default_pos: Optional[float] = None, right_raises: bool = True):
+    def __init__(self, default: int = 0, right_raises: bool = True):
         super().__init__(Qt.Orientation.Horizontal)
         self.right_raises = right_raises
+        self.default = default
         self.handle_color: Optional[str] = None
-        self._default_pos = default_pos
-        self._default_slider_value: Optional[int] = None
+        self.tint: Optional[Tint] = None
         self._drag_anchor_px = 0.0
         self._drag_anchor_value = 0
         self._held_end = 0
@@ -97,10 +115,28 @@ class _PillSlider(QSlider):
     def _x_from_pos(self, pos: float) -> float:
         return self.END_WIDTH + self.HEIGHT / 2 + pos * self._usable()
 
-    def _handle_x(self) -> float:
+    def _pos_of(self, value: int) -> float:
+        """Where value sits on the bar: 0 at the left, 1 at the right."""
         span = self.maximum() - self.minimum()
-        pos = (self.sliderPosition() - self.minimum()) / span if span else 0.0
-        return self._x_from_pos(1.0 - pos if self.invertedAppearance() else pos)
+        pos = (value - self.minimum()) / span if span else 0.0
+        return 1.0 - pos if self.invertedAppearance() else pos
+
+    def _handle_x(self) -> float:
+        return self._x_from_pos(self._pos_of(self.sliderPosition()))
+
+    def handle_fill(self) -> QColor:
+        if not self.isEnabled():
+            return QColor(THEME.border_color)
+        if self.handle_color:
+            return QColor(self.handle_color)
+        lit = self.isSliderDown() or (self.underMouse() and not self._hover_end)
+        gray = THEME.text_primary if lit else THEME.text_secondary
+        pos, default = self._pos_of(self.sliderPosition()), self._pos_of(self.default)
+        if self.tint is None or pos == default:
+            return QColor(gray)
+        if pos < default:
+            return _mix(gray, self.tint.left, ((default - pos) / default) ** _TINT_GAMMA)
+        return _mix(gray, self.tint.right, ((pos - default) / (1.0 - default)) ** _TINT_GAMMA)
 
     def _value_from_x(self, x: float) -> int:
         pos = max(0.0, min(1.0, (x - self._x_from_pos(0.0)) / self._usable()))
@@ -135,8 +171,8 @@ class _PillSlider(QSlider):
         mods = event.modifiers()
         if end := self.end_at(x):
             self.press_end(end)
-        elif mods & Qt.KeyboardModifier.ControlModifier and self._default_slider_value is not None:
-            self.setValue(self._default_slider_value)
+        elif mods & Qt.KeyboardModifier.ControlModifier:
+            self.setValue(self.default)
             self.sliderReleased.emit()
         else:
             self.setSliderDown(True)
@@ -232,22 +268,20 @@ class _PillSlider(QSlider):
                 p.drawLine(QPointF(x, h / 2 - half), QPointF(x, h / 2 + half))
 
         handle_x = self._handle_x()
-        name = self.objectName()
+        default_x = self._x_from_pos(self._pos_of(self.default))
         # A neutral slider marks its middle as well as its reset value.
-        ticks = {self._default_pos, 0.5 if name == "neutral_slider" or name in _HANDLE_COLORS else None} - {None}
-        for pos in ticks if live else ():
-            x = int(self._x_from_pos(pos))
+        ticks = {default_x} | ({self._x_from_pos(0.5)} if self.objectName() == "neutral_slider" else set())
+        for x in map(int, ticks) if live else ():
             # Under the handle the tick would read as a notch in it.
             if abs(handle_x - x) > self._HANDLE / 2 + 1:
                 p.fillRect(QRectF(x, h / 2 - 3, 1, 6), QColor(THEME.text_unit))
 
-        color = self.handle_color or _HANDLE_COLORS.get(name)
-        if not live:
-            color = THEME.border_color
-        elif color is None:
-            color = THEME.text_primary if self.isSliderDown() or (self.underMouse() and not self._hover_end) else THEME.text_secondary
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(color))
+        if live:
+            p.setBrush(QColor(THEME.slider_fill))
+            line = QRectF(min(default_x, handle_x), (h - self._FILL) / 2, abs(handle_x - default_x), self._FILL)
+            p.drawRoundedRect(line, self._FILL / 2, self._FILL / 2)
+        p.setBrush(self.handle_fill())
         p.drawEllipse(QPointF(handle_x, h / 2), self._HANDLE / 2, self._HANDLE / 2)
 
 
@@ -331,11 +365,8 @@ class BaseSlider(QWidget):
 
         # sorted() keeps a decreasing value->int mapping (e.g. Kelvin->mired) legal.
         lo, hi = sorted((self._to_int(min_val), self._to_int(max_val)))
-        default_pos = (self._to_int(default_val) - lo) / (hi - lo) if hi > lo else None
-        if inverted and default_pos is not None:
-            default_pos = 1.0 - default_pos
         rises = self._to_int(max_val) >= self._to_int(min_val)
-        self.slider = _PillSlider(default_pos=default_pos, right_raises=rises != inverted)
+        self.slider = PillSlider(self._to_int(default_val), right_raises=rises != inverted)
         if inverted:
             self.slider.setInvertedAppearance(True)
             self.slider.setInvertedControls(True)
@@ -343,7 +374,6 @@ class BaseSlider(QWidget):
             self.slider.setObjectName("neutral_slider")
         self.slider.setRange(lo, hi)
         self.slider.setValue(self._to_int(default_val))
-        self.slider._default_slider_value = self._to_int(default_val)
 
         self.spin = _NoScrollSpinBox()
         self.spin.setRange(min_val, max_val)
@@ -469,7 +499,7 @@ class BaseSlider(QWidget):
         """New limits, set without emitting; the reset value moves inside them."""
         self._min, self._max = min_val, max_val
         self._default = min(max(self._default, min_val), max_val)
-        self.slider._default_slider_value = self._to_int(self._default)
+        self.slider.default = self._to_int(self._default)
         self.slider.blockSignals(True)
         self.spin.blockSignals(True)
         self.slider.setRange(*sorted((self._to_int(min_val), self._to_int(max_val))))
@@ -486,11 +516,7 @@ class BaseSlider(QWidget):
         lo, hi = sorted((self._to_int(self._min), self._to_int(self._max)))
         tick = min(max(self._to_int(round(float(value), self.spin.decimals())), lo), hi)
         self._default = self._from_int(tick)
-        pos = (tick - lo) / (hi - lo) if hi > lo else None
-        if pos is not None and self.slider.invertedAppearance():
-            pos = 1.0 - pos
-        self.slider._default_pos = pos
-        self.slider._default_slider_value = tick
+        self.slider.default = tick
         self.slider.update()
 
     def is_default(self, value: float) -> bool:
@@ -571,14 +597,15 @@ class CompactSlider(BaseSlider):
         unit: str = "",
         inverted: bool = False,
         value: float | None = None,
+        tint: Tint | None = None,
         parent=None,
     ):
         """*default_val* is the reset value; *value*, when given, is the starting value."""
         super().__init__(min_val, max_val, default_val, precision=precision, has_neutral=has_neutral, inverted=inverted, parent=parent)
+        self.slider.tint = tint
 
-        self._label_color = color if color else THEME.text_secondary
+        self._label_color = color
         self._applied_label_color: Optional[str] = None
-        self._applied_edited_dot: Optional[bool] = None
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(THEME.space_xs, 0, THEME.space_xs, 0)
@@ -588,11 +615,6 @@ class CompactSlider(BaseSlider):
         self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.setToolTip(label)
 
-        # Keeps its slot while hidden, so the track does not shift.
-        self._edited_dot = EditedDot()
-        dot_policy = self._edited_dot.sizePolicy()
-        dot_policy.setRetainSizeWhenHidden(True)
-        self._edited_dot.setSizePolicy(dot_policy)
         self._update_edited_state()
 
         self.spin.setSingleStep(step)
@@ -621,11 +643,7 @@ class CompactSlider(BaseSlider):
         self._scrub_start_val = 0.0
         self._band_drag = False
 
-        label_cell = QHBoxLayout()
-        label_cell.setSpacing(THEME.space_xs)
-        label_cell.addWidget(self.label)
-        label_cell.addWidget(self._edited_dot)
-        layout.addLayout(label_cell)
+        layout.addWidget(self.label)
         layout.addWidget(self.slider, 1)
         layout.addWidget(self.spin)
         self.slider.stepPressed.connect(self.step)
@@ -740,14 +758,15 @@ class CompactSlider(BaseSlider):
         self._update_edited_state()
 
     def _update_edited_state(self) -> None:
-        target_color = self._label_color if self.isEnabled() else THEME.text_muted
-        dot_visible = self.isEnabled() and abs(self.spin.value() - self._default) > 1e-6
+        edited = self.isEnabled() and abs(self.spin.value() - self._default) > 1e-6
+        rest = self._label_color or (THEME.mark_edited if edited else THEME.text_hint)
+        target_color = rest if self.isEnabled() else THEME.text_muted
         if target_color != self._applied_label_color:
             self._applied_label_color = target_color
             self.label.setStyleSheet(slider_label_qss(target_color))
-        if dot_visible != self._applied_edited_dot:
-            self._applied_edited_dot = dot_visible
-            self._edited_dot.setVisible(dot_visible)
+        if edited != self.property("edited"):
+            # A Fold counts this property.
+            self.setProperty("edited", edited)
 
     def eventFilter(self, obj, event) -> bool:
         if self._torn_down():
@@ -886,29 +905,14 @@ class HueSlider(CompactSlider):
         self._apply_hue(value)
 
 
-def _kelvin_handle_color(kelvin: float) -> QColor:
-    """Blackbody color (Tanner Helland approximation), softened to the same
-    saturation/brightness as the HueSlider handles."""
-    t = kelvin / 100.0
-    r = 255.0 if t <= 66 else 329.698727446 * (t - 60) ** -0.1332047592
-    g = 99.4708025861 * math.log(t) - 161.1195681661 if t <= 66 else 288.1221695283 * (t - 60) ** -0.0755148492
-    b = 255.0 if t >= 66 else 138.5177312231 * math.log(t - 10.0) - 305.0447927307
-    c = QColor(*(int(min(255.0, max(0.0, v))) for v in (r, g, b)))
-    if c.hue() < 0:
-        return QColor(210, 210, 210)
-    return QColor.fromHsv(c.hue(), min(c.saturation(), 200), 210)
-
-
 class KelvinSlider(CompactSlider):
     """
     Kelvin readout with mired-linear travel: slider ints are mired*10, so warm
     (low K) sits on the right and equal drag distance = equal perceived shift.
-    The handle tints to the blackbody color of the current temperature.
     """
 
     def __init__(self, label: str, parent=None):
-        super().__init__(label, 3000.0, 12000.0, 5500.0, step=50.0, precision=1, unit="K", parent=parent)
-        self._apply_temp(5500.0)
+        super().__init__(label, 3000.0, 12000.0, 5500.0, step=50.0, precision=1, unit="K", tint=_TEMP_TINT, parent=parent)
 
     def _to_int(self, value: float) -> int:
         return round(1e7 / max(value, 1.0))
@@ -916,17 +920,6 @@ class KelvinSlider(CompactSlider):
     def _from_int(self, i: int) -> float:
         # Snap to 10K so the 5500 default round-trips exactly (edited-state check).
         return round(1e6 / (i / 10.0) / 10.0) * 10.0
-
-    def _apply_temp(self, kelvin: float) -> None:
-        self.slider.set_handle_color(_kelvin_handle_color(kelvin).name())
-
-    def _on_slider_changed(self, value: int) -> None:
-        super()._on_slider_changed(value)
-        self._apply_temp(self._from_int(value))
-
-    def setValue(self, value: float, _rebase_commit: bool = True) -> None:
-        super().setValue(value, _rebase_commit=_rebase_commit)
-        self._apply_temp(self.value())
 
 
 def clone_slider(src: CompactSlider) -> CompactSlider:
@@ -954,6 +947,7 @@ def clone_slider(src: CompactSlider) -> CompactSlider:
             has_neutral=src.slider.objectName() == "neutral_slider",
             unit=src.spin.suffix(),
             inverted=src.slider.invertedAppearance(),
+            tint=src.slider.tint,
             **extra,
         )
         # Decimals are not a constructor argument, so a fine slider would drop back to 2.
@@ -962,66 +956,34 @@ def clone_slider(src: CompactSlider) -> CompactSlider:
     raise TypeError(tr("clone_slider: unhandled slider class {value}", value=cls.__name__))
 
 
-class _TrayLayout(QVBoxLayout):
-    """Takes no height while every member is hidden, so no empty tray shows."""
+def _add_rows(layout: QVBoxLayout, items: tuple[QWidget | QLayout, ...]) -> None:
+    layout.setSpacing(THEME.space_sm)
+    for item in items:
+        if isinstance(item, QLayout):
+            layout.addLayout(item)
+        else:
+            layout.addWidget(item)
 
-    def _fit(self, height: int) -> int:
-        margins = self.contentsMargins()
-        return height if height > margins.top() + margins.bottom() else 0
 
-    def sizeHint(self) -> QSize:
-        size = super().sizeHint()
-        return QSize(size.width(), self._fit(size.height()))
-
-    def minimumSize(self) -> QSize:
-        size = super().minimumSize()
-        return QSize(size.width(), self._fit(size.height()))
-
-    def heightForWidth(self, width: int) -> int:
-        return self._fit(super().heightForWidth(width))
-
-    def minimumHeightForWidth(self, width: int) -> int:
-        return self._fit(super().minimumHeightForWidth(width))
+def slider_rows(*items: QWidget | QLayout) -> QVBoxLayout:
+    """Sliders and their rails, one under the other at the row spacing of a rail."""
+    layout = QVBoxLayout()
+    _add_rows(layout, items)
+    return layout
 
 
 class SliderGroup(QWidget):
-    """Related controls or rows stacked tight in a tray a shade lighter than its background, under the control they depend on."""
-
-    INDENT = THEME.space_lg
-    _PAD = THEME.space_md
+    """The controls that depend on the one above them, held together to show, hide or gray out as one."""
 
     def __init__(self, *items: QWidget | QLayout, parent=None):
         super().__init__(parent)
-        layout = _TrayLayout(self)
-        layout.setContentsMargins(self.INDENT, self._PAD, self.INDENT, self._PAD)
-        layout.setSpacing(THEME.space_sm)
-        for item in items:
-            if isinstance(item, QLayout):
-                layout.addLayout(item)
-            else:
-                layout.addWidget(item)
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(THEME.surface_hover_faint))
-        painter.drawRoundedRect(QRectF(self.rect()), THEME.radius_lg, THEME.radius_lg)
-
-
-def _tray_inset(widget: QWidget) -> int:
-    """What the trays around widget take from each side of its row."""
-    inset = 0
-    parent = widget.parentWidget()
-    while parent is not None:
-        if isinstance(parent, SliderGroup):
-            inset += SliderGroup.INDENT
-        parent = parent.parentWidget()
-    return inset
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        _add_rows(layout, items)
 
 
 def _label_inset(widget: QWidget) -> int:
-    return (widget.property("fold_gutter") or 0) + _tray_inset(widget)
+    return widget.property("fold_gutter") or 0
 
 
 def _row_layout(widget: QWidget) -> QHBoxLayout | None:
@@ -1046,7 +1008,7 @@ def _row_layout(widget: QWidget) -> QHBoxLayout | None:
 
 def align_slider_columns(root: QWidget) -> None:
     """Give every CompactSlider under root the widest label and value among them, and every field
-    label the label column. A grouped row's label and value are shorter by the tray's inset."""
+    label the label column."""
     sliders = root.findChildren(CompactSlider)
     if not sliders:
         return
@@ -1058,13 +1020,13 @@ def align_slider_columns(root: QWidget) -> None:
         [w[0] + _label_inset(s) for w, s in zip(widths, sliders)]
         + [f.sizeHint().width() - f.contentsMargins().right() + _label_inset(f) for f, _ in fields]
     )
-    value_width = max(w[1] + _tray_inset(s) for w, s in zip(widths, sliders))
+    value_width = max(w[1] for w in widths)
     for slider in sliders:
-        slider.set_column_widths(label_width - _label_inset(slider), value_width - _tray_inset(slider))
-    # A field row spans the slider's label cell (edited dot and track gap included) and track; the value column stays clear.
+        slider.set_column_widths(label_width - _label_inset(slider), value_width)
+    # A field row spans the slider's label (track gap included) and track; the value column stays clear.
     slider_row = QWidget.layout(sliders[0])
     margins = slider_row.contentsMargins()
-    trail = THEME.space_xs + sliders[0]._edited_dot.width() + slider_row.spacing()
+    trail = slider_row.spacing()
     for field, row in fields:
         pad = max(trail - max(row.spacing(), 0), 0)
         field.setContentsMargins(0, 0, pad, 0)
@@ -1075,7 +1037,7 @@ def align_slider_columns(root: QWidget) -> None:
         if spacer is None:
             spacer = field.value_spacer = QSpacerItem(0, 0)
             row.addSpacerItem(spacer)
-        reserve = slider_row.spacing() + value_width - _tray_inset(field) + margins.right()
+        reserve = slider_row.spacing() + value_width + margins.right()
         # A trailing widget marked value_column sits in the value column instead of narrowing the field.
         for k in range(row.count()):
             item = row.itemAt(k)

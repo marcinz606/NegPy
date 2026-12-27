@@ -159,7 +159,7 @@ def test_auto_driven_sliders_show_what_prints(qapp):
     assert sidebar.highlight_density_slider.value() == pytest.approx(shown["highlight_density"], abs=0.005)
     # The meter's own choice is the default, so an untouched frame reads as unedited.
     for slider in (sidebar.density_slider, sidebar.grade_slider, sidebar.highlight_density_slider):
-        assert not slider._edited_dot.isVisibleTo(slider)
+        assert not slider.property("edited")
 
 
 def test_auto_driven_slider_edit_stores_the_offset(qapp):

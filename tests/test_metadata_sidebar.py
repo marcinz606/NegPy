@@ -346,7 +346,7 @@ class TestTabs:
     def test_a_tab_is_marked_while_a_card_on_it_is_edited(self, sidebar: MetadataSidebar) -> None:
         _set_metadata(sidebar, developer="D-76")
         sidebar.sync_ui()
-        assert [btn.is_marked() for btn in sidebar.tabs.buttons] == [False, True, False, False]
+        assert [btn.edits() for btn in sidebar.tabs.buttons] == [0, 1, 0, 0]
 
     def test_library_tab_tooltips_carry_their_bound_shortcut(self, sidebar: MetadataSidebar, monkeypatch) -> None:
         import negpy.desktop.view.shortcut_registry as registry

@@ -11,7 +11,7 @@ from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import header_row, section_subheader
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import rail_fold
-from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.features.geometry.models import FINE_ROTATION_LIMIT
 
 
@@ -82,7 +82,6 @@ class GeometrySidebar(BaseSidebar):
             step=0.1,
             unit="°",
         )
-        self.layout.addWidget(self.fine_rot_slider)
 
         self.converge_v_slider = CompactSlider(tr("Tilt"), -15.0, 15.0, default.converge_v, value=conf.converge_v, step=0.1, unit="%")
         self.converge_v_slider.setToolTip(
@@ -90,7 +89,8 @@ class GeometrySidebar(BaseSidebar):
         )
         self.converge_h_slider = CompactSlider(tr("Swing"), -15.0, 15.0, default.converge_h, value=conf.converge_h, step=0.1, unit="%")
         self.converge_h_slider.setToolTip(tr("Swing: straighten a wall that narrows to one side, where positive stretches the left side."))
-        self.layout.addWidget(rail_fold("geometry_easel", self.fine_rot_slider, self.converge_v_slider, self.converge_h_slider))
+        easel_fold = rail_fold("geometry_easel", self.fine_rot_slider, self.converge_v_slider, self.converge_h_slider)
+        self.layout.addLayout(slider_rows(self.fine_rot_slider, easel_fold))
 
         self.crop_to_valid_btn = self._small_toggle(
             "fa5s.crop",
@@ -183,7 +183,6 @@ class GeometrySidebar(BaseSidebar):
             self.straighten_btn.setChecked(self.state.active_tool == ToolMode.STRAIGHTEN)
             self.keystone_lines_btn.setChecked(self.state.active_tool == ToolMode.KEYSTONE_LINES)
             self.crop_to_valid_btn.setChecked(conf.crop_to_valid)
-            self.crop_to_valid_btn.edited_dot.set_active(conf.crop_to_valid)
         finally:
             self.block_signals(False)
 

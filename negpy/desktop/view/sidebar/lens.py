@@ -94,7 +94,6 @@ class LensSidebar(BaseSidebar):
         ):
             button.setChecked(enabled)
             button.setEnabled(available or enabled)
-            button.edited_dot.set_active(enabled)
         text = lens.description if lens.available else tr("Unavailable: {reason}", reason=tr(lens.reason))
         stitch_lens = stitch_active(config.stitch) and config.stitch.stitch_k1 != 0.0
         if stitch_lens:
