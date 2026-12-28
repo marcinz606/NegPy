@@ -22,6 +22,7 @@ from negpy.domain.models import (
     preset_from_export_config,
     resolve_preset_export,
 )
+from negpy.desktop.workers.export import resolve_output_dir
 from negpy.features.exposure.models import RenderIntent
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.infrastructure.storage.repository import StorageRepository
@@ -230,25 +231,14 @@ def test_export_format_png_exists():
 
 
 # ---------------------------------------------------------------------------
-# Output path resolution (mirroring worker logic)
+# Output path resolution (through the worker's resolver)
 # ---------------------------------------------------------------------------
-
-
-def _resolve_output_dir(preset: ExportPreset, source_path: str) -> str:
-    source_dir = os.path.dirname(source_path)
-    if preset.output_mode == ExportPresetOutputMode.SUBFOLDER_OF_SOURCE:
-        subfolder = preset.output_subfolder or ""
-        return os.path.join(source_dir, subfolder) if subfolder else source_dir
-    elif preset.output_mode == ExportPresetOutputMode.ABSOLUTE:
-        return preset.output_path or source_dir
-    else:
-        return source_dir
 
 
 def test_output_dir_same_as_source():
     p = _make_preset(output_mode=ExportPresetOutputMode.SAME_AS_SOURCE)
     source = "/photos/roll/IMG_001.RAF"
-    assert _resolve_output_dir(p, source) == "/photos/roll"
+    assert resolve_output_dir(source, p) == "/photos/roll"
 
 
 def test_output_dir_subfolder_of_source():
@@ -257,7 +247,7 @@ def test_output_dir_subfolder_of_source():
         output_subfolder="TIFF",
     )
     source = "/photos/roll/IMG_001.RAF"
-    assert _resolve_output_dir(p, source) == os.path.join("/photos/roll", "TIFF")
+    assert resolve_output_dir(source, p) == os.path.join("/photos/roll", "TIFF")
 
 
 def test_output_dir_subfolder_empty_falls_back_to_source():
@@ -266,7 +256,7 @@ def test_output_dir_subfolder_empty_falls_back_to_source():
         output_subfolder="",
     )
     source = "/photos/roll/IMG_001.RAF"
-    assert _resolve_output_dir(p, source) == "/photos/roll"
+    assert resolve_output_dir(source, p) == "/photos/roll"
 
 
 def test_output_dir_absolute():
@@ -275,7 +265,7 @@ def test_output_dir_absolute():
         output_path="/mnt/export/archive",
     )
     source = "/photos/roll/IMG_001.RAF"
-    assert _resolve_output_dir(p, source) == "/mnt/export/archive"
+    assert resolve_output_dir(source, p) == "/mnt/export/archive"
 
 
 # ---------------------------------------------------------------------------

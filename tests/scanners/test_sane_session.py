@@ -259,6 +259,7 @@ class TestSessionEject:
         backend, module, session, run, observed = self._held(monkeypatch, eject=True)
 
         assert session.eject() is True
+        assert session.eject() is False
         assert run.calls == [["scanimage", "-d", _DEV_ID, "--eject"]]
         assert observed["close_calls_at_press"] == 1  # single-open hardware
         assert session.closed
@@ -272,12 +273,12 @@ class TestSessionEject:
         assert session.closed
         assert backend._active_sessions == {}
 
-    def test_eject_on_a_closed_session_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        _, _, session, _, _ = self._held(monkeypatch, eject=True)
+    def test_eject_on_a_closed_session_is_a_noop(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _, _, session, run, _ = self._held(monkeypatch, eject=True)
         session.close()
 
-        with pytest.raises(RuntimeError, match="closed"):
-            session.eject()
+        assert session.eject() is False
+        assert run.calls == []
 
 
 class TestServiceOpenSession:

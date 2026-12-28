@@ -1096,6 +1096,32 @@ class TestModes(unittest.TestCase):
         self.assertFalse(row.isHidden())
         tb.session.repo.save_global_setting.assert_called_with("toolbar_mode", "roll")
 
+    def test_the_search_gives_back_the_row_it_replaced(self):
+        tb, _row = self._with_roll_row()
+        tb.set_mode("roll", for_search=True)
+        tb.set_mode("roll", for_search=True)
+        self.assertEqual(tb.mode(), "roll")
+        tb.leave_search_mode()
+        self.assertEqual(tb.mode(), "photo")
+        tb.session.repo.save_global_setting.assert_called_with("toolbar_mode", "photo")
+
+        # Already in the Roll row, or switched there by hand since: the row stays.
+        tb.set_mode("roll")
+        tb.set_mode("roll", for_search=True)
+        tb.leave_search_mode()
+        self.assertEqual(tb.mode(), "roll")
+        tb.set_mode("photo")
+        tb.set_mode("roll", for_search=True)
+        tb.toggle_mode()
+        tb.toggle_mode()
+        tb.leave_search_mode()
+        self.assertEqual(tb.mode(), "roll")
+        tb.set_mode("photo")
+        tb.set_mode("roll", for_search=True)
+        tb.keep_search_mode()
+        tb.leave_search_mode()
+        self.assertEqual(tb.mode(), "roll")
+
     def test_an_armed_tool_outranks_the_roll_row(self):
         tb, row = self._with_roll_row()
         tb.set_mode("roll")

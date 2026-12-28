@@ -379,7 +379,7 @@ class PlustekSession:
 
     def eject(self) -> bool:
         if self._closed:
-            raise RuntimeError(tr("Scanner session for {value} is closed", value=self.device_id))
+            return False
         self.close()
         return False
 

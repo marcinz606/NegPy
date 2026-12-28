@@ -126,7 +126,8 @@ class ScannerSession(Protocol):
     """An exclusive hold on one device: opened once, N scans, released once.
 
     The handover seam for batch/roll workflows that must own the transport for a
-    whole strip. Both close() and eject() are terminal and idempotent.
+    whole strip. Both close() and eject() are terminal and idempotent; eject()
+    returns False once the session is closed.
     """
 
     device_id: str
@@ -137,7 +138,11 @@ class ScannerSession(Protocol):
         progress: Callable[[float, str], None],
         cancel: threading.Event,
     ) -> ScanResult: ...
-    def eject(self) -> bool: ...
+    def eject(self) -> bool:
+        """Eject the medium and end the session. False when the device has no eject action
+        or the session is closed."""
+        ...
+
     def close(self) -> None: ...
     def __enter__(self) -> "ScannerSession": ...
     def __exit__(self, *exc: object) -> None: ...

@@ -132,7 +132,7 @@ class TestStageSkipParity(unittest.TestCase):
         self.inc.process(self.img, _sub(cfg, "exposure", density=0.9), scale_factor=1.0, readback_metrics=False)
         self._assert_same("preview after export", cfg)
 
-    def _preview(self, cfg, displayed=None):
+    def _preview(self, cfg, displayed=None, moved=False):
         tex, _ = self.inc.process_to_texture(
             self.img,
             cfg,
@@ -142,6 +142,7 @@ class TestStageSkipParity(unittest.TestCase):
             source_hash="frame",
             analysis_source_hash="frame",
             displayed_output=displayed,
+            displayed_moved=moved,
         )
         return tex
 
@@ -163,7 +164,10 @@ class TestStageSkipParity(unittest.TestCase):
         with patch("negpy.services.rendering.gpu_engine.APP_CONFIG", replace(APP_CONFIG, preview_render_size=64)):
             first = self._preview(base)
             second = self._preview(_sub(base, "exposure", density=0.6), displayed=first)
+            turned = self._preview(_sub(base, "exposure", density=0.7), displayed=second, moved=True)
+            after = self._preview(_sub(base, "exposure", density=0.8), displayed=turned, moved=True)
         self.assertIs(second, first)
+        self.assertEqual(len({id(tex) for tex in (second, turned, after)}), 3, "a print the canvas shows turned stays as it is")
 
     def test_density_drag_skips_normalization_and_unused_scopes(self):
         """A Print Density step leaves tex_norm intact and skips hidden scope shaders."""

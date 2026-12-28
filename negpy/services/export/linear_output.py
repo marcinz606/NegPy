@@ -16,7 +16,9 @@ import rawpy
 import tifffile as _tifffile
 
 from negpy.features.flatfield.logic import apply_flatfield as _apply_flatfield_correction
-from negpy.features.retouch.models import RetouchConfig
+from negpy.features.retouch.ice import ICE_CLEANED, ice_scan
+from negpy.features.retouch.models import IR_ICE, IceSettings, RetouchConfig
+from negpy.services.rendering.ice import ice_film
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.domain.models import TiffCompression
 from negpy.features.metadata.resolution import Resolution
@@ -74,6 +76,7 @@ class _SourceMeta:
     # source with no CFA. Set only by a camera-RAW decode; carried through every merge.
     demosaic: Optional[str] = None
     lens_corrected: bool = False
+    ice_status: str = ""  # what ICE did to the scan (features.retouch.ice)
 
 
 def _read_source_meta_tiff(file_path: str) -> _SourceMeta:
@@ -329,6 +332,7 @@ def _decode_linear(
     apply_lens: bool = False,
     half: int = 0,
     gamma_key: str = "linear",
+    ice: Optional[IceSettings] = None,
 ) -> tuple[np.ndarray, Optional[np.ndarray], Optional[_CameraWB], _SourceMeta]:
     """Decode to an oriented float32 buffer. Returns (rgb, ir_or_none, camera_wb_or_none, source_meta)."""
     lens = LensCorrections()
@@ -347,6 +351,7 @@ def _decode_linear(
         apply_sensor=apply_sensor,
         lens=lens,
         gamma_key=gamma_key,
+        ice=ice,
     )
     if geometry is not None:
         rgb = _apply_user_geometry(rgb, geometry)
@@ -375,6 +380,7 @@ def _decode_source(
     apply_sensor: bool = False,
     lens: LensCorrections = LensCorrections(),
     gamma_key: str = "linear",
+    ice: Optional[IceSettings] = None,
 ) -> tuple[np.ndarray, Optional[np.ndarray], Optional[_CameraWB], _SourceMeta]:
     """Source bakes and EXIF orientation, no user geometry. Flat Field runs before the lens warp.
 
@@ -448,8 +454,8 @@ def _decode_source(
         return rgb, None, wb, merged
     if _is_tiff(file_path):
         meta = _read_source_meta_tiff(file_path)
-        rgb, ir = _decode_tiff(file_path, gamma_key=gamma_key, expansion=expansion)
-        return rgb, ir, None, meta
+        rgb, ir, ice_status = _decode_tiff(file_path, gamma_key=gamma_key, expansion=expansion, ice=ice)
+        return rgb, ir, None, replace(meta, ice_status=ice_status)
     raise ValueError(tr("Linear Output is not supported for this file type: {value}", value=file_path))
 
 
@@ -486,10 +492,11 @@ def _decode_tiff(
     file_path: str,
     gamma_key: str = "linear",
     expansion: Optional[float] = None,
-) -> tuple[np.ndarray, Optional[np.ndarray]]:
-    """Read a TIFF, optionally linearize. Returns (rgb, ir_or_none)."""
+    ice: Optional[IceSettings] = None,
+) -> tuple[np.ndarray, Optional[np.ndarray], str]:
+    """Read a TIFF, optionally linearize. Returns (rgb, ir_or_none, ICE status)."""
     from negpy.infrastructure.loaders.ir_planes import find_ir_plane
-    from negpy.infrastructure.loaders.tiff_loader import _extract_ir_from_extrasamples, _read_sidecar_ir
+    from negpy.infrastructure.loaders.tiff_loader import _extract_ir_from_extrasamples, _read_sidecar_ir, ice_readable
 
     from negpy.infrastructure.loaders.tiff_loader import planar_to_chunky
 
@@ -503,6 +510,7 @@ def _decode_tiff(
         f32 = arr.astype(np.float32) * scale
 
     ir: Optional[np.ndarray] = None
+    valid: Optional[np.ndarray] = None
     if f32.ndim == 3 and f32.shape[2] == 4:
         f32, ir = _extract_ir_from_extrasamples(file_path, f32)
     elif f32.ndim == 2:
@@ -516,8 +524,17 @@ def _decode_tiff(
             pass
 
     if ir is None:
-        ir_result, _mask = _read_sidecar_ir(file_path)
-        ir = ir_result
+        ir, valid = _read_sidecar_ir(file_path)
+
+    ice_status = ""
+    if ice is not None and ir is not None and arr.ndim == 3:
+        samples = np.ascontiguousarray(arr[..., :3])
+        scan = ice_readable(file_path, samples, ir)
+        if scan is not None:
+            samples, report = ice_scan(samples, ir, scan, ice, valid)
+            ice_status = report.get("ice_status", "")
+            if ice_status:
+                f32 = negpy_core.int_to_unit_float32(samples)
 
     f32 = negpy_core.clip01(np.ascontiguousarray(f32))
     if gamma_key != "linear":
@@ -528,7 +545,7 @@ def _decode_tiff(
     f32 = apply_exif_orientation(f32, orientation)
     if ir is not None:
         ir = apply_exif_orientation(ir, orientation)
-    return f32, ir
+    return f32, ir, ice_status
 
 
 def _decode_pakon(file_path: str, expansion: Optional[float] = None) -> tuple[np.ndarray, None]:
@@ -1285,6 +1302,8 @@ def export_linear_output(
     # Input gamma is global and can carry over from an earlier TIFF.
     if linear_output_source_type(file_path) not in GAMMA_SOURCE_TYPES:
         gamma_key = "linear"
+    ret = retouch if retouch is not None else RetouchConfig()
+    film = ice_film(process.process_mode) if process is not None else "negative"
     f32, ir, camera_wb, meta = _decode_linear(
         file_path,
         geometry,
@@ -1300,10 +1319,10 @@ def export_linear_output(
         apply_lens=apply_lens,
         half=half,
         gamma_key=gamma_key,
+        ice=IceSettings(ret.ice_threshold, ret.ice_fine, film) if apply_ice and ret.ir_engine == IR_ICE else None,
     )
-    ice_applied = False
-    if apply_ice and ir is not None:
-        ret = retouch if retouch is not None else RetouchConfig()
+    ice_applied = meta.ice_status == ICE_CLEANED
+    if apply_ice and ir is not None and not meta.ice_status:
         f32 = _apply_ice(f32, ir, ret)
         ice_applied = True
     is_stitch = stitch is not None and stitch.stitch_enabled and stitch.stitch_paths

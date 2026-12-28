@@ -1,8 +1,8 @@
 """The macOS Window menu.
 
-Without a menu bar, the key equivalents AppKit takes from the standard Window menu — Cmd+M,
-Cmd+W, Ctrl+Cmd+F — do nothing. That is why NegPy has a bar at all; this is one of the menus
-``mac_menu_bar`` assembles.
+Without a menu bar, the key equivalents AppKit takes from the standard Window menu (Cmd+M and
+Cmd+W) do nothing. That is why NegPy has a bar at all; this is one of the menus
+``mac_menu_bar`` assembles. Full screen is in its View menu, where macOS keeps it.
 
 These keys, plus AppKit's application-menu shortcuts (Cmd+H, Opt+Cmd+H, Cmd+Q), stay out of
 ``shortcut_registry``. They are platform window commands, not NegPy actions, and a native menu
@@ -66,7 +66,6 @@ class WindowMenu(QMenu):
 
         self.act_minimize = self._add(tr("Minimize"), MENU_KEYS["minimize"], self._minimize)
         self.act_zoom = self._add(tr("Zoom"), "", self._zoom)
-        self.act_full_screen = self._add(tr("Enter Full Screen"), MENU_KEYS["full_screen"], self._toggle_full_screen)
         self.addSeparator()
         self.act_close = self._add(tr("Close"), MENU_KEYS["close"], self._close)
         self.addSeparator()
@@ -104,18 +103,12 @@ class WindowMenu(QMenu):
 
     def _restore_shortcut_enabled(self) -> None:
         self.act_minimize.setEnabled(True)
-        self.act_full_screen.setEnabled(True)
 
     def _zoom(self) -> None:
         target = self.target()
         if QApplication.activeModalWidget() is not None or target.isFullScreen() or target.isMinimized():
             return
         target.showNormal() if target.isMaximized() else target.showMaximized()
-
-    def _toggle_full_screen(self) -> None:
-        if QApplication.activeModalWidget() is not None or self._window.isMinimized():
-            return
-        self._window.setWindowState(self._window.windowState() ^ Qt.WindowState.WindowFullScreen)
 
     def _close(self) -> None:
         self.target().close()
@@ -134,8 +127,6 @@ class WindowMenu(QMenu):
         can_resize = no_modal and not target.isFullScreen() and not target.isMinimized()
         self.act_minimize.setEnabled(can_resize)
         self.act_zoom.setEnabled(can_resize)
-        self.act_full_screen.setText(tr("Exit Full Screen") if self._window.isFullScreen() else tr("Enter Full Screen"))
-        self.act_full_screen.setEnabled(no_modal and not self._window.isMinimized())
         self._rebuild_window_list(target)
 
     def _rebuild_window_list(self, target: QWidget) -> None:

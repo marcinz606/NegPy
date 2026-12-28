@@ -2,6 +2,8 @@ import pytest
 
 from conftest import FakeController as _Controller, FakeRepo as _Repo
 from negpy.desktop.view.sidebar.right_panel import RightPanel, analysis_starts_open, saved_frame_tab
+from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.panel_tab import PanelTab
 from negpy.features.process.models import ProcessMode
 
 
@@ -135,3 +137,40 @@ def test_only_a_large_folder_asks_before_it_loads(qapp, monkeypatch, count, asks
     monkeypatch.setattr(confirm.QMessageBox, "exec", lambda box: asked.append(box) or 0)
     assert confirm.confirm_load_roll(None, _Repo(), count, "roll") is (not asks)
     assert bool(asked) is asks
+
+
+def test_each_frame_tab_has_room_for_its_edit_count_at_any_width(panel):
+    bar = panel.switcher
+    named = {i: tab for i, tab in enumerate(panel._tab_buttons) if tab.minimumWidth() != tab.maximumWidth()}
+    # Basic has no edits of its own, and a repaired spot is one, so only Finish can have 100.
+    counts = {"basic": 0, "finish": 100}
+    for i, tab in named.items():
+        tab.set_edits(counts.get(panel._tab_keys[i], 88))
+    least = {i: PanelTab.min_width([tab.text()], stacked=False, edits=tab.edits()) for i, tab in named.items()}
+
+    for active in range(len(bar.buttons)):
+        bar.set_pinned(active)
+        for width in range(302, bar.sizeHint().width() + 10):
+            bar.resize(width, bar.height())
+            bar._relayout()
+            assert all(tab.width() >= least[i] for i, tab in named.items() if i not in bar._hidden), (active, width)
+
+
+def test_the_frame_tabs_move_only_for_a_count_that_is_tight(panel):
+    bar = panel.switcher
+    tone, finish = (panel._tab_buttons[panel._tab_keys.index(key)] for key in ("tone", "finish"))
+
+    def widths(tone_edits, finish_edits):
+        tone.set_edits(tone_edits)
+        finish.set_edits(finish_edits)
+        bar.resize(bar.sizeHint().width(), bar.height())
+        bar._relayout()
+        return [tab.width() for tab in bar.buttons]
+
+    plain = widths(0, 0)
+    assert widths(4, 3) == plain
+    crowded = widths(4, 100)
+    assert crowded != plain and sum(crowded) == sum(plain)
+    for tab, crowd in ((finish, (4, 100)), (tone, (88, 3))):
+        widths(*crowd)
+        assert tab.width() >= PanelTab.min_width([tab.text()], stacked=False, edits=tab.edits()) + THEME.space_sm

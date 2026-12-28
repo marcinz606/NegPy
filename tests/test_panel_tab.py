@@ -1,3 +1,4 @@
+import pytest
 from PyQt6.QtGui import QColor
 
 from negpy.desktop.view.styles.theme import THEME
@@ -29,16 +30,17 @@ def test_a_checked_tab_takes_the_warm_chip(qapp):
     assert _image(tab, 105).pixelColor(*probe).name() == QColor(THEME.bg_checked).name()
 
 
-def test_the_edit_count_stays_inside_the_chip_of_a_narrow_tab(qapp):
+@pytest.mark.parametrize("room, counts", [(99, (3, 42)), (100, (100,))])
+def test_the_edit_count_stays_inside_the_chip_of_a_narrow_tab(qapp, room, counts):
     tab = PanelTab("mdi6.crop", "Geometry")
     tab.setChecked(True)
-    width = PanelTab.min_width(["Geometry"], stacked=False)
+    width = PanelTab.min_width(["Geometry"], stacked=False, edits=room)
     plain = _image(tab, width)
 
-    for count in (3, 42):
+    for count in counts:
         tab.set_edits(count)
         image = _image(tab, width)
         xs = [x for x in range(width) for y in range(38) if image.pixel(x, y) != plain.pixel(x, y)]
 
-        # The chip's edge runs half a pixel inside space_xs.
-        assert xs and THEME.space_xs + 1 < min(xs) and max(xs) < width - THEME.space_xs - 1, count
+        # The chip's edge fills one pixel column on each side, just inside space_xs.
+        assert xs and THEME.space_xs < min(xs) and max(xs) < width - THEME.space_xs - 1, count

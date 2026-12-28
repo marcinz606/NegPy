@@ -1219,6 +1219,20 @@ def test_session_close_is_idempotent(monkeypatch):
     session.close()
 
 
+def test_session_eject_ends_the_session_and_is_idempotent(monkeypatch):
+    _patch_enum(monkeypatch)
+    scanner = _fake_scanner()
+    monkeypatch.setattr(f"{_BACKEND}.Scanner.open", lambda *a, **k: scanner)
+    backend = PlustekBackend()
+    session = backend.open_session(_DEVICE_ID)
+    closed_before = scanner.close.call_count
+    assert session.eject() is False
+    assert scanner.close.call_count == closed_before + 1
+    assert session.eject() is False
+    assert scanner.close.call_count == closed_before + 1
+    backend.open_session(_DEVICE_ID).close()
+
+
 def test_backend_scan_refuses_while_session_held(monkeypatch):
     _patch_enum(monkeypatch)
     scanner = _fake_scanner()

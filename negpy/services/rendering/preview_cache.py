@@ -41,6 +41,7 @@ class PreviewCacheKey:
     highlight_mode: int = 0
     bake_camera_wb: bool = False
     lens_token: str = ""
+    ice_token: str = ""
 
     def as_tuple(self) -> Hashable:
         return (
@@ -58,6 +59,7 @@ class PreviewCacheKey:
             self.highlight_mode,
             self.bake_camera_wb,
             self.lens_token,
+            self.ice_token,
         )
 
 

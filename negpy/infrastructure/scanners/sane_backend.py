@@ -960,10 +960,11 @@ class SaneSession:
 
         Capability-gated like SaneBackend.eject(): returns False as a clean
         no-op when the device has no usable 'eject' option. The handle is
-        closed either way — scanimage needs the single open slot.
+        closed either way — scanimage needs the single open slot. A closed
+        session returns False.
         """
         if self.closed:
-            raise RuntimeError(tr("Scanner session for {value} is closed", value=self.device_id))
+            return False
         option_map = self._dev.opt if hasattr(self._dev, "opt") else {}
         eject_option = _find_eject_option(option_map)
         has_eject = eject_option is not None and _option_is_usable(option_map[eject_option])

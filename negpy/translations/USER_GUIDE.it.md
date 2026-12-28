@@ -90,7 +90,7 @@ Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il s
 *   **Sonda sul cursore** (`Maiusc+I`, menu **Sovrapposizioni**): mostra la densità e la zona sotto il puntatore.
 *   **Trova** (`Ctrl+K`): trova per nome qualsiasi cursore, riquadro o azione, oppure con la parola usata da un'altra app (*contrasto* trova **Gradazione ISO-R**).
 
-`Esc` chiude qualsiasi sbirciata, divisione o striscia di prova.
+`Esc` chiude qualsiasi sbirciata, divisione o striscia di prova. Mentre scrivi in una casella, il primo `Esc` esce dalla casella. In una casella di ricerca o di filtro cancella anche la ricerca.
 
 ### Scegli il migliore
 
@@ -102,7 +102,7 @@ Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il s
 
 ### macOS e Windows
 
-`Ctrl` in questa guida corrisponde a `⌘` su macOS, dove i menu **NegPy**, **Finestra** e **Aiuto** contengono Preferenze, comandi delle finestre, la visita guidata e il controllo degli aggiornamenti.
+`Ctrl` in questa guida corrisponde a `⌘` su macOS, dove la barra dei menu contiene Preferenze (**NegPy**), l'aggiunta di fotogrammi e l'esportazione (**File**), l'annullamento e le impostazioni copiate (**Modifica**), lo zoom e le viste (**Vista**), i comandi delle finestre (**Finestra**), la visita guidata e il controllo degli aggiornamenti (**Aiuto**).
 
 Se Windows blocca la cartella dei dati predefinita, NegPy suggerisce `%LOCALAPPDATA%\NegPy\data`. Fai clic sul percorso per sceglierne un altro, poi su **Usa questa cartella**. Non viene copiato nulla. `NEGPY_USER_DIR` ha la precedenza sulla scelta.
 
@@ -457,14 +457,16 @@ Su una stampa lith funzionano solo Selenio e Oro. Su una cianotipia non funziona
 
 ## 7. Scheda Finitura
 
-<!-- panel:retouch src:fb1b923b -->
+<!-- panel:retouch src:c452b9d4 -->
 ### 7.1 Ritocco: polvere, peli, graffi
 
 Rimuove polvere, peli e graffi. Ogni riparazione viene ricostruita dalla pellicola pulita circostante.
 
-*   **Sovrapposizione**: **Contrassegnati** mostra cosa ha trovato la rimozione della polvere, **IR** il canale infrarosso della scansione.
+*   **Sovrapposizione**: **Contrassegnati** mostra cosa ha trovato la rimozione della polvere, più intenso dove ICE ha cambiato di più. **IR** mostra il canale infrarosso della scansione.
 *   **Rimozione ottica** (anche sulla barra della scheda Finitura): trova da sola polvere e peli. **Soglia delle macchie** e **Soglia dei peli**: più basso ne trova di più ma può rimuovere dettagli reali; 1 è disattivato. **Dimensioni**: la polvere più grande da rimuovere. Per proteggere un'area, trascina con il tasto destro sopra di essa o fai clic destro su un segno; il pulsante del cursore salta il menu del clic destro.
-*   **Rimozione IR** (scansioni con un canale infrarosso, anche sulla barra della scheda Finitura): trova la polvere nell'infrarosso, dove l'immagine non compare. **Soglia IR**: più basso ne trova di più. B/N e Kodachrome vengono saltate: la loro immagine compare anche nell'infrarosso. Il canale proviene da scansioni TIFF e DNG a 4 canali oppure da un file `_IR.tif` accanto alla scansione.
+*   **Rimozione IR** (scansioni con un canale infrarosso, anche sulla barra della scheda Finitura): trova la polvere nell'infrarosso, dove l'immagine non compare. Parte attiva per le nuove scansioni Coolscan, tranne Kodachrome. Il B/N viene saltato: la sua immagine compare anche nell'infrarosso. Il canale proviene da scansioni TIFF e DNG a 4 canali oppure da un file `_IR.tif` accanto alla scansione.
+*   **Metodo** (scansioni TIFF a colori a 16 bit): **ICE** pulisce come Nikon Scan. È fatto per Coolscan, quindi con un altro scanner confrontalo con Standard. Controlla il Kodachrome, dove può cancellare i dettagli fini. **Standard** è la riparazione di NegPy, che salta il Kodachrome.
+*   **Soglia ICE**: più bassa rimuove la polvere più tenue, più alta conserva più grana. **ICE fine** ricostruisce quasi tutta la foto. **Soglia IR** (Standard): più basso ne trova di più.
 *   **Correttivo**: fai clic su un segno, o dipingi sopra un pelo o un graffio, per ripararlo. NegPy ricostruisce l'area sotto il pennello con pellicola simile vicina, grana compresa. Tieni il pennello vicino al difetto.
 *   **Graffio**: fai clic su alcuni punti lungo un graffio o un pelo, poi premi Invio.
 *   **Linea**: fai clic una volta su un graffio lungo e dritto, e NegPy trova e ripara l'intera linea. **Sensibilità della linea**: più basso trova linee più deboli.

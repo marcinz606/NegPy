@@ -21,6 +21,7 @@ from typing import Any, Iterator
 
 import numpy as np
 
+from negpy.infrastructure.loaders.coolscan import coolscan_info
 from negpy.infrastructure.scanners.base import (
     ScannerCapabilities,
     ScannerDevice,
@@ -259,13 +260,17 @@ class NkscanSession:
         return self._backend._scan_on_session(self._session, self.device_id, self._model, params, progress, cancel)
 
     def eject(self) -> bool:
-        self._require_open()
-        with self._backend._mapped_errors():
-            ejected = bool(self._session.eject())
-        self._backend.forget_frames(self.device_id)
-        if ejected:
-            self._backend._returned.discard(self.device_id)
-        return ejected
+        if self._closed:
+            return False
+        try:
+            with self._backend._mapped_errors():
+                ejected = bool(self._session.eject())
+            self._backend.forget_frames(self.device_id)
+            if ejected:
+                self._backend._returned.discard(self.device_id)
+            return ejected
+        finally:
+            self.close()
 
     def close(self) -> None:
         if self._closed:
@@ -529,8 +534,11 @@ class NkscanBackend:
             raise RuntimeError(tr("Scan cancelled"))
         if result.cleaned:
             logger.info("Dust removal rebuilt %d pixels", result.cleaned)
+        unit = session.capabilities.model
+        # Only a scan that keeps its infrared can be cleaned later, which is what reads this.
+        info = coolscan_info(unit, params.film_type, int(result.dpi)) if unit and params.capture_ir else None
         # ICE reads the infrared plane to clean the frame. Keep it only when the scan asks for IR.
-        return self._to_result(result, model, self._profile(session, params.film_type), keep_ir=bool(params.capture_ir))
+        return self._to_result(result, model, self._profile(session, params.film_type), keep_ir=bool(params.capture_ir), info=info)
 
     def meter(
         self,
@@ -577,6 +585,10 @@ class NkscanBackend:
         result = session.scan_frame(rect, superfine=want, **options)
         if not result.complete:
             raise TransientScanError(tr("The pass ended early: {value} blocks arrived", value=result.blocks))
+        if result.focused == "not_reached":
+            logger.warning("Autofocus did not reach focus; scanned at lens position %s", result.focus_position)
+        else:
+            logger.info("Autofocus: %s at lens position %s", result.focused, result.focus_position)
         return result
 
     def metering(self, device_id: str, film_type: str, film_format: str | None, lock_white_balance: bool | None = None) -> dict[str, Any]:
@@ -598,16 +610,18 @@ class NkscanBackend:
             return None
         return bytes(profile) if profile else None
 
-    def _to_result(self, result: Any, model: str, icc_profile: bytes | None = None, *, keep_ir: bool = True) -> ScanResult:
+    def _to_result(
+        self, result: Any, model: str, icc_profile: bytes | None = None, *, keep_ir: bool = True, info: str | None = None
+    ) -> ScanResult:
         ir = result.ir if keep_ir else None
         return ScanResult(
             rgb=_stack_rgb(result.colors),
             ir=ir,
             dpi=int(result.dpi),
             device_model=model,
-            ir_valid_mask=np.ones(ir.shape[:2], dtype=np.bool_) if ir is not None else None,
             exposures={str(k): int(v) for k, v in result.exposures.items()},
             icc_profile=icc_profile,
+            capture_info=info,
         )
 
     # ── frames ────────────────────────────────────────────────────────

@@ -200,7 +200,7 @@ Mentre è aperta una striscia di prova o un ventaglio di prove, `[` e `]` scorro
 
 ## Barra dei menu (solo macOS)
 
-Su macOS NegPy ha una barra dei menu: **Preferenze…** si trova nel menu dell'applicazione, e ci sono un menu **Finestra** e un menu **Aiuto**. Questi tasti provengono da lì. Sono comandi delle finestre della piattaforma, non azioni di NegPy, quindi sono fissi e non compaiono nell'editor delle scorciatoie.
+Su macOS NegPy ha una barra dei menu: **Preferenze…** si trova nel menu dell'applicazione, seguito dai menu **File**, **Modifica**, **Vista**, **Finestra** e **Aiuto**. Questi tasti provengono da lì. Sono comandi delle finestre della piattaforma, non azioni di NegPy, quindi sono fissi e non compaiono nell'editor delle scorciatoie.
 
 | Tasto | Azione |
 |-----|--------|
@@ -212,3 +212,5 @@ Su macOS NegPy ha una barra dei menu: **Preferenze…** si trova nel menu dell'a
 | `⌘ + W` | Chiudi la finestra in primo piano (chiudere la finestra principale chiude NegPy) |
 
 Ogni altra voce di menu usa l'associazione indicata sopra per la sua azione, e la mostra solo quando quell'associazione usa `⌘`. Una scorciatoia assegnata a un tasto semplice funziona comunque dalla tastiera; il menu semplicemente non la riporta, perché macOS dà la precedenza a un tasto di menu su tutto il resto e un `?` semplice scatterebbe mentre scrivi in una casella di testo.
+
+**Prima / Dopo** non mostra mai un tasto, perché tenendolo premuto il confronto dura finché non lo rilasci. Le voci che agiscono sulla finestra principale sono grigie mentre una finestra di dialogo è in primo piano. In una casella di testo, `⌘ + Z`, `⌘ + C` e `⌘ + V` agiscono sul testo.

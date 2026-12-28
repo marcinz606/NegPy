@@ -1669,7 +1669,7 @@ class TestTiffLinearOutput:
         data = rng.randint(0, 65535, size=(10, 10, 3), dtype=np.uint16)
         path = os.path.join(str(tmp_path), "rgb.tif")
         tifffile.imwrite(path, data)
-        rgb, ir = _decode_tiff(path)
+        rgb, ir, _ = _decode_tiff(path)
         assert rgb.shape == (10, 10, 3)
         assert rgb.dtype == np.float32
         assert ir is None
@@ -1680,7 +1680,7 @@ class TestTiffLinearOutput:
         data = np.ones((8, 8, 4), dtype=np.uint16) * 32768
         path = os.path.join(str(tmp_path), "4ch.tif")
         tifffile.imwrite(path, data, extrasamples=[0])
-        rgb, ir = _decode_tiff(path)
+        rgb, ir, _ = _decode_tiff(path)
         assert rgb.shape == (8, 8, 3)
         assert ir is not None
         assert ir.shape[:2] == (8, 8)
@@ -1691,7 +1691,7 @@ class TestTiffLinearOutput:
         data = np.ones((8, 8, 4), dtype=np.uint16) * 32768
         path = os.path.join(str(tmp_path), "4ch_alpha.tif")
         tifffile.imwrite(path, data, extrasamples=[2])
-        rgb, ir = _decode_tiff(path)
+        rgb, ir, _ = _decode_tiff(path)
         assert rgb.shape == (8, 8, 3)
         assert ir is None
 
@@ -1701,8 +1701,8 @@ class TestTiffLinearOutput:
         data = np.full((4, 4, 3), 32768, dtype=np.uint16)
         path = os.path.join(str(tmp_path), "gamma.tif")
         tifffile.imwrite(path, data)
-        rgb_lin, _ = _decode_tiff(path, gamma_key="linear")
-        rgb_22, _ = _decode_tiff(path, gamma_key="2.2")
+        rgb_lin, _, _ = _decode_tiff(path, gamma_key="linear")
+        rgb_22, _, _ = _decode_tiff(path, gamma_key="2.2")
         assert np.all(rgb_22 < rgb_lin)
 
     @pytest.mark.parametrize("dtype", [np.uint8, np.uint16])
@@ -1712,7 +1712,7 @@ class TestTiffLinearOutput:
         data = np.random.default_rng(3).integers(0, np.iinfo(dtype).max + 1, (3, 9, 13), dtype=dtype)
         path = os.path.join(str(tmp_path), "planar.tif")
         tifffile.imwrite(path, data, planarconfig="separate", photometric="rgb")
-        rgb, _ = _decode_tiff(path, expansion=1.3)
+        rgb, _, _ = _decode_tiff(path, expansion=1.3)
         f32 = np.moveaxis(data, 0, -1).astype(np.float32) * (1.0 / np.iinfo(dtype).max)
         np.testing.assert_array_equal(rgb, np.clip(np.clip(f32, 0.0, 1.0) * 1.3, 0.0, 1.0))
 
@@ -1733,8 +1733,8 @@ class TestTiffLinearOutput:
         data = np.full((4, 4, 3), 16384, dtype=np.uint16)
         path = os.path.join(str(tmp_path), "dim.tif")
         tifffile.imwrite(path, data)
-        rgb_no_exp, _ = _decode_tiff(path)
-        rgb_2x, _ = _decode_tiff(path, expansion=2.0)
+        rgb_no_exp, _, _ = _decode_tiff(path)
+        rgb_2x, _, _ = _decode_tiff(path, expansion=2.0)
         np.testing.assert_allclose(rgb_2x, np.clip(rgb_no_exp * 2.0, 0.0, 1.0), atol=1e-6)
 
     def test_export_tiff_with_expansion(self, tmp_path: str) -> None:

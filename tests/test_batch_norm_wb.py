@@ -35,6 +35,7 @@ class _FakePreviewService:
         bake_camera_wb=False,
         lens_corrections=LensCorrections(),
         lens_flatfield=None,
+        ice=None,
     ):
         self.calls[file_hash] = use_camera_wb
         raw = np.full((8, 8, 3), 0.5, dtype=np.float32)
@@ -197,6 +198,7 @@ class _VaryingPreviewService(_FakePreviewService):
         bake_camera_wb=False,
         lens_corrections=LensCorrections(),
         lens_flatfield=None,
+        ice=None,
     ):
         self.calls[file_hash] = use_camera_wb
         raw = np.full((8, 8, 3), self.fills[file_hash], dtype=np.float32)

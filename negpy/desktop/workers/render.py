@@ -29,6 +29,7 @@ from negpy.features.exposure.analysis import (
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.infrastructure.display.icc_lut import apply_lut_f32
 from negpy.features.lens.models import LensCorrections
+from negpy.services.rendering.ice import ice_settings
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections
 from negpy.features.hdr.models import HdrConfig, hdr_active
 from negpy.features.geometry.batch_autocrop import CropEvidence, detect_crop_candidate, resolve_roll_crops
@@ -41,6 +42,7 @@ from negpy.features.process.models import DemosaicMode, ProcessMode
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import unsupported_raw_reason
 from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source
+from negpy.features.retouch.models import IceSettings
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.stitch.models import StitchConfig, stitch_active
 from negpy.features.geometry.models import squares_on_arm
@@ -194,6 +196,9 @@ class RenderTask:
     interactive_scopes: Optional[frozenset[str]] = None
     # The GPU texture the canvas shows when the task starts; a preview-size frame is written elsewhere.
     displayed_output: Any = None
+    # That texture has this photo under another geometry, and the canvas can turn it. A frame of any size is then
+    # written elsewhere.
+    displayed_moved: bool = False
     # Monotonic quarter-turn epoch on the controller, echoed in metrics so an in-flight
     # pre-rotation render with an empty memo_key cannot paint over a rotated viewport.
     turn_gen: int = 0
@@ -390,6 +395,7 @@ class PreviewLoadTask:
     flatfield_profile_id: str = ""  # per-part flat-field profile for stitch previews
     lens_corrections: LensCorrections = LensCorrections()
     lens_flatfield: FlatFieldConfig = FlatFieldConfig()
+    ice: Optional[IceSettings] = None
     demosaic: str = DemosaicMode.AUTO  # CFA interpolation for the preview decode
     half_slice: tuple[int, float, tuple[float, float, float, float] | None, float, str] | None = (
         None  # (half, split_x, crop_rect, gutter_thickness, split_axis)
@@ -524,6 +530,7 @@ class RenderWorker(QObject):
                         film_base=task.film_base,
                         interactive_scopes=task.interactive_scopes,
                         displayed_output=task.displayed_output,
+                        displayed_moved=task.displayed_moved,
                         scope_lut=task.scope_lut,
                         tiled_to_texture=task.canvas_on_gpu,
                     )
@@ -578,7 +585,9 @@ class RenderWorker(QObject):
             metrics["source_hash"] = task.source_hash
             # The config these pixels ran on, so the thumbnail fingerprints what ran, not a later edit.
             # A crop-tool render shows the uncropped frame, which no config describes.
-            metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, task.config)
+            found = metrics.pop("autocrop_geometry", None)
+            config = task.config if found is None or task.diptych is not None else replace(task.config, geometry=found)
+            metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, config)
             metrics["ephemeral"] = task.ephemeral
             metrics["memo_key"] = task.memo_key
             metrics["compare"] = task.compare
@@ -1423,6 +1432,7 @@ def _task_decode_sig(task: PreviewLoadTask) -> tuple:
         task.bake_camera_wb,
         task.lens_corrections,
         task.lens_flatfield,
+        task.ice,
         task.rgbscan,
     )
 
@@ -1450,6 +1460,7 @@ def peek_preview_task(preview_service: Any, task: PreviewLoadTask) -> Optional[t
         bake_camera_wb=task.bake_camera_wb,
         lens_corrections=task.lens_corrections,
         lens_flatfield=task.lens_flatfield,
+        ice=task.ice,
         full_resolution=task.full_resolution,
     )
 
@@ -1611,6 +1622,7 @@ class PreviewLoadWorker(QObject):
                         bake_camera_wb=task.bake_camera_wb,
                         lens_corrections=task.lens_corrections,
                         lens_flatfield=task.lens_flatfield,
+                        ice=task.ice,
                         full_resolution=task.full_resolution,
                     )
             # Outside the memory gate: the read holds no decode memory, and a foreground decode
@@ -1793,6 +1805,7 @@ class PreviewLoadWorker(QObject):
                     bake_camera_wb=task.bake_camera_wb,
                     lens_corrections=task.lens_corrections,
                     lens_flatfield=task.lens_flatfield,
+                    ice=task.ice,
                 )
                 if not self._is_current(task):
                     return
@@ -1815,6 +1828,7 @@ class PreviewLoadWorker(QObject):
                     bake_camera_wb=task.bake_camera_wb,
                     lens_corrections=task.lens_corrections,
                     lens_flatfield=task.lens_flatfield,
+                    ice=task.ice,
                 )
                 if not self._is_current(task):
                     return
@@ -1842,6 +1856,12 @@ class PreviewLoadWorker(QObject):
                     metadata.get("lens_correction"),
                     lens_decode_token(task.lens_corrections, task.lens_flatfield),
                     metadata.get("orientation", 1),
+                    (
+                        metadata.get("ice_scan"),
+                        metadata.get("ice_status", ""),
+                        metadata.get("ice_preview"),
+                        metadata.get("ice_share", 0.0),
+                    ),
                 ),
                 metadata.get("detect_preview"),
                 task.generation,
@@ -1902,7 +1922,9 @@ def _slice_meta_planes(meta: dict, file_info: dict) -> dict:
     from negpy.services.assets.half_frame import slice_for_asset
 
     return {
-        k: np.ascontiguousarray(slice_for_asset(v, file_info)) if k in ("ir_preview", "detect_preview") and v is not None else v
+        k: np.ascontiguousarray(slice_for_asset(v, file_info))
+        if k in ("ir_preview", "detect_preview", "ice_preview") and v is not None
+        else v
         for k, v in meta.items()
     }
 
@@ -1939,6 +1961,7 @@ def _peek_asset_preview_with_meta(
             bake_camera_wb=highlight_reconstruction_bakes_wb(config.process),
             lens_corrections=metadata_lens_corrections(config),
             lens_flatfield=config.flatfield,
+            ice=ice_settings(config),
         )
     if hit is None:
         return None
@@ -2007,6 +2030,7 @@ def _decode_asset_preview_with_meta(
             bake_camera_wb=highlight_reconstruction_bakes_wb(config.process),
             lens_corrections=metadata_lens_corrections(config),
             lens_flatfield=config.flatfield,
+            ice=ice_settings(config),
             **common,
         )
     return slice_for_asset(raw, file_info), _slice_meta_planes(meta, file_info)
@@ -2411,7 +2435,7 @@ class ThumbnailRenderWorker(QObject):
                 readback_metrics=False,
                 wants_uv_grid=False,
                 cache_stages=False,
-                ir_buffer=meta.get("ir_preview"),
+                ir_buffer=None if meta.get("ice_status") else meta.get("ir_preview"),
                 detect_buffer=meta.get("detect_preview"),
                 cam_xyz=cam_xyz,
                 camera_wb=meta.get("camera_wb"),
