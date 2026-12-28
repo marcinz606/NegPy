@@ -664,6 +664,7 @@ class MainWindow(QMainWindow):
             if panel is not None:
                 panel._suspended_tool = None
             self.controller.cancel_active_tool()
+            self.controller.keep_proof()
             self.controller.reset_all_peeks()
             self._strip_open_before_light_table = self.film_strip_expanded()
             self.set_film_strip_expanded(False, persist=False)

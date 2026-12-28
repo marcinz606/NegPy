@@ -294,3 +294,72 @@ def test_custom_routing_applies_to_the_open_session(ctl):
     ctl.pick_better_set_route(list(order), False)
     assert ctl.pick_better_route() == (order, False)
     assert proof.cells[1].exposure.toe != ctl.state.config.exposure.toe
+
+
+def _saved(ctl, file_hash="ha"):
+    return ctl.session.repo.load_file_settings(file_hash).exposure
+
+
+def _picked(ctl):
+    proof = _open(ctl)
+    ctl.pick_proof_cell(_index(proof, LIGHTER))
+    return ctl.state.config.exposure
+
+
+def test_unload_all_keeps_the_picks(ctl):
+    picked = _picked(ctl)
+    ctl.session.clear_files()
+    assert ctl.state.proof is None and _saved(ctl) == picked
+
+
+def test_quitting_keeps_the_picks(ctl):
+    picked = _picked(ctl)
+    ctl.cleanup()
+    assert _saved(ctl) == picked
+
+
+def test_a_batch_that_reads_the_open_photo_sees_the_picks(ctl):
+    picked = _picked(ctl)
+    ctl._save_active_edit()
+    assert _saved(ctl) == picked
+
+
+def test_a_file_switch_renders_nothing_for_the_photo_it_leaves(ctl):
+    _picked(ctl)
+    with patch.object(ctl, "request_render") as render:
+        ctl.session.end_frame_previews()
+    assert ctl.state.proof is None
+    render.assert_not_called()
+
+
+@pytest.mark.parametrize("other", ["redo", "metadata"])
+def test_a_history_step_from_elsewhere_closes_the_view_and_keeps(ctl, other):
+    """The step ends the preview that Esc would go back to."""
+    picked = _picked(ctl)
+    if other == "redo":
+        ctl.session.redo()
+    else:
+        config = ctl.state.config
+        ctl.session.update_config(replace(config, metadata=replace(config.metadata, film_stock_id="x")), persist=True, render=False)
+    assert ctl.state.proof is None and ctl.state.config.exposure == picked == _saved(ctl)
+
+
+def test_the_light_table_closes_the_view_and_keeps():
+    """The grid hides the canvas, and the arrow keys would go on picking behind it."""
+    from negpy.desktop.view.main_window import MainWindow
+
+    window = MagicMock()
+    window.light_table_active.return_value = False
+    window.controller.session.asset_model.rowCount.return_value = 1
+    window.controller.session.asset_model.actual_to_display.return_value = 0
+    MainWindow.set_light_table(window, True)
+    window.controller.keep_proof.assert_called_once_with()
+
+
+def test_arming_a_zone_renders_the_edit_the_picks_made(ctl):
+    _picked(ctl)
+    ctl.state.last_metrics["norm_density_range"] = 1.0
+    with patch.object(ctl, "zone_placement_available", return_value=True), patch.object(ctl, "request_render") as render:
+        ctl.arm_zone_target(5.0)
+    assert ctl.state.proof is None
+    render.assert_called()

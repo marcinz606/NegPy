@@ -2,6 +2,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QPushButton
 
 from negpy.desktop.proof_session import ProofSession
@@ -1379,6 +1380,11 @@ class TestProofRow(unittest.TestCase):
         tb.set_available_width(full)
         self.assertFalse(tb.proof_name.isHidden() or tb.proof_region.isHidden())
         self.assertTrue(tb.btn_proof_routing.isHidden())
+
+    def test_a_click_on_the_row_leaves_the_keys_with_the_view(self):
+        tb = self._proof_up()
+        for btn in (tb.btn_proof_routing, tb.btn_proof_undo, tb.btn_proof_keep, tb.btn_proof_close):
+            self.assertEqual(btn.focusPolicy(), Qt.FocusPolicy.NoFocus)
 
     def test_the_row_drives_the_session(self):
         tb = self._proof_up(ProofKind.COLOR, step=1, region=0)

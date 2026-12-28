@@ -125,3 +125,10 @@ def test_view_shows_the_whole_print_at_fit_and_never_leaves_it():
     px, py = clamp_pan(4.0, 9.0, -9.0)
     x, y, w, h = source_window(4.0, px, py)
     assert (x, y, w, h) == pytest.approx((0.0, 0.75, 0.25, 0.25))
+
+
+@pytest.mark.parametrize("density", [2.082, -0.2])
+def test_an_offset_past_the_sliders_end_never_steps_back(density):
+    """Under Auto Density the stored value is an offset, which can lie outside the slider's range."""
+    for cell in tone_cells(replace(BASE, density=density), MEDIUM):
+        assert (cell.exposure.density - density) * cell.slot[1] >= 0

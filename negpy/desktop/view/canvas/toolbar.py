@@ -993,6 +993,9 @@ class ActionToolbar(QWidget):
             widget.setFixedHeight(BAR_BUTTON_HEIGHT)
         for btn in (self.btn_proof_routing, self.btn_proof_undo, self.btn_proof_close):
             btn.setFixedHeight(btn_height)
+        for btn in (self.btn_proof_routing, self.btn_proof_undo, self.btn_proof_keep, self.btn_proof_close):
+            # The arrow keys and Enter belong to the view.
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         for btn in (self.btn_proof_routing, self.btn_proof_keep):
             # A narrow bar lays out at minimum widths, which would cut the label down to the icon.
             btn.setMinimumWidth(btn.sizeHint().width())

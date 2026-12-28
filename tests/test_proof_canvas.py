@@ -238,3 +238,13 @@ def test_a_new_round_replaces_the_pictures_it_does_not_reuse(canvas):
     view.sync()
     assert set(view._images) == {kept}
     assert view.isVisible() and view._rects(), "the last center holds the layout until the next one is printed"
+
+
+def test_closing_gives_the_keyboard_back_to_the_canvas(canvas):
+    canvas.activateWindow()
+    _open(canvas)
+    QApplication.processEvents()
+    assert canvas.proof_view.hasFocus()
+    canvas.state.proof = None
+    canvas.proof_view.sync()
+    assert canvas.overlay.hasFocus()

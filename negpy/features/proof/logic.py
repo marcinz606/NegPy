@@ -44,7 +44,8 @@ class ProofCell:
 
 
 def _step(value: float, by: float, bounds: Tuple[float, float]) -> float:
-    return round(min(max(value + by, bounds[0]), bounds[1]), 6)
+    # Under an auto the value is an offset, which can lie past the bounds; the step must not pull it back.
+    return round(min(max(value + by, min(bounds[0], value)), max(bounds[1], value)), 6)
 
 
 def _distinct(cells: Sequence[ProofCell]) -> List[ProofCell]:

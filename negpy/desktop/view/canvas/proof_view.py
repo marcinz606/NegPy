@@ -65,6 +65,8 @@ class ProofView(QWidget):
         proof = self.state.proof
         if proof is None:
             if not self.isHidden():
+                if self.hasFocus():
+                    self._overlay.setFocus()
                 self.hide()
                 self._images.clear()
                 self._last_center = []

@@ -1412,6 +1412,9 @@ class AppController(QObject):
         self.session.active_file_changing.connect(self._flush_brush_size)
         self.session.active_file_changing.connect(self._update_thumbnail_from_state)
         self.session.frame_previews_ending.connect(self._previewed_meter_cards.clear)
+        self.session.frame_previews_ending.connect(self._close_proof)
+        # A step from elsewhere ends the preview that Esc in the proof view goes back to.
+        self.session.history_changed.connect(self.keep_proof)
         self.session.session_emptied.connect(self.exit_compare)
         self.session.session_emptied.connect(self._render_memo.clear)
         self.session.session_emptied.connect(self._end_flat_scan)
@@ -2177,7 +2180,7 @@ class AppController(QObject):
     def _leave_open_roll(self) -> None:
         """Close the open roll that the Library no longer lists. Its frames stay loaded, in no roll,
         on their shared edits."""
-        self.session.save_active_edit()
+        self._save_active_edit()
         for asset in self.state.uploaded_files:
             if asset.get("hash"):
                 asset["hash"] = rolls.unforked_hash(asset["hash"])
@@ -2378,7 +2381,7 @@ class AppController(QObject):
         seeded from that edit as it stands, and point the frame at it. The open frame's unsaved
         change is saved to the open roll first, so both rolls keep it. Returns (any frame
         moved, the open frame moved)."""
-        self.session.save_active_edit()
+        self._save_active_edit()
         current = self.state.current_file_hash
         any_moved = moved = False
         for asset in self.state.uploaded_files:
@@ -4086,7 +4089,7 @@ class AppController(QObject):
             self._disarm_zone_target()
             return
         # Same reason compare, the peek and the strip are exclusive: they all want the canvas.
-        restore = self.state.flat_peek
+        restore = self.state.flat_peek or self.state.proof is not None
         self.exit_compare()
         if self.state.flat_peek:
             self.state.flat_peek = False
@@ -4638,6 +4641,11 @@ class AppController(QObject):
         else:
             self.session.discard_preview()
         self.proof_changed.emit()
+
+    def _save_active_edit(self) -> None:
+        """Write the open frame's edit, the picks of an open proof included, so a batch reading the DB sees it."""
+        self.keep_proof()
+        self.session.save_active_edit()
 
     def keep_proof(self) -> None:
         self._end_proof(keep=True)
@@ -7728,7 +7736,7 @@ class AppController(QObject):
         frames = [(i, self.state.uploaded_files[i]) for i in indices if 0 <= i < len(self.state.uploaded_files)]
         if not frames or any(composite_kind(f) for _, f in frames):
             return
-        self.session.save_active_edit()
+        self._save_active_edit()
         trashed: list[int] = []
         errors: list[str] = []
         for i, f in frames:
@@ -7756,7 +7764,7 @@ class AppController(QObject):
         a discovery during the confirm dialog can shift the indices."""
         if self._batch_busy(tr("Merge to TIFF Negative")):
             return
-        self.session.save_active_edit()
+        self._save_active_edit()
         by_path = {f["path"]: f for f in self.state.uploaded_files}
         taken: set[str] = set()
         tasks = []
@@ -7797,7 +7805,7 @@ class AppController(QObject):
         """Trashing the sources replaces the frame; keeping them adds the TIFF beside it.
         A frame whose edit did not move keeps its sources."""
         self._end_batch("frame_merge")
-        self.session.save_active_edit()
+        self._save_active_edit()
         repo = self.session.repo
         index_by_path = {f["path"]: i for i, f in enumerate(self.state.uploaded_files) if composite_kind(f)}
         replacements: dict[int, dict] = {}
@@ -7915,7 +7923,7 @@ class AppController(QObject):
         if any(wanted & set(source_files(f)) for f in files if not can_edit_triplet(f)):
             self.set_status(tr("A file is already part of a stitch, an HDR merge, a diptych or a half frame"), 4000, kind="warning")
             return
-        self.session.save_active_edit()
+        self._save_active_edit()
         indices = {i for i, f in enumerate(files) if wanted & set(source_files(f))}
         if opened is not None:
             indices.add(index)
@@ -7992,7 +8000,7 @@ class AppController(QObject):
         asset = self.state.uploaded_files[idx]
         if not is_plain_triplet(asset):
             return
-        self.session.save_active_edit()
+        self._save_active_edit()
         paths = [p for p in (asset["path"], asset["green_path"], asset["blue_path"]) if os.path.exists(p)]
         forget_triplets(self.session.repo, [asset["path"]])
         self._drop_dissolved_composite(idx)
@@ -11679,6 +11687,7 @@ class AppController(QObject):
         if self._cleaned_up:
             return
         self._cleaned_up = True
+        self._close_proof()
         self._flush_brush_size()
         self._render_debounce.stop()
         self._cursor_readout_timer.stop()
