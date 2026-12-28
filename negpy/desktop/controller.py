@@ -230,6 +230,7 @@ from negpy.desktop.settings_catalog import (
     ROLL_CARD_LABELS,
     BOUNDS_INPUT_FIELDS,
     changed_settings,
+    meter_bakes,
     meter_inputs_key,
 )
 from negpy.services.assets.thumbnails import asset_thumbnail_key, orientation_transposes
@@ -8227,6 +8228,9 @@ class AppController(QObject):
         """
         if config.geometry != self.state.config.geometry:
             config = replace(config, geometry=self._keep_warped_crop(config.geometry))
+        # IR Removal is on no roll card, so no _edit_card drops the bounds measured without it.
+        if meter_bakes(config) != meter_bakes(self.state.config):
+            config = replace(config, process=replace(config.process, **invalidate_local_bounds(config.process)))
         needs_decode = source_token(config) != source_token(self.state.config)
         # render=False on the decode branch: state_changed would analyse bounds against
         # the stale pre-reload buffer.

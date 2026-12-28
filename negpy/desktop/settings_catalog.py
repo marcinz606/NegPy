@@ -415,6 +415,13 @@ BOUNDS_INPUT_FIELDS = frozenset(
         "autocrop_mode",
         "crop_rect",
         "crop_detect_key",
+        # Bakes ahead of the meters (meter_bakes).
+        "apply",
+        "profile_id",
+        "ir_dust_remove",
+        "ir_engine",
+        "ice_threshold",
+        "ice_fine",
     }
 )
 
@@ -441,16 +448,38 @@ ROLL_CARD_LABELS = {
 _METER_INPUTS = tuple(sorted(BOUNDS_INPUT_FIELDS - {"use_luma_average", "use_color_average"} | {"analysis_rect"}))
 
 
-def meter_inputs_key(config: WorkspaceConfig) -> str:
-    """A fingerprint of what metering a frame reads. A roll average records one per frame, so
-    a change to a crop or a Metering setting shows which frames it must measure again."""
+def meter_bakes(config: WorkspaceConfig) -> list[tuple]:
+    """The source bakes that move what the meters read, each only while it is on: a frame without
+    them keeps the key its saved roll average recorded."""
+    flat, ret = config.flatfield, config.retouch
+    bakes: list[tuple] = []
+    if flat.apply and flat.profile_id:
+        bakes.append(("flatfield", flat.profile_id))
+    if ret.ir_dust_remove:
+        bakes.append(("ir", ret.ir_engine, ret.ice_threshold, ret.ice_fine))
+    return bakes
+
+
+def _meter_inputs(config: WorkspaceConfig) -> list[tuple]:
     values = [
         (name, getattr(getattr(config, section), name))
         for name in _METER_INPUTS
         for section in ("process", "geometry")
         if hasattr(getattr(config, section), name)
     ]
-    return hashlib.sha1(repr(values).encode()).hexdigest()[:16]
+    return values + meter_bakes(config)
+
+
+def meter_inputs_key(config: WorkspaceConfig) -> str:
+    """A fingerprint of what metering a frame reads. A roll average records one per frame, so
+    a change to a crop or a Metering setting shows which frames it must measure again."""
+    return hashlib.sha1(repr(_meter_inputs(config)).encode()).hexdigest()[:16]
+
+
+def same_meter_inputs(a: WorkspaceConfig, b: WorkspaceConfig) -> bool:
+    """Whether one frame measures alike under *a* and *b*. By value, not by key: a value read back
+    from a JSON store is a plain string where the config holds an enum."""
+    return _meter_inputs(a) == _meter_inputs(b)
 
 
 def all_rows() -> list[SettingRow]:

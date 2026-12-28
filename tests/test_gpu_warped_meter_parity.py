@@ -6,7 +6,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from negpy.domain.interfaces import PipelineContext
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.process.models import ProcessMode
 from negpy.infrastructure.gpu.device import GPUDevice
 from negpy.kernel.system.config import render_scale_factor
 from negpy.services.rendering.engine import DarkroomEngine
@@ -113,3 +115,27 @@ def test_contrast_mask_with_point_trims_matches_the_cpu():
         arr = np.asarray(result.readback() if hasattr(result, "readback") else result)[:, :, :3]
         out.append(arr.astype(np.float64))
     assert float(np.mean(np.abs(out[0] - out[1]))) < 0.005
+
+
+@pytest.mark.parametrize("mode", [ProcessMode.C41, ProcessMode.E6])
+def test_a_full_size_buffer_meters_like_its_preview_on_both_engines(monkeypatch, mode):
+    from negpy.kernel.system.config import APP_CONFIG
+    from negpy.services.rendering.gpu_engine import GPUEngine
+
+    monkeypatch.setattr(APP_CONFIG, "preview_render_size", 200)
+    rng = np.random.default_rng(3)
+    img = np.clip(_scene().repeat(3, 0).repeat(3, 1) * rng.uniform(0.4, 1.6, (768, 768, 1)).astype(np.float32), 1e-4, 1.0)
+    cfg = _warped()
+    cfg = replace(cfg, process=replace(cfg.process, process_mode=mode), exposure=replace(cfg.exposure, auto_exposure=True))
+    engine = GPUEngine()
+    try:
+        _, gpu = _gpu(engine, img, cfg)
+    finally:
+        engine.destroy_all()
+    ctx = PipelineContext(original_size=img.shape[:2], scale_factor=render_scale_factor(img.shape), process_mode=mode)
+    DarkroomEngine().process(img, cfg, "full", ctx)
+
+    # A slide prints through a fixed window, so only its anchor is metered.
+    for end in ("floors", "ceils") if mode == ProcessMode.C41 else ():
+        np.testing.assert_allclose(getattr(ctx.metrics["log_bounds_base"], end), getattr(gpu["log_bounds_base"], end), atol=1e-4)
+    assert ctx.metrics["metered_anchor"] == pytest.approx(gpu["metered_anchor"], abs=1e-4)

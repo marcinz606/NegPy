@@ -18,6 +18,7 @@ from negpy.desktop.settings_catalog import (
     ROLL_CARD_LABELS,
     WHITE_BALANCE_ROW_ID,
     apply_selected_fields,
+    same_meter_inputs,
     selected_flat_dict,
 )
 from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN
@@ -1758,6 +1759,9 @@ class DesktopSessionManager(QObject):
             # A saved edit keeps its own process mode and shadow lift, which are the user's
             # now, so only the wiring overlays apply.
             config = self._overlay_roll_defaults(self._apply_sticky_settings(saved_config, only_global=True, path=asset["path"]), asset)
+            # The saved bounds were measured under the row's own values.
+            if not same_meter_inputs(config, saved_config):
+                config = replace(config, process=replace(config.process, **invalidate_local_bounds(config.process)))
             return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(config, asset), asset), asset)
         # Sticky settings include the global process mode, which a composite must not take over
         # the mode of the frames it was built from. _asset_defaults applies after.
