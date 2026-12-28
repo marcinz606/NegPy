@@ -1,6 +1,4 @@
-"""_sync_scope_buttons: each card's Frame/Roll pair and the roll_override_summary
-one-liner that answers "roll-wide or this frame's own". _reset_process_fields: a card's
-reset scoped to only the fields it shows.
+"""_sync_scope_buttons: each card's Frame | Roll choice. _reset_process_fields: a card's reset scoped to only the fields it shows.
 
 Stub-on-unbound-method, like test_right_panel_wiring.py: ControlsPanel pulls in every
 sidebar in the app, so no test here constructs a real one.
@@ -19,7 +17,6 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 
 def _panel_stub(*, active_roll_id="roll1", locked_cards=()) -> MagicMock:
     panel = MagicMock()
-    panel._ROLL_CARD_LABELS = ControlsPanel._ROLL_CARD_LABELS
     panel.film_section = MagicMock()
     panel.sensor_section = MagicMock()
     panel.fade_section = MagicMock()
@@ -28,7 +25,6 @@ def _panel_stub(*, active_roll_id="roll1", locked_cards=()) -> MagicMock:
     panel.process_section = MagicMock()
     panel.autocrop_section = MagicMock()
     panel.optics_section = MagicMock()
-    panel.roll_override_summary = MagicMock()
     panel._roll_sections = lambda: ControlsPanel._roll_sections(panel)
     panel._frame_sections = lambda: ControlsPanel._frame_sections(panel)
     panel.controller.state.active_roll_id = active_roll_id
@@ -38,15 +34,6 @@ def _panel_stub(*, active_roll_id="roll1", locked_cards=()) -> MagicMock:
 
 def _scope(section) -> str:
     return section.set_scope_buttons.call_args[0][1]
-
-
-def test_sync_scope_buttons_blank_summary_without_an_active_roll():
-    panel = _panel_stub(active_roll_id=None)
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    panel.roll_override_summary.setText.assert_called_once_with("")
-    panel.roll_override_summary.setVisible.assert_called_once_with(False)
 
 
 def test_every_card_reads_frame_with_no_roll_spanning_the_frames():
@@ -81,31 +68,6 @@ def test_an_active_roll_leaves_the_roll_half_usable():
         assert section.set_scope_buttons.call_args.kwargs["roll_enabled"] is True
 
 
-def test_sync_scope_buttons_blank_summary_when_nothing_is_overridden():
-    panel = _panel_stub(locked_cards=())
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    panel.roll_override_summary.setText.assert_called_once_with("")
-
-
-def test_sync_scope_buttons_names_every_overridden_card():
-    panel = _panel_stub(locked_cards={"sensor", "process"})
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    panel.roll_override_summary.setText.assert_called_once_with("Keeps its own value on: Calibration, Metering")
-    panel.roll_override_summary.setVisible.assert_called_once_with(True)
-
-
-def test_sync_scope_buttons_names_film_mode_too():
-    panel = _panel_stub(locked_cards={"film"})
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    panel.roll_override_summary.setText.assert_called_once_with("Keeps its own value on: Setup")
-
-
 def test_sync_scope_buttons_marks_only_the_diverged_card_as_frame():
     panel = _panel_stub(locked_cards={"demosaic"})
 
@@ -135,14 +97,6 @@ def test_sync_scope_buttons_disables_rather_than_hides_the_pair_with_no_roll_ope
     for section in (panel.film_section, panel.sensor_section):
         assert section.set_scope_buttons.call_args[0][0] is True
         assert section.set_scope_buttons.call_args.kwargs["roll_enabled"] is False
-
-
-def test_sync_scope_buttons_names_the_optics_card_once():
-    panel = _panel_stub(locked_cards={"lens", "flatfield"})
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    panel.roll_override_summary.setText.assert_called_once_with("Keeps its own value on: Optics")
 
 
 def test_optics_reads_frame_when_either_of_its_cards_is_locked():
@@ -351,7 +305,6 @@ def test_fade_restoration_has_its_own_scope_pair():
 
     assert _scope(panel.fade_section) == "frame"
     assert _scope(panel.sensor_section) == "roll"
-    panel.roll_override_summary.setText.assert_called_once_with("Keeps its own value on: Fade Restoration")
 
 
 def test_each_card_pushes_only_its_own_roll_card():

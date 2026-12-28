@@ -98,12 +98,10 @@ def _color_value_to_slider(v: float) -> float:
     return -100.0 * (lv - ln) / (math.log10(_COLOR_CLIP_MIN) - ln)
 
 
-def _picked_densities(picked: tuple | None) -> str:
-    """A picked end as per-channel density (minus log10 transmittance), or Auto."""
-    if picked is None:
-        return tr("Auto")
-    values = channel_markup([f"{name} {-v:.2f}" for name, v in zip("RGB", picked)])
-    return tr("Picked: {values}", values=values)
+def _picked_densities(name: str, picked: tuple) -> str:
+    """A picked end as per-channel density (minus log10 transmittance)."""
+    values = channel_markup([f"{ch} {-v:.2f}" for ch, v in zip("RGB", picked)])
+    return tr("{name} picked: {values}", name=name, values=values)
 
 
 class ProcessSidebar(BaseSidebar):
@@ -189,11 +187,11 @@ class ProcessSidebar(BaseSidebar):
             tr("Measure Alone"),
             tr("Measure Alone: take this frame off the roll average and measure it on its own, from its current crop."),
         )
-        self.analysis_header = section_subheader(tr("ANALYSIS"))
-        analysis_col.addLayout(header_actions(self.analysis_header, self.lock_bounds_btn))
         self.clipping_hint = hint_label("")
         self.clipping_hint.setToolTip(wrap_tooltip(CLIPPING_TOOLTIP))
-        analysis_col.addWidget(self.clipping_hint)
+        clipping_row = header_actions(self.clipping_hint, self.lock_bounds_btn)
+        clipping_row.setContentsMargins(0, 0, 0, 0)
+        analysis_col.addLayout(clipping_row)
         self.set_clipping(None, None)
 
         self.analysis_region_btn = clearable_tool_toggle(
@@ -234,21 +232,21 @@ class ProcessSidebar(BaseSidebar):
 
         self.dmin_btn = clearable_tool_toggle(
             "mdi6.circle-outline",
-            tr("Dmin: Thinnest Spot"),
+            tr("Dmin"),
             tr("Dmin: click the film base or the deepest shadow to set this frame's black point by hand."),
             tr("Clear Dmin: measure the black point automatically again."),
         )
         self.dmax_btn = clearable_tool_toggle(
             "mdi6.circle",
-            tr("Dmax: Densest Spot"),
+            tr("Dmax"),
             tr("Dmax: click the brightest highlight to set this frame's white point by hand."),
             tr("Clear Dmax: measure the white point automatically again."),
         )
-        self.dmin_hint = hint_label("")
-        self.dmax_hint = hint_label("")
-        pick_row, self.pick_fold = group_fold(
-            "metering_picks", tr("Pick by Hand"), self.dmin_btn, self.dmin_hint, self.dmax_btn, self.dmax_hint
-        )
+        picks = QHBoxLayout()
+        picks.addWidget(self.dmin_btn, 1)
+        picks.addWidget(self.dmax_btn, 1)
+        self.pick_hint = hint_label("")
+        pick_row, self.pick_fold = group_fold("metering_picks", tr("Pick by Hand"), picks, self.pick_hint)
         analysis_col.addLayout(pick_row)
         analysis_col.addWidget(self.pick_fold)
 
@@ -276,7 +274,7 @@ class ProcessSidebar(BaseSidebar):
         baseline_col = QVBoxLayout(self.baseline_bar)
         baseline_col.setContentsMargins(0, 0, 0, 0)
         baseline_col.setSpacing(THEME.space_sm)
-        self.avg_header = section_subheader(tr("USE AVERAGE"))
+        self.avg_header = section_subheader(tr("USE AVERAGE"), top=0)
         baseline_col.addWidget(self.avg_header)
         self.baseline_source_hint = hint_label("")
         baseline_col.addWidget(self.baseline_source_hint)
@@ -444,9 +442,14 @@ class ProcessSidebar(BaseSidebar):
         return found is not None and found[0]["axis"] is not None
 
     def _update_baseline_source_hint(self, conf, transfer: bool) -> None:
-        """Names the baseline the average axes read; hidden while neither axis rides one."""
+        """Names the baseline the average axes read. While neither axis rides one it is hidden, or says
+        why Roll Analysis left this frame out."""
         riding = (conf.use_luma_average or conf.use_color_average) and not transfer
-        self.baseline_source_hint.setVisible(riding)
+        left_out = not riding and not transfer and self._left_out(conf)
+        self.baseline_source_hint.setVisible(riding or left_out)
+        if left_out:
+            set_hint_kind(self.baseline_source_hint, "warning")
+            self.baseline_source_hint.setText(tr("This frame's color is far from the roll, so it keeps its own exposure and color."))
         if not riding:
             return
         if conf.is_locked_initialized:
@@ -469,7 +472,18 @@ class ProcessSidebar(BaseSidebar):
             self.baseline_source_hint.setText(tr("Measuring the average…"))
         else:
             set_hint_kind(self.baseline_source_hint, "warning")
-            self.baseline_source_hint.setText(tr("No baseline yet: this frame uses its own analysis until Roll Analysis runs"))
+            self.baseline_source_hint.setText(tr("No baseline yet: this frame uses its own analysis until you click Analyze Roll"))
+
+    def _left_out(self, conf) -> bool:
+        """The roll prints on its average, and its analysis measured this frame as too far from it."""
+        state = self.controller.state
+        file_hash = state.current_file_hash or ""
+        repo = self.controller.session.repo
+        found = rolls.frame_saved_baseline(repo, state.active_roll_id, file_hash)
+        if found is None or not {file_hash, rolls.unforked_hash(file_hash)} & set(found[0]["outliers"]):
+            return False
+        defaults = rolls.roll_defaults(repo, state.active_roll_id)
+        return bool(defaults.get("use_luma_average") or defaults.get("use_color_average"))
 
     def _sync_reanalyze_btn(self, locked: bool) -> None:
         on_selection = not self.controller.session.selection_is_open_frame()
@@ -557,16 +571,20 @@ class ProcessSidebar(BaseSidebar):
             self.clear_analysis_region_btn.setVisible(has_region)
             # Both axes on the roll average leave nothing for a hand pick to move.
             rides = conf.use_luma_average and conf.use_color_average
-            for btn, hint, mode, picked in (
-                (self.dmin_btn, self.dmin_hint, ToolMode.DMIN_PICK, conf.manual_dmin),
-                (self.dmax_btn, self.dmax_hint, ToolMode.DMAX_PICK, conf.manual_dmax),
+            picks = []
+            for btn, name, mode, picked in (
+                (self.dmin_btn, tr("Dmin"), ToolMode.DMIN_PICK, conf.manual_dmin),
+                (self.dmax_btn, tr("Dmax"), ToolMode.DMAX_PICK, conf.manual_dmax),
             ):
                 btn.setChecked(self.state.active_tool == mode)
                 btn.setEnabled(not rides)
                 btn.clear_btn.setVisible(picked is not None)
-                hint.setText(_picked_densities(picked))
+                if picked is not None:
+                    picks.append(_picked_densities(name, picked))
             if rides:
-                self.dmin_hint.setText(tr("Off while this frame prints on the roll average: turn off Luma and Color to pick by hand."))
+                picks = [tr("Off while this frame prints on the roll average: turn off Luma and Color to pick by hand.")]
+            self.pick_hint.setText("<br>".join(picks))
+            self.pick_hint.setVisible(bool(picks))
 
             # Draw Region stays: the slide meters, Estimate and Remove Stain read it too.
             for w in (

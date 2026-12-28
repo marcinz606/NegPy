@@ -181,8 +181,8 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             ROLL,
             tr("Setup"),
             tr(
-                "Start here. Pick the film (<b>Color</b>, <b>B&amp;W</b> or <b>Slide</b>), what you scanned with, "
-                "and the light. NegPy then shows only the controls your setup uses."
+                "Start here. Pick the film (<b>Color</b>, <b>B&amp;W</b> or <b>Slide</b>). Open <b>Scanned With</b> to set "
+                "the camera or scanner and the light. NegPy then shows only the controls your setup uses."
             ),
             lambda w: cp(w).film_section,
             task=tr("Change the film mode, then set it back."),
@@ -216,7 +216,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             ROLL,
             tr("Roll Analysis"),
             tr(
-                "The frames of one film should print alike. <b>Reanalyze</b> measures the whole roll and shares "
+                "The frames of one film should print alike. <b>Analyze Roll</b> measures the whole roll and shares "
                 "the result, so the frames match. It crops the frames that wait for Auto Crop first. <b>Scenes</b> "
                 "get their own."
             ),

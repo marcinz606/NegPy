@@ -2,7 +2,7 @@ from negpy.kernel.system.i18n import tr
 
 from negpy.desktop.settings_catalog import HIGHLIGHT_LEVELS, highlight_bucket
 from negpy.desktop.view.sidebar.base import BaseSidebar
-from negpy.desktop.view.styles.templates import field_row, hint_label, section_subheader, wrap_tooltip
+from negpy.desktop.view.styles.templates import FIELD_LABEL_WIDTH, FieldLabel, field_row, hint_label, section_subheader, wrap_tooltip
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS
 from negpy.features.hdr.models import hdr_active
@@ -46,7 +46,7 @@ class DemosaicSidebar(BaseSidebar):
             self.export_combo.addItem(_mode_label(mode), mode)
         self.export_combo.setToolTip(_TIP)
 
-        self.layout.addWidget(section_subheader(tr("DEMOSAIC")))
+        self.layout.addWidget(section_subheader(tr("DEMOSAIC"), top=0))
         self.layout.addLayout(field_row(tr("Preview"), self.preview_combo))
         self.layout.addLayout(field_row(tr("Export"), self.export_combo))
 
@@ -87,6 +87,19 @@ class DemosaicSidebar(BaseSidebar):
         )
         self.highlight_clip_hint.setVisible(False)
         self.layout.addWidget(self.highlight_clip_hint)
+
+        # No slider here sizes the label column, and a translated name can be wider than its default.
+        labels = self.findChildren(FieldLabel)
+        for label in labels:
+            label.ensurePolished()
+        width = max(FIELD_LABEL_WIDTH, *(label.sizeHint().width() for label in labels))
+        for label in labels:
+            label.setFixedWidth(width)
+
+    def summary(self) -> str:
+        """The demosaic methods in use, for the closed card."""
+        conf = self.state.config.process
+        return " · ".join(dict.fromkeys(_mode_label(str(DemosaicMode(m))) for m in (conf.demosaic_preview, conf.demosaic_export)))
 
     def _connect_signals(self) -> None:
         self.preview_combo.currentIndexChanged.connect(lambda _i: self._on_changed("demosaic_preview", self.preview_combo.currentData()))

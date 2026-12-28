@@ -1,13 +1,15 @@
 from negpy.kernel.system.i18n import tr
 from typing import Optional
 
-from PyQt6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QVBoxLayout, QWidget
 
 from negpy.desktop.controller import ROLL_ANALYSIS_NEEDS_A_ROLL
 from negpy.desktop.view.confirm import confirm_action, prompt_delete_scene
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import (
     field_label,
+    field_row,
     header_actions,
     hint_label,
     labeled_action,
@@ -17,6 +19,7 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME, scene_color
 from negpy.kernel.system.text import count_of
+from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.desktop.view.widgets.fold import group_fold
 from negpy.desktop.view.widgets.searchable_gear_combo import SearchableGearCombo
 from negpy.services.assets import rolls
@@ -31,19 +34,20 @@ BATCH_ANALYSIS_TOOLTIP = tr("Roll Analysis: measure every loaded frame and save 
 BATCH_ANALYSIS_DISABLED_TOOLTIP = tr("Open this roll first, because Roll Analysis measures the loaded files.")
 FROM_FRAME_TOOLTIP = tr("Use This Frame: make this frame's measurement the roll's baseline.")
 FROM_FRAME_DISABLED_TOOLTIP = tr("Open this roll first, because the baseline goes onto the loaded files.")
-STALE_ROLL_HINT = tr("Baseline from an older analysis: run Reanalyze")
-STALE_SCENE_TOOLTIP = tr("Baseline from an older analysis: run Scene Analysis")
+STALE_ROLL_HINT = tr("Baseline from an older analysis: click Analyze Roll")
+STALE_SCENE_TOOLTIP = tr("Baseline from an older analysis: choose Analyze Scene in the menu")
 DETECT_SCENES_TOOLTIP = tr("Detect Scenes: find the groups of frames under another light than the roll and show them on the Light Table.")
 
 
 class RollAnalysisSidebar(BaseSidebar):
-    """The roll baseline this frame's Use Luma/Color Average axes read. Reanalyze and Use This
+    """The roll baseline this frame's Use Luma/Color Average axes read. Analyze Roll and Use This
     Frame act on the open files, so only the loaded roll enables them."""
 
     def _init_ui(self) -> None:
         # With no roll open the body grays out under one hint; the hint stays readable outside it.
         outer = self.layout
         self.no_roll_hint = hint_label(ROLL_ANALYSIS_NEEDS_A_ROLL)
+        self.no_roll_hint.setContentsMargins(0, 0, 0, THEME.space_md)
         outer.addWidget(self.no_roll_hint)
         self.body = QWidget()
         # Nested in a card body, so it takes the body's transparent rule, not the global QWidget fill.
@@ -55,12 +59,14 @@ class RollAnalysisSidebar(BaseSidebar):
 
         self.roll_combo = SearchableGearCombo(placeholder=tr("Search rolls…"))
         self.roll_combo.setToolTip(wrap_tooltip(tr("Picking a roll loads its saved baseline onto the loaded files.")))
-        self.reanalyze_btn = self._labeled_action("fa5s.tachometer-alt", tr("Reanalyze"), BATCH_ANALYSIS_TOOLTIP)
-        self.from_frame_btn = self._labeled_action("fa5s.crosshairs", tr("Use Frame"), FROM_FRAME_TOOLTIP)
-        self.layout.addLayout(header_actions(section_subheader(tr("ROLL BASELINE")), self.reanalyze_btn, self.from_frame_btn))
+        self.reanalyze_btn = self._labeled_action("fa5s.tachometer-alt", tr("Analyze Roll"), BATCH_ANALYSIS_TOOLTIP)
+        self.from_frame_btn = self._labeled_action("fa5s.crosshairs", tr("Use This Frame"), FROM_FRAME_TOOLTIP)
+        self.layout.addLayout(header_actions(section_subheader(tr("ROLL BASELINE")), self.reanalyze_btn))
         self.roll_status_hint = hint_label("", "muted")
         self.layout.addWidget(self.roll_status_hint)
-        other_row, self.other_roll_fold = group_fold("baseline_other_roll", tr("From Another Roll"), self.roll_combo)
+        other_row, self.other_roll_fold = group_fold(
+            "baseline_other_roll", tr("Other Baseline"), self.from_frame_btn, field_row(tr("Another roll"), self.roll_combo)
+        )
         self.layout.addLayout(other_row)
         self.layout.addWidget(self.other_roll_fold)
 
@@ -74,8 +80,6 @@ class RollAnalysisSidebar(BaseSidebar):
         self.scenes_hint = hint_label(tr("Select frames in the Film Strip, then right-click › Scene › Group as Scene…"), "muted")
         self.layout.addWidget(self.scenes_hint)
 
-        self.found_header = section_subheader(tr("FOUND"))
-        self.layout.addWidget(self.found_header)
         self.found_rows = QWidget()
         self._found_rows_layout = QVBoxLayout(self.found_rows)
         self._found_rows_layout.setContentsMargins(0, 0, 0, 0)
@@ -166,7 +170,9 @@ class RollAnalysisSidebar(BaseSidebar):
             matching = next((rid for rid, entry in listed if entry.get("name") == conf.roll_name), None)
             if matching:
                 selected = matching
-        key = (tuple(rid for rid, _entry in listed), tuple(sorted(analyzed)), tuple(sorted(stale)), selected, active_id)
+        measured = next((e.get("normalization") or {} for rid, e in listed if rid == selected), {})
+        counts = (len(measured.get("frames") or ()), len(measured.get("outliers") or ()))
+        key = (tuple(rid for rid, _entry in listed), tuple(sorted(analyzed)), tuple(sorted(stale)), selected, active_id, counts)
         if not force and key == self._roll_sync_key:
             return
         self._roll_sync_key = key
@@ -195,46 +201,64 @@ class RollAnalysisSidebar(BaseSidebar):
             count = sum(1 for s in loaded if s and s[1] == scene_id)
             stale = rolls.baseline_stale(entry.get("normalization"))
             tick = f' · <span style="color:{THEME.warn_amber}">✓</span>' if stale else " · ✓" if entry.get("normalization") else ""
-            row = QWidget()
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            label = field_label(
-                tr(
-                    '<span style="color:{value}">●</span> {ordinal}  {value1} · {value2}{tick}',
-                    value=scene_color(ordinal),
-                    ordinal=ordinal,
-                    value1=entry["name"],
-                    value2=count_of(count, "frame"),
-                    tick=tick,
-                )
-            )
-            if stale:
-                label.setToolTip(STALE_SCENE_TOOLTIP)
-            row_layout.addWidget(label, 1)
-            analyze = self._icon_action(
-                "fa5s.tachometer-alt", tr("Scene Analysis: measure “{value}” and give its frames their own baseline", value=entry["name"])
-            )
-            analyze.clicked.connect(lambda _=False, sid=scene_id: self.controller.request_scene_analysis(sid))
-            select = self._icon_action("fa5s.object-group", tr("Select the frames of “{value}” in the Film Strip", value=entry["name"]))
-            select.clicked.connect(lambda _=False, sid=scene_id: self.controller.select_scene_frames(sid))
-            for btn in (analyze, select):
-                btn.setEnabled(count > 0)
-                row_layout.addWidget(btn)
-            delete = self._icon_action("fa5s.trash", tr("Delete “{value}”: its frames keep their edits and baseline.", value=entry["name"]))
-            delete.clicked.connect(lambda _=False, sid=scene_id: prompt_delete_scene(self, self.controller, sid))
-            row_layout.addWidget(delete)
-            self._scene_rows_layout.addWidget(row)
+            self._scene_rows_layout.addWidget(self._scene_row(scene_id, ordinal, entry["name"], count, tick, stale))
         in_roll = active_id is not None
         self.scenes_header.setVisible(in_roll)
         self.detect_scenes_btn.setVisible(in_roll)
         self.scene_rows.setVisible(bool(scenes))
-        self.scenes_hint.setVisible(in_roll and not scenes)
         self._refresh_found(len(scenes))
+
+    def _scene_row(self, scene_id: str, ordinal: int, name: str, count: int, tick: str, stale: bool) -> QWidget:
+        """The scene as one button that selects its frames, and a menu for the rest."""
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        tip = tr("Select the frames of “{value}” in the Film Strip", value=name)
+        select = labeled_action("", "", STALE_SCENE_TOOLTIP if stale else tip)
+        select.setAccessibleName(f"{name}, {count_of(count, 'frame')}")
+        select.setEnabled(count > 0)
+        select.clicked.connect(lambda: self.controller.select_scene_frames(scene_id))
+        # Labels over the button, so a long name elides and the tick can take a color.
+        face = QHBoxLayout(select)
+        face.setContentsMargins(THEME.space_lg, 0, THEME.space_lg, 0)
+        face.setSpacing(THEME.space_md)
+        dot = f'<span style="color:{scene_color(ordinal)}">●</span> {ordinal}'
+        name_label = ElidedLabel(name)
+        name_label.setTextFormat(Qt.TextFormat.PlainText)
+        for part, stretch in (
+            (field_label(dot), 0),
+            (name_label, 1),
+            (hint_label(f"{count_of(count, 'frame')}{tick}", "muted"), 0),
+        ):
+            if isinstance(part, QLabel):
+                part.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            face.addWidget(part, stretch)
+        more = self._icon_action("fa5s.ellipsis-v", tr("More actions for “{value}”", value=name))
+        more.clicked.connect(lambda: self._scene_menu(scene_id, name, count).popup(more.mapToGlobal(more.rect().bottomLeft())))
+        row_layout.addWidget(select, 1)
+        row_layout.addWidget(more)
+        return row
+
+    def _scene_menu(self, scene_id: str, name: str, count: int) -> QMenu:
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        analyze = menu.addAction(tr("Analyze Scene…"))
+        analyze.setEnabled(count > 0)
+        analyze.triggered.connect(lambda: self.controller.request_scene_analysis(scene_id))
+        menu.addAction(tr("Rename Scene…")).triggered.connect(lambda: self._on_rename_scene(scene_id, name))
+        menu.addAction(tr("Delete Scene…")).triggered.connect(lambda: prompt_delete_scene(self, self.controller, scene_id))
+        return menu
+
+    def _on_rename_scene(self, scene_id: str, current: str) -> None:
+        name, ok = QInputDialog.getText(self, tr("Rename Scene"), tr("Name:"), text=current)
+        if ok and name.strip():
+            self.controller.request_rename_scene(scene_id, name.strip())
 
     def _refresh_found(self, scene_count: int) -> None:
         """One row per group Detect Scenes found: its mark, the name it takes as a scene, its frame
         count, Accept and Discard. A name commits on Enter; Accept reads the field as it stands."""
         found = self.controller.state.found_scenes
+        self.scenes_hint.setVisible(self.controller.state.active_roll_id is not None and not scene_count and not found)
         key = repr(found)
         if key == self._found_sync_key:
             return
@@ -265,7 +289,7 @@ class RollAnalysisSidebar(BaseSidebar):
             row_layout.addWidget(discard)
             self._found_rows_layout.addWidget(row)
             self._found_edits.append(edit)
-        for widget in (self.found_header, self.found_rows, self.found_hint, self.found_actions):
+        for widget in (self.found_rows, self.found_hint, self.found_actions):
             widget.setVisible(bool(found))
 
     def _accept_found(self, indices: list[int]) -> None:
@@ -274,7 +298,8 @@ class RollAnalysisSidebar(BaseSidebar):
         self.controller.accept_found_scenes(names)
 
     def _update_roll_status_hint(self, active_id: Optional[str], selected_id: str) -> None:
-        """Flags a baseline picked from a roll other than the one loaded, or one from an older analysis."""
+        """What the baseline was measured from. Warns on one picked from another roll or from an older analysis."""
+        self.roll_status_hint.setToolTip("")
         entry = rolls.roll_for_id(self.controller.session.repo, selected_id) if selected_id else None
         if active_id and selected_id and selected_id != active_id:
             set_hint_kind(self.roll_status_hint, "warning")
@@ -285,8 +310,23 @@ class RollAnalysisSidebar(BaseSidebar):
             set_hint_kind(self.roll_status_hint, "warning")
             self.roll_status_hint.setText(STALE_ROLL_HINT)
         else:
-            self.roll_status_hint.setText("")
+            set_hint_kind(self.roll_status_hint, "muted")
+            self.roll_status_hint.setText(self._measured_from(entry.get("normalization")) if entry and active_id else "")
         self.roll_status_hint.setVisible(bool(self.roll_status_hint.text()))
+
+    def _measured_from(self, saved: Optional[dict]) -> str:
+        if not saved:
+            return tr("Not measured yet.")
+        frames, outliers = saved.get("frames"), saved.get("outliers") or ()
+        if frames is None:
+            return ""
+        measured = count_of(len(frames), "frame")
+        if not outliers:
+            return tr("{frames} measured.", frames=measured)
+        self.roll_status_hint.setToolTip(
+            wrap_tooltip(tr("A frame whose color is far from the roll is left out and keeps its own exposure and color."))
+        )
+        return tr("{frames} measured, {count} left out.", frames=measured, count=len(outliers))
 
     def _update_reanalyze_btn(self, active_id: Optional[str], selected_id: str) -> None:
         """Both ways of filling a baseline write onto the loaded roll, same as the

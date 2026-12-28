@@ -505,8 +505,8 @@ class RightPanel(QWidget):
 
     def _build_roll_page(self) -> QWidget:
         """The cards for facts the whole roll shares, not one frame's own edit. Setup leads, since it
-        decides which of the others apply; the cards of every roll come next, the ones set once per
-        scanning rig last."""
+        decides which of the others apply, then Frame Assembly, since it decides what a frame is; the
+        cards of every roll come next, the ones set once per scanning rig last."""
         cp = self.controls_panel
         self.roll_tab_header = TabHeader(tr("Roll"), linked=True)
         self.roll_tab_header.bind(
@@ -525,16 +525,15 @@ class RightPanel(QWidget):
         self.controls_panel.modified_synced.connect(self.roll_tab_header.refresh)
         return tab_page(
             self.roll_tab_header,
-            cp.roll_override_summary,
             cp.roll_flat_scan_hint,
             cp.film_section,
+            cp.assembly_section,
             cp.baseline_section,
             cp.process_section,
             cp.fade_section,
             cp.demosaic_section,
             cp.optics_section,
             cp.sensor_section,
-            cp.assembly_section,
         )
 
     def active_tab_header(self):

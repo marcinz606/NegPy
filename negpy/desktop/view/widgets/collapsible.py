@@ -146,6 +146,18 @@ class _ScopeChoice(SegmentedChoice):
         self.picked.emit(self._data[index])
 
 
+class _StatusWord(QLabel):
+    """What a closed card holds, beside its name. In a header short of room it gives way before the
+    name does, and shows whole or not at all."""
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, super().minimumSizeHint().height())
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if self.width() >= self.sizeHint().width():
+            super().paintEvent(event)
+
+
 class _Title(QLabel):
     """A card's name, with its edit count raised after it as on a tab. text() is the name alone."""
 
@@ -279,6 +291,8 @@ class CollapsibleSection(QWidget):
         # to choose between.
         self.scope_choice: Optional[_ScopeChoice] = None
         self._scope = "frame"
+        self.roll_scope = ""  # "frame" | "roll", or "" where no roll spans the frames
+        self._status: Optional[_StatusWord] = None
         self.modified_count = 0
 
         # The guide button and the chevron end every header, so each card has them at the same place.
@@ -396,6 +410,8 @@ class CollapsibleSection(QWidget):
     def _on_toggle(self, checked: bool) -> None:
         self.content_area.setVisible(checked)
         self._update_chevron(checked)
+        if self._status is not None:
+            self._status.setVisible(not checked)
         self.expanded_changed.emit(checked)
 
     def expand(self) -> None:
@@ -427,6 +443,15 @@ class CollapsibleSection(QWidget):
         widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._header_row.insertWidget(self._header_row.indexOf(self.title_label) + 1, widget)
 
+    def set_status(self, text: str) -> None:
+        """Say beside the title what the card holds, while the card is closed."""
+        if self._status is None:
+            self._status = _StatusWord()
+            self._status.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_hint}; background: transparent;")
+            self.add_after_title(self._status)
+        self._status.setText(text)
+        self._status.setVisible(not self.toggle_button.isChecked())
+
     def _add_to_header(self, widget: QWidget) -> None:
         last = self.info_btn or self.chevron_label
         self._header_row.insertWidget(self._header_row.indexOf(last) if last else -1, widget)
@@ -455,6 +480,7 @@ class CollapsibleSection(QWidget):
             self.scope_choice.picked.connect(self._on_scope_picked)
             self._add_to_header(self.scope_choice)
         self._scope = scope
+        self.roll_scope = scope if roll_enabled else ""
         choice = self.scope_choice
         choice.setVisible(visible)
         choice.setCurrentIndex(choice.findData(scope))

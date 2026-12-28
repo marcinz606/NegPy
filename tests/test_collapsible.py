@@ -183,6 +183,31 @@ class TestScopeChoice:
         assert changed and min(changed) >= name and max(changed) < counted.width() - 1
 
 
+def test_a_status_shows_only_on_the_closed_card() -> None:
+    section = CollapsibleSection("Optics", expanded=False)
+    section.set_status("Off")
+    assert section._status.text() == "Off" and not section._status.isHidden()
+
+    section.set_expanded(True)
+    assert section._status.isHidden()
+    section.set_status("Lens")
+    assert section._status.isHidden()
+
+    section.set_expanded(False)
+    assert section._status.text() == "Lens" and not section._status.isHidden()
+
+
+def test_a_status_gives_way_before_the_cards_name() -> None:
+    section = CollapsibleSection("Frame Assembly", expanded=False)
+    section.set_status("Trichrome · Half Frame")
+    section.set_scope_buttons(True, "roll")
+    header, title = section.toggle_button, section.title_label
+    header.resize(section._header_row.sizeHint().width() - section._status.sizeHint().width() // 2, header.height())
+    section._header_row.activate()
+    assert title.width() == title.sizeHint().width()
+    assert section._status.width() < section._status.sizeHint().width()
+
+
 class TestMakeSection:
     def test_collapsible_reads_and_persists_the_setting(self) -> None:
         repo = FakeRepo(section_expanded_demo=False)

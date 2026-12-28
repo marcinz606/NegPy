@@ -22,6 +22,7 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection, roll_revert_icon
+from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.kernel.system.text import count_of
 
 
@@ -52,8 +53,12 @@ class TabHeader(CollapsibleSection):
         self.toggle_button.setProperty("bar", "true")
         self.toggle_button.setFixedHeight(_HEIGHT)
         self._header_row.setSpacing(THEME.space_lg)
-        # A state line, not a name: the tab bar above already says which tab this is.
-        self.title_label.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_hint}; background: transparent;")
+        # A state line in place of the name: the tab bar above already says which tab this is.
+        self.title_label.hide()
+        self.state_label = ElidedLabel()
+        self.state_label.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_hint}; background: transparent;")
+        self._header_row.insertWidget(self._header_row.indexOf(self.title_label), self.state_label)
+        self._linked = linked
         self._sections: tuple = ()
 
         self.apply_btn = header_button(
@@ -115,16 +120,21 @@ class TabHeader(CollapsibleSection):
         live = self._live_sections()
         edited = [s for s in live if s.modified_count]
         self.set_modified(sum(s.modified_count for s in edited))
-        # The tab itself shows this count, and the state line says how many cards it is spread over.
-        self.title_label.set_edits(0)
         self.set_roll_revert(any(s.roll_revert_available for s in live))
-        self.title_label.setText(
-            tr("{value} of {value1} edited", value=len(edited), value1=count_of(len(live), "card")) if edited else tr("No cards edited")
-        )
-        self.title_label.setToolTip(
+        self.state_label.setText(self._state(live, len(edited)))
+        self.state_label.setToolTip(
             wrap_tooltip(tr("Edited cards: {cards}", cards=", ".join(s._title_text for s in edited))) if edited else ""
         )
         self._sync_cards_button()
+
+    def _state(self, live: list, edited: int) -> str:
+        """Whose values the tab shows where its cards can follow a roll, else how many cards are edited."""
+        if self._linked and any(s.roll_scope for s in live):
+            own = [s._title_text for s in live if s.roll_scope == "frame"]
+            return tr("This frame keeps its own: {cards}", cards=", ".join(own)) if own else tr("This frame follows the roll")
+        if not edited:
+            return tr("No cards edited")
+        return tr("{value} of {value1} edited", value=edited, value1=count_of(len(live), "card"))
 
     def set_roll_revert(self, available: bool) -> None:
         super().set_roll_revert(available)
