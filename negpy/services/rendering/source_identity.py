@@ -23,6 +23,7 @@ from negpy.features.process.logic import (
 from negpy.features.process.path import positive_decode
 from negpy.features.rgbscan.logic import rgbscan_token
 from negpy.features.stitch.models import stitch_token
+from negpy.services.rendering.ice import ice_settings, ice_token
 from negpy.services.rendering.lens import lens_decode_token, metadata_lens_corrections
 
 
@@ -44,6 +45,7 @@ def source_token(config: WorkspaceConfig) -> str:
         stitch_token(config.stitch),
         hdr_token(config.hdr),
         lens_decode_token(metadata_lens_corrections(config), config.flatfield),
+        ice_token(ice_settings(config)),
     ]
     if decode := positive_decode(config.process):
         # A Positive TIFF decodes by its Source Encoding instead.

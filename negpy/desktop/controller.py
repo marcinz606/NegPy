@@ -278,6 +278,7 @@ from negpy.kernel.system.logging import get_logger
 from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
 from negpy.services.rendering.preview_manager import PreviewManager
 from negpy.services.rendering.source_identity import source_token
+from negpy.services.rendering.ice import ice_settings
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections
 from negpy.services.view.coordinate_mapping import CoordinateMapping
 
@@ -3450,6 +3451,8 @@ class AppController(QObject):
 
         self.state.preview_raw = None
         self.state.preview_ir = None
+        self.state.preview_ice = None
+        self.state.ice_scan, self.state.ice_status = None, ""
         self.state.preview_detect = None
         self.state.preview_embedded = None
         self.state.peek_frame = None
@@ -3543,6 +3546,7 @@ class AppController(QObject):
             demosaic=self.state.config.process.demosaic_preview,
             lens_corrections=metadata_lens_corrections(self.state.config),
             lens_flatfield=self.state.config.flatfield,
+            ice=ice_settings(self.state.config),
         )
         self.preview_load_state.set_foreground_sig(self._prefetch_gen, _task_decode_sig(fg_task))
         self.preview_load_requested.emit(fg_task)
@@ -3660,6 +3664,10 @@ class AppController(QObject):
         self.state.preview_detect = detect_preview
         self.state.preview_detect_proxy = _interactive_ir_proxy(detect_preview, self.state.preview_proxy)
         self.state.has_ir = ir_preview is not None
+        ice = cam_matrix[5] if cam_matrix and len(cam_matrix) > 5 else (None, "", None, 0.0)
+        self.state.ice_scan, self.state.ice_status, self.state.preview_ice, self.state.ice_share = ice
+        if self.state.ice_status:
+            self.state.ir_degenerate = False
         if not self.state.has_ir and self.state.dust_overlay_mode == "ir":
             self.state.dust_overlay_mode = "off"
         self.state.original_res = dims
@@ -3780,6 +3788,7 @@ class AppController(QObject):
             demosaic=(effective_cfg.process.demosaic_preview if effective_cfg is not None else self.state.config.process.demosaic_preview),
             lens_corrections=metadata_lens_corrections(lens_source),
             lens_flatfield=lens_source.flatfield,
+            ice=ice_settings(lens_source),
             base_settings=base_settings,
         )
 
@@ -4535,7 +4544,7 @@ class AppController(QObject):
                 overrides=tuple(overrides),
                 grid=grid,
                 gpu_enabled=self.state.gpu_enabled,
-                ir_buffer=self.state.preview_ir,
+                ir_buffer=None if self.state.ice_status else self.state.preview_ir,
                 detect_buffer=self.state.preview_detect,
                 cam_xyz=cam_xyz,
                 camera_wb=camera_wb,
@@ -4721,7 +4730,7 @@ class AppController(QObject):
                 left_config=left,
                 right_config=right,
                 gpu_enabled=self.state.gpu_enabled,
-                ir_buffer=self.state.preview_ir,
+                ir_buffer=None if self.state.ice_status else self.state.preview_ir,
                 detect_buffer=self.state.preview_detect,
                 cam_xyz=cam_xyz,
                 camera_wb=camera_wb,
@@ -9154,6 +9163,8 @@ class AppController(QObject):
             # The IR and detection planes must follow the image they are read against.
             ir_buffer = self.state.preview_ir_proxy
             detect_buffer = self.state.preview_detect_proxy
+        if self.state.ice_status:
+            ir_buffer = None  # the decode already ran the chosen IR Removal
         hold_scopes = rotation_view and self.hand_geometry is not None
         if plain and not ephemeral:
             self._unsettled = interactive or hold_scopes

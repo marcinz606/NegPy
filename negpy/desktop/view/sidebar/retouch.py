@@ -1,15 +1,23 @@
 from negpy.kernel.system.i18n import tr
-from PyQt6.QtWidgets import QHBoxLayout
+from PyQt6.QtWidgets import QHBoxLayout, QWidget
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.session import ToolMode
 from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, field_row, header_actions, hint_label, section_subheader, wrap_tooltip
-from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN
+from negpy.features.retouch.ice import ICE_MESSAGES
+from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN, IR_ICE, IR_STANDARD
 
 _IR_REMOVAL_TIP = tr("IR Removal: remove dust and scratches with the scanner's infrared channel.")
 _IR_THRESH_TIP = tr("Lower finds more dust; higher removes less.")
+_IR_METHOD_TIP = tr("How IR Removal cleans the photo.")
+_IR_CHOICE_TIPS = (
+    tr("An implementation of Digital ICE that matches Nikon Scan."),
+    tr("NegPy's built-in IR cleaning."),
+)
+_ICE_THRESH_TIP = tr("Lower cleans fainter dust; higher keeps more of the original grain.")
+_ICE_FINE_TIP = tr("Fine ICE: rebuild nearly the whole photo and not only the dust, which can soften the grain.")
 # Order matches _OVERLAY_MODES.
 _OVERLAY_LABELS = (tr("Off"), tr("Marked"), tr("IR"))
 _OVERLAY_MODES = ("off", "marked", "ir")
@@ -62,7 +70,24 @@ class RetouchSidebar(BaseSidebar):
         self.ir_threshold_slider = CompactSlider(
             tr("IR Threshold"), 0.05, 0.95, float(default.ir_threshold), value=float(conf.ir_threshold)
         )
-        self.ir_rail = SliderGroup(self.ir_threshold_slider)
+        self.ir_method_btn = SegmentedChoice((("", tr("ICE")), ("", tr("Standard"))), _IR_METHOD_TIP, data=(IR_ICE, IR_STANDARD))
+        for i, tip in enumerate(_IR_CHOICE_TIPS):
+            self.ir_method_btn.set_choice_tooltip(i, tip)
+        self.ir_method_btn.setCurrentIndex(self.ir_method_btn.findData(conf.ir_engine))
+        self.ir_method_widget = QWidget()
+        self.ir_method_widget.setObjectName("collapsible_content_body")
+        method_row = field_row(tr("Method"), self.ir_method_btn)
+        method_row.setContentsMargins(0, 0, 0, 0)
+        self.ir_method_widget.setLayout(method_row)
+        self.ice_threshold_slider = CompactSlider(
+            tr("ICE Threshold"), 0.5, 40.0, default.ice_threshold * 100.0, value=conf.ice_threshold * 100.0, step=0.5, unit="%"
+        )
+        self.ice_threshold_slider.setToolTip(wrap_tooltip(_ICE_THRESH_TIP))
+        self.ice_fine_btn = self._small_toggle("fa5s.broom", tr("Fine ICE"), conf.ice_fine, _ICE_FINE_TIP, align_left=True)
+        self.ice_hint = hint_label()
+        self.ir_rail = SliderGroup(
+            self.ir_method_widget, self.ice_hint, self.ice_threshold_slider, self.ice_fine_btn, self.ir_threshold_slider
+        )
         self.layout.addWidget(self.ir_rail)
 
         # Restored whenever the scan has IR (never let a stale "No IR channel" tip linger).
@@ -205,6 +230,16 @@ class RetouchSidebar(BaseSidebar):
             lambda c: self.update_config_section("retouch", persist=True, render=True, ir_dust_remove=c, ir_attenuation=c)
         )
         self.ir_dust_btn.toggled.connect(lambda _c: self._sync_rails())
+        self.ir_method_btn.currentChanged.connect(self._on_ir_method_changed)
+        # ICE cleans in the decode, so the photo follows once the slider is let go.
+        self.ice_threshold_slider.valueCommitted.connect(
+            lambda v: self.update_config_section("retouch", persist=True, ice_threshold=float(v) / 100.0)
+        )
+        self.ice_fine_btn.toggled.connect(lambda c: self.update_config_section("retouch", persist=True, ice_fine=c))
+
+    def _on_ir_method_changed(self, _index: int) -> None:
+        self.update_config_section("retouch", persist=True, ir_engine=self.ir_method_btn.currentData())
+        self._sync_rails()
 
     def _sync_overlay(self) -> None:
         mode = self.state.dust_overlay_mode
@@ -220,6 +255,15 @@ class RetouchSidebar(BaseSidebar):
         has_ir = self.state.has_ir
         self.ir_dust_btn.setVisible(has_ir)
         self.ir_rail.setVisible(has_ir and self.ir_dust_btn.isChecked())
+        readable = self.state.ice_readable
+        ice = readable and self.ir_method_btn.currentData() == IR_ICE
+        message = ICE_MESSAGES.get(self.state.ice_status, "") if ice else ""
+        self.ir_method_widget.setVisible(readable)
+        self.ice_threshold_slider.setVisible(ice)
+        self.ice_fine_btn.setVisible(ice)
+        self.ir_threshold_slider.setVisible(not ice)
+        self.ice_hint.setText(tr(message) if message else "")
+        self.ice_hint.setVisible(bool(message))
         # The brush is sized from the canvas while an exclusion is painted, which happens with
         # no tool active, so Optical Removal shows the value too. Sensitivity stands in for brush
         # size on a line: the band grows from the scratch, so what is tuned is how readily it is followed.
@@ -287,6 +331,9 @@ class RetouchSidebar(BaseSidebar):
             # checked but greyed button reads as stuck on.
             self.ir_dust_btn.setChecked(conf.ir_dust_remove and self.state.has_ir)
             self.ir_threshold_slider.setValue(float(conf.ir_threshold))
+            self.ir_method_btn.setCurrentIndex(self.ir_method_btn.findData(conf.ir_engine))
+            self.ice_threshold_slider.setValue(conf.ice_threshold * 100.0)
+            self.ice_fine_btn.setChecked(conf.ice_fine)
             self._set_ir_controls_enabled(self.state.has_ir)
             if self.state.has_ir and self.state.ir_degenerate:
                 self.ir_dust_btn.setToolTip(tr("This film shows the picture in infrared too (B&W, Kodachrome), so IR Removal is off."))
@@ -314,6 +361,9 @@ class RetouchSidebar(BaseSidebar):
             self.clone_feather_slider,
             self.ir_dust_btn,
             self.ir_threshold_slider,
+            self.ir_method_btn,
+            self.ice_threshold_slider,
+            self.ice_fine_btn,
             self.overlay_btn,
         ]
         for w in widgets:

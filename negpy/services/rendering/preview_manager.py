@@ -34,6 +34,9 @@ from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.features.lens.models import LensCorrections
 from negpy.features.lens.logic import apply_lens, corrected_rows
+from negpy.features.retouch.ice import ice_mark
+from negpy.features.retouch.models import IceSettings
+from negpy.services.rendering.ice import ice_token
 from negpy.services.rendering.lens import embedded_lens, lens_decode_token
 from negpy.features.retouch.logic import downsample_ir, preview_planes, preview_planes_of_rows
 from negpy.features.hdr.logic import apply_render_exposure, merge_providers, resolve_anchor
@@ -119,6 +122,7 @@ def _linear_preview_key(
     bake_camera_wb: bool,
     lens_corrections: LensCorrections,
     lens_flatfield: FlatFieldConfig,
+    ice: Optional[IceSettings],
 ) -> PreviewCacheKey:
     """The cache key of one plain-frame linear decode; every put and lookup builds it here."""
     return PreviewCacheKey(
@@ -128,6 +132,7 @@ def _linear_preview_key(
         full_resolution=full_resolution,
         demosaic=demosaic,
         lens_token=lens_decode_token(lens_corrections, lens_flatfield),
+        ice_token=ice_token(ice),
         half=half_slice[0] if half_slice else 0,
         split_x=half_slice[1] if half_slice else 0.5,
         crop_rect=half_slice[2] if half_slice else None,
@@ -305,6 +310,7 @@ class PreviewManager:
         bake_camera_wb: bool = False,
         lens_corrections: LensCorrections = LensCorrections(),
         lens_flatfield: FlatFieldConfig = FlatFieldConfig(),
+        ice: Optional[IceSettings] = None,
     ) -> bool:
         """Warm one preview when its cache and system-memory budgets both admit it."""
         if not file_hash:
@@ -321,6 +327,7 @@ class PreviewManager:
             bake_camera_wb=bake_camera_wb,
             lens_corrections=lens_corrections,
             lens_flatfield=lens_flatfield,
+            ice=ice,
         )
         if self._cache.contains(key):
             return True
@@ -378,6 +385,7 @@ class PreviewManager:
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
             return True
 
@@ -481,6 +489,7 @@ class PreviewManager:
         bake_camera_wb: bool = False,
         lens_corrections: LensCorrections = LensCorrections(),
         lens_flatfield: FlatFieldConfig = FlatFieldConfig(),
+        ice: Optional[IceSettings] = None,
     ) -> Optional[Tuple[ImageBuffer, Dimensions, dict]]:
         """Cached ``load_linear_preview`` result, or None; never decodes or reorders the LRU. The buffer is shared."""
         if not file_hash:
@@ -497,6 +506,7 @@ class PreviewManager:
             bake_camera_wb=bake_camera_wb,
             lens_corrections=lens_corrections,
             lens_flatfield=lens_flatfield,
+            ice=ice,
         )
         return self._cache.peek(key)
 
@@ -564,6 +574,7 @@ class PreviewManager:
         wb_override: Optional[Sequence[float]] = None,
         lens_corrections: LensCorrections = LensCorrections(),
         lens_flatfield: FlatFieldConfig = FlatFieldConfig(),
+        ice: Optional[IceSettings] = None,
     ) -> Tuple[ImageBuffer, Dimensions, dict]:
         """
         Decode and resize a linear preview from an already-open raw object.
@@ -689,6 +700,9 @@ class PreviewManager:
         ir_full = metadata.get("ir")
         if ir_full is not None:
             ir_full = apply_exif_orientation(ir_full, orientation)
+        ice_change = metadata.pop("ice_change", None)
+        if ice_change is not None:
+            ice_change = apply_exif_orientation(ice_change, orientation)
 
         h_p, w_p = full_linear.shape[:2]
         # Use the pre-postprocess dims when valid, else fall back to the buffer shape.
@@ -716,6 +730,8 @@ class PreviewManager:
                 ir_full = np.ascontiguousarray(
                     slice_half(ir_full, half, split_x, crop_rect=crop_rect, gutter_thickness=gutter_thickness, split_axis=split_axis)
                 )
+            if ice_change is not None:
+                ice_change = np.ascontiguousarray(ice_change[window[0] : window[1], window[2] : window[3]])
             h_p, w_p = window[1] - window[0], window[3] - window[2]
         t_resize0 = time.perf_counter()
         small_dims, vram_cap = _preview_dims(h_p, w_p, full_resolution)
@@ -759,6 +775,7 @@ class PreviewManager:
                 metadata["ir_preview"] = ir_full.astype(np.float32, copy=False)
         else:
             metadata["ir_preview"] = None
+        metadata["ice_preview"] = None if ice_change is None else ice_mark(ice_change, APP_CONFIG.preview_render_size)
         # Optical dust detection reads a min-pooled plane for the same reason the IR does;
         # only here does the full-res visible exist to pool from. None when the preview is
         # the decoded buffer itself: the pipeline pools that on its own.
@@ -791,6 +808,7 @@ class PreviewManager:
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
             # The cache entry aliases the returned buffer, under the same read-only contract as
             # a cache hit, so there is no defensive copy. On HQ loads that copy was a large part
@@ -845,6 +863,7 @@ class PreviewManager:
         wb_override: Optional[Sequence[float]] = None,
         lens_corrections: LensCorrections = LensCorrections(),
         lens_flatfield: FlatFieldConfig = FlatFieldConfig(),
+        ice: Optional[IceSettings] = None,
     ) -> Tuple[ImageBuffer, Dimensions, dict]:
         """
         Loads linear RGB, downsamples for display.
@@ -871,6 +890,7 @@ class PreviewManager:
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
             hit = self._cache.get(ck)
             if hit is not None:
@@ -882,6 +902,7 @@ class PreviewManager:
             linear_raw=not use_camera_wb,
             positive_decode=positive_decode,
             preview_max_edge=None if full_resolution else APP_CONFIG.preview_render_size,
+            ice=ice,
             should_cancel=should_cancel,
         )
 
@@ -901,6 +922,7 @@ class PreviewManager:
                     bake_camera_wb=bake_camera_wb,
                     lens_corrections=lens_corrections,
                     lens_flatfield=lens_flatfield,
+                    ice=ice,
                 )
                 hit = self._cache.get(ck)
                 if hit is not None:
@@ -929,6 +951,7 @@ class PreviewManager:
                 wb_override=wb_override,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
         log(
             "load-timing load_linear_preview %.0fms (decode %.0fms + open)",
@@ -1258,6 +1281,7 @@ class PreviewManager:
         bake_camera_wb: bool = False,
         lens_corrections: LensCorrections = LensCorrections(),
         lens_flatfield: FlatFieldConfig = FlatFieldConfig(),
+        ice: Optional[IceSettings] = None,
     ) -> Tuple[Optional[Tuple[ImageBuffer, Dimensions]], Tuple[ImageBuffer, Dimensions, dict]]:
         """
         Open the RAW file once and return both the splash preview and the linear
@@ -1285,6 +1309,7 @@ class PreviewManager:
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
             hit = self._cache.get(ck)
             if hit is not None:
@@ -1297,6 +1322,7 @@ class PreviewManager:
                 linear_raw=not use_camera_wb,
                 positive_decode=positive_decode,
                 preview_max_edge=None if full_resolution else APP_CONFIG.preview_render_size,
+                ice=ice,
                 should_cancel=should_cancel,
             )
         except Exception as e:
@@ -1319,6 +1345,7 @@ class PreviewManager:
                     bake_camera_wb=bake_camera_wb,
                     lens_corrections=lens_corrections,
                     lens_flatfield=lens_flatfield,
+                    ice=ice,
                 )
                 hit = self._cache.get(ck)
                 if hit is not None:
@@ -1348,6 +1375,7 @@ class PreviewManager:
                 bake_camera_wb=bake_camera_wb,
                 lens_corrections=lens_corrections,
                 lens_flatfield=lens_flatfield,
+                ice=ice,
             )
         log(
             "load-timing load_splash_and_linear %.0fms (decode %.0fms + open)",

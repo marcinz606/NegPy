@@ -3,14 +3,19 @@ camera RAW's sensor-white decode, which a scan does not have. The user can turn 
 
 import functools
 import os
+from dataclasses import replace
 
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.hdr.models import hdr_active
 from negpy.features.process.models import ProcessMode, with_positive_source
+from negpy.features.retouch.ice import ice_available
+from negpy.features.retouch.models import IR_ICE
 from negpy.features.rgbscan.models import is_rgb_triplet
 from negpy.features.stitch.models import stitch_active, stitch_has_triplets
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import is_scanned_dng
+from negpy.infrastructure.loaders.tiff_loader import coolscan_ir_scan
+from negpy.infrastructure.scanners.params import film_passes_infrared, ir_needs_care
 
 
 @functools.lru_cache(maxsize=4096)
@@ -31,6 +36,17 @@ def is_scanned_positive_source(path: str) -> bool:
 
 
 is_scanned_positive_source.cache_clear = _checked_scanned_positive_source.cache_clear
+
+
+def with_ice_default(config: WorkspaceConfig, path: str) -> WorkspaceConfig:
+    """*config* with IR Removal on and set to ICE, when *path* is a Coolscan scan with infrared. Call it
+    only for a first open. Kodachrome starts off, because ICE can take its fine detail for dust."""
+    if _is_trichrome(config) or hdr_active(config.hdr) or stitch_active(config.stitch) or not ice_available():
+        return config
+    scan = coolscan_ir_scan(path)
+    if scan is None or not film_passes_infrared(scan.film) or ir_needs_care(scan.film):
+        return config
+    return replace(config, retouch=replace(config.retouch, ir_dust_remove=True, ir_engine=IR_ICE))
 
 
 def _is_trichrome(config: WorkspaceConfig) -> bool:

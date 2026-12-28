@@ -111,6 +111,8 @@ class FakeScanResult:
     cols: int
     exposures: dict[str, int]
     cleaned: int | None
+    focused: str = "focused"
+    focus_position: int | None = 210
     complete: bool = True
     blocks: int = 1
 
@@ -136,6 +138,7 @@ class FakeNkscanModule:
     base_density: tuple[float, float, float] = (0.42, 0.74, 0.88)
     scan_error: Exception | None = None
     short_pass: bool = False  # the next pass, thumbnail or frame, stops before its last block
+    focused: str = "focused"  # what autofocus reports
     discover_error: Exception | None = None
     open_error: Exception | None = None
     probe_error: Exception | None = None
@@ -275,6 +278,7 @@ class FakeSession:
         exposures: dict[str, int] | None = None,
         progress: Callable[..., Any] | None = None,
         deband: bool = True,
+        focus: Any = None,
     ) -> FakeScanResult:
         module = self._module
         # A unit whose CCD reads one line at a time refuses the fast ordering, in the recipe
@@ -299,6 +303,7 @@ class FakeSession:
                 "lock_white_balance": lock_white_balance,
                 "exposures": exposures,
                 "deband": deband,
+                "focus": focus,
             }
         )
         for step in range(1, module.progress_steps + 1):
@@ -317,6 +322,7 @@ class FakeSession:
             cols=cols,
             exposures={"red": 1, "green": 2, "blue": 3},
             cleaned=7 if clean else None,
+            focused=module.focused,
             complete=not module.short_pass,
             blocks=1 - module.short_pass,
         )

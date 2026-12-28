@@ -572,6 +572,7 @@ class TestThumbnailRefreshController:
                 bake_camera_wb=task.bake_camera_wb,
                 lens_corrections=task.lens_corrections,
                 lens_flatfield=task.lens_flatfield,
+                ice=task.ice,
             ),
             np.zeros((4, 6, 3), dtype=np.float32),
             (6, 4),

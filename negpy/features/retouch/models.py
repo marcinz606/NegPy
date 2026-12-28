@@ -15,6 +15,20 @@ HEAL_SIZE_MAX = 64.0
 # comes from an edit where a stroke was a search area: only the marks found under it are repaired.
 HEAL_REBUILD = 1
 
+IR_STANDARD, IR_ICE = "standard", "ice"
+
+# How far below clear film infrared must fall to count as dust for ICE, as a fraction. Nikon's own value.
+ICE_THRESHOLD = 0.02
+
+
+@dataclass(frozen=True)
+class IceSettings:
+    """What the decode needs to run ICE."""
+
+    threshold: float = ICE_THRESHOLD
+    fine: bool = False
+    film: str = "negative"  # the frame's film, for a scan that does not name its own
+
 
 @dataclass(frozen=True)
 class RetouchConfig:
@@ -58,3 +72,7 @@ class RetouchConfig:
     # Tracks ir_dust_remove from the single "IR Removal" control. B&W and Kodachrome frames
     # are auto-skipped by the degenerate guard, not by this flag.
     ir_attenuation: bool = True
+    # IR_ICE runs in the decode, on a scan ICE can read; every other scan takes IR_STANDARD.
+    ir_engine: str = IR_STANDARD
+    ice_threshold: float = ICE_THRESHOLD
+    ice_fine: bool = False

@@ -173,7 +173,7 @@ def test_linear_output_reads_a_planar_tiff_with_samples_last(tmp_path) -> None:
     path = tmp_path / "planar.tif"
     tifffile.imwrite(path, rgb, photometric="rgb", planarconfig="separate")
 
-    out, _ = _decode_tiff(str(path))
+    out, _, _ = _decode_tiff(str(path))
 
     assert out.shape[:2] == (40, 60)
 

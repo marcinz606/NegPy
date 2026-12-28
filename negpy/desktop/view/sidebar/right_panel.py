@@ -1304,13 +1304,19 @@ class RightPanel(QWidget):
                 clip_low,
                 clip_high,
                 scan_clip=metrics.get("scan_clip_fractions"),
-                repair=metrics.get("repair_fractions"),
+                repair=self._repair_fractions(metrics),
                 gamut=self._gamut_fraction(metrics),
                 density_above_base=metrics.get("density_above_base"),
                 base_source=str(metrics.get("base_source") or ""),
                 clip_proofed=self._scope_lut is not None,
             )
         )
+
+    def _repair_fractions(self, metrics: Dict[str, Any]) -> Any:
+        """The render's repair shares, with ICE's in the infrared place: it ran in the decode, before the render."""
+        repair = metrics.get("repair_fractions")
+        state = self.controller.state
+        return (state.ice_share, *repair[1:]) if repair and state.ice_status else repair
 
     def _gamut_fraction(self, metrics: Dict[str, Any]) -> Any:
         """Share of the frame the proofed output profile cannot print, or None when
