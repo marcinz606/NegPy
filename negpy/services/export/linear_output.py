@@ -18,6 +18,7 @@ import tifffile as _tifffile
 from negpy.features.flatfield.logic import apply_flatfield as _apply_flatfield_correction
 from negpy.features.retouch.ice import ICE_CLEANED, ice_scan
 from negpy.features.retouch.models import IR_ICE, IceSettings, RetouchConfig
+from negpy.services.rendering.ice import ice_film
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.domain.models import TiffCompression
 from negpy.features.metadata.resolution import Resolution
@@ -509,6 +510,7 @@ def _decode_tiff(
         f32 = arr.astype(np.float32) * scale
 
     ir: Optional[np.ndarray] = None
+    valid: Optional[np.ndarray] = None
     if f32.ndim == 3 and f32.shape[2] == 4:
         f32, ir = _extract_ir_from_extrasamples(file_path, f32)
     elif f32.ndim == 2:
@@ -522,16 +524,17 @@ def _decode_tiff(
             pass
 
     if ir is None:
-        ir_result, _mask = _read_sidecar_ir(file_path)
-        ir = ir_result
+        ir, valid = _read_sidecar_ir(file_path)
 
     ice_status = ""
     if ice is not None and ir is not None and arr.ndim == 3:
         samples = np.ascontiguousarray(arr[..., :3])
         scan = ice_readable(file_path, samples, ir)
         if scan is not None:
-            samples, report = ice_scan(samples, ir, scan, ice)
-            f32, ice_status = negpy_core.int_to_unit_float32(samples), report["ice_status"]
+            samples, report = ice_scan(samples, ir, scan, ice, valid)
+            ice_status = report.get("ice_status", "")
+            if ice_status:
+                f32 = negpy_core.int_to_unit_float32(samples)
 
     f32 = negpy_core.clip01(np.ascontiguousarray(f32))
     if gamma_key != "linear":
@@ -1300,6 +1303,7 @@ def export_linear_output(
     if linear_output_source_type(file_path) not in GAMMA_SOURCE_TYPES:
         gamma_key = "linear"
     ret = retouch if retouch is not None else RetouchConfig()
+    film = ice_film(process.process_mode) if process is not None else "negative"
     f32, ir, camera_wb, meta = _decode_linear(
         file_path,
         geometry,
@@ -1315,7 +1319,7 @@ def export_linear_output(
         apply_lens=apply_lens,
         half=half,
         gamma_key=gamma_key,
-        ice=IceSettings(ret.ice_threshold, ret.ice_fine) if apply_ice and ret.ir_engine == IR_ICE else None,
+        ice=IceSettings(ret.ice_threshold, ret.ice_fine, film) if apply_ice and ret.ir_engine == IR_ICE else None,
     )
     ice_applied = meta.ice_status == ICE_CLEANED
     if apply_ice and ir is not None and not meta.ice_status:

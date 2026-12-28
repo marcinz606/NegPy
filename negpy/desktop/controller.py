@@ -3451,7 +3451,7 @@ class AppController(QObject):
         self.state.preview_raw = None
         self.state.preview_ir = None
         self.state.preview_ice = None
-        self.state.ice_readable, self.state.ice_status = False, ""
+        self.state.ice_scan, self.state.ice_status = None, ""
         self.state.preview_detect = None
         self.state.preview_embedded = None
         self.state.peek_frame = None
@@ -3663,8 +3663,8 @@ class AppController(QObject):
         self.state.preview_detect = detect_preview
         self.state.preview_detect_proxy = _interactive_ir_proxy(detect_preview, self.state.preview_proxy)
         self.state.has_ir = ir_preview is not None
-        ice = cam_matrix[5] if cam_matrix and len(cam_matrix) > 5 else (False, "", None, 0.0)
-        self.state.ice_readable, self.state.ice_status, self.state.preview_ice, self.state.ice_share = ice
+        ice = cam_matrix[5] if cam_matrix and len(cam_matrix) > 5 else (None, "", None, 0.0)
+        self.state.ice_scan, self.state.ice_status, self.state.preview_ice, self.state.ice_share = ice
         if self.state.ice_status:
             self.state.ir_degenerate = False
         if not self.state.has_ir and self.state.dust_overlay_mode == "ir":

@@ -467,7 +467,7 @@ Removes dust, hairs and scratches. Each repair is rebuilt from the clean film ar
 *   **Overlay**: **Marked** shows what dust removal found, stronger where ICE changed more. **IR** shows the scan's infrared channel.
 *   **Optical Removal** (also on the Finish tab's bar): finds dust and hairs by itself. **Spot Threshold** and **Hair Threshold**: lower finds more but can remove real detail; 1 is off. **Size**: the largest dust to remove. To protect an area, right-drag over it or right-click a mark; the cursor button skips the right-click menu.
 *   **IR Removal** (scans with an infrared channel, also on the Finish tab's bar): finds dust in infrared, where the picture does not show. It starts on for new Coolscan scans, except Kodachrome. B&W is skipped: its picture shows in infrared too. The channel comes from 4-channel TIFF and DNG scans or an `_IR.tif` file beside the scan.
-*   **Method** (Coolscan scans): **ICE** cleans as Nikon Scan does. Check Kodachrome, where it can erase fine detail. **Standard** is NegPy's own repair, which skips Kodachrome.
+*   **Method** (16-bit color TIFF): **ICE** cleans like Nikon Scan. On other scanners, compare it with Standard. On Kodachrome it can erase fine detail. NegPy's own **Standard** skips Kodachrome.
 *   **ICE Threshold**: lower cleans fainter dust; higher keeps more grain. **Fine ICE** rebuilds nearly the whole photo. **IR Threshold** (Standard): lower finds more.
 *   **Heal**: click a mark, or paint over a hair or scratch, to repair it. NegPy rebuilds the area under the brush from matching film nearby, grain included. Keep the brush close to the defect.
 *   **Scratch**: click points along a scratch or hair, then press Enter.

@@ -42,6 +42,7 @@ from negpy.domain.models import PROOF_INTENT_LABELS, ExportPreset, ProofIntent, 
 from negpy.features.exposure.models import apply_targets
 from negpy.features.process.capture_color import is_source_profile
 from negpy.features.process.path import is_mono
+from negpy.services.rendering.ice import ice_film
 from negpy.features.geometry.logic import (
     flip_geometry_and_analysis,
     mirror_normalized_rect,
@@ -217,7 +218,7 @@ class AppState:
     # None before that read and on a source that carries none.
     preview_embedded: Optional[Any] = None
     has_ir: bool = False
-    ice_readable: bool = False  # ICE can clean this scan
+    ice_scan: Optional[Any] = None  # what made this scan (loaders.coolscan.ScanOrigin); None where ICE cannot read it
     ice_status: str = ""  # what ICE did in the decode of preview_raw (features.retouch.ice)
     ice_share: float = 0.0  # share of the scan ICE rebuilt
     preview_ice: Optional[Any] = None  # strength of the Marked overlay, float32 0-1 (H,W)
@@ -450,6 +451,11 @@ class AppState:
 
     # Bake on Export: freeze Auto Density / Auto Grade on every export, app-wide.
     bake_on_export: bool = False
+
+    @property
+    def ice_readable(self) -> bool:
+        """ICE can clean this scan. A scan that does not name its film takes the frame's."""
+        return self.ice_scan is not None and (self.ice_scan.film or ice_film(self.config.process.process_mode)) != "mono"
 
     @property
     def local_hidden_masks(self) -> set:
@@ -3210,7 +3216,7 @@ class DesktopSessionManager(QObject):
         self.state.preview_raw = None
         self.state.preview_ir = None
         self.state.preview_ice = None
-        self.state.ice_readable, self.state.ice_status = False, ""
+        self.state.ice_scan, self.state.ice_status = None, ""
         self.state.preview_detect = None
         self.state.preview_embedded = None
         self.state.peek_frame = None

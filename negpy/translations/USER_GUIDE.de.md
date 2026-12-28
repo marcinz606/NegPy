@@ -269,7 +269,7 @@ Auf einem Lith-Abzug wirken nur Selen und Gold. Auf einer Cyanotypie wirkt kein 
 
 **Splittonung** (alle Abzüge): **Schattenstärke** und **Lichterstärke** geben den Schatten und den Lichtern Farbe. **Schattenfarbton** und **Lichterfarbton** wählen die Farbe und erscheinen, sobald die Stärke über 0 liegt.
 
-<!-- panel:retouch src:2a90534b -->
+<!-- panel:retouch src:c452b9d4 -->
 ### 7.1 Retusche: Staub, Haare, Kratzer
 
 Entfernt Staub, Haare und Kratzer. Jede Reparatur wird aus dem sauberen Film darum herum aufgebaut.
@@ -277,7 +277,7 @@ Entfernt Staub, Haare und Kratzer. Jede Reparatur wird aus dem sauberen Film dar
 *   **Überlagerung**: **Markiert** zeigt, was die Staubentfernung gefunden hat, stärker dort, wo ICE mehr geändert hat. **IR** zeigt den Infrarotkanal des Scans.
 *   **Optische Entfernung** (auch in der Leiste des Tabs Finish): findet Staub und Haare selbst. **Flecken-Schwelle** und **Haar-Schwelle**: niedriger findet mehr, kann aber echte Details entfernen; 1 ist aus. **Größe**: der größte Staub, der entfernt wird. Um einen Bereich zu schützen, ziehe mit der rechten Maustaste darüber oder klicke mit der rechten Maustaste auf eine Markierung. Die Cursor-Schaltfläche überspringt das Rechtsklick-Menü.
 *   **IR-Entfernung** (Scans mit Infrarotkanal, auch in der Leiste des Tabs Finish): findet Staub im Infrarot, wo ihn das Bild nicht zeigt. Bei neuen Coolscan-Scans ist sie zunächst an, außer bei Kodachrome. S/W wird übersprungen, weil sein Bild auch im Infrarot sichtbar ist. Der Kanal stammt aus 4-Kanal-TIFF- und DNG-Scans oder aus einer `_IR.tif`-Datei neben dem Scan.
-*   **Methode** (Coolscan-Scans): **ICE** reinigt wie Nikon Scan. Prüfe Kodachrome, dort kann es feine Details löschen. **Standard** ist NegPys eigene Reparatur, die Kodachrome überspringt.
+*   **Methode** (16-Bit-Farbscans als TIFF): **ICE** reinigt wie Nikon Scan. Es ist für Coolscan gemacht, vergleiche es bei anderen Scannern also mit Standard. Prüfe Kodachrome, dort kann es feine Details löschen. **Standard** ist NegPys eigene Reparatur, die Kodachrome überspringt.
 *   **ICE-Schwellenwert**: niedriger entfernt schwächeren Staub, höher erhält mehr Korn. **Feines ICE** baut fast das ganze Foto neu auf. **IR-Schwellenwert** (Standard): niedriger findet mehr.
 *   **Heilen**: klicke auf eine Markierung oder male über ein Haar oder einen Kratzer, um es zu reparieren. NegPy baut den Bereich unter dem Pinsel aus passendem Film in der Nähe neu auf, mit Korn. Halte den Pinsel nah am Defekt.
 *   **Kratzer**: klicke Punkte entlang eines Kratzers oder Haars und drücke dann `Enter`.

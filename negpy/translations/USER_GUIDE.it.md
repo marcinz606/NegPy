@@ -457,7 +457,7 @@ Su una stampa lith funzionano solo Selenio e Oro. Su una cianotipia non funziona
 
 ## 7. Scheda Finitura
 
-<!-- panel:retouch src:2a90534b -->
+<!-- panel:retouch src:c452b9d4 -->
 ### 7.1 Ritocco: polvere, peli, graffi
 
 Rimuove polvere, peli e graffi. Ogni riparazione viene ricostruita dalla pellicola pulita circostante.
@@ -465,7 +465,7 @@ Rimuove polvere, peli e graffi. Ogni riparazione viene ricostruita dalla pellico
 *   **Sovrapposizione**: **Contrassegnati** mostra cosa ha trovato la rimozione della polvere, più intenso dove ICE ha cambiato di più. **IR** mostra il canale infrarosso della scansione.
 *   **Rimozione ottica** (anche sulla barra della scheda Finitura): trova da sola polvere e peli. **Soglia delle macchie** e **Soglia dei peli**: più basso ne trova di più ma può rimuovere dettagli reali; 1 è disattivato. **Dimensioni**: la polvere più grande da rimuovere. Per proteggere un'area, trascina con il tasto destro sopra di essa o fai clic destro su un segno; il pulsante del cursore salta il menu del clic destro.
 *   **Rimozione IR** (scansioni con un canale infrarosso, anche sulla barra della scheda Finitura): trova la polvere nell'infrarosso, dove l'immagine non compare. Parte attiva per le nuove scansioni Coolscan, tranne Kodachrome. Il B/N viene saltato: la sua immagine compare anche nell'infrarosso. Il canale proviene da scansioni TIFF e DNG a 4 canali oppure da un file `_IR.tif` accanto alla scansione.
-*   **Metodo** (scansioni Coolscan): **ICE** pulisce come Nikon Scan. Controlla il Kodachrome, dove può cancellare i dettagli fini. **Standard** è la riparazione di NegPy, che salta il Kodachrome.
+*   **Metodo** (scansioni TIFF a colori a 16 bit): **ICE** pulisce come Nikon Scan. È fatto per Coolscan, quindi con un altro scanner confrontalo con Standard. Controlla il Kodachrome, dove può cancellare i dettagli fini. **Standard** è la riparazione di NegPy, che salta il Kodachrome.
 *   **Soglia ICE**: più bassa rimuove la polvere più tenue, più alta conserva più grana. **ICE fine** ricostruisce quasi tutta la foto. **Soglia IR** (Standard): più basso ne trova di più.
 *   **Correttivo**: fai clic su un segno, o dipingi sopra un pelo o un graffio, per ripararlo. NegPy ricostruisce l'area sotto il pennello con pellicola simile vicina, grana compresa. Tieni il pennello vicino al difetto.
 *   **Graffio**: fai clic su alcuni punti lungo un graffio o un pelo, poi premi Invio.

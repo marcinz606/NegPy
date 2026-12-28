@@ -6,7 +6,9 @@ from PyQt6.QtTest import QTest
 
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.retouch import RetouchSidebar
+from negpy.features.process.models import ProcessMode
 from negpy.features.retouch.models import IR_ICE, RetouchConfig
+from negpy.infrastructure.loaders.coolscan import ScanOrigin
 
 
 def _sidebar():
@@ -206,7 +208,8 @@ def test_clone_sliders_follow_a_drag(qapp):
 
 def _ice_state(controller, sb, readable=True, status="cleaned", **retouch):
     controller.state.config = replace(controller.state.config, retouch=RetouchConfig(ir_dust_remove=True, **retouch))
-    controller.state.has_ir, controller.state.ice_readable, controller.state.ice_status = True, readable, status
+    controller.state.has_ir, controller.state.ice_status = True, status
+    controller.state.ice_scan = ScanOrigin(None, "", 4000) if readable else None
     sb.sync_ui()
 
 
@@ -227,6 +230,17 @@ def test_a_scan_ice_cannot_read_offers_no_method(qapp):
     _ice_state(controller, sb, readable=False, status="", ir_engine=IR_ICE)
     assert sb.ir_method_widget.isHidden() and sb.ice_threshold_slider.isHidden()
     assert not sb.ir_threshold_slider.isHidden(), "the standard repair is what runs"
+
+
+def test_a_black_and_white_frame_offers_no_method(qapp):
+    controller, sb = _sidebar()
+    config = controller.state.config
+    controller.state.config = replace(config, process=replace(config.process, process_mode=ProcessMode.BW))
+    _ice_state(controller, sb, ir_engine=IR_ICE)
+    assert sb.ir_method_widget.isHidden() and not sb.ir_threshold_slider.isHidden()
+    controller.state.ice_scan = ScanOrigin("LS-5000", "negative", 4000)
+    sb.sync_ui()
+    assert not sb.ir_method_widget.isHidden(), "the film a Coolscan scan names wins"
 
 
 def test_a_missing_nkscan_is_said_on_the_card(qapp):

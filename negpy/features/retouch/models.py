@@ -27,6 +27,7 @@ class IceSettings:
 
     threshold: float = ICE_THRESHOLD
     fine: bool = False
+    film: str = "negative"  # the frame's film, for a scan that does not name its own
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ class RetouchConfig:
     # Tracks ir_dust_remove from the single "IR Removal" control. B&W and Kodachrome frames
     # are auto-skipped by the degenerate guard, not by this flag.
     ir_attenuation: bool = True
-    # IR_ICE runs in the decode, on a scan that a Coolscan made; every other scan takes IR_STANDARD.
+    # IR_ICE runs in the decode, on a scan ICE can read; every other scan takes IR_STANDARD.
     ir_engine: str = IR_STANDARD
     ice_threshold: float = ICE_THRESHOLD
     ice_fine: bool = False

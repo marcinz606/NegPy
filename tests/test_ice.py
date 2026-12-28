@@ -1,5 +1,6 @@
 import sys
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -11,7 +12,7 @@ from negpy.features.retouch import ice as ice_module
 from negpy.features.retouch.ice import ICE_CLEANED, ICE_FAILED, ICE_MISSING, ice_available, ice_clean
 from negpy.features.retouch.models import ICE_THRESHOLD, IR_ICE, IceSettings, RetouchConfig
 from negpy.features.stitch.models import StitchConfig
-from negpy.infrastructure.loaders.coolscan import CoolscanScan, coolscan_info, read_coolscan_scan
+from negpy.infrastructure.loaders.coolscan import ScanOrigin, coolscan_info, read_coolscan_scan, read_scan_origin
 from negpy.infrastructure.loaders.source_kind import with_ice_default
 from negpy.infrastructure.loaders.tiff_loader import TiffLoader
 from negpy.infrastructure.scanners.result import ScanResult
@@ -22,7 +23,7 @@ from negpy.services.rendering.preview_manager import PreviewManager
 from negpy.services.rendering.source_identity import source_token
 from negpy.services.scanning.writer import write_tiff_16bit
 
-SCAN = CoolscanScan("LS-5000", "negative", 4000)
+SCAN = ScanOrigin("LS-5000", "negative", 4000)
 
 
 def _frame(h: int = 300, w: int = 420) -> tuple[np.ndarray, np.ndarray]:
@@ -36,7 +37,7 @@ def _frame(h: int = 300, w: int = 420) -> tuple[np.ndarray, np.ndarray]:
 
 def test_a_scan_names_its_scanner_film_and_resolution(tmp_path) -> None:
     rgb, ir = _frame()
-    info = coolscan_info(SCAN.model, SCAN.film, SCAN.dpi)
+    info = coolscan_info("LS-5000", SCAN.film, SCAN.dpi)
     path = write_tiff_16bit(ScanResult(rgb=rgb, ir=ir, dpi=4000, device_model="x", capture_info=info), str(tmp_path / "a"))
     assert read_coolscan_scan(path) == SCAN
 
@@ -45,7 +46,7 @@ def test_a_scan_names_its_scanner_film_and_resolution(tmp_path) -> None:
     "description, expected",
     [
         (b"LS5000_N v4.0.0.3000", SCAN),
-        (b"LS9000_MN v4.0.0.3000", CoolscanScan("LS-9000", "mono", 4000)),
+        (b"LS9000_MN v4.0.0.3000", ScanOrigin("LS-9000", "mono", 4000)),
         (b"Adobe RGB (1998)", None),
     ],
 )
@@ -91,7 +92,7 @@ ICE_ON = replace(WorkspaceConfig(), retouch=RetouchConfig(ir_dust_remove=True, i
 
 def _scan(tmp_path, film: str = "negative", ir: bool = True, name: str = "a") -> str:
     rgb, plane = _frame()
-    info = coolscan_info(SCAN.model, film, SCAN.dpi)
+    info = coolscan_info("LS-5000", film, SCAN.dpi)
     result = ScanResult(rgb=rgb, ir=plane if ir else None, dpi=4000, device_model="x", capture_info=info)
     return write_tiff_16bit(result, str(tmp_path / name))
 
@@ -211,3 +212,91 @@ def test_other_files_open_without_ice(tmp_path, monkeypatch) -> None:
 def test_the_edit_keeps_its_ice_settings() -> None:
     config = replace(ICE_ON, retouch=replace(ICE_ON.retouch, ice_threshold=0.1, ice_fine=True))
     assert WorkspaceConfig.from_flat_dict(config.to_dict()).retouch == config.retouch
+
+
+def _other_scan(tmp_path, ir_gain: float = 1.0, name: str = "other", **tags: Any) -> str:
+    rgb, ir = _frame()
+    ir = np.rint(ir * ir_gain).astype(np.uint16)
+    path = str(tmp_path / f"{name}.tif")
+    tags = {"resolution": (3200, 3200), "resolutionunit": "INCH", **tags}
+    tifffile.imwrite(path, np.dstack([rgb, ir]), photometric="rgb", extrasamples=["unspecified"], **tags)
+    return path
+
+
+def _config(mode: ProcessMode) -> WorkspaceConfig:
+    return replace(ICE_ON, process=replace(ICE_ON.process, process_mode=mode))
+
+
+@pytest.mark.parametrize(
+    "tags, dpi",
+    [
+        ({}, 3200),
+        ({"resolution": (1260, 1260), "resolutionunit": "CENTIMETER"}, 3200),
+        ({"resolution": (72, 72)}, 4000),
+    ],
+)
+def test_another_scanner_is_known_by_its_resolution_alone(tmp_path, tags, dpi) -> None:
+    assert read_scan_origin(_other_scan(tmp_path, **tags)) == ScanOrigin(None, "", dpi)
+
+
+@needs_ice
+@pytest.mark.parametrize("ir_gain", [1.0, 0.5, 0.25])
+def test_another_scanner_is_cleaned_however_dim_its_infrared(tmp_path, ir_gain) -> None:
+    path = _other_scan(tmp_path, ir_gain)
+    shown, _dims, meta = PreviewManager().load_linear_preview(path, full_resolution=True, ice=ice_settings(ICE_ON))
+    exported, _ir, _cs = ImageProcessor()._load_source_f32(path, ICE_ON)
+    np.testing.assert_array_equal(shown, exported)
+    assert meta["ice_status"] == ICE_CLEANED
+    dust = shown[100:106, 50:56, 1].mean() * 65535.0
+    assert dust == pytest.approx(20000, rel=0.05)
+
+    out = str(tmp_path / "out.tiff")
+    export_linear_output(path, out, apply_ice=True, retouch=ICE_ON.retouch)
+    np.testing.assert_array_equal(tifffile.imread(out).astype(np.float32) / np.float32(65535.0), shown)
+
+
+@needs_ice
+def test_thick_dust_in_dim_infrared_is_rebuilt() -> None:
+    rgb, ir = _frame()
+    rgb[200:206, 300:306] //= 10
+    ir[200:206, 300:306] //= 10
+    dim = (ir // 2).astype(np.uint16)
+    unknown = ScanOrigin(None, "negative", 4000)
+    assert ice_clean(rgb, dim, unknown)[0][200:206, 300:306, 1].mean() == pytest.approx(20000, rel=0.1)
+
+
+@needs_ice
+def test_a_film_holder_does_not_set_the_infrared_level() -> None:
+    _rgb, ir = _frame()
+    ir = ir // 2
+    ir[:, 210:] = 200
+    assert np.median(ice_module._metered_ir(ir, None)[:, :190]) == pytest.approx(0.85 * 65535, rel=0.02)
+
+
+def test_infrared_that_is_not_real_is_no_dust() -> None:
+    _rgb, ir = _frame()
+    valid = np.ones(ir.shape, bool)
+    ir[:, :20], valid[:, :20] = 0, False
+    assert ice_module._metered_ir(ir, valid)[:, :20].min() > 50000
+
+
+def test_ice_is_not_offered_on_display_encoded_samples(tmp_path) -> None:
+    from PIL import ImageCms
+
+    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    assert TiffLoader().load(_other_scan(tmp_path), linear_raw=True)[1]["ice_scan"] is not None
+    assert TiffLoader().load(_other_scan(tmp_path, name="srgb", iccprofile=srgb), linear_raw=True)[1]["ice_scan"] is None
+
+
+def test_a_black_and_white_frame_takes_the_standard_repair(tmp_path) -> None:
+    path = _other_scan(tmp_path)
+    config = _config(ProcessMode.BW)
+    _raw, _dims, meta = PreviewManager().load_linear_preview(path, full_resolution=True, ice=ice_settings(config))
+    assert not meta.get("ice_status")
+    assert ImageProcessor()._load_source_f32(path, config)[1] is not None
+    assert source_token(config) != source_token(ICE_ON)
+
+
+def test_another_scanner_opens_on_standard(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("negpy.infrastructure.loaders.source_kind.ice_available", lambda: True)
+    assert with_ice_default(WorkspaceConfig(), _other_scan(tmp_path)) == WorkspaceConfig()

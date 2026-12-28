@@ -1851,7 +1851,7 @@ class PreviewLoadWorker(QObject):
                     lens_decode_token(task.lens_corrections, task.lens_flatfield),
                     metadata.get("orientation", 1),
                     (
-                        metadata.get("ice_scan") is not None,
+                        metadata.get("ice_scan"),
                         metadata.get("ice_status", ""),
                         metadata.get("ice_preview"),
                         metadata.get("ice_share", 0.0),

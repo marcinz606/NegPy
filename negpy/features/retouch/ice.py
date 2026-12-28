@@ -1,12 +1,13 @@
-"""ICE dust removal by nkscan, on a Coolscan scan as it came off the scanner."""
+"""ICE dust removal by nkscan, on a scan as it came off the scanner."""
 
+from dataclasses import replace
 from typing import Any, Optional
 
 import negpy_core
 import numpy as np
 
 from negpy.features.retouch.models import IceSettings
-from negpy.infrastructure.loaders.coolscan import CoolscanScan
+from negpy.infrastructure.loaders.coolscan import ScanOrigin
 from negpy.kernel.system.i18n import mark
 from negpy.kernel.system.logging import get_logger
 
@@ -22,6 +23,11 @@ ICE_MESSAGES = {
 # The relative change where the Marked overlay starts and where it is at full strength. Below the
 # first, ICE has moved little more than the grain.
 _MARK_FROM, _MARK_FULL = 0.06, 0.2
+
+# The infrared level a Coolscan meters clear film to. ICE's "too dark to rebuild" level is fixed against it.
+_CLEAR_IR = 0.85 * 65535.0
+# Past this gain the infrared holds too few levels to tell dust from noise, and ICE refuses the scan.
+_MAX_IR_GAIN = 8.0
 
 _PLANES = ("red", "green", "blue")
 
@@ -42,32 +48,60 @@ def _samples(plane: np.ndarray) -> np.ndarray:
     return np.rint(plane * np.float32(65535.0)).astype(np.uint16)
 
 
+def _metered_ir(ir: np.ndarray, valid: Optional[np.ndarray]) -> np.ndarray:
+    """*ir* raised until clear film is as bright as on a Coolscan, with no dust where *valid* is False."""
+    sample = ir[::4, ::4] if valid is None else ir[::4, ::4][valid[::4, ::4].astype(bool)]
+    if not sample.any():
+        return ir
+    # Over half the bright end: a film holder can cover most of a scan.
+    clear = float(np.median(sample[sample > np.percentile(sample, 99) / 2]))
+    gain = min(max(_CLEAR_IR / clear, 1.0), _MAX_IR_GAIN)
+    if gain > 1.0:
+        ir = np.minimum(np.rint(ir * np.float32(gain)), np.float32(65535.0)).astype(np.uint16)
+    return ir if valid is None else np.where(valid.astype(bool), ir, np.uint16(min(clear * gain, 65535.0)))
+
+
 def ice_clean(
-    rgb: np.ndarray, ir: np.ndarray, scan: CoolscanScan, *, threshold: Optional[float] = None, fine: bool = False, calibration: Any = None
+    rgb: np.ndarray,
+    ir: np.ndarray,
+    scan: ScanOrigin,
+    *,
+    threshold: Optional[float] = None,
+    fine: bool = False,
+    calibration: Any = None,
+    valid: Optional[np.ndarray] = None,
 ) -> tuple[np.ndarray, np.ndarray, Any]:
     """(cleaned uint16 RGB, mask of the rebuilt pixels, calibration to reuse).
 
     Give it the whole scan before any orientation, slice, gain or gamma: ICE's dither follows the
     pixel's place in the frame. *threshold* is how far below clear film infrared must fall to count
-    as dust, as a fraction of full scale; None is ICE's own."""
+    as dust, as a fraction of full scale; None is ICE's own. A scan from an unknown scanner takes nkscan's
+    default constants, and *valid* marks where its infrared is real."""
     import nkscan
 
     settings = nkscan.DustSettings(scan.model, scan.dpi, film=scan.film, quality="fine" if fine else "normal")
     if threshold is not None:
         settings.margin = 1.0 - threshold
     planes = _samples(rgb)
-    result = nkscan.clean_dust({name: planes[..., i] for i, name in enumerate(_PLANES)}, _samples(ir), settings, calibration)
+    infrared = _samples(ir) if scan.model is not None else _metered_ir(_samples(ir), valid)
+    result = nkscan.clean_dust({name: planes[..., i] for i, name in enumerate(_PLANES)}, infrared, settings, calibration)
     return np.stack([result.colors[name] for name in _PLANES], axis=-1), result.mask, result.calibration
 
 
-def ice_scan(rgb: np.ndarray, ir: np.ndarray, scan: CoolscanScan, ice: IceSettings) -> tuple[np.ndarray, dict]:
+def ice_scan(
+    rgb: np.ndarray, ir: np.ndarray, scan: ScanOrigin, ice: IceSettings, valid: Optional[np.ndarray] = None
+) -> tuple[np.ndarray, dict]:
     """The cleaned RGB, and the loader metadata of the run: its status, the relative change
-    of each pixel and the share of the frame ICE rebuilt. A scan ICE cannot clean comes back as it was."""
+    of each pixel and the share of the frame ICE rebuilt. A scan ICE cannot clean comes back as it was.
+    B&W gives no status, which leaves it to the standard repair."""
+    scan = replace(scan, film=scan.film or ice.film)
+    if scan.film == "mono":
+        return rgb, {}
     if not ice_available():
         logger.warning("ICE needs an nkscan with clean_dust; the scan is not cleaned")
         return rgb, {"ice_status": ICE_MISSING}
     try:
-        cleaned, mask, _calibration = ice_clean(rgb, ir, scan, threshold=ice.threshold, fine=ice.fine)
+        cleaned, mask, _calibration = ice_clean(rgb, ir, scan, threshold=ice.threshold, fine=ice.fine, valid=valid)
     except Exception as e:
         logger.warning("ICE could not clean the scan: %s", e)
         return rgb, {"ice_status": ICE_FAILED}
