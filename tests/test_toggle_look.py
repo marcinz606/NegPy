@@ -1,3 +1,4 @@
+import pytest
 from PyQt6.QtCore import QPoint, QRect, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPalette
 from PyQt6.QtTest import QTest
@@ -21,7 +22,7 @@ from negpy.desktop.view.styles.templates import (
     themed_palette,
     tool_toggle,
 )
-from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, SCHEMES, THEME, use_scheme
 from negpy.desktop.view.widgets.segmented_choice import ToggleMenuButton
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.flat_rows import paint_fill
@@ -112,15 +113,42 @@ def test_the_current_dropdown_row_takes_the_chip_and_lightens_on_hover(qapp):
     assert fill(QStyle.StateFlag.State_Selected) == QColor(THEME.bg_checked_hover).name()
 
 
-def test_an_edited_card_takes_a_dim_scope_stripe(qapp):
-    for scope, token in (("frame", THEME.border_scope_frame), ("roll", THEME.border_checked_hover)):
+def _contrast(a: str, b: str) -> float:
+    def luma(name: str) -> float:
+        c = QColor(name)
+        lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in (c.redF(), c.greenF(), c.blueF())]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    low, high = sorted((luma(a), luma(b)))
+    return (high + 0.05) / (low + 0.05)
+
+
+@pytest.fixture
+def color_scheme():
+    yield use_scheme
+    use_scheme(DEFAULT_SCHEME)
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_text_scope_icons_and_focus_read_on_every_surface_they_lie_on(scheme, color_scheme):
+    color_scheme(scheme)
+    for color in (THEME.text_hint, THEME.scope_frame, THEME.scope_roll):
+        assert _contrast(color, THEME.bg_card) >= 4.5, color
+    for ground in (THEME.bg_panel, THEME.bg_input, THEME.bg_well):
+        assert _contrast(THEME.text_hint, ground) >= 4.5, ground
+    for ground in (THEME.bg_panel, THEME.bg_card):
+        assert _contrast(THEME.border_focus, ground) >= 3, ground
+
+
+def test_an_edited_card_draws_no_stripe_on_its_header(qapp):
+    for scope in ("frame", "roll"):
         section = CollapsibleSection("Calibration")
         section.setStyleSheet(load_stylesheet())
         section.set_modified(1)
         section.set_scope_buttons(visible=True, scope=scope)
         header = section.toggle_button.grab().toImage()
 
-        assert header.pixelColor(1, header.height() // 2).name() == QColor(token).name(), scope
+        assert header.pixelColor(1, header.height() // 2).name() == QColor(THEME.bg_card).name(), scope
 
 
 def test_a_primary_button_is_a_dark_red_fill(qapp):
@@ -175,6 +203,7 @@ def test_selected_text_and_links_take_no_qt_blue(qapp):
     palette = themed_palette(QPalette())
 
     assert palette.color(QPalette.ColorRole.Highlight).name() == QColor(THEME.bg_checked_hover).name()
+    assert palette.color(QPalette.ColorRole.PlaceholderText).name() == QColor(THEME.text_hint).name()
     for role in (QPalette.ColorRole.Link, QPalette.ColorRole.LinkVisited, QPalette.ColorRole.HighlightedText):
         assert palette.color(role).name() == QColor(THEME.text_primary).name()
 
@@ -268,6 +297,65 @@ def test_a_running_scan_takes_the_chip_of_a_toggle_that_is_on(qapp):
     _host, image = _on_card(stop)
 
     assert image.pixelColor(stop.geometry().left() + 4, stop.geometry().center().y()).name() == QColor(THEME.bg_checked).name()
+
+
+def test_boxed_checkable_tool_button_keeps_track_on_hover_and_takes_chip_when_checked(qapp):
+    from PyQt6.QtWidgets import QStyleOptionToolButton, QToolButton
+
+    btn = QToolButton()
+    btn.setCheckable(True)
+    btn.setProperty("boxed", True)
+    btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    host, image = _on_card(btn)
+    assert _edge_and_fill(image, btn) == (QColor(THEME.border_primary).name(), QColor(THEME.bg_input).name())
+
+    option = QStyleOptionToolButton()
+    btn.initStyleOption(option)
+    option.state |= QStyle.StateFlag.State_MouseOver
+    hovered = _paint(
+        btn.width(), btn.height(), lambda p: btn.style().drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option, p, btn)
+    )
+    assert hovered.pixelColor(3, btn.height() // 2).name() == QColor(THEME.bg_input).name()
+
+    btn.setChecked(True)
+    QTest.qWait(20)
+    assert _edge_and_fill(host.grab().toImage(), btn) == (QColor(THEME.border_checked).name(), QColor(THEME.bg_checked).name())
+
+
+def test_collapsible_headers_keep_hover_and_focus_and_inert_headers_take_no_focus(qapp):
+    from negpy.desktop.view.widgets.tab_header import TabHeader
+
+    section = CollapsibleSection("Tone", expanded=True, collapsible=True)
+    section.set_modified(1)
+    section.set_scope_buttons(visible=True, scope="frame")
+    host, _image = _on_card(section)
+    host.activateWindow()
+
+    # Expanded header still shows hover feedback.
+    option = QStyleOptionButton()
+    section.toggle_button.initStyleOption(option)
+    option.state |= QStyle.StateFlag.State_MouseOver
+    hovered = _paint(
+        section.toggle_button.width(),
+        section.toggle_button.height(),
+        lambda p: section.toggle_button.style().drawControl(QStyle.ControlElement.CE_PushButton, option, p, section.toggle_button),
+    )
+    assert hovered.pixelColor(10, section.toggle_button.height() // 2).name() == QColor(THEME.bg_header).name()
+
+    # A focused header draws the ring all round.
+    section.toggle_button.setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.qWait(20)
+    grabbed = section.toggle_button.grab().toImage()
+    assert grabbed.pixelColor(0, grabbed.height() // 2).name() == QColor(THEME.border_focus).name()
+    assert grabbed.pixelColor(grabbed.width() // 2, 0).name() == QColor(THEME.border_focus).name()
+
+    # Non-collapsible headers and TabHeaders are not tab stops or screen-reader buttons.
+    fixed = CollapsibleSection("Basic", collapsible=False)
+    tab_hdr = TabHeader("Exposure")
+    assert fixed.toggle_button.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert fixed.toggle_button.accessibleName() == ""
+    assert tab_hdr.toggle_button.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert tab_hdr.toggle_button.accessibleName() == ""
 
 
 def test_keyboard_focus_is_a_neutral_gray_edge(qapp):

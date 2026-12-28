@@ -36,8 +36,15 @@ from negpy.desktop.view.confirm import (
 from negpy.desktop.view.widgets.file_dialogs import last_open_folder
 from negpy.desktop.view.widgets.rename_roll_dialog import RenameRollDialog
 from negpy.desktop.view.keyboard_shortcuts import _unload_all, remove_missing_frames, reset_open_roll, restore_removed_frames
-from negpy.desktop.view.shortcut_registry import label_with_shortcut
-from negpy.desktop.view.styles.templates import TOOLBAR_BUTTON_HEIGHT, TOOLBAR_ICON_SIZE, hint_label, labeled_action, wrap_tooltip
+from negpy.desktop.view.shortcut_registry import label_with_shortcut, tooltip_with_shortcut
+from negpy.desktop.view.styles.templates import (
+    TOOLBAR_BUTTON_HEIGHT,
+    TOOLBAR_ICON_SIZE,
+    accessible_name_from_tooltip,
+    hint_label,
+    labeled_action,
+    wrap_tooltip,
+)
 from negpy.desktop.view.widgets.flat_rows import ICON, more_press, more_rect, paint_fill, paint_more, paint_pill, two_line_rects
 from negpy.desktop.view.widgets.sort_button import SortButton
 from negpy.desktop.view.styles.theme import THEME
@@ -291,7 +298,7 @@ class LibraryTree(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(THEME.space_sm)
 
-        # Like the canvas bar's Roll mode: the filter takes the free width, then Sort, Import and ⋮.
+        # Hidden at rest so the Library stays uncluttered; Cmd+F or the search button opens it.
         self.filter_input = QLineEdit()
         self.filter_input.setPlaceholderText(tr("Filter rolls…"))
         self.filter_input.setToolTip(tr("Show the rolls whose name or line under it holds this text"))
@@ -299,7 +306,16 @@ class LibraryTree(QWidget):
         self.filter_input.addAction(qta.icon("fa5s.search", color=THEME.text_secondary), QLineEdit.ActionPosition.LeadingPosition)
         self.filter_input.setFixedHeight(TOOLBAR_BUTTON_HEIGHT)
         self.filter_input.setMinimumWidth(40)
-        self.filter_input.textChanged.connect(lambda _text: self._apply_filter())
+        self.filter_input.hide()
+        self.filter_input.textChanged.connect(self._on_filter_text_changed)
+
+        self.filter_btn = QToolButton()
+        self.filter_btn.setCheckable(True)
+        self.filter_btn.setIcon(
+            qta.icon("fa5s.search", color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
+        )
+        self.apply_shortcut_tooltips()
+        self.filter_btn.toggled.connect(self._on_filter_btn_toggled)
 
         self.sort_btn = SortButton((("name", tr("Name")), ("date", tr("Date"))), tr("Sort the roll list"))
         self.sort_btn.order_selected.connect(lambda order: self.set_sort(order, self._sort_descending, save=True))
@@ -319,6 +335,7 @@ class LibraryTree(QWidget):
         self.more_btn.setObjectName("toolbar_overflow")
         self.more_btn.setIcon(qta.icon("fa5s.ellipsis-v", color=THEME.text_primary))
         self.more_btn.setToolTip(tr("Refresh, Discovery Filters and Index Library"))
+        self.more_btn.setAccessibleName(tr("More"))
         self.more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         more_menu = QMenu(self.more_btn)
         more_menu.setToolTipsVisible(True)
@@ -337,7 +354,7 @@ class LibraryTree(QWidget):
         self.index_action.setVisible(False)
         self.more_btn.setMenu(more_menu)
 
-        for btn in (self.sort_btn, self.import_btn, self.more_btn):
+        for btn in (self.filter_btn, self.sort_btn, self.import_btn, self.more_btn):
             btn.setProperty("boxed", True)
             btn.setIconSize(QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE))
             btn.setFixedHeight(TOOLBAR_BUTTON_HEIGHT)
@@ -350,10 +367,12 @@ class LibraryTree(QWidget):
         toolbar = QHBoxLayout()
         toolbar.setContentsMargins(0, 0, 0, 0)
         toolbar.setSpacing(THEME.space_sm)
-        toolbar.addWidget(self.filter_input, 1)
-        for btn in (self.sort_btn, self.import_btn, self.more_btn):
+        toolbar.addStretch(1)
+        for btn in (self.filter_btn, self.sort_btn, self.import_btn, self.more_btn):
             toolbar.addWidget(btn)
+        self._toolbar = toolbar
         layout.addLayout(toolbar)
+        layout.addWidget(self.filter_input)
 
         self.tree = _RollTree()
         self.tree.setObjectName("roll_tree")
@@ -400,6 +419,53 @@ class LibraryTree(QWidget):
             empty_col.addWidget(widget, 0, Qt.AlignmentFlag(0) if widget is hint else Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self.empty_label)
         layout.addStretch(0)
+
+    def add_toolbar_button(self, btn: QWidget) -> None:
+        self._toolbar.addWidget(btn)
+        QWidget.setTabOrder(self.more_btn, btn)
+
+    def apply_shortcut_tooltips(self) -> None:
+        tip = tooltip_with_shortcut(tr("Filter rolls…"), "focus_search")
+        self.filter_btn.setToolTip(wrap_tooltip(tip))
+        self.filter_btn.setAccessibleName(accessible_name_from_tooltip(tip))
+
+    def _on_filter_text_changed(self, text: str) -> None:
+        if text and not self.filter_btn.isChecked() and not self.tree.isHidden():
+            self.filter_btn.blockSignals(True)
+            self.filter_btn.setChecked(True)
+            self.filter_btn.blockSignals(False)
+            self.filter_input.show()
+        self._apply_filter()
+
+    def _on_filter_btn_toggled(self, checked: bool) -> None:
+        self.filter_input.setVisible(checked)
+        if checked:
+            self.filter_input.setFocus()
+            self.filter_input.selectAll()
+        else:
+            if self.filter_input.text():
+                self.filter_input.clear()
+            if not self.tree.isHidden():
+                self.tree.setFocus()
+
+    def focus_filter_bar(self) -> bool:
+        """Open and focus the roll filter input; selects existing text when already open."""
+        if self.tree.isHidden():
+            return False
+        # A floating panel is a window of its own, and only the active window gets the keys.
+        self.activateWindow()
+        if not self.filter_btn.isChecked():
+            self.filter_btn.setChecked(True)
+        else:
+            self.filter_input.show()
+            self.filter_input.setFocus()
+            self.filter_input.selectAll()
+        return True
+
+    def close_filter_bar(self) -> None:
+        if self.filter_input.text():
+            self.filter_input.clear()
+        self.filter_btn.setChecked(False)
 
     def prompt_import_folder(self) -> bool:
         """Import Folder as a Roll: recognize one folder and open it.
@@ -683,6 +749,9 @@ class LibraryTree(QWidget):
         entries = self._sorted(rolls.all_rolls_sorted(self.repo))
         self.empty_label.setVisible(not entries)
         self.tree.setVisible(bool(entries))
+        self.filter_btn.setEnabled(bool(entries))
+        if not entries and self.filter_btn.isChecked():
+            self.close_filter_bar()
         stock_ids = {(entry.get("defaults") or {}).get("film_stock_id") for _roll_id, entry in entries} - {None, ""}
         self._gear = GearProfiles.load_library() if stock_ids else None
         # A folder roll named "a/b/c" sits under folder rows "a" and "a/b", placed where

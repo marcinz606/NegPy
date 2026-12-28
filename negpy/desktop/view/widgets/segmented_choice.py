@@ -8,7 +8,9 @@ from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QFontMetr
 from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QToolTip, QWidget
 
 from negpy.desktop.view.styles.templates import (
+    COMPACT_BUTTON_HEIGHT,
     ICON_BUTTON_WIDTH,
+    accessible_name_from_tooltip,
     default_button_height,
     edit_count_width,
     paint_edit_count,
@@ -119,6 +121,8 @@ class ToggleMenuButton(_MenuButton):
         self.setCheckable(True)
         self.setIcon(qta.icon(icon_name, color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted))
         self.setText(f" {label}" if label else "")
+        if not label and tooltip:
+            self.setAccessibleName(accessible_name_from_tooltip(tooltip))
         self._toggles: list[QAction] = []
         self._right_click = None
         if toggle_all:
@@ -211,7 +215,8 @@ def _measure_label(label: str, font: QFont, dpr: float) -> tuple[float, float]:
 class SegmentedChoice(QWidget):
     """One choice out of two to four, all in view: a track whose current segment is filled. A choice
     is (icon, label) or (icon, label, icon color); an icon_only segment shows its label as a
-    tooltip. The colored icon of a choice dims while another one is current."""
+    tooltip. The colored icon of a choice dims while another one is current. *compact* is the low,
+    quieter track over the Analysis chart."""
 
     currentChanged = pyqtSignal(int)
 
@@ -225,9 +230,11 @@ class SegmentedChoice(QWidget):
         parent=None,
         data: tuple | None = None,
         icon_only: tuple[int, ...] = (),
+        compact: bool = False,
     ):
         super().__init__(parent)
         self._choices = tuple(choices)
+        self._compact = compact
         self._data = tuple(data) if data is not None else tuple(range(len(self._choices)))
         self._icon_only = frozenset(icon_only)
         self._edited = [0] * len(self._choices)
@@ -239,12 +246,16 @@ class SegmentedChoice(QWidget):
         self._slide = QVariantAnimation(self)
         self._slide.setDuration(self._SLIDE_MS)
         self._slide.valueChanged.connect(self._on_slide)
-        self.setFixedHeight(default_button_height())
+        self.setFixedHeight(COMPACT_BUTTON_HEIGHT if compact else default_button_height())
         self.setMouseTracking(True)
         # Tab focus only: a click must not leave the focus ring on the track.
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._tab_focus = False
         self.setToolTip(wrap_tooltip(tooltip))
+        if tooltip:
+            self.setAccessibleName(accessible_name_from_tooltip(tooltip))
+        if self._choices:
+            self.setAccessibleDescription(self.choice_text(self._index))
         self.plain_tooltip = tooltip
 
     def count(self) -> int:
@@ -272,6 +283,7 @@ class SegmentedChoice(QWidget):
             self._slide.setEndValue(segments[index].x())
             self._slide.start()
         self._index = index
+        self.setAccessibleDescription(self.choice_text(index))
         self.update()
         self.currentChanged.emit(index)
 
@@ -392,9 +404,9 @@ class SegmentedChoice(QWidget):
         segments = self._segments()
         live = self.isEnabled()
 
-        border = THEME.border_focus if self.hasFocus() and self._tab_focus else THEME.border_primary
-        p.setPen(QPen(QColor(border), 1))
-        p.setBrush(QColor(THEME.bg_input))
+        edge = THEME.border_input if self._compact else THEME.border_primary
+        p.setPen(QPen(QColor(THEME.border_focus if self.hasFocus() and self._tab_focus else edge), 1))
+        p.setBrush(QColor(THEME.bg_card if self._compact else THEME.bg_input))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), THEME.radius_lg, THEME.radius_lg)
 
         if live and 0 <= self._hover != self._index and self._enabled[self._hover]:
@@ -411,7 +423,7 @@ class SegmentedChoice(QWidget):
         pad = THEME.space_xs + 0.5
         p.drawRoundedRect(chip.adjusted(pad, pad, -pad, -pad), THEME.radius_lg - pad / 2, THEME.radius_lg - pad / 2)
 
-        p.setPen(QPen(QColor(THEME.border_primary), 1))
+        p.setPen(QPen(QColor(edge), 1))
         inset = THEME.space_md + 1
         for i in range(len(segments) - 1):
             if self._index not in (i, i + 1):

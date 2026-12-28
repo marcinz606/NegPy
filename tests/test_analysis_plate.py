@@ -37,7 +37,7 @@ def test_a_chart_on_the_plate_paints_no_ground(qapp) -> None:
     chart = stack.widget(0)
     chart.resize(120, 80)
     ground = chart.grab().toImage().pixelColor(60, 40).name()
-    assert ground.upper() == THEME.bg_input.upper()
+    assert ground.upper() == THEME.bg_well.upper()
 
     plate.hold(stack)
     assert chart.property(ON_PLATE)
@@ -53,7 +53,7 @@ def test_the_plate_at_rest_lets_the_picture_through_under_the_app_sheet(qapp) ->
     plate.move(0, 0)
     plate.hold(_stack())
     lightness = canvas.grab().toImage().pixelColor(8, 8).lightness()
-    assert QColor(THEME.bg_input).lightness() + 20 < lightness < 235
+    assert QColor(THEME.bg_well).lightness() + 20 < lightness < 235
 
 
 def test_a_click_on_the_plate_asks_for_the_next_chart(qapp) -> None:

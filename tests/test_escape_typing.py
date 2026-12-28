@@ -20,8 +20,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from conftest import FakeRepo
 from negpy.desktop.session import ToolMode
 from negpy.desktop.view.keyboard_shortcuts import ShortcutManager, _context_cancel
+from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.widgets.saved_line_edit import SavedLineEdit
 
 
@@ -36,6 +38,7 @@ def window(qapp):
     layout.addWidget(light_table)
     win.light_table_active = lambda: False
     win.file_browser = SimpleNamespace(search_input=QLineEdit(), light_table_view=light_table)
+    win.right_panel = SimpleNamespace(library_tree=SimpleNamespace(filter_input=QLineEdit()))
     win.leave_search = MagicMock()
     win.set_light_table = MagicMock()
     win.canvas = SimpleNamespace(overlay=overlay)
@@ -97,6 +100,25 @@ def test_escape_ends_the_film_strip_search(window):
     assert QApplication.focusWidget() is window.canvas.overlay
     window.leave_search.assert_called_once_with()
     window.controller.revert_active_tool.assert_not_called()
+
+
+def test_escape_closes_the_roll_filter_then_cancels_the_tool(window):
+    controller = MagicMock()
+    controller.session.repo = FakeRepo()
+    controller.removed_frame_count.return_value = 0
+    tree = window.right_panel.library_tree = LibraryTree(controller)
+    window.centralWidget().layout().addWidget(tree)
+    tree.tree.show()
+    tree.filter_btn.setEnabled(True)
+    tree.filter_btn.setChecked(True)
+    _type_in(window, tree.filter_input, "zzz")
+    _press_escape(window)
+    assert QApplication.focusWidget() is window.canvas.overlay
+    assert tree.filter_input.isHidden() and tree.filter_input.text() == ""
+    window.controller.revert_active_tool.assert_not_called()
+
+    _press_escape(window)
+    window.controller.revert_active_tool.assert_called_once_with()
 
 
 def test_escape_clears_any_other_filter_box(window):

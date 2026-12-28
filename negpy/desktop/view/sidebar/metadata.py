@@ -5,6 +5,7 @@ from dataclasses import asdict, replace
 from typing import Optional
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -23,20 +24,27 @@ from negpy.desktop.settings_catalog import (
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import (
+    CARD_RAIL,
     ICON_BUTTON_WIDTH,
     FIELD_LABEL_WIDTH,
     field_label,
     field_row,
     hint_label,
     section_subheader,
-    set_hint_kind,
     tool_toggle,
     wrap_tooltip,
 )
 from negpy.desktop.view.styles.fonts import mono_font_family
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.controller import AppController
-from negpy.desktop.view.widgets.collapsible import NO_ROLL_SCOPE_HINT, CollapsibleSection, fit_pane, make_section
+from negpy.desktop.view.widgets.collapsible import (
+    NO_ROLL_SCOPE_HINT,
+    PANE_GAP,
+    PANE_GAP_FOLDED,
+    CollapsibleSection,
+    fit_pane,
+    make_section,
+)
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.services.assets.rolls import ROLL_DEFAULT_FIELDS
 from negpy.desktop.view.widgets.sub_tabs import SubTabs, tab_page
@@ -92,9 +100,10 @@ _TAB_ICONS = {
     "presets": "mdi6.tag-multiple-outline",
     "gear": "mdi6.toolbox-outline",
 }
-_PREVIEW_HEIGHT = 240
+_PREVIEW_HEIGHT = 164
 # The tab strip and a card header stay in view under a preview dragged tall.
 _TABS_MIN_HEIGHT = 160
+_CLEAR_MIN_WIDTH = 72
 _SEQUENCE_TOOLTIP = tr("Assign sequential capture frame numbers to the selected frames or the whole roll")
 _CAPTURE_TIMES_TOOLTIP = tr("Give the selected frames or the whole roll a day, a time in film order, a time zone and a place")
 
@@ -114,6 +123,8 @@ class MetadataSidebar(BaseSidebar):
     gear_library_saved = pyqtSignal()
 
     def _init_ui(self) -> None:
+        self.layout.setContentsMargins(0, 0, 0, 0)
+        self.layout.setSpacing(0)
         conf = self.state.config.metadata
         self._gear_library: GearLibrary = GearProfiles.load_library()
 
@@ -168,7 +179,7 @@ class MetadataSidebar(BaseSidebar):
         cap.addLayout(field_row(tr("Date"), self.capture_date_edit, self.capture_times_btn))
 
         place_row = QHBoxLayout()
-        place_row.setSpacing(THEME.space_sm)
+        place_row.setSpacing(THEME.space_md)
         place_row.addWidget(field_label(tr("Place"), FIELD_LABEL_WIDTH))
         self.place_edit = SavedLineEdit()
         self.place_edit.setPlaceholderText(tr("Pick on a map, or paste coordinates"))
@@ -236,7 +247,8 @@ class MetadataSidebar(BaseSidebar):
         proc.addLayout(field_row(tr("Temperature (°C)"), self.dev_temp_edit))
 
         self.process_clear_btn = self._labeled_action("", tr("Clear"), tr("Empty the saved process and everything it fills; Format stays"))
-        proc.addWidget(self.process_clear_btn)
+        self.process_clear_btn.setMinimumWidth(_CLEAR_MIN_WIDTH)
+        proc.addWidget(self.process_clear_btn, 0, Qt.AlignmentFlag.AlignRight)
         self.process_section = self._card(tr("Process"), "process", proc_body, "fa5s.flask")
 
         scan_body, scan = self._card_body()
@@ -264,7 +276,8 @@ class MetadataSidebar(BaseSidebar):
         scan.addLayout(field_row(tr("Frame"), self.capture_frame_edit, self.frame_sequence_btn))
 
         self.scan_clear_btn = self._labeled_action("", tr("Clear"), tr("Empty the saved setup and the scanning note; Roll and Frame stay"))
-        scan.addWidget(self.scan_clear_btn)
+        self.scan_clear_btn.setMinimumWidth(_CLEAR_MIN_WIDTH)
+        scan.addWidget(self.scan_clear_btn, 0, Qt.AlignmentFlag.AlignRight)
         self.scanning_section = self._card(tr("Scanning"), "scanning", scan_body, "mdi6.scanner")
 
         exp_body, exp = self._card_body()
@@ -289,21 +302,9 @@ class MetadataSidebar(BaseSidebar):
         }
         self._refresh_gear_combos()
 
-        self.preview_content = QWidget()
+        self.preview_content = QFrame()
         preview_layout = QVBoxLayout(self.preview_content)
-        preview_layout.setContentsMargins(0, 0, 0, 0)
-        preview_layout.setSpacing(THEME.space_sm)
-
-        preview_top = QHBoxLayout()
-        preview_top.setContentsMargins(0, 0, 0, 0)
-        preview_top.setSpacing(THEME.space_sm)
-        preview_hint = hint_label(tr("Written to exported files on export."))
-        preview_top.addWidget(preview_hint, 1)
-        self.description_fields_btn = self._labeled_action(
-            "", tr("Description…"), tr("Choose which fields join into EXIF ImageDescription")
-        )
-        preview_top.addWidget(self.description_fields_btn)
-        preview_layout.addLayout(preview_top)
+        preview_layout.setContentsMargins(THEME.space_lg, THEME.space_md, THEME.space_lg, THEME.space_md)
 
         rows_body = QWidget()
         rows_layout = QVBoxLayout(rows_body)
@@ -320,7 +321,12 @@ class MetadataSidebar(BaseSidebar):
         self.preview_scroll.setWidget(rows_body)
         preview_layout.addWidget(self.preview_scroll, 1)
 
-        self.preview_section = self._card(tr("Metadata Preview"), "preview", self.preview_content, "fa5s.eye")
+        self.preview_section = self._card(tr("Metadata Preview"), "preview", self.preview_content, "fa5s.eye", pane=True)
+        self.preview_content.setObjectName("scope_well")
+        # An icon as well as a name: in a narrow panel the button drops the name, so the card keeps its title.
+        self.description_fields_btn = self.preview_section.add_header_action(
+            "mdi6.text-box-outline", tr("Description…"), tr("Choose which fields join into EXIF ImageDescription")
+        )
         # An export decision, not a roll fact, so it stays per frame and outside the cards it disables.
         self.protect_btn = self.preview_section.add_header_toggle("fa5s.shield-alt", tr("Protect Original Metadata"))
         self.protect_btn.setToolTip(
@@ -357,6 +363,7 @@ class MetadataSidebar(BaseSidebar):
         # One line naming every card this frame has taken off the roll, the same answer
         # roll_override_summary gives on the Roll tab.
         self.metadata_scope_hint = hint_label("", "muted")
+        self.metadata_scope_hint.setContentsMargins(2 * CARD_RAIL, 0, 2 * CARD_RAIL, 0)
         self.metadata_scope_hint.setVisible(False)
         self.tabs.layout().insertWidget(1, self.metadata_scope_hint)
 
@@ -366,8 +373,12 @@ class MetadataSidebar(BaseSidebar):
         self._preview_height = saved_height if isinstance(saved_height, int) else _PREVIEW_HEIGHT
         self._preview_split_shown = False
         self.preview_split = QSplitter(Qt.Orientation.Vertical)
+        self.preview_split.setObjectName("panel_vsplitter")
         self.preview_split.addWidget(self.preview_section)
         self.preview_split.addWidget(self.tabs)
+        preview_open = self.preview_section.toggle_button.isChecked()
+        self.preview_split.setHandleWidth(PANE_GAP if preview_open else PANE_GAP_FOLDED)
+        self.preview_split.handle(1).setEnabled(preview_open)
         self.preview_split.setCollapsible(0, False)
         self.preview_split.setCollapsible(1, False)
         self.preview_split.setStretchFactor(0, 0)
@@ -408,6 +419,8 @@ class MetadataSidebar(BaseSidebar):
             self.controller.session.repo.save_global_setting("metadata_preview_height", self._preview_height)
 
     def _fit_preview(self, expanded: bool) -> None:
+        self.preview_split.setHandleWidth(PANE_GAP if expanded else PANE_GAP_FOLDED)
+        self.preview_split.handle(1).setEnabled(expanded)
         header = self.preview_section.sizeHint().height()
         fit_pane(self.preview_split, 0, expanded, self._preview_height, header, _TABS_MIN_HEIGHT, resize=self._preview_split_shown)
 
@@ -482,7 +495,6 @@ class MetadataSidebar(BaseSidebar):
         for btn, key in zip(self.tabs.buttons, self.tabs.keys):
             btn.set_edits(sum(section.modified_count for section in self._tab_sections.get(key, ())))
         if overridden:
-            set_hint_kind(self.metadata_scope_hint, "muted")
             self.metadata_scope_hint.setText(tr("Keeps its own value on: {value}", value=", ".join(overridden)))
         else:
             self.metadata_scope_hint.setText("")
@@ -495,7 +507,7 @@ class MetadataSidebar(BaseSidebar):
         layout.setSpacing(THEME.space_md)
         return body, layout
 
-    def _card(self, title: str, key: str, content: QWidget, icon_name: str) -> CollapsibleSection:
+    def _card(self, title: str, key: str, content: QWidget, icon_name: str, pane: bool = False) -> CollapsibleSection:
         return make_section(
             self.controller.session.repo,
             title,
@@ -503,11 +515,12 @@ class MetadataSidebar(BaseSidebar):
             content,
             icon_name,
             default_expanded=True,
+            pane=pane,
         )
 
     def _make_exif_field(self, key: str, layout: QVBoxLayout, label: QLabel) -> QLineEdit:
         row = QHBoxLayout()
-        row.setSpacing(THEME.space_sm)
+        row.setSpacing(THEME.space_md)
         row.addWidget(label)
 
         edit = QLineEdit()
@@ -1193,8 +1206,8 @@ class MetadataSidebar(BaseSidebar):
         mono = f"font-family: {mono_font_family()}; font-size: {THEME.font_size_small}px;"
 
         labels: list[QLabel] = []
-        for title, rows in sections:
-            self.preview_rows.addWidget(section_subheader(title))
+        for i, (title, rows) in enumerate(sections):
+            self.preview_rows.addWidget(section_subheader(title, top=THEME.space_xl if i else 0))
             for label, value in rows:
                 row = QWidget()
                 row_layout = QHBoxLayout(row)

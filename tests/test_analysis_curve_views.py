@@ -100,7 +100,7 @@ def test_the_wedge_steps_sit_under_the_chart_axis(qapp) -> None:
     from negpy.desktop.view.styles.theme import THEME
 
     image = wedge.grab().toImage()
-    assert image.pixel(40, 13) == QColor(THEME.bg_card).rgb() and image.pixel(1160, 13) == QColor(THEME.bg_card).rgb()
+    assert image.pixel(40, 13) == QColor(THEME.bg_well).rgb() and image.pixel(1160, 13) == QColor(THEME.bg_well).rgb()
     assert all(a[1] == b[0] for a, b in zip(bounds, bounds[1:]))
     for i, (x0, x1) in enumerate(bounds):
         assert x0 <= wedge._plot_to_x(i / 20, 21) <= x1
@@ -145,9 +145,9 @@ def test_the_inset_zone_strip_shows_where_the_scale_ends(qapp) -> None:
     strip.update_data(np.zeros(11))
     strip.set_axis((-0.1, 1.1))
     image = strip.grab().toImage()
-    card, track = QColor(THEME.bg_card).rgb(), QColor(THEME.bg_input).rgb()
-    assert image.pixel(50, 13) == card and image.pixel(1150, 13) == card
-    assert image.pixel(102, 2) == track and image.pixel(1098, 2) == track
+    well, cell = QColor(THEME.bg_well).rgb(), QColor(THEME.bg_inset).rgb()
+    assert image.pixel(50, 13) == well and image.pixel(1150, 13) == well
+    assert image.pixel(102, 2) == cell and image.pixel(1098, 2) == cell
 
 
 def test_a_click_in_the_inset_margin_picks_no_zone(qapp) -> None:
@@ -198,3 +198,30 @@ def test_the_curve_view_key_shows_the_curve_chart_first() -> None:
     panel.curve_view_btn.count.return_value = 3
     RightPanel.cycle_curve_view(panel)
     panel.curve_view_btn.setCurrentIndex.assert_called_once_with(0)
+
+
+def test_zone_strip_numerals_flip_to_keep_contrast_above_4_5(qapp) -> None:
+    from negpy.desktop.view.widgets.charts import ZoneStripWidget
+
+    def rel_luma(c) -> float:
+        vals = [c.redF(), c.greenF(), c.blueF()]
+        lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in vals]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    def contrast(a, b) -> float:
+        la, lb = sorted((rel_luma(a), rel_luma(b)))
+        return (lb + 0.05) / (la + 0.05)
+
+    from PyQt6.QtGui import QImage
+
+    strip = ZoneStripWidget()
+    strip.resize(440, 26)
+    for occ in (np.zeros(11), np.full(11, 0.25), np.ones(11)):
+        strip.update_data(occ)
+        img = QImage(880, 52, QImage.Format.Format_ARGB32)
+        img.setDevicePixelRatio(2.0)
+        strip.render(img)
+        for x0, x1 in strip._cell_bounds():
+            bg = img.pixelColor(2 * (x0 + 1), 2)
+            best = max(contrast(bg, img.pixelColor(x, y)) for x in range(2 * (x0 + 2), 2 * (x1 - 2)) for y in range(8, 44))
+            assert best >= 4.5, (bg.name(), best)

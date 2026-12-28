@@ -5,6 +5,7 @@ import pytest
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtWidgets import QSplitter, QVBoxLayout, QWidget
 
+from negpy.desktop.view import main_window
 from negpy.desktop.view.main_window import MainWindow
 
 
@@ -13,8 +14,10 @@ def win(qapp):
     splitter = QSplitter(Qt.Orientation.Vertical)
     pane = QWidget()
     strip = QWidget()
+    strip.light_table_view = QWidget()
     QVBoxLayout(pane).addWidget(strip)
     toolbar = MagicMock()
+    toolbar.isAncestorOf.return_value = False
     toolbar.sizeHint.return_value = QSize(400, 30)
     splitter.addWidget(QWidget())
     splitter.addWidget(pane)
@@ -89,6 +92,34 @@ def test_the_filter_key_opens_the_roll_row_and_the_strip(win):
     win.toolbar.set_mode.assert_called_once_with("roll", for_search=True)
     assert win.film_strip_expanded()
     win.file_browser.focus_search.assert_called_once()
+
+
+@pytest.mark.parametrize("group, has_rolls, opens_rolls", [("library", True, True), ("library", False, False), ("roll", True, False)])
+def test_the_filter_key_opens_the_roll_filter_on_the_library_tab(win, group, has_rolls, opens_rolls):
+    win.file_browser.focus_search = MagicMock()
+    win.drawer = SimpleNamespace(isVisible=lambda: True)
+    tree = SimpleNamespace(focus_filter_bar=MagicMock(return_value=has_rolls))
+    win.right_panel = SimpleNamespace(active_group_key=lambda: group, library_tree=tree)
+
+    MainWindow.focus_search(win)
+
+    assert tree.focus_filter_bar.called is (group == "library")
+    assert win.file_browser.focus_search.called is not opens_rolls
+
+
+@pytest.mark.parametrize("on_table", [True, False])
+def test_the_filter_key_searches_frames_from_the_light_table(win, monkeypatch, on_table):
+    win.file_browser.focus_search = MagicMock()
+    win.drawer = SimpleNamespace(isVisible=lambda: True)
+    tree = SimpleNamespace(focus_filter_bar=MagicMock(return_value=True))
+    win.right_panel = SimpleNamespace(active_group_key=lambda: "library", library_tree=tree)
+    focused = win.file_browser.light_table_view if on_table else QWidget()
+    monkeypatch.setattr(main_window.QApplication, "focusWidget", lambda: focused)
+
+    MainWindow.focus_search(win)
+
+    assert win.file_browser.focus_search.called is on_table
+    assert tree.focus_filter_bar.called is not on_table
 
 
 @pytest.mark.parametrize("was_open", [True, False])

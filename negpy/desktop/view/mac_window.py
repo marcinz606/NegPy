@@ -1,8 +1,7 @@
 """What NegPy asks of AppKit directly: the window background, and no menu items of its own.
 
 The background takes the theme's base color. At a fractional device pixel ratio a partial
-repaint leaves device pixels unpainted, and they show the NSWindow background as hairlines.
-An alternate color theme must update this fix: the color is ``THEME.bg_dark``, set once per native window."""
+repaint leaves device pixels unpainted, and they show the NSWindow background as hairlines."""
 
 import ctypes
 import ctypes.util
@@ -62,10 +61,37 @@ def _send(receiver: int, selector: str, *args, restype=ctypes.c_void_p, argtypes
     return _msg_send(restype, *argtypes)(receiver, lib.sel_registerName(selector.encode()), *args)
 
 
+@cache
+def _dark_aqua_appearance() -> int:
+    lib = _objc()
+    if lib is None:
+        return 0
+    name = _send(
+        lib.objc_getClass(b"NSString"),
+        "stringWithUTF8String:",
+        b"NSAppearanceNameDarkAqua",
+        argtypes=(ctypes.c_char_p,),
+    )
+    if not name:
+        return 0
+    appearance = _send(lib.objc_getClass(b"NSAppearance"), "appearanceNamed:", name, argtypes=(ctypes.c_void_p,))
+    if appearance:
+        _send(appearance, "retain")
+        ns_app = _send(lib.objc_getClass(b"NSApplication"), "sharedApplication")
+        if ns_app:
+            _send(ns_app, "setAppearance:", appearance, restype=None, argtypes=(ctypes.c_void_p,))
+    return int(appearance or 0)
+
+
 def paint_window_background(widget: QWidget) -> None:
-    """Give a top-level widget's NSWindow the theme's base color. A translucent window keeps the clear
-    background Qt gives it."""
-    if sys.platform != "darwin" or not widget.isWindow() or widget.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+    """Give a top-level widget's NSWindow DarkAqua appearance and the theme's base color.
+    A translucent window keeps the clear background Qt gives it."""
+    if (
+        sys.platform != "darwin"
+        or QGuiApplication.platformName() != "cocoa"
+        or not widget.isWindow()
+        or widget.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    ):
         return
     lib = _objc()
     if lib is None:
@@ -76,6 +102,9 @@ def paint_window_background(widget: QWidget) -> None:
     window = _send(native, "window")
     if not window:
         return
+    appearance = _dark_aqua_appearance()
+    if appearance:
+        _send(window, "setAppearance:", appearance, restype=None, argtypes=(ctypes.c_void_p,))
     color = QColor(THEME.bg_dark)
     ns_color = _send(
         lib.objc_getClass(b"NSColor"),

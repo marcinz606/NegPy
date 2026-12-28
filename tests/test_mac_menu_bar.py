@@ -204,7 +204,7 @@ def test_file_edit_and_view_hold_their_items_and_keys(bar):
         "-",
         "Reset Settings",
         "-",
-        "Find in Film Strip Ctrl+F",
+        "Find Frame or Roll Ctrl+F",
     ]
     assert _layout(bar.help_menu)[:3] == ["Find Control or Action… Ctrl+K", "-", "Take the Tour"]
     # The keys of Fit to Window, Zoom, Light Table and Reference View have no ⌘, so none shows.
@@ -249,7 +249,7 @@ def test_each_item_runs_its_action(bar, window, front):
         "Copy Settings": "copy",
         "Copy Settings + Bounds": "copy_with_bounds",
         "Paste Settings…": "paste",
-        "Find in Film Strip": "focus_search",
+        "Find Frame or Roll": "focus_search",
         "Find Control or Action…": "command_palette",
         "Fit to Window": "fit_view",
         "Zoom 100%": "zoom_100",
@@ -352,7 +352,7 @@ def test_items_that_need_a_frame_are_gray_without_one(bar, window, front):
         "Add Files…",
         "Add Folder…",
         "Import Folder as a Roll…",
-        "Find in Film Strip",
+        "Find Frame or Roll",
         "Find Control or Action…",
         "HQ Preview",
         "Film Strip",

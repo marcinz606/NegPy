@@ -9,6 +9,7 @@ from negpy.desktop.view.styles.fonts import ui_font_family
 from negpy.desktop.view.styles.templates import edit_count_width, paint_edit_count
 from negpy.desktop.view.styles.theme import THEME
 
+_KEYBOARD = (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason, Qt.FocusReason.ShortcutFocusReason)
 _STACKED_ICON = 21
 _ICON = 17
 
@@ -37,6 +38,7 @@ class PanelTab(QAbstractButton):
         self._icon_only = icon_only
         self._divider = divider
         self._edits = 0
+        self._ring = False
         self.setIcon(
             qta.icon(
                 icon,
@@ -69,6 +71,17 @@ class PanelTab(QAbstractButton):
 
     def edits(self) -> int:
         return self._edits
+
+    def focusInEvent(self, event) -> None:
+        # Only the keyboard earns the ring; a tab that gets the focus back from another window or a menu keeps its own.
+        if event.reason() not in (Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.PopupFocusReason):
+            self._ring = event.reason() in _KEYBOARD
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        self.update()
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -112,7 +125,9 @@ class PanelTab(QAbstractButton):
 
         if self._edits and text_w:
             paint_edit_count(p, text_rect.right() + THEME.space_xs, text_rect.top(), self._edits)
-        if self.hasFocus():
+        if self.hasFocus() and self._ring:
+            # Outside the chip, which is too bright a ground for the ring.
+            gap = THEME.space_xs
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QColor(THEME.border_focus))
-            p.drawRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
+            p.setPen(QPen(QColor(THEME.border_focus), 1))
+            p.drawRoundedRect(chip.adjusted(-gap, -gap, gap, gap), radius + gap, radius + gap)

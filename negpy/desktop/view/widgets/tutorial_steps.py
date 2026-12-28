@@ -125,7 +125,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             BASICS,
             tr("Find Anything"),
             tr("Every slider, card and action is one search away. Type what you want in your own words, and NegPy opens the control."),
-            lambda w: w.drawer.titleBarWidget(),
+            lambda w: w.toolbar.btn_palette if w.toolbar.btn_palette.isVisible() else w.toolbar.btn_overflow,
             task=tr("Press {value} and type a word such as “grade”.", value=_k("command_palette")),
             watch=_palette_open,
         ),

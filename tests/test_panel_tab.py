@@ -1,5 +1,6 @@
 import pytest
-from PyQt6.QtGui import QColor
+from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtGui import QColor, QFocusEvent
 
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.panel_tab import PanelTab
@@ -44,3 +45,22 @@ def test_the_edit_count_stays_inside_the_chip_of_a_narrow_tab(qapp, room, counts
 
         # The chip's edge fills one pixel column on each side, just inside space_xs.
         assert xs and THEME.space_xs < min(xs) and max(xs) < width - THEME.space_xs - 1, count
+
+
+def test_only_the_keyboard_draws_the_focus_ring(qapp, monkeypatch):
+    tab = PanelTab("mdi6.tag-outline", "Metadata")
+    tab.setChecked(True)
+    monkeypatch.setattr(tab, "hasFocus", lambda: True)
+
+    def ringed(reason) -> bool:
+        tab.focusInEvent(QFocusEvent(QEvent.Type.FocusIn, reason))
+        image = _image(tab, 120)
+        colors = {image.pixelColor(x, y).name() for x in range(120) for y in range(38)}
+        return QColor(THEME.border_focus).name() in colors
+
+    assert not ringed(Qt.FocusReason.MouseFocusReason)
+    assert ringed(Qt.FocusReason.TabFocusReason)
+    # Back from another window or a menu, the tab keeps what it had.
+    assert ringed(Qt.FocusReason.ActiveWindowFocusReason)
+    assert not ringed(Qt.FocusReason.OtherFocusReason)
+    assert not ringed(Qt.FocusReason.ActiveWindowFocusReason)

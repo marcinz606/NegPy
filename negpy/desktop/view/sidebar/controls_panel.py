@@ -12,7 +12,14 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from negpy.desktop.controller import AppController
 from negpy.desktop.view.shortcut_registry import label_with_shortcut, tooltip_with_shortcut
 from negpy.desktop.view.styles.color_vision import palette_for
-from negpy.desktop.view.styles.templates import gradient_icon, header_actions, hint_label, section_subheader, set_hint_kind, wrap_tooltip
+from negpy.desktop.view.styles.templates import (
+    CARD_RAIL,
+    gradient_icon,
+    header_actions,
+    hint_label,
+    section_subheader,
+    wrap_tooltip,
+)
 from negpy.desktop.view.widgets.collapsible import FLAT_SCAN_HINT, NO_ROLL_SCOPE_HINT, CollapsibleSection, make_section
 from negpy.desktop.view.widgets.charts import MiniCurveWidget, MiniHistogramWidget, MiniRGBHistogramWidget
 from negpy.desktop.view.styles.theme import THEME
@@ -40,6 +47,7 @@ from negpy.desktop.settings_catalog import (
     unused_in_mode,
 )
 from negpy.desktop.view.widgets.granular_settings_dialog import open_apply_dialog
+from negpy.desktop.view.widgets.sub_tabs import tab_page
 from negpy.desktop.view.widgets.tab_header import TabHeader
 
 # Sidebar Components
@@ -298,7 +306,7 @@ class ControlsPanel(QWidget):
             "process",
             metering_body,
             icon_name="fa5s.tachometer-alt",
-            background_widget=self.metering_histogram,
+            header_chart=self.metering_histogram,
         )
 
         self.sensor_sidebar = SensorSidebar(self.controller)
@@ -332,9 +340,11 @@ class ControlsPanel(QWidget):
         # (if any) this frame overrides. RightPanel places
         # it above every Roll-tab card; _sync_roll_locks keeps it current.
         self.roll_override_summary = hint_label("", "muted")
+        self.roll_override_summary.setContentsMargins(CARD_RAIL, 0, CARD_RAIL, 0)
         self.roll_override_summary.setVisible(False)
         # The Roll tab's own copy of the Flat Scan hint, placed by RightPanel.
         self.roll_flat_scan_hint = hint_label(FLAT_SCAN_HINT)
+        self.roll_flat_scan_hint.setContentsMargins(CARD_RAIL, 0, CARD_RAIL, 0)
         self.roll_flat_scan_hint.setVisible(False)
 
         self.color_sidebar = ColorSidebar(self.controller)
@@ -345,7 +355,7 @@ class ControlsPanel(QWidget):
             "color",
             self.color_sidebar,
             icon_name="fa5s.palette",
-            background_widget=self.color_histogram,
+            header_chart=self.color_histogram,
         )
 
         self.tone_sidebar = ToneSidebar(self.controller)
@@ -355,7 +365,7 @@ class ControlsPanel(QWidget):
             "tone",
             self.tone_sidebar,
             icon_name="fa5s.sun",
-            background_widget=self.tone_histogram,
+            header_chart=self.tone_histogram,
         )
 
         self.paper_sidebar = PaperSidebar(self.controller)
@@ -365,7 +375,7 @@ class ControlsPanel(QWidget):
             "paper",
             self.paper_sidebar,
             icon_name="fa5s.scroll",
-            background_widget=self.paper_curve,
+            header_chart=self.paper_curve,
         )
 
         self.lab_sidebar = LabSidebar(self.controller)
@@ -455,20 +465,18 @@ class ControlsPanel(QWidget):
         self.flat_scan_hints: dict[str, QWidget] = {}
         self.tab_headers: list[TabHeader] = []
         for key, tooltip, title, sections, section_attrs in groups:
-            page = QWidget()
-            page_layout = QVBoxLayout(page)
-            page_layout.setContentsMargins(0, 0, 0, 0)
-            page_layout.setSpacing(THEME.space_lg)
+            above: list[QWidget] = []
             # A one-card tab has no header: that card's own is already the whole tab's.
             header = (
                 self._make_tab_header(title, sections, [a.removesuffix("_section") for a in section_attrs]) if len(sections) > 1 else None
             )
             if header is not None:
-                page_layout.addWidget(header)
+                above.append(header)
             if any(a in _PRINT_ONLY_CARDS for a in section_attrs):
                 hint = hint_label(FLAT_SCAN_HINT)
+                hint.setContentsMargins(CARD_RAIL, 0, CARD_RAIL, 0)
                 hint.setVisible(False)
-                page_layout.addWidget(hint)
+                above.append(hint)
                 self.flat_scan_hints[key] = hint
             if header is not None:
                 if key == "tone":
@@ -485,15 +493,12 @@ class ControlsPanel(QWidget):
                 elif key == "finish":
                     self.optical_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.auto_dust_btn)
                     self.ir_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.ir_dust_btn)
-            for section in sections:
-                page_layout.addWidget(section)
-            page_layout.addStretch(1)
             self.pages.append(
                 {
                     "key": key,
                     "label": title,
                     "tooltip": tooltip,
-                    "widget": page,
+                    "widget": tab_page(*above, *sections),
                     "sections": section_attrs,
                     "header": header,
                 }
@@ -556,7 +561,7 @@ class ControlsPanel(QWidget):
         key: str,
         widget: QWidget,
         icon_name: str,
-        background_widget=None,
+        header_chart=None,
         collapsible: bool = True,
     ) -> CollapsibleSection:
         return make_section(
@@ -566,7 +571,7 @@ class ControlsPanel(QWidget):
             widget,
             icon_name,
             default_expanded=THEME.sidebar_expanded_defaults.get(key, False),
-            background_widget=background_widget,
+            header_chart=header_chart,
             collapsible=collapsible,
         )
 
@@ -1205,7 +1210,6 @@ class ControlsPanel(QWidget):
                 overridden.append(label)
 
         if overridden:
-            set_hint_kind(self.roll_override_summary, "muted")
             self.roll_override_summary.setText(tr("Keeps its own value on: {value}", value=", ".join(overridden)))
         else:
             self.roll_override_summary.setText("")

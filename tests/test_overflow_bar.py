@@ -145,3 +145,20 @@ def test_tabs_too_wide_for_equal_shares_keep_their_own_minimum(qapp):
     assert len(_resize(qapp, bar, 270)) == 3
     assert [b.width() for b in bar.buttons] == [90, 90, 90]
     assert len(_resize(qapp, bar, 179)) == 2
+
+
+def test_inset_pads_both_ends_while_keeping_tiles_flush(qapp):
+    bar = OverflowBar(height=38, min_item=40, inset=10)
+    for i in range(4):
+        bar.add_button(QPushButton(), f"Tab {i}")
+    bar.show()
+
+    assert bar.sizeHint().width() == 4 * 40 + 20
+    assert len(_resize(qapp, bar, 200)) == 4
+    edges = [(b.geometry().x(), b.geometry().right() + 1) for b in bar.buttons]
+    assert edges[0][0] == 10 and edges[-1][1] == 190
+    assert all(left[1] == right[0] for left, right in zip(edges, edges[1:]))
+
+    visible = _resize(qapp, bar, 150)
+    assert len(visible) < 4 and bar.overflow_btn.isVisible()
+    assert bar.overflow_btn.geometry().right() + 1 == 140

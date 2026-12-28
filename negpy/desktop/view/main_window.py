@@ -41,7 +41,7 @@ from negpy.desktop.view.update_notice import UpdateNotice
 from negpy.desktop.view.styles.templates import choice_label, hint_label, labeled_action
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import fit_pane
-from negpy.desktop.view.widgets.command_palette import CommandPalette, FindField
+from negpy.desktop.view.widgets.command_palette import CommandPalette
 from negpy.desktop.view.widgets.loading_overlay import LoadingOverlay
 from negpy.desktop.view.widgets.pinnable_dock import PinnableDockWidget
 from negpy.domain.models import AspectRatio
@@ -154,6 +154,10 @@ _LOADING_MESSAGE = tr("Processing…")
 # The Film Strip section's key, so a strip folded before keeps its fold.
 _STRIP_EXPANDED_KEY = "section_expanded_frames"
 
+# Saved once the panel's width counts the tab row's insets. Without them the row needed up to _TAB_ROW_GROWTH less.
+_PANEL_FITS_TABS_KEY = "controls_panel_fits_tabs"
+_TAB_ROW_GROWTH = 40
+
 
 class MainWindow(QMainWindow):
     """
@@ -228,11 +232,29 @@ class MainWindow(QMainWindow):
                     "window_geometry": [geo.x(), geo.y(), geo.width(), geo.height()],
                     "window_maximized": self.isMaximized(),
                     "dock_state": bytes(self.saveState().toBase64()).decode("ascii"),
+                    _PANEL_FITS_TABS_KEY: not self._panel_needs_fit or (self.drawer.isVisible() and not self.drawer.isFloating()),
                 }
             )
         except Exception:
             logger.exception("Failed to persist window layout")
         super().closeEvent(event)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.drawer and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            if QApplication.mouseButtons():
+                self._panel_needs_fit = False  # The user sizes it.
+            else:
+                # Qt restores a dock's width late, and again when a maximized window gets its size.
+                QTimer.singleShot(0, self._fit_panel_to_tabs)
+        return False
+
+    def _fit_panel_to_tabs(self) -> None:
+        """A panel that showed every Frame tab before the row got its insets still shows them all."""
+        if not self._panel_needs_fit or self.drawer.isHidden() or self.drawer.isFloating():
+            return
+        width = self.right_panel.sizeHint().width()
+        if width - _TAB_ROW_GROWTH <= self.drawer.width() < width:
+            self.resizeDocks([self.drawer], [width], Qt.Orientation.Horizontal)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -315,7 +337,7 @@ class MainWindow(QMainWindow):
 
     def _init_ui(self) -> None:
         """Setup widgets and layout."""
-        self.setContentsMargins(THEME.space_lg, THEME.space_lg, THEME.space_lg, THEME.space_lg)
+        self.setContentsMargins(0, 0, 0, 0)
 
         self.central_widget = QWidget()
         self.central_layout = QVBoxLayout(self.central_widget)
@@ -365,6 +387,7 @@ class MainWindow(QMainWindow):
         column.addWidget(self.canvas.hud)
         column.addWidget(self.central_stack, 1)
         self.central_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.central_splitter.setHandleWidth(1)
         self.central_splitter.addWidget(self.reference_pane)
         self.central_splitter.addWidget(self.central_column)
         self.central_splitter.setCollapsible(1, False)
@@ -398,7 +421,6 @@ class MainWindow(QMainWindow):
             self,
             pin_tooltip=tooltip_with_shortcut(tr("Dock controls panel to right"), "toggle_right_panel"),
             on_pin=self.dock_controls_panel,
-            docked_title=FindField(self.show_command_palette),
         )
         self.drawer.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea)
 
@@ -428,8 +450,10 @@ class MainWindow(QMainWindow):
 
         repo = self.controller.session.repo
         saved_docks = repo.get_global_setting("dock_state")
+        self._panel_needs_fit = bool(saved_docks) and not repo.get_global_setting(_PANEL_FITS_TABS_KEY, False)
         if isinstance(saved_docks, str) and saved_docks:
             self.restoreState(QByteArray.fromBase64(saved_docks.encode("ascii")))
+        self.drawer.installEventFilter(self)
         # The visibility keys are what the toggles write, so they win over the dock snapshot.
         self.drawer.setVisible(repo.get_global_setting("panel_right_visible", True))
         saved_strip = repo.get_global_setting("film_strip_splitter_sizes")
@@ -561,7 +585,16 @@ class MainWindow(QMainWindow):
         self.set_film_strip_expanded(not self.film_strip_expanded())
 
     def focus_search(self) -> None:
-        """The filter sits on the toolbar's Roll row and filters the strip, which opens for it."""
+        """Focus the Library roll filter when the Library tab is active, else open and focus the Film Strip filter."""
+        right_panel = getattr(self, "right_panel", None)
+        drawer = getattr(self, "drawer", None)
+        if right_panel is not None and drawer is not None and drawer.isVisible() and right_panel.active_group_key() == "library":
+            focus_widget = QApplication.focusWidget()
+            frames = (self.file_browser, self.file_browser.light_table_view, self.toolbar)
+            on_frames = focus_widget is not None and any(area.isAncestorOf(focus_widget) for area in frames)
+            if not on_frames and right_panel.library_tree.focus_filter_bar():
+                return
+        # The filter sits on the toolbar's Roll row and filters the strip, which opens for it.
         self.toolbar.set_mode("roll", for_search=True)
         if not self.film_strip_expanded():
             # The Light Table hides the strip only while it is up, so nothing is saved then.
