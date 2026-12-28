@@ -3184,7 +3184,7 @@ class DesktopSessionManager(QObject):
         emptied, then announces it via `session_emptied` so the viewer blanks the
         stale frame instead of keeping an image that can no longer be removed."""
         self.end_frame_previews()
-        self._commit_preview()
+        self.commit_brush_size()
         self._pending_brush_before = None
         self.state.selected_file_idx = -1
         self.state.selected_indices = []
@@ -3212,7 +3212,7 @@ class DesktopSessionManager(QObject):
         Purges all loaded files from the session.
         """
         self.end_frame_previews()
-        self._commit_preview()
+        self.commit_brush_size()
         self.state.uploaded_files.clear()
         self.state.thumbnails.clear()
         self.state.rendered_thumbnails.clear()

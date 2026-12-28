@@ -312,6 +312,12 @@ def test_unload_all_keeps_the_picks(ctl):
     assert ctl.state.proof is None and _saved(ctl) == picked
 
 
+def test_removing_the_last_photo_keeps_the_picks(ctl):
+    picked = _picked(ctl)
+    ctl.session.remove_files(list(range(len(ctl.state.uploaded_files))))
+    assert ctl.state.proof is None and _saved(ctl) == picked
+
+
 def test_quitting_keeps_the_picks(ctl):
     picked = _picked(ctl)
     ctl.cleanup()
