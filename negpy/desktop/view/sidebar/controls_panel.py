@@ -621,7 +621,7 @@ class ControlsPanel(QWidget):
             section.roll_revert_requested.connect(lambda k=key: self.controller.revert_to_roll(_SECTION_CARDS.get(k, (k,))))
         for key, section in self._frame_sections():
             apply_btn = section.add_header_button(
-                "fa5s.clone", tr("Apply to Frames: copy this card to the selected frames or the whole roll…"), on_hover=True
+                "fa5s.clone", tr("Apply to Frames: copy this card to the selected frames or the whole roll…")
             )
             apply_btn.clicked.connect(lambda _=False, k=key: open_apply_dialog(self, self.controller.session, rows=frame_card_rows(k)))
         for key, section in self._roll_sections() + self._frame_sections():

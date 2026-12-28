@@ -1,4 +1,5 @@
 import pytest
+from PyQt6.QtWidgets import QPushButton
 
 from conftest import FakeController as _Controller, FakeRepo as _Repo
 from negpy.desktop.view.sidebar.right_panel import RightPanel, analysis_starts_open, saved_frame_tab
@@ -109,10 +110,7 @@ def test_analysis_starts_closed_on_a_short_screen():
     assert analysis_starts_open(screen(1040)) and analysis_starts_open(None)
 
 
-def test_a_card_names_its_scope_and_shows_copy_only_under_the_pointer(qapp):
-    from PyQt6.QtCore import QEvent, QPointF
-    from PyQt6.QtGui import QEnterEvent
-
+def test_a_card_names_its_scope(qapp):
     from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 
     card = CollapsibleSection("Setup")
@@ -121,12 +119,13 @@ def test_a_card_names_its_scope_and_shows_copy_only_under_the_pointer(qapp):
     card.set_scope_buttons(True, "frame")
     assert card.scope_label.text() == "This Frame"
 
-    btn = card.add_header_button("fa5s.clone", "Copy", on_hover=True)
-    assert btn.isHidden()
-    qapp.sendEvent(card, QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
-    assert not btn.isHidden()
-    qapp.sendEvent(card, QEvent(QEvent.Type.Leave))
-    assert btn.isHidden()
+
+def test_every_frame_card_shows_apply_to_frames_without_the_pointer(panel):
+    sections = [section for _key, section in panel.controls_panel._frame_sections()]
+    assert sections
+    for section in sections:
+        buttons = section.toggle_button.findChildren(QPushButton)
+        assert any(b.toolTip().find("Apply to Frames") >= 0 and not b.isHidden() for b in buttons), section._title_text
 
 
 @pytest.mark.parametrize("count, asks", [(36, False), (100, False), (101, True)])

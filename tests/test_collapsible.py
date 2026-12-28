@@ -347,7 +347,7 @@ def test_the_guide_button_keeps_one_place_at_the_end_of_every_header(qapp, colla
     plain = CollapsibleSection("Plain", info=True)
     full = CollapsibleSection("Full", info=True, collapsible=collapsible)
     full.add_header_toggle("fa5s.adjust", "Toggle")
-    full.add_header_button("fa5s.clone", "Copy", on_hover=True)
+    full.add_header_button("fa5s.clone", "Copy")
     full.add_compare_button("Hold")
     full.set_scope_buttons(True, "frame")
     full.set_modified(2)

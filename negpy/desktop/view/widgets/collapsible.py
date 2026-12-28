@@ -273,8 +273,6 @@ class CollapsibleSection(QWidget):
         btn_layout.addWidget(self.roll_revert_btn)
         self.roll_revert_available = False
 
-        self._hover_btns: list[QPushButton] = []
-
         # Lazily built by set_scope_buttons(): a section owning no settings has no scope
         # to choose between.
         self.scope_label: Optional[QLabel] = None
@@ -338,7 +336,7 @@ class CollapsibleSection(QWidget):
     def header_buttons_width(self, with_edit_buttons: bool) -> int:
         """What the buttons take at the header's right end. *with_edit_buttons* counts the eye and Reset while hidden."""
         row = self._header_row
-        kept = [*self._hover_btns, *((self.compare_btn, self.reset_btn) if with_edit_buttons else ())]
+        kept = (self.compare_btn, self.reset_btn) if with_edit_buttons else ()
         shown = [w for i in range(row.count()) if (w := row.itemAt(i).widget()) is not None]
         shown = [w for w in shown[shown.index(self.title_label) + 1 :] if w in kept or w.isVisibleTo(self.toggle_button)]
         return row.contentsMargins().right() + sum(w.width() + row.spacing() for w in shown)
@@ -439,28 +437,11 @@ class CollapsibleSection(QWidget):
         self.compare_btn = btn
         return btn
 
-    def add_header_button(self, icon_name: str, tooltip: str, on_hover: bool = False) -> QPushButton:
-        """A one-shot action in the header, the twin of add_header_toggle. *on_hover* shows it only
-        while the pointer is on the card; it keeps its place."""
+    def add_header_button(self, icon_name: str, tooltip: str) -> QPushButton:
+        """A one-shot action in the header, the twin of add_header_toggle."""
         btn = header_button(header_icon(icon_name), tooltip)
-        if on_hover:
-            policy = btn.sizePolicy()
-            policy.setRetainSizeWhenHidden(True)
-            btn.setSizePolicy(policy)
-            btn.setVisible(False)
-            self._hover_btns.append(btn)
         self._add_to_header(btn)
         return btn
-
-    def enterEvent(self, event) -> None:  # noqa: N802
-        for btn in self._hover_btns:
-            btn.setVisible(True)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        for btn in self._hover_btns:
-            btn.setVisible(False)
-        super().leaveEvent(event)
 
     def set_scope_buttons(
         self, visible: bool, scope: str, roll_tooltip: str = "", frame_tooltip: str = "", roll_enabled: bool = True
