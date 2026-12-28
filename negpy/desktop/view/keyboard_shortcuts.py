@@ -160,6 +160,8 @@ def _leave_typing(window) -> bool:
         focused.clearFocus()
     if focused is window.file_browser.search_input:
         window.leave_search()
+    elif focused is window.right_panel.library_tree.filter_input:
+        window.right_panel.library_tree.close_filter_bar()
     elif isinstance(focused, QLineEdit) and focused.isClearButtonEnabled():
         focused.clear()
     # Enter keeps a crop and opens a Light Table frame only where the focus is.

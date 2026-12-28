@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QAbstractButton, QHBoxLayout, QLayout, QVBoxLayout, 
 import qtawesome as qta
 
 from negpy.desktop.view.styles.fonts import ui_font_family
-from negpy.desktop.view.styles.templates import FieldLabel, edit_count_width, paint_edit_count, wrap_tooltip
+from negpy.desktop.view.styles.templates import FieldLabel, edit_count_text, edit_count_width, paint_edit_count, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 
@@ -23,14 +23,16 @@ class FoldButton(QAbstractButton):
     control behind it is edited, and a closed sub-header counts the edits. A warning sign on a
     closed fold is a warning its owner reports."""
 
-    GUTTER = THEME.space_xl
+    GUTTER = 20
 
     def __init__(self, text: str = "", parent=None) -> None:
         super().__init__(parent)
         self.setCheckable(True)
+        self._base_name = text
         self.setText(text.upper())
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setMinimumHeight(self.GUTTER)
         self._edits = 0
         self._warning = False
         self._font = QFont(ui_font_family())
@@ -38,11 +40,29 @@ class FoldButton(QAbstractButton):
         self._font.setWeight(QFont.Weight(THEME.weight_semibold))
         if not text:
             self.setFixedWidth(self.GUTTER)
+        self.toggled.connect(lambda _on: self._sync_accessible_name())
+        self._sync_accessible_name()
+
+    def set_base_accessible_name(self, name: str) -> None:
+        self._base_name = name
+        self._sync_accessible_name()
+
+    def _sync_accessible_name(self) -> None:
+        if not self._base_name:
+            return
+        if self._edits and not self.isChecked():
+            name = f"{self._base_name} · {edit_count_text(self._edits)}"
+        elif self.is_warning():
+            name = f"{self._base_name} · ⚠"
+        else:
+            name = self._base_name
+        self.setAccessibleName(name)
 
     def set_marks(self, edits: int, warning: bool) -> None:
         if (edits, warning) != (self._edits, self._warning):
             self._edits = edits
             self._warning = warning
+            self._sync_accessible_name()
             self.update()
 
     def edits(self) -> int:
@@ -54,7 +74,7 @@ class FoldButton(QAbstractButton):
     def sizeHint(self) -> QSize:  # noqa: N802
         # A sub-header's mark follows its name.
         text = QFontMetrics(self._font).horizontalAdvance(self.text()) + edit_count_width(99) if self.text() else 0
-        return QSize(self.GUTTER + text, max(QFontMetrics(self._font).height(), _CHEVRON + 2 * THEME.space_xs))
+        return QSize(self.GUTTER + text, max(self.GUTTER, QFontMetrics(self._font).height(), _CHEVRON + 2 * THEME.space_xs))
 
     def enterEvent(self, event) -> None:
         self.update()
@@ -70,8 +90,9 @@ class FoldButton(QAbstractButton):
         rest = THEME.text_primary if self.underMouse() else THEME.text_secondary if self.text() else THEME.text_hint
         color = THEME.mark_edited if self._edits else rest
         icon = qta.icon("fa5s.chevron-down" if self.isChecked() else "fa5s.chevron-right", color=color)
+        chevron_x = 0 if self.text() else (self.GUTTER - _CHEVRON) // 2
         top = (self.height() - _CHEVRON) // 2
-        p.drawPixmap(0, top, icon.pixmap(_CHEVRON, _CHEVRON))
+        p.drawPixmap(chevron_x, top, icon.pixmap(_CHEVRON, _CHEVRON))
         if self.text():
             p.setFont(self._font)
             p.setPen(QColor(color))
@@ -86,9 +107,13 @@ class FoldButton(QAbstractButton):
                 center = QPointF(self.GUTTER + QFontMetrics(self._font).horizontalAdvance(self.text()) + THEME.space_md, self.height() / 2)
                 center += QPointF(_SIGN / 2, 0)
             else:
-                center = QPointF(_CHEVRON, top)
+                center = QPointF(chevron_x + _CHEVRON, top)
             sign = qta.icon("mdi6.alert", color=THEME.warn_amber).pixmap(_SIGN, _SIGN)
             p.drawPixmap(int(center.x() - _SIGN / 2), int(center.y() - _SIGN / 2), sign)
+        if self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QColor(THEME.border_focus))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), THEME.radius_sm, THEME.radius_sm)
 
 
 def _names(content: QWidget) -> str:
@@ -122,6 +147,7 @@ class Fold(QWidget):
         self._add(button)
         self.set_open(default_open)
         self._sync_mark()
+        self._sync_tooltip()
 
     def _add(self, button: FoldButton) -> None:
         self.buttons.append(button)
@@ -160,6 +186,8 @@ class Fold(QWidget):
         text = (tr("Hide {names}", names=names) if self._open else tr("Show {names}", names=names)) if names else ""
         for button in self.buttons:
             button.setToolTip(wrap_tooltip(text) if text else "")
+            if not button.text() and text:
+                button.set_base_accessible_name(text)
 
     def set_warning(self, warning: bool) -> None:
         """Mark the closed fold with a warning sign: something behind it needs a look (a clipping readout)."""

@@ -5,17 +5,23 @@ _paint_negative_peek emits image_updated only, never metrics_available, so the
 image_updated path must refresh the histograms itself or entering Peek Negative
 leaves the chart in print mode.
 
-Stubs on the unbound methods throughout: no test in this repo constructs a real
-RightPanel, since it pulls in a full chain of sidebars that need a real controller.
+Most tests call the unbound methods on stubs; the layout and focus tests build a real panel.
 """
 
 from typing import Optional
 from unittest.mock import MagicMock
 
 import pytest
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
 
+from conftest import FakeController, FakeRepo
 from negpy.desktop.session import AppState
+from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.sidebar.right_panel import RightPanel, saved_group_key
+from negpy.desktop.view.widgets.collapsible import CollapsibleSection
+from negpy.desktop.view.widgets.sliders import CompactSlider
+from negpy.desktop.view.widgets.sub_tabs import PageScroll, PageStack
 
 
 def _panel_stub(last_metrics: dict, peek_frame: Optional[dict] = None) -> MagicMock:
@@ -334,10 +340,7 @@ def test_a_saved_tab_opens_by_key_or_by_its_index_in_the_tab_order(saved, opens)
 
 
 def test_a_line_or_mask_tool_waits_while_another_tab_shows(qapp) -> None:
-    from conftest import FakeController, FakeRepo
-
     from negpy.desktop.session import ToolMode
-    from negpy.desktop.view.sidebar.right_panel import RightPanel
 
     right = RightPanel(FakeController(FakeRepo()))
     controller = right.controller
@@ -360,3 +363,50 @@ def test_a_line_or_mask_tool_waits_while_another_tab_shows(qapp) -> None:
         controller.state.active_tool = ToolMode.NONE
         right._switch_group(right._group_keys.index("frame"))
         assert right._suspended_tool is None
+
+
+def test_the_panel_is_never_narrower_than_its_widest_page(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    needs = [scroll.least_width() for scroll in right.findChildren(PageScroll)]
+    assert len(needs) > 10
+    assert right.minimumSizeHint().width() >= max(needs)
+
+
+def test_the_library_guide_button_sits_on_its_toolbar(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    library = next(s for s in right.findChildren(CollapsibleSection) if right.library_tree in s.findChildren(LibraryTree))
+    assert library.toggle_button.isHidden()
+    assert library.info_btn.parent() is right.library_tree.more_btn.parent()
+
+
+def test_a_click_on_a_page_ends_typing_and_one_on_a_tab_keeps_the_focus(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    right._switch_group(right._group_keys.index("frame"))
+    right._switch_tab(right._section_tab_index["tone_section"])
+    right.resize(500, 900)
+    right.show()
+    right.activateWindow()
+    qapp.processEvents()
+    page = right.stack.currentWidget()
+    box = page.findChild(CompactSlider).spin
+    on_page = (page.widget(), right.controls_panel.tone_section.title_label)
+    beside = (right.analysis_section.title_label, right.switcher, right.switcher.buttons[right._active_index])
+    for place in (*on_page, *beside):
+        box.setFocus()
+        assert box.hasFocus()
+        QTest.mouseClick(place, Qt.MouseButton.LeftButton, pos=QPoint(2, 2))
+        assert box.hasFocus() is (place in beside), place
+
+
+def test_no_control_takes_the_focus_when_analysis_leaves_with_its_tab(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    right._switch_group(right._group_keys.index("frame"))
+    right.resize(500, 900)
+    right.show()
+    right.activateWindow()
+    qapp.processEvents()
+    right.analysis_section.toggle_button.setFocus()
+    assert qapp.focusWidget() is right.analysis_section.toggle_button
+    right._switch_group(right._group_keys.index("metadata"))
+    qapp.processEvents()
+    assert isinstance(qapp.focusWidget(), PageStack)

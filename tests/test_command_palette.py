@@ -12,7 +12,6 @@ from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.command_palette import (
     SYNONYMS,
     CommandPalette,
-    FindField,
     build_index,
     make_entry,
     rank,
@@ -276,11 +275,11 @@ def test_the_tour_sees_find_open(qapp):
     assert not tutorial_steps._palette_open(window)
 
 
-def test_the_find_field_filter_lets_events_pass_while_the_collector_tears_it_down(qapp):
-    # A collected widget loses its attributes before Qt destroys the children that still
-    # send it events. An exception here would make PyQt6 abort the process.
-    field = FindField(lambda: None)
-    box = field.box
-    vars(field).clear()
-
-    assert field.eventFilter(box, QEvent(QEvent.Type.Hide)) is False
+def test_find_flashes_the_face_of_a_card_that_has_no_header(qapp, monkeypatch):
+    window, panel = _real_window()
+    flashed = []
+    monkeypatch.setattr(command_palette, "flash_widget", flashed.append)
+    monkeypatch.setattr(command_palette.QTimer, "singleShot", staticmethod(lambda _ms, fn: fn()))
+    card = next(e for e in build_index(window) if e.kind == "card" and e.target.toggle_button.isHidden())
+    command_palette.open_entry(window, card)
+    assert flashed == [card.target.content_area]

@@ -274,11 +274,10 @@ def test_clear_message_leaves_a_newer_message(qapp):
     assert not hud.message.isHidden()
 
 
-def test_the_strip_and_the_find_row_share_one_height(qapp):
+def test_the_strip_is_as_tall_as_a_bar_row(qapp):
     from negpy.desktop.view.styles.templates import TOP_ROW_HEIGHT
-    from negpy.desktop.view.widgets.command_palette import FindField
 
-    assert _hud().minimumHeight() == FindField(lambda: None).height() == TOP_ROW_HEIGHT
+    assert _hud().minimumHeight() == TOP_ROW_HEIGHT
 
 
 def test_a_bar_track_is_as_tall_as_a_bar_field():

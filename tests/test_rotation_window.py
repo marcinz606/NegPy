@@ -17,7 +17,7 @@ from negpy.desktop.session import DesktopSessionManager, ToolMode
 from negpy.desktop.view.canvas import overlay as overlay_module
 from negpy.desktop.view.canvas.film_view import film_to_texture, film_view, print_film_scale
 from negpy.desktop.view.mac_menu_bar import MacMenuBar
-from negpy.desktop.view.main_window import MainWindow
+from negpy.desktop.view.main_window import _PANEL_FITS_TABS_KEY, MainWindow
 from negpy.desktop.view.sidebar.favourites import mirror_slider
 from negpy.desktop.view.sidebar.geometry import GeometrySidebar
 from negpy.domain.models import WorkspaceConfig
@@ -137,12 +137,7 @@ class _App:
         }[kind](event)
 
 
-@pytest.fixture(scope="module")
-def window(qapp, tmp_path_factory):
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(MainWindow, "_maybe_restore_session", lambda self: None)
-        app = _App(tmp_path_factory.mktemp("window"))
-        yield app
+def _shut(app: _App) -> None:
     app.win.close()
     # Not `cleanup`, which destroys the GPU device for the tests after this one.
     for name, thread in vars(app.ctl).items():
@@ -154,6 +149,15 @@ def window(qapp, tmp_path_factory):
             if isinstance(timer, QTimer) and not sip.isdeleted(timer):
                 timer.stop()
     sip.delete(app.win)
+
+
+@pytest.fixture(scope="module")
+def window(qapp, tmp_path_factory):
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(MainWindow, "_maybe_restore_session", lambda self: None)
+        app = _App(tmp_path_factory.mktemp("window"))
+        yield app
+    _shut(app)
 
 
 @pytest.fixture
@@ -1939,3 +1943,37 @@ def test_escape_while_typing_keeps_the_crop_and_drops_a_typed_angle(app):
     assert not angle.hasFocus() and app.state.active_tool == ToolMode.NONE
     app.settle()
     assert app.state.config.geometry.fine_rotation == 0.0
+
+
+def test_a_layout_from_before_the_tab_row_grew_opens_with_every_tab_once(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(MainWindow, "_maybe_restore_session", lambda self: None)
+    runs = []
+
+    def start() -> MainWindow:
+        runs.append(_App(tmp_path))
+        QTest.qWait(200)  # Its first events are slow, and the panel gets its width among them.
+        return runs[-1].win
+
+    def quit_at(win: MainWindow, width: int) -> None:
+        win._panel_needs_fit = False  # As after a drag of the panel's edge.
+        win.resizeDocks([win.drawer], [width], Qt.Orientation.Horizontal)
+        QTest.qWait(10)
+        assert win.drawer.width() == width
+        win.close()
+
+    try:
+        win = start()
+        full = win.right_panel.sizeHint().width()
+        quit_at(win, full - 33)
+        runs[-1].ctl.session.repo.save_global_setting(_PANEL_FITS_TABS_KEY, None)
+
+        win = start()
+        _until(lambda: win.drawer.width() == full, "the panel gets its width")
+        assert all(tab.isVisibleTo(win.right_panel.switcher) for tab in win.right_panel.switcher.buttons)
+        quit_at(win, full - 20)
+
+        assert start().drawer.width() == full - 20
+    finally:
+        for run in runs:
+            run.win.close()
+            _shut(run)

@@ -23,7 +23,7 @@ Le azioni senza un tasto predefinito non sono elencate; ognuna di esse si può c
 | `Fine` | Ultimo file |
 | `Ctrl + L` | Apri la scheda Libreria |
 | `Ctrl + K` | Trova un controllo, un riquadro o un'azione |
-| `Ctrl + F` | Porta il cursore nella casella di ricerca della Striscia pellicola |
+| `Ctrl + F` | Cerca nella Striscia pellicola, o nella scheda Libreria quando è aperta |
 | `Ctrl + Maiusc + F` | Cerca nell'intera libreria e carica le corrispondenze |
 
 ## Smistamento

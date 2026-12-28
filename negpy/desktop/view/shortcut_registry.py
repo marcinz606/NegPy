@@ -293,7 +293,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "border_size_inc": ShortcutEntry("Alt+D", tr("Border width up"), tr("Finishing")),
     "show_library": ShortcutEntry("Ctrl+L", tr("Open the Library tab"), tr("Navigation")),
     "command_palette": ShortcutEntry("Ctrl+K", tr("Find a control, card or action"), tr("Navigation")),
-    "focus_search": ShortcutEntry("Ctrl+F", tr("Focus the Film Strip search box"), tr("Navigation")),
+    "focus_search": ShortcutEntry("Ctrl+F", tr("Find in the Film Strip, or in the Library tab when it is open"), tr("Navigation")),
     "search_library": ShortcutEntry("Ctrl+Shift+F", tr("Search the whole library and load the matches"), tr("Navigation")),
     "toggle_semantic_search": ShortcutEntry("", tr("Toggle search by meaning"), tr("Navigation")),
     "library_discovery_filters": ShortcutEntry("", tr("Edit the folder names library discovery skips"), tr("View")),

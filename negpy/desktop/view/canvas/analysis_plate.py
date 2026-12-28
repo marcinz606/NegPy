@@ -76,5 +76,5 @@ class AnalysisPlate(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(QColor(THEME.border_primary), 1))
-        painter.setBrush(with_alpha(THEME.bg_input, 255 if self.underMouse() else _REST_ALPHA))
+        painter.setBrush(with_alpha(THEME.bg_well, 255 if self.underMouse() else _REST_ALPHA))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), THEME.radius_md, THEME.radius_md)

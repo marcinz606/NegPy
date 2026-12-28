@@ -27,8 +27,8 @@ _CLIP_THRESH = 0.005  # fraction of pixels considered "clipping"
 def _draw_plated_text(painter: QPainter, rect: QRect, flags: Qt.AlignmentFlag, text: str) -> None:
     """A chart label on a plate of the chart's own surface, so it reads over a bright trace."""
     box = painter.boundingRect(rect, flags, text).adjusted(-2, 0, 2, 0)
-    painter.fillRect(box, with_alpha(THEME.bg_input, 210))
-    painter.setPen(with_alpha(THEME.text_hint, 230))
+    painter.fillRect(box, with_alpha(THEME.bg_well, 215))
+    painter.setPen(with_alpha(THEME.text_secondary, 230))
     painter.drawText(rect, flags, text)
 
 
@@ -38,12 +38,12 @@ ON_PLATE = "on_plate"
 def _fill_ground(painter: QPainter, chart: QWidget) -> None:
     """A chart on the canvas plate leaves its ground to the plate, which is translucent."""
     if not chart.property(ON_PLATE):
-        painter.fillRect(chart.rect(), QColor(THEME.bg_input))
+        painter.fillRect(chart.rect(), QColor(THEME.bg_well))
 
 
 def _guide_pen() -> QPen:
     """Every chart's grid and guide lines."""
-    return QPen(with_alpha(THEME.border_hover, 150), 1)
+    return QPen(with_alpha(THEME.text_on_accent, 24), 1)
 
 
 def _draw_hover_ring(painter: QPainter, at: QPointF) -> None:
@@ -1490,12 +1490,12 @@ class ZoneStripWidget(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         h = self.height()
-        painter.fillRect(self.rect(), QColor(THEME.bg_input))
+        painter.fillRect(self.rect(), QColor(THEME.bg_inset))
         if self._axis is not None:
-            # Inset: the card surface past Zone 0 and Zone X, so an empty end cell still shows where the scale ends.
+            # Inset: the well past Zone 0 and Zone X, so an empty end cell still shows where the scale ends.
             left, right = round(self._x_of(0.0)), round(self._x_of(float(len(self._LABELS) - 1)))
-            painter.fillRect(0, 0, max(0, left), h, QColor(THEME.bg_card))
-            painter.fillRect(right, 0, max(0, self.width() - right), h, QColor(THEME.bg_card))
+            painter.fillRect(0, 0, max(0, left), h, QColor(THEME.bg_well))
+            painter.fillRect(right, 0, max(0, self.width() - right), h, QColor(THEME.bg_well))
 
         if self._occ is not None:
             n = len(self._LABELS)
@@ -1503,15 +1503,24 @@ class ZoneStripWidget(QWidget):
             font.setPixelSize(THEME.font_size_micro)
             painter.setFont(font)
             shadow_warn, highlight_warn = self._warn
+            base_bg = QColor(THEME.bg_inset)
             for i, (x0, x1) in enumerate(self._cell_bounds()):
                 frac = float(self._occ[i])
                 tone = 40 + int(215 * i / (n - 1))
                 alpha = int(min(1.0, np.sqrt(frac)) * 235)
                 painter.fillRect(x0, 0, x1 - x0, h, QColor(tone, tone, tone, alpha))
-                if shadow_warn and i <= 1:
-                    painter.fillRect(x0, 0, x1 - x0, h, with_alpha(self._clip_colors[0], 90))
-                elif highlight_warn and i >= n - 2:
-                    painter.fillRect(x0, 0, x1 - x0, h, with_alpha(self._clip_colors[1], 90))
+                r = (tone * alpha + base_bg.red() * (255 - alpha)) / 255.0
+                g = (tone * alpha + base_bg.green() * (255 - alpha)) / 255.0
+                b = (tone * alpha + base_bg.blue() * (255 - alpha)) / 255.0
+                tint = (
+                    self._clip_colors[0] if (shadow_warn and i <= 1) else (self._clip_colors[1] if (highlight_warn and i >= n - 2) else "")
+                )
+                if tint:
+                    tc = QColor(tint)
+                    painter.fillRect(x0, 0, x1 - x0, h, with_alpha(tint, 90))
+                    r = (tc.red() * 90 + r * 165) / 255.0
+                    g = (tc.green() * 90 + g * 165) / 255.0
+                    b = (tc.blue() * 90 + b * 165) / 255.0
                 armed = i == self._armed
                 if armed:
                     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -1519,7 +1528,14 @@ class ZoneStripWidget(QWidget):
                     painter.setBrush(with_alpha(THEME.bg_checked_hover, 200))
                     painter.drawRoundedRect(QRectF(x0 + 1.5, 2.5, x1 - x0 - 3, h - 5), THEME.radius_sm, THEME.radius_sm)
                     painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-                painter.setPen(QPen(QColor(THEME.text_primary) if armed else with_alpha(THEME.text_hint, 160)))
+                    ink = THEME.text_on_accent
+                elif alpha == 0 and not tint:
+                    ink = THEME.text_secondary
+                else:
+                    lin = [((c / 255.0) / 12.92 if c / 255.0 <= 0.04045 else ((c / 255.0 + 0.055) / 1.055) ** 2.4) for c in (r, g, b)]
+                    luma = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+                    ink = THEME.mark_shadow if luma > 0.179 else THEME.text_on_accent
+                painter.setPen(QPen(QColor(ink)))
                 painter.drawText(QRect(x0, 0, x1 - x0, h), Qt.AlignmentFlag.AlignCenter, self._LABELS[i])
 
 
@@ -1611,16 +1627,16 @@ class StepWedgeWidget(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(THEME.bg_input))
+        painter.fillRect(self.rect(), QColor(THEME.bg_inset))
         if self._enc is None or self.width() < len(self._enc):
             return
 
         h = self.height()
         bounds = self._patch_bounds()
         if self._axis is not None:
-            # Inset: the card surface past the end steps, so the wedge shows where the axis ends.
-            painter.fillRect(0, 0, max(0, bounds[0][0]), h, QColor(THEME.bg_card))
-            painter.fillRect(bounds[-1][1], 0, max(0, self.width() - bounds[-1][1]), h, QColor(THEME.bg_card))
+            # Inset: the well past the end steps, so the wedge shows where the axis ends.
+            painter.fillRect(0, 0, max(0, bounds[0][0]), h, QColor(THEME.bg_well))
+            painter.fillRect(bounds[-1][1], 0, max(0, self.width() - bounds[-1][1]), h, QColor(THEME.bg_well))
         for (x0, x1), color in zip(bounds, self._colors):
             painter.fillRect(x0, 0, x1 - x0, h, color)
 
@@ -1694,7 +1710,7 @@ class ChartWell(QWidget):
         super().resizeEvent(event)
 
     def paintEvent(self, event) -> None:
-        QPainter(self).fillRect(self.rect(), QColor(THEME.bg_input))
+        QPainter(self).fillRect(self.rect(), QColor(THEME.bg_well))
 
 
 class _WellEdge(QWidget):
@@ -1707,23 +1723,37 @@ class _WellEdge(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         edge = QPainterPath()
-        edge.addRoundedRect(rect, THEME.radius_md, THEME.radius_md)
+        edge.addRoundedRect(rect, THEME.radius_lg, THEME.radius_lg)
         outside = QPainterPath()
         outside.addRect(QRectF(self.rect()))
-        # The well sits on a section card: the corners take its color.
-        painter.fillPath(outside.subtracted(edge), QColor(THEME.bg_card))
-        painter.setPen(QPen(QColor(THEME.border_primary), 1))
+        # The well sits on the panel ground: the corners take its color.
+        painter.fillPath(outside.subtracted(edge), QColor(THEME.bg_panel))
+        painter.setPen(QPen(QColor(THEME.border_well), 1))
         for chart in self.parentWidget().shown()[1:]:
             y = chart.y() - 0.5
             painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
         painter.drawPath(edge)
 
 
+def _crest_and_fill(data: list, w: int, h: int) -> tuple[QPainterPath, QPainterPath]:
+    """A histogram's outline, clear of the top edge, and the closed area under it."""
+    crest = QPainterPath()
+    step = w / max(len(data) - 1, 1)
+    for i, val in enumerate(data):
+        at = QPointF(i * step, h - 0.5 - float(val) * (h - 2.5))
+        if i:
+            crest.lineTo(at)
+        else:
+            crest.moveTo(at)
+    fill = QPainterPath(crest)
+    fill.lineTo(w, h)
+    fill.lineTo(0, h)
+    fill.closeSubpath()
+    return crest, fill
+
+
 class MiniHistogramWidget(QWidget):
-    """
-    20px-tall luminance strip shown behind the Exposure section header.
-    Draws only the L channel at ~40% opacity (always linear scale).
-    """
+    """The print's luminance histogram on a card header (Tone, Roll Analysis), always on the linear scale."""
 
     def __init__(self, parent=None, clip_strips: bool = True):
         super().__init__(parent)
@@ -1770,42 +1800,25 @@ class MiniHistogramWidget(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        crest, fill = _crest_and_fill(self._data_l, w, h)
+        fade = QLinearGradient(0, 2, 0, h)
+        fade.setColorAt(0.0, with_alpha(THEME.text_secondary, 72))
+        fade.setColorAt(1.0, with_alpha(THEME.text_secondary, 5))
+        painter.fillPath(fill, QBrush(fade))
+        painter.setPen(QPen(with_alpha(THEME.text_secondary, 160), 1.2))
+        painter.drawPath(crest)
 
-        w = self.width()
-        h = self.height()
-
-        path = QPainterPath()
-        path.moveTo(0, h)
-        step = w / (len(self._data_l) - 1)
-        for i, val in enumerate(self._data_l):
-            path.lineTo(i * step, h - val * h)
-        path.lineTo(w, h)
-        path.closeSubpath()
-
-        c = QColor(THEME.text_muted)
-        c.setAlpha(100)  # ~40% opacity
-        painter.setBrush(QBrush(c))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawPath(path)
-
-        # Clipping indicators: 3px vertical strip, full height
-        painter.setPen(Qt.PenStyle.NoPen)
-        if not self._clip_strips:
-            return
-        if self._clip_low:
-            painter.setBrush(QBrush(with_alpha(self._clip_colors[0], 180)))
-            painter.drawRect(0, 0, 3, h)
-        if self._clip_high:
-            painter.setBrush(QBrush(with_alpha(self._clip_colors[1], 180)))
-            painter.drawRect(w - 3, 0, 3, h)
+        # A short mark at the end that clips, at the foot of the chart.
+        if self._clip_strips and self._clip_low:
+            painter.fillRect(QRectF(0.5, h - 11, 2.5, 10), with_alpha(self._clip_colors[0], 210))
+        if self._clip_strips and self._clip_high:
+            painter.fillRect(QRectF(w - 3.0, h - 11, 2.5, 10), with_alpha(self._clip_colors[1], 210))
 
 
 class MiniRGBHistogramWidget(QWidget):
-    """
-    Per-channel counterpart to MiniHistogramWidget shown behind the Color section header.
-    Overlays the R, G, B channels (~50% opacity) so a color cast reads as the channels
-    pulling apart. Fed the same (4, 256) [R, G, B, L] buffer as the luma mini histogram.
-    """
+    """MiniHistogramWidget's per-channel twin on the Filtration header: a color cast reads as the
+    channels pulling apart. Fed the same (4, 256) [R, G, B, L] buffer."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1829,29 +1842,19 @@ class MiniRGBHistogramWidget(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        w = self.width()
-        h = self.height()
-        colors = {"r": THEME.channel_red, "g": THEME.channel_green, "b": THEME.channel_blue}
+        colors = {"r": THEME.channel_red_text, "g": THEME.channel_green_text, "b": THEME.channel_blue_text}
         for key, data in self._channels.items():
             if not data:
                 continue
-            path = QPainterPath()
-            path.moveTo(0, h)
-            step = w / (len(data) - 1)
-            for i, val in enumerate(data):
-                path.lineTo(i * step, h - val * h)
-            path.lineTo(w, h)
-            path.closeSubpath()
-            c = QColor(colors[key])
-            c.setAlpha(120)
-            painter.setBrush(QBrush(c))
-            painter.drawPath(path)
+            crest, fill = _crest_and_fill(data, self.width(), self.height())
+            painter.fillPath(fill, with_alpha(colors[key], 38))
+            painter.setPen(QPen(with_alpha(colors[key], 165), 1.15))
+            painter.drawPath(crest)
 
 
 class MiniCurveWidget(QWidget):
-    """The print curve as a faint stroke behind the Paper Response section header, in
-    PhotometricCurveWidget's plot domain, with R/G/B traces when the layers diverge."""
+    """The print curve on the Paper Response header, in PhotometricCurveWidget's plot domain, over a
+    dotted diagonal; with R/G/B traces when the layers diverge."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1869,7 +1872,7 @@ class MiniCurveWidget(QWidget):
         y0, y1 = PhotometricCurveWidget._Y_MIN, PhotometricCurveWidget._Y_MAX
         path = QPainterPath()
         for i, (x, y) in enumerate(pts):
-            px, py = (x - x0) / (x1 - x0) * w, h - (y - y0) / (y1 - y0) * h
+            px, py = (x - x0) / (x1 - x0) * w, h - 1.0 - (y - y0) / (y1 - y0) * (h - 3.5)
             if i:
                 path.lineTo(px, py)
             else:
@@ -1883,8 +1886,10 @@ class MiniCurveWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         w, h = self.width(), self.height()
-        for color, pts in zip((THEME.channel_red, THEME.channel_green, THEME.channel_blue), self._channels):
-            painter.setPen(QPen(with_alpha(color, 140), 1.5))
+        painter.setPen(QPen(with_alpha(THEME.text_hint, 50), 1.0, Qt.PenStyle.DotLine))
+        painter.drawLine(QPointF(0, h - 1.0), QPointF(w, 2.5))
+        for color, pts in zip((THEME.channel_red_text, THEME.channel_green_text, THEME.channel_blue_text), self._channels):
+            painter.setPen(QPen(with_alpha(color, 135), 1.1))
             painter.drawPath(self._path(pts, w, h))
-        painter.setPen(QPen(with_alpha(THEME.text_muted, 160), 1.5))
+        painter.setPen(QPen(with_alpha(THEME.text_primary, 155), 1.25))
         painter.drawPath(self._path(self._base, w, h))

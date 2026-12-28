@@ -1669,3 +1669,78 @@ def test_a_roll_saved_with_a_trailing_slash_is_not_a_parent_roll(widget, tmp_pat
     widget._delete_folder(widget.tree.topLevelItem(0))
 
     assert said[0].endswith("This also deletes the roll “Negatives”.")
+
+
+def test_filter_bar_stays_hidden_at_rest_and_opens_and_closes(widget, tree_dirs):
+    def visible_names() -> list[str]:
+        return [
+            widget.tree.topLevelItem(i).text(0)
+            for i in range(widget.tree.topLevelItemCount())
+            if not widget.tree.topLevelItem(i).isHidden()
+        ]
+
+    assert widget.filter_input.isHidden()
+    assert not widget.filter_btn.isEnabled()
+    assert widget.focus_filter_bar() is False
+
+    recognize_folder(widget.repo, str(tree_dirs / "roll_a"), name="Portra 400")
+    recognize_folder(widget.repo, str(tree_dirs / "roll_b"), name="HP5 Plus")
+    widget.reload()
+    widget.show()
+
+    assert widget.filter_btn.isEnabled()
+    assert widget.filter_input.isHidden()
+    assert widget.focus_filter_bar() is True
+    assert not widget.filter_input.isHidden()
+    assert widget.filter_btn.isChecked()
+
+    widget.filter_input.setText("portra")
+    assert visible_names() == ["Portra 400"]
+    # Repeated Cmd+F selects existing query instead of wiping or closing the filter bar.
+    assert widget.focus_filter_bar() is True
+    assert not widget.filter_input.isHidden()
+    assert widget.filter_input.text() == "portra"
+    assert widget.filter_input.selectedText() == "portra"
+
+    widget.close_filter_bar()
+    assert widget.filter_input.isHidden()
+    assert not widget.filter_btn.isChecked()
+    assert widget.filter_input.text() == ""
+    assert visible_names() == ["HP5 Plus", "Portra 400"]
+
+
+def test_programmatic_filter_text_reveals_filter_bar(widget, tree_dirs):
+    recognize_folder(widget.repo, str(tree_dirs / "roll_a"), name="Portra 400")
+    widget.reload()
+    assert widget.filter_input.isHidden()
+
+    widget.filter_input.setText("Portra")
+    assert widget.filter_btn.isChecked()
+    assert not widget.filter_input.isHidden()
+
+
+def test_the_filter_key_types_into_a_tree_in_a_floating_panel(widget, tree_dirs, qapp):
+    recognize_folder(widget.repo, str(tree_dirs / "roll_a"), name="Portra 400")
+    widget.reload()
+    widget.show()
+    photo = QWidget()
+    photo.show()
+    photo.activateWindow()
+    qapp.processEvents()
+    assert QApplication.activeWindow() is photo
+
+    widget.focus_filter_bar()
+    qapp.processEvents()
+    assert QApplication.activeWindow() is widget and widget.filter_input.hasFocus()
+
+
+def test_the_filter_closes_with_the_last_roll(widget, tree_dirs):
+    roll_id = recognize_folder(widget.repo, str(tree_dirs / "roll_a"), name="Portra 400")
+    widget.reload()
+    widget.focus_filter_bar()
+    widget.filter_input.setText("portra")
+
+    delete_roll(widget.repo, roll_id)
+    widget.reload()
+    assert widget.filter_input.isHidden() and widget.filter_input.text() == ""
+    assert not widget.filter_btn.isEnabled()

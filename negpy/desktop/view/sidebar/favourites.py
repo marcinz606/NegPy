@@ -49,9 +49,6 @@ class FavouritesSidebar(BaseSidebar):
     the slider out of its home section. The mirror forwards to the original, which keeps its
     existing binding, mode-gating and channel-retargeting intact."""
 
-    # No card here, so the mirrors take the inset a card gives its content.
-    SIDE_MARGIN = THEME.space_xl
-
     def __init__(self, controller: AppController, controls):
         self.controls = controls
         self._mirrors: list[tuple[object, object]] = []

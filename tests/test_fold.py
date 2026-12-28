@@ -267,3 +267,37 @@ def test_a_clearable_tools_visible_clear_marks_the_closed_fold():
     assert fold.button.edits() == 1
     btn.clear_btn.setVisible(False)
     assert not fold.button.edits()
+
+
+def test_fold_button_meets_hit_floor_draws_focus_and_announces_marks(qapp):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtTest import QTest
+
+    glow = CompactSlider("Glow", 0, 1, 0)
+    _row, fold = group_fold("test_a11y", "Effects", glow)
+    btn = fold.button
+    assert btn.sizeHint().width() >= 20 and btn.sizeHint().height() >= 20
+    assert btn.accessibleName() == "Effects"
+
+    fold.set_warning(True)
+    assert btn.accessibleName() == "Effects · ⚠"
+
+    glow.setValue(0.5)
+    assert btn.accessibleName() == "Effects · 1"
+    fold.set_open(True)
+    assert btn.accessibleName() == "Effects"
+
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    layout.addWidget(btn)
+    host.resize(200, 50)
+    host.show()
+    QTest.qWait(20)
+    host.activateWindow()
+    btn.setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.qWait(20)
+    img = host.grab().toImage()
+    g = btn.geometry()
+    border_colors = {img.pixelColor(x, g.top()).name() for x in range(g.left() + 4, g.right() - 4)}
+    assert QColor(THEME.border_focus).name() in border_colors

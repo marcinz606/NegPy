@@ -238,7 +238,7 @@ class MacMenuBar(QMenuBar):
         menu.addSeparator()
         self.act_reset = self._add_main(menu, tr("Reset Settings"), slot=self._reset, ready=lambda: state.selected_file_idx >= 0)
         menu.addSeparator()
-        self._add_main(menu, tr("Find in Film Strip"), action_id="focus_search")
+        self._add_main(menu, tr("Find Frame or Roll"), action_id="focus_search")
         return menu
 
     def _build_view(self) -> QMenu:

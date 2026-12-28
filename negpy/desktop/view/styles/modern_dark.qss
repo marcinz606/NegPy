@@ -2,6 +2,35 @@ QMainWindow {
     background-color: @bg_dark;
 }
 
+QMainWindow::separator {
+    background-color: @border_primary;
+    width: 1px;
+    height: 1px;
+    border: none;
+}
+
+QMainWindow::separator:hover {
+    background-color: @border_hover;
+}
+
+QSplitter::handle:horizontal {
+    background-color: @border_primary;
+    width: 1px;
+}
+
+QSplitter::handle:horizontal:hover {
+    background-color: @border_hover;
+}
+
+QSplitter::handle:vertical {
+    background-color: transparent;
+    height: 6px;
+}
+
+QSplitter#panel_vsplitter::handle:vertical:hover {
+    background-color: @border_primary;
+}
+
 QWidget {
     background-color: @bg_dark;
     color: @text_primary;
@@ -17,9 +46,8 @@ QDockWidget {
     titlebar-close-icon: none;
     titlebar-normal-icon: none;
     background-color: @bg_dark;
-    border: 1px solid @border_primary;
-    margin: 8px;
-    border-radius: 4px;
+    border: none;
+    margin: 0px;
 }
 
 QDockWidget::title {
@@ -165,7 +193,7 @@ QListView::item:selected {
 QComboBox, QLineEdit, QDoubleSpinBox, QSpinBox, QTextEdit {
     background-color: @bg_input;
     color: @text_primary;
-    border: 1px solid @border_input;
+    border: 1px solid @border_primary;
     border-radius: 4px;
     padding: 4px;
 }
@@ -178,6 +206,23 @@ QComboBox:focus, QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus, QTextEdi
 QComboBox:disabled, QLineEdit:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled, QTextEdit:disabled {
     color: @text_muted;
     border: 1px solid @border_input;
+}
+
+QLineEdit {
+    placeholder-text-color: @text_hint;
+}
+
+/* Not on a spin box: a min-height lets a slider's value, one of them, shrink its row in a page that scrolls. */
+QDockWidget#controls_dock QLineEdit {
+    padding: 3px 7px;
+    min-height: 20px;
+}
+
+/* Not the field inside a dropdown's face. */
+QDockWidget#controls_dock QWidget#gear_combo QLineEdit,
+QDockWidget#controls_dock QComboBox QLineEdit {
+    padding: 0px;
+    min-height: 0px;
 }
 
 /* An editable combo (Scan › Resolution) wears the dropdown face, its chevron inside. StepCombo
@@ -353,23 +398,50 @@ QToolTip {
 
 /* Phase 2A — objectName-based rules */
 
+/* A card (widgets/collapsible.py): a rounded surface on the panel ground, with no border. */
 QFrame#collapsible_content {
     background-color: @bg_card;
-    border-bottom-left-radius: 4px;
-    border-bottom-right-radius: 4px;
-    border: 1px solid @border_primary;
-    border-top: none;
+    border: none;
+    border-radius: 0;
+    border-bottom-left-radius: @radius_xlpx;
+    border-bottom-right-radius: @radius_xlpx;
 }
 
-/* A card's scope (widgets/collapsible.py set_scope_buttons), as a dim stripe on the header
-   alone: amber for a frame card, red for a roll card, the colors of the lit Frame/Roll button,
-   so the card says its scope without the buttons being read. */
-QPushButton#collapsible_header[scope="frame"] {
-    border-left: 3px solid @border_scope_frame;
+QFrame#collapsible_content[headless="true"] {
+    border-radius: @radius_xlpx;
 }
 
-QPushButton#collapsible_header[scope="roll"] {
-    border-left: 3px solid @border_checked_hover;
+/* A section that fills its own pane lies on the panel ground. */
+QFrame#collapsible_content[pane="true"] {
+    background-color: @bg_panel;
+    border-radius: 0;
+}
+
+QFrame#collapsible_content .QWidget {
+    background: transparent;
+}
+
+/* The Metadata Preview's readout, in the same recessed well as the charts. */
+QFrame#scope_well {
+    background-color: @bg_well;
+    border: 1px solid @border_well;
+    border-radius: @radius_lgpx;
+}
+
+QFrame#scope_well QWidget {
+    background: transparent;
+}
+
+/* A thin scroll bar where a well or a list scrolls inside a card. */
+QFrame#scope_well QScrollBar:vertical, QFrame#collapsible_content QListWidget QScrollBar:vertical {
+    background: transparent;
+    width: 7px;
+    margin: 2px 0px;
+}
+
+QFrame#scope_well QScrollBar::handle:vertical, QFrame#collapsible_content QListWidget QScrollBar::handle:vertical {
+    background: @border_primary;
+    border-radius: 3px;
 }
 
 /* Section content must not repaint over the card: plain QWidget bodies would
@@ -413,10 +485,26 @@ QLabel[hint="success"] {
 
 QPushButton#collapsible_reset_btn {
     background: transparent;
-    border: none;
+    border: 1px solid transparent;
+    border-radius: 3px;
 }
 QPushButton#collapsible_reset_btn:hover {
     background: @bg_selected;
+    border-radius: 3px;
+}
+/* A toggle in a tab header or a sub-header that is on takes the chip of a chosen item. */
+QFrame#header_track QPushButton#collapsible_reset_btn:checked, QPushButton#collapsible_reset_btn[chip="true"]:checked {
+    background-color: @bg_checked;
+    border: 1px solid @border_checked;
+}
+QFrame#header_track QPushButton#collapsible_reset_btn:checked:hover, QPushButton#collapsible_reset_btn[chip="true"]:checked:hover {
+    background-color: @bg_checked_hover;
+    border: 1px solid @border_checked_hover;
+}
+QPushButton#collapsible_reset_btn:focus,
+QFrame#header_track QPushButton#collapsible_reset_btn:checked:focus,
+QPushButton#collapsible_reset_btn[chip="true"]:checked:focus {
+    border: 1px solid @border_focus;
     border-radius: 3px;
 }
 QPushButton#collapsible_reset_btn::menu-indicator,
@@ -478,6 +566,25 @@ QToolButton[boxed="true"]:hover {
     border: 1px solid @border_hover;
 }
 
+QToolButton[boxed="true"][checkable="true"]:hover:!checked {
+    background-color: @bg_input;
+    border: 1px solid @border_indicator;
+}
+
+QToolButton[boxed="true"]:checked {
+    background-color: @bg_checked;
+    border: 1px solid @border_checked;
+}
+
+QToolButton[boxed="true"]:checked:hover {
+    background-color: @bg_checked_hover;
+    border: 1px solid @border_checked_hover;
+}
+
+QToolButton[boxed="true"]:focus {
+    border: 1px solid @border_focus;
+}
+
 /* The Roll row's sheet filter while it hides frames: the chip of a chosen item. */
 QToolButton[filtering="true"] {
     background-color: @bg_checked;
@@ -527,72 +634,83 @@ QPushButton[primary="true"]:disabled, QToolButton[primary="true"]:disabled {
     color: @text_muted;
 }
 
-/* Collapsible section header (see widgets/collapsible.py). [overlay="true"] =
-   header stacked over a preview widget (Tone/Color histogram strip). Its outline runs on into
-   the content frame's, so an open card has square bottom corners; only a collapsed one rounds them. */
+/* Collapsible section header (see widgets/collapsible.py): the top of its card. */
 QPushButton#collapsible_header {
     text-align: left;
-    background-color: @bg_header;
-    border: 1px solid @border_primary;
+    background-color: @bg_card;
+    border: none;
     border-radius: 0;
-    border-top-left-radius: 4px;
-    border-top-right-radius: 4px;
+    border-top-left-radius: @radius_xlpx;
+    border-top-right-radius: @radius_xlpx;
     color: @text_on_accent;
     padding: 0;
 }
 
 QPushButton#collapsible_header[checkable="true"]:!checked {
-    border-bottom-left-radius: 4px;
-    border-bottom-right-radius: 4px;
+    border-bottom-left-radius: @radius_xlpx;
+    border-bottom-right-radius: @radius_xlpx;
 }
 
-QPushButton#collapsible_header:hover {
-    background-color: @bg_selected;
-}
-
-QPushButton#collapsible_header:checked {
+QPushButton#collapsible_header:hover, QPushButton#collapsible_header:checked:hover {
     background-color: @bg_header;
-}
-
-QPushButton#collapsible_header[overlay="true"] {
-    background-color: @header_veil;
-}
-
-QPushButton#collapsible_header[overlay="true"]:hover {
-    background-color: @header_veil_hover;
-}
-
-QPushButton#collapsible_header[overlay="true"]:checked {
-    background-color: @header_veil;
 }
 
 /* A card that never collapses has no click target, so its header keeps one look. */
 QPushButton#collapsible_header[checkable="false"]:hover {
-    background-color: @bg_header;
+    background-color: @bg_card;
 }
 
-/* The tab header (widgets/tab_header.py) sits on the panel ground; its buttons sit in tracks. */
+QPushButton#collapsible_header[pane="true"], QPushButton#collapsible_header[pane="true"]:checked {
+    background-color: @bg_panel;
+    border-radius: 0;
+}
+
+/* Folded, a line parts it from the tabs under it. */
+QPushButton#collapsible_header[pane="true"]:!checked {
+    border-bottom: 1px solid @border_input;
+    border-radius: 0;
+}
+
+QPushButton#collapsible_header[pane="true"]:hover, QPushButton#collapsible_header[pane="true"]:checked:hover {
+    background-color: @bg_card;
+}
+
+QPushButton#collapsible_header[checkable="true"]:focus {
+    border: 1px solid @border_focus;
+}
+
+/* The tab header (widgets/tab_header.py) lies on the panel ground. */
 QPushButton#collapsible_header[bar="true"], QPushButton#collapsible_header[bar="true"]:hover {
     background-color: transparent;
-    border: none;
 }
 
 QFrame#header_track {
-    background-color: @bg_input;
+    background: transparent;
+    border: none;
+}
+
+/* A labeled action in a pane's header (CollapsibleSection.add_header_action). */
+QPushButton#header_action {
+    background-color: @bg_card;
+    border: 1px solid @border_input;
+    padding: 2px 8px;
+    font-size: @font_size_smallpx;
+    color: @text_secondary;
+}
+
+QPushButton#header_action:hover {
+    background-color: @bg_header;
     border: 1px solid @border_primary;
-    border-radius: 4px;
+    color: @text_primary;
 }
 
-/* A tab header toggle that is on takes the chip of a chosen item. */
-QFrame#header_track QPushButton#collapsible_reset_btn:checked {
-    background-color: @bg_checked;
-    border: 1px solid @border_checked;
-    border-radius: 3px;
+QPushButton#header_action:focus {
+    border: 1px solid @border_focus;
 }
 
-QFrame#header_track QPushButton#collapsible_reset_btn:checked:hover {
-    background-color: @bg_checked_hover;
-    border: 1px solid @border_checked_hover;
+QPushButton#header_action:disabled {
+    background-color: transparent;
+    color: @text_muted;
 }
 
 /* Preset lists: Export Presets dialog and the Presets sidebar. */
@@ -612,6 +730,37 @@ QListWidget#flat_rows {
     background: transparent;
     border: none;
     outline: none;
+}
+
+/* A list in a card is a recessed well of its own. */
+QFrame#collapsible_content QListWidget {
+    background-color: @bg_inset;
+    border: 1px solid @border_input;
+    border-radius: @radius_lgpx;
+    padding: 3px;
+    outline: none;
+}
+
+QFrame#collapsible_content QListWidget::item {
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 5px 8px;
+    margin: 1px 0px;
+}
+
+QFrame#collapsible_content QListWidget::item:hover {
+    background-color: @bg_header;
+}
+
+QFrame#collapsible_content QListWidget::item:selected {
+    background-color: @bg_checked;
+    border: 1px solid @border_checked;
+}
+
+QFrame#collapsible_content QListWidget#flat_rows {
+    background-color: transparent;
+    border: none;
+    padding: 0px;
 }
 
 QListWidget#preset_list {
@@ -639,7 +788,7 @@ QListWidget#preset_list::item:selected {
 
 /* Searchable gear combo (widgets/searchable_gear_combo.py): the text field and its chevron share
    one dropdown face; the face takes a text field's focus edge. */
-QWidget#gear_combo {
+QWidget#gear_combo, QFrame#collapsible_content QWidget#gear_combo {
     background-color: @bg_input;
     border: 1px solid @border_primary;
     border-radius: 4px;
