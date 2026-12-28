@@ -771,6 +771,7 @@
   "Crop status: all {total} files are cropped.": "Trạng thái cắt: cả {total} tệp đã được cắt.",
   "Crop status: {cropped} of {total} files are cropped.": "Trạng thái cắt: {cropped} trên {total} tệp đã được cắt.",
   "Crop to the picture only, or keep the whole film with its edges and holes.": "Chỉ cắt lấy ảnh, hoặc giữ toàn bộ phim cùng mép và lỗ răng cưa.",
+  "Crop: drag to set it, move it with the arrow keys, resize it with Shift and the arrow keys, remove it with Delete.": "Vùng cắt: kéo để đặt, di chuyển bằng phím mũi tên, đổi kích thước bằng Shift và phím mũi tên, xóa bằng Delete.",
   "Crop: {value:.1f} × {value1:.1f} mm": "Vùng cắt: {value:.1f} × {value1:.1f} mm",
   "Crossover": "Crossover",
   "Crossover {amount} D.": "Crossover {amount} D.",

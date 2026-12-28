@@ -771,6 +771,7 @@
   "Crop status: all {total} files are cropped.": "Stato del ritaglio: tutti i {total} file sono ritagliati.",
   "Crop status: {cropped} of {total} files are cropped.": "Stato del ritaglio: {cropped} file ritagliati su {total}.",
   "Crop to the picture only, or keep the whole film with its edges and holes.": "Ritaglia solo l'immagine, oppure conserva l'intera pellicola con i suoi bordi e le perforazioni.",
+  "Crop: drag to set it, move it with the arrow keys, resize it with Shift and the arrow keys, remove it with Delete.": "Ritaglio: trascina per impostarlo, spostalo con i tasti freccia, ridimensionalo con Maiusc e i tasti freccia, rimuovilo con Canc.",
   "Crop: {value:.1f} × {value1:.1f} mm": "Ritaglio: {value:.1f} × {value1:.1f} mm",
   "Crossover": "Incrocio",
   "Crossover {amount} D.": "Incrocio {amount} D.",

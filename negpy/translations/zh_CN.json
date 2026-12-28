@@ -771,6 +771,7 @@
   "Crop status: all {total} files are cropped.": "裁切状态：全部 {total} 个文件已裁切。",
   "Crop status: {cropped} of {total} files are cropped.": "裁切状态：{total} 个文件中有 {cropped} 个已裁切。",
   "Crop to the picture only, or keep the whole film with its edges and holes.": "只裁切到画面，或保留带边缘和齿孔的整幅胶片。",
+  "Crop: drag to set it, move it with the arrow keys, resize it with Shift and the arrow keys, remove it with Delete.": "裁切：拖动以设置，用方向键移动，用 Shift 加方向键调整大小，用 Delete 移除。",
   "Crop: {value:.1f} × {value1:.1f} mm": "裁切：{value:.1f} × {value1:.1f} mm",
   "Crossover": "交叉偏色",
   "Crossover {amount} D.": "交叉偏色 {amount} D。",

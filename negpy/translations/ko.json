@@ -771,6 +771,7 @@
   "Crop status: all {total} files are cropped.": "자르기 상태: 파일 {total}개를 모두 잘랐습니다.",
   "Crop status: {cropped} of {total} files are cropped.": "자르기 상태: 파일 {total}개 중 {cropped}개를 잘랐습니다.",
   "Crop to the picture only, or keep the whole film with its edges and holes.": "사진만 자를지, 가장자리와 구멍을 포함한 필름 전체를 남길지 정합니다.",
+  "Crop: drag to set it, move it with the arrow keys, resize it with Shift and the arrow keys, remove it with Delete.": "자르기: 드래그하여 설정하고, 화살표 키로 옮기고, Shift와 화살표 키로 크기를 바꾸고, Delete로 지웁니다.",
   "Crop: {value:.1f} × {value1:.1f} mm": "자르기: {value:.1f} × {value1:.1f}mm",
   "Crossover": "크로스오버",
   "Crossover {amount} D.": "크로스오버 {amount} D.",

@@ -771,6 +771,7 @@
   "Crop status: all {total} files are cropped.": "トリミングの状態: {total} 件すべてのファイルをトリミング済みです。",
   "Crop status: {cropped} of {total} files are cropped.": "トリミングの状態: {total} 件中 {cropped} 件のファイルをトリミング済みです。",
   "Crop to the picture only, or keep the whole film with its edges and holes.": "写真だけにトリミングするか、縁や穴を含むフィルム全体を残すか。",
+  "Crop: drag to set it, move it with the arrow keys, resize it with Shift and the arrow keys, remove it with Delete.": "トリミング: ドラッグで設定、矢印キーで移動、Shift + 矢印キーでサイズ変更、Delete で解除します。",
   "Crop: {value:.1f} × {value1:.1f} mm": "トリミング: {value:.1f} × {value1:.1f} mm",
   "Crossover": "クロスオーバー",
   "Crossover {amount} D.": "クロスオーバー {amount} D。",

@@ -771,6 +771,7 @@
   "Crop status: all {total} files are cropped.": "Beskjæringsstatus: alle {total} filer er beskåret.",
   "Crop status: {cropped} of {total} files are cropped.": "Beskjæringsstatus: {cropped} av {total} filer er beskåret.",
   "Crop to the picture only, or keep the whole film with its edges and holes.": "Beskjær bare til bildet, eller behold hele filmen med kantene og hullene.",
+  "Crop: drag to set it, move it with the arrow keys, resize it with Shift and the arrow keys, remove it with Delete.": "Beskjæring: dra for å sette den, flytt den med piltastene, endre størrelsen med Shift og piltastene, fjern den med Delete.",
   "Crop: {value:.1f} × {value1:.1f} mm": "Beskjæring: {value:.1f} × {value1:.1f} mm",
   "Crossover": "Crossover",
   "Crossover {amount} D.": "Crossover {amount} D.",

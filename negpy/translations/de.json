@@ -771,6 +771,7 @@
   "Crop status: all {total} files are cropped.": "Zuschnittstatus: Alle {total} Dateien sind zugeschnitten.",
   "Crop status: {cropped} of {total} files are cropped.": "Zuschnittstatus: {cropped} von {total} Dateien sind zugeschnitten.",
   "Crop to the picture only, or keep the whole film with its edges and holes.": "Nur auf das Bild zuschneiden oder den ganzen Film mit Rändern und Perforation behalten.",
+  "Crop: drag to set it, move it with the arrow keys, resize it with Shift and the arrow keys, remove it with Delete.": "Zuschnitt: zum Setzen ziehen, mit den Pfeiltasten verschieben, mit Umschalt und den Pfeiltasten in der Größe ändern, mit Entf entfernen.",
   "Crop: {value:.1f} × {value1:.1f} mm": "Zuschnitt: {value:.1f} × {value1:.1f} mm",
   "Crossover": "Crossover",
   "Crossover {amount} D.": "Crossover {amount} D.",
