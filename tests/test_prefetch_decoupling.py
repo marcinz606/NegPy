@@ -259,6 +259,7 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
                 # load_file sets _foreground_sig synchronously on the UI thread, invalidating a low-res prefetch of the same file.
                 ctrl.preview_load_requested.disconnect()
                 session.state.hq_preview = True
+                session.state.hq_active = True
                 session.state.uploaded_files = [{"name": "c.arw", "path": f"{tmp}/c.arw", "hash": "hc"}]
                 open(f"{tmp}/c.arw", "wb").write(b"raw")
                 low_res = PreviewLoadTask(f"{tmp}/c.arw", session.state.workspace_color_space, True, generation=ctrl._prefetch_gen)
