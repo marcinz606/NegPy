@@ -70,6 +70,25 @@ def test_a_fold_counts_the_edited_controls_behind_it():
     assert fold.button.edits() == 0
 
 
+def test_only_a_closed_fold_shows_its_count_and_has_room_for_it(qapp):
+    button = FoldButton("Printing aids")
+    size = button.sizeHint()
+
+    def image(edits, is_open):
+        button.setChecked(is_open)
+        button.set_marks(edits, False)
+        return button.grab().toImage()
+
+    def count_ink(width, height):
+        button.resize(width, height)
+        one, most = image(1, False), image(99, False)
+        return {(x, y) for x in range(width) for y in range(height) if one.pixel(x, y) != most.pixel(x, y)}
+
+    ink, roomy = count_ink(size.width(), size.height()), count_ink(size.width() + 20, size.height() + 20)
+    assert ink and len(ink) == len(roomy)
+    assert image(1, True) == image(99, True)
+
+
 def test_a_fold_built_around_an_edited_control_counts_it():
     glow = CompactSlider("Glow", 0, 1, 0, value=0.5)
     _header, fold = group_fold("test_built_edited", "Effects", glow)

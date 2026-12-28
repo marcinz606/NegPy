@@ -3,7 +3,14 @@ from PyQt6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt, QVariantAni
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QToolTip, QWidget
 
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, default_button_height, paint_edit_count, tool_toggle_qss, wrap_tooltip
+from negpy.desktop.view.styles.templates import (
+    ICON_BUTTON_WIDTH,
+    default_button_height,
+    edit_count_width,
+    paint_edit_count,
+    tool_toggle_qss,
+    wrap_tooltip,
+)
 from negpy.desktop.view.styles.theme import THEME
 
 
@@ -358,13 +365,13 @@ class SegmentedChoice(QWidget):
             p.setFont(font)
             show_label = i not in self._icon_only
             show_icon = bool(icon_name) and (icons or not show_label)
-            if self._edited[i]:
-                # Drawn in the segment's own padding, so an edit never moves the other segments.
-                label = f"{label} · {self._edited[i]}"
-            text_w = QFontMetrics(font).horizontalAdvance(label) if show_label else 0
+            fm = QFontMetrics(font)
+            text_w = fm.horizontalAdvance(label) if show_label else 0
+            # Drawn in the segment's own padding, so an edit never moves the other segments.
+            count_w = edit_count_width(self._edited[i]) if show_label else 0
             icon_w = self._ICON if show_icon else 0
             gap = THEME.space_md if (show_icon and show_label) else 0
-            x = r.center().x() - (icon_w + gap + text_w) / 2
+            x = r.center().x() - (icon_w + gap + text_w + count_w) / 2
             if show_icon:
                 tint = color[0] if color else (THEME.text_primary if current else THEME.text_hint)
                 p.setOpacity(1.0 if (current or not color or not usable) else 0.55)
@@ -375,6 +382,7 @@ class SegmentedChoice(QWidget):
                 fg = THEME.text_muted if not usable else (THEME.text_primary if current else THEME.text_secondary)
                 p.setPen(QColor(fg))
                 p.drawText(QRectF(x + icon_w + gap, r.top(), text_w + 1, r.height()), Qt.AlignmentFlag.AlignVCenter, label)
-            if self._edited[i] and not show_label:
-                top = r.center().y() - self._ICON / 2 - THEME.space_xs
-                paint_edit_count(p, x + icon_w + THEME.space_xs, top, self._edited[i], THEME.text_primary if usable else THEME.text_muted)
+            if self._edited[i]:
+                top = r.center().y() - (fm.height() / 2 if show_label else self._ICON / 2 + THEME.space_xs)
+                end = x + icon_w + gap + text_w + THEME.space_xs / (2 if show_label else 1)
+                paint_edit_count(p, end, top, self._edited[i], THEME.text_primary if usable else THEME.text_muted)

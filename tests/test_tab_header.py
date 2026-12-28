@@ -25,6 +25,8 @@ def test_the_state_line_reads_how_many_cards_are_edited():
     header.bind([_card(2), _card(0), _card(3)])
 
     assert header.title_label.text() == "2 of 3 cards edited"
+    # The tab above counts the edits themselves.
+    assert header.modified_count == 5 and header.title_label.edits() == 0
 
 
 def test_the_state_line_says_so_when_nothing_is_edited():

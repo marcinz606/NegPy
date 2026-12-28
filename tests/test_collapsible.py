@@ -14,6 +14,7 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication, QSplitter, QWidget
 
 from conftest import FakeRepo
+from negpy.desktop.view.styles.templates import edit_count_width
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection, fit_pane, make_section
 
@@ -190,12 +191,29 @@ class TestScopeButtons:
         assert section.content_area.property("scope") is None
 
     def test_the_scope_does_not_touch_the_title_or_its_modified_count(self) -> None:
-        """title_label's "· count" is set_modified's own, unrelated fact (how far
+        """title_label's count is set_modified's own, unrelated fact (how far
         from NegPy's defaults) -- the scope pair must never chain onto it."""
         section = CollapsibleSection("Calibration")
         section.set_modified(2)
         section.set_scope_buttons(visible=True, scope="frame")
-        assert section.title_label.text() == "Calibration · 2"
+        assert (section.title_label.text(), section.title_label.edits()) == ("Calibration", 2)
+
+    @pytest.mark.parametrize("count", [3, 42, 100])
+    def test_the_edit_count_is_drawn_after_the_name_in_room_of_its_own(self, count: int) -> None:
+        section = CollapsibleSection("Calibration")
+        title = section.title_label
+        title.setParent(None)  # else its header sizes it for each picture
+        name = title.sizeHint().width()
+
+        def image(edits: int):
+            title.set_edits(edits)
+            title.resize(title.sizeHint().width() if edits else name + 60, 24)
+            return title.grab().toImage()
+
+        plain, counted = image(0), image(count)
+        changed = [x for x in range(counted.width()) for y in range(24) if counted.pixel(x, y) != plain.pixel(x, y)]
+        assert counted.width() == name + edit_count_width(count) == title.minimumSizeHint().width()
+        assert changed and min(changed) >= name and max(changed) < counted.width() - 1
 
 
 class TestMakeSection:

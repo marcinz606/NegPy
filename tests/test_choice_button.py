@@ -1,6 +1,8 @@
+import pytest
 from PyQt6.QtCore import QPoint
 from PyQt6.QtWidgets import QApplication
 
+from negpy.desktop.view.widgets import segmented_choice
 from negpy.desktop.view.widgets.segmented_choice import MenuButton
 
 _CHOICES = (("fa5s.globe", "Global"), ("fa5s.moon", "Shadows"), ("fa5s.sun", "Highlights"))
@@ -216,6 +218,21 @@ def test_segmented_edited_marks_each_choice(qapp):
     seg.set_edited(2, 3)
     assert seg.is_edited(2) and not seg.is_edited(0)
     assert seg.sizeHint() == hint
+
+
+@pytest.mark.parametrize("count", [3, 42])
+def test_a_named_choice_counts_its_edits_inside_its_own_segment(qapp, monkeypatch, count):
+    painted = []
+    real = segmented_choice.paint_edit_count
+    monkeypatch.setattr(segmented_choice, "paint_edit_count", lambda *args: (painted.append(args[3]), real(*args)))
+    seg = _segmented()
+    seg.resize(seg.sizeHint())
+    plain = seg.grab().toImage()
+    seg.set_edited(1, count)
+    image, own = seg.grab().toImage(), seg._segments()[1]
+    changed = [x for x in range(seg.width()) for y in range(seg.height()) if image.pixel(x, y) != plain.pixel(x, y)]
+    assert painted == [count]
+    assert changed and own.left() < min(changed) and max(changed) < own.right() - 1
 
 
 def test_segmented_ignores_the_wheel(qapp):

@@ -541,6 +541,11 @@ def edit_count_text(count: int) -> str:
     return str(count) if count < 100 else "99+"
 
 
+def edit_count_width(count: int) -> int:
+    """What a count adds to the name before it."""
+    return THEME.space_xs + QFontMetrics(edit_count_font()).horizontalAdvance(edit_count_text(count)) if count else 0
+
+
 def edit_count_font() -> QFont:
     font = QFont(ui_font_family())
     font.setPixelSize(THEME.font_size_micro)
