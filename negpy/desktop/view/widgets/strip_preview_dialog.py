@@ -133,9 +133,6 @@ class _StripSlider(PillSlider):
         else:
             self.mousePressEvent(event)
 
-    def is_moved(self) -> bool:
-        return self.value() != self.default
-
 
 _DISCOVERY_EMPTY = tr("Finding the frames on the strip…")
 

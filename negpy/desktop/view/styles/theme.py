@@ -114,8 +114,11 @@ class ThemeConfig:
     # What the Temperature slider's handle turns to at its cool and warm ends.
     temp_cool: str = "#6F92FF"
     temp_warm: str = "#FF9A3C"
-    # The line from a slider's default to its handle.
-    slider_fill: str = "#7A7A7A"
+    # A slider's line, and the one gray of all on it: the part from the default to the handle, the
+    # ticks and the signs. Translucent (#AARRGGBB: QColor reads it, not rgba()), so they keep their
+    # contrast on any surface; on a card the line is bg_input.
+    slider_line: str = "#25000000"
+    slider_fill: str = "#33FFFFFF"
     # Dodge & Burn: the same amber and blue on the overlay, the mask list and the printing notes.
     dodge: str = "#E8C84A"
     burn: str = "#4A8FE8"

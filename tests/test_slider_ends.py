@@ -144,14 +144,27 @@ def test_a_press_that_moves_becomes_a_drag_with_one_commit(qapp, inverted):
     assert committed == [slider.value()]
 
 
+@pytest.mark.parametrize("inverted", [False, True])
+def test_fast_clicks_on_a_sign_stop_at_the_limit(qapp, inverted):
+    """A click that grabs the handle there makes the next one a double-click, which resets."""
+    slider, _ = _slider(inverted=inverted)
+    track = slider.slider
+    for x, limit in ((track.END_WIDTH - 1, 0.0), (track.width() - track.END_WIDTH, 5.0)):
+        limit = 5.0 - limit if inverted else limit
+        slider.setValue(abs(limit - 0.1))
+        for click in range(6):
+            (QTest.mouseDClick if click % 2 else QTest.mouseClick)(track, LEFT, pos=QPoint(x, 10))
+        assert slider.value() == limit
+
+
 def test_a_press_on_the_handle_grabs_it_where_it_is(qapp):
     slider, committed = _slider()
-    at = _handle(slider) + QPoint(7, 0)
+    at = _handle(slider) + QPoint(8, 0)  # the handle is drawn to 7
     QTest.mouseClick(slider.slider, LEFT, pos=at)
     assert slider.value() == 2.0 and committed == []
     QTest.mousePress(slider.slider, LEFT, pos=at)
     QTest.mouseMove(slider.slider, at + QPoint(30, 0))
-    assert abs(slider.slider._handle_x() - (at.x() - 7 + 30)) <= 1
+    assert abs(slider.slider._handle_x() - (at.x() - 8 + 30)) <= 1
     QTest.mouseRelease(slider.slider, LEFT, pos=at + QPoint(30, 0))
 
 
