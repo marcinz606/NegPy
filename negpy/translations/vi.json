@@ -3977,6 +3977,7 @@
   "{summary} · preview {value}/{total}": "{summary} · xem trước {value}/{total}",
   "{summary} · {value} left out": "{summary} · {value} bị bỏ ra",
   "{temp:.0f} °C": "{temp:.0f} °C",
+  "{title} Guide": "Hướng dẫn {title}",
   "{title} is running; export once it finishes.": "{title} đang chạy; hãy xuất khi nó hoàn tất.",
   "{title} is this frame's own": "{title} là riêng của khung hình này",
   "{title}: {name} ({current}/{total})": "{title}: {name} ({current}/{total})",

@@ -3,9 +3,9 @@ from functools import lru_cache
 
 import numpy as np
 import qtawesome as qta
-from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QVariantAnimation, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QVariantAnimation, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QFontMetricsF, QImage, QPainter, QPen
-from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QToolTip, QWidget
+from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QWidget
 
 from negpy.desktop.view.styles.templates import (
     COMPACT_BUTTON_HEIGHT,
@@ -354,16 +354,10 @@ class SegmentedChoice(QWidget):
         self._chip_x = x
         self.update()
 
-    def event(self, e) -> bool:
-        if e.type() == QEvent.Type.ToolTip:
-            i = self._segment_at(e.pos().toPointF())
-            if i >= 0 and self._tips[i]:
-                QToolTip.showText(e.globalPos(), wrap_tooltip(self._tips[i]), self, self._segments()[i].toRect())
-                return True
-            if i in self._icon_only:
-                QToolTip.showText(e.globalPos(), self._choices[i][1], self, self._segments()[i].toRect())
-                return True
-        return super().event(e)
+    def tip_at(self, pos: QPoint) -> tuple[str, QRect | None] | None:
+        i = self._segment_at(pos.toPointF())
+        text = self._tips[i] or (self._choices[i][1] if i in self._icon_only else "") if i >= 0 else ""
+        return (text, self._segments()[i].toRect()) if text else None
 
     def mouseMoveEvent(self, e) -> None:  # noqa: N802
         self._hover = self._segment_at(e.position())

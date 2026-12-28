@@ -3977,6 +3977,7 @@
   "{summary} · preview {value}/{total}": "{summary} · 미리보기 {value}/{total}",
   "{summary} · {value} left out": "{summary} · {value}개 제외",
   "{temp:.0f} °C": "{temp:.0f} °C",
+  "{title} Guide": "{title} 가이드",
   "{title} is running; export once it finishes.": "{title}이(가) 실행 중입니다. 끝난 뒤에 내보내세요.",
   "{title} is this frame's own": "{title}은(는) 이 프레임 고유의 값입니다",
   "{title}: {name} ({current}/{total})": "{title}: {name} ({current}/{total})",

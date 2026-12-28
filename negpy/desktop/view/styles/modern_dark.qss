@@ -386,8 +386,7 @@ QMenu::separator {
     margin: 4px 8px;
 }
 
-/* Tooltip box — match the panel surface and give it a subtle border so the
-   rich-text keycap chips sit on a consistent backdrop. */
+/* A tooltip that Qt opens itself. The ones NegPy shows on hover are drawn in widgets/tooltip.py. */
 QToolTip {
     background-color: @bg_header;
     color: @text_primary;

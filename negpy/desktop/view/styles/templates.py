@@ -7,7 +7,22 @@ import re
 
 import qtawesome as qta
 from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QIconEngine, QImage, QLinearGradient, QPainter, QPalette, QPixmap
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QIconEngine,
+    QImage,
+    QLinearGradient,
+    QPainter,
+    QPalette,
+    QPixmap,
+    QTextBlockFormat,
+    QTextCursor,
+    QTextDocument,
+    QTextLayout,
+)
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -458,6 +473,55 @@ def accessible_name_from_tooltip(tip: str) -> str:
     return re.split(r": | — ", plain, maxsplit=1)[0]
 
 
+class _LitOnHover(QObject):
+    """Lights a button's icon while the pointer is on it."""
+
+    def __init__(self, btn: QPushButton, rest: QIcon, lit: QIcon) -> None:
+        super().__init__(btn)
+        self._icons = {QEvent.Type.Enter: lit, QEvent.Type.Leave: rest}
+        btn.installEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if (icon := self._icons.get(event.type())) is not None:
+            obj.setIcon(icon)
+        return False
+
+
+def guide_button(tooltip: str) -> QPushButton:
+    """The ⓘ that opens a guide: a header button that lights up under the pointer."""
+    rest, lit = (
+        qta.icon("fa5s.info-circle", color=color, color_disabled=THEME.text_muted) for color in (THEME.text_hint, THEME.text_primary)
+    )
+    btn = header_button(rest, tooltip)
+    _LitOnHover(btn, rest, lit)
+    return btn
+
+
+_PLAIN_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*(?=[\s,;(]|\.(?:\s|$))")
+
+
+def sentence_start(text: str) -> str:
+    """Capitalizes what followed a "name: ", now a sentence of its own. A path, a file name or a number
+    stays as written."""
+    word = _PLAIN_WORD.match(text)
+    return text[0].upper() + text[1:] if word and word.group().islower() else text
+
+
+def set_line_height(doc: QTextDocument, percent: int) -> None:
+    """Space the lines of `doc` to `percent` of the height of its letters. Qt's own percentage counts the
+    space a font already leaves between lines, which is a lot in Japanese and none in English."""
+    sample = QTextLayout(doc.toPlainText().strip().partition("\n")[0], doc.defaultFont())
+    sample.beginLayout()
+    line = sample.createLine()
+    sample.endLayout()
+    own_space = 1 + line.leading() / line.height()
+    spacing = QTextBlockFormat()
+    spacing.setLineHeight(max(100, percent / own_space), QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+    cursor = QTextCursor(doc)
+    cursor.select(QTextCursor.SelectionType.Document)
+    cursor.mergeBlockFormat(spacing)
+
+
 def wrap_tooltip(text: str, footer: str = "") -> str:
     """Plain-text tooltips never word-wrap in Qt; rich text does. Wrap in <qt> so
     long tooltips break into lines instead of spanning the screen. Text that
@@ -618,6 +682,7 @@ class StatusStrip(QWidget):
         self._summary.setStyleSheet(f"color: {THEME.text_secondary}; font-size: {THEME.font_size_small}px;")
 
         self._message = QLabel("")
+        self._message.tip_as_written = True  # it may name a file
         self._message.setWordWrap(True)
         self._message.setStyleSheet(f"color: {THEME.text_secondary}; font-size: {THEME.font_size_small}px;")
 

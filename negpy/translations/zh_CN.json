@@ -3977,6 +3977,7 @@
   "{summary} · preview {value}/{total}": "{summary} · 预览 {value}/{total}",
   "{summary} · {value} left out": "{summary} · 排除 {value} 个",
   "{temp:.0f} °C": "{temp:.0f} °C",
+  "{title} Guide": "{title}指南",
   "{title} is running; export once it finishes.": "{title}正在运行；完成后再导出。",
   "{title} is this frame's own": "{title}为此画面独有",
   "{title}: {name} ({current}/{total})": "{title}：{name}（{current}/{total}）",

@@ -30,6 +30,7 @@ from negpy.desktop.converters import ImageConverter
 from negpy.desktop.view.styles.templates import (
     StatusStrip,
     field_row,
+    guide_button,
     header_button,
     hint_label,
     icon_text,
@@ -228,7 +229,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         self.help_lbl = hint_label(_DISCOVERY_HELP if self._discovers else _FEEDER_HELP)
         help_row.addWidget(self.help_lbl)
         help_row.addStretch()
-        self.help_btn = header_button(qta.icon("fa5s.info-circle", color=THEME.text_hint), tr("Offset, Drift and cropping, in full"))
+        self.help_btn = guide_button(tr("Offset, Drift and cropping, in full"))
         self.help_btn.setVisible(has_guide(_GUIDE_KEY))
         self.help_btn.clicked.connect(lambda: SectionHelpDialog(_GUIDE_KEY, tr("Strip Preview"), self, repo=self._repo).exec())
         help_row.addWidget(self.help_btn)
