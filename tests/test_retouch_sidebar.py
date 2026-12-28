@@ -6,7 +6,7 @@ from PyQt6.QtTest import QTest
 
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.retouch import RetouchSidebar
-from negpy.features.retouch.models import RetouchConfig
+from negpy.features.retouch.models import IR_ICE, RetouchConfig
 
 
 def _sidebar():
@@ -202,3 +202,43 @@ def test_clone_sliders_follow_a_drag(qapp):
         QTest.mouseMove(track, QPoint(track.width() - 2, y))
         QTest.mouseRelease(track, Qt.MouseButton.LeftButton, pos=QPoint(track.width() - 2, y))
         assert slider.value() == 100.0, slider.label.text()
+
+
+def _ice_state(controller, sb, readable=True, status="cleaned", **retouch):
+    controller.state.config = replace(controller.state.config, retouch=RetouchConfig(ir_dust_remove=True, **retouch))
+    controller.state.has_ir, controller.state.ice_readable, controller.state.ice_status = True, readable, status
+    sb.sync_ui()
+
+
+def test_each_ir_method_shows_its_own_settings(qapp):
+    controller, sb = _sidebar()
+    _ice_state(controller, sb, ir_engine=IR_ICE)
+    assert sb.ir_method_btn.currentData() == IR_ICE
+    assert not sb.ice_threshold_slider.isHidden() and not sb.ice_fine_btn.isHidden()
+    assert sb.ir_threshold_slider.isHidden() and sb.ice_hint.isHidden()
+
+    _ice_state(controller, sb)
+    assert sb.ice_threshold_slider.isHidden() and sb.ice_fine_btn.isHidden()
+    assert not sb.ir_threshold_slider.isHidden() and not sb.ir_method_widget.isHidden()
+
+
+def test_a_scan_ice_cannot_read_offers_no_method(qapp):
+    controller, sb = _sidebar()
+    _ice_state(controller, sb, readable=False, status="", ir_engine=IR_ICE)
+    assert sb.ir_method_widget.isHidden() and sb.ice_threshold_slider.isHidden()
+    assert not sb.ir_threshold_slider.isHidden(), "the standard repair is what runs"
+
+
+def test_a_missing_nkscan_is_said_on_the_card(qapp):
+    controller, sb = _sidebar()
+    _ice_state(controller, sb, status="missing", ir_engine=IR_ICE)
+    assert not sb.ice_hint.isHidden() and "not cleaned" in sb.ice_hint.text()
+
+
+def test_the_ice_threshold_moves_the_photo_on_release(qapp):
+    controller, sb = _sidebar()
+    _ice_state(controller, sb, ir_engine=IR_ICE)
+    sb.ice_threshold_slider.valueChanged.emit(10.0)
+    controller.apply_config.assert_not_called()
+    sb.ice_threshold_slider.valueCommitted.emit(10.0)
+    assert controller.apply_config.call_args[0][0].retouch.ice_threshold == 0.1

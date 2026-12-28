@@ -122,6 +122,7 @@ _SHAPE_FOR_TOOL = {
 _LOCAL_TOOLS = (ToolMode.NONE, *_SHAPE_FOR_TOOL)
 
 _IR_CORRECTED_ALPHA = 55  # dim wash over repaired regions
+_ICE_ALPHA = 200  # where ICE changed the photo most
 _CLIP_WASH_ALPHA = 200  # clipped pixels must read as marks over any print
 _RETOUCH_PIN_SIZE_PX = 16.0
 _RETOUCH_PIN_HIT_PX = 9.5
@@ -3189,6 +3190,33 @@ class CanvasOverlay(QWidget):
             wash = self._mask_wash_qimage(mask, color)
             if wash is not None:
                 painter.drawImage(self._content_view_rect(), wash)
+        ice = self._ice_wash_qimage()
+        if ice is not None:
+            painter.drawImage(self._content_view_rect(), ice)
+
+    def _ice_wash_qimage(self) -> Optional[QImage]:
+        """ICE's repairs, shaded by how much each pixel changed: it rebuilds much of a frame, most of
+        it by no more than the grain. Remapped and cached as `_mask_wash_qimage` is."""
+        amount = self.state.preview_ice
+        with self.state.metrics_lock:
+            uv_grid = self.state.last_metrics.get("uv_grid")
+        if amount is None or uv_grid is None:
+            return None
+        color = QColor(palette_for(self.state.color_vision).pair[1])
+        key = (id(uv_grid), id(amount), color.rgb())
+        hit = self._wash_cache.get(id(amount))
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        h, w = amount.shape[:2]
+        map_x = (uv_grid[..., 0] * (w - 1)).astype(np.float32)
+        map_y = (uv_grid[..., 1] * (h - 1)).astype(np.float32)
+        shown = negpy_core.remap(np.ascontiguousarray(amount, dtype=np.float32), map_x, map_y, border="constant")
+        alpha = np.clip(shown, 0.0, 1.0)[..., None] * _ICE_ALPHA
+        tint = np.array([color.redF(), color.greenF(), color.blueF(), 1.0], dtype=np.float32)
+        buf = np.ascontiguousarray((alpha * tint).astype(np.uint8))
+        img = QImage(buf.data, buf.shape[1], buf.shape[0], buf.shape[1] * 4, QImage.Format.Format_RGBA8888_Premultiplied).copy()
+        self._wash_cache[id(amount)] = (key, img)
+        return img
 
     def _ir_layer_qimage(self) -> Optional[QImage]:
         """Geometry-aligned IR layer: preview_ir resampled through the render's

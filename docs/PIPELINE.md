@@ -274,6 +274,7 @@ The IR channel, statistical detection and traced scratch lines each give one con
     5.  **Routed inpaint**: chebyshev radius ≥ 5 at detection scale goes to structure-following inpaint with the same grain, within a 2% frame budget.
 
     B&W silver and Kodachrome (the IR plane mirrors the image) are detected and skipped.
+*   **ICE** (`ir_engine`, nkscan's `clean_dust`): runs in the TIFF loader on the whole 16-bit frame, before source encoding, orientation, flat field and any half slice, because its dither follows the pixel's place in the frame and its calibration reads the whole frame. The output is byte-identical to a scan cleaned with ICE. `ice_threshold` $t$ sets the clean-film margin $1 - t$ (default $0.02$, Nikon's) and `ice_fine` the Fine quality. It needs the Coolscan model, film and resolution, from the ImageDescription or the embedded Nikon profile; B&W, 8-bit files and composites take the infrared dust removal above. A decode that ICE handled reaches the engines without an IR plane, also when ICE could not run, so no other repair stands in for it. `ice_token` keys every source cache.
 *   **ICE at scan time** (nkscan only): the driver's openICE port, baked into the file.
 *   **Automatic dust removal** (`dust_remove`, Threshold, Size):
     1.  **Plane**: the source min-pooled to `ir_detect_target`, because an area average dilutes a two-pixel speck below the grain.

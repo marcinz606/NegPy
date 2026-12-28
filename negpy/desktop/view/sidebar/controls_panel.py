@@ -63,6 +63,7 @@ from negpy.desktop.view.sidebar.lab import LabSidebar
 from negpy.desktop.view.sidebar.altprocess import AltProcessSidebar
 from negpy.desktop.view.sidebar.toning import ToningSidebar
 from negpy.desktop.view.sidebar.retouch import RetouchSidebar
+from negpy.features.retouch.models import IR_ICE
 from negpy.desktop.view.sidebar.local import LocalSidebar
 from negpy.desktop.view.sidebar.finish import FinishSidebar
 
@@ -1443,6 +1444,7 @@ class ControlsPanel(QWidget):
         # Every repair that reaches the pixels, and each setting while it steers one. The Clone
         # brush settings only set the next stroke, which keeps its own copy.
         ir_on = ret.ir_dust_remove and self.controller.state.has_ir
+        ice_on = ir_on and self.controller.state.ice_readable and ret.ir_engine == IR_ICE
         retouch_count = sum(
             [
                 ret.dust_remove,
@@ -1457,7 +1459,9 @@ class ControlsPanel(QWidget):
                     if ret.dust_remove
                     else ()
                 ),
-                ir_on and ret.ir_threshold != _ret.ir_threshold,
+                ir_on and not ice_on and ret.ir_threshold != _ret.ir_threshold,
+                ice_on and ret.ice_threshold != _ret.ice_threshold,
+                ice_on and ret.ice_fine,
                 bool(ret.scratch_lines) and ret.scratch_threshold != _ret.scratch_threshold,
             ]
         )

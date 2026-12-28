@@ -58,7 +58,7 @@ from negpy.features.process.models import (
     scan_setup_values,
     with_process_mode,
 )
-from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source, with_scanner_positive_default
+from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source, with_ice_default, with_scanner_positive_default
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.hdr.logic import resolve_anchor, seed_shadow_density
 from negpy.features.hdr.models import ANCHOR_EV_UNSET, HdrConfig, hdr_frame_paths
@@ -217,6 +217,10 @@ class AppState:
     # None before that read and on a source that carries none.
     preview_embedded: Optional[Any] = None
     has_ir: bool = False
+    ice_readable: bool = False  # ICE can clean this scan
+    ice_status: str = ""  # what ICE did in the decode of preview_raw (features.retouch.ice)
+    ice_share: float = 0.0  # share of the scan ICE rebuilt
+    preview_ice: Optional[Any] = None  # strength of the Marked overlay, float32 0-1 (H,W)
     ir_degenerate: bool = False  # IR plane carries image content (B&W/Kodachrome) → IR restore disabled
     original_res: tuple[int, int] = (0, 0)
     clipboard: Optional[WorkspaceConfig] = None
@@ -1758,7 +1762,7 @@ class DesktopSessionManager(QObject):
         # print/transfer curves are an identity at it (transfer_grade_ref, test_transparency_transfer.py).
         config = self._apply_sticky_settings(DEFAULT_WORKSPACE_CONFIG, only_global=False, path=asset["path"], asset=asset)
         config = self._overlay_roll_defaults(self._with_capture_facts(config, asset["path"]), asset, fresh=True)
-        config = self._asset_defaults(config, asset)
+        config = with_ice_default(self._asset_defaults(config, asset), asset["path"])
         return config if self._roll_sets_positive(asset) else with_scanner_positive_default(config, asset["path"])
 
     def _with_capture_facts(self, config: WorkspaceConfig, path: str) -> WorkspaceConfig:
@@ -3205,6 +3209,8 @@ class DesktopSessionManager(QObject):
         self._preview_history = None
         self.state.preview_raw = None
         self.state.preview_ir = None
+        self.state.preview_ice = None
+        self.state.ice_readable, self.state.ice_status = False, ""
         self.state.preview_detect = None
         self.state.preview_embedded = None
         self.state.peek_frame = None

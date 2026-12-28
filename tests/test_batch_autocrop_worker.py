@@ -35,6 +35,7 @@ class _PreviewService:
         bake_camera_wb=False,  # noqa: ARG002 (accepted, not asserted on)
         lens_corrections=LensCorrections(),  # noqa: ARG002 (accepted, not asserted on)
         lens_flatfield=None,  # noqa: ARG002 (accepted, not asserted on)
+        ice=None,  # noqa: ARG002 (accepted, not asserted on)
     ):
         self.linear_calls.append(
             {
