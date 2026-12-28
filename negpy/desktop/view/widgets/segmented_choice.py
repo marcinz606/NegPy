@@ -7,7 +7,14 @@ from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QV
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QFontMetricsF, QImage, QPainter, QPen
 from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QToolTip, QWidget
 
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, default_button_height, paint_edit_count, tool_toggle_qss, wrap_tooltip
+from negpy.desktop.view.styles.templates import (
+    ICON_BUTTON_WIDTH,
+    default_button_height,
+    edit_count_width,
+    paint_edit_count,
+    tool_toggle_qss,
+    wrap_tooltip,
+)
 from negpy.desktop.view.styles.theme import THEME
 
 
@@ -165,7 +172,7 @@ def icon_ink(icon_name: str, size: int, dpr: float) -> QRectF:
     """Where icon *icon_name* has drawn pixels inside its *size* box: a glyph rarely fills the
     box, and a narrow one leaves empty columns on both sides."""
     box = QRectF(0, 0, size, size)
-    ink = _ink(qta.icon(icon_name, color="#ffffff").pixmap(QSize(size, size), dpr).toImage())
+    ink = _ink(qta.icon(icon_name, color=THEME.mark_photo).pixmap(QSize(size, size), dpr).toImage())
     return (ink & box) if not ink.isEmpty() else box
 
 
@@ -178,7 +185,7 @@ def _label_ink(label: str, font: QFont, dpr: float) -> tuple[float, float]:
     another font for a script."""
     key = (label, font.key(), dpr)
     if key not in _label_ink_cache:
-        if len(_label_ink_cache) >= 1024:  # edit counts make new labels
+        if len(_label_ink_cache) >= 1024:
             _label_ink_cache.clear()
         _label_ink_cache[key] = _measure_label(label, font, dpr)
     return _label_ink_cache[key]
@@ -194,7 +201,7 @@ def _measure_label(label: str, font: QFont, dpr: float) -> tuple[float, float]:
     p = QPainter(img)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setFont(font)
-    p.setPen(QColor("#ffffff"))
+    p.setPen(QColor(THEME.mark_photo))
     p.drawText(QRectF(pad, 0, width, height), Qt.AlignmentFlag.AlignVCenter, label)
     p.end()
     ink = _ink(img)
@@ -419,9 +426,6 @@ class SegmentedChoice(QWidget):
             p.setFont(font)
             show_label = i not in self._icon_only
             show_icon = bool(icon_name) and (icons or not show_label)
-            if self._edited[i]:
-                # Drawn in the segment's own padding, so an edit never moves the other segments.
-                label = f"{label} · {self._edited[i]}"
             # Centered on what is drawn, not on the icon's box or the label's advance: a narrow glyph
             # or a side bearing would put it off center.
             dpr = self.devicePixelRatioF()
@@ -429,8 +433,10 @@ class SegmentedChoice(QWidget):
             ink = icon_ink(icon_name, self._ICON, dpr) if show_icon else QRectF()
             # Between what is drawn: what a glyph as wide as its box had, with the box's margin.
             gap = THEME.space_lg if (show_icon and show_label) else 0
+            # Drawn in the segment's own padding, so an edit never moves the other segments.
+            count_w = edit_count_width(self._edited[i]) if show_label else 0
             # On a whole device pixel, where Qt puts a pixmap anyway and where the label was measured.
-            x = math.floor((r.center().x() - (ink.width() + gap + text_w) / 2) * dpr + 0.5) / dpr
+            x = math.floor((r.center().x() - (ink.width() + gap + text_w + count_w) / 2) * dpr + 0.5) / dpr
             if show_icon:
                 tint = color[0] if color else (THEME.text_primary if current else THEME.text_hint)
                 p.setOpacity(1.0 if (current or not color or not usable) else 0.55)
@@ -440,11 +446,15 @@ class SegmentedChoice(QWidget):
             if show_label:
                 fg = THEME.text_muted if not usable else (THEME.text_primary if current else THEME.text_secondary)
                 p.setPen(QColor(fg))
-                origin = x + ink.width() + gap - text_left
+                text_x = x + ink.width() + gap
                 advance = QFontMetricsF(font).horizontalAdvance(label)
-                p.drawText(QRectF(origin, r.top(), advance + 1, r.height()), Qt.AlignmentFlag.AlignVCenter, label)
-            if self._edited[i] and not show_label:
-                # Placed from the icon's box, so the counts of a row line up whatever the glyphs.
-                count_x = r.center().x() + self._ICON / 2 + THEME.space_xs
-                top = r.center().y() - self._ICON / 2 - THEME.space_xs
+                p.drawText(QRectF(text_x - text_left, r.top(), advance + 1, r.height()), Qt.AlignmentFlag.AlignVCenter, label)
+            if self._edited[i]:
+                if show_label:
+                    count_x = text_x + text_w + THEME.space_xs / 2
+                    top = r.center().y() - QFontMetrics(font).height() / 2
+                else:
+                    # Placed from the icon's box, so the counts of a row line up whatever the glyphs.
+                    count_x = r.center().x() + self._ICON / 2 + THEME.space_xs
+                    top = r.center().y() - self._ICON / 2 - THEME.space_xs
                 paint_edit_count(p, count_x, top, self._edited[i], THEME.text_primary if usable else THEME.text_muted)

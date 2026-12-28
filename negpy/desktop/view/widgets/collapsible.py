@@ -13,9 +13,16 @@ from PyQt6.QtWidgets import (
     QLabel,
     QStackedLayout,
 )
-from PyQt6.QtGui import QIcon
-from PyQt6.QtCore import QEvent, QObject, Qt, pyqtSignal
-from negpy.desktop.view.styles.templates import FIELD_LABEL_WIDTH, HEADER_HEIGHT, header_button, tool_toggle
+from PyQt6.QtGui import QIcon, QPainter
+from PyQt6.QtCore import QEvent, QObject, QSize, Qt, pyqtSignal
+from negpy.desktop.view.styles.templates import (
+    FIELD_LABEL_WIDTH,
+    HEADER_HEIGHT,
+    edit_count_width,
+    header_button,
+    paint_edit_count,
+    tool_toggle,
+)
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import Fold
 from negpy.desktop.view.widgets.sliders import align_slider_columns
@@ -115,6 +122,37 @@ class _HoldReleaseGuard(QObject):
         return False
 
 
+class _Title(QLabel):
+    """A card's name, with its edit count raised after it as on a tab. text() is the name alone."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self._edits = 0
+
+    def set_edits(self, count: int) -> None:
+        if count != self._edits:
+            self._edits = count
+            self.setAccessibleName(f"{self.text()} · {count}" if count else "")
+            self.updateGeometry()
+            self.update()
+
+    def edits(self) -> int:
+        return self._edits
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return super().sizeHint() + QSize(edit_count_width(self._edits), 0)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return super().minimumSizeHint() + QSize(edit_count_width(self._edits), 0)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if self._edits:
+            fm = self.fontMetrics()
+            x = fm.horizontalAdvance(self.text()) + THEME.space_xs / 2
+            paint_edit_count(QPainter(self), x, (self.height() - fm.height()) // 2, self._edits)
+
+
 class CollapsibleSection(QWidget):
     """
     A simple collapsible container with a header button and configurable initial state.
@@ -182,7 +220,7 @@ class CollapsibleSection(QWidget):
             self.icon_label.setPixmap(icon.pixmap(14, 14))
             btn_layout.addWidget(self.icon_label)
 
-        self.title_label = QLabel(self._title_text)
+        self.title_label = _Title(self._title_text)
         self.title_label.setStyleSheet(
             f"font-weight: {THEME.weight_semibold}; font-size: {THEME.font_size_header}px; letter-spacing: 0.01em; background: transparent;"
         )
@@ -282,14 +320,14 @@ class CollapsibleSection(QWidget):
             self.chevron_label.setPixmap(qta.icon("fa5s.chevron-right", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
 
     def set_modified(self, count: int) -> None:
-        """Append count to the title when non-zero and show the reset button. The count is the
+        """Count the edits after the title and show the reset button. The count is the
         distance from NegPy's defaults; the scope pair carries the roll state."""
         self.modified_count = count
         visible = count > 0
         self.reset_btn.setVisible(visible)
         if self.compare_btn is not None:
             self.compare_btn.setVisible(visible)
-        self.title_label.setText(f"{self._title_text} · {count}" if visible else self._title_text)
+        self.title_label.set_edits(count)
         self._refresh_scope_stripe()
 
     def set_roll_revert(self, available: bool) -> None:

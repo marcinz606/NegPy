@@ -9,7 +9,8 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PyQt6.QtWidgets import QAbstractButton, QHBoxLayout, QLayout, QVBoxLayout, QWidget
 import qtawesome as qta
 
-from negpy.desktop.view.styles.templates import FieldLabel, wrap_tooltip
+from negpy.desktop.view.styles.fonts import ui_font_family
+from negpy.desktop.view.styles.templates import FieldLabel, edit_count_width, paint_edit_count, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 
@@ -32,7 +33,7 @@ class FoldButton(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._edits = 0
         self._warning = False
-        self._font = QFont(self.font())
+        self._font = QFont(ui_font_family())
         self._font.setPixelSize(THEME.font_size_base)
         self._font.setWeight(QFont.Weight(THEME.weight_semibold))
         if not text:
@@ -52,7 +53,7 @@ class FoldButton(QAbstractButton):
 
     def sizeHint(self) -> QSize:  # noqa: N802
         # A sub-header's mark follows its name.
-        text = QFontMetrics(self._font).horizontalAdvance(f"{self.text()} · 99") if self.text() else 0
+        text = QFontMetrics(self._font).horizontalAdvance(self.text()) + edit_count_width(99) if self.text() else 0
         return QSize(self.GUTTER + text, max(QFontMetrics(self._font).height(), _CHEVRON + 2 * THEME.space_xs))
 
     def enterEvent(self, event) -> None:
@@ -68,14 +69,18 @@ class FoldButton(QAbstractButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rest = THEME.text_primary if self.underMouse() else THEME.text_secondary if self.text() else THEME.text_hint
         color = THEME.mark_edited if self._edits else rest
-        text = f"{self.text()} · {self._edits}" if self._edits and not self.isChecked() else self.text()
         icon = qta.icon("fa5s.chevron-down" if self.isChecked() else "fa5s.chevron-right", color=color)
         top = (self.height() - _CHEVRON) // 2
         p.drawPixmap(0, top, icon.pixmap(_CHEVRON, _CHEVRON))
         if self.text():
             p.setFont(self._font)
             p.setPen(QColor(color))
-            p.drawText(QRectF(self.GUTTER, 0, self.width() - self.GUTTER, self.height()), Qt.AlignmentFlag.AlignVCenter, text)
+            p.drawText(QRectF(self.GUTTER, 0, self.width() - self.GUTTER, self.height()), Qt.AlignmentFlag.AlignVCenter, self.text())
+            if self._edits and not self.isChecked():
+                fm = QFontMetrics(self._font)
+                x = self.GUTTER + fm.horizontalAdvance(self.text()) + THEME.space_xs / 2
+                # The button is no higher than its name, so the count starts just inside it.
+                paint_edit_count(p, x, max(1, (self.height() - fm.height()) // 2), self._edits, color)
         if self.is_warning():
             if self.text():
                 center = QPointF(self.GUTTER + QFontMetrics(self._font).horizontalAdvance(self.text()) + THEME.space_md, self.height() / 2)

@@ -447,7 +447,7 @@ class MetadataSidebar(BaseSidebar):
         self.sync_ui()
 
     def _sync_scope_buttons(self) -> None:
-        """Each card's Frame/Roll pair, Reset to Roll and "· N" count. Metadata is roll-wide by
+        """Each card's Frame/Roll pair, Reset to Roll and edit count. Metadata is roll-wide by
         default -- one camera, one stock, one development -- so a card reads Roll until
         this frame is given something of its own. Frames that are not one roll have no
         shared camera or stock to read, so they are the frame's own with Roll disabled."""

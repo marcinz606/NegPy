@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import QAbstractButton
 import qtawesome as qta
 
 from negpy.desktop.view.styles.fonts import ui_font_family
-from negpy.desktop.view.styles.templates import edit_count_font, edit_count_text, paint_edit_count
+from negpy.desktop.view.styles.templates import edit_count_width, paint_edit_count
 from negpy.desktop.view.styles.theme import THEME
 
 _STACKED_ICON = 21
@@ -18,10 +18,6 @@ def _font(checked: bool) -> QFont:
     font.setPixelSize(THEME.font_size_base)
     font.setWeight(QFont.Weight(THEME.weight_semibold if checked else THEME.weight_medium))
     return font
-
-
-def _count_width(count: int) -> int:
-    return THEME.space_xs + QFontMetrics(edit_count_font()).horizontalAdvance(edit_count_text(count)) if count else 0
 
 
 class PanelTab(QAbstractButton):
@@ -58,7 +54,7 @@ class PanelTab(QAbstractButton):
         """Widest name at the checked weight, with room for a count of ``edits``, so a tab spills into »
         before either clips."""
         text = max(QFontMetrics(_font(True)).horizontalAdvance(label) for label in labels)
-        return text + 2 * THEME.space_md if stacked else text + _ICON + THEME.space_md + _count_width(edits) + 2 * (THEME.space_xs + 1)
+        return text + 2 * THEME.space_md if stacked else text + _ICON + THEME.space_md + edit_count_width(edits) + 2 * (THEME.space_xs + 1)
 
     def sizeHint(self) -> QSize:
         """The room for the name and the count shown now, clear of the chip's sides."""
@@ -104,7 +100,7 @@ class PanelTab(QAbstractButton):
             text_rect = QRect((w - text_w) // 2, top + size + THEME.space_xs, text_w, fm.height())
         else:
             size = _ICON
-            left = (w - size - (THEME.space_md + text_w + _count_width(self._edits) if text_w else 0)) // 2
+            left = (w - size - (THEME.space_md + text_w + edit_count_width(self._edits) if text_w else 0)) // 2
             icon_rect = QRect(left, (h - size) // 2, size, size)
             text_rect = QRect(left + size + THEME.space_md, (h - fm.height()) // 2, text_w, fm.height())
         mode = QIcon.Mode.Active if hover else QIcon.Mode.Normal

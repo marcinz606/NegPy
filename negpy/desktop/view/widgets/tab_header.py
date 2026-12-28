@@ -90,6 +90,8 @@ class TabHeader(CollapsibleSection):
         live = self._live_sections()
         edited = [s for s in live if s.modified_count]
         self.set_modified(sum(s.modified_count for s in edited))
+        # The tab itself shows this count, and the state line says how many cards it is spread over.
+        self.title_label.set_edits(0)
         self.set_roll_revert(any(s.roll_revert_available for s in live))
         self.title_label.setText(
             tr("{value} of {value1} edited", value=len(edited), value1=count_of(len(live), "card")) if edited else tr("No cards edited")

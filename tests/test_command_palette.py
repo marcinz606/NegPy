@@ -100,6 +100,14 @@ def test_index_holds_live_controls_and_actions_only(qapp):
     assert [(e.name, e.where) for e in entries if e.kind == "preset"] == [("Portra Warm", "Preset")]
 
 
+def test_an_edited_card_keeps_its_name_and_synonyms(qapp):
+    window, root, _toe = _fake_window()
+    root.findChild(CollapsibleSection).set_modified(2)
+    entries = build_index(window)
+    assert [(e.kind, e.name) for e in rank(entries, "curve")] == [("card", "Tone")]
+    assert [e.where for e in entries if e.kind == "slider"] == ["Exposure › Tone"]
+
+
 def test_opening_a_preset_selects_it_and_starts_its_apply(qapp):
     window, _root, _toe = _fake_window()
     command_palette.open_entry(window, make_entry("preset", "Portra Warm", "Preset", "Portra Warm"))
