@@ -57,7 +57,7 @@ def test_control_factories_strip_shortcut_markup_and_detail_from_accessible_name
 
         seg = SegmentedChoice(
             (("mdi6.filmstrip", "Negative"), ("mdi6.image-outline", "Print")),
-            tooltip_with_shortcut("Curve view: choose what the plot shows", "cycle_curve_view"),
+            tooltip_with_shortcut("Curve view: choose what the plot shows", "toggle_parade_overlay"),
             icon_only=(0, 1),
         )
         assert seg.accessibleName() == "Curve view"

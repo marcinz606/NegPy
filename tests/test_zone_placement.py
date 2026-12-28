@@ -596,18 +596,18 @@ class TestZoneStripArming(unittest.TestCase):
         from negpy.desktop.view.widgets.charts import ZoneStripWidget
 
         strip = ZoneStripWidget()
-        strip.resize(110, 24)
+        strip.resize(30, 220)
         strip.update_data(np.full(11, 0.1))
         return strip
 
-    def _click(self, strip, x: float):
+    def _click(self, strip, zone: int):
         from PyQt6.QtCore import QEvent, QPointF, Qt
         from PyQt6.QtGui import QMouseEvent
 
         strip.mousePressEvent(
             QMouseEvent(
                 QEvent.Type.MouseButtonPress,
-                QPointF(x, 12.0),
+                QPointF(12.0, sum(strip._cell_bounds()[zone]) / 2),
                 Qt.MouseButton.LeftButton,
                 Qt.MouseButton.LeftButton,
                 Qt.KeyboardModifier.NoModifier,
@@ -619,14 +619,14 @@ class TestZoneStripArming(unittest.TestCase):
         strip._click_timer.stop()
         strip._fire_click()
 
-    def _double_click(self, strip, x: float):
+    def _double_click(self, strip, zone: int):
         from PyQt6.QtCore import QEvent, QPointF, Qt
         from PyQt6.QtGui import QMouseEvent
 
         strip.mouseDoubleClickEvent(
             QMouseEvent(
                 QEvent.Type.MouseButtonDblClick,
-                QPointF(x, 12.0),
+                QPointF(12.0, sum(strip._cell_bounds()[zone]) / 2),
                 Qt.MouseButton.LeftButton,
                 Qt.MouseButton.LeftButton,
                 Qt.KeyboardModifier.NoModifier,
@@ -637,8 +637,8 @@ class TestZoneStripArming(unittest.TestCase):
         strip = self._strip()
         zones: list = []
         strip.zone_clicked.connect(zones.append)
-        for n, x in enumerate((5.0, 55.0, 109.0)):  # cells 0, V, X
-            self._click(strip, x)
+        for n, zone in enumerate((0, 5, 10)):
+            self._click(strip, zone)
             self.assertEqual(len(zones), n)  # nothing yet: the double-click interval is still running
             self._settle(strip)
         self.assertEqual(zones, [0, 5, 10])
@@ -649,8 +649,8 @@ class TestZoneStripArming(unittest.TestCase):
         toggles: list = []
         strip.zone_clicked.connect(zones.append)
         strip.zone_double_clicked.connect(lambda: toggles.append(True))
-        self._click(strip, 55.0)  # the first click of the pair
-        self._double_click(strip, 55.0)
+        self._click(strip, 5)  # the first click of the pair
+        self._double_click(strip, 5)
         self._settle(strip)
         self.assertEqual(toggles, [True])
         self.assertEqual(zones, [])
@@ -662,7 +662,11 @@ class TestZoneStripArming(unittest.TestCase):
         strip = self._strip()
         strip.set_overlay_hint("Double-click: Zone Overlay on or off")
         move = QMouseEvent(
-            QEvent.Type.MouseMove, QPointF(55.0, 12.0), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier
+            QEvent.Type.MouseMove,
+            QPointF(12.0, sum(strip._cell_bounds()[5]) / 2),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
         )
         strip.mouseMoveEvent(move)
         self.assertIn("click to place a tone here", strip.toolTip())
@@ -685,10 +689,10 @@ class TestZoneStripArming(unittest.TestCase):
         from negpy.desktop.view.widgets.charts import ZoneStripWidget
 
         strip = ZoneStripWidget()
-        strip.resize(110, 24)
+        strip.resize(30, 220)
         zones: list = []
         strip.zone_clicked.connect(zones.append)
-        self._click(strip, 55.0)
+        self._click(strip, 5)
         self.assertEqual(zones, [])
 
 

@@ -221,8 +221,8 @@ def _measure_label(label: str, font: QFont, dpr: float) -> tuple[float, float]:
 class SegmentedChoice(QWidget):
     """One choice out of two to four, all in view: a track whose current segment is filled. A choice
     is (icon, label) or (icon, label, icon color); an icon_only segment shows its label as a
-    tooltip. The colored icon of a choice dims while another one is current. *compact* is the low,
-    quieter track over the Analysis chart."""
+    tooltip. With *name_current*, only the current one shows its label. The colored icon of a choice
+    dims while another one is current. *compact* is the low, quieter track over the Analysis chart."""
 
     currentChanged = pyqtSignal(int)
 
@@ -237,12 +237,14 @@ class SegmentedChoice(QWidget):
         data: tuple | None = None,
         icon_only: tuple[int, ...] = (),
         compact: bool = False,
+        name_current: bool = False,
     ):
         super().__init__(parent)
         self._choices = tuple(choices)
         self._compact = compact
         self._data = tuple(data) if data is not None else tuple(range(len(self._choices)))
-        self._icon_only = frozenset(icon_only)
+        self._name_current = name_current
+        self._icon_only = self._all_but(0) if name_current else frozenset(icon_only)
         self._edited = [0] * len(self._choices)
         self._enabled = [True] * len(self._choices)
         self._tips = [""] * len(self._choices)
@@ -264,6 +266,9 @@ class SegmentedChoice(QWidget):
         if self._choices:
             self.setAccessibleDescription(self.choice_text(self._index))
         self.plain_tooltip = tooltip
+
+    def _all_but(self, index: int) -> frozenset[int]:
+        return frozenset(range(len(self._choices))) - {index}
 
     def set_inks(self, inks: BarInks) -> None:
         """The canvas bar's colors, in place of the panel's."""
@@ -297,6 +302,9 @@ class SegmentedChoice(QWidget):
         if not self.signalsBlocked():  # by hand, not by a sync
             BaseSlider.end_gesture()  # a channel or region choice points the same sliders at other settings
         self._index = index
+        if self._name_current:
+            self._icon_only = self._all_but(index)
+            self.updateGeometry()
         self.setAccessibleDescription(self.choice_text(index))
         self.update()
         self.currentChanged.emit(index)

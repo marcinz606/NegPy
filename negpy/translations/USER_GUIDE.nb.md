@@ -51,40 +51,41 @@ Et vanlig ord samsvarer med filnavnet. `field:value`-uttrykk samsvarer med bilde
 
 Uttrykk kan kombineres: `film:portra iso:>=400 -rejected:`. Metadatauttrykk samsvarer bare med bilder der du har fylt ut metadataene. **Søk etter betydning** (slå det på i Innstillinger → Bilder og redigeringer) finner bilder etter en beskrivelse, for eksempel "en hund på en strand".
 
-<!-- panel:analysis src:f953c638 -->
+<!-- panel:analysis src:56068bbc -->
 ## 3. Analyseavlesning
 
 Denne avlesningen beskriver det gjeldende bildet mens du redigerer.
 
 #### Diagram
 
-*   **Kurve**: papirets kurve, fra negativet (bortover) til kopien (oppover). Brattere betyr mer kontrast. **Negativ** og **Kopi** viser hver sin sides histogram over sin egen stripe; **Begge** viser begge.
+*   **Kurve**: papirets kurve, fra negativet (bortover) til kopien (oppover). Brattere betyr mer kontrast. Histogrammet til negativet står på den nedre kanten, histogrammet til kopien på den høyre. Hold pekeren over for å følge en tone til sonen.
 *   **Bølgeform**: lysheten i kopien over bildet.
 *   **Parade**: rød, grønn og blå side om side; et grått motiv ligger i samme høyde i alle tre. **Paradeoverlegg** legger de tre i ett plott.
 *   **Vektorskop**: fargene i kopien rundt et midtpunkt. En klynge utenfor midten er et fargestikk.
 
 **Log** viser små områder, som klipping.
 
-**Analyseoverlegg**: diagrammet på bildet mens kortet er lukket.
+**Analyseoverlegg** (knappen med den lille rammen): diagrammet på bildet mens kortet er lukket.
 
 #### Klipping
 
-Trekanter i de øvre hjørnene advarer når skygger blir helt svarte (venstre) eller høylys helt hvite (høyre). **Klippeoverlegg** (knappen med halvsirkelen) markerer disse delene på bildet. **Soneutheving** (markørknappen) viser bare sonen under pekeren på bildet.
+Trekanter til høyre advarer om helt svart (nederst) eller helt hvitt (øverst). **Klippeoverlegg** (knappen med halvsirkelen) markerer disse delene på bildet. **Soneutheving** (markørknappen) viser bare sonen under pekeren på bildet.
 
 #### Soner og soneplassering
 
-**Gråkilen** kopierer 21 grå trinn; hvite merker omslutter trinnene som fortsatt skilles. Toner utenfor kopieres helt svarte eller hvite, og fargelegges i negativvisningen. **Sonestripen** viser hvor mye av bildet som havner i hver sone, fra 0 (svart) gjennom V (mellomgrå) til X (hvit). Dobbeltklikk den (eller trykk `Shift+Z`) for **soneoverlegget**, som farger bildet etter sone.
+**Gråkilen** under kurven kopierer 21 grå trinn; hvite merker omslutter trinnene som fortsatt skilles. Toner utenfor kopieres uten detaljer, og diagrammet fargelegger dem. **Sonestripen** viser hvor mye av bildet som havner i hver sone, fra 0 (svart) til X (hvit). Dobbeltklikk den (eller trykk `Shift+Z`) for **soneoverlegget**, som farger bildet etter sone.
 
-I visningen Kopi eller Begge klikker du en sone på stripen, og så et punkt på bildet, så angir NegPy kopien slik at punktet kopieres i den sonen. Én nål angir Kopitetthet; en andre angir også ISO-R-gradering. **Plasser soner** (eller Enter) bruker resultatet; `Esc` avbryter.
+Klikk en sone på stripen, og så et punkt på bildet, så kopieres punktet i den sonen. Én nål angir Kopitetthet; en andre angir også ISO-R-gradering. **Plasser soner** (eller Enter) bruker resultatet; `Esc` avbryter.
 
 #### Avlesninger
 
-Folden **Avlesninger** inneholder tall om skanningen. En gul verdi er en advarsel; hold pekeren over en rad for detaljer.
+Linjen under diagrammet har de første **Avlesninger**; pilen åpner resten. Gult er en advarsel; hold pekeren over for detaljer.
 
 **Filmbase** (trådkorset): klikk den klare filmen mellom bildene for å angi basen avlesningene måler fra.
 
-*   **Negativ**: tetthetsomfanget til negativet (Δ).
-*   **Eksponering**: lyst (positiv) eller mørkt (negativ) bilde, i blendertrinn.
+*   **Negativ**: flatt, normalt eller kontrastrikt, med tetthetsomfanget (Δ).
+*   **Mellomtoner**: lyst (positiv) eller mørkt (negativ) bilde, i blendertrinn.
+*   **Svart**, **Hvit**: andel av negativet som kopieres uten detaljer.
 *   **Klipping**: andel av kopien som er helt svart, og så helt hvit.
 *   **Skanneklipping**: andel av hver kanal ved skannerens maksimum. Ingen redigering retter det; eksponer skanningen lavere.
 *   **Reparer**: andel av bildet som støvfjerningen skrev om.

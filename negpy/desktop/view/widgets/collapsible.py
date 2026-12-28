@@ -424,6 +424,11 @@ class CollapsibleSection(QWidget):
         self._add_to_header(btn)
         return btn
 
+    def add_after_title(self, widget: QWidget) -> None:
+        """A reading beside the title. A click on it folds the card, as on the title."""
+        widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._header_row.insertWidget(self._header_row.indexOf(self.title_label) + 1, widget)
+
     def _add_to_header(self, widget: QWidget) -> None:
         last = self.info_btn or self.chevron_label
         self._header_row.insertWidget(self._header_row.indexOf(last) if last else -1, widget)

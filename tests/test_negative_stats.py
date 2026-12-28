@@ -41,7 +41,9 @@ class TestNegativeStatistics(unittest.TestCase):
         self.assertTrue(all(r.value == "—" for r in rows))
 
     def test_every_row_always_present(self):
-        self.assertEqual([r.name for r in self._rows()], ["Negative", "Exposure", "Clipping", "Scan clip", "Repair", "Gamut"])
+        self.assertEqual(
+            [r.name for r in self._rows()], ["Negative", "Exposure", "Black", "White", "Clipping", "Scan clip", "Repair", "Gamut"]
+        )
 
     def test_scan_clip_warns_only_above_threshold(self):
         clean = _by_name(negative_statistics(1.3, 0.46, 0.0, 0.0, scan_clip=(0.001, 0.0, 0.0)), "Scan clip")
@@ -152,3 +154,93 @@ def test_a_per_channel_value_takes_the_channel_colors_unless_it_warns(qapp):
 
     widget.update_stats([StatRow("Scan clip", "3.1 · 0.2 · 0.0%", warn=True, per_channel=True)])
     assert widget._values[0].text() == "3.1 · 0.2 · 0.0%"
+
+
+def test_a_lost_share_warns_above_one_percent_and_keeps_its_name():
+    rows = negative_statistics(1.3, 0.46, 0.0, 0.0, lost=(0.004, 0.7))
+    black, white = _by_name(rows, "Black"), _by_name(rows, "White")
+    assert (black.value, black.warn) == ("0.4%", False)
+    assert (white.value, white.warn) == ("70%", True)
+    assert _by_name(negative_statistics(1.3, 0.46, 0.0, 0.0), "White").value == "—"
+
+
+def test_the_lost_shares_are_what_the_chart_tints():
+    from negpy.features.exposure.analysis import DENSITY_HIST_BINS, lost_shares
+
+    bins = np.zeros((4, DENSITY_HIST_BINS))
+    # val 0.95, 0.5 and 0.05: plot x 0.05 (prints black), 0.5 and 0.95 (prints white).
+    for i, count in ((105, 1.0), (60, 6.0), (15, 3.0)):
+        bins[3, i] = count
+    assert lost_shares(bins, (4, 16)) == (0.1, 0.3)
+    assert lost_shares(bins, (0, 20)) == (0.0, 0.0)
+    assert lost_shares(bins, None) is None and lost_shares(None, (0, 20)) is None
+    assert lost_shares(np.zeros((4, DENSITY_HIST_BINS)), (0, 20)) is None
+
+
+def _facts():
+    from negpy.features.exposure.stats import FACT_ROWS
+
+    return negative_statistics(1.01, 0.46, 0.0, 0.0, lost=(0.0, 0.7))[:FACT_ROWS]
+
+
+def test_the_line_of_facts_shortens_before_it_drops_a_fact(qapp):
+    from negpy.desktop.view.widgets.stats import FactsLine
+
+    line = FactsLine()
+    line.set_rows(_facts())
+    line.resize(line.sizeHint())
+    assert line._places()[0] is False and len(line._places()[1]) == 4
+    line.resize(line.width() - 1, line.height())
+    short, places = line._places()
+    assert short and len(places) == 4
+    assert "Normal negative Δ1.01" in line.text() and "⚠ White 70%" in line.accessibleName()
+    assert "no detail" in line.tip_at(places[3][1].center())[0]
+    assert not line.grab().isNull()
+
+
+def test_a_warning_with_no_room_for_its_text_keeps_its_sign(qapp):
+    from PyQt6.QtGui import QColor
+
+    from negpy.desktop.view.styles.theme import THEME
+    from negpy.desktop.view.widgets.stats import FactsLine
+
+    def amber(rows) -> bool:
+        line = FactsLine()
+        line.set_rows(rows)
+        line.resize(20, line.sizeHint().height())
+        assert not line._places()[1]
+        image = line.grab().toImage()
+        return any(image.pixelColor(x, y).name() == QColor(THEME.warn_amber).name() for x in range(10) for y in range(image.height()))
+
+    assert amber([row for row in _facts() if row.warn]) and not amber([row for row in _facts() if not row.warn])
+
+
+def test_a_folded_analysis_card_keeps_its_warning_beside_the_title(qapp):
+    from unittest.mock import MagicMock
+
+    from negpy.desktop.session import AppState
+    from negpy.desktop.view.sidebar.right_panel import RightPanel
+
+    controller = MagicMock()
+    controller.state = AppState()
+    controller.session.repo.get_global_setting.side_effect = lambda key, default=None: default
+    panel = RightPanel(controller)
+    panel.facts_line.set_rows(_facts())
+    panel.analysis_section.set_expanded(True)
+    panel._sync_header_facts()
+    assert panel.header_facts.isHidden()
+    panel.analysis_section.set_expanded(False)
+    assert not panel.header_facts.isHidden() and [r.name for r in panel.header_facts.rows()] == ["White"]
+    panel.facts_line.set_rows([])
+    panel._sync_header_facts()
+    assert panel.header_facts.isHidden()
+
+
+def test_a_slide_counts_pure_black_and_white(qapp):
+    from unittest.mock import MagicMock
+
+    from negpy.desktop.view.sidebar.right_panel import RightPanel
+
+    panel = MagicMock(_clip_fracs=(0.02, 0.03), _usable_span=None)
+    assert RightPanel._lost_shares(panel, {}, prints=False) == (0.02, 0.03)
+    assert RightPanel._lost_shares(panel, {}, prints=True) is None

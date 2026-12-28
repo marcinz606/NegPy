@@ -31,6 +31,7 @@ def _panel_stub(last_metrics: dict, peek_frame: Optional[dict] = None) -> MagicM
     panel._clip_fracs = (None, None)
     # Nothing is being soft-proofed in these stubs, so the printability row is absent.
     panel._gamut_fraction.return_value = None
+    panel._lost_shares.return_value = None
     return panel
 
 

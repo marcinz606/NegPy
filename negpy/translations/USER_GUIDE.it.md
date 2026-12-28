@@ -225,40 +225,41 @@ Una scena è un gruppo di fotogrammi scattati con la stessa luce. Ha un proprio 
 
 ---
 
-<!-- panel:analysis src:f953c638 -->
+<!-- panel:analysis src:56068bbc -->
 ## 3. Lettura dell'analisi
 
 Questa lettura descrive il fotogramma corrente mentre lo modifichi.
 
 #### Grafico
 
-*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. **Negativo** e **Stampa** mostrano ciascuno l'istogramma di un lato sopra la propria striscia; **Entrambi** li mostra insieme.
+*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. L'istogramma del negativo sta sul bordo inferiore, quello della stampa sul destro. Passa il puntatore per seguire un tono fino alla sua zona.
 *   **Forma d'onda**: la luminosità della stampa lungo il fotogramma.
 *   **Parata**: rosso, verde e blu affiancati; un soggetto grigio si trova alla stessa altezza in tutti e tre. **Sovrapposizione Parata** mette i tre in un unico grafico.
 *   **Vettorscopio**: i colori della stampa attorno a un punto centrale. Un gruppo decentrato è una dominante di colore.
 
 **Log** mostra le aree piccole, come la tosatura.
 
-**Sovrapposizione analisi**: il grafico sull'immagine mentre il riquadro è chiuso.
+**Sovrapposizione analisi** (il pulsante con il riquadro piccolo): il grafico sull'immagine mentre il riquadro è chiuso.
 
 #### Tosatura
 
-I triangoli negli angoli superiori avvisano quando le ombre diventano nero puro (a sinistra) o le alte luci bianco puro (a destra). **Sovrapposizione tosatura** (il pulsante a semicerchio) segna quelle parti sull'immagine. **Evidenziazione zona** (il pulsante a pennarello) mostra solo la zona sotto il cursore sul fotogramma.
+I triangoli a destra avvisano del nero puro (in basso) o del bianco puro (in alto). **Sovrapposizione tosatura** (il pulsante a semicerchio) segna quelle parti sull'immagine. **Evidenziazione zona** (il pulsante a pennarello) mostra solo la zona sotto il puntatore sul fotogramma.
 
 #### Zone e collocazione delle zone
 
-La **scala di grigi a gradini** stampa 21 gradini di grigio; i segni bianchi racchiudono i gradini ancora distinti. I toni fuori stampano nero o bianco puro e sono colorati nella vista Negativo. La **striscia delle zone** mostra quanta parte del fotogramma cade in ogni zona, da 0 (nero) passando per V (grigio medio) fino a X (bianco). Fai doppio clic su di essa (o premi `Maiusc+Z`) per la **Sovrapposizione delle zone**, che colora l'immagine per zona.
+La **scala di grigi a gradini** sotto la curva stampa 21 gradini di grigio; i segni bianchi racchiudono i gradini ancora distinti. I toni fuori stampano senza dettaglio e il grafico li colora. La **striscia delle zone** mostra quanta parte del fotogramma cade in ogni zona, da 0 (nero) a X (bianco). Fai doppio clic su di essa (o premi `Maiusc+Z`) per la **Sovrapposizione delle zone**, che colora l'immagine per zona.
 
-Nella vista Stampa o Entrambi, fai clic su una zona della striscia, poi su un punto dell'immagine, e NegPy imposta la stampa in modo che quel punto stampi in quella zona. Un segnaposto imposta la Densità di stampa; un secondo imposta anche la Gradazione ISO-R. **Colloca le zone** (o Invio) applica il risultato; `Esc` annulla.
+Fai clic su una zona della striscia, poi su un punto dell'immagine, e quel punto stampa in quella zona. Un segnaposto imposta la Densità di stampa; un secondo imposta anche la Gradazione ISO-R. **Colloca le zone** (o Invio) applica il risultato; `Esc` annulla.
 
 #### Letture
 
-La sezione **Letture** contiene numeri sulla scansione. Un valore ambra è un avviso; passa sopra una riga per i dettagli.
+La riga sotto il grafico contiene le prime **Letture**; la sua freccia apre le altre. L'ambra è un avviso; passa sopra per i dettagli.
 
 **Base della pellicola** (il mirino): fai clic sulla pellicola trasparente tra i fotogrammi per impostare la base da cui misurano le letture.
 
-*   **Negativo**: la gamma di densità del negativo (Δ).
-*   **Esposizione**: fotogramma chiaro (positivo) o scuro (negativo), in stop.
+*   **Negativo**: piatto, normale o contrastato, con la sua gamma di densità (Δ).
+*   **Mezzitoni**: fotogramma chiaro (positivo) o scuro (negativo), in stop.
+*   **Nero**, **Bianco**: quota del negativo che stampa senza dettaglio.
 *   **Tosatura**: quota della stampa che è nero puro, poi bianco puro.
 *   **Tosatura della scansione**: quota di ogni canale al massimo dello scanner. Nessuna modifica la corregge; esponi la scansione di meno.
 *   **Ripara**: quota dell'immagine riscritta dalla rimozione della polvere.

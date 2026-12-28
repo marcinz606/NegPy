@@ -51,40 +51,41 @@ Ein einfaches Wort passt auf den Dateinamen. Begriffe der Form `field:value` pas
 
 Begriffe lassen sich kombinieren: `film:portra iso:>=400 -rejected:`. Metadaten-Begriffe passen nur auf Bilder, deren Metadaten du ausgefüllt hast. **Suche nach Bedeutung** (aktiviere sie unter Einstellungen → Bilder & Bearbeitungen) findet Bilder über eine Beschreibung, zum Beispiel "ein Hund am Strand".
 
-<!-- panel:analysis src:f953c638 -->
+<!-- panel:analysis src:56068bbc -->
 ## 3. Analyse-Anzeige
 
 Diese Anzeige beschreibt das aktuelle Bild, während du bearbeitest.
 
 #### Diagramm
 
-*   **Kurve**: die Kurve des Papiers, vom Negativ (quer) zum Abzug (nach oben). Steiler bedeutet mehr Kontrast. **Negativ** und **Abzug** zeigen je das Histogramm einer Seite über ihrem Streifen; **Beides** zeigt beide.
+*   **Kurve**: die Kurve des Papiers, vom Negativ (quer) zum Abzug (nach oben). Steiler bedeutet mehr Kontrast. Das Histogramm des Negativs steht am unteren Rand, das des Abzugs am rechten. Fahre mit dem Mauszeiger darüber, um einen Ton bis zu seiner Zone zu verfolgen.
 *   **Waveform**: Helligkeit des Abzugs über die Bildbreite.
 *   **Parade**: Rot, Grün und Blau nebeneinander. Ein graues Motiv liegt in allen drei auf einer Höhe. **Parade-Überlagerung** legt die drei in einem Diagramm übereinander.
 *   **Vektorskop**: die Farben des Abzugs rund um einen Mittelpunkt. Eine Gruppe neben der Mitte ist ein Farbstich.
 
 **Log** zeigt kleine Bereiche, wie Beschneidung.
 
-**Analyse-Überlagerung**: das Diagramm auf dem Bild, solange die Karte geschlossen ist.
+**Analyse-Überlagerung** (die Schaltfläche mit dem kleinen Rahmen): das Diagramm auf dem Bild, solange die Karte geschlossen ist.
 
 #### Beschneidung
 
-Dreiecke in den oberen Ecken warnen, wenn Schatten reines Schwarz (links) oder Lichter reines Weiß (rechts) erreichen. **Beschneidungs-Überlagerung** (die Halbkreis-Schaltfläche) markiert diese Stellen im Bild. **Zonenhervorhebung** (die Marker-Schaltfläche) zeigt nur die Zone unter dem Cursor im Bild.
+Dreiecke am rechten Rand warnen vor reinem Schwarz (unten) oder reinem Weiß (oben). **Beschneidungs-Überlagerung** (die Halbkreis-Schaltfläche) markiert diese Stellen im Bild. **Zonen-Hervorhebung** (die Marker-Schaltfläche) zeigt nur die Zone unter dem Mauszeiger im Bild.
 
 #### Zonen und Zonenplatzierung
 
-Der **Stufenkeil** druckt 21 Graustufen; weiße Marken umschließen die Stufen, die sich noch unterscheiden. Tonwerte außerhalb werden reines Schwarz oder Weiß und sind in der Negativ-Ansicht eingefärbt. Der **Zonenstreifen** zeigt, wie viel vom Bild in jede Zone fällt, von 0 (Schwarz) über V (mittleres Grau) bis X (Weiß). Doppelklicke darauf (oder drücke `Shift+Z`) für die **Zonen-Überlagerung**, die das Bild nach Zonen einfärbt.
+Der **Stufenkeil** unter der Kurve druckt 21 Graustufen; weiße Marken umschließen die Stufen, die sich noch unterscheiden. Tonwerte außerhalb werden ohne Zeichnung abgezogen und sind im Diagramm eingefärbt. Der **Zonenstreifen** zeigt, wie viel vom Bild in jede Zone fällt, von 0 (Schwarz) bis X (Weiß). Doppelklicke darauf (oder drücke `Shift+Z`) für die **Zonen-Überlagerung**, die das Bild nach Zonen einfärbt.
 
-Klicke in der Ansicht Abzug oder Beides auf eine Zone im Streifen, dann auf eine Stelle im Bild. NegPy stellt den Abzug so ein, dass diese Stelle in dieser Zone abgezogen wird. Ein Pin setzt die Abzugsdichte, ein zweiter auch die ISO-R-Gradation. **Zonen platzieren** (oder Enter) übernimmt das Ergebnis, `Esc` bricht ab.
+Klicke auf eine Zone im Streifen, dann auf eine Stelle im Bild, und diese Stelle wird in dieser Zone abgezogen. Ein Pin setzt die Abzugsdichte, ein zweiter auch die ISO-R-Gradation. **Zonen platzieren** (oder Enter) übernimmt das Ergebnis, `Esc` bricht ab.
 
 #### Messwerte
 
-Die Falte **Messwerte** enthält Zahlen zum Scan. Ein bernsteinfarbener Wert ist eine Warnung. Bewege den Mauszeiger über eine Zeile für Details.
+Die Zeile unter dem Diagramm enthält die ersten **Messwerte**; ihr Pfeil öffnet die übrigen. Bernstein ist eine Warnung. Bewege den Mauszeiger darüber für Details.
 
 **Filmbasis** (das Fadenkreuz): Klicke auf den klaren Film zwischen den Bildern, um die Basis festzulegen, von der die Messwerte messen.
 
-*   **Negativ**: der Dichteumfang des Negativs (Δ).
-*   **Belichtung**: helles (positiv) oder dunkles (negativ) Bild, in Blenden.
+*   **Negativ**: flach, normal oder kontrastreich, mit seinem Dichteumfang (Δ).
+*   **Mitteltöne**: helles (positiv) oder dunkles (negativ) Bild, in Blenden.
+*   **Schwarz**, **Weiß**: Anteil des Negativs, der ohne Zeichnung abgezogen wird.
 *   **Beschneidung**: Anteil des Abzugs in reinem Schwarz, dann in reinem Weiß.
 *   **Scan-Beschneidung**: Anteil jedes Kanals am Maximum des Scanners. Keine Bearbeitung behebt das. Belichte den Scan niedriger.
 *   **Reparatur**: Anteil des Bildes, den die Staubentfernung neu geschrieben hat.

@@ -727,13 +727,13 @@ class MainWindow(QMainWindow):
         self.canvas.hud.showMessage(tr("Panel layout reset"), timeout=1500)
 
     def _sync_analysis_plate(self) -> None:
-        """One chart stack serves the Analysis card and the canvas plate: it moves to the one in view."""
+        """One set of charts serves the Analysis card and the canvas plate: it moves to the one in view."""
         plate = self.canvas.analysis_plate
         wanted = self.right_panel.analysis_overlay_wanted()
         if wanted == plate.holds_charts():
             return
         if wanted:
-            plate.hold(self.right_panel.chart_stack)
+            plate.hold(self.right_panel.chart_row)
         else:
             plate.release()
             self.right_panel.chart_well.take_back()

@@ -174,7 +174,7 @@ def test_waveform_widget_draws_each_cell_in_its_color(qapp) -> None:
     from negpy.desktop.view.widgets.charts import WaveformWidget
 
     widget = WaveformWidget()
-    widget.resize(WAVEFORM_COLS, WAVEFORM_BINS)
+    widget.resize(WAVEFORM_COLS, 11 * WAVEFORM_BINS)
     counts = np.zeros((WAVEFORM_BINS, WAVEFORM_COLS))
     counts[64, :] = 4.0
     color = np.zeros((3, WAVEFORM_BINS, WAVEFORM_COLS))
@@ -183,7 +183,7 @@ def test_waveform_widget_draws_each_cell_in_its_color(qapp) -> None:
     widget.set_data(counts, color)
 
     img = widget.grab().toImage()
-    y = WAVEFORM_BINS - 1 - 64
+    y = round(widget._y(64.5 / WAVEFORM_BINS, widget.height()))
 
     red = QColor(img.pixel(60, y))
     gray = QColor(img.pixel(200, y))
@@ -236,14 +236,14 @@ def test_the_parade_draws_three_panels_in_channel_colors(qapp) -> None:
     from negpy.desktop.view.widgets.charts import WaveformWidget
 
     widget = WaveformWidget(parade=True)
-    widget.resize(3 * 100, WAVEFORM_BINS)
+    widget.resize(3 * 100, 11 * WAVEFORM_BINS)
     counts = np.zeros((3, WAVEFORM_BINS, WAVEFORM_COLS))
-    counts[:, 64, :] = 4.0
+    counts[:, 63:66, :] = 4.0
     counts[0, -1, :32] = 1.0  # red reaches paper white on the left
     widget.set_data(counts)
 
     img = widget.grab().toImage()
-    y = WAVEFORM_BINS - 1 - 64
+    y = round(widget._y(64.5 / WAVEFORM_BINS, widget.height()))
 
     for panel, hex_ in enumerate((THEME.channel_red_text, THEME.channel_green_text, THEME.channel_blue_text)):
         got, want = QColor(img.pixel(panel * 101 + 50, y)), QColor(hex_)
@@ -385,7 +385,7 @@ def test_the_scan_parade_trades_zone_guides_for_density_guides_and_marks(qapp) -
     counts = np.zeros((3, WAVEFORM_BINS, WAVEFORM_COLS))
     counts[:, -1, 0] = 1.0  # one cell at the top edge, clear of every guide row
     widget.set_data(counts)
-    zone_v = int(200 - encoded_of_zone(5) * 200)
+    zone_v = int(widget._y(encoded_of_zone(5), 200))
     d2 = int(200 - float(scan_density_axis(2.0)) * 200)
 
     printed = widget.grab().toImage()
@@ -452,7 +452,7 @@ def test_the_parade_hover_draws_greens_level_across_all_panels(qapp) -> None:
 
     img = widget.grab().toImage()
 
-    assert _row_across(img, int(200 - 0.35 * 200))
+    assert _row_across(img, int(widget._y(0.35, 200)))
 
 
 def _scale_panel(view: str, negative_peek: bool, saved: dict) -> MagicMock:
@@ -499,7 +499,7 @@ def test_the_parade_overlay_adds_the_channels_on_one_plot(qapp) -> None:
     from negpy.desktop.view.widgets.charts import WaveformWidget
 
     widget = WaveformWidget(parade=True)
-    widget.resize(WAVEFORM_COLS, WAVEFORM_BINS)
+    widget.resize(WAVEFORM_COLS, 11 * WAVEFORM_BINS)
     counts = np.zeros((3, WAVEFORM_BINS, WAVEFORM_COLS))
     counts[:, 64, :128] = 4.0  # left half: R, G and B agree
     counts[0, 80, 128:] = 4.0  # right half: red above green and blue
@@ -508,9 +508,10 @@ def test_the_parade_overlay_adds_the_channels_on_one_plot(qapp) -> None:
     widget.set_data(counts)
 
     img = widget.grab().toImage()
-    agree = QColor(img.pixel(60, WAVEFORM_BINS - 1 - 64))
-    red = QColor(img.pixel(200, WAVEFORM_BINS - 1 - 80))
-    cyan = QColor(img.pixel(200, WAVEFORM_BINS - 1 - 64))
+    y64, y80 = (round(widget._y((b + 0.5) / WAVEFORM_BINS, widget.height())) for b in (64, 80))
+    agree = QColor(img.pixel(60, y64))
+    red = QColor(img.pixel(200, y80))
+    cyan = QColor(img.pixel(200, y64))
 
     assert min(agree.red(), agree.green(), agree.blue()) > 200
     assert red.red() > 200 and red.green() < 40 and red.blue() < 40

@@ -397,6 +397,21 @@ def wedge_usable_span(enc: Any) -> Optional[Tuple[int, int]]:
     return (int(idx[0]), int(idx[-1] + 1)) if idx.size else None
 
 
+def lost_shares(density_bins: Any, span: Optional[Tuple[int, int]], steps: int = WEDGE_STEPS) -> Optional[Tuple[float, float]]:
+    """(black, white) shares of the negative outside the wedge's usable span: they print as paper black or
+    paper white, with no detail. `density_bins` is density_histogram's; None without bins or a span."""
+    if density_bins is None or span is None:
+        return None
+    luma = np.asarray(density_bins, dtype=float)[3]
+    total = float(luma.sum())
+    if total <= 0.0:
+        return None
+    lo, hi = DENSITY_HIST_RANGE
+    plot_x = 1.0 - (lo + (np.arange(luma.size) + 0.5) * (hi - lo) / luma.size)
+    first, last = (step / (steps - 1) for step in span)
+    return float(luma[plot_x < first].sum()) / total, float(luma[plot_x > last].sum()) / total
+
+
 def loupe_acutance(patch: Any) -> float:
     """Edge energy of a display-encoded H×W×3 patch: RMS Laplacian of its luma, ×100.
 

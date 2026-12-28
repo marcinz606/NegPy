@@ -230,40 +230,41 @@ A scene is a group of frames shot in the same light. It gets its own Roll Analys
 <!-- panel:analysis -->
 ## 3. Analysis readout
 
-This readout describes the current frame.
+Describes the current frame.
 
 #### Chart
 
-*   **Curve**: the paper's curve, from the negative (across) to the print (up). Steeper means more contrast. **Negative** and **Print** each show one side's histogram over its own strip; **Both** shows the two.
+*   **Curve**: the paper's curve, from the negative (across) to the print (up). Steeper means more contrast. The negative's histogram is at the bottom, the print's at the right. Hover to follow a tone to its zone.
 *   **Waveform**: print brightness across the frame.
 *   **Parade**: red, green and blue side by side; a gray subject sits at one height in all three. **Parade Overlay** puts the three on one plot.
 *   **Vectorscope**: the print's colors around a center point. A cluster off center is a color cast.
 
 **Log** shows small areas, like clipping.
 
-**Analysis Overlay**: the chart on the picture while the card is closed.
+**Analysis Overlay** (the small frame): the chart on the picture while the card is closed.
 
 #### Clipping
 
-Corner triangles warn of pure black (left) or pure white (right). **Clipping Overlay** (the half-circle button) marks those parts on the picture. **Zone Highlight** (the marker button) shows the hovered zone alone on the frame.
+Triangles at the right warn of pure black (bottom) or pure white (top). **Clipping Overlay** (the half circle) marks them on the picture. **Zone Highlight** (the marker) shows the hovered zone alone.
 
 #### Zones and zone placement
 
-The **step wedge** prints 21 gray steps; white marks bracket the steps that still differ. Tones outside them print pure black or white, tinted in the Negative view. The **zone strip** shows how much of the frame falls in each zone, from 0 (black) to X (white). Double-click it (or press `Shift+Z`) for the **Zone Overlay**, which colors the picture by zone.
+The **step wedge** under the curve prints 21 gray steps; white marks bracket the steps that still differ. The chart tints the tones outside them. The **zone strip** shows how much of the frame falls in each zone, from 0 (black) to X (white). Double-click it (or press `Shift+Z`) for the **Zone Overlay**, which colors the picture by zone.
 
-In the Print or Both view, click a zone on the strip, then a spot on the picture, and that spot prints in that zone. One pin sets Print Density; a second also sets ISO-R Grade. **Place Zones** (or Enter) applies the result; `Esc` cancels.
+Click a zone on the strip, then a spot on the picture, and that spot prints in that zone. One pin sets Print Density; a second also sets ISO-R Grade. **Place Zones** (or Enter) applies it; `Esc` cancels.
 
 #### Readouts
 
-The **Readouts** fold holds numbers about the scan. Amber is a warning; hover a row for details.
+The line under the chart holds the first **Readouts**; its arrow opens the others. Amber warns; hover for details.
 
-**Film Base** (the crosshair): click the clear film between frames to set the base the readouts measure from.
+**Film Base** (the crosshair): click clear film between frames to set the base the readouts measure from.
 
-*   **Negative**: the negative's density range (Δ).
-*   **Exposure**: bright (positive) or dark (negative) frame, in stops.
-*   **Clipping**: share of the print that is pure black, then pure white.
-*   **Scan clip**: share of each channel at the scanner's maximum; expose the scan lower to fix it.
-*   **Repair**: share of the picture that dust removal rewrote.
+*   **Negative**: flat, normal or contrasty, with its density range (Δ).
+*   **Midtones**: bright (positive) or dark (negative) frame, in stops.
+*   **Black**, **White**: share of the negative printed without detail.
+*   **Clipping**: pure black, then pure white, in the print.
+*   **Scan clip**: share of each channel at the scanner's maximum; expose the scan lower.
+*   **Repair**: share of the picture dust removal rewrote.
 *   **Gamut**: share the proof printer cannot print, while proofing.
 
 ---
