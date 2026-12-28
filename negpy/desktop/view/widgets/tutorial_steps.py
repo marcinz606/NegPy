@@ -489,7 +489,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             tr("Camera, lens and film details go into every export, so photo apps show your film gear. Set them once for the roll."),
             lambda w: rp(w).metadata_sidebar,
             pre_hook=lambda w: rp(w).show_tab_by_key("metadata"),
-            guide=("metadata_gear", "Analog Gear"),
+            guide=("metadata_gear", "Film and Gear"),
         ),
         step(
             OUTPUT,

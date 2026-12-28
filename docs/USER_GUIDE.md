@@ -52,7 +52,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 | **Frame › Finish** | Retouch · Finishing |
 | **Frame › Favorites** (star) | Your chosen sliders · Presets |
 | **Frame › History** (clock) | Work prints · Edit history |
-| **Metadata** | Metadata Preview · Shot · Process · Presets · My Gear |
+| **Metadata** | Fields · Presets · My Gear |
 | **Export** | File · Proof · Presets · Alongside Exports |
 | **Scan** | Scanner · the scanner's cards · Output |
 
@@ -679,22 +679,24 @@ Right-click a half for **Adjust Split for This Frame…** and **Reset Split to R
 
 Details about how you took and developed the picture: camera, lens, film and process. NegPy writes them into every export, so photo apps such as Lightroom show your film gear, not your scanner.
 
-**Metadata Preview** is at the top. Under it, **Shot** holds Analog Gear, Capture and Exposure, and **Process** holds Process and Scanning. The two icon tabs are **Presets** and **My Gear**. These cards apply to the whole roll at first ([§1](#frame-or-roll)); the frame number is always per frame.
+A summary of the frame's metadata is at the top. Under it, **Fields** holds the cards that you fill in. **Presets** and **My Gear** hold what you save for later. The cards apply to the whole roll at first ([§1](#frame-or-roll)); the frame number is always per frame.
 
 <!-- panel:metadata_gear -->
-### Analog Gear
+### Film and Gear
 
 *   **Camera / Lens / Film stock**: pick from your own gear (the **My Gear** tab). **Other…** opens the full built-in catalog.
-*   **Clear**: empties all three.
-*   **Infer from Folder Name**: fills empty fields (camera, film, ISO, date) from the folder name.
+*   **Film format**: the film size, such as `35mm`, `120` or `4×5`. A film stock fills it in.
 
 <!-- panel:metadata_capture -->
-### Capture
+### Shot
 
+*   **Frame**: the frame number. File names can use it (`{{ frame }}`). When it is empty, a file named like `Roll001_Frame012` gives frame 12.
+*   **Sequence…**: numbers the selected frames, or the whole roll, in film order. Set the start, the step and the direction; **Skip Rejected Frames** leaves rejects out.
 *   **Date**: when you took the picture, as `1998`, `1998-07`, `1998-07-14` or `1998-07-14 16:30`.
 *   **Place**: the pin button opens a map. You can also paste coordinates or a map link. The map uses OpenStreetMap.
 *   **Time zone**: where the clock of the capture was set. Empty takes the zone of the place, shown in the field. Type a zone such as `Europe/Berlin` to choose another. The export writes the UTC offset for the capture date, so photo apps sort the frame with photos from a phone.
-*   **Assign Times…**: gives the selected frames, or the whole roll, a day, a time in film order, a time zone and a place. The times can come from photos that you took with your phone on the same day.
+*   **Assign Capture Times** (clock button): gives the selected frames, or the whole roll, a day, a time in film order, a time zone and a place. The times can come from photos that you took with your phone on the same day.
+*   **Exposure**: the shutter speed, aperture, ISO and exposure bias, if you know them, such as `1/125s f/2.8 ISO 400 -1/3ev`. A bias is stops before `ev`, and sums like `1+2/3ev` add up.
 
 <!-- panel:assign_capture_times -->
 ### Assign Capture Times
@@ -718,35 +720,32 @@ Gives each frame a day, time, time zone and place, so photo apps sort the frames
 A red message blocks **Apply**: set the missing day, or check the photos and direction. Undo takes back an **Apply** in one step.
 
 <!-- panel:metadata_process -->
-### Process
+### Development
 
 How the film was developed.
 
 *   **Saved process**: a recipe from My Gear that fills the fields below. Typing over a field unlinks it.
-*   **Film format**: the film size, such as `35mm`, `120` or `4×5`.
 *   **Developer** and **Dilution**: for example `D-76` and `1+1`.
 *   **Push / Pull**: from `Push +3` to `Pull -3`.
-*   **Time** and **Temperature (°C)**: time as `9:30` or in minutes.
-*   **Clear**: empties the process fields.
+*   **Time** and **Temperature**: time as `9:30` or in minutes, temperature in °C.
 
 <!-- panel:metadata_scanning -->
 ### Scanning
 
 *   **Saved setup**: a scanning setup from My Gear.
 *   **Scanning**: how you scanned, or notes.
-*   **Roll / Frame**: the roll name and frame number. File names can use them (`{{ roll }}`, `{{ frame }}`). A camera or film scanner scan can fill them in. When they are empty, a file named like `Roll001_Frame012` gives the roll `Roll001` and frame 12. If the file name has another shape, `{{ roll }}` takes the name of the Library roll.
-*   **Sequence…**: numbers the selected frames, or the whole roll, in film order. Set the start, the step and the direction; **Skip Rejected Frames** leaves rejects out.
-*   **Clear**: empties the setup and the note.
-
-<!-- panel:metadata_exposure -->
-### Exposure
-
-The shutter speed, aperture, ISO and the camera's exposure bias (EV) of the original shot, if you know them. Click the lock to type free text such as `1/125s f/2.8 ISO 400 -1/3ev`. A bias is stops before `ev`, and sums like `1+2/3ev` add up.
+*   **Roll**: the roll name. File names can use it (`{{ roll }}`). A camera or film scanner scan can fill it in. When it is empty, a file named like `Roll001_Frame012` gives the roll `Roll001`. If the file name has another shape, `{{ roll }}` takes the name of the Library roll.
 
 <!-- panel:metadata_preview -->
 ### Metadata Preview
 
-Shows what goes into the exported file. The shield button, **Protect Original Metadata**, exports the source file's own metadata unchanged instead. **Description…** picks the fields that make up the image description (camera, lens, film and ISO at first).
+The card at the top sums up what goes into the exported file, and names what is not set.
+
+*   **All Fields**: shows every field that the export writes.
+*   **Apply to Roll**: gives the whole roll this frame's gear, development and scanning values. It shows only while they differ from the roll. The date, place and exposure stay with the frame.
+*   **Infer from Folder Name** (⋮ menu): fills empty fields (camera, film, ISO, date) from the folder name.
+*   **Description…** (⋮ menu): picks the fields that make up the image description (camera, lens, film and ISO at first).
+*   **Protect Original Metadata** (⋮ menu): exports the source file's own metadata unchanged instead.
 
 Camera, lens and film go into the standard EXIF fields, and your scanner into NegPy's own XMP fields. A star rating set in the camera carries over.
 

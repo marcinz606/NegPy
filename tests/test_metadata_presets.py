@@ -74,7 +74,7 @@ def test_gear_row_travels_as_one_unit():
             film_iso=400,
         ),
     )
-    data = selected_flat_dict(source, [r for r in _metadata_rows() if r.label == "Analog Gear"])
+    data = selected_flat_dict(source, [r for r in _metadata_rows() if r.label == "Film and Gear"])
     assert data["camera_id"] == "c1" and data["camera_make"] == "Nikon"
     assert data["film_iso"] == 400
     # Nothing outside the gear pick rides along.
@@ -135,7 +135,7 @@ def test_apply_writes_only_the_stored_fields(sidebar: MetadataSidebar) -> None:
 def test_apply_restores_gear_ids_with_resolved_values(sidebar: MetadataSidebar) -> None:
     base = WorkspaceConfig()
     source = replace(base, metadata=replace(base.metadata, camera_id="c1", camera_make="Nikon", camera_model="F3"))
-    MetadataPresets.save_preset("F3", selected_flat_dict(source, [r for r in _metadata_rows() if r.label == "Analog Gear"]))
+    MetadataPresets.save_preset("F3", selected_flat_dict(source, [r for r in _metadata_rows() if r.label == "Film and Gear"]))
 
     sidebar._apply_preset("F3")
 
@@ -149,7 +149,7 @@ def test_manage_saves_the_current_frame_as_a_preset(sidebar: MetadataSidebar) ->
     dlg = MagicMock()
     dlg.exec.return_value = QDialog.DialogCode.Accepted
     dlg.name.return_value = "Dev only"
-    dlg.selected.return_value = [r for r in _metadata_rows() if r.label == "Process"]
+    dlg.selected.return_value = [r for r in _metadata_rows() if r.label == "Development"]
     library = GearLibraryPanel(GearLibrary(), current_config_fn=lambda: state.config)
     with patch("negpy.desktop.view.widgets.gear_library_panel.GranularSettingsDialog", return_value=dlg):
         library.presets._add_item()
@@ -180,7 +180,7 @@ def test_manage_edit_renames_and_keeps_values() -> None:
     dlg = MagicMock()
     dlg.exec.return_value = QDialog.DialogCode.Accepted
     dlg.name.return_value = "New"
-    dlg.selected.return_value = [r for r in _metadata_rows() if r.label == "Process"]
+    dlg.selected.return_value = [r for r in _metadata_rows() if r.label == "Development"]
     with patch("negpy.desktop.view.widgets.gear_library_panel.GranularSettingsDialog", return_value=dlg):
         library.presets._edit_preset()
 
@@ -402,7 +402,7 @@ class TestDevelopmentTime:
 
         assert payload.development_time == "9:30"
         assert payload.development_temperature == "20 °C"
-        rows = dict(next(rows for title, rows in payload.to_preview_sections() if title == "Process"))
+        rows = dict(next(rows for title, rows in payload.to_preview_sections() if title == "Development"))
         assert rows["Development time"] == "9:30"
         assert rows["Development temperature"] == "20 °C"
         assert rows["Dilution"] == "1+1"
@@ -459,7 +459,7 @@ class TestDilution:
         assert payload.dilution == "1+1"
         assert payload.developer_display() == "D-76 1+1"
         # The joined form is for the prose description; the table gives the dilution its own row.
-        rows = dict(next(rows for title, rows in payload.to_preview_sections() if title == "Process"))
+        rows = dict(next(rows for title, rows in payload.to_preview_sections() if title == "Development"))
         assert rows["Developer"] == "D-76"
 
 
@@ -536,7 +536,7 @@ class TestFilmFormatTravelsWithGear:
     def test_gear_row_carries_the_stock_format(self):
         base = WorkspaceConfig()
         source = replace(base, metadata=replace(base.metadata, film_stock_id="f1", film="Kodak Portra 400", format="120"))
-        data = selected_flat_dict(source, [r for r in _metadata_rows() if r.label == "Analog Gear"])
+        data = selected_flat_dict(source, [r for r in _metadata_rows() if r.label == "Film and Gear"])
 
         assert data["format"] == "120"
         assert "format_other" in data
@@ -545,7 +545,7 @@ class TestFilmFormatTravelsWithGear:
         base = WorkspaceConfig()
         data = selected_flat_dict(
             replace(base, metadata=replace(base.metadata, film_stock_id="f120", film="Portra 400", format="120")),
-            [r for r in _metadata_rows() if r.label == "Analog Gear"],
+            [r for r in _metadata_rows() if r.label == "Film and Gear"],
         )
         target = replace(base, metadata=replace(base.metadata, format="35mm", film="HP5+"))
 
@@ -567,7 +567,7 @@ class TestPresetNotes:
         assert preset_notes(data) == "9 min, agitate 10s"
         # The reserved key never reaches from_flat_dict, and never looks like a stored field.
         assert preset_config(data).metadata.developer == "D-76"
-        assert [r.label for r in rows_for_keys(data, "metadata")] == ["Process"]
+        assert [r.label for r in rows_for_keys(data, "metadata")] == ["Development"]
 
     def test_empty_notes_are_not_stored(self):
         MetadataPresets.save_preset("Bare", with_preset_notes({"developer": "D-76"}, "   "))
@@ -602,7 +602,7 @@ class TestPresetNotes:
         dlg = MagicMock()
         dlg.exec.return_value = QDialog.DialogCode.Accepted
         dlg.name.return_value = "HP5"
-        dlg.selected.return_value = [r for r in _metadata_rows() if r.label == "Process"]
+        dlg.selected.return_value = [r for r in _metadata_rows() if r.label == "Development"]
         with patch("negpy.desktop.view.widgets.gear_library_panel.GranularSettingsDialog", return_value=dlg):
             dialog.presets._edit_preset()
 
@@ -627,7 +627,7 @@ class TestSecondReviewRound:
         with patch("negpy.desktop.view.widgets.gear_library_panel.GranularSettingsDialog", _capture):
             dialog.presets._edit_preset()
 
-        assert "Process" in [r.label for r in captured["dlg"].selected()]
+        assert "Development" in [r.label for r in captured["dlg"].selected()]
         assert captured["dlg"]._show_unchanged.isChecked(), "editing lists every row, not only edited ones"
         assert MetadataPresets.load_preset("Normal dev")["push_pull"] == 0
         assert MetadataPresets.load_preset("Normal dev")["developer"] == "D-76"
@@ -649,7 +649,7 @@ class TestSecondReviewRound:
             metadata=replace(sidebar.state.config.metadata, process_temperature_c=20.0),
         )
         sidebar.sync_ui()
-        assert sidebar.dev_temp_edit.text() == "20"
+        assert sidebar.dev_temp_edit.text() == "20 °C"
 
         sidebar.dev_temp_edit.setText("")
         sidebar._persist_all_metadata_settings()
@@ -736,7 +736,7 @@ class TestPresetNames:
         dlg = MagicMock()
         dlg.exec.return_value = QDialog.DialogCode.Accepted
         dlg.name.return_value = "Existing"
-        dlg.selected.return_value = [r for r in _metadata_rows() if r.label == "Process"]
+        dlg.selected.return_value = [r for r in _metadata_rows() if r.label == "Development"]
         monkeypatch.setattr(
             "negpy.desktop.view.widgets.gear_library_panel.QMessageBox.question",
             lambda *_a, **_k: QMessageBox.StandardButton.No,
@@ -788,7 +788,9 @@ class TestEditingPresetValuesInTheLibrary:
 
     def test_swapping_the_camera_rewrites_the_resolved_values(self, dialog):
         dlg, _library = dialog
-        MetadataPresets.save_preset("Kit", selected_flat_dict(WorkspaceConfig(), [r for r in _metadata_rows() if r.label == "Analog Gear"]))
+        MetadataPresets.save_preset(
+            "Kit", selected_flat_dict(WorkspaceConfig(), [r for r in _metadata_rows() if r.label == "Film and Gear"])
+        )
         self._select(dlg, "Kit")
 
         dlg.presets.preset_camera_combo.set_selected_id("c2")
@@ -801,7 +803,9 @@ class TestEditingPresetValuesInTheLibrary:
 
     def test_picking_a_film_stock_carries_its_format(self, dialog):
         dlg, _library = dialog
-        MetadataPresets.save_preset("Kit", selected_flat_dict(WorkspaceConfig(), [r for r in _metadata_rows() if r.label == "Analog Gear"]))
+        MetadataPresets.save_preset(
+            "Kit", selected_flat_dict(WorkspaceConfig(), [r for r in _metadata_rows() if r.label == "Film and Gear"])
+        )
         self._select(dlg, "Kit")
 
         dlg.presets.preset_film_combo.set_selected_id("f1")
@@ -814,7 +818,7 @@ class TestEditingPresetValuesInTheLibrary:
 
     def test_picking_a_saved_process_fills_the_recipe(self, dialog):
         dlg, _library = dialog
-        MetadataPresets.save_preset("Dev", selected_flat_dict(WorkspaceConfig(), [r for r in _metadata_rows() if r.label == "Process"]))
+        MetadataPresets.save_preset("Dev", selected_flat_dict(WorkspaceConfig(), [r for r in _metadata_rows() if r.label == "Development"]))
         self._select(dlg, "Dev")
 
         dlg.presets.preset_process_combo.set_selected_id("p1")
@@ -893,7 +897,9 @@ class TestPresetGearCombosDefaultToOwnGear:
             ]
         )
         dlg = GearLibraryPanel(library)
-        MetadataPresets.save_preset("Kit", selected_flat_dict(WorkspaceConfig(), [r for r in _metadata_rows() if r.label == "Analog Gear"]))
+        MetadataPresets.save_preset(
+            "Kit", selected_flat_dict(WorkspaceConfig(), [r for r in _metadata_rows() if r.label == "Film and Gear"])
+        )
         dlg.presets._rebuild_item_list(select_id="Kit")
         return dlg, library
 
@@ -1013,7 +1019,7 @@ class TestUnsetFormat:
 
     def test_editing_a_preset_leaves_an_unset_format_alone(self, monkeypatch, tmp_path):
         monkeypatch.setattr(APP_CONFIG, "gear_dir", str(tmp_path / "gear"))
-        gear_row = [r for r in _metadata_rows() if r.label == "Analog Gear"]
+        gear_row = [r for r in _metadata_rows() if r.label == "Film and Gear"]
         MetadataPresets.save_preset("Body only", selected_flat_dict(WorkspaceConfig(), gear_row))
         assert MetadataPresets.load_preset("Body only")["format"] == ""
 
@@ -1037,7 +1043,7 @@ class TestDeveloperNotes:
         meta = replace(WorkspaceConfig().metadata, developer="D-76", process_dilution="1+50")
         payload = build_metadata_payload(meta, GearLibrary(), None)
 
-        rows = dict(next(rows for title, rows in payload.to_preview_sections() if title == "Process"))
+        rows = dict(next(rows for title, rows in payload.to_preview_sections() if title == "Development"))
 
         assert rows["Developer"] == "D-76"
         assert rows["Dilution"] == "1+50"
@@ -1065,7 +1071,7 @@ class TestNewPresetWindow:
         dlg = captured["dlg"]
         assert dlg._show_unchanged.isChecked(), "the new-preset window lists every row"
         # Revealed, not ticked: only what the frame actually sets arrives selected.
-        assert [r.label for r in dlg.selected()] == ["Process"]
+        assert [r.label for r in dlg.selected()] == ["Development"]
 
 
 class TestItemsPresetsSplit:
@@ -1140,7 +1146,7 @@ class TestPresetList:
 
         details = {panel.presets.item_list.item(i).text(): panel.presets.item_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(2)}
 
-        assert details == {"Empty": "Stores nothing", "HP5": "Process, Scanning"}
+        assert details == {"Empty": "Stores nothing", "HP5": "Development, Scanning"}
 
     def test_apply_sends_the_selected_preset(self, monkeypatch, tmp_path):
         MetadataPresets.save_preset("HP5", {"developer": "D-76"})

@@ -679,20 +679,22 @@ I dettagli su come hai scattato e sviluppato l'immagine: fotocamera, obiettivo, 
 
 **Anteprima dei metadati** è in alto. Sotto, **Scatto** contiene Attrezzatura analogica, Ripresa ed Esposizione, e **Processo** contiene Processo e Scansione. Le due schede a icona sono **Preimpostazioni** e **La mia attrezzatura**. Questi riquadri si applicano inizialmente all'intero rullino ([§1](#fotogramma-o-rullino)); il numero di fotogramma è sempre per fotogramma.
 
-<!-- panel:metadata_gear src:208e1498 -->
-### Attrezzatura analogica
+<!-- panel:metadata_gear src:1940cf12 -->
+### Pellicola e attrezzatura
 
 *   **Fotocamera / Obiettivo / Pellicola**: scegli dalla tua attrezzatura (la scheda **La mia attrezzatura**). **Altro…** apre il catalogo integrato completo.
-*   **Cancella**: svuota tutti e tre.
-*   **Deduci dal nome della cartella**: compila i campi vuoti (fotocamera, pellicola, ISO, data) dal nome della cartella.
+*   **Formato della pellicola**: le dimensioni della pellicola, come `35mm`, `120` o `4×5`. Una pellicola scelta lo compila.
 
-<!-- panel:metadata_capture src:59255ba5 -->
-### Ripresa
+<!-- panel:metadata_capture src:f0ad09b0 -->
+### Scatto
 
+*   **Fotogramma**: il numero di fotogramma. I nomi dei file possono usarlo (`{{ frame }}`). Se è vuoto, un file con un nome come `Roll001_Frame012` dà il fotogramma 12.
+*   **Sequenza…**: numera i fotogrammi selezionati, o l'intero rullino, nell'ordine della pellicola. Imposta il numero iniziale, il passo e la direzione; **Salta i fotogrammi scartati** esclude gli scartati.
 *   **Data**: quando hai scattato l'immagine, come `1998`, `1998-07`, `1998-07-14` o `1998-07-14 16:30`.
 *   **Luogo**: il pulsante del segnaposto apre una mappa. Puoi anche incollare coordinate o un link di mappa. La mappa usa OpenStreetMap.
 *   **Fuso orario**: il fuso dell'orologio al momento della ripresa. Vuoto usa il fuso del luogo, mostrato nel campo. Digita un fuso come `Europe/Berlin` per sceglierne un altro. L'esportazione scrive lo scostamento UTC per la data di ripresa, così le app di foto ordinano il fotogramma accanto alle foto del telefono.
-*   **Assegna orari…**: dà ai fotogrammi selezionati, o all'intero rullino, un giorno, un orario nell'ordine della pellicola, un fuso orario e un luogo. Gli orari possono venire dalle foto che hai scattato con il telefono lo stesso giorno.
+*   **Assegna orari di ripresa** (pulsante con l'orologio): dà ai fotogrammi selezionati, o all'intero rullino, un giorno, un orario nell'ordine della pellicola, un fuso orario e un luogo. Gli orari possono venire dalle foto che hai scattato con il telefono lo stesso giorno.
+*   **Esposizione**: tempo di otturazione, diaframma, ISO e compensazione dell'esposizione, se li conosci, come `1/125s f/2.8 ISO 400 -1/3ev`. Una compensazione è il numero di stop prima di `ev`, e somme come `1+2/3ev` vengono sommate.
 
 <!-- panel:assign_capture_times src:6ee5fcea -->
 ### Assegna orari di ripresa
@@ -715,36 +717,33 @@ Dà a ogni fotogramma giorno, orario, fuso orario e luogo, così le app di foto 
 
 Un messaggio rosso blocca **Applica**: imposta il giorno mancante, oppure controlla le foto e la direzione. Annulla toglie un **Applica** in un solo passo.
 
-<!-- panel:metadata_process src:9dd71862 -->
-### Processo
+<!-- panel:metadata_process src:06f674a3 -->
+### Sviluppo
 
 Come è stata sviluppata la pellicola.
 
 *   **Processo salvato**: una ricetta de La mia attrezzatura che compila i campi sottostanti. Scrivere sopra un campo lo scollega.
-*   **Formato della pellicola**: le dimensioni della pellicola, come `35mm`, `120` o `4×5`.
 *   **Rivelatore** e **Diluizione**: per esempio `D-76` e `1+1`.
 *   **Sovra/Sottosviluppo**: da `Sovrasviluppo +3` a `Sottosviluppo -3`.
-*   **Tempo** e **Temperatura (°C)**: il tempo come `9:30` o in minuti.
-*   **Cancella**: svuota i campi del processo.
+*   **Tempo** e **Temperatura**: il tempo come `9:30` o in minuti, la temperatura in °C.
 
-<!-- panel:metadata_scanning src:cd8a45a5 -->
+<!-- panel:metadata_scanning src:071b09be -->
 ### Scansione
 
 *   **Configurazione salvata**: una configurazione di scansione de La mia attrezzatura.
 *   **Scansione**: come hai eseguito la scansione, oppure delle note.
-*   **Rullino / Fotogramma**: il nome del rullino e il numero di fotogramma. I nomi dei file possono usarli (`{{ roll }}`, `{{ frame }}`). Un'acquisizione con fotocamera o scanner per pellicola può compilarli. Se sono vuoti, un file con un nome come `Roll001_Frame012` dà il rullino `Roll001` e il fotogramma 12. Se il nome del file ha un'altra forma, `{{ roll }}` usa il nome del rullino nella Libreria.
-*   **Sequenza…**: numera i fotogrammi selezionati, o l'intero rullino, nell'ordine della pellicola. Imposta il numero iniziale, il passo e la direzione; **Salta i fotogrammi scartati** esclude gli scartati.
-*   **Cancella**: svuota la configurazione e la nota.
+*   **Rullino**: il nome del rullino. I nomi dei file possono usarlo (`{{ roll }}`). Un'acquisizione con fotocamera o scanner per pellicola può compilarlo. Se è vuoto, un file con un nome come `Roll001_Frame012` dà il rullino `Roll001`. Se il nome del file ha un'altra forma, `{{ roll }}` usa il nome del rullino nella Libreria.
 
-<!-- panel:metadata_exposure src:9c0029fe -->
-### Esposizione
-
-Il tempo di otturazione, il diaframma, l'ISO e la compensazione dell'esposizione della fotocamera (EV) dello scatto originale, se li conosci. Fai clic sul lucchetto per digitare testo libero come `1/125s f/2.8 ISO 400 -1/3ev`. Una compensazione è il numero di stop prima di `ev`, e somme come `1+2/3ev` vengono sommate.
-
-<!-- panel:metadata_preview src:3cf26bec -->
+<!-- panel:metadata_preview src:298d661c -->
 ### Anteprima dei metadati
 
-Mostra ciò che entra nel file esportato. Il pulsante con lo scudo, **Proteggi i metadati originali**, esporta invece invariati i metadati propri del file sorgente. **Descrizione…** sceglie i campi che compongono la descrizione dell'immagine (inizialmente fotocamera, obiettivo, pellicola e ISO).
+Il riquadro in alto riassume ciò che entra nel file esportato e indica ciò che non è impostato.
+
+*   **Tutti i campi**: mostra ogni campo che l'esportazione scrive.
+*   **Applica al rullino**: dà all'intero rullino i valori di questo fotogramma per attrezzatura, sviluppo e scansione. Appare solo finché sono diversi dal rullino. Data, luogo ed esposizione restano al fotogramma.
+*   **Deduci dal nome della cartella** (menu ⋮): compila i campi vuoti (fotocamera, pellicola, ISO, data) dal nome della cartella.
+*   **Descrizione…** (menu ⋮): sceglie i campi che compongono la descrizione dell'immagine (inizialmente fotocamera, obiettivo, pellicola e ISO).
+*   **Proteggi i metadati originali** (menu ⋮): esporta invece invariati i metadati propri del file sorgente.
 
 Fotocamera, obiettivo e pellicola entrano nei campi EXIF standard, e il tuo scanner nei campi XMP propri di NegPy. Una valutazione a stelle impostata nella fotocamera viene mantenuta.
 

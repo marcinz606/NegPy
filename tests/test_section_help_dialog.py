@@ -57,7 +57,6 @@ GUIDED_KEYS = (
     "assign_capture_times",
     "metadata_process",
     "metadata_scanning",
-    "metadata_exposure",
     "metadata_preview",
     "gear_items",
     "gear_presets",

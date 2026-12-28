@@ -205,10 +205,10 @@ class RollSettingsDialog(QDialog):
         self.format_other_edit.setToolTip(wrap_tooltip(tr("A format the list does not carry, written as you type it")))
         self.format_other_edit.setText(self._meta.format_other)
         self.format_other_edit.setVisible(self._meta.format == "Other")
-        self.format_other_edit.textEdited.connect(lambda t: self._set_meta("Analog Gear", format_other=t.strip()))
+        self.format_other_edit.textEdited.connect(lambda t: self._set_meta("Film and Gear", format_other=t.strip()))
         col.addWidget(self.format_other_edit)
 
-        return self._group("Analog Gear", body)
+        return self._group("Film and Gear", body)
 
     def apply_detected_gear(self, **gear_ids: str) -> None:
         """Pre-fill Gear from a folder-name match, turned on like any other edit: Cancel
@@ -217,7 +217,7 @@ class RollSettingsDialog(QDialog):
         if not gear_ids:
             return
         self._meta = metadata_from_gear(self._meta, self._library, **gear_ids)
-        self._checks["Analog Gear"].setChecked(True)
+        self._checks["Film and Gear"].setChecked(True)
         self._reload_widgets()
 
     def _on_gear_changed(self, field: str, combo: SearchableGearCombo) -> None:
@@ -225,12 +225,12 @@ class RollSettingsDialog(QDialog):
         self.format_combo.setCurrentIndex(max(0, self.format_combo.findData(format_label(self._meta.format))))
         self.format_other_edit.setText(self._meta.format_other)
         self.format_other_edit.setVisible(self._meta.format == "Other")
-        self._checks["Analog Gear"].setChecked(True)
+        self._checks["Film and Gear"].setChecked(True)
 
     def _on_format_changed(self, text: str) -> None:
         value = format_value(self.format_combo.currentData())
         self.format_other_edit.setVisible(value == "Other")
-        self._set_meta("Analog Gear", format=value)
+        self._set_meta("Film and Gear", format=value)
 
     def _build_capture_date_group(self) -> QWidget:
         self.capture_date_edit = QLineEdit()
@@ -313,7 +313,7 @@ class RollSettingsDialog(QDialog):
         self.developer_edit.setPlaceholderText(tr("e.g. D-76"))
         self.developer_edit.setToolTip(wrap_tooltip(tr("Developer the film was processed in.")))
         self.developer_edit.setText(self._meta.developer)
-        self.developer_edit.textEdited.connect(lambda _t: self._checks["Process"].setChecked(True))
+        self.developer_edit.textEdited.connect(lambda _t: self._checks["Development"].setChecked(True))
         dev_col.addWidget(self.developer_edit)
         dil_col = QVBoxLayout()
         dil_col.setSpacing(THEME.space_md)
@@ -322,7 +322,7 @@ class RollSettingsDialog(QDialog):
         self.dilution_edit.setPlaceholderText(tr("e.g. 1+50"))
         self.dilution_edit.setToolTip(wrap_tooltip(tr("Working strength, for example 1+1, 1+50 or stock.")))
         self.dilution_edit.setText(self._meta.process_dilution)
-        self.dilution_edit.textEdited.connect(lambda _t: self._checks["Process"].setChecked(True))
+        self.dilution_edit.textEdited.connect(lambda _t: self._checks["Development"].setChecked(True))
         dil_col.addWidget(self.dilution_edit)
         row1.addLayout(dev_col, 2)
         row1.addLayout(dil_col, 1)
@@ -335,7 +335,7 @@ class RollSettingsDialog(QDialog):
         self.push_pull_combo.setCurrentIndex(
             PUSH_PULL_VALUES.index(self._meta.push_pull) if self._meta.push_pull in PUSH_PULL_VALUES else 3
         )
-        self.push_pull_combo.currentIndexChanged.connect(lambda _i: self._checks["Process"].setChecked(True))
+        self.push_pull_combo.currentIndexChanged.connect(lambda _i: self._checks["Development"].setChecked(True))
         col.addWidget(self.push_pull_combo)
 
         row2 = QHBoxLayout()
@@ -347,7 +347,7 @@ class RollSettingsDialog(QDialog):
         self.dev_time_edit.setPlaceholderText(tr(DEV_TIME_HINT))
         self.dev_time_edit.setToolTip(wrap_tooltip(tr("Development time, as mm:ss or plain minutes.")))
         self.dev_time_edit.setText(format_dev_time(self._meta.process_time_seconds))
-        self.dev_time_edit.textEdited.connect(lambda _t: self._checks["Process"].setChecked(True))
+        self.dev_time_edit.textEdited.connect(lambda _t: self._checks["Development"].setChecked(True))
         time_col.addWidget(self.dev_time_edit)
         temp_col = QVBoxLayout()
         temp_col.setSpacing(THEME.space_md)
@@ -356,13 +356,13 @@ class RollSettingsDialog(QDialog):
         self.dev_temp_edit.setPlaceholderText(tr("e.g. 20"))
         self.dev_temp_edit.setToolTip(wrap_tooltip(tr("Development temperature, in °C.")))
         self.dev_temp_edit.setText(format_temperature(self._meta.process_temperature_c))
-        self.dev_temp_edit.textEdited.connect(lambda _t: self._checks["Process"].setChecked(True))
+        self.dev_temp_edit.textEdited.connect(lambda _t: self._checks["Development"].setChecked(True))
         temp_col.addWidget(self.dev_temp_edit)
         row2.addLayout(time_col, 1)
         row2.addLayout(temp_col, 1)
         col.addLayout(row2)
 
-        return self._group("Process", body)
+        return self._group("Development", body)
 
     def _on_process_selected(self) -> None:
         self._meta = metadata_from_process(self._meta, self._library, self.process_combo.selected_id())
@@ -373,7 +373,7 @@ class RollSettingsDialog(QDialog):
         )
         self.dev_time_edit.setText(format_dev_time(self._meta.process_time_seconds))
         self.dev_temp_edit.setText(format_temperature(self._meta.process_temperature_c))
-        self._checks["Process"].setChecked(True)
+        self._checks["Development"].setChecked(True)
 
     def _build_scanning_group(self) -> QWidget:
         body = QWidget()

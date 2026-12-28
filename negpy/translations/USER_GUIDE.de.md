@@ -455,20 +455,22 @@ Für eine Kamera mit Schmalbandlicht, die von jedem Bild drei Aufnahmen macht: R
 
 Klicke mit der rechten Maustaste auf eine Hälfte für **Teilung für dieses Bild anpassen…** und **Teilung auf Rollenstandard zurücksetzen**. Wenn du Halbformat ausschaltest, bleiben bearbeitete Hälften als **Diptychon** nebeneinander. Schalte es wieder ein, um sie zu bearbeiten.
 
-<!-- panel:metadata_gear src:208e1498 -->
-### Analoge Ausrüstung
+<!-- panel:metadata_gear src:1940cf12 -->
+### Film und Ausrüstung
 
 *   **Kamera / Objektiv / Filmsorte**: wähle aus deiner eigenen Ausrüstung (Reiter **Meine Ausrüstung**). **Andere…** öffnet den vollständigen eingebauten Katalog.
-*   **Leeren**: leert alle drei.
-*   **Aus Ordnernamen ableiten**: füllt leere Felder (Kamera, Film, ISO, Datum) aus dem Ordnernamen.
+*   **Filmformat**: die Filmgröße, zum Beispiel `35mm`, `120` oder `4×5`. Eine Filmsorte füllt es aus.
 
-<!-- panel:metadata_capture src:59255ba5 -->
+<!-- panel:metadata_capture src:f0ad09b0 -->
 ### Aufnahme
 
+*   **Bild**: die Bildnummer. Dateinamen können sie nutzen (`{{ frame }}`). Ist sie leer, ergibt eine Datei mit einem Namen wie `Roll001_Frame012` das Bild 12.
+*   **Nummerieren…**: nummeriert die gewählten Bilder oder die ganze Rolle in Filmreihenfolge. Lege Start, Schrittweite und Richtung fest. **Verworfene Bilder überspringen** lässt verworfene Bilder aus.
 *   **Datum**: wann du das Bild aufgenommen hast, als `1998`, `1998-07`, `1998-07-14` oder `1998-07-14 16:30`.
 *   **Ort**: die Pin-Schaltfläche öffnet eine Karte. Du kannst auch Koordinaten oder einen Kartenlink einfügen. Die Karte nutzt OpenStreetMap.
 *   **Zeitzone**: auf welche Zone die Uhr bei der Aufnahme eingestellt war. Leer übernimmt die Zone des Orts, die das Feld anzeigt. Gib eine Zone wie `Europe/Berlin` ein, um eine andere zu wählen. Der Export schreibt den UTC-Versatz für das Aufnahmedatum, damit Foto-Apps das Bild neben Fotos vom Handy einordnen.
-*   **Zeiten zuweisen…**: gibt den gewählten Bildern oder der ganzen Rolle einen Tag, eine Zeit in Filmreihenfolge, eine Zeitzone und einen Ort. Die Zeiten können von Fotos kommen, die du am selben Tag mit dem Handy aufgenommen hast.
+*   **Aufnahmezeiten zuweisen** (Uhr-Schaltfläche): gibt den gewählten Bildern oder der ganzen Rolle einen Tag, eine Zeit in Filmreihenfolge, eine Zeitzone und einen Ort. Die Zeiten können von Fotos kommen, die du am selben Tag mit dem Handy aufgenommen hast.
+*   **Belichtung**: Verschlusszeit, Blende, ISO und Belichtungskorrektur, falls du sie kennst, zum Beispiel `1/125s f/2.8 ISO 400 -1/3ev`. Eine Korrektur steht in Blendenstufen vor `ev`, und Summen wie `1+2/3ev` werden addiert.
 
 <!-- panel:assign_capture_times src:6ee5fcea -->
 ### Aufnahmezeiten zuweisen
@@ -491,36 +493,33 @@ Gibt jedem Bild Tag, Zeit, Zeitzone und Ort, damit Foto-Apps die Bilder neben de
 
 Eine rote Meldung sperrt **Anwenden**: Setze den fehlenden Tag, oder prüfe die Fotos und die Richtung. Rückgängig nimmt ein **Anwenden** in einem Schritt zurück.
 
-<!-- panel:metadata_process src:9dd71862 -->
+<!-- panel:metadata_process src:06f674a3 -->
 ### Entwicklung
 
 Wie der Film entwickelt wurde.
 
 *   **Gespeicherte Entwicklung**: ein Rezept aus Meine Ausrüstung, das die Felder darunter füllt. Wenn du in ein Feld tippst, wird es getrennt.
-*   **Filmformat**: die Filmgröße, zum Beispiel `35mm`, `120` oder `4×5`.
 *   **Entwickler** und **Verdünnung**: zum Beispiel `D-76` und `1+1`.
 *   **Push / Pull**: von `Push +3` bis `Pull -3`.
-*   **Zeit** und **Temperatur (°C)**: die Zeit als `9:30` oder in Minuten.
-*   **Leeren**: leert die Entwicklungsfelder.
+*   **Zeit** und **Temperatur**: die Zeit als `9:30` oder in Minuten, die Temperatur in °C.
 
-<!-- panel:metadata_scanning src:cd8a45a5 -->
+<!-- panel:metadata_scanning src:071b09be -->
 ### Scannen
 
 *   **Gespeicherter Aufbau**: ein Scan-Aufbau aus Meine Ausrüstung.
 *   **Scannen**: wie du gescannt hast, oder Notizen.
-*   **Rolle / Bild**: der Rollenname und die Bildnummer. Dateinamen können sie nutzen (`{{ roll }}`, `{{ frame }}`). Ein Scan mit Kamera oder Filmscanner kann sie ausfüllen. Sind sie leer, ergibt eine Datei mit einem Namen wie `Roll001_Frame012` die Rolle `Roll001` und das Bild 12. Hat der Dateiname eine andere Form, nutzt `{{ roll }}` den Namen der Rolle in der Bibliothek.
-*   **Nummerieren…**: nummeriert die gewählten Bilder oder die ganze Rolle in Filmreihenfolge. Lege Start, Schrittweite und Richtung fest. **Verworfene Bilder überspringen** lässt verworfene Bilder aus.
-*   **Leeren**: leert den Aufbau und die Notiz.
+*   **Rolle**: der Rollenname. Dateinamen können ihn nutzen (`{{ roll }}`). Ein Scan mit Kamera oder Filmscanner kann ihn ausfüllen. Ist er leer, ergibt eine Datei mit einem Namen wie `Roll001_Frame012` die Rolle `Roll001`. Hat der Dateiname eine andere Form, nutzt `{{ roll }}` den Namen der Rolle in der Bibliothek.
 
-<!-- panel:metadata_exposure src:9c0029fe -->
-### Belichtung
-
-Verschlusszeit, Blende, ISO und Belichtungskorrektur der Kamera (EV) der Originalaufnahme, falls du sie kennst. Klicke auf das Schloss, um freien Text wie `1/125s f/2.8 ISO 400 -1/3ev` einzugeben. Eine Korrektur steht in Blendenstufen vor `ev`, und Summen wie `1+2/3ev` werden addiert.
-
-<!-- panel:metadata_preview src:3cf26bec -->
+<!-- panel:metadata_preview src:298d661c -->
 ### Metadaten-Vorschau
 
-Zeigt, was in die exportierte Datei geschrieben wird. Die Schild-Schaltfläche **Originalmetadaten schützen** exportiert stattdessen die unveränderten Metadaten der Quelldatei. **Beschreibung…** wählt die Felder, aus denen die Bildbeschreibung besteht (zunächst Kamera, Objektiv, Film und ISO).
+Die Karte ganz oben fasst zusammen, was in die exportierte Datei kommt, und nennt, was nicht gesetzt ist.
+
+*   **Alle Felder**: zeigt jedes Feld, das der Export schreibt.
+*   **Auf Rolle anwenden**: gibt der ganzen Rolle die Werte dieses Bildes für Ausrüstung, Entwicklung und Scannen. Die Schaltfläche erscheint nur, solange sie von der Rolle abweichen. Datum, Ort und Belichtung bleiben beim Bild.
+*   **Aus Ordnernamen ableiten** (Menü ⋮): füllt leere Felder (Kamera, Film, ISO, Datum) aus dem Ordnernamen.
+*   **Beschreibung…** (Menü ⋮): wählt die Felder, aus denen die Bildbeschreibung besteht (zunächst Kamera, Objektiv, Film und ISO).
+*   **Original-Metadaten schützen** (Menü ⋮): exportiert stattdessen die unveränderten Metadaten der Quelldatei.
 
 Kamera, Objektiv und Film kommen in die Standard-EXIF-Felder, dein Scanner in die eigenen XMP-Felder von NegPy. Eine in der Kamera vergebene Sternebewertung wird übernommen.
 

@@ -455,20 +455,22 @@ For et kamera med smalbåndslys som tar tre bilder av hvert bilde: rødt, grønt
 
 Høyreklikk en halvdel for **Juster delingen for dette bildet…** og **Tilbakestill delingen til rullens standard**. Når du slår av halvformat, blir redigerte halvdeler stående side om side som et **diptyk**; slå det på igjen for å redigere dem.
 
-<!-- panel:metadata_gear src:208e1498 -->
-### Analogt utstyr
+<!-- panel:metadata_gear src:1940cf12 -->
+### Film og utstyr
 
 *   **Kamera / Objektiv / Filmtype**: velg fra ditt eget utstyr (fanen **Mitt utstyr**). **Annet…** åpner hele den innebygde katalogen.
-*   **Tøm**: tømmer alle tre.
-*   **Utled fra mappenavnet**: fyller ut tomme felt (kamera, film, ISO, dato) ut fra mappenavnet.
+*   **Filmformat**: filmstørrelsen, for eksempel `35mm`, `120` eller `4×5`. En filmtype fyller det ut.
 
-<!-- panel:metadata_capture src:59255ba5 -->
+<!-- panel:metadata_capture src:f0ad09b0 -->
 ### Opptak
 
+*   **Bilde**: bildenummeret. Filnavn kan bruke det (`{{ frame }}`). Når det er tomt, gir en fil med et navn som `Roll001_Frame012` bilde 12.
+*   **Sekvens…**: nummererer de valgte bildene, eller hele rullen, i filmrekkefølge. Angi start, trinn og retning; **Hopp over forkastede bilder** utelater forkastede.
 *   **Dato**: når du tok bildet, som `1998`, `1998-07`, `1998-07-14` eller `1998-07-14 16:30`.
 *   **Sted**: nålknappen åpner et kart. Du kan også lime inn koordinater eller en kartlenke. Kartet bruker OpenStreetMap.
 *   **Tidssone**: sonen klokken var stilt på da bildet ble tatt. Tom bruker sonen til stedet, som feltet viser. Skriv inn en sone som `Europe/Berlin` for å velge en annen. Eksporten skriver UTC-forskyvningen for opptaksdatoen, slik at bildeapper sorterer bildet sammen med bilder fra telefonen.
-*   **Tildel tider…**: gir de valgte bildene, eller hele rullen, en dag, et tidspunkt i filmrekkefølge, en tidssone og et sted. Tidene kan komme fra foto du tok med telefonen samme dag.
+*   **Tildel opptakstider** (klokkeknappen): gir de valgte bildene, eller hele rullen, en dag, et tidspunkt i filmrekkefølge, en tidssone og et sted. Tidene kan komme fra foto du tok med telefonen samme dag.
+*   **Eksponering**: lukkertid, blender, ISO og eksponeringskompensasjon, hvis du vet dem, for eksempel `1/125s f/2.8 ISO 400 -1/3ev`. En kompensasjon er blendertrinn foran `ev`, og summer som `1+2/3ev` legges sammen.
 
 <!-- panel:assign_capture_times src:6ee5fcea -->
 ### Tildel opptakstider
@@ -491,36 +493,33 @@ Gir hvert bilde dag, tid, tidssone og sted, slik at bildeapper sorterer bildene 
 
 En rød melding sperrer **Bruk**: angi dagen som mangler, eller sjekk fotoene og retningen. Angre tar tilbake en **Bruk** i ett trinn.
 
-<!-- panel:metadata_process src:9dd71862 -->
-### Prosess
+<!-- panel:metadata_process src:06f674a3 -->
+### Fremkalling
 
 Hvordan filmen ble fremkalt.
 
 *   **Lagret prosess**: en oppskrift fra Mitt utstyr som fyller ut feltene nedenfor. Når du skriver over et felt, kobles det fra.
-*   **Filmformat**: filmstørrelsen, for eksempel `35mm`, `120` eller `4×5`.
 *   **Fremkaller** og **Fortynning**: for eksempel `D-76` og `1+1`.
 *   **Push / Pull**: fra `Push +3` til `Pull -3`.
-*   **Tid** og **Temperatur (°C)**: tid som `9:30` eller i minutter.
-*   **Tøm**: tømmer prosessfeltene.
+*   **Tid** og **Temperatur**: tid som `9:30` eller i minutter, temperatur i °C.
 
-<!-- panel:metadata_scanning src:cd8a45a5 -->
+<!-- panel:metadata_scanning src:071b09be -->
 ### Skanning
 
 *   **Lagret oppsett**: et skanneoppsett fra Mitt utstyr.
 *   **Skanning**: hvordan du skannet, eller notater.
-*   **Rull / Bilde**: rullnavnet og bildenummeret. Filnavn kan bruke dem (`{{ roll }}`, `{{ frame }}`). En skanning med kamera eller filmskanner kan fylle dem ut. Når de er tomme, gir en fil med et navn som `Roll001_Frame012` rullen `Roll001` og bilde 12. Har filnavnet en annen form, bruker `{{ roll }}` navnet på rullen i biblioteket.
-*   **Sekvens…**: nummererer de valgte bildene, eller hele rullen, i filmrekkefølge. Angi start, trinn og retning; **Hopp over forkastede bilder** utelater forkastede.
-*   **Tøm**: tømmer oppsettet og notatet.
+*   **Rull**: rullnavnet. Filnavn kan bruke det (`{{ roll }}`). En skanning med kamera eller filmskanner kan fylle det ut. Når det er tomt, gir en fil med et navn som `Roll001_Frame012` rullen `Roll001`. Har filnavnet en annen form, bruker `{{ roll }}` navnet på rullen i biblioteket.
 
-<!-- panel:metadata_exposure src:9c0029fe -->
-### Eksponering
-
-Lukkertid, blender, ISO og kameraets eksponeringskompensasjon (EV) for det opprinnelige bildet, hvis du vet dem. Klikk låsen for å skrive fritekst som `1/125s f/2.8 ISO 400 -1/3ev`. En kompensasjon er blendertrinn foran `ev`, og summer som `1+2/3ev` legges sammen.
-
-<!-- panel:metadata_preview src:3cf26bec -->
+<!-- panel:metadata_preview src:298d661c -->
 ### Forhåndsvisning av metadata
 
-Viser hva som legges i den eksporterte filen. Skjoldknappen, **Beskytt opprinnelige metadata**, eksporterer i stedet kildefilens egne metadata uendret. **Beskrivelse…** velger feltene som utgjør bildebeskrivelsen (kamera, objektiv, film og ISO i starten).
+Kortet øverst oppsummerer hva som legges i den eksporterte filen, og nevner hva som ikke er angitt.
+
+*   **Alle felt**: viser hvert felt som eksporten skriver.
+*   **Bruk på rull**: gir hele rullen dette bildets verdier for utstyr, fremkalling og skanning. Knappen vises bare så lenge de skiller seg fra rullen. Dato, sted og eksponering blir hos bildet.
+*   **Utled fra mappenavnet** (⋮-menyen): fyller ut tomme felt (kamera, film, ISO, dato) ut fra mappenavnet.
+*   **Beskrivelse…** (⋮-menyen): velger feltene som utgjør bildebeskrivelsen (kamera, objektiv, film og ISO i starten).
+*   **Beskytt opprinnelige metadata** (⋮-menyen): eksporterer i stedet kildefilens egne metadata uendret.
 
 Kamera, objektiv og film legges i de vanlige EXIF-feltene, og skanneren din i NegPys egne XMP-felt. En stjernevurdering angitt i kameraet blir med.
 
