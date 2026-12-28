@@ -47,6 +47,7 @@ def test_esc_after_a_turn_is_saved_and_undoable(ctrl):
     ctrl._tool_entry = None
     ctrl._render_debounce = MagicMock()
     ctrl._diptych_blocks_canvas = ctrl.refuse_crop_edit = ctrl.crop_edits_blocked = lambda: False
+    ctrl._shows_film = lambda interactive: False
     ctrl.reset_all_peeks = ctrl._carry_peek = ctrl.rerender_active_view = ctrl.thumbnail_turn_snapshot = MagicMock()
     ctrl.rotate_active_display = ctrl.config_updated = MagicMock()
     ctrl.rotate_test_strip = lambda _direction: False

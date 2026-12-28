@@ -310,7 +310,7 @@ class ImageCanvas(QWidget):
         scale = 1.0
         if self.film is not None:
             fit_w, fit_h, _x, _y, pic_w, _h = self.film.placement
-            scale, img_w, img_h = pic_w / max(1, img_w), fit_w, fit_h
+            scale, img_w, img_h = pic_w * self.film.covers[0] / max(1, img_w), fit_w, fit_h
         return scale * min(max(1.0, vw - margin) / max(1, img_w), max(1.0, vh - margin) / max(1, img_h))
 
     def _source_scale(self) -> float:
@@ -373,6 +373,9 @@ class ImageCanvas(QWidget):
         view = self.overlay._view_rect
         if view.isEmpty():
             return
+        if self.film is not None and self.state.active_tool != ToolMode.CROP_MANUAL:  # the map is still the print's
+            x1, y1, x2, y2 = self.film.crop if self.film.paper is None else self.film.bounds()
+            nx, ny = x1 + nx * (x2 - x1), y1 + ny * (y2 - y1)
         cx, cy = self.width() / 2.0, self.height() / 2.0
         self.pan_by_viewport_delta(cx - (view.x() + nx * view.width()), cy - (view.y() + ny * view.height()))
 
@@ -803,7 +806,7 @@ class ImageCanvas(QWidget):
         on_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed and isinstance(buffer, GPUTexture)
         # The host path shows the frame as it is.
         film = film if on_gpu else None
-        film_swapped = (film is None) != (self.film is None)
+        swapped = self._swaps_layout(film)
         self._set_film(film)
         if on_gpu:
             # A shown canvas paints its last bitmap first, which must not be another photo's.
@@ -817,7 +820,7 @@ class ImageCanvas(QWidget):
             else:
                 self.gpu_widget.update_texture(buffer, content_rect)
             # The overlay paints at once, and a requested draw comes later: marks of one view over the picture of another.
-            if stale_bitmap or film_swapped:
+            if stale_bitmap or swapped:
                 self.gpu_widget._draw_now()
             self.overlay.update_buffer(
                 None,
@@ -867,11 +870,16 @@ class ImageCanvas(QWidget):
     def _set_film(self, film: Optional[FilmView]) -> None:
         self.gpu_widget.film = self.overlay.film = film
 
+    def _swaps_layout(self, film: Optional[FilmView]) -> bool:
+        """Whether `film` changes more than the turn of the picture on screen, and its marks have no place there."""
+        held = self.film
+        return film is not held and (film is None or held is None or not film.laid_out_as(held))
+
     def show_film(self, film: FilmView) -> None:
         """Move the whole film on screen, without a new render."""
-        cropped = self.film is not None and (self.film.paper is None) != (film.paper is None)
+        swapped = self.film is not None and self._swaps_layout(film)
         self.gpu_widget.show_film(film)
-        if cropped:
+        if swapped:
             self.gpu_widget._draw_now()  # as in update_buffer
         self.overlay.show_film(film)
 

@@ -740,6 +740,19 @@ class TestDiptychRender:
         assert metrics["log_bounds"] == "h#1"
         assert metrics["diptych"] is True
 
+    @pytest.mark.parametrize("halves", [True, False])
+    def test_only_a_whole_print_is_named_after_the_crop_it_found(self, monkeypatch, halves):
+        from negpy.desktop.workers.render import RenderWorker
+
+        found = replace(WorkspaceConfig().geometry, fine_rotation=2.0)
+        result = np.zeros((8, 100, 3), np.float32), {"autocrop_geometry": found}
+        worker, task, names = RenderWorker(), self._task(), []
+        monkeypatch.setattr(worker, "_render_diptych", lambda *_: result)
+        monkeypatch.setattr(worker, "_processor", MagicMock(run_pipeline=lambda *_a, **_k: result))
+        worker.finished.connect(lambda _out, metrics: names.append(metrics["render_identity"][1].geometry))
+        worker.process(task if halves else replace(task, diptych=None))
+        assert names == [task.config.geometry if halves else found]
+
 
 class TestDiptychAsset:
     """Discovery flags the scan; every later reader takes the flag off the asset dict."""

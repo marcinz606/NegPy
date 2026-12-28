@@ -21,10 +21,10 @@ from PyQt6.QtWidgets import (
 
 from negpy.kernel.system.text import count_of
 from negpy.desktop.controller import AppController
-from negpy.desktop.session import ToolMode
+from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
 from negpy.desktop.converters import ImageConverter
-from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_film_scale, print_view
+from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_as, print_film_scale, print_view
 from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, frame_info
 from negpy.desktop.view.canvas.reference_pane import ReferencePane
 from negpy.desktop.view.canvas.toolbar import ActionToolbar, frame_position
@@ -750,6 +750,8 @@ class MainWindow(QMainWindow):
         self.controller.display_transform_changed.connect(self._on_display_transform_changed)
         self.controller.rotation_live.connect(self._on_rotation_live)
         self.controller.rotation_live_ended.connect(self.canvas.gpu_widget.end_turn)
+        self.controller.render_starting.connect(self._on_render_starting)
+        self.canvas.overlay.level_line_held.connect(self._keep_canvas_ready)
         self.controller.film_moved.connect(self._place_film)
         self.controller.preview_loaded.connect(self._refresh_image_info)
         self.controller.loading_started.connect(self._on_loading_started)
@@ -1024,6 +1026,8 @@ class MainWindow(QMainWindow):
             size = (buffer.width, buffer.height) if hasattr(buffer, "width") else buffer.shape[1::-1]
             self._print_layout, self._film_layout = (size, content_rect or (0, 0, *size)), None
         self.canvas.gpu_widget.set_shown_rotation(*self._shown_rotation(buffer, content_rect))
+        if film is None and shown("render_identity") and self._is_outdated():
+            film = self._print_now()
         self.canvas.update_buffer(
             buffer,
             display_cs,
@@ -1082,6 +1086,32 @@ class MainWindow(QMainWindow):
         vignette = finish.vignette_stops, finish.vignette_size, finish.vignette_roundness
         return replace(self._film_view(geometry), to_texture=film_to_texture(geometry, rendered), vignette=vignette)
 
+    def _print_now(self) -> Optional[FilmView]:
+        """The print on screen as the edit has it, until the render that shows this lands. The crop tool has it as a
+        part of the whole film. None where it cannot stand in: a border or a carrier, which stay upright, a quarter
+        turn or flip on its way, or a crop that it lacks much of."""
+        raw, identity = self.state.preview_raw, self.state.canvas_value("render_identity")
+        if self.canvas.gpu_widget.displayed_angle() is None or raw is None or not identity:
+            return None
+        geometry, rendered = self.controller.film_geometry(), identity[1].geometry
+        if self.state.config.finish.carrier_width > 0.0 or not np.allclose(film_to_texture(geometry, rendered), np.eye(3)):
+            return None
+        if self.state.active_tool == ToolMode.CROP_MANUAL:
+            coming = film_view(geometry, raw.shape)
+        else:
+            coming = print_view(replace(self.state.config, geometry=geometry), raw.shape, self.controller.preview_long_edge(raw))
+            if coming.paper is None:
+                return None
+        return print_as(film_view(rendered, raw.shape), coming)
+
+    def _is_outdated(self) -> bool:
+        """Whether the print on screen is from before the last turn, or the crop tool waits for the whole film. The
+        retouch tools work on the print only, so it stays for them."""
+        st, printed = self.state, self.state.canvas_value("render_identity")[1].geometry
+        if st.compare_mode or st.compare_hold or st.active_tool in RETOUCH_TOOLS or self.controller.hand_geometry is not None:
+            return False
+        return self.controller._shows_film(interactive=False) or printed.fine_rotation != st.config.geometry.fine_rotation
+
     def _on_rotation_live(self, geometry) -> None:
         """Turn the picture on screen now, ahead of any render."""
         if self.state.compare_mode:
@@ -1090,16 +1120,40 @@ class MainWindow(QMainWindow):
             self.canvas.gpu_widget.turn_to(geometry.fine_rotation)
         self._place_film()
 
+    def _keep_canvas_ready(self) -> None:
+        """While a Level line is drawn, so that the photo turns at once after it."""
+        if self.controller.picture_is_whole():
+            self.canvas.gpu_widget.keep_ready()
+
+    def _on_render_starting(self) -> None:
+        """Show the edit's angle, or the crop tool's view, until the render lands. Drawn at once: the render would hold
+        up the GPU."""
+        gpu, held = self.canvas.gpu_widget, self.canvas.film
+        if not gpu._has_drawable_texture() or not self.controller.picture_is_whole() or self.controller.other_view_lands():
+            return
+        geometry = self.state.config.geometry
+        if self.controller.print_awaited and geometry.crop_from_auto and geometry.crop_rect is None:
+            return  # the render finds the crop
+        if held is not None or (self.state.canvas_value("render_identity") and self._is_outdated()):
+            self._place_film(ahead=True)
+        if self.canvas.film is not held:
+            gpu._draw_now()
+
     def _refit_film(self) -> None:
         if not self._zoomed_in() and self.state.active_tool == ToolMode.CROP_MANUAL:
             self._place_film()
 
-    def _place_film(self) -> None:
-        """Turn the film on screen as the edit has it, or crop it as its print when that is on the way."""
+    def _place_film(self, ahead: bool = False) -> None:
+        """Turn the film on screen as the edit has it, or crop it as its print when that is on the way. A print stands
+        in for the film from an edit that turns it (`ahead` of its render) until the next render lands."""
         shown = self.state.canvas_value
-        this_photo = shown("rotation_view") and shown("source_hash") == self.state.current_file_hash
-        if self.canvas.film is not None and self.state.preview_raw is not None and this_photo:
-            self.canvas.show_film(self._film_now())
+        if self.state.preview_raw is None or shown("source_hash") != self.state.current_file_hash:
+            return
+        if self.canvas.film is None and not ahead:
+            return
+        film = self._film_now() if shown("rotation_view") else self._print_now()
+        if film is not None and not (ahead and film.same_as(self.canvas.film)):
+            self.canvas.show_film(film)
 
     def _shown_rotation(self, buffer, content_rect):
         """Fine Rotation of these pixels and the point the print turns about until the whole film arrives, or None

@@ -865,6 +865,7 @@ class GPUEngine:
         film_view: bool = False,
         # The texture the canvas samples now; a preview-size output is never written into it.
         displayed_output: Any = None,
+        displayed_moved: bool = False,
         scope_lut: Optional[np.ndarray] = None,
     ) -> Tuple[Any, Dict[str, Any]]:
         """
@@ -1984,10 +1985,11 @@ class GPUEngine:
 
         # Output transform: scene-linear to display-encoded, so every consumer reads
         # encoded data. An output no larger than the preview has two slots, and the frame
-        # goes to the one the canvas is not sampling. A larger one keeps one texture, to bound VRAM.
+        # goes to the one the canvas is not sampling. A larger one has one, to bound VRAM, or two if `displayed_moved`.
         out_usage = wgpu.TextureUsage.STORAGE_BINDING | wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_SRC
         out_w, out_h = (crop_w, crop_h) if tiling_mode else (tex_final.width, tex_final.height)
-        if not tiling_mode and source_hash is not None and out_w * out_h <= APP_CONFIG.preview_render_size**2:
+        small = out_w * out_h <= APP_CONFIG.preview_render_size**2
+        if not tiling_mode and source_hash is not None and (small or displayed_moved):
             slot_keys = [(out_w, out_h, out_usage, f"output_encoded_{i}") for i in (0, 1)]
             shown = [displayed_output is not None and self._tex_cache.get(key) is displayed_output for key in slot_keys]
             slot = 1 if shown[0] else 0

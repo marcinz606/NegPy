@@ -887,6 +887,7 @@ class ImageProcessor:
         wants_fade_grid: bool = False,
         interactive_scopes: Optional[frozenset[str]] = None,
         displayed_output: Any = None,
+        displayed_moved: bool = False,
         scope_lut: Optional[np.ndarray] = None,
         tiled_to_texture: bool = False,
     ) -> Tuple[Any, Dict[str, Any]]:
@@ -992,6 +993,7 @@ class ImageProcessor:
         # rides along so a freeze that lands after the user moved on is discarded.
         if resolved_crop is not None:
             context.metrics["autocrop_resolved"] = resolved_crop
+            context.metrics["autocrop_geometry"] = settings.geometry
         if resolved_meter is not None:
             context.metrics["meter_resolved"] = resolved_meter
         # Overlay data, written even when empty: the controller merges metrics into the last
@@ -1057,6 +1059,7 @@ class ImageProcessor:
                             film_view=rotation_view,
                             interactive_scopes=interactive_scopes,
                             displayed_output=displayed_output,
+                            displayed_moved=displayed_moved,
                             scope_lut=scope_lut,
                         )
                 context.metrics.update(gpu_metrics)

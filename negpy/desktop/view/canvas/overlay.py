@@ -99,6 +99,7 @@ _EDGE_HANDLE_THICKNESS_PX = 4.0
 _AUTO_PAN_EDGE_ZONE_FRACTION = 0.02
 _AUTO_PAN_INTERVAL_MS = 16
 _LATE_PAINT_MS = 100
+_KEEP_READY_MS = 400
 _AUTO_PAN_MAX_SPEED_PX_S = 1200.0
 _AUTO_PAN_SPEED_MULTIPLIER = 4.0
 _AUTO_PAN_MAX_TICK_S = 0.05
@@ -549,6 +550,7 @@ class CanvasOverlay(QWidget):
     local_mask_edited = pyqtSignal(int, list)  # (mask index, viewport-normalized vertices)
     local_vertex_deleted = pyqtSignal(int, int)  # (mask index, vertex index)
     straighten_completed = pyqtSignal(float)  # fine-rotation delta, stored convention (CCW+)
+    level_line_held = pyqtSignal()  # at the press and every _KEEP_READY_MS after it
     keystone_line_marked = pyqtSignal(str, float, float, float, float)
     test_strip_picked = pyqtSignal(int, int)  # (row, col) of the clicked patch
     paper_strip_kept = pyqtSignal()  # Enter over a paper shown full frame
@@ -1136,6 +1138,10 @@ class CanvasOverlay(QWidget):
         self.update()
 
     def content_aligned(self) -> bool:
+        return self.film is None and self._shows_print()
+
+    def _shows_print(self) -> bool:
+        """The picture on screen is a print, although an earlier one can stand in, turned as a film (`_on_film`)."""
         return (
             not self.state.flat_peek
             and not self.state.negative_peek
@@ -1143,6 +1149,9 @@ class CanvasOverlay(QWidget):
             and self._tool_mode not in UNCROPPED_PREVIEW_TOOLS
             and not self.state.canvas_value("crop_preview_full")
         )
+
+    def _stands_in(self) -> bool:
+        return self._shows_print() and self.film is not None and self.film.paper is not None
 
     def _host_buffer(self) -> Optional[np.ndarray]:
         """The displayed frame as NumPy, in working space. Reads the GPU texture back on
@@ -1522,7 +1531,7 @@ class CanvasOverlay(QWidget):
         gpu = getattr(self.parent(), "gpu_widget", None)
         behind = gpu is not None and newest is not None and not rect.isEmpty() and not gpu.presents_to_screen()
         shown = gpu.film_on_screen() if behind else None
-        if shown is not None and shown.paper == newest.paper and np.array_equal(shown.to_texture, newest.to_texture):
+        if shown is not None and shown.laid_out_as(newest):
             self.film = shown
             self._view_rect = self._picture_rect(1, 1)
         try:
@@ -1557,7 +1566,8 @@ class CanvasOverlay(QWidget):
                 painter.setClipPath(full_path.subtracted(before_path))
                 gpu_split_clipped = True
 
-        visible_rect = self._view_rect
+        stands_in = self._stands_in()
+        visible_rect = self._film_box() if stands_in else self._view_rect
 
         if (
             self.state.dust_overlay_mode != "off"
@@ -1571,7 +1581,7 @@ class CanvasOverlay(QWidget):
             and not self.state.canvas_value("splash")
             and not self.state.canvas_value("flat_intent")
         ):
-            with self._on_film(painter, inside_print=True):
+            with self._on_film(painter):
                 self._draw_dust_overlay(painter)
 
         if self._tool_mode == ToolMode.CROP_MANUAL:
@@ -1654,7 +1664,7 @@ class CanvasOverlay(QWidget):
             self._draw_clone_source(painter)
         # Committed patches show with the detection overlay or a retouch tool, where the
         # question "what is the detector doing here" is being asked; a drag always shows.
-        if self._retouch_repairs_visible() and (
+        if (stands_in or self._retouch_repairs_visible()) and (
             self._exclude_drag_pts
             or (
                 self.state.config.retouch.dust_exclusion_strokes
@@ -1676,15 +1686,17 @@ class CanvasOverlay(QWidget):
         if self.state.test_strip and content_aligned:
             # Takes the content rect over from the zone grid: both would claim it.
             self._draw_test_strip(painter)
-        elif self.state.zones_overlay and content_aligned:
-            self._draw_zone_map(painter)
 
-        if content_aligned and not self.state.test_strip:
-            if self.state.clipping_overlay:
-                self._draw_clipping_overlay(painter)
-            # The Zone Overlay draws the spotlight itself, in place of its map.
-            if self.state.zone_highlight is not None and not self.state.zones_overlay:
-                self._draw_zone_spotlight(painter, int(self.state.zone_highlight))
+        maps = self._shows_print() and not self.state.test_strip
+        if maps:
+            with self._on_film(painter):
+                if self.state.zones_overlay:
+                    self._draw_zone_map(painter)
+                if self.state.clipping_overlay:
+                    self._draw_clipping_overlay(painter)
+                # The Zone Overlay draws the spotlight itself, in place of its map.
+                if self.state.zone_highlight is not None and not self.state.zones_overlay:
+                    self._draw_zone_spotlight(painter, int(self.state.zone_highlight))
 
         # Pins are content-anchored, so they hide with the strip (whose mosaic
         # replaces the frame) and in the uncropped tool views.
@@ -1693,23 +1705,19 @@ class CanvasOverlay(QWidget):
 
         # Not over the compare baseline: that half has no masks applied, so a map drawn on
         # it marks burns the picture underneath has not had.
-        if self.state.printing_notes and content_aligned and not self.state.test_strip and not self._compare_split_active():
+        if self.state.printing_notes and maps and not self._compare_split_active():
             self._draw_printing_notes(painter)
 
         window = None if self._tool_mode == ToolMode.CROP_MANUAL else self._film_box()
         if window is not None and self.film is not None and self.film.paper is None:
-            around, inside = self._shown_area(), QPainterPath()
-            inside.addRect(window)
-            painter.setBrush(with_alpha(THEME.mark_shadow, 180))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawPath(around.subtracted(inside))
+            self._dim_around(painter, window)
             _draw_dashed_frame(painter, window)
 
         if self._rotation_grid_visible:
             self._draw_rotation_grid(painter, self._film_box() or visible_rect)
 
-        if self._crop_preview_visible and self._crop_preview_rect and window is None:
-            self._draw_crop_preview(painter, self._content_view_rect())
+        if self._crop_preview_visible and self._crop_preview_rect and (window is None or self.film.paper is not None):
+            self._draw_crop_preview(painter, window or self._content_view_rect())
 
         if gpu_split_clipped:
             painter.restore()
@@ -1755,6 +1763,16 @@ class CanvasOverlay(QWidget):
         x1, y1, x2, y2 = (self._tool_mode == ToolMode.CROP_MANUAL and self._crop_rect_norm) or self.film.crop
         return QRectF(self._norm_to_screen(x1, y1), self._norm_to_screen(x2, y2))
 
+    def _dim_around(self, painter: QPainter, window: QRectF) -> None:
+        """Darken the picture outside `window`. QPainterPath.subtracted() can keep all of it when the two share edges."""
+        around = QPainterPath()
+        around.addRect(QRectF(self.rect()))
+        around.addRect(window)
+        painter.save()
+        painter.setClipPath(around, Qt.ClipOperation.IntersectClip)
+        painter.fillPath(self._shown_area(), with_alpha(THEME.mark_shadow, 180))
+        painter.restore()
+
     def _shown_area(self) -> QPainterPath:
         """What the canvas shows of the picture: the frame, or the turned film."""
         area = QPainterPath()
@@ -1766,9 +1784,8 @@ class CanvasOverlay(QWidget):
         return area
 
     @contextmanager
-    def _on_film(self, painter: QPainter, inside_print: bool = False) -> Iterator[None]:
-        """Marks placed through the uv grid, which a film view has from before its turn. `inside_print` keeps a
-        layer of the whole film off the border and past the crop."""
+    def _on_film(self, painter: QPainter) -> Iterator[None]:
+        """Marks placed through the uv grid, which a film view has from before its turn. On a print they end at its crop."""
         if self.film is None or self._view_rect.isEmpty():
             yield
             return
@@ -1776,7 +1793,7 @@ class CanvasOverlay(QWidget):
         to_screen = np.array([[v.width(), 0.0, v.x()], [0.0, v.height(), v.y()], [0.0, 0.0, 1.0]])
         m = to_screen @ np.linalg.inv(self.film.to_film) @ np.linalg.inv(to_screen)
         painter.save()
-        if inside_print and self.film.paper is not None:
+        if self.film.paper is not None:
             painter.setClipRect(self._film_box())
         # QTransform multiplies row vectors.
         painter.setTransform(QTransform(*(float(n) for n in m.T.ravel())), True)
@@ -2193,9 +2210,10 @@ class CanvasOverlay(QWidget):
             with self.state.metrics_lock:
                 uv_grid = self.state.last_metrics.get("uv_grid")
             if uv_grid is not None:
-                for points, size in conf.dust_exclusion_strokes:
-                    screen_pts = [self._raw_to_screen(px, py, uv_grid) for px, py in points]
-                    self._fill_brush_band(painter, screen_pts, max(1.5, self._brush_screen_radius(size)))
+                with self._on_film(painter):
+                    for points, size in conf.dust_exclusion_strokes:
+                        screen_pts = [self._raw_to_screen(px, py, uv_grid) for px, py in points]
+                        self._fill_brush_band(painter, screen_pts, max(1.5, self._brush_screen_radius(size)))
 
         if self._exclude_drag_pts:
             self._fill_brush_band(painter, self._exclude_drag_pts, max(1.5, self._brush_screen_radius(conf.manual_dust_size)))
@@ -2209,6 +2227,11 @@ class CanvasOverlay(QWidget):
         if len(pts) >= 3:
             pts = [QPointF(x, y) for x, y in smooth_polyline([(p.x(), p.y()) for p in pts], closed=False)]
         painter.drawPath(self._heal_region_path(pts, radius))
+
+    def _hold_level_line(self) -> None:
+        if self._straighten_p1 is not None:
+            self.level_line_held.emit()
+            QTimer.singleShot(_KEEP_READY_MS, self._hold_level_line)
 
     def _draw_straighten_line(self, painter: QPainter) -> None:
         """Reference line being dragged with the straighten tool, plus a badge
@@ -2995,6 +3018,7 @@ class CanvasOverlay(QWidget):
             or self.state.canvas_value("splash")
             or self.state.canvas_value("flat_intent")
             or self.state.canvas_value("crop_preview_full")
+            or self.film is not None
         ):
             return False
         with self.state.metrics_lock:
@@ -3018,6 +3042,8 @@ class CanvasOverlay(QWidget):
         return pos is None or (self._in_viewport(pos) and rect.contains(pos))
 
     def _editable_retouch_rect(self) -> QRectF:
+        if self._stands_in():
+            return self._film_box() or QRectF()
         rect = self._content_view_rect()
         if rect.isEmpty() or not self._retouch_repairs_visible():
             return QRectF()
@@ -3025,6 +3051,11 @@ class CanvasOverlay(QWidget):
             left = max(rect.left(), self._split_screen_x())
             return QRectF(left, rect.top(), max(0.0, rect.right() - left), rect.height())
         return rect
+
+    def _takes_repairs(self, pos: Optional[QPointF] = None) -> bool:
+        """Also on a print that stands in, where the placed ones are not drawn."""
+        rect = self._editable_retouch_rect()
+        return not rect.isEmpty() and (pos is None or rect.contains(pos))
 
     def _draw_placed_heals(self, painter: QPainter) -> None:
         """Uniform pins at rest and a smooth capsule outline on hover while a retouch tool is active."""
@@ -3600,13 +3631,7 @@ class CanvasOverlay(QWidget):
             return
         poly = QPolygonF([corners["tl"], corners["tr"], corners["br"], corners["bl"]])
 
-        # Dim everything outside the crop rect: the shown picture minus the crop polygon.
-        outer = self._shown_area()
-        inner = QPainterPath()
-        inner.addPolygon(poly)
-        painter.setBrush(with_alpha(THEME.mark_shadow, 180))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawPath(outer.subtracted(inner))
+        self._dim_around(painter, QRectF(corners["tl"], corners["br"]))
 
         pen = QPen(QColor(THEME.mark_photo), 1, Qt.PenStyle.DashLine)
         pen.setCosmetic(True)
@@ -3863,7 +3888,9 @@ class CanvasOverlay(QWidget):
             for i, (mask, ctrl) in enumerate(zip(self.state.config.local.masks, self._local_mask_screen_ctrl))
             if mask.enabled and len(ctrl) >= min_points(mask.shape)
         ]
-        paint_map(painter, polys, palette_for(self.state.color_vision).dodge_burn)
+        with self._on_film(painter):
+            paint_map(painter, polys, palette_for(self.state.color_vision).dodge_burn)
+        rect = self._film_box() or rect
         paint_card(painter, QPointF(rect.x() + _NOTES_CARD_INSET_PX, rect.y() + _NOTES_CARD_TOP_PX), self.recipe())
 
     def printing_notes_sheet(self) -> Optional[QImage]:
@@ -4055,11 +4082,7 @@ class CanvasOverlay(QWidget):
         if event.button() == Qt.MouseButton.RightButton and self._pan_owned():
             event.accept()
             return
-        if (
-            event.button() == Qt.MouseButton.RightButton
-            and self.state.config.retouch.dust_remove
-            and self._retouch_repairs_visible(event.position())
-        ):
+        if event.button() == Qt.MouseButton.RightButton and self.state.config.retouch.dust_remove and self._takes_repairs(event.position()):
             self._exclude_drag_pts = [event.position()]
             event.accept()
             return
@@ -4070,7 +4093,7 @@ class CanvasOverlay(QWidget):
             super().mousePressEvent(event)
             return
 
-        if self._tool_mode in RETOUCH_TOOLS and not self._retouch_repairs_visible(event.position()):
+        if self._tool_mode in RETOUCH_TOOLS and not self._takes_repairs(event.position()):
             event.accept()
             return
 
@@ -4116,6 +4139,7 @@ class CanvasOverlay(QWidget):
                 if self._view_rect.contains(event.position()):
                     self._straighten_p1 = event.position()
                     self._straighten_p2 = event.position()
+                    self._hold_level_line()
                     self._begin_auto_pan(event.position())
                     self.update()
                 event.accept()
@@ -4577,7 +4601,7 @@ class CanvasOverlay(QWidget):
             self._finish_lasso()
             event.accept()
             return
-        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts and self._retouch_repairs_visible(event.position()):
+        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts and self._takes_repairs(event.position()):
             self._finish_scratch()
             event.accept()
             return
@@ -4614,7 +4638,7 @@ class CanvasOverlay(QWidget):
         if self.state.test_strip and self.state.test_strip_expanded is not None:
             self.paper_strip_kept.emit()
         elif self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts:
-            if self._retouch_repairs_visible():
+            if self._takes_repairs():
                 self._finish_scratch()
         elif self._tool_mode == ToolMode.LOCAL_DRAW and self._lasso_drawing and len(self._lasso_pts) >= 3:
             self._finish_lasso()
@@ -4637,12 +4661,12 @@ class CanvasOverlay(QWidget):
 
     def confirm_scratch(self) -> None:
         """Commit the in-progress scratch polyline (same as double-click / Enter)."""
-        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts and self._retouch_repairs_visible():
+        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts and self._takes_repairs():
             self._finish_scratch()
 
     def undo_last_scratch_point(self) -> None:
         """Step back one click-point of the in-progress scratch polyline."""
-        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts and self._retouch_repairs_visible():
+        if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts and self._takes_repairs():
             self._scratch_pts.pop()
             if not self._scratch_pts:
                 self._sync_heal_hover()
@@ -4650,7 +4674,7 @@ class CanvasOverlay(QWidget):
 
     def handle_retouch_backspace(self) -> None:
         if self._tool_mode == ToolMode.SCRATCH_PICK and self._scratch_pts:
-            if self._retouch_repairs_visible():
+            if self._takes_repairs():
                 self.undo_last_scratch_point()
             return
         self.delete_hovered_heal()
@@ -4914,7 +4938,7 @@ class CanvasOverlay(QWidget):
         if self._exclude_drag_pts and event.button() == Qt.MouseButton.RightButton:
             pts = self._exclude_drag_pts
             self._exclude_drag_pts = []
-            if self._retouch_repairs_visible():
+            if self._takes_repairs():
                 vertices = [c for c in (self._map_to_image_coords(p) for p in pts) if c is not None]
                 if len(vertices) > 1 or (vertices and self._right_click_excludes()):
                     self.dust_exclusion_painted.emit(vertices)
