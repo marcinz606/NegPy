@@ -149,18 +149,26 @@ _EXT = {
     ExportFormat.WEBP: "webp",
 }
 
+_UNSET_OUTPUT_PATHS = frozenset({"", "export", "/export"})
+
+
+def is_unset_output_path(path: str) -> bool:
+    """Whether the path names no folder: blank, or the "export" placeholder an old preset carries."""
+    return path.strip().lower() in _UNSET_OUTPUT_PATHS
+
 
 def resolve_output_dir(source_path: str, settings: ExportPreset) -> str:
     """Destination folder for one source file, per its output-mode rule. Linear Output
     calls this too, so every intent answers the destination question the same way.
-    Subfolder of Source is always under the file's own folder, whatever roll is open."""
+    Subfolder of Source is always under the file's own folder, whatever roll is open.
+    An Absolute path that names no folder falls back to the source folder."""
     source_dir = os.path.dirname(source_path)
     output_mode = settings.output_mode
     if output_mode == ExportPresetOutputMode.SUBFOLDER_OF_SOURCE:
         subfolder = settings.output_subfolder or ""
         return os.path.join(source_dir, subfolder) if subfolder else source_dir
     if output_mode == ExportPresetOutputMode.ABSOLUTE:
-        return settings.output_path or source_dir
+        return source_dir if is_unset_output_path(settings.output_path) else settings.output_path
     return source_dir
 
 
