@@ -226,14 +226,14 @@ Una scena è un gruppo di fotogrammi scattati con la stessa luce. Ha un proprio 
 
 ---
 
-<!-- panel:analysis src:56068bbc -->
+<!-- panel:analysis src:bbe6b01f -->
 ## 3. Lettura dell'analisi
 
 Questa lettura descrive il fotogramma corrente mentre lo modifichi.
 
 #### Grafico
 
-*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. L'istogramma del negativo sta sul bordo inferiore, quello della stampa sul destro. Passa il puntatore per seguire un tono fino alla sua zona.
+*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. L'istogramma del negativo sta sul bordo inferiore, quello della stampa sul destro. Passa il puntatore per seguire un tono fino alla sua zona. Trascina verso l'alto per schiarire quel tono, verso il basso per scurirlo. Le zone da 0 a II muovono Densità delle ombre, da III a VI Densità di stampa, da VII a X Densità delle alte luci.
 *   **Forma d'onda**: la luminosità della stampa lungo il fotogramma.
 *   **Parata**: rosso, verde e blu affiancati; un soggetto grigio si trova alla stessa altezza in tutti e tre. **Sovrapposizione Parata** mette i tre in un unico grafico.
 *   **Vettorscopio**: i colori della stampa attorno a un punto centrale. Un gruppo decentrato è una dominante di colore.

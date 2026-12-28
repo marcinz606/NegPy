@@ -70,10 +70,15 @@ def _tone_y(tone: float, h: int) -> float:
 class PhotometricCurveWidget(QWidget):
     """The Analysis chart: the H&D curve from the negative, whose density histogram stands on the
     bottom edge over the step wedge, to the print, whose histogram stands on the right edge beside
-    the zone strip. Hover traces a tone of the negative up to the curve and across to its zone."""
+    the zone strip. Hover traces a tone of the negative up to the curve and across to its zone, and a
+    drag up or down asks for that tone lighter or darker."""
 
     # The zone the hovered tone prints in, None off the chart.
     zone_traced = pyqtSignal(object)
+    # A drag: the normalized log value it holds, then each print tone (0..1 encoded) it asks for.
+    tone_drag_started = pyqtSignal(float)
+    tone_dragged = pyqtSignal(float)
+    tone_drag_ended = pyqtSignal()
 
     # Data coordinate ranges
     _X_MIN, _X_MAX = -0.1, 1.1  # plt_x domain
@@ -125,6 +130,9 @@ class PhotometricCurveWidget(QWidget):
         self._tracking_val: float | None = None
         # The plot x under the pointer (None = off the chart).
         self._probe_x: float | None = None
+        # Where the held button went down, and the print tone there once the pointer has moved far enough to drag.
+        self._press_y: float | None = None
+        self._drag_tone: float | None = None
         # False on a slide: the print curve is not what its tones go through.
         self._traceable = True
         # The plotted curve is the flat log master's, which prints nothing.
@@ -155,6 +163,10 @@ class PhotometricCurveWidget(QWidget):
     def _set_probe(self, plt_x: float | None) -> None:
         if plt_x != self._probe_x:
             self._probe_x = plt_x
+            if plt_x is None or self.property(ON_PLATE):
+                self.unsetCursor()
+            else:
+                self.setCursor(Qt.CursorShape.SizeVerCursor)
             self.zone_traced.emit(None if plt_x is None else self._zone_at(plt_x))
             self.update()
 
@@ -169,10 +181,52 @@ class PhotometricCurveWidget(QWidget):
 
         return int(np.floor(float(zone_of_encoded(self._point_at(plt_x)[1])) + 0.5))
 
-    def mouseMoveEvent(self, event) -> None:
+    def _probe_at(self, x: float) -> None:
         if self._traceable and self._has_print() and self._curve_pts and self.width() > 0:
-            self._set_probe(self._X_MIN + event.position().x() / self.width() * (self._X_MAX - self._X_MIN))
+            self._set_probe(self._X_MIN + x / self.width() * (self._X_MAX - self._X_MIN))
+
+    def mousePressEvent(self, event) -> None:
+        # On the canvas plate a click opens the next chart, so the press goes to the plate.
+        if event.button() == Qt.MouseButton.LeftButton and not self.property(ON_PLATE):
+            self._probe_at(event.position().x())
+            if self._probe_x is not None:
+                self._press_y = event.position().y()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._press_y is not None:
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                self._drag_to(event.position().y())
+                return
+            self._end_drag()  # the release went elsewhere
+        self._probe_at(event.position().x())
         super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._press_y is not None:
+            self._end_drag()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def _drag_to(self, y: float) -> None:
+        if self._drag_tone is None:
+            if self._probe_x is None or abs(y - self._press_y) < QApplication.startDragDistance():
+                return
+            plt_x, self._drag_tone = self._point_at(self._probe_x)
+            self._press_y = y  # the drag starts here, so the tone does not jump by the distance above
+            self.tone_drag_started.emit(1.0 - plt_x)
+            return
+        moved = (self._press_y - y) / max(1, self.height()) * (self._Y_MAX - self._Y_MIN)
+        self.tone_dragged.emit(min(max(self._drag_tone + moved, 0.0), 1.0))
+
+    def _end_drag(self) -> None:
+        dragged = self._drag_tone is not None
+        self._press_y = self._drag_tone = None
+        if dragged:
+            self.tone_drag_ended.emit()
 
     def leaveEvent(self, event) -> None:
         self._set_probe(None)
@@ -472,6 +526,8 @@ class PhotometricCurveWidget(QWidget):
         idx = max(0, min(len(self._curve_pts) - 1, idx))
         self._pivot_pt = self._curve_pts[idx]
 
+        if self._probe_x is not None:
+            self.zone_traced.emit(self._zone_at(self._probe_x))
         self.update()
 
     def curves(self) -> tuple[list[tuple[float, float]], list[list[tuple[float, float]]]]:

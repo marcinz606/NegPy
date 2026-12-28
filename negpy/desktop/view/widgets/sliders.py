@@ -662,6 +662,18 @@ class BaseSlider(QWidget):
         if commit:
             self._on_committed()
 
+    def drag_value(self, value: float) -> None:
+        """One move of a drag held outside this slider, throttled as a drag of the track is."""
+        if self.spin.hasFocus():
+            self.spin.clearFocus()  # setValue skips a focused field; its typed value commits first
+        self.setValue(value, _rebase_commit=False)
+        self._schedule_emit()
+
+    def end_drag(self) -> None:
+        """The release of a drag held outside this slider."""
+        self._on_committed()
+        self.dragEnded.emit()
+
     def mouseDoubleClickEvent(self, event) -> None:
         self._reset_to_default()
 

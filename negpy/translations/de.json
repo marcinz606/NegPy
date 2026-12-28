@@ -791,7 +791,7 @@
   "Current keyboard shortcuts and slider step sizes. Search by name or press a shortcut to filter results, then choose or press Enter. Open Customize to change bindings.": "Aktuelle Tastenkürzel und Schrittweiten der Regler. Suche nach dem Namen oder drücke ein Tastenkürzel, um die Ergebnisse zu filtern, und wähle dann einen Eintrag oder drücke Enter. Öffne Anpassen, um Belegungen zu ändern.",
   "Curve": "Kurve",
   "Curve Shape": "Kurvenform",
-  "Curve: the paper curve, from the negative's tones along the bottom to the print's up the side": "Kurve: die Papierkurve, von den Tönen des Negativs unten zu denen des Abzugs an der Seite",
+  "Curve: the paper curve, from the negative below to the print at the side; drag it up or down to change a tone": "Kurve: die Papierkurve, vom Negativ unten zum Abzug an der Seite; zum Ändern eines Tons nach oben oder unten ziehen",
   "Custom": "Benutzerdefiniert",
   "Custom Routing": "Eigene Zuordnung",
   "Custom Routing…": "Eigene Zuordnung…",
