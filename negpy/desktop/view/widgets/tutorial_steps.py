@@ -172,10 +172,10 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             ROLL,
             tr("Frame or Roll"),
             tr(
-                "Each Roll tab card has a <b>Frame / Roll</b> pair. It follows the roll until you change it on one "
-                "frame. <b>Roll</b> gives the roll this frame's value. A Frame tab card copies with <b>Apply to Frames</b>."
+                "Each Roll tab card shows <b>Frame</b> or <b>Roll</b>. It follows the roll until you change it on one "
+                "frame. Click <b>Roll</b> to choose whose values to keep. A Frame tab card copies with <b>Apply to Frames</b>."
             ),
-            lambda w: cp(w).film_section.roll_btn or cp(w).film_section,
+            lambda w: cp(w).film_section.scope_choice or cp(w).film_section,
         ),
         step(
             ROLL,

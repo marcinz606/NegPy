@@ -20,7 +20,7 @@ from negpy.desktop.view.styles.templates import (
     section_subheader,
     wrap_tooltip,
 )
-from negpy.desktop.view.widgets.collapsible import FLAT_SCAN_HINT, NO_ROLL_SCOPE_HINT, CollapsibleSection, make_section
+from negpy.desktop.view.widgets.collapsible import FLAT_SCAN_HINT, CollapsibleSection, make_section
 from negpy.desktop.view.widgets.charts import MiniCurveWidget, MiniHistogramWidget, MiniRGBHistogramWidget
 from negpy.desktop.view.styles.theme import THEME
 from negpy.domain.models import reaches_flat_master
@@ -1182,7 +1182,7 @@ class ControlsPanel(QWidget):
         )
 
     def _sync_scope_buttons(self) -> None:
-        """Each card's Frame/Roll pair and Reset to Roll, and roll_override_summary's one-line
+        """Each card's Frame | Roll choice, and roll_override_summary's one-line
         answer to "roll-wide or this frame's own" alongside them, from each Roll-tab card's lock.
 
         Frames that are not one roll (a library search's results, several folders at once)
@@ -1200,14 +1200,6 @@ class ControlsPanel(QWidget):
             section.set_scope_buttons(
                 True,
                 "frame" if locked or not has_roll else "roll",
-                roll_tooltip=(
-                    tr("{value} follows the roll: click to give the roll this frame's value", value=label)
-                    if has_roll
-                    else NO_ROLL_SCOPE_HINT
-                ),
-                frame_tooltip=tr("{value} follows this frame alone", value=label)
-                if has_roll
-                else tr("{value} is this frame's own", value=label),
                 roll_enabled=has_roll,
             )
             section.set_roll_revert(any(card in revertible for card in cards))
@@ -1316,7 +1308,7 @@ class ControlsPanel(QWidget):
     def _sync_crop_block(self) -> None:
         """Crop controls are disabled while Auto-crop all frames runs (controller.crop_edits_blocked)."""
         enabled = not self.controller.crop_edits_blocked()
-        for widget in (self.autocrop_sidebar, self.autocrop_section.reset_btn, self.autocrop_section.roll_revert_btn):
+        for widget in (self.autocrop_sidebar, self.autocrop_section.reset_btn):
             widget.setEnabled(enabled)
 
     def _reset_geometry_fields(self) -> None:

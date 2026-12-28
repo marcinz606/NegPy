@@ -26,7 +26,6 @@ from negpy.desktop.view.styles.templates import (
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.controller import AppController
 from negpy.desktop.view.widgets.collapsible import (
-    NO_ROLL_SCOPE_HINT,
     CollapsibleSection,
     headless_card,
     make_section,
@@ -341,7 +340,7 @@ class MetadataSidebar(BaseSidebar):
         self.sync_ui()
 
     def _sync_scope_buttons(self) -> None:
-        """Each card's Frame/Roll pair, Reset to Roll and edit count. Metadata is roll-wide by
+        """Each card's Frame | Roll choice and edit count. Metadata is roll-wide by
         default -- one camera, one stock, one development -- so a card reads Roll until
         this frame is given something of its own. Frames that are not one roll have no
         shared camera or stock to read, so they are the frame's own with Roll disabled."""
@@ -359,12 +358,6 @@ class MetadataSidebar(BaseSidebar):
             section.set_scope_buttons(
                 True,
                 "frame" if locked or not has_roll else "roll",
-                roll_tooltip=(
-                    tr("{value} follows the roll: click to give the roll this frame's value", value=label)
-                    if has_roll
-                    else NO_ROLL_SCOPE_HINT
-                ),
-                frame_tooltip=tr("{value} is this frame's own", value=label),
                 roll_enabled=has_roll,
             )
             section.set_roll_revert(not revertible.isdisjoint(card_keys))

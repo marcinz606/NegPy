@@ -64,14 +64,14 @@ A tab with several cards has a bar such as **3 of 5 cards edited**, with reset, 
 
 ### Frame or roll
 
-Each card on the **Roll** and **Metadata** tabs has **Frame** (amber) and **Roll** (red). The lit one, and the words **This Frame** or **Roll** beside it, show where the card's values live.
+Each card on the **Roll** and **Metadata** tabs has the choice **Frame** | **Roll** on its header. The lit one shows where the card's values live.
 
-*   The card follows the roll until you edit it on this frame. **Roll** gives the roll this frame's values; **Frame** keeps them on this frame only.
-*   **Reset to Roll** puts the roll's values back on the card.
+*   The card follows the roll until you edit it on this frame. **Frame** keeps the values on this frame only.
+*   On a frame with its own values, **Roll** opens a menu. **Use the Roll's Values** puts the roll's values back on the card. **Give These Values to the Roll** changes the roll, and every frame that follows it.
 *   To make frames follow the roll again on a Roll tab card, copy it from a frame that follows the roll, then paste it onto them.
 *   A card on a **Frame** tab holds this frame's own values. Its copy button, **Apply to Frames**, copies them once to the selection or the whole roll.
 
-Right-click a card header for **Copy Card Settings**, **Apply to Frames…** (on a Frame tab) and **Undo Change to Several Frames**. After an Apply, Paste, Reset or Roll push to several frames, the message strip above the picture also offers **Undo**, which puts every frame back at once. It works until your next edit. A setting that changed again after the push keeps its new value. Frames that are not one roll show only **Frame** until you save them as a roll.
+Right-click a card header for **Copy Card Settings**, **Apply to Frames…** (on a Frame tab) and **Undo Change to Several Frames**. After an Apply, Paste, Reset or Roll push to several frames, the message strip above the picture also offers **Undo**, which puts every frame back at once. It works until your next edit. A setting that changed again after the push keeps its new value. On frames that are not one roll, **Roll** is gray until you save them as a roll.
 
 ### What carries to the next frame
 

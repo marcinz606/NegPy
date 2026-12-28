@@ -65,9 +65,12 @@ class TabHeader(CollapsibleSection):
         self.apply_btn.clicked.connect(self.apply_requested)
         self.cards_btn = header_button(qta.icon("fa5s.angle-double-up", color=THEME.text_hint), "")
         self.cards_btn.clicked.connect(self._toggle_cards)
-        self.roll_revert_btn.setIcon(roll_revert_icon(THEME.text_hint, cutout=THEME.bg_panel))
-        for widget in (self.reset_btn, self.roll_revert_btn):
-            self._header_row.removeWidget(widget)
+        self.roll_revert_btn = header_button(
+            roll_revert_icon(THEME.text_hint, cutout=THEME.bg_panel), tr("Reset {title} to the roll's settings", title=title)
+        )
+        self.roll_revert_btn.setVisible(False)
+        self.roll_revert_btn.clicked.connect(self.roll_revert_requested)
+        self._header_row.removeWidget(self.reset_btn)
         self._lead_track = _Track()
         self._set_lead_visible(False)
         self._header_row.insertWidget(0, self._lead_track)
@@ -122,6 +125,10 @@ class TabHeader(CollapsibleSection):
             wrap_tooltip(tr("Edited cards: {cards}", cards=", ".join(s._title_text for s in edited))) if edited else ""
         )
         self._sync_cards_button()
+
+    def set_roll_revert(self, available: bool) -> None:
+        super().set_roll_revert(available)
+        self.roll_revert_btn.setVisible(available)
 
     def _live_sections(self) -> list:
         """A card the mode has retired (Filtration on a B&W frame) is not this tab's to

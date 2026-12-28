@@ -40,9 +40,6 @@ class ThemeConfig:
     # The primary action: the strongest button on a panel.
     bg_primary: str = "#724241"
     bg_primary_hover: str = "#824747"
-    # The lit Frame and Roll icons of a card (widgets/collapsible.py set_scope_buttons).
-    scope_frame: str = "#AD8A42"
-    scope_roll: str = "#C47C7C"
     # The name of an edited control. A warning takes a sign in warn_amber.
     mark_edited: str = "#FFFFFF"
     # The canvas strip's job bar: it takes the red that stands out more from the canvas background.
@@ -179,8 +176,6 @@ SCHEMES: Dict[str, Dict[str, str]] = {
         "bg_selected": "#484848",
         "bg_hover": "#4C4C4C",
         "bg_menu_selected": "#545454",
-        "scope_frame": "#C49E50",
-        "scope_roll": "#DC9494",
         "border_well": "#4C4C4C",
         "border_input": "#3F3F3F",
         "border_primary": "#4C4C4C",

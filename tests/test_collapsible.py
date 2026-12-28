@@ -11,12 +11,11 @@ from unittest.mock import patch
 
 import pytest
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QSplitter, QWidget
 
 from conftest import FakeRepo
 from negpy.desktop.view.styles.templates import edit_count_width
-from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection, HeaderChartBand, fit_pane, make_section
 
 if not QApplication.instance():
@@ -68,90 +67,95 @@ class TestNonCollapsible:
         assert section.title_label.text() == "Title"
 
 
-class TestScopeButtons:
-    def test_hidden_until_set_scope_buttons_is_called(self) -> None:
-        section = CollapsibleSection("Calibration")
-        assert section.frame_btn is None
-        assert section.roll_btn is None
+def _click(section, scope: str) -> None:
+    choice = section.scope_choice
+    center = choice._segments()[choice.findData(scope)].center().toPoint()
+    QTest.mouseClick(choice, Qt.MouseButton.LeftButton, pos=center)
 
-    def test_visible_true_shows_them_visible_false_hides_them(self) -> None:
+
+class TestScopeChoice:
+    def test_absent_until_set_scope_buttons_is_called(self) -> None:
+        assert CollapsibleSection("Calibration").scope_choice is None
+
+    def test_visible_true_shows_it_visible_false_hides_it(self) -> None:
         section = CollapsibleSection("Calibration")
         section.set_scope_buttons(visible=True, scope="roll")
-        assert section.frame_btn.isHidden() is False
-        assert section.roll_btn.isHidden() is False
+        assert section.scope_choice.isHidden() is False
         section.set_scope_buttons(visible=False, scope="roll")
-        assert section.frame_btn.isHidden() is True
-        assert section.roll_btn.isHidden() is True
+        assert section.scope_choice.isHidden() is True
 
-    def test_the_active_half_reads_the_scope(self) -> None:
-        section = CollapsibleSection("Calibration")
-        section.set_scope_buttons(visible=True, scope="roll")
-        assert (section.roll_btn.isChecked(), section.frame_btn.isChecked()) == (True, False)
-        section.set_scope_buttons(visible=True, scope="frame")
-        assert (section.roll_btn.isChecked(), section.frame_btn.isChecked()) == (False, True)
-
-    @pytest.mark.parametrize(("scope", "color"), [("frame", THEME.scope_frame), ("roll", THEME.scope_roll)])
-    def test_the_active_half_takes_its_scopes_color(self, scope, color) -> None:
+    @pytest.mark.parametrize("scope", ["roll", "frame"])
+    def test_the_lit_half_names_the_scope(self, scope) -> None:
         section = CollapsibleSection("Calibration")
         section.set_scope_buttons(visible=True, scope=scope)
-
-        def glyph(btn) -> set:
-            image = btn.icon().pixmap(32, 32).toImage()
-            return {image.pixelColor(x, y).name() for x in range(32) for y in range(32) if image.pixelColor(x, y).alpha() == 255}
-
-        active, other = (section.frame_btn, section.roll_btn) if scope == "frame" else (section.roll_btn, section.frame_btn)
-        assert glyph(active) == {QColor(color).name()}
-        assert glyph(other) == {QColor(THEME.text_hint).name()}
+        assert section.scope_choice.currentData() == scope
 
     def test_roll_can_be_shown_disabled_rather_than_hidden(self) -> None:
-        """Frames that are not one roll have no roll to move values to. The pair still
-        reads Frame so the scope is stated, rather than vanishing and leaving it unsaid."""
-        section = CollapsibleSection("Calibration")
-
-        section.set_scope_buttons(visible=True, scope="frame", roll_enabled=False)
-
-        assert section.roll_btn.isHidden() is False
-        assert section.roll_btn.isEnabled() is False
-        assert section.frame_btn.isEnabled() is True
-        assert (section.frame_btn.isChecked(), section.roll_btn.isChecked()) == (True, False)
-
-    def test_a_disabled_roll_half_is_enabled_again_once_there_is_a_roll(self) -> None:
+        """Frames that are not one roll have no roll to move values to, and the header still says Frame."""
         section = CollapsibleSection("Calibration")
         section.set_scope_buttons(visible=True, scope="frame", roll_enabled=False)
+
+        choice = section.scope_choice
+        assert (choice.is_choice_enabled(0), choice.is_choice_enabled(1)) == (True, False)
+        assert "not one roll" in choice.tip_at(choice._segments()[1].center().toPoint())[0]
 
         section.set_scope_buttons(visible=True, scope="roll")
+        assert choice.is_choice_enabled(1)
 
-        assert section.roll_btn.isEnabled() is True
-
-    def test_clicking_the_inactive_half_emits_its_scope(self) -> None:
+    def test_frame_pins_the_card_at_once(self) -> None:
         section = CollapsibleSection("Calibration")
         section.set_scope_buttons(visible=True, scope="roll")
         received = []
         section.scope_selected.connect(received.append)
 
-        section.frame_btn.click()
+        _click(section, "frame")
 
         assert received == ["frame"]
+        assert section.scope_choice.currentData() == "roll", "the card's lock decides what is lit"
 
-    def test_clicking_the_active_half_emits_nothing_and_stays_checked(self) -> None:
-        """The pair is a readout as much as a control: a click on the half already active
-        must not leave it unchecked, which would read as a third, meaningless state."""
+    def test_a_click_on_the_lit_half_does_nothing(self) -> None:
         section = CollapsibleSection("Calibration")
         section.set_scope_buttons(visible=True, scope="roll")
         received = []
         section.scope_selected.connect(received.append)
 
-        section.roll_btn.click()
+        with patch.object(section, "roll_scope_menu") as menu:
+            _click(section, "roll")
 
         assert received == []
-        assert section.roll_btn.isChecked() is True
+        menu.assert_not_called()
 
-    def test_reuses_the_same_buttons_across_calls(self) -> None:
+    def test_roll_asks_whose_values_to_keep(self) -> None:
+        """A click on Roll must not replace the roll's values on its own."""
         section = CollapsibleSection("Calibration")
-        section.set_scope_buttons(visible=True, scope="roll")
-        first = (section.frame_btn, section.roll_btn)
         section.set_scope_buttons(visible=True, scope="frame")
-        assert (section.frame_btn, section.roll_btn) == first
+        section.set_roll_revert(True)
+        pushed, reverted = [], []
+        section.scope_selected.connect(pushed.append)
+        section.roll_revert_requested.connect(lambda: reverted.append(True))
+
+        with patch.object(section, "roll_scope_menu") as menu:
+            _click(section, "roll")
+        menu.return_value.popup.assert_called_once()
+        assert (pushed, reverted) == ([], [])
+
+        take, give = section.roll_scope_menu().actions()
+        take.trigger()
+        assert (pushed, reverted) == ([], [True])
+        give.trigger()
+        assert pushed == ["roll"]
+
+    def test_the_rolls_values_are_offered_only_where_the_roll_has_some(self) -> None:
+        section = CollapsibleSection("Calibration")
+        section.set_scope_buttons(visible=True, scope="frame")
+        assert [a.isEnabled() for a in section.roll_scope_menu().actions()] == [False, True]
+
+    def test_the_arrow_keys_ask_too(self) -> None:
+        section = CollapsibleSection("Calibration")
+        section.set_scope_buttons(visible=True, scope="frame")
+        with patch.object(section, "roll_scope_menu") as menu:
+            QTest.keyClick(section.scope_choice, Qt.Key.Key_Right)
+        menu.return_value.popup.assert_called_once()
 
     def test_the_scope_does_not_touch_the_title_or_its_modified_count(self) -> None:
         """title_label's count is set_modified's own, unrelated fact (how far
@@ -196,34 +200,6 @@ class TestMakeSection:
         repo = FakeRepo()
         make_section(repo, "Demo", "demo", QWidget(), "fa5s.cog", collapsible=False)
         assert "section_expanded_demo" not in repo.data
-
-
-class TestResetToRoll:
-    def test_hidden_until_the_frame_differs_from_the_roll(self) -> None:
-        section = CollapsibleSection("Tone")
-        assert section.roll_revert_btn.isHidden() is True
-
-        section.set_roll_revert(True)
-        assert section.roll_revert_btn.isHidden() is False
-        assert section.roll_revert_available is True
-
-        section.set_roll_revert(False)
-        assert section.roll_revert_btn.isHidden() is True
-
-    def test_a_click_asks_for_the_reset(self) -> None:
-        section = CollapsibleSection("Tone")
-        fired: list[bool] = []
-        section.roll_revert_requested.connect(lambda: fired.append(True))
-        section.set_roll_revert(True)
-
-        section.roll_revert_btn.click()
-
-        assert fired == [True]
-
-    def test_it_sits_right_after_the_reset_arrow(self) -> None:
-        section = CollapsibleSection("Tone")
-        row = section._header_row
-        assert row.indexOf(section.roll_revert_btn) == row.indexOf(section.reset_btn) + 1
 
 
 def test_a_long_combo_does_not_hold_the_card_wide() -> None:
@@ -357,23 +333,7 @@ def test_the_guide_button_keeps_one_place_at_the_end_of_every_header(qapp, colla
     qapp.processEvents()
 
     assert full.info_btn.x() == plain.info_btn.x()
-    assert full.roll_btn.x() < full.info_btn.x()
-
-
-def test_the_scope_words_give_way_before_the_cards_name(qapp) -> None:
-    section = CollapsibleSection("Roll Analysis", info=True)
-    section.set_scope_buttons(visible=True, scope="frame")
-    header, title, word = section.toggle_button, section.title_label, section.scope_label
-
-    def widths(room: int) -> tuple[int, int]:
-        header.resize(room, header.height())
-        section._header_row.activate()
-        return title.width(), word.width()
-
-    name, words = widths(520)
-    assert (name, words) == (title.sizeHint().width(), word.sizeHint().width())
-    short_name, short_words = widths(section._header_row.sizeHint().width() - words // 2)
-    assert short_name == name and short_words < words
+    assert full.scope_choice.x() < full.info_btn.x()
 
 
 def test_an_edit_count_shows_whole_or_not_at_all(qapp) -> None:

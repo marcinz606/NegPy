@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
 )
 from PyQt6.QtGui import QFontMetrics, QIcon, QPainter
 from PyQt6.QtCore import QEvent, QObject, QSize, Qt, pyqtSignal
@@ -18,22 +19,26 @@ from negpy.desktop.view.styles.templates import (
     CARD_RAIL,
     FIELD_LABEL_WIDTH,
     HEADER_HEIGHT,
-    accessible_name_from_tooltip,
     edit_count_width,
     guide_button,
     header_button,
     labeled_action,
     paint_edit_count,
     tool_toggle,
+    wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import Fold
+from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import align_slider_columns
 import qtawesome as qta
 
 # Said by every card's Roll half where no roll spans the loaded frames, so the disabled
 # control carries the reason once rather than each sidebar wording it again.
 NO_ROLL_SCOPE_HINT = tr("These frames are not one roll, so save them as a roll to give them a shared value.")
+
+_FRAME_SCOPE_TIP = tr("Frame: this card's values belong to this frame alone.")
+_ROLL_SCOPE_TIP = tr("Roll: this card follows the roll, and on a frame with its own values a menu asks which values to keep.")
 
 # Shown under each tab that has a grayed control while Flat Scan is on.
 FLAT_SCAN_HINT = tr("Flat Scan is on. The grayed controls change only the print. Turn Flat Scan off to use them.")
@@ -127,16 +132,18 @@ class _HoldReleaseGuard(QObject):
         return False
 
 
-class _ScopeWord(QLabel):
-    """The words beside the scope icons. In a header short of room they give way before the card's name
-    does, and show whole or not at all: the lit icon says the same."""
+class _ScopeChoice(SegmentedChoice):
+    """Frame | Roll on a card header. A pick only asks: the card's lock decides what is lit."""
 
-    def minimumSizeHint(self) -> QSize:  # noqa: N802
-        return QSize(0, super().minimumSizeHint().height())
+    picked = pyqtSignal(str)
 
-    def paintEvent(self, event) -> None:
-        if self.width() >= self.sizeHint().width():
-            super().paintEvent(event)
+    def __init__(self) -> None:
+        super().__init__((("", tr("Frame")), ("", tr("Roll"))), "", data=("frame", "roll"), compact=True)
+        self.setAccessibleName(tr("Frame or Roll"))
+        self.setFixedWidth(self.sizeHint().width())
+
+    def _pick(self, index: int) -> None:
+        self.picked.emit(self._data[index])
 
 
 class _Title(QLabel):
@@ -266,18 +273,11 @@ class CollapsibleSection(QWidget):
         self.reset_btn.clicked.connect(self._on_reset_clicked)
         btn_layout.addWidget(self.reset_btn)
 
-        # Hidden until set_roll_revert: most cards on most frames already follow the roll.
-        self.roll_revert_btn = header_button(roll_revert_icon(THEME.text_hint), tr("Reset {title} to the roll's settings", title=title))
-        self.roll_revert_btn.setVisible(False)
-        self.roll_revert_btn.clicked.connect(self.roll_revert_requested)
-        btn_layout.addWidget(self.roll_revert_btn)
         self.roll_revert_available = False
 
         # Lazily built by set_scope_buttons(): a section owning no settings has no scope
         # to choose between.
-        self.scope_label: Optional[QLabel] = None
-        self.frame_btn: Optional[QPushButton] = None
-        self.roll_btn: Optional[QPushButton] = None
+        self.scope_choice: Optional[_ScopeChoice] = None
         self._scope = "frame"
         self.modified_count = 0
 
@@ -373,10 +373,8 @@ class CollapsibleSection(QWidget):
             self.toggle_button.setAccessibleName(f"{self._title_text} · {count}" if visible else self._title_text)
 
     def set_roll_revert(self, available: bool) -> None:
-        """Show Reset to Roll while this frame holds something other than the roll's value
-        on this card."""
+        """Whether the roll holds a value for this card that this frame does not follow."""
         self.roll_revert_available = available
-        self.roll_revert_btn.setVisible(available)
 
     def set_selection_state(self, checked: int, total: int) -> None:
         """Reflect how many of the section's rows are on. Emits nothing."""
@@ -448,57 +446,42 @@ class CollapsibleSection(QWidget):
         self._add_to_header(btn)
         return btn
 
-    def set_scope_buttons(
-        self, visible: bool, scope: str, roll_tooltip: str = "", frame_tooltip: str = "", roll_enabled: bool = True
-    ) -> None:
-        """The header's Frame/Roll pair: which scope this card's values live at, and the
-        one click that moves them to the other. The active half is checked and takes its scope's
-        color; the other is the affordance, and clicking the active one does nothing. A
-        Roll-tab card reads its lock here, a frame card is always Frame and uses Roll as a one-shot
-        push.
-
-        `roll_enabled=False` keeps the pair readable where there is no roll to move values
-        to: the frames are not one roll, which is a fact worth showing rather than hiding
-        the pair and leaving the scope unsaid."""
-        if self.scope_label is None:
-            self.scope_label = _ScopeWord()
-            self.scope_label.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_secondary}; background: transparent;")
-            self._add_to_header(self.scope_label)
-        self.scope_label.setText(tr("This Frame") if scope == "frame" else tr("Roll"))
-        self.scope_label.setVisible(visible)
-        if self.frame_btn is None:
-            self.frame_btn = self._build_scope_button("fa5s.image", "frame")
-            self.roll_btn = self._build_scope_button("fa5s.film", "roll")
+    def set_scope_buttons(self, visible: bool, scope: str, roll_enabled: bool = True) -> None:
+        """The header's Frame | Roll choice: which scope this card's values live at. A Roll-tab or
+        Metadata card reads its lock here. `roll_enabled=False` keeps the choice in view where the
+        frames are not one roll."""
+        if self.scope_choice is None:
+            self.scope_choice = _ScopeChoice()
+            self.scope_choice.picked.connect(self._on_scope_picked)
+            self._add_to_header(self.scope_choice)
         self._scope = scope
-        for btn, key, color in ((self.frame_btn, "frame", THEME.scope_frame), (self.roll_btn, "roll", THEME.scope_roll)):
-            active = key == scope
-            btn.setVisible(visible)
-            btn.setChecked(active)
-            btn.setIcon(qta.icon(btn.property("scope_icon"), color=color if active else THEME.text_hint, color_disabled=THEME.text_muted))
-        self.roll_btn.setEnabled(roll_enabled)
-        frame_tip = frame_tooltip or tr("{title} is this frame's own", title=self._title_text)
-        roll_tip = roll_tooltip or tr("Give the roll this frame's {title}…", title=self._title_text)
-        self.frame_btn.setToolTip(frame_tip)
-        self.frame_btn.setAccessibleName(accessible_name_from_tooltip(frame_tip))
-        self.roll_btn.setToolTip(roll_tip)
-        self.roll_btn.setAccessibleName(accessible_name_from_tooltip(roll_tip))
+        choice = self.scope_choice
+        choice.setVisible(visible)
+        choice.setCurrentIndex(choice.findData(scope))
+        roll = choice.findData("roll")
+        choice.set_choice_enabled(roll, roll_enabled)
+        choice.set_choice_tooltip(choice.findData("frame"), wrap_tooltip(_FRAME_SCOPE_TIP))
+        choice.set_choice_tooltip(roll, wrap_tooltip(_ROLL_SCOPE_TIP if roll_enabled else NO_ROLL_SCOPE_HINT))
 
-    def _build_scope_button(self, icon_name: str, scope: str) -> QPushButton:
-        btn = header_button(QIcon(), "")
-        btn.setCheckable(True)
-        btn.setProperty("scope_icon", icon_name)
-        # Checked is display only: the pair is a readout as much as a control, so a click
-        # on the half already active must not un-check it into a third, meaningless state.
-        btn.clicked.connect(lambda: self._on_scope_clicked(scope))
-        self._add_to_header(btn)
-        return btn
-
-    def _on_scope_clicked(self, scope: str) -> None:
+    def _on_scope_picked(self, scope: str) -> None:
         if scope == self._scope:
-            self.frame_btn.setChecked(self._scope == "frame")
-            self.roll_btn.setChecked(self._scope == "roll")
             return
-        self.scope_selected.emit(scope)
+        if scope == "frame":
+            self.scope_selected.emit(scope)
+            return
+        menu = self.roll_scope_menu()
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(self.scope_choice.mapToGlobal(self.scope_choice.rect().bottomLeft()))
+
+    def roll_scope_menu(self) -> QMenu:
+        """What Roll asks on a frame with its own values: whose values to keep."""
+        menu = QMenu(self)
+        take = menu.addAction(header_icon("fa5s.undo"), tr("Use the Roll's Values"))
+        take.setEnabled(self.roll_revert_available)
+        take.triggered.connect(self.roll_revert_requested)
+        give = menu.addAction(header_icon("fa5s.film"), tr("Give These Values to the Roll"))
+        give.triggered.connect(lambda: self.scope_selected.emit("roll"))
+        return menu
 
 
 class HeaderChartBand(QObject):

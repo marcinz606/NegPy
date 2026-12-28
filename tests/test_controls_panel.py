@@ -464,15 +464,6 @@ def test_sync_scope_buttons_offers_reset_to_roll_where_the_controller_finds_one(
     panel.film_section.set_roll_revert.assert_called_with(False)
 
 
-def test_the_frame_half_does_not_promise_a_rejoin():
-    """Clicking the lit Frame half does nothing; Reset to Roll is the way back."""
-    panel = _panel_stub(locked_cards=("film",))
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    assert "rejoin" not in panel.film_section.set_scope_buttons.call_args.kwargs["frame_tooltip"]
-
-
 def test_the_calibration_reset_clears_the_unmix_matrices():
     """A profile reset alone leaves the matrix it loaded, and the unmix runs on."""
     panel = MagicMock()

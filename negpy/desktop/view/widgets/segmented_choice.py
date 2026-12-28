@@ -389,7 +389,7 @@ class SegmentedChoice(QWidget):
     def mousePressEvent(self, e) -> None:  # noqa: N802
         i = self._segment_at(e.position())
         if e.button() == Qt.MouseButton.LeftButton and i >= 0 and self._enabled[i]:
-            self.setCurrentIndex(i)
+            self._pick(i)
 
     def keyPressEvent(self, e) -> None:  # noqa: N802
         step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1}.get(Qt.Key(e.key()))
@@ -400,7 +400,11 @@ class SegmentedChoice(QWidget):
         while 0 <= i < len(self._choices) and not self._enabled[i]:
             i += step
         if 0 <= i < len(self._choices):
-            self.setCurrentIndex(i)
+            self._pick(i)
+
+    def _pick(self, index: int) -> None:
+        """A click or an arrow key on a choice."""
+        self.setCurrentIndex(index)
 
     def wheelEvent(self, e) -> None:  # noqa: N802
         e.ignore()

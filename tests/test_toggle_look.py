@@ -131,11 +131,9 @@ def color_scheme():
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
-def test_text_scope_icons_and_focus_read_on_every_surface_they_lie_on(scheme, color_scheme):
+def test_text_and_focus_read_on_every_surface_they_lie_on(scheme, color_scheme):
     color_scheme(scheme)
-    for color in (THEME.text_hint, THEME.scope_frame, THEME.scope_roll):
-        assert _contrast(color, THEME.bg_card) >= 4.5, color
-    for ground in (THEME.bg_panel, THEME.bg_input, THEME.bg_well):
+    for ground in (THEME.bg_card, THEME.bg_panel, THEME.bg_input, THEME.bg_well):
         assert _contrast(THEME.text_hint, ground) >= 4.5, ground
     for ground in (THEME.bg_panel, THEME.bg_card):
         assert _contrast(THEME.border_focus, ground) >= 3, ground

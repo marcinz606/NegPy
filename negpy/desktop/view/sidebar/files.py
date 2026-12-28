@@ -144,8 +144,7 @@ class _ThumbnailDelegate(QStyledItemDelegate):
         self._activity_icon = qta.icon("fa5s.image", color=THEME.text_secondary)
         self._average_icon = qta.icon("mdi6.filmstrip", color=THEME.mark_photo)
         self._outlier_icon = qta.icon("mdi6.filmstrip", color=THEME.warn_amber)
-        # The Frame half of a card's Frame/Roll pair: this frame keeps its own value.
-        self._own_icon = qta.icon("fa5s.image", color=THEME.scope_frame)
+        self._own_icon = qta.icon("fa5s.image", color=THEME.mark_photo)
         self._activity_key = ""
         self._activity_index = QPersistentModelIndex()
         self._activity_phase = 0.0

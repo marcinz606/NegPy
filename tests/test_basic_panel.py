@@ -115,9 +115,11 @@ def test_a_card_names_its_scope(qapp):
 
     card = CollapsibleSection("Setup")
     card.set_scope_buttons(True, "roll")
-    assert card.scope_label.text() == "Roll"
+    choice = card.scope_choice
+    assert [choice.choice_text(i) for i in range(2)] == ["Frame", "Roll"]
+    assert choice.accessibleDescription() == "Roll"
     card.set_scope_buttons(True, "frame")
-    assert card.scope_label.text() == "This Frame"
+    assert choice.accessibleDescription() == "Frame"
 
 
 def test_every_frame_card_shows_apply_to_frames_without_the_pointer(panel):
