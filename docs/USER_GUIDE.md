@@ -45,12 +45,11 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 | Tab | Cards |
 |---|---|
 | **Roll** | Setup · Raw Decode · Optics · Calibration · Metering · Roll Analysis · Frame Assembly |
-| **Frame › Basic** | The controls most frames need |
+| **Frame › Basic** | The controls most frames need · Favorites · Presets |
 | **Frame › Geometry** | Crop · Straighten |
 | **Frame › Exposure** | Tone · Filtration · Paper Response · Dodge & Burn |
 | **Frame › Look** | Lab · Alternative Processes · Toning |
 | **Frame › Finish** | Retouch · Finishing |
-| **Frame › Favorites** (star) | Your chosen sliders · Presets |
 | **Frame › History** (clock) | Work prints · Edit history |
 | **Metadata** | Fields · Presets · My Gear |
 | **Export** | File · Proof · Presets · Alongside Exports |
@@ -389,7 +388,7 @@ Draw a shape, then make only that area lighter (dodge) or darker (burn). A slide
 *   **Draw**: click to place points. Double-click, press Enter or click near the start to close the shape. Drag a point to move it, click a "+" on an edge to add one, and right-click a point to delete it.
 *   **Oval**: drag out an oval. Its handles move, stretch and turn it.
 *   **Card**: a burn that fades out, like a card moved over the paper. Drag from the full-strength edge (solid line) to where it ends (dashed line).
-*   **Mask list**: click a mask to select it. Its icons turn it on or off, invert it (act everywhere except inside it), show its outline or delete it. The sliders below change the selected mask.
+*   **Mask list**: click a mask to select it. Its icons turn it on or off, invert it (act everywhere except inside it), show its outline or delete it. The controls for the selected mask show under the list.
 *   **Burn**: positive darkens the area, negative lightens it. The unit is stops: +1 doubles the light.
 *   **Feather**: how soft the edge is.
 *   **Grade**: contrast inside the mask. Negative gives more contrast.
@@ -420,7 +419,7 @@ The adjustments a lab scanner makes after the print.
 <!-- panel:altproc -->
 ### 6.2 Alternative Processes
 
-Historic print processes for B&W negatives. Pick **None**, **Lith**, **Cyanotype** or **Sabattier**, and only that process's controls show.
+Historic print processes for B&W negatives. Other film does not show this card. Pick **None**, **Lith**, **Cyanotype** or **Sabattier**, and only that process's controls show.
 
 #### Lith
 
@@ -500,16 +499,23 @@ How the print is presented. The other sliders of each effect show once its first
 
 ---
 
-## 8. Favorites tab
+## 8. Favorites and Presets
 
-Your most-used sliders in one place. It is empty until you fill it: click **Edit Favorites**, turn sliders on at the left and drag them into order on the right, then click **Apply**. They are the same controls as in their own cards.
+Two cards on **Frame › Basic**, under the main controls.
+
+<!-- panel:favourites -->
+### Favorites
+
+The sliders you use most, in one place. They are the same controls as on their own cards.
+
+*   **Edit Favorites** (the sliders icon on the card's header): turn sliders on at the left, drag them into order on the right, then click **Apply**.
 
 <!-- panel:presets -->
 ### Presets
 
 Saved settings you can apply to other frames.
 
-*   **Apply** (or double-click a preset): applies the selected preset to this frame, the selected frames or the whole roll. With no frame open, it sets only the settings that carry onto the next file you open.
+*   **Apply…** (or double-click a preset): applies the selected preset to this frame, the selected frames or the whole roll. With no frame open, it sets only the settings that carry onto the next file you open.
 *   **Save…**: choose which of the current settings to keep as a new preset. With no frame open, it keeps the settings that carry onto the next file you open. A preset can hold the Crop and Optics settings with the Flat Field profile, but never one frame's crop, rotation or flips.
 *   **Pen** and **Trash**: edit or delete the selected preset.
 

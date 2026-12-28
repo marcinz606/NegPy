@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QSizePolicy,
 )
 from negpy.desktop.settings_catalog import (
     CATALOG,
@@ -16,7 +17,7 @@ from negpy.desktop.settings_catalog import (
 )
 from negpy.desktop.view.confirm import confirm_delete_named
 from negpy.desktop.view.sidebar.base import BaseSidebar
-from negpy.desktop.view.styles.templates import wrap_tooltip
+from negpy.desktop.view.styles.templates import hint_label, wrap_tooltip
 from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
 from negpy.domain.models import WorkspaceConfig
 from negpy.services.assets.presets import Presets, is_valid_preset_name
@@ -51,13 +52,17 @@ class PresetsSidebar(BaseSidebar):
     def _init_ui(self) -> None:
         self.preset_list = QListWidget()
         self.preset_list.setObjectName("preset_list")
+        # As high as its rows, up to the maximum.
+        self.preset_list.setSizeAdjustPolicy(QListWidget.SizeAdjustPolicy.AdjustToContents)
+        self.preset_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.preset_list.setMaximumHeight(180)
-        self._refresh_presets()
         self.layout.addWidget(self.preset_list)
+        self.empty_hint = hint_label(tr("No presets yet. Click Save… to keep the current settings under a name."))
+        self.layout.addWidget(self.empty_hint)
 
         row = QHBoxLayout()
         self.apply_btn = self._labeled_action(
-            "fa5s.check", tr("Apply"), tr("Apply the selected preset to the current image (or double-click a preset)")
+            "fa5s.check", tr("Apply…"), tr("Apply the selected preset to the current image (or double-click a preset)")
         )
         self.save_btn = self._labeled_action("fa5s.save", tr("Save…"), tr("Pick which of the current settings to store as a new preset"))
 
@@ -71,13 +76,19 @@ class PresetsSidebar(BaseSidebar):
         self.layout.addLayout(row)
 
         self.layout.addStretch()
+        self._refresh_presets(force=True)
 
     def _connect_signals(self) -> None:
         self.preset_list.itemDoubleClicked.connect(self._apply_preset)
+        self.preset_list.currentItemChanged.connect(self._sync_buttons)
         self.apply_btn.clicked.connect(self._apply_preset)
         self.save_btn.clicked.connect(self._on_save_clicked)
         self.edit_btn.clicked.connect(self._on_edit_clicked)
         self.delete_btn.clicked.connect(self._on_delete_clicked)
+
+    def _sync_buttons(self, *_) -> None:
+        for btn in (self.apply_btn, self.edit_btn, self.delete_btn):
+            btn.setEnabled(bool(self._current_name()))
 
     def _current_name(self) -> str:
         item = self.preset_list.currentItem()
@@ -230,6 +241,9 @@ class PresetsSidebar(BaseSidebar):
             if data:
                 item.setToolTip(wrap_tooltip(preset_summary(data)))
             self.preset_list.addItem(item)
+        self.preset_list.setVisible(bool(names))
+        self.empty_hint.setVisible(not names)
+        self._sync_buttons()
 
     def sync_ui(self) -> None:
         self._refresh_presets()

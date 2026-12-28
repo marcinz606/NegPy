@@ -388,7 +388,7 @@ def test_a_click_on_a_page_ends_typing_and_one_on_a_tab_keeps_the_focus(qapp) ->
     right.show()
     right.activateWindow()
     qapp.processEvents()
-    page = right.stack.currentWidget()
+    page = right.stack.currentWidget().findChild(PageScroll)
     box = page.findChild(CompactSlider).spin
     on_page = (page.widget(), right.controls_panel.tone_section.title_label)
     beside = (right.analysis_section.title_label, right.switcher, right.switcher.buttons[right._active_index])

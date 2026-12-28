@@ -29,7 +29,7 @@ from negpy.features.altprocess.models import AltProcessConfig
 from negpy.features.toning.models import ToningConfig
 from negpy.features.proof.logic import ProofKind
 from negpy.features.geometry.logic import has_manual_crop
-from negpy.features.process.models import FADE_METER_FIELDS, auto_meter_for_mode, cast_removal_for_mode
+from negpy.features.process.models import FADE_METER_FIELDS, ProcessMode, auto_meter_for_mode, cast_removal_for_mode
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.finish.models import FinishConfig
 from negpy.features.flatfield.models import FlatFieldConfig
@@ -50,7 +50,7 @@ from negpy.desktop.settings_catalog import (
 from negpy.desktop.view.widgets.granular_settings_dialog import open_apply_dialog
 from negpy.desktop.view.widgets.fold import group_fold
 from negpy.desktop.view.widgets.sliders import BaseSlider
-from negpy.desktop.view.widgets.sub_tabs import tab_page
+from negpy.desktop.view.widgets.sub_tabs import held_page, tab_page
 from negpy.desktop.view.widgets.tab_header import TabHeader
 
 # Sidebar Components
@@ -436,7 +436,7 @@ class ControlsPanel(QWidget):
         # Group the sections into workflow pages (each becomes a tab in RightPanel). Calibration,
         # Demosaic, Roll Analysis and Normalization are roll-wide facts, not per-frame edits --
         # RightPanel builds them into its own top-level Roll tab instead of a page here, and
-        # places Presets on its Favorites tab.
+        # places Presets on its Basic tab.
         groups = [
             (
                 "geometry",
@@ -505,7 +505,7 @@ class ControlsPanel(QWidget):
                     "key": key,
                     "label": title,
                     "tooltip": tooltip,
-                    "widget": tab_page(*above, *sections),
+                    "widget": held_page(tab_page(*sections), *above),
                     "sections": section_attrs,
                     "header": header,
                 }
@@ -1095,6 +1095,7 @@ class ControlsPanel(QWidget):
         self._set_read_only(self.controller.active_diptych() is not None)
         process = self.controller.state.config.process
         self.color_section.setVisible(not is_mono(process) or bool(process.source_color))
+        self.altproc_section.setVisible(process.process_mode == ProcessMode.BW)
         self.process_sidebar.sync_ui()
         self.roll_sidebar.sync_ui()
         self.color_sidebar.sync_ui()

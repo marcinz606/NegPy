@@ -51,12 +51,11 @@ from negpy.desktop.view.widgets.collapsible import (
     PANE_GAP_FOLDED,
     CollapsibleSection,
     fit_pane,
-    headless_card,
     make_section,
 )
 from negpy.desktop.view.widgets.fold import Fold, FoldButton
 from negpy.desktop.view.widgets.gear_library_panel import GearLibraryPanel
-from negpy.desktop.view.widgets.sub_tabs import PageScroll, PageStack, above_pages, tab_page
+from negpy.desktop.view.widgets.sub_tabs import PageScroll, PageStack, above_pages, held_page, tab_page
 from negpy.desktop.view.widgets.tab_header import TabHeader, tab_caption
 from negpy.features.process.path import is_mono
 from negpy.desktop.view.widgets.stats import FactsLine, NegativeStatsWidget, ZonePlacementRows
@@ -100,12 +99,11 @@ _TAB_ICONS = {
     "tone": "mdi6.brightness-6",
     "color": "mdi6.palette-outline",
     "finish": "mdi6.auto-fix",
-    "favourites": "mdi6.star-outline",
     "history": "mdi6.history",
 }
 
 # Frame tabs that show only their icon, after the workflow tabs.
-_ICON_TABS = ("favourites", "history")
+_ICON_TABS = ("history",)
 
 # A tab saved as an index, in this tab order.
 _INDEXED_GROUPS = ("roll", "frame", "metadata", "gear", "export", "scan")
@@ -293,7 +291,7 @@ class RightPanel(QWidget):
 
     def _build_frame_page(self) -> QWidget:
         """The Analysis section, and a second, inner tab switcher for the per-image
-        workflow control groups, Favorites and History -- everything that changes what
+        workflow control groups and History -- everything that changes what
         the canvas shows for the one loaded frame."""
         page = QWidget()
         page_layout = QVBoxLayout(page)
@@ -446,17 +444,24 @@ class RightPanel(QWidget):
         self.history_panel = HistoryPanel(self.controller)
 
         basic = make_section(repo, tr("Basic"), "basic", self.basic_sidebar, _TAB_ICONS["basic"], header=False)
-        basic_page = tab_page(tab_caption(tr("The controls most frames need"), basic.info_btn), basic)
-        favourites_page = tab_page(headless_card(self.favourites_sidebar), self.controls_panel.presets_section)
+        favourites = make_section(repo, tr("Favorites"), "favourites", self.favourites_sidebar, "mdi6.star-outline", True)
+        edit_btn = favourites.add_header_button(
+            "fa5s.sliders-h", tr("Edit Favorites…: choose which sliders appear here, and in what order.")
+        )
+        edit_btn.clicked.connect(self.favourites_sidebar.open_editor)
+        basic_page = held_page(
+            tab_page(basic, favourites, self.controls_panel.presets_section),
+            tab_caption(tr("The controls most frames need"), basic.info_btn),
+        )
+        self.favourites_sidebar.rebuilt.connect(lambda: align_slider_columns(basic_page))
 
-        # Tab descriptors: Basic, the workflow control-group pages, then Favorites and History.
+        # Tab descriptors: Basic, the workflow control-group pages, then History.
         # (key, label, tooltip, content_widget, [section_attrs])
-        tab_specs = [("basic", tr("Basic"), tr("Basic: the controls most frames need"), basic_page, [])]
+        tab_specs = [("basic", tr("Basic"), tr("Basic: the controls most frames need"), basic_page, ["presets_section"])]
         tab_specs += [(page["key"], page["label"], page["tooltip"], page["widget"], page["sections"]) for page in self.controls_panel.pages]
         self._frame_tab_headers = {page["key"]: page["header"] for page in self.controls_panel.pages if page["header"]}
         tab_specs += [
-            ("favourites", tr("Favorites"), tr("Favorites"), favourites_page, ["presets_section"]),
-            ("history", tr("History"), tr("History"), tab_page(self.history_panel), []),
+            ("history", tr("History"), tr("History"), PageScroll(tab_page(self.history_panel)), []),
         ]
 
         # Spills into a » menu when the panel is narrowed
@@ -486,7 +491,7 @@ class RightPanel(QWidget):
 
             # One label column across the tab's cards, so every slider track starts at the same x.
             align_slider_columns(content)
-            self.stack.addWidget(PageScroll(content))
+            self.stack.addWidget(content)
             self._tab_buttons.append(btn)
             self._tab_keys.append(key)
             self._tab_tooltips.append(tooltip)
@@ -538,7 +543,7 @@ class RightPanel(QWidget):
 
     def active_tab_header(self):
         """The header bar of whatever tab is in front, or None on a tab that owns no
-        settings (Library, Export, Scan, Favorites, History)."""
+        settings (Library, Export, Scan, Basic, History)."""
         group = self._group_keys[self._active_group]
         if group == "roll":
             return self.roll_tab_header

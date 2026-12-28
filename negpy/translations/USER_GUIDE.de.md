@@ -189,7 +189,7 @@ Das Papier, auf das das Bild abgezogen wird, und wie es Licht in Tonwerte von Sc
     *   **Schulter**: formt, wie die Lichter ins Weiß übergehen. Positiv macht den Übergang weicher, negativ macht ihn härter, wobei Details verloren gehen können. Weiß bleibt, wo es ist.
 *   **Global / R / G / B**: R, G oder B wendet die Kurvenregler auf eine Farbschicht an.
 
-<!-- panel:local src:e605f7d9 -->
+<!-- panel:local src:bc90ca3f -->
 ### 5.4 Abwedeln & Nachbelichten: Bereiche aufhellen oder abdunkeln
 
 Zeichne eine Form. Nur dieser Bereich wird dann heller (Abwedeln) oder dunkler (Nachbelichten). Ein Dia nutzt diese Karte nicht, aber seine Masken bleiben erhalten.
@@ -197,7 +197,7 @@ Zeichne eine Form. Nur dieser Bereich wird dann heller (Abwedeln) oder dunkler (
 *   **Zeichnen**: Klicke, um Punkte zu setzen. Schließe die Form mit Doppelklick, `Enter` oder einem Klick nahe am Startpunkt. Ziehe einen Punkt, um ihn zu verschieben. Klicke auf ein "+" an einer Kante, um einen Punkt hinzuzufügen. Klicke mit der rechten Maustaste auf einen Punkt, um ihn zu löschen.
 *   **Oval**: Ziehe ein Oval auf. Mit seinen Griffen verschiebst, streckst und drehst du es.
 *   **Abdeckkarte**: eine Nachbelichtung, die ausläuft, wie eine Karte, die über das Papier bewegt wird. Ziehe von der Kante mit voller Stärke (durchgezogene Linie) bis dorthin, wo sie endet (gestrichelte Linie).
-*   **Maskenliste**: Klicke auf eine Maske, um sie auszuwählen. Mit den Symbolen schaltest du sie ein oder aus, kehrst sie um (wirkt überall außer innerhalb), zeigst ihren Umriss oder löschst sie. Die Regler darunter ändern die ausgewählte Maske.
+*   **Maskenliste**: Klicke auf eine Maske, um sie auszuwählen. Mit den Symbolen schaltest du sie ein oder aus, kehrst sie um (wirkt überall außer innerhalb), zeigst ihren Umriss oder löschst sie. Die Regler für die ausgewählte Maske erscheinen unter der Liste.
 *   **Nachbelichten**: Positiv dunkelt den Bereich ab, negativ hellt ihn auf. Die Einheit sind Blenden: +1 verdoppelt das Licht.
 *   **Kantenweichheit**: wie weich die Kante ist.
 *   **Gradation**: Kontrast innerhalb der Maske. Negativ gibt mehr Kontrast.
@@ -221,10 +221,10 @@ Die Anpassungen, die ein Lab-Scanner nach dem Abzug vornimmt.
 *   **Glühen** (Falte Effekte): ein weiches Glühen um helle Bereiche, wie der Weichzeichner eines Minilab-Scanners.
 *   **Lichthof** (Falte Effekte): ein rotes Glühen um helle Bereiche, wie es manche Filme zeigen.
 
-<!-- panel:altproc src:1b810792 -->
+<!-- panel:altproc src:7e43d656 -->
 ### 6.2 Alternative Verfahren
 
-Historische Abzugsverfahren für S/W-Negative. Wähle **Ohne**, **Lith**, **Cyanotypie** oder **Sabattier-Effekt**. Es erscheinen nur die Regler dieses Verfahrens.
+Historische Abzugsverfahren für S/W-Negative. Bei anderem Film erscheint diese Karte nicht. Wähle **Ohne**, **Lith**, **Cyanotypie** oder **Sabattier-Effekt**. Es erscheinen nur die Regler dieses Verfahrens.
 
 #### Lith
 
@@ -296,12 +296,19 @@ Wie der Abzug präsentiert wird. Die übrigen Regler jedes Effekts erscheinen, s
 *   **Ausgefeilte Bildbühne**: **Breite** zeichnet einen rauen schwarzen Rahmen um das Bild, wie eine im Labor breiter gefeilte Negativbühne. **Rauheit**, **Streulicht** (ein graues Glühen außerhalb des Rahmens) und **Ecken** formen ihn.
 *   **Rand**: **Breite** legt ein Passepartout um den Abzug. **Unteres Gewicht** macht den unteren Rand breiter, wie bei einem Bilderrahmen. **Farbe**: **Papierweiß** passt zum Papier, **Benutzerdefiniert** nutzt eine Farbe, die du wählst.
 
-<!-- panel:presets src:eafbc437 -->
+<!-- panel:favourites src:fa8109e1 -->
+### Favoriten
+
+Die Regler, die du am meisten nutzt, an einem Ort. Es sind dieselben Regler wie auf ihren eigenen Karten.
+
+*   **Favoriten bearbeiten** (das Regler-Symbol im Kopf der Karte): schalte links Regler ein, ziehe sie rechts in die gewünschte Reihenfolge und klicke auf **Anwenden**.
+
+<!-- panel:presets src:dddcf470 -->
 ### Vorgaben
 
 Gespeicherte Einstellungen, die du auf andere Bilder anwenden kannst.
 
-*   **Anwenden** (oder Doppelklick auf eine Vorgabe): wendet die ausgewählte Vorgabe auf dieses Bild, die gewählten Bilder oder die ganze Rolle an. Ohne geöffnetes Bild setzt sie nur die Einstellungen, die in die nächste geöffnete Datei übernommen werden.
+*   **Anwenden…** (oder Doppelklick auf eine Vorgabe): wendet die ausgewählte Vorgabe auf dieses Bild, die gewählten Bilder oder die ganze Rolle an. Ohne geöffnetes Bild setzt sie nur die Einstellungen, die in die nächste geöffnete Datei übernommen werden.
 *   **Speichern…**: wähle, welche der aktuellen Einstellungen du als neue Vorgabe behältst. Eine Vorgabe kann die Einstellungen für Zuschnitt und Optik mit dem Flat-Field-Profil enthalten, aber nie Zuschnitt, Drehung oder Spiegelung eines einzelnen Bildes. Ohne geöffnetes Bild behältst du die Einstellungen, die in die nächste geöffnete Datei übernommen werden.
 *   **Stift** und **Papierkorb**: bearbeiten oder löschen die ausgewählte Vorgabe.
 

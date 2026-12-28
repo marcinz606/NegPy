@@ -5,6 +5,7 @@ from conftest import FakeController as _Controller, FakeRepo as _Repo
 from negpy.desktop.view.sidebar.right_panel import RightPanel, analysis_starts_open, saved_frame_tab
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.panel_tab import PanelTab
+from negpy.desktop.view.widgets.sub_tabs import PageScroll
 from negpy.features.process.models import ProcessMode
 
 
@@ -20,10 +21,54 @@ def test_basic_is_the_first_frame_tab_and_opens_by_default(panel):
 
 @pytest.mark.parametrize(
     "saved, key",
-    [(None, "basic"), (0, "geometry"), (1, "tone"), (5, "history"), (9, "basic"), (True, "basic"), ("color", "color"), ("gone", "basic")],
+    [
+        (None, "basic"),
+        (0, "geometry"),
+        (1, "tone"),
+        (4, "basic"),
+        (5, "history"),
+        (9, "basic"),
+        (True, "basic"),
+        ("color", "color"),
+        ("gone", "basic"),
+        ("favourites", "basic"),
+    ],
 )
 def test_a_saved_frame_tab_reads_as_a_key_or_an_old_index(panel, saved, key):
     assert panel._tab_keys[saved_frame_tab(saved, panel._tab_keys)] == key
+
+
+def test_basic_holds_the_favorites_and_presets_cards(panel):
+    basic = panel.stack.widget(panel._tab_keys.index("basic"))
+    assert basic.isAncestorOf(panel.favourites_sidebar)
+    assert basic.isAncestorOf(panel.controls_panel.presets_section)
+    assert "favourites" not in panel._tab_keys
+
+
+def test_new_favorites_line_up_with_the_basic_sliders(panel):
+    favourites, basic = panel.favourites_sidebar, panel.basic_sidebar
+    panel.controller.session.repo.save_global_setting("favourite_sliders", ["toe"])
+    favourites._rebuild()
+    favourites.rebuilt.emit()
+    assert favourites._mirrors[0][0].label.width() == basic._mirrors[0][0].label.width()
+
+
+def test_a_tab_header_stays_above_the_scrolling_cards(panel):
+    for key, header in panel._frame_tab_headers.items():
+        page = panel.stack.widget(panel._tab_keys.index(key))
+        assert page.isAncestorOf(header)
+        assert not any(scroll.isAncestorOf(header) for scroll in page.findChildren(PageScroll)), key
+
+
+def test_alternative_processes_shows_on_bw_film_only(panel):
+    from dataclasses import replace
+
+    state, cp = panel.controller.state, panel.controls_panel
+    for mode, hidden in ((ProcessMode.C41, True), (ProcessMode.BW, False), (ProcessMode.E6, True)):
+        state.config = replace(state.config, process=replace(state.config.process, process_mode=mode))
+        cp._sync_all_sidebars()
+        assert cp.altproc_section.isHidden() is hidden
+        assert cp.toning_sidebar.split_header.isHidden() is hidden
 
 
 def test_the_frame_tab_is_saved_as_a_key(panel):

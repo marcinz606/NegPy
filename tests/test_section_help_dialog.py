@@ -24,6 +24,7 @@ from tests.conftest import FakeRepo
 GUIDED_KEYS = (
     "basic",
     "analysis",
+    "favourites",
     "presets",
     "work_prints",
     "edit_history",

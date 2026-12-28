@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 
-from negpy.desktop.session import AppState
+from negpy.desktop.session import AppState, ToolMode
 from negpy.desktop.view.sidebar.retouch import RetouchSidebar
 from negpy.features.process.models import ProcessMode
 from negpy.features.retouch.models import IR_ICE, RetouchConfig
@@ -92,7 +92,7 @@ def test_manual_heal_count_label(qapp):
         retouch=RetouchConfig(manual_heal_strokes=[([[0.5, 0.5]], 5.0, 0.0, 0.0)]),
     )
     sb.sync_ui()
-    assert sb.heals_subheader.text() == "MANUAL HEAL · 1"
+    assert sb.heals_subheader.text() == "HEALS · 1"
 
 
 def test_brush_size_shows_while_optical_removal_is_on(qapp):
@@ -147,15 +147,28 @@ def test_overlay_choice_sets_the_mode_and_ir_needs_an_ir_plane(qapp):
     assert sb.overlay_btn.currentIndex() == 0, "an IR overlay with no IR plane draws nothing"
 
 
-def test_undo_and_clear_sit_on_the_manual_heal_header(qapp):
-    _, sb = _sidebar()
-    row = next(
-        lay
-        for i in range(sb.layout.count())
-        if (lay := sb.layout.itemAt(i).layout()) is not None
-        and any(lay.itemAt(j).widget() is sb.heals_subheader for j in range(lay.count()))
-    )
-    assert [row.itemAt(j).widget() for j in range(row.count())] == [sb.heals_subheader, sb.undo_btn, sb.clear_btn]
+def test_undo_and_clear_show_only_for_repairs_that_exist(qapp):
+    controller, sb = _sidebar()
+    sb.sync_ui()
+    heals = (sb.heals_subheader, sb.undo_btn, sb.clear_btn)
+    clones = (sb.clones_subheader, sb.clone_undo_btn, sb.clone_clear_btn)
+    assert all(w.isHidden() for w in heals + clones)
+
+    controller.state.config = replace(controller.state.config, retouch=RetouchConfig(manual_heal_strokes=[([[0.5, 0.5]], 5.0, 0.0, 0.0)]))
+    sb.sync_ui()
+    assert not any(w.isHidden() for w in heals)
+    assert all(w.isHidden() for w in clones)
+
+
+def test_clone_settings_show_only_while_clone_is_on(qapp):
+    controller, sb = _sidebar()
+    sb.sync_ui()
+    settings = (sb.clone_source_btn, sb.clone_match_btn, sb.clone_hint, sb.clone_strength_slider)
+    assert sb.clone_btn.isVisibleTo(sb) and not any(w.isVisibleTo(sb) for w in settings)
+
+    controller.state.active_tool = ToolMode.CLONE
+    sb.sync_ui()
+    assert all(w.isVisibleTo(sb) for w in settings)
 
 
 def test_removal_toggles_share_a_left_aligned_label_column(qapp):

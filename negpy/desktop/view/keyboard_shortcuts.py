@@ -789,7 +789,6 @@ class ShortcutManager:
             "toggle_right_panel": self.window.toggle_controls_dock,
             "reset_panel_layout": self.window.reset_panel_layout,
             "edit_toolbar": toolbar.open_toolbar_editor,
-            "tab_favourites": lambda: right.show_tab_by_key("favourites"),
             "tab_roll": lambda: right.show_tab_by_key("roll"),
             "tab_basic": lambda: right.show_tab_by_key("basic"),
             "tab_geometry": lambda: right.show_tab_by_key("geometry"),

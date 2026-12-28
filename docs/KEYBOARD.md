@@ -168,7 +168,6 @@ Actions with no default key are not listed; every one of them can still be bound
 | `Ctrl + 7` | Export tab |
 | `Ctrl + 8` | Metadata tab |
 | `Ctrl + 9` | Scan tab |
-| `Ctrl + 0` | Favorites tab |
 
 ## Camera Live View
 | Key | Action |

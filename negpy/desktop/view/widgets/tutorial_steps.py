@@ -466,10 +466,10 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             tr("Presets"),
             tr(
                 "A <b>preset</b> keeps the settings you choose under a name. Apply it to this frame, the selected "
-                "frames or the whole roll. Presets are on the star tab, with your favorite sliders."
+                "frames or the whole roll. Presets are on the Basic tab, under your favorite sliders."
             ),
             lambda w: cp(w).presets_section,
-            pre_hook=lambda w: rp(w).show_tab_by_key("favourites"),
+            pre_hook=lambda w: rp(w).show_tab_by_key("basic"),
             guide=("presets", "Presets"),
         ),
         step(

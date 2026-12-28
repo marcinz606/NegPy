@@ -25,13 +25,25 @@ def tab_page(*widgets: QWidget) -> QWidget:
     return page
 
 
-def above_pages(card: QWidget) -> QWidget:
-    """Holds a card that stays above a tab's scrolling pages, in line with their cards."""
+def above_pages(*widgets: QWidget) -> QWidget:
+    """Holds what stays above a tab's scrolling pages, in line with their cards."""
     holder = QWidget()
     layout = QVBoxLayout(holder)
     layout.setContentsMargins(CARD_RAIL, THEME.space_xs, CARD_RAIL, 0)
-    layout.addWidget(card)
+    for widget in widgets:
+        layout.addWidget(widget)
     return holder
+
+
+def held_page(cards: QWidget, *above: QWidget) -> QWidget:
+    """A tab_page that scrolls under strips that stay in view."""
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    layout.addWidget(above_pages(*above))
+    layout.addWidget(PageScroll(cards), 1)
+    return page
 
 
 class PageScroll(QScrollArea):

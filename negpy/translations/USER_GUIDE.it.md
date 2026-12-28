@@ -380,7 +380,7 @@ La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in
     *   **Spalla**: modella il passaggio delle alte luci al bianco. Positivo lo ammorbidisce, negativo lo rende più duro e può perdere dettaglio. Il bianco non si sposta.
 *   **Globale / R / G / B**: R, G o B applica i controlli della curva a un solo strato di colore.
 
-<!-- panel:local src:e605f7d9 -->
+<!-- panel:local src:bc90ca3f -->
 ### 5.4 Schermatura e bruciatura: schiarire o scurire alcune aree
 
 Disegna una forma, poi rendi solo quell'area più chiara (schermatura) o più scura (bruciatura). Una diapositiva non usa questo riquadro, ma le sue maschere restano.
@@ -388,7 +388,7 @@ Disegna una forma, poi rendi solo quell'area più chiara (schermatura) o più sc
 *   **Disegna**: fai clic per collocare i punti. Fai doppio clic, premi Invio o fai clic vicino al punto iniziale per chiudere la forma. Trascina un punto per spostarlo, fai clic su un "+" di un lato per aggiungerne uno, e clic destro su un punto per eliminarlo.
 *   **Ovale**: trascina un ovale. Le sue maniglie lo spostano, lo allungano e lo ruotano.
 *   **Cartoncino**: una bruciatura che sfuma, come un cartoncino mosso sopra la carta. Trascina dal bordo a piena intensità (linea continua) fino al punto in cui finisce (linea tratteggiata).
-*   **Elenco delle maschere**: fai clic su una maschera per selezionarla. Le sue icone la attivano o disattivano, la invertono (agisce ovunque tranne al suo interno), ne mostrano il contorno o la eliminano. I cursori sotto modificano la maschera selezionata.
+*   **Elenco delle maschere**: fai clic su una maschera per selezionarla. Le sue icone la attivano o disattivano, la invertono (agisce ovunque tranne al suo interno), ne mostrano il contorno o la eliminano. I controlli della maschera selezionata compaiono sotto l'elenco.
 *   **Bruciatura**: positivo scurisce l'area, negativo la schiarisce. L'unità è lo stop: +1 raddoppia la luce.
 *   **Sfumatura**: quanto è morbido il bordo.
 *   **Gradazione**: contrasto all'interno della maschera. Negativo dà più contrasto.
@@ -416,10 +416,10 @@ Le regolazioni che uno scanner da laboratorio fa dopo la stampa.
 *   **Bagliore** (sezione Effetti): un alone morbido attorno alle zone luminose, come la messa a fuoco morbida di uno scanner da minilab.
 *   **Alonatura** (sezione Effetti): un alone rosso attorno alle zone luminose, come danno alcune pellicole.
 
-<!-- panel:altproc src:1b810792 -->
+<!-- panel:altproc src:7e43d656 -->
 ### 6.2 Processi alternativi
 
-Processi di stampa storici per i negativi B/N. Scegli **Nessuno**, **Lith**, **Cianotipia** o **Sabattier**, e compaiono solo i controlli di quel processo.
+Processi di stampa storici per i negativi B/N. Con altre pellicole questo riquadro non compare. Scegli **Nessuno**, **Lith**, **Cianotipia** o **Sabattier**, e compaiono solo i controlli di quel processo.
 
 #### Lith
 
@@ -503,12 +503,19 @@ Come viene presentata la stampa. Gli altri cursori di ogni effetto compaiono qua
 
 I cursori che usi di più, in un unico posto. È vuota finché non la riempi: fai clic su **Modifica preferiti**, attiva i cursori a sinistra e trascinali nell'ordine voluto a destra, poi fai clic su **Applica**. Sono gli stessi controlli presenti nei loro riquadri.
 
-<!-- panel:presets src:eafbc437 -->
+<!-- panel:favourites src:fa8109e1 -->
+### Preferiti
+
+I cursori che usi di più, in un solo posto. Sono gli stessi controlli dei loro riquadri.
+
+*   **Modifica preferiti** (l'icona dei cursori nell'intestazione del riquadro): attiva i cursori a sinistra, trascinali nell'ordine a destra, poi fai clic su **Applica**.
+
+<!-- panel:presets src:dddcf470 -->
 ### Preimpostazioni
 
 Impostazioni salvate che puoi applicare ad altri fotogrammi.
 
-*   **Applica** (o doppio clic su una preimpostazione): applica la preimpostazione selezionata a questo fotogramma, ai fotogrammi selezionati o all'intero rullino. Senza un fotogramma aperto, imposta solo le impostazioni che passano al prossimo file che apri.
+*   **Applica…** (o doppio clic su una preimpostazione): applica la preimpostazione selezionata a questo fotogramma, ai fotogrammi selezionati o all'intero rullino. Senza un fotogramma aperto, imposta solo le impostazioni che passano al prossimo file che apri.
 *   **Salva…**: scegli quali delle impostazioni attuali conservare come nuova preimpostazione. Una preimpostazione può contenere le impostazioni di Ritaglio e Ottica con il profilo di Campo piatto, ma mai il ritaglio, la rotazione o i riflessi di un singolo fotogramma. Senza un fotogramma aperto, conserva le impostazioni che passano al prossimo file che apri.
 *   **Penna** e **Cestino**: modificano o eliminano la preimpostazione selezionata.
 

@@ -189,7 +189,7 @@ Papiret bildet kopieres på, og hvordan det gjør lys om til toner fra svart til
     *   **Skulder**: former hvordan høylysene går over i hvitt. Positiv gjør overgangen mykere, negativ gjør den hardere og kan miste detaljer. Hvitt flytter seg ikke.
 *   **Global / R / G / B**: R, G eller B bruker kurvekontrollene på ett fargelag.
 
-<!-- panel:local src:e605f7d9 -->
+<!-- panel:local src:bc90ca3f -->
 ### 5.4 Skygging og etterbelysning: gjør områder lysere eller mørkere
 
 Tegn en form, og gjør så bare det området lysere (skygging) eller mørkere (etterbelysning). Et dias bruker ikke dette kortet, men maskene blir stående.
@@ -197,7 +197,7 @@ Tegn en form, og gjør så bare det området lysere (skygging) eller mørkere (e
 *   **Tegn**: klikk for å plassere punkter. Dobbeltklikk, trykk Enter eller klikk nær starten for å lukke formen. Dra et punkt for å flytte det, klikk en "+" på en kant for å legge til et, og høyreklikk et punkt for å slette det.
 *   **Oval**: dra ut en oval. Håndtakene flytter, strekker og dreier den.
 *   **Kort**: en etterbelysning som toner ut, som et kort som flyttes over papiret. Dra fra kanten med full styrke (heltrukket linje) til der den slutter (stiplet linje).
-*   **Maskeliste**: klikk en maske for å velge den. Ikonene slår den på eller av, inverterer den (virker overalt unntatt innenfor den), viser omrisset eller sletter den. Glidebryterne nedenfor endrer den valgte masken.
+*   **Maskeliste**: klikk en maske for å velge den. Ikonene slår den på eller av, inverterer den (virker overalt unntatt innenfor den), viser omrisset eller sletter den. Kontrollene for den valgte masken vises under listen.
 *   **Etterbelysning**: positiv gjør området mørkere, negativ gjør det lysere. Enheten er blendertrinn: +1 dobler lyset.
 *   **Mykning**: hvor myk kanten er.
 *   **Gradering**: kontrast innenfor masken. Negativ gir mer kontrast.
@@ -221,10 +221,10 @@ Justeringene en laboratorieskanner gjør etter kopien.
 *   **Glød** (folden Effekter): en myk glød rundt lyse områder, som den myke fokusen i en minilab-skanner.
 *   **Halasjon** (folden Effekter): en rød glød rundt lyse områder, slik noen filmer gir.
 
-<!-- panel:altproc src:1b810792 -->
+<!-- panel:altproc src:7e43d656 -->
 ### 6.2 Alternative prosesser
 
-Historiske kopieringsprosesser for S/H-negativer. Velg **Ingen**, **Lith**, **Cyanotypi** eller **Sabattier**, så vises bare kontrollene for den prosessen.
+Historiske kopieringsprosesser for S/H-negativer. Annen film viser ikke dette kortet. Velg **Ingen**, **Lith**, **Cyanotypi** eller **Sabattier**, så vises bare kontrollene for den prosessen.
 
 #### Lith
 
@@ -296,12 +296,19 @@ Hvordan kopien presenteres. De andre glidebryterne for hver effekt vises når de
 *   **Filet negativholder**: **Bredde** tegner en grov svart ramme rundt bildet, slik en negativholder i mørkerommet som er filt bredere, gjør. **Ruhet**, **Lysspredning** (en grå glød utenfor rammen) og **Hjørner** former den.
 *   **Kant**: **Bredde** legger et passepartout rundt kopien. **Vekt nederst** gjør den nedre kanten bredere, som på et passepartout til innramming. **Farge**: **Papirhvitt** tilpasser seg papiret, **Egendefinert** bruker en farge du velger.
 
-<!-- panel:presets src:eafbc437 -->
+<!-- panel:favourites src:fa8109e1 -->
+### Favoritter
+
+Glidebryterne du bruker mest, på ett sted. De er de samme kontrollene som på sine egne kort.
+
+*   **Rediger favoritter** (glidebryterikonet i kortets overskrift): slå på glidebrytere til venstre, dra dem i rekkefølge til høyre, og klikk **Bruk**.
+
+<!-- panel:presets src:dddcf470 -->
 ### Forhåndsinnstillinger
 
 Lagrede innstillinger du kan bruke på andre bilder.
 
-*   **Bruk** (eller dobbeltklikk en forhåndsinnstilling): bruker den valgte forhåndsinnstillingen på dette bildet, de valgte bildene eller hele rullen. Uten et åpent bilde setter den bare innstillingene som følger med til neste fil du åpner.
+*   **Bruk…** (eller dobbeltklikk en forhåndsinnstilling): bruker den valgte forhåndsinnstillingen på dette bildet, de valgte bildene eller hele rullen. Uten et åpent bilde setter den bare innstillingene som følger med til neste fil du åpner.
 *   **Lagre…**: velg hvilke av de gjeldende innstillingene som skal beholdes som en ny forhåndsinnstilling. En forhåndsinnstilling kan inneholde innstillingene for Beskjæring og Optikk med flatfeltprofilen, men aldri beskjæringen, rotasjonen eller speilvendingen av ett bilde. Uten et åpent bilde beholder den innstillingene som følger med til neste fil du åpner.
 *   **Penn** og **Papirkurv**: rediger eller slett den valgte forhåndsinnstillingen.
 

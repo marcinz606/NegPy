@@ -5,7 +5,8 @@ from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.session import ToolMode
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, field_row, header_actions, hint_label, section_subheader, wrap_tooltip
+from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, field_row, header_row, hint_label, section_subheader, wrap_tooltip
+from negpy.desktop.view.styles.theme import THEME
 from negpy.features.retouch.ice import ICE_MESSAGES
 from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN, IR_ICE, IR_STANDARD
 
@@ -96,7 +97,7 @@ class RetouchSidebar(BaseSidebar):
             self.ir_threshold_slider: _IR_THRESH_TIP,
         }
 
-        self.heals_subheader = section_subheader(tr("MANUAL HEAL · 0"))
+        self.layout.addWidget(section_subheader(tr("REPAIR")))
         self.pick_dust_btn = self._tool_toggle(
             "fa5s.eye-dropper",
             tr("Heal"),
@@ -112,13 +113,13 @@ class RetouchSidebar(BaseSidebar):
             tr("Line"),
             tr("Line: click once on a long straight scratch, and the whole line is found and repaired."),
         )
-        self.undo_btn = self._labeled_action("fa5s.undo", tr("Undo"), tr("Undo Last: remove the most recent manual heal"))
-        self.clear_btn = self._labeled_action(
-            "fa5s.trash-alt", tr("Clear"), tr("Clear All: remove all manual heals and keep the automatic dust removal.")
+        self.clone_btn = self._tool_toggle(
+            "fa5s.clone",
+            tr("Clone"),
+            tr("Clone: Alt-click to pick an area, then copy its film over a defect."),
         )
-        self.layout.addLayout(header_actions(self.heals_subheader, self.undo_btn, self.clear_btn))
         tools_row = QHBoxLayout()
-        for btn in (self.pick_dust_btn, self.pick_scratch_btn, self.pick_line_btn):
+        for btn in (self.pick_dust_btn, self.pick_scratch_btn, self.pick_line_btn, self.clone_btn):
             tools_row.addWidget(btn, 1)
         self.layout.addLayout(tools_row)
 
@@ -130,34 +131,24 @@ class RetouchSidebar(BaseSidebar):
             tr("Line Sensitivity"), 0.05, 0.95, float(default.scratch_threshold), value=float(conf.scratch_threshold)
         )
         self.line_threshold_slider.setToolTip(tr("Lower finds fainter lines; raise it if the repair spreads onto good film."))
-        self.layout.addWidget(SliderGroup(self.manual_size_slider, self.line_threshold_slider))
+        self.brush_rail = SliderGroup(self.manual_size_slider, self.line_threshold_slider)
+        self.layout.addWidget(self.brush_rail)
 
-        self.clone_subheader = section_subheader(tr("CLONE · 0"))
-        self.clone_btn = self._tool_toggle(
-            "fa5s.clone",
-            tr("Clone"),
-            tr("Clone: Alt-click to pick an area, then copy its film over a defect."),
-        )
         self.clone_match_btn = self._small_toggle(
             "fa5s.adjust",
             tr("Match Tone"),
             conf.clone_match_tone,
             tr("Keep the copied grain and detail, but match the brightness and color around the destination"),
         )
-        self.clone_undo_btn = self._labeled_action("fa5s.undo", tr("Undo"), tr("Undo Last: remove the most recent clone stroke"))
-        self.clone_clear_btn = self._labeled_action("fa5s.trash-alt", tr("Clear"), tr("Clear All: remove all clone strokes"))
-        self.layout.addLayout(header_actions(self.clone_subheader, self.clone_undo_btn, self.clone_clear_btn))
         self.clone_source_btn = self._tool_toggle(
             "fa5s.crosshairs",
             tr("Set Source"),
             tr("Pick a new source with the next click on the photo"),
         )
         clone_row = QHBoxLayout()
-        for btn in (self.clone_btn, self.clone_source_btn, self.clone_match_btn):
+        for btn in (self.clone_source_btn, self.clone_match_btn):
             clone_row.addWidget(btn, 1)
-        self.layout.addLayout(clone_row)
         self.clone_hint = hint_label()
-        self.layout.addWidget(self.clone_hint)
         self.clone_strength_slider = CompactSlider(
             tr("Strength"), 0.0, 100.0, default.clone_strength * 100.0, value=conf.clone_strength * 100.0, step=1.0, precision=1, unit="%"
         )
@@ -168,8 +159,22 @@ class RetouchSidebar(BaseSidebar):
             tr("Feather"), 0.0, 100.0, default.clone_feather * 100.0, value=conf.clone_feather * 100.0, step=1.0, precision=1, unit="%"
         )
         self.clone_feather_slider.setToolTip(wrap_tooltip(tr("Softness of the brush edge. 0 is a hard edge.")))
-        self.clone_rail = SliderGroup(self.clone_strength_slider, self.clone_feather_slider)
+        self.clone_rail = SliderGroup(clone_row, self.clone_hint, self.clone_strength_slider, self.clone_feather_slider)
         self.layout.addWidget(self.clone_rail)
+
+        self.heals_subheader = section_subheader(tr("HEALS · {num_heals}", num_heals=0))
+        self.undo_btn = self._icon_action("fa5s.undo", tr("Undo Last: remove the most recent manual heal"))
+        self.clear_btn = self._icon_action("fa5s.trash-alt", tr("Clear All: remove all manual heals and keep the automatic dust removal."))
+        self.clones_subheader = section_subheader(tr("CLONES · {num_clones}", num_clones=0))
+        self.clone_undo_btn = self._icon_action("fa5s.undo", tr("Undo Last: remove the most recent clone stroke"))
+        self.clone_clear_btn = self._icon_action("fa5s.trash-alt", tr("Clear All: remove all clone strokes"))
+        self._heals = (self.heals_subheader, self.undo_btn, self.clear_btn)
+        self._clones = (self.clones_subheader, self.clone_undo_btn, self.clone_clear_btn)
+        repairs_row = QHBoxLayout()
+        repairs_row.setSpacing(THEME.space_xl)
+        for repairs in (self._heals, self._clones):
+            repairs_row.addLayout(header_row(*repairs), 1)
+        self.layout.addLayout(repairs_row)
 
         self.layout.addStretch()
 
@@ -270,6 +275,7 @@ class RetouchSidebar(BaseSidebar):
         brush = any(b.isChecked() for b in (self.pick_dust_btn, self.pick_scratch_btn, self.clone_btn, self.auto_dust_btn))
         self.manual_size_slider.setVisible(brush)
         self.line_threshold_slider.setVisible(self.pick_line_btn.isChecked())
+        self.brush_rail.setVisible(brush or self.pick_line_btn.isChecked())
         self.clone_rail.setVisible(self.clone_btn.isChecked())
 
     def _on_pick_toggled(self, checked: bool) -> None:
@@ -310,22 +316,19 @@ class RetouchSidebar(BaseSidebar):
             self.clone_btn.setChecked(cloning)
             self.clone_source_btn.setChecked(cloning and self.state.clone_picking)
             self.clone_hint.setText(_clone_hint(self.state.clone_picking, self.state.clone_source is not None))
-            self.clone_hint.setVisible(cloning)
             self.clone_match_btn.setChecked(conf.clone_match_tone)
             self.clone_strength_slider.setValue(conf.clone_strength * 100.0)
             self.clone_feather_slider.setValue(conf.clone_feather * 100.0)
             num_clones = len(conf.clone_strokes)
-            self.clone_subheader.setText(tr("CLONE · {num_clones}", num_clones=num_clones))
-            self.clone_undo_btn.setEnabled(num_clones > 0)
-            self.clone_clear_btn.setEnabled(num_clones > 0)
+            self.clones_subheader.setText(tr("CLONES · {num_clones}", num_clones=num_clones))
+            for w in self._clones:
+                w.setVisible(num_clones > 0)
             self.line_threshold_slider.setValue(float(conf.scratch_threshold))
 
             num_heals = len(conf.manual_dust_spots) + len(conf.manual_heal_strokes) + len(conf.scratch_lines)
-            self.heals_subheader.setText(tr("MANUAL HEAL · {num_heals}", num_heals=num_heals))
-
-            has_heals = num_heals > 0
-            self.undo_btn.setEnabled(has_heals)
-            self.clear_btn.setEnabled(has_heals)
+            self.heals_subheader.setText(tr("HEALS · {num_heals}", num_heals=num_heals))
+            for w in self._heals:
+                w.setVisible(num_heals > 0)
 
             # Show unchecked on non-IR files: the config value is inert without an IR plane, and a
             # checked but greyed button reads as stuck on.

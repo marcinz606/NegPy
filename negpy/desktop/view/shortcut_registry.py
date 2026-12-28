@@ -327,7 +327,6 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "tab_gear_items": ShortcutEntry("", tr("Metadata: My Gear tab"), tr("Tabs")),
     "tab_gear_presets": ShortcutEntry("", tr("Metadata: Presets tab"), tr("Tabs")),
     "tab_scan": ShortcutEntry("Ctrl+9", tr("Scan tab"), tr("Tabs")),
-    "tab_favourites": ShortcutEntry("Ctrl+0", tr("Favorites tab"), tr("Tabs")),
     "fit_view": ShortcutEntry("0", tr("Fit to window"), tr("View")),
     "zoom_100": ShortcutEntry("1", tr("Zoom 100%"), tr("View")),
     "zoom_200": ShortcutEntry("2", tr("Zoom 200%"), tr("View")),

@@ -203,10 +203,10 @@ def test_alt_process_sliders_are_found_on_bw_and_pick_their_process(qapp):
     window, panel = _real_window()
     sidebar = panel.controls_panel.altproc_sidebar
     state = sidebar.state
-    sidebar.sync_ui()
+    panel.controls_panel._sync_all_sidebars()
     assert not [e for e in build_index(window) if e.name.startswith("Snatch Point")]
     state.config = replace(state.config, process=replace(state.config.process, process_mode=ProcessMode.BW))
-    sidebar.sync_ui()
+    panel.controls_panel._sync_all_sidebars()
     hits = [e for e in build_index(window) if e.name in ("Snatch Point (Lith)", "Exposure (Lith)", "Exposure (Cyanotype)")]
     assert len(hits) == 3
     written = []
