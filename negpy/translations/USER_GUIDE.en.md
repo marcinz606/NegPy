@@ -233,9 +233,9 @@ Describes the current frame.
 
 #### Chart
 
-*   **Curve**: the paper's curve, from the negative (across) to the print (up). Steeper means more contrast. The negative's histogram is at the bottom, the print's at the right. Hover to follow a tone to its zone.
+*   **Curve**: the paper's curve, from the negative (across) to the print (up), with the histogram of each. Steeper means more contrast. Hover to trace a tone; drag it to move Shadows (Zones 0–II), Print (III–VI) or Highlights Density (VII–X).
 *   **Waveform**: print brightness across the frame.
-*   **Parade**: red, green and blue side by side; a gray subject sits at one height in all three. **Parade Overlay** puts the three on one plot.
+*   **Parade**: red, green and blue side by side; a gray subject is level in all three. **Parade Overlay** puts the three on one plot.
 *   **Vectorscope**: the print's colors around a center point. A cluster off center is a color cast.
 
 **Log** shows small areas, like clipping.
@@ -244,11 +244,11 @@ Describes the current frame.
 
 #### Clipping
 
-Triangles at the right warn of pure black (bottom) or pure white (top). **Clipping Overlay** (the half circle) marks them on the picture. **Zone Highlight** (the marker) shows the hovered zone alone.
+Triangles at the right warn of pure black (bottom) or white (top). **Clipping Overlay** (the half circle) marks them on the picture. **Zone Highlight** (the marker) shows the hovered zone alone.
 
 #### Zones and zone placement
 
-The **step wedge** under the curve prints 21 gray steps; white marks bracket the steps that still differ. The chart tints the tones outside them. The **zone strip** shows how much of the frame falls in each zone, from 0 (black) to X (white). Double-click it (or press `Shift+Z`) for the **Zone Overlay**, which colors the picture by zone.
+The **step wedge** under the curve prints 21 gray steps; white marks bracket those that still differ. The chart tints the tones outside them. The **zone strip** shows how much of the frame falls in each zone, from 0 (black) to X (white). Double-click it (or `Shift+Z`) for the **Zone Overlay**, which colors the picture by zone.
 
 Click a zone on the strip, then a spot on the picture, and that spot prints in that zone. One pin sets Print Density; a second also sets ISO-R Grade. **Place Zones** (or Enter) applies it; `Esc` cancels.
 

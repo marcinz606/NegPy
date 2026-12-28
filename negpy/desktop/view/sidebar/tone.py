@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import QDialog, QHBoxLayout
 
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.auto_sliders import grade_softest_reached, shown_values, stored_value
+from negpy.desktop.curve_drag import CurveDrag, drag_field, held_zone, measure_drag
 from negpy.desktop.settings_catalog import TONE_FIELDS
 from negpy.desktop.view.confirm import warn_targets_affect_unbaked
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
@@ -63,6 +64,7 @@ class ToneSidebar(BaseSidebar):
     per-layer trims (crossover correction)."""
 
     def _init_ui(self) -> None:
+        self._curve_drag: tuple[CompactSlider, CurveDrag] | None = None
         conf = self.state.config.exposure
         default = DEFAULT_WORKSPACE_CONFIG.exposure
 
@@ -298,6 +300,8 @@ class ToneSidebar(BaseSidebar):
             slider.dragStarted.connect(lambda f=field: self.controller.tone_drag_changed.emit(f))
             slider.dragEnded.connect(lambda: self.controller.tone_drag_changed.emit(""))
         self.controller.image_updated.connect(self._sync_driven)
+        # A drag still held when another photo or step opens must not write to it.
+        self.controller.session.slider_values_due.connect(self.end_curve_drag)
         self.hold_black_action.toggled.connect(
             lambda checked: self.update_config_section("exposure", render=True, persist=True, readback_metrics=True, hold_black=checked)
         )
@@ -384,6 +388,30 @@ class ToneSidebar(BaseSidebar):
             slider.blockSignals(False)
         softest = self._channel_index() == 0 and grade_softest_reached(config, meters)
         self.grade_slider.set_advisory(tr("Flat negative: this is the softest Grade it can print.") if softest else "")
+
+    def begin_curve_drag(self, val: float) -> None:
+        """A drag on the Curve chart moves the slider whose zone the held tone prints in."""
+        self.end_curve_drag()
+        if not self.controller.zone_placement_available():
+            return
+        config, metrics = self.state.config, self.state.last_metrics
+        field = drag_field(held_zone(config, metrics, val))
+        slider = self._driven_sliders()[field]
+        self.ch_btn.setCurrentIndex(0)  # the density sliders are live on the Global page only
+        limits = (slider.spin.minimum(), slider.spin.maximum())
+        self._curve_drag = (slider, measure_drag(config, self._meters(), metrics, field, val, limits))
+        slider.dragStarted.emit()
+
+    def curve_drag_to(self, tone: float) -> None:
+        if self._curve_drag is not None:
+            slider, drag = self._curve_drag
+            slider.drag_value(drag.value_at(tone))
+
+    def end_curve_drag(self) -> None:
+        if self._curve_drag is not None:
+            slider, _drag = self._curve_drag
+            self._curve_drag = None
+            slider.end_drag()
 
     def _set_driven(self, field: str, value: float, persist: bool) -> None:
         # A value at the slider's default is a reset: back to the neutral offset exactly.

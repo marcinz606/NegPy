@@ -346,7 +346,7 @@ class RightPanel(QWidget):
             name_current=True,
         )
         self.view_btn.set_choice_tooltip(
-            0, tr("Curve: the paper curve, from the negative's tones along the bottom to the print's up the side")
+            0, tr("Curve: the paper curve, from the negative below to the print at the side; drag it up or down to change a tone")
         )
         self.view_btn.set_choice_tooltip(1, tr("Waveform: the print's tones across the frame, column by column, on the zone scale"))
         self.view_btn.set_choice_tooltip(
@@ -904,6 +904,10 @@ class RightPanel(QWidget):
         self.zone_strip.zone_double_clicked.connect(self.controller.toggle_zones_overlay)
         self.zone_strip.zone_hovered.connect(self.controller.set_zone_highlight)
         self.curve_widget.zone_traced.connect(self.zone_strip.set_traced)
+        tone = self.controls_panel.tone_sidebar
+        self.curve_widget.tone_drag_started.connect(tone.begin_curve_drag)
+        self.curve_widget.tone_dragged.connect(tone.curve_drag_to)
+        self.curve_widget.tone_drag_ended.connect(tone.end_curve_drag)
         self.controller.flat_peek_changed.connect(self._sync_flat_overlay_btns)
         self.controller.clipping_overlay_changed.connect(self._sync_clipping_btn)
         self.controller.zone_hover_highlight_changed.connect(self._sync_zone_highlight_btn)

@@ -791,7 +791,7 @@
   "Current keyboard shortcuts and slider step sizes. Search by name or press a shortcut to filter results, then choose or press Enter. Open Customize to change bindings.": "当前快捷键和滑块步长。按名称搜索或按快捷键筛选，选择后按 Enter。打开自定义以修改绑定。",
   "Curve": "曲线",
   "Curve Shape": "曲线形状",
-  "Curve: the paper curve, from the negative's tones along the bottom to the print's up the side": "曲线：相纸曲线，从底部的负片影调到侧边的照片影调",
+  "Curve: the paper curve, from the negative below to the print at the side; drag it up or down to change a tone": "曲线：相纸曲线，从底部的负片到侧边的照片；上下拖动可改变影调",
   "Custom": "自定义",
   "Custom Routing": "自定义参数顺序",
   "Custom Routing…": "自定义参数顺序…",

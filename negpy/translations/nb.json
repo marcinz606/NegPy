@@ -791,7 +791,7 @@
   "Current keyboard shortcuts and slider step sizes. Search by name or press a shortcut to filter results, then choose or press Enter. Open Customize to change bindings.": "Gjeldende hurtigtaster og trinnstørrelser for glidebrytere. Søk etter navn eller trykk en hurtigtast for å filtrere resultatene, og velg eller trykk Enter. Åpne Tilpass for å endre tastebindinger.",
   "Curve": "Kurve",
   "Curve Shape": "Kurveform",
-  "Curve: the paper curve, from the negative's tones along the bottom to the print's up the side": "Kurve: papirkurven, fra tonene i negativet nederst til tonene i kopien på siden",
+  "Curve: the paper curve, from the negative below to the print at the side; drag it up or down to change a tone": "Kurve: papirkurven, fra negativet nederst til kopien på siden; dra den opp eller ned for å endre en tone",
   "Custom": "Egendefinert",
   "Custom Routing": "Egendefinert ruting",
   "Custom Routing…": "Egendefinert ruting…",

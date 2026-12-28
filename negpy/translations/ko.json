@@ -791,7 +791,7 @@
   "Current keyboard shortcuts and slider step sizes. Search by name or press a shortcut to filter results, then choose or press Enter. Open Customize to change bindings.": "현재 키보드 단축키와 슬라이더 단계 크기입니다. 이름으로 검색하거나 단축키를 눌러 결과를 거른 뒤 고르거나 Enter를 누르세요. 바인딩을 바꾸려면 사용자 지정을 여세요.",
   "Curve": "곡선",
   "Curve Shape": "커브 모양",
-  "Curve: the paper curve, from the negative's tones along the bottom to the print's up the side": "곡선: 아래쪽 네거티브의 톤에서 옆쪽 인화의 톤으로 이어지는 인화지 곡선",
+  "Curve: the paper curve, from the negative below to the print at the side; drag it up or down to change a tone": "곡선: 아래쪽 네거티브에서 옆쪽 인화로 이어지는 인화지 곡선. 위아래로 드래그하면 톤이 바뀝니다",
   "Custom": "맞춤",
   "Custom Routing": "맞춤 라우팅",
   "Custom Routing…": "맞춤 라우팅…",
