@@ -1500,6 +1500,8 @@ class CanvasOverlay(QWidget):
                 painter.drawImage(self._view_rect, self._qimage)
 
         with self._as_on_screen():
+            if self.state.canvas_outline:
+                self._draw_outline(painter)
             self._draw_ui(painter)
 
     @contextmanager
@@ -1516,6 +1518,27 @@ class CanvasOverlay(QWidget):
             yield
         finally:
             self.film, self._view_rect = newest, rect
+
+    def _draw_outline(self, painter: QPainter) -> None:
+        """A line around all that the canvas shows: the print with its border, or the turned film."""
+        # A held baseline has no border, so it can have another size than the edit it covers.
+        rect = self._compare_hold_target_rect() if self._edit_pending() and self._compare_hold_active() else self._view_rect
+        if rect.isEmpty():
+            return
+        painter.save()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(THEME.border_primary), 1))
+        if self.film is not None and self.film.paper is None:
+            painter.drawPath(self._shown_area())
+        else:
+            if self.film is not None:
+                x1, y1, x2, y2 = self.film.bounds()
+                rect = QRectF(self._norm_to_screen(x1, y1), self._norm_to_screen(x2, y2))
+            # On the device pixels the photo fills, so the line touches it and hides none of it.
+            dpr = self.devicePixelRatioF()
+            left, top, right, bottom = (round(v * dpr) / dpr for v in (rect.left(), rect.top(), rect.right(), rect.bottom()))
+            painter.drawRect(QRectF(QPointF(left - 0.5, top - 0.5), QPointF(right + 0.5, bottom + 0.5)))
+        painter.restore()
 
     def _draw_ui(self, painter: QPainter) -> None:
         content_aligned = self.content_aligned()

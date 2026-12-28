@@ -65,6 +65,12 @@ class TestPreferencesDialog(unittest.TestCase):
         dlg.canvas_combo.setCurrentIndex(dlg.canvas_combo.findData(1))
         dlg.session.set_canvas_bg.assert_called_once_with(1)
 
+    def test_photo_outline_defaults_off_and_goes_through_the_session(self):
+        dlg = _dlg()
+        self.assertFalse(dlg.canvas_outline_box.isChecked())
+        dlg.canvas_outline_box.setChecked(True)
+        dlg.session.set_canvas_outline.assert_called_once_with(True)
+
     def test_automatic_thumbnail_updates_default_off_and_go_through_the_session(self):
         dlg = _dlg()
         self.assertFalse(dlg.auto_thumbnails_box.isChecked())

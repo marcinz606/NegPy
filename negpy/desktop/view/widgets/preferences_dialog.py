@@ -309,7 +309,11 @@ class PreferencesDialog(QDialog):
             tr("After you use a control with the mouse, show its keyboard shortcut once per session"),
         )
         self.shortcut_hints_box.toggled.connect(self.session.set_shortcut_hints)
-        self._add_toggles(grid, row, self.shortcut_hints_box)
+        self.canvas_outline_box = labeled_toggle(
+            "mdi6.border-outside", tr("Photo Outline"), state.canvas_outline, tr("Draw a thin line around the photo on the canvas")
+        )
+        self.canvas_outline_box.toggled.connect(self.session.set_canvas_outline)
+        self._add_toggles(grid, row, self.canvas_outline_box, self.shortcut_hints_box)
         row += 1
 
         interface_row, _ = _button_row(

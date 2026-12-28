@@ -826,6 +826,7 @@ class MainWindow(QMainWindow):
         self.controller.session.settings_copied.connect(lambda: self.canvas.hud.showMessage(tr("Settings copied"), timeout=1500))
         self.controller.session.settings_pasted.connect(lambda: self.canvas.hud.showMessage(tr("Settings pasted"), timeout=1500))
         self.controller.session.color_vision_changed.connect(self.canvas.overlay.update)
+        self.controller.session.canvas_outline_changed.connect(self.canvas.overlay.update)
         model = self.controller.session.asset_model
         for signal in (model.layoutChanged, model.modelReset, model.rowsRemoved):
             signal.connect(self._leave_empty_light_table)
