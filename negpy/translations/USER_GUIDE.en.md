@@ -104,7 +104,7 @@ A new frame gets the roll's film type, and the crop, print stock and Lab setting
 
 ### macOS and Windows
 
-`Ctrl` in this guide is `⌘` on macOS, where the **NegPy**, **Window** and **Help** menus hold Preferences, window commands, the tour and update checks.
+`Ctrl` in this guide is `⌘` on macOS, where the menu bar holds Preferences (**NegPy**), adding frames and export (**File**), undo and copied settings (**Edit**), zoom and views (**View**), window commands (**Window**), and the tour and update checks (**Help**).
 
 If Windows blocks the default data folder, NegPy suggests `%LOCALAPPDATA%\NegPy\data`. Click the path to pick another, then **Use This Folder**. Nothing is copied. `NEGPY_USER_DIR` overrides the choice.
 
