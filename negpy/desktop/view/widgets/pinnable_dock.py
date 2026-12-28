@@ -1,8 +1,8 @@
 from negpy.kernel.system.i18n import tr
 import qtawesome as qta
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt6.QtGui import QMouseEvent
-from PyQt6.QtWidgets import QAbstractButton, QApplication, QDockWidget, QHBoxLayout, QLabel, QWidget
+from PyQt6.QtGui import QMouseEvent, QRegion
+from PyQt6.QtWidgets import QWIDGETSIZE_MAX, QAbstractButton, QApplication, QDockWidget, QHBoxLayout, QLabel, QWidget
 
 from negpy.desktop.view.styles.templates import header_button
 from negpy.desktop.view.styles.theme import THEME
@@ -19,6 +19,10 @@ class _DockGrip(QWidget):
         self.setFixedHeight(THEME.space_lg)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setToolTip(tr("Drag to float this panel"))
+
+    def set_title_bar_room(self, room: int) -> None:
+        """Leave the first *room* px to what lies below: a Mac's window buttons."""
+        self.setMask(QRegion(room, 0, QWIDGETSIZE_MAX, self.height()))
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -61,6 +65,9 @@ class PinnableDockWidget(QDockWidget):
         self._docked_title = _DockGrip(self)
         self.setTitleBarWidget(self._docked_title)
         self.topLevelChanged.connect(self._on_top_level_changed)
+
+    def set_title_bar_room(self, room: int) -> None:
+        self._docked_title.set_title_bar_room(room)
 
     def setWidget(self, widget: QWidget | None) -> None:
         super().setWidget(widget)

@@ -5,6 +5,7 @@ repaint leaves device pixels unpainted, and they show the NSWindow background as
 
 import ctypes
 import ctypes.util
+import platform
 import sys
 from functools import cache
 from typing import Optional
@@ -51,7 +52,10 @@ def _msg_send(restype, *argtypes):
     """objc_msgSend typed for one signature, which arm64 needs to pass doubles in the float registers."""
     lib = _objc()
     assert lib is not None
-    address = ctypes.cast(lib.objc_msgSend, ctypes.c_void_p).value
+    # On Intel, a struct too large for two registers comes back through a second entry point.
+    large = restype is not None and issubclass(restype, ctypes.Structure) and ctypes.sizeof(restype) > 16
+    send = lib.objc_msgSend_stret if large and platform.machine() == "x86_64" else lib.objc_msgSend
+    address = ctypes.cast(send, ctypes.c_void_p).value
     return ctypes.CFUNCTYPE(restype, ctypes.c_void_p, ctypes.c_void_p, *argtypes)(address)
 
 

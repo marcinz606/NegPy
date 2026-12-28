@@ -1,3 +1,5 @@
+import ctypes
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PyQt6.QtCore import Qt
@@ -64,3 +66,24 @@ def test_paint_window_background_sets_retained_dark_aqua_and_is_idempotent_per_w
         assert (404, "setBackgroundColor:") in calls
     finally:
         mac_window._dark_aqua_appearance.cache_clear()
+
+
+def test_intel_macs_return_a_large_struct_through_their_own_entry_point(monkeypatch):
+    class Point(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+    class Rect(ctypes.Structure):
+        _fields_ = [("origin", Point), ("size", Point)]
+
+    entry = ctypes.CFUNCTYPE(None)
+    lib = SimpleNamespace(objc_msgSend=entry(1000), objc_msgSend_stret=entry(2000))
+    monkeypatch.setattr(mac_window, "_objc", lambda: lib)
+    mac_window._msg_send.cache_clear()
+    try:
+        for machine, large in (("x86_64", 2000), ("arm64", 1000)):
+            monkeypatch.setattr(mac_window.platform, "machine", lambda machine=machine: machine)
+            for result, address in ((Rect, large), (Point, 1000), (ctypes.c_double, 1000), (None, 1000)):
+                mac_window._msg_send.cache_clear()
+                assert ctypes.cast(mac_window._msg_send(result), ctypes.c_void_p).value == address, (machine, result)
+    finally:
+        mac_window._msg_send.cache_clear()

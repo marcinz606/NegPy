@@ -175,15 +175,127 @@ def test_the_save_button_keeps_its_label_while_the_filter_box_keeps_a_usable_wid
     browser = panel.file_browser
     row = browser.roll_row
     browser._show_save_roll(True)
-    row.resize(1400, 40)
+    row.show()
+    for width in range(1400, 280, -4):
+        row.resize(width, 40)
+        qapp.processEvents()
+        if browser.search_input.width() <= 180:
+            break
+    assert 170 < browser.search_input.width() <= 180
+    assert browser.save_roll_btn.text()
+
+
+def test_the_filter_box_stops_growing_and_stays_beside_the_sort_button(panel, qapp):
+    browser = panel.file_browser
+    row, box = browser.roll_row, browser.search_input
+    row.show()
+    beside = set()
+    for width in (900, 1400, 2400):
+        row.resize(width, 40)
+        qapp.processEvents()
+        beside.add(browser.sort_btn.x() - box.geometry().right())
+        assert box.width() == 320
+    assert len(beside) == 1
+
+
+def test_a_long_save_label_comes_back_beside_a_filter_box_of_full_length(panel, qapp):
+    browser = panel.file_browser
+    browser._show_save_roll(True)
+    browser._save_label = "As long as this label is in some languages, or longer"
+    browser._name_save_roll_button()
+    row = browser.roll_row
+    row.show()
+    for width, named in ((400, False), (1600, True)):
+        row.resize(width, 40)
+        for _ in range(3):
+            qapp.processEvents()
+        assert bool(browser.save_roll_btn.text()) == named
+
+
+def _title(browser, name="Portra 400", tally="36 frames"):
+    browser.roll_name_label.setText(name)
+    browser.tally_label.setText(tally)
+    browser.roll_title.setVisible(True)
+    return browser.roll_name_label, browser.tally_label
+
+
+def _in_line(browser) -> bool:
+    name, tally = browser.roll_name_label.geometry(), browser.tally_label.geometry()
+    assert tally.top() >= name.bottom() or tally.left() > name.right()
+    return tally.left() > name.right()
+
+
+def test_the_rolls_name_and_tally_share_a_line_where_the_row_has_room(panel, qapp):
+    browser = panel.file_browser
+    row = browser.roll_row
+    labels = _title(browser)
+    row.show()
+    seen, changes = [], []
+    for width in [*range(1100, 500, -1), *range(500, 1100, 1)]:
+        row.resize(width, 40)
+        qapp.processEvents()
+        if not seen or seen[-1] != _in_line(browser):
+            seen.append(_in_line(browser))
+            changes.append(width)
+        if seen[-1]:
+            assert browser.search_input.width() == 320, "one line takes nothing from the filter box"
+            assert browser.search_input.x() - browser.roll_title.geometry().right() >= 40, "a place to move the window by"
+            assert all(label.width() >= label.sizeHint().width() for label in labels)
+    assert seen == [True, False, True]
+    assert changes[2] > changes[1] + 10, "a width at the edge must not flicker"
+
+
+def test_the_title_goes_back_to_two_lines_when_its_text_grows(panel, qapp):
+    browser = panel.file_browser
+    row = browser.roll_row
+    _title(browser)
+    row.resize(900, 40)
     row.show()
     qapp.processEvents()
-    wide = browser.search_input.width()
+    assert _in_line(browser)
+    _title(browser, tally="36 frames · " * 16)
+    for _ in range(3):
+        qapp.processEvents()
+    assert not _in_line(browser)
+    assert browser.roll_title.width() == 280
 
-    row.resize(1400 - (wide - 180), 40)
+    row.resize(5000, 40)
     qapp.processEvents()
-    assert browser.search_input.width() == 180
-    assert browser.save_roll_btn.text()
+    assert _in_line(browser) and not browser.tally_label.is_elided()
+
+
+def test_a_title_that_grew_in_the_hidden_row_fits_when_the_row_shows(panel, qapp):
+    browser = panel.file_browser
+    row = browser.roll_row
+    _title(browser)
+    row.resize(900, 40)
+    row.show()
+    qapp.processEvents()
+    row.hide()
+    _title(browser, tally="36 frames · " * 16)
+    qapp.processEvents()
+    row.show()
+    for _ in range(3):
+        qapp.processEvents()
+    assert not _in_line(browser)
+
+
+def test_the_name_and_the_tally_in_one_line_share_a_baseline(panel, qapp):
+    browser = panel.file_browser
+    browser.set_ground("#000000")
+    labels = _title(browser)
+    assert labels[0].sizeHint().height() > labels[1].sizeHint().height()
+    browser.roll_row.resize(1400, 40)
+    browser.roll_row.show()
+    qapp.processEvents()
+    assert _in_line(browser)
+
+    def baseline(label):
+        rect, metrics = label.contentsRect(), label.fontMetrics()
+        return label.y() + rect.y() + (rect.height() - metrics.height()) / 2 + metrics.ascent()
+
+    name, tally = map(baseline, labels)
+    assert abs(name - tally) <= 0.5
 
 
 def test_frames_loaded_into_a_narrow_row_show_the_save_button(panel, qapp):

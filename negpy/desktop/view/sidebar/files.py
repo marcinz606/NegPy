@@ -38,8 +38,10 @@ from PyQt6.QtGui import (
     QShortcut,
 )
 from PyQt6.QtWidgets import (
+    QWIDGETSIZE_MAX,
     QAbstractItemView,
     QApplication,
+    QBoxLayout,
     QDialog,
     QFileDialog,
     QFrame,
@@ -49,6 +51,8 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QListView,
     QMenu,
+    QSizePolicy,
+    QSpacerItem,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -1452,11 +1456,15 @@ class _FilmStripView(_FilmGridView):
         event.accept()
 
 
-# The Roll row: the widest its roll name and tally get, and the filter box's widths below which
-# the save button, then the Frames menu, show their icon alone.
+# The Roll row: the widest its roll name and tally and its filter box get, and the filter box's widths
+# below which the save button, then the Frames menu, show their icon alone.
 _ROLL_TITLE_MAX_WIDTH = 280
+_FILTER_MAX_WIDTH = 320
 _FILTER_ROOM = 140
 _FILTER_LEAST = 90
+# The empty width that stays beside the roll's title in one line. A Mac's window moves by it.
+_ROLL_GAP = 40
+_TITLE_SPACING = THEME.space_md
 # Belongs to the saved session: only a restored session turns the Hot Folder back on.
 _HOT_FOLDER_KEY = "session_hot_folder"
 
@@ -1583,6 +1591,7 @@ class FileBrowser(QWidget):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
         # How many labels the row has no room for: the save button's, then the Frames menu's.
         self._roll_fit = 0
+        self._title_in_line = False
         self._save_label = ""
         self._save_named_width = 0
         self._frames_named_width = 0
@@ -1610,8 +1619,8 @@ class FileBrowser(QWidget):
         self.search_input.addAction(search_mark, QLineEdit.ActionPosition.LeadingPosition)
         # The elastic item in the row: _fit_roll_row reads its width.
         self.search_input.setMinimumWidth(40)
+        self.search_input.setMaximumWidth(_FILTER_MAX_WIDTH)
         self.search_input.setFixedHeight(BAR_BUTTON_HEIGHT)
-        self.search_input.installEventFilter(self)
         # Same query text, wider net: the box filters what is loaded, and this runs it
         # against every library folder and opens what it finds.
         self.library_search_action = QAction(self)
@@ -1629,16 +1638,16 @@ class FileBrowser(QWidget):
 
         self._refresh_progress = ""
         self._baseline_progress = ""
-        # First in the Roll row: the roll's name over the tally of its frames.
+        # First in the Roll row: the roll's name and the tally of its frames, in one line where the row has room.
         self.roll_name_label = QLabel("")
         self.tally_label = ElidedLabel("")
         self.roll_title = QWidget()
         self.roll_title.setMaximumWidth(_ROLL_TITLE_MAX_WIDTH)
-        title_col = QVBoxLayout(self.roll_title)
-        title_col.setContentsMargins(THEME.space_sm, 0, THEME.space_sm, 0)
-        title_col.setSpacing(0)
-        title_col.addWidget(self.roll_name_label)
-        title_col.addWidget(self.tally_label)
+        self._title_layout = QVBoxLayout(self.roll_title)
+        self._title_layout.setContentsMargins(THEME.space_sm, 0, THEME.space_sm, 0)
+        self._title_layout.setSpacing(0)
+        self._title_layout.addWidget(self.roll_name_label)
+        self._title_layout.addWidget(self.tally_label)
         self.roll_title.setVisible(False)
 
         self.list_view = _FilmStripView()
@@ -1747,6 +1756,8 @@ class FileBrowser(QWidget):
         self._title_separator.setVisible(False)
         for widget in (self.roll_title, self.save_roll_btn, self.hot_folder_btn, self._title_separator):
             roll_layout.addWidget(widget)
+        self._roll_gap = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding)
+        roll_layout.addSpacerItem(self._roll_gap)
         roll_layout.addWidget(self.search_input, 1)
         roll_layout.addWidget(self._create_separator())
         roll_layout.addWidget(self.sort_btn)
@@ -1755,6 +1766,7 @@ class FileBrowser(QWidget):
         roll_layout.addWidget(self.roll_settings_btn)
         roll_layout.addWidget(self.apply_btn)
         roll_layout.addWidget(self.roll_menu_btn)
+        self.roll_row.installEventFilter(self)
 
         layout.addWidget(self.list_view, 1)
         layout.addWidget(self.empty_label, 1)
@@ -2358,15 +2370,29 @@ class FileBrowser(QWidget):
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         # Events still reach the filter while the browser is torn down, after its attributes are gone.
-        if event.type() == QEvent.Type.Resize and obj is getattr(self, "search_input", None):
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest) and obj is getattr(self, "roll_row", None):
             self._fit_timer.start()
         return False
 
     def _fit_roll_row(self) -> None:
-        """The labels give way to the filter box: the save button's below _FILTER_ROOM, the Frames menu's below _FILTER_LEAST."""
+        layout = self.roll_row.layout()
+        assert layout is not None
+        for _ in range(4):  # Each step changes the widths that the next one reads.
+            if not self._fit_roll_row_once():
+                break
+            self._title_layout.activate()
+            layout.activate()
+
+    def _fit_roll_row_once(self) -> bool:
+        """The title takes one line only from the empty part of the row. The labels give way to the filter box: the save
+        button's below _FILTER_ROOM, the Frames menu's below _FILTER_LEAST. True when something changed."""
+        gap = self._roll_gap.geometry().width()
+        if self._title_in_line and gap < _ROLL_GAP:
+            self._put_title_in_line(False)
+            return True
         save_label = self._save_named_width - self.save_roll_btn.sizeHint().width() if self._roll_fit else 0
         frames_label = self._frames_named_width - self.roll_menu_btn.sizeHint().width() if self._roll_fit > 1 else 0
-        room = self.search_input.width() - frames_label
+        room = self.search_input.width() + gap - frames_label
         # A step back needs a margin: a width right at the edge must not flicker.
         if room - save_label >= _FILTER_ROOM + (THEME.space_2xl if self._roll_fit else 0):
             fit = 0
@@ -2376,6 +2402,24 @@ class FileBrowser(QWidget):
             self._roll_fit = fit
             self._name_save_roll_button()
             self._name_frames_button()
+            return True
+        if fit or self._title_in_line:
+            return False
+        name, tally = (label.sizeHint().width() for label in (self.roll_name_label, self.tally_label))
+        longer = name + _TITLE_SPACING + tally - min(max(name, tally), _ROLL_TITLE_MAX_WIDTH - 2 * THEME.space_sm)
+        if gap - longer < _ROLL_GAP + THEME.space_2xl:
+            return False
+        self._put_title_in_line(True)
+        return True
+
+    def _put_title_in_line(self, in_line: bool) -> None:
+        self._title_in_line = in_line
+        self._title_layout.setDirection(QBoxLayout.Direction.LeftToRight if in_line else QBoxLayout.Direction.TopToBottom)
+        self._title_layout.setSpacing(_TITLE_SPACING if in_line else 0)
+        self.roll_title.setMaximumWidth(QWIDGETSIZE_MAX if in_line else _ROLL_TITLE_MAX_WIDTH)
+        # Each label centers its text, so the smaller one moves down to the same baseline.
+        name, tally = (m.ascent() - m.descent() for m in (self.roll_name_label.fontMetrics(), self.tally_label.fontMetrics()))
+        self.tally_label.setContentsMargins(0, name - tally if in_line else 0, 0, 0)
 
     def _on_adjust_half_frame_split(self, path: str, base_hash: str) -> None:
         """Open the rectangle editor for one file, defaulting Apply to just that
