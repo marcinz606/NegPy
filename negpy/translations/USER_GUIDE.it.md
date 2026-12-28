@@ -330,7 +330,7 @@ Ritaglia prima di un Basculaggio o Brandeggio ampio, altrimenti il bordo della p
 
 Questi quattro riquadri impostano luminosità, contrasto e colore della stampa.
 
-<!-- panel:tone src:301e6bab -->
+<!-- panel:tone src:fe45925b -->
 ### 5.1 Tono: luminosità e contrasto
 
 Quanto è chiara o scura la stampa, e quanto contrasto ha.
@@ -344,13 +344,12 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
 *   **Striscia di prova** (`Maiusc+T`): versioni attorno alla foto, più scure verso il basso e con più contrasto verso destra. Fai clic su una per spostarti lì, poi premi **Tieni**.
 *   **Densità delle ombre** / **Densità delle alte luci** (sezione sotto Densità di stampa): scuriscono o schiariscono solo le ombre o le alte luci.
 *   **Gradazione delle ombre** / **Gradazione delle alte luci** (sezione sotto Gradazione ISO-R): contrasto solo nelle ombre o solo nelle alte luci.
+*   **Punto del bianco** / **Punto del nero**: quanto presto le parti chiare raggiungono il bianco e le parti scure il nero. Più alto schiarisce quell'estremo; più basso lo scurisce.
 *   **Aiuti alla stampa** (sezione ripiegabile):
     *   **Prelampeggiatura**: recupera il dettaglio nelle zone più luminose.
     *   **Diffusione**: un alone morbido; le zone scure si espandono in quelle chiare.
     *   **Maschera di contrasto**: apre le grandi zone scure e trattiene quelle grandi e chiare, conservando il dettaglio fine. In camera oscura, uno stampatore ottiene questo effetto con una maschera morbida e sfocata posta sul negativo. Nella stampa digitale, gli scanner Fujifilm Frontier ottengono un effetto simile con HyperTone. Le zone lontane dal grigio medio cambiano di più, quindi un fotogramma a basso contrasto cambia poco.
-*   **Globale / R / G / B**: R, G o B applica le gradazioni a un solo colore, per una dominante diversa tra ombre e alte luci.
-
-**Punto del bianco** e **Punto del nero** si trovano nel riquadro **Misurazione** della scheda Rullino ([§10.4](#104-misurazione-negativo--positivo)).
+*   **Globale / R / G / B**: R, G o B applica le gradazioni e i punti a un solo colore, per una dominante diversa tra ombre e alte luci.
 
 <!-- panel:color src:cab0204d -->
 ### 5.2 Filtratura: bilanciamento del colore
@@ -599,7 +598,7 @@ Misura l'intero rullino una volta e condivide il risultato, così i fotogrammi d
 *   **Scene**: gruppi di fotogrammi con un riferimento proprio ([Scene](#scene)). Fai clic su una scena per selezionarne i fotogrammi. Il suo menu **⋮** contiene **Analizza scena…**, **Rinomina scena…** e **Elimina scena…**.
 *   **Rileva**: trova i gruppi di fotogrammi sotto una luce diversa da quella del rullino e li mostra sul Tavolo luminoso. Ogni gruppo resta in attesa sotto le tue scene. Per cambiare un gruppo, trascina i fotogrammi su un altro gruppo, oppure su un fotogramma senza scena per escluderli; clic destro › **Scena** fa lo stesso. Dagli un nome, poi **Accettalo** come scena con un riferimento proprio, oppure **Scartalo**.
 
-<!-- panel:process src:2c179de9 -->
+<!-- panel:process src:dbdec75e -->
 ### 10.4 Misurazione: negativo → positivo
 
 Per trasformare un negativo in un positivo, NegPy ne misura le parti più scure e più chiare (i punti del nero e del bianco) e il colore della pellicola. Questi controlli stabiliscono cosa misura.
@@ -612,7 +611,6 @@ Per trasformare un negativo in un positivo, NegPy ne misura le parti più scure 
 *   **Tosatura della gamma di luma** (sezione ripiegabile): quanto strettamente vengono impostati il nero e il bianco. Positivo dà più contrasto, per negativi densi o velati. Negativo conserva più dettaglio nelle ombre e nelle alte luci.
 *   **Tosatura colore** (sezione ripiegabile): quanto strettamente viene impostato il bilanciamento del colore.
 *   **Dmin** / **Dmax** (sezione Scegli a mano): per un fotogramma che NegPy misura male. Fai clic su **Dmin**, poi sulla base della pellicola o sull'ombra più profonda, per impostare il punto del nero. Fai clic su **Dmax**, poi sull'alta luce più brillante, per impostare il punto del bianco. Ogni **×** cancella il proprio punto. Entrambi sono disattivati mentre il fotogramma stampa sulla media del rullino.
-*   **Punto del bianco** / **Punto del nero** (sezione ripiegabile): spostano i punti del bianco e del nero misurati. Un punto del bianco positivo schiarisce la stampa; un punto del nero positivo solleva i neri. **R / G / B** sposta un solo colore.
 
 Una **diapositiva** non richiede inversione: i controlli tonali modellano direttamente l'immagine. Densità automatica e Gradazione automatica partono disattivate; attivale per una diapositiva sbiadita. Su una diapositiva, Disegna regione stabilisce l'area misurata da Stima, Rimuovi macchia, Rimozione della dominante, Densità automatica e Gradazione automatica. Disegnala prima di fare clic su Stima. Nei termini di Lightroom, Esposizione è la Densità di stampa (più basso è più chiaro), Contrasto è la Gradazione ISO-R, e Ombre e Luci sono la Densità delle ombre e delle alte luci.
 

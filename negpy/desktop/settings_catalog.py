@@ -171,10 +171,6 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Analysis Buffer"), "process", "analysis_buffer", sticky=True),
         _row(mark("Luma Range Clip"), "process", "luma_range_clip", sticky=True),
         _row(mark("Color Clip"), "process", "color_range_clip", sticky=True),
-        _row(mark("White Point"), "process", "white_point_offset"),
-        _row(mark("White Point Trim"), "process", "white_point_trim_red", "white_point_trim_green", "white_point_trim_blue", channels="RGB"),
-        _row(mark("Black Point"), "process", "black_point_offset"),
-        _row(mark("Black Point Trim"), "process", "black_point_trim_red", "black_point_trim_green", "black_point_trim_blue", channels="RGB"),
     )),
     (mark("Roll Analysis"), (
         _row(mark("Use Average Luma"), "process", "use_luma_average"),
@@ -234,6 +230,10 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Highlights Grade"), "exposure", "highlight_grade"),
         _row(mark("Shadows Grade Trim"), "exposure", "shadow_grade_trim_red", "shadow_grade_trim_green", "shadow_grade_trim_blue", channels="RGB"),
         _row(mark("Highlights Grade Trim"), "exposure", "highlight_grade_trim_red", "highlight_grade_trim_green", "highlight_grade_trim_blue", channels="RGB"),
+        _row(mark("White Point"), "process", "white_point_offset"),
+        _row(mark("White Point Trim"), "process", "white_point_trim_red", "white_point_trim_green", "white_point_trim_blue", channels="RGB"),
+        _row(mark("Black Point"), "process", "black_point_offset"),
+        _row(mark("Black Point Trim"), "process", "black_point_trim_red", "black_point_trim_green", "black_point_trim_blue", channels="RGB"),
         _row(mark("Contrast Mask"), "exposure", "contrast_mask_strength"),
         _row(mark("Diffusion"), "exposure", "diffusion"),
         _row(mark("Preflash"), "exposure", "preflash"),
@@ -609,6 +609,18 @@ TONE_FIELDS = (
     "preflash",
 )
 
+# The Tone card's White and Black Point, which live on ProcessConfig.
+POINT_FIELDS = (
+    "white_point_offset",
+    "black_point_offset",
+    "white_point_trim_red",
+    "white_point_trim_green",
+    "white_point_trim_blue",
+    "black_point_trim_red",
+    "black_point_trim_green",
+    "black_point_trim_blue",
+)
+
 PAPER_FIELDS = (
     "paper_profile",
     "paper_black",
@@ -639,7 +651,7 @@ FRAME_CARD_FIELDS: dict[str, tuple | None] = {
     "autocrop": CROP_FIELDS,
     "geometry": GEOMETRY_FIELDS,
     "color": COLOR_FIELDS,
-    "tone": TONE_FIELDS,
+    "tone": TONE_FIELDS + POINT_FIELDS,
     "paper": PAPER_FIELDS,
     "lab": None,
     "altproc": None,

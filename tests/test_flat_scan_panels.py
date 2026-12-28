@@ -45,12 +45,12 @@ def test_print_only_cards_gray_out_in_flat_scan(qapp):
     controller, panel = _panel()
     _flat(controller, panel, True)
 
-    for name in ("tone", "local", "lab", "altproc", "toning", "retouch", "finish"):
+    for name in ("local", "lab", "altproc", "toning", "retouch", "finish"):
         section = getattr(panel, f"{name}_section")
         assert not section.content_area.isEnabled(), name
         assert section.toggle_button.isEnabled(), name
-    for name in ("geometry", "autocrop", "assembly"):
-        assert getattr(panel, f"{name}_section").isEnabled(), name
+    for name in ("tone", "geometry", "autocrop", "assembly"):
+        assert getattr(panel, f"{name}_section").content_area.isEnabled(), name
 
 
 def test_the_hint_shows_only_on_tabs_with_a_grayed_control(qapp):

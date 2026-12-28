@@ -139,7 +139,7 @@ Drei bildet og sett det i vater.
 
 Beskjær før en stor Tilt eller Sving, ellers kan filmkanten komme til syne og gjøre kopien mørkere. Objektivforvrengning rettes i **Optikk** ([§10.7](#107-optics)).
 
-<!-- panel:tone src:301e6bab -->
+<!-- panel:tone src:fe45925b -->
 ### 5.1 Tone: lyshet og kontrast
 
 Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
@@ -153,13 +153,12 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 *   **Prøvestripe** (`Shift+T`): versjoner rundt bildet, mørkere nedover og med mer kontrast mot høyre. Klikk en for å gå dit, og trykk så **Behold**.
 *   **Skyggetetthet** / **Høylystetthet** (folden under Kopitetthet): gjør bare skyggene eller høylysene mørkere eller lysere.
 *   **Skyggegradering** / **Høylysgradering** (folden under ISO-R-gradering): kontrast bare i skyggene eller høylysene.
+*   **Hvitpunkt** / **Svartpunkt**: hvor tidlig de lyse delene når hvitt og de mørke delene når svart. Høyere gjør den enden lysere; lavere gjør den mørkere.
 *   **Kopieringshjelpemidler** (fold):
     *   **Forbelysning**: henter tilbake detaljer i de lyseste områdene.
     *   **Diffusjon**: en myk glød; mørke områder sprer seg inn i lyse.
     *   **Kontrastmaske**: åpner store mørke områder og holder tilbake store lyse, og beholder fine detaljer. I mørkerommet får en kopist dette med en myk, uskarp maske lagt på negativet. I digital kopiering får Fujifilm Frontier-skannere en lignende virkning med HyperTone. Områder langt fra mellomgrå endres mest, så et bilde med lav kontrast endres lite.
-*   **Global / R / G / B**: R, G eller B bruker graderingene på bare én farge, for et fargestikk som er ulikt i skygger og høylys.
-
-**Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.4](#104-metering-negative--positive)).
+*   **Global / R / G / B**: R, G eller B bruker graderingene og punktene på bare én farge, for et fargestikk som er ulikt i skygger og høylys.
 
 <!-- panel:color src:cab0204d -->
 ### 5.2 Filtrering: fargebalanse
@@ -382,7 +381,7 @@ Måler hele rullen én gang og deler resultatet, så bildene fra én film kopier
 *   **Scener**: grupper av bilder med sitt eget grunnlag ([Scener](#scenes)). Klikk en scene for å velge bildene i den. Menyen **⋮** har **Analyser scene…**, **Gi scenen nytt navn…** og **Slett scene…**.
 *   **Oppdag**: finner gruppene av bilder under et annet lys enn rullen og viser dem på lysbordet. Hver gruppe venter under scenene dine. For å endre en gruppe drar du bilder til en annen gruppe, eller til et bilde uten scene for å utelate dem; høyreklikk › **Scene** gjør det samme. Gi gruppen et navn, og **Godta** den som en scene med eget grunnlag, eller **Forkast** den.
 
-<!-- panel:process src:2c179de9 -->
+<!-- panel:process src:dbdec75e -->
 ### 10.4 Lysmåling: negativ → positiv
 
 For å gjøre et negativ om til et positiv måler NegPy de mørkeste og lyseste delene (svart- og hvitpunktet) og fargen på filmen. Disse kontrollene angir hva den måler.
@@ -395,7 +394,6 @@ For å gjøre et negativ om til et positiv måler NegPy de mørkeste og lyseste 
 *   **Luma-områdeklipping** (fold): hvor stramt svart og hvitt settes. Positiv gir mer kontrast, for tette eller tåkete negativer. Negativ beholder flere detaljer i skygger og høylys.
 *   **Fargeklipping** (fold): hvor stramt fargebalansen settes.
 *   **Dmin** / **Dmax** (folden Velg selv): for et bilde som NegPy måler dårlig. Klikk **Dmin**, og så filmbasen eller den dypeste skyggen, for å angi svartpunktet. Klikk **Dmax**, og så det lyseste høylyset, for å angi hvitpunktet. Hver **×** fjerner sitt eget punkt. Begge er av mens bildet kopieres etter rullens gjennomsnitt.
-*   **Hvitpunkt** / **Svartpunkt** (fold): flytter det målte hvit- og svartpunktet. Et positivt hvitpunkt gjør kopien lysere; et positivt svartpunkt løfter svarttonene. **R / G / B** flytter bare én farge.
 
 Et **dias** trenger ingen invertering: tonekontrollene former bildet direkte. Autotetthet og autogradering starter av; slå dem på for et falmet dias. På et dias angir Tegn område området som Beregn, Fjern flekk, Fjerning av fargestikk, Autotetthet og Autogradering måler. Tegn det før du klikker Beregn. Med Lightroom-begreper er Eksponering lik Kopitetthet (lavere er lysere), Kontrast lik ISO-R-gradering, og Skygger og Høylys lik Skyggetetthet og Høylystetthet.
 

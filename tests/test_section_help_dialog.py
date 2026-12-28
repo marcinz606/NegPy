@@ -256,7 +256,7 @@ def test_the_columns_keep_every_word_of_every_guide(locale: str) -> None:
 
 def test_a_guide_has_space_between_its_parts_and_rows() -> None:
     """Qt's markdown importer leaves it out, and next to a table it leaves out the margins of the text."""
-    dlg = SectionHelpDialog("tone", "Tone")
+    dlg = SectionHelpDialog("process", "Metering")
     (table,) = tables_of(dlg)
     assert table.format().topMargin() > 0 and table.format().bottomMargin() > 0
     paddings = [table.cellAt(row, 0).format().toTableCellFormat().topPadding() for row in range(table.rows())]

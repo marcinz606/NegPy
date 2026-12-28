@@ -31,6 +31,7 @@ from negpy.services.assets.migrations.roll_fields import (
     migrate_linear_raw_card_split,
     migrate_new_roll_field_locks,
     migrate_drop_section_pushes,
+    migrate_points_to_frames,
 )
 from negpy.services.assets.migrations.white_balance_setup import migrate_white_balance_to_setup
 from negpy.kernel.system.config import APP_CONFIG, BASE_USER_DIR
@@ -345,6 +346,7 @@ def main() -> None:
         migrate_auto_crop_roll_locks(repo)
         migrate_crop_to_frames(repo)
         migrate_film_card_source_encoding(repo)
+        migrate_points_to_frames(repo)
         migrate_stale_frame_bounds(repo)
         migrate_bw_source_color(repo)
         migrate_roll_names(repo)

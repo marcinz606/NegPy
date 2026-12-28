@@ -114,6 +114,7 @@ def _card_process_fields() -> tuple[str, ...]:
     owned = (
         controls_panel._FILM_FIELDS
         + controls_panel._METERING_FIELDS
+        + controls_panel.POINT_FIELDS
         + controls_panel._BASELINE_FIELDS
         + controls_panel._SENSOR_FIELDS
         + controls_panel._FADE_FIELDS

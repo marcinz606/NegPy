@@ -163,7 +163,7 @@ def _real_window():
 
 def test_a_channel_card_indexes_every_page_whichever_it_shows(qapp):
     window, panel = _real_window()
-    chooser = panel.controls_panel.process_sidebar.ch_btn
+    chooser = panel.controls_panel.tone_sidebar.ch_btn
     for index in (0, 2):
         chooser.setCurrentIndex(index)
         names = [e.name for e in build_index(window) if e.kind == "slider" and e.name.startswith("Black Point")]
@@ -174,9 +174,9 @@ def test_a_channel_card_indexes_every_page_whichever_it_shows(qapp):
 
 def test_a_channel_row_shows_its_page_and_writes_its_channel(qapp, monkeypatch):
     window, panel = _real_window()
-    sidebar = panel.controls_panel.process_sidebar
+    sidebar = panel.controls_panel.tone_sidebar
     written = []
-    sidebar.controller.set_roll_default = lambda _section, **kw: written.append(kw)
+    sidebar.controller.apply_config = lambda config, **_kw: written.append(config.process)
     palette = CommandPalette(window)
     palette.query.setText("black point")
     labels = [palette.results.itemWidget(palette.results.item(i)).findChild(CompactSlider).label.text() for i in range(4)]
@@ -187,8 +187,8 @@ def test_a_channel_row_shows_its_page_and_writes_its_channel(qapp, monkeypatch):
     mirror = palette.results.itemWidget(palette.results.item(0)).findChild(CompactSlider)
     mirror.mirror_value(0.1, commit=True)
     assert sidebar.ch_btn.currentIndex() == 2
-    assert set(written[-1]) == {"persist", "readback_metrics", "black_point_trim_green"}
-    assert abs(written[-1]["black_point_trim_green"] - 0.1) < 1e-9
+    assert abs(written[-1].black_point_trim_green - 0.1) < 1e-9
+    assert written[-1].black_point_offset == 0.0
     monkeypatch.setattr(command_palette.QTimer, "singleShot", staticmethod(lambda _ms, fn: None))
     command_palette.open_entry(window, make_entry("slider", "Black Point", "", sidebar.black_point_slider, (sidebar.ch_btn, 0)))
     assert sidebar.ch_btn.currentIndex() == 0
