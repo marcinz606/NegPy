@@ -1094,6 +1094,7 @@ class DesktopSessionManager(QObject):
     work_prints_changed = pyqtSignal()  # A named version was saved, renamed or deleted
     settings_saved = pyqtSignal()
     frame_previews_ending = pyqtSignal()  # The live config is about to become a stored edit: a preview a tool owns ends here
+    slider_values_due = pyqtSignal()  # The sliders are about to show something else: one still moving sends its last value now
     active_file_changing = pyqtSignal()  # Outgoing file about to be replaced — last chance to snapshot it
     settings_copied = pyqtSignal()
     settings_pasted = pyqtSignal()
@@ -2466,6 +2467,7 @@ class DesktopSessionManager(QObject):
     def end_frame_previews(self) -> None:
         """Call before the active frame is left or its live config is copied to another edit row,
         so a tool that previews on the frame takes its preview back first."""
+        self.slider_values_due.emit()  # before the previews end: a tool's own slider would preview again
         self.frame_previews_ending.emit()
 
     def discard_preview(self) -> bool:
@@ -2478,6 +2480,7 @@ class DesktopSessionManager(QObject):
         return True
 
     def _commit_preview(self) -> None:
+        self.slider_values_due.emit()
         self.commit_brush_size()
         if self._preview_history is not None:
             self.update_config(self.state.config, persist=True, render=False)

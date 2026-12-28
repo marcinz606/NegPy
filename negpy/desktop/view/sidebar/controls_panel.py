@@ -41,6 +41,7 @@ from negpy.desktop.settings_catalog import (
     unused_in_mode,
 )
 from negpy.desktop.view.widgets.granular_settings_dialog import open_apply_dialog
+from negpy.desktop.view.widgets.sliders import BaseSlider
 from negpy.desktop.view.widgets.tab_header import TabHeader
 
 # Sidebar Components
@@ -570,7 +571,8 @@ class ControlsPanel(QWidget):
         self._sync_debounce.setSingleShot(True)
         self._sync_debounce.setInterval(150)
         self._sync_debounce.timeout.connect(self._sync_all_sidebars)
-        self.controller.config_updated.connect(self._sync_debounce.start)
+        self.controller.config_updated.connect(self._on_config_updated)
+        self.controller.session.slider_values_due.connect(BaseSlider.end_gesture)
         self.controller.flat_peek_changed.connect(lambda _on: self._sync_all_sidebars())
         self.controller.tool_sync_requested.connect(self._sync_tool_buttons)
         # The histogram only changes on render completion, so refresh there, not on every resync.
@@ -620,6 +622,13 @@ class ControlsPanel(QWidget):
         for key, section in self._roll_sections() + self._frame_sections():
             section.toggle_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             section.toggle_button.customContextMenuRequested.connect(lambda pos, k=key, s=section: self._show_card_menu(k, s, pos))
+
+    def _on_config_updated(self) -> None:
+        # The debounce outlasts a slider's steps. After a change from elsewhere, one that waits or follows would
+        # put the old value back over a reset or a preset, or on the next photo.
+        if BaseSlider.ahead_of_panels():
+            self._sync_all_sidebars()
+        self._sync_debounce.start()
 
     def _show_card_menu(self, key: str, section: CollapsibleSection, pos) -> None:
         menu = QMenu(self)
@@ -1068,6 +1077,7 @@ class ControlsPanel(QWidget):
 
     def _sync_all_sidebars(self) -> None:
         """Force all sidebar panels to update their widgets from current AppState."""
+        BaseSlider.stepped = False
         from negpy.features.process.path import is_mono
 
         self._set_read_only(self.controller.active_diptych() is not None)

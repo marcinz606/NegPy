@@ -1,6 +1,8 @@
 import math
-from typing import NamedTuple, Optional
+import weakref
+from typing import ClassVar, NamedTuple, Optional
 
+from PyQt6 import sip
 from PyQt6.QtWidgets import (
     QApplication,
     QWidget,
@@ -385,6 +387,12 @@ class BaseSlider(QWidget):
     # Handle grab/release, independent of whether the value actually changed.
     dragStarted = pyqtSignal()
     dragEnded = pyqtSignal()
+    # The only slider that can hold a value that waits: one hand moves one slider.
+    _last_moved: ClassVar[Optional["weakref.ref[BaseSlider]"]] = None
+    # A step has gone out since the sidebars last read the edit.
+    stepped: ClassVar[bool] = False
+    # A slider is sending: what happens now is its own doing.
+    _sending: ClassVar[bool] = False
 
     def setToolTip(self, text: str) -> None:
         super().setToolTip(wrap_tooltip(text, _RESET_HINT))
@@ -407,6 +415,8 @@ class BaseSlider(QWidget):
         self._default = default_val
         self._precision = precision
         self._last_committed_value = default_val
+        # What the edit holds as far as this slider knows: the last value it sent or was given.
+        self._known: float = default_val
 
         # sorted() keeps a decreasing value->int mapping (e.g. Kelvin->mired) legal.
         lo, hi = sorted((self._to_int(min_val), self._to_int(max_val)))
@@ -462,7 +472,7 @@ class BaseSlider(QWidget):
         self._wait_emitted = None
         if current_val != self._last_committed_value:
             self._last_committed_value = current_val
-            self.valueCommitted.emit(current_val)
+            self._send(self.valueCommitted, current_val)
         elif pending and current_val != shown:
             # Dragged away and back: no commit fires, so that trailing frame is the only thing that
             # would put the preview back on the committed value.
@@ -496,6 +506,7 @@ class BaseSlider(QWidget):
         """Trailing debounce, with at most one frame per `_MAX_WAIT_MS` while the drag moves.
         A move after a quiet period fires on the next event-loop tick. The drag renders at once,
         and the move event itself does no render work."""
+        BaseSlider._last_moved = weakref.ref(self)
         if not self.max_wait.isActive():
             first_step = not self.timer.isActive() and self._wait_emitted is None
             self.max_wait.start(0 if first_step else _MAX_WAIT_MS)
@@ -514,7 +525,14 @@ class BaseSlider(QWidget):
             self._emit_value()
 
     def _emit_value(self) -> None:
-        self.valueChanged.emit(self.spin.value())
+        self._send(self.valueChanged, self.spin.value())
+
+    def _send(self, signal, value: float) -> None:
+        self._known = value
+        BaseSlider._sending = True
+        signal.emit(value)
+        BaseSlider._sending = False
+        BaseSlider.stepped = True
 
     def setValue(self, value: float, _rebase_commit: bool = True) -> None:
         """_rebase_commit=True is the external-sync path (a sidebar reflecting a newly
@@ -527,18 +545,71 @@ class BaseSlider(QWidget):
         slider is not down."""
         if self.slider.isSliderDown() or self.spin.hasFocus():
             return
+        if _rebase_commit:
+            if self.timer.isActive():
+                # The known value again is the echo of an earlier step: the newer value still waits here.
+                # Any other comes from outside and replaces the one that waits.
+                decimals = self.spin.decimals()
+                if round(float(value), decimals) == round(self._known, decimals):
+                    return
+                self._drop_waiting()
+            self._known = float(value)
         shown = self.spin.value()
         self.slider.blockSignals(True)
         self.spin.blockSignals(True)
-        self.slider.setValue(self._to_int(value))
         self.spin.setValue(value)
+        # A slow scroll moves the track by less than the number shows: back on the number, it would never add up.
+        half_a_step = 0.5 * 10.0 ** -self.spin.decimals() + 1e-9
+        if abs(self._from_int(self.slider.value()) - self.spin.value()) > half_a_step:
+            self.slider.setValue(self._to_int(value))
         self.slider.blockSignals(False)
         self.spin.blockSignals(False)
         if _rebase_commit and self.spin.value() != shown:
             self._last_committed_value = value
 
+    def replace_value(self, value: float) -> None:
+        """Set a value the user picked elsewhere, such as a dialog's Reset. Unlike a sync, it always
+        replaces a value that waits."""
+        self._drop_waiting()
+        self.setValue(value)
+
+    def _drop_waiting(self) -> None:
+        self.timer.stop()
+        self.max_wait.stop()
+        self._wait_emitted = None
+
     def value(self) -> float:
         return self.spin.value()
+
+    @staticmethod
+    def _in_hand() -> Optional["BaseSlider"]:
+        slider = BaseSlider._last_moved() if BaseSlider._last_moved is not None else None
+        return None if slider is None or sip.isdeleted(slider) or slider._torn_down() else slider
+
+    @staticmethod
+    def ahead_of_panels() -> bool:
+        """A step waits, or has gone out since the sidebars last read the edit. Never for a held track: it
+        takes no value from a sync, and what a landed render writes to the edit must not slow its drag."""
+        slider = BaseSlider._in_hand()
+        if slider is None or BaseSlider._sending or slider.slider.isSliderDown():
+            return False
+        return BaseSlider.stepped or slider.max_wait.isActive()
+
+    @staticmethod
+    def end_gesture() -> None:
+        """Send the value that waits, and let go of a slider still held, or its release would save the value again.
+        Call before the sliders start to show another photo, another step or another page. Does nothing when a
+        slider's own step causes that: a drag in Find turns the card to the page it writes to."""
+        slider = BaseSlider._in_hand()
+        if slider is None or BaseSlider._sending:
+            return
+        slider._let_go()
+        if slider.max_wait.isActive():
+            slider.timer.stop()
+            slider._on_trailing()
+
+    def _let_go(self) -> None:
+        self.slider.release()  # a held handle or a held step, either commits
 
     def set_range(self, min_val: float, max_val: float) -> None:
         """New limits, set without emitting; the reset value moves inside them."""
@@ -846,12 +917,18 @@ class CompactSlider(BaseSlider):
                 self._schedule_emit()
                 return True
             if et == QEvent.Type.MouseButtonRelease and self._scrub_active:
-                self._scrub_active = False
-                if self._scrubbing:
-                    self._on_committed()
-                    self.dragEnded.emit()
+                self._let_go()
                 return True
         return super().eventFilter(obj, event)
+
+    def _let_go(self) -> None:
+        self._band_press = False
+        super()._let_go()
+        if self._scrub_active:
+            self._scrub_active = False
+            if self._scrubbing:
+                self._on_committed()
+                self.dragEnded.emit()
 
 
 class PowerWarpSlider(CompactSlider):
@@ -948,7 +1025,7 @@ class HueSlider(CompactSlider):
 
     def setValue(self, value: float, _rebase_commit: bool = True) -> None:
         super().setValue(value, _rebase_commit=_rebase_commit)
-        self._apply_hue(value)
+        self._apply_hue(self.value())
 
 
 class KelvinSlider(CompactSlider):

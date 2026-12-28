@@ -5829,6 +5829,7 @@ class AppController(QObject):
         self.request_render()
 
     def select_local_mask(self, index: int) -> None:
+        self.session.slider_values_due.emit()
         self.state.local_selected_mask = index
         self.config_updated.emit()
 
