@@ -117,7 +117,7 @@ _SIZE_TIP = tr("Tile size: the grid reflows to fit the dialog.")
 
 
 class _StripSlider(PillSlider):
-    """A PillSlider without the CompactSlider row round it: its ends step it and a double-click on the bar resets it."""
+    """A PillSlider without the CompactSlider row round it: a press beside the handle steps it and a double-click on the handle resets it."""
 
     def __init__(self, default: int = 0) -> None:
         super().__init__(default)
@@ -128,10 +128,10 @@ class _StripSlider(PillSlider):
         self.setValue(self.value() + direction * count * self.singleStep())
 
     def mouseDoubleClickEvent(self, event) -> None:
-        if self.end_at(event.position().x()):
-            self.mousePressEvent(event)
-        else:
+        if self.resets_at(event.position().x()):
             self.setValue(self.default)
+        else:
+            self.mousePressEvent(event)
 
     def is_moved(self) -> bool:
         return self.value() != self.default

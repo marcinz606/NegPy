@@ -27,13 +27,13 @@ from negpy.desktop.view.styles.templates import (
 
 
 # text_muted is too dim to read on the tooltip background.
-_RESET_HINT = f'<div style="color:{THEME.text_secondary};">{tr("Double-click to reset")}</div>'
+_RESET_HINT = f'<div style="color:{THEME.text_secondary};">{tr("Double-click the handle to reset")}</div>'
 
 # Quiet period after the last slider step before a render is asked for.
 _EMIT_INTERVAL_MS = 16
 # Longest a moving drag waits for a render: without it a steady drag renders only when it pauses.
 _MAX_WAIT_MS = 16
-# A held end repeats like a held button.
+# A held step repeats like a held button.
 _REPEAT_DELAY_MS = 300
 _REPEAT_INTERVAL_MS = 100
 
@@ -59,10 +59,10 @@ def _mix(a: str, b: str, t: float) -> QColor:
 
 
 class PillSlider(QSlider):
-    """A dark bar with a round handle between two ends that step the value: - and +, + where the
-    number rises. A line runs from the default to the handle."""
+    """A dark bar with a round handle; a press beside the handle steps the value to that side. The
+    signs at the ends show where the number rises. A line runs from the default to the handle."""
 
-    # The value direction (1 or -1) of a pressed end, again for each repeat while it is held.
+    # The value direction (1 or -1) of a press beside the handle, again for each repeat while it is held.
     stepPressed = pyqtSignal(int)
     stepReleased = pyqtSignal()
 
@@ -78,10 +78,12 @@ class PillSlider(QSlider):
         self.default = default
         self.handle_color: Optional[str] = None
         self.tint: Optional[Tint] = None
-        self._drag_anchor_px = 0.0
-        self._drag_anchor_value = 0
-        self._held_end = 0
-        self._hover_end = 0
+        self._press_x = 0.0
+        self._press_value = 0
+        self._press_side = 0
+        self._grab_offset = 0.0
+        self._held_side = 0
+        self._hover_side = 0
         self._repeat = QTimer(self)
         self._repeat.timeout.connect(self._on_repeat)
         self.setMouseTracking(True)
@@ -104,10 +106,22 @@ class PillSlider(QSlider):
             event.ignore()
 
     def end_at(self, x: float) -> int:
-        """-1 on the left end, 1 on the right one, 0 on the bar."""
+        """-1 on the left sign, 1 on the right one, 0 between them."""
         if x < self.END_WIDTH:
             return -1
         return 1 if x >= self.width() - self.END_WIDTH else 0
+
+    def side_at(self, x: float) -> int:
+        """-1 left of the handle, 1 right of it, 0 on it."""
+        dx = x - self._handle_x()
+        if abs(dx) <= self._HANDLE / 2:
+            return 0
+        return 1 if dx > 0 else -1
+
+    def resets_at(self, x: float) -> bool:
+        """Whether a double-click at x resets. After a step the handle can arrive under a pointer that
+        still clicks to step, so the first click must be on the handle too."""
+        return not self._press_side and not self.side_at(x)
 
     def _usable(self) -> int:
         return max(1, self.width() - 2 * self.END_WIDTH - self.HEIGHT)
@@ -129,7 +143,7 @@ class PillSlider(QSlider):
             return QColor(THEME.border_color)
         if self.handle_color:
             return QColor(self.handle_color)
-        lit = self.isSliderDown() or (self.underMouse() and not self._hover_end)
+        lit = self.isSliderDown() or (self.underMouse() and not self._hover_side)
         gray = THEME.text_primary if lit else THEME.text_secondary
         pos, default = self._pos_of(self.sliderPosition()), self._pos_of(self.default)
         if self.tint is None or pos == default:
@@ -144,20 +158,50 @@ class PillSlider(QSlider):
             pos = 1.0 - pos
         return self.minimum() + round(pos * (self.maximum() - self.minimum()))
 
-    def press_end(self, end: int) -> None:
-        self._held_end = end
-        self._repeat.start(_REPEAT_DELAY_MS)
-        self.update()
-        self._step()
+    def press_at(self, x: float, mods: Qt.KeyboardModifier) -> None:
+        self._press_x = x
+        self._press_value = self.value()
+        self._press_side = self.side_at(x)
+        if mods & Qt.KeyboardModifier.ControlModifier:
+            self.setValue(self.default)
+            self.sliderReleased.emit()
+        elif self._press_side:
+            self._held_side = self._press_side
+            self._repeat.start(_REPEAT_DELAY_MS)
+            self.update()
+            self._step()
+        else:
+            self._grab_offset = self._handle_x() - x
+            self.setSliderDown(True)
 
-    def release_end(self) -> None:
-        self._held_end = 0
-        self._repeat.stop()
-        self.update()
-        self.stepReleased.emit()
+    def drag_to(self, x: float, mods: Qt.KeyboardModifier) -> None:
+        if self._held_side and abs(x - self._press_x) >= QApplication.startDragDistance():
+            self._held_side = 0
+            self._repeat.stop()
+            self._grab_offset = 0.0
+            self.setSliderDown(True)
+        if not self.isSliderDown():
+            return
+        if mods & Qt.KeyboardModifier.ShiftModifier:
+            # A fine drag starts at the value before the press, also after the press stepped.
+            delta_px = x - self._press_x
+            if self.invertedAppearance():
+                delta_px = -delta_px
+            self.setValue(self._press_value + round(delta_px * 0.1 * (self.maximum() - self.minimum()) / self._usable()))
+        else:
+            self.setValue(self._value_from_x(x + self._grab_offset))
+
+    def release(self) -> None:
+        if self._held_side:
+            self._held_side = 0
+            self._repeat.stop()
+            self.update()
+            self.stepReleased.emit()
+        elif self.isSliderDown():
+            self.setSliderDown(False)
 
     def _step(self) -> None:
-        self.stepPressed.emit(self._held_end if self.right_raises else -self._held_end)
+        self.stepPressed.emit(self._held_side if self.right_raises else -self._held_side)
 
     def _on_repeat(self) -> None:
         self._repeat.setInterval(_REPEAT_INTERVAL_MS)
@@ -167,20 +211,7 @@ class PillSlider(QSlider):
         if event.button() != Qt.MouseButton.LeftButton:
             event.ignore()
             return
-        x = event.position().x()
-        mods = event.modifiers()
-        if end := self.end_at(x):
-            self.press_end(end)
-        elif mods & Qt.KeyboardModifier.ControlModifier:
-            self.setValue(self.default)
-            self.sliderReleased.emit()
-        else:
-            self.setSliderDown(True)
-            # Shift keeps the handle put for a relative fine-drag from where it is.
-            if not mods & Qt.KeyboardModifier.ShiftModifier:
-                self.setValue(self._value_from_x(x))
-            self._drag_anchor_px = x
-            self._drag_anchor_value = self.value()
+        self.press_at(event.position().x(), event.modifiers())
         event.accept()
 
     def mouseDoubleClickEvent(self, event) -> None:
@@ -188,40 +219,31 @@ class PillSlider(QSlider):
 
     def mouseMoveEvent(self, event) -> None:
         x = event.position().x()
-        if self.isSliderDown():
-            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-                delta_px = x - self._drag_anchor_px
-                if self.invertedAppearance():
-                    delta_px = -delta_px
-                self.setValue(self._drag_anchor_value + round(delta_px * 0.1 * (self.maximum() - self.minimum()) / self._usable()))
-            else:
-                self.setValue(self._value_from_x(x))
-        self._set_hover_end(self.end_at(x))
+        self.drag_to(x, event.modifiers())
+        self._set_hover_side(self.side_at(x))
         event.accept()
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
             event.ignore()
             return
-        if self._held_end:
-            self.release_end()
-        elif self.isSliderDown():
-            self.setSliderDown(False)
+        self.release()
+        self._set_hover_side(self.side_at(event.position().x()))
         event.accept()
 
     def leaveEvent(self, event) -> None:
-        self._set_hover_end(0)
+        self._set_hover_side(0)
         super().leaveEvent(event)
 
-    def _set_hover_end(self, end: int) -> None:
-        if end != self._hover_end:
-            self._hover_end = end
+    def _set_hover_side(self, side: int) -> None:
+        if side != self._hover_side:
+            self._hover_side = side
             self.update()
 
     def changeEvent(self, event) -> None:
         # A locked slider gets no release.
-        if event.type() == QEvent.Type.EnabledChange and self._held_end and not self.isEnabled():
-            self.release_end()
+        if event.type() == QEvent.Type.EnabledChange and self._held_side and not self.isEnabled():
+            self.release()
         super().changeEvent(event)
 
     def event(self, event) -> bool:
@@ -240,31 +262,17 @@ class PillSlider(QSlider):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.translate(0, (self.height() - h) // 2)
-        edge = QPen(QColor(THEME.border_primary if live else THEME.border_input), 1)
-        outer = QRectF(0.5, 0.5, w - 1, h - 1)
-        bar = outer.adjusted(self.END_WIDTH, 0, -self.END_WIDTH, 0)
-        radius = outer.height() / 2
-
-        # Each end is its half of one outer box with a button's corners, so the outer edge runs straight past the bar.
-        for end in (-1, 1):
-            fill = THEME.bg_input
-            if live and self._held_end == end:
-                fill = THEME.bg_hover
-            elif live and self._hover_end == end and not self.isSliderDown():
-                fill = THEME.border_input
-            p.setClipRect(QRectF(0 if end < 0 else w / 2, 0, w / 2, h))
-            p.setPen(edge)
-            p.setBrush(QColor(fill))
-            p.drawRoundedRect(outer, THEME.radius_md, THEME.radius_md)
-        p.setClipping(False)
+        p.setPen(QPen(QColor(THEME.border_input), 1))
         p.setBrush(QColor(THEME.bg_input))
-        p.drawRoundedRect(bar, radius, radius)
+        p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), THEME.radius_md, THEME.radius_md)
 
-        p.setPen(QPen(QColor(THEME.text_secondary if live else THEME.text_muted), 1.3))
+        lit = self._held_side or (0 if self.isSliderDown() else self._hover_side)
         half = self._SIGN / 2
-        for end, x in ((-1, h / 2), (1, w - h / 2)):
+        for side, x in ((-1, h / 2), (1, w - h / 2)):
+            color = THEME.border_primary if not live else THEME.text_primary if side == lit else THEME.border_indicator
+            p.setPen(QPen(QColor(color), 1.3))
             p.drawLine(QPointF(x - half, h / 2), QPointF(x + half, h / 2))
-            if (end > 0) == self.right_raises:
+            if (side > 0) == self.right_raises:
                 p.drawLine(QPointF(x, h / 2 - half), QPointF(x, h / 2 + half))
 
         handle_x = self._handle_x()
@@ -557,8 +565,8 @@ class BaseSlider(QWidget):
         if self._torn_down():
             return False
         if event.type() == QEvent.Type.MouseButtonDblClick:
-            if obj is getattr(self, "slider", None) and self.slider.end_at(event.position().x()):
-                return False  # fast clicks on an end are steps
+            if obj is getattr(self, "slider", None) and not self.slider.resets_at(event.position().x()):
+                return False  # fast clicks beside the handle are steps
             self._reset_to_default()
             return True
         # The collector clears the attributes before Qt hides the children of a window it frees.
@@ -641,7 +649,7 @@ class CompactSlider(BaseSlider):
         self._scrubbing = False
         self._scrub_start_x = 0.0
         self._scrub_start_val = 0.0
-        self._band_drag = False
+        self._band_press = False
 
         layout.addWidget(self.label)
         layout.addWidget(self.slider, 1)
@@ -688,10 +696,9 @@ class CompactSlider(BaseSlider):
         self.label.setMinimumWidth(label_width)
         self.spin.setMinimumWidth(value_width)
 
-    # Extra clickable px above and below the slider, so a near-miss on the handle still
-    # grabs it. The slider widget's own rect is only as tall as the pill, so these clicks
-    # land on the container's padding and are forwarded as a real grab-drag, with no layout
-    # or height change to the visible row.
+    # Extra clickable px above and below the slider, so a near-miss still reaches it. The
+    # slider widget's own rect is only as tall as the bar, so these clicks land on the
+    # container's padding and are forwarded, with no layout or height change to the row.
     _GRAB_PAD = 8
 
     def _band_hit(self, pos) -> bool:
@@ -702,41 +709,29 @@ class CompactSlider(BaseSlider):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._band_hit(event.position()):
-            mods = event.modifiers()
-            if end := self.slider.end_at(event.position().x() - self.slider.x()):
-                self.slider.press_end(end)
-            elif mods & Qt.KeyboardModifier.ControlModifier and self.slider._default_slider_value is not None:
-                self.slider.setValue(self.slider._default_slider_value)
-                self.slider.sliderReleased.emit()
-            else:
-                self._band_drag = True
-                self.slider.setSliderDown(True)  # emits sliderPressed -> dragStarted
-                self.slider.setValue(self.slider._value_from_x(event.position().x() - self.slider.x()))
+            self._band_press = True
+            self.slider.press_at(event.position().x() - self.slider.x(), event.modifiers())
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._band_drag:
-            self.slider.setValue(self.slider._value_from_x(event.position().x() - self.slider.x()))
+        if self._band_press:
+            self.slider.drag_to(event.position().x() - self.slider.x(), event.modifiers())
             event.accept()
             return
         super().mouseMoveEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
-        if event is not None and self._band_hit(event.position()) and self.slider.end_at(event.position().x() - self.slider.x()):
+        if event is not None and self._band_hit(event.position()) and not self.slider.resets_at(event.position().x() - self.slider.x()):
             self.mousePressEvent(event)
         else:
             super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        if self.slider._held_end:
-            self.slider.release_end()
-            event.accept()
-            return
-        if self._band_drag:
-            self._band_drag = False
-            self.slider.setSliderDown(False)  # emits sliderReleased -> commit + dragEnded
+        if self._band_press:
+            self._band_press = False
+            self.slider.release()
             event.accept()
             return
         super().mouseReleaseEvent(event)

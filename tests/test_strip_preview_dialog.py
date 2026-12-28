@@ -102,7 +102,7 @@ def _rgb():
 
 
 def _double_click(slider, x: int | None = None) -> None:
-    QTest.mouseDClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(slider.width() // 2 if x is None else x, slider.height() // 2))
+    QTest.mouseDClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(round(slider._handle_x()) if x is None else x, slider.height() // 2))
 
 
 @pytest.fixture(autouse=True)
@@ -234,16 +234,14 @@ def test_offset_and_drift_sliders_reset_to_zero_on_double_click() -> None:
 
 
 @pytest.mark.parametrize("modifier, moved", [(Qt.KeyboardModifier.NoModifier, 0.1), (Qt.KeyboardModifier.ShiftModifier, 1.0)])
-def test_the_ends_of_the_offset_slider_step_it(monkeypatch, modifier, moved) -> None:
+def test_a_click_beside_the_handle_of_the_offset_slider_steps_it(monkeypatch, modifier, moved) -> None:
     dialog = StripPreviewDialog(_FakeController(), _device(3), initial_offset=2.0)
     monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: modifier))
     slider = dialog.offset_slider
 
-    slider.press_end(1)
-    slider.release_end()
+    QTest.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(slider.width() - 4, slider.height() // 2))
     assert dialog.frame_offset() == pytest.approx(2.0 + moved)
-    slider.press_end(-1)
-    slider.release_end()
+    QTest.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(4, slider.height() // 2))
     assert dialog.frame_offset() == pytest.approx(2.0)
 
 
@@ -251,7 +249,7 @@ def test_a_fast_second_click_on_an_end_steps_and_does_not_reset() -> None:
     dialog = StripPreviewDialog(_FakeController(), _device(3), initial_offset=2.0)
 
     _double_click(dialog.offset_slider, x=4)
-    dialog.offset_slider.release_end()
+    dialog.offset_slider.release()
 
     assert dialog.frame_offset() == pytest.approx(1.9)
 
