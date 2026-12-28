@@ -147,6 +147,17 @@ def _metered_sidebar():
     return controller, ToneSidebar(controller)
 
 
+def test_print_density_range_matches_its_mirrors(qapp):
+    from negpy.features.exposure.placement import DENSITY_RANGE
+    from negpy.features.pickbetter.models import PICK_PARAMS
+
+    _, sidebar = _metered_sidebar()
+    spin = sidebar.density_slider.spin
+    pick = next(p for p in PICK_PARAMS if p.field == "density")
+
+    assert (spin.minimum(), spin.maximum()) == DENSITY_RANGE == (pick.lo, pick.hi) == (-1.0, 3.0)
+
+
 def test_auto_driven_sliders_show_what_prints(qapp):
     from negpy.desktop.auto_sliders import shown_values
 

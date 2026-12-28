@@ -341,32 +341,59 @@ fn peak_map<'py>(
         .into_any())
 }
 
-/// `preview_positive`'s log stretch of a linear HxWx3 float32 thumbnail, as uint8.
+/// The log stretch of a linear HxWx3 float32 thumbnail, as uint8.
 #[pyfunction]
 fn log_stretch_u8<'py>(
     py: Python<'py>,
     linear: PyReadonlyArrayDyn<'py, f32>,
 ) -> PyResult<Bound<'py, PyArrayDyn<u8>>> {
+    stretched(py, &linear, "log_stretch_u8", None)
+}
+
+/// `preview_positive`'s log stretch of a linear HxWx3 float32 thumbnail, as uint8, with the
+/// percentiles of `area` = (y1, y2, x1, x2), half-open.
+#[pyfunction]
+fn log_stretch_area_u8<'py>(
+    py: Python<'py>,
+    linear: PyReadonlyArrayDyn<'py, f32>,
+    area: capture::Area,
+) -> PyResult<Bound<'py, PyArrayDyn<u8>>> {
+    stretched(py, &linear, "log_stretch_area_u8", Some(area))
+}
+
+fn stretched<'py>(
+    py: Python<'py>,
+    linear: &PyReadonlyArrayDyn<'py, f32>,
+    name: &str,
+    area: Option<capture::Area>,
+) -> PyResult<Bound<'py, PyArrayDyn<u8>>> {
     let [h, w, 3] = linear.shape()[..] else {
-        return Err(PyValueError::new_err("log_stretch_u8 needs an HxWx3 array"));
+        return Err(PyValueError::new_err(format!(
+            "{name} needs an HxWx3 array"
+        )));
     };
-    let src = contiguous(&linear)?;
-    if src.is_empty() {
-        return Err(PyValueError::new_err("log_stretch_u8 needs pixels"));
+    let (y1, y2, x1, x2) = area.unwrap_or((0, h, 0, w));
+    if y1 >= y2 || x1 >= x2 || y2 > h || x2 > w {
+        return Err(PyValueError::new_err(format!("{name} needs pixels")));
     }
+    let src = contiguous(linear)?;
     let out = PyArrayDyn::<u8>::zeros(py, vec![h, w, 3], false);
     {
         let mut rw = out.readwrite();
         let dst = rw
             .as_slice_mut()
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        super::detach(py, src.len(), || capture::log_stretch_u8(src, dst));
+        super::detach(py, src.len(), || match area {
+            Some(area) => capture::log_stretch_area_u8(src, w, area, dst),
+            None => capture::log_stretch_u8(src, dst),
+        });
     }
     Ok(out)
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(log_stretch_u8, m)?)?;
+    m.add_function(wrap_pyfunction!(log_stretch_area_u8, m)?)?;
     m.add_function(wrap_pyfunction!(peak_map, m)?)?;
     m.add_function(wrap_pyfunction!(normalized, m)?)?;
     m.add_function(wrap_pyfunction!(meter_picture, m)?)?;

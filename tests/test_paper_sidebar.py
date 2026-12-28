@@ -1,6 +1,8 @@
 from dataclasses import replace
 from unittest.mock import MagicMock
 
+from negpy.desktop.proof_session import ProofSession
+from negpy.features.proof.logic import ProofKind
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.paper import PaperSidebar
 from negpy.features.process.models import ProcessMode
@@ -215,17 +217,13 @@ def test_paper_strip_button_follows_the_proof(qapp):
     controller.toggle_paper_strip.assert_called_once_with(force=True)
 
     state = controller.state
-    state.test_strip, state.test_strip_kind = True, "paper"
-    sidebar._sync_paper_strip_btn(True)
-    assert btn.isChecked() and btn.isEnabled()
+    state.proof = ProofSession(ProofKind.PAPER)
+    sidebar._sync_paper_strip_btn()
+    assert btn.isChecked()
 
-    state.test_strip_kind = "tone"
-    sidebar._sync_paper_strip_btn(True)
+    state.proof = ProofSession(ProofKind.TONE)
+    sidebar._sync_paper_strip_btn()
     assert not btn.isChecked()
-
-    state.test_strip, state.test_strip_pending, state.test_strip_kind = False, True, "paper"
-    sidebar._sync_paper_strip_btn(False)
-    assert btn.isChecked() and not btn.isEnabled()
 
 
 def test_paper_strip_button_sits_beside_print_stock_and_goes_with_it(qapp):

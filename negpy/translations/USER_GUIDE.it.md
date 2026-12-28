@@ -90,11 +90,23 @@ Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il s
 *   **Sonda sul cursore** (`Maiusc+I`, menu **Sovrapposizioni**): mostra la densità e la zona sotto il puntatore.
 *   **Trova** (`Ctrl+K`): trova per nome qualsiasi cursore, riquadro o azione, oppure con la parola usata da un'altra app (*contrasto* trova **Gradazione ISO-R**).
 
-`Esc` chiude qualsiasi sbirciata, divisione o striscia di prova. Mentre scrivi in una casella, il primo `Esc` esce dalla casella. In una casella di ricerca o di filtro cancella anche la ricerca.
+`Esc` chiude qualsiasi sbirciata o divisione. In una prova ripristina la modifica di partenza. Mentre scrivi in una casella, il primo `Esc` esce dalla casella. In una casella di ricerca o di filtro cancella anche la ricerca.
+
+### Prove
+
+Una prova mostra la foto al centro con altre versioni attorno. **Striscia di prova**, **Ventaglio di prove**, **Striscia di prova della carta** e **Scegli il migliore** funzionano tutti così.
+
+*   **Scegliere**: fai clic su una versione. Passa al centro, e attorno si stampano nuove versioni. Anche i tasti freccia scelgono.
+*   **Guardare da vicino**: scorri per ingrandire e trascina per spostarti. I riquadri restano al loro posto, e ognuno mostra la stessa parte della foto.
+*   **Fine**, **Medio** e **Ampio**: quanto le versioni sono lontane dal centro.
+*   **Annulla** (`Ctrl+Z`): torna indietro di una scelta.
+*   **Tieni** (`Invio`): chiude la prova e salva il centro, come un solo passo da annullare. `Esc` o × ripristina la modifica di partenza.
+
+Anche una modifica a qualsiasi altro controllo tiene il centro e chiude la prova.
 
 ### Scegli il migliore
 
-**Scegli il migliore** (la bilancia sulla barra della scheda Esposizione) aiuta quando non sei sicuro di quale cursore muovere. Mostra la tua modifica al centro con due versioni ai lati. Fai clic su quella migliore, oppure su quella centrale per saltare. Ogni turno regola un controllo, e i turni successivi si ripetono con passi più fini. **Differenza** stabilisce quanto sono distanti le due versioni, e **Instradamento personalizzato** stabilisce l'ordine dei controlli. **OK** o `Esc` termina e mantiene le tue scelte.
+**Scegli il migliore** (la bilancia sulla barra della scheda Esposizione) aiuta quando non sei sicuro di quale cursore muovere. È una prova con due versioni ai lati della tua modifica. Fai clic su quella migliore, oppure su quella centrale per saltare. Ogni turno regola un controllo, e i turni successivi si ripetono con passi più fini. **Instradamento personalizzato** stabilisce l'ordine dei controlli.
 
 ### La visita guidata
 
@@ -256,14 +268,14 @@ La sezione **Letture** contiene numeri sulla scansione. Un valore ambra è un av
 
 ## Scheda Base
 
-<!-- panel:basic src:5a8c1b09 -->
+<!-- panel:basic src:24d3a440 -->
 ### Base: i controlli che servono alla maggior parte dei fotogrammi
 
 La prima scheda sotto **Fotogramma**. Ogni controllo qui è lo stesso del suo riquadro, quindi una modifica appare in entrambi i posti.
 
 *   **Auto**: NegPy imposta luminosità e contrasto di ogni fotogramma (Densità automatica e Gradazione automatica insieme).
 *   **Prelievo BB**: fai clic su qualcosa nell'immagine che dovrebbe essere grigio, e NegPy corregge il colore.
-*   **Striscia di prova**: mostra una griglia di versioni con luminosità e contrasto diversi. Fai clic su quella che preferisci.
+*   **Striscia di prova**: dispone versioni più chiare, più scure, più morbide e più dure attorno alla foto. Fai clic su quella che preferisci.
 *   **Ritaglio automatico**: trova i bordi dell'immagine e ritaglia su di essi.
 *   **Densità di stampa**: quanto è chiara o scura la stampa. Più basso è più chiaro.
 *   **Gradazione ISO-R**: il contrasto. Un numero più basso dà più contrasto.
@@ -316,7 +328,7 @@ Ritaglia prima di un Basculaggio o Brandeggio ampio, altrimenti il bordo della p
 
 Questi quattro riquadri impostano luminosità, contrasto e colore della stampa.
 
-<!-- panel:tone src:c29af454 -->
+<!-- panel:tone src:c43224f5 -->
 ### 5.1 Tono: luminosità e contrasto
 
 Quanto è chiara o scura la stampa, e quanto contrasto ha.
@@ -327,7 +339,7 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
     *   **Imposta obiettivi…**: la luminosità e il contrasto a cui punta Auto.
     *   **Fissa densità/gradazione automatiche**: mantiene i valori automatici di questo fotogramma e disattiva Auto per esso.
     *   **Mantieni il nero**: quando schiarisci le ombre, i neri più profondi restano neri.
-*   **Striscia di prova** (`Maiusc+T`): una griglia di versioni a diverse luminosità e contrasti. Fai clic su quella che preferisci. `Esc` la chiude.
+*   **Striscia di prova** (`Maiusc+T`): versioni attorno alla foto, più scure verso il basso e con più contrasto verso destra. Fai clic su una per spostarti lì, poi premi **Tieni**.
 *   **Densità delle ombre** / **Densità delle alte luci** (sezione sotto Densità di stampa): scuriscono o schiariscono solo le ombre o le alte luci.
 *   **Gradazione delle ombre** / **Gradazione delle alte luci** (sezione sotto Gradazione ISO-R): contrasto solo nelle ombre o solo nelle alte luci.
 *   **Aiuti alla stampa** (sezione ripiegabile):
@@ -338,7 +350,7 @@ Quanto è chiara o scura la stampa, e quanto contrasto ha.
 
 **Punto del bianco** e **Punto del nero** si trovano nel riquadro **Misurazione** della scheda Rullino ([§10.3](#103-misurazione-negativo--positivo)).
 
-<!-- panel:color src:23d03265 -->
+<!-- panel:color src:cab0204d -->
 ### 5.2 Filtratura: bilanciamento del colore
 
 Corregge il colore della stampa, come fanno i filtri colorati di un ingranditore da camera oscura. **Globale / Ombre / Alte luci** applica i controlli del colore all'intera immagine, oppure soprattutto alle sue parti scure o chiare.
@@ -346,17 +358,17 @@ Corregge il colore della stampa, come fanno i filtri colorati di un ingranditore
 *   **Prelievo BB**: fai clic su qualcosa nell'immagine che dovrebbe essere grigio, e NegPy corregge il colore per renderlo grigio.
 *   **Temperatura**: rende l'immagine più calda o più fredda.
 *   **Ciano / Magenta / Giallo**: spostano il colore tra ciano e rosso, magenta e verde, oppure giallo e blu.
-*   **Ventaglio di prove** (`Maiusc+F`): mostra l'immagine come una griglia di colori leggermente diversi. Fai clic su quello che sembra giusto. `Esc` lo chiude.
+*   **Ventaglio di prove** (`Maiusc+F`): dispone sei colori leggermente diversi attorno alla foto. Fai clic su quello che sembra giusto, poi premi **Tieni**. Può cambiare tutta la foto, o soprattutto le ombre o le alte luci.
 *   **Rimozione della dominante**: rimuove una dominante di colore diversa tra le parti scure e chiare dell'immagine. Parte da 0,5 (metà) sui negativi a colori e da 0 sulle diapositive. Foglie, cielo e acqua non contano come grigio, quindi mantengono il loro colore.
 *   **Filtro**: un filtro colorato, come sull'obiettivo della fotocamera per la pellicola in bianco e nero. Compare solo su un negativo a colori o una diapositiva a colori in B/N, e sostituisce i controlli precedenti. Ogni filtro scurisce i colori opposti al proprio. Giallo n. 8, Giallo intenso n. 15, Arancione n. 21 e Rosso n. 25 scuriscono un cielo blu, passo dopo passo. Il rosso rende anche scure le foglie e pallida la pelle. Giallo-verde n. 11 e Verde n. 58 schiariscono le foglie e scuriscono la pelle. Nessuno dà l'aspetto di una normale pellicola in bianco e nero.
 
-<!-- panel:paper src:1e3bc30a -->
+<!-- panel:paper src:ac7ac658 -->
 ### 5.3 Risposta della carta: la carta
 
 La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in toni dal nero al bianco.
 
 *   **Supporto di stampa**: la carta. Una carta reale stabilisce la curva di contrasto e i colori in base ai dati del produttore. **Digitale (Adobe RGB)**, quella predefinita, è una carta ideale. **Digitale (Pakon)** ha i colori di uno scanner da laboratorio Pakon. **Digitale (Frontier)** ha i colori e la curva di contrasto di una scansione da laboratorio Fujifilm Frontier. **Digitale (Nikon Scan)** ha quelli di Nikon Scan, il software degli scanner per pellicola Nikon Coolscan.
-*   **Striscia di prova della carta** (il pulsante a righe): stampa il fotogramma su ogni carta. Fai clic su una carta per vederla in grande, scorri con i tasti freccia e premi **Tieni** per usarla.
+*   **Striscia di prova della carta** (il pulsante a righe): stampa la foto su ogni carta. Fai clic su una carta per scambiarla con il centro, poi premi **Tieni**.
 *   **Separazione dei coloranti**: intensità del colore nella stampa. 1 è invariato. **Smorzamento della separazione** applica più modifica ai colori spenti e meno a quelli intensi. **Croma** nella scheda Aspetto cambia invece tutti i colori in modo uniforme.
 *   **Bianco carta**: mostra il bianco di una carta reale, un po' più scuro del bianco puro.
 *   **Nero carta**: mostra il nero di una carta reale, un po' più chiaro del nero puro.
@@ -958,7 +970,7 @@ Menu **⋯** → **Preferenze…** (`Ctrl+,`). Le modifiche si applicano subito;
 
 *   **Accelerazione GPU**: esegue la resa sulla scheda grafica. Se disattivata usa la CPU, più lenta, con lo stesso risultato. Se la GPU non funziona all'avvio, una riga ambra qui lo segnala.
 *   **Ricerca per significato**: trova i fotogrammi tramite una descrizione (§2).
-*   **Aggiorna automaticamente le miniature**: rigenera in background le miniature non aggiornate, quando si apre un rullino e dopo una modifica a molti fotogrammi. Se disattivato (predefinito), i fotogrammi ricevono un punto ambra finché non usi **Aggiorna miniature**.
+*   **Aggiorna automaticamente le miniature**: genera in background le miniature con le impostazioni di ogni fotogramma, Ritaglio automatico incluso. Per un fotogramma nuovo avviene una sola volta, dopo le anteprime rapide del rullino. Una miniatura non aggiornata viene rigenerata quando si apre un rullino e dopo una modifica a molti fotogrammi. Se disattivato (predefinito), un fotogramma nuovo mantiene l'anteprima rapida, e uno non aggiornato il punto ambra, finché non lo apri o non usi **Aggiorna miniature**.
 *   **Dimensioni dell'anteprima**: la risoluzione dell'area di lavoro. Più alta è più nitida e usa più memoria.
 *   **Cache delle anteprime**, **Limite della cache delle anteprime**, **Buffer HQ** e **Fotogrammi resi**: quanta memoria usa NegPy. Ogni riga mostra la raccomandazione per questo computer. Puoi impostare un valore più alto, e il suggerimento diventa allora ambra.
 *   **Limite delle texture GPU**: l'immagine più grande che la GPU carica in una volta. A 0, una GPU integrata usa 6144 px e le altre GPU non hanno limite. Un valore qui sostituisce quel limite. Abbassalo se le esportazioni esauriscono la memoria della GPU.

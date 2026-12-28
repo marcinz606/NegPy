@@ -18,6 +18,7 @@ from negpy.desktop.view.styles.templates import (
     wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.sliders import BaseSlider
 
 
 class RightClickToggleAll(QObject):
@@ -282,6 +283,8 @@ class SegmentedChoice(QWidget):
             self._slide.setStartValue(segments[self._index].x() if self._slide.state() != QVariantAnimation.State.Running else self._chip_x)
             self._slide.setEndValue(segments[index].x())
             self._slide.start()
+        if not self.signalsBlocked():  # by hand, not by a sync
+            BaseSlider.end_gesture()  # a channel or region choice points the same sliders at other settings
         self._index = index
         self.setAccessibleDescription(self.choice_text(index))
         self.update()

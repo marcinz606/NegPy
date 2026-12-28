@@ -5,7 +5,7 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.session import ToolMode
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, RING_AROUND_SWEEP, field_row, gradient_icon, wrap_tooltip
+from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, RING_AROUND_SWEEP, field_row, gradient_icon
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import hidden_by_gating
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
@@ -14,6 +14,7 @@ from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.exposure.logic import kelvin_to_wb, wb_to_kelvin
 from negpy.features.exposure.models import BwFilter
 from negpy.features.process.models import cast_removal_for_mode
+from negpy.features.proof.logic import ProofKind
 from negpy.features.process.path import RenderPath, is_mono, render_path
 from negpy.features.transparency.logic import slide_kelvin_to_wb, slide_wb_to_kelvin
 
@@ -65,7 +66,14 @@ class ColorSidebar(BaseSidebar):
                 "pick_wb",
             ),
         )
-        self.ring_btn = self._tool_toggle("mdi.target", "", self._ring_tooltip())
+        self.ring_btn = self._tool_toggle(
+            "mdi.target",
+            "",
+            tooltip_with_shortcut(
+                tr("Ring-around: compare the picture with a little more of each color, and click the better one."),
+                "toggle_ring_around",
+            ),
+        )
         self.ring_btn.setIcon(gradient_icon("mdi.target", RING_AROUND_SWEEP))
         self.pick_wb_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.ring_btn.setFixedWidth(ICON_BUTTON_WIDTH)
@@ -113,6 +121,10 @@ class ColorSidebar(BaseSidebar):
         ("highlight_cyan", "highlight_magenta", "highlight_yellow"),
     )
 
+    def _on_region_changed(self, index: int) -> None:
+        self.state.filtration_region = index
+        self.sync_ui()
+
     def _region_index(self) -> int:
         return self.region_btn.currentIndex()
 
@@ -139,7 +151,7 @@ class ColorSidebar(BaseSidebar):
         return tuple(pages)
 
     def _connect_signals(self) -> None:
-        self.region_btn.currentChanged.connect(lambda _i: self.sync_ui())
+        self.region_btn.currentChanged.connect(self._on_region_changed)
         self.filter_combo.currentIndexChanged.connect(
             lambda _i: self.update_config_section("exposure", persist=True, bw_filter=self.filter_combo.currentData())
         )
@@ -165,25 +177,13 @@ class ColorSidebar(BaseSidebar):
         self.pick_wb_btn.toggled.connect(self._on_pick_wb_toggled)
         self.ring_btn.clicked.connect(lambda checked: self.controller.toggle_ring_around(force=checked))
         # Session state, not config, so the button follows the controller rather than sync_ui.
-        self.controller.test_strip_changed.connect(self._sync_ring_btn)
+        self.controller.proof_changed.connect(self._sync_ring_btn)
 
-    @staticmethod
-    def _ring_tooltip(printing: bool = False) -> str:
-        if printing:
-            return tr("Printing the color ring-around…")
-        return tooltip_with_shortcut(
-            tr("Ring-around: show the picture as a grid of color variations, then click the one that looks right."),
-            "toggle_ring_around",
-        )
-
-    def _sync_ring_btn(self, _up: bool) -> None:
-        # One shared slot, so the kind gates this or the tone strip lights this button too.
-        mine = self.state.test_strip_kind == "color"
-        pending = self.state.test_strip_pending and mine
-        self.ring_btn.setChecked((self.state.test_strip or self.state.test_strip_pending) and mine)
-        # A test strip prints the print, so Flat Scan has nothing for it to show.
-        self.ring_btn.setEnabled(not pending and not self.state.flat_peek)
-        self.ring_btn.setToolTip(wrap_tooltip(self._ring_tooltip(printing=pending)))
+    def _sync_ring_btn(self) -> None:
+        proof = self.state.proof
+        self.ring_btn.setChecked(proof is not None and proof.kind is ProofKind.COLOR)
+        # A proof prints the print, so Flat Scan has nothing for it to show.
+        self.ring_btn.setEnabled(not self.state.flat_peek)
 
     def _on_temp_drag_started(self) -> None:
         # Anchor the pair for the whole drag: re-projecting an already-clipped pair on every tick
@@ -255,7 +255,7 @@ class ColorSidebar(BaseSidebar):
             if not region_live and self.state.active_tool == ToolMode.WB_PICK:
                 self.controller.set_active_tool(ToolMode.NONE)
             self.cast_removal_slider.setEnabled(not self.flat_blocked("exposure", "cast_removal_strength"))
-            self._sync_ring_btn(False)
+            self._sync_ring_btn()
         finally:
             self.block_signals(False)
 

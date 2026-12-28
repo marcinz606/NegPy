@@ -4560,6 +4560,22 @@ class TestPresetExportSelected(unittest.TestCase):
         self.assertIsNone(self.controller._active_batch)
         self.assertTrue(self.controller.measuring_baseline())
 
+    def test_background_run_goes_before_the_thumbnail_refresh(self):
+        """Both use norm_thread, and a new roll's thumbnails can take minutes."""
+        tasks = self._capture_background_runs()
+        self.controller._thumbnail_render_running = True
+
+        with (
+            patch.object(rolls, "roll_normalization", return_value=None),
+            patch.object(self.controller.thumbnail_render_worker, "cancel") as cancel,
+        ):
+            self.controller._run_background_baseline()
+            self.controller._run_background_baseline()
+
+        self.assertEqual(len(tasks), 1)
+        cancel.assert_called_once_with(self.controller._thumbnail_render_generation)
+        self.controller._thumbnail_render_running = False
+
     def test_background_run_reports_progress_and_clears_it(self):
         self._capture_background_runs()
         texts, bars = [], []
@@ -7779,7 +7795,8 @@ class TestRotateThumbnails(unittest.TestCase):
 
         self.controller.asset_store.save_thumbnail.assert_not_called()
 
-    def test_rotate_correction_is_dropped_once_the_frame_leaves_the_roll(self):
+    def test_rotate_correction_reaches_the_stored_thumbnail_of_a_frame_that_left_the_roll(self):
+        """The decode wrote it unturned, and the next opening of the roll reads it back as it is."""
         asset = {"name": "f1.dng", "path": "/roll/f1.dng", "hash": "h1"}
         key = asset_thumbnail_key(asset)
         self.mock_session_manager.state.uploaded_files = [asset]
@@ -7790,8 +7807,28 @@ class TestRotateThumbnails(unittest.TestCase):
 
         self.controller._apply_thumbnails({key: Image.new("RGB", (4, 2), (0, 0, 0))})
 
-        self.controller.asset_store.save_thumbnail.assert_not_called()
+        saved_key, saved_img = self.controller.asset_store.save_thumbnail.call_args.args
+        self.assertEqual((saved_key, saved_img.size), (key, (2, 4)))
+        self.assertNotIn(key, self.mock_session_manager.state.thumbnails)
         self.assertNotIn(key, self.controller._thumbnail_pending_correction)
+
+    def test_rotate_correction_waits_for_the_decode_while_other_rolls_are_open(self):
+        """The thumbnail can still come in, or be written unturned and served when the roll opens again."""
+        assets = [{"name": f"f{i}.dng", "path": f"/roll/f{i}.dng", "hash": f"h{i}"} for i in range(3)]
+        self.controller.thumbnail_requested.disconnect()
+        self.controller.asset_store.get_thumbnail.return_value = None
+        self.controller.asset_store.get_thumbnail_fingerprint.return_value = None
+        key = asset_thumbnail_key(assets[0])
+
+        for i, asset in enumerate(assets):
+            self.mock_session_manager.state.uploaded_files = [asset]
+            self.controller.generate_missing_thumbnails()
+            if i == 0:
+                self.controller.rotate_thumbnails([key], 1)
+        self.assertEqual(self.controller._thumbnail_pending_correction, {key: [Image.Transpose.ROTATE_90]})
+        self.controller._apply_thumbnails({key: Image.new("RGB", (4, 2), (0, 0, 0))})
+        self.assertEqual(self.controller._thumbnail_pending_correction, {})
+        self.assertEqual(self.controller.asset_store.save_thumbnail.call_args.args[1].size, (2, 4))
 
 
 class TestLibraryIndexing(unittest.TestCase):

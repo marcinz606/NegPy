@@ -132,8 +132,8 @@ def _reset_selected(window, controller) -> None:
 
 
 def _step_file(controller, step: int) -> None:
-    """Previous/next file, or the neighbor paper while the paper strip is up."""
-    if not controller.step_paper_strip(step):
+    """Previous/next file, or the version on that side while the proof view is open."""
+    if not controller.step_proof(step, 0):
         (controller.session.next_file if step > 0 else controller.session.prev_file)()
 
 
@@ -170,7 +170,7 @@ def _leave_typing(window) -> bool:
 
 
 def _context_cancel(controller, window) -> None:
-    """Esc ladder: whatever has taken the canvas over goes first — a test strip, any peek,
+    """Esc ladder: whatever has taken the canvas over goes first: the proof view, any peek,
     the before/after split — then the grain focuser loupe, then an armed zone, then
     in-progress tool geometry (polyline points, straighten line, zone pins), then the tool
     itself (Crop and Draw Region put back what they changed), or the Zone Overlay when no
@@ -178,14 +178,8 @@ def _context_cancel(controller, window) -> None:
     if window.light_table_active():
         window.set_light_table(False)
         return
-    if controller.state.test_strip and controller.state.test_strip_expanded is not None:
-        controller.show_paper_strip(None)
-        return
-    if controller.state.test_strip or controller.state.test_strip_pending:
-        controller.toggle_test_strip(force=False)
-        return
-    if controller.state.pick_better or controller.state.pick_better_pending:
-        controller.toggle_pick_better(force=False)
+    if controller.state.proof is not None:
+        controller.cancel_proof()
         return
     if controller.state.negative_peek:
         controller.toggle_negative_peek(force=False)
@@ -764,8 +758,8 @@ class ShortcutManager:
             "toggle_test_strip": controller.toggle_test_strip,
             "toggle_paper_strip": controller.toggle_paper_strip,
             "toggle_pick_better": controller.toggle_pick_better,
-            "finish_pick_better": controller.pick_better_finish,
-            "undo_pick_better": controller.pick_better_undo,
+            "finish_pick_better": controller.keep_proof,
+            "undo_pick_better": controller.undo_proof_pick,
             "toggle_ring_around": controller.toggle_ring_around,
             "toggle_grain_focuser": controller.toggle_grain_focuser,
             "toggle_lith": controller.toggle_lith,
@@ -851,7 +845,7 @@ class ShortcutManager:
             "open_preferences": lambda: _open_preferences(self.window, controller),
             "save_work_print": self.window.right_panel.history_panel.save_work_print,
             "apply_work_print_metadata": lambda: self.window.right_panel.history_panel.apply_metadata_btn.click(),
-            "undo": controller.session.undo,
+            "undo": controller.undo,
             "redo": controller.session.redo,
             "show_shortcuts": lambda: _show_shortcuts(self.window),
             "show_tour": self.window.show_tutorial,
