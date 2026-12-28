@@ -170,9 +170,9 @@ class NormalizationProcessor:
             pooled = pooled_neutral_axis(self.config)
             context.metrics["neutral_axis_refs"] = blend_neutral_axis(own, pooled) if pooled is not None else own
 
-        # Per-frame exposure anchor, measured against the same final bounds the image is
-        # normalized with. Stored unconditionally, since the block grid is cheap.
-        # PhotometricProcessor uses it only when auto_exposure is on.
+        # Per-frame exposure anchor, measured before White/Black Point: an anchor that followed
+        # them would cancel their brightness move. Stored unconditionally, since the block grid
+        # is cheap. PhotometricProcessor uses it only when auto_exposure is on.
         anchor_bounds = luma_source_bounds(self.config, base_bounds)
         context.metrics["metered_anchor"] = measure_anchor_from_log(prefiltered, anchor_bounds, None, 0.0)
         context.metrics["textural_range"] = measure_textural_range_from_log(prefiltered, None, 0.0)
