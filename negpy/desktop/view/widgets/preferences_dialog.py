@@ -315,6 +315,15 @@ class PreferencesDialog(QDialog):
         self.canvas_outline_box.toggled.connect(self.session.set_canvas_outline)
         self._add_toggles(grid, row, self.canvas_outline_box, self.shortcut_hints_box)
         row += 1
+        self.strip_scrollbar_box = labeled_toggle(
+            "mdi6.gesture-swipe-horizontal",
+            tr("Film Strip Scroll Bar"),
+            state.film_strip_scrollbar,
+            tr("Show the scroll bar under the Film Strip; the wheel scrolls the strip without it"),
+        )
+        self.strip_scrollbar_box.toggled.connect(self.session.set_film_strip_scrollbar)
+        self._add_toggles(grid, row, self.strip_scrollbar_box)
+        row += 1
 
         interface_row, _ = _button_row(
             (

@@ -71,6 +71,12 @@ class TestPreferencesDialog(unittest.TestCase):
         dlg.canvas_outline_box.setChecked(True)
         dlg.session.set_canvas_outline.assert_called_once_with(True)
 
+    def test_film_strip_scrollbar_defaults_on_and_goes_through_the_session(self):
+        dlg = _dlg()
+        self.assertTrue(dlg.strip_scrollbar_box.isChecked())
+        dlg.strip_scrollbar_box.setChecked(False)
+        dlg.session.set_film_strip_scrollbar.assert_called_once_with(False)
+
     def test_automatic_thumbnail_updates_default_off_and_go_through_the_session(self):
         dlg = _dlg()
         self.assertFalse(dlg.auto_thumbnails_box.isChecked())

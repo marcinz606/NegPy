@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QWidget
 from negpy.desktop.view.styles.templates import (
     COMPACT_BUTTON_HEIGHT,
     ICON_BUTTON_WIDTH,
+    BarInks,
     accessible_name_from_tooltip,
     default_button_height,
     edit_count_width,
@@ -99,6 +100,10 @@ class MenuButton(_MenuButton):
             f" padding: 6px {self._chevron_inset + self._chevron_size + THEME.space_md}px 6px {THEME.space_xl}px;"
             " text-align: left;}"
         )
+
+    def set_inks(self, inks: BarInks) -> None:
+        self._chevron = qta.icon("fa5s.chevron-down", color=inks.dim, color_disabled=inks.off)
+        self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
@@ -243,6 +248,7 @@ class SegmentedChoice(QWidget):
         self._tips = [""] * len(self._choices)
         self._index = 0
         self._hover = -1
+        self._inks: BarInks | None = None
         self._chip_x = 0.0
         self._slide = QVariantAnimation(self)
         self._slide.setDuration(self._SLIDE_MS)
@@ -258,6 +264,11 @@ class SegmentedChoice(QWidget):
         if self._choices:
             self.setAccessibleDescription(self.choice_text(self._index))
         self.plain_tooltip = tooltip
+
+    def set_inks(self, inks: BarInks) -> None:
+        """The canvas bar's colors, in place of the panel's."""
+        self._inks = inks
+        self.update()
 
     def count(self) -> int:
         return len(self._choices)
@@ -401,14 +412,15 @@ class SegmentedChoice(QWidget):
         segments = self._segments()
         live = self.isEnabled()
 
-        edge = THEME.border_input if self._compact else THEME.border_primary
+        inks = self._inks
+        edge = inks.track if inks else THEME.border_input if self._compact else THEME.border_primary
         p.setPen(QPen(QColor(THEME.border_focus if self.hasFocus() and self._tab_focus else edge), 1))
-        p.setBrush(QColor(THEME.bg_card if self._compact else THEME.bg_input))
+        p.setBrush(QColor(inks.track if inks else THEME.bg_card if self._compact else THEME.bg_input))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), THEME.radius_lg, THEME.radius_lg)
 
         if live and 0 <= self._hover != self._index and self._enabled[self._hover]:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(THEME.surface_hover_faint))
+            p.setBrush(QColor(inks.hover if inks else THEME.surface_hover_faint))
             p.drawRoundedRect(segments[self._hover], THEME.radius_lg, THEME.radius_lg)
 
         chip = QRectF(segments[self._index])
@@ -420,13 +432,14 @@ class SegmentedChoice(QWidget):
         pad = THEME.space_xs + 0.5
         p.drawRoundedRect(chip.adjusted(pad, pad, -pad, -pad), THEME.radius_lg - pad / 2, THEME.radius_lg - pad / 2)
 
-        p.setPen(QPen(QColor(edge), 1))
+        p.setPen(QPen(QColor(inks.line if inks else edge), 1))
         inset = THEME.space_md + 1
         for i in range(len(segments) - 1):
             if self._index not in (i, i + 1):
                 x = int(segments[i].right())
                 p.drawLine(x, inset, x, self.height() - inset)
 
+        off, dim, rest = (inks.off, inks.dim, inks.ink) if inks else (THEME.text_muted, THEME.text_hint, THEME.text_secondary)
         icons = self._show_icons()
         for i, (r, (icon_name, label, *color)) in enumerate(zip(segments, self._choices)):
             current = i == self._index
@@ -447,13 +460,13 @@ class SegmentedChoice(QWidget):
             # On a whole device pixel, where Qt puts a pixmap anyway and where the label was measured.
             x = math.floor((r.center().x() - (ink.width() + gap + text_w + count_w) / 2) * dpr + 0.5) / dpr
             if show_icon:
-                tint = color[0] if color else (THEME.text_primary if current else THEME.text_hint)
+                tint = color[0] if color else (THEME.text_primary if current else dim)
                 p.setOpacity(1.0 if (current or not color or not usable) else 0.55)
-                pix = qta.icon(icon_name, color=tint if usable else THEME.text_muted).pixmap(QSize(self._ICON, self._ICON), dpr)
+                pix = qta.icon(icon_name, color=tint if usable else off).pixmap(QSize(self._ICON, self._ICON), dpr)
                 p.drawPixmap(QPointF(x - ink.left(), int(r.center().y() - self._ICON / 2)), pix)
                 p.setOpacity(1.0)
             if show_label:
-                fg = THEME.text_muted if not usable else (THEME.text_primary if current else THEME.text_secondary)
+                fg = off if not usable else (THEME.text_primary if current else rest)
                 p.setPen(QColor(fg))
                 text_x = x + ink.width() + gap
                 advance = QFontMetricsF(font).horizontalAdvance(label)

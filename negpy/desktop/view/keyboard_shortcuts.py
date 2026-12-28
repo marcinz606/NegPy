@@ -781,6 +781,9 @@ class ShortcutManager:
             ),
             "toggle_invert_zoom_scroll": lambda: controller.session.set_invert_zoom_scroll(not controller.session.state.invert_zoom_scroll),
             "toggle_canvas_outline": lambda: controller.session.set_canvas_outline(not controller.session.state.canvas_outline),
+            "toggle_film_strip_scrollbar": lambda: controller.session.set_film_strip_scrollbar(
+                not controller.session.state.film_strip_scrollbar
+            ),
             "toggle_shortcut_hints": lambda: controller.session.set_shortcut_hints(not controller.session.state.shortcut_hints),
             "toggle_film_strip": self.window.toggle_film_strip,
             "toggle_toolbar_mode": self.window.toolbar.toggle_mode,

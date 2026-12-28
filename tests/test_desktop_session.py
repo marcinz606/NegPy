@@ -447,6 +447,14 @@ class TestDesktopSessionSync(unittest.TestCase):
         self.mock_repo.save_global_setting.assert_called_with("canvas_outline", True)
         self.assertEqual(repaints, [True])
 
+    def test_film_strip_scrollbar_starts_on_and_persists_when_turned_off(self):
+        shown = []
+        self.session.film_strip_scrollbar_changed.connect(shown.append)
+        self.assertTrue(self.session.state.film_strip_scrollbar)
+        self.session.set_film_strip_scrollbar(False)
+        self.mock_repo.save_global_setting.assert_called_with("film_strip_scrollbar", False)
+        self.assertEqual(shown, [False])
+
     def test_shortcut_hints_start_on_and_persist_when_turned_off(self):
         self.assertTrue(self.session.state.shortcut_hints)
         self.session.set_shortcut_hints(False)

@@ -27,10 +27,10 @@ Per la matematica dietro ogni passaggio, leggi [PIPELINE.md](PIPELINE.md).
 ### Disposizione dello schermo
 
 *   **Area di lavoro** (al centro): l'immagine. Scorri o pizzica per lo zoom, trascina per spostarti e fai doppio clic per passare da adatta a 100%. Il clic destro offre opzioni di visualizzazione, copia e incolla delle impostazioni, reimpostazioni e **Chiudi**.
-*   **Striscia pellicola** (sotto l'area di lavoro): i fotogrammi aperti in una riga. Trascinane il bordo superiore per ridimensionarla; `Ctrl+[` la ripiega.
-*   **Barra degli strumenti** (in basso): **Foto** contiene navigazione, zoom, rotazione, **Strumenti** (ritaglio, prelievi, maschere, ritocco), annulla, il menu **Stampa** (Prima / Dopo e le sbirciate), **Media del rullino**, **Esporta** e **Sovrapposizioni**. **Esporta** fa ciò che fa il pulsante del pannello Esporta, e la sua freccia sceglie i fotogrammi. **Rullino** contiene importazione, filtro, ordinamento e azioni del rullino della Striscia pellicola. Il menu **⋯** contiene tutte le azioni, comprese le **Preferenze…**.
+*   **Striscia pellicola** (in basso): i fotogrammi aperti in una riga. Trascina il bordo superiore della barra degli strumenti per ridimensionarla; `Ctrl+[` la ripiega.
+*   **Barra degli strumenti** (sotto l'area di lavoro): **Foto** contiene navigazione, zoom, rotazione, **Strumenti** (ritaglio, prelievi, maschere, ritocco), annulla, il menu **Stampa** (Prima / Dopo e le sbirciate), **Media del rullino**, **Esporta** e **Sovrapposizioni**. **Esporta** fa ciò che fa il pulsante del pannello Esporta, e la sua freccia sceglie i fotogrammi. **Rullino** contiene importazione, filtro, ordinamento e azioni del rullino della Striscia pellicola. Il menu **⋯** contiene tutte le azioni, comprese le **Preferenze…**.
 *   **Controlli** (a destra): le schede **Libreria**, **Rullino**, **Fotogramma**, **Metadati**, **Esporta** e **Scansione**. Solo Rullino e Fotogramma cambiano l'immagine. Trascina il pannello dal bordo superiore per renderlo mobile.
-*   **Info fotogramma** (`I`): la striscia sopra l'area di lavoro. Mostra a sinistra nome file, pellicola e dimensioni, a destra la ricetta di stampa e al centro i messaggi. Un'operazione in corso riempie la barra lungo il bordo inferiore, un segmento per fotogramma per un lotto breve; **Interrompi** la ferma.
+*   **Info fotogramma** (`I`): la striscia sopra l'area di lavoro. Mostra a sinistra nome file, pellicola e dimensioni, a destra la ricetta di stampa e al centro i messaggi. Un'operazione in corso riempie la barra lungo il bordo superiore, un segmento per fotogramma per un lotto breve; **Interrompi** la ferma.
 
 **Maiusc+H** nasconde i pannelli, e **Reimposta la disposizione dei pannelli** (Preferenze → Interfaccia, oppure `Ctrl+Maiusc+L`) li ripristina. Quando non è aperto nulla, l'area di lavoro offre **Carica scansioni…** e **Fai la visita guidata**.
 
@@ -172,10 +172,10 @@ Un rullino-cartella contiene solo i file della propria cartella. Un file che agg
 
 Per salvare come rullino i fotogrammi della Striscia pellicola, usa la Striscia pellicola. **Salva nel rullino-cartella** rende i fotogrammi che provengono tutti da una cartella il rullino di quella cartella; gli altri suoi file risultano rimossi. **Salva come rullino virtuale…** conserva esattamente questi fotogrammi, da qualsiasi cartella. Salva nel rullino-cartella trasforma anche un rullino virtuale di una sola cartella nel rullino di quella cartella. Il nuovo rullino parte con le impostazioni, i blocchi dei riquadri e le modifiche fatte solo nel rullino aperto. Un fotogramma ha un'unica modifica in ogni rullino che lo contiene; clic destro → **Modifica in modo indipendente in questo rullino** gli dà una modifica propria in un rullino.
 
-<!-- panel:frames src:c1f54a29 -->
+<!-- panel:frames src:8e1fdf6f -->
 ### Striscia pellicola
 
-La **Striscia pellicola** sotto l'area di lavoro mostra i fotogrammi aperti in una riga. Trascinane il bordo superiore per ingrandire i fotogrammi.
+La **Striscia pellicola** sotto la barra degli strumenti mostra i fotogrammi aperti in una riga. Trascina verso l'alto il bordo superiore della barra per ingrandire i fotogrammi.
 
 La riga **Rullino** della barra degli strumenti contiene:
 
@@ -957,8 +957,10 @@ Menu **⋯** → **Preferenze…** (`Ctrl+,`). Le modifiche si applicano subito;
 *   **Lingua**: inglese, cinese semplificato, giapponese, coreano, tedesco, vietnamita, norvegese bokmål o italiano, dopo un riavvio.
 *   **Scala dell'interfaccia**: dall'80% al 120%, dopo un riavvio.
 *   **Schema di colori**: pannelli **Scuro** o **Grigio**, dopo un riavvio.
-*   **Sfondo dell'area di lavoro**: dal nero al bianco. Il grigio medio è il migliore per valutare una stampa.
+*   **Sfondo dell'area di lavoro**: dal nero al bianco. Il grigio medio è il migliore per valutare una stampa. Le strisce sopra e sotto la foto prendono lo stesso colore.
 *   **Zoom persistente**: mantiene lo zoom quando cambi fotogramma. **Zoom con rotellina invertito**: la rotellina in su riduce lo zoom.
+*   **Contorno della foto**: disegna una linea sottile attorno alla foto nell'area di lavoro. Inizialmente è disattivato.
+*   **Barra di scorrimento della Striscia pellicola**: mostra la barra sotto la Striscia pellicola. Inizialmente è attiva. Se è disattivata, scorri la striscia con la rotellina o il trackpad. Trovi la stessa opzione con un clic destro sulla striscia.
 *   **Suggerimenti delle scorciatoie** (inizialmente attivo): dopo che usi un controllo con il mouse, un avviso nell'area di lavoro mostra la sua scorciatoia da tastiera, una volta per sessione.
 *   **Personalizza scorciatoie…**, **Modifica barra degli strumenti…** e **Reimposta la disposizione dei pannelli**.
 

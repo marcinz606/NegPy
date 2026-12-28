@@ -30,6 +30,7 @@ def win(qapp):
         strip_pane=pane,
         strip_splitter=splitter,
         toolbar=toolbar,
+        canvas=MagicMock(),
         _strip_open_height=300,
         _strip_opened_for_search=False,
         light_table_active=lambda: False,
@@ -52,7 +53,6 @@ def test_a_collapsed_strip_is_its_toolbar_and_the_canvas_takes_the_rest(win, qap
     assert win.strip_splitter.handleWidth() == 0, "the canvas sits on the toolbar"
     assert win.strip_splitter.sizes()[1] == 30
     assert win.file_browser.isHidden()
-    win.toolbar.set_strip_expanded.assert_called_with(False)
     win.controller.session.repo.save_global_setting.assert_called_with("section_expanded_frames", False)
 
     MainWindow.toggle_film_strip(win)
@@ -62,12 +62,16 @@ def test_a_collapsed_strip_is_its_toolbar_and_the_canvas_takes_the_rest(win, qap
     assert not win.file_browser.isHidden()
 
 
-def test_the_handle_above_the_strip_takes_the_table_color(win):
+def test_everything_around_the_photo_takes_the_canvas_background(win):
     from negpy.desktop.view.canvas.toolbar import CANVAS_COLORS
 
-    MainWindow._sync_strip_handle(win)
+    win.file_browser.set_ground = MagicMock()
+    MainWindow._sync_canvas_ground(win)
 
-    assert f"background: {CANVAS_COLORS[0][0]}" in win.strip_splitter.styleSheet()
+    ground = CANVAS_COLORS[0][0]
+    assert f"background: {ground}" in win.strip_splitter.styleSheet()
+    for part in (win.canvas.hud, win.file_browser, win.toolbar):
+        part.set_ground.assert_called_once_with(ground)
 
 
 def test_only_an_open_strip_saves_its_height(win):

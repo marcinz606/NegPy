@@ -282,6 +282,8 @@ class AppState:
     canvas_bg_index: int = 2
     # A thin line around the photo on the canvas
     canvas_outline: bool = False
+    # The scroll bar under the Film Strip; the wheel and a trackpad scroll the strip without it
+    film_strip_scrollbar: bool = True
     # Render the thumbnails of frames a bulk edit wrote without opening them; off marks them stale
     auto_thumbnail_refresh: bool = False
     # Measure the roll average in the background when a frame lacks it; off waits for Roll Analysis
@@ -1106,6 +1108,7 @@ class DesktopSessionManager(QObject):
     auto_roll_average_changed = pyqtSignal(bool)
     canvas_bg_changed = pyqtSignal()
     canvas_outline_changed = pyqtSignal()
+    film_strip_scrollbar_changed = pyqtSignal(bool)
     settings_synced = pyqtSignal(str)  # Bulk "Apply to selected" done — carries a status message
     frames_edited_offscreen = pyqtSignal(list)  # hashes whose saved edits changed without a render
     batch_recorded = pyqtSignal()  # a change to several frames that undo_last_batch can take back
@@ -1169,6 +1172,7 @@ class DesktopSessionManager(QObject):
         if saved_bg is not None:
             self.state.canvas_bg_index = int(saved_bg)
         self.state.canvas_outline = bool(self.repo.get_global_setting("canvas_outline", False))
+        self.state.film_strip_scrollbar = bool(self.repo.get_global_setting("film_strip_scrollbar", True))
         self.state.auto_thumbnail_refresh = bool(self.repo.get_global_setting("auto_thumbnail_refresh", False))
         self.state.auto_roll_average = bool(self.repo.get_global_setting("auto_roll_average", True))
         self.state.color_vision = str(self.repo.get_global_setting("color_vision", "standard") or "standard")
@@ -1373,6 +1377,12 @@ class DesktopSessionManager(QObject):
             self.state.canvas_outline = enabled
             self.repo.save_global_setting("canvas_outline", enabled)
             self.canvas_outline_changed.emit()
+
+    def set_film_strip_scrollbar(self, shown: bool) -> None:
+        if self.state.film_strip_scrollbar != shown:
+            self.state.film_strip_scrollbar = shown
+            self.repo.save_global_setting("film_strip_scrollbar", shown)
+            self.film_strip_scrollbar_changed.emit(shown)
 
     def set_auto_thumbnail_refresh(self, on: bool) -> None:
         if self.state.auto_thumbnail_refresh != on:

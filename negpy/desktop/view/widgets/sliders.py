@@ -20,7 +20,9 @@ from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QPoint, QPointF, QRect, QRectF,
 from negpy.desktop.view.styles.theme import THEME
 from negpy.kernel.system.i18n import tr
 from negpy.desktop.view.styles.templates import (
+    BarInks,
     FieldLabel,
+    ink_on,
     slider_label_qss,
     slider_value_qss,
     wrap_tooltip,
@@ -84,6 +86,7 @@ class PillSlider(QSlider):
         self.default = default
         self.handle_color: Optional[str] = None
         self.tint: Optional[Tint] = None
+        self.inks: Optional[BarInks] = None
         # A row that rounds its value for display says itself whether it is changed.
         self.moved: Optional[bool] = None
         # The page for small scroll events, where a row has raised the page step for a whole notch.
@@ -165,12 +168,15 @@ class PillSlider(QSlider):
         return self._x_from_pos(self._pos_of(self.sliderPosition()))
 
     def handle_fill(self) -> QColor:
+        inks = self.inks
         if not self.isEnabled():
-            return QColor(THEME.border_indicator)
+            return QColor(inks.off if inks else THEME.border_indicator)
         if self.handle_color:
             return QColor(self.handle_color)
         lit = self.isSliderDown() or (self.underMouse() and not self._hover_side)
         gray = THEME.text_primary if lit else THEME.text_secondary if self.is_moved() or self.underMouse() else THEME.text_unit
+        if inks:
+            gray = inks.ink if lit or self.is_moved() or self.underMouse() else inks.dim
         pos, default = self._pos_of(self.sliderPosition()), self._pos_of(self.default)
         if self.tint is None or pos == default:
             return QColor(gray)
@@ -282,7 +288,7 @@ class PillSlider(QSlider):
         return text, QRect(self.width() - self.END_WIDTH if end > 0 else 0, 0, self.END_WIDTH, self.height())
 
     def paintEvent(self, event) -> None:
-        live = self.isEnabled()
+        live, inks = self.isEnabled(), self.inks
         w, h = self.width(), self.HEIGHT
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -301,10 +307,12 @@ class PillSlider(QSlider):
 
         track = shape()
         add_line(track, self.END_WIDTH, w - self.END_WIDTH)
-        p.fillPath(track, QColor(THEME.slider_line))
+        p.fillPath(track, QColor(inks.line if inks else THEME.slider_line))
 
         lit = self._held_side or (0 if self.isSliderDown() else self._hover_side)
         rest = THEME.border_primary if not live else THEME.text_unit if self.underMouse() else THEME.slider_fill
+        if inks:
+            rest = inks.dim if live and self.underMouse() else inks.off
         half = self._SIGN / 2
         # A whole pixel, as the middle is: both strokes of a plus are then equally sharp.
         for side, x in ((-1, self.END_WIDTH // 2), (1, w - self.END_WIDTH // 2)):
@@ -312,7 +320,7 @@ class PillSlider(QSlider):
             sign.addRect(QRectF(x - half, middle - 0.65, self._SIGN, 1.3))
             if (side > 0) == self.right_raises:
                 sign.addRect(QRectF(x - 0.65, middle - half, 1.3, self._SIGN))
-            p.fillPath(sign, QColor(THEME.text_primary if live and side == lit else rest))
+            p.fillPath(sign, QColor((inks.ink if inks else THEME.text_primary) if live and side == lit else rest))
 
         handle_x = self._handle_x()
         default_x = self._x_from_pos(self._pos_of(self.default))
@@ -325,7 +333,7 @@ class PillSlider(QSlider):
                 # Under the handle the tick would read as a notch in it.
                 if abs(handle_x - x) > self._KNOB / 2 + 1:
                     changed.addRect(QRectF(x, middle - self._LINE, 1, 2 * self._LINE))
-            p.fillPath(changed, QColor(THEME.slider_fill))
+            p.fillPath(changed, QColor(inks.off if inks else THEME.slider_fill))
         p.setBrush(self.handle_fill())
         p.drawEllipse(QPointF(handle_x, middle), self._KNOB / 2, self._KNOB / 2)
 
@@ -795,6 +803,12 @@ class CompactSlider(BaseSlider):
         # Empty, the value shows the row's tooltip.
         self.spin.setToolTip(wrap_tooltip(text) if text else "")
 
+    def set_inks(self, inks: BarInks) -> None:
+        """The canvas bar's colors, in place of the panel's."""
+        self.slider.inks = inks
+        self._update_edited_state()
+        self.update()
+
     def natural_column_widths(self) -> tuple[int, int]:
         self.label.ensurePolished()
         self.spin.ensurePolished()
@@ -869,12 +883,15 @@ class CompactSlider(BaseSlider):
 
     def _update_edited_state(self) -> None:
         edited = self.isEnabled() and abs(self.spin.value() - self._default) > 1e-6
-        rest = self._label_color or (THEME.mark_edited if edited else THEME.text_hint)
-        target_color = rest if self.isEnabled() else THEME.text_muted
+        inks = self.slider.inks
+        name, value, dim = (inks.ink, inks.ink, inks.dim) if inks else (THEME.mark_edited, THEME.text_primary, THEME.text_hint)
+        rest = self._label_color or (name if edited else dim)
+        target_color = rest if self.isEnabled() else inks.off if inks else THEME.text_muted
         if target_color != self._applied_label_color:
             self._applied_label_color = target_color
             self.label.setStyleSheet(slider_label_qss(target_color))
-        value_color = THEME.warn_amber if self._advisory else THEME.text_primary if edited else THEME.text_hint
+        amber = ink_on(THEME.warn_amber, inks.track) if inks else THEME.warn_amber
+        value_color = amber if self._advisory else value if edited else dim
         if value_color != self._applied_value_color:
             self._applied_value_color = value_color
             self.spin.setStyleSheet(slider_value_qss(value_color))

@@ -515,7 +515,6 @@ QPushButton#icon_menu_btn::menu-indicator {
 
 QWidget#action_bar {
     background-color: @bg_dark;
-    border-top: 1px solid @border_color;
 }
 
 QFrame#toolbar_separator {
