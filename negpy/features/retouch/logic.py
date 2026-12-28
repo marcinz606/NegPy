@@ -8,6 +8,7 @@ import numpy as np
 
 from negpy.domain.types import ImageBuffer
 from negpy.features.geometry.logic import smooth_polyline
+from negpy.features.retouch.ir_scratch import faint_scratch_mask
 from negpy.features.retouch.models import HEAL_SIZE_REF
 from negpy.kernel.image.logic import get_luminance
 from negpy.kernel.image.validation import ensure_image
@@ -786,6 +787,19 @@ def ir_defect_score(ratio: np.ndarray, cutoff: float, onset: float = _IR_GAIN_ID
     span = max(onset - cutoff, 1e-4)
     constants = (cutoff, span, 1.0 - _IR_SCORE_FLOOR, _IR_SCORE_FLOOR)
     return negpy_core.ir_defect_score(np.ascontiguousarray(ratio, dtype=np.float32), constants)
+
+
+def ir_repair_score(
+    ratio: np.ndarray, img_det: np.ndarray, cutoff: float, onset: float, *, overlay: bool = True
+) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """Fill score and optional preview overlay. A thin ridge needs no extra pixel of erosion."""
+    score = ir_defect_score(ratio, cutoff, onset)
+    scratches = faint_scratch_mask(ratio, img_det, onset)
+    score[scratches] = _IR_SCORE_FLOOR
+    if not overlay:
+        return score, None
+    scratches |= ratio < onset
+    return score, scratches
 
 
 def _fill_supports(buffer_long_edge: int, factor: float) -> Tuple[int, ...]:
