@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from negpy.features.exposure.models import ExposureConfig
+from negpy.features.exposure.placement import DENSITY_RANGE
 from negpy.features.proof.logic import (
     MEDIUM,
     cell_rects,
@@ -54,7 +55,7 @@ def test_ring_opposite_colors_sit_opposite(aspect):
 def test_a_cell_equal_to_the_center_is_left_out():
     at_end = replace(BASE, wb_yellow=1.0, wb_magenta=0.0)
     assert set(_by_hue(ring_cells(at_end, MEDIUM, 0))) == {"M", "B", "C", "G"}
-    assert len(tone_cells(replace(BASE, density=2.0), MEDIUM)) == 6
+    assert len(tone_cells(replace(BASE, density=DENSITY_RANGE[1]), MEDIUM)) == 6
 
 
 def test_no_two_cells_print_the_same():
@@ -127,7 +128,7 @@ def test_view_shows_the_whole_print_at_fit_and_never_leaves_it():
     assert (x, y, w, h) == pytest.approx((0.0, 0.75, 0.25, 0.25))
 
 
-@pytest.mark.parametrize("density", [2.082, -0.2])
+@pytest.mark.parametrize("density", [DENSITY_RANGE[1] + 0.082, DENSITY_RANGE[0] - 0.2])
 def test_an_offset_past_the_sliders_end_never_steps_back(density):
     """Under Auto Density the stored value is an offset, which can lie outside the slider's range."""
     for cell in tone_cells(replace(BASE, density=density), MEDIUM):

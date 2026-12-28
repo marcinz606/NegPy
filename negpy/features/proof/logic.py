@@ -5,6 +5,7 @@ from enum import StrEnum
 from typing import Dict, List, Sequence, Tuple
 
 from negpy.features.exposure.models import ExposureConfig
+from negpy.features.exposure.placement import DENSITY_RANGE
 
 Slot = Tuple[float, float]  # (column, row) offset from the center, in cells
 Rect = Tuple[float, float, float, float]  # x, y, width, height
@@ -25,7 +26,6 @@ PICK_SCALES = (0.5, 1.0, 2.0)
 RING_FIELDS = (("wb_magenta", "wb_yellow"), ("shadow_magenta", "shadow_yellow"), ("highlight_magenta", "highlight_yellow"))
 
 _FILTER_RANGE = (-1.0, 1.0)
-_DENSITY_RANGE = (0.0, 2.0)
 _GRADE_RANGE = (50.0, 180.0)
 
 # (magenta, yellow) steps per color. One filter comes before two, so at the end of a slider the
@@ -74,7 +74,7 @@ def tone_cells(exposure: ExposureConfig, step: int) -> List[ProofCell]:
     for row, col in ((-1, 0), (0, -1), (0, 1), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)):
         moved = {}
         if row:
-            moved["density"] = _step(exposure.density, row * d_step, _DENSITY_RANGE)
+            moved["density"] = _step(exposure.density, row * d_step, DENSITY_RANGE)
         if col:
             moved["grade"] = _step(exposure.grade, -col * g_step, _GRADE_RANGE)
         names = {"density": "D", "grade": "R"}

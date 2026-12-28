@@ -65,7 +65,7 @@ class ToneSidebar(BaseSidebar):
         conf = self.state.config.exposure
         default = DEFAULT_WORKSPACE_CONFIG.exposure
 
-        self.density_slider = CompactSlider(tr("Print Density"), 0.0, 2.0, conf.density)
+        self.density_slider = CompactSlider(tr("Print Density"), -1.0, 3.0, conf.density)
         # Travel matches the kernel's grade clamp, so the slider never offers a grade it would clip.
         self.grade_slider = CompactSlider(tr("ISO-R Grade"), _ISO_R_MIN, _ISO_R_MAX, conf.grade, step=1.0, inverted=True, unit=" R")
         self.grade_trim_slider = CompactSlider(tr("Grade"), -30.0, 30.0, 0.0, step=1.0, inverted=True, unit=" R")
