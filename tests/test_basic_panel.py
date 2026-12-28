@@ -1,9 +1,11 @@
 import pytest
+from PyQt6.QtWidgets import QPushButton
 
 from conftest import FakeController as _Controller, FakeRepo as _Repo
 from negpy.desktop.view.sidebar.right_panel import RightPanel, analysis_starts_open, saved_frame_tab
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.panel_tab import PanelTab
+from negpy.desktop.view.widgets.sub_tabs import PageScroll
 from negpy.features.process.models import ProcessMode
 
 
@@ -19,10 +21,65 @@ def test_basic_is_the_first_frame_tab_and_opens_by_default(panel):
 
 @pytest.mark.parametrize(
     "saved, key",
-    [(None, "basic"), (0, "geometry"), (1, "tone"), (5, "history"), (9, "basic"), (True, "basic"), ("color", "color"), ("gone", "basic")],
+    [
+        (None, "basic"),
+        (0, "geometry"),
+        (1, "tone"),
+        (4, "basic"),
+        (5, "history"),
+        (9, "basic"),
+        (True, "basic"),
+        ("color", "color"),
+        ("gone", "basic"),
+        ("favourites", "basic"),
+    ],
 )
 def test_a_saved_frame_tab_reads_as_a_key_or_an_old_index(panel, saved, key):
     assert panel._tab_keys[saved_frame_tab(saved, panel._tab_keys)] == key
+
+
+def test_basic_holds_the_favorites_and_presets_cards(panel):
+    basic = panel.stack.widget(panel._tab_keys.index("basic"))
+    assert basic.isAncestorOf(panel.favourites_sidebar)
+    assert basic.isAncestorOf(panel.controls_panel.presets_section)
+    assert "favourites" not in panel._tab_keys
+
+
+def test_new_favorites_line_up_with_the_basic_sliders(panel):
+    favourites, basic = panel.favourites_sidebar, panel.basic_sidebar
+    panel.controller.session.repo.save_global_setting("favourite_sliders", ["toe"])
+    favourites._rebuild()
+    favourites.rebuilt.emit()
+    assert favourites._mirrors[0][0].label.width() == basic._mirrors[0][0].label.width()
+
+
+def test_a_tab_header_stays_above_the_scrolling_cards(panel):
+    for key, header in panel._frame_tab_headers.items():
+        page = panel.stack.widget(panel._tab_keys.index(key))
+        assert page.isAncestorOf(header)
+        assert not any(scroll.isAncestorOf(header) for scroll in page.findChildren(PageScroll)), key
+
+
+def test_the_roll_and_metadata_bars_stay_above_the_scrolling_cards(panel):
+    metadata = panel.metadata_sidebar
+    for header, card in (
+        (panel.roll_tab_header, panel.controls_panel.film_section),
+        (metadata.tab_header, metadata.gear_section),
+    ):
+        scrolls = panel.findChildren(PageScroll)
+        assert panel.isAncestorOf(header) and not any(scroll.isAncestorOf(header) for scroll in scrolls)
+        assert sum(scroll.isAncestorOf(card) for scroll in scrolls) == 1
+
+
+def test_alternative_processes_shows_on_bw_film_only(panel):
+    from dataclasses import replace
+
+    state, cp = panel.controller.state, panel.controls_panel
+    for mode, hidden in ((ProcessMode.C41, True), (ProcessMode.BW, False), (ProcessMode.E6, True)):
+        state.config = replace(state.config, process=replace(state.config.process, process_mode=mode))
+        cp._sync_all_sidebars()
+        assert cp.altproc_section.isHidden() is hidden
+        assert cp.toning_sidebar.split_header.isHidden() is hidden
 
 
 def test_the_frame_tab_is_saved_as_a_key(panel):
@@ -109,24 +166,24 @@ def test_analysis_starts_closed_on_a_short_screen():
     assert analysis_starts_open(screen(1040)) and analysis_starts_open(None)
 
 
-def test_a_card_names_its_scope_and_shows_copy_only_under_the_pointer(qapp):
-    from PyQt6.QtCore import QEvent, QPointF
-    from PyQt6.QtGui import QEnterEvent
-
+def test_a_card_names_its_scope(qapp):
     from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 
     card = CollapsibleSection("Setup")
     card.set_scope_buttons(True, "roll")
-    assert card.scope_label.text() == "Roll"
+    choice = card.scope_choice
+    assert [choice.choice_text(i) for i in range(2)] == ["Frame", "Roll"]
+    assert choice.accessibleDescription() == "Roll"
     card.set_scope_buttons(True, "frame")
-    assert card.scope_label.text() == "This Frame"
+    assert choice.accessibleDescription() == "Frame"
 
-    btn = card.add_header_button("fa5s.clone", "Copy", on_hover=True)
-    assert btn.isHidden()
-    qapp.sendEvent(card, QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
-    assert not btn.isHidden()
-    qapp.sendEvent(card, QEvent(QEvent.Type.Leave))
-    assert btn.isHidden()
+
+def test_every_frame_card_shows_apply_to_frames_without_the_pointer(panel):
+    sections = [section for _key, section in panel.controls_panel._frame_sections()]
+    assert sections
+    for section in sections:
+        buttons = section.toggle_button.findChildren(QPushButton)
+        assert any(b.toolTip().find("Apply to Frames") >= 0 and not b.isHidden() for b in buttons), section._title_text
 
 
 @pytest.mark.parametrize("count, asks", [(36, False), (100, False), (101, True)])

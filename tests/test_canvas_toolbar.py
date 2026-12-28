@@ -50,7 +50,7 @@ def _make_toolbar() -> ActionToolbar:
     controller.session.state.config.geometry.flip_vertical = False
     controller.session.state.canvas_bg_index = 0
     controller.session.asset_model.actual_to_display.return_value = 0
-    controller.session.asset_model.rowCount.return_value = 1
+    controller.session.asset_model.rowCount.return_value = 2
     controller.session.repo.get_global_setting.return_value = 1.0
     controller.canvas = None
     controller.average_scopes.return_value = {}
@@ -1402,48 +1402,83 @@ class TestProofRow(unittest.TestCase):
         self.assertEqual(asked, [True])
 
 
-def test_each_run_of_buttons_sits_flat_in_one_track():
+def _shown(tb: ActionToolbar, width: int = 1600) -> ActionToolbar:
+    tb.resize(width, tb.sizeHint().height())
+    tb.show()
+    tb.set_available_width(width)
+    QApplication.processEvents()
+    return tb
+
+
+def test_the_bar_has_one_track_for_the_photo_and_one_for_the_window():
     from PyQt6.QtCore import QPoint, QRect
     from PyQt6.QtWidgets import QAbstractButton
 
-    tb = _make_toolbar()
-    tb.resize(1600, tb.sizeHint().height())
-    tb.show()
-    tb.set_available_width(1600)
-    QApplication.processEvents()
-    tracks = tb._track_rects()
+    tb = _shown(_make_toolbar())
+    tracks, dividers = tb._tracks()
 
     def rect(w):
         return QRect(w.mapTo(tb, QPoint(0, 0)), w.size())
 
-    buttons = [b for b in tb._view_row.findChildren(QAbstractButton) if b.isVisible() and not b.property("primary")]
-    assert buttons and all(any(t.contains(rect(b)) for t in tracks) for b in buttons)
+    photo, window = tracks
+    assert all(photo.contains(rect(b)) for b in tb._view_row.findChildren(QAbstractButton) if b.isVisible())
+    assert window.contains(rect(tb.btn_overflow)) and window.contains(rect(tb.btn_toggle_right))
     assert not any(t.intersects(rect(tb.mode_switch)) for t in tracks)
+    assert dividers and all(photo.intersects(d) or window.intersects(d) for d in dividers)
     assert tb.btn_tools.isFlat() and not tb.btn_tool_done.isFlat()
     tb.close()
 
 
-def test_every_track_shows_its_side_edges():
-    """The bar's row containers must not paint over the tracks behind them."""
-    from PyQt6.QtGui import QColor
+def test_the_bar_reads_on_every_canvas_background():
+    from negpy.desktop.view.canvas.toolbar import CANVAS_COLORS
+    from negpy.desktop.view.styles.templates import bar_inks, contrast
 
-    from negpy.desktop.view.styles.templates import load_stylesheet
+    tb = _shown(_make_toolbar())
+    for ground, *_ in CANVAS_COLORS:
+        inks = bar_inks(ground)
+        assert contrast(inks.ink, inks.track) >= 4.5 and contrast(inks.dim, inks.track) >= 4.5, ground
+        tb.set_ground(ground)
+        image = tb.grab().toImage()
+        for track in tb._tracks()[0]:
+            y = track.center().y()
+            assert image.pixelColor(track.left() - 1, y).name() == inks.track
+            assert image.pixelColor(track.left() - 4, y).name() == ground.lower()
+        icon = tb.btn_overflow.icon().pixmap(18, 18).toImage()
+        assert inks.ink.lower() in {icon.pixelColor(x, 9).name() for x in range(18) if icon.pixelColor(x, 9).alpha() == 255}
+    tb.close()
+
+
+def test_a_dialog_of_the_bar_keeps_the_panel_colors():
+    """A dialog inherits its parent's style sheet, and the canvas background does not reach it."""
+    from PyQt6.QtWidgets import QDialog, QHBoxLayout
+
+    from negpy.desktop.view.styles.templates import hint_label
     from negpy.desktop.view.styles.theme import THEME
 
     tb = _make_toolbar()
-    tb.setStyleSheet(load_stylesheet())
-    tb.resize(1600, tb.sizeHint().height())
-    tb.show()
-    tb.set_available_width(1600)
-    QApplication.processEvents()
-    image = tb.grab().toImage()
-    tracks = tb._track_rects()
+    dialog = QDialog(tb)
+    label, button = hint_label("text"), QPushButton("text")
+    row = QHBoxLayout(dialog)
+    row.addWidget(label)
+    row.addWidget(button)
+    looks = []
+    for ground in (THEME.canvas_bg_black, THEME.canvas_bg_white):
+        tb.set_ground(ground)
+        for widget in (label, button):
+            widget.ensurePolished()
+        looks.append([w.palette().color(w.foregroundRole()).name() for w in (label, button)])
+    assert looks[0] == looks[1]
 
-    assert tracks
-    for t in tracks:
-        y = t.center().y()
-        assert image.pixelColor(t.left() - 3, y) == QColor(THEME.border_primary), t
-        assert image.pixelColor(t.right() + 3, y) == QColor(THEME.border_primary), t
+
+def test_a_roll_of_one_frame_has_no_frame_counter():
+    tb = _make_toolbar()
+    tb.session.asset_model.rowCount.return_value = 1
+    tb._update_ui_state()
+    _shown(tb)
+    assert tb.position_label.isHidden()
+    tb.session.asset_model.rowCount.return_value = 3
+    tb._update_ui_state()
+    assert not tb.position_label.isHidden() and tb.position_label.text() == "1 / 3"
     tb.close()
 
 

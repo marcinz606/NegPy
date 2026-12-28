@@ -328,7 +328,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Fine ICE"), "retouch", "ice_fine"),
     )),
     (mark("Metadata"), (
-        _row(mark("Analog Gear"), "metadata", *GEAR_FIELDS, fmt=_fmt_gear),
+        _row(mark("Film and Gear"), "metadata", *GEAR_FIELDS, fmt=_fmt_gear),
         _row(mark("Capture Date"), "metadata", "capture_date"),
         _row(
             mark("Place"),
@@ -341,7 +341,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
             "capture_timezone",
             fmt=lambda v: place_summary(v[0], v[1], v[2], v[3], v[4]) or "—",
         ),
-        _row(mark("Process"), "metadata", *PROCESS_FIELDS, fmt=_fmt_process),
+        _row(mark("Development"), "metadata", *PROCESS_FIELDS, fmt=_fmt_process),
         _row(mark("Scanning"), "metadata", *SCANNING_FIELDS, fmt=lambda v: _fmt_scalar(v[0])),
         # capture_frame, capture_time_source, capture_anchor_ref and capture_plan are absent: each is unique to one frame.
         _row(mark("Roll"), "metadata", "capture_roll"),
@@ -429,11 +429,11 @@ ROLL_CARD_LABELS = {
     "process": tr("Metering"),
     "lens": tr("Optics"),
     "flatfield": tr("Optics"),
-    "metadata_gear": tr("Analog Gear"),
-    "metadata_capture": tr("Capture"),
-    "metadata_process": tr("Process"),
+    "metadata_gear": tr("Film and Gear"),
+    "metadata_capture": tr("Shot"),
+    "metadata_process": tr("Development"),
     "metadata_scanning": tr("Scanning"),
-    "metadata_exposure": tr("Exposure"),
+    "metadata_exposure": tr("Shot"),
 }
 
 

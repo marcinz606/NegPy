@@ -50,10 +50,10 @@ class GeometrySidebar(BaseSidebar):
         default = DEFAULT_WORKSPACE_CONFIG.geometry
 
         # The toolbar's buttons, here too; MainWindow wires them to the same rotate and flip.
-        self.rot_l_btn = self._icon_action("mdi6.file-rotate-left", tr("Rotate CCW"))
-        self.rot_r_btn = self._icon_action("mdi6.file-rotate-right", tr("Rotate CW"))
-        self.flip_h_btn = self._icon_action("fa5s.arrows-alt-h", tr("Flip Horizontal"))
-        self.flip_v_btn = self._icon_action("fa5s.arrows-alt-v", tr("Flip Vertical"))
+        self.rot_l_btn = self._icon_action("mdi6.rotate-left", tr("Rotate CCW"))
+        self.rot_r_btn = self._icon_action("mdi6.rotate-right", tr("Rotate CW"))
+        self.flip_h_btn = self._icon_action("mdi6.flip-horizontal", tr("Flip Horizontal"))
+        self.flip_v_btn = self._icon_action("mdi6.flip-vertical", tr("Flip Vertical"))
         self.layout.addLayout(
             header_row(section_subheader(tr("ROTATE AND FLIP")), self.rot_l_btn, self.rot_r_btn, self.flip_h_btn, self.flip_v_btn)
         )

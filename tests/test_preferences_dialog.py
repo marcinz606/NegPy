@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from PyQt6.QtWidgets import QDialog
 
+from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.preferences_dialog import NUMBER_ROWS, PreferencesDialog, default_for, row_ceiling, row_recommendation
 from negpy.kernel.system.override import Machine
 from tests.conftest import FakeController, FakeRepo
@@ -17,6 +18,19 @@ class TestPreferencesDialog(unittest.TestCase):
     def test_every_performance_row_gets_a_spin_box(self):
         dlg = _dlg()
         self.assertEqual(set(dlg._spins), {row.key for row in NUMBER_ROWS})
+
+    def test_each_control_sits_in_the_card_of_its_subject(self):
+        dlg = _dlg()
+        cards = {card.toggle_button.accessibleName(): card for card in dlg.findChildren(CollapsibleSection)}
+        self.assertEqual(list(cards), ["Interface", "Canvas & Film Strip", "Frames & Edits", "Performance"])
+        for title, controls in {
+            "Interface": (dlg.language_combo, dlg.vision_combo, dlg.shortcut_hints_box),
+            "Canvas & Film Strip": (dlg.canvas_combo, dlg.strip_scrollbar_box, dlg.sticky_zoom_box),
+            "Frames & Edits": (dlg.sticky_settings_box, dlg.auto_thumbnails_box, dlg.semantic_box),
+            "Performance": (dlg.gpu_box, dlg.vram_warning_box, *dlg._spins.values()),
+        }.items():
+            for control in controls:
+                self.assertTrue(cards[title].isAncestorOf(control), title)
 
     def test_ui_scale_is_saved_as_a_fraction(self):
         dlg = _dlg(ui_scale=1.0)
@@ -64,6 +78,18 @@ class TestPreferencesDialog(unittest.TestCase):
         dlg = _dlg()
         dlg.canvas_combo.setCurrentIndex(dlg.canvas_combo.findData(1))
         dlg.session.set_canvas_bg.assert_called_once_with(1)
+
+    def test_photo_outline_defaults_off_and_goes_through_the_session(self):
+        dlg = _dlg()
+        self.assertFalse(dlg.canvas_outline_box.isChecked())
+        dlg.canvas_outline_box.setChecked(True)
+        dlg.session.set_canvas_outline.assert_called_once_with(True)
+
+    def test_film_strip_scrollbar_defaults_on_and_goes_through_the_session(self):
+        dlg = _dlg()
+        self.assertTrue(dlg.strip_scrollbar_box.isChecked())
+        dlg.strip_scrollbar_box.setChecked(False)
+        dlg.session.set_film_strip_scrollbar.assert_called_once_with(False)
 
     def test_automatic_thumbnail_updates_default_off_and_go_through_the_session(self):
         dlg = _dlg()

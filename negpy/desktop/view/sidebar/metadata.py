@@ -1,17 +1,11 @@
 from negpy.desktop.view.styles.templates import add_choice_items
 from negpy.kernel.system.i18n import tr
-import qtawesome as qta
 from dataclasses import asdict, replace
 from typing import Optional
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QFrame,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
-    QPushButton,
-    QScrollArea,
-    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -24,36 +18,29 @@ from negpy.desktop.settings_catalog import (
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import (
-    CARD_RAIL,
-    ICON_BUTTON_WIDTH,
     FIELD_LABEL_WIDTH,
     field_label,
     field_row,
-    hint_label,
-    section_subheader,
-    tool_toggle,
     wrap_tooltip,
 )
-from negpy.desktop.view.styles.fonts import mono_font_family
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.controller import AppController
 from negpy.desktop.view.widgets.collapsible import (
-    NO_ROLL_SCOPE_HINT,
-    PANE_GAP,
-    PANE_GAP_FOLDED,
     CollapsibleSection,
-    fit_pane,
+    headless_card,
     make_section,
 )
+from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog
 from negpy.desktop.view.widgets.step_combo import StepCombo
-from negpy.services.assets.rolls import ROLL_DEFAULT_FIELDS
-from negpy.desktop.view.widgets.sub_tabs import SubTabs, tab_page
+from negpy.services.assets.rolls import card_fields
+from negpy.desktop.view.widgets.sub_tabs import SubTabs, above_pages, tab_page
 from negpy.desktop.view.widgets.tab_header import TabHeader
 from negpy.desktop.view.widgets.assign_capture_times_dialog import open_assign_capture_times_dialog
 from negpy.desktop.view.widgets.granular_settings_dialog import open_sequential_frame_dialog
 from negpy.desktop.view.widgets.description_fields_dialog import DescriptionFieldsDialog
 from negpy.desktop.view.widgets.gear_catalog_dialog import resolve_other_gear_pick
 from negpy.desktop.view.widgets.location_picker_dialog import LocationPickerDialog
+from negpy.desktop.view.widgets.metadata_caption import MetadataCaption
 from negpy.desktop.view.widgets.saved_line_edit import SavedLineEdit
 from negpy.desktop.view.widgets.searchable_gear_combo import SearchableGearCombo
 from negpy.features.metadata.capture import (
@@ -80,6 +67,7 @@ from negpy.features.metadata.gear_models import GearLibrary
 from negpy.features.metadata.models import (
     DEFAULT_DESCRIPTION_FIELDS,
     FORMAT_OPTIONS,
+    GEAR_FIELDS,
     PROCESS_FIELDS,
     PUSH_PULL_LABELS,
     PUSH_PULL_VALUES,
@@ -95,25 +83,26 @@ from negpy.services.assets.presets import MetadataPresets
 
 PUSH_PULL_OPTIONS = [PUSH_PULL_LABELS[v] for v in PUSH_PULL_VALUES]
 _TAB_ICONS = {
-    "shot": "mdi6.camera-outline",
-    "process": "mdi6.flask-outline",
+    "fields": "mdi6.tag-outline",
     "presets": "mdi6.tag-multiple-outline",
     "gear": "mdi6.toolbox-outline",
 }
-_PREVIEW_HEIGHT = 164
-# The tab strip and a card header stay in view under a preview dragged tall.
-_TABS_MIN_HEIGHT = 160
-_CLEAR_MIN_WIDTH = 72
 _SEQUENCE_TOOLTIP = tr("Assign sequential capture frame numbers to the selected frames or the whole roll")
 _CAPTURE_TIMES_TOOLTIP = tr("Give the selected frames or the whole roll a day, a time in film order, a time zone and a place")
 
-_CLEAR_TOOLTIPS = {
-    "gear_clear_btn": (tr("Clear the camera, lens and film stock selections"), "metadata_clear_gear"),
-    "process_clear_btn": (
-        tr("Clear the saved process and the developer, dilution, push, time and temperature it fills"),
-        "metadata_clear_process",
-    ),
-    "scan_clear_btn": (tr("Clear the saved scan setup and its scanning note"), "metadata_clear_scanning"),
+# What each clear shortcut empties: what the card's own picks fill, so a roll name and a film format stay.
+_CLEARED_FIELDS = {
+    "metadata_clear_gear": tuple(f for f in GEAR_FIELDS if f not in ("format", "format_other")),
+    "metadata_clear_process": PROCESS_FIELDS,
+    "metadata_clear_scanning": SCANNING_FIELDS,
+}
+# One row on a card can hold several fields; the card counts the row once, under this name.
+_ROW_OF_FIELD = {
+    **dict.fromkeys(("camera_id", "camera_make", "camera_model"), "camera"),
+    **dict.fromkeys(("lens_id", "lens_make", "lens_model", "focal_length_mm", "max_aperture"), "lens"),
+    **dict.fromkeys(("film_stock_id", "film", "film_manufacturer", "film_iso", "film_color_type"), "film_stock"),
+    **dict.fromkeys(("format", "format_other"), "format"),
+    **dict.fromkeys(("gps_latitude", "gps_longitude", "location_city", "location_state", "location_country"), "place"),
 }
 
 
@@ -139,12 +128,9 @@ class MetadataSidebar(BaseSidebar):
         self.preview_timer.timeout.connect(self._update_preview)
 
         self._dirty = False
-        self._exif_locked = {"exposure": True}
         self._description_fields: tuple[str, ...] = conf.description_fields or DEFAULT_DESCRIPTION_FIELDS
 
         gear_body, gear = self._card_body()
-        gear.addWidget(hint_label(tr("Searches the gear that you declared as your own. Pick Other… for the full catalog.")))
-
         self.camera_combo = SearchableGearCombo(placeholder=tr("Search cameras…"))
         self.camera_combo.setToolTip(tr("Click and type to search for the original film camera body."))
         gear.addLayout(field_row(tr("Camera"), self.camera_combo))
@@ -157,25 +143,34 @@ class MetadataSidebar(BaseSidebar):
         self.film_stock_combo.setToolTip(tr("Click and type to search for the film stock of the original capture."))
         gear.addLayout(field_row(tr("Film stock"), self.film_stock_combo))
 
-        gear_actions_row = QHBoxLayout()
-        gear_actions_row.setSpacing(THEME.space_sm)
-        self.gear_clear_btn = self._labeled_action("", tr("Clear"), tr("Empty camera, lens and film stock"))
-        gear_actions_row.addWidget(self.gear_clear_btn)
-        self.gear_infer_btn = self._labeled_action(
-            "fa5s.magic",
-            tr("Infer from Folder Name"),
-            tr("Fill camera, film stock, ISO and capture date from this roll's folder name"),
-        )
-        gear_actions_row.addWidget(self.gear_infer_btn)
-        gear.addLayout(gear_actions_row)
-        self.gear_section = self._card(tr("Analog Gear"), "gear", gear_body, "fa5s.camera-retro")
+        self.format_combo = StepCombo()
+        self.format_combo.setToolTip(wrap_tooltip(tr("Film format written to the frame's metadata")))
+        add_choice_items(self.format_combo, FORMAT_OPTIONS)
+        self.format_combo.setCurrentIndex(max(0, self.format_combo.findData(format_label(conf.format))))
+        gear.addLayout(field_row(tr("Film format"), self.format_combo))
+
+        self.format_other_edit = QLineEdit()
+        self.format_other_edit.setPlaceholderText(tr("e.g. 6×7"))
+        self.format_other_edit.setText(conf.format_other)
+        self.format_other_edit.setToolTip(tr("The film format, when the list does not have it."))
+        self.format_other_edit.setVisible(conf.format == "Other")
+        gear.addWidget(self.format_other_edit)
+        self.gear_section = self._card(tr("Film and Gear"), "gear", gear_body, "fa5s.camera-retro")
 
         cap_body, cap = self._card_body()
+        self.capture_frame_edit = QLineEdit()
+        self.capture_frame_edit.setPlaceholderText(tr("e.g. 12"))
+        if conf.capture_frame is not None:
+            self.capture_frame_edit.setText(str(conf.capture_frame))
+        self.capture_frame_edit.setToolTip(tr("The scan capture frame number, used in export filename templates as {{ frame }}."))
+        self.frame_sequence_btn = self._labeled_action("", tr("Sequence…"), _SEQUENCE_TOOLTIP)
+        cap.addLayout(field_row(tr("Frame"), self.capture_frame_edit, self.frame_sequence_btn))
+
         self.capture_date_edit = QLineEdit()
         self.capture_date_edit.setPlaceholderText(tr(CAPTURE_DATE_HINT))
         self.capture_date_edit.setText(conf.capture_date)
         self.capture_date_edit.setToolTip(tr("When the picture was taken: a year, a month, a date, or a date and time."))
-        self.capture_times_btn = self._labeled_action("", tr("Assign Times…"), _CAPTURE_TIMES_TOOLTIP)
+        self.capture_times_btn = self._icon_action("fa5s.clock", _CAPTURE_TIMES_TOOLTIP)
         cap.addLayout(field_row(tr("Date"), self.capture_date_edit, self.capture_times_btn))
 
         place_row = QHBoxLayout()
@@ -197,25 +192,18 @@ class MetadataSidebar(BaseSidebar):
             tr("The time zone of the capture: empty takes the zone of the place, or type to choose another zone.")
         )
         cap.addLayout(field_row(tr("Time zone"), self.timezone_combo))
-        self.capture_section = self._card(tr("Capture"), "capture", cap_body, "fa5s.clock")
+
+        self.exposure_edit = QLineEdit()
+        self.exposure_edit.setPlaceholderText(tr("e.g. 1/125s f/2.8 ISO 400"))
+        self.exposure_edit.setText(conf.exposure_override)
+        self.exposure_edit.setToolTip(tr("The exposure of the original shot, as text such as 1/125s f/2.8 ISO 400 -1/3ev."))
+        cap.addLayout(field_row(tr("Exposure"), self.exposure_edit))
+        self.capture_section = self._card(tr("Shot"), "capture", cap_body, "fa5s.clock")
 
         proc_body, proc = self._card_body()
         self.process_combo = SearchableGearCombo(placeholder=tr("Search processes…"))
         self.process_combo.setToolTip(tr("A saved development recipe, which fills Developer and Push / Pull."))
         proc.addLayout(field_row(tr("Saved process"), self.process_combo))
-
-        self.format_combo = StepCombo()
-        self.format_combo.setToolTip(wrap_tooltip(tr("Film format written to the frame's metadata")))
-        add_choice_items(self.format_combo, FORMAT_OPTIONS)
-        self.format_combo.setCurrentIndex(max(0, self.format_combo.findData(format_label(conf.format))))
-        proc.addLayout(field_row(tr("Film format"), self.format_combo))
-
-        self.format_other_edit = QLineEdit()
-        self.format_other_edit.setPlaceholderText(tr("e.g. 6×7"))
-        self.format_other_edit.setText(conf.format_other)
-        self.format_other_edit.setToolTip(tr("The film format, when the list does not have it."))
-        self.format_other_edit.setVisible(conf.format == "Other")
-        proc.addWidget(self.format_other_edit)
 
         self.developer_edit = QLineEdit()
         self.developer_edit.setPlaceholderText(tr("e.g. D-76"))
@@ -241,15 +229,12 @@ class MetadataSidebar(BaseSidebar):
         self.dev_time_edit.setToolTip(tr("Development time, as mm:ss or plain minutes."))
         proc.addLayout(field_row(tr("Time"), self.dev_time_edit))
         self.dev_temp_edit = QLineEdit()
-        self.dev_temp_edit.setPlaceholderText(tr("e.g. 20"))
-        self.dev_temp_edit.setText(format_temperature(conf.process_temperature_c))
+        self.dev_temp_edit.setPlaceholderText(tr("e.g. 20 °C"))
+        self.dev_temp_edit.setText(_temperature_text(conf.process_temperature_c))
         self.dev_temp_edit.setToolTip(tr("The developer temperature, in degrees Celsius."))
-        proc.addLayout(field_row(tr("Temperature (°C)"), self.dev_temp_edit))
+        proc.addLayout(field_row(tr("Temperature"), self.dev_temp_edit))
 
-        self.process_clear_btn = self._labeled_action("", tr("Clear"), tr("Empty the saved process and everything it fills; Format stays"))
-        self.process_clear_btn.setMinimumWidth(_CLEAR_MIN_WIDTH)
-        proc.addWidget(self.process_clear_btn, 0, Qt.AlignmentFlag.AlignRight)
-        self.process_section = self._card(tr("Process"), "process", proc_body, "fa5s.flask")
+        self.process_section = self._card(tr("Development"), "process", proc_body, "fa5s.flask", expanded=False)
 
         scan_body, scan = self._card_body()
         self.scan_setup_combo = SearchableGearCombo(placeholder=tr("Search scan setups…"))
@@ -267,31 +252,7 @@ class MetadataSidebar(BaseSidebar):
         self.capture_roll_edit.setText(conf.capture_roll)
         self.capture_roll_edit.setToolTip(tr("The scan capture roll name, used in export filename templates as {{ roll }}."))
         scan.addLayout(field_row(tr("Roll"), self.capture_roll_edit))
-        self.capture_frame_edit = QLineEdit()
-        self.capture_frame_edit.setPlaceholderText(tr("e.g. 12"))
-        if conf.capture_frame is not None:
-            self.capture_frame_edit.setText(str(conf.capture_frame))
-        self.capture_frame_edit.setToolTip(tr("The scan capture frame number, used in export filename templates as {{ frame }}."))
-        self.frame_sequence_btn = self._labeled_action("", tr("Sequence…"), _SEQUENCE_TOOLTIP)
-        scan.addLayout(field_row(tr("Frame"), self.capture_frame_edit, self.frame_sequence_btn))
-
-        self.scan_clear_btn = self._labeled_action("", tr("Clear"), tr("Empty the saved setup and the scanning note; Roll and Frame stay"))
-        self.scan_clear_btn.setMinimumWidth(_CLEAR_MIN_WIDTH)
-        scan.addWidget(self.scan_clear_btn, 0, Qt.AlignmentFlag.AlignRight)
-        self.scanning_section = self._card(tr("Scanning"), "scanning", scan_body, "mdi6.scanner")
-
-        exp_body, exp = self._card_body()
-        exp.addWidget(
-            hint_label(
-                tr(
-                    "The exposure of the original shot, if you know it. Click the lock to type free text such as 1/125s f/2.8 ISO 400 -1/3ev."
-                )
-            )
-        )
-
-        self.exposure_label = field_label(tr("Exposure"), FIELD_LABEL_WIDTH)
-        self.exposure_edit = self._make_exif_field("exposure", exp, self.exposure_label)
-        self.exposure_section = self._card(tr("Exposure"), "exposure", exp_body, "fa5s.stopwatch")
+        self.scanning_section = self._card(tr("Scanning"), "scanning", scan_body, "mdi6.scanner", expanded=False)
 
         self._gear_combo_category = {
             id(self.camera_combo): "cameras",
@@ -302,95 +263,31 @@ class MetadataSidebar(BaseSidebar):
         }
         self._refresh_gear_combos()
 
-        self.preview_content = QFrame()
-        preview_layout = QVBoxLayout(self.preview_content)
-        preview_layout.setContentsMargins(THEME.space_lg, THEME.space_md, THEME.space_lg, THEME.space_md)
+        repo = self.controller.session.repo
+        self.caption = MetadataCaption(show_fields=repo.get_global_setting("metadata_all_fields") is True)
+        self.caption.set_protected(conf.protect_original_metadata)
+        self.layout.addWidget(above_pages(headless_card(self.caption)))
 
-        rows_body = QWidget()
-        rows_layout = QVBoxLayout(rows_body)
-        rows_layout.setContentsMargins(0, 0, 0, 0)
-        rows_layout.setSpacing(THEME.space_xs)
-        self.preview_rows = QVBoxLayout()
-        self.preview_rows.setSpacing(THEME.space_xs)
-        rows_layout.addLayout(self.preview_rows)
-        self.preview_empty = hint_label(tr("Select gear or enter process metadata to see a preview."))
-        rows_layout.addWidget(self.preview_empty)
-        rows_layout.addStretch()
-        self.preview_scroll = QScrollArea()
-        self.preview_scroll.setWidgetResizable(True)
-        self.preview_scroll.setWidget(rows_body)
-        preview_layout.addWidget(self.preview_scroll, 1)
-
-        self.preview_section = self._card(tr("Metadata Preview"), "preview", self.preview_content, "fa5s.eye", pane=True)
-        self.preview_content.setObjectName("scope_well")
-        # An icon as well as a name: in a narrow panel the button drops the name, so the card keeps its title.
-        self.description_fields_btn = self.preview_section.add_header_action(
-            "mdi6.text-box-outline", tr("Description…"), tr("Choose which fields join into EXIF ImageDescription")
-        )
-        # An export decision, not a roll fact, so it stays per frame and outside the cards it disables.
-        self.protect_btn = self.preview_section.add_header_toggle("fa5s.shield-alt", tr("Protect Original Metadata"))
-        self.protect_btn.setToolTip(
-            wrap_tooltip(
-                tr("Protect Original Metadata: export the source file's own metadata unchanged, without the Shot and Process cards.")
-            )
-        )
-        self.protect_btn.setChecked(conf.protect_original_metadata)
-
-        self.tab_headers: dict[str, TabHeader] = {}
-        self._tab_sections = {
-            "shot": (self.gear_section, self.capture_section, self.exposure_section),
-            "process": (self.process_section, self.scanning_section),
-        }
-        pages = []
-        for key, title in (("shot", tr("Shot")), ("process", tr("Process"))):
-            sections = self._tab_sections[key]
-            header = TabHeader(title, linked=True)
-            header.bind(sections)
-            card_keys = [k for k, section in self._scope_sections() if section in sections]
-            header.apply_requested.connect(lambda keys=card_keys: self._apply_cards(keys))
-            header.roll_revert_requested.connect(lambda keys=card_keys: self.controller.revert_to_roll(keys))
-            self.tab_headers[key] = header
-            pages.append((key, title, _TAB_ICONS[key], tab_page(header, *sections)))
+        sections = tuple(section for _keys, section in self._scope_sections())
+        self.tab_header = TabHeader(tr("Metadata"), linked=True)
+        self.tab_header.bind(sections)
+        self.tab_header.apply_requested.connect(lambda: self.controller.set_card_scope(self._card_keys(), "roll"))
+        self.tab_header.roll_revert_requested.connect(lambda: self.controller.revert_to_roll(self._card_keys()))
+        pages = [("fields", tr("Fields"), _TAB_ICONS["fields"], tab_page(*sections))]
         self._gear_pages: dict[str, QVBoxLayout] = {}
         for key, title in (("presets", tr("Presets")), ("gear", tr("My Gear"))):
             page = tab_page()
             self._gear_pages[key] = page.layout()
             pages.append((key, title, _TAB_ICONS[key], page))
         self._gear_panel = None
-        repo = self.controller.session.repo
-        self.tabs = SubTabs(repo, "metadata_tab", pages, icon_only=("presets", "gear"))
+        self.tabs = SubTabs(repo, "metadata_tab", pages, held={"fields": self.tab_header})
         self.tabs.current_changed.connect(self._on_tab_changed)
-        # One line naming every card this frame has taken off the roll, the same answer
-        # roll_override_summary gives on the Roll tab.
-        self.metadata_scope_hint = hint_label("", "muted")
-        self.metadata_scope_hint.setContentsMargins(2 * CARD_RAIL, 0, 2 * CARD_RAIL, 0)
-        self.metadata_scope_hint.setVisible(False)
-        self.tabs.layout().insertWidget(1, self.metadata_scope_hint)
+        self.layout.addWidget(self.tabs, 1)
 
-        # The preview is pinned over the tabs like Analysis over the Frame tab: folded, it keeps
-        # only its header, and the height dragged while it is open is kept.
-        saved_height = repo.get_global_setting("metadata_preview_height")
-        self._preview_height = saved_height if isinstance(saved_height, int) else _PREVIEW_HEIGHT
-        self._preview_split_shown = False
-        self.preview_split = QSplitter(Qt.Orientation.Vertical)
-        self.preview_split.setObjectName("panel_vsplitter")
-        self.preview_split.addWidget(self.preview_section)
-        self.preview_split.addWidget(self.tabs)
-        preview_open = self.preview_section.toggle_button.isChecked()
-        self.preview_split.setHandleWidth(PANE_GAP if preview_open else PANE_GAP_FOLDED)
-        self.preview_split.handle(1).setEnabled(preview_open)
-        self.preview_split.setCollapsible(0, False)
-        self.preview_split.setCollapsible(1, False)
-        self.preview_split.setStretchFactor(0, 0)
-        self.preview_split.setStretchFactor(1, 1)
-        self.preview_split.splitterMoved.connect(self._on_preview_split_moved)
-        self.preview_section.expanded_changed.connect(self._fit_preview)
-        self.layout.addWidget(self.preview_split, 1)
-
-        for key, section in self._scope_sections():
-            section.scope_selected.connect(lambda scope, k=key: self._on_scope_selected(k, scope))
-            section.reset_requested.connect(lambda k=key: self._reset_card(k))
-            section.roll_revert_requested.connect(lambda k=key: self.controller.revert_to_roll((k,)))
+        for keys, section in self._scope_sections():
+            section.scope_selected.connect(lambda scope, k=keys: self._on_scope_selected(k, scope))
+            section.reset_requested.connect(lambda k=keys: self._reset_card(k))
+            section.roll_revert_requested.connect(lambda k=keys: self.controller.revert_to_roll(k))
 
         # After every card: the tooltips it fills in span all of them.
         self.apply_shortcut_tooltips()
@@ -404,49 +301,32 @@ class MetadataSidebar(BaseSidebar):
         self.tabs.show_tab(key)
 
     def active_tab_header(self) -> Optional[TabHeader]:
-        return self.tab_headers.get(self.tabs.current_key())
-
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        # Before the first show the splitter has no real height, so a split set then is rescaled.
-        if not self._preview_split_shown:
-            self._preview_split_shown = True
-            QTimer.singleShot(0, lambda: self._fit_preview(self.preview_section.toggle_button.isChecked()))
-
-    def _on_preview_split_moved(self, *_) -> None:
-        if self.preview_section.toggle_button.isChecked():
-            self._preview_height = self.preview_split.sizes()[0]
-            self.controller.session.repo.save_global_setting("metadata_preview_height", self._preview_height)
-
-    def _fit_preview(self, expanded: bool) -> None:
-        self.preview_split.setHandleWidth(PANE_GAP if expanded else PANE_GAP_FOLDED)
-        self.preview_split.handle(1).setEnabled(expanded)
-        header = self.preview_section.sizeHint().height()
-        fit_pane(self.preview_split, 0, expanded, self._preview_height, header, _TABS_MIN_HEIGHT, resize=self._preview_split_shown)
+        return self.tab_header if self.tabs.current_key() == "fields" else None
 
     def _scope_sections(self) -> tuple:
-        """Every card whose fields are a roll fact, paired with its ROLL_DEFAULT_FIELDS
-        key. Preview owns no metadata of its own and is absent."""
+        """Every card with the ROLL_DEFAULT_FIELDS keys it drives: Shot drives two."""
         return (
-            ("metadata_gear", self.gear_section),
-            ("metadata_capture", self.capture_section),
-            ("metadata_process", self.process_section),
-            ("metadata_scanning", self.scanning_section),
-            ("metadata_exposure", self.exposure_section),
+            (("metadata_gear",), self.gear_section),
+            (("metadata_capture", "metadata_exposure"), self.capture_section),
+            (("metadata_process",), self.process_section),
+            (("metadata_scanning",), self.scanning_section),
         )
 
-    def _apply_cards(self, card_keys) -> None:
-        """Gives the roll every card on the tab this frame changed: the tab-wide twin of a card's Roll button."""
-        self.controller.set_card_scope(tuple(card_keys), "roll")
+    def _card_keys(self) -> tuple[str, ...]:
+        return tuple(key for keys, _section in self._scope_sections() for key in keys)
 
-    def _on_scope_selected(self, card_key: str, scope: str) -> None:
-        self.controller.set_card_scope(card_key, scope)
+    def _apply_roll_facts(self) -> None:
+        """Gives the roll the cards that describe a whole roll. Shot describes one photo, so it goes only from its own card."""
+        keys = tuple(key for keys, section in self._scope_sections() for key in keys if section is not self.capture_section)
+        self.controller.set_card_scope(keys, "roll")
+
+    def _on_scope_selected(self, card_keys: tuple[str, ...], scope: str) -> None:
+        self.controller.set_card_scope(card_keys, scope)
         self._sync_scope_buttons()
 
-    def _reset_card(self, card_key: str) -> None:
+    def _reset_card(self, card_keys: tuple[str, ...]) -> None:
         """Clears just this card's fields, then lets the roll fill them again on the cards
         still following it -- the same scoped reset every Roll-tab card has."""
-        _section, fields = ROLL_DEFAULT_FIELDS[card_key]
         default = MetadataConfig()
         before = self.state.config
         self.update_config_section(
@@ -454,51 +334,39 @@ class MetadataSidebar(BaseSidebar):
             persist=True,
             render=False,
             readback_metrics=False,
-            **{f: getattr(default, f) for f in fields},
+            **{f: getattr(default, f) for key in card_keys for f in card_fields(key)},
         )
         self.controller.sync_metadata_card_locks(before)
         self.sync_ui()
 
     def _sync_scope_buttons(self) -> None:
-        """Each card's Frame/Roll pair, Reset to Roll and edit count. Metadata is roll-wide by
+        """Each card's Frame | Roll choice and edit count. Metadata is roll-wide by
         default -- one camera, one stock, one development -- so a card reads Roll until
         this frame is given something of its own. Frames that are not one roll have no
         shared camera or stock to read, so they are the frame's own with Roll disabled."""
         has_roll = self.state.active_roll_id is not None
         conf = self.state.config.metadata
         default = MetadataConfig()
-        overridden = []
+        roll_facts = []
         locked_cards = self.controller.locked_roll_cards()
-        revertible = self.controller.roll_revert_cards([key for key, _ in self._scope_sections()])
-        for card_key, section in self._scope_sections():
-            _sec, fields = ROLL_DEFAULT_FIELDS[card_key]
-            section.set_modified(sum(getattr(conf, f) != getattr(default, f) for f in fields))
-            locked = card_key in locked_cards
-            label = AppController._ROLL_CARD_LABELS[card_key]
+        revertible = self.controller.roll_revert_cards(self._card_keys())
+        for card_keys, section in self._scope_sections():
+            changed = {f for key in card_keys for f in card_fields(key) if getattr(conf, f) != getattr(default, f)}
+            section.set_modified(len({_ROW_OF_FIELD.get(f, f) for f in changed}))
+            locked = not locked_cards.isdisjoint(card_keys)
+            label = AppController._ROLL_CARD_LABELS[card_keys[0]]
             section.set_scope_buttons(
                 True,
                 "frame" if locked or not has_roll else "roll",
-                roll_tooltip=(
-                    tr("{value} follows the roll: click to give the roll this frame's value", value=label)
-                    if has_roll
-                    else NO_ROLL_SCOPE_HINT
-                ),
-                frame_tooltip=tr("{value} is this frame's own", value=label),
                 roll_enabled=has_roll,
             )
-            section.set_roll_revert(card_key in revertible)
-            if locked:
-                overridden.append(label)
+            section.set_roll_revert(not revertible.isdisjoint(card_keys))
+            if locked and section is not self.capture_section:
+                roll_facts.append(label)
 
-        for header in self.tab_headers.values():
-            header.refresh()
-        for btn, key in zip(self.tabs.buttons, self.tabs.keys):
-            btn.set_edits(sum(section.modified_count for section in self._tab_sections.get(key, ())))
-        if overridden:
-            self.metadata_scope_hint.setText(tr("Keeps its own value on: {value}", value=", ".join(overridden)))
-        else:
-            self.metadata_scope_hint.setText("")
-        self.metadata_scope_hint.setVisible(bool(overridden))
+        self.tab_header.refresh()
+        self.tabs.button("fields").set_edits(sum(section.modified_count for _keys, section in self._scope_sections()))
+        self.caption.offer_to_roll(roll_facts if has_roll else [])
 
     def _card_body(self) -> tuple[QWidget, QVBoxLayout]:
         body = QWidget()
@@ -507,72 +375,22 @@ class MetadataSidebar(BaseSidebar):
         layout.setSpacing(THEME.space_md)
         return body, layout
 
-    def _card(self, title: str, key: str, content: QWidget, icon_name: str, pane: bool = False) -> CollapsibleSection:
+    def _card(self, title: str, key: str, content: QWidget, icon_name: str, expanded: bool = True) -> CollapsibleSection:
         return make_section(
             self.controller.session.repo,
             title,
             f"metadata_{key}",
             content,
             icon_name,
-            default_expanded=True,
-            pane=pane,
+            default_expanded=expanded,
         )
-
-    def _make_exif_field(self, key: str, layout: QVBoxLayout, label: QLabel) -> QLineEdit:
-        row = QHBoxLayout()
-        row.setSpacing(THEME.space_md)
-        row.addWidget(label)
-
-        edit = QLineEdit()
-        edit.setReadOnly(True)
-        edit.setPlaceholderText(tr("—"))
-        edit.setToolTip(tr("The exposure of the original shot."))
-        self._apply_lock_style(edit, locked=True)
-
-        lock_btn = tool_toggle("fa5s.lock", "", tr("Unlock to edit"))
-        lock_btn.setFixedWidth(ICON_BUTTON_WIDTH)
-        self._update_lock_icon(lock_btn, locked=True)
-        lock_btn.toggled.connect(lambda checked, k=key, e=edit, b=lock_btn: self._toggle_exif_lock(k, e, b, checked))
-
-        row.addWidget(edit)
-        row.addWidget(lock_btn)
-        layout.addLayout(row)
-        setattr(self, f"_{key}_lock_btn", lock_btn)
-        return edit
 
     def _set_metadata_controls_enabled(self, enabled: bool) -> None:
         for _key, section in self._scope_sections():
             section.setEnabled(enabled)
-        self.description_fields_btn.setEnabled(enabled)
+        self.caption.set_protected(not enabled)
         if self._gear_panel is not None:
             self._gear_panel.presets.set_apply_allowed(enabled)
-
-    def _apply_lock_style(self, edit: QLineEdit, locked: bool) -> None:
-        if locked:
-            edit.setStyleSheet(f"color: {THEME.text_secondary};")
-            edit.setReadOnly(True)
-        else:
-            edit.setStyleSheet(f"color: {THEME.text_primary};")
-            edit.setReadOnly(False)
-
-    def _update_lock_icon(self, btn: QPushButton, locked: bool) -> None:
-        icon_name = "fa5s.lock" if locked else "fa5s.lock-open"
-        color = THEME.text_hint if locked else THEME.text_primary
-        btn.setIcon(qta.icon(icon_name, color=color))
-
-    def _toggle_exif_lock(self, key: str, edit: QLineEdit, btn: QPushButton, checked: bool) -> None:
-        locked = not checked
-        self._exif_locked[key] = locked
-        self._apply_lock_style(edit, locked=locked)
-        self._update_lock_icon(btn, locked=locked)
-        if not locked:
-            edit.setFocus()
-        else:
-            # The typed text is flushed to the config before the display reads it back, so a
-            # re-lock that lands before the debounce fires does not lose it.
-            self._flush_exposure_override()
-            self._update_exif_display()
-        self._mark_dirty()
 
     def _on_protect_toggled(self, checked: bool) -> None:
         self._set_metadata_controls_enabled(not checked)
@@ -580,12 +398,12 @@ class MetadataSidebar(BaseSidebar):
         self.preview_timer.start()
 
     def _connect_signals(self) -> None:
-        self.protect_btn.toggled.connect(self._on_protect_toggled)
-        self.description_fields_btn.clicked.connect(self._open_description_fields)
-        self.gear_clear_btn.clicked.connect(self._on_gear_clear)
-        self.gear_infer_btn.clicked.connect(self._on_gear_infer_from_folder)
-        self.process_clear_btn.clicked.connect(self._on_process_clear)
-        self.scan_clear_btn.clicked.connect(self._on_scanning_clear)
+        self.caption.protect_toggled.connect(self._on_protect_toggled)
+        self.caption.description_requested.connect(self._open_description_fields)
+        self.caption.apply_requested.connect(self._apply_roll_facts)
+        self.caption.infer_requested.connect(self._on_gear_infer_from_folder)
+        self.caption.guide_requested.connect(self._open_preview_guide)
+        self.caption.fields_toggled.connect(lambda on: self.controller.session.repo.save_global_setting("metadata_all_fields", on))
         self.frame_sequence_btn.clicked.connect(self._open_sequence_dialog)
         self.capture_times_btn.clicked.connect(self._open_capture_times_dialog)
         self.camera_combo.selection_changed.connect(self._on_gear_changed)
@@ -614,6 +432,9 @@ class MetadataSidebar(BaseSidebar):
         self.exposure_edit.textChanged.connect(self._mark_dirty)
 
         self.controller.session.file_selected.connect(self._on_file_selected)
+
+    def _open_preview_guide(self) -> None:
+        SectionHelpDialog("metadata_preview", tr("Metadata Preview"), self, repo=self.controller.session.repo).exec()
 
     def _open_description_fields(self) -> None:
         dlg = DescriptionFieldsDialog(self._description_fields, self, repo=self.controller.session.repo)
@@ -758,25 +579,6 @@ class MetadataSidebar(BaseSidebar):
         combo.set_selected_id("")
         combo.blockSignals(False)
 
-    def _on_gear_clear(self) -> None:
-        cleared = replace(
-            self.state.config.metadata,
-            camera_id="",
-            lens_id="",
-            film_stock_id="",
-            camera_make="",
-            camera_model="",
-            lens_make="",
-            lens_model="",
-            focal_length_mm=None,
-            max_aperture=None,
-            film_iso=None,
-            film_manufacturer="",
-            film_color_type="",
-            film="",
-        )
-        self._apply_metadata_config(cleared)
-
     def _on_gear_infer_from_folder(self) -> None:
         """Matches the active roll's folder name (or the current frame's own folder,
         with no roll active) against your gear -- fills whichever of camera, film
@@ -805,16 +607,13 @@ class MetadataSidebar(BaseSidebar):
             return
         self._apply_metadata_config(updated)
 
-    def _clear_fields(self, fields: tuple[str, ...]) -> None:
+    def clear_card(self, action_id: str) -> None:
+        """Empties what one card's picks fill (the metadata_clear_* shortcuts)."""
+        if self.state.config.metadata.protect_original_metadata:
+            return
         defaults = MetadataConfig()
         self._dirty = False
-        self._apply_metadata_config(replace(self.state.config.metadata, **{f: getattr(defaults, f) for f in fields}))
-
-    def _on_process_clear(self) -> None:
-        self._clear_fields(PROCESS_FIELDS)
-
-    def _on_scanning_clear(self) -> None:
-        self._clear_fields(SCANNING_FIELDS)
+        self._apply_metadata_config(replace(self.state.config.metadata, **{f: getattr(defaults, f) for f in _CLEARED_FIELDS[action_id]}))
 
     def _open_sequence_dialog(self) -> None:
         result = open_sequential_frame_dialog(self, self.controller.session)
@@ -873,8 +672,6 @@ class MetadataSidebar(BaseSidebar):
             btn.setToolTip(tooltip_with_shortcut(btn.text(), tab_action) if tab_action else btn.text())
         self.frame_sequence_btn.setToolTip(tooltip_with_shortcut(_SEQUENCE_TOOLTIP, "assign_sequential_frame"))
         self.capture_times_btn.setToolTip(tooltip_with_shortcut(_CAPTURE_TIMES_TOOLTIP, "assign_capture_times"))
-        for attr, (text, action_id) in _CLEAR_TOOLTIPS.items():
-            getattr(self, attr).setToolTip(tooltip_with_shortcut(text, action_id))
 
     def _apply_preset(self, name: str) -> None:
         data = MetadataPresets.load_preset(name) if name else None
@@ -1017,11 +814,6 @@ class MetadataSidebar(BaseSidebar):
         fmt = format_value(self.format_combo.currentData())
         pp_idx = self.push_pull_combo.currentIndex()
 
-        if not self._exif_locked.get("exposure", True):
-            exposure_override = self.exposure_edit.text().strip()
-        else:
-            exposure_override = self.state.config.metadata.exposure_override
-
         frame_text = self.capture_frame_edit.text().strip()
         capture_frame = None
         if frame_text:
@@ -1056,7 +848,7 @@ class MetadataSidebar(BaseSidebar):
             scanning=self.scanning_edit.text().strip(),
             capture_roll=self.capture_roll_edit.text().strip(),
             capture_frame=capture_frame,
-            exposure_override=exposure_override,
+            exposure_override=self.exposure_edit.text().strip(),
         )
         self.controller.sync_metadata_card_locks(before)
         self._sync_scope_buttons()
@@ -1072,7 +864,6 @@ class MetadataSidebar(BaseSidebar):
         self.block_signals(True)
         try:
             self._set_metadata_controls_enabled(not conf.protect_original_metadata)
-            self.protect_btn.setChecked(conf.protect_original_metadata)
             self._refresh_gear_combos()
 
             self.format_combo.setCurrentIndex(max(0, self.format_combo.findData(format_label(conf.format))))
@@ -1088,7 +879,7 @@ class MetadataSidebar(BaseSidebar):
             idx = PUSH_PULL_VALUES.index(conf.push_pull) if conf.push_pull in PUSH_PULL_VALUES else 3
             self.push_pull_combo.setCurrentIndex(idx)
             self.dev_time_edit.setText(format_dev_time(conf.process_time_seconds))
-            self.dev_temp_edit.setText(format_temperature(conf.process_temperature_c))
+            self.dev_temp_edit.setText(_temperature_text(conf.process_temperature_c))
             self._flag_invalid(self.dev_time_edit, False)
             self._flag_invalid(self.dev_temp_edit, False)
             self.scanning_edit.setText(conf.scanning)
@@ -1096,73 +887,21 @@ class MetadataSidebar(BaseSidebar):
             self.capture_frame_edit.setText("" if conf.capture_frame is None else str(conf.capture_frame))
             self._description_fields = conf.description_fields or DEFAULT_DESCRIPTION_FIELDS
 
-            if conf.exposure_override:
-                self._set_exif_text_quiet("exposure", conf.exposure_override)
-            else:
-                self._update_exif_display()
+            self.exposure_edit.setText(conf.exposure_override)
         finally:
             self.block_signals(False)
 
         self._schedule_preview()
 
-    def _set_exif_text_quiet(self, key: str, text: str) -> None:
-        edit = getattr(self, f"{key}_edit", None)
-        if edit is None:
-            return
-        edit.blockSignals(True)
-        try:
-            edit.setText(text)
-        finally:
-            edit.blockSignals(False)
-
     def _on_file_selected(self, _path: str) -> None:
         self._dirty = False
-        self._reset_exif_locks()
         self.sync_ui()
-
-    def _reset_exif_locks(self) -> None:
-        self._exif_locked["exposure"] = True
-        self._apply_lock_style(self.exposure_edit, locked=True)
-        btn = getattr(self, "_exposure_lock_btn", None)
-        if btn is not None:
-            btn.blockSignals(True)
-            btn.setChecked(False)
-            btn.blockSignals(False)
-            self._update_lock_icon(btn, locked=True)
-
-    def _flush_exposure_override(self) -> None:
-        """Persist the field's current text as the exposure override on re-lock."""
-        text = self.exposure_edit.text().strip()
-        if text != self.state.config.metadata.exposure_override:
-            before = self.state.config
-            self.update_config_section(
-                "metadata",
-                persist=True,
-                render=False,
-                readback_metrics=False,
-                exposure_override=text,
-            )
-            self.controller.sync_metadata_card_locks(before)
-            self._sync_scope_buttons()
-
-    def _update_exif_display(self) -> None:
-        conf = self.state.config.metadata
-        if conf.exposure_override:
-            self._set_exif_text_quiet("exposure", conf.exposure_override)
-        else:
-            self._set_exif_text_quiet("exposure", "")
 
     def _preview_metadata_config(self):
         """MetadataConfig from the live form so preview tracks edits before debounce persist."""
         conf = self.state.config.metadata
         fmt = format_value(self.format_combo.currentData())
         pp_idx = self.push_pull_combo.currentIndex()
-        exposure_override = ""
-        if not self._exif_locked.get("exposure", True):
-            exposure_override = self.exposure_edit.text().strip()
-        else:
-            exposure_override = conf.exposure_override
-
         parsed_date = parse_capture_date(self.capture_date_edit.text())
 
         return replace(
@@ -1181,51 +920,15 @@ class MetadataSidebar(BaseSidebar):
             process_temperature_c=self._dev_temp_value(),
             scanning_id=self.scan_setup_combo.selected_id(),
             scanning=self.scanning_edit.text().strip(),
-            exposure_override=exposure_override,
+            exposure_override=self.exposure_edit.text().strip(),
             description_fields=self._description_fields,
         )
 
     def _update_preview(self) -> None:
-        while self.preview_rows.count():
-            item = self.preview_rows.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-
-        conf = self.state.config.metadata
-        if conf.protect_original_metadata:
-            self.preview_empty.setText(tr("Original metadata will be copied from the source file on export."))
-            self.preview_empty.setVisible(True)
-            self.preview_section.setEnabled(True)
+        if self.state.config.metadata.protect_original_metadata:
+            self.caption.show_protected()
             return
-
-        payload = build_metadata_payload(self._preview_metadata_config(), self._gear_library, self._source_exif())
-        sections = payload.to_preview_sections()
-
-        self.preview_empty.setText(tr("Select gear or enter process metadata to see a preview."))
-        self.preview_empty.setVisible(not sections)
-        mono = f"font-family: {mono_font_family()}; font-size: {THEME.font_size_small}px;"
-
-        labels: list[QLabel] = []
-        for i, (title, rows) in enumerate(sections):
-            self.preview_rows.addWidget(section_subheader(title, top=THEME.space_xl if i else 0))
-            for label, value in rows:
-                row = QWidget()
-                row_layout = QHBoxLayout(row)
-                row_layout.setContentsMargins(0, 0, 0, 0)
-                row_layout.setSpacing(THEME.space_md)
-                lbl = QLabel(tr(label))
-                lbl.setStyleSheet(f"color: {THEME.text_hint}; {mono}")
-                lbl.ensurePolished()
-                labels.append(lbl)
-                val = QLabel(value)
-                val.setWordWrap(True)
-                val.setStyleSheet(f"color: {THEME.text_primary}; {mono}")
-                row_layout.addWidget(lbl)
-                row_layout.addWidget(val, 1)
-                self.preview_rows.addWidget(row)
-        width = max((lbl.sizeHint().width() for lbl in labels), default=0)
-        for lbl in labels:
-            lbl.setFixedWidth(width)
+        self.caption.show_payload(build_metadata_payload(self._preview_metadata_config(), self._gear_library, self._source_exif()))
 
     def attach_gear_panel(self, panel) -> None:
         """My Gear and Presets as the last two tabs, and their library and preset signals."""
@@ -1253,3 +956,7 @@ class MetadataSidebar(BaseSidebar):
 
 def _zone_or_empty(name: str) -> str:
     return name if is_zone(name) else ""
+
+
+def _temperature_text(celsius: Optional[float]) -> str:
+    return f"{format_temperature(celsius)} °C" if celsius is not None else ""

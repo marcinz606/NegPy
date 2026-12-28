@@ -388,7 +388,7 @@ class MainWindow(QMainWindow):
         self.central_splitter.addWidget(self.reference_pane)
         self.central_splitter.addWidget(self.central_column)
         self.central_splitter.setCollapsible(1, False)
-        # The Film Strip under the canvas, the toolbar at the window's bottom: the splitter sets the
+        # The toolbar under the canvas, the Film Strip at the window's bottom: the splitter sets the
         # strip's height, the toolbar's chevron collapses it.
         self.file_browser = FileBrowser(self.controller)
         self.toolbar.set_roll_row(self.file_browser.roll_row)
@@ -396,12 +396,12 @@ class MainWindow(QMainWindow):
         pane_layout = QVBoxLayout(self.strip_pane)
         pane_layout.setContentsMargins(0, 0, 0, 0)
         pane_layout.setSpacing(0)
-        pane_layout.addWidget(self.file_browser, 1)
         pane_layout.addWidget(self.toolbar)
+        pane_layout.addWidget(self.file_browser, 1)
         self.strip_splitter = QSplitter(Qt.Orientation.Vertical)
         self.strip_splitter.setObjectName("strip_splitter")
         self._strip_handle_width = self.strip_splitter.handleWidth()
-        self._sync_strip_handle()
+        self._sync_canvas_ground()
         self.strip_splitter.addWidget(self.central_splitter)
         self.strip_splitter.addWidget(self.strip_pane)
         self.strip_splitter.setCollapsible(0, False)
@@ -462,7 +462,6 @@ class MainWindow(QMainWindow):
         self.strip_splitter.splitterMoved.connect(self._on_strip_splitter_moved)
         expanded = bool(repo.get_global_setting(_STRIP_EXPANDED_KEY, True))
         self.file_browser.setVisible(expanded)
-        self.toolbar.set_strip_expanded(expanded)
         self._apply_strip_constraints(expanded)
 
     TOOL_LABELS: dict[ToolMode, str] = {
@@ -554,10 +553,12 @@ class MainWindow(QMainWindow):
         self.strip_splitter.setHandleWidth(self._strip_handle_width if expanded else 0)
         fit_pane(self.strip_splitter, 1, expanded, self._strip_open_height, self.toolbar.sizeHint().height(), _CANVAS_MIN_HEIGHT)
 
-    def _sync_strip_handle(self) -> None:
-        """The handle above the strip takes the table's color and no grip, so it reads as the strip's top edge."""
+    def _sync_canvas_ground(self) -> None:
+        """The info strip, the Film Strip's handle and the toolbar take the canvas background, so no edge shows between them."""
         color = table_color(self.state.canvas_bg_index)
         self.strip_splitter.setStyleSheet(f"QSplitter#strip_splitter::handle {{ background: {color}; }}")
+        for part in (self.canvas.hud, self.file_browser, self.toolbar):
+            part.set_ground(color)
 
     def _on_strip_splitter_moved(self, *_args) -> None:
         if not self.film_strip_expanded():
@@ -573,7 +574,6 @@ class MainWindow(QMainWindow):
         if not expanded and self.film_strip_expanded():
             self._strip_open_height = self.strip_pane.height()
         self.file_browser.setVisible(expanded)
-        self.toolbar.set_strip_expanded(expanded)
         if persist:
             self.controller.session.repo.save_global_setting(_STRIP_EXPANDED_KEY, expanded)
         self._apply_strip_constraints(expanded)
@@ -727,13 +727,13 @@ class MainWindow(QMainWindow):
         self.canvas.hud.showMessage(tr("Panel layout reset"), timeout=1500)
 
     def _sync_analysis_plate(self) -> None:
-        """One chart stack serves the Analysis card and the canvas plate: it moves to the one in view."""
+        """One set of charts serves the Analysis card and the canvas plate: it moves to the one in view."""
         plate = self.canvas.analysis_plate
         wanted = self.right_panel.analysis_overlay_wanted()
         if wanted == plate.holds_charts():
             return
         if wanted:
-            plate.hold(self.right_panel.chart_stack)
+            plate.hold(self.right_panel.chart_row)
         else:
             plate.release()
             self.right_panel.chart_well.take_back()
@@ -741,7 +741,7 @@ class MainWindow(QMainWindow):
     def _connect_signals(self) -> None:
         """Wire controller and view."""
         browser = self.file_browser
-        self.controller.session.canvas_bg_changed.connect(self._sync_strip_handle)
+        self.controller.session.canvas_bg_changed.connect(self._sync_canvas_ground)
         browser.light_table_opened.connect(lambda: self.set_light_table(False))
         # A canvas tool or peek acts on the photo, so turning one on shows the canvas.
         self.controller.tool_sync_requested.connect(self._leave_light_table_for_canvas)
@@ -826,6 +826,7 @@ class MainWindow(QMainWindow):
         self.controller.session.settings_copied.connect(lambda: self.canvas.hud.showMessage(tr("Settings copied"), timeout=1500))
         self.controller.session.settings_pasted.connect(lambda: self.canvas.hud.showMessage(tr("Settings pasted"), timeout=1500))
         self.controller.session.color_vision_changed.connect(self.canvas.overlay.update)
+        self.controller.session.canvas_outline_changed.connect(self.canvas.overlay.update)
         model = self.controller.session.asset_model
         for signal in (model.layoutChanged, model.modelReset, model.rowsRemoved):
             signal.connect(self._leave_empty_light_table)
@@ -1193,7 +1194,8 @@ class MainWindow(QMainWindow):
                 self.canvas.overlay.recipe(brief=st.canvas_info_level == INFO_BASIC, with_frame=False),
                 frame_position(self.controller.session.asset_model, st.selected_file_idx),
                 proof,
-            )
+            ),
+            name=os.path.basename(st.current_file_path),
         )
         self._on_zoom_info_changed(self.canvas.zoom_level)
 

@@ -90,6 +90,8 @@ from negpy.desktop.view.styles.templates import (
     BAR_TRACK_BUTTON_HEIGHT,
     hint_label,
     icon_text,
+    bar_inks,
+    ink_on,
     labeled_action,
     labeled_toggle_qss,
     name_labeled_button,
@@ -142,8 +144,7 @@ class _ThumbnailDelegate(QStyledItemDelegate):
         self._activity_icon = qta.icon("fa5s.image", color=THEME.text_secondary)
         self._average_icon = qta.icon("mdi6.filmstrip", color=THEME.mark_photo)
         self._outlier_icon = qta.icon("mdi6.filmstrip", color=THEME.warn_amber)
-        # The Frame half of a card's Frame/Roll pair: this frame keeps its own value.
-        self._own_icon = qta.icon("fa5s.image", color=THEME.scope_frame)
+        self._own_icon = qta.icon("fa5s.image", color=THEME.mark_photo)
         self._activity_key = ""
         self._activity_index = QPersistentModelIndex()
         self._activity_phase = 0.0
@@ -927,7 +928,7 @@ class _FilmGridView(ThumbnailGridView):
             self.setStyleSheet(qss)
 
     def _table_qss(self, color: str) -> str:
-        return f"QListView {{ background-color: {color}; border: none; }}"
+        return f"QListView {{ background-color: {color}; border: none; border-radius: 0; }}"
 
     def set_film(self, geometry: FilmGeometry) -> None:
         """Lays the cells out again for a new film."""
@@ -1392,10 +1393,14 @@ class _FilmStripView(_FilmGridView):
         self.setFlow(QListView.Flow.LeftToRight)
         self.setWrapping(False)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        # Always on, so the viewport height that sizes the frames never changes as the row grows.
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.show_scrollbar(True)
         self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self._wheel_axis: Optional[str] = None
+
+    def show_scrollbar(self, shown: bool) -> None:
+        # Never as needed: the viewport height sizes the frames, so it must not change as the row grows.
+        policy = Qt.ScrollBarPolicy.ScrollBarAlwaysOn if shown else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        self.setHorizontalScrollBarPolicy(policy)
 
     def _table_qss(self, color: str) -> str:
         return (
@@ -1588,17 +1593,17 @@ class FileBrowser(QWidget):
             tr("Filter the frames: a word matches the file name, and terms such as film:portra iso:>=400 -rejected: match frame data.")
         )
         self.search_input.setClearButtonEnabled(True)
-        self.search_input.addAction(
-            qta.icon("fa5s.search", color=THEME.text_secondary),
-            QLineEdit.ActionPosition.LeadingPosition,
-        )
+        self._bar_inks = bar_inks(THEME.bg_panel)
+        search_mark = QAction(self)
+        self.search_input.addAction(search_mark, QLineEdit.ActionPosition.LeadingPosition)
         # The elastic item in the row: _fit_roll_row reads its width.
         self.search_input.setMinimumWidth(40)
         self.search_input.setFixedHeight(BAR_BUTTON_HEIGHT)
         self.search_input.installEventFilter(self)
         # Same query text, wider net: the box filters what is loaded, and this runs it
         # against every library folder and opens what it finds.
-        self.library_search_action = QAction(qta.icon("mdi.folder-search-outline", color=THEME.text_hint), "", self)
+        self.library_search_action = QAction(self)
+        self._box_icons: dict[QAction, str] = {search_mark: "fa5s.search", self.library_search_action: "mdi.folder-search-outline"}
         self.search_input.addAction(self.library_search_action, QLineEdit.ActionPosition.TrailingPosition)
         self.library_search_action.setToolTip(tr("Search the whole library and load the matches."))
         self.regex_action = self._box_toggle("mdi6.regex", tr("Regex mode"))
@@ -1608,16 +1613,13 @@ class FileBrowser(QWidget):
             "mdi.image-search-outline", tr("Search by meaning: describe what you are looking for, in place of field:value terms")
         )
         self.semantic_action.setVisible(False)
+        self._sync_box_icons()
 
         self._refresh_progress = ""
         self._baseline_progress = ""
         # First in the Roll row: the roll's name over the tally of its frames.
         self.roll_name_label = QLabel("")
-        self.roll_name_label.setStyleSheet(
-            f"color: {THEME.text_primary}; font-size: {THEME.font_size_header}px; font-weight: {THEME.weight_semibold};"
-        )
         self.tally_label = ElidedLabel("")
-        self.tally_label.setStyleSheet(f"color: {THEME.text_hint}; font-size: {THEME.font_size_small}px;")
         self.roll_title = QWidget()
         self.roll_title.setMaximumWidth(_ROLL_TITLE_MAX_WIDTH)
         title_col = QVBoxLayout(self.roll_title)
@@ -1628,6 +1630,7 @@ class FileBrowser(QWidget):
         self.roll_title.setVisible(False)
 
         self.list_view = _FilmStripView()
+        self.list_view.show_scrollbar(self.session.state.film_strip_scrollbar)
         self._thumbnail_delegate = _FilmDelegate(self.list_view, state=self.session.state)
         self._make_grid(self.list_view, self._thumbnail_delegate)
         # The Light Table; MainWindow lays it out in the canvas's place.
@@ -1732,6 +1735,7 @@ class FileBrowser(QWidget):
         for widget in (self.roll_title, self.save_roll_btn, self.hot_folder_btn, self._title_separator):
             roll_layout.addWidget(widget)
         roll_layout.addWidget(self.search_input, 1)
+        roll_layout.addWidget(self._create_separator())
         roll_layout.addWidget(self.sort_btn)
         roll_layout.addWidget(self.sheet_btn)
         roll_layout.addWidget(self._create_separator())
@@ -1762,6 +1766,7 @@ class FileBrowser(QWidget):
         self._sync_hot_folder()
         self.controller.thumbnail_refresh_state_changed.connect(self._on_thumbnail_refresh_state_changed)
         self.session.canvas_bg_changed.connect(self._sync_film)
+        self.session.film_strip_scrollbar_changed.connect(self.list_view.show_scrollbar)
         model = self.session.asset_model
         for signal in (model.dataChanged, model.layoutChanged, model.modelReset, model.rowsInserted, model.rowsRemoved):
             signal.connect(lambda *_args: self._rebate_timer.start())
@@ -1849,6 +1854,28 @@ class FileBrowser(QWidget):
             else:
                 view.viewport().update()
             view.set_table_color(table)
+
+    def set_ground(self, ground: str) -> None:
+        """The canvas background, which the roll's title and the empty strip's message read against."""
+        self.roll_name_label.setStyleSheet(
+            f"color: {ink_on(THEME.text_primary, ground)}; font-size: {THEME.font_size_header}px; font-weight: {THEME.weight_semibold};"
+        )
+        hint = ink_on(THEME.text_hint, ground)
+        self.tally_label.setStyleSheet(f"color: {hint}; font-size: {THEME.font_size_small}px;")
+        self.empty_label.setStyleSheet(f"color: {hint}; background: {ground};")
+        self._bar_inks = inks = bar_inks(ground)
+        self.search_input.setStyleSheet(
+            f"QLineEdit {{ background-color: {inks.track}; border: 1px solid {inks.track}; border-radius: {THEME.radius_lg}px;"
+            f" color: {inks.ink}; placeholder-text-color: {inks.dim}; }}"
+            f"QLineEdit:focus {{ border: 1px solid {THEME.border_focus}; }}"
+        )
+        self._sync_box_icons()
+
+    def _sync_box_icons(self, *_args) -> None:
+        """The filter box's icons; a switch is lit while on."""
+        inks = self._bar_inks
+        for action, name in self._box_icons.items():
+            action.setIcon(qta.icon(name, color=inks.ink if action.isChecked() else inks.dim, color_disabled=inks.off))
 
     def _open_from_light_table(self, index) -> None:
         if index.isValid():
@@ -2280,14 +2307,12 @@ class FileBrowser(QWidget):
     def _box_toggle(self, icon_name: str, tooltip: str) -> QAction:
         """A switch inside the filter box, its icon lit while on."""
 
-        def icon(on: bool) -> QIcon:
-            return qta.icon(icon_name, color=THEME.text_primary if on else THEME.text_hint, color_disabled=THEME.text_muted)
-
-        action = QAction(icon(False), "", self)
+        action = QAction(self)
+        self._box_icons[action] = icon_name
         self.search_input.addAction(action, QLineEdit.ActionPosition.TrailingPosition)
         action.setCheckable(True)
         action.setToolTip(tooltip)
-        action.toggled.connect(lambda on: action.setIcon(icon(on)))
+        action.toggled.connect(self._sync_box_icons)
         return action
 
     def _show_save_roll(self, wanted: bool) -> None:
@@ -2423,7 +2448,9 @@ class FileBrowser(QWidget):
             # Empty space carries the session-level tools, so they stay reachable without travelling
             # back to the toolbar at the top of the panel, and are discoverable at all when the
             # session is empty.
-            self._build_session_menu().exec(view.viewport().mapToGlobal(pos))
+            menu = self._build_session_menu()
+            self._add_scrollbar_action(menu, view)
+            menu.exec(view.viewport().mapToGlobal(pos))
             return
         actual = self.session.asset_model.display_to_actual(index.row())
         if actual < 0:
@@ -2438,7 +2465,17 @@ class FileBrowser(QWidget):
             self.session.select_file(actual, selection_override=list(state.selected_indices))
 
         menu = self.build_frame_menu()
+        self._add_scrollbar_action(menu, view)
         menu.exec(view.viewport().mapToGlobal(pos))
+
+    def _add_scrollbar_action(self, menu: QMenu, view) -> None:
+        if view is not self.list_view:
+            return
+        menu.addSeparator()
+        action = menu.addAction(tr("Film Strip Scroll Bar"))
+        action.setCheckable(True)
+        action.setChecked(self.session.state.film_strip_scrollbar)
+        action.toggled.connect(self.session.set_film_strip_scrollbar)
 
     def _source_name(self) -> str:
         idx = self.session.state.selected_file_idx

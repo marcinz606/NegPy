@@ -242,7 +242,7 @@ class MetadataPayload:
         if self.development_temperature:
             process.append((mark("Development temperature"), self.development_temperature))
         if process:
-            sections.append((mark("Process"), process))
+            sections.append((mark("Development"), process))
 
         summary: list[tuple[str, str]] = []
         if self.image_description:

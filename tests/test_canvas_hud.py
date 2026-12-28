@@ -127,26 +127,41 @@ def test_set_progress_show_hide(qapp):
 
 def _bar_pixels(hud):
     image = hud.grab().toImage()
-    y = image.height() - 2
-    return [image.pixelColor(x, y).name() for x in range(image.width())]
+    return [image.pixelColor(x, 7).name() for x in range(image.width())]
 
 
 def test_a_short_batch_paints_one_segment_per_item(qapp):
     hud = _hud(width=400)
     hud.set_progress(1, 4)
     row = _bar_pixels(hud)
-    fill, track = QColor(THEME.progress_fill).name(), QColor(THEME.border_primary).name()
-    assert row[10] == fill and row[150] == track and row[390] == track
-    assert row[99] not in (fill, track), "a gap separates the segments"
+    fill, ground = THEME.progress_fill_light.lower(), THEME.bg_panel.lower()
+    assert row[50] == fill and row[150] == row[350] not in (fill, ground)
+    assert row[5] == row[104] == row[395] == ground, "the bar is inset and a gap separates the segments"
 
 
 def test_a_long_job_paints_one_continuous_bar(qapp):
     hud = _hud(width=400)
     hud.set_progress(50, 100)
     row = _bar_pixels(hud)
-    fill, track = QColor(THEME.progress_fill).name(), QColor(THEME.border_primary).name()
-    assert set(row[:198]) == {fill}
-    assert set(row[202:]) == {track}
+    assert set(row[16:196]) == {THEME.progress_fill_light.lower()}
+    assert len(set(row[204:384])) == 1 and row[300] not in (row[100], THEME.bg_panel.lower())
+
+
+def test_the_bar_takes_the_red_that_stands_out_from_the_canvas(qapp):
+    hud = _hud(width=400)
+    hud.set_progress(50, 100)
+    for ground, fill in ((THEME.canvas_bg_mid_grey, THEME.progress_fill_light), (THEME.canvas_bg_white, THEME.progress_fill)):
+        hud.set_ground(ground)
+        assert _bar_pixels(hud)[100] == fill.lower()
+
+
+def test_a_job_with_abort_does_not_change_the_strips_height(qapp):
+    hud = _hud()
+    hud.update_info("frame.dng", "Grade 2")
+    hud.showMessage("Exporting: frame.dng (1/4)", -1)
+    hud.set_abortable(True)
+    hud.set_progress(1, 4)
+    assert hud.heightForWidth(hud.width()) <= hud.minimumHeight()
 
 
 def test_zoom_note_survives_a_metadata_refresh(qapp):
@@ -297,3 +312,56 @@ def test_undo_is_offered_beside_a_batch_message_and_withdrawn_on_click(qapp):
     hud.undo_button.click()
     assert fired == [True]
     assert not hud.undo_button.isVisibleTo(hud)
+
+
+def test_the_strip_fills_with_the_canvas_background_and_its_text_reads_on_it(qapp):
+    from negpy.desktop.view.canvas.toolbar import CANVAS_COLORS
+    from negpy.desktop.view.styles.templates import contrast
+
+    def ink(label) -> str:
+        return label.styleSheet().split("color: ")[1][:7]
+
+    hud = _hud()
+    hud.update_info("frame.dng", "Grade 2")
+    hud.showMessage("Could not read the file", -1, kind="error")
+    for ground, *_ in CANVAS_COLORS:
+        hud.set_ground(ground)
+        image = hud.grab().toImage()
+        for y in (0, hud.height() - 1):
+            assert image.pixelColor(hud.width() // 2, y).name() == ground.lower()
+        for label in (hud.lbl_left, hud.lbl_right, hud.message):
+            assert contrast(ink(label), ground) >= 4.5, (ground, ink(label))
+
+
+def test_text_that_already_reads_keeps_its_color():
+    from negpy.desktop.view.styles.templates import ink_on
+
+    assert ink_on(THEME.warn_amber, THEME.canvas_bg_black) == THEME.warn_amber
+
+
+def test_text_is_light_up_to_mid_gray():
+    from negpy.desktop.view.styles.templates import ink_on
+
+    for ground in (THEME.canvas_bg_light_grey, THEME.canvas_bg_white):
+        assert QColor(ink_on(THEME.text_secondary, ground)).lightnessF() < 0.45
+    for ground in (THEME.canvas_bg_black, THEME.canvas_bg_dark_grey, THEME.canvas_bg_mid_grey):
+        assert QColor(ink_on(THEME.text_secondary, ground)).lightnessF() > 0.7
+
+
+def test_the_sides_show_their_whole_text_while_it_fits(qapp):
+    hud = _hud(width=700)
+    hud.update_info("frame.dng · 6000 × 4000 px", "Digital (Adobe RGB) · Print Density 0.70 (auto) · Grade ISO-R 67 (auto)", "frame.dng")
+    hud.layout().activate()
+    assert not hud.lbl_left.is_elided() and not hud.lbl_right.is_elided()
+    hud.resize(300, hud.height())
+    hud.grab()
+    assert hud.lbl_right.is_elided()
+
+
+def test_a_job_message_leaves_no_gap_before_abort(qapp):
+    hud = _hud(width=1400)
+    hud.showMessage("Exporting: frame.dng (1/4)", -1)
+    hud.set_abortable(True)
+    hud.layout().activate()
+    text = hud.message.fontMetrics().horizontalAdvance(hud.message.text())
+    assert text <= hud.message.width() <= text + THEME.space_xl

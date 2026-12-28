@@ -108,6 +108,7 @@ class ExportSettingsForm(QWidget):
         self._build_size(root)
         self._build_color(root)
         self._build_destination(root)
+        self.setProperty("fields_to_edge", True)
         align_slider_columns(self)
 
     # --- FORMAT --------------------------------------------------------------

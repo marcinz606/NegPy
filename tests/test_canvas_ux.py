@@ -1,17 +1,23 @@
 """Canvas chrome: fit margin, navigator map, cursor probe chip and the persisted view preferences."""
 
+from dataclasses import replace
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 from conftest import FakeRepo
 from PyQt6.QtCore import QPoint, QRectF, Qt
+from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import AppState
+from negpy.desktop.view.canvas.film_view import film_view
 from negpy.desktop.view.canvas.navigator import CanvasNavigator, map_size, visible_part
 from negpy.desktop.view.canvas.overlay import CanvasOverlay, probe_lines
+from negpy.desktop.view.styles.theme import THEME
 from negpy.features.exposure.densitometer import DensitometerReading
+from negpy.features.geometry.models import GeometryConfig
 
 
 def test_fit_margin_keeps_the_frame_clear_of_the_edges(qapp):
@@ -23,6 +29,37 @@ def test_fit_margin_keeps_the_frame_clear_of_the_edges(qapp):
     assert r.top() == pytest.approx(12.0)
     assert r.bottom() == pytest.approx(588.0)
     assert r.center().x() == pytest.approx(500.0)
+
+
+def _outline_overlay(on: bool) -> CanvasOverlay:
+    state = AppState()
+    state.canvas_outline = on
+    overlay = CanvasOverlay(state)
+    overlay.resize(400, 300)
+    overlay.fit_margin = 20.0
+    overlay.update_buffer(np.ones((200, 300, 3), np.float32), "sRGB")
+    return overlay
+
+
+def test_photo_outline_is_drawn_just_outside_the_photo(qapp):
+    line = QColor(THEME.border_primary)
+    for on in (False, True):
+        overlay = _outline_overlay(on)
+        left, middle = round(overlay._view_rect.left()), overlay.height() // 2
+        image = overlay.grab().toImage()
+        assert (image.pixelColor(left - 1, middle) == line) is on
+        assert image.pixelColor(left, middle) == QColor("white")
+        assert image.pixelColor(left - 2, middle) == QColor(THEME.canvas_bg_black)
+
+
+def test_photo_outline_goes_around_the_paper_of_a_print_that_stands_in(qapp):
+    overlay = _outline_overlay(True)
+    film = film_view(GeometryConfig(), (200, 300))
+    # The picture is 260 x 160 on a paper of 300 x 200.
+    overlay.show_film(replace(film, placement=(300.0, 200.0, 20.0, 20.0, 260.0, 160.0), paper=(1.0, 1.0, 1.0)))
+    paper = overlay._view_rect_for_size(300, 200)
+    image = overlay.grab().toImage()
+    assert image.pixelColor(round(paper.left()) - 1, overlay.height() // 2) == QColor(THEME.border_primary)
 
 
 def test_visible_part_is_frame_normalized():

@@ -1,4 +1,4 @@
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
@@ -22,6 +22,27 @@ def tab_page(*widgets: QWidget) -> QWidget:
     charted = [w for w in widgets if isinstance(w, CollapsibleSection) and w.header_chart is not None]
     if charted:
         HeaderChartBand(charted)
+    return page
+
+
+def above_pages(*widgets: QWidget) -> QWidget:
+    """Holds what stays above a tab's scrolling pages, in line with their cards."""
+    holder = QWidget()
+    layout = QVBoxLayout(holder)
+    layout.setContentsMargins(CARD_RAIL, THEME.space_xs, CARD_RAIL, 0)
+    for widget in widgets:
+        layout.addWidget(widget)
+    return holder
+
+
+def held_page(cards: QWidget, *above: QWidget) -> QWidget:
+    """A tab_page that scrolls under strips that stay in view."""
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    layout.addWidget(above_pages(*above))
+    layout.addWidget(PageScroll(cards), 1)
     return page
 
 
@@ -70,11 +91,19 @@ class PageStack(QStackedWidget):
 
 class SubTabs(QWidget):
     """A tab's own strip of sub-tabs over a stack of scrolling pages, the Frame tab's look: named
-    tabs first, then icon-only ones after a divider. The tab in front is kept under setting."""
+    tabs first, then icon-only ones after a divider. The tab in front is kept under setting. held gives
+    a page, by key, the strip that stays in view above its cards."""
 
     current_changed = pyqtSignal(str)
 
-    def __init__(self, repo, setting: str, pages: Sequence[tuple[str, str, str, QWidget]], icon_only: Sequence[str] = ()):
+    def __init__(
+        self,
+        repo,
+        setting: str,
+        pages: Sequence[tuple[str, str, str, QWidget]],
+        icon_only: Sequence[str] = (),
+        held: Mapping[str, QWidget] | None = None,
+    ):
         super().__init__()
         self._repo = repo
         self._setting = setting
@@ -93,7 +122,7 @@ class SubTabs(QWidget):
             btn.setToolTip(title)
             btn.clicked.connect(lambda _checked=False, idx=i: self.switch(idx))
             self.bar.add_button(btn, title)
-            self.stack.addWidget(PageScroll(page))
+            self.stack.addWidget(held_page(page, held[key]) if held and key in held else PageScroll(page))
             self.keys.append(key)
             self.buttons.append(btn)
 

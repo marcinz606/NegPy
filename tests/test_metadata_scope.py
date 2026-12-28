@@ -20,6 +20,7 @@ def _stub(*, active_roll_id="roll1", locked_cards=(), metadata=None) -> MagicMoc
     panel.state.config.metadata = metadata or MetadataConfig()
     panel.controller.locked_roll_cards.side_effect = lambda: set(locked_cards)
     panel._scope_sections = lambda: MetadataSidebar._scope_sections(panel)
+    panel._card_keys = lambda: MetadataSidebar._card_keys(panel)
     return panel
 
 
@@ -60,20 +61,33 @@ def test_cards_read_roll_until_one_is_locked():
     assert _scope(panel.scanning_section) == "roll"
 
 
-def test_the_hint_names_every_overridden_card():
-    panel = _stub(locked_cards={"metadata_gear", "metadata_scanning"})
+def test_apply_to_roll_names_the_cards_that_differ_but_not_the_shot():
+    """The date, place and exposure belong to one photo, so the caption's button leaves them out."""
+    panel = _stub(locked_cards={"metadata_gear", "metadata_scanning", "metadata_capture"})
+
+    MetadataSidebar._sync_scope_buttons(panel)
+    panel.caption.offer_to_roll.assert_called_with(["Film and Gear", "Scanning"])
+
+    MetadataSidebar._apply_roll_facts(panel)
+    panel.controller.set_card_scope.assert_called_once_with(("metadata_gear", "metadata_process", "metadata_scanning"), "roll")
+
+
+@pytest.mark.parametrize("stub", [{}, {"active_roll_id": None, "locked_cards": {"metadata_gear"}}])
+def test_apply_to_roll_hides_with_nothing_to_apply(stub):
+    panel = _stub(**stub)
 
     MetadataSidebar._sync_scope_buttons(panel)
 
-    panel.metadata_scope_hint.setText.assert_called_with("Keeps its own value on: Analog Gear, Scanning")
+    panel.caption.offer_to_roll.assert_called_with([])
 
 
-def test_the_hint_is_blank_with_nothing_overridden():
-    panel = _stub()
+@pytest.mark.parametrize("locked", ["metadata_capture", "metadata_exposure"])
+def test_the_shot_card_is_the_frames_own_when_either_half_is(locked):
+    panel = _stub(locked_cards={locked})
 
     MetadataSidebar._sync_scope_buttons(panel)
 
-    panel.metadata_scope_hint.setText.assert_called_with("")
+    assert _scope(panel.capture_section) == "frame"
 
 
 def test_the_pair_reads_frame_with_roll_disabled_when_no_roll_spans_the_frames():
@@ -102,9 +116,9 @@ def test_a_cards_count_covers_only_its_own_fields():
 def test_a_click_routes_through_the_controller():
     panel = _stub()
 
-    MetadataSidebar._on_scope_selected(panel, "metadata_gear", "roll")
+    MetadataSidebar._on_scope_selected(panel, ("metadata_capture", "metadata_exposure"), "roll")
 
-    panel.controller.set_card_scope.assert_called_once_with("metadata_gear", "roll")
+    panel.controller.set_card_scope.assert_called_once_with(("metadata_capture", "metadata_exposure"), "roll")
 
 
 def test_reset_to_roll_shows_on_the_cards_the_controller_finds():

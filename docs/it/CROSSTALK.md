@@ -43,7 +43,7 @@ diverse.
 
 Due controlli correlati nello stesso pannello fanno un lavoro diverso. La matrice del **sensore** corregge
 la fotocamera nell'acquisizione lineare. **Rifinitura della tinta** ruota la tinta per uno spettro luminoso insolito. Vedi
-[USER_GUIDE.md](../../negpy/translations/USER_GUIDE.it.md) §10.4.
+[USER_GUIDE.md](../../negpy/translations/USER_GUIDE.it.md) §10.8.
 
 > ### Che cosa sono davvero le matrici incluse
 >

@@ -117,6 +117,20 @@ def test_the_parent_label_gives_the_gutter_up_so_the_tracks_line_up():
     assert grade.label.minimumWidth() + FoldButton.GUTTER + THEME.space_md == shadows.label.minimumWidth()
 
 
+def test_a_gated_rail_leaves_its_parent_in_line(qapp):
+    repo, _ = _repo()
+    grade, density = CompactSlider("ISO-R Grade", 50, 180, 115), CompactSlider("Print Density", 0, 2, 1)
+    fold = rail_fold("tone_grade", grade, CompactSlider("Shadows Grade", -50, 50, 0))
+    section = _card(repo, density, grade, fold)
+    section.resize(480, 300)
+    section.show()
+    fold.content.setVisible(False)
+    qapp.processEvents()
+
+    assert not fold.button.isVisible()
+    assert grade.slider.x() == density.slider.x()
+
+
 def test_a_field_row_opens_with_the_chevron_and_stays_aligned():
     repo, _ = _repo()
     mode = StepCombo()

@@ -122,7 +122,7 @@ def _row_index_containing(layout, widget) -> int:
 
 
 def test_the_analysis_bar_holds_everything_that_meters_this_frame(qapp):
-    """One ANALYSIS block above the Roll Baseline picker: what the meters read, then
+    """What the meters read, then
     how the measurement is clipped, then the nudge on what came out. The region tool
     comes before the buffer it overrides."""
     _, sidebar = _sidebar()
@@ -139,7 +139,7 @@ def test_the_analysis_bar_holds_everything_that_meters_this_frame(qapp):
         )
     ]
     assert order == sorted(order)
-    assert _row_index_containing(col, sidebar.analysis_header) == 0
+    assert _row_index_containing(col, sidebar.clipping_hint) == 0
     assert _row_index_containing(col, sidebar.reanalyze_frame_btn) == _row_index_containing(col, sidebar.analysis_region_btn)
     assert sidebar.clear_analysis_region_btn.parentWidget() is sidebar.analysis_region_btn
 
@@ -159,11 +159,10 @@ def test_average_toggles_ride_the_baseline_bar_not_the_analysis(qapp):
         assert not sidebar.baseline_bar.isAncestorOf(widget)
 
 
-def test_lock_bounds_sits_on_the_analysis_header(qapp):
+def test_lock_bounds_shares_the_clipping_row(qapp):
     _, sidebar = _sidebar()
     col = sidebar.analysis_bar.layout()
-    header_i = _row_index_containing(col, sidebar.analysis_header)
-    assert _row_index_containing(col, sidebar.lock_bounds_btn) == header_i
+    assert _row_index_containing(col, sidebar.lock_bounds_btn) == _row_index_containing(col, sidebar.clipping_hint)
     assert sidebar.reanalyze_frame_btn.text().strip() == "Measure Alone"
     assert sidebar.lock_bounds_btn.text().strip() == "Lock"
 
@@ -461,9 +460,42 @@ def test_hand_picks_gray_out_while_the_frame_prints_on_the_roll_average(qapp):
     sidebar.sync_ui()
 
     assert not sidebar.dmin_btn.isEnabled() and not sidebar.dmax_btn.isEnabled()
-    assert "roll average" in sidebar.dmin_hint.text()
+    assert "roll average" in sidebar.pick_hint.text() and not sidebar.pick_hint.isHidden()
 
     controller.state.config = replace(cfg, process=replace(cfg.process, use_luma_average=True, use_color_average=False))
     sidebar.sync_ui()
 
     assert sidebar.dmin_btn.isEnabled() and sidebar.dmax_btn.isEnabled()
+
+
+def test_a_pick_by_hand_reads_only_once_it_is_made(qapp):
+    controller, sidebar = _sidebar()
+    sidebar.sync_ui()
+    assert sidebar.pick_hint.isHidden()
+
+    cfg = controller.state.config
+    controller.state.config = replace(cfg, process=replace(cfg.process, manual_dmax=(-1.5, -1.6, -1.7)))
+    sidebar.sync_ui()
+    assert not sidebar.pick_hint.isHidden()
+    assert sidebar.pick_hint.text().startswith("Dmax picked: ") and "Dmin" not in sidebar.pick_hint.text()
+
+
+def test_a_frame_the_analysis_left_out_says_why(qapp):
+    """The status bar names it once; the card keeps saying it."""
+    from negpy.services.assets import rolls
+
+    controller, sidebar = _sidebar()
+    controller.state.active_roll_id, controller.state.current_file_hash = "r1", "h1"
+    saved = ({"axis": None, "outliers": ("h1",)}, "roll:r1")
+
+    def shown(defaults: dict, hash_: str = "h1") -> bool:
+        controller.state.current_file_hash = hash_
+        with patch.object(rolls, "frame_saved_baseline", return_value=saved), patch.object(rolls, "roll_defaults", return_value=defaults):
+            sidebar.sync_ui()
+        return not sidebar.baseline_source_hint.isHidden()
+
+    assert shown({"use_luma_average": True})
+    assert "far from the roll" in sidebar.baseline_source_hint.text()
+    assert sidebar.baseline_source_hint.property("hint") == "warning"
+    assert not shown({"use_luma_average": True}, "h2"), "a frame inside the average"
+    assert not shown({}), "a roll that does not print on its average leaves nothing out"

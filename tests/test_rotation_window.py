@@ -1147,6 +1147,7 @@ def test_the_dust_bands_and_the_cross_lines_go_with_a_print_that_stands_in(app, 
     monkeypatch.setattr(overlay, "_exclude_drag_pts", [box.center()])
     image = QImage(overlay.size(), QImage.Format.Format_ARGB32)
     image.fill(Qt.GlobalColor.transparent)
+    turns.clear()  # a platform may repaint the overlay as soon as the tool changes
     painter = QPainter(image)
     overlay._draw_ui(painter)
     painter.end()

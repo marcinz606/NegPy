@@ -103,19 +103,18 @@ def test_escape_ends_the_film_strip_search(window):
     window.controller.revert_active_tool.assert_not_called()
 
 
-def test_escape_closes_the_roll_filter_then_cancels_the_tool(window):
+def test_escape_clears_the_roll_filter_then_cancels_the_tool(window):
     controller = MagicMock()
     controller.session.repo = FakeRepo()
     controller.removed_frame_count.return_value = 0
     tree = window.right_panel.library_tree = LibraryTree(controller)
     window.centralWidget().layout().addWidget(tree)
     tree.tree.show()
-    tree.filter_btn.setEnabled(True)
-    tree.filter_btn.setChecked(True)
+    tree.filter_input.setEnabled(True)
     _type_in(window, tree.filter_input, "zzz")
     _press_escape(window)
     assert QApplication.focusWidget() is window.canvas.overlay
-    assert tree.filter_input.isHidden() and tree.filter_input.text() == ""
+    assert tree.filter_input.text() == ""
     window.controller.revert_active_tool.assert_not_called()
 
     _press_escape(window)

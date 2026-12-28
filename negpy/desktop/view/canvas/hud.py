@@ -1,11 +1,13 @@
+import math
+import re
 from negpy.kernel.system.i18n import tr
 from typing import Any, List, Tuple
 
-from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QTextLayout, QTextLine
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
-from negpy.desktop.view.styles.templates import TOP_ROW_HEIGHT, labeled_action
+from negpy.desktop.view.styles.templates import COMPACT_BUTTON_HEIGHT, TOP_ROW_HEIGHT, contrast, ink_on, labeled_action, with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.domain.models import ExportResolutionMode
@@ -14,10 +16,18 @@ from negpy.features.geometry.models import AspectRatio
 _DEFAULT_MESSAGE_MS = 2500
 # Long enough to read the batch message and reach the button.
 _UNDO_OFFER_MS = 8000
-_BAR_HEIGHT = 4
+_BAR_HEIGHT = 6
+_BAR_TOP = THEME.space_sm
+# The unfilled part of the bar: the text color, thinned.
+_TRACK_ALPHA = 50
 #: Up to this many items, the bar splits into one segment per item.
 _MAX_SEGMENTS = 40
-_SEGMENT_GAP = 2
+_SEGMENT_GAP = 4
+
+# Between two facts in the frame info: em spaces.
+_GAP = "\u2003"
+_ONE_LINE = 1e6
+_NUMBER = re.compile(r"[+\-−]?\d[\d.,]*")
 
 INFO_OFF, INFO_BASIC, INFO_FULL = range(3)
 INFO_LEVEL_LABELS = (tr("Off"), tr("Basic"), tr("Full"))
@@ -67,10 +77,59 @@ def frame_info(level: int, config: Any, filename: str, res: str, recipe: List[st
     return left, right
 
 
+class _InfoLabel(ElidedLabel):
+    """Frame facts in one line: a gap in place of each " · ", and what *strong* matches in bold."""
+
+    strong: re.Pattern | None = None
+
+    def _line(self, text: str) -> QTextLayout:
+        layout = QTextLayout(text, self.font())
+        bold = []
+        for match in self.strong.finditer(text) if self.strong else ():
+            span = QTextLayout.FormatRange()
+            span.start, span.length = match.start(), len(match.group())
+            span.format.setFontWeight(THEME.weight_bold)
+            bold.append(span)
+        layout.setFormats(bold)
+        layout.beginLayout()
+        layout.createLine().setLineWidth(_ONE_LINE)
+        layout.endLayout()
+        return layout
+
+    def _shown_text(self) -> str:
+        return self.text().replace(" · ", _GAP)
+
+    def _natural_width(self) -> int:
+        if not self.text():
+            return 0
+        layout = self._line(self._shown_text())  # owns the line: Qt frees both together
+        return math.ceil(layout.lineAt(0).naturalTextWidth())
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(self._natural_width(), super().sizeHint().height())
+
+    def is_elided(self) -> bool:
+        return self._natural_width() > self.contentsRect().width()
+
+    def paintEvent(self, a0) -> None:  # noqa: N802
+        if not self.text():
+            return
+        rect, text = self.contentsRect(), self._shown_text()
+        layout = self._line(text)
+        if self.is_elided():
+            room = rect.width() - self.fontMetrics().horizontalAdvance("…")
+            cut = layout.lineAt(0).xToCursor(room, QTextLine.CursorPosition.CursorOnCharacter)
+            layout = self._line(text[:cut].rstrip() + "…")
+        line = layout.lineAt(0)
+        right = bool(self.alignment() & Qt.AlignmentFlag.AlignRight)
+        x = rect.right() + 1 - line.naturalTextWidth() if right else rect.left()
+        layout.draw(QPainter(self), QPointF(x, rect.top() + (rect.height() - line.height()) / 2))
+
+
 class CanvasHud(QWidget):
     """
-    Opaque strip docked above the canvas: frame info at the sides, the latest message or job
-    in the middle, and job progress as a bar along its bottom edge. It hides when it has
+    Strip docked above the canvas, on the canvas background: frame info at the sides, the latest
+    message or job in the middle, and job progress as a bar along its top edge. It hides when it has
     nothing to show, so Frame Info Off gives the canvas its full height at rest.
     """
 
@@ -82,17 +141,15 @@ class CanvasHud(QWidget):
         # A minimum, not a fixed height: a long message wraps and the strip grows for it.
         self.setMinimumHeight(TOP_ROW_HEIGHT)
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(THEME.space_xl, THEME.space_sm, THEME.space_xl, THEME.space_sm + _BAR_HEIGHT)
+        self._row = layout = QHBoxLayout(self)
+        layout.setContentsMargins(THEME.space_xl, _BAR_TOP + _BAR_HEIGHT + THEME.space_xs, THEME.space_xl, _BAR_TOP + _BAR_HEIGHT)
         layout.setSpacing(THEME.space_xl)
 
-        side_qss = f"color: {THEME.text_secondary}; font-size: {THEME.font_size_small}px; background: transparent;"
-        self.lbl_left = ElidedLabel()
-        self.lbl_right = ElidedLabel()
+        self.lbl_left = _InfoLabel()
+        self.lbl_right = _InfoLabel()
+        self.lbl_right.strong = _NUMBER
         self.lbl_right.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.lbl_left.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        for lbl in (self.lbl_left, self.lbl_right):
-            lbl.setStyleSheet(side_qss)
 
         # Wraps: a message that says why a file will not open, and what to do, needs more than one line.
         self.message = QLabel()
@@ -106,6 +163,8 @@ class CanvasHud(QWidget):
         self.undo_button = labeled_action("", tr("Undo"), tr("Undo this change on every frame it reached."))
         self.undo_button.clicked.connect(self._on_undo)
         self.undo_button.hide()
+        for button in (self.abort_button, self.undo_button):
+            button.setFixedHeight(COMPACT_BUTTON_HEIGHT)
         self._undo_timer = QTimer(self)
         self._undo_timer.setSingleShot(True)
         self._undo_timer.timeout.connect(self.withdraw_undo)
@@ -115,6 +174,9 @@ class CanvasHud(QWidget):
         layout.addWidget(self.abort_button)
         layout.addWidget(self.undo_button)
         layout.addWidget(self.lbl_right, 1)
+
+        self._message_kind = "info"
+        self.set_ground(THEME.bg_panel)
 
         self._info = ("", "")
         self._zoom_note = ""
@@ -133,11 +195,22 @@ class CanvasHud(QWidget):
         self._progress_timer.timeout.connect(self.hide_progress)
         self._sync()
 
+    def set_ground(self, ground: str) -> None:
+        """The canvas background, which the strip fills with and its text reads against."""
+        self._ground = ground
+        side = f"color: {ink_on(THEME.text_secondary, ground)}; font-size: {THEME.font_size_base}px; background: transparent;"
+        for lbl in (self.lbl_left, self.lbl_right):
+            lbl.setStyleSheet(side)
+        self._style_message()
+        self.update()
+
     def progress_visible(self) -> bool:
         return self._total > 0
 
-    def update_info(self, left: str, right: str) -> None:
+    def update_info(self, left: str, right: str, name: str = "") -> None:
+        """*name*, the part of *left* that names the frame, stands out."""
         self._info = (left, right)
+        self.lbl_left.strong = re.compile(re.escape(name)) if name else None
         self._sync()
 
     def set_advisory(self, text: str) -> None:
@@ -171,12 +244,19 @@ class CanvasHud(QWidget):
         self._sync()
 
     def _show_text(self, text: str, kind: str) -> None:
-        color = _MESSAGE_COLORS.get(kind, THEME.text_primary)
+        self._message_kind = kind
+        self._style_message()
+        self.message.setText(text)
+        # A wrapping label asks for more width than a short text needs.
+        self.message.ensurePolished()
+        self.message.setMaximumWidth(max(map(self.message.fontMetrics().horizontalAdvance, text.splitlines())) + THEME.space_sm)
+        self.message.show()
+
+    def _style_message(self) -> None:
+        color = ink_on(_MESSAGE_COLORS.get(self._message_kind, THEME.text_primary), self._ground)
         self.message.setStyleSheet(
             f"color: {color}; font-size: {THEME.font_size_base}px; font-weight: {THEME.weight_semibold}; background: transparent;"
         )
-        self.message.setText(text)
-        self.message.show()
 
     def _expire_message(self) -> None:
         self.showMessage("")
@@ -234,31 +314,33 @@ class CanvasHud(QWidget):
         self.lbl_left.setText(left)
         self.lbl_left.setToolTip(left)
         self.lbl_right.setText(" · ".join(s for s in (right, self._zoom_note) if s))
-        self.setVisible(
-            bool(
-                left
-                or right
-                or self._zoom_note
-                or self.message.isVisibleTo(self)
-                or self._total
-                or self.abort_button.isVisibleTo(self)
-                or self.undo_button.isVisibleTo(self)
-            )
-        )
+        middle = any(widget.isVisibleTo(self) for widget in (self.message, self.abort_button, self.undo_button))
+        # Equal sides center the message; with none, each side takes the room its text needs.
+        for label in (self.lbl_left, self.lbl_right):
+            self._row.setStretchFactor(label, 1 if middle else max(1, label.sizeHint().width()))
+        self.setVisible(bool(left or right or self._zoom_note or self._total or middle))
         self.update()
 
     def paintEvent(self, a0) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor(THEME.bg_panel))
-        p.fillRect(0, self.height() - 1, self.width(), 1, QColor(THEME.border_primary))
+        p.fillRect(self.rect(), QColor(self._ground))
         if not self._total:
             return
-        top = self.height() - _BAR_HEIGHT
-        track, fill = QColor(THEME.border_primary), QColor(THEME.progress_fill)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        fill = QColor(max((THEME.progress_fill, THEME.progress_fill_light), key=lambda c: contrast(c, self._ground)))
+        track = with_alpha(ink_on(THEME.text_secondary, self._ground), _TRACK_ALPHA)
+        left, width = THEME.space_xl, self.width() - 2 * THEME.space_xl
+
+        def pill(x: float, w: float, color: QColor) -> None:
+            p.setBrush(color)
+            p.drawRoundedRect(QRectF(left + x, _BAR_TOP, w, _BAR_HEIGHT), _BAR_HEIGHT / 2, _BAR_HEIGHT / 2)
+
         if self._total > _MAX_SEGMENTS:
-            p.fillRect(0, top, self.width(), _BAR_HEIGHT, track)
-            p.fillRect(QRectF(0, top, self.width() * self._done / self._total, _BAR_HEIGHT), fill)
+            pill(0, width, track)
+            if self._done:
+                pill(0, max(_BAR_HEIGHT, width * self._done / self._total), fill)
             return
-        step = (self.width() + _SEGMENT_GAP) / self._total
+        step = (width + _SEGMENT_GAP) / self._total
         for i in range(self._total):
-            p.fillRect(QRectF(i * step, top, step - _SEGMENT_GAP, _BAR_HEIGHT), fill if i < self._done else track)
+            pill(i * step, step - _SEGMENT_GAP, fill if i < self._done else track)

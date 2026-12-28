@@ -1,6 +1,6 @@
 from negpy.kernel.system.i18n import tr
 from PyQt6.QtCore import Qt, QSize, pyqtSignal
-from PyQt6.QtWidgets import QPushButton, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QWidget
+from PyQt6.QtWidgets import QPushButton, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 import qtawesome as qta
 from negpy.desktop.view.widgets.fold import group_fold
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
@@ -122,17 +122,25 @@ class LocalSidebar(BaseSidebar):
         self.key_softness_slider = CompactSlider(tr("Tone Softness"), 1.0 / 3.0, 3.0, 1.0, step=1.0 / 3.0, precision=3)
         self.key_softness_slider.setToolTip(tr("How gradually the tone limit takes effect: raise it if the edges look rough."))
 
-        self.layout.addWidget(section_subheader(tr("SELECTED MASK")))
-        self.layout.addLayout(slider_rows(self.burn_slider, self.grade_slider, self.flash_slider, self.feather_slider))
+        self.mask_hint = hint_label()
+        self.layout.addWidget(self.mask_hint)
+        self.selected_block = QWidget()
+        self.selected_block.setObjectName("collapsible_content_body")
+        col = QVBoxLayout(self.selected_block)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(THEME.space_lg)
+        self.layout.addWidget(self.selected_block)
+        col.addWidget(section_subheader(tr("SELECTED MASK")))
+        col.addLayout(slider_rows(self.burn_slider, self.grade_slider, self.flash_slider, self.feather_slider))
         filtration_header, self.filtration_fold = group_fold(
             "local_filtration", tr("Filtration"), self.cyan_slider, self.magenta_slider, self.yellow_slider
         )
-        self.layout.addLayout(filtration_header)
-        self.layout.addWidget(self.filtration_fold)
-        self.layout.addWidget(section_subheader(tr("Tone Limit")))
-        self.layout.addWidget(self.tone_btn)
+        col.addLayout(filtration_header)
+        col.addWidget(self.filtration_fold)
+        col.addWidget(section_subheader(tr("Tone Limit")))
+        col.addWidget(self.tone_btn)
         self.tone_limit_rail = SliderGroup(self.key_zone_slider, self.key_softness_slider)
-        self.layout.addWidget(self.tone_limit_rail)
+        col.addWidget(self.tone_limit_rail)
 
         self.layout.addStretch()
 
@@ -214,7 +222,9 @@ class LocalSidebar(BaseSidebar):
             tr("Click to enable or disable this mask's effect on the render"),
         )
         label = QLabel(f"{i + 1}.  {kind}   " + "  ".join(values))
-        label.setStyleSheet(f"color: {color if mask.enabled else THEME.text_muted};")
+        # On the selected fill the mask colors are too dark for text, so the icon alone keeps them.
+        text_color = THEME.text_primary if i == self.state.local_selected_mask else color
+        label.setStyleSheet(f"color: {text_color if mask.enabled else THEME.text_muted};")
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         # Bright while on, like any toggle; the card itself instead of the hole cut in it.
@@ -286,6 +296,9 @@ class LocalSidebar(BaseSidebar):
             self.mask_list.blockSignals(False)
             mask = conf.masks[idx] if has_selection else None
             editable = has_selection and not transfer
+            self.selected_block.setVisible(editable)
+            self.mask_hint.setVisible(not editable and not transfer)
+            self.mask_hint.setText(tr("Click a mask to change it.") if n else tr("Draw a mask, then set how much it burns or dodges."))
             self.burn_slider.setEnabled(editable)
             # The distance between the handles sets the card-edge softness, not a blur.
             self.feather_slider.setEnabled(editable and mask.shape != MaskShape.GRADIENT)

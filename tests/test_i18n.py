@@ -372,7 +372,7 @@ assert REGISTRY['prev_file'].description == '上一个文件'
 assert 'Metadata' not in NON_METADATA_SECTIONS
 roll = RollSettingsDialog(None, WorkspaceConfig(), GearLibrary(), sel_count=1, roll_count=2)
 roll.developer_edit.textEdited.emit('D-76')
-assert roll._checks['Process'].isChecked()
+assert roll._checks['Development'].isChecked()
 roll.format_combo.setCurrentIndex(roll.format_combo.findData('Other'))
 assert roll.format_combo.currentText() == '其他'
 assert roll._meta.format == 'Other'
@@ -464,7 +464,7 @@ roll.format_combo.setCurrentIndex(roll.format_combo.findData('Other'))
 assert roll.format_combo.currentText() == expected['other']
 assert roll._meta.format == 'Other'
 roll.developer_edit.textEdited.emit('D-76')
-assert roll._checks['Process'].isChecked()
+assert roll._checks['Development'].isChecked()
 form = ExportSettingsForm()
 assert form.ratio_combo.currentData() == 'Original'
 assert form.ratio_combo.currentText() == expected['original']

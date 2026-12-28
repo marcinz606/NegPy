@@ -24,6 +24,7 @@ from tests.conftest import FakeRepo
 GUIDED_KEYS = (
     "basic",
     "analysis",
+    "favourites",
     "presets",
     "work_prints",
     "edit_history",
@@ -57,7 +58,6 @@ GUIDED_KEYS = (
     "assign_capture_times",
     "metadata_process",
     "metadata_scanning",
-    "metadata_exposure",
     "metadata_preview",
     "gear_items",
     "gear_presets",
@@ -218,7 +218,7 @@ def test_a_nested_item_is_indented_and_lighter_than_its_parent() -> None:
 def test_an_item_without_a_name_runs_across_both_columns() -> None:
     dlg = SectionHelpDialog("library", "Library")
     rows = rows_of(dlg)
-    table, row = rows["Double-click a roll (or press Enter) to open it."]
+    table, row = rows["Click a roll to see its facts and a few photos above the list. Double-click it (or press Enter) to open it."]
     assert table.cellAt(row, 0).columnSpan() == 2
 
 

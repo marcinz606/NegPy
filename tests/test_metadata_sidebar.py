@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import piexif
 import pytest
-from PyQt6.QtWidgets import QWIDGETSIZE_MAX, QApplication, QLabel
+from PyQt6.QtWidgets import QApplication, QLabel
 
 from conftest import FakeController
 from negpy.desktop.view.sidebar import metadata as metadata_module
@@ -104,15 +104,15 @@ class TestGearCombos:
         assert selected is not None and selected.id == "cam-custom"
         assert panel.items.display_name_edit.text() == "New Camera"
 
-    def test_other_pick_from_the_catalog_stays_on_the_shot_tab(self, gear_sidebar: MetadataSidebar) -> None:
+    def test_other_pick_from_the_catalog_stays_on_the_fields_tab(self, gear_sidebar: MetadataSidebar) -> None:
         gear_sidebar.attach_gear_panel(GearLibraryPanel(gear_sidebar._gear_library))
-        gear_sidebar.tabs.show_tab("shot")
+        gear_sidebar.tabs.show_tab("fields")
         cloned = Camera(id="cam-cloned", make="Leica", model="M6", is_bundled=False)
         with patch.object(metadata_module, "resolve_other_gear_pick", return_value=(cloned, False)):
             gear_sidebar.camera_combo._commit_id(metadata_module.OTHER_ID)
         QApplication.processEvents()
 
-        assert gear_sidebar.tabs.current_key() == "shot"
+        assert gear_sidebar.tabs.current_key() == "fields"
 
     def test_other_pick_cancelled_reverts_to_the_previous_selection(self, gear_sidebar: MetadataSidebar) -> None:
         _set_metadata(gear_sidebar, camera_id="cam-mine")
@@ -147,22 +147,9 @@ class TestCaptureDate:
         assert sidebar.state.config.metadata.capture_date == ""
 
 
-class TestExposureLock:
-    """The Exposure field is lock-gated: unlock to type, re-lock to keep the text."""
-
-    def _type_and_relock(self, sidebar: MetadataSidebar) -> None:
-        sidebar._toggle_exif_lock("exposure", sidebar.exposure_edit, sidebar._exposure_lock_btn, True)
+class TestExposure:
+    def test_typed_text_is_stored_and_survives_a_frame_switch(self, sidebar: MetadataSidebar) -> None:
         sidebar.exposure_edit.setText("1/125s f/2.8 ISO 400 -1/3ev")
-        sidebar._toggle_exif_lock("exposure", sidebar.exposure_edit, sidebar._exposure_lock_btn, False)
-
-    def test_relocking_keeps_the_typed_text(self, sidebar: MetadataSidebar) -> None:
-        self._type_and_relock(sidebar)
-
-        assert sidebar.exposure_edit.text() == "1/125s f/2.8 ISO 400 -1/3ev"
-        assert sidebar.state.config.metadata.exposure_override == "1/125s f/2.8 ISO 400 -1/3ev"
-
-    def test_the_debounce_and_a_frame_switch_keep_the_text(self, sidebar: MetadataSidebar) -> None:
-        self._type_and_relock(sidebar)
         sidebar._persist_all_metadata_settings()
         sidebar._on_file_selected("/scans/other/frame002.tif")
         sidebar.sync_ui()
@@ -253,13 +240,6 @@ class TestCardLockOnEdit:
 
         sidebar.controller.sync_metadata_card_locks.assert_called_once()
 
-    def test_flushing_exposure_override_locks_the_card(self, sidebar: MetadataSidebar) -> None:
-        sidebar.controller.sync_metadata_card_locks.reset_mock()
-        sidebar.exposure_edit.setText("1/125s f/2.8")
-        sidebar._flush_exposure_override()
-
-        sidebar.controller.sync_metadata_card_locks.assert_called_once()
-
 
 class TestSourceGpsPrefill:
     _SCAN_GPS = {
@@ -306,7 +286,7 @@ class TestSourceGpsPrefill:
     def test_scan_position_shows_in_the_preview(self, sidebar: MetadataSidebar) -> None:
         self._with_scan_exif(sidebar)
         sidebar._update_preview()
-        labels = [sidebar.preview_rows.itemAt(i).widget().findChildren(QLabel) for i in range(sidebar.preview_rows.count())]
+        labels = [sidebar.caption.rows.itemAt(i).widget().findChildren(QLabel) for i in range(sidebar.caption.rows.count())]
         texts = [label.text() for row in labels for label in row]
         assert "Scan place" in texts
         assert "35.67620, 139.65030" in texts
@@ -328,21 +308,16 @@ def _page(sidebar: MetadataSidebar, key: str):
 
 
 class TestTabs:
-    def test_two_field_tabs_then_the_two_library_tabs_as_icons(self, sidebar: MetadataSidebar) -> None:
-        assert [btn.text() for btn in sidebar.tabs.buttons] == ["Shot", "Process", "Presets", "My Gear"]
-        assert [btn._icon_only for btn in sidebar.tabs.buttons] == [False, False, True, True]
+    def test_the_fields_then_the_two_library_tabs(self, sidebar: MetadataSidebar) -> None:
+        assert [btn.text() for btn in sidebar.tabs.buttons] == ["Fields", "Presets", "My Gear"]
 
-    def test_each_card_sits_on_its_tab_under_that_tabs_header(self, sidebar: MetadataSidebar) -> None:
-        for key, sections in (
-            ("shot", (sidebar.gear_section, sidebar.capture_section, sidebar.exposure_section)),
-            ("process", (sidebar.process_section, sidebar.scanning_section)),
-        ):
-            page = _page(sidebar, key)
-            assert all(page.isAncestorOf(section) for section in (sidebar.tab_headers[key], *sections))
+    def test_every_card_sits_on_the_fields_tab_under_its_header(self, sidebar: MetadataSidebar) -> None:
+        page = _page(sidebar, "fields")
+        assert all(page.isAncestorOf(w) for w in (sidebar.tab_header, *(section for _keys, section in sidebar._scope_sections())))
 
     def test_the_header_in_front_follows_the_tab(self, sidebar: MetadataSidebar) -> None:
-        sidebar.show_tab("process")
-        assert sidebar.active_tab_header() is sidebar.tab_headers["process"]
+        sidebar.show_tab("fields")
+        assert sidebar.active_tab_header() is sidebar.tab_header
         sidebar.show_tab("gear")
         assert sidebar.active_tab_header() is None
 
@@ -353,7 +328,7 @@ class TestTabs:
     def test_a_tab_is_marked_while_a_card_on_it_is_edited(self, sidebar: MetadataSidebar) -> None:
         _set_metadata(sidebar, developer="D-76")
         sidebar.sync_ui()
-        assert [btn.edits() for btn in sidebar.tabs.buttons] == [0, 1, 0, 0]
+        assert [btn.edits() for btn in sidebar.tabs.buttons] == [1, 0, 0]
 
     def test_library_tab_tooltips_carry_their_bound_shortcut(self, sidebar: MetadataSidebar, monkeypatch) -> None:
         import negpy.desktop.view.shortcut_registry as registry
@@ -366,23 +341,69 @@ class TestTabs:
         assert "G" not in tips["presets"]
 
 
-class TestPreviewPinning:
-    """The Preview is pinned above the tabs like Analysis, and folds to its header."""
+class TestCaption:
+    """The card above the tabs sums up the frame's metadata at one height."""
 
-    def test_preview_is_pinned_above_the_tabs(self, sidebar: MetadataSidebar) -> None:
-        assert sidebar.preview_split.widget(0) is sidebar.preview_section
-        assert sidebar.preview_split.widget(1).isAncestorOf(sidebar.tabs.stack)
+    def _lines(self, sidebar: MetadataSidebar) -> list[str]:
+        sidebar.sync_ui()
+        sidebar._update_preview()
+        caption = sidebar.caption
+        return [caption.title_label.text(), *(label.text() for label in caption.line_labels if not label.isHidden())]
 
-    def test_a_folded_preview_keeps_only_its_header(self, sidebar: MetadataSidebar) -> None:
-        sidebar.preview_section.set_expanded(False)
-        assert sidebar.preview_section.maximumHeight() == sidebar.preview_section.sizeHint().height()
+    def test_an_empty_frame_offers_the_folder_name(self, sidebar: MetadataSidebar) -> None:
+        assert self._lines(sidebar) == ["No metadata yet", "Pick a camera and a film stock."]
+        assert not sidebar.caption.infer_btn.isHidden()
 
-        sidebar.preview_section.set_expanded(True)
-        assert sidebar.preview_section.maximumHeight() == QWIDGETSIZE_MAX
+    def test_it_names_what_is_set_and_what_is_not(self, sidebar: MetadataSidebar) -> None:
+        _set_metadata(sidebar, camera_make="Nikon", camera_model="F3", film="Portra 400", developer="C-41", push_pull=1)
+        lines = self._lines(sidebar)
+        assert lines[0] == "Nikon F3"
+        assert lines[1].startswith("Portra 400") and "C-41" in lines[1]
+        assert lines[-1] == "Not set: Lens, Date, Place, Exposure"
+        assert sidebar.caption.infer_btn.isHidden()
+
+    def test_the_exposure_shares_the_last_line_with_what_is_not_set(self, sidebar: MetadataSidebar) -> None:
+        _set_metadata(sidebar, film="Portra 400", exposure_override="1/125s f/2.8")
+        assert self._lines(sidebar)[-1].startswith("1/125s f/2.8")
+        assert self._lines(sidebar)[-1].endswith("Not set: Camera, Lens, Date, Place")
+
+    def test_the_height_stays_from_frame_to_frame(self, sidebar: MetadataSidebar) -> None:
+        heights = set()
+        for changes in (
+            {},
+            {"camera_make": "Nikon", "camera_model": "F3"},
+            {"film": "Portra 400", "capture_date": "2026-05-14", "exposure_override": "1/125s f/2.8"},
+            {"protect_original_metadata": True},
+        ):
+            _set_metadata(sidebar, **changes)
+            sidebar.sync_ui()
+            sidebar._update_preview()
+            sidebar.caption.layout().activate()
+            heights.add(sidebar.caption.sizeHint().height())
+        assert len(heights) == 1
+
+    def test_all_fields_opens_the_full_list_and_is_kept(self, sidebar: MetadataSidebar) -> None:
+        assert sidebar.caption.fields_well.isHidden()
+        sidebar.caption.fields_btn.click()
+        assert not sidebar.caption.fields_well.isHidden()
+        assert sidebar.controller.session.repo.get_global_setting("metadata_all_fields") is True
+
+
+class TestCardCounts:
+    def test_a_card_counts_the_rows_it_shows(self, sidebar: MetadataSidebar) -> None:
+        """One gear pick writes several fields, and is one edit to the user."""
+        _set_metadata(sidebar, camera_id="c1", camera_make="Nikon", camera_model="F3", lens_id="l1", lens_make="Nikon", max_aperture=1.4)
+        sidebar.sync_ui()
+        assert sidebar.gear_section.modified_count == 2
+
+    def test_the_shot_card_counts_the_exposure(self, sidebar: MetadataSidebar) -> None:
+        _set_metadata(sidebar, gps_latitude=1.0, gps_longitude=2.0, location_city="Lisbon", exposure_override="1/125s")
+        sidebar.sync_ui()
+        assert sidebar.capture_section.modified_count == 2
 
 
 class TestProtectGating:
-    """Protect Original Metadata is a toggle on the Preview, so it stays live while the cards are off."""
+    """Protect Original Metadata is in the caption's menu, so it stays live while the cards are off."""
 
     def test_protect_disables_the_cards(self, sidebar: MetadataSidebar) -> None:
         assert all(_cards_enabled(sidebar))
@@ -396,15 +417,15 @@ class TestProtectGating:
         assert all(_cards_enabled(sidebar))
 
     def test_the_toggle_persists_and_grays_out_the_cards(self, sidebar: MetadataSidebar) -> None:
-        assert sidebar.preview_section.isAncestorOf(sidebar.protect_btn)
-        sidebar.protect_btn.setChecked(True)
+        sidebar.caption.protect_action.trigger()
         assert sidebar.state.config.metadata.protect_original_metadata is True
         assert not any(_cards_enabled(sidebar))
-        assert sidebar.protect_btn.isEnabled()
+        assert sidebar.caption.protect_action.isEnabled()
+        assert not sidebar.caption.infer_btn.isEnabled()
 
         _set_metadata(sidebar, protect_original_metadata=False)
         sidebar.sync_ui()
-        assert not sidebar.protect_btn.isChecked()
+        assert not sidebar.caption.protect_action.isChecked()
 
 
 class TestPlaceButtons:
@@ -415,8 +436,8 @@ class TestPlaceButtons:
             assert button.toolTip() != ""
 
 
-class TestClearButtons:
-    """Each Clear empties what its own picker fills, and leaves the rest of the card alone."""
+class TestClearShortcuts:
+    """Each clear shortcut empties what its own picker fills, and leaves the rest of the card alone."""
 
     def test_process_clear_empties_the_recipe_and_its_link(self, sidebar: MetadataSidebar) -> None:
         _set_metadata(
@@ -432,7 +453,7 @@ class TestClearButtons:
         )
         sidebar.sync_ui()
 
-        sidebar.process_clear_btn.click()
+        sidebar.clear_card("metadata_clear_process")
 
         meta = sidebar.state.config.metadata
         assert meta.process_id == ""
@@ -449,7 +470,7 @@ class TestClearButtons:
         _set_metadata(sidebar, scanning_id="s1", scanning="DSLR copy-stand", capture_roll="Roll042", capture_frame=12)
         sidebar.sync_ui()
 
-        sidebar.scan_clear_btn.click()
+        sidebar.clear_card("metadata_clear_scanning")
 
         meta = sidebar.state.config.metadata
         assert meta.scanning_id == ""
@@ -457,6 +478,17 @@ class TestClearButtons:
         # Stamped by the scan itself, not filled by the setup picker.
         assert meta.capture_roll == "Roll042"
         assert meta.capture_frame == 12
+
+    def test_gear_clear_keeps_the_format(self, sidebar: MetadataSidebar) -> None:
+        _set_metadata(sidebar, camera_id="c1", film="Portra 400", format="120")
+        sidebar.clear_card("metadata_clear_gear")
+        meta = sidebar.state.config.metadata
+        assert (meta.camera_id, meta.film, meta.format) == ("", "", "120")
+
+    def test_a_protected_frame_is_left_alone(self, sidebar: MetadataSidebar) -> None:
+        _set_metadata(sidebar, developer="D-76", protect_original_metadata=True)
+        sidebar.clear_card("metadata_clear_process")
+        assert sidebar.state.config.metadata.developer == "D-76"
 
     def test_clears_are_bound_actions(self, sidebar: MetadataSidebar) -> None:
         from negpy.desktop.view.shortcut_registry import REGISTRY
@@ -483,7 +515,7 @@ class TestGearInferFromFolder:
             cameras=[Camera(id="c1", make="Olympus", model="OM-1")],
             film_stocks=[FilmStock(id="f1", manufacturer="Fuji", stock_name="400")],
         )
-        sidebar.gear_infer_btn.click()
+        sidebar.caption.infer_btn.click()
         meta = sidebar.state.config.metadata
         assert meta.camera_id == "c1"
         assert meta.film_stock_id == "f1"
@@ -496,7 +528,7 @@ class TestGearInferFromFolder:
             film_stocks=[FilmStock(id="f1", manufacturer="Fuji", stock_name="400")],
         )
         _set_metadata(sidebar, camera_id="c2")
-        sidebar.gear_infer_btn.click()
+        sidebar.caption.infer_btn.click()
         meta = sidebar.state.config.metadata
         assert meta.camera_id == "c2"
         assert meta.film_stock_id == "f1"
@@ -507,7 +539,7 @@ class TestGearInferFromFolder:
             "unrelated_folder_name",
             cameras=[Camera(id="c1", make="Olympus", model="OM-1")],
         )
-        sidebar.gear_infer_btn.click()
+        sidebar.caption.infer_btn.click()
         assert sidebar.state.config.metadata.camera_id == ""
         sidebar.controller.set_status.assert_called_once()
 
@@ -518,13 +550,13 @@ class TestGearInferFromFolder:
         controller.session.update_config = lambda config, **_kwargs: setattr(controller.state, "config", config)
         sidebar = MetadataSidebar(controller)
 
-        sidebar.gear_infer_btn.click()
+        sidebar.caption.infer_btn.click()
 
         sidebar.controller.set_status.assert_called_once()
 
     def test_infers_iso_and_capture_date_from_the_folder_name(self, monkeypatch) -> None:
         sidebar = self._sidebar_with_folder(monkeypatch, "06_scala_50_2024-05-12_vietnam")
-        sidebar.gear_infer_btn.click()
+        sidebar.caption.infer_btn.click()
         meta = sidebar.state.config.metadata
         assert meta.film_iso == 50
         assert meta.capture_date == "2024-05-12"
@@ -532,7 +564,7 @@ class TestGearInferFromFolder:
     def test_does_not_overwrite_an_already_set_iso_or_capture_date(self, monkeypatch) -> None:
         sidebar = self._sidebar_with_folder(monkeypatch, "06_scala_50_2024-05-12_vietnam")
         _set_metadata(sidebar, film_iso=800, capture_date="1999-01-01")
-        sidebar.gear_infer_btn.click()
+        sidebar.caption.infer_btn.click()
         meta = sidebar.state.config.metadata
         assert meta.film_iso == 800
         assert meta.capture_date == "1999-01-01"
@@ -545,7 +577,7 @@ class TestGearInferFromFolder:
             "05_penees_kodakgold200_tailandia",
             film_stocks=[FilmStock(id="f1", manufacturer="Kodak", stock_name="Gold 200", iso=200)],
         )
-        sidebar.gear_infer_btn.click()
+        sidebar.caption.infer_btn.click()
         meta = sidebar.state.config.metadata
         assert meta.film_stock_id == "f1"
         assert meta.film_iso == 200
@@ -560,14 +592,14 @@ def _card_titled(sidebar: MetadataSidebar, title: str) -> CollapsibleSection:
 
 class TestCollapsibleCards:
     def test_every_card_collapses(self, sidebar: MetadataSidebar) -> None:
-        for title in ("Metadata Preview", "Analog Gear", "Capture", "Process", "Scanning", "Exposure"):
+        for title in ("Film and Gear", "Shot", "Development", "Scanning"):
             section = _card_titled(sidebar, title)
             assert section.collapsible is True
             assert section.chevron_label is not None
 
-    def test_preview_header_click_collapses_it(self, sidebar: MetadataSidebar) -> None:
-        sidebar.preview_section.toggle_button.click()
-        assert sidebar.preview_section.content_area.isHidden() is True
+    def test_the_rarely_filled_cards_start_folded(self, sidebar: MetadataSidebar) -> None:
+        folded = [section.content_area.isHidden() for _keys, section in sidebar._scope_sections()]
+        assert folded == [False, False, True, True]
 
 
 @pytest.fixture

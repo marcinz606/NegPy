@@ -38,6 +38,24 @@ def test_grade_slider_is_disabled_without_a_selection(qapp):
     assert not sidebar.grade_slider.isEnabled()
 
 
+def test_the_mask_controls_show_only_for_a_selected_mask(qapp):
+    controller, sidebar = _sidebar(selected=-1)
+    sidebar.sync_ui()
+    assert sidebar.selected_block.isHidden() and sidebar.mask_hint.text().startswith("Draw a mask")
+
+    controller, sidebar = _sidebar(LocalMask(vertices=SQUARE, stops=1.0), selected=-1)
+    sidebar.sync_ui()
+    assert sidebar.selected_block.isHidden() and sidebar.mask_hint.text() == "Click a mask to change it."
+
+    controller.state.local_selected_mask = 0
+    sidebar.sync_ui()
+    assert not sidebar.selected_block.isHidden() and sidebar.mask_hint.isHidden()
+
+    _set_mode(controller, ProcessMode.E6)
+    sidebar.sync_ui()
+    assert sidebar.selected_block.isHidden() and sidebar.mask_hint.isHidden()
+
+
 def test_grade_slider_syncs_from_the_selected_mask(qapp):
     _, sidebar = _sidebar(
         LocalMask(vertices=SQUARE, stops=1.0, grade=-20.0),
@@ -355,12 +373,16 @@ def _row_color(sidebar: LocalSidebar, index: int = 0) -> str:
 def test_mask_rows_take_the_color_vision_dodge_and_burn_colors(qapp):
     from negpy.desktop.view.styles.color_vision import palette_for
 
-    controller, sidebar = _sidebar(LocalMask(vertices=SQUARE, stops=-0.5), LocalMask(vertices=SQUARE, stops=1.0))
+    controller, sidebar = _sidebar(LocalMask(vertices=SQUARE, stops=-0.5), LocalMask(vertices=SQUARE, stops=1.0), selected=-1)
     controller.state.color_vision = "tritan"
     sidebar.sync_ui()
 
     dodge, burn = palette_for("tritan").dodge_burn
     assert dodge in _row_color(sidebar, 0) and burn in _row_color(sidebar, 1)
+
+    controller.state.local_selected_mask = 1
+    sidebar.sync_ui()
+    assert dodge in _row_color(sidebar, 0) and THEME.text_primary in _row_color(sidebar, 1)
 
 
 def test_a_color_vision_change_rebuilds_the_rows(qapp):
