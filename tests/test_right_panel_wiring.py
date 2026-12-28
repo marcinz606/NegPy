@@ -410,3 +410,14 @@ def test_no_control_takes_the_focus_when_analysis_leaves_with_its_tab(qapp) -> N
     right._switch_group(right._group_keys.index("metadata"))
     qapp.processEvents()
     assert isinstance(qapp.focusWidget(), PageStack)
+
+
+def test_scan_stays_above_the_scrolling_cards_for_either_scanner(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    card = right.scan_source_section
+    assert not any(scroll.isAncestorOf(card) for scroll in right.findChildren(PageScroll))
+    assert card.isAncestorOf(card.info_btn)
+    scan, cam = right.scan_sidebar, right.scanlight_sidebar
+    for source, shown, hidden in (("film", scan, cam), ("camera", cam, scan)):
+        right.show_scan_source(source)
+        assert shown.scan_btn.isVisibleTo(card) and not hidden.scan_btn.isVisibleTo(card)

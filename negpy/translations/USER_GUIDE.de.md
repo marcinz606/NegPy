@@ -593,10 +593,11 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 *   **Proof-Diagramme**: die Histogramme, Analysediagramme und die Zonen-Überlagerung zeigen den Abzug als Softproof. Beschneidung und Beschneidungs-Überlagerung zählen die Tonwerte am Schwarz und Weiß des Papiers.
 *   **Anzeige**: das Profil deines Monitors, automatisch erkannt.
 
-<!-- panel:scan_source src:939ed7bb -->
+<!-- panel:scan_source src:dbdb5ef5 -->
 ### Scanner
 
 *   **Scanner**: **Filmscanner** für einen eigenen Filmscanner (die Karten Gerät, Film & Qualität und Bildausschnitt), oder **Kamera** für eine Kamera auf einem Reprostativ (die Karten Kamera und Vorgabe).
+*   **Scan**: startet den Scan und wird währenddessen zu **Stopp**. Der Text daneben oder darunter zeigt, was der Scan macht, und dann seinen Fortschritt. Bei einer Kamera nennt er auch, was noch fehlt.
 
 <!-- panel:scan_device src:f3e6524c -->
 ### Gerät

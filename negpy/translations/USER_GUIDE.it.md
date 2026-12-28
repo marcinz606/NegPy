@@ -847,10 +847,11 @@ La scheda **Prova** mostra sullo schermo come apparirà l'immagine stampata su u
 
 Esegui la scansione della pellicola direttamente in NegPy. Il riquadro **Scanner** sceglie lo scanner; la scheda mostra poi i riquadri di quello scanner, il riquadro condiviso **Uscita** e il pulsante **Scansiona**.
 
-<!-- panel:scan_source src:939ed7bb -->
+<!-- panel:scan_source src:dbdb5ef5 -->
 ### Scanner
 
 *   **Scanner**: **Scanner per pellicola** per uno scanner dedicato alle pellicole (i riquadri Dispositivo, Pellicola e qualità e Inquadratura), oppure **Fotocamera** per una fotocamera su uno stativo di riproduzione (i riquadri Fotocamera e Preimpostazione).
+*   **Scansiona**: avvia la scansione e diventa **Ferma** mentre è in corso. Il testo accanto o sotto mostra che cosa farà la scansione, poi il suo avanzamento. Per una fotocamera indica anche che cosa manca ancora.
 
 <!-- panel:scan_device src:f3e6524c -->
 ### Dispositivo

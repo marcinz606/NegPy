@@ -593,10 +593,11 @@ Fanen **Prøve** viser på skjermen hvordan bildet vil se ut når det skrives ut
 *   **Prøvetrykk i diagrammer**: histogrammene, analysediagrammene og soneoverlegget viser kopien som prøvetrykk. Klipping og klippeoverlegget teller tonene ved papirets eget svarte og hvite.
 *   **Skjerm**: profilen til skjermen din, funnet automatisk.
 
-<!-- panel:scan_source src:939ed7bb -->
+<!-- panel:scan_source src:dbdb5ef5 -->
 ### Skanner
 
 *   **Skanner**: **Filmskanner** for en egen filmskanner (kortene Enhet, Film og kvalitet og Innramming), eller **Kamera** for et kamera på et reprostativ (kortene Kamera og Forhåndsinnstilling).
+*   **Skann**: starter skanningen og blir til **Stopp** mens den pågår. Teksten ved siden av eller under viser hva skanningen skal gjøre, og deretter fremdriften. For et kamera sier den også hva som mangler.
 
 <!-- panel:scan_device src:f3e6524c -->
 ### Enhet

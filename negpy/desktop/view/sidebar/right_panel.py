@@ -58,7 +58,7 @@ from negpy.desktop.view.widgets.collapsible import (
 )
 from negpy.desktop.view.widgets.fold import Fold, group_fold
 from negpy.desktop.view.widgets.gear_library_panel import GearLibraryPanel
-from negpy.desktop.view.widgets.sub_tabs import PageScroll, PageStack, tab_page
+from negpy.desktop.view.widgets.sub_tabs import PageScroll, PageStack, above_pages, tab_page
 from negpy.desktop.view.widgets.tab_header import TabHeader, tab_caption
 from negpy.features.process.path import is_mono
 from negpy.desktop.view.widgets.stats import NegativeStatsWidget, ZonePlacementRows
@@ -159,7 +159,7 @@ def default_analysis_split(screen) -> list[int]:
 class RightPanel(QWidget):
     """Right sidebar panel: a flat tab switcher across Library / Roll / Frame / Metadata / Export /
     Scan, in the order an edit moves through them. Analysis is pinned above Roll and Frame. Metadata
-    pins its Preview above its own sub-tabs, and Export pins its Export button below its own."""
+    pins its Preview above its own sub-tabs, and Export and Scan pin the card with their button on top."""
 
     analysis_overlay_changed = pyqtSignal()
 
@@ -549,7 +549,7 @@ class RightPanel(QWidget):
         return None
 
     def _build_scan_page(self) -> QWidget:
-        """Scanner choice and cards in a scroll area; the active scanner's footer stays pinned below."""
+        """The scanner choice and the active scanner's Scan button in a pinned card, over the cards in a scroll area."""
         repo = self.controller.session.repo
         scan, cam = self.scan_sidebar, self.scanlight_sidebar
 
@@ -559,9 +559,17 @@ class RightPanel(QWidget):
             data=("film", "camera"),
         )
         self.scan_source_btn.setCurrentIndex(max(self.scan_source_btn.findData(repo.get_global_setting("scan_source", "camera")), 0))
-        self.scan_source_section = make_section(
-            repo, tr("Scanner"), "scan_source", self.scan_source_btn, "fa5s.exchange-alt", collapsible=False
-        )
+        action_body = QWidget()
+        action_layout = QVBoxLayout(action_body)
+        action_layout.setContentsMargins(0, 0, 0, 0)
+        action_layout.setSpacing(THEME.space_lg)
+        source_row = QHBoxLayout()
+        source_row.addWidget(self.scan_source_btn, 1)
+        action_layout.addLayout(source_row)
+        action_layout.addWidget(scan.action_row)
+        action_layout.addWidget(cam.action_row)
+        self.scan_source_section = make_section(repo, tr("Scanner"), "scan_source", action_body, "fa5s.exchange-alt", header=False)
+        source_row.addWidget(self.scan_source_section.info_btn)
         self.scan_device_section = make_section(repo, tr("Device"), "scan_device", scan.device_body, "fa5s.plug", True)
         self.scan_quality_section = make_section(repo, tr("Film & Quality"), "scan_quality", scan.quality_body, "fa5s.sliders-h", True)
         self.scan_framing_section = make_section(repo, tr("Framing"), "scan_framing", scan.framing_body, "fa5s.crop-alt", True)
@@ -576,7 +584,6 @@ class RightPanel(QWidget):
         self.scan_output_section = make_section(repo, tr("Output"), "scan_output", output_body, "fa5s.folder-open", True)
 
         cards = tab_page(
-            self.scan_source_section,
             self.scan_device_section,
             self.scan_quality_section,
             self.scan_framing_section,
@@ -589,10 +596,8 @@ class RightPanel(QWidget):
         page_layout = QVBoxLayout(page)
         page_layout.setContentsMargins(0, 0, 0, 0)
         page_layout.setSpacing(0)
+        page_layout.addWidget(above_pages(self.scan_source_section))
         page_layout.addWidget(PageScroll(cards), 1)
-        for footer in (scan.footer, cam.footer):
-            footer.setContentsMargins(CARD_RAIL, THEME.space_sm, CARD_RAIL, THEME.space_lg)
-            page_layout.addWidget(footer)
 
         self.scan_source_btn.currentChanged.connect(self._on_scan_source_changed)
         self.controls_panel.scan_setup_sidebar.capture_picked.connect(self._follow_scan_setup)
@@ -635,8 +640,8 @@ class RightPanel(QWidget):
         ):
             section.setVisible(owned and not body.isHidden())
         scan.output_body.setVisible(film)
-        scan.footer.setVisible(film)
-        cam.footer.setVisible(not film)
+        scan.action_row.setVisible(film)
+        cam.action_row.setVisible(not film)
 
     def show_analysis_help(self) -> None:
         from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog

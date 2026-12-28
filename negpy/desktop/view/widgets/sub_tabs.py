@@ -25,6 +25,15 @@ def tab_page(*widgets: QWidget) -> QWidget:
     return page
 
 
+def above_pages(card: QWidget) -> QWidget:
+    """Holds a card that stays above a tab's scrolling pages, in line with their cards."""
+    holder = QWidget()
+    layout = QVBoxLayout(holder)
+    layout.setContentsMargins(CARD_RAIL, THEME.space_xs, CARD_RAIL, 0)
+    layout.addWidget(card)
+    return holder
+
+
 class PageScroll(QScrollArea):
     """Scrolls a tab_page. The scroll bar takes its width out of the page's right margin, so the cards
     keep theirs and stay in line with the tab strip above."""

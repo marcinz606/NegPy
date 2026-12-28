@@ -46,8 +46,8 @@ from negpy.desktop.view.sidebar.roi_image import zebra_image
 from negpy.desktop.view.sidebar.scan_output import UNSAFE_ROLL_NAME, ScanOutputPanel
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import (
+    default_button_height,
     ICON_BUTTON_WIDTH,
-    SCAN_BUTTON_HEIGHT,
     field_row,
     header_actions,
     header_row,
@@ -580,14 +580,11 @@ class ScanlightSidebar(QWidget):
         rgb.addWidget(self.inter_exposure_delay_slider)
         layout.addWidget(self.light_body)
 
-        self.footer = QWidget()
-        foot = QVBoxLayout(self.footer)
-        foot.setContentsMargins(0, 0, 0, 0)
-        foot.setSpacing(THEME.space_md)
-        self.gate_hint = hint_label("", "warning")
-        foot.addWidget(self.gate_hint)
-        self.status_strip = StatusStrip()
-        foot.addWidget(self.status_strip)
+        self.action_row = QWidget()
+        self.action_row.setObjectName("collapsible_content_body")
+        action_col = QVBoxLayout(self.action_row)
+        action_col.setContentsMargins(0, 0, 0, 0)
+        action_col.setSpacing(THEME.space_md)
         self.lv_btn = labeled_toggle("fa5s.video", tr("Live View"), False, tr("Open the live view to frame and focus"))
         self.retake_btn = icon_button("fa5s.redo", tr("Retake: capture the last frame again, without advancing the frame number"))
         self.keep_light_btn = tool_toggle(
@@ -602,14 +599,19 @@ class ScanlightSidebar(QWidget):
         actions.addWidget(self.lv_btn, 1)
         actions.addWidget(self.retake_btn)
         actions.addWidget(self.keep_light_btn)
-        foot.addLayout(actions)
         self.scan_btn = QPushButton(icon_text(tr("Scan")))
         self.scan_btn.setObjectName("scan_btn")
-        self.scan_btn.setFixedHeight(SCAN_BUTTON_HEIGHT)
+        self.scan_btn.setFixedHeight(default_button_height())
         self.scan_btn.setProperty("scanning", "false")
         self.scan_btn.setIcon(qta.icon("fa5s.camera", color=THEME.text_on_accent))
-        foot.addWidget(self.scan_btn)
-        layout.addWidget(self.footer)
+        actions.addWidget(self.scan_btn, 1)
+        action_col.addLayout(actions)
+        # Below the buttons, so a line that comes or goes never moves Scan.
+        self.gate_hint = hint_label("", "warning")
+        action_col.addWidget(self.gate_hint)
+        self.status_strip = StatusStrip()
+        action_col.addWidget(self.status_strip)
+        layout.addWidget(self.action_row)
 
         self._apply_gating()
         layout.addStretch()

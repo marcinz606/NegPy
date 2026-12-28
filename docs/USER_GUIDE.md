@@ -775,7 +775,7 @@ A film stock sets the format, so set a format such as `6×7` after the stock.
 
 ## 12. Export tab
 
-The **Export** button is at the bottom of the tab. Above it, **File** holds the output settings and **Proof** the soft proof. The two icon tabs are **Presets** and **Alongside Exports**.
+The card at the top holds the **Export** button, whichever sub-tab is open. Below it, **File** holds the output settings and **Proof** the soft proof. The two icon tabs are **Presets** and **Alongside Exports**.
 
 ### Output intent
 
@@ -793,7 +793,7 @@ The **Export** button is at the bottom of the tab. Above it, **File** holds the 
 
 ### Export button
 
-Its arrow picks what to export: this frame (`Ctrl+E`), the selected frames or all visible frames. NegPy asks first when a batch holds unedited frames.
+Its arrow picks what to export: this frame (`Ctrl+E`), the selected frames or all visible frames. The text beside it shows how many frames it writes, the file type, the color space and the folder. NegPy asks first when a batch holds unedited frames.
 
 <!-- panel:export_presets -->
 ### Presets
@@ -847,12 +847,13 @@ The **Proof** tab shows on screen how the picture will look when printed on a gi
 
 ## 13. Scan tab
 
-Scan film straight into NegPy. The **Scanner** card picks the scanner; the tab then shows that scanner's cards, the shared **Output** card and the **Scan** button.
+Scan film straight into NegPy. The card at the top picks the scanner and holds the **Scan** button. Below it are that scanner's cards and the shared **Output** card.
 
 <!-- panel:scan_source -->
 ### Scanner
 
 *   **Scanner**: **Film Scanner** for a dedicated film scanner (the Device, Film & Quality and Framing cards), or **Camera** for a camera on a copy stand (the Camera and Preset cards).
+*   **Scan**: starts the scan, and becomes **Stop** while it runs. The text beside or below it shows what the scan will do, then its progress. For a camera, it also names what is still missing.
 
 <!-- panel:scan_device -->
 ### Device

@@ -18,14 +18,14 @@ def make_split_button(text: str, icon_name: str, menu: QMenu, *, primary: bool =
     icon_color = THEME.text_on_accent if primary else THEME.text_primary
     main_btn = QPushButton(icon_text(text))
     main_btn.setObjectName("split_main_btn")
-    main_btn.setIcon(qta.icon(icon_name, color=icon_color))
+    main_btn.setIcon(qta.icon(icon_name, color=icon_color, color_disabled=THEME.text_muted))
     main_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     main_btn.setFixedHeight(default_button_height())
 
     menu_btn = QToolButton()
     menu_btn.setObjectName("split_menu_btn")
     menu_btn.setAutoRaise(False)
-    menu_btn.setIcon(qta.icon("fa5s.chevron-down", color=icon_color))
+    menu_btn.setIcon(qta.icon("fa5s.chevron-down", color=icon_color, color_disabled=THEME.text_muted))
     menu_btn.setIconSize(QSize(18, 18))
     menu_btn.setFixedWidth(ICON_BUTTON_WIDTH)
     menu_btn.setFixedHeight(default_button_height())

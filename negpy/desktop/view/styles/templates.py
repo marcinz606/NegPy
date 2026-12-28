@@ -809,6 +809,7 @@ class StatusStrip(QWidget):
     def set_summary(self, markup: str) -> None:
         """The resting line. Rich text: callers weight the parts that matter."""
         self._summary.setText(markup)
+        self._summary.setToolTip(markup)
         self._show_current()
 
     def set_message(self, text: str) -> None:

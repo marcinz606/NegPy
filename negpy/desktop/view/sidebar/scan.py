@@ -28,7 +28,6 @@ from negpy.desktop.view.styles.templates import (
     icon_button as _icon_button,
     icon_text,
     labeled_action,
-    SCAN_BUTTON_HEIGHT,
     StatusStrip,
     tool_toggle,
     wrap_tooltip,
@@ -611,20 +610,22 @@ class ScanSidebar(QWidget):
         out.addLayout(field_row(tr("Filename"), self.pattern_edit))
         layout.addWidget(self.output_body)
 
-        # One reserved row for all three: the pass that is running, the message it left, and
-        # the resting summary of what Scan will cost. Three rows that come and go move the
-        # button under them, which is where the cursor already is.
-        self.footer, foot = self._body()
-        self.status_strip = StatusStrip()
-        foot.addWidget(self.status_strip)
+        # One reserved place for all three: the pass that is running, the message it left, and
+        # the resting summary of what Scan will cost. Rows that come and go move the cards below.
+        # Three lines hold the longest summary beside the button.
+        actions = QHBoxLayout()
+        actions.setSpacing(THEME.space_xl)
+        self.action_row = self._row_widget(actions)
+        self.status_strip = StatusStrip(lines=3)
+        actions.addWidget(self.status_strip, 2)
         self.scan_btn = QPushButton(icon_text(tr("Scan")))
         self.scan_btn.setObjectName("scan_btn")
-        self.scan_btn.setFixedHeight(SCAN_BUTTON_HEIGHT)
+        self.scan_btn.setFixedHeight(default_button_height())
         self.scan_btn.setProperty("scanning", "false")
         self.scan_btn.setIcon(qta.icon("fa5s.camera-retro", color=THEME.text_on_accent))
         self.scan_btn.setToolTip(wrap_tooltip(tr("Scan the selected frames into the output folder, or stop the scan")))
-        foot.addWidget(self.scan_btn)
-        layout.addWidget(self.footer)
+        actions.addWidget(self.scan_btn, 1)
+        layout.addWidget(self.action_row)
 
         layout.addStretch()
 
@@ -826,10 +827,10 @@ class ScanSidebar(QWidget):
     def _poll_media(self) -> None:
         """Ask whether film is loaded, while the panel shows and the unit is idle.
 
-        The right panel shows the parts of this widget, not the widget, thus the footer tells if the panel shows.
+        The right panel shows the parts of this widget, not the widget, thus the action row tells if the panel shows.
         """
         device = self._current_device()
-        if device is None or self._scanning or self._media_poll_pending or not self.footer.isVisible():
+        if device is None or self._scanning or self._media_poll_pending or not self.action_row.isVisible():
             return
         self._media_poll_pending = True
         self.controller.poll_scanner_media(device.id)
