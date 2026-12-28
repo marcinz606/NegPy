@@ -43,6 +43,7 @@ class TestCanvasBufferRouting(unittest.TestCase):
             _reset_compare_surface=MagicMock(),
             _sync_gpu_compare=MagicMock(),
             _set_film=MagicMock(),
+            _swaps_layout=lambda _film: False,
             film=None,
             zoom_changed=MagicMock(),
             zoom_level=1.0,

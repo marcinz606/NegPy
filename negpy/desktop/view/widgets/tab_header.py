@@ -12,10 +12,32 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QPushButton, QWidget
 
 from negpy.desktop.view.confirm import confirm_reset_tab
-from negpy.desktop.view.styles.templates import header_button, wrap_tooltip
+from negpy.desktop.view.styles.templates import (
+    CARD_RAIL,
+    HEADER_BUTTON_SIZE,
+    accessible_name_from_tooltip,
+    header_button,
+    hint_label,
+    wrap_tooltip,
+)
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection, roll_revert_icon
 from negpy.kernel.system.text import count_of
+
+
+_HEIGHT = HEADER_BUTTON_SIZE + THEME.space_xs
+
+
+def tab_caption(text: str, *buttons: QWidget) -> QWidget:
+    """A tab header with nothing to count: a line about the tab, and buttons at the right end."""
+    strip = QWidget()
+    strip.setFixedHeight(_HEIGHT)
+    row = QHBoxLayout(strip)
+    row.setContentsMargins(CARD_RAIL, 0, THEME.space_sm, 0)
+    row.addWidget(hint_label(text), 1)
+    for button in buttons:
+        row.addWidget(button)
+    return strip
 
 
 class TabHeader(CollapsibleSection):
@@ -28,10 +50,10 @@ class TabHeader(CollapsibleSection):
         self.content_area.setVisible(False)
         # A flat strip on the panel ground (QSS [bar] rule), so it never reads as a card.
         self.toggle_button.setProperty("bar", "true")
-        self._header_row.setContentsMargins(0, THEME.space_sm, 0, THEME.space_sm)
+        self.toggle_button.setFixedHeight(_HEIGHT)
         self._header_row.setSpacing(THEME.space_lg)
         # A state line, not a name: the tab bar above already says which tab this is.
-        self.title_label.setStyleSheet(f"font-size: {THEME.font_size_base}px; color: {THEME.text_secondary}; background: transparent;")
+        self.title_label.setStyleSheet(f"font-size: {THEME.font_size_small}px; color: {THEME.text_hint}; background: transparent;")
         self._sections: tuple = ()
 
         self.apply_btn = header_button(
@@ -43,7 +65,7 @@ class TabHeader(CollapsibleSection):
         self.apply_btn.clicked.connect(self.apply_requested)
         self.cards_btn = header_button(qta.icon("fa5s.angle-double-up", color=THEME.text_hint), "")
         self.cards_btn.clicked.connect(self._toggle_cards)
-        self.roll_revert_btn.setIcon(roll_revert_icon(THEME.text_hint, cutout=THEME.bg_input))
+        self.roll_revert_btn.setIcon(roll_revert_icon(THEME.text_hint, cutout=THEME.bg_panel))
         for widget in (self.reset_btn, self.roll_revert_btn):
             self._header_row.removeWidget(widget)
         self._lead_track = _Track()
@@ -78,9 +100,9 @@ class TabHeader(CollapsibleSection):
         self._set_lead_visible(any(not b.isHidden() for b in self._lead_track.findChildren(QPushButton)))
 
     def _set_lead_visible(self, visible: bool) -> None:
-        """The lead track sits on the panel edge like the cards' frames; without it the state line takes the cards' inset."""
+        """The buttons reach out to the cards' edges; without lead buttons the state line lines up with the card titles."""
         self._lead_track.setVisible(visible)
-        self._header_row.setContentsMargins(0 if visible else THEME.space_xl, THEME.space_sm, 0, THEME.space_sm)
+        self._header_row.setContentsMargins(THEME.space_sm if visible else CARD_RAIL, 0, THEME.space_sm, 0)
 
     def bind(self, sections: Iterable[CollapsibleSection]) -> None:
         self._sections = tuple(sections)
@@ -90,6 +112,8 @@ class TabHeader(CollapsibleSection):
         live = self._live_sections()
         edited = [s for s in live if s.modified_count]
         self.set_modified(sum(s.modified_count for s in edited))
+        # The tab itself shows this count, and the state line says how many cards it is spread over.
+        self.title_label.set_edits(0)
         self.set_roll_revert(any(s.roll_revert_available for s in live))
         self.title_label.setText(
             tr("{value} of {value1} edited", value=len(edited), value1=count_of(len(live), "card")) if edited else tr("No cards edited")
@@ -122,8 +146,10 @@ class TabHeader(CollapsibleSection):
 
     def _sync_cards_button(self) -> None:
         collapse = self._any_expanded()
+        tip = tr("Collapse every card on this tab") if collapse else tr("Expand every card on this tab")
         self.cards_btn.setIcon(qta.icon("fa5s.angle-double-up" if collapse else "fa5s.angle-double-down", color=THEME.text_hint))
-        self.cards_btn.setToolTip(wrap_tooltip(tr("Collapse every card on this tab") if collapse else tr("Expand every card on this tab")))
+        self.cards_btn.setToolTip(wrap_tooltip(tip))
+        self.cards_btn.setAccessibleName(accessible_name_from_tooltip(tip))
 
 
 class _MirrorSync(QObject):
@@ -151,7 +177,7 @@ class _MirrorSync(QObject):
 
 
 class _Track(QFrame):
-    """A group of header buttons on one boxed track, as the canvas bar groups its buttons."""
+    """A group of header buttons side by side."""
 
     def __init__(self, *buttons: QWidget):
         super().__init__()

@@ -322,6 +322,14 @@ def test_searchable_gear_combo_replace_selection_after_search():
     assert events == ["nikon"]
 
 
+def test_escape_can_tell_the_gear_searches_are_search_boxes():
+    """Esc clears a box that has a clear button."""
+    from negpy.desktop.view.widgets.gear_library_panel import GearLibraryPanel
+
+    dlg = GearLibraryPanel(GearLibrary())
+    assert dlg.items.item_search.isClearButtonEnabled() and dlg.presets.item_search.isClearButtonEnabled()
+
+
 def test_gear_library_dialog_item_search_hides_non_matching_selection():
     from negpy.desktop.view.widgets.gear_library_panel import GearLibraryPanel
 

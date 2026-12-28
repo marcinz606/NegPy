@@ -11,7 +11,6 @@ from negpy.desktop.view.styles.templates import (
     PAPER_STRIP_SWEEP,
     field_row,
     gradient_icon,
-    wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import group_fold, rail_fold
@@ -19,6 +18,7 @@ from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.exposure.logic import per_channel_dye_separation
 from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, profiles_for_mode
+from negpy.features.proof.logic import ProofKind
 
 # Each PaperProfile.medium's (icon, header) in the Print stock list.
 _MEDIA = {
@@ -78,7 +78,14 @@ class PaperSidebar(BaseSidebar):
         idx = self.paper_combo.findData(conf.paper_profile)
         if idx >= 0:
             self.paper_combo.setCurrentIndex(idx)
-        self.paper_strip_btn = self._tool_toggle("mdi.view-column-outline", "", self._paper_strip_tooltip())
+        self.paper_strip_btn = self._tool_toggle(
+            "mdi.view-column-outline",
+            "",
+            tooltip_with_shortcut(
+                tr("Paper Test Strip: compare the picture on every paper, and click the better one."),
+                "toggle_paper_strip",
+            ),
+        )
         self.paper_strip_btn.setIcon(gradient_icon("mdi.view-column-outline", PAPER_STRIP_SWEEP))
         self.paper_strip_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.paper_strip_btn.setProperty("value_column", True)
@@ -139,22 +146,10 @@ class PaperSidebar(BaseSidebar):
         )
         return channel_pages(self.ch_btn, self.state.config.exposure, [(*row, f"{row[-1]}_trim") for row in rows])
 
-    @staticmethod
-    def _paper_strip_tooltip(printing: bool = False) -> str:
-        if printing:
-            return tr("Printing the paper test strip…")
-        return tooltip_with_shortcut(
-            tr("Paper Test Strip: print the frame on every paper side by side, then keep the one you like."),
-            "toggle_paper_strip",
-        )
-
-    def _sync_paper_strip_btn(self, _up: bool = False) -> None:
-        # One shared slot, so the kind gates this or the other proofs light this button too.
-        mine = self.state.test_strip_kind == "paper"
-        pending = self.state.test_strip_pending and mine
-        self.paper_strip_btn.setChecked((self.state.test_strip or self.state.test_strip_pending) and mine)
-        self.paper_strip_btn.setEnabled(not pending and self._channel_index() == 0 and not self.state.flat_peek)
-        self.paper_strip_btn.setToolTip(wrap_tooltip(self._paper_strip_tooltip(printing=pending)))
+    def _sync_paper_strip_btn(self) -> None:
+        proof = self.state.proof
+        self.paper_strip_btn.setChecked(proof is not None and proof.kind is ProofKind.PAPER)
+        self.paper_strip_btn.setEnabled(self._channel_index() == 0 and not self.state.flat_peek)
 
     def _curve_field(self, base: str) -> str:
         idx = self._channel_index()
@@ -187,7 +182,7 @@ class PaperSidebar(BaseSidebar):
 
     def _connect_signals(self) -> None:
         # Session state, not config, so the button follows the controller rather than sync_ui.
-        self.controller.test_strip_changed.connect(self._sync_paper_strip_btn)
+        self.controller.proof_changed.connect(self._sync_paper_strip_btn)
         self.paper_combo.currentIndexChanged.connect(self._on_paper_changed)
         self.ch_btn.currentChanged.connect(lambda _i: self.sync_ui())
         self.dye_separation_slider.valueChanged.connect(lambda _v: self._sync_damping_rail())

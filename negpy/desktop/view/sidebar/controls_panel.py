@@ -12,7 +12,14 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from negpy.desktop.controller import AppController
 from negpy.desktop.view.shortcut_registry import label_with_shortcut, tooltip_with_shortcut
 from negpy.desktop.view.styles.color_vision import palette_for
-from negpy.desktop.view.styles.templates import gradient_icon, header_actions, hint_label, section_subheader, set_hint_kind, wrap_tooltip
+from negpy.desktop.view.styles.templates import (
+    CARD_RAIL,
+    gradient_icon,
+    header_actions,
+    hint_label,
+    section_subheader,
+    wrap_tooltip,
+)
 from negpy.desktop.view.widgets.collapsible import FLAT_SCAN_HINT, NO_ROLL_SCOPE_HINT, CollapsibleSection, make_section
 from negpy.desktop.view.widgets.charts import MiniCurveWidget, MiniHistogramWidget, MiniRGBHistogramWidget
 from negpy.desktop.view.styles.theme import THEME
@@ -20,6 +27,7 @@ from negpy.domain.models import reaches_flat_master
 from negpy.features.lab.models import LabConfig
 from negpy.features.altprocess.models import AltProcessConfig
 from negpy.features.toning.models import ToningConfig
+from negpy.features.proof.logic import ProofKind
 from negpy.features.geometry.logic import has_manual_crop
 from negpy.features.process.models import FADE_METER_FIELDS, auto_meter_for_mode, cast_removal_for_mode
 from negpy.features.process.path import RenderPath, render_path
@@ -40,6 +48,8 @@ from negpy.desktop.settings_catalog import (
     unused_in_mode,
 )
 from negpy.desktop.view.widgets.granular_settings_dialog import open_apply_dialog
+from negpy.desktop.view.widgets.sliders import BaseSlider
+from negpy.desktop.view.widgets.sub_tabs import tab_page
 from negpy.desktop.view.widgets.tab_header import TabHeader
 
 # Sidebar Components
@@ -63,6 +73,7 @@ from negpy.desktop.view.sidebar.lab import LabSidebar
 from negpy.desktop.view.sidebar.altprocess import AltProcessSidebar
 from negpy.desktop.view.sidebar.toning import ToningSidebar
 from negpy.desktop.view.sidebar.retouch import RetouchSidebar
+from negpy.features.retouch.models import IR_ICE
 from negpy.desktop.view.sidebar.local import LocalSidebar
 from negpy.desktop.view.sidebar.finish import FinishSidebar
 
@@ -297,7 +308,7 @@ class ControlsPanel(QWidget):
             "process",
             metering_body,
             icon_name="fa5s.tachometer-alt",
-            background_widget=self.metering_histogram,
+            header_chart=self.metering_histogram,
         )
 
         self.sensor_sidebar = SensorSidebar(self.controller)
@@ -331,9 +342,11 @@ class ControlsPanel(QWidget):
         # (if any) this frame overrides. RightPanel places
         # it above every Roll-tab card; _sync_roll_locks keeps it current.
         self.roll_override_summary = hint_label("", "muted")
+        self.roll_override_summary.setContentsMargins(CARD_RAIL, 0, CARD_RAIL, 0)
         self.roll_override_summary.setVisible(False)
         # The Roll tab's own copy of the Flat Scan hint, placed by RightPanel.
         self.roll_flat_scan_hint = hint_label(FLAT_SCAN_HINT)
+        self.roll_flat_scan_hint.setContentsMargins(CARD_RAIL, 0, CARD_RAIL, 0)
         self.roll_flat_scan_hint.setVisible(False)
 
         self.color_sidebar = ColorSidebar(self.controller)
@@ -344,7 +357,7 @@ class ControlsPanel(QWidget):
             "color",
             self.color_sidebar,
             icon_name="fa5s.palette",
-            background_widget=self.color_histogram,
+            header_chart=self.color_histogram,
         )
 
         self.tone_sidebar = ToneSidebar(self.controller)
@@ -354,7 +367,7 @@ class ControlsPanel(QWidget):
             "tone",
             self.tone_sidebar,
             icon_name="fa5s.sun",
-            background_widget=self.tone_histogram,
+            header_chart=self.tone_histogram,
         )
 
         self.paper_sidebar = PaperSidebar(self.controller)
@@ -364,7 +377,7 @@ class ControlsPanel(QWidget):
             "paper",
             self.paper_sidebar,
             icon_name="fa5s.scroll",
-            background_widget=self.paper_curve,
+            header_chart=self.paper_curve,
         )
 
         self.lab_sidebar = LabSidebar(self.controller)
@@ -454,20 +467,18 @@ class ControlsPanel(QWidget):
         self.flat_scan_hints: dict[str, QWidget] = {}
         self.tab_headers: list[TabHeader] = []
         for key, tooltip, title, sections, section_attrs in groups:
-            page = QWidget()
-            page_layout = QVBoxLayout(page)
-            page_layout.setContentsMargins(0, 0, 0, 0)
-            page_layout.setSpacing(THEME.space_lg)
+            above: list[QWidget] = []
             # A one-card tab has no header: that card's own is already the whole tab's.
             header = (
                 self._make_tab_header(title, sections, [a.removesuffix("_section") for a in section_attrs]) if len(sections) > 1 else None
             )
             if header is not None:
-                page_layout.addWidget(header)
+                above.append(header)
             if any(a in _PRINT_ONLY_CARDS for a in section_attrs):
                 hint = hint_label(FLAT_SCAN_HINT)
+                hint.setContentsMargins(CARD_RAIL, 0, CARD_RAIL, 0)
                 hint.setVisible(False)
-                page_layout.addWidget(hint)
+                above.append(hint)
                 self.flat_scan_hints[key] = hint
             if header is not None:
                 if key == "tone":
@@ -484,15 +495,12 @@ class ControlsPanel(QWidget):
                 elif key == "finish":
                     self.optical_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.auto_dust_btn)
                     self.ir_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.ir_dust_btn)
-            for section in sections:
-                page_layout.addWidget(section)
-            page_layout.addStretch(1)
             self.pages.append(
                 {
                     "key": key,
                     "label": title,
                     "tooltip": tooltip,
-                    "widget": page,
+                    "widget": tab_page(*above, *sections),
                     "sections": section_attrs,
                     "header": header,
                 }
@@ -512,7 +520,7 @@ class ControlsPanel(QWidget):
         self.pick_better_btn = header.add_lead_toggle(gradient_icon("fa5s.balance-scale"), self._pick_better_tooltip())
         self.pick_better_btn.clicked.connect(lambda checked: self.controller.toggle_pick_better(force=checked))
         # Session state, not config, so the button follows the controller rather than sync_ui.
-        self.controller.pick_better_changed.connect(self._sync_pick_better_btn)
+        self.controller.proof_changed.connect(self._sync_pick_better_btn)
 
     def _add_auto_mirror(self, header: TabHeader) -> None:
         """The Tone card's Auto button again on the tab's header: the one menu, so both stay in step."""
@@ -525,22 +533,16 @@ class ControlsPanel(QWidget):
         auto.toggled.connect(self.auto_mirror_btn.setChecked)
 
     @staticmethod
-    def _pick_better_tooltip(printing: bool = False) -> str:
-        if printing:
-            return tr("Printing Pick Better…")
+    def _pick_better_tooltip() -> str:
         return tooltip_with_shortcut(
             tr("Pick Better: shows two versions beside your edit, and each click on the better one tunes one control."),
             "toggle_pick_better",
         )
 
-    def _sync_pick_better_btn(self, _up: bool) -> None:
-        """ponytail: Pick Better is one job with no per-pair progress — the button is
-        icon-only, so it goes dead with a 'printing' tooltip rather than changing its
-        label. Per-pair progress if the endless refinement ever feels slow."""
+    def _sync_pick_better_btn(self) -> None:
         state = self.controller.state
-        self.pick_better_btn.setChecked(state.pick_better or state.pick_better_pending)
-        self.pick_better_btn.setEnabled(not state.pick_better_pending and not state.flat_peek)
-        self.pick_better_btn.setToolTip(wrap_tooltip(self._pick_better_tooltip(printing=state.pick_better_pending)))
+        self.pick_better_btn.setChecked(state.proof is not None and state.proof.kind is ProofKind.PICK)
+        self.pick_better_btn.setEnabled(not state.flat_peek)
 
     def _apply_tab(self, card_keys: tuple) -> None:
         """Every card on the tab in one picker: a one-time copy to other frames."""
@@ -555,7 +557,7 @@ class ControlsPanel(QWidget):
         key: str,
         widget: QWidget,
         icon_name: str,
-        background_widget=None,
+        header_chart=None,
         collapsible: bool = True,
     ) -> CollapsibleSection:
         return make_section(
@@ -565,7 +567,7 @@ class ControlsPanel(QWidget):
             widget,
             icon_name,
             default_expanded=THEME.sidebar_expanded_defaults.get(key, False),
-            background_widget=background_widget,
+            header_chart=header_chart,
             collapsible=collapsible,
         )
 
@@ -574,7 +576,8 @@ class ControlsPanel(QWidget):
         self._sync_debounce.setSingleShot(True)
         self._sync_debounce.setInterval(150)
         self._sync_debounce.timeout.connect(self._sync_all_sidebars)
-        self.controller.config_updated.connect(self._sync_debounce.start)
+        self.controller.config_updated.connect(self._on_config_updated)
+        self.controller.session.slider_values_due.connect(BaseSlider.end_gesture)
         self.controller.flat_peek_changed.connect(lambda _on: self._sync_all_sidebars())
         self.controller.tool_sync_requested.connect(self._sync_tool_buttons)
         # The histogram only changes on render completion, so refresh there, not on every resync.
@@ -624,6 +627,13 @@ class ControlsPanel(QWidget):
         for key, section in self._roll_sections() + self._frame_sections():
             section.toggle_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             section.toggle_button.customContextMenuRequested.connect(lambda pos, k=key, s=section: self._show_card_menu(k, s, pos))
+
+    def _on_config_updated(self) -> None:
+        # The debounce outlasts a slider's steps. After a change from elsewhere, one that waits or follows would
+        # put the old value back over a reset or a preset, or on the next photo.
+        if BaseSlider.ahead_of_panels():
+            self._sync_all_sidebars()
+        self._sync_debounce.start()
 
     def _show_card_menu(self, key: str, section: CollapsibleSection, pos) -> None:
         menu = QMenu(self)
@@ -1072,6 +1082,7 @@ class ControlsPanel(QWidget):
 
     def _sync_all_sidebars(self) -> None:
         """Force all sidebar panels to update their widgets from current AppState."""
+        BaseSlider.stepped = False
         from negpy.features.process.path import is_mono
 
         self._set_read_only(self.controller.active_diptych() is not None)
@@ -1118,7 +1129,7 @@ class ControlsPanel(QWidget):
             getattr(self, attr).content_area.setEnabled(not card_blocked)
             if card_blocked:
                 blocked.add(attr)
-        self._sync_pick_better_btn(False)
+        self._sync_pick_better_btn()
         self.roll_flat_scan_hint.setVisible(flat and not self.process_sidebar.use_cast_avg_btn.isHidden())
         self.auto_mirror_btn.setEnabled("tone_section" not in blocked)
         for page in self.pages:
@@ -1204,7 +1215,6 @@ class ControlsPanel(QWidget):
                 overridden.append(label)
 
         if overridden:
-            set_hint_kind(self.roll_override_summary, "muted")
             self.roll_override_summary.setText(tr("Keeps its own value on: {value}", value=", ".join(overridden)))
         else:
             self.roll_override_summary.setText("")
@@ -1443,6 +1453,7 @@ class ControlsPanel(QWidget):
         # Every repair that reaches the pixels, and each setting while it steers one. The Clone
         # brush settings only set the next stroke, which keeps its own copy.
         ir_on = ret.ir_dust_remove and self.controller.state.has_ir
+        ice_on = ir_on and self.controller.state.ice_readable and ret.ir_engine == IR_ICE
         retouch_count = sum(
             [
                 ret.dust_remove,
@@ -1457,7 +1468,9 @@ class ControlsPanel(QWidget):
                     if ret.dust_remove
                     else ()
                 ),
-                ir_on and ret.ir_threshold != _ret.ir_threshold,
+                ir_on and not ice_on and ret.ir_threshold != _ret.ir_threshold,
+                ice_on and ret.ice_threshold != _ret.ice_threshold,
+                ice_on and ret.ice_fine,
                 bool(ret.scratch_lines) and ret.scratch_threshold != _ret.scratch_threshold,
             ]
         )

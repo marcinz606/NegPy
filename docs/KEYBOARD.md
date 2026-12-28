@@ -24,7 +24,7 @@ Actions with no default key are not listed; every one of them can still be bound
 | `End` | Last file |
 | `Ctrl + L` | Open the Library tab |
 | `Ctrl + K` | Find a control, card or action |
-| `Ctrl + F` | Focus the Film Strip search box |
+| `Ctrl + F` | Find in the Film Strip, or in the Library tab when it is open |
 | `Ctrl + Shift + F` | Search the whole library and load the matches |
 
 ## Triage
@@ -186,7 +186,7 @@ Actions with no default key are not listed; every one of them can still be bound
 | `?` | Show shortcuts |
 <!-- shortcuts:end -->
 
-While a test strip or ring-around is up, `[` and `]` turn that proof's ladder instead of the image. While the paper test strip is up, `←` and `→` step to the neighbor paper instead of the neighbor file, `Enter` keeps the paper shown full frame, and `Esc` goes back to the strip. The first `Esc` clears in-progress points; the second puts the tool down. While a retouch tool is active, `Delete` or `Backspace` deletes the repair under the pointer.
+While a proof is open, the arrow keys pick the version on that side, `Ctrl+Z` takes back the last pick, `Enter` keeps the center, and `Esc` puts back the edit you started with. The first `Esc` clears in-progress points; the second puts the tool down. While a retouch tool is active, `Delete` or `Backspace` deletes the repair under the pointer.
 
 ## Mouse
 | Input | Action |
@@ -200,7 +200,7 @@ While a test strip or ring-around is up, `[` and `]` turn that proof's ladder in
 
 ## Menu bar (macOS only)
 
-NegPy has a menu bar on macOS: **Preferences…** sits in the application menu, and there is a **Window** and a **Help** menu. These keys come from it. They are platform window commands, not NegPy actions, so they are fixed and do not appear in the shortcut editor.
+NegPy has a menu bar on macOS: **Preferences…** sits in the application menu, followed by the **File**, **Edit**, **View**, **Window** and **Help** menus. These keys come from it. They are platform window commands, not NegPy actions, so they are fixed and do not appear in the shortcut editor.
 
 | Key | Action |
 |-----|--------|
@@ -212,3 +212,5 @@ NegPy has a menu bar on macOS: **Preferences…** sits in the application menu, 
 | `⌘ + W` | Close the front window (closing the main window quits NegPy) |
 
 Every other menu item uses the binding listed above for its action, and shows it only when that binding uses `⌘`. A shortcut bound to a plain key still works from the keyboard; the menu just does not print it, because macOS gives a menu key priority over everything and a plain `?` would fire while you type into a text box.
+
+**Before / After** never shows a key, because holding its key compares until you let go. Items that act on the main window are gray while a dialog is in front. In a text box, `⌘ + Z`, `⌘ + C` and `⌘ + V` work on the text.

@@ -23,6 +23,22 @@ class TestPreferencesDialog(unittest.TestCase):
         dlg.scale_combo.setCurrentIndex(0)  # 80%
         self.assertAlmostEqual(dlg.repo.data["ui_scale"], 0.8)
 
+    def test_the_color_scheme_opens_on_the_saved_one_and_waits_for_a_restart(self):
+        from negpy.desktop.view.styles.theme import SCHEMES, THEME
+
+        self.assertEqual(_dlg().scheme_combo.currentData(), "dark")
+        self.assertEqual(_dlg(ui_color_scheme="gone").scheme_combo.currentData(), "dark")
+        dlg = _dlg(ui_color_scheme="gray")
+        combo = dlg.scheme_combo
+        self.assertEqual([combo.itemData(i) for i in range(combo.count())], list(SCHEMES))
+        self.assertEqual(combo.currentText(), "Gray")
+        self.assertTrue(dlg._restart_hint.isHidden())
+        before = THEME.bg_panel
+        combo.setCurrentIndex(combo.findData("dark"))
+        self.assertEqual(dlg.repo.data["ui_color_scheme"], "dark")
+        self.assertFalse(dlg._restart_hint.isHidden())
+        self.assertEqual(THEME.bg_panel, before)
+
     def test_the_scale_combo_opens_on_the_saved_value(self):
         self.assertEqual(_dlg(ui_scale=1.2).scale_combo.currentText(), "120%")
 

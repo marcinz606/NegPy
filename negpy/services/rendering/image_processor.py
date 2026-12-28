@@ -44,6 +44,7 @@ from negpy.features.exposure.models import RenderIntent
 from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.lab.logic import apply_resize_sharpening
 from negpy.services.rendering.camera_ir import camera_ir_token, load_camera_ir, warp_camera_ir
+from negpy.services.rendering.ice import ice_settings, ice_token
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections, prepare_lens_source
 from negpy.features.geometry.logic import (
     autocrop_detection_key,
@@ -83,7 +84,7 @@ from negpy.features.retouch.logic import (
 )
 from negpy.features.retouch.clone import apply_clone_strokes, clone_token
 from negpy.features.retouch.heal import apply_heal_strokes
-from negpy.features.retouch.models import RetouchConfig
+from negpy.features.retouch.models import IceSettings, RetouchConfig
 from negpy.features.rgbscan.logic import merge_rgb_triplet, rgbscan_token
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.stitch.logic import stitch_composite
@@ -388,6 +389,7 @@ def precorrect_key(
         gain_slices,
         source_orientation,
         metadata_lens_corrections(settings),
+        ice_token(ice_settings(settings)),
         flatfield_token(settings.flatfield),
         sensor_token(settings.process),
         rgbscan_token(settings.rgbscan),
@@ -426,6 +428,7 @@ def _bake_keys(source_hash: str, settings: WorkspaceConfig, demosaic: str, has_i
         + highlight_reconstruction_bakes_wb_token(settings.process)
         + sensor_token(settings.process)
         + demosaic_token(demosaic)
+        + ice_token(ice_settings(settings))
         + ir_bake_token(settings.retouch, has_ir)
     )
     luma = luma_bake_token(settings.retouch)
@@ -887,6 +890,7 @@ class ImageProcessor:
         wants_fade_grid: bool = False,
         interactive_scopes: Optional[frozenset[str]] = None,
         displayed_output: Any = None,
+        displayed_moved: bool = False,
         scope_lut: Optional[np.ndarray] = None,
         tiled_to_texture: bool = False,
     ) -> Tuple[Any, Dict[str, Any]]:
@@ -994,6 +998,7 @@ class ImageProcessor:
         # rides along so a freeze that lands after the user moved on is discarded.
         if resolved_crop is not None:
             context.metrics["autocrop_resolved"] = resolved_crop
+            context.metrics["autocrop_geometry"] = settings.geometry
         if resolved_meter is not None:
             context.metrics["meter_resolved"] = resolved_meter
         # Overlay data, written even when empty: the controller merges metrics into the last
@@ -1059,6 +1064,7 @@ class ImageProcessor:
                             film_view=rotation_view,
                             interactive_scopes=interactive_scopes,
                             displayed_output=displayed_output,
+                            displayed_moved=displayed_moved,
                             scope_lut=scope_lut,
                         )
                 context.metrics.update(gpu_metrics)
@@ -1125,6 +1131,7 @@ class ImageProcessor:
         highlight_mode: int = 0,
         bake_camera_wb: bool = False,
         load_ir: bool = True,
+        ice: Optional[IceSettings] = None,
         as_float32: bool = False,
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """Decode one RAW to sensor-native (output_color=raw), linear RGB.
@@ -1143,7 +1150,9 @@ class ImageProcessor:
         Returns (rgb, loader_metadata): uint16 from a camera RAW or a linear 16-bit source (unless
         `as_float32` is True), float32 in [0, 1] from any other source.
         """
-        ctx_mgr, metadata = loader_factory.get_loader(file_path, linear_raw=linear_raw, positive_decode=positive_decode, load_ir=load_ir)
+        ctx_mgr, metadata = loader_factory.get_loader(
+            file_path, linear_raw=linear_raw, positive_decode=positive_decode, load_ir=load_ir, ice=ice
+        )
         with ctx_mgr as raw:
             algo = get_best_demosaic_algorithm(raw, demosaic)
             # Read before postprocess: camera_whitebalance is sensor metadata, unaffected by it,
@@ -1225,6 +1234,7 @@ class ImageProcessor:
             unmix,
             params.retouch.ir_dust_remove,
             camera_ir_token(file_path, *params.stitch.stitch_paths),
+            ice_token(ice_settings(params)),
         )
         if cache_key == self._source_cache_key and self._source_cache_value is not None:
             return self._source_cache_value
@@ -1278,6 +1288,7 @@ class ImageProcessor:
         bake_wb = highlight_reconstruction_bakes_wb(params.process)
         demosaic = params.process.demosaic_export
         rgbcfg = params.rgbscan
+        ice = ice_settings(params)
         # A bracket wins over a triplet. The UI refuses the two together, and the export
         # decode branches in this order, so an asset carrying both must not assemble
         # differently on the two paths.
@@ -1334,6 +1345,7 @@ class ImageProcessor:
                 highlight_mode=highlight_mode,
                 bake_camera_wb=bake_wb,
                 load_ir=params.retouch.ir_dust_remove,
+                ice=ice,
                 as_float32=not hdr_active(params.hdr),
             )
         # No embedded profile (scanner-raw linear, sensor-native RAW) means the buffer is
@@ -1346,7 +1358,8 @@ class ImageProcessor:
         # (see camera_to_working_matrix) — not even the primary's alone, and not a value all
         # three exposures happened to share.
         self._cam_xyz_by_path[file_path] = (metadata.get("cam_xyz"), None if is_triplet else metadata.get("camera_wb"))
-        ir_full = metadata.get("ir")
+        # ICE has cleaned the source already, or has said why it could not: no other repair stands in.
+        ir_full = None if metadata.get("ice_status") else metadata.get("ir")
 
         if is_triplet:
             # Merged in float, as the preview merges: the align's cubic warp overshoots the

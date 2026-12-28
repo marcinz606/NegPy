@@ -102,14 +102,14 @@ class TestSharedOutputTexture(_ControllerCase):
     def _send_compare(self):
         self.controller.request_render(readback_metrics=False, config_override=self.state.config, compare_capture=True)
 
-    def _finish(self, task, source_hash=None):
+    def _finish(self, task, source_hash=None, memo_key=None):
         """Land `task` with the metrics the render worker echoes from it."""
         self.controller._on_render_finished(
             None,
             {
                 "base_positive": self.shown,
                 "source_hash": source_hash or task.source_hash,
-                "memo_key": task.memo_key,
+                "memo_key": memo_key or task.memo_key,
                 "compare": task.compare,
                 "pool_stamp": task.pool_stamp,
                 "turn_gen": task.turn_gen,
@@ -159,13 +159,28 @@ class TestSharedOutputTexture(_ControllerCase):
         self._finish(self._send_edit(), source_hash="another frame")
         self.assertFalse(self._repaints_now())
 
+    def test_a_dropped_frame_in_the_other_texture_leaves_the_picture_alone(self):
+        self._land_edit()
+        dropped, on_screen, self.shown = self._send_edit(), self.shown, MagicMock(spec=GPUTexture)
+        self._finish(dropped, source_hash="another frame")
+        self.assertIs(self.state.last_metrics["base_positive"], on_screen)
+        self.assertTrue(self._repaints_now())
+
+    def test_an_earlier_edit_of_the_photo_leaves_its_texture_usable(self):
+        """It has the same crop and angle, so the canvas can turn it."""
+        self._land_edit()
+        self.state.last_metrics["source_hash"] = self.state.current_file_hash
+        self.controller._expected_render_key = "a later edit"
+        self._finish(self._send_edit(), source_hash=self.state.current_file_hash, memo_key="an earlier edit")
+        self.assertTrue(self.controller.picture_is_whole())
+
     def _start_strip(self):
         self.controller.toggle_test_strip(force=True)
-        self.assertTrue(self.state.test_strip_pending)
+        self.assertIsNotNone(self.state.proof)
 
     def _start_pick_better(self):
         self.controller.toggle_pick_better(force=True)
-        self.assertTrue(self.state.pick_better_pending)
+        self.assertIsNotNone(self.state.proof)
 
     def test_a_proof_job_holds_the_texture(self):
         for label, start in (("Test strip", self._start_strip), ("Pick Better", self._start_pick_better)):

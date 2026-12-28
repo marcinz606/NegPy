@@ -316,7 +316,7 @@ class CrosstalkEditorDialog(QDialog):
             self._diag[r] = grid[r][r]
             for c in range(3):
                 if r != c:
-                    self._cells[r][c].setValue(grid[r][c])  # type: ignore[union-attr]
+                    self._cells[r][c].replace_value(grid[r][c])  # type: ignore[union-attr]
 
     def _set_grid_enabled(self, enabled: bool) -> None:
         for r, row in enumerate(self._cells):

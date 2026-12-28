@@ -582,6 +582,16 @@ def test_an_unreadable_frame_list_refuses_the_scan() -> None:
     assert sidebar.scan_btn.isEnabled() is True
 
 
+def test_canceled_typing_puts_the_stored_frames_back() -> None:
+    sidebar, _ = _sidebar(FULL_DEVICE)
+    sidebar.frame_spec_edit.setText("2-4")
+    sidebar._update_settings_from_ui()
+    sidebar.frame_spec_edit.setText("1")
+    sidebar.frame_spec_edit.cancel_typing()
+    assert sidebar.frame_spec_edit.text() == "2-4"
+    assert sidebar.settings.selected_frames == (2, 3, 4)
+
+
 def test_scan_on_capacity_device_routes_to_batch() -> None:
     sidebar, controller = _sidebar(FULL_DEVICE)
     sidebar.output.folder_edit.setText(_OUT)

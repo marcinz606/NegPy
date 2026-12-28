@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
 from negpy.desktop.controller import AppController
 from negpy.desktop.view.styles.color_vision import PALETTES
 from negpy.desktop.view.styles.templates import field_label, hint_label, labeled_action, labeled_toggle, pin_dialog_default, set_hint_kind
-from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, SCHEMES, THEME, ThemeConfig
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.desktop.view.widgets.semantic_download_dialog import ClipDownloadDialog
@@ -40,6 +40,7 @@ from negpy.kernel.system.override import (
 from negpy.services.assets import semantic_model
 
 UI_SCALES: tuple[int, ...] = (80, 90, 100, 110, 120)
+SCHEME_LABELS: dict[str, str] = {DEFAULT_SCHEME: tr("Dark"), "gray": tr("Gray")}
 
 
 @dataclass(frozen=True)
@@ -264,6 +265,19 @@ class PreferencesDialog(QDialog):
         grid.addWidget(self.scale_combo, row, 1)
         row += 1
 
+        grid.addWidget(field_label(tr("Color scheme")), row, 0)
+        self.scheme_combo = StepCombo()
+        for key, tokens in SCHEMES.items():
+            face, edge = (tokens.get(name, getattr(ThemeConfig, name)) for name in ("bg_panel", "border_color"))
+            self.scheme_combo.addItem(_swatch((face, edge, edge, face)), SCHEME_LABELS[key], key)
+        self.scheme_combo.setCurrentIndex(
+            max(self.scheme_combo.findData(self.repo.get_global_setting("ui_color_scheme", DEFAULT_SCHEME)), 0)
+        )
+        self.scheme_combo.setToolTip(tr("The colors of the panels and dialogs, applied when NegPy starts again."))
+        self.scheme_combo.currentIndexChanged.connect(self._on_color_scheme_changed)
+        grid.addWidget(self.scheme_combo, row, 1)
+        row += 1
+
         grid.addWidget(field_label(tr("Canvas background")), row, 0)
         self.canvas_combo = StepCombo()
         # Darkest to lightest; the item data is the saved index, which is not in that order.
@@ -375,7 +389,7 @@ class PreferencesDialog(QDialog):
             "mdi6.image-sync-outline",
             tr("Update Thumbnails Automatically"),
             self.session.state.auto_thumbnail_refresh,
-            tr("Render out-of-date thumbnails again in the background"),
+            tr("Render thumbnails of new frames, and out-of-date ones, in the background"),
         )
         self.auto_thumbnails_box.toggled.connect(self.session.set_auto_thumbnail_refresh)
         self._add_toggles(grid, row, self.semantic_box, self.auto_thumbnails_box)
@@ -532,6 +546,10 @@ class PreferencesDialog(QDialog):
 
     def _on_ui_scale_changed(self, index: int) -> None:
         self.repo.save_global_setting("ui_scale", float(self.scale_combo.itemData(index)))
+        self._mark_restart()
+
+    def _on_color_scheme_changed(self, index: int) -> None:
+        self.repo.save_global_setting("ui_color_scheme", self.scheme_combo.itemData(index))
         self._mark_restart()
 
     def _on_language_changed(self, index: int) -> None:

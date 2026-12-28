@@ -18,9 +18,6 @@ from negpy.features.exposure.models import RenderIntent
 from negpy.features.exposure.analysis import (
     color_histogram,
     output_histogram,
-    proof_grid,
-    rotate_grid,
-    strip_mosaic,
     vectorscope_histogram,
     waveform,
     waveform_color,
@@ -29,6 +26,7 @@ from negpy.features.exposure.analysis import (
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.infrastructure.display.icc_lut import apply_lut_f32
 from negpy.features.lens.models import LensCorrections
+from negpy.services.rendering.ice import ice_settings
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections
 from negpy.features.hdr.models import HdrConfig, hdr_active
 from negpy.features.geometry.batch_autocrop import CropEvidence, detect_crop_candidate, resolve_roll_crops
@@ -41,6 +39,7 @@ from negpy.features.process.models import DemosaicMode, ProcessMode
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import unsupported_raw_reason
 from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source
+from negpy.features.retouch.models import IceSettings
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.stitch.models import StitchConfig, stitch_active
 from negpy.features.geometry.models import squares_on_arm
@@ -194,6 +193,9 @@ class RenderTask:
     interactive_scopes: Optional[frozenset[str]] = None
     # The GPU texture the canvas shows when the task starts; a preview-size frame is written elsewhere.
     displayed_output: Any = None
+    # That texture has this photo under another geometry, and the canvas can turn it. A frame of any size is then
+    # written elsewhere.
+    displayed_moved: bool = False
     # Monotonic quarter-turn epoch on the controller, echoed in metrics so an in-flight
     # pre-rotation render with an empty memo_key cannot paint over a rotated viewport.
     turn_gen: int = 0
@@ -202,18 +204,16 @@ class RenderTask:
 
 
 @dataclass(frozen=True)
-class TestStripTask:
-    """Request to print a proof mosaic off one frame: the density × grade strip, the color
-    ring-around or the paper strip. `overrides` is one ExposureConfig field-override dict per
-    patch, row-major over `grid`, unrotated — the worker assembles all four orientations.
-    `keep_tiles` also hands back every whole-frame render, which the paper strip shows full frame."""
+class ProofTask:
+    """Request to print whole frames for the proof view, one per ExposureConfig, in order. `request`
+    numbers the round: the worker drops the rest of a round that is no longer `proof_request`."""
 
     buffer: np.ndarray
     config: WorkspaceConfig
     source_hash: str
     preview_size: float
-    overrides: tuple
-    grid: tuple
+    exposures: tuple
+    request: int
     gpu_enabled: bool = True
     ir_buffer: Optional[np.ndarray] = None
     detect_buffer: Optional[np.ndarray] = None
@@ -222,29 +222,6 @@ class TestStripTask:
     # As-shot WB multipliers, needed only when the buffer was decoded without WB.
     camera_wb: Optional[list] = None
     source_orientation: int = 1
-    keep_tiles: bool = False
-
-
-@dataclass(frozen=True)
-class PickBetterTask:
-    """Request to render the Pick Better proof as three frames: the committed current edit
-    plus the two candidates the user is choosing between. `left_config` is the stronger
-    candidate, `right_config` the weaker; `current_config` is the live committed edit shown as
-    the reference above the pair. Each is rendered as a full frame, not joined."""
-
-    buffer: np.ndarray
-    source_hash: str
-    preview_size: float
-    current_config: WorkspaceConfig
-    left_config: WorkspaceConfig
-    right_config: WorkspaceConfig
-    gpu_enabled: bool = True
-    ir_buffer: Optional[np.ndarray] = None
-    detect_buffer: Optional[np.ndarray] = None
-    # Decoder XYZ->camera matrix for this source; only the transparency transfer reads it.
-    cam_xyz: Optional[list] = None
-    # As-shot WB multipliers, needed only when the buffer was decoded without WB.
-    camera_wb: Optional[list] = None
 
 
 @dataclass(frozen=True)
@@ -390,6 +367,7 @@ class PreviewLoadTask:
     flatfield_profile_id: str = ""  # per-part flat-field profile for stitch previews
     lens_corrections: LensCorrections = LensCorrections()
     lens_flatfield: FlatFieldConfig = FlatFieldConfig()
+    ice: Optional[IceSettings] = None
     demosaic: str = DemosaicMode.AUTO  # CFA interpolation for the preview decode
     half_slice: tuple[int, float, tuple[float, float, float, float] | None, float, str] | None = (
         None  # (half, split_x, crop_rect, gutter_thickness, split_axis)
@@ -406,9 +384,8 @@ class RenderWorker(QObject):
 
     finished = pyqtSignal(object, dict)  # (ndarray|GPUTexture, metrics)
     metrics_updated = pyqtSignal(dict)  # Late-arriving metrics (histogram, etc.)
-    strip_finished = pyqtSignal(object, object, object)  # (one mosaic ndarray per quarter-turn, content_rect|None, tiles|None)
-    strip_progress = pyqtSignal(int, int)  # (patches printed, total)
-    pick_better_finished = pyqtSignal(object, object, object)  # (current, left, right ndarrays)
+    proof_frame = pyqtSignal(int, object, object)  # (request, ExposureConfig, the picture as an ndarray)
+    proof_failed = pyqtSignal(int)
     busy = pyqtSignal(str)  # a slow uncached pipeline step is starting
     error = pyqtSignal(str)
 
@@ -416,6 +393,8 @@ class RenderWorker(QObject):
         super().__init__()
         self._processor = ImageProcessor()
         self._processor.on_slow_step = self.busy.emit
+        # Written by the controller's thread, so a click ends the round before it.
+        self.proof_request = 0
 
     @property
     def processor(self) -> ImageProcessor:
@@ -529,6 +508,7 @@ class RenderWorker(QObject):
                         film_base=task.film_base,
                         interactive_scopes=task.interactive_scopes,
                         displayed_output=task.displayed_output,
+                        displayed_moved=task.displayed_moved,
                         scope_lut=task.scope_lut,
                         tiled_to_texture=task.canvas_on_gpu,
                     )
@@ -583,7 +563,9 @@ class RenderWorker(QObject):
             metrics["source_hash"] = task.source_hash
             # The config these pixels ran on, so the thumbnail fingerprints what ran, not a later edit.
             # A crop-tool render shows the uncropped frame, which no config describes.
-            metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, task.config)
+            found = metrics.pop("autocrop_geometry", None)
+            config = task.config if found is None or task.diptych is not None else replace(task.config, geometry=found)
+            metrics["render_identity"] = None if task.crop_preview_full or task.config_override else (task.source_hash, config)
             metrics["ephemeral"] = task.ephemeral
             metrics["memo_key"] = task.memo_key
             metrics["compare"] = task.compare
@@ -607,24 +589,18 @@ class RenderWorker(QObject):
             logger.exception("Render pipeline failed")
             self.error.emit(str(e))
 
-    @pyqtSlot(TestStripTask)
-    def build_strip(self, task: TestStripTask) -> None:
-        """Render the frame once per patch and keep only that patch.
-
-        Runs on the render thread with the canvas's own ImageProcessor, so the patches are the
-        pixels the canvas would show. Every field a proof overrides (density/grade, or the
-        color head's magenta/yellow) is absent from the analysis cache key, so the per-frame
-        metering is reused and only the exposure stage onward re-dispatches. Metrics are
-        dropped: a proof must not disturb the writeback the real render owns.
-        """
+    @pyqtSlot(ProofTask)
+    def build_proof(self, task: ProofTask) -> None:
+        """Print each version with the canvas's own ImageProcessor, so a cell shows the pixels the canvas
+        would. Only exposure fields differ, and the metering is cached without them. Metrics are
+        dropped: the real render owns the writeback."""
         try:
-            tiles = []
-            content_rect = None
-            for override in task.overrides:
-                config = replace(task.config, exposure=replace(task.config.exposure, **override))
+            for exposure in task.exposures:
+                if task.request != self.proof_request:
+                    return
                 result, metrics = self._processor.run_pipeline(
                     task.buffer,
-                    config,
+                    replace(task.config, exposure=exposure),
                     task.source_hash,
                     render_size_ref=task.preview_size,
                     prefer_gpu=task.gpu_enabled,
@@ -638,61 +614,13 @@ class RenderWorker(QObject):
                 )
                 if isinstance(result, GPUTexture):
                     result = result.readback()
-                # GPU readback is rgba32float; ImageConverter.to_qimage assumes RGB888 (w*3).
-                if isinstance(result, np.ndarray) and result.ndim == 3 and result.shape[2] >= 4:
-                    result = np.ascontiguousarray(result[:, :, :3])
-                tiles.append(result)
-                if content_rect is None:
-                    content_rect = metrics.get("content_rect")
-                self.strip_progress.emit(len(tiles), len(task.overrides))
-
-            # One mosaic per quarter-turn while the tiles are still in hand: a rotated ladder
-            # needs a different slice of each render. Peak memory is unchanged, since the tiles
-            # dominate.
-            mosaics = tuple(strip_mosaic(rotate_grid(tiles, task.grid, k), proof_grid(task.grid, k)) for k in range(4))
-            # Unproofed like every other rendered buffer. The overlay proofs the mosaic through
-            # the same display LUT the canvas uses.
-            self.strip_finished.emit(mosaics, content_rect, tuple(tiles) if task.keep_tiles else None)
-
+                x, y, w, h = metrics.get("content_rect") or (0, 0, result.shape[1], result.shape[0])
+                # GPU readback is RGBA, and ImageConverter.to_qimage takes RGB.
+                self.proof_frame.emit(task.request, exposure, np.ascontiguousarray(result[y : y + h, x : x + w, :3]))
         except Exception as e:
-            logger.exception("Test strip render failed")
+            logger.exception("Proof render failed")
             self.error.emit(str(e))
-
-    @pyqtSlot(PickBetterTask)
-    def build_pick_better(self, task: PickBetterTask) -> None:
-        """Render the Pick Better proof as three frames: the committed current edit plus the
-        two candidates, each a full frame at one ExposureConfig field's value. The three
-        configs differ only in the exposure stage, which the analysis cache keys on, so the
-        per-frame metering is reused. Metrics are dropped: these are proofs, and the real
-        render owns the writeback, like the test strip."""
-        try:
-            rendered = []
-            for config in (task.current_config, task.left_config, task.right_config):
-                result, _ = self._processor.run_pipeline(
-                    task.buffer,
-                    config,
-                    task.source_hash,
-                    render_size_ref=task.preview_size,
-                    prefer_gpu=task.gpu_enabled,
-                    readback_metrics=False,
-                    ir_buffer=task.ir_buffer,
-                    detect_buffer=task.detect_buffer,
-                    wants_uv_grid=False,
-                    cam_xyz=task.cam_xyz,
-                    camera_wb=task.camera_wb,
-                )
-                if isinstance(result, GPUTexture):
-                    result = result.readback()
-                if isinstance(result, np.ndarray) and result.ndim == 3 and result.shape[2] >= 4:
-                    result = np.ascontiguousarray(result[:, :, :3])
-                rendered.append(result)
-
-            current, left, right = rendered
-            self.pick_better_finished.emit(current, left, right)
-
-        except Exception as e:
-            logger.exception("Pick Better render failed")
-            self.error.emit(str(e))
+            self.proof_failed.emit(task.request)
 
 
 class ThumbnailWorker(QObject):
@@ -781,6 +709,7 @@ class ThumbnailWorker(QObject):
                     float(f_info.get("gutter_thickness") or 0.0),
                     str(f_info.get("process_mode") or ""),
                     split_axis=str(f_info.get("split_axis") or "x"),
+                    remake=f_info.get("remake"),
                     fast_only=not self._slow_phase,
                     should_cancel=self._cancel_requested.is_set,
                 )
@@ -1428,6 +1357,7 @@ def _task_decode_sig(task: PreviewLoadTask) -> tuple:
         task.bake_camera_wb,
         task.lens_corrections,
         task.lens_flatfield,
+        task.ice,
         task.rgbscan,
     )
 
@@ -1456,6 +1386,7 @@ def peek_preview_task(preview_service: Any, task: PreviewLoadTask) -> Optional[t
         bake_camera_wb=task.bake_camera_wb,
         lens_corrections=task.lens_corrections,
         lens_flatfield=task.lens_flatfield,
+        ice=task.ice,
         full_resolution=task.full_resolution,
     )
 
@@ -1617,6 +1548,7 @@ class PreviewLoadWorker(QObject):
                         bake_camera_wb=task.bake_camera_wb,
                         lens_corrections=task.lens_corrections,
                         lens_flatfield=task.lens_flatfield,
+                        ice=task.ice,
                         full_resolution=task.full_resolution,
                     )
             # Outside the memory gate: the read holds no decode memory, and a foreground decode
@@ -1799,6 +1731,7 @@ class PreviewLoadWorker(QObject):
                     bake_camera_wb=task.bake_camera_wb,
                     lens_corrections=task.lens_corrections,
                     lens_flatfield=task.lens_flatfield,
+                    ice=task.ice,
                 )
                 if not self._is_current(task):
                     return
@@ -1821,6 +1754,7 @@ class PreviewLoadWorker(QObject):
                     bake_camera_wb=task.bake_camera_wb,
                     lens_corrections=task.lens_corrections,
                     lens_flatfield=task.lens_flatfield,
+                    ice=task.ice,
                 )
                 if not self._is_current(task):
                     return
@@ -1848,6 +1782,12 @@ class PreviewLoadWorker(QObject):
                     metadata.get("lens_correction"),
                     lens_decode_token(task.lens_corrections, task.lens_flatfield),
                     metadata.get("orientation", 1),
+                    (
+                        metadata.get("ice_scan"),
+                        metadata.get("ice_status", ""),
+                        metadata.get("ice_preview"),
+                        metadata.get("ice_share", 0.0),
+                    ),
                 ),
                 metadata.get("detect_preview"),
                 task.generation,
@@ -1908,7 +1848,9 @@ def _slice_meta_planes(meta: dict, file_info: dict) -> dict:
     from negpy.services.assets.half_frame import slice_for_asset
 
     return {
-        k: np.ascontiguousarray(slice_for_asset(v, file_info)) if k in ("ir_preview", "detect_preview") and v is not None else v
+        k: np.ascontiguousarray(slice_for_asset(v, file_info))
+        if k in ("ir_preview", "detect_preview", "ice_preview") and v is not None
+        else v
         for k, v in meta.items()
     }
 
@@ -1946,6 +1888,7 @@ def _peek_asset_preview_with_meta(
             bake_camera_wb=highlight_reconstruction_bakes_wb(config.process),
             lens_corrections=metadata_lens_corrections(config),
             lens_flatfield=config.flatfield,
+            ice=ice_settings(config),
         )
     if hit is None:
         return None
@@ -2014,6 +1957,7 @@ def _decode_asset_preview_with_meta(
             bake_camera_wb=highlight_reconstruction_bakes_wb(config.process),
             lens_corrections=metadata_lens_corrections(config),
             lens_flatfield=config.flatfield,
+            ice=ice_settings(config),
             **common,
         )
     return slice_for_asset(raw, file_info), _slice_meta_planes(meta, file_info)
@@ -2418,7 +2362,7 @@ class ThumbnailRenderWorker(QObject):
                 readback_metrics=False,
                 wants_uv_grid=False,
                 cache_stages=False,
-                ir_buffer=meta.get("ir_preview"),
+                ir_buffer=None if meta.get("ice_status") else meta.get("ir_preview"),
                 detect_buffer=meta.get("detect_preview"),
                 cam_xyz=cam_xyz,
                 camera_wb=meta.get("camera_wb"),

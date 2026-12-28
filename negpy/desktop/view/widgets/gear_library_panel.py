@@ -243,6 +243,7 @@ class GearItemsPanel(QWidget):
         root.addWidget(self.category_list)
 
         self.item_search = QLineEdit()
+        self.item_search.setClearButtonEnabled(True)
         self.item_search.setPlaceholderText(tr("Search cameras…"))
         self.item_search.setToolTip(wrap_tooltip(tr("Filter the list below by name")))
         self.item_search.textChanged.connect(self._on_item_search_changed)
@@ -739,6 +740,7 @@ class GearPresetsPanel(QWidget):
         search_row = QHBoxLayout()
         search_row.setSpacing(THEME.space_sm)
         self.item_search = QLineEdit()
+        self.item_search.setClearButtonEnabled(True)
         self.item_search.setPlaceholderText(tr("Search presets…"))
         self.item_search.setToolTip(wrap_tooltip(tr("Filter the list below by name")))
         self.item_search.textChanged.connect(self._on_item_search_changed)

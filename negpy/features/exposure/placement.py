@@ -20,7 +20,7 @@ from negpy.features.exposure.logic import (
 from negpy.features.local.logic import filter_stops, limited_masks
 from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask, MaskKey
 
-DENSITY_RANGE = (0.0, 2.0)  # mirrors the Print Density slider
+DENSITY_RANGE = (-1.0, 3.0)  # mirrors the Print Density slider
 
 # Half the sliders' precision: bisecting finer than the 0.01 / 1 R rounding is wasted work.
 _DENSITY_RESOLUTION = 0.005

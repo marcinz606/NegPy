@@ -21,7 +21,7 @@ from negpy.domain.models import (
 )
 from negpy.features.geometry.models import crops_frame, with_auto_crop
 from negpy.features.process.models import ProcessMode, with_process_mode
-from negpy.infrastructure.loaders.source_kind import with_scanner_positive_default
+from negpy.infrastructure.loaders.source_kind import with_ice_default, with_scanner_positive_default
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
 from negpy.services.export.launch_recipe import FILM_MODE_AUTO, FILM_MODES, LaunchRecipe, apply_recipe, recipe_intent
@@ -119,7 +119,7 @@ def render_config(
     """The edit a preview renders with: the saved one or the defaults, with the film check of a
     first open. ``--film-mode`` sets the Film Mode of a scan with no saved edit, and ``--auto-crop``
     arms Auto Crop on a frame that has no crop of its own."""
-    config = saved if saved is not None else WorkspaceConfig()
+    config = saved if saved is not None else with_ice_default(WorkspaceConfig(), path)
     mode = FILM_MODES.get(recipe.film_mode or "")
     if config.process.source_color is None:
         film = detect()

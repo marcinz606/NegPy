@@ -362,7 +362,7 @@ def _row_lit(img, y: int) -> bool:
 
     from negpy.desktop.view.styles.theme import THEME
 
-    bg = QColor(THEME.bg_input).name()
+    bg = QColor(THEME.bg_well).name()
     return any(QColor(img.pixel(x, y)).name() != bg for x in range(60, img.width() - 4))
 
 
@@ -372,7 +372,7 @@ def _row_across(img, y: int) -> bool:
 
     from negpy.desktop.view.styles.theme import THEME
 
-    lit = QColor(THEME.bg_input).lightness() + 20
+    lit = QColor(THEME.bg_well).lightness() + 12
     return sum(QColor(img.pixel(x, y)).lightness() > lit for x in range(img.width())) > img.width() // 3
 
 
@@ -861,7 +861,7 @@ def test_the_scan_parade_draws_the_film_base_line(qapp) -> None:
 
         from negpy.desktop.view.styles.theme import THEME
 
-        lit = QColor(THEME.bg_input).lightness() + 20
+        lit = QColor(THEME.bg_well).lightness() + 12
         return sum(QColor(img.pixel(x, y)).lightness() > lit for x in range(img.width()))
 
     assert dots(widget.grab().toImage()) < 10

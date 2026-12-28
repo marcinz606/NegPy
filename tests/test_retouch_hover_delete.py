@@ -179,7 +179,7 @@ def test_repairs_hide_and_refuse_delete_under_peeks_strips_and_compare_before() 
     overlay.mouseMoveEvent(_move_event(QPointF(25.0, 50.0)))
     assert overlay._hovered_heal == ("stroke", 0)
 
-    for flag in ("test_strip", "compare_hold", "negative_peek", "flat_peek", "flatfield_peek", "embedded_peek"):
+    for flag in ("compare_hold", "negative_peek", "flat_peek", "flatfield_peek", "embedded_peek"):
         setattr(overlay.state, flag, True)
         assert overlay.retouch_hit_at(QPointF(25.0, 50.0)) is None
         assert overlay.delete_hovered_heal() is False
@@ -406,11 +406,6 @@ def test_canvas_forwards_hover_delete_and_line_menu_to_controller(qapp) -> None:
     canvas.show_canvas_menu(QPointF(10.0, 10.0), QPointF(10.0, 10.0).toPoint())
     assert len(called) == 1
 
-    # Test strip suppresses the canvas right-click menu.
-    state.test_strip = True
-    canvas.show_canvas_menu(QPointF(10.0, 10.0), QPointF(10.0, 10.0).toPoint())
-    assert len(called) == 1
-
 
 def test_film_strip_delete_key_never_unloads_frame_during_retouch() -> None:
     dummy = MagicMock(spec=FileBrowser)
@@ -598,19 +593,6 @@ def test_retouch_cursor_falls_back_to_arrow_and_stops_line_trace_where_repairs_h
             setattr(state, flag, False)
             overlay.sync_retouch_hover()
             assert overlay.cursor().shape() == Qt.CursorShape.BlankCursor
-
-        # Test strip keeps its patch-picker cursor over cells and ArrowCursor when expanded.
-        state.test_strip = True
-        state.test_strip_mosaic = np.zeros((80, 80, 3), dtype=np.float32)
-        overlay.on_test_strip_changed()
-        assert overlay.cursor().shape() == Qt.CursorShape.PointingHandCursor
-        state.test_strip_expanded = 0
-        overlay.mouseMoveEvent(_move_event(QPointF(50.0, 50.0)))
-        assert overlay.cursor().shape() == Qt.CursorShape.ArrowCursor
-        state.test_strip_expanded = None
-        state.test_strip = False
-        overlay.on_test_strip_changed()
-        assert overlay.cursor().shape() == Qt.CursorShape.BlankCursor
 
     # SCRATCH_LINE skips CrossCursor and stops/clears line-hover tracing wherever repairs hide.
     canvas.set_tool_mode(ToolMode.SCRATCH_LINE)

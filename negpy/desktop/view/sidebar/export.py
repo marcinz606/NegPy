@@ -19,7 +19,9 @@ from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.controller import ROLL_ANALYSIS_NEEDS_A_ROLL
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import (
+    CARD_RAIL,
     field_label,
+    field_row,
     FIELD_LABEL_WIDTH,
     header_actions,
     hint_label,
@@ -33,7 +35,7 @@ from negpy.desktop.view.styles.templates import (
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.services.assets.flatfield import FlatFieldProfiles
 from negpy.desktop.view.styles.theme import THEME
-from negpy.desktop.view.widgets.collapsible import make_section
+from negpy.desktop.view.widgets.collapsible import headless_card, make_section
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, align_slider_columns
 from negpy.desktop.view.widgets.export_settings_form import ExportSettingsForm, constrain_combo
 from negpy.desktop.view.widgets.split_button import make_split_button
@@ -75,8 +77,7 @@ class ExportSidebar(BaseSidebar):
         # The output intent reframes the whole form, so it comes first.
         body = QWidget()
         self._body = QVBoxLayout(body)
-        # No card on this tab, so the body takes the inset a card gives its content.
-        self._body.setContentsMargins(THEME.space_xl, 0, THEME.space_xl, 0)
+        self._body.setContentsMargins(0, 0, 0, 0)
         self._body.setSpacing(THEME.space_lg)
         self._add_flat_master_section()
 
@@ -102,13 +103,14 @@ class ExportSidebar(BaseSidebar):
             self.controller.session.repo,
             "export_tab",
             (
-                ("file", tr("File"), "mdi6.file-image-outline", body),
+                ("file", tr("File"), "mdi6.file-image-outline", tab_page(headless_card(body))),
                 ("proof", tr("Proof"), "mdi6.printer-outline", tab_page(self._soft_proof_section)),
                 ("presets", tr("Presets"), "mdi6.layers-triple-outline", tab_page(self._presets_section)),
                 ("alongside", tr("Alongside Exports"), "mdi6.puzzle-outline", tab_page(self.alongside_section)),
             ),
             icon_only=("presets", "alongside"),
         )
+        self.layout.setContentsMargins(0, THEME.space_xs, 0, 0)
         self.layout.addWidget(self.tabs, 1)
         # Pinned under every sub-tab, so the action never moves with the form above it.
         self._add_export_section()
@@ -310,7 +312,10 @@ class ExportSidebar(BaseSidebar):
             tr("Contact Sheet…"),
             tr("Lay every visible frame out as film strips on photographic paper, then export the sheet"),
         )
-        self._body.addLayout(header_actions(self._intent_header, self.contact_sheet_btn))
+        intent_row = header_actions(self._intent_header, self.contact_sheet_btn)
+        # It opens its card, whose own padding is room enough.
+        intent_row.setContentsMargins(0, 0, 0, 0)
+        self._body.addLayout(intent_row)
 
         # What Flat and Linear turn on rides a rail under the choice; Print has none.
         rail_body = QWidget()
@@ -360,6 +365,7 @@ class ExportSidebar(BaseSidebar):
         box.addWidget(self.linear_hint_label)
 
         fmt_row = QHBoxLayout()
+        fmt_row.setSpacing(THEME.space_md)
         fmt_row.setContentsMargins(0, 0, 0, 0)
         fmt_row.addWidget(field_label(tr("Format"), FIELD_LABEL_WIDTH))
         self.linear_format_combo = StepCombo()
@@ -385,6 +391,7 @@ class ExportSidebar(BaseSidebar):
         box.addWidget(self.linear_jxl_effort_slider)
 
         expansion_row = QHBoxLayout()
+        expansion_row.setSpacing(THEME.space_md)
         expansion_row.setContentsMargins(0, 0, 0, 0)
         self.linear_expansion_label = field_label(tr("Expansion"), FIELD_LABEL_WIDTH)
         expansion_row.addWidget(self.linear_expansion_label)
@@ -453,6 +460,7 @@ class ExportSidebar(BaseSidebar):
         box.addWidget(self.linear_ice_btn)
 
         gamma_row = QHBoxLayout()
+        gamma_row.setSpacing(THEME.space_md)
         gamma_row.setContentsMargins(0, 0, 0, 0)
         self.linear_gamma_label = field_label(tr("Input gamma"), FIELD_LABEL_WIDTH)
         gamma_row.addWidget(self.linear_gamma_label)
@@ -848,7 +856,7 @@ class ExportSidebar(BaseSidebar):
         )
         self.proof_save_btn = icon_button("fa5s.save", tr("Save the current proof set-up as a named preset"))
         self.proof_delete_btn = icon_button("fa5s.trash", tr("Delete the selected preset"))
-        cond_row = self._proof_row(tr("Preset"), self.proof_condition_combo)
+        cond_row = field_row(tr("Preset"), self.proof_condition_combo)
         cond_row.addWidget(self.proof_save_btn)
         cond_row.addWidget(self.proof_delete_btn)
 
@@ -903,8 +911,8 @@ class ExportSidebar(BaseSidebar):
         col.addWidget(
             SliderGroup(
                 cond_row,
-                self._proof_row(tr("Profile"), self.proof_profile_combo),
-                self._proof_row(tr("Intent"), self.proof_intent_combo),
+                field_row(tr("Profile"), self.proof_profile_combo),
+                field_row(tr("Intent"), self.proof_intent_combo),
                 self.proof_bpc_btn,
                 self.proof_paper_white_btn,
                 self.proof_ink_black_btn,
@@ -929,7 +937,7 @@ class ExportSidebar(BaseSidebar):
         self.display_combo.setToolTip(tr("Monitor profile the preview is displayed on (affects preview only, not export)"))
         override = self.state.monitor_profile_override
         self.display_combo.setCurrentText(override if override in self.display_spaces else tr("As detected"))
-        col.addLayout(self._proof_row(tr("Display"), self.display_combo))
+        col.addLayout(field_row(tr("Display"), self.display_combo))
 
         self.display_detected_label = hint_label("")
         col.addWidget(self.display_detected_label)
@@ -942,14 +950,6 @@ class ExportSidebar(BaseSidebar):
         self._reload_proof_profiles()
         self._reload_proof_conditions()
         self._sync_proof_controls()
-
-    @staticmethod
-    def _proof_row(label: str, widget: QWidget) -> QHBoxLayout:
-        row = QHBoxLayout()
-        name = field_label(label, FIELD_LABEL_WIDTH)
-        row.addWidget(name)
-        row.addWidget(widget, 1)
-        return row
 
     def _reload_proof_profiles(self) -> None:
         """Imported ICC profiles only: proofing through a working-space profile answers no
@@ -1166,7 +1166,7 @@ class ExportSidebar(BaseSidebar):
         self._export_menu = menu
 
         container, self.export_main_btn, self.export_menu_btn = make_split_button(tr("Export"), "mdi6.export-variant", menu, primary=True)
-        container.setContentsMargins(THEME.space_xl, 0, THEME.space_xl, 0)
+        container.setContentsMargins(CARD_RAIL, THEME.space_sm, CARD_RAIL, THEME.space_lg)
         self.export_menu_btn.setToolTip(tr("Choose what the Export button does"))
         self.layout.addWidget(container)
 

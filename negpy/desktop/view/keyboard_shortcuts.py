@@ -4,7 +4,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeyEvent, QKeySequence, QShortcut
-from PyQt6.QtWidgets import QApplication, QDockWidget, QWidget
+from PyQt6.QtWidgets import QAbstractSpinBox, QApplication, QDockWidget, QLineEdit, QWidget
 
 from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.desktop.view.styles.templates import is_text_input_focused
@@ -20,6 +20,7 @@ from negpy.desktop.view.confirm import (
 )
 from negpy.desktop.view.widgets.granular_settings_dialog import open_paste_dialog, open_sticky_dialog, open_sync_bounds_dialog
 from negpy.desktop.view.widgets.rgb_triplet_dialog import open_triplet_dialog
+from negpy.desktop.view.widgets.saved_line_edit import SavedLineEdit
 from negpy.desktop.view.shortcut_registry import (
     REGISTRY,
     load_bindings,
@@ -131,8 +132,8 @@ def _reset_selected(window, controller) -> None:
 
 
 def _step_file(controller, step: int) -> None:
-    """Previous/next file, or the neighbor paper while the paper strip is up."""
-    if not controller.step_paper_strip(step):
+    """Previous/next file, or the version on that side while the proof view is open."""
+    if not controller.step_proof(step, 0):
         (controller.session.next_file if step > 0 else controller.session.prev_file)()
 
 
@@ -141,8 +142,35 @@ def _zoom_light_table(window, steps: int) -> None:
         window.file_browser.light_table_view.zoom(steps)
 
 
+def _leave_typing(window) -> bool:
+    """Give the keyboard back to the shortcuts, and end the search in a search or filter box. True when
+    that is all Esc does: in a number box it still cancels the tool too, because a slider keeps the
+    focus after Enter."""
+    popup = QApplication.activePopupWidget()
+    if popup is not None:
+        # Qt runs this shortcut while a box's list of suggestions is open. Esc closes the list first.
+        popup.close()
+        return True
+    focused = QApplication.focusWidget()
+    if focused is None or not is_text_input_focused():
+        return False
+    if isinstance(focused, SavedLineEdit):
+        focused.cancel_typing()
+    else:
+        focused.clearFocus()
+    if focused is window.file_browser.search_input:
+        window.leave_search()
+    elif focused is window.right_panel.library_tree.filter_input:
+        window.right_panel.library_tree.close_filter_bar()
+    elif isinstance(focused, QLineEdit) and focused.isClearButtonEnabled():
+        focused.clear()
+    # Enter keeps a crop and opens a Light Table frame only where the focus is.
+    (window.file_browser.light_table_view if window.light_table_active() else window.canvas.overlay).setFocus()
+    return not isinstance(focused, QAbstractSpinBox)
+
+
 def _context_cancel(controller, window) -> None:
-    """Esc ladder: whatever has taken the canvas over goes first — a test strip, any peek,
+    """Esc ladder: whatever has taken the canvas over goes first: the proof view, any peek,
     the before/after split — then the grain focuser loupe, then an armed zone, then
     in-progress tool geometry (polyline points, straighten line, zone pins), then the tool
     itself (Crop and Draw Region put back what they changed), or the Zone Overlay when no
@@ -150,14 +178,8 @@ def _context_cancel(controller, window) -> None:
     if window.light_table_active():
         window.set_light_table(False)
         return
-    if controller.state.test_strip and controller.state.test_strip_expanded is not None:
-        controller.show_paper_strip(None)
-        return
-    if controller.state.test_strip or controller.state.test_strip_pending:
-        controller.toggle_test_strip(force=False)
-        return
-    if controller.state.pick_better or controller.state.pick_better_pending:
-        controller.toggle_pick_better(force=False)
+    if controller.state.proof is not None:
+        controller.cancel_proof()
         return
     if controller.state.negative_peek:
         controller.toggle_negative_peek(force=False)
@@ -543,8 +565,8 @@ class ShortcutManager:
         self.apply_bindings(self.bindings)
 
     def _build_held_actions(self) -> dict[str, Callable[[int], None]]:
-        """Keys that act differently when held. Only the key does: a menu item has no release,
-        so menus and action_for() keep the plain toggle."""
+        """Keys that act differently when held, and Esc, which leaves a text box first. Only the key
+        does: a menu item has no release, so menus and action_for() keep the plain action."""
         controller = self.window.controller
         held = {
             action_id: self._spring_loaded(flag, toggle)
@@ -558,6 +580,7 @@ class ShortcutManager:
         held["toggle_compare"] = lambda key: self.key_hold.press(
             key, on_tap=controller.toggle_compare, on_hold=controller.begin_compare_hold, on_end=controller.end_compare_hold
         )
+        held["cancel_tool"] = lambda _key: _leave_typing(self.window) or _context_cancel(controller, self.window)
         return held
 
     def _spring_loaded(self, flag: str, toggle: Callable[..., None]) -> Callable[[int], None]:
@@ -735,8 +758,8 @@ class ShortcutManager:
             "toggle_test_strip": controller.toggle_test_strip,
             "toggle_paper_strip": controller.toggle_paper_strip,
             "toggle_pick_better": controller.toggle_pick_better,
-            "finish_pick_better": controller.pick_better_finish,
-            "undo_pick_better": controller.pick_better_undo,
+            "finish_pick_better": controller.keep_proof,
+            "undo_pick_better": controller.undo_proof_pick,
             "toggle_ring_around": controller.toggle_ring_around,
             "toggle_grain_focuser": controller.toggle_grain_focuser,
             "toggle_lith": controller.toggle_lith,
@@ -822,7 +845,7 @@ class ShortcutManager:
             "open_preferences": lambda: _open_preferences(self.window, controller),
             "save_work_print": self.window.right_panel.history_panel.save_work_print,
             "apply_work_print_metadata": lambda: self.window.right_panel.history_panel.apply_metadata_btn.click(),
-            "undo": controller.session.undo,
+            "undo": controller.undo,
             "redo": controller.session.redo,
             "show_shortcuts": lambda: _show_shortcuts(self.window),
             "show_tour": self.window.show_tutorial,

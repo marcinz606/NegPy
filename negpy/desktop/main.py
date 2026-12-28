@@ -1,7 +1,5 @@
 from negpy.kernel.system.i18n import configure, install_qt_translations, tr
-import html
 import os
-import re
 import sys
 
 from PyQt6 import sip
@@ -10,6 +8,7 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QProxyStyle, QStyle, QWidget
 
 from negpy.features.flatfield.logic import set_gain_provider
+from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, use_scheme
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.services.assets.migrations.bounds import migrate_stale_frame_bounds
 from negpy.services.assets.migrations.cast_removal import migrate_legacy_slide_cast_removal
@@ -69,12 +68,20 @@ def _filter_qt_messages(mode, context, message: str) -> None:
 
 class AppEventFilter(QObject):
     """The app-wide event rules, in one filter so each event crosses into Python once. Combo and
-    spin boxes never take the wheel, every tooltip wraps (Qt never wraps plain text), an
-    icon-only button takes its tooltip's first clause as its accessible name, and a macOS window
-    takes the theme's background (``mac_window``)."""
+    spin boxes never take the wheel, every tooltip is markup and shows in NegPy's own window
+    (``widgets/tooltip.py``), an icon-only button takes its tooltip's first clause as its
+    accessible name, and a macOS window takes the theme's background (``mac_window``)."""
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        from negpy.desktop.view.widgets.tooltip import Tooltips
+
+        self._tooltips = Tooltips(self)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         kind = event.type()
+        if self._tooltips.handle(kind, obj, event):
+            return True
         if kind == QEvent.Type.Show and isinstance(obj, QWidget):
             from negpy.desktop.view.mac_window import paint_window_background
 
@@ -84,15 +91,13 @@ class AppEventFilter(QObject):
             event.ignore()
             return True
         if kind == QEvent.Type.ToolTipChange and isinstance(obj, QWidget):
-            from negpy.desktop.view.styles.templates import wrap_tooltip
+            from negpy.desktop.view.styles.templates import accessible_name_from_tooltip, wrap_tooltip
 
             tip = obj.toolTip()
             if tip and not tip.startswith("<qt>"):
                 obj.setToolTip(wrap_tooltip(tip))
             elif tip and isinstance(obj, QAbstractButton) and not obj.text():
-                # The shortcut chips follow the text as a table; the name is the text before them.
-                plain = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", tip.split("<table", 1)[0])).split())
-                obj.setAccessibleName(re.split(r": | — ", plain, maxsplit=1)[0])
+                obj.setAccessibleName(accessible_name_from_tooltip(tip))
         return False
 
 
@@ -102,6 +107,16 @@ class _AppStyle(QProxyStyle):
     underlines on macOS, where they mark a key that does nothing."""
 
     _TOOLTIP_WAKEUP_MS = 900
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element == QStyle.PrimitiveElement.PE_IndicatorDockWidgetResizeHandle:
+            return
+        super().drawPrimitive(element, option, painter, widget)
+
+    def drawControl(self, element, option, painter, widget=None):
+        if element == QStyle.ControlElement.CE_Splitter:
+            return
+        super().drawControl(element, option, painter, widget)
 
     def styleHint(self, hint, option=None, widget=None, returnData=None):
         if hint == QStyle.StyleHint.SH_ToolTip_WakeUpDelay:
@@ -295,8 +310,9 @@ def main() -> None:
         repo = StorageRepository(APP_CONFIG.edits_db_path, APP_CONFIG.settings_db_path)
         repo.initialize()
         configure(str(repo.get_global_setting("ui_language", "system") or "system"))
+        use_scheme(str(repo.get_global_setting("ui_color_scheme", DEFAULT_SCHEME)))
 
-        # Load the catalog before UI modules construct their static labels.
+        # Load the catalog and the colors before UI modules construct their static parts.
         from negpy.desktop.controller import AppController
         from negpy.desktop.session import DesktopSessionManager
 

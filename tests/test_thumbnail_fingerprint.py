@@ -164,6 +164,18 @@ class TestThumbnailFingerprint:
         assert not tf.is_current("abc", "abd")
         assert not tf.is_current(None, "abc")
         assert not tf.is_current(tf.QUICK, tf.QUICK)
+        assert not tf.is_current(tf.OLD_QUICK, tf.OLD_QUICK)
+
+    def test_both_quick_marks_are_read_back(self) -> None:
+        for mark in (tf.QUICK, tf.OLD_QUICK):
+            assert tf.decode_comment(tf.encode_comment(mark)) == mark
+            assert tf.is_quick(mark)
+        assert not tf.is_quick("abc")
+        assert not tf.is_quick(None)
+
+    def test_an_older_version_reads_no_fingerprint_from_a_quick_thumbnail(self) -> None:
+        """It compares any mark it does not know with the frame's settings, and would call the frame out of date."""
+        assert not tf.encode_comment(tf.QUICK).startswith(b"negpy-thumb:")
 
 
 class TestAssetStoreFingerprint:

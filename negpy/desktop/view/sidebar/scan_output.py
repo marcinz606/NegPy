@@ -7,10 +7,11 @@ from dataclasses import asdict, dataclass, fields, replace
 from typing import Optional
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QFileDialog, QLineEdit, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
 
 from negpy.desktop.view.styles.templates import field_row, hint_label, icon_button, set_hint_kind, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.saved_line_edit import SavedLineEdit
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.services.assets.rolls import folder_roll_id_for_path, next_roll_name, roll_folder_name
 
@@ -67,7 +68,7 @@ class ScanOutputPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(THEME.space_md)
 
-        self.folder_edit = QLineEdit(self._settings.output_folder)
+        self.folder_edit = SavedLineEdit(self._settings.output_folder)
         self.folder_edit.setPlaceholderText(tr("Output folder…"))
         self.folder_edit.setToolTip(wrap_tooltip(tr("Where scanned frames are written")))
         self.browse_btn = icon_button("fa5s.folder-open", tr("Choose the output folder"))
@@ -79,7 +80,7 @@ class ScanOutputPanel(QWidget):
         self.scans_are_btn.setCurrentIndex(self.scans_are_btn.findData(self._settings.scan_as_roll))
         layout.addLayout(field_row(tr("Scans are"), self.scans_are_btn))
 
-        self.roll_edit = QLineEdit(self._settings.roll_name)
+        self.roll_edit = SavedLineEdit(self._settings.roll_name)
         self.roll_edit.setPlaceholderText(tr("Named after the folder"))
         self.roll_edit.setToolTip(
             wrap_tooltip(tr("The roll's name and subfolder; leave it empty to make the output folder itself the roll"))
@@ -99,6 +100,8 @@ class ScanOutputPanel(QWidget):
         self.roll_edit.textChanged.connect(self._sync_destination)
         self.folder_edit.editingFinished.connect(self.commit)
         self.roll_edit.editingFinished.connect(self.commit)
+        self.folder_edit.typing_canceled.connect(lambda: self.folder_edit.setText(self._settings.output_folder))
+        self.roll_edit.typing_canceled.connect(lambda: self.roll_edit.setText(self._settings.roll_name))
         self.new_roll_btn.clicked.connect(self.start_next_roll)
         self.scans_are_btn.currentChanged.connect(self._on_scans_are_changed)
 

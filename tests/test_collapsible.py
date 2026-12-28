@@ -7,6 +7,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import sys
+from unittest.mock import patch
 
 import pytest
 from PyQt6.QtCore import Qt
@@ -14,8 +15,9 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication, QSplitter, QWidget
 
 from conftest import FakeRepo
+from negpy.desktop.view.styles.templates import edit_count_width
 from negpy.desktop.view.styles.theme import THEME
-from negpy.desktop.view.widgets.collapsible import CollapsibleSection, fit_pane, make_section
+from negpy.desktop.view.widgets.collapsible import CollapsibleSection, HeaderChartBand, fit_pane, make_section
 
 if not QApplication.instance():
     _app = QApplication(sys.argv)
@@ -88,8 +90,8 @@ class TestScopeButtons:
         section.set_scope_buttons(visible=True, scope="frame")
         assert (section.roll_btn.isChecked(), section.frame_btn.isChecked()) == (False, True)
 
-    @pytest.mark.parametrize(("scope", "color"), [("frame", THEME.border_scope_frame), ("roll", THEME.border_checked_hover)])
-    def test_the_active_half_takes_its_scope_stripes_color(self, scope, color) -> None:
+    @pytest.mark.parametrize(("scope", "color"), [("frame", THEME.scope_frame), ("roll", THEME.scope_roll)])
+    def test_the_active_half_takes_its_scopes_color(self, scope, color) -> None:
         section = CollapsibleSection("Calibration")
         section.set_scope_buttons(visible=True, scope=scope)
 
@@ -151,51 +153,30 @@ class TestScopeButtons:
         section.set_scope_buttons(visible=True, scope="frame")
         assert (section.frame_btn, section.roll_btn) == first
 
-    def test_the_header_stripe_follows_the_lit_button(self) -> None:
-        section = CollapsibleSection("Calibration")
-        section.set_modified(1)
-
-        section.set_scope_buttons(visible=True, scope="frame")
-        assert section.toggle_button.property("scope") == "frame"
-
-        section.set_scope_buttons(visible=True, scope="roll")
-        assert section.toggle_button.property("scope") == "roll"
-
-    def test_an_untouched_section_is_never_striped(self) -> None:
-        """A stripe down every card says nothing; it marks the ones holding something
-        other than their defaults."""
-        section = CollapsibleSection("Calibration")
-
-        section.set_scope_buttons(visible=True, scope="roll")
-        assert section.toggle_button.property("scope") == ""
-
-        section.set_modified(2)
-        assert section.toggle_button.property("scope") == "roll"
-
-        section.set_modified(0)
-        assert section.toggle_button.property("scope") == ""
-
-    def test_the_stripe_clears_with_the_pair(self) -> None:
-        section = CollapsibleSection("Calibration")
-        section.set_modified(1)
-        section.set_scope_buttons(visible=False, scope="roll")
-        assert section.toggle_button.property("scope") == ""
-
-    def test_the_card_body_is_never_striped(self) -> None:
-        """The stripe is the header's alone: a bar down the whole card read as a different
-        kind of section from every other sidebar's."""
-        section = CollapsibleSection("Calibration")
-        section.set_modified(1)
-        section.set_scope_buttons(visible=True, scope="frame")
-        assert section.content_area.property("scope") is None
-
     def test_the_scope_does_not_touch_the_title_or_its_modified_count(self) -> None:
-        """title_label's "· count" is set_modified's own, unrelated fact (how far
+        """title_label's count is set_modified's own, unrelated fact (how far
         from NegPy's defaults) -- the scope pair must never chain onto it."""
         section = CollapsibleSection("Calibration")
         section.set_modified(2)
         section.set_scope_buttons(visible=True, scope="frame")
-        assert section.title_label.text() == "Calibration · 2"
+        assert (section.title_label.text(), section.title_label.edits()) == ("Calibration", 2)
+
+    @pytest.mark.parametrize("count", [3, 42, 100])
+    def test_the_edit_count_is_drawn_after_the_name_in_room_of_its_own(self, count: int) -> None:
+        section = CollapsibleSection("Calibration")
+        title = section.title_label
+        title.setParent(None)  # else its header sizes it for each picture
+        name = title.sizeHint().width()
+
+        def image(edits: int):
+            title.set_edits(edits)
+            title.resize(title.sizeHint().width() if edits else name + 60, 24)
+            return title.grab().toImage()
+
+        plain, counted = image(0), image(count)
+        changed = [x for x in range(counted.width()) for y in range(24) if counted.pixel(x, y) != plain.pixel(x, y)]
+        assert counted.width() == name + edit_count_width(count) == title.minimumSizeHint().width()
+        assert changed and min(changed) >= name and max(changed) < counted.width() - 1
 
 
 class TestMakeSection:
@@ -304,10 +285,49 @@ def test_a_folded_pane_holds_its_header_height_and_opens_to_its_saved_height(qap
     splitter.hide()
 
 
-def test_a_header_over_a_chart_draws_its_title_above_the_chart() -> None:
-    section = CollapsibleSection("Tone", background_widget=QWidget())
-    stack = section.toggle_button.parentWidget().layout()
-    assert stack.currentWidget() is section.toggle_button
+def _charted(title: str, width: int = 520) -> CollapsibleSection:
+    section = CollapsibleSection(title, header_chart=QWidget(), info=True)
+    section.add_compare_button("Hold")
+    section.toggle_button.resize(width, section.toggle_button.height())
+    section._header_row.activate()
+    return section
+
+
+def test_header_charts_of_a_page_share_one_band_clear_of_titles_and_buttons(qapp) -> None:
+    tone, paper = _charted("Tone"), _charted("Paper Response")
+    HeaderChartBand((tone, paper))
+    band = paper.header_chart.geometry()
+    assert not paper.header_chart.isHidden() and band.width() >= HeaderChartBand.MIN_WIDTH
+    assert tone.header_chart.geometry() == band
+    assert band.left() > paper.title_label.x() + paper.title_label.sizeHint().width()
+
+    # An edit shows its count, the eye and Reset; the charts stay where they are.
+    paper.set_modified(3)
+    paper._header_row.activate()
+    assert paper.header_chart.geometry() == band
+    first = min(b.x() for b in (paper.compare_btn, paper.reset_btn, paper.info_btn))
+    assert band.right() < first and band.bottom() < paper.toggle_button.height()
+
+
+def test_a_header_chart_hides_where_it_has_no_room(qapp) -> None:
+    section = _charted("Paper Response", width=250)
+    HeaderChartBand((section,))
+    assert section.header_chart.isHidden()
+
+
+def test_a_card_named_by_its_tab_has_no_header_and_stays_open(qapp) -> None:
+    section = CollapsibleSection("Basic", info=True, header=False)
+    section.set_content(QWidget())
+    assert section.toggle_button.isHidden() and not section.collapsible
+    assert not section.content_area.isHidden()
+    assert section.info_btn is not None, "the caller places the guide button"
+    assert section.face() is section.content_area
+
+
+def test_a_click_leaves_no_focus_on_a_header(qapp) -> None:
+    section = CollapsibleSection("Tone", info=True)
+    for btn in (section.toggle_button, section.info_btn, section.reset_btn):
+        assert btn.focusPolicy() == Qt.FocusPolicy.TabFocus
 
 
 def test_the_compare_eye_sits_left_of_reset_and_shows_with_it(qapp) -> None:
@@ -338,3 +358,35 @@ def test_the_guide_button_keeps_one_place_at_the_end_of_every_header(qapp, colla
 
     assert full.info_btn.x() == plain.info_btn.x()
     assert full.roll_btn.x() < full.info_btn.x()
+
+
+def test_the_scope_words_give_way_before_the_cards_name(qapp) -> None:
+    section = CollapsibleSection("Roll Analysis", info=True)
+    section.set_scope_buttons(visible=True, scope="frame")
+    header, title, word = section.toggle_button, section.title_label, section.scope_label
+
+    def widths(room: int) -> tuple[int, int]:
+        header.resize(room, header.height())
+        section._header_row.activate()
+        return title.width(), word.width()
+
+    name, words = widths(520)
+    assert (name, words) == (title.sizeHint().width(), word.sizeHint().width())
+    short_name, short_words = widths(section._header_row.sizeHint().width() - words // 2)
+    assert short_name == name and short_words < words
+
+
+def test_an_edit_count_shows_whole_or_not_at_all(qapp) -> None:
+    section = CollapsibleSection("Metering")
+    title = section.title_label
+    section.set_modified(3)
+    title.setParent(None)
+    counts: list[int] = []
+    # The painter is not kept: one that outlives the grabbed picture ends the process.
+    with patch("negpy.desktop.view.widgets.collapsible.paint_edit_count", lambda _p, _x, _top, count, *_: counts.append(count)):
+        title.resize(title.sizeHint())
+        title.grab()
+        assert counts == [3]
+        title.resize(title.width() - 1, title.height())
+        title.grab()
+        assert counts == [3]

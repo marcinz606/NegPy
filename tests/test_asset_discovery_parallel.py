@@ -214,6 +214,23 @@ class TestThumbnailStreaming(unittest.TestCase):
         self.assertEqual(calls, ["/tmp/f0.arw"])
         self.assertEqual(activity, ["h0-v3", ""])
 
+    def test_a_file_marked_for_a_remake_asks_for_one(self):
+        worker = ThumbnailWorker(None)
+        files = [{"name": f"f{i}", "path": f"/tmp/f{i}.arw", "hash": f"h{i}"} for i in range(2)]
+        files[1]["remake"] = [Image.Transpose.ROTATE_90]
+        calls: list[tuple] = []
+
+        with patch(
+            "negpy.services.assets.thumbnails.get_thumbnail_worker",
+            side_effect=lambda path, *a, remake=None, **k: calls.append((path, remake)) or Image.new("RGB", (4, 4)),
+        ):
+            worker.generate(files)
+            for _ in files:
+                worker._next_timer.stop()
+                worker._process_next()
+
+        self.assertEqual(calls, [("/tmp/f0.arw", None), ("/tmp/f1.arw", [Image.Transpose.ROTATE_90])])
+
     def test_quick_sources_finish_before_slow_fallbacks(self):
         worker = ThumbnailWorker(None)
         files = [{"name": f"f{i}", "path": f"/tmp/f{i}.dng", "hash": f"h{i}"} for i in range(2)]

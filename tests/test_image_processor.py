@@ -166,6 +166,7 @@ def _fake_decode_recorder(calls, record=None):
         highlight_mode=0,
         bake_camera_wb=False,
         load_ir=True,
+        ice=None,
         as_float32=False,
     ):
         calls.append(fast if record is None else record(fast, demosaic))

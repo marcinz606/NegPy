@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 import cv2
 import numpy as np
-import pytest
 from PyQt6.QtCore import QPointF, QRectF
 from PyQt6.QtGui import QImage, QPainter, QPixmap
 
@@ -110,16 +109,6 @@ def test_it_draws_when_on_and_the_cursor_is_over_the_frame():
 
 def test_the_flag_off_draws_nothing():
     assert not _paint(_loupe_overlay(on=False)).called
-
-
-@pytest.mark.parametrize("kind", ["tone", "color"])
-def test_either_proof_suppresses_it(kind):
-    """A proof mosaic is a different image than _qimage, so magnifying it there would show
-    pixels that are not on screen. Both the tone strip and the color ring do this."""
-    overlay = _loupe_overlay()
-    overlay.state.test_strip = True
-    overlay.state.test_strip_kind = kind
-    assert not _paint(overlay).called
 
 
 def test_the_raw_ir_layer_suppresses_it():

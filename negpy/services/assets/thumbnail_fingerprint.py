@@ -15,9 +15,16 @@ from negpy.domain.models import WorkspaceConfig
 THUMBNAIL_RENDER_VERSION = 50
 
 # Marks a thumbnail made from the source preview, which runs none of the frame's settings.
-QUICK = "quick"
+QUICK = "quick-2"
+# The mark of one whose inversion measured the film holder too. It is made again once, when its frame loads.
+OLD_QUICK = "quick"
+# The mark of a rendered one that was out of date when it was turned with its frame. No settings give this value,
+# so it stays out of date; without a mark nothing would ever render it again.
+OUT_OF_DATE = "out-of-date"
 
 _COMMENT_PREFIX = "negpy-thumb:"
+# Without that prefix, so that an older NegPy reads no fingerprint instead of a stale one.
+_QUICK_COMMENT = f"negpy-{QUICK}"
 
 # Sections that never reach the pixels; every other section counts as shaping the thumbnail.
 NON_PIXEL_SECTIONS = frozenset({"metadata", "export"})
@@ -115,7 +122,7 @@ def thumbnail_fingerprint(
 def encode_comment(fingerprint: Optional[str]) -> Optional[bytes]:
     if not fingerprint:
         return None
-    return f"{_COMMENT_PREFIX}{fingerprint}".encode("ascii")
+    return (_QUICK_COMMENT if fingerprint == QUICK else f"{_COMMENT_PREFIX}{fingerprint}").encode("ascii")
 
 
 def decode_comment(raw: Any) -> Optional[str]:
@@ -124,10 +131,16 @@ def decode_comment(raw: Any) -> Optional[str]:
             raw = raw.decode("ascii")
         except UnicodeDecodeError:
             return None
+    if raw == _QUICK_COMMENT:
+        return QUICK
     if not isinstance(raw, str) or not raw.startswith(_COMMENT_PREFIX):
         return None
     return raw[len(_COMMENT_PREFIX) :] or None
 
 
+def is_quick(stored: Optional[str]) -> bool:
+    return stored in (QUICK, OLD_QUICK)
+
+
 def is_current(stored: Optional[str], current: str) -> bool:
-    return stored is not None and stored != QUICK and stored == current
+    return stored is not None and not is_quick(stored) and stored == current

@@ -45,6 +45,16 @@ class TestExportPathResolution(unittest.TestCase):
         t = _task(os.path.join("photos", "roll", "IMG_1.RAF"), out_mode=ExportPresetOutputMode.ABSOLUTE, out_path="out")
         self.assertEqual(resolve_export_dir(t), "out")
 
+    def test_dir_absolute_placeholder_falls_back_to_source(self):
+        """A blank path or the "export" placeholder names no folder: never resolve it against the working directory."""
+        for placeholder in ("", "  ", "export", "/export", "Export"):
+            t = _task(
+                os.path.join("photos", "roll", "IMG_1.RAF"),
+                out_mode=ExportPresetOutputMode.ABSOLUTE,
+                out_path=placeholder,
+            )
+            self.assertEqual(resolve_export_dir(t), os.path.join("photos", "roll"))
+
     def test_dir_subfolder_of_source_follows_each_files_own_folder(self):
         """A virtual roll's frames from three folders export into three subfolders."""
         dirs = [

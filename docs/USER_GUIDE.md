@@ -58,7 +58,7 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 
 ### Using the controls
 
-On a slider, click the value to type a number, drag the name to adjust (**Shift** for fine steps), and double-click to reset. The **-** and **+** ends move one step (**Shift** for ten); hold one to repeat. A line in the bar shows how far the value is from its default. The handles of the color sliders take the color you add. The name of a changed slider is white. A chevron hides fine-tune controls, and it is white while one of them is changed. The number on a tab, a card or a closed fold counts the changes. On a dropdown, **‹** and **›** step through the choices. Each card has a reset arrow and an **ⓘ** that opens its part of this guide. Hold a card's eye to see the frame without it.
+On a slider, click the value to type a number, drag the name to adjust (**Shift** for fine steps), and double-click the handle or the name to reset. Click the line beside the handle to move one step to that side (**Shift** for ten), and hold to repeat. Press and move to drag. The brighter part of the line shows how far the value is from its default. The handles of the color sliders take the color you add. The name, the value and a gray handle are dim until you change the slider. A chevron hides fine-tune controls, and it is white while one of them is changed. The number on a tab, a card or a closed fold counts the changes. On a dropdown, **‹** and **›** step through the choices. Each card has a reset arrow and an **ⓘ** that opens its part of this guide. There, `Ctrl++`, `Ctrl+-` and `Ctrl+0` change the size of the text. Hold a card's eye to see the frame without it.
 
 A tab with several cards has a bar such as **3 of 5 cards edited**, with reset, **Reset to Roll**, **Apply** and collapse for the whole tab. On the Roll and Metadata tabs, **Apply** gives the roll every card this frame changed. On a Frame tab, it copies the tab to other frames.
 
@@ -92,11 +92,23 @@ A new frame gets the roll's film type, and the crop, print stock and Lab setting
 *   **Probe at Cursor** (`Shift+I`, **Overlays** menu): shows the density and zone under the pointer.
 *   **Find** (`Ctrl+K`): finds any slider, card or action by name, or by another app's word (*contrast* finds **ISO-R Grade**).
 
-`Esc` closes any peek, split or test strip.
+`Esc` closes any peek or split. In a proof it puts back the edit you started with. While you type in a box, the first `Esc` leaves the box. In a search or filter box it also clears the search.
+
+### Proofs
+
+A proof shows your photo in the center with other versions around it. **Test Strip**, **Ring-around**, **Paper Test Strip** and **Pick Better** all work this way.
+
+*   **Pick**: click a version. It moves to the center, and new versions print around it. The arrow keys pick too.
+*   **Look closer**: scroll to zoom and drag to move. The tiles stay in place, and every tile shows the same part of the photo.
+*   **Fine**, **Medium** and **Coarse**: how far the versions are from the center.
+*   **Undo** (`Ctrl+Z`): goes back one pick.
+*   **Keep** (`Enter`): closes the proof and saves the center, as one undo step. `Esc` or × puts back the edit you started with.
+
+A change to any other control also keeps the center and closes the proof.
 
 ### Pick Better
 
-**Pick Better** (the balance scale on the Exposure tab's bar) helps when you are not sure which slider to move. It shows your edit in the middle with two versions beside it. Click the better one, or the middle to skip. Each round tunes one control, and later rounds repeat in finer steps. **Difference** sets how far apart the two versions are, and **Custom Routing** sets the order of the controls. **OK** or `Esc` ends it and keeps your picks.
+**Pick Better** (the balance scale on the Exposure tab's bar) helps when you are not sure which slider to move. It is a proof with two versions beside your edit. Click the better one, or the middle to skip. Each round tunes one control, and later rounds repeat in finer steps. **Custom Routing** sets the order of the controls.
 
 ### The tour
 
@@ -104,7 +116,7 @@ A new frame gets the roll's film type, and the crop, print stock and Lab setting
 
 ### macOS and Windows
 
-`Ctrl` in this guide is `⌘` on macOS, where the **NegPy**, **Window** and **Help** menus hold Preferences, window commands, the tour and update checks.
+`Ctrl` in this guide is `⌘` on macOS, where the menu bar holds Preferences (**NegPy**), adding frames and export (**File**), undo and copied settings (**Edit**), zoom and views (**View**), window commands (**Window**), and the tour and update checks (**Help**).
 
 If Windows blocks the default data folder, NegPy suggests `%LOCALAPPDATA%\NegPy\data`. Click the path to pick another, then **Use This Folder**. Nothing is copied. `NEGPY_USER_DIR` overrides the choice.
 
@@ -154,7 +166,7 @@ The **Library** tab (`Ctrl+L`) lists your **rolls**. A roll is a named group of 
 *   **+**: **Import Folder as a Roll…** makes one roll of a folder and opens it. **Import Subfolders as Rolls…** makes a roll of each subfolder that holds images. Dropping folders on the Library imports them too.
 *   **Double-click** a roll (or press Enter) to open it.
 *   **⋮** or right-click a roll: **Open**, **Unload All…** (the open roll), **Roll Analysis**, **Rename…**, **Locate Folder…**, **Remove Missing Frames…**, **Save to Folder Roll**, **Restore Removed Frames…**, **Reset Roll…** (with its frames) and **Delete…**. Restore Removed Frames undoes Remove from Roll. Delete keeps the files and shared edits and forgets the rest; Refresh does not add a deleted folder roll again.
-*   **Filter rolls…** and **Sort** help you find a roll. **⋮ → Refresh** finds new subfolders and recounts the frames. **⋮ → Discovery Filters…** lists folder names to skip (`export` at first). Refresh skips your export subfolder. A filter hides a roll it skips, with its settings kept.
+*   **Filter rolls…** (`Ctrl+F`) and **Sort** help find rolls. **⋮ → Refresh** finds new subfolders and recounts the frames. **⋮ → Discovery Filters…** lists folder names to skip (`export` at first). Refresh skips your export subfolder. A filter hides a roll it skips, with its settings kept.
 
 A roll whose folder or frames moved outside NegPy shows **folder missing** or **files missing**. **Locate Folder…** finds the new folder. A folder name that matches your gear ("penf" for "Pen F") opens Roll Settings filled in.
 
@@ -265,7 +277,7 @@ The first tab under **Frame**. Each control here is the same one as on its own c
 
 *   **Auto**: lets NegPy set the brightness and contrast of each frame (Auto Density and Auto Grade together).
 *   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color.
-*   **Test Strip**: shows a grid of versions at different brightness and contrast. Click the one you like.
+*   **Test Strip**: puts lighter, darker, softer and harder versions around your photo. Click the one you like.
 *   **Auto Crop**: finds the edges of the picture and crops to them.
 *   **Print Density**: how light or dark the print is. Lower is lighter.
 *   **ISO-R Grade**: the contrast. A lower number gives more contrast.
@@ -329,7 +341,7 @@ How light or dark the print is, and how much contrast it has.
     *   **Set Targets…**: the brightness and contrast Auto aims for.
     *   **Bake Auto Density/Grade**: keeps this frame's automatic values and turns Auto off for it.
     *   **Hold Black**: when you lighten the shadows, the deepest blacks stay black.
-*   **Test Strip** (`Shift+T`): a grid of versions at different brightness and contrast. Click the one you like. `Esc` closes it.
+*   **Test Strip** (`Shift+T`): versions around your photo, darker toward the bottom and with more contrast toward the right. Click one to move there, then press **Keep**.
 *   **Shadows Density** / **Highlights Density** (fold under Print Density): darken or lighten only the shadows or the highlights.
 *   **Shadows Grade** / **Highlights Grade** (fold under ISO-R Grade): contrast in the shadows or the highlights only.
 *   **Printing Aids** (fold):
@@ -348,7 +360,7 @@ Corrects the color of the print, as the color filters of a darkroom enlarger do.
 *   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color to make it gray.
 *   **Temperature**: makes the picture warmer or cooler.
 *   **Cyan / Magenta / Yellow**: shift the color between cyan and red, magenta and green, or yellow and blue.
-*   **Ring-around** (`Shift+F`): shows the picture as a grid of slightly different colors. Click the one that looks right. `Esc` closes it.
+*   **Ring-around** (`Shift+F`): puts six slightly different colors around your photo. Click the one that looks right, then press **Keep**. It can change the whole photo, or mostly its shadows or highlights.
 *   **Cast Removal**: removes a color cast that differs between the dark and bright parts of the picture. It starts at 0.5 (half) on color negatives and at 0 on slides. Leaves, sky and water do not count as gray, so they keep their color.
 *   **Filter**: a colored filter, as on the camera lens for black-and-white film. It shows only on a color negative or color slide in B&W, and replaces the controls above. Each filter darkens the colors opposite to its own. Yellow #8, Deep Yellow #15, Orange #21 and Red #25 make a blue sky darker, step by step. Red also makes leaves dark and skin pale. Yellow-Green #11 and Green #58 make leaves lighter and skin darker. None gives the look of a normal black-and-white film.
 
@@ -358,7 +370,7 @@ Corrects the color of the print, as the color filters of a darkroom enlarger do.
 The paper the picture prints on, and how it turns light into tones from black to white.
 
 *   **Print stock**: the paper. A real paper sets the contrast curve and the colors from its maker's data. **Digital (Adobe RGB)**, the default, is an ideal paper. **Digital (Pakon)** has the colors of a Pakon lab scanner. **Digital (Frontier)** has the colors and the contrast curve of a Fujifilm Frontier lab scan. **Digital (Nikon Scan)** has those of Nikon Scan, the software of the Nikon Coolscan film scanners.
-*   **Paper Test Strip** (the striped button): prints the frame on every paper. Click a paper to see it large, step with the arrow keys, and press **Keep** to use it.
+*   **Paper Test Strip** (the striped button): prints your photo on every paper. Click a paper to swap it with the center, then press **Keep**.
 *   **Dye Separation**: color strength in the print. 1 is unchanged. **Separation Damping** puts more of the change on dull colors and less on strong ones. **Chroma** on the Look tab changes all colors evenly instead.
 *   **Paper White**: shows the white of real paper, a little darker than pure white.
 *   **Paper Black**: shows the black of real paper, a little lighter than pure black.
@@ -464,9 +476,11 @@ On a lith print only Selenium and Gold work. On a cyanotype no toner works.
 
 Removes dust, hairs and scratches. Each repair is rebuilt from the clean film around it.
 
-*   **Overlay**: **Marked** shows what dust removal found, **IR** the scan's infrared channel.
+*   **Overlay**: **Marked** shows what dust removal found, stronger where ICE changed more. **IR** shows the scan's infrared channel.
 *   **Optical Removal** (also on the Finish tab's bar): finds dust and hairs by itself. **Spot Threshold** and **Hair Threshold**: lower finds more but can remove real detail; 1 is off. **Size**: the largest dust to remove. To protect an area, right-drag over it or right-click a mark; the cursor button skips the right-click menu.
-*   **IR Removal** (scans with an infrared channel, also on the Finish tab's bar): finds dust in infrared, where the picture does not show. **IR Threshold**: lower finds more. B&W and Kodachrome are skipped: their picture shows in infrared too. The channel comes from 4-channel TIFF and DNG scans or an `_IR` file beside the scan: a TIFF, or the RAW of a camera scan.
+*   **IR Removal** (scans with an infrared channel, also on the Finish tab's bar): finds dust in infrared, where the picture does not show. It starts on for new Coolscan scans, except Kodachrome. B&W is skipped: its picture shows in infrared too. It reads 4-channel TIFF and DNG scans, or an `_IR` TIFF or camera RAW beside the scan.
+*   **Method** (16-bit color TIFF): **ICE** cleans like Nikon Scan. On other scanners, compare it with Standard. On Kodachrome it can erase fine detail. NegPy's own **Standard** skips Kodachrome.
+*   **ICE Threshold**: lower cleans fainter dust; higher keeps more grain. **Fine ICE** rebuilds nearly the whole photo. **IR Threshold** (Standard): lower finds more.
 *   **Heal**: click a mark, or paint over a hair or scratch, to repair it. NegPy rebuilds the area under the brush from matching film nearby, grain included. Keep the brush close to the defect.
 *   **Scratch**: click points along a scratch or hair, then press Enter.
 *   **Line**: click once on a long straight scratch, and NegPy finds and repairs the whole line. **Line Sensitivity**: lower finds fainter lines.
@@ -944,6 +958,7 @@ Shows the whole strip, to place and pick the frames before the scan. **Apply Fra
 
 *   **Language**: English, Simplified Chinese, Japanese, Korean, German, Vietnamese, Norwegian Bokmål or Italian, after a restart.
 *   **UI scale**: 80% to 120%, after a restart.
+*   **Color scheme**: **Dark** or **Gray** panels, after a restart.
 *   **Canvas background**: from black to white. Mid gray is best for judging a print.
 *   **Sticky Zoom**: keeps the zoom when you change frames. **Reverse Scroll Zoom**: scroll up zooms out.
 *   **Shortcut Hints** (on at first): after you use a control with the mouse, a toast on the canvas shows its keyboard shortcut, once per session.
@@ -957,7 +972,7 @@ Shows the whole strip, to place and pick the frames before the scan. **Apply Fra
 
 *   **GPU Acceleration**: renders on the graphics card. Off uses the slower CPU, with the same result. If the GPU fails at launch, an amber line here says so.
 *   **Search by Meaning**: find frames by description (§2).
-*   **Update Thumbnails Automatically**: renders out-of-date thumbnails again in the background, when a roll opens and after a change to many frames. Off (the default), the frames get an amber dot until you use **Update Thumbnails**.
+*   **Update Thumbnails Automatically**: renders thumbnails in the background with each frame's settings, Auto Crop included. A new frame gets this once, after the quick previews of the roll. An out-of-date thumbnail is rendered again when a roll opens and after a change to many frames. Off (the default), a new frame keeps its quick preview, and an out-of-date one its amber dot, until you open it or use **Update Thumbnails**.
 *   **Measure Roll Average Automatically**: measures the roll average in the background when a frame is new or its crop or Metering changes. On is the default. Off, the average changes only when you run **Roll Analysis**.
 *   **Preview size**: the canvas resolution. Higher is sharper and uses more memory.
 *   **Preview cache**, **Preview cache limit**, **HQ buffers** and **Rendered frames**: how much memory NegPy uses. Each row shows the recommendation for this computer. You can set a higher value, and the hint then turns amber.

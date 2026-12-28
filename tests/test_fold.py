@@ -70,6 +70,25 @@ def test_a_fold_counts_the_edited_controls_behind_it():
     assert fold.button.edits() == 0
 
 
+def test_only_a_closed_fold_shows_its_count_and_has_room_for_it(qapp):
+    button = FoldButton("Printing aids")
+    size = button.sizeHint()
+
+    def image(edits, is_open):
+        button.setChecked(is_open)
+        button.set_marks(edits, False)
+        return button.grab().toImage()
+
+    def count_ink(width, height):
+        button.resize(width, height)
+        one, most = image(1, False), image(99, False)
+        return {(x, y) for x in range(width) for y in range(height) if one.pixel(x, y) != most.pixel(x, y)}
+
+    ink, roomy = count_ink(size.width(), size.height()), count_ink(size.width() + 20, size.height() + 20)
+    assert ink and len(ink) == len(roomy)
+    assert image(1, True) == image(99, True)
+
+
 def test_a_fold_built_around_an_edited_control_counts_it():
     glow = CompactSlider("Glow", 0, 1, 0, value=0.5)
     _header, fold = group_fold("test_built_edited", "Effects", glow)
@@ -248,3 +267,37 @@ def test_a_clearable_tools_visible_clear_marks_the_closed_fold():
     assert fold.button.edits() == 1
     btn.clear_btn.setVisible(False)
     assert not fold.button.edits()
+
+
+def test_fold_button_meets_hit_floor_draws_focus_and_announces_marks(qapp):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtTest import QTest
+
+    glow = CompactSlider("Glow", 0, 1, 0)
+    _row, fold = group_fold("test_a11y", "Effects", glow)
+    btn = fold.button
+    assert btn.sizeHint().width() >= 20 and btn.sizeHint().height() >= 20
+    assert btn.accessibleName() == "Effects"
+
+    fold.set_warning(True)
+    assert btn.accessibleName() == "Effects · ⚠"
+
+    glow.setValue(0.5)
+    assert btn.accessibleName() == "Effects · 1"
+    fold.set_open(True)
+    assert btn.accessibleName() == "Effects"
+
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    layout.addWidget(btn)
+    host.resize(200, 50)
+    host.show()
+    QTest.qWait(20)
+    host.activateWindow()
+    btn.setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.qWait(20)
+    img = host.grab().toImage()
+    g = btn.geometry()
+    border_colors = {img.pixelColor(x, g.top()).name() for x in range(g.left() + 4, g.right() - 4)}
+    assert QColor(THEME.border_focus).name() in border_colors

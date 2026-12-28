@@ -39,7 +39,7 @@ Scanner support (optional):
 
 - **Reflecta and Pacific Image** (USB): the [pieusb](https://pypi.org/project/pieusb/) driver: `uv sync --group pieusb` or `pip install negpy[pieusb]`.
 
-- **Nikon Coolscan** (Windows/macOS/Linux): [nkscan](https://github.com/activexray/nkscan) 0.22 or newer, shipped as wheels: `uv sync --group nkscan` or `pip install negpy[nkscan]`. On Linux, USB needs a udev rule for vendor `04b0`, and FireWire/SCSI needs the `sg` module.
+- **Nikon Coolscan** (Windows/macOS/Linux): [nkscan](https://github.com/activexray/nkscan) 0.24 or newer, shipped as wheels: `uv sync --group nkscan` or `pip install negpy[nkscan]`. On Linux, USB needs a udev rule for vendor `04b0`, and FireWire/SCSI needs the `sg` module.
 
 
 ### 2. Python Environment

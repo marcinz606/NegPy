@@ -94,8 +94,8 @@ def test_limit_to_rows_hides_a_section_it_emptied(qapp):
 
     dlg.limit_to_rows([r.id for r in _rows_for("tone")])
 
-    shown = {s.title_label.text() for s, count in dlg._sections if count}
-    assert shown == {"Tone · 1"}
+    shown = {(s.title_label.text(), s.title_label.edits()) for s, count in dlg._sections if count}
+    assert shown == {("Tone", 1)}
     assert all(not s.isVisible() for s, count in dlg._sections if not count)
 
 
@@ -125,7 +125,7 @@ def test_a_card_picker_lists_a_row_at_its_default_turned_off(qapp, monkeypatch):
     assert by_label["Print Density"][0].isChecked()
     box, line = by_label["Contrast Mask"]
     assert not line.isHidden() and not box.isChecked()
-    assert [s.title_label.text() for s, _count in dlg._sections if not s.isHidden()] == ["Tone · 1"]
+    assert [(s.title_label.text(), s.title_label.edits()) for s, _count in dlg._sections if not s.isHidden()] == [("Tone", 1)]
 
 
 def test_limit_to_rows_keeps_a_dropped_row_from_enabling_apply(qapp):

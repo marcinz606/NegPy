@@ -1,10 +1,24 @@
-import qtawesome as qta
-from PyQt6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
-from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QToolTip, QWidget
+import math
+from functools import lru_cache
 
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, default_button_height, paint_edit_count, tool_toggle_qss, wrap_tooltip
+import numpy as np
+import qtawesome as qta
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QVariantAnimation, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QFontMetricsF, QImage, QPainter, QPen
+from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QWidget
+
+from negpy.desktop.view.styles.templates import (
+    COMPACT_BUTTON_HEIGHT,
+    ICON_BUTTON_WIDTH,
+    accessible_name_from_tooltip,
+    default_button_height,
+    edit_count_width,
+    paint_edit_count,
+    tool_toggle_qss,
+    wrap_tooltip,
+)
 from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.sliders import BaseSlider
 
 
 class RightClickToggleAll(QObject):
@@ -108,6 +122,8 @@ class ToggleMenuButton(_MenuButton):
         self.setCheckable(True)
         self.setIcon(qta.icon(icon_name, color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted))
         self.setText(f" {label}" if label else "")
+        if not label and tooltip:
+            self.setAccessibleName(accessible_name_from_tooltip(tooltip))
         self._toggles: list[QAction] = []
         self._right_click = None
         if toggle_all:
@@ -140,10 +156,68 @@ class ToggleMenuButton(_MenuButton):
         pass
 
 
+_INK_ALPHA = 32  # fainter pixels are an edge's antialiasing, not part of the shape
+
+
+def _ink(img: QImage) -> QRectF:
+    """The part of *img* that holds drawn pixels, in logical pixels; empty when nothing is drawn."""
+    alpha = img.convertToFormat(QImage.Format.Format_Alpha8)
+    bits = alpha.constBits()
+    bits.setsize(alpha.sizeInBytes())
+    drawn = np.frombuffer(bits, np.uint8).reshape(alpha.height(), alpha.bytesPerLine())[:, : alpha.width()] >= _INK_ALPHA
+    xs, ys = np.flatnonzero(drawn.any(axis=0)), np.flatnonzero(drawn.any(axis=1))
+    if not len(xs):
+        return QRectF()
+    d = img.devicePixelRatio()
+    return QRectF(xs[0] / d, ys[0] / d, (xs[-1] + 1 - xs[0]) / d, (ys[-1] + 1 - ys[0]) / d)
+
+
+@lru_cache(maxsize=256)
+def icon_ink(icon_name: str, size: int, dpr: float) -> QRectF:
+    """Where icon *icon_name* has drawn pixels inside its *size* box: a glyph rarely fills the
+    box, and a narrow one leaves empty columns on both sides."""
+    box = QRectF(0, 0, size, size)
+    ink = _ink(qta.icon(icon_name, color=THEME.mark_photo).pixmap(QSize(size, size), dpr).toImage())
+    return (ink & box) if not ink.isEmpty() else box
+
+
+_label_ink_cache: dict[tuple[str, str, float], tuple[float, float]] = {}
+
+
+def _label_ink(label: str, font: QFont, dpr: float) -> tuple[float, float]:
+    """(left, width) of the pixels *label* draws, from the x it is drawn at on a whole device pixel.
+    Measured from the drawn text: a font's own figures can be off by pixels where it falls back to
+    another font for a script."""
+    key = (label, font.key(), dpr)
+    if key not in _label_ink_cache:
+        if len(_label_ink_cache) >= 1024:
+            _label_ink_cache.clear()
+        _label_ink_cache[key] = _measure_label(label, font, dpr)
+    return _label_ink_cache[key]
+
+
+def _measure_label(label: str, font: QFont, dpr: float) -> tuple[float, float]:
+    metrics = QFontMetricsF(font)
+    pad = math.ceil(metrics.height())
+    width, height = metrics.horizontalAdvance(label) + 2 * pad, 2 * pad
+    img = QImage(math.ceil(width * dpr), math.ceil(height * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+    img.setDevicePixelRatio(dpr)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setFont(font)
+    p.setPen(QColor(THEME.mark_photo))
+    p.drawText(QRectF(pad, 0, width, height), Qt.AlignmentFlag.AlignVCenter, label)
+    p.end()
+    ink = _ink(img)
+    return (ink.left() - pad, ink.width()) if not ink.isEmpty() else (0.0, 0.0)
+
+
 class SegmentedChoice(QWidget):
     """One choice out of two to four, all in view: a track whose current segment is filled. A choice
     is (icon, label) or (icon, label, icon color); an icon_only segment shows its label as a
-    tooltip. The colored icon of a choice dims while another one is current."""
+    tooltip. The colored icon of a choice dims while another one is current. *compact* is the low,
+    quieter track over the Analysis chart."""
 
     currentChanged = pyqtSignal(int)
 
@@ -157,9 +231,11 @@ class SegmentedChoice(QWidget):
         parent=None,
         data: tuple | None = None,
         icon_only: tuple[int, ...] = (),
+        compact: bool = False,
     ):
         super().__init__(parent)
         self._choices = tuple(choices)
+        self._compact = compact
         self._data = tuple(data) if data is not None else tuple(range(len(self._choices)))
         self._icon_only = frozenset(icon_only)
         self._edited = [0] * len(self._choices)
@@ -171,12 +247,16 @@ class SegmentedChoice(QWidget):
         self._slide = QVariantAnimation(self)
         self._slide.setDuration(self._SLIDE_MS)
         self._slide.valueChanged.connect(self._on_slide)
-        self.setFixedHeight(default_button_height())
+        self.setFixedHeight(COMPACT_BUTTON_HEIGHT if compact else default_button_height())
         self.setMouseTracking(True)
         # Tab focus only: a click must not leave the focus ring on the track.
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._tab_focus = False
         self.setToolTip(wrap_tooltip(tooltip))
+        if tooltip:
+            self.setAccessibleName(accessible_name_from_tooltip(tooltip))
+        if self._choices:
+            self.setAccessibleDescription(self.choice_text(self._index))
         self.plain_tooltip = tooltip
 
     def count(self) -> int:
@@ -203,7 +283,10 @@ class SegmentedChoice(QWidget):
             self._slide.setStartValue(segments[self._index].x() if self._slide.state() != QVariantAnimation.State.Running else self._chip_x)
             self._slide.setEndValue(segments[index].x())
             self._slide.start()
+        if not self.signalsBlocked():  # by hand, not by a sync
+            BaseSlider.end_gesture()  # a channel or region choice points the same sliders at other settings
         self._index = index
+        self.setAccessibleDescription(self.choice_text(index))
         self.update()
         self.currentChanged.emit(index)
 
@@ -271,16 +354,10 @@ class SegmentedChoice(QWidget):
         self._chip_x = x
         self.update()
 
-    def event(self, e) -> bool:
-        if e.type() == QEvent.Type.ToolTip:
-            i = self._segment_at(e.pos().toPointF())
-            if i >= 0 and self._tips[i]:
-                QToolTip.showText(e.globalPos(), wrap_tooltip(self._tips[i]), self, self._segments()[i].toRect())
-                return True
-            if i in self._icon_only:
-                QToolTip.showText(e.globalPos(), self._choices[i][1], self, self._segments()[i].toRect())
-                return True
-        return super().event(e)
+    def tip_at(self, pos: QPoint) -> tuple[str, QRect | None] | None:
+        i = self._segment_at(pos.toPointF())
+        text = self._tips[i] or (self._choices[i][1] if i in self._icon_only else "") if i >= 0 else ""
+        return (text, self._segments()[i].toRect()) if text else None
 
     def mouseMoveEvent(self, e) -> None:  # noqa: N802
         self._hover = self._segment_at(e.position())
@@ -324,9 +401,9 @@ class SegmentedChoice(QWidget):
         segments = self._segments()
         live = self.isEnabled()
 
-        border = THEME.border_focus if self.hasFocus() and self._tab_focus else THEME.border_primary
-        p.setPen(QPen(QColor(border), 1))
-        p.setBrush(QColor(THEME.bg_input))
+        edge = THEME.border_input if self._compact else THEME.border_primary
+        p.setPen(QPen(QColor(THEME.border_focus if self.hasFocus() and self._tab_focus else edge), 1))
+        p.setBrush(QColor(THEME.bg_card if self._compact else THEME.bg_input))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), THEME.radius_lg, THEME.radius_lg)
 
         if live and 0 <= self._hover != self._index and self._enabled[self._hover]:
@@ -343,7 +420,7 @@ class SegmentedChoice(QWidget):
         pad = THEME.space_xs + 0.5
         p.drawRoundedRect(chip.adjusted(pad, pad, -pad, -pad), THEME.radius_lg - pad / 2, THEME.radius_lg - pad / 2)
 
-        p.setPen(QPen(QColor(THEME.border_primary), 1))
+        p.setPen(QPen(QColor(edge), 1))
         inset = THEME.space_md + 1
         for i in range(len(segments) - 1):
             if self._index not in (i, i + 1):
@@ -358,23 +435,35 @@ class SegmentedChoice(QWidget):
             p.setFont(font)
             show_label = i not in self._icon_only
             show_icon = bool(icon_name) and (icons or not show_label)
-            if self._edited[i]:
-                # Drawn in the segment's own padding, so an edit never moves the other segments.
-                label = f"{label} · {self._edited[i]}"
-            text_w = QFontMetrics(font).horizontalAdvance(label) if show_label else 0
-            icon_w = self._ICON if show_icon else 0
-            gap = THEME.space_md if (show_icon and show_label) else 0
-            x = r.center().x() - (icon_w + gap + text_w) / 2
+            # Centered on what is drawn, not on the icon's box or the label's advance: a narrow glyph
+            # or a side bearing would put it off center.
+            dpr = self.devicePixelRatioF()
+            text_left, text_w = _label_ink(label, font, dpr) if show_label else (0.0, 0.0)
+            ink = icon_ink(icon_name, self._ICON, dpr) if show_icon else QRectF()
+            # Between what is drawn: what a glyph as wide as its box had, with the box's margin.
+            gap = THEME.space_lg if (show_icon and show_label) else 0
+            # Drawn in the segment's own padding, so an edit never moves the other segments.
+            count_w = edit_count_width(self._edited[i]) if show_label else 0
+            # On a whole device pixel, where Qt puts a pixmap anyway and where the label was measured.
+            x = math.floor((r.center().x() - (ink.width() + gap + text_w + count_w) / 2) * dpr + 0.5) / dpr
             if show_icon:
                 tint = color[0] if color else (THEME.text_primary if current else THEME.text_hint)
                 p.setOpacity(1.0 if (current or not color or not usable) else 0.55)
-                pix = qta.icon(icon_name, color=tint if usable else THEME.text_muted).pixmap(self._ICON, self._ICON)
-                p.drawPixmap(int(x), int(r.center().y() - self._ICON / 2), pix)
+                pix = qta.icon(icon_name, color=tint if usable else THEME.text_muted).pixmap(QSize(self._ICON, self._ICON), dpr)
+                p.drawPixmap(QPointF(x - ink.left(), int(r.center().y() - self._ICON / 2)), pix)
                 p.setOpacity(1.0)
             if show_label:
                 fg = THEME.text_muted if not usable else (THEME.text_primary if current else THEME.text_secondary)
                 p.setPen(QColor(fg))
-                p.drawText(QRectF(x + icon_w + gap, r.top(), text_w + 1, r.height()), Qt.AlignmentFlag.AlignVCenter, label)
-            if self._edited[i] and not show_label:
-                top = r.center().y() - self._ICON / 2 - THEME.space_xs
-                paint_edit_count(p, x + icon_w + THEME.space_xs, top, self._edited[i], THEME.text_primary if usable else THEME.text_muted)
+                text_x = x + ink.width() + gap
+                advance = QFontMetricsF(font).horizontalAdvance(label)
+                p.drawText(QRectF(text_x - text_left, r.top(), advance + 1, r.height()), Qt.AlignmentFlag.AlignVCenter, label)
+            if self._edited[i]:
+                if show_label:
+                    count_x = text_x + text_w + THEME.space_xs / 2
+                    top = r.center().y() - QFontMetrics(font).height() / 2
+                else:
+                    # Placed from the icon's box, so the counts of a row line up whatever the glyphs.
+                    count_x = r.center().x() + self._ICON / 2 + THEME.space_xs
+                    top = r.center().y() - self._ICON / 2 - THEME.space_xs
+                paint_edit_count(p, count_x, top, self._edited[i], THEME.text_primary if usable else THEME.text_muted)

@@ -40,8 +40,10 @@ from negpy.desktop.sticky import (
 from negpy.desktop.view.canvas.crop_guides import CropGuide
 from negpy.domain.models import PROOF_INTENT_LABELS, ExportPreset, ProofIntent, WorkspaceConfig
 from negpy.features.exposure.models import apply_targets
+from negpy.desktop.proof_session import ProofSession
 from negpy.features.process.capture_color import is_source_profile
 from negpy.features.process.path import is_mono
+from negpy.services.rendering.ice import ice_film
 from negpy.features.geometry.logic import (
     flip_geometry_and_analysis,
     mirror_normalized_rect,
@@ -58,7 +60,7 @@ from negpy.features.process.models import (
     scan_setup_values,
     with_process_mode,
 )
-from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source, with_scanner_positive_default
+from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source, with_ice_default, with_scanner_positive_default
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.hdr.logic import resolve_anchor, seed_shadow_density
 from negpy.features.hdr.models import ANCHOR_EV_UNSET, HdrConfig, hdr_frame_paths
@@ -217,6 +219,10 @@ class AppState:
     # None before that read and on a source that carries none.
     preview_embedded: Optional[Any] = None
     has_ir: bool = False
+    ice_scan: Optional[Any] = None  # what made this scan (loaders.coolscan.ScanOrigin); None where ICE cannot read it
+    ice_status: str = ""  # what ICE did in the decode of preview_raw (features.retouch.ice)
+    ice_share: float = 0.0  # share of the scan ICE rebuilt
+    preview_ice: Optional[Any] = None  # strength of the Marked overlay, float32 0-1 (H,W)
     ir_degenerate: bool = False  # IR plane carries image content (B&W/Kodachrome) → IR restore disabled
     original_res: tuple[int, int] = (0, 0)
     clipboard: Optional[WorkspaceConfig] = None
@@ -336,34 +342,10 @@ class AppState:
     # Zone picked on the strip and waiting for the canvas click that spends it.
     zone_arm_target: Optional[float] = None
 
-    # Density x grade test strip: a session-only proof, dropped by any real render. The mosaic
-    # is the assembled patches at preview resolution and content_rect its picture area.
-    # `mosaics` holds one per quarter-turn and `mosaic` the one on screen.
-    test_strip: bool = False
-    test_strip_pending: bool = False
-    test_strip_mosaic: Optional[Any] = None
-    test_strip_mosaics: Optional[tuple] = None
-    test_strip_content_rect: Optional[tuple] = None
-    # Which proof owns the canvas: "tone" (density x grade), "color" (M/Y ring-around) or
-    # "paper" (a band per print stock). One slot, so every path that drops a proof drops all kinds.
-    test_strip_kind: str = "tone"
-    # Quarter-turns CCW the ladder is turned by. Shared by every kind and kept across clear
-    # and reprint, so a chosen orientation sticks for the session.
-    test_strip_rotation: int = 0
-    # Paper strip only: each print stock's whole-frame render, and the one shown full frame
-    # (an index into them), or None while the bands are up. "grid" lays the papers out whole
-    # in `test_strip_grid` instead of as bands; kept for the session like the rotation.
-    test_strip_tiles: Optional[tuple] = None
-    test_strip_expanded: Optional[int] = None
-    test_strip_layout: str = "bands"
-    test_strip_grid: Optional[Any] = None
-
-    # Pick Better: a session-only two-up, dropped by any real render. `pick_better` is True
-    # while the three-frame window (committed edit on top, the two candidates below) is up;
-    # `pick_better_pending` is True while a pair renders. A click on a candidate commits that
-    # candidate's one ExposureConfig field to the live config and proposes the next pair.
-    pick_better: bool = False
-    pick_better_pending: bool = False
+    # The open proof view, or None. Any real render closes it.
+    proof: Optional[ProofSession] = None
+    # The Filtration card's range (0 global, 1 shadows, 2 highlights); the Ring-around opens on it.
+    filtration_region: int = 0
 
     # Reverse scroll-wheel zoom direction on the image viewer (scroll up = zoom out).
     invert_zoom_scroll: bool = False
@@ -446,6 +428,11 @@ class AppState:
 
     # Bake on Export: freeze Auto Density / Auto Grade on every export, app-wide.
     bake_on_export: bool = False
+
+    @property
+    def ice_readable(self) -> bool:
+        """ICE can clean this scan. A scan that does not name its film takes the frame's."""
+        return self.ice_scan is not None and (self.ice_scan.film or ice_film(self.config.process.process_mode)) != "mono"
 
     @property
     def local_hidden_masks(self) -> set:
@@ -1107,6 +1094,7 @@ class DesktopSessionManager(QObject):
     work_prints_changed = pyqtSignal()  # A named version was saved, renamed or deleted
     settings_saved = pyqtSignal()
     frame_previews_ending = pyqtSignal()  # The live config is about to become a stored edit: a preview a tool owns ends here
+    slider_values_due = pyqtSignal()  # The sliders are about to show something else: one still moving sends its last value now
     active_file_changing = pyqtSignal()  # Outgoing file about to be replaced — last chance to snapshot it
     settings_copied = pyqtSignal()
     settings_pasted = pyqtSignal()
@@ -1758,7 +1746,7 @@ class DesktopSessionManager(QObject):
         # print/transfer curves are an identity at it (transfer_grade_ref, test_transparency_transfer.py).
         config = self._apply_sticky_settings(DEFAULT_WORKSPACE_CONFIG, only_global=False, path=asset["path"], asset=asset)
         config = self._overlay_roll_defaults(self._with_capture_facts(config, asset["path"]), asset, fresh=True)
-        config = self._asset_defaults(config, asset)
+        config = with_ice_default(self._asset_defaults(config, asset), asset["path"])
         return config if self._roll_sets_positive(asset) else with_scanner_positive_default(config, asset["path"])
 
     def _with_capture_facts(self, config: WorkspaceConfig, path: str) -> WorkspaceConfig:
@@ -2479,6 +2467,7 @@ class DesktopSessionManager(QObject):
     def end_frame_previews(self) -> None:
         """Call before the active frame is left or its live config is copied to another edit row,
         so a tool that previews on the frame takes its preview back first."""
+        self.slider_values_due.emit()  # before the previews end: a tool's own slider would preview again
         self.frame_previews_ending.emit()
 
     def discard_preview(self) -> bool:
@@ -2491,6 +2480,7 @@ class DesktopSessionManager(QObject):
         return True
 
     def _commit_preview(self) -> None:
+        self.slider_values_due.emit()
         self.commit_brush_size()
         if self._preview_history is not None:
             self.update_config(self.state.config, persist=True, render=False)
@@ -3196,6 +3186,7 @@ class DesktopSessionManager(QObject):
         """Clears everything tied to the previously displayed image after the session
         emptied, then announces it via `session_emptied` so the viewer blanks the
         stale frame instead of keeping an image that can no longer be removed."""
+        self.end_frame_previews()
         self.commit_brush_size()
         self._pending_brush_before = None
         self.state.selected_file_idx = -1
@@ -3205,6 +3196,8 @@ class DesktopSessionManager(QObject):
         self._preview_history = None
         self.state.preview_raw = None
         self.state.preview_ir = None
+        self.state.preview_ice = None
+        self.state.ice_scan, self.state.ice_status = None, ""
         self.state.preview_detect = None
         self.state.preview_embedded = None
         self.state.peek_frame = None
@@ -3221,6 +3214,7 @@ class DesktopSessionManager(QObject):
         """
         Purges all loaded files from the session.
         """
+        self.end_frame_previews()
         self.commit_brush_size()
         self.state.uploaded_files.clear()
         self.state.thumbnails.clear()

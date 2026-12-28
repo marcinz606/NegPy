@@ -1,0 +1,250 @@
+"""The proof view on a real canvas: one zoom for every cell, clicks, drags and the frame's own zoom."""
+
+import numpy as np
+import pytest
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtGui import QColor, QKeyEvent, QWheelEvent
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+from negpy.desktop.proof_session import ProofSession
+from negpy.desktop.session import AppState
+from negpy.desktop.view.canvas.widget import ImageCanvas
+from negpy.features.exposure.models import ExposureConfig
+from negpy.features.proof.logic import MEDIUM, ProofKind, source_window, tone_cells
+from negpy.kernel.system.config import APP_CONFIG
+
+_LEFT = Qt.MouseButton.LeftButton
+
+
+def _frame(level: float) -> np.ndarray:
+    frame = np.full((80, 120, 3), level, np.float32)
+    frame[:, 60:] = level / 2  # a vertical edge in the middle of the picture
+    return frame
+
+
+@pytest.fixture
+def canvas(qapp):
+    state = AppState()
+    c = ImageCanvas(state)
+    c.resize(900, 620)
+    c.show()
+    c.update_buffer(_frame(0.5), "Adobe RGB", content_rect=(0, 0, 120, 80))
+    yield c
+    c.close()
+    c.deleteLater()
+
+
+def _open(canvas, printed=9) -> ProofSession:
+    proof = ProofSession(ProofKind.TONE, cells=tone_cells(ExposureConfig(), MEDIUM))
+    for i, cell in enumerate(proof.cells[:printed]):
+        proof.frames[cell.exposure] = _frame(0.3 + 0.07 * i)
+    canvas.state.proof = proof
+    canvas.proof_view.sync()
+    return proof
+
+
+def _center(view, index) -> QPoint:
+    return view._rects()[index].center().toPoint()
+
+
+def _wheel(canvas, pos: QPointF, notches: int) -> None:
+    """Negative notches zoom in, as on a trackpad. Sent to the canvas: Qt passes only real wheel events up from the view."""
+    view = canvas.proof_view
+    QApplication.sendEvent(
+        canvas,
+        QWheelEvent(
+            view.mapTo(canvas, pos),
+            view.mapToGlobal(pos),
+            QPoint(),
+            QPoint(0, 120 * notches),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        ),
+    )
+
+
+def test_it_covers_the_canvas_while_a_proof_is_up_and_goes_with_it(canvas):
+    view = canvas.proof_view
+    assert view.isHidden()
+    _open(canvas)
+    assert view.isVisible() and view.size() == canvas.overlay.size()
+    canvas.resize(700, 500)
+    QApplication.processEvents()
+    assert view.size() == canvas.overlay.size()
+    canvas.state.proof = None
+    view.sync()
+    assert view.isHidden() and not view._images
+
+
+def test_it_waits_for_the_center(canvas):
+    _open(canvas, printed=0)
+    assert canvas.proof_view.isHidden()
+
+
+def test_a_click_picks_its_cell_and_the_center_takes_none(canvas):
+    _open(canvas)
+    picked: list = []
+    canvas.proof_picked.connect(picked.append)
+    view = canvas.proof_view
+    for index in (0, 3, 8):
+        QTest.mouseClick(view, _LEFT, pos=_center(view, index))
+    QTest.mouseClick(view, _LEFT, pos=QPoint(1, 1))
+    assert picked == [3, 8]
+
+
+def test_a_cell_still_printing_takes_no_click(canvas):
+    _open(canvas, printed=2)
+    picked: list = []
+    canvas.proof_picked.connect(picked.append)
+    view = canvas.proof_view
+    QTest.mouseClick(view, _LEFT, pos=_center(view, 5))
+    QTest.mouseClick(view, _LEFT, pos=_center(view, 1))
+    assert picked == [1]
+
+
+def test_a_drag_moves_every_picture_and_picks_none(canvas):
+    _open(canvas)
+    picked: list = []
+    canvas.proof_picked.connect(picked.append)
+    view = canvas.proof_view
+    view.zoom_at(4.0)
+    start = _center(view, 2)
+    QTest.mousePress(view, _LEFT, pos=start)
+    QTest.mouseMove(view, start + QPoint(30, 0))
+    QTest.mouseMove(view, start + QPoint(40, 12))
+    QTest.mouseRelease(view, _LEFT, pos=start + QPoint(40, 12))
+    rect = view._rects()[0]
+    assert view._pan == pytest.approx((40 / rect.width(), 12 / rect.height()))
+    assert picked == []
+
+
+def test_the_wheel_zooms_all_cells_about_the_point_under_the_pointer(canvas):
+    _open(canvas)
+    view = canvas.proof_view
+    rect = view._rects()[4]
+    pos = QPointF(rect.x() + rect.width() * 0.25, rect.y() + rect.height() * 0.75)
+
+    def under() -> tuple:
+        x, y, w, h = source_window(view.zoom, *view._pan)
+        return x + 0.25 * w, y + 0.75 * h
+
+    before, canvas_zoom = under(), canvas.zoom_level
+    _wheel(canvas, pos, -2)
+    assert view.zoom > 1.0 and under() == pytest.approx(before)
+    assert canvas.zoom_level == canvas_zoom
+
+
+def test_zoom_and_pan_leave_the_tiles_where_they_are(canvas):
+    _open(canvas)
+    view = canvas.proof_view
+    tiles = view._rects()
+    view.zoom_at(4.0, tiles[2].center())
+    start = _center(view, 2)
+    QTest.mousePress(view, _LEFT, pos=start)
+    QTest.mouseMove(view, start + QPoint(50, 20))
+    QTest.mouseRelease(view, _LEFT, pos=start + QPoint(50, 20))
+    assert view._pan != (0.0, 0.0)
+    assert view._rects() == tiles
+
+
+def test_zoom_stops_at_fit_and_at_the_canvas_maximum(canvas):
+    _open(canvas)
+    view = canvas.proof_view
+    view.zoom_at(1000.0)
+    assert view.zoom == APP_CONFIG.canvas_zoom_max
+    view.zoom_at(0.1)
+    assert view.zoom == 1.0 and view._pan == (0.0, 0.0)
+
+
+def test_it_opens_on_what_the_canvas_showed_and_leaves_that_alone(canvas):
+    canvas._commit_anchored_zoom(3.0, QPointF(380.0, 260.0))
+    seen = canvas.overlay.visible_content()
+    _open(canvas)
+    view = canvas.proof_view
+    x, y, w, h = source_window(view.zoom, *view._pan)
+    assert view.zoom == pytest.approx(3.0, rel=0.05)
+    assert (x + w / 2, y + h / 2) == pytest.approx((seen.center().x(), seen.center().y()))
+    view.zoom_at(1.0)
+    canvas.state.proof = None
+    view.sync()
+    assert canvas.zoom_level == 3.0
+
+
+def test_the_zoom_menu_drives_the_view_and_reads_it(canvas):
+    _open(canvas)
+    seen: list = []
+    canvas.zoom_changed.connect(seen.append)
+    canvas.zoom_to_percent(400)
+    assert canvas.current_zoom_percent() == 400
+    assert seen == [canvas.proof_view.zoom]
+    canvas.fit_to_window()
+    assert canvas.proof_view.zoom == 1.0
+
+
+def test_the_cells_show_the_same_part_of_their_own_picture(canvas):
+    proof = _open(canvas)
+    view = canvas.proof_view
+    view.zoom_at(4.0)
+    shot = view.grab().toImage()
+    scale = shot.width() / view.width()
+
+    def at(index, fx) -> QColor:
+        rect = view._rects()[index]
+        return shot.pixelColor(int((rect.x() + fx * rect.width()) * scale), int((rect.y() + 0.7 * rect.height()) * scale))
+
+    for i in range(len(proof.cells)):
+        assert at(i, 0.45).lightness() > at(i, 0.55).lightness(), "the edge stands in the middle of every cell"
+    assert at(8, 0.3).lightness() > at(1, 0.3).lightness()
+
+
+def test_a_cell_still_printing_shows_the_center_dimmed(canvas):
+    _open(canvas, printed=1)
+    view = canvas.proof_view
+    shot = view.grab().toImage()
+    scale = shot.width() / view.width()
+    colors = [shot.pixelColor(int(c.x() * scale) - 20, int(c.y() * scale)).lightness() for c in (_center(view, 0), _center(view, 5))]
+    assert colors[0] > colors[1] > 0
+
+
+def test_the_keys_step_and_keep(canvas):
+    _open(canvas)
+    steps, kept = [], []
+    canvas.proof_stepped.connect(lambda dx, dy: steps.append((dx, dy)))
+    canvas.proof_kept.connect(lambda: kept.append(True))
+    for key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Return):
+        QApplication.sendEvent(canvas.proof_view, QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier))
+    assert steps == [(-1, 0), (1, 0), (0, -1), (0, 1)] and kept == [True]
+
+
+def test_a_tiny_window_paints_and_takes_clicks(canvas):
+    _open(canvas)
+    canvas.setMinimumSize(1, 1)
+    for size in ((40, 30), (8, 8)):
+        canvas.resize(*size)
+        QApplication.processEvents()
+        canvas.proof_view.grab()
+        QTest.mouseClick(canvas.proof_view, _LEFT, pos=QPoint(4, 4))
+
+
+def test_a_new_round_replaces_the_pictures_it_does_not_reuse(canvas):
+    proof = _open(canvas)
+    view = canvas.proof_view
+    view.grab()
+    kept = proof.cells[1].exposure
+    proof.frames = {kept: proof.frames[kept]}
+    view.sync()
+    assert set(view._images) == {kept}
+    assert view.isVisible() and view._rects(), "the last center holds the layout until the next one is printed"
+
+
+def test_closing_gives_the_keyboard_back_to_the_canvas(canvas):
+    canvas.activateWindow()
+    _open(canvas)
+    QApplication.processEvents()
+    assert canvas.proof_view.hasFocus()
+    canvas.state.proof = None
+    canvas.proof_view.sync()
+    assert canvas.overlay.hasFocus()

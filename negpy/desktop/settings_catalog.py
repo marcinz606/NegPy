@@ -323,6 +323,9 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("IR Removal"), "retouch", "ir_dust_remove"),
         _row(mark("IR Threshold"), "retouch", "ir_threshold"),
         _row(mark("IR Attenuation"), "retouch", "ir_attenuation"),
+        _row(mark("IR Method"), "retouch", "ir_engine"),
+        _row(mark("ICE Threshold"), "retouch", "ice_threshold"),
+        _row(mark("Fine ICE"), "retouch", "ice_fine"),
     )),
     (mark("Metadata"), (
         _row(mark("Analog Gear"), "metadata", *GEAR_FIELDS, fmt=_fmt_gear),

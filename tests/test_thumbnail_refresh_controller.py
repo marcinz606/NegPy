@@ -5,6 +5,7 @@ from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from negpy.desktop.controller import _THUMBNAIL_REFRESH_MEMORY_RETRY_MS, AppController, thumbnail_refresh_progress_text
@@ -573,6 +574,7 @@ class TestThumbnailRefreshController:
                 bake_camera_wb=task.bake_camera_wb,
                 lens_corrections=task.lens_corrections,
                 lens_flatfield=task.lens_flatfield,
+                ice=task.ice,
             ),
             np.zeros((4, 6, 3), dtype=np.float32),
             (6, 4),
@@ -632,6 +634,220 @@ class TestThumbnailRefreshController:
 
         assert [f.file_info["hash"] for f in self.tasks[0].frames] == ["other", "third"]
         self.controller._on_thumbnail_render_cancelled()
+
+    def _request_missing(self) -> dict:
+        """What generate_missing_thumbnails sends to the worker, by frame hash."""
+        sent: list = []
+        self.controller.thumbnail_requested.disconnect()
+        self.controller.thumbnail_requested.connect(sent.append)
+        self.session.stored_process_mode.return_value = ""
+        self.controller.generate_missing_thumbnails()
+        return {f["hash"]: f for f in sent[-1]}
+
+    def test_only_an_old_quick_thumbnail_is_made_again(self) -> None:
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK, QUICK
+
+        self._save("active", QUICK)
+        self._save("other", OLD_QUICK)
+        self._save("third", "some-render")
+
+        sent = self._request_missing()
+
+        assert {h: f["remake"] for h, f in sent.items()} == {"active": None, "other": [], "third": None}
+
+    def test_an_old_quick_thumbnail_shows_no_stale_dot(self) -> None:
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK
+
+        self._save("other", OLD_QUICK)
+
+        self.controller._flag_if_stale(self.files[1])
+        self.controller._stale_seed_pending = [self.files[1]]
+        self.controller._seed_stale_chunk()
+
+        assert self.controller.state.stale_thumbnails == set()
+
+    def test_a_turn_during_the_remake_adds_to_the_turn_it_was_sent_with(self) -> None:
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK, QUICK, encode_comment
+        from negpy.services.assets.thumbnails import asset_thumbnail_key, orientation_transposes
+
+        key = asset_thumbnail_key(self.files[1])
+        base = WorkspaceConfig()
+        turned = replace(base, geometry=replace(base.geometry, rotation=1, flip_horizontal=True))
+        self.session.config_for_asset.return_value = turned
+        self._save("other", OLD_QUICK)
+        first = self._request_missing()["other"]["remake"]
+        assert first == orientation_transposes(turned.geometry)
+
+        self.session.config_for_asset.return_value = replace(turned, geometry=replace(turned.geometry, rotation=2))
+        self.controller.rotate_thumbnails([key], 1)
+        assert self._request_missing()["other"]["remake"] == first
+
+        # Flat blocks, one per corner, so that JPEG does not blur them.
+        corners = np.kron(np.array([[10, 90], [170, 250]], np.uint8), np.ones((128, 128), np.uint8))
+        source = np.repeat(corners[..., None], 3, axis=2)
+        remade = Image.fromarray(source)
+        remade.info["comment"] = encode_comment(QUICK)
+        self.controller._apply_thumbnails({key: remade})
+
+        stored = self.controller.asset_store.get_thumbnail(key)
+        assert np.abs(np.asarray(stored.convert("RGB"), int) - np.rot90(source).astype(int)).max() < 8
+        assert self.controller.asset_store.get_thumbnail_fingerprint(key) == QUICK
+        assert self.controller._thumbnail_pending_correction == {}
+        assert self.controller._first_previews == {key}
+
+    def test_a_flip_taken_over_from_another_frame_reaches_a_remake_not_made_yet(self) -> None:
+        """No turn waits for it, so a new request asks for the frame as it stands now."""
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK
+
+        self._save("other", OLD_QUICK)
+        assert self._request_missing()["other"]["remake"] == []
+        base = WorkspaceConfig()
+        self.session.config_for_asset.return_value = replace(base, geometry=replace(base.geometry, flip_horizontal=True))
+        assert self._request_missing()["other"]["remake"] == [Image.Transpose.FLIP_LEFT_RIGHT]
+
+    def test_two_turns_around_the_write_of_a_remade_thumbnail_both_count(self) -> None:
+        """The second comes when the worker has written the thumbnail and the strip does not have it yet."""
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK, QUICK, encode_comment
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        key = asset_thumbnail_key(self.files[1])
+        self._save("other", OLD_QUICK)
+        self._request_missing()
+        self.controller.rotate_thumbnails([key], 1)
+        source = np.repeat(np.kron(np.array([[10, 90], [170, 250]], np.uint8), np.ones((128, 128), np.uint8))[..., None], 3, axis=2)
+        remade = Image.fromarray(source)
+        remade.info["comment"] = encode_comment(QUICK)
+        self.controller.asset_store.save_thumbnail(key, remade, fingerprint=QUICK)
+        self.controller.rotate_thumbnails([key], 1)
+        self.controller._apply_thumbnails({key: remade})
+
+        stored = self.controller.asset_store.get_thumbnail(key)
+        assert np.abs(np.asarray(stored.convert("RGB"), int) - np.rot90(source, 2).astype(int)).max() < 8
+
+    def test_a_turn_left_from_an_earlier_request_is_not_made_twice(self) -> None:
+        """The roll was left before its remake ran, so the frame's own turn already holds it."""
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        key = asset_thumbnail_key(self.files[1])
+        base = WorkspaceConfig()
+        self.session.config_for_asset.return_value = replace(base, geometry=replace(base.geometry, rotation=1))
+        self._save("other", OLD_QUICK)
+        self.controller._thumbnail_pending_correction[key] = [Image.Transpose.ROTATE_90]
+
+        assert self._request_missing()["other"]["remake"] == [Image.Transpose.ROTATE_90]
+        assert self.controller._thumbnail_pending_correction == {}
+
+    def test_a_turn_waits_through_the_requests_of_other_rolls(self) -> None:
+        """The worker makes the thumbnail with the turns of the first request, so the later turn still counts."""
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        roll, key = self.controller.state.uploaded_files, asset_thumbnail_key(self.files[1])
+        self._save("other", OLD_QUICK)
+        assert self._request_missing()["other"]["remake"] == []
+        base = WorkspaceConfig()
+        self.session.config_for_asset.return_value = replace(base, geometry=replace(base.geometry, rotation=1))
+        self.controller.rotate_thumbnails([key], 1)
+        for name in ("next-roll", "one-more"):
+            self.controller.state.uploaded_files = [{**self.files[0], "hash": name, "path": f"/roll/{name}.dng"}]
+            self._request_missing()
+        self.controller.state.uploaded_files = roll
+
+        assert self._request_missing()["other"]["remake"] == []
+        assert self.controller._thumbnail_pending_correction == {key: [Image.Transpose.ROTATE_90]}
+
+    def test_a_remake_that_came_in_but_was_not_stored_is_asked_for_as_the_frame_stands(self) -> None:
+        """A folder that cannot be written keeps the old thumbnail, and its turns are not those of the last request."""
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        key = asset_thumbnail_key(self.files[1])
+        self._save("other", OLD_QUICK)
+        assert self._request_missing()["other"]["remake"] == []
+        self.controller._apply_thumbnails({key: Image.new("RGB", (4, 4))})
+        self.controller.state.thumbnails.clear()
+        base = WorkspaceConfig()
+        self.session.config_for_asset.return_value = replace(base, geometry=replace(base.geometry, rotation=1))
+        self.controller.rotate_thumbnails([key], 1)
+
+        assert self._request_missing()["other"]["remake"] == [Image.Transpose.ROTATE_90]
+        assert self.controller._thumbnail_pending_correction == {}
+
+    def test_a_turn_made_before_the_roll_was_left_reaches_the_stored_thumbnail(self) -> None:
+        """The worker still held the frame's file. Another frame of that roll came in first."""
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK, QUICK, encode_comment
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        key, first = asset_thumbnail_key(self.files[1]), asset_thumbnail_key(self.files[2])
+        self._save("other", OLD_QUICK)
+        self._request_missing()
+        self.controller.rotate_thumbnails([key], 1)
+        self.controller.state.uploaded_files = [{**self.files[0], "hash": "next-roll", "path": "/roll/next.dng"}]
+        self._request_missing()
+
+        source = np.repeat(np.kron(np.array([[10, 90], [170, 250]], np.uint8), np.ones((128, 128), np.uint8))[..., None], 3, axis=2)
+        remade = Image.fromarray(source)
+        remade.info["comment"] = encode_comment(QUICK)
+        self.controller.asset_store.save_thumbnail(key, remade, fingerprint=QUICK)
+        self.controller._apply_thumbnails({first: Image.new("RGB", (4, 4))})
+        self.controller._apply_thumbnails({key: remade})
+
+        stored = self.controller.asset_store.get_thumbnail(key)
+        assert np.abs(np.asarray(stored.convert("RGB"), int) - np.rot90(source).astype(int)).max() < 8
+        assert key not in self.controller.state.thumbnails
+        assert self.controller._first_previews == set()
+
+    def test_a_scan_of_joined_halves_is_made_again_as_its_file_stands(self) -> None:
+        """Each half has its own turn, and the settings of the whole scan do not show."""
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK
+
+        base = WorkspaceConfig()
+        self.session.config_for_asset.return_value = replace(base, geometry=replace(base.geometry, flip_horizontal=True))
+        self._save("other", OLD_QUICK)
+        self._save("third", OLD_QUICK)
+        with patch.object(self.controller, "diptych_pair", side_effect=lambda a: (base, base) if a["hash"] == "other" else None):
+            sent = self._request_missing()
+
+        assert [sent[h]["remake"] for h in ("other", "third")] == [[], [Image.Transpose.FLIP_LEFT_RIGHT]]
+
+    def test_a_turned_quick_thumbnail_keeps_its_mark(self) -> None:
+        """Turned on screen before it is made again, an old one must still be made again the next time."""
+        from PyQt6.QtGui import QIcon, QPixmap
+
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK, QUICK
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        for asset, mark in ((self.files[1], OLD_QUICK), (self.files[2], QUICK)):
+            self._save(asset["hash"], mark)
+            key = asset_thumbnail_key(asset)
+            self.controller.state.thumbnails[key] = QIcon(QPixmap(8, 8))
+            self.controller.rotate_thumbnails([key], 1)
+            assert self.controller.asset_store.get_thumbnail_fingerprint(key) == mark
+
+    def test_a_turn_snapshot_knows_no_state_for_a_quick_thumbnail(self) -> None:
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK, QUICK
+
+        self.session.selection_is_open_frame.return_value = False
+        self.controller.state.selected_indices = [1, 2]
+        self._save("other", OLD_QUICK)
+        self._save("third", QUICK)
+        assert list(self.controller.thumbnail_turn_snapshot().values()) == [None, None]
+
+    def test_a_canvas_render_ends_the_wait_for_a_turn(self) -> None:
+        """The render already shows the frame turned."""
+        from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        key = asset_thumbnail_key(self.files[1])
+        self._save("other", OLD_QUICK)
+        self._request_missing()
+        self.controller.rotate_thumbnails([key], 1)
+        assert key in self.controller._thumbnail_pending_correction
+
+        self.controller._on_rendered_thumbnail({key: Image.new("RGB", (4, 2))})
+
+        assert key not in self.controller._thumbnail_pending_correction
 
     def test_a_setting_change_makes_a_matching_thumbnail_stale(self) -> None:
         self.session.asset_model.visible_actual_indices_ordered.return_value = [1]
@@ -871,7 +1087,26 @@ class TestThumbnailRefreshController:
         self.controller.rotate_thumbnails(keys, 1, before)
         return dict(zip(("other", "third"), keys))
 
+    def test_a_batch_turn_renders_an_out_of_date_thumbnail_while_automatic_updates_are_on(self) -> None:
+        """A setting that new frames take over had changed. Without a mark nothing would ever render it again."""
+        base = WorkspaceConfig()
+        turned = replace(base, geometry=replace(base.geometry, rotation=1))
+        for auto in (False, True):
+            self.controller.state.auto_thumbnail_refresh = auto
+            self._save("other", self._current("other"))
+            self._save("third", "some-older-render")
+            self.controller._first_previews = {"other-v3"}  # left by a stop, and not asked for by this turn
+            self._batch_turn(turned)
+            assert self._dispatched() == ([["third"]] if auto else [])
+        self.controller._on_thumbnail_render_cancelled()
+
+        self.controller.state.stale_thumbnails.clear()  # a restart keeps only what is on disk
+        self._seed()
+        assert self.controller.state.stale_thumbnails == {"third-v3"}
+
     def test_a_batch_turn_carries_a_current_fingerprint_to_the_turned_settings(self) -> None:
+        from negpy.services.assets.thumbnail_fingerprint import OUT_OF_DATE
+
         self._save("other", self._current("other"))
         self._save("third", "some-older-render")
         base = WorkspaceConfig()
@@ -880,7 +1115,7 @@ class TestThumbnailRefreshController:
 
         assert self.controller.asset_store.get_thumbnail_fingerprint(keys["other"]) == self._current("other")
         assert keys["other"] not in self.controller.state.stale_thumbnails
-        assert self.controller.asset_store.get_thumbnail_fingerprint(keys["third"]) is None
+        assert self.controller.asset_store.get_thumbnail_fingerprint(keys["third"]) == OUT_OF_DATE
         assert keys["third"] in self.controller.state.stale_thumbnails
 
     def test_a_batch_turn_carries_a_keystoned_frames_fingerprint(self) -> None:
@@ -981,21 +1216,21 @@ class TestThumbnailRefreshController:
         self.controller.state.auto_thumbnail_refresh = True
         assert self._refreshed_on_seed() == []
 
-    def test_turning_automatic_updates_on_renders_dotted_thumbnails_only(self) -> None:
-        from negpy.services.assets.thumbnail_fingerprint import QUICK
+    def test_turning_automatic_updates_on_renders_dotted_thumbnails(self) -> None:
         from negpy.services.assets.thumbnails import asset_thumbnail_key
 
         self.controller.state.stale_thumbnails.add(asset_thumbnail_key(self.files[1]))
-        self._save("third", QUICK)
         with patch.object(self.controller, "refresh_thumbnails_for") as refresh:
             self.controller._on_auto_thumbnail_refresh_changed(False)
             refresh.assert_not_called()
+            self.controller.state.auto_thumbnail_refresh = True
             self.controller._on_auto_thumbnail_refresh_changed(True)
         refresh.assert_called_once_with(["other"])
 
     def test_a_dotted_refresh_leaves_out_frames_already_in_flight(self) -> None:
         from negpy.services.assets.thumbnails import asset_thumbnail_key
 
+        self.controller.state.auto_thumbnail_refresh = True
         self.controller.state.stale_thumbnails |= {asset_thumbnail_key(f) for f in self.files[1:]}
         self.controller._thumbnail_render_running = True
         self.controller._thumbnail_render_pending = {"other"}
@@ -1006,6 +1241,7 @@ class TestThumbnailRefreshController:
     def test_a_dotted_refresh_waits_for_the_first_thumbnails(self) -> None:
         from negpy.services.assets.thumbnails import asset_thumbnail_key
 
+        self.controller.state.auto_thumbnail_refresh = True
         self.controller.state.stale_thumbnails.add(asset_thumbnail_key(self.files[1]))
         self.controller._thumbnail_queue_active = True
         with (
@@ -1018,6 +1254,357 @@ class TestThumbnailRefreshController:
             refresh.assert_called_once_with(["other"])
             self.controller._on_thumbnail_activity("")
         refresh.assert_called_once()
+
+    def _open_roll(self, *, auto: bool = True) -> list:
+        """The strip fills as it does when a roll opens, from what the store holds: a frame without a thumbnail gets a
+        first preview. Returns the hashes that each run then dispatched renders."""
+        self.controller.state.auto_thumbnail_refresh = auto
+        self.controller.state.thumbnails.clear()
+        self.controller.state.rendered_thumbnails.clear()
+        self.controller._forget_unloaded_frames()
+        self.tasks.clear()
+        self._request_missing()
+        self._seed()
+        assert self.tasks == [], "the renders did not wait for the first previews"
+        self._fill_strip()
+        return self._dispatched()
+
+    def _fill_strip(self) -> None:
+        """The first-preview queue runs to its end."""
+        from negpy.services.assets.thumbnail_fingerprint import QUICK
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        # _render writes the thumbnails; the real worker would write them once more, from its own thread.
+        self.controller.thumbnail_update_requested.disconnect()
+        self.controller.thumbnail_update_requested.connect(self.thumbnail_updates.append)
+        for asset in self.files:
+            key = asset_thumbnail_key(asset)
+            if self.controller.asset_store.get_thumbnail(key) is None:
+                self._save(asset["hash"], QUICK)
+            self.controller._apply_thumbnails({key: self.controller.asset_store.get_thumbnail(key)})
+        with patch.object(self.controller, "generate_missing_embeddings"):
+            self.controller._on_thumbnail_activity("")
+
+    def _dispatched(self) -> list:
+        return [[f.file_info["hash"] for f in t.frames] for t in self.tasks]
+
+    def _render(self, *hashes: str) -> None:
+        """The worker's answer for frames of the last run, with the thumbnail written as the strip's worker writes it."""
+        buffer = np.zeros((4, 4, 3), dtype=np.float32)
+        for frame in self.tasks[-1].frames:
+            if frame.file_info["hash"] not in hashes:
+                continue
+            self.thumbnail_updates.clear()
+            self.controller._on_thumbnail_rendered(frame, buffer)
+            for update in self.thumbnail_updates:
+                self._save(frame.file_info["hash"], update.fingerprint)
+                self.controller._on_rendered_thumbnail({update.file_hash: Image.new("RGB", (4, 4))})
+
+    def test_a_first_preview_is_rendered_once(self) -> None:
+        assert self._open_roll() == [["other", "third"]]
+        self._render("other", "third")
+        self.controller._on_thumbnail_render_finished(2)
+
+        self.controller._refresh_dotted_thumbnails()
+        assert self._dispatched() == [["other", "third"]]
+        self.controller._first_previews.clear()  # a restart keeps only what is on disk
+        assert self._open_roll() == []
+
+    def test_a_render_not_yet_written_is_not_made_again(self) -> None:
+        self._open_roll()
+        for frame in self.tasks[-1].frames:
+            self.controller._on_thumbnail_rendered(frame, np.zeros((4, 4, 3), dtype=np.float32))
+        self.controller._on_thumbnail_render_finished(2)
+        self.controller._refresh_dotted_thumbnails()
+        assert self._dispatched() == [["other", "third"]]
+
+    def test_an_unloaded_frame_leaves_the_first_previews(self) -> None:
+        self._open_roll(auto=False)
+        self.files.pop()
+        self.controller._forget_unloaded_frames()
+        assert self.controller._first_previews == {"active-v3", "other-v3"}
+
+    def test_a_first_preview_stays_while_automatic_updates_are_off(self) -> None:
+        assert self._open_roll(auto=False) == []
+        assert self.controller.state.stale_thumbnails == set()
+
+        self.controller.state.auto_thumbnail_refresh = True
+        self.controller._on_auto_thumbnail_refresh_changed(True)
+        assert self._dispatched() == [["other", "third"]]
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_a_first_preview_made_without_a_roll_opening_is_rendered_too(self) -> None:
+        """A merge or a cleared thumbnail cache asks for first previews and checks no fingerprints."""
+        self.controller.state.auto_thumbnail_refresh = True
+        self._request_missing()
+        self._fill_strip()
+        assert self._dispatched() == [["other", "third"]]
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_frames_added_while_first_previews_load_are_rendered_too(self) -> None:
+        """The second request ends the queue of the first, which reports idle with nothing made yet."""
+        self.controller.state.auto_thumbnail_refresh = True
+        self._request_missing()
+        self._request_missing()
+        with patch.object(self.controller, "generate_missing_embeddings"):
+            self.controller._on_thumbnail_activity("")
+        assert self.tasks == []
+        self.controller._on_thumbnail_activity("other-v3")
+        self._fill_strip()
+        assert self._dispatched() == [["other", "third"]]
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_leaving_the_roll_ends_the_run_of_its_frames(self) -> None:
+        self._open_roll()
+        self.controller.state.uploaded_files = self.files[:1] + self.files[2:]
+        with patch.object(self.controller.thumbnail_render_worker, "cancel") as cancel:
+            self._render("other")
+        cancel.assert_called_once_with(self.controller._thumbnail_render_generation)
+        self.controller._on_thumbnail_render_cancelled()
+        assert self._dispatched() == [["other", "third"], ["third"]]
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_a_frame_passed_during_the_run_is_rendered_after_it(self) -> None:
+        """It was open when its render came in, and the user went on before the canvas had one."""
+        self._open_roll()
+        self.controller.state.current_file_hash = "third"
+        self._render("other", "third")
+        self.controller.state.current_file_hash = "active"
+        self.controller._on_thumbnail_render_finished(2)
+        assert self._dispatched() == [["other", "third"], ["third"]]
+        self._render("third")
+        self.controller._on_thumbnail_render_finished(1)
+        assert len(self.tasks) == 2
+
+    def test_a_frame_passed_during_the_run_waits_for_the_first_previews_of_the_next_roll(self) -> None:
+        self._open_roll()
+        self.controller.state.current_file_hash = "third"
+        self._render("other", "third")
+        self.controller.state.current_file_hash = "active"
+        self.controller._thumbnail_queue_active = True
+        self.controller._on_thumbnail_render_finished(2)
+        assert len(self.tasks) == 1
+        self.controller._on_thumbnail_activity("")
+        assert self._dispatched()[1:] == [["third"]]
+
+    def test_a_stop_holds_after_an_update_of_another_frame(self) -> None:
+        self._open_roll()
+        self.controller.cancel_thumbnail_refresh()
+        self.controller._on_thumbnail_render_cancelled()
+        self.controller.refresh_thumbnails_for(["other"])
+        self._render("other")
+        self.controller._on_thumbnail_render_finished(1)
+        assert self._dispatched() == [["other", "third"], ["other"]]
+
+    def test_automatic_updates_turned_on_again_end_the_stop(self) -> None:
+        self._open_roll()
+        self.controller.cancel_thumbnail_refresh()
+        self.controller._on_thumbnail_render_cancelled()
+        self.controller._on_auto_thumbnail_refresh_changed(True)
+        self.controller.state.current_file_hash = "third"
+        self._render("other", "third")
+        self.controller.state.current_file_hash = "active"
+        self.controller._on_thumbnail_render_finished(2)
+        assert self._dispatched() == [["other", "third"], ["other", "third"], ["third"]]
+
+    @pytest.mark.parametrize("automatic", [True, False])
+    def test_a_frame_edited_while_its_thumbnail_is_being_made_is_rendered_again(self, automatic: bool) -> None:
+        """The thumbnail that lands is older than the edit, and landing clears the dot."""
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        other, third = (asset_thumbnail_key(f) for f in self.files[1:])
+        self._open_roll()
+        for frame in self.tasks[-1].frames:
+            self.controller._on_thumbnail_rendered(frame, np.zeros((4, 4, 3), dtype=np.float32))
+        self.controller._on_thumbnail_render_finished(2)
+        self.controller.state.auto_thumbnail_refresh = automatic
+        self.controller._on_rendered_thumbnail({third: Image.new("RGB", (4, 4))})
+        assert self.controller.state.stale_thumbnails == set()
+        base = WorkspaceConfig()
+        self.session.config_for_asset.return_value = replace(base, geometry=replace(base.geometry, rotation=1))
+        self.controller._on_rendered_thumbnail({other: Image.new("RGB", (4, 4))})
+        assert self.controller.state.stale_thumbnails == {other}
+        assert self._dispatched()[1:] == ([["other"]] if automatic else [])
+
+    def test_a_frame_opened_and_edited_while_its_thumbnail_is_being_made_gets_no_dot(self) -> None:
+        """The canvas makes its next thumbnail."""
+        from negpy.services.assets.thumbnails import asset_thumbnail_key
+
+        self._open_roll()
+        self.controller._on_thumbnail_rendered(self.tasks[-1].frames[0], np.zeros((4, 4, 3), dtype=np.float32))
+        self.controller.state.current_file_hash = "other"
+        base = WorkspaceConfig()
+        self.controller.state.config = replace(base, geometry=replace(base.geometry, rotation=1))
+        self.session.config_for_asset.return_value = self.controller.state.config
+        self.controller._on_rendered_thumbnail({asset_thumbnail_key(self.files[1]): Image.new("RGB", (4, 4))})
+        assert self.controller.state.stale_thumbnails == set()
+
+    def test_a_request_made_right_after_a_stop_is_kept(self) -> None:
+        """Automatic updates off and on again, or another roll opened, before the worker has stopped."""
+        self._open_roll()
+        self.controller.cancel_thumbnail_refresh()
+        self.controller._refresh_dotted_thumbnails()
+        self.controller._on_thumbnail_render_cancelled()
+        assert self._dispatched() == [["other", "third"]] * 2
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_a_late_render_of_an_edited_frame_restarts_nothing_after_a_stop(self) -> None:
+        self._open_roll()
+        self.controller.cancel_thumbnail_refresh()
+        base = WorkspaceConfig()
+        self.session.config_for_asset.return_value = replace(base, geometry=replace(base.geometry, rotation=1))
+        self._render("other")
+        self.controller._on_thumbnail_render_cancelled()
+        assert self._dispatched() == [["other", "third"]]
+
+    def test_automatic_updates_turned_off_while_first_previews_load_render_no_dotted_frame(self) -> None:
+        self.controller.state.auto_thumbnail_refresh = True
+        self._request_missing()
+        self.controller.state.stale_thumbnails.add("other-v3")
+        self.controller._refresh_dotted_thumbnails()
+        self.controller.state.auto_thumbnail_refresh = False
+        self.controller._on_auto_thumbnail_refresh_changed(False)
+        with patch.object(self.controller, "generate_missing_embeddings"):
+            self.controller._on_thumbnail_activity("")
+        assert self.tasks == []
+
+    def test_turning_automatic_updates_off_stops_the_run(self) -> None:
+        self._open_roll()
+        with patch.object(self.controller.thumbnail_render_worker, "cancel") as cancel:
+            self.controller.state.auto_thumbnail_refresh = False
+            self.controller._on_auto_thumbnail_refresh_changed(False)
+        cancel.assert_called_once_with(self.controller._thumbnail_render_generation)
+        self.controller._on_thumbnail_render_cancelled()
+        assert self._dispatched() == [["other", "third"]]
+
+    def test_a_stop_that_came_too_late_does_not_reach_the_next_run(self) -> None:
+        self._open_roll()
+        self.controller.cancel_thumbnail_refresh()
+        self._render("other")
+        self.controller._on_thumbnail_render_finished(1)
+
+        self.controller._first_previews.add("third-v3")
+        self.controller._refresh_dotted_thumbnails()
+        self.controller._on_thumbnail_render_cancelled()  # a batch goes first
+        assert self._dispatched() == [["other", "third"], ["third"], ["third"]]
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_automatic_updates_turned_off_before_the_first_previews_end_render_none(self) -> None:
+        self.controller.state.auto_thumbnail_refresh = True
+        self._request_missing()
+        self.controller._first_previews |= {"other-v3", "third-v3"}
+        self.controller.state.auto_thumbnail_refresh = False
+        with patch.object(self.controller, "generate_missing_embeddings"):
+            self.controller._on_thumbnail_activity("")
+        assert self.tasks == []
+
+    def test_a_thumbnail_of_unknown_origin_is_not_rendered_unasked(self) -> None:
+        self._save("other", None)
+        assert self._open_roll() == [["third"]]
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_a_frame_that_gives_no_picture_waits_for_its_roll_to_open_again(self) -> None:
+        self._open_roll()
+        self._render("other")
+        self.controller._on_thumbnail_render_finished(1)
+
+        self.controller._refresh_dotted_thumbnails()
+        self.controller._on_auto_thumbnail_refresh_changed(True)
+        assert self._dispatched() == [["other", "third"]]
+        assert self._open_roll() == [["third"]]
+        self.controller._on_thumbnail_render_finished(0)
+
+    def test_first_previews_left_by_a_stop_are_rendered_the_next_time(self) -> None:
+        self._open_roll()
+        self._render("other")
+        self.controller.cancel_thumbnail_refresh()
+        self.controller._on_thumbnail_render_cancelled()
+        assert self._dispatched() == [["other", "third"]]
+
+        assert self._open_roll() == [["third"]]
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_a_batch_that_goes_first_leaves_the_rest_for_after_it(self) -> None:
+        self._open_roll()
+        self._render("other")
+        self.controller._begin_batch("normalization", "Analyzing", abortable=True)
+        self.controller._on_thumbnail_render_cancelled()
+        assert self._dispatched() == [["other", "third"], ["third"]]
+        self.controller._on_thumbnail_render_finished(0)
+
+    def test_a_first_preview_skips_a_joined_half_and_the_open_frame(self) -> None:
+        self.files[1]["diptych"] = True
+        pair = (WorkspaceConfig(), WorkspaceConfig())
+        with patch.object(self.controller, "diptych_pair", side_effect=lambda f: pair if f["diptych"] else None):
+            assert self._open_roll() == [["third"]]
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_an_edit_during_the_run_restarts_the_rest_with_the_new_settings(self) -> None:
+        """A turn of the frame, or a setting that new frames take over from the open one."""
+        self._open_roll()
+        base = WorkspaceConfig()
+        turned = replace(base, geometry=replace(base.geometry, rotation=1))
+        self.session.config_for_asset.return_value = turned
+
+        with patch.object(self.controller.thumbnail_render_worker, "cancel") as cancel:
+            self._render("other")
+        cancel.assert_called_once_with(self.controller._thumbnail_render_generation)
+        assert self.thumbnail_updates == []
+        self.controller._on_thumbnail_render_cancelled()
+
+        assert [sorted(hashes) for hashes in self._dispatched()] == [["other", "third"]] * 2
+        assert [f.config for f in self.tasks[-1].frames] == [turned, turned]
+        self._render("other", "third")
+        self.controller._on_thumbnail_render_finished(2)
+        assert len(self.tasks) == 2
+
+    def test_an_edit_during_an_update_by_hand_restarts_nothing_while_automatic_updates_are_off(self) -> None:
+        self._open_roll(auto=False)
+        self.controller.refresh_thumbnails_for(["other", "third"])
+        base = WorkspaceConfig()
+        self.session.config_for_asset.return_value = replace(base, geometry=replace(base.geometry, rotation=1))
+
+        with patch.object(self.controller.thumbnail_render_worker, "cancel") as cancel:
+            self._render("other")
+        cancel.assert_not_called()
+        self.controller._on_thumbnail_render_finished(2)
+        assert self._dispatched() == [["other", "third"]]
+
+    def test_an_edit_of_a_dotted_frame_restarts_nothing(self) -> None:
+        """Its dot stays, and brings it back when the roll next opens."""
+        self._save("other", "some-older-render")
+        assert self._open_roll() == [["other", "third"]]
+        base = WorkspaceConfig()
+        self.session.config_for_asset.return_value = replace(base, geometry=replace(base.geometry, rotation=1))
+        with patch.object(self.controller.thumbnail_render_worker, "cancel") as cancel:
+            self._render("other")
+        cancel.assert_not_called()
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_an_edit_that_leaves_the_pixels_alone_keeps_the_render(self) -> None:
+        self._open_roll()
+        base = WorkspaceConfig()
+        self.session.config_for_asset.return_value = replace(base, export=replace(base.export, export_dpi=123))
+        self._render("other")
+        assert self.controller.asset_store.get_thumbnail_fingerprint("other-v3") == self._current("other")
+        self.controller._on_thumbnail_render_cancelled()
+
+    def test_rendering_a_first_preview_saves_no_edit(self) -> None:
+        self._open_roll()
+        self._render("other", "third")
+        self.controller._on_thumbnail_render_finished(2)
+
+        self.session.repo.save_file_settings.assert_not_called()
+        self.session.update_config.assert_not_called()
+        self.session.push_external_history.assert_not_called()
+
+    def test_a_frame_opened_in_the_meantime_is_no_first_preview(self) -> None:
+        self._open_roll(auto=False)
+        self.controller._on_rendered_thumbnail({"other-v3": Image.new("RGB", (4, 4))})
+        self.controller.state.auto_thumbnail_refresh = True
+        self.controller._refresh_dotted_thumbnails()
+        assert self._dispatched() == [["third"]]
+        self.controller._on_thumbnail_render_cancelled()
 
 
 def test_progress_text_has_no_time_left_after_one_frame() -> None:

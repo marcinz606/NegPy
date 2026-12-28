@@ -3,9 +3,7 @@
 from negpy.kernel.system.i18n import tr
 
 from dataclasses import dataclass
-from typing import Callable
 
-import qtawesome as qta
 from PyQt6.QtCore import QEvent, Qt, QTimer
 from PyQt6.QtWidgets import (
     QApplication,
@@ -21,10 +19,10 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.view.shortcut_editor_search import HIGHLIGHT_MS
-from negpy.desktop.view.shortcut_registry import REGISTRY, display_key, key_for, label_with_shortcut
+from negpy.desktop.view.shortcut_registry import REGISTRY, display_key, key_for
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.slider_shortcut_groups import SLIDER_GROUPS
-from negpy.desktop.view.styles.templates import BAR_BUTTON_HEIGHT, TOP_ROW_HEIGHT, hint_label
+from negpy.desktop.view.styles.templates import hint_label
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection, hidden_by_gating
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
@@ -263,40 +261,9 @@ def open_entry(window, entry: Entry) -> None:
     window.right_panel.reveal_widget(entry.target)
     if entry.kind == "slider":
         entry.target.slider.setFocus()
-    flash = entry.target.toggle_button if entry.kind == "card" else entry.target
+    flash = entry.target.face() if entry.kind == "card" else entry.target
     # Deferred: a card opened just now lays its widgets out on the next pass.
     QTimer.singleShot(0, lambda: flash_widget(flash))
-
-
-class FindField(QWidget):
-    """The controls panel's title bar: a box that opens Find, as wide as the tab strip and cards below
-    it; its top and bottom margins still drag the panel."""
-
-    def __init__(self, open_palette: Callable[[], None]):
-        super().__init__()
-        self._open = open_palette
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, THEME.space_sm, 0, THEME.space_sm)
-        self.setFixedHeight(TOP_ROW_HEIGHT)
-        self.box = QLineEdit()
-        self.box.setFixedHeight(BAR_BUTTON_HEIGHT)
-        self.box.setReadOnly(True)
-        self.box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.box.setCursor(Qt.CursorShape.PointingHandCursor)
-        search = self.box.addAction(qta.icon("fa5s.search", color=THEME.text_secondary), QLineEdit.ActionPosition.LeadingPosition)
-        search.triggered.connect(self._open)
-        self.box.installEventFilter(self)
-        layout.addWidget(self.box)
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self.box.setPlaceholderText(label_with_shortcut(tr("Find a control, card or action…"), "command_palette"))
-
-    def eventFilter(self, obj, event) -> bool:
-        if event.type() == QEvent.Type.MouseButtonPress and obj is self.box:
-            self._open()
-            return True
-        return super().eventFilter(obj, event)
 
 
 class CommandPalette(QDialog):

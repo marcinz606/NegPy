@@ -143,7 +143,7 @@ class _ThumbnailDelegate(QStyledItemDelegate):
         self._average_icon = qta.icon("mdi6.filmstrip", color=THEME.mark_photo)
         self._outlier_icon = qta.icon("mdi6.filmstrip", color=THEME.warn_amber)
         # The Frame half of a card's Frame/Roll pair: this frame keeps its own value.
-        self._own_icon = qta.icon("fa5s.image", color=THEME.border_scope_frame)
+        self._own_icon = qta.icon("fa5s.image", color=THEME.scope_frame)
         self._activity_key = ""
         self._activity_index = QPersistentModelIndex()
         self._activity_phase = 0.0
@@ -1884,6 +1884,14 @@ class FileBrowser(QWidget):
         self.search_input.setFocus()
         self.search_input.selectAll()
 
+    def clear_search(self) -> None:
+        """Clear the search now, ahead of the debounce that typing starts."""
+        self.search_input.clear()
+        self.filter_timer.stop()
+        # A search by meaning leaves an earlier text filter in place.
+        self.session.asset_model.set_filter("", self.regex_action.isChecked())
+        self._apply_filter()
+
     def _on_files_changed(self) -> None:
         # A mark toggle can hide the active frame under a Sheet filter. Pruning then auto-advances
         # the selection to the next visible frame.
@@ -2094,6 +2102,12 @@ class FileBrowser(QWidget):
     def _prune_selection_to_visible(self) -> None:
         visible = self.session.asset_model.visible_actual_indices()
         state = self.session.state
+        if state.selected_file_idx < 0 and not state.selected_indices:
+            # An earlier filter hid the open frame. Back in view, it is the selected frame again.
+            state.selected_indices = [i for i in visible if state.uploaded_files[i].get("hash") == state.current_file_hash][:1]
+            if state.selected_indices:
+                state.selected_file_idx = state.selected_indices[0]
+                self.session.state_changed.emit()
         new_selection = [i for i in state.selected_indices if i in visible]
         if state.selected_file_idx in visible:
             new_active = state.selected_file_idx
@@ -2243,10 +2257,7 @@ class FileBrowser(QWidget):
 
     def _clear_frame_filters(self) -> None:
         """Clear both filters from the empty state, so the strip cannot be a dead end."""
-        self.search_input.clear()
-        # Ahead of the debounce the clear would otherwise start, so one click is one rebuild.
-        self.filter_timer.stop()
-        self._apply_filter()
+        self.clear_search()
         self._apply_sheet_filter("all")
 
     def restore_hot_folder(self, restored: bool) -> None:

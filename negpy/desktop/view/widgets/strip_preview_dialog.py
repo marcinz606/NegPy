@@ -30,6 +30,7 @@ from negpy.desktop.converters import ImageConverter
 from negpy.desktop.view.styles.templates import (
     StatusStrip,
     field_row,
+    guide_button,
     header_button,
     hint_label,
     icon_text,
@@ -117,7 +118,7 @@ _SIZE_TIP = tr("Tile size: the grid reflows to fit the dialog.")
 
 
 class _StripSlider(PillSlider):
-    """A PillSlider without the CompactSlider row round it: its ends step it and a double-click on the bar resets it."""
+    """A PillSlider without the CompactSlider row round it: a press beside the handle steps it and a double-click on the handle resets it."""
 
     def __init__(self, default: int = 0) -> None:
         super().__init__(default)
@@ -128,13 +129,10 @@ class _StripSlider(PillSlider):
         self.setValue(self.value() + direction * count * self.singleStep())
 
     def mouseDoubleClickEvent(self, event) -> None:
-        if self.end_at(event.position().x()):
-            self.mousePressEvent(event)
-        else:
+        if self.resets_at(event.position().x()):
             self.setValue(self.default)
-
-    def is_moved(self) -> bool:
-        return self.value() != self.default
+        else:
+            self.mousePressEvent(event)
 
 
 _DISCOVERY_EMPTY = tr("Finding the frames on the strip…")
@@ -231,7 +229,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         self.help_lbl = hint_label(_DISCOVERY_HELP if self._discovers else _FEEDER_HELP)
         help_row.addWidget(self.help_lbl)
         help_row.addStretch()
-        self.help_btn = header_button(qta.icon("fa5s.info-circle", color=THEME.text_hint), tr("Offset, Drift and cropping, in full"))
+        self.help_btn = guide_button(tr("Offset, Drift and cropping, in full"))
         self.help_btn.setVisible(has_guide(_GUIDE_KEY))
         self.help_btn.clicked.connect(lambda: SectionHelpDialog(_GUIDE_KEY, tr("Strip Preview"), self, repo=self._repo).exec())
         help_row.addWidget(self.help_btn)

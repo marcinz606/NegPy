@@ -32,7 +32,7 @@ class PickParam:
 # Crosstalk, Cast Removal, Hue Trim, Black/White Point) never appear here.
 PICK_PARAMS: tuple[PickParam, ...] = (
     PickParam("grade", mark("ISO-R Grade"), 20.0, 1.0, 50.0, 180.0),
-    PickParam("density", mark("Print Density"), 0.3, 0.01, 0.0, 2.0),
+    PickParam("density", mark("Print Density"), 0.3, 0.01, -1.0, 3.0),
     PickParam("highlight_grade", mark("Highlights Grade"), 15.0, 1.0, -50.0, 50.0),
     PickParam("shadow_grade", mark("Shadows Grade"), 15.0, 1.0, -50.0, 50.0),
     PickParam("highlight_density", mark("Highlights Density"), 0.2, 0.01, -0.5, 0.5),

@@ -6,7 +6,6 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 from PyQt6.QtCore import QByteArray, Qt, QEvent, QTimer, pyqtSignal
-from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QLabel,
@@ -21,10 +20,10 @@ from PyQt6.QtWidgets import (
 
 from negpy.kernel.system.text import count_of
 from negpy.desktop.controller import AppController
-from negpy.desktop.session import ToolMode
+from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
 from negpy.desktop.converters import ImageConverter
-from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_film_scale, print_view
+from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_as, print_film_scale, print_view
 from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, frame_info
 from negpy.desktop.view.canvas.reference_pane import ReferencePane
 from negpy.desktop.view.canvas.toolbar import ActionToolbar, frame_position
@@ -34,14 +33,13 @@ from negpy.desktop.view.mac_menu_bar import install_mac_menus
 from negpy.desktop.view.shortcut_hints import HINT_MS, ShortcutHints
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.custom_routing_dialog import CustomRoutingDialog
-from negpy.desktop.view.sidebar.pick_better_window import PickBetterWindow
 from negpy.desktop.view.sidebar.right_panel import RightPanel
 from negpy.desktop.view.sidebar.files import FileBrowser, table_color
 from negpy.desktop.view.update_notice import UpdateNotice
 from negpy.desktop.view.styles.templates import choice_label, hint_label, labeled_action
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import fit_pane
-from negpy.desktop.view.widgets.command_palette import CommandPalette, FindField
+from negpy.desktop.view.widgets.command_palette import CommandPalette
 from negpy.desktop.view.widgets.loading_overlay import LoadingOverlay
 from negpy.desktop.view.widgets.pinnable_dock import PinnableDockWidget
 from negpy.domain.models import AspectRatio
@@ -154,6 +152,10 @@ _LOADING_MESSAGE = tr("Processing…")
 # The Film Strip section's key, so a strip folded before keeps its fold.
 _STRIP_EXPANDED_KEY = "section_expanded_frames"
 
+# Saved once the panel's width counts the tab row's insets. Without them the row needed up to _TAB_ROW_GROWTH less.
+_PANEL_FITS_TABS_KEY = "controls_panel_fits_tabs"
+_TAB_ROW_GROWTH = 40
+
 
 class MainWindow(QMainWindow):
     """
@@ -170,13 +172,13 @@ class MainWindow(QMainWindow):
         # (print layout, print pixels per film pixel) of a Fine Rotation drag, or () when it began on a fitted canvas.
         self._film_layout: Optional[tuple] = None
         self._launch_request = None
+        self._strip_opened_for_search = False
         controller.launch_export_done.connect(self._on_launch_export_done)
 
         self._restore_window_geometry()
         self.setAcceptDrops(True)
 
         self._init_ui()
-        self._pick_better_window = PickBetterWindow(self)
         self._connect_signals()
         self.shortcut_manager = setup_keyboard_shortcuts(self)
         self.space_pan_filter = SpacePanKeyFilter(self)
@@ -227,11 +229,29 @@ class MainWindow(QMainWindow):
                     "window_geometry": [geo.x(), geo.y(), geo.width(), geo.height()],
                     "window_maximized": self.isMaximized(),
                     "dock_state": bytes(self.saveState().toBase64()).decode("ascii"),
+                    _PANEL_FITS_TABS_KEY: not self._panel_needs_fit or (self.drawer.isVisible() and not self.drawer.isFloating()),
                 }
             )
         except Exception:
             logger.exception("Failed to persist window layout")
         super().closeEvent(event)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.drawer and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            if QApplication.mouseButtons():
+                self._panel_needs_fit = False  # The user sizes it.
+            else:
+                # Qt restores a dock's width late, and again when a maximized window gets its size.
+                QTimer.singleShot(0, self._fit_panel_to_tabs)
+        return False
+
+    def _fit_panel_to_tabs(self) -> None:
+        """A panel that showed every Frame tab before the row got its insets still shows them all."""
+        if not self._panel_needs_fit or self.drawer.isHidden() or self.drawer.isFloating():
+            return
+        width = self.right_panel.sizeHint().width()
+        if width - _TAB_ROW_GROWTH <= self.drawer.width() < width:
+            self.resizeDocks([self.drawer], [width], Qt.Orientation.Horizontal)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -314,7 +334,7 @@ class MainWindow(QMainWindow):
 
     def _init_ui(self) -> None:
         """Setup widgets and layout."""
-        self.setContentsMargins(THEME.space_lg, THEME.space_lg, THEME.space_lg, THEME.space_lg)
+        self.setContentsMargins(0, 0, 0, 0)
 
         self.central_widget = QWidget()
         self.central_layout = QVBoxLayout(self.central_widget)
@@ -364,6 +384,7 @@ class MainWindow(QMainWindow):
         column.addWidget(self.canvas.hud)
         column.addWidget(self.central_stack, 1)
         self.central_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.central_splitter.setHandleWidth(1)
         self.central_splitter.addWidget(self.reference_pane)
         self.central_splitter.addWidget(self.central_column)
         self.central_splitter.setCollapsible(1, False)
@@ -397,7 +418,6 @@ class MainWindow(QMainWindow):
             self,
             pin_tooltip=tooltip_with_shortcut(tr("Dock controls panel to right"), "toggle_right_panel"),
             on_pin=self.dock_controls_panel,
-            docked_title=FindField(self.show_command_palette),
         )
         self.drawer.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea)
 
@@ -427,8 +447,10 @@ class MainWindow(QMainWindow):
 
         repo = self.controller.session.repo
         saved_docks = repo.get_global_setting("dock_state")
+        self._panel_needs_fit = bool(saved_docks) and not repo.get_global_setting(_PANEL_FITS_TABS_KEY, False)
         if isinstance(saved_docks, str) and saved_docks:
             self.restoreState(QByteArray.fromBase64(saved_docks.encode("ascii")))
+        self.drawer.installEventFilter(self)
         # The visibility keys are what the toggles write, so they win over the dock snapshot.
         self.drawer.setVisible(repo.get_global_setting("panel_right_visible", True))
         saved_strip = repo.get_global_setting("film_strip_splitter_sizes")
@@ -547,6 +569,7 @@ class MainWindow(QMainWindow):
         return not self.file_browser.isHidden()
 
     def set_film_strip_expanded(self, expanded: bool, persist: bool = True) -> None:
+        self._strip_opened_for_search = False
         if not expanded and self.film_strip_expanded():
             self._strip_open_height = self.strip_pane.height()
         self.file_browser.setVisible(expanded)
@@ -559,11 +582,35 @@ class MainWindow(QMainWindow):
         self.set_film_strip_expanded(not self.film_strip_expanded())
 
     def focus_search(self) -> None:
-        """The filter sits on the toolbar's Roll row and filters the strip, which opens for it."""
-        self.toolbar.set_mode("roll")
+        """Focus the Library roll filter when the Library tab is active, else open and focus the Film Strip filter."""
+        right_panel = getattr(self, "right_panel", None)
+        drawer = getattr(self, "drawer", None)
+        if right_panel is not None and drawer is not None and drawer.isVisible() and right_panel.active_group_key() == "library":
+            focus_widget = QApplication.focusWidget()
+            frames = (self.file_browser, self.file_browser.light_table_view, self.toolbar)
+            on_frames = focus_widget is not None and any(area.isAncestorOf(focus_widget) for area in frames)
+            if not on_frames and right_panel.library_tree.focus_filter_bar():
+                return
+        # The filter sits on the toolbar's Roll row and filters the strip, which opens for it.
+        self.toolbar.set_mode("roll", for_search=True)
         if not self.film_strip_expanded():
-            self.set_film_strip_expanded(True)
+            # The Light Table hides the strip only while it is up, so nothing is saved then.
+            self.set_film_strip_expanded(True, persist=not self.light_table_active())
+            self._strip_opened_for_search = True
         self.file_browser.focus_search()
+
+    def _keep_search_open(self, found: int) -> None:
+        """A library search put its results in the strip, so ending the search must not hide them."""
+        if found:
+            self._strip_opened_for_search = False
+            self.toolbar.keep_search_mode()
+
+    def leave_search(self) -> None:
+        """Show every frame again, and put back the toolbar row and the strip that focus_search changed."""
+        self.file_browser.clear_search()
+        self.toolbar.leave_search_mode()
+        if self._strip_opened_for_search:
+            self.set_film_strip_expanded(False, persist=not self.light_table_active())
 
     def reveal_strip_widget(self, target: QWidget) -> None:
         """Bring a toolbar or Film Strip control into view, for the tour."""
@@ -650,6 +697,7 @@ class MainWindow(QMainWindow):
             if panel is not None:
                 panel._suspended_tool = None
             self.controller.cancel_active_tool()
+            self.controller.keep_proof()
             self.controller.reset_all_peeks()
             self._strip_open_before_light_table = self.film_strip_expanded()
             self.set_film_strip_expanded(False, persist=False)
@@ -719,6 +767,7 @@ class MainWindow(QMainWindow):
         library.folder_roll_created.connect(lambda _path: self.right_panel.show_tab_by_key("roll"))
         self.controller.library_cleared.connect(library.reload)
         self.controller.library_cleared.connect(self.controller.invalidate_library_walk)
+        self.controller.library_search_finished.connect(self._keep_search_open)
         # Found scenes are reviewed on the Light Table, where Scene sort shows each as one block.
         self.controller.scenes_detected.connect(lambda: self.set_light_table(True))
         self.update_notice.update_found.connect(self.toolbar.set_update_available)
@@ -732,6 +781,8 @@ class MainWindow(QMainWindow):
         self.controller.display_transform_changed.connect(self._on_display_transform_changed)
         self.controller.rotation_live.connect(self._on_rotation_live)
         self.controller.rotation_live_ended.connect(self.canvas.gpu_widget.end_turn)
+        self.controller.render_starting.connect(self._on_render_starting)
+        self.canvas.overlay.level_line_held.connect(self._keep_canvas_ready)
         self.controller.film_moved.connect(self._place_film)
         self.controller.preview_loaded.connect(self._refresh_image_info)
         self.controller.loading_started.connect(self._on_loading_started)
@@ -811,19 +862,12 @@ class MainWindow(QMainWindow):
         self.controller.compare_changed.connect(lambda _on: self.canvas.refresh_compare())
         self.controller.compare_hold_changed.connect(lambda _on: self.canvas.overlay.on_compare_hold_changed())
         self.controller.compare_hold_changed.connect(lambda _on: self.canvas.refresh_compare())
-        self.controller.test_strip_changed.connect(lambda _up: self.canvas.overlay.on_test_strip_changed())
-        self.canvas.test_strip_picked.connect(self.controller.apply_test_strip_pick)
-        self.canvas.paper_strip_kept.connect(self.controller.keep_paper_strip)
-        self.controller.pick_better_changed.connect(self._on_pick_better_changed)
-        self.controller.pick_better_ready.connect(self._on_pick_better_ready)
-        self._pick_better_window.picked.connect(self.controller.pick_better_select)
-        self._pick_better_window.rejected.connect(self.controller.pick_better_reject)
-        self._pick_better_window.undoRequested.connect(self.controller.pick_better_undo)
-        self._pick_better_window.closed.connect(self.controller.pick_better_finish)
-        self.controller.pick_better_param.connect(self._pick_better_window.set_param_name)
-        self.controller.pick_better_moved.connect(self._pick_better_window.show_move)
-        self._pick_better_window.diffChanged.connect(self.controller.pick_better_set_diff)
-        self._pick_better_window.customRoutingClicked.connect(self._on_custom_routing_clicked)
+        self.controller.proof_changed.connect(self.canvas.proof_view.sync)
+        self.controller.proof_changed.connect(self._refresh_image_info)
+        self.canvas.proof_picked.connect(self.controller.pick_proof_cell)
+        self.canvas.proof_stepped.connect(self.controller.step_proof)
+        self.canvas.proof_kept.connect(self.controller.keep_proof)
+        self.toolbar.custom_routing_requested.connect(self._on_custom_routing_clicked)
         self.controller.local_drag_changed.connect(self.canvas.overlay.set_local_slider_drag)
         self.controller.zone_pins_changed.connect(self.canvas.overlay.update)
         self.controller.zone_arm_changed.connect(self._on_zone_armed)
@@ -846,35 +890,12 @@ class MainWindow(QMainWindow):
         self.controller.batch_finished.connect(self._on_batch_finished)
         self.canvas.hud.abort_requested.connect(self.controller.abort_active_batch)
 
-    def _on_pick_better_changed(self, up: bool) -> None:
-        """Show the separate Pick Better window while the mode is active; hide it when it ends."""
-        if not up:
-            self._pick_better_window.hide()
-            return
-        self._pick_better_window.show()
-        self._pick_better_window.raise_()
-
-    def _on_pick_better_ready(self, current, left, right) -> None:
-        """Render the three committed frames to QPixmaps and push them onto the window's labels."""
-        display_cs, monitor, proof = self.controller.display_transform_params(proofed=True)
-        self._pick_better_window.set_images(
-            self._to_pick_better_pixmap(current, display_cs, monitor, proof),
-            self._to_pick_better_pixmap(left, display_cs, monitor, proof),
-            self._to_pick_better_pixmap(right, display_cs, monitor, proof),
-        )
-
     def _on_custom_routing_clicked(self) -> None:
         """Open the Custom Routing window seeded with the current route; on Apply, commit it."""
         order, randomize = self.controller.pick_better_route()
         dialog = CustomRoutingDialog(self, order, randomize, repo=self.controller.session.repo)
         if dialog.exec():
             self.controller.pick_better_set_route(dialog.route(), dialog.randomize_on())
-
-    @staticmethod
-    def _to_pick_better_pixmap(arr, display_cs, monitor, proof) -> QPixmap:
-        """One rendered frame (read back from the worker) through the display transform, as a QPixmap."""
-        qimage = ImageConverter.to_qimage(np.ascontiguousarray(arr, dtype=np.float32), display_cs, monitor, proof)
-        return QPixmap.fromImage(qimage)
 
     def _on_batch_started(self, title: str, abortable: bool) -> None:
         """Hot Folder polls every 2 s, so its per-frame import batches (the only
@@ -1006,6 +1027,8 @@ class MainWindow(QMainWindow):
             size = (buffer.width, buffer.height) if hasattr(buffer, "width") else buffer.shape[1::-1]
             self._print_layout, self._film_layout = (size, content_rect or (0, 0, *size)), None
         self.canvas.gpu_widget.set_shown_rotation(*self._shown_rotation(buffer, content_rect))
+        if film is None and shown("render_identity") and self._is_outdated():
+            film = self._print_now()
         self.canvas.update_buffer(
             buffer,
             display_cs,
@@ -1064,6 +1087,32 @@ class MainWindow(QMainWindow):
         vignette = finish.vignette_stops, finish.vignette_size, finish.vignette_roundness
         return replace(self._film_view(geometry), to_texture=film_to_texture(geometry, rendered), vignette=vignette)
 
+    def _print_now(self) -> Optional[FilmView]:
+        """The print on screen as the edit has it, until the render that shows this lands. The crop tool has it as a
+        part of the whole film. None where it cannot stand in: a border or a carrier, which stay upright, a quarter
+        turn or flip on its way, or a crop that it lacks much of."""
+        raw, identity = self.state.preview_raw, self.state.canvas_value("render_identity")
+        if self.canvas.gpu_widget.displayed_angle() is None or raw is None or not identity:
+            return None
+        geometry, rendered = self.controller.film_geometry(), identity[1].geometry
+        if self.state.config.finish.carrier_width > 0.0 or not np.allclose(film_to_texture(geometry, rendered), np.eye(3)):
+            return None
+        if self.state.active_tool == ToolMode.CROP_MANUAL:
+            coming = film_view(geometry, raw.shape)
+        else:
+            coming = print_view(replace(self.state.config, geometry=geometry), raw.shape, self.controller.preview_long_edge(raw))
+            if coming.paper is None:
+                return None
+        return print_as(film_view(rendered, raw.shape), coming)
+
+    def _is_outdated(self) -> bool:
+        """Whether the print on screen is from before the last turn, or the crop tool waits for the whole film. The
+        retouch tools work on the print only, so it stays for them."""
+        st, printed = self.state, self.state.canvas_value("render_identity")[1].geometry
+        if st.compare_mode or st.compare_hold or st.active_tool in RETOUCH_TOOLS or self.controller.hand_geometry is not None:
+            return False
+        return self.controller._shows_film(interactive=False) or printed.fine_rotation != st.config.geometry.fine_rotation
+
     def _on_rotation_live(self, geometry) -> None:
         """Turn the picture on screen now, ahead of any render."""
         if self.state.compare_mode:
@@ -1072,16 +1121,40 @@ class MainWindow(QMainWindow):
             self.canvas.gpu_widget.turn_to(geometry.fine_rotation)
         self._place_film()
 
+    def _keep_canvas_ready(self) -> None:
+        """While a Level line is drawn, so that the photo turns at once after it."""
+        if self.controller.picture_is_whole():
+            self.canvas.gpu_widget.keep_ready()
+
+    def _on_render_starting(self) -> None:
+        """Show the edit's angle, or the crop tool's view, until the render lands. Drawn at once: the render would hold
+        up the GPU."""
+        gpu, held = self.canvas.gpu_widget, self.canvas.film
+        if not gpu._has_drawable_texture() or not self.controller.picture_is_whole() or self.controller.other_view_lands():
+            return
+        geometry = self.state.config.geometry
+        if self.controller.print_awaited and geometry.crop_from_auto and geometry.crop_rect is None:
+            return  # the render finds the crop
+        if held is not None or (self.state.canvas_value("render_identity") and self._is_outdated()):
+            self._place_film(ahead=True)
+        if self.canvas.film is not held:
+            gpu._draw_now()
+
     def _refit_film(self) -> None:
         if not self._zoomed_in() and self.state.active_tool == ToolMode.CROP_MANUAL:
             self._place_film()
 
-    def _place_film(self) -> None:
-        """Turn the film on screen as the edit has it, or crop it as its print when that is on the way."""
+    def _place_film(self, ahead: bool = False) -> None:
+        """Turn the film on screen as the edit has it, or crop it as its print when that is on the way. A print stands
+        in for the film from an edit that turns it (`ahead` of its render) until the next render lands."""
         shown = self.state.canvas_value
-        this_photo = shown("rotation_view") and shown("source_hash") == self.state.current_file_hash
-        if self.canvas.film is not None and self.state.preview_raw is not None and this_photo:
-            self.canvas.show_film(self._film_now())
+        if self.state.preview_raw is None or shown("source_hash") != self.state.current_file_hash:
+            return
+        if self.canvas.film is None and not ahead:
+            return
+        film = self._film_now() if shown("rotation_view") else self._print_now()
+        if film is not None and not (ahead and film.same_as(self.canvas.film)):
+            self.canvas.show_film(film)
 
     def _shown_rotation(self, buffer, content_rect):
         """Fine Rotation of these pixels and the point the print turns about until the whole film arrives, or None

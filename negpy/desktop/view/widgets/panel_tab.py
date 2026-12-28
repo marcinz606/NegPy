@@ -1,14 +1,15 @@
 """The right panel's tabs."""
 
-from PyQt6.QtCore import QRect, QRectF, Qt
+from PyQt6.QtCore import QRect, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen
 from PyQt6.QtWidgets import QAbstractButton
 import qtawesome as qta
 
 from negpy.desktop.view.styles.fonts import ui_font_family
-from negpy.desktop.view.styles.templates import edit_count_font, edit_count_text, paint_edit_count
+from negpy.desktop.view.styles.templates import edit_count_width, paint_edit_count
 from negpy.desktop.view.styles.theme import THEME
 
+_KEYBOARD = (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason, Qt.FocusReason.ShortcutFocusReason)
 _STACKED_ICON = 21
 _ICON = 17
 
@@ -18,10 +19,6 @@ def _font(checked: bool) -> QFont:
     font.setPixelSize(THEME.font_size_base)
     font.setWeight(QFont.Weight(THEME.weight_semibold if checked else THEME.weight_medium))
     return font
-
-
-def _count_width(count: int) -> int:
-    return THEME.space_xs + QFontMetrics(edit_count_font()).horizontalAdvance(edit_count_text(count)) if count else 0
 
 
 class PanelTab(QAbstractButton):
@@ -41,6 +38,7 @@ class PanelTab(QAbstractButton):
         self._icon_only = icon_only
         self._divider = divider
         self._edits = 0
+        self._ring = False
         self.setIcon(
             qta.icon(
                 icon,
@@ -54,19 +52,36 @@ class PanelTab(QAbstractButton):
             self.setFixedWidth(self.ICON_ONLY_WIDTH)
 
     @staticmethod
-    def min_width(labels: list[str], *, stacked: bool) -> int:
-        """Widest name at the checked weight, with room for its edit count, so a tab spills into »
+    def min_width(labels: list[str], *, stacked: bool, edits: int = 99) -> int:
+        """Widest name at the checked weight, with room for a count of ``edits``, so a tab spills into »
         before either clips."""
         text = max(QFontMetrics(_font(True)).horizontalAdvance(label) for label in labels)
-        return text + 2 * THEME.space_md if stacked else text + _ICON + THEME.space_md + _count_width(99) + 2 * (THEME.space_xs + 1)
+        return text + 2 * THEME.space_md if stacked else text + _ICON + THEME.space_md + edit_count_width(edits) + 2 * (THEME.space_xs + 1)
+
+    def sizeHint(self) -> QSize:
+        """The room for the name and the count shown now, clear of the chip's sides."""
+        least = self.min_width([self.text()], stacked=self._stacked, edits=self._edits)
+        return QSize(least if self._stacked else least + THEME.space_sm, self.height())
 
     def set_edits(self, count: int) -> None:
         if count != self._edits:
             self._edits = count
+            self.updateGeometry()
             self.update()
 
     def edits(self) -> int:
         return self._edits
+
+    def focusInEvent(self, event) -> None:
+        # Only the keyboard earns the ring; a tab that gets the focus back from another window or a menu keeps its own.
+        if event.reason() not in (Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.PopupFocusReason):
+            self._ring = event.reason() in _KEYBOARD
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        self.update()
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -98,7 +113,7 @@ class PanelTab(QAbstractButton):
             text_rect = QRect((w - text_w) // 2, top + size + THEME.space_xs, text_w, fm.height())
         else:
             size = _ICON
-            left = (w - size - (THEME.space_md + text_w + _count_width(self._edits) if text_w else 0)) // 2
+            left = (w - size - (THEME.space_md + text_w + edit_count_width(self._edits) if text_w else 0)) // 2
             icon_rect = QRect(left, (h - size) // 2, size, size)
             text_rect = QRect(left + size + THEME.space_md, (h - fm.height()) // 2, text_w, fm.height())
         mode = QIcon.Mode.Active if hover else QIcon.Mode.Normal
@@ -110,7 +125,9 @@ class PanelTab(QAbstractButton):
 
         if self._edits and text_w:
             paint_edit_count(p, text_rect.right() + THEME.space_xs, text_rect.top(), self._edits)
-        if self.hasFocus():
+        if self.hasFocus() and self._ring:
+            # Outside the chip, which is too bright a ground for the ring.
+            gap = THEME.space_xs
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QColor(THEME.border_focus))
-            p.drawRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
+            p.setPen(QPen(QColor(THEME.border_focus), 1))
+            p.drawRoundedRect(chip.adjusted(-gap, -gap, gap, gap), radius + gap, radius + gap)

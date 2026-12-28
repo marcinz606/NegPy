@@ -431,7 +431,7 @@ class HalfFrameDialog(QDialog):
         self._set_axis(axis)
         self._label.set_split(split)
         self._label.set_gutter(gutter)
-        self._gutter_slider.setValue(gutter * 100)
+        self._gutter_slider.replace_value(gutter * 100)
 
     def _set_axis(self, axis: str) -> None:
         axis = "y" if axis == "y" else "x"
@@ -448,7 +448,7 @@ class HalfFrameDialog(QDialog):
         self._label.set_split(0.5)
         self._set_axis("x")
         self._label.set_gutter(0.0)
-        self._gutter_slider.setValue(0.0)
+        self._gutter_slider.replace_value(0.0)
 
     # ── results ───────────────────────────────────────────────────────
 

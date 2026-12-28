@@ -9,7 +9,10 @@ from typing import Any, ContextManager, Optional, Tuple
 from negpy.domain.interfaces import IImageLoader
 from negpy.domain.models import ColorSpace
 from negpy.kernel.image.logic import srgb_to_linear, uint8_to_float32, uint16_to_float32, working_oetf_decode
+from negpy.features.retouch.ice import ice_scan
+from negpy.features.retouch.models import IceSettings
 from negpy.infrastructure.loaders.constants import IR_SIDECAR_SUFFIXES, SUPPORTED_TIFF_EXTENSIONS
+from negpy.infrastructure.loaders.coolscan import ScanOrigin, read_coolscan_scan, read_scan_origin
 from negpy.infrastructure.loaders.helpers import (
     NonStandardFileWrapper,
     _tiff_preview_page,
@@ -176,6 +179,44 @@ def decode_photometric(img: np.ndarray, photometric: int, colormap: Optional[np.
     return img
 
 
+def coolscan_ir_scan(file_path: str) -> Optional[ScanOrigin]:
+    """The Coolscan scan *file_path* is, if an infrared channel came with it. Reads no pixels."""
+    base, ext = os.path.splitext(file_path)
+    if ext.lower() not in SUPPORTED_TIFF_EXTENSIONS:
+        return None
+    scan = read_coolscan_scan(file_path)
+    if scan is None:
+        return None
+    try:
+        entries = os.listdir(os.path.dirname(file_path) or ".")
+        if _find_sidecar(os.path.dirname(file_path), entries, os.path.basename(base).lower(), _ir_suffixes("_ir")):
+            return scan
+        with tifffile.TiffFile(file_path) as tif:
+            return scan if getattr(tif.pages[0], "samplesperpixel", 3) == 4 or len(tif.pages) > 1 else None
+    except (OSError, tifffile.TiffFileError):
+        return None
+
+
+def _icc_bytes(file_path: str) -> Optional[bytes]:
+    try:
+        with tifffile.TiffFile(file_path) as tif:
+            tag = tif.pages.first.tags.get("InterColorProfile")
+            return bytes(tag.value) if tag is not None and tag.value else None
+    except Exception:
+        return None
+
+
+def ice_readable(file_path: str, img: np.ndarray, ir: Optional[np.ndarray]) -> Optional[ScanOrigin]:
+    """What made this scan, where ICE can clean it: 16-bit, with infrared, on film infrared passes.
+    A scanner that is not a Coolscan also needs linear samples, so a file in a display color space is out."""
+    if ir is None or img.dtype != np.uint16 or img.ndim != 3 or ir.shape != img.shape[:2]:
+        return None
+    scan = read_scan_origin(file_path)
+    if scan.film == "mono" or (scan.model is None and identify_color_space_from_icc(_icc_bytes(file_path)) is not None):
+        return None
+    return scan
+
+
 class TiffLoader(IImageLoader):
     """
     Loader for TIFF scans. Surfaces an IR channel via `metadata["ir"]` when present
@@ -183,10 +224,16 @@ class TiffLoader(IImageLoader):
     """
 
     def load(
-        self, file_path: str, linear_raw: bool = False, positive_decode: str = "", load_ir: bool = True
+        self,
+        file_path: str,
+        linear_raw: bool = False,
+        positive_decode: str = "",
+        load_ir: bool = True,
+        ice: Optional[IceSettings] = None,
     ) -> Tuple[ContextManager[Any], dict]:
         """*positive_decode* is the frame's Source Encoding on Positive (path.positive_decode); it
-        replaces the Linear RAW decision for a Positive frame."""
+        replaces the Linear RAW decision for a Positive frame. *ice* cleans a scan with ICE,
+        which reads the samples as the scanner made them."""
         img = planar_to_chunky(iio.imread(file_path), _planarconfig(file_path))
         img = decode_photometric(img, *_photometric(file_path))
         ir: Optional[np.ndarray] = None
@@ -208,16 +255,13 @@ class TiffLoader(IImageLoader):
         if ir is None and load_ir:
             ir = _read_ir_from_extra_page(file_path, img.shape[0], img.shape[1])
 
-        icc_bytes: bytes | None = None
-        try:
-            with tifffile.TiffFile(file_path) as tif:
-                page = tif.pages[0]
-                tags = getattr(page, "tags", None)
-                tag = tags.get("InterColorProfile") if tags is not None else None
-                if tag is not None and tag.value:
-                    icc_bytes = bytes(tag.value)
-        except Exception:
-            icc_bytes = None
+        scan = ice_readable(file_path, img, ir)
+        ice_meta: dict[str, Any] = {}
+        if scan is not None and ir is not None and ice is not None:
+            img, ice_meta = ice_scan(img, ir, scan, ice, ir_valid_mask)
+        ice_meta["ice_scan"] = scan
+
+        icc_bytes = _icc_bytes(file_path)
 
         color_space = None
         if positive_decode:
@@ -237,6 +281,7 @@ class TiffLoader(IImageLoader):
                 "ir": ir,
                 "ir_valid_mask": ir_valid_mask,
                 "source_encoding": ran,
+                **ice_meta,
             }
             return wrapper, metadata
         if not linear_raw:
@@ -268,6 +313,7 @@ class TiffLoader(IImageLoader):
             "icc_profile": icc_bytes,
             "ir": ir,
             "ir_valid_mask": ir_valid_mask,
+            **ice_meta,
         }
         return wrapper, metadata
 

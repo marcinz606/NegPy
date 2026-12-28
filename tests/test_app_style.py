@@ -36,3 +36,20 @@ def test_no_mnemonic_underline_on_macos(style):
 def test_mnemonic_underline_kept_where_it_works(style):
     """Alt+letter is a real binding on Windows and Linux — do not take the cue away."""
     assert style.styleHint(QStyle.StyleHint.SH_UnderlineShortcut) != 0
+
+
+def test_dock_and_splitter_grips_draw_no_fusion_dots(style):
+    """Flush hairlines separate panes instead of Fusion's 6-dot splitter and dock grips."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QImage, QPainter
+    from PyQt6.QtWidgets import QStyleOption
+
+    img = QImage(32, 32, QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
+    opt = QStyleOption()
+    opt.rect = img.rect()
+    painter = QPainter(img)
+    style.drawPrimitive(QStyle.PrimitiveElement.PE_IndicatorDockWidgetResizeHandle, opt, painter)
+    style.drawControl(QStyle.ControlElement.CE_Splitter, opt, painter)
+    painter.end()
+    assert all(img.pixel(x, y) == 0 for x in range(32) for y in range(32))
