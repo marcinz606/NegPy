@@ -6,7 +6,6 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 from PyQt6.QtCore import QByteArray, Qt, QEvent, QTimer, pyqtSignal
-from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QLabel,
@@ -34,7 +33,6 @@ from negpy.desktop.view.mac_menu_bar import install_mac_menus
 from negpy.desktop.view.shortcut_hints import HINT_MS, ShortcutHints
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.custom_routing_dialog import CustomRoutingDialog
-from negpy.desktop.view.sidebar.pick_better_window import PickBetterWindow
 from negpy.desktop.view.sidebar.right_panel import RightPanel
 from negpy.desktop.view.sidebar.files import FileBrowser, table_color
 from negpy.desktop.view.update_notice import UpdateNotice
@@ -177,7 +175,6 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self._init_ui()
-        self._pick_better_window = PickBetterWindow(self)
         self._connect_signals()
         self.shortcut_manager = setup_keyboard_shortcuts(self)
         self.space_pan_filter = SpacePanKeyFilter(self)
@@ -667,6 +664,7 @@ class MainWindow(QMainWindow):
             if panel is not None:
                 panel._suspended_tool = None
             self.controller.cancel_active_tool()
+            self.controller.keep_proof()
             self.controller.reset_all_peeks()
             self._strip_open_before_light_table = self.film_strip_expanded()
             self.set_film_strip_expanded(False, persist=False)
@@ -831,19 +829,12 @@ class MainWindow(QMainWindow):
         self.controller.compare_changed.connect(lambda _on: self.canvas.refresh_compare())
         self.controller.compare_hold_changed.connect(lambda _on: self.canvas.overlay.on_compare_hold_changed())
         self.controller.compare_hold_changed.connect(lambda _on: self.canvas.refresh_compare())
-        self.controller.test_strip_changed.connect(lambda _up: self.canvas.overlay.on_test_strip_changed())
-        self.canvas.test_strip_picked.connect(self.controller.apply_test_strip_pick)
-        self.canvas.paper_strip_kept.connect(self.controller.keep_paper_strip)
-        self.controller.pick_better_changed.connect(self._on_pick_better_changed)
-        self.controller.pick_better_ready.connect(self._on_pick_better_ready)
-        self._pick_better_window.picked.connect(self.controller.pick_better_select)
-        self._pick_better_window.rejected.connect(self.controller.pick_better_reject)
-        self._pick_better_window.undoRequested.connect(self.controller.pick_better_undo)
-        self._pick_better_window.closed.connect(self.controller.pick_better_finish)
-        self.controller.pick_better_param.connect(self._pick_better_window.set_param_name)
-        self.controller.pick_better_moved.connect(self._pick_better_window.show_move)
-        self._pick_better_window.diffChanged.connect(self.controller.pick_better_set_diff)
-        self._pick_better_window.customRoutingClicked.connect(self._on_custom_routing_clicked)
+        self.controller.proof_changed.connect(self.canvas.proof_view.sync)
+        self.controller.proof_changed.connect(self._refresh_image_info)
+        self.canvas.proof_picked.connect(self.controller.pick_proof_cell)
+        self.canvas.proof_stepped.connect(self.controller.step_proof)
+        self.canvas.proof_kept.connect(self.controller.keep_proof)
+        self.toolbar.custom_routing_requested.connect(self._on_custom_routing_clicked)
         self.controller.local_drag_changed.connect(self.canvas.overlay.set_local_slider_drag)
         self.controller.zone_pins_changed.connect(self.canvas.overlay.update)
         self.controller.zone_arm_changed.connect(self._on_zone_armed)
@@ -866,35 +857,12 @@ class MainWindow(QMainWindow):
         self.controller.batch_finished.connect(self._on_batch_finished)
         self.canvas.hud.abort_requested.connect(self.controller.abort_active_batch)
 
-    def _on_pick_better_changed(self, up: bool) -> None:
-        """Show the separate Pick Better window while the mode is active; hide it when it ends."""
-        if not up:
-            self._pick_better_window.hide()
-            return
-        self._pick_better_window.show()
-        self._pick_better_window.raise_()
-
-    def _on_pick_better_ready(self, current, left, right) -> None:
-        """Render the three committed frames to QPixmaps and push them onto the window's labels."""
-        display_cs, monitor, proof = self.controller.display_transform_params(proofed=True)
-        self._pick_better_window.set_images(
-            self._to_pick_better_pixmap(current, display_cs, monitor, proof),
-            self._to_pick_better_pixmap(left, display_cs, monitor, proof),
-            self._to_pick_better_pixmap(right, display_cs, monitor, proof),
-        )
-
     def _on_custom_routing_clicked(self) -> None:
         """Open the Custom Routing window seeded with the current route; on Apply, commit it."""
         order, randomize = self.controller.pick_better_route()
         dialog = CustomRoutingDialog(self, order, randomize, repo=self.controller.session.repo)
         if dialog.exec():
             self.controller.pick_better_set_route(dialog.route(), dialog.randomize_on())
-
-    @staticmethod
-    def _to_pick_better_pixmap(arr, display_cs, monitor, proof) -> QPixmap:
-        """One rendered frame (read back from the worker) through the display transform, as a QPixmap."""
-        qimage = ImageConverter.to_qimage(np.ascontiguousarray(arr, dtype=np.float32), display_cs, monitor, proof)
-        return QPixmap.fromImage(qimage)
 
     def _on_batch_started(self, title: str, abortable: bool) -> None:
         """Hot Folder polls every 2 s, so its per-frame import batches (the only

@@ -111,12 +111,12 @@ class FlatScanViewTest(unittest.TestCase):
 
     def test_a_test_strip_is_refused_in_flat_scan(self):
         strips: list = []
-        self.controller.strip_requested.connect(strips.append)
+        self.controller.proof_requested.connect(strips.append)
         self._flat_on()
         for toggle in (self.controller.toggle_test_strip, self.controller.toggle_ring_around, self.controller.toggle_paper_strip):
             toggle()
         self.assertEqual(strips, [])
-        self.assertFalse(self.state.test_strip_pending)
+        self.assertIsNone(self.state.proof)
         self.assertTrue(self.state.flat_peek)
 
     def test_the_overlay_shortcuts_are_refused_in_flat_scan(self):
@@ -135,12 +135,12 @@ class FlatScanViewTest(unittest.TestCase):
         self.assertEqual(self.state.active_tool, ToolMode.NONE)
 
     def test_flat_scan_ends_pick_better(self):
-        self.state.pick_better = True
-        self._flat_on()
-        self.assertFalse(self.state.pick_better)
         self.controller.toggle_pick_better(True)
-        self.assertFalse(self.state.pick_better)
-        self.assertFalse(self.state.pick_better_pending)
+        self.assertIsNotNone(self.state.proof)
+        self._flat_on()
+        self.assertIsNone(self.state.proof)
+        self.controller.toggle_pick_better(True)
+        self.assertIsNone(self.state.proof)
 
     def test_turning_flat_scan_on_and_off_renders_the_full_preview(self):
         self._flat_on()

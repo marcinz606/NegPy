@@ -176,11 +176,11 @@ class TestSharedOutputTexture(_ControllerCase):
 
     def _start_strip(self):
         self.controller.toggle_test_strip(force=True)
-        self.assertTrue(self.state.test_strip_pending)
+        self.assertIsNotNone(self.state.proof)
 
     def _start_pick_better(self):
         self.controller.toggle_pick_better(force=True)
-        self.assertTrue(self.state.pick_better_pending)
+        self.assertIsNotNone(self.state.proof)
 
     def test_a_proof_job_holds_the_texture(self):
         for label, start in (("Test strip", self._start_strip), ("Pick Better", self._start_pick_better)):

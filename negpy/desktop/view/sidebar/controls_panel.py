@@ -20,6 +20,7 @@ from negpy.domain.models import reaches_flat_master
 from negpy.features.lab.models import LabConfig
 from negpy.features.altprocess.models import AltProcessConfig
 from negpy.features.toning.models import ToningConfig
+from negpy.features.proof.logic import ProofKind
 from negpy.features.geometry.logic import has_manual_crop
 from negpy.features.process.models import FADE_METER_FIELDS, auto_meter_for_mode, cast_removal_for_mode
 from negpy.features.process.path import RenderPath, render_path
@@ -513,7 +514,7 @@ class ControlsPanel(QWidget):
         self.pick_better_btn = header.add_lead_toggle(gradient_icon("fa5s.balance-scale"), self._pick_better_tooltip())
         self.pick_better_btn.clicked.connect(lambda checked: self.controller.toggle_pick_better(force=checked))
         # Session state, not config, so the button follows the controller rather than sync_ui.
-        self.controller.pick_better_changed.connect(self._sync_pick_better_btn)
+        self.controller.proof_changed.connect(self._sync_pick_better_btn)
 
     def _add_auto_mirror(self, header: TabHeader) -> None:
         """The Tone card's Auto button again on the tab's header: the one menu, so both stay in step."""
@@ -526,22 +527,16 @@ class ControlsPanel(QWidget):
         auto.toggled.connect(self.auto_mirror_btn.setChecked)
 
     @staticmethod
-    def _pick_better_tooltip(printing: bool = False) -> str:
-        if printing:
-            return tr("Printing Pick Better…")
+    def _pick_better_tooltip() -> str:
         return tooltip_with_shortcut(
             tr("Pick Better: shows two versions beside your edit, and each click on the better one tunes one control."),
             "toggle_pick_better",
         )
 
-    def _sync_pick_better_btn(self, _up: bool) -> None:
-        """ponytail: Pick Better is one job with no per-pair progress — the button is
-        icon-only, so it goes dead with a 'printing' tooltip rather than changing its
-        label. Per-pair progress if the endless refinement ever feels slow."""
+    def _sync_pick_better_btn(self) -> None:
         state = self.controller.state
-        self.pick_better_btn.setChecked(state.pick_better or state.pick_better_pending)
-        self.pick_better_btn.setEnabled(not state.pick_better_pending and not state.flat_peek)
-        self.pick_better_btn.setToolTip(wrap_tooltip(self._pick_better_tooltip(printing=state.pick_better_pending)))
+        self.pick_better_btn.setChecked(state.proof is not None and state.proof.kind is ProofKind.PICK)
+        self.pick_better_btn.setEnabled(not state.flat_peek)
 
     def _apply_tab(self, card_keys: tuple) -> None:
         """Every card on the tab in one picker: a one-time copy to other frames."""
@@ -1119,7 +1114,7 @@ class ControlsPanel(QWidget):
             getattr(self, attr).content_area.setEnabled(not card_blocked)
             if card_blocked:
                 blocked.add(attr)
-        self._sync_pick_better_btn(False)
+        self._sync_pick_better_btn()
         self.roll_flat_scan_hint.setVisible(flat and not self.process_sidebar.use_cast_avg_btn.isHidden())
         self.auto_mirror_btn.setEnabled("tone_section" not in blocked)
         for page in self.pages:

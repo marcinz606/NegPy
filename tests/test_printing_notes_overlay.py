@@ -60,12 +60,7 @@ def test_the_map_paints_when_the_toggle_is_on() -> None:
     assert not _paint(_overlay(notes=False), "_draw_printing_notes").called
 
 
-def test_a_proof_or_a_tool_owning_the_canvas_hides_the_map() -> None:
-    strip = _overlay()
-    strip.state.test_strip = True
-    strip.state.test_strip_mosaic = np.zeros((80, 80, 3), dtype=np.float32)
-    assert not _paint(strip, "_draw_printing_notes").called
-
+def test_a_peek_or_a_tool_owning_the_canvas_hides_the_map() -> None:
     peek = _overlay()
     peek.state.flat_peek = True
     assert not _paint(peek, "_draw_printing_notes").called

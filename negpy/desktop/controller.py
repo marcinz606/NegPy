@@ -19,6 +19,7 @@ from negpy.kernel.image.logic import apply_exif_orientation, apply_geometry_orie
 from negpy.desktop.auto_sliders import record_meters, shown_values
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.file_manager import move_to_trash
+from negpy.desktop.proof_session import ProofSession
 from negpy.desktop.render_memo import RenderMemo
 from negpy.desktop.sticky import STICKY_CONFIG_KEY
 from negpy.desktop.session import (
@@ -63,7 +64,6 @@ from negpy.desktop.workers.render import (
     NormalizationInput,
     NormalizationTask,
     NormalizationWorker,
-    PickBetterTask,
     PreviewLoadTask,
     PreviewLoadState,
     _task_decode_sig,
@@ -71,7 +71,7 @@ from negpy.desktop.workers.render import (
     PreviewLoadWorker,
     RenderTask,
     RenderWorker,
-    TestStripTask,
+    ProofTask,
     ThumbnailRenderInput,
     ThumbnailRenderTask,
     ThumbnailRenderWorker,
@@ -171,21 +171,8 @@ from negpy.services.export.frame_merge import (
     needs_camera_matrix,
     part_files,
 )
-from negpy.features.exposure.analysis import (
-    RING_GRID,
-    STRIP_GRID,
-    paper_grid,
-    paper_grid_mosaic,
-    proof_grid,
-    ring_cells,
-    ring_overrides,
-    rotate_grid,
-    strip_cells,
-    strip_center,
-    strip_overrides,
-)
-from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, profiles_for_mode
-from negpy.features.exposure.models import RenderIntent
+from negpy.features.exposure.papers import profiles_for_mode
+from negpy.features.exposure.models import ExposureConfig, RenderIntent
 from negpy.features.exposure.logic import (
     calculate_wb_shifts,
     calculate_wb_shifts_from_log,
@@ -265,7 +252,8 @@ from negpy.features.pickbetter.logic import (
     shuffle_order,
     start_pick_better,
 )
-from negpy.features.pickbetter.models import PICK_PARAMS, PickBetterProgress
+from negpy.features.pickbetter.models import PICK_PARAMS
+from negpy.features.proof.logic import MEDIUM, PICK_SCALES, ProofCell, ProofKind, paper_cells, pick_cells, ring_cells, tone_cells
 from negpy.features.toning.models import ToningConfig
 from negpy.infrastructure.capture.settings import WhiteCaptureMode
 from negpy.infrastructure.display.color_spaces import ColorSpaceRegistry
@@ -662,13 +650,8 @@ class AppController(QObject):
     zones_style_changed = pyqtSignal(str)
     canvas_info_changed = pyqtSignal(int)
     printing_notes_requested = pyqtSignal()  # the canvas holds the annotated pixels
-    strip_requested = pyqtSignal(TestStripTask)
-    test_strip_changed = pyqtSignal(bool)  # True = mosaic is up, False = cleared
-    pick_better_requested = pyqtSignal(PickBetterTask)
-    pick_better_changed = pyqtSignal(bool)  # True = the window is up, False = cleared
-    pick_better_ready = pyqtSignal(object, object, object)  # (current, left, right ndarrays)
-    pick_better_param = pyqtSignal(str)  # the in-flight parameter name, shown above the Skip caption
-    pick_better_moved = pyqtSignal(str)  # the "Name +delta" summary, shown briefly after a pick
+    proof_requested = pyqtSignal(ProofTask)
+    proof_changed = pyqtSignal()  # opened, closed, a new round or a new picture in a cell
     zone_pins_changed = pyqtSignal()
     rgb_scan_mode_changed = pyqtSignal(bool)  # the mode changed from somewhere other than its button
     half_frame_mode_changed = pyqtSignal(bool)  # a roll became active; each remembers its own toggle
@@ -1021,7 +1004,7 @@ class AppController(QObject):
         self._is_rendering = False
         self._busy_toast = False
         self._pending_render_task: Any = None
-        # Renders that never reach the screen (compare captures, test strips, Pick Better) but
+        # Renders that never reach the screen (compare captures, proofs) but
         # overwrite the engine's output texture. Every RenderTask carries the count it started at.
         self._pool_overwrites = 0
         # The count of the edit render on screen, or None. The texture still holds that edit only
@@ -1035,19 +1018,10 @@ class AppController(QObject):
         self._last_render_identity: Optional[tuple] = None
         self._expected_render_key = ""
         self._render_memo.large_entries = self.state.hq_preview
-        # Test strips, keyed density/grade-blind (see _strip_memo_key). Four mosaics per
-        # entry, hence the conservative budget.
-        self._strip_memo = RenderMemo()
-        self._strip_memo.large_entries = True
-
-        # The iteration cursor for the active Pick Better session; None when the mode is off.
-        self._pick_better_progress: Optional[PickBetterProgress] = None
-        # Pre-pick (config, progress) snapshots for Undo: each pop re-proposes that pair.
-        self._pick_better_undo: list = []
-        # The Difference slider's A/B spread multiplier, and the scale the last pair rendered at,
-        # so a render that lands after the slider moved can re-request at the new spread.
-        self._pick_better_diff_scale: float = 1.0
-        self._pick_better_request_scale: float = 1.0
+        # The number of the proof round in force; frames of any other round are dropped.
+        self._proof_request = 0
+        # The Step each proof was left on.
+        self._proof_steps: dict[ProofKind, int] = {}
 
         self._render_debounce = QTimer()
         self._render_debounce.setSingleShot(True)
@@ -1251,18 +1225,14 @@ class AppController(QObject):
         self.config_updated.connect(self.session.refresh_own_marks)
         self.config_updated.connect(self._schedule_baseline_after_edit)
         self.render_requested.connect(self.render_worker.process)
-        self.strip_requested.connect(self.render_worker.build_strip)
-        self.pick_better_requested.connect(self.render_worker.build_pick_better)
+        self.proof_requested.connect(self.render_worker.build_proof)
         self._render_cleanup_requested.connect(self.render_worker.cleanup)
-        self.render_worker.strip_finished.connect(self.on_strip_finished)
-        self.render_worker.pick_better_finished.connect(self.on_pick_better_finished)
-        self.render_worker.strip_progress.connect(self.on_strip_progress)
+        self.render_worker.proof_frame.connect(self.on_proof_frame)
+        self.render_worker.proof_failed.connect(self.on_proof_failed)
         self.render_worker.busy.connect(self._on_render_busy)
         self.render_worker.finished.connect(self._on_render_finished)
         self.render_worker.metrics_updated.connect(self._on_metrics_updated)
         self.render_worker.error.connect(self._on_render_error)
-        self.render_worker.error.connect(self._on_strip_error)
-        self.render_worker.error.connect(self._on_pick_better_error)
 
         self.export_worker.progress.connect(self._on_batch_progress)
         self.export_worker.batch_written.connect(self._on_export_batch_written)
@@ -1442,9 +1412,11 @@ class AppController(QObject):
         self.session.active_file_changing.connect(self._flush_brush_size)
         self.session.active_file_changing.connect(self._update_thumbnail_from_state)
         self.session.frame_previews_ending.connect(self._previewed_meter_cards.clear)
+        self.session.frame_previews_ending.connect(self._close_proof)
+        # A step from elsewhere ends the preview that Esc in the proof view goes back to.
+        self.session.history_changed.connect(self.keep_proof)
         self.session.session_emptied.connect(self.exit_compare)
         self.session.session_emptied.connect(self._render_memo.clear)
-        self.session.session_emptied.connect(self._strip_memo.clear)
         self.session.session_emptied.connect(self._end_flat_scan)
         self.session.file_selected.connect(self._on_file_selected_load)
         self.session.state_changed.connect(self._forward_state_changed)
@@ -2208,7 +2180,7 @@ class AppController(QObject):
     def _leave_open_roll(self) -> None:
         """Close the open roll that the Library no longer lists. Its frames stay loaded, in no roll,
         on their shared edits."""
-        self.session.save_active_edit()
+        self._save_active_edit()
         for asset in self.state.uploaded_files:
             if asset.get("hash"):
                 asset["hash"] = rolls.unforked_hash(asset["hash"])
@@ -2409,7 +2381,7 @@ class AppController(QObject):
         seeded from that edit as it stands, and point the frame at it. The open frame's unsaved
         change is saved to the open roll first, so both rolls keep it. Returns (any frame
         moved, the open frame moved)."""
-        self.session.save_active_edit()
+        self._save_active_edit()
         current = self.state.current_file_hash
         any_moved = moved = False
         for asset in self.state.uploaded_files:
@@ -3285,25 +3257,6 @@ class AppController(QObject):
         )
         return hashlib.md5(repr(parts).encode()).hexdigest()
 
-    def _strip_memo_key(self, kind: str = "tone") -> str:
-        """The render key for a proof mosaic, prefixed by kind so the two can't collide.
-
-        Both ladders are absolute, so each proof supplies the fields it varies and its mosaic
-        is invariant to whatever those currently are. Pinning them makes print/pick/print again
-        a cache hit. Any other edit (crop, paper, toning...) lands on a different key.
-
-        Rotation is not in the key: an entry holds all four orientations.
-        """
-        exposure = self.state.config.exposure
-        if kind == "color":
-            exposure = replace(exposure, wb_magenta=0.0, wb_yellow=0.0)
-        elif kind == "paper":
-            exposure = replace(exposure, paper_profile=DEFAULT_PROFILE_KEY)
-        else:
-            density, grade = strip_center()
-            exposure = replace(exposure, density=density, grade=grade)
-        return f"{kind}:{self._render_memo_key(replace(self.state.config, exposure=exposure))}"
-
     def _shared_texture_taken(self) -> None:
         """A render into the shared output texture replaces the frame on screen, which can then not be
         filed in the memo. An HQ frame has memory of its own."""
@@ -3378,8 +3331,8 @@ class AppController(QObject):
         self._requested_file_path = file_path
         self._sync_launch_recipe(file_path)
         # The memo fast path below repaints without request_render, so the state tied to the frame
-        # the user leaves goes here: test strip, zone pins, compare split, Keystone Lines.
-        self._clear_test_strip()
+        # the user leaves goes here: the proof view, zone pins, compare split, Keystone Lines.
+        self._close_proof()
         self._drop_zone_pins()
         self.exit_compare()
         self._keystone_lines = {}
@@ -3924,6 +3877,8 @@ class AppController(QObject):
         if mode != ToolMode.NONE and self._diptych_blocks_canvas():
             self.tool_sync_requested.emit()
             return
+        if mode != ToolMode.NONE:
+            self.keep_proof()
         if mode in PRINT_ONLY_TOOLS and self.state.flat_peek:
             self._refuse_flat_scan()
             self.tool_sync_requested.emit()
@@ -4134,12 +4089,12 @@ class AppController(QObject):
             self._disarm_zone_target()
             return
         # Same reason compare, the peek and the strip are exclusive: they all want the canvas.
-        restore = self.state.flat_peek
+        restore = self.state.flat_peek or self.state.proof is not None
         self.exit_compare()
         if self.state.flat_peek:
             self.state.flat_peek = False
             self.flat_peek_changed.emit(False)
-        self._clear_test_strip()
+        self._close_proof()
         if restore:
             self.request_render()
         self.state.zone_arm_target = float(zone)
@@ -4472,407 +4427,239 @@ class AppController(QObject):
         self._pin_solution = None
         self.zone_pins_changed.emit()
 
+    def toggle_test_strip(self, force: Optional[bool] = None) -> None:
+        self.toggle_proof(ProofKind.TONE, force)
+
     def toggle_ring_around(self, force: Optional[bool] = None) -> None:
-        """Print (or clear) the color ring-around — the M/Y filtration proof."""
-        self.toggle_test_strip(force, kind="color")
+        self.toggle_proof(ProofKind.COLOR, force)
 
     def toggle_paper_strip(self, force: Optional[bool] = None) -> None:
-        """Print (or clear) the paper test strip: a band of the frame per print stock."""
-        self.toggle_test_strip(force, kind="paper")
-
-    def paper_strip_keys(self) -> list[str]:
-        """The print stocks the paper strip prints, in band order: the Print stock dropdown's."""
-        return [key for key, _ in profiles_for_mode(self.state.config.process.process_mode)]
-
-    def toggle_test_strip(self, force: Optional[bool] = None, kind: str = "tone") -> None:
-        """Print (or clear) a proof mosaic: the density × grade strip, the color ring-around or
-        the paper strip. Entering dispatches one job, since these need pixels the canvas doesn't have.
-
-        All share the one proof slot, so asking for another kind swaps it.
-        """
-        showing = (self.state.test_strip or self.state.test_strip_pending) and self.state.test_strip_kind == kind
-        target = (not showing) if force is None else bool(force)
-        if not target:
-            self._clear_test_strip()
-            return
-        if self.state.flat_peek:
-            self._refuse_flat_scan()
-            self.test_strip_changed.emit(False)
-            return
-        if self.state.preview_raw is None:
-            return
-        # A slide or a Positive frame is rendered from the capture, so every band would match.
-        if kind == "paper" and render_path(self.state.config.process) is not RenderPath.PRINT:
-            return
-
-        # The mosaic replaces the frame, so the split has nothing left to compare against.
-        self.exit_compare()
-        self.state.test_strip_tiles = None
-        self.state.test_strip_expanded = None
-        self.state.test_strip_grid = None
-
-        # Unrotated: one print yields every orientation, so rotating never re-renders.
-        if kind == "paper":
-            keys = self.paper_strip_keys()
-            grid, overrides, toast = (1, len(keys)), [{"paper_profile": key} for key in keys], tr("Printing the paper test strip…")
-        elif kind == "color":
-            grid, overrides, toast = RING_GRID, ring_overrides(), tr("Printing the color ring-around…")
-        else:
-            grid, overrides, toast = STRIP_GRID, strip_overrides(), tr("Printing test strip…")
-
-        # Reprinting an unchanged proof re-renders pixels we already have.
-        cached = self._strip_memo.get(self.state.current_file_hash or "", self._strip_memo_key(kind))
-        if cached is not None:
-            self.state.test_strip_kind = kind
-            self.on_strip_finished(cached["mosaics"], cached["content_rect"], cached["tiles"], from_cache=True)
-            return
-
-        self.state.test_strip_kind = kind
-        self.state.test_strip_pending = True
-        self.test_strip_changed.emit(False)
-        # A few seconds of renders, so tick the HUD or it reads as wedged.
-        self.set_status(toast, 2500)
-        self.status_progress_requested.emit(0, len(overrides))
-        cam_xyz, camera_wb = self._effective_cam_xyz()
-        self._pool_overwrites += 1
-        self._shared_texture_taken()
-        self.strip_requested.emit(
-            TestStripTask(
-                buffer=self.state.preview_raw,
-                config=self.state.config,
-                source_hash=self.state.current_file_hash or "preview",
-                # Always preview res, never HQ: full-res renders per patch take minutes, and
-                # each patch is shown at a fraction of the frame's width.
-                preview_size=float(APP_CONFIG.preview_render_size),
-                overrides=tuple(overrides),
-                grid=grid,
-                gpu_enabled=self.state.gpu_enabled,
-                ir_buffer=None if self.state.ice_status else self.state.preview_ir,
-                detect_buffer=self.state.preview_detect,
-                cam_xyz=cam_xyz,
-                camera_wb=camera_wb,
-                source_orientation=self.state.preview_orientation,
-                keep_tiles=kind == "paper",
-            )
-        )
-
-    def on_strip_progress(self, done: int, total: int) -> None:
-        if self.state.test_strip_pending:
-            self.status_progress_requested.emit(done, total)
-
-    def _clear_test_strip(self) -> None:
-        """Drop the strip and its mosaic; silent when there was nothing up."""
-        if not (self.state.test_strip or self.state.test_strip_pending):
-            return
-        if self.state.test_strip_pending:
-            self.status_progress_requested.emit(0, 0)  # total <= 0 hides the bar
-        self.state.test_strip = False
-        self.state.test_strip_pending = False
-        self.state.test_strip_mosaic = None
-        self.state.test_strip_mosaics = None
-        self.state.test_strip_content_rect = None
-        self.state.test_strip_tiles = None
-        self.state.test_strip_expanded = None
-        self.state.test_strip_grid = None
-        self.test_strip_changed.emit(False)
-
-    def on_strip_finished(self, mosaics: Any, content_rect: Any, tiles: Any = None, from_cache: bool = False) -> None:
-        # A render that landed while the strip was building already cancelled it.
-        if not (self.state.test_strip_pending or from_cache):
-            return
-        if not from_cache:
-            # Keyed on the config as it stands now, not as it was at dispatch. Measured
-            # bounds persist after a render with render=False, so the config drifts mid-print
-            # without invalidating anything, and keying at dispatch made every reprint a
-            # miss. Safe: a change that mattered would go through request_render, which
-            # cancels the strip.
-            self._strip_memo.store(
-                self.state.current_file_hash or "",
-                self._strip_memo_key(self.state.test_strip_kind),
-                {"mosaics": mosaics, "content_rect": content_rect, "tiles": tiles},
-            )
-        self.state.test_strip_pending = False
-        self.state.test_strip = True
-        self.state.test_strip_mosaics = mosaics
-        self.state.test_strip_mosaic = mosaics[self.state.test_strip_rotation]
-        self.state.test_strip_content_rect = content_rect
-        self.state.test_strip_tiles = tiles
-        self._fill_paper_grid()
-        self.test_strip_changed.emit(True)
-        if self.state.test_strip_kind == "paper":
-            self.set_status(tr("Paper test strip ready. Click a paper to see it on the whole frame."), 4000)
-            return
-        label = tr("Ring-around") if self.state.test_strip_kind == "color" else tr("Test strip")
-        self.set_status(tr("{label} ready. Click a patch to keep it.", label=label), 4000)
-
-    def rotate_test_strip(self, direction: int) -> bool:
-        """Turn the ladder rather than the image while a proof is on the canvas; True = consumed.
-
-        Gated on a mosaic being up, never on `pending`: the rotate controls are global, and a
-        proof that is only expected must not swallow them. Mid-print the turn falls through to
-        the image, dropping the print like any other edit.
-        """
-        if not (self.state.test_strip and self.state.test_strip_mosaics):
-            return False
-        self.state.test_strip_rotation = (self.state.test_strip_rotation + direction) % 4
-        self.state.test_strip_mosaic = self.state.test_strip_mosaics[self.state.test_strip_rotation]
-        self.test_strip_changed.emit(True)
-        return True
-
-    def _on_strip_error(self, _message: str) -> None:
-        """A print that errors never reaches on_strip_finished, and the stuck `pending` flag holds
-        the progress bar open and blocks a reprint."""
-        if self.state.test_strip_pending:
-            self._clear_test_strip()
-
-    def apply_test_strip_pick(self, row: int, col: int) -> None:
-        """Commit the clicked patch's settings, then drop the proof.
-
-        Cast Removal and the Auto toggles are left alone: the patches were rendered under
-        them, so flipping one would render something other than the patch that was clicked.
-        """
-        if not self.state.test_strip:
-            return
-        if self.state.test_strip_kind == "paper":
-            count = len(self.state.test_strip_tiles or ())
-            if self.state.test_strip_layout == "grid":
-                index = row * paper_grid(count)[1] + col
-                if index < count:
-                    self.show_paper_strip(index)
-                return
-            bands = rotate_grid(range(count), (1, count), self.state.test_strip_rotation)
-            self.show_paper_strip(bands[row * proof_grid((1, count), self.state.test_strip_rotation)[1] + col])
-            return
-        exposure = self.state.config.exposure
-        color = self.state.test_strip_kind == "color"
-        base_grid = RING_GRID if color else STRIP_GRID
-        rotation = self.state.test_strip_rotation
-        cells = rotate_grid(ring_cells() if color else strip_cells(), base_grid, rotation)
-        _, _, first, second = cells[row * proof_grid(base_grid, rotation)[1] + col]
-        if color:
-            new_exposure = replace(exposure, wb_magenta=first, wb_yellow=second)
-        else:
-            new_exposure = replace(exposure, density=first, grade=second)
-        self._clear_test_strip()
-        self.session.update_config(replace(self.state.config, exposure=new_exposure), persist=True)
-        self.request_render()
-
-    def _paper_strip_up(self) -> bool:
-        return self.state.test_strip and self.state.test_strip_kind == "paper" and bool(self.state.test_strip_tiles)
-
-    def set_paper_strip_layout(self, layout: str) -> None:
-        """Lay the papers out as bands of one frame, or whole in a grid."""
-        self.state.test_strip_layout = layout
-        if self._paper_strip_up():
-            self._fill_paper_grid()
-            self.test_strip_changed.emit(True)
-
-    def _fill_paper_grid(self) -> None:
-        tiles = self.state.test_strip_tiles
-        if tiles and self.state.test_strip_layout == "grid" and self.state.test_strip_grid is None:
-            self.state.test_strip_grid = paper_grid_mosaic(tiles)
-
-    def show_paper_strip(self, index: Optional[int]) -> None:
-        """Show one print stock's band full frame, or the strip again for None."""
-        if not self._paper_strip_up():
-            return
-        self.state.test_strip_expanded = None if index is None else max(0, min(index, len(self.state.test_strip_tiles) - 1))
-        self.test_strip_changed.emit(True)
-
-    def step_paper_strip(self, step: int) -> bool:
-        """The paper next to the one shown, or to the current print stock from the strip; stops
-        at the ends. True = consumed, so the previous/next file keys step papers while it is up."""
-        if not self._paper_strip_up():
-            return False
-        shown = self.state.test_strip_expanded
-        if shown is None:
-            keys = self.paper_strip_keys()
-            current = self.state.config.exposure.paper_profile
-            shown = keys.index(current) if current in keys else 0
-        self.show_paper_strip(shown + step)
-        return True
-
-    def keep_paper_strip(self) -> None:
-        """Print on the paper shown full frame: commit its print stock, then drop the proof."""
-        if not self._paper_strip_up() or self.state.test_strip_expanded is None:
-            return
-        key = self.paper_strip_keys()[self.state.test_strip_expanded]
-        self._clear_test_strip()
-        self.session.update_config(
-            replace(self.state.config, exposure=replace(self.state.config.exposure, paper_profile=key)), persist=True
-        )
-        self.request_render()
-
-    def _request_pick_better_pair(self) -> None:
-        """Render the in-flight pair plus the committed edit and show all three in the Pick Better window.
-
-        The two-up replaces the frame, so a real render drops it like the test strip; each pick
-        re-requests the next pair, so the mode never renders a plain frame between picks.
-        """
-        if self.state.preview_raw is None or self._pick_better_progress is None:
-            return
-        progress = self._pick_better_progress
-        real = effective_order(progress)[progress.param_index]
-        left, right = current_pair(self.state.config, progress, scale=self._pick_better_diff_scale)
-        # Record the spread this render ran at, so a render that lands after the Difference slider
-        # moved can re-request at the new spread instead of showing a stale pair.
-        self._pick_better_request_scale = self._pick_better_diff_scale
-        self.pick_better_param.emit(tr("Round {round} · {name}", round=progress.round_number, name=tr(PICK_PARAMS[real].name)))
-        cam_xyz, camera_wb = self._effective_cam_xyz()
-        self.state.pick_better_pending = True
-        self.set_status(tr("Printing Pick Better…"), 2500)
-        self.status_progress_requested.emit(0, 2)
-        self._pool_overwrites += 1
-        self._shared_texture_taken()
-        self.pick_better_requested.emit(
-            PickBetterTask(
-                buffer=self.state.preview_raw,
-                source_hash=self.state.current_file_hash or "preview",
-                preview_size=float(APP_CONFIG.preview_render_size),
-                current_config=self.state.config,
-                left_config=left,
-                right_config=right,
-                gpu_enabled=self.state.gpu_enabled,
-                ir_buffer=None if self.state.ice_status else self.state.preview_ir,
-                detect_buffer=self.state.preview_detect,
-                cam_xyz=cam_xyz,
-                camera_wb=camera_wb,
-            )
-        )
+        self.toggle_proof(ProofKind.PAPER, force)
 
     def toggle_pick_better(self, force: Optional[bool] = None) -> None:
-        """Print (or clear) the Pick Better two-up.
+        self.toggle_proof(ProofKind.PICK, force)
 
-        Entering starts the fixed sequence and then the endless refinement; a pick commits
-        one field and proposes the next pair. The Finish button or this toggle ends it.
-        """
-        showing = self.state.pick_better or self.state.pick_better_pending
-        target = (not showing) if force is None else bool(force)
-        if not target:
-            self._clear_pick_better()
-            return
-        if self.state.preview_raw is None:
+    def _paper_names(self) -> dict[str, str]:
+        """The print stocks in the Print stock dropdown's order."""
+        return {key: tr(profile.short) for key, profile in profiles_for_mode(self.state.config.process.process_mode)}
+
+    def toggle_proof(self, kind: ProofKind, force: Optional[bool] = None) -> None:
+        """Open the proof view on one kind of alternatives, or close it and keep its center."""
+        showing = self.state.proof is not None and self.state.proof.kind == kind
+        if showing if force is None else not force:
+            self.keep_proof()
             return
         if self.state.flat_peek:
             self._refuse_flat_scan()
-            self.pick_better_changed.emit(False)
+            self.proof_changed.emit()
             return
+        if self.state.preview_raw is None:
+            return
+        # A slide or a Positive frame is rendered from the capture, so every paper would match.
+        if kind is ProofKind.PAPER and render_path(self.state.config.process) is not RenderPath.PRINT:
+            return
+        # The proof replaces the frame, so a tool or the split has nothing left to work on.
+        if self.state.active_tool != ToolMode.NONE:
+            self.set_active_tool(ToolMode.NONE)
         self.exit_compare()
-        self._pick_better_progress = start_pick_better(self.state.config)
-        self._request_pick_better_pair()
+        self._close_proof()
+        self.session._commit_preview()  # Esc returns to the edit as it is now
 
-    def _clear_pick_better(self) -> None:
-        """Drop the two-up and its cursor; silent when there was nothing up."""
-        if not (self.state.pick_better or self.state.pick_better_pending):
+        proof = ProofSession(kind, step=self._proof_steps.get(kind, MEDIUM))
+        if kind is ProofKind.COLOR:
+            proof.region = self.state.filtration_region
+        elif kind is ProofKind.PAPER:
+            keys = list(self._paper_names())
+            current = self.state.config.exposure.paper_profile
+            current = current if current in keys else keys[0]
+            proof.papers = (current, *(key for key in keys if key != current))
+        elif kind is ProofKind.PICK:
+            proof.progress = start_pick_better(self.state.config)
+        self.state.proof = proof
+        self._print_proof()
+
+    def _proof_cells(self, proof: ProofSession) -> list[ProofCell]:
+        exposure = self.state.config.exposure
+        if proof.kind is ProofKind.COLOR:
+            return ring_cells(exposure, proof.step, proof.region)
+        if proof.kind is ProofKind.PAPER:
+            names = self._paper_names()
+            return paper_cells(exposure, [(key, names[key]) for key in proof.papers])
+        if proof.progress is not None:
+            left, right = current_pair(self.state.config, proof.progress, scale=PICK_SCALES[proof.step])
+            return pick_cells(exposure, left.exposure, right.exposure, tr("Skip"))
+        return tone_cells(exposure, proof.step)
+
+    def _print_proof(self) -> None:
+        """Lay out the round around the center and print the cells that have no picture yet."""
+        proof = self.state.proof
+        if proof is None:
             return
-        if self.state.pick_better_pending:
-            self.status_progress_requested.emit(0, 0)  # total <= 0 hides the bar
-        self.state.pick_better = False
-        self.state.pick_better_pending = False
-        self._pick_better_progress = None
-        self._pick_better_undo.clear()
-        self.pick_better_changed.emit(False)
+        shown = {cell.exposure for cell in proof.cells}
+        proof.cells = self._proof_cells(proof)
+        # The round before stays, so Undo and a step back need no new print.
+        shown.update(cell.exposure for cell in proof.cells)
+        proof.frames = {exposure: frame for exposure, frame in proof.frames.items() if exposure in shown}
+        if proof.progress is not None:
+            param = PICK_PARAMS[effective_order(proof.progress)[proof.progress.param_index]]
+            proof.title = tr("Round {round} · {name}", round=proof.progress.round_number, name=tr(param.name))
+        self._proof_request += 1
+        self.render_worker.proof_request = self._proof_request
+        missing = tuple(cell.exposure for cell in proof.cells if cell.exposure not in proof.frames)
+        if missing:
+            cam_xyz, camera_wb = self._effective_cam_xyz()
+            self._pool_overwrites += 1
+            self._shared_texture_taken()
+            self.proof_requested.emit(
+                ProofTask(
+                    buffer=self.state.preview_raw,
+                    config=self.state.config,
+                    source_hash=self.state.current_file_hash or "preview",
+                    # Never HQ: a cell shows a fraction of the canvas, and every round prints several.
+                    preview_size=float(APP_CONFIG.preview_render_size),
+                    exposures=missing,
+                    request=self._proof_request,
+                    gpu_enabled=self.state.gpu_enabled,
+                    ir_buffer=None if self.state.ice_status else self.state.preview_ir,
+                    detect_buffer=self.state.preview_detect,
+                    cam_xyz=cam_xyz,
+                    camera_wb=camera_wb,
+                    source_orientation=self.state.preview_orientation,
+                )
+            )
+        self.proof_changed.emit()
 
-    def on_pick_better_finished(self, current: Any, left: Any, right: Any) -> None:
-        if not self.state.pick_better_pending:
+    def on_proof_frame(self, request: int, exposure: Any, frame: Any) -> None:
+        proof = self.state.proof
+        if proof is None or request != self._proof_request:
             return
-        self.state.pick_better_pending = False
-        # The user may have moved the Difference slider while this render was in flight, so the
-        # frame shows the old spread. Re-request at the new spread and drop this stale one; a
-        # settled frame is shown, and the window appears only on the first finish.
-        if self._pick_better_diff_scale != self._pick_better_request_scale:
-            self._request_pick_better_pair()
+        proof.frames[exposure] = frame
+        self.proof_changed.emit()
+
+    def on_proof_failed(self, request: int) -> None:
+        if request == self._proof_request:
+            self.keep_proof()
+
+    def _set_proof_center(self, exposure: ExposureConfig) -> None:
+        """The edit follows the center as an unsaved preview, so the cards show what the picks did."""
+        self.session.update_config(replace(self.state.config, exposure=exposure), persist=False, render=False)
+        self._print_proof()
+        self.config_updated.emit()
+
+    def pick_proof_cell(self, index: int) -> None:
+        """Take a version as the new center. In Pick Better the center itself skips the round."""
+        proof = self.state.proof
+        if proof is None or proof.frame(index) is None:
             return
-        already_up = self.state.pick_better
-        self.state.pick_better = True
-        self.pick_better_ready.emit(current, left, right)
-        if not already_up:
-            self.pick_better_changed.emit(True)
-        self.set_status(tr("Pick Better ready. Click the better version."), 4000)
-
-    def pick_better_select(self, side: int) -> None:
-        """Commit the chosen candidate's field, then propose the next pair.
-
-        A pick never ends the session: the user ends via the Finish button or the toggle, so every
-        pick advances the cursor and re-renders the next pair.
-        """
-        if not self.state.pick_better or self._pick_better_progress is None:
+        if index == 0 and proof.progress is None:
             return
-        self._pick_better_undo.append((self.state.config, self._pick_better_progress))
-        old = self.state.config
-        progress = self._pick_better_progress
-        new_config, next_progress = apply_pick(old, progress, side, scale=self._pick_better_diff_scale)
-        self.session.update_config(new_config, persist=True)
-        self._pick_better_progress = next_progress
-        self.pick_better_moved.emit(move_summary(old, new_config, progress))
-        self._request_pick_better_pair()
+        before = self.state.config
+        proof.picks.append((before.exposure, proof.papers, proof.progress))
+        if proof.progress is not None:
+            if index == 0:
+                _, proof.progress = reject_and_advance(before, proof.progress)
+                self._print_proof()
+                return
+            progress = proof.progress
+            side = 0 if proof.cells[index].slot[0] < 0 else 1
+            after, proof.progress = apply_pick(before, progress, side, scale=PICK_SCALES[proof.step])
+            self.set_status(move_summary(before, after, progress), 3000)
+        elif proof.papers:
+            papers = list(proof.papers)
+            papers[0], papers[index] = papers[index], papers[0]
+            proof.papers = tuple(papers)
+        self._set_proof_center(proof.cells[index].exposure)
 
-    def pick_better_reject(self) -> None:
-        """Reject both candidates (keep the middle current photo) and advance to the next parameter.
+    def step_proof(self, dx: int, dy: int) -> bool:
+        """An arrow key takes the version on that side; papers step in dropdown order. True = consumed."""
+        proof = self.state.proof
+        if proof is None:
+            return False
+        if proof.kind is ProofKind.PAPER:
+            keys = list(self._paper_names())
+            wanted = keys.index(proof.papers[0]) + (dx or dy)
+            if 0 <= wanted < len(keys):
+                self.pick_proof_cell(proof.papers.index(keys[wanted]))
+            return True
+        for index, cell in enumerate(proof.cells):
+            if index and cell.slot == (dx, dy):
+                self.pick_proof_cell(index)
+                break
+        return True
 
-        A reject is not a selection: the config and the selection counts stay put, so the next
-        parameter's first round still opens at its bold step.
-        """
-        if not self.state.pick_better or self._pick_better_progress is None:
+    def undo_proof_pick(self) -> None:
+        proof = self.state.proof
+        if proof is None or not proof.picks:
             return
-        self._pick_better_undo.append((self.state.config, self._pick_better_progress))
-        _, next_progress = reject_and_advance(self.state.config, self._pick_better_progress)
-        self._pick_better_progress = next_progress
-        self._request_pick_better_pair()
+        exposure, proof.papers, proof.progress = proof.picks.pop()
+        self._set_proof_center(exposure)
 
-    def pick_better_finish(self) -> None:
-        """End Pick Better, leaving the committed config as the final edit."""
-        if not (self.state.pick_better or self.state.pick_better_pending):
-            return
-        self._clear_pick_better()
-        self.request_render()
+    def undo(self) -> None:
+        """The last pick while the proof view has one, else the last edit."""
+        if self.state.proof is not None and self.state.proof.picks:
+            self.undo_proof_pick()
+        else:
+            self.session.undo()
 
-    def pick_better_undo(self) -> None:
-        """Revert the last pick and re-propose the pair it was chosen from.
+    def set_proof_step(self, step: int) -> None:
+        proof = self.state.proof
+        if proof is not None and step != proof.step:
+            proof.step = self._proof_steps[proof.kind] = step
+            self._print_proof()
 
-        The pair is deterministic from (config, progress), so restoring both reproduces the exact
-        two candidates; the current-edit preview reflects the restored config.
-        """
-        if not self.state.pick_better or not self._pick_better_undo:
-            return
-        config, progress = self._pick_better_undo.pop()
-        self.session.update_config(config, persist=True)
-        self._pick_better_progress = progress
-        self._request_pick_better_pair()
-
-    def pick_better_set_diff(self, scale: float) -> None:
-        """Scale the A/B spread live. A render already in flight re-requests on finish, so the
-        new spread is shown without waiting for a pick; a settled pair re-renders at once."""
-        self._pick_better_diff_scale = scale
-        if self._pick_better_progress is not None and not self.state.pick_better_pending:
-            self._request_pick_better_pair()
-
-    def pick_better_set_route(self, param_order: tuple[int, ...], randomize: bool) -> None:
-        """Apply the Custom Routing window's route: set the round order and the randomize choice,
-        then re-request the in-flight pair so the new order shows at once.
-
-        The route is the randomize-off order the drag-and-drop sets; turning randomize on shuffles
-        a copy into randomize_order and leaves the route untouched, so turning it off restores it.
-        """
-        if self._pick_better_progress is None or not (self.state.pick_better or self.state.pick_better_pending):
-            return
-        progress = self._pick_better_progress
-        randomize_order = shuffle_order() if randomize else progress.randomize_order
-        self._pick_better_progress = replace(progress, param_order=tuple(param_order), randomize=randomize, randomize_order=randomize_order)
-        self._request_pick_better_pair()
+    def set_proof_region(self, region: int) -> None:
+        proof = self.state.proof
+        if proof is not None and region != proof.region:
+            proof.region = region
+            self._print_proof()
 
     def pick_better_route(self) -> tuple[tuple[int, ...], bool]:
-        """The current round order and randomize choice, to seed the Custom Routing window."""
-        progress = self._pick_better_progress
+        """The round order and the randomize choice, to seed the Custom Routing window."""
+        progress = self.state.proof.progress if self.state.proof is not None else None
         if progress is None:
             return tuple(range(len(PICK_PARAMS))), False
         return progress.param_order, progress.randomize
 
-    def _on_pick_better_error(self, _message: str) -> None:
-        """A render that errors never reaches on_pick_better_finished, and the stuck `pending`
-        flag holds the progress bar open and blocks a reprint."""
-        if self.state.pick_better_pending:
-            self._clear_pick_better()
+    def pick_better_set_route(self, param_order: tuple[int, ...], randomize: bool) -> None:
+        """Apply the Custom Routing window's route. Randomize shuffles a copy, so the route itself stays."""
+        proof = self.state.proof
+        if proof is None or proof.progress is None:
+            return
+        order = shuffle_order() if randomize else proof.progress.randomize_order
+        proof.progress = replace(proof.progress, param_order=tuple(param_order), randomize=randomize, randomize_order=order)
+        self._print_proof()
+
+    def _close_proof(self, keep: bool = True) -> None:
+        """Drop the view and the round in flight. The picks become one history step, or go."""
+        if self.state.proof is None:
+            return
+        self.state.proof = None
+        self._proof_request += 1
+        self.render_worker.proof_request = self._proof_request
+        if keep:
+            self.session._commit_preview()
+        else:
+            self.session.discard_preview()
+        self.proof_changed.emit()
+
+    def _save_active_edit(self) -> None:
+        """Write the open frame's edit, the picks of an open proof included, so a batch reading the DB sees it."""
+        self.keep_proof()
+        self.session.save_active_edit()
+
+    def keep_proof(self) -> None:
+        self._end_proof(keep=True)
+
+    def cancel_proof(self) -> None:
+        """Close the view and put back the edit it opened on."""
+        self._end_proof(keep=False)
+
+    def _end_proof(self, keep: bool) -> None:
+        if self.state.proof is None:
+            return
+        self._close_proof(keep)
+        self.config_updated.emit()
+        self.request_render()
 
     def handle_crop_rect_changed(self, nx1: float, ny1: float, nx2: float, ny2: float, persist: bool) -> None:
         """Live-updates (persist=False) or commits (persist=True) the manual crop rect
@@ -6876,7 +6663,7 @@ class AppController(QObject):
             self.exit_compare()
             self.reset_all_peeks()
             self._end_flat_scan()
-            self._clear_test_strip()
+            self._close_proof()
             axes = {f: bool(getattr(process, f)) for f in _AVERAGE_FIELDS}
             if not any(axes.values()):
                 axes = {"use_luma_average": True, "use_color_average": True, "use_cast_average": self._cast_average_applies()}
@@ -7949,7 +7736,7 @@ class AppController(QObject):
         frames = [(i, self.state.uploaded_files[i]) for i in indices if 0 <= i < len(self.state.uploaded_files)]
         if not frames or any(composite_kind(f) for _, f in frames):
             return
-        self.session.save_active_edit()
+        self._save_active_edit()
         trashed: list[int] = []
         errors: list[str] = []
         for i, f in frames:
@@ -7977,7 +7764,7 @@ class AppController(QObject):
         a discovery during the confirm dialog can shift the indices."""
         if self._batch_busy(tr("Merge to TIFF Negative")):
             return
-        self.session.save_active_edit()
+        self._save_active_edit()
         by_path = {f["path"]: f for f in self.state.uploaded_files}
         taken: set[str] = set()
         tasks = []
@@ -8018,7 +7805,7 @@ class AppController(QObject):
         """Trashing the sources replaces the frame; keeping them adds the TIFF beside it.
         A frame whose edit did not move keeps its sources."""
         self._end_batch("frame_merge")
-        self.session.save_active_edit()
+        self._save_active_edit()
         repo = self.session.repo
         index_by_path = {f["path"]: i for i, f in enumerate(self.state.uploaded_files) if composite_kind(f)}
         replacements: dict[int, dict] = {}
@@ -8136,7 +7923,7 @@ class AppController(QObject):
         if any(wanted & set(source_files(f)) for f in files if not can_edit_triplet(f)):
             self.set_status(tr("A file is already part of a stitch, an HDR merge, a diptych or a half frame"), 4000, kind="warning")
             return
-        self.session.save_active_edit()
+        self._save_active_edit()
         indices = {i for i, f in enumerate(files) if wanted & set(source_files(f))}
         if opened is not None:
             indices.add(index)
@@ -8213,7 +8000,7 @@ class AppController(QObject):
         asset = self.state.uploaded_files[idx]
         if not is_plain_triplet(asset):
             return
-        self.session.save_active_edit()
+        self._save_active_edit()
         paths = [p for p in (asset["path"], asset["green_path"], asset["blue_path"]) if os.path.exists(p)]
         forget_triplets(self.session.repo, [asset["path"]])
         self._drop_dissolved_composite(idx)
@@ -9133,11 +8920,10 @@ class AppController(QObject):
         if ends_overlays and (self.state.negative_peek or self.state.embedded_peek) and not self._peek_shows(self.state.config):
             self.reset_all_peeks()
 
-        # The strip's patches were printed from the config as it stood, so once the edit
-        # moves they prove something else. Drop them, which also cancels a strip still
-        # building. Zone pins die the same way.
+        # The cells were printed from the config as it stood, so once the edit moves they prove
+        # something else. Zone pins die the same way.
         if ends_overlays:
-            self._clear_test_strip()
+            self._close_proof()
             self._drop_zone_pins()
 
         # Flat Scan follows the edit. From here on an override is tested as config_override,
@@ -9287,10 +9073,7 @@ class AppController(QObject):
                     and st.peek_frame is None
                     and not st.flat_peek
                     and not st.average_peek
-                    and not st.test_strip
-                    and not st.test_strip_pending
-                    and not st.pick_better
-                    and not st.pick_better_pending
+                    and st.proof is None
                     and st.last_metrics.get("render_identity") == (st.current_file_hash, st.config)
                     and not st.last_metrics.get("crop_preview_full")
                     and not st.last_metrics.get("splash")
@@ -9368,7 +9151,7 @@ class AppController(QObject):
             (turning or st.active_tool == ToolMode.CROP_MANUAL)
             and st.gpu_enabled
             and not st.gpu_viewport_failed
-            and not (st.compare_mode or st.compare_hold or st.test_strip or st.export_size_view)
+            and not (st.compare_mode or st.compare_hold or st.proof is not None or st.export_size_view)
             and not (st.flat_peek or st.average_peek or st.negative_peek or st.embedded_peek or st.flatfield_peek)
             and self.active_diptych() is None
         )
@@ -9562,14 +9345,11 @@ class AppController(QObject):
 
     def begin_compare_hold(self) -> None:
         """Show the baseline over the whole picture until end_compare_hold. Only over the print:
-        a peek, the test strip or an uncropped tool view has no baseline that lines up."""
+        a peek, the proof view or an uncropped tool view has no baseline that lines up."""
         st = self.state
         if (
             st.preview_raw is None
-            or st.test_strip
-            or st.test_strip_pending
-            or st.pick_better
-            or st.pick_better_pending
+            or st.proof is not None
             or st.negative_peek
             or st.flat_peek
             or st.average_peek
@@ -9665,8 +9445,7 @@ class AppController(QObject):
                 self.state.flatfield_peek = False
                 self.flatfield_peek_changed.emit(False)
             # Same reason the strip and the peek are exclusive: both want the canvas.
-            self._clear_test_strip()
-            self._clear_pick_better()
+            self._close_proof()
             need_baseline = (
                 not isinstance(self.state.compare_before, (np.ndarray, GPUTexture))
                 or self.state.compare_before_key != self._compare_before_key()
@@ -9701,7 +9480,7 @@ class AppController(QObject):
         self._geometry_turn_gen += 1
         self._transform_active_thumbnail(QTransform().rotate(-90 * direction))
         st = self.state
-        if st.test_strip or st.negative_peek or st.embedded_peek or st.flatfield_peek or st.export_size_view:
+        if st.proof is not None or st.negative_peek or st.embedded_peek or st.flatfield_peek or st.export_size_view:
             return
         st.export_view = None
         with st.metrics_lock:
@@ -9729,7 +9508,7 @@ class AppController(QObject):
         self._geometry_turn_gen += 1
         self._transform_active_thumbnail(QTransform().scale(-1.0, 1.0) if horizontal else QTransform().scale(1.0, -1.0))
         st = self.state
-        if st.test_strip or st.negative_peek or st.embedded_peek or st.flatfield_peek or st.export_size_view:
+        if st.proof is not None or st.negative_peek or st.embedded_peek or st.flatfield_peek or st.export_size_view:
             return
         st.export_view = None
         with st.metrics_lock:
@@ -9843,8 +9622,7 @@ class AppController(QObject):
             if self.state.flatfield_peek:
                 self.state.flatfield_peek = False
                 self.flatfield_peek_changed.emit(False)
-            self._clear_test_strip()
-            self._clear_pick_better()
+            self._close_proof()
             if self.state.active_tool in PRINT_ONLY_TOOLS:
                 self.set_active_tool(ToolMode.NONE)
 
@@ -9927,7 +9705,7 @@ class AppController(QObject):
             if self.state.flatfield_peek:
                 self.state.flatfield_peek = False
                 self.flatfield_peek_changed.emit(False)
-            self._clear_test_strip()
+            self._close_proof()
 
         self.state.negative_peek = target
         self._peek_sections = _peek_hidden_sections(self.state.config)
@@ -10018,7 +9796,7 @@ class AppController(QObject):
     def toggle_export_size_view(self, force: Optional[bool] = None) -> None:
         """Show the frame as it exports, at the export size, without changing the edit. It follows
         each edit once its export render lands. Exclusive with the peeks, the compare view and the
-        test strip."""
+        proof view."""
         if self.state.preview_raw is None:
             return
         target = (not self.state.export_size_view) if force is None else force
@@ -10028,7 +9806,7 @@ class AppController(QObject):
             self.exit_compare()
             self.reset_all_peeks()
             self._end_flat_scan()
-            self._clear_test_strip()
+            self._close_proof()
         self.state.export_size_view = target
         self.export_size_view_changed.emit(target)
         if target and self.state.export_view is not None:
@@ -10120,7 +9898,7 @@ class AppController(QObject):
         """Show the camera's embedded preview, without changing the saved edit.
 
         ``force`` sets an explicit state; otherwise toggles. Mutually exclusive with the
-        other peeks, the before/after compare view and the test strip. A source that carries
+        other peeks, the before/after compare view and the proof view. A source that carries
         no preview (a scanner TIFF, most DNGs) says so and stays off.
         """
         if self.state.preview_raw is None:
@@ -10146,7 +9924,7 @@ class AppController(QObject):
                 self.state.flatfield_peek = False
                 self.flatfield_peek_changed.emit(False)
             self._end_export_size_view()
-            self._clear_test_strip()
+            self._close_proof()
 
         self.state.embedded_peek = target
         self._peek_sections = _peek_hidden_sections(self.state.config)
@@ -10207,7 +9985,7 @@ class AppController(QObject):
 
     def toggle_flatfield_peek(self, force: Optional[bool] = None) -> None:
         """Show how well the selected Flat Field profile corrects its own reference. Excludes the
-        other peeks, the compare view and the test strip. With no profile it says so and stays off."""
+        other peeks, the compare view and the proof view. With no profile it says so and stays off."""
         from negpy.services.assets.flatfield import FlatFieldProfiles
 
         if self.state.preview_raw is None:
@@ -10232,7 +10010,7 @@ class AppController(QObject):
                     setattr(self.state, flag, False)
                     signal.emit(False)
             self._end_export_size_view()
-            self._clear_test_strip()
+            self._close_proof()
 
         self.state.flatfield_peek = target
         self.flatfield_peek_changed.emit(target)
@@ -11909,6 +11687,7 @@ class AppController(QObject):
         if self._cleaned_up:
             return
         self._cleaned_up = True
+        self._close_proof()
         self._flush_brush_size()
         self._render_debounce.stop()
         self._cursor_readout_timer.stop()
