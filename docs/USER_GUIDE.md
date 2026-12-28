@@ -344,13 +344,12 @@ How light or dark the print is, and how much contrast it has.
 *   **Test Strip** (`Shift+T`): versions around your photo, darker toward the bottom and with more contrast toward the right. Click one to move there, then press **Keep**.
 *   **Shadows Density** / **Highlights Density** (fold under Print Density): darken or lighten only the shadows or the highlights.
 *   **Shadows Grade** / **Highlights Grade** (fold under ISO-R Grade): contrast in the shadows or the highlights only.
+*   **White Point** / **Black Point**: how early the bright parts reach white and the dark parts reach black. Higher makes that end lighter; lower makes it darker.
 *   **Printing Aids** (fold):
     *   **Preflash**: brings back detail in the brightest areas.
     *   **Diffusion**: a soft glow; dark areas spread into bright ones.
     *   **Contrast Mask**: opens up large dark areas and holds back large bright ones, and keeps fine detail. In the darkroom, a printer gets this with a soft, blurred mask placed on the negative. In digital printing, Fujifilm Frontier scanners get a similar effect with HyperTone. Areas far from mid-gray change most, so a low-contrast frame changes little.
-*   **Global / R / G / B**: R, G or B applies the grades to one color only, for a cast that differs between shadows and highlights.
-
-**White Point** and **Black Point** are on the Roll tab's **Metering** card ([§10.4](#104-metering-negative--positive)).
+*   **Global / R / G / B**: R, G or B applies the grades and the points to one color only, for a cast that differs between shadows and highlights.
 
 <!-- panel:color -->
 ### 5.2 Filtration: color balance
@@ -612,7 +611,6 @@ To turn a negative into a positive, NegPy measures its darkest and brightest par
 *   **Luma Range Clip** (fold): how tightly black and white are set. Positive gives more contrast, for dense or foggy negatives. Negative keeps more shadow and highlight detail.
 *   **Color Clip** (fold): how tightly the color balance is set.
 *   **Dmin** / **Dmax** (Pick by Hand fold): for a frame that NegPy measures badly. Click **Dmin**, then the film base or the deepest shadow, to set the black point. Click **Dmax**, then the brightest highlight, to set the white point. Each **×** clears its own point. Both are off while the frame prints on the roll average.
-*   **White Point** / **Black Point** (fold): move the measured white and black points. A positive white point brightens the print; a positive black point lifts the blacks. **R / G / B** moves one color only.
 
 A **slide** needs no inversion: the tone controls shape the picture directly. Auto Density and Auto Grade start off; turn them on for a faded slide. On a slide, Draw Region sets the area that Estimate, Remove Stain, Cast Removal, Auto Density and Auto Grade measure. Draw it before you click Estimate. In Lightroom terms, Exposure is Print Density (lower is brighter), Contrast is ISO-R Grade, and Shadows and Highlights are Shadows and Highlights Density.
 

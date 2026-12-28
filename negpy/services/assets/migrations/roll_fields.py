@@ -1,10 +1,7 @@
-"""One-time lock for fields that became roll defaults after frames already carried their
-own value: White/Black Point and their per-layer trims (Normalization), and Highlight
-Recovery (Raw Decode). No roll has a default for them yet, so a frame's own value still
-renders; the first Roll push would overwrite it on every frame that is not locked. This
-locks the card on each frame whose saved value differs from the default, in every roll
-that holds it. Best-effort and idempotent: guarded by a done flag, and it never raises
-into app startup.
+"""One-time moves of fields between the roll cards and the frames. Each keeps what every
+frame renders: a field that joins a roll card locks that card on a frame that already holds
+its own value, and a field that leaves one gives each frame the value it took from its roll.
+Best-effort and idempotent: guarded by a done flag, and none raises into app startup.
 """
 
 import json
@@ -28,21 +25,24 @@ _AUTO_CROP_FLAG = "auto_crop_roll_card_v1"
 _RAW_DECODE_SPLIT_FLAG = "raw_decode_linear_raw_v1"
 _CROP_TO_FRAMES_FLAG = "crop_to_frames_v1"
 _FILM_ENCODING_FLAG = "film_card_source_encoding_v1"
+_POINTS_TO_FRAMES_FLAG = "points_to_frames_v1"
 
 # The Crop card's settings, which were the roll's "autocrop" card; Auto Crop was its "auto_crop" card.
 _CROP_SHAPE_FIELDS = ("autocrop_mode", "autocrop_offset", "autocrop_rebate_trim", "autocrop_ratio", "autocrop_square")
 
+# White and Black Point, which were on the roll's "process" card.
+_POINT_FIELDS = (
+    "white_point_offset",
+    "black_point_offset",
+    "white_point_trim_red",
+    "white_point_trim_green",
+    "white_point_trim_blue",
+    "black_point_trim_red",
+    "black_point_trim_green",
+    "black_point_trim_blue",
+)
+
 NEW_ROLL_FIELDS = {
-    "process": (
-        "white_point_offset",
-        "black_point_offset",
-        "white_point_trim_red",
-        "white_point_trim_green",
-        "white_point_trim_blue",
-        "black_point_trim_red",
-        "black_point_trim_green",
-        "black_point_trim_blue",
-    ),
     "demosaic": ("highlight_reconstruction",),
 }
 
@@ -56,6 +56,8 @@ def _rolls_for_row(repo, file_hash: str, file_path: str) -> list:
 
 
 def migrate_new_roll_field_locks(repo) -> None:
+    """Highlight Recovery is a roll default (the ``demosaic`` card). Locks that card on every frame saved
+    with its own value, so the first Roll push does not overwrite it."""
     if repo.get_global_setting(_DONE_FLAG):
         return
     try:
@@ -86,8 +88,7 @@ def migrate_new_roll_field_locks(repo) -> None:
 def migrate_baseline_card_split(repo) -> None:
     """Use Luma/Color Average left the Normalization (``process``) card for their own
     ``baseline`` card. A frame locked on the old card keeps both halves of that lock, so
-    nothing it renders changes. Runs before migrate_new_roll_field_locks, whose new
-    ``process`` locks are about White/Black Point alone."""
+    nothing it renders changes."""
     if repo.get_global_setting(_BASELINE_SPLIT_FLAG):
         return
     try:
@@ -260,9 +261,68 @@ def migrate_film_card_source_encoding(repo) -> None:
     repo.save_global_setting(_FILM_ENCODING_FLAG, True)
 
 
+def migrate_points_to_frames(repo) -> None:
+    """White and Black Point are Tone fields, not part of the Metering (``process``) roll card. A saved
+    frame that followed its roll keeps the roll's points as its own, a frame with no saved edit gets them
+    from the roll's frame seed; the roll's points go, and so does a card lock that only the points held."""
+    if repo.get_global_setting(_POINTS_TO_FRAMES_FLAG):
+        return
+    try:
+        saved = rolls.saved_rolls(repo)
+        shipped = ProcessConfig()
+        metering = rolls.card_fields("process")
+        roll_points = {}
+        for roll_id, entry in saved.items():
+            values = {f: float(v) for f, v in entry.get("defaults", {}).items() if f in _POINT_FIELDS}
+            if values:
+                roll_points[roll_id] = values
+        unlocks = []
+        with closing(sqlite3.connect(repo.edits_db_path)) as conn, conn:
+            rows = conn.execute("SELECT file_hash, settings_json, file_path FROM file_settings").fetchall()
+            for file_hash, settings_json, file_path in rows:
+                base = rolls.unforked_hash(file_hash)
+                try:
+                    data = json.loads(settings_json) if settings_json else {}
+                except (ValueError, TypeError):
+                    continue
+                following = None
+                for roll_id in _rolls_for_row(repo, file_hash, file_path):
+                    if roll_id not in saved or (file_hash == base and rolls.is_forked(repo, roll_id, base)):
+                        continue
+                    if "process" not in rolls.frame_override_cards(repo, roll_id, base):
+                        if following is None and roll_id in roll_points:
+                            following = roll_id
+                        continue
+                    reference = {
+                        **{f: getattr(shipped, f) for f in (*metering, *_POINT_FIELDS)},
+                        **rolls.frame_baseline(repo, roll_id, base, "process"),
+                        **saved[roll_id].get("defaults", {}),
+                    }
+                    matches = {f: rolls.same_value(data.get(f, getattr(shipped, f)), reference[f]) for f in (*metering, *_POINT_FIELDS)}
+                    # A lock with nothing different on it is a pin the user set, so it stays.
+                    if all(matches[f] for f in metering) and not all(matches[f] for f in _POINT_FIELDS):
+                        unlocks.append((roll_id, base))
+                if following is not None:
+                    data.update(roll_points[following])
+                    conn.execute(
+                        "UPDATE file_settings SET settings_json = ? WHERE file_hash = ?", (json.dumps(data, default=str), file_hash)
+                    )
+        for roll_id, base in unlocks:
+            rolls.set_frame_override(repo, roll_id, base, "process", False)
+        for roll_id, values in roll_points.items():
+            rolls.add_frame_seed(repo, roll_id, **values)
+            rolls.restore_roll_fields(repo, roll_id, {f: rolls._ABSENT for f in values})
+    except Exception:
+        logger.exception("White and Black Point move to the frames failed; continuing without it")
+    repo.save_global_setting(_POINTS_TO_FRAMES_FLAG, True)
+
+
 def with_frame_seed(config: WorkspaceConfig, seed: dict) -> WorkspaceConfig:
-    """*config* with the crop and Cast Removal of a roll's frame seed."""
+    """*config* with the crop, Cast Removal, and White and Black Point of a roll's frame seed."""
     config = _with_roll_crop(config, seed, set())
+    points = {f: float(seed[f]) for f in _POINT_FIELDS if f in seed}
+    if points:
+        config = replace(config, process=replace(config.process, **points))
     if "cast_removal_strength" in seed:
         config = replace(config, exposure=replace(config.exposure, cast_removal_strength=float(seed["cast_removal_strength"])))
     return config

@@ -42,6 +42,7 @@ from negpy.desktop.settings_catalog import (
     FRAME_CARD_FIELDS,
     GEOMETRY_FIELDS,
     PAPER_FIELDS,
+    POINT_FIELDS,
     TONE_FIELDS,
     frame_card_rows,
     roll_card_rows,
@@ -117,14 +118,6 @@ _METERING_FIELDS = (
     "lock_bounds",
     "luma_range_clip",
     "color_range_clip",
-    "white_point_offset",
-    "black_point_offset",
-    "white_point_trim_red",
-    "white_point_trim_green",
-    "white_point_trim_blue",
-    "black_point_trim_red",
-    "black_point_trim_green",
-    "black_point_trim_blue",
 )
 _BASELINE_FIELDS = (
     "use_luma_average",
@@ -154,16 +147,15 @@ _SECTION_CARDS: dict[str, tuple[str, ...]] = {
 }
 
 
-# Cards whose whole body only changes the print: the config section and fields each one owns.
-# The mixed cards (Filtration, Paper Response) gate their own controls.
-_PRINT_ONLY_CARDS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "tone_section": ("exposure", TONE_FIELDS),
-    "local_section": ("local", ()),
-    "lab_section": ("lab", ()),
-    "altproc_section": ("altproc", ()),
-    "toning_section": ("toning", ()),
-    "retouch_section": ("retouch", ()),
-    "finish_section": ("finish", ()),
+# Cards whose whole body only changes the print, and the config section each one owns.
+# The mixed cards (Tone, Filtration, Paper Response) gate their own controls.
+_PRINT_ONLY_CARDS: dict[str, str] = {
+    "local_section": "local",
+    "lab_section": "lab",
+    "altproc_section": "altproc",
+    "toning_section": "toning",
+    "retouch_section": "retouch",
+    "finish_section": "finish",
 }
 
 
@@ -897,15 +889,17 @@ class ControlsPanel(QWidget):
                 ["color_range_clip_inc", "color_range_clip_dec"],
             )
         )
-        proc.white_point_slider.setToolTip(
+        exp.white_point_slider.setToolTip(
             tooltip_with_shortcut(
-                tr("Moves the white point: positive brightens the print, and negative brings back highlights."),
+                tr(
+                    "White Point: how early the highlights reach white, as a printer sets with exposure; higher is brighter, lower brings back detail."
+                ),
                 ["white_point_inc", "white_point_dec"],
             )
         )
-        proc.black_point_slider.setToolTip(
+        exp.black_point_slider.setToolTip(
             tooltip_with_shortcut(
-                tr("Moves the black point: positive lifts the blacks, and negative makes them deeper."),
+                tr("Black Point: how early the shadows reach maximum black; higher lifts the blacks, lower makes them deeper."),
                 ["black_point_inc", "black_point_dec"],
             )
         )
@@ -1133,14 +1127,14 @@ class ControlsPanel(QWidget):
         """
         flat = self.controller.state.flat_peek
         blocked = set()
-        for attr, (section, fields) in _PRINT_ONLY_CARDS.items():
-            card_blocked = flat and not reaches_flat_master(section, *fields)
+        for attr, section in _PRINT_ONLY_CARDS.items():
+            card_blocked = flat and not reaches_flat_master(section)
             getattr(self, attr).content_area.setEnabled(not card_blocked)
             if card_blocked:
                 blocked.add(attr)
         self._sync_pick_better_btn()
         self.roll_flat_scan_hint.setVisible(flat and not self.process_sidebar.use_cast_avg_btn.isHidden())
-        self.auto_mirror_btn.setEnabled("tone_section" not in blocked)
+        self.auto_mirror_btn.setEnabled(not self.tone_sidebar.flat_blocked("exposure", *TONE_FIELDS))
         for page in self.pages:
             hint = self.flat_scan_hints.get(page["key"])
             if hint is not None:
@@ -1292,7 +1286,10 @@ class ControlsPanel(QWidget):
         fields = {"color": COLOR_FIELDS, "tone": TONE_FIELDS, "paper": PAPER_FIELDS}.get(key)
         if fields is not None:
             mode = cfg.process.process_mode
-            return replace(cfg, exposure=replace(cfg.exposure, **{f: _default_exposure_field(f, mode) for f in fields}))
+            cfg = replace(cfg, exposure=replace(cfg.exposure, **{f: _default_exposure_field(f, mode) for f in fields}))
+            if key == "tone":
+                cfg = replace(cfg, process=replace(cfg.process, **{f: getattr(_DEFAULT_PROCESS, f) for f in POINT_FIELDS}))
+            return cfg
         return replace(cfg, **{key: getattr(_DEFAULT_CONFIG, key)})
 
     def _reset_film_fields(self) -> None:
@@ -1308,7 +1305,7 @@ class ControlsPanel(QWidget):
             self.controller.set_process_mode(_DEFAULT_PROCESS.process_mode)
 
     def _reset_tone_fields(self) -> None:
-        self._reset_exposure_fields(TONE_FIELDS)
+        self.controller.session.update_config(self._card_off_config("tone"), persist=True)
 
     def _reset_process_fields(self, fields, cards=()) -> None:
         """Calibration, Demosaic and Normalization all live on ProcessConfig, so each
@@ -1384,6 +1381,7 @@ class ControlsPanel(QWidget):
         shown_color = ("bw_filter",) if is_mono(cfg.process) else tuple(f for f in COLOR_FIELDS if f != "bw_filter")
         color_count = sum(getattr(exp, f) != _default_exposure_field(f, mode) for f in shown_color)
         tone_count = sum(getattr(exp, f) != _default_exposure_field(f, mode) for f in TONE_FIELDS)
+        tone_count += sum(getattr(cfg.process, f) != getattr(_proc, f) for f in POINT_FIELDS)
         paper_count = sum(
             getattr(exp, f) != _default_exposure_field(f, mode) and not unused_in_mode("exposure", f, cfg) for f in PAPER_FIELDS
         )

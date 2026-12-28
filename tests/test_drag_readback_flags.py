@@ -17,17 +17,13 @@ def _readback_kwarg(mock) -> bool:
 def _process_stub() -> MagicMock:
     panel = MagicMock()
     panel.state.config.process = MagicMock(lock_bounds=False)
-    panel._wp_field.return_value = "white_point_offset"
-    panel._bp_field.return_value = "black_point_offset"
     return panel
 
 
 def test_process_roll_default_sliders_follow_persist() -> None:
-    """Analysis Buffer, the range clips and White/Black Point are Normalization-card,
-    roll-eligible -- set_roll_default, not a bare update_config_section."""
+    """Analysis Buffer and the range clips are Metering-card, roll-eligible --
+    set_roll_default, not a bare update_config_section."""
     for handler in (
-        ProcessSidebar._on_white_point_changed,
-        ProcessSidebar._on_black_point_changed,
         ProcessSidebar._on_buffer_changed,
         ProcessSidebar._on_luma_range_clip_changed,
         ProcessSidebar._on_color_range_clip_changed,

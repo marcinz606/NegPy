@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import QDialog, QHBoxLayout
 
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.auto_sliders import grade_softest_reached, shown_values, stored_value
+from negpy.desktop.settings_catalog import TONE_FIELDS
 from negpy.desktop.view.confirm import warn_targets_affect_unbaked
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
@@ -57,9 +58,9 @@ def channel_pages(chooser: SegmentedChoice, config: object, rows) -> tuple[Slide
 
 
 class ToneSidebar(BaseSidebar):
-    """Print/zone density, Grade, split Grade, Preflash, Diffusion and Contrast Mask, with a
-    [Global/R/G/B] channel selector scoping Grade and split Grade to per-layer trims
-    (crossover correction)."""
+    """Print/zone density, Grade, split Grade, White/Black Point, Preflash, Diffusion and Contrast
+    Mask, with a [Global/R/G/B] channel selector scoping Grade, split Grade and the points to
+    per-layer trims (crossover correction)."""
 
     def _init_ui(self) -> None:
         conf = self.state.config.exposure
@@ -160,8 +161,23 @@ class ToneSidebar(BaseSidebar):
         )
         self.split_grade_fold = rail_fold("tone_split_grade", self.grade_slider, self.shadow_grade_slider, self.highlight_grade_slider)
         self.split_grade_fold.attach(self.grade_trim_slider)
+        process, process_default = self.state.config.process, DEFAULT_WORKSPACE_CONFIG.process
+        self.white_point_slider = CompactSlider(
+            tr("White Point"), -0.25, 0.25, process_default.white_point_offset, value=process.white_point_offset, has_neutral=True
+        )
+        self.black_point_slider = CompactSlider(
+            tr("Black Point"), -0.25, 0.25, process_default.black_point_offset, value=process.black_point_offset, has_neutral=True
+        )
         self.layout.addLayout(
-            slider_rows(self.density_slider, density_fold, self.grade_slider, self.grade_trim_slider, self.split_grade_fold)
+            slider_rows(
+                self.density_slider,
+                density_fold,
+                self.grade_slider,
+                self.grade_trim_slider,
+                self.split_grade_fold,
+                self.white_point_slider,
+                self.black_point_slider,
+            )
         )
 
         self.contrast_mask_slider = CompactSlider(
@@ -241,11 +257,24 @@ class ToneSidebar(BaseSidebar):
             (tr("Shadows Grade"), self.shadow_grade_slider, self.shadow_grade_slider, "shadow_grade"),
             (tr("Highlights Grade"), self.highlight_grade_slider, self.highlight_grade_slider, "highlight_grade"),
         )
-        return channel_pages(self.ch_btn, self.state.config.exposure, [(*row, f"{row[-1]}_trim") for row in rows])
+        points = (
+            (tr("White Point"), self.white_point_slider, self.white_point_slider, "white_point_offset", "white_point_trim"),
+            (tr("Black Point"), self.black_point_slider, self.black_point_slider, "black_point_offset", "black_point_trim"),
+        )
+        return channel_pages(self.ch_btn, self.state.config.exposure, [(*row, f"{row[-1]}_trim") for row in rows]) + channel_pages(
+            self.ch_btn, self.state.config.process, points
+        )
 
     def _curve_field(self, base: str) -> str:
         idx = self._channel_index()
         return base if idx == 0 else f"{base}_trim_{_CH_SUFFIX[idx - 1]}"
+
+    def _point_field(self, point: str) -> str:
+        idx = self._channel_index()
+        return f"{point}_offset" if idx == 0 else f"{point}_trim_{_CH_SUFFIX[idx - 1]}"
+
+    def _set_point(self, point: str, value: float, persist: bool) -> None:
+        self.update_config_section("process", render=True, persist=persist, readback_metrics=persist, **{self._point_field(point): value})
 
     def _sync_test_strip_btn(self) -> None:
         proof = self.state.proof
@@ -258,7 +287,10 @@ class ToneSidebar(BaseSidebar):
         self.ch_btn.currentChanged.connect(lambda _i: self.sync_ui())
 
         # White Point/Black Point live on ProcessConfig, not ExposureConfig like the rest of
-        # this panel, so they write to a different config section than the loop below.
+        # this panel, so they write to a different config section than the loops below.
+        for slider, point in ((self.white_point_slider, "white_point"), (self.black_point_slider, "black_point")):
+            slider.valueChanged.connect(lambda v, p=point: self._set_point(p, v, persist=False))
+            slider.valueCommitted.connect(lambda v, p=point: self._set_point(p, v, persist=True))
 
         for field, slider in self._driven_sliders().items():
             slider.valueChanged.connect(lambda v, f=field: self._set_driven(f, v, persist=False))
@@ -404,8 +436,16 @@ class ToneSidebar(BaseSidebar):
                 self.grade_trim_slider.setValue(getattr(conf, f"grade_trim_{ch}"))
                 self.shadow_grade_slider.setValue(getattr(conf, f"shadow_grade_trim_{ch}"))
                 self.highlight_grade_slider.setValue(getattr(conf, f"highlight_grade_trim_{ch}"))
+            self.white_point_slider.label.setText(tr("White Point") + suffix)
+            self.black_point_slider.label.setText(tr("Black Point") + suffix)
+            self.white_point_slider.setValue(getattr(proc, self._point_field("white_point")))
+            self.black_point_slider.setValue(getattr(proc, self._point_field("black_point")))
+            # The points move the flat master, so Flat Scan leaves them and their channel selector live.
+            print_live = not self.flat_blocked("exposure", *TONE_FIELDS)
             for w in self._global_only:
-                w.setEnabled(global_mode)
+                w.setEnabled(global_mode and print_live)
+            for w in (self.grade_slider, self.grade_trim_slider, self.split_grade_fold.content, self.aids_fold.content):
+                w.setEnabled(print_live)
             # WorkspaceConfig holds both off on a merge; greyed so the reason can show.
             merged = hdr_active(self.state.config.hdr)
             for action in (self.auto_density_action, self.auto_grade_action, self.auto_both_action):
@@ -415,7 +455,9 @@ class ToneSidebar(BaseSidebar):
             self.auto_merged_hint.setVisible(merged)
 
             for i, fields in enumerate(self._channel_fields, start=1):
-                self.ch_btn.set_edited(i, sum(getattr(conf, f) != 0.0 for f in fields))
+                trims = [getattr(conf, f) for f in fields]
+                trims += [getattr(proc, f"{point}_point_trim_{_CH_SUFFIX[i - 1]}") for point in ("white", "black")]
+                self.ch_btn.set_edited(i, sum(v != 0.0 for v in trims))
             self._sync_driven()
             self.contrast_mask_slider.setValue(conf.contrast_mask_strength)
             self.diffusion_slider.setValue(conf.diffusion)
@@ -438,6 +480,8 @@ class ToneSidebar(BaseSidebar):
             self.highlight_density_slider,
             self.shadow_grade_slider,
             self.highlight_grade_slider,
+            self.white_point_slider,
+            self.black_point_slider,
             self.contrast_mask_slider,
             self.diffusion_slider,
             self.preflash_slider,

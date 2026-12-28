@@ -31,15 +31,13 @@ def _push(repo, roll_id, key):
     return rolls.roll_for_id(repo, roll_id).get("section_pushes", {}).get(key, {})
 
 
-def test_locks_only_the_cards_whose_new_fields_a_frame_changed(repo):
-    roll = rolls.create_virtual_roll(repo, "Roll", ["/r/a.tif", "/r/b.tif", "/r/c.tif"])
-    repo.save_file_settings("a", _config(white_point_trim_red=0.02), file_path="/r/a.tif")
+def test_locks_only_the_card_whose_new_field_a_frame_changed(repo):
+    roll = rolls.create_virtual_roll(repo, "Roll", ["/r/b.tif", "/r/c.tif"])
     repo.save_file_settings("b", _config(highlight_reconstruction=2), file_path="/r/b.tif")
-    repo.save_file_settings("c", _config(analysis_buffer=0.1), file_path="/r/c.tif")
+    repo.save_file_settings("c", _config(analysis_buffer=0.1, white_point_offset=0.02), file_path="/r/c.tif")
 
     migrate_new_roll_field_locks(repo)
 
-    assert rolls.frame_override_cards(repo, roll, "a") == {"process"}
     assert rolls.frame_override_cards(repo, roll, "b") == {"demosaic"}
     assert rolls.frame_override_cards(repo, roll, "c") == set()
 
@@ -47,29 +45,29 @@ def test_locks_only_the_cards_whose_new_fields_a_frame_changed(repo):
 def test_locks_in_every_roll_that_holds_the_path(repo):
     first = rolls.create_virtual_roll(repo, "One", ["/r/a.tif"])
     second = rolls.create_virtual_roll(repo, "Two", ["/r/a.tif"])
-    repo.save_file_settings("a", _config(black_point_offset=-0.03), file_path="/r/a.tif")
+    repo.save_file_settings("a", _config(highlight_reconstruction=2), file_path="/r/a.tif")
 
     migrate_new_roll_field_locks(repo)
 
-    assert rolls.frame_override_cards(repo, first, "a") == {"process"}
-    assert rolls.frame_override_cards(repo, second, "a") == {"process"}
+    assert rolls.frame_override_cards(repo, first, "a") == {"demosaic"}
+    assert rolls.frame_override_cards(repo, second, "a") == {"demosaic"}
 
 
 def test_a_fork_locks_its_own_roll_under_the_unforked_hash(repo):
     own = rolls.create_virtual_roll(repo, "Own", ["/r/a.tif"])
     other = rolls.create_virtual_roll(repo, "Other", ["/r/a.tif"])
-    repo.save_file_settings(rolls.roll_edit_hash("a", own), _config(white_point_offset=0.05), file_path="/r/a.tif")
+    repo.save_file_settings(rolls.roll_edit_hash("a", own), _config(highlight_reconstruction=2), file_path="/r/a.tif")
 
     migrate_new_roll_field_locks(repo)
 
-    assert rolls.frame_override_cards(repo, own, "a") == {"process"}
+    assert rolls.frame_override_cards(repo, own, "a") == {"demosaic"}
     assert rolls.frame_override_cards(repo, other, "a") == set()
 
 
 def test_runs_once(repo):
     roll = rolls.create_virtual_roll(repo, "Roll", ["/r/a.tif"])
     migrate_new_roll_field_locks(repo)
-    repo.save_file_settings("a", _config(white_point_offset=0.05), file_path="/r/a.tif")
+    repo.save_file_settings("a", _config(highlight_reconstruction=2), file_path="/r/a.tif")
 
     migrate_new_roll_field_locks(repo)
 
@@ -222,3 +220,97 @@ def test_a_reset_frame_takes_its_rolls_frame_seed(repo, tmp_path):
     session.state.active_roll_id = roll
 
     assert session._reset_frame({"name": "a.tif", "path": path, "hash": "a"}).geometry.autocrop_ratio == "6:7"
+
+
+def _points(config):
+    p = config.process
+    return p.white_point_offset, p.black_point_offset, p.white_point_trim_red
+
+
+def _store_roll_points(repo, roll_id, **values):
+    """Points among the roll defaults, as an older database holds them."""
+    store = rolls._read(repo)
+    store[roll_id].setdefault("defaults", {}).update(values)
+    rolls._write(repo, store)
+
+
+def test_a_frame_that_followed_its_roll_keeps_the_rolls_points(repo):
+    from negpy.services.assets.migrations.roll_fields import migrate_points_to_frames
+
+    roll = rolls.create_virtual_roll(repo, "Roll", [f"/r/{n}.tif" for n in "abc"])
+    repo.save_file_settings("a", _config(black_point_offset=-0.03), file_path="/r/a.tif")
+    repo.save_file_settings("b", _config(white_point_offset=0.02), file_path="/r/b.tif")
+    rolls.set_frame_override(repo, roll, "b", "process", True)
+    _store_roll_points(repo, roll, white_point_offset=0.1, white_point_trim_red=0.04, analysis_buffer=0.12)
+
+    migrate_points_to_frames(repo)
+
+    assert _points(repo.load_file_settings("a")) == (0.1, -0.03, 0.04), "a point the roll never set stays the frame's"
+    assert _points(repo.load_file_settings("b")) == (0.02, 0.0, 0.0)
+    assert repo.load_file_settings("c") is None
+    assert rolls.roll_defaults(repo, roll) == {"analysis_buffer": 0.12}
+
+
+def test_a_lock_that_only_the_points_held_is_released(repo):
+    from negpy.services.assets.migrations.roll_fields import migrate_points_to_frames
+
+    roll = rolls.create_virtual_roll(repo, "Roll", [f"/r/{n}.tif" for n in "abc"])
+    repo.save_file_settings("a", _config(white_point_offset=0.02, analysis_buffer=0.12), file_path="/r/a.tif")
+    repo.save_file_settings("b", _config(white_point_offset=0.02, analysis_buffer=0.2), file_path="/r/b.tif")
+    repo.save_file_settings("c", _config(analysis_buffer=0.12), file_path="/r/c.tif")
+    for name in "abc":
+        rolls.set_frame_override(repo, roll, name, "process", True)
+    rolls.set_frame_override(repo, roll, "a", "lens", True)
+    _store_roll_points(repo, roll, analysis_buffer=0.12)
+
+    migrate_points_to_frames(repo)
+
+    assert rolls.frame_override_cards(repo, roll, "a") == {"lens"}
+    assert rolls.frame_override_cards(repo, roll, "b") == {"process"}, "its Analysis Buffer differs too"
+    assert rolls.frame_override_cards(repo, roll, "c") == {"process"}, "a pin with no difference is the user's"
+
+
+def test_a_fork_takes_the_points_of_its_own_roll(repo):
+    from negpy.services.assets.migrations.roll_fields import migrate_points_to_frames
+
+    own = rolls.create_virtual_roll(repo, "Own", ["/r/a.tif"])
+    other = rolls.create_virtual_roll(repo, "Other", ["/r/a.tif"])
+    repo.save_file_settings("a", _config(), file_path="/r/a.tif")
+    fork = rolls.fork_edit(repo, own, "a", "/r/a.tif", _config())
+    _store_roll_points(repo, own, white_point_offset=0.1)
+    _store_roll_points(repo, other, white_point_offset=0.2)
+
+    migrate_points_to_frames(repo)
+
+    assert repo.load_file_settings(fork).process.white_point_offset == 0.1
+    assert repo.load_file_settings("a").process.white_point_offset == 0.2
+
+
+def test_a_frame_with_no_saved_edit_keeps_its_rolls_points(repo, tmp_path):
+    from negpy.desktop.session import DesktopSessionManager
+    from negpy.services.assets.migrations.roll_fields import migrate_points_to_frames
+
+    path = str(tmp_path / "e.tif")
+    roll = rolls.create_virtual_roll(repo, "Roll", [path])
+    _store_roll_points(repo, roll, black_point_offset=-0.04, white_point_trim_red=0.03)
+
+    migrate_points_to_frames(repo)
+    session = DesktopSessionManager(repo)
+    session.state.active_roll_id = roll
+
+    assert _points(session.config_for_asset({"name": "e.tif", "path": path, "hash": "e"})) == (0.0, -0.04, 0.03)
+    assert repo.load_file_settings("e") is None
+    assert rolls.roll_defaults(repo, roll) == {}
+
+
+def test_the_points_migration_runs_once(repo):
+    from negpy.services.assets.migrations.roll_fields import migrate_points_to_frames
+
+    roll = rolls.create_virtual_roll(repo, "Roll", ["/r/a.tif"])
+    repo.save_file_settings("a", _config(), file_path="/r/a.tif")
+    migrate_points_to_frames(repo)
+    _store_roll_points(repo, roll, white_point_offset=0.1)
+
+    migrate_points_to_frames(repo)
+
+    assert repo.load_file_settings("a").process.white_point_offset == 0.0

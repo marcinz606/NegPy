@@ -12,8 +12,7 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.session import ToolMode
-from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
-from negpy.desktop.view.sidebar.tone import _CH_LABEL, _CH_SUFFIX, channel_pages, channel_selector
+from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import (
     channel_markup,
     clearable_tool_toggle,
@@ -250,22 +249,6 @@ class ProcessSidebar(BaseSidebar):
         analysis_col.addLayout(pick_row)
         analysis_col.addWidget(self.pick_fold)
 
-        self.ch_btn = channel_selector(
-            tr("Global changes all colors, and R, G or B changes one color layer."),
-        )
-        self.white_point_slider = CompactSlider(
-            tr("White Point"), -0.25, 0.25, default.white_point_offset, value=conf.white_point_offset, has_neutral=True
-        )
-        self.black_point_slider = CompactSlider(
-            tr("Black Point"), -0.25, 0.25, default.black_point_offset, value=conf.black_point_offset, has_neutral=True
-        )
-        point_row, point_fold = group_fold(
-            "metering_points", tr("White / Black Point"), self.ch_btn, self.white_point_slider, self.black_point_slider
-        )
-        self.point_header = point_fold.button
-        analysis_col.addLayout(point_row)
-        analysis_col.addWidget(point_fold)
-
         # Which baseline each axis' bounds come from: the roll's shared meter or the frame's
         # own analysis. ControlsPanel places it at the top of the Roll Analysis card.
         self.baseline_bar = QWidget()
@@ -350,39 +333,7 @@ class ProcessSidebar(BaseSidebar):
         self.use_cast_avg_btn.toggled.connect(self._on_use_cast_average_toggled)
         self._use_all_averages.toggledAll.connect(self._on_use_all_averages)
 
-        self.white_point_slider.valueChanged.connect(lambda v: self._on_white_point_changed(v, persist=False))
-        self.white_point_slider.valueCommitted.connect(lambda v: self._on_white_point_changed(v, persist=True))
-        self.black_point_slider.valueChanged.connect(lambda v: self._on_black_point_changed(v, persist=False))
-        self.black_point_slider.valueCommitted.connect(lambda v: self._on_black_point_changed(v, persist=True))
-        self.ch_btn.currentChanged.connect(lambda _i: self.sync_ui())
         self.sync_ui()
-
-    def _channel_index(self) -> int:
-        return self.ch_btn.currentIndex()
-
-    def slider_pages(self) -> tuple[SliderPage, ...]:
-        return channel_pages(
-            self.ch_btn,
-            self.state.config.process,
-            (
-                (tr("White Point"), self.white_point_slider, self.white_point_slider, "white_point_offset", "white_point_trim"),
-                (tr("Black Point"), self.black_point_slider, self.black_point_slider, "black_point_offset", "black_point_trim"),
-            ),
-        )
-
-    def _wp_field(self) -> str:
-        idx = self._channel_index()
-        return "white_point_offset" if idx == 0 else f"white_point_trim_{_CH_SUFFIX[idx - 1]}"
-
-    def _bp_field(self) -> str:
-        idx = self._channel_index()
-        return "black_point_offset" if idx == 0 else f"black_point_trim_{_CH_SUFFIX[idx - 1]}"
-
-    def _on_white_point_changed(self, val: float, persist: bool = True) -> None:
-        self.controller.set_roll_default("process", persist=persist, readback_metrics=persist, **{self._wp_field(): val})
-
-    def _on_black_point_changed(self, val: float, persist: bool = True) -> None:
-        self.controller.set_roll_default("process", persist=persist, readback_metrics=persist, **{self._bp_field(): val})
 
     def _on_lock_bounds_toggled(self, checked: bool) -> None:
         self.update_config_section("process", lock_bounds=checked, persist=True, render=False)
@@ -610,25 +561,6 @@ class ProcessSidebar(BaseSidebar):
             )
             self._update_baseline_source_hint(conf, transfer)
 
-            idx = self._channel_index()
-            suffix = _CH_LABEL[idx]
-            self.white_point_slider.label.setText(tr("White Point") + suffix)
-            self.black_point_slider.label.setText(tr("Black Point") + suffix)
-            if idx == 0:
-                self.white_point_slider.setValue(conf.white_point_offset)
-                self.black_point_slider.setValue(conf.black_point_offset)
-            else:
-                ch = _CH_SUFFIX[idx - 1]
-                self.white_point_slider.setValue(getattr(conf, f"white_point_trim_{ch}"))
-                self.black_point_slider.setValue(getattr(conf, f"black_point_trim_{ch}"))
-            for i, ch in enumerate(_CH_SUFFIX, start=1):
-                self.ch_btn.set_edited(i, sum(getattr(conf, f"{point}_point_trim_{ch}") != 0.0 for point in ("white", "black")))
-
-            # Locked bounds are frozen, so there is nothing left to nudge. The transfer path's
-            # window is never measured, so Lock Bounds does not reach it.
-            for w in (self.white_point_slider, self.black_point_slider):
-                w.setEnabled(transfer or not conf.lock_bounds)
-
             locked = conf.lock_bounds
             # Each clip slider is disabled when its axis rides the roll baseline. The analysis buffer
             # matters only when at least one axis still analyzes locally, and a freehand analysis
@@ -658,9 +590,6 @@ class ProcessSidebar(BaseSidebar):
             self.positive_source_btn,
             self.slide_bw_btn,
             self.source_encoding_btn,
-            self.ch_btn,
-            self.white_point_slider,
-            self.black_point_slider,
         ]
         for w in widgets:
             w.blockSignals(blocked)

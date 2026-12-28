@@ -8,7 +8,6 @@ from dataclasses import replace
 from unittest.mock import MagicMock
 
 from negpy.desktop.session import AppState
-from negpy.desktop.settings_catalog import TONE_FIELDS
 from negpy.desktop.view.sidebar.controls_panel import _DEMOSAIC_FIELDS, _FADE_FIELDS, _SENSOR_FIELDS, ControlsPanel
 from negpy.features.exposure.models import ExposureConfig
 from negpy.features.process.models import DemosaicMode, ProcessConfig, ProcessMode
@@ -227,8 +226,7 @@ def test_sync_modified_dots_counts_film_mode_on_its_own_card():
     panel.process_section.set_modified.assert_called_once_with(0)
 
 
-def test_sync_modified_dots_counts_tonal_range_on_normalization():
-    """White/Black Point are Normalization's Tonal Range block, counted with that card."""
+def test_sync_modified_dots_counts_the_points_on_tone():
     panel = MagicMock()
     panel.controller.state = AppState()
     cfg = DEFAULT_WORKSPACE_CONFIG
@@ -241,8 +239,8 @@ def test_sync_modified_dots_counts_tonal_range_on_normalization():
 
     ControlsPanel._sync_modified_dots(panel)
 
-    panel.tone_section.set_modified.assert_called_once_with(0)
-    panel.process_section.set_modified.assert_called_once_with(2)
+    panel.tone_section.set_modified.assert_called_once_with(2)
+    panel.process_section.set_modified.assert_called_once_with(0)
 
 
 def test_sync_modified_dots_leaves_the_scanning_setup_uncounted():
@@ -343,15 +341,23 @@ def test_a_card_reset_leaves_the_scanning_setup_alone():
     assert after_demosaic.highlight_reconstruction == DEFAULT_WORKSPACE_CONFIG.process.highlight_reconstruction
 
 
-def test_reset_tone_fields_clears_the_print_controls_alone():
-    """Tonal Range resets with Normalization, the card it sits on."""
+def test_reset_tone_fields_clears_the_print_controls_and_the_points_in_one_step():
     panel = MagicMock()
     panel.controller.state = AppState()
+    cfg = DEFAULT_WORKSPACE_CONFIG
+    panel.controller.state.config = replace(
+        cfg,
+        exposure=replace(cfg.exposure, density=cfg.exposure.density + 0.3, wb_cyan=0.2),
+        process=replace(cfg.process, white_point_offset=0.2, black_point_trim_red=0.1, analysis_buffer=0.2),
+    )
+    panel._card_off_config = lambda key: ControlsPanel._card_off_config(panel, key)
 
     ControlsPanel._reset_tone_fields(panel)
 
-    assert panel._reset_exposure_fields.call_args[0][0] == TONE_FIELDS
-    panel._reset_process_fields.assert_not_called()
+    panel.controller.session.update_config.assert_called_once()
+    reset = panel.controller.session.update_config.call_args.args[0]
+    assert reset.exposure == replace(cfg.exposure, wb_cyan=0.2)
+    assert reset.process == replace(cfg.process, analysis_buffer=0.2)
 
 
 def test_reset_film_fields_routes_through_the_controls_own_setters():
