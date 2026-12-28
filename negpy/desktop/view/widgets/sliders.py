@@ -36,6 +36,8 @@ _MAX_WAIT_MS = 16
 # A held step repeats like a held button.
 _REPEAT_DELAY_MS = 300
 _REPEAT_INTERVAL_MS = 100
+# The angle of one wheel notch, in Qt's eighths of a degree.
+_NOTCH_ANGLE = 120
 
 
 class Tint(NamedTuple):
@@ -83,6 +85,8 @@ class PillSlider(QSlider):
         self.tint: Optional[Tint] = None
         # A row that rounds its value for display says itself whether it is changed.
         self.moved: Optional[bool] = None
+        # The page for small scroll events, where a row has raised the page step for a whole notch.
+        self.scroll_page: Optional[int] = None
         self._press_x = 0.0
         self._press_value = 0
         self._press_side = 0
@@ -113,10 +117,16 @@ class PillSlider(QSlider):
         return self.sliderPosition() != self.default if self.moved is None else self.moved
 
     def wheelEvent(self, event) -> None:
-        if self.hasFocus():
-            super().wheelEvent(event)
-        else:
+        if not self.hasFocus():
             event.ignore()
+            return
+        # Qt moves at most one page per event. A run of small events would race on a raised page, so
+        # part of a notch gets that part of it, and a trackpad (it reports a phase) the page it had.
+        page, angle = self.pageStep(), event.angleDelta()
+        turn = abs(angle.y() or angle.x()) / _NOTCH_ANGLE if event.phase() == Qt.ScrollPhase.NoScrollPhase else 0.0
+        self.setPageStep(min(page, max(self.scroll_page or page, math.ceil(page * turn))))
+        super().wheelEvent(event)
+        self.setPageStep(page)
 
     def end_at(self, x: float) -> int:
         """-1 on the left sign, 1 on the right one, 0 between them."""
@@ -662,6 +672,9 @@ class CompactSlider(BaseSlider):
         if step >= 1.0:
             self.spin.setDecimals(0)
             self.slider.setTickInterval(int(step))
+        # Qt moves a wheel notch by at most one page, so a page is never finer than the value shows.
+        self.slider.scroll_page = self.slider.pageStep()
+        self.slider.setPageStep(max(self.slider.scroll_page, round(precision * 10.0 ** -self.spin.decimals())))
 
         if unit:
             self.spin.setSuffix(unit)
