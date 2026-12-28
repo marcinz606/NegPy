@@ -288,7 +288,7 @@ class AppState:
     auto_thumbnail_refresh: bool = False
     # Measure the roll average in the background when a frame lacks it; off waits for Roll Analysis
     auto_roll_average: bool = True
-    # Preferences > Accessibility, a key into styles.color_vision.PALETTES
+    # Preferences > Interface, a key into styles.color_vision.PALETTES
     color_vision: str = "standard"
 
     # When True, switching to a different image keeps the current zoom level

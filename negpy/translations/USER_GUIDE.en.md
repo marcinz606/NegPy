@@ -75,7 +75,7 @@ Right-click a card header for **Copy Card Settings**, **Apply to Frames…** (on
 
 ### What carries to the next frame
 
-A new frame gets the roll's film type, and the crop, print stock and Lab settings of the last frame you edited. The look (brightness, color, dodge and burn, toning) starts clean. **Preferences → Session & Storage → Persistent Settings…** sets what carries. Optics, Recovery, the sensor profile and Hue Trim carry to camera RAW frames only.
+A new frame gets the roll's film type, and the crop, print stock and Lab settings of the last frame you edited. The look (brightness, color, dodge and burn, toning) starts clean. **Preferences → Frames & Edits → Persistent Settings…** sets what carries. Optics, Recovery, the sensor profile and Hue Trim carry to camera RAW frames only.
 
 **Reset Settings** returns a frame to the defaults. It does not change the scanning choices on the **Setup** card.
 
@@ -205,7 +205,7 @@ A plain word matches the file name. `field:value` terms match frame data, and a 
 | `scene:beach` | frames in a scene |
 | `keeper:` · `rejected:` · `edited:` | marked or edited frames |
 
-Terms combine: `film:portra iso:>=400 -rejected:`. Metadata terms match only frames whose Metadata you filled in. **Search by Meaning** (turn it on in Preferences → Performance) finds pictures by description, such as "a dog on a beach".
+Terms combine: `film:portra iso:>=400 -rejected:`. Metadata terms match only frames whose Metadata you filled in. **Search by Meaning** (on in Preferences → Frames & Edits) finds pictures by description, such as "a dog on a beach".
 
 ### Marking frames
 
@@ -959,33 +959,33 @@ Shows the whole strip, to place and pick the frames before the scan. **Apply Fra
 *   **Language**: English, Simplified Chinese, Japanese, Korean, German, Vietnamese, Norwegian Bokmål or Italian, after a restart.
 *   **UI scale**: 80% to 120%, after a restart.
 *   **Color scheme**: **Dark** or **Gray** panels, after a restart.
-*   **Canvas background**: from black to white. Mid gray is best for judging a print. The strips above and below the photo take the same color.
-*   **Sticky Zoom**: keeps the zoom when you change frames. **Reverse Scroll Zoom**: scroll up zooms out.
-*   **Photo Outline**: draws a thin line around the photo on the canvas. Off is the default.
-*   **Film Strip Scroll Bar**: shows the scroll bar under the Film Strip. On is the default. Off, scroll the strip with the wheel or a trackpad. Right-click the strip for the same toggle.
+*   **Color vision**: colors for marks that differ by color alone (dust overlay, masks, Zone Overlay, clipping). Pick the setting for protanopia or deuteranopia, tritanopia, or achromatopsia.
 *   **Shortcut Hints** (on at first): after you use a control with the mouse, a toast on the canvas shows its keyboard shortcut, once per session.
 *   **Customize Shortcuts…**, **Edit Toolbar…** and **Reset Panel Layout**.
 
-### Accessibility
+### Canvas & Film Strip
 
-*   **Color vision**: colors for marks that differ by color alone (dust overlay, masks, Zone Overlay, clipping). Pick the setting for protanopia or deuteranopia, tritanopia, or achromatopsia.
+*   **Canvas background**: from black to white. Mid gray is best for judging a print. The strips above and below the photo take the same color.
+*   **Photo Outline**: draws a thin line around the photo on the canvas. Off is the default.
+*   **Film Strip Scroll Bar**: shows the scroll bar under the Film Strip. On is the default. Off, scroll the strip with the wheel or a trackpad. Right-click the strip for the same toggle.
+*   **Sticky Zoom**: keeps the zoom when you change frames. **Reverse Scroll Zoom**: scroll up zooms out.
+
+### Frames & Edits
+
+*   **Carry Settings Between Frames** and **Persistent Settings…**: what a new frame takes from the last one (§1).
+*   **Update Thumbnails Automatically**: renders thumbnails in the background with each frame's settings, Auto Crop included. A new frame gets this once, after the quick previews of the roll. An out-of-date thumbnail is rendered again when a roll opens and after a change to many frames. Off (the default), a new frame keeps its quick preview, and an out-of-date one its amber dot, until you open it or use **Update Thumbnails**.
+*   **Measure Roll Average Automatically**: measures the roll average in the background when a frame is new or its crop or Metering changes. On is the default. Off, the average changes only when you run **Roll Analysis**.
+*   **Search by Meaning**: find frames by description (§2).
+*   **Manage Database…**: sizes, clearing saved edits, and library folders.
 
 ### Performance
 
 *   **GPU Acceleration**: renders on the graphics card. Off uses the slower CPU, with the same result. If the GPU fails at launch, an amber line here says so.
-*   **Search by Meaning**: find frames by description (§2).
-*   **Update Thumbnails Automatically**: renders thumbnails in the background with each frame's settings, Auto Crop included. A new frame gets this once, after the quick previews of the roll. An out-of-date thumbnail is rendered again when a roll opens and after a change to many frames. Off (the default), a new frame keeps its quick preview, and an out-of-date one its amber dot, until you open it or use **Update Thumbnails**.
-*   **Measure Roll Average Automatically**: measures the roll average in the background when a frame is new or its crop or Metering changes. On is the default. Off, the average changes only when you run **Roll Analysis**.
-*   **Preview size**: the canvas resolution. Higher is sharper and uses more memory.
-*   **Preview cache**, **Preview cache limit**, **HQ buffers** and **Rendered frames**: how much memory NegPy uses. Each row shows the recommendation for this computer. You can set a higher value, and the hint then turns amber.
 *   **GPU texture cap**: the largest image the GPU loads at once. At 0, an integrated GPU uses 6144 px and other GPUs have no limit. A value here replaces that limit. Lower it if exports run out of GPU memory.
 *   **Reduce Export Memory Use**: exports in smaller pieces, for a computer where exports run out of GPU memory.
 *   **Show GPU Memory Warning**: tells you when an HQ preview is reduced to fit.
-
-### Session & Storage
-
-*   **Carry Settings Between Frames** and **Persistent Settings…**: what a new frame takes from the last one (§1).
-*   **Manage Database…**: sizes, clearing saved edits, and library folders.
+*   **Preview size**: the canvas resolution. Higher is sharper and uses more memory.
+*   **Preview cache**, **Preview cache limit**, **HQ buffers** and **Rendered frames**: how much memory NegPy uses. Each row shows the recommendation for this computer. You can set a higher value, and the hint then turns amber.
 
 ### Startup override (`override.toml`)
 

@@ -18,7 +18,7 @@ Eine Ordnerrolle enthält nur die Dateien ihres Ordners. Eine Datei, die du aus 
 
 Um die Bilder im Filmstreifen als Rolle zu speichern, nutze den Filmstreifen. **In Ordnerrolle speichern** macht aus Bildern, die alle aus einem Ordner stammen, die Rolle dieses Ordners. Seine anderen Dateien erscheinen als entfernt. **Als virtuelle Rolle speichern…** behält genau diese Bilder, aus beliebigen Ordnern. In Ordnerrolle speichern macht auch aus einer virtuellen Rolle eines Ordners die Rolle dieses Ordners. Die neue Rolle startet mit den Einstellungen, den Kartensperren und den nur in dieser Rolle gemachten Bearbeitungen der geöffneten Rolle. Ein Bild hat in jeder Rolle, die es enthält, dieselbe Bearbeitung. Rechtsklick → **In dieser Rolle unabhängig bearbeiten** gibt ihm in einer Rolle eine eigene Bearbeitung.
 
-<!-- panel:frames src:8e1fdf6f -->
+<!-- panel:frames src:8ed50a30 -->
 ### Filmstreifen
 
 Der **Filmstreifen** unter der Werkzeugleiste zeigt die geöffneten Bilder in einer Reihe. Ziehe den oberen Rand der Werkzeugleiste nach oben, um die Bilder zu vergrößern.
@@ -49,7 +49,7 @@ Ein einfaches Wort passt auf den Dateinamen. Begriffe der Form `field:value` pas
 | `scene:beach` | Bilder in einer Szene |
 | `keeper:` · `rejected:` · `edited:` | markierte oder bearbeitete Bilder |
 
-Begriffe lassen sich kombinieren: `film:portra iso:>=400 -rejected:`. Metadaten-Begriffe passen nur auf Bilder, deren Metadaten du ausgefüllt hast. **Suche nach Bedeutung** (aktiviere sie unter Einstellungen → Leistung) findet Bilder über eine Beschreibung, zum Beispiel "ein Hund am Strand".
+Begriffe lassen sich kombinieren: `film:portra iso:>=400 -rejected:`. Metadaten-Begriffe passen nur auf Bilder, deren Metadaten du ausgefüllt hast. **Suche nach Bedeutung** (aktiviere sie unter Einstellungen → Bilder & Bearbeitungen) findet Bilder über eine Beschreibung, zum Beispiel "ein Hund am Strand".
 
 <!-- panel:analysis src:f953c638 -->
 ## 3. Analyse-Anzeige

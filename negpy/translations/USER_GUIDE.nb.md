@@ -18,7 +18,7 @@ En mapperull inneholder bare filene i sin egen mappe. En fil du legger til fra e
 
 Bruk filmstripen for å lagre bildene i filmstripen som en rull. **Lagre i mapperull** gjør bilder som alle kommer fra én mappe, til rullen for den mappen. De andre filene i mappen vises som fjernet. **Lagre som virtuell rull…** beholder nøyaktig disse bildene, fra hvilke som helst mapper. Lagre i mapperull gjør også en virtuell rull fra én mappe til rullen for den mappen. Den nye rullen starter med den åpne rullens innstillinger, kortlåser og redigeringene som bare ble gjort i den rullen. Et bilde har én redigering i hver rull som inneholder det. Høyreklikk → **Rediger uavhengig i denne rullen** gir det en egen redigering i én rull.
 
-<!-- panel:frames src:8e1fdf6f -->
+<!-- panel:frames src:8ed50a30 -->
 ### Filmstripe
 
 **Filmstripen** under verktøylinjen viser de åpne bildene på én rad. Dra den øvre kanten av verktøylinjen opp for å gjøre bildene større.
@@ -49,7 +49,7 @@ Et vanlig ord samsvarer med filnavnet. `field:value`-uttrykk samsvarer med bilde
 | `scene:beach` | bilder i en scene |
 | `keeper:` · `rejected:` · `edited:` | merkede eller redigerte bilder |
 
-Uttrykk kan kombineres: `film:portra iso:>=400 -rejected:`. Metadatauttrykk samsvarer bare med bilder der du har fylt ut metadataene. **Søk etter betydning** (slå det på i Innstillinger → Ytelse) finner bilder etter en beskrivelse, for eksempel "en hund på en strand".
+Uttrykk kan kombineres: `film:portra iso:>=400 -rejected:`. Metadatauttrykk samsvarer bare med bilder der du har fylt ut metadataene. **Søk etter betydning** (slå det på i Innstillinger → Bilder og redigeringer) finner bilder etter en beskrivelse, for eksempel "en hund på en strand".
 
 <!-- panel:analysis src:f953c638 -->
 ## 3. Analyseavlesning

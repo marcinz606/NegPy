@@ -74,7 +74,7 @@ Fai clic destro sull'intestazione di un riquadro per **Copia le impostazioni del
 
 ### Cosa passa al fotogramma successivo
 
-Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il supporto di stampa e le impostazioni Lab dell'ultimo fotogramma che hai modificato. L'aspetto (luminosità, colore, schermatura e bruciatura, viraggio) parte da zero. **Preferenze → Sessione e archiviazione → Impostazioni persistenti…** stabilisce cosa passa. Ottica, Recupero, il profilo del sensore e la Rifinitura della tinta passano solo ai fotogrammi RAW di fotocamera.
+Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il supporto di stampa e le impostazioni Lab dell'ultimo fotogramma che hai modificato. L'aspetto (luminosità, colore, schermatura e bruciatura, viraggio) parte da zero. **Preferenze → Fotogrammi e modifiche → Impostazioni persistenti…** stabilisce cosa passa. Ottica, Recupero, il profilo del sensore e la Rifinitura della tinta passano solo ai fotogrammi RAW di fotocamera.
 
 **Reimposta impostazioni** riporta un fotogramma ai valori predefiniti. Non cambia le scelte di scansione del riquadro **Configurazione**.
 
@@ -172,7 +172,7 @@ Un rullino-cartella contiene solo i file della propria cartella. Un file che agg
 
 Per salvare come rullino i fotogrammi della Striscia pellicola, usa la Striscia pellicola. **Salva nel rullino-cartella** rende i fotogrammi che provengono tutti da una cartella il rullino di quella cartella; gli altri suoi file risultano rimossi. **Salva come rullino virtuale…** conserva esattamente questi fotogrammi, da qualsiasi cartella. Salva nel rullino-cartella trasforma anche un rullino virtuale di una sola cartella nel rullino di quella cartella. Il nuovo rullino parte con le impostazioni, i blocchi dei riquadri e le modifiche fatte solo nel rullino aperto. Un fotogramma ha un'unica modifica in ogni rullino che lo contiene; clic destro → **Modifica in modo indipendente in questo rullino** gli dà una modifica propria in un rullino.
 
-<!-- panel:frames src:8e1fdf6f -->
+<!-- panel:frames src:8ed50a30 -->
 ### Striscia pellicola
 
 La **Striscia pellicola** sotto la barra degli strumenti mostra i fotogrammi aperti in una riga. Trascina verso l'alto il bordo superiore della barra per ingrandire i fotogrammi.
@@ -203,7 +203,7 @@ Una parola semplice corrisponde al nome del file. I termini `campo:valore` corri
 | `scene:beach` | fotogrammi in una scena |
 | `keeper:` · `rejected:` · `edited:` | fotogrammi contrassegnati o modificati |
 
-I termini si combinano: `film:portra iso:>=400 -rejected:`. I termini dei metadati corrispondono solo ai fotogrammi di cui hai compilato i Metadati. **Ricerca per significato** (attivala in Preferenze → Prestazioni) trova le immagini tramite una descrizione, come "un cane su una spiaggia".
+I termini si combinano: `film:portra iso:>=400 -rejected:`. I termini dei metadati corrispondono solo ai fotogrammi di cui hai compilato i Metadati. **Ricerca per significato** (attivala in Preferenze → Fotogrammi e modifiche) trova le immagini tramite una descrizione, come "un cane su una spiaggia".
 
 ### Contrassegnare i fotogrammi
 
@@ -957,32 +957,32 @@ Menu **⋯** → **Preferenze…** (`Ctrl+,`). Le modifiche si applicano subito;
 *   **Lingua**: inglese, cinese semplificato, giapponese, coreano, tedesco, vietnamita, norvegese bokmål o italiano, dopo un riavvio.
 *   **Scala dell'interfaccia**: dall'80% al 120%, dopo un riavvio.
 *   **Schema di colori**: pannelli **Scuro** o **Grigio**, dopo un riavvio.
-*   **Sfondo dell'area di lavoro**: dal nero al bianco. Il grigio medio è il migliore per valutare una stampa. Le strisce sopra e sotto la foto prendono lo stesso colore.
-*   **Zoom persistente**: mantiene lo zoom quando cambi fotogramma. **Zoom con rotellina invertito**: la rotellina in su riduce lo zoom.
-*   **Contorno della foto**: disegna una linea sottile attorno alla foto nell'area di lavoro. Inizialmente è disattivato.
-*   **Barra di scorrimento della Striscia pellicola**: mostra la barra sotto la Striscia pellicola. Inizialmente è attiva. Se è disattivata, scorri la striscia con la rotellina o il trackpad. Trovi la stessa opzione con un clic destro sulla striscia.
+*   **Visione dei colori**: i colori dei segni che si distinguono solo per colore (sovrapposizione della polvere, maschere, sovrapposizione delle zone, tosatura). Scegli l'impostazione per protanopia o deuteranopia, tritanopia o acromatopsia.
 *   **Suggerimenti delle scorciatoie** (inizialmente attivo): dopo che usi un controllo con il mouse, un avviso nell'area di lavoro mostra la sua scorciatoia da tastiera, una volta per sessione.
 *   **Personalizza scorciatoie…**, **Modifica barra degli strumenti…** e **Reimposta la disposizione dei pannelli**.
 
-### Accessibilità
+### Area di lavoro e striscia pellicola
 
-*   **Visione dei colori**: i colori dei segni che si distinguono solo per colore (sovrapposizione della polvere, maschere, sovrapposizione delle zone, tosatura). Scegli l'impostazione per protanopia o deuteranopia, tritanopia o acromatopsia.
+*   **Sfondo dell'area di lavoro**: dal nero al bianco. Il grigio medio è il migliore per valutare una stampa. Le strisce sopra e sotto la foto prendono lo stesso colore.
+*   **Contorno della foto**: disegna una linea sottile attorno alla foto nell'area di lavoro. Inizialmente è disattivato.
+*   **Barra di scorrimento della Striscia pellicola**: mostra la barra sotto la Striscia pellicola. Inizialmente è attiva. Se è disattivata, scorri la striscia con la rotellina o il trackpad. Trovi la stessa opzione con un clic destro sulla striscia.
+*   **Zoom persistente**: mantiene lo zoom quando cambi fotogramma. **Zoom con rotellina invertito**: la rotellina in su riduce lo zoom.
+
+### Fotogrammi e modifiche
+
+*   **Trasferisci le impostazioni tra i fotogrammi** e **Impostazioni persistenti…**: cosa prende un nuovo fotogramma dall'ultimo (§1).
+*   **Aggiorna automaticamente le miniature**: genera in background le miniature con le impostazioni di ogni fotogramma, Ritaglio automatico incluso. Per un fotogramma nuovo avviene una sola volta, dopo le anteprime rapide del rullino. Una miniatura non aggiornata viene rigenerata quando si apre un rullino e dopo una modifica a molti fotogrammi. Se disattivato (predefinito), un fotogramma nuovo mantiene l'anteprima rapida, e uno non aggiornato il punto ambra, finché non lo apri o non usi **Aggiorna miniature**.
+*   **Ricerca per significato**: trova i fotogrammi tramite una descrizione (§2).
+*   **Gestisci database…**: dimensioni, cancellazione delle modifiche salvate e cartelle della libreria.
 
 ### Prestazioni
 
 *   **Accelerazione GPU**: esegue la resa sulla scheda grafica. Se disattivata usa la CPU, più lenta, con lo stesso risultato. Se la GPU non funziona all'avvio, una riga ambra qui lo segnala.
-*   **Ricerca per significato**: trova i fotogrammi tramite una descrizione (§2).
-*   **Aggiorna automaticamente le miniature**: genera in background le miniature con le impostazioni di ogni fotogramma, Ritaglio automatico incluso. Per un fotogramma nuovo avviene una sola volta, dopo le anteprime rapide del rullino. Una miniatura non aggiornata viene rigenerata quando si apre un rullino e dopo una modifica a molti fotogrammi. Se disattivato (predefinito), un fotogramma nuovo mantiene l'anteprima rapida, e uno non aggiornato il punto ambra, finché non lo apri o non usi **Aggiorna miniature**.
-*   **Dimensioni dell'anteprima**: la risoluzione dell'area di lavoro. Più alta è più nitida e usa più memoria.
-*   **Cache delle anteprime**, **Limite della cache delle anteprime**, **Buffer HQ** e **Fotogrammi resi**: quanta memoria usa NegPy. Ogni riga mostra la raccomandazione per questo computer. Puoi impostare un valore più alto, e il suggerimento diventa allora ambra.
 *   **Limite delle texture GPU**: l'immagine più grande che la GPU carica in una volta. A 0, una GPU integrata usa 6144 px e le altre GPU non hanno limite. Un valore qui sostituisce quel limite. Abbassalo se le esportazioni esauriscono la memoria della GPU.
 *   **Riduci l'uso di memoria in esportazione**: esporta in porzioni più piccole, per un computer in cui le esportazioni esauriscono la memoria della GPU.
 *   **Mostra avviso di memoria GPU**: ti avvisa quando un'anteprima HQ viene ridotta per rientrare.
-
-### Sessione e archiviazione
-
-*   **Trasferisci le impostazioni tra i fotogrammi** e **Impostazioni persistenti…**: cosa prende un nuovo fotogramma dall'ultimo (§1).
-*   **Gestisci database…**: dimensioni, cancellazione delle modifiche salvate e cartelle della libreria.
+*   **Dimensioni dell'anteprima**: la risoluzione dell'area di lavoro. Più alta è più nitida e usa più memoria.
+*   **Cache delle anteprime**, **Limite della cache delle anteprime**, **Buffer HQ** e **Fotogrammi resi**: quanta memoria usa NegPy. Ogni riga mostra la raccomandazione per questo computer. Puoi impostare un valore più alto, e il suggerimento diventa allora ambra.
 
 ### Sostituzione all'avvio (`override.toml`)
 

@@ -18,7 +18,15 @@ from PyQt6.QtWidgets import (
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.view.styles.color_vision import PALETTES
-from negpy.desktop.view.styles.templates import field_label, hint_label, labeled_action, labeled_toggle, pin_dialog_default, set_hint_kind
+from negpy.desktop.view.styles.templates import (
+    field_label,
+    hint_label,
+    labeled_action,
+    labeled_toggle,
+    pin_dialog_default,
+    section_subheader,
+    set_hint_kind,
+)
 from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, SCHEMES, THEME, ThemeConfig
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
@@ -69,7 +77,18 @@ def row_ceiling(spec: "NumberRow", machine: Machine) -> int:
     return spec.maximum if limit is None else max(spec.maximum, limit)
 
 
+# The GPU row first; the rest are the Preview group.
 NUMBER_ROWS: tuple[NumberRow, ...] = (
+    NumberRow(
+        "max_texture_size",
+        tr("GPU texture cap"),
+        0,
+        65536,
+        1024,
+        " px",
+        tr("Largest image size the GPU loads at once; an HQ preview larger than this is reduced to it. 0 uses this machine's default."),
+        tr("The largest image size the GPU loads at once."),
+    ),
     NumberRow(
         "preview_render_size",
         tr("Preview size"),
@@ -122,16 +141,6 @@ NUMBER_ROWS: tuple[NumberRow, ...] = (
         tr(" frames"),
         tr("Rendered frames held for navigating back with no re-render."),
         tr("How many rendered frames stay in memory for going back."),
-    ),
-    NumberRow(
-        "max_texture_size",
-        tr("GPU texture cap"),
-        0,
-        65536,
-        1024,
-        " px",
-        tr("Largest image size the GPU loads at once; an HQ preview larger than this is reduced to it. 0 uses this machine's default."),
-        tr("The largest image size the GPU loads at once."),
     ),
 )
 
@@ -199,9 +208,9 @@ class PreferencesDialog(QDialog):
 
         for title, builder in (
             (tr("Interface"), self._build_interface),
-            (tr("Accessibility"), self._build_accessibility),
+            (tr("Canvas & Film Strip"), self._build_canvas),
+            (tr("Frames & Edits"), self._build_frames),
             (tr("Performance"), self._build_performance),
-            (tr("Session & Storage"), self._build_storage),
         ):
             section = CollapsibleSection(title)
             section.set_content(builder())
@@ -278,6 +287,51 @@ class PreferencesDialog(QDialog):
         grid.addWidget(self.scheme_combo, row, 1)
         row += 1
 
+        grid.addWidget(field_label(tr("Color vision")), row, 0)
+        self.vision_combo = StepCombo()
+        for palette in PALETTES:
+            self.vision_combo.addItem(_swatch((*palette.pair, *palette.dodge_burn)), palette.label, palette.key)
+        self.vision_combo.setCurrentIndex(max(self.vision_combo.findData(self.session.state.color_vision), 0))
+        self.vision_combo.setToolTip(tr("Marks told apart by color alone use colors this vision keeps"))
+        self.vision_combo.currentIndexChanged.connect(lambda i: self.session.set_color_vision(self.vision_combo.itemData(i)))
+        grid.addWidget(self.vision_combo, row, 1)
+        row += 1
+        grid.addWidget(
+            hint_label(
+                tr(
+                    "Colors for the dust overlay, the Dodge & Burn masks and Printing Notes. The color-blind choices use the Okabe–Ito palette."
+                )
+            ),
+            row,
+            0,
+            1,
+            2,
+        )
+        row += 1
+
+        self.shortcut_hints_box = labeled_toggle(
+            "fa5s.keyboard",
+            tr("Shortcut Hints"),
+            state.shortcut_hints,
+            tr("After you use a control with the mouse, show its keyboard shortcut once per session"),
+        )
+        self.shortcut_hints_box.toggled.connect(self.session.set_shortcut_hints)
+        shortcuts, toolbar, layout = _buttons(
+            (
+                (tr("Customize Shortcuts…"), "fa5s.keyboard", tr("Change the keys for each action"), self._open_shortcut_editor),
+                (tr("Edit Toolbar…"), "fa5s.wrench", tr("Choose the buttons on the canvas bar"), self._open_toolbar_editor),
+                (tr("Reset Panel Layout"), "fa5s.thumbtack", tr("Move every panel back to its default place"), self._reset_panel_layout),
+            )
+        )
+        self._add_toggles(grid, row, self.shortcut_hints_box, shortcuts)
+        self._add_toggles(grid, row + 1, toolbar, layout)
+        return host
+
+    def _build_canvas(self) -> QWidget:
+        host, grid = self._grid()
+        state = self.session.state
+        row = 0
+
         grid.addWidget(field_label(tr("Canvas background")), row, 0)
         self.canvas_combo = StepCombo()
         # Darkest to lightest; the item data is the saved index, which is not in that order.
@@ -287,6 +341,20 @@ class PreferencesDialog(QDialog):
         self.canvas_combo.setToolTip(tr("The color around the photo on the canvas"))
         self.canvas_combo.currentIndexChanged.connect(lambda i: self._on_canvas_bg_changed(self.canvas_combo.itemData(i)))
         grid.addWidget(self.canvas_combo, row, 1)
+        row += 1
+
+        self.canvas_outline_box = labeled_toggle(
+            "mdi6.border-outside", tr("Photo Outline"), state.canvas_outline, tr("Draw a thin line around the photo on the canvas")
+        )
+        self.canvas_outline_box.toggled.connect(self.session.set_canvas_outline)
+        self.strip_scrollbar_box = labeled_toggle(
+            "mdi6.gesture-swipe-horizontal",
+            tr("Film Strip Scroll Bar"),
+            state.film_strip_scrollbar,
+            tr("Show the scroll bar under the Film Strip; the wheel scrolls the strip without it"),
+        )
+        self.strip_scrollbar_box.toggled.connect(self.session.set_film_strip_scrollbar)
+        self._add_toggles(grid, row, self.canvas_outline_box, self.strip_scrollbar_box)
         row += 1
 
         self.sticky_zoom_box = labeled_toggle(
@@ -301,61 +369,66 @@ class PreferencesDialog(QDialog):
         )
         self.invert_zoom_box.toggled.connect(self.session.set_invert_zoom_scroll)
         self._add_toggles(grid, row, self.sticky_zoom_box, self.invert_zoom_box)
-        row += 1
-        self.shortcut_hints_box = labeled_toggle(
-            "fa5s.keyboard",
-            tr("Shortcut Hints"),
-            state.shortcut_hints,
-            tr("After you use a control with the mouse, show its keyboard shortcut once per session"),
-        )
-        self.shortcut_hints_box.toggled.connect(self.session.set_shortcut_hints)
-        self.canvas_outline_box = labeled_toggle(
-            "mdi6.border-outside", tr("Photo Outline"), state.canvas_outline, tr("Draw a thin line around the photo on the canvas")
-        )
-        self.canvas_outline_box.toggled.connect(self.session.set_canvas_outline)
-        self._add_toggles(grid, row, self.canvas_outline_box, self.shortcut_hints_box)
-        row += 1
-        self.strip_scrollbar_box = labeled_toggle(
-            "mdi6.gesture-swipe-horizontal",
-            tr("Film Strip Scroll Bar"),
-            state.film_strip_scrollbar,
-            tr("Show the scroll bar under the Film Strip; the wheel scrolls the strip without it"),
-        )
-        self.strip_scrollbar_box.toggled.connect(self.session.set_film_strip_scrollbar)
-        self._add_toggles(grid, row, self.strip_scrollbar_box)
-        row += 1
-
-        interface_row, _ = _button_row(
-            (
-                (tr("Customize Shortcuts…"), "fa5s.keyboard", tr("Change the keys for each action"), self._open_shortcut_editor),
-                (tr("Edit Toolbar…"), "fa5s.wrench", tr("Choose the buttons on the canvas bar"), self._open_toolbar_editor),
-                (tr("Reset Panel Layout"), "fa5s.thumbtack", tr("Move every panel back to its default place"), self._reset_panel_layout),
-            )
-        )
-        grid.addLayout(interface_row, row, 0, 1, 2)
         return host
 
-    def _build_accessibility(self) -> QWidget:
+    def _build_frames(self) -> QWidget:
         host, grid = self._grid()
-        grid.addWidget(field_label(tr("Color vision")), 0, 0)
-        self.vision_combo = StepCombo()
-        for palette in PALETTES:
-            self.vision_combo.addItem(_swatch((*palette.pair, *palette.dodge_burn)), palette.label, palette.key)
-        self.vision_combo.setCurrentIndex(max(self.vision_combo.findData(self.session.state.color_vision), 0))
-        self.vision_combo.setToolTip(tr("Marks told apart by color alone use colors this vision keeps"))
-        self.vision_combo.currentIndexChanged.connect(lambda i: self.session.set_color_vision(self.vision_combo.itemData(i)))
-        grid.addWidget(self.vision_combo, 0, 1)
-        grid.addWidget(
-            hint_label(
-                tr(
-                    "Colors for the dust overlay, the Dodge & Burn masks and Printing Notes. The color-blind choices use the Okabe–Ito palette."
-                )
-            ),
-            1,
-            0,
-            1,
-            2,
+        state = self.session.state
+
+        self.sticky_settings_box = labeled_toggle(
+            "fa5s.thumbtack",
+            tr("Carry Settings Between Frames"),
+            state.sticky_settings_enabled,
+            tr("Apply Persistent Settings to a file with no saved edit, instead of starting at default settings"),
         )
+        self.sticky_settings_box.toggled.connect(self._on_sticky_settings_changed)
+
+        self._persistent_settings_button, database = _buttons(
+            (
+                (
+                    tr("Persistent Settings…"),
+                    "fa5s.thumbtack",
+                    tr("Choose which edits carry onto the next file you open"),
+                    self._open_sticky_dialog,
+                ),
+                (tr("Manage Database…"), "fa5s.database", tr("See and clear the data that NegPy stores"), self._open_database_dialog),
+            )
+        )
+        self._persistent_settings_button.setEnabled(state.sticky_settings_enabled)
+        self._add_toggles(grid, 0, self.sticky_settings_box, self._persistent_settings_button)
+        grid.addWidget(hint_label(tr("Persistent Settings chooses which edits carry onto the next file you open.")), 1, 0, 1, 2)
+
+        self.auto_thumbnails_box = labeled_toggle(
+            "mdi6.image-sync-outline",
+            tr("Update Thumbnails Automatically"),
+            self.session.state.auto_thumbnail_refresh,
+            tr("Render thumbnails of new frames, and out-of-date ones, in the background"),
+        )
+        self.auto_thumbnails_box.toggled.connect(self.session.set_auto_thumbnail_refresh)
+        self.auto_roll_average_box = labeled_toggle(
+            "mdi6.filmstrip",
+            tr("Measure Roll Average Automatically"),
+            self.session.state.auto_roll_average,
+            tr("Measure the roll average in the background when a frame is new or its crop or Metering changed"),
+        )
+        self.auto_roll_average_box.toggled.connect(self.session.set_auto_roll_average)
+        self._add_toggles(grid, 2, self.auto_thumbnails_box, self.auto_roll_average_box)
+
+        self.semantic_box = labeled_toggle(
+            "mdi.image-search-outline",
+            tr("Search by Meaning"),
+            self.session.state.semantic_search_enabled,
+            tr("Type a plain-language description in the Film Strip search box to find frames, instead of field:value terms"),
+        )
+        self.semantic_box.toggled.connect(self._on_semantic_search_changed)
+        self._add_toggles(grid, 3, self.semantic_box)
+        if not semantic_model.clip_model_ready():
+            text = tr(
+                "Downloads a small model ({MODEL_DOWNLOAD_SIZE}) the first time this is turned on.",
+                MODEL_DOWNLOAD_SIZE=semantic_model.MODEL_DOWNLOAD_SIZE,
+            )
+            grid.addWidget(hint_label(text), 4, 0, 1, 2)
+        self._add_toggles(grid, 5, database)
         return host
 
     def _build_performance(self) -> QWidget:
@@ -367,6 +440,37 @@ class PreferencesDialog(QDialog):
             grid.addWidget(hint_label(widget_or_text, kind), row, 0, 1, 2)
             row += 1
 
+        def subheader(text: str) -> None:
+            nonlocal row
+            grid.addWidget(section_subheader(text, THEME.space_sm), row, 0, 1, 2)
+            row += 1
+
+        def number(spec: NumberRow) -> None:
+            nonlocal row
+            grid.addWidget(field_label(spec.label), row, 0)
+            spin = QSpinBox()
+            stored = self._stored_number(spec)
+            # The stored value always shows, even above the ceiling this machine would offer.
+            spin.setRange(spec.minimum, max(row_ceiling(spec, self._machine()), stored))
+            spin.setSingleStep(spec.step)
+            spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+            spin.setSuffix(spec.suffix)
+            spin.setValue(stored)
+            if spec.key in self._pinned:
+                spin.setEnabled(False)
+                spin.setToolTip(tr("Set in override.toml, which wins over this dialog"))
+            else:
+                spin.setToolTip(spec.tooltip)
+                spin.valueChanged.connect(lambda value, s=spec: self._on_number_changed(s, value))
+            self._spins[spec.key] = spin
+            grid.addWidget(spin, row, 1)
+            row += 1
+            self._hints[spec.key] = hint_label()
+            self._refresh_hint(spec)
+            grid.addWidget(self._hints[spec.key], row, 0, 1, 2)
+            row += 1
+
+        subheader(tr("GPU"))
         self.gpu_box = labeled_toggle(
             "fa5s.microchip",
             tr("GPU Acceleration"),
@@ -389,41 +493,7 @@ class PreferencesDialog(QDialog):
         else:
             self.gpu_box.setEnabled(False)
             hint(tr("No GPU available on this hardware. NegPy uses the CPU."))
-        hint(tr("{value} cores available. Applies at once, no restart.", value=os.cpu_count() or "?"))
-
-        self.semantic_box = labeled_toggle(
-            "mdi.image-search-outline",
-            tr("Search by Meaning"),
-            self.session.state.semantic_search_enabled,
-            tr("Type a plain-language description in the Film Strip search box to find frames, instead of field:value terms"),
-        )
-        self.semantic_box.toggled.connect(self._on_semantic_search_changed)
-        self.auto_thumbnails_box = labeled_toggle(
-            "mdi6.image-sync-outline",
-            tr("Update Thumbnails Automatically"),
-            self.session.state.auto_thumbnail_refresh,
-            tr("Render thumbnails of new frames, and out-of-date ones, in the background"),
-        )
-        self.auto_thumbnails_box.toggled.connect(self.session.set_auto_thumbnail_refresh)
-        self._add_toggles(grid, row, self.semantic_box, self.auto_thumbnails_box)
-        row += 1
-        if not semantic_model.clip_model_ready():
-            hint(
-                tr(
-                    "Downloads a small model ({MODEL_DOWNLOAD_SIZE}) the first time this is turned on.",
-                    MODEL_DOWNLOAD_SIZE=semantic_model.MODEL_DOWNLOAD_SIZE,
-                )
-            )
-        self.auto_roll_average_box = labeled_toggle(
-            "mdi6.filmstrip",
-            tr("Measure Roll Average Automatically"),
-            self.session.state.auto_roll_average,
-            tr("Measure the roll average in the background when a frame is new or its crop or Metering changed"),
-        )
-        self.auto_roll_average_box.toggled.connect(self.session.set_auto_roll_average)
-        self._add_toggles(grid, row, self.auto_roll_average_box)
-        row += 1
-
+        number(NUMBER_ROWS[0])
         self.low_vram_tiling_box = labeled_toggle(
             "fa5s.memory",
             tr("Reduce Export Memory Use"),
@@ -449,68 +519,9 @@ class PreferencesDialog(QDialog):
             + (tr(" Set in override.toml.") if "low_vram_export_tiling" in self._pinned else "")
         )
 
-        for spec in NUMBER_ROWS:
-            grid.addWidget(field_label(spec.label), row, 0)
-            spin = QSpinBox()
-            stored = self._stored_number(spec)
-            # The stored value always shows, even above the ceiling this machine would offer.
-            spin.setRange(spec.minimum, max(row_ceiling(spec, self._machine()), stored))
-            spin.setSingleStep(spec.step)
-            spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-            spin.setSuffix(spec.suffix)
-            spin.setValue(stored)
-            if spec.key in self._pinned:
-                spin.setEnabled(False)
-                spin.setToolTip(tr("Set in override.toml, which wins over this dialog"))
-            else:
-                spin.setToolTip(spec.tooltip)
-                spin.valueChanged.connect(lambda value, s=spec: self._on_number_changed(s, value))
-            self._spins[spec.key] = spin
-            grid.addWidget(spin, row, 1)
-            row += 1
-            self._hints[spec.key] = hint_label()
-            self._refresh_hint(spec)
-            grid.addWidget(self._hints[spec.key], row, 0, 1, 2)
-            row += 1
-
-        return host
-
-    def _build_storage(self) -> QWidget:
-        host, grid = self._grid()
-        state = self.session.state
-
-        self.sticky_settings_box = labeled_toggle(
-            "fa5s.thumbtack",
-            tr("Carry Settings Between Frames"),
-            state.sticky_settings_enabled,
-            tr("Apply Persistent Settings to a file with no saved edit, instead of starting at default settings"),
-        )
-        self.sticky_settings_box.toggled.connect(self._on_sticky_settings_changed)
-
-        _row, buttons = _button_row(
-            (
-                (
-                    tr("Persistent Settings…"),
-                    "fa5s.thumbtack",
-                    tr("Choose which edits carry onto the next file you open"),
-                    self._open_sticky_dialog,
-                ),
-                (tr("Manage Database…"), "fa5s.database", tr("See and clear the data that NegPy stores"), self._open_database_dialog),
-            )
-        )
-        self._persistent_settings_button = buttons[0]
-        self._persistent_settings_button.setEnabled(state.sticky_settings_enabled)
-        # The toggle beside the choice of what it carries; the database tools on their own row.
-        self._add_toggles(grid, 0, self.sticky_settings_box, self._persistent_settings_button)
-        self._add_toggles(grid, 1, buttons[1])
-
-        grid.addWidget(
-            hint_label(tr("Persistent Settings chooses which edits carry onto the next file you open.")),
-            2,
-            0,
-            1,
-            2,
-        )
+        subheader(tr("Preview"))
+        for spec in NUMBER_ROWS[1:]:
+            number(spec)
         return host
 
     def _backend_name(self) -> str:
@@ -637,17 +648,13 @@ def _swatch(colors: tuple[str, ...]) -> QIcon:
     return QIcon(pixmap)
 
 
-def _button_row(items) -> tuple[QHBoxLayout, list[QPushButton]]:
-    """Equal thirds across the row: a settings dialog has no reason to rag its actions left."""
-    layout = QHBoxLayout()
-    layout.setSpacing(THEME.space_md)
+def _buttons(items) -> list[QPushButton]:
     buttons = []
     for label, icon, tooltip, handler in items:
         btn = labeled_action(icon, label, tooltip)
         btn.clicked.connect(handler)
-        layout.addWidget(btn, 1)
         buttons.append(btn)
-    return layout, buttons
+    return buttons
 
 
 def _pinned_keys() -> set[str]:
