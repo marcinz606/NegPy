@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QToolTip,
     QVBoxLayout,
 )
-from PyQt6.QtGui import QPainter, QColor, QPen, QValidator
+from PyQt6.QtGui import QPainter, QPainterPath, QColor, QPen, QValidator
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QPointF, QRectF, QEvent, QLocale, QSize
 from negpy.desktop.view.styles.theme import THEME
 from negpy.kernel.system.i18n import tr
@@ -39,7 +39,7 @@ _REPEAT_INTERVAL_MS = 100
 
 
 class Tint(NamedTuple):
-    """What a handle turns to at the left and right ends of its bar; it is gray at the default."""
+    """What a handle turns to at the left and right ends of its line; it is gray at the default."""
 
     left: str
     right: str
@@ -59,8 +59,9 @@ def _mix(a: str, b: str, t: float) -> QColor:
 
 
 class PillSlider(QSlider):
-    """A dark bar with a round handle; a press beside the handle steps the value to that side. The
-    signs at the ends show where the number rises. A line runs from the default to the handle."""
+    """A thin line with a round handle; a press beside the handle steps the value to that side. The
+    signs at the ends show where the number rises. The line is brighter from the default to the
+    handle, and the handle is dim at the default, so a changed slider stands out."""
 
     # The value direction (1 or -1) of a press beside the handle, again for each repeat while it is held.
     stepPressed = pyqtSignal(int)
@@ -68,9 +69,11 @@ class PillSlider(QSlider):
 
     HEIGHT = 20
     END_WIDTH = 17
+    # A press this wide round the handle grabs it; the handle is drawn smaller.
     _HANDLE = HEIGHT - 2
-    _SIGN = 8
-    _FILL = 4
+    _KNOB = 14
+    _SIGN = 7
+    _LINE = 4
 
     def __init__(self, default: int = 0, right_raises: bool = True):
         super().__init__(Qt.Orientation.Horizontal)
@@ -78,6 +81,8 @@ class PillSlider(QSlider):
         self.default = default
         self.handle_color: Optional[str] = None
         self.tint: Optional[Tint] = None
+        # A row that rounds its value for display says itself whether it is changed.
+        self.moved: Optional[bool] = None
         self._press_x = 0.0
         self._press_value = 0
         self._press_side = 0
@@ -99,6 +104,14 @@ class PillSlider(QSlider):
             self.handle_color = color
             self.update()
 
+    def set_moved(self, moved: bool) -> None:
+        if moved != self.moved:
+            self.moved = moved
+            self.update()
+
+    def is_moved(self) -> bool:
+        return self.sliderPosition() != self.default if self.moved is None else self.moved
+
     def wheelEvent(self, event) -> None:
         if self.hasFocus():
             super().wheelEvent(event)
@@ -113,6 +126,8 @@ class PillSlider(QSlider):
 
     def side_at(self, x: float) -> int:
         """-1 left of the handle, 1 right of it, 0 on it."""
+        if end := self.end_at(x):
+            return end  # the grab area of a handle at its end reaches over the sign, where clicks step
         dx = x - self._handle_x()
         if abs(dx) <= self._HANDLE / 2:
             return 0
@@ -124,13 +139,13 @@ class PillSlider(QSlider):
         return not self._press_side and not self.side_at(x)
 
     def _usable(self) -> int:
-        return max(1, self.width() - 2 * self.END_WIDTH - self.HEIGHT)
+        return max(1, self.width() - 2 * self.END_WIDTH - self._KNOB)
 
     def _x_from_pos(self, pos: float) -> float:
-        return self.END_WIDTH + self.HEIGHT / 2 + pos * self._usable()
+        return self.END_WIDTH + self._KNOB / 2 + pos * self._usable()
 
     def _pos_of(self, value: int) -> float:
-        """Where value sits on the bar: 0 at the left, 1 at the right."""
+        """Where value sits on the line: 0 at the left, 1 at the right."""
         span = self.maximum() - self.minimum()
         pos = (value - self.minimum()) / span if span else 0.0
         return 1.0 - pos if self.invertedAppearance() else pos
@@ -140,11 +155,11 @@ class PillSlider(QSlider):
 
     def handle_fill(self) -> QColor:
         if not self.isEnabled():
-            return QColor(THEME.border_color)
+            return QColor(THEME.border_indicator)
         if self.handle_color:
             return QColor(self.handle_color)
         lit = self.isSliderDown() or (self.underMouse() and not self._hover_side)
-        gray = THEME.text_primary if lit else THEME.text_secondary
+        gray = THEME.text_primary if lit else THEME.text_secondary if self.is_moved() or self.underMouse() else THEME.text_unit
         pos, default = self._pos_of(self.sliderPosition()), self._pos_of(self.default)
         if self.tint is None or pos == default:
             return QColor(gray)
@@ -262,35 +277,47 @@ class PillSlider(QSlider):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.translate(0, (self.height() - h) // 2)
-        p.setPen(QPen(QColor(THEME.border_primary if live else THEME.border_input), 1))
-        p.setBrush(QColor(THEME.bg_input))
-        p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), THEME.radius_md, THEME.radius_md)
+        p.setPen(Qt.PenStyle.NoPen)
+        middle = h / 2
+
+        def shape() -> QPainterPath:
+            # What touches is one shape: two translucent layers leave a bright spot where they overlap.
+            path = QPainterPath()
+            path.setFillRule(Qt.FillRule.WindingFill)
+            return path
+
+        def add_line(path: QPainterPath, start: float, end: float) -> None:
+            path.addRoundedRect(QRectF(start, middle - self._LINE / 2, end - start, self._LINE), self._LINE / 2, self._LINE / 2)
+
+        track = shape()
+        add_line(track, self.END_WIDTH, w - self.END_WIDTH)
+        p.fillPath(track, QColor(THEME.slider_line))
 
         lit = self._held_side or (0 if self.isSliderDown() else self._hover_side)
+        rest = THEME.border_primary if not live else THEME.text_unit if self.underMouse() else THEME.slider_fill
         half = self._SIGN / 2
-        for side, x in ((-1, h / 2), (1, w - h / 2)):
-            color = THEME.border_primary if not live else THEME.text_primary if side == lit else THEME.border_indicator
-            p.setPen(QPen(QColor(color), 1.3))
-            p.drawLine(QPointF(x - half, h / 2), QPointF(x + half, h / 2))
+        # A whole pixel, as the middle is: both strokes of a plus are then equally sharp.
+        for side, x in ((-1, self.END_WIDTH // 2), (1, w - self.END_WIDTH // 2)):
+            sign = shape()
+            sign.addRect(QRectF(x - half, middle - 0.65, self._SIGN, 1.3))
             if (side > 0) == self.right_raises:
-                p.drawLine(QPointF(x, h / 2 - half), QPointF(x, h / 2 + half))
+                sign.addRect(QRectF(x - 0.65, middle - half, 1.3, self._SIGN))
+            p.fillPath(sign, QColor(THEME.text_primary if live and side == lit else rest))
 
         handle_x = self._handle_x()
         default_x = self._x_from_pos(self._pos_of(self.default))
         # A neutral slider marks its middle as well as its reset value.
         ticks = {default_x} | ({self._x_from_pos(0.5)} if self.objectName() == "neutral_slider" else set())
-        for x in map(int, ticks) if live else ():
-            # Under the handle the tick would read as a notch in it.
-            if abs(handle_x - x) > self._HANDLE / 2 + 1:
-                p.fillRect(QRectF(x, h / 2 - 3, 1, 6), QColor(THEME.text_unit))
-
-        p.setPen(Qt.PenStyle.NoPen)
         if live:
-            p.setBrush(QColor(THEME.slider_fill))
-            line = QRectF(min(default_x, handle_x), (h - self._FILL) / 2, abs(handle_x - default_x), self._FILL)
-            p.drawRoundedRect(line, self._FILL / 2, self._FILL / 2)
+            changed = shape()
+            add_line(changed, min(default_x, handle_x), max(default_x, handle_x))
+            for x in map(int, ticks):
+                # Under the handle the tick would read as a notch in it.
+                if abs(handle_x - x) > self._KNOB / 2 + 1:
+                    changed.addRect(QRectF(x, middle - self._LINE, 1, 2 * self._LINE))
+            p.fillPath(changed, QColor(THEME.slider_fill))
         p.setBrush(self.handle_fill())
-        p.drawEllipse(QPointF(handle_x, h / 2), self._HANDLE / 2, self._HANDLE / 2)
+        p.drawEllipse(QPointF(handle_x, middle), self._KNOB / 2, self._KNOB / 2)
 
 
 class _NoScrollSpinBox(QDoubleSpinBox):
@@ -614,6 +641,8 @@ class CompactSlider(BaseSlider):
 
         self._label_color = color
         self._applied_label_color: Optional[str] = None
+        self._applied_value_color: Optional[str] = None
+        self._advisory = ""
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(THEME.space_xs, 0, THEME.space_xs, 0)
@@ -639,8 +668,6 @@ class CompactSlider(BaseSlider):
 
         self.spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
         self.spin.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.spin.setStyleSheet(slider_value_qss())
-        self._advisory = ""
 
         # Label-scrub: drag the label horizontally to change value
         self.label.setCursor(Qt.CursorShape.SizeHorCursor)
@@ -682,7 +709,7 @@ class CompactSlider(BaseSlider):
         if text == self._advisory:
             return
         self._advisory = text
-        self.spin.setStyleSheet(slider_value_qss(THEME.warn_amber if text else THEME.text_primary))
+        self._update_edited_state()
         # Empty, the value shows the row's tooltip.
         self.spin.setToolTip(wrap_tooltip(text) if text else "")
 
@@ -697,7 +724,7 @@ class CompactSlider(BaseSlider):
         self.spin.setMinimumWidth(value_width)
 
     # Extra clickable px above and below the slider, so a near-miss still reaches it. The
-    # slider widget's own rect is only as tall as the bar, so these clicks land on the
+    # slider widget's own rect is not as tall as the row, so these clicks land on the
     # container's padding and are forwarded, with no layout or height change to the row.
     _GRAB_PAD = 8
 
@@ -740,6 +767,10 @@ class CompactSlider(BaseSlider):
         super()._on_slider_changed(value)
         self._update_edited_state()
 
+    def _on_spin_changed(self, value: float) -> None:
+        super()._on_spin_changed(value)
+        self._update_edited_state()
+
     def setValue(self, value: float, _rebase_commit: bool = True) -> None:
         super().setValue(value, _rebase_commit=_rebase_commit)
         self._update_edited_state()
@@ -748,9 +779,11 @@ class CompactSlider(BaseSlider):
         super().set_default(value)
         self._update_edited_state()
 
-    def setEnabled(self, enabled: bool) -> None:
-        super().setEnabled(enabled)
-        self._update_edited_state()
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        # Not setEnabled: a card or a rail can lock its rows. The label can be absent, as in eventFilter.
+        if event.type() == QEvent.Type.EnabledChange and "label" in self.__dict__:
+            self._update_edited_state()
 
     def _update_edited_state(self) -> None:
         edited = self.isEnabled() and abs(self.spin.value() - self._default) > 1e-6
@@ -759,6 +792,11 @@ class CompactSlider(BaseSlider):
         if target_color != self._applied_label_color:
             self._applied_label_color = target_color
             self.label.setStyleSheet(slider_label_qss(target_color))
+        value_color = THEME.warn_amber if self._advisory else THEME.text_primary if edited else THEME.text_hint
+        if value_color != self._applied_value_color:
+            self._applied_value_color = value_color
+            self.spin.setStyleSheet(slider_value_qss(value_color))
+        self.slider.set_moved(edited)
         if edited != self.property("edited"):
             # A Fold counts this property.
             self.setProperty("edited", edited)
