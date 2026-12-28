@@ -19,6 +19,7 @@ from negpy.features.exposure.analysis import (
     strip_patch_rect,
 )
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, ExposureConfig
+from negpy.features.exposure.placement import DENSITY_RANGE
 
 
 def _tiles(h: int = 40, w: int = 60, grid=STRIP_GRID) -> list[np.ndarray]:
@@ -111,7 +112,7 @@ def test_both_ladders_are_centred_on_their_default_in_even_steps():
 def test_ladders_stay_inside_the_ranges_their_controls_accept():
     """Outside these, values clamp — two rungs would render identically and the strip
     would show duplicate patches instead of a ladder."""
-    assert STRIP_DENSITIES[0] >= 0.0 and STRIP_DENSITIES[-1] <= 2.0  # Print Density slider
+    assert STRIP_DENSITIES[0] >= DENSITY_RANGE[0] and STRIP_DENSITIES[-1] <= DENSITY_RANGE[1]
     assert STRIP_GRADES[0] >= float(EXPOSURE_CONSTANTS["iso_r_min"])
     assert STRIP_GRADES[-1] <= float(EXPOSURE_CONSTANTS["iso_r_max"])
 

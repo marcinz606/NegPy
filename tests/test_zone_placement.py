@@ -359,8 +359,8 @@ class TestZonePlacementLifecycle(unittest.TestCase):
         self.assertTrue(committed.kwargs["persist"])
         self.assertFalse(exposure.auto_exposure)
         self.assertTrue(exposure.auto_normalize_contrast, "one pin must not touch Auto Grade")
-        self.assertGreaterEqual(exposure.density, 0.0)
-        self.assertLessEqual(exposure.density, 2.0)
+        self.assertGreaterEqual(exposure.density, DENSITY_RANGE[0])
+        self.assertLessEqual(exposure.density, DENSITY_RANGE[1])
 
     def test_two_pin_apply_also_writes_grade(self):
         self._place(0.5, 0.2, zone=7.0)
