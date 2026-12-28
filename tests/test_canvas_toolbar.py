@@ -2,8 +2,12 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QPushButton
 
+from negpy.desktop.proof_session import ProofSession
+from negpy.features.proof.logic import ProofCell, ProofKind
+from negpy.features.exposure.models import ExposureConfig
 from negpy.desktop.view.canvas.toolbar import DEFAULT_TOOLBAR_IDS, TOOLBAR_ITEM_BY_ID, TOOLBAR_ITEMS, ActionToolbar, load_toolbar_items
 from negpy.desktop.session import ToolMode
 from negpy.domain.models import WorkspaceConfig
@@ -28,9 +32,7 @@ def _make_toolbar() -> ActionToolbar:
     controller.session.state.flat_output = False
     controller.session.state.config.flatfield.profile_id = ""
     controller.session.state.zones_overlay = False
-    controller.session.state.test_strip = False
-    controller.session.state.test_strip_kind = "tone"
-    controller.session.state.test_strip_expanded = None
+    controller.session.state.proof = None
     controller.session.state.clipping_overlay = False
     controller.session.state.printing_notes = False
     controller.session.state.grain_focuser = False
@@ -492,21 +494,10 @@ class TestToolbarCustomization(unittest.TestCase):
 
 
 class TestRotateRouting(unittest.TestCase):
-    """The 90° rotate buttons are shared: a proof on the canvas takes the turn instead of
-    the image, so the ladder can be brought onto a different part of the frame."""
+    """Which frames the 90° rotate buttons turn."""
 
-    def test_a_proof_on_the_canvas_takes_the_rotation(self):
+    def test_the_open_image_rotates(self):
         tb = _make_toolbar()
-        tb.controller.rotate_test_strip.return_value = True
-
-        tb.rotate(1)
-
-        tb.controller.rotate_test_strip.assert_called_once_with(1)
-        tb.session.update_config.assert_not_called()
-
-    def test_with_no_proof_up_the_image_still_rotates(self):
-        tb = _make_toolbar()
-        tb.controller.rotate_test_strip.return_value = False
         tb.session.state.config = WorkspaceConfig()
         tb.session.state.selected_indices = [0]
 
@@ -519,7 +510,6 @@ class TestRotateRouting(unittest.TestCase):
 
     def test_a_selection_that_excludes_the_active_frame_leaves_it_alone(self):
         tb = _make_toolbar()
-        tb.controller.rotate_test_strip.return_value = False
         tb.session.state.selected_file_idx = 0
         tb.session.state.selected_indices = [1, 2]
 
@@ -532,7 +522,6 @@ class TestRotateRouting(unittest.TestCase):
     def test_one_selected_frame_that_is_not_open_rotates_alone(self):
         """A Light Table click selects a frame without opening it."""
         tb = _make_toolbar()
-        tb.controller.rotate_test_strip.return_value = False
         tb.session.state.selected_file_idx = 0
         tb.session.state.selected_indices = [2]
 
@@ -543,7 +532,6 @@ class TestRotateRouting(unittest.TestCase):
 
     def test_a_selection_that_includes_the_active_frame_still_rotates_it(self):
         tb = _make_toolbar()
-        tb.controller.rotate_test_strip.return_value = False
         tb.session.state.config = WorkspaceConfig()
         tb.session.state.selected_file_idx = 0
         tb.session.state.selected_indices = [0, 1, 2]
@@ -1333,76 +1321,85 @@ class TestZoneRow(unittest.TestCase):
         tb.controller.highlight_zone.assert_called_with(6)
 
 
-class TestPaperStripRow(unittest.TestCase):
-    KEYS = ["neutral", "pakon", "kodak_endura", "fuji_crystal"]
-
+class TestProofRow(unittest.TestCase):
     def _rows(self, tb: ActionToolbar) -> tuple[bool, bool, bool, bool]:
-        rows = (tb._view_row, tb._tool_row, tb._paper_row, tb._zone_row)
+        rows = (tb._view_row, tb._tool_row, tb._proof_row, tb._zone_row)
         return tuple(not row.isHidden() for row in rows)
 
-    def _paper_up(self, expanded=None) -> ActionToolbar:
+    def _proof_up(self, kind=ProofKind.TONE, **fields) -> ActionToolbar:
         tb = _make_toolbar()
-        state = tb.session.state
-        state.test_strip = True
-        state.test_strip_kind = "paper"
-        state.test_strip_expanded = expanded
-        state.test_strip_layout = "bands"
-        tb.controller.paper_strip_keys.return_value = self.KEYS
+        tb.set_available_width(5000)
+        cells = [ProofCell("Ektacolor", (0, 0), ExposureConfig())]
+        tb.session.state.proof = ProofSession(kind, cells=cells, **fields)
         tb._sync_tool_row()
         return tb
 
-    def test_the_paper_strip_swaps_in_its_row_and_an_armed_tool_outranks_it(self):
-        tb = self._paper_up()
+    def test_a_proof_swaps_in_its_row_and_an_armed_tool_outranks_it(self):
+        tb = self._proof_up()
         self.assertEqual(self._rows(tb), (False, False, True, False))
-        self.assertFalse(tb.paper_strip_hint.isHidden())
-        self.assertTrue(tb.paper_strip_combo.isHidden())
-        self.assertTrue(tb.btn_paper_keep.isHidden())
-
         tb.session.state.zones_overlay = True
         tb._sync_tool_row()
         self.assertEqual(self._rows(tb), (False, False, True, False))
-
         tb.session.state.active_tool = ToolMode.CROP_MANUAL
         tb._sync_tool_row()
         self.assertEqual(self._rows(tb), (False, True, False, False))
 
-    def test_a_tone_strip_keeps_the_view_row(self):
-        tb = self._paper_up()
-        tb.session.state.test_strip_kind = "tone"
-        tb._sync_tool_row()
-        self.assertEqual(self._rows(tb), (True, False, False, False))
+    def test_each_proof_shows_only_the_controls_it_has(self):
+        shown = {}
+        for kind in ProofKind:
+            tb = self._proof_up(kind)
+            shown[kind] = tuple(not w.isHidden() for w in (tb.proof_step, tb.proof_region, tb.btn_proof_routing))
+        self.assertEqual(
+            shown,
+            {
+                ProofKind.TONE: (True, False, False),
+                ProofKind.COLOR: (True, True, False),
+                ProofKind.PAPER: (False, False, False),
+                ProofKind.PICK: (True, False, True),
+            },
+        )
 
-    def test_a_paper_shown_full_frame_is_named_and_can_be_kept(self):
-        tb = self._paper_up(expanded=2)
-        self.assertTrue(tb.paper_strip_hint.isHidden())
-        self.assertFalse(tb.paper_strip_combo.isHidden())
-        self.assertEqual(tb.paper_strip_combo.currentText(), "Kodak Endura Premier")
-        self.assertFalse(tb.btn_paper_keep.isHidden())
-        tb.controller.show_paper_strip.assert_not_called()
+    def test_the_row_shows_the_session_and_does_not_write_it_back(self):
+        tb = self._proof_up(ProofKind.COLOR, step=2, region=1)
+        self.assertEqual((tb.proof_step.currentIndex(), tb.proof_region.currentIndex()), (2, 1))
+        self.assertEqual(tb.proof_title.text(), "Ektacolor")
+        self.assertFalse(tb.btn_proof_undo.isEnabled())
+        tb.controller.set_proof_step.assert_not_called()
+        tb.controller.set_proof_region.assert_not_called()
 
-    def test_the_row_drives_the_paper_strip(self):
-        tb = self._paper_up(expanded=2)
-        tb.paper_strip_combo.setCurrentIndex(3)
-        tb.controller.show_paper_strip.assert_called_once_with(3)
-        tb.btn_paper_back.click()
-        tb.controller.show_paper_strip.assert_called_with(None)
-        tb.btn_paper_keep.click()
-        tb.controller.keep_paper_strip.assert_called_once_with()
-        tb.btn_paper_close.click()
-        tb.controller.toggle_paper_strip.assert_called_once_with(force=False)
+    def test_a_narrow_bar_keeps_the_exits_and_a_wide_one_brings_the_rest_back(self):
+        tb = self._proof_up(ProofKind.COLOR)
+        full = tb._bar_width()
+        tb.set_available_width(full - 1)
+        self.assertTrue(tb.proof_name.isHidden())
+        self.assertFalse(tb.proof_step.isHidden())
+        tb.set_available_width(1)
+        self.assertTrue(tb.proof_step.isHidden() and tb.proof_region.isHidden())
+        for exit_ in (tb.btn_proof_undo, tb.btn_proof_keep, tb.btn_proof_close):
+            self.assertFalse(exit_.isHidden())
+        tb.set_available_width(full)
+        self.assertFalse(tb.proof_name.isHidden() or tb.proof_region.isHidden())
+        self.assertTrue(tb.btn_proof_routing.isHidden())
 
-    def test_the_strip_or_grid_choice_lays_the_papers_out(self):
-        tb = self._paper_up()
-        self.assertFalse(tb.paper_layout.isHidden())
-        self.assertEqual(tb.paper_layout.currentData(), "bands")
-        tb.paper_layout.setCurrentIndex(1)
-        tb.controller.set_paper_strip_layout.assert_called_once_with("grid")
+    def test_a_click_on_the_row_leaves_the_keys_with_the_view(self):
+        tb = self._proof_up()
+        for btn in (tb.btn_proof_routing, tb.btn_proof_undo, tb.btn_proof_keep, tb.btn_proof_close):
+            self.assertEqual(btn.focusPolicy(), Qt.FocusPolicy.NoFocus)
 
-        tb.session.state.test_strip_layout = "grid"
-        tb.session.state.test_strip_expanded = 1
-        tb._sync_tool_row()
-        self.assertTrue(tb.paper_layout.isHidden())
-        self.assertEqual(tb.btn_paper_back.text().strip(), "Grid")
+    def test_the_row_drives_the_session(self):
+        tb = self._proof_up(ProofKind.COLOR, step=1, region=0)
+        tb.proof_step.setCurrentIndex(0)
+        tb.controller.set_proof_step.assert_called_once_with(0)
+        tb.proof_region.setCurrentIndex(2)
+        tb.controller.set_proof_region.assert_called_once_with(2)
+        tb.btn_proof_keep.click()
+        tb.controller.keep_proof.assert_called_once_with()
+        tb.btn_proof_close.click()
+        tb.controller.cancel_proof.assert_called_once_with()
+        asked: list = []
+        tb.custom_routing_requested.connect(lambda: asked.append(True))
+        tb.btn_proof_routing.click()
+        self.assertEqual(asked, [True])
 
 
 def test_each_run_of_buttons_sits_flat_in_one_track():

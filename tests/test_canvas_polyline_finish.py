@@ -273,10 +273,7 @@ def test_context_cancel_two_stage() -> None:
 
     controller, window = MagicMock(), MagicMock()
     window.light_table_active.return_value = False
-    controller.state.test_strip = False
-    controller.state.test_strip_pending = False
-    controller.state.pick_better = False
-    controller.state.pick_better_pending = False
+    controller.state.proof = None
     controller.state.negative_peek = False
     controller.state.average_peek = False
     controller.state.embedded_peek = False
@@ -296,38 +293,17 @@ def test_context_cancel_two_stage() -> None:
     controller.revert_active_tool.assert_called_once()
 
 
-def test_context_cancel_dismisses_a_test_strip_before_any_tool() -> None:
+def test_context_cancel_closes_a_proof_before_any_tool() -> None:
     from unittest.mock import MagicMock
 
     from negpy.desktop.view.keyboard_shortcuts import _context_cancel
 
     controller, window = MagicMock(), MagicMock()
     window.light_table_active.return_value = False
-    controller.state.test_strip_pending = False
-    controller.state.negative_peek = False
-    controller.state.average_peek = False
-    controller.state.embedded_peek = False
-    controller.state.flatfield_peek = False
-    controller.state.export_size_view = False
-    controller.state.flat_peek = False
-    controller.state.compare_mode = False
-    controller.state.grain_focuser = False
-    controller.state.test_strip_expanded = None
-    window.canvas.overlay.cancel_in_progress.return_value = True
-
-    controller.state.test_strip = True
     _context_cancel(controller, window)
-    controller.toggle_test_strip.assert_called_once_with(force=False)
-    # The strip owns the canvas while up, so nothing below it sees the key.
+    controller.cancel_proof.assert_called_once_with()
     window.canvas.overlay.cancel_in_progress.assert_not_called()
     controller.revert_active_tool.assert_not_called()
-
-    # A strip still printing is dismissable too.
-    controller.reset_mock()
-    controller.state.test_strip = False
-    controller.state.test_strip_pending = True
-    _context_cancel(controller, window)
-    controller.toggle_test_strip.assert_called_once_with(force=False)
 
 
 def test_context_cancel_closes_the_grain_focuser_before_any_tool() -> None:
@@ -337,10 +313,7 @@ def test_context_cancel_closes_the_grain_focuser_before_any_tool() -> None:
 
     controller, window = MagicMock(), MagicMock()
     window.light_table_active.return_value = False
-    controller.state.test_strip = False
-    controller.state.test_strip_pending = False
-    controller.state.pick_better = False
-    controller.state.pick_better_pending = False
+    controller.state.proof = None
     controller.state.negative_peek = False
     controller.state.average_peek = False
     controller.state.embedded_peek = False
@@ -416,11 +389,7 @@ def test_context_cancel_leaves_a_view_that_owns_the_canvas_before_any_tool() -> 
     def _fixture():
         controller, window = MagicMock(), MagicMock()
         window.light_table_active.return_value = False
-        controller.state.test_strip = False
-        controller.state.test_strip_pending = False
-        controller.state.test_strip_expanded = None
-        controller.state.pick_better = False
-        controller.state.pick_better_pending = False
+        controller.state.proof = None
         controller.state.negative_peek = False
         controller.state.average_peek = False
         controller.state.embedded_peek = False
@@ -459,12 +428,12 @@ def test_context_cancel_leaves_a_view_that_owns_the_canvas_before_any_tool() -> 
     controller.toggle_compare.assert_called_once_with()
     controller.revert_active_tool.assert_not_called()
 
-    # The strip still outranks them: it is the one that replaces the frame entirely.
+    # The proof still outranks them: it is the one that replaces the frame entirely.
     controller, window = _fixture()
-    controller.state.test_strip = True
+    controller.state.proof = object()
     controller.state.negative_peek = True
     _context_cancel(controller, window)
-    controller.toggle_test_strip.assert_called_once_with(force=False)
+    controller.cancel_proof.assert_called_once_with()
     controller.toggle_negative_peek.assert_not_called()
 
 

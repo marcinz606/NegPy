@@ -138,8 +138,9 @@ class ImageCanvas(QWidget):
     dust_exclusion_painted = pyqtSignal(list)
     straighten_completed = pyqtSignal(float)
     keystone_line_marked = pyqtSignal(str, float, float, float, float)
-    test_strip_picked = pyqtSignal(int, int)
-    paper_strip_kept = pyqtSignal()
+    proof_picked = pyqtSignal(int)
+    proof_stepped = pyqtSignal(int, int)
+    proof_kept = pyqtSignal()
     zone_pin_moved = pyqtSignal(int, float, float, bool)
     zone_placement_confirmed = pyqtSignal()
     local_mask_selected = pyqtSignal(int)
@@ -213,8 +214,11 @@ class ImageCanvas(QWidget):
         self.overlay.heal_delete_requested.connect(self._delete_repair)
         self.overlay.straighten_completed.connect(self.straighten_completed.emit)
         self.overlay.keystone_line_marked.connect(self.keystone_line_marked.emit)
-        self.overlay.test_strip_picked.connect(self.test_strip_picked.emit)
-        self.overlay.paper_strip_kept.connect(self.paper_strip_kept.emit)
+        self.proof_view = self.overlay.proof_view
+        self.proof_view.picked.connect(self.proof_picked.emit)
+        self.proof_view.stepped.connect(self.proof_stepped.emit)
+        self.proof_view.view_changed.connect(self._on_proof_view_changed)
+        self.proof_view.kept.connect(self.proof_kept.emit)
         self.overlay.zone_pin_moved.connect(self.zone_pin_moved.emit)
         self.overlay.zone_placement_confirmed.connect(self.zone_placement_confirmed.emit)
         self.overlay.local_mask_selected.connect(self.local_mask_selected.emit)
@@ -274,6 +278,9 @@ class ImageCanvas(QWidget):
 
     def set_zoom(self, zoom: float) -> None:
         """Sets zoom level directly (from toolbar)."""
+        if not self.proof_view.isHidden():
+            self.proof_view.zoom_at(zoom)
+            return
         self.zoom_level = clamp_canvas_zoom_level(zoom)
         if self.zoom_level <= 1.0:
             self.pan_offset = QPointF(0, 0)
@@ -323,8 +330,14 @@ class ImageCanvas(QWidget):
             return 1.0
         return long_edge / source_edge
 
+    def _on_proof_view_changed(self) -> None:
+        self._sync_navigator()
+        self.zoom_changed.emit(self.zoom_level if self.proof_view.isHidden() else self.proof_view.zoom)
+
     def current_zoom_percent(self) -> int:
         """True pixel zoom percentage (100 = 1 source pixel : 1 device pixel)."""
+        if not self.proof_view.isHidden():
+            return int(round(self.proof_view.zoom * self.proof_view.fit_scale() * 100.0))
         fs = self._fit_scale() or 1.0
         return int(round(self.zoom_level * fs * self._source_scale() * 100.0))
 
@@ -350,6 +363,9 @@ class ImageCanvas(QWidget):
 
     def zoom_to_percent(self, percent: float) -> None:
         """Set the true pixel zoom to ``percent`` (100 = 1 source pixel : 1 device pixel)."""
+        if not self.proof_view.isHidden():
+            self.proof_view.zoom_at(percent / 100.0 / self.proof_view.fit_scale())
+            return
         zoom = self._zoom_level_for_percent(percent)
         if zoom is None:
             self.set_zoom(1.0)
@@ -411,7 +427,7 @@ class ImageCanvas(QWidget):
             dims is not None
             and not visible.isEmpty()
             and (visible.width() < 0.995 or visible.height() < 0.995)
-            and not self.state.test_strip
+            and self.proof_view.isHidden()
             and not self.state.canvas_value("crop_preview_full")
         )
         if not shown:
@@ -602,6 +618,9 @@ class ImageCanvas(QWidget):
         """
         if not math.isfinite(scale_k) or scale_k <= 0.0 or abs(scale_k - 1.0) < 1e-6:
             return False
+        if not self.proof_view.isHidden():
+            self.proof_view.zoom_at(self.proof_view.zoom * scale_k, anchor)
+            return True
         zmin = APP_CONFIG.canvas_zoom_min
         zmax = APP_CONFIG.canvas_zoom_max
         old = self.zoom_level
@@ -716,6 +735,11 @@ class ImageCanvas(QWidget):
         # inversion, so one scroll direction means "more" for both.
         if event.modifiers() & Qt.KeyboardModifier.AltModifier:
             self._adjust_brush_size(u)
+            event.accept()
+            return
+
+        if not self.proof_view.isHidden():
+            self.proof_view.zoom_at(apply_wheel_zoom_notches(self.proof_view.zoom, u), event.position())
             event.accept()
             return
 
@@ -930,7 +954,7 @@ class ImageCanvas(QWidget):
 
     def _sync_gpu_compare(self, *, redraw: bool = True) -> None:
         before = self.state.compare_before
-        aligned = self.overlay.content_aligned() and not self.state.test_strip
+        aligned = self.overlay.content_aligned()
         if not isinstance(before, GPUTexture):
             self._gpu_hold_drawn = False
         latched = self.hold_latched()
@@ -1021,7 +1045,7 @@ class ImageCanvas(QWidget):
     def show_canvas_menu(self, pos: QPointF, global_pos) -> None:
         """The canvas menu at ``pos`` (widget coordinates). Also called by the overlay, which
         holds the menu back until a right press turns out not to be an exclusion drag."""
-        if self.state.selected_file_idx < 0 or self._controller is None or self.state.test_strip:
+        if self.state.selected_file_idx < 0 or self._controller is None:
             return
 
         # While a heal tool is live the menu serves that tool: the general settings menu would

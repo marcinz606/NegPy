@@ -16,6 +16,7 @@ def _controller():
     repo.save_global_setting.side_effect = lambda key, value: store.__setitem__(key, value)
     repo.read_global_setting.side_effect = lambda key, default=None: store.get(key, default)
     ctrl.state = MagicMock()
+    ctrl.state.proof = None
     ctrl._announce_roll_modes = MagicMock()
     ctrl._reselect_active_frame = MagicMock()
     ctrl.config_updated = MagicMock()

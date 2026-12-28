@@ -58,7 +58,7 @@ def _put_down(w: "MainWindow") -> None:
     for _ in range(12):
         busy = (
             st.active_tool != ToolMode.NONE,
-            st.test_strip or st.test_strip_pending,
+            st.proof is not None,
             st.negative_peek or st.embedded_peek or st.flat_peek or st.flatfield_peek or st.average_peek,
             st.compare_mode,
             st.grain_focuser,
@@ -314,11 +314,13 @@ def build(window: "MainWindow") -> list[TutorialStep]:
         step(
             PRINTING,
             tr("Test Strip"),
-            tr("A <b>test strip</b> prints the frame as a grid of brightness and contrast steps. Click the one you like."),
+            tr(
+                "A <b>test strip</b> puts lighter, darker, softer and harder versions around your photo. Click the one you like, then press Keep."
+            ),
             lambda w: cp(w).tone_section,
             focus=lambda w: cp(w).tone_sidebar.test_strip_btn,
             task=tr("Press {value} to make a test strip.", value=_k("toggle_test_strip")),
-            watch=lambda w: w.state.test_strip,
+            watch=lambda w: w.state.proof is not None,
             offer=_DEMO,
         ),
         step(
@@ -342,7 +344,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             tr("Filtration"),
             tr(
                 "Correct the color, like the filters of an enlarger. Click <b>Pick WB</b>, then something that "
-                "should be gray, or drag a color slider. {value} opens a grid of color choices.",
+                "should be gray, or drag a color slider. {value} shows color choices around your photo.",
                 value=_k("toggle_ring_around"),
             ),
             lambda w: cp(w).color_section,

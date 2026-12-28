@@ -1,0 +1,144 @@
+"""The proof view: the current edit in the center and its alternatives around it, each a whole print."""
+
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from typing import Dict, List, Sequence, Tuple
+
+from negpy.features.exposure.models import ExposureConfig
+from negpy.features.exposure.placement import DENSITY_RANGE
+
+Slot = Tuple[float, float]  # (column, row) offset from the center, in cells
+Rect = Tuple[float, float, float, float]  # x, y, width, height
+
+
+class ProofKind(StrEnum):
+    TONE = "tone"
+    COLOR = "color"
+    PAPER = "paper"
+    PICK = "pick"
+
+
+MEDIUM = 1
+RING_CC_PER_UNIT = 20.0  # 1.0 on a filtration slider, see filtration_offsets
+RING_STEPS_CC = (1.0, 2.0, 5.0)
+TONE_STEPS = ((0.1, 5.0), (0.2, 10.0), (0.3, 20.0))  # (density, grade)
+PICK_SCALES = (0.5, 1.0, 2.0)
+RING_FIELDS = (("wb_magenta", "wb_yellow"), ("shadow_magenta", "shadow_yellow"), ("highlight_magenta", "highlight_yellow"))
+
+_FILTER_RANGE = (-1.0, 1.0)
+_GRADE_RANGE = (50.0, 180.0)
+
+# (magenta, yellow) steps per color. One filter comes before two, so at the end of a slider the
+# cell that survives a duplicate carries the color it really moves toward.
+_RING_MOVES = {"Y": (0, 1), "M": (1, 0), "G": (-1, 0), "B": (0, -1), "R": (1, 1), "C": (-1, -1)}
+_RING_WIDE: Dict[str, Slot] = {"G": (-0.5, -1), "Y": (0.5, -1), "C": (-1, 0), "R": (1, 0), "B": (-0.5, 1), "M": (0.5, 1)}
+_RING_TALL: Dict[str, Slot] = {"G": (-1, -0.5), "Y": (1, -0.5), "C": (-2, 0), "R": (2, 0), "B": (-1, 0.5), "M": (1, 0.5)}
+
+
+@dataclass(frozen=True)
+class ProofCell:
+    label: str
+    slot: Slot
+    exposure: ExposureConfig
+    hue: str = ""
+
+
+def _step(value: float, by: float, bounds: Tuple[float, float]) -> float:
+    # Under an auto the value is an offset, which can lie past the bounds; the step must not pull it back.
+    return round(min(max(value + by, min(bounds[0], value)), max(bounds[1], value)), 6)
+
+
+def _distinct(cells: Sequence[ProofCell]) -> List[ProofCell]:
+    """The cells without those a slider's end makes equal to an earlier one."""
+    seen: Dict[ExposureConfig, ProofCell] = {}
+    for cell in cells:
+        seen.setdefault(cell.exposure, cell)
+    return list(seen.values())
+
+
+def ring_cells(exposure: ExposureConfig, step: int, region: int) -> List[ProofCell]:
+    """The six filtration steps of the color wheel, on the filters of one tonal range."""
+    magenta, yellow = RING_FIELDS[region]
+    size = RING_STEPS_CC[step] / RING_CC_PER_UNIT
+    cells = [ProofCell("", (0, 0), exposure)]
+    for hue, (m, y) in _RING_MOVES.items():
+        moved = {field: _step(getattr(exposure, field), by * size, _FILTER_RANGE) for field, by in ((magenta, m), (yellow, y)) if by}
+        cells.append(ProofCell(hue, _RING_WIDE[hue], replace(exposure, **moved), hue))
+    return _distinct(cells)
+
+
+def tone_cells(exposure: ExposureConfig, step: int) -> List[ProofCell]:
+    """Density down the rows and grade across the columns, one step each way. A higher ISO-R is softer."""
+    d_step, g_step = TONE_STEPS[step]
+    cells = [ProofCell("", (0, 0), exposure)]
+    for row, col in ((-1, 0), (0, -1), (0, 1), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)):
+        moved = {}
+        if row:
+            moved["density"] = _step(exposure.density, row * d_step, DENSITY_RANGE)
+        if col:
+            moved["grade"] = _step(exposure.grade, -col * g_step, _GRADE_RANGE)
+        names = {"density": "D", "grade": "R"}
+        label = "  ".join(f"{names[f]} {round(v - getattr(exposure, f), 2):+g}" for f, v in moved.items())
+        cells.append(ProofCell(label, (col, row), replace(exposure, **moved)))
+    return _distinct(cells)
+
+
+def _paper_slots(count: int) -> List[Slot]:
+    """Centered rows with the middle of the middle row first: 13 papers lie 4/5/4, 7 lie 2/3/2."""
+    rows = 1 if count <= 3 else 3 if count <= 15 else 5
+    middle = -(-count // rows) | 1
+    lengths = [0] * rows
+    lengths[rows // 2] = min(middle, count)
+    others = [r for r in range(rows) if r != rows // 2]
+    left = count - lengths[rows // 2]
+    for i, r in enumerate(others):
+        lengths[r] = (left + len(others) - 1 - i) // len(others)
+    # An even middle row still needs a slot at (0, 0), so it is laid out as if it were one longer.
+    slots = [(c - (max(n, middle if r == rows // 2 else n) - 1) / 2, float(r - rows // 2)) for r, n in enumerate(lengths) for c in range(n)]
+    slots.sort(key=lambda s: s != (0, 0))
+    return slots
+
+
+def paper_cells(exposure: ExposureConfig, order: Sequence[Tuple[str, str]]) -> List[ProofCell]:
+    """One cell per (print stock, name); the first is the center."""
+    slots = _paper_slots(len(order))
+    return [ProofCell(name, slot, replace(exposure, paper_profile=key)) for (key, name), slot in zip(order, slots)]
+
+
+def pick_cells(exposure: ExposureConfig, left: ExposureConfig, right: ExposureConfig, skip: str) -> List[ProofCell]:
+    """`skip` names the center, which passes the round."""
+    return [ProofCell(skip, (0, 0), exposure), ProofCell("A", (-1, 0), left), ProofCell("B", (1, 0), right)]
+
+
+def cell_rects(slots: Sequence[Slot], aspect: float, width: float, height: float, gap: float) -> List[Rect]:
+    """Equal cells of the print's aspect, as large as the area takes; empty when there is no room."""
+    if not slots or aspect <= 0:
+        return []
+    reach_x, reach_y = (max(abs(s[axis]) for s in slots) for axis in (0, 1))
+    w = min((width - 2 * reach_x * gap) / (2 * reach_x + 1), (height - 2 * reach_y * gap) / (2 * reach_y + 1) * aspect)
+    h = w / aspect
+    if w < 1 or h < 1:
+        return []
+    return [(width / 2 + x * (w + gap) - w / 2, height / 2 + y * (h + gap) - h / 2, w, h) for x, y in slots]
+
+
+def layout(cells: Sequence[ProofCell], aspect: float, width: float, height: float, gap: float) -> List[Rect]:
+    """`cell_rects` for a proof. The ring takes the arrangement that gives the larger cells."""
+    rects = cell_rects([c.slot for c in cells], aspect, width, height, gap)
+    if any(c.hue for c in cells):
+        tall = cell_rects([_RING_TALL.get(c.hue, c.slot) for c in cells], aspect, width, height, gap)
+        if tall and (not rects or tall[0][2] > rects[0][2]):
+            return tall
+    return rects
+
+
+def clamp_pan(zoom: float, px: float, py: float) -> Tuple[float, float]:
+    """Keep the picture over its whole cell. Pan is in cell sizes."""
+    limit = max(0.0, (zoom - 1.0) / 2)
+    return min(max(px, -limit), limit), min(max(py, -limit), limit)
+
+
+def source_window(zoom: float, px: float, py: float) -> Rect:
+    """The part of the picture every cell shows, as fractions of it."""
+    size = 1.0 / zoom
+    return 0.5 - size / 2 - px * size, 0.5 - size / 2 - py * size, size, size

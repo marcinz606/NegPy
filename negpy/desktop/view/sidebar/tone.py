@@ -17,6 +17,7 @@ from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.features.hdr.models import hdr_active
 from negpy.features.exposure.auto_sliders import NEUTRAL
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TUNABLE_TARGETS, apply_targets
+from negpy.features.proof.logic import ProofKind
 
 _ISO_R_MIN = float(EXPOSURE_CONSTANTS["iso_r_min"])
 _ISO_R_MAX = float(EXPOSURE_CONSTANTS["iso_r_max"])
@@ -120,7 +121,14 @@ class ToneSidebar(BaseSidebar):
         self.auto_bake_action.triggered.connect(self._bake_auto_density_grade)
         self.auto_density_action.setChecked(conf.auto_exposure)
         self.auto_grade_action.setChecked(conf.auto_normalize_contrast)
-        self.test_strip_btn = self._tool_toggle("mdi.view-grid-outline", "", self._test_strip_tooltip())
+        self.test_strip_btn = self._tool_toggle(
+            "mdi.view-grid-outline",
+            "",
+            tooltip_with_shortcut(
+                tr("Test Strip: compare brighter, darker, softer and harder versions of the picture, and click the better one."),
+                "toggle_test_strip",
+            ),
+        )
         self.test_strip_btn.setIcon(gradient_icon("mdi.view-grid-outline", TEST_STRIP_SWEEP))
         self.test_strip_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.test_strip_btn.clicked.connect(lambda checked: self.controller.toggle_test_strip(force=checked))
@@ -239,30 +247,14 @@ class ToneSidebar(BaseSidebar):
         idx = self._channel_index()
         return base if idx == 0 else f"{base}_trim_{_CH_SUFFIX[idx - 1]}"
 
-    @staticmethod
-    def _test_strip_tooltip(printing: bool = False) -> str:
-        if printing:
-            return tr("Printing the test strip…")
-        return tooltip_with_shortcut(
-            tr("Test Strip: show a grid of versions at different brightness and contrast, then click the one you like."),
-            "toggle_test_strip",
-        )
-
-    def _sync_test_strip_btn(self, _up: bool) -> None:
-        """ponytail: the whole strip is one job with no progress reporting — the button is
-        icon-only, so it goes dead with a 'printing' tooltip rather than changing its
-        label. Per-patch progress if 36 renders ever feels long."""
-        # One shared slot, so the kind gates this or the ring lights this button too.
-        mine = self.state.test_strip_kind == "tone"
-        pending = self.state.test_strip_pending and mine
-        self.test_strip_btn.setChecked((self.state.test_strip or self.state.test_strip_pending) and mine)
-        self.test_strip_btn.setEnabled(not pending)
-        self.test_strip_btn.setToolTip(wrap_tooltip(self._test_strip_tooltip(printing=pending)))
+    def _sync_test_strip_btn(self) -> None:
+        proof = self.state.proof
+        self.test_strip_btn.setChecked(proof is not None and proof.kind is ProofKind.TONE)
 
     def _connect_signals(self) -> None:
-        # The strip is session state, not config, and any render drops it, so the button has to
+        # The proof is session state, not config, and any render drops it, so the button has to
         # follow the controller rather than sync_ui.
-        self.controller.test_strip_changed.connect(self._sync_test_strip_btn)
+        self.controller.proof_changed.connect(self._sync_test_strip_btn)
         self.ch_btn.currentChanged.connect(lambda _i: self.sync_ui())
 
         # White Point/Black Point live on ProcessConfig, not ExposureConfig like the rest of

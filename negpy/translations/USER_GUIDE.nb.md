@@ -90,14 +90,14 @@ Folden **Avlesninger** inneholder tall om skanningen. En gul verdi er en advarse
 *   **Reparer**: andel av bildet som støvfjerningen skrev om.
 *   **Fargeomfang**: andel som prøveskriveren ikke kan gjengi, under prøvetrykk på skjerm.
 
-<!-- panel:basic src:5a8c1b09 -->
+<!-- panel:basic src:24d3a440 -->
 ### Grunnleggende: kontrollene de fleste bilder trenger
 
 Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt eget kort, så en endring vises begge steder.
 
 *   **Auto**: NegPy angir lyshet og kontrast for hvert bilde (Autotetthet og Autogradering sammen).
 *   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen.
-*   **Prøvestripe**: viser et rutenett av versjoner med ulik lyshet og kontrast. Klikk den du liker.
+*   **Prøvestripe**: legger lysere, mørkere, mykere og hardere versjoner rundt bildet. Klikk den du liker.
 *   **Autobeskjær**: finner kantene i bildet og beskjærer etter dem.
 *   **Kopitetthet**: hvor lys eller mørk kopien er. Lavere er lysere.
 *   **ISO-R-gradering**: kontrasten. Et lavere tall gir mer kontrast.
@@ -138,7 +138,7 @@ Drei bildet og sett det i vater.
 
 Beskjær før en stor Tilt eller Sving, ellers kan filmkanten komme til syne og gjøre kopien mørkere. Objektivforvrengning rettes i **Optikk** ([§10.6](#106-optics)).
 
-<!-- panel:tone src:c29af454 -->
+<!-- panel:tone src:c43224f5 -->
 ### 5.1 Tone: lyshet og kontrast
 
 Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
@@ -149,7 +149,7 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
     *   **Angi mål…**: lysheten og kontrasten Auto sikter mot.
     *   **Bak inn autotetthet/-gradering**: beholder de automatiske verdiene for dette bildet og slår av Auto for det.
     *   **Hold svart**: når du gjør skyggene lysere, forblir de dypeste svarttonene svarte.
-*   **Prøvestripe** (`Shift+T`): et rutenett av versjoner med ulik lyshet og kontrast. Klikk den du liker. `Esc` lukker den.
+*   **Prøvestripe** (`Shift+T`): versjoner rundt bildet, mørkere nedover og med mer kontrast mot høyre. Klikk en for å gå dit, og trykk så **Behold**.
 *   **Skyggetetthet** / **Høylystetthet** (folden under Kopitetthet): gjør bare skyggene eller høylysene mørkere eller lysere.
 *   **Skyggegradering** / **Høylysgradering** (folden under ISO-R-gradering): kontrast bare i skyggene eller høylysene.
 *   **Kopieringshjelpemidler** (fold):
@@ -160,7 +160,7 @@ Hvor lys eller mørk kopien er, og hvor mye kontrast den har.
 
 **Hvitpunkt** og **Svartpunkt** er på kortet **Lysmåling** i fanen Rull ([§10.3](#103-metering-negative--positive)).
 
-<!-- panel:color src:23d03265 -->
+<!-- panel:color src:cab0204d -->
 ### 5.2 Filtrering: fargebalanse
 
 Korrigerer fargen i kopien, slik fargefiltrene i et forstørrelsesapparat i mørkerommet gjør. **Global / Skygger / Høylys** bruker fargekontrollene på hele bildet, eller mest på de mørke eller lyse delene.
@@ -168,17 +168,17 @@ Korrigerer fargen i kopien, slik fargefiltrene i et forstørrelsesapparat i mør
 *   **Velg WB**: klikk på noe i bildet som skal være grått, så korrigerer NegPy fargen slik at det blir grått.
 *   **Temperatur**: gjør bildet varmere eller kaldere.
 *   **Cyan / Magenta / Gul**: forskyver fargen mellom cyan og rødt, magenta og grønt, eller gult og blått.
-*   **Fargering** (`Shift+F`): viser bildet som et rutenett av litt ulike farger. Klikk den som ser riktig ut. `Esc` lukker den.
+*   **Fargering** (`Shift+F`): legger seks litt ulike farger rundt bildet. Klikk den som ser riktig ut, og trykk så **Behold**. Den kan endre hele bildet, eller mest skyggene eller høylysene.
 *   **Fjerning av fargestikk**: fjerner et fargestikk som er ulikt i de mørke og lyse delene av bildet. Den starter på 0,5 (halvparten) for fargenegativer og på 0 for dias. Blader, himmel og vann regnes ikke som grått, så de beholder fargen.
 *   **Filter**: et farget filter, som på kameraobjektivet for svart-hvitt-film. Det vises bare for et fargenegativ eller fargedias i S/H, og erstatter kontrollene ovenfor. Hvert filter gjør fargene motsatt av sin egen mørkere. Gul #8, Dyp gul #15, Oransje #21 og Rød #25 gjør en blå himmel mørkere, trinn for trinn. Rød gjør også blader mørke og hud blek. Gulgrønn #11 og Grønn #58 gjør blader lysere og hud mørkere. Ingen gir utseendet til en vanlig svart-hvitt-film.
 
-<!-- panel:paper src:1e3bc30a -->
+<!-- panel:paper src:ac7ac658 -->
 ### 5.3 Papirrespons: papiret
 
 Papiret bildet kopieres på, og hvordan det gjør lys om til toner fra svart til hvitt.
 
 *   **Kopipapir**: papiret. Et ekte papir angir kontrastkurven og fargene ut fra produsentens data. **Digital (Adobe RGB)**, standarden, er et ideelt papir. **Digital (Pakon)** har fargene til en Pakon-laboratorieskanner. **Digital (Frontier)** har fargene og kontrastkurven til en laboratorieskanning fra Fujifilm Frontier. **Digital (Nikon Scan)** har dem fra Nikon Scan, programvaren til Nikon Coolscan-filmskannerne.
-*   **Prøvestripe for papir** (den stripete knappen): kopierer bildet på hvert papir. Klikk et papir for å se det stort, bla med piltastene, og trykk **Behold** for å bruke det.
+*   **Prøvestripe for papir** (den stripete knappen): kopierer bildet på hvert papir. Klikk et papir for å bytte det med midten, og trykk så **Behold**.
 *   **Fargestoffseparasjon**: fargestyrke i kopien. 1 er uendret. **Separasjonsdemping** legger mer av endringen på matte farger og mindre på sterke. **Kroma** i fanen Utseende endrer i stedet alle farger likt.
 *   **Papirhvitt**: viser hvitfargen til ekte papir, litt mørkere enn rent hvitt.
 *   **Papirsvart**: viser svarttonen til ekte papir, litt lysere enn rent svart.

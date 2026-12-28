@@ -22,11 +22,6 @@ from negpy.services.capture.calibration import Roi
 
 #: px, drawn just outside the frame.
 _FRAME_BORDER = 1
-#: px reserved around the frame for the Pick Better hover ring, which is drawn outside the photo.
-_RING_MARGIN = 7
-#: px the ring sits outside the photo edge; its stroke stays inside the reserved margin.
-_RING_OFFSET = 4
-_RING_RADIUS = 4  # corner radius of the ring
 _CLICK_SLOP = 5  # px: a release within this of the press counts as a click (scan pop-up magnifier)
 _CROSSHAIR_FRAC = 0.012  # a click samples a patch this wide (fraction of frame) — the rebate is narrow
 _CROSSHAIR_ASPECT = 2.5  # patch height : width in pixels → a vertical strip that fits the rebate bar
@@ -72,7 +67,6 @@ class RoiImageLabel(QLabel):
         # so the policy must let the label fill the window.
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMouseTracking(True)  # the hover ring follows a plain (no-button) cursor move
         # roi_mode=True drops the calibration crosshair patch on click, in the calib window.
         # False only emits `clicked`, which the scan pop-up uses to aim the focus magnifier.
         self.roi_mode = True
@@ -81,8 +75,6 @@ class RoiImageLabel(QLabel):
         self._zebra: Optional[QImage] = None  # clipping overlay for the current frame, scan pop-up only
         self._roi: Optional[tuple[float, float, float, float]] = None
         self._drag_start: Optional[QPoint] = None
-        self.hover_ring = False  # when True a cursor hover draws the gray hover ring (Pick Better)
-        self._hover = False
         # Video-player-style buffering spinner drawn on the black frame while a stream spins up.
         self._loading = False
         self._spin_angle = 0
@@ -159,19 +151,12 @@ class RoiImageLabel(QLabel):
         pw, ph = self._pixmap.width(), self._pixmap.height()
         if pw <= 0 or ph <= 0:
             return None
-        # Pick Better's hover ring is drawn outside the photo, so when it is on the frame is inset
-        # by a ring margin (not just the frame border) to leave room for the ring.
-        margin = _RING_MARGIN if self.hover_ring else _FRAME_BORDER
-        room_w, room_h = self.width() - 2 * margin, self.height() - 2 * margin
+        room_w, room_h = self.width() - 2 * _FRAME_BORDER, self.height() - 2 * _FRAME_BORDER
         scale = min(room_w / pw, room_h / ph)
         dw, dh = int(pw * scale), int(ph * scale)
         if dw <= 0 or dh <= 0:
             return None
         return QRect((self.width() - dw) // 2, (self.height() - dh) // 2, dw, dh)
-
-    def frame_rect(self) -> Optional[QRect]:
-        """The letterboxed photo's rect in widget px; the public view of `_display` for layout callers."""
-        return self._display()
 
     @staticmethod
     def _to_fraction(p: QPoint, draw_rect: QRect) -> tuple[float, float]:
@@ -192,28 +177,9 @@ class RoiImageLabel(QLabel):
                 if not self._roi_locked:  # locked while a calibration meters the patch
                     self._set_crosshair(cx, cy)  # calibration: drop the small base-sampling patch (no drag-box)
             elif (ev.pos() - self._drag_start).manhattanLength() < _CLICK_SLOP:
-                # A click counts only over the drawn photo, like the hover ring; a margin click is not a selection.
-                if not self.hover_ring or draw_rect.contains(ev.pos()):
-                    self.clicked.emit(cx, cy)  # scan pop-up: a click toggles the focus magnifier
+                self.clicked.emit(cx, cy)  # scan pop-up: a click toggles the focus magnifier
         self._drag_start = None
         self.update()
-
-    def mouseMoveEvent(self, ev: QMouseEvent) -> None:
-        # The ring lights only over the drawn photo, not the letterbox margins above and below it.
-        if not self.hover_ring:
-            return
-        display = self._display()
-        hover = display is not None and display.contains(ev.position().toPoint())
-        if hover != self._hover:
-            self._hover = hover
-            self.update()
-
-    def leaveEvent(self, event) -> None:
-        # No mouse move fires on leave, so a last move in a margin would otherwise leave the ring on.
-        if self.hover_ring and self._hover:
-            self._hover = False
-            self.update()
-        super().leaveEvent(event)
 
     def paintEvent(self, _ev) -> None:
         painter = QPainter(self)
@@ -224,15 +190,6 @@ class RoiImageLabel(QLabel):
                 painter.drawImage(draw_rect, self._zebra)
             painter.setPen(QPen(QColor(THEME.border_indicator), _FRAME_BORDER))
             painter.drawRect(draw_rect.adjusted(-_FRAME_BORDER, -_FRAME_BORDER, 0, 0))
-            if self.hover_ring and self._hover:
-                # Drawn outside the photo edge, in the ring margin reserved by _display.
-                painter.setPen(QPen(QColor(THEME.text_hint), 2))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(
-                    QRectF(draw_rect).adjusted(-_RING_OFFSET, -_RING_OFFSET, _RING_OFFSET, _RING_OFFSET),
-                    _RING_RADIUS,
-                    _RING_RADIUS,
-                )
             if self._roi is not None:  # just the box outline — no centre cross (cleaner)
                 roi = self._roi_in_widget(self._roi, draw_rect)
                 # White over a dark edge, so the box reads on any film.

@@ -217,8 +217,7 @@ def test_put_down_escapes_until_the_canvas_is_plain() -> None:
 
     state = SimpleNamespace(
         active_tool=ToolMode.CROP_MANUAL,
-        test_strip=False,
-        test_strip_pending=False,
+        proof=None,
         negative_peek=False,
         embedded_peek=False,
         flatfield_peek=False,
