@@ -1,0 +1,121 @@
+"""Proof view: what each cell prints, where it sits, and which part of the picture it shows."""
+
+from dataclasses import replace
+
+import pytest
+
+from negpy.features.exposure.models import ExposureConfig
+from negpy.features.proof.logic import (
+    MEDIUM,
+    cell_rects,
+    clamp_pan,
+    paper_cells,
+    pick_cells,
+    ring_cells,
+    ring_is_wide,
+    source_window,
+    tone_cells,
+)
+
+BASE = replace(ExposureConfig(), density=1.0, grade=115.0, wb_magenta=0.1, wb_yellow=-0.1)
+
+
+def _by_hue(cells):
+    return {c.hue: c for c in cells[1:]}
+
+
+@pytest.mark.parametrize("wide", [True, False])
+def test_ring_steps_two_filters_around_the_current_edit(wide):
+    cells = ring_cells(BASE, MEDIUM, 0, wide)
+    assert cells[0].exposure == BASE and cells[0].slot == (0, 0)
+    moved = {h: (round(c.exposure.wb_magenta - 0.1, 6), round(c.exposure.wb_yellow + 0.1, 6)) for h, c in _by_hue(cells).items()}
+    assert moved == {"Y": (0, 0.1), "R": (0.1, 0.1), "M": (0.1, 0), "B": (0, -0.1), "C": (-0.1, -0.1), "G": (-0.1, 0)}
+
+
+@pytest.mark.parametrize("step, units", [(0, 0.05), (1, 0.1), (2, 0.25)])
+def test_ring_step_sizes(step, units):
+    yellow = _by_hue(ring_cells(ExposureConfig(), step, 0, True))["Y"]
+    assert yellow.exposure.wb_yellow == pytest.approx(units)
+
+
+@pytest.mark.parametrize("region, field", [(1, "shadow_yellow"), (2, "highlight_yellow")])
+def test_ring_range_moves_only_its_own_filters(region, field):
+    yellow = _by_hue(ring_cells(BASE, MEDIUM, region, True))["Y"]
+    assert yellow.exposure == replace(BASE, **{field: 0.1})
+
+
+def test_ring_opposite_colors_sit_opposite():
+    for wide in (True, False):
+        slot = {h: c.slot for h, c in _by_hue(ring_cells(BASE, MEDIUM, 0, wide)).items()}
+        for a, b in ("CR", "GM", "YB"):
+            assert slot[a] == (-slot[b][0], -slot[b][1])
+
+
+def test_a_cell_equal_to_the_center_is_left_out():
+    at_end = replace(BASE, wb_yellow=1.0, wb_magenta=0.0)
+    assert set(_by_hue(ring_cells(at_end, MEDIUM, 0, True))) == {"M", "B", "C", "G"}
+    assert len(tone_cells(replace(BASE, density=2.0), MEDIUM)) == 6
+
+
+def test_no_two_cells_print_the_same():
+    corner = replace(BASE, wb_yellow=1.0)
+    exposures = [c.exposure for c in ring_cells(corner, MEDIUM, 0, True)]
+    assert len(set(exposures)) == len(exposures)
+
+
+def test_tone_up_is_lighter_and_right_is_harder():
+    at = {c.slot: c.exposure for c in tone_cells(BASE, MEDIUM)}
+    assert len(at) == 9
+    assert at[(0, -1)].density == pytest.approx(0.8) and at[(0, 1)].density == pytest.approx(1.2)
+    assert at[(1, 0)].grade == 105.0 and at[(-1, 0)].grade == 125.0
+    assert (at[(1, -1)].density, at[(1, -1)].grade) == (pytest.approx(0.8), 105.0)
+
+
+def test_paper_rows_put_the_center_in_the_middle():
+    order = [(f"p{i}", f"P{i}") for i in range(13)]
+    cells = paper_cells(BASE, order)
+    assert cells[0].exposure.paper_profile == "p0" and cells[0].slot == (0, 0)
+    rows = {y: sum(c.slot[1] == y for c in cells) for y in (-1, 0, 1)}
+    assert rows == {-1: 4, 0: 5, 1: 4}
+    assert [sum(c.slot[1] == y for c in paper_cells(BASE, order[:7])) for y in (-1, 0, 1)] == [2, 3, 2]
+
+
+@pytest.mark.parametrize("count", range(1, 30))
+def test_every_paper_has_its_own_slot(count):
+    cells = paper_cells(BASE, [(f"p{i}", "") for i in range(count)])
+    assert len({c.slot for c in cells}) == count and cells[0].slot == (0, 0)
+
+
+def test_pick_puts_the_center_between_the_two():
+    left, right = replace(BASE, density=1.3), replace(BASE, density=0.7)
+    assert [(c.slot, c.exposure) for c in pick_cells(BASE, left, right)] == [((0, 0), BASE), ((-1, 0), left), ((1, 0), right)]
+
+
+@pytest.mark.parametrize("aspect", [1.5, 1.0, 0.66, 3.0])
+@pytest.mark.parametrize("size", [(1400, 900), (600, 1200)])
+def test_cells_fill_the_area_without_overlap(aspect, size):
+    for cells in (ring_cells(BASE, MEDIUM, 0, True), ring_cells(BASE, MEDIUM, 0, False), tone_cells(BASE, MEDIUM)):
+        rects = cell_rects([c.slot for c in cells], aspect, *size, 6)
+        for i, (x, y, w, h) in enumerate(rects):
+            assert w / h == pytest.approx(aspect)
+            assert x >= -1e-6 and y >= -1e-6 and x + w <= size[0] + 1e-6 and y + h <= size[1] + 1e-6
+            for x2, y2, w2, h2 in rects[:i]:
+                assert x + w <= x2 + 1e-6 or x2 + w2 <= x + 1e-6 or y + h <= y2 + 1e-6 or y2 + h2 <= y + 1e-6
+
+
+def test_no_cells_without_room():
+    assert cell_rects([(0, 0), (1, 0)], 1.5, 0, 500, 6) == []
+    assert cell_rects([(0, 0), (1, 0)], 1.5, 5, 5, 6) == []
+
+
+def test_ring_arrangement_follows_the_print():
+    assert ring_is_wide(1.5, 1400, 900, 6)
+    assert not ring_is_wide(0.66, 1400, 900, 6)
+
+
+def test_view_shows_the_whole_print_at_fit_and_never_leaves_it():
+    assert source_window(1.0, 0.0, 0.0) == (0, 0, 1, 1)
+    assert clamp_pan(1.0, 0.3, 0.3) == (0, 0)
+    px, py = clamp_pan(4.0, 9.0, -9.0)
+    x, y, w, h = source_window(4.0, px, py)
+    assert (x, y, w, h) == pytest.approx((0.0, 0.75, 0.25, 0.25))
