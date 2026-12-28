@@ -215,6 +215,10 @@ class Fold(QWidget):
 
 def _gutter_button(parent: CompactSlider | QHBoxLayout) -> FoldButton:
     button = FoldButton()
+    # The label gives the gutter up for good, so a gated chevron keeps its room.
+    policy = button.sizePolicy()
+    policy.setRetainSizeWhenHidden(True)
+    button.setSizePolicy(policy)
     row = QWidget.layout(parent) if isinstance(parent, CompactSlider) else parent
     anchor = parent if isinstance(parent, CompactSlider) else parent.itemAt(0).widget()
     # An unparented row has no spacing yet; the style's default is space_md.

@@ -273,14 +273,14 @@ class MetadataSidebar(BaseSidebar):
         self.tab_header.bind(sections)
         self.tab_header.apply_requested.connect(lambda: self.controller.set_card_scope(self._card_keys(), "roll"))
         self.tab_header.roll_revert_requested.connect(lambda: self.controller.revert_to_roll(self._card_keys()))
-        pages = [("fields", tr("Fields"), _TAB_ICONS["fields"], tab_page(self.tab_header, *sections))]
+        pages = [("fields", tr("Fields"), _TAB_ICONS["fields"], tab_page(*sections))]
         self._gear_pages: dict[str, QVBoxLayout] = {}
         for key, title in (("presets", tr("Presets")), ("gear", tr("My Gear"))):
             page = tab_page()
             self._gear_pages[key] = page.layout()
             pages.append((key, title, _TAB_ICONS[key], page))
         self._gear_panel = None
-        self.tabs = SubTabs(repo, "metadata_tab", pages)
+        self.tabs = SubTabs(repo, "metadata_tab", pages, held={"fields": self.tab_header})
         self.tabs.current_changed.connect(self._on_tab_changed)
         self.layout.addWidget(self.tabs, 1)
 

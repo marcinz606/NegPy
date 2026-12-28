@@ -60,6 +60,17 @@ def test_a_tab_header_stays_above_the_scrolling_cards(panel):
         assert not any(scroll.isAncestorOf(header) for scroll in page.findChildren(PageScroll)), key
 
 
+def test_the_roll_and_metadata_bars_stay_above_the_scrolling_cards(panel):
+    metadata = panel.metadata_sidebar
+    for header, card in (
+        (panel.roll_tab_header, panel.controls_panel.film_section),
+        (metadata.tab_header, metadata.gear_section),
+    ):
+        scrolls = panel.findChildren(PageScroll)
+        assert panel.isAncestorOf(header) and not any(scroll.isAncestorOf(header) for scroll in scrolls)
+        assert sum(scroll.isAncestorOf(card) for scroll in scrolls) == 1
+
+
 def test_alternative_processes_shows_on_bw_film_only(panel):
     from dataclasses import replace
 

@@ -144,10 +144,10 @@ def test_the_readout_colors_each_channel():
     from negpy.desktop.view.sidebar.process import _picked_densities
     from negpy.desktop.view.styles.theme import THEME
 
-    text = _picked_densities((-0.21, -0.48, -0.83))
+    text = _picked_densities("Dmin", (-0.21, -0.48, -0.83))
     for color, part in ((THEME.channel_red_text, "R 0.21"), (THEME.channel_green_text, "G 0.48"), (THEME.channel_blue_text, "B 0.83")):
         assert f'<span style="color:{color}">{part}</span>' in text
-    assert _picked_densities(None) == "Auto"
+    assert text.startswith("Dmin picked: ")
 
 
 def test_a_pick_location_never_reaches_the_thumbnail():

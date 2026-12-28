@@ -245,7 +245,7 @@ class RightPanel(QWidget):
             self.group_switcher.add_button(btn, tooltip)
 
             # These pages scroll inside, beside a pinned part; every other page scrolls whole.
-            page = content if key in ("library", "frame", "metadata", "export", "scan") else PageScroll(content)
+            page = content if key in ("library", "roll", "frame", "metadata", "export", "scan") else PageScroll(content)
             self.group_stack.addWidget(page)
             self._group_buttons.append(btn)
             self._group_keys.append(key)
@@ -528,8 +528,7 @@ class RightPanel(QWidget):
         self.roll_tab_header.apply_requested.connect(cp.push_roll_cards)
         self.roll_tab_header.roll_revert_requested.connect(lambda: cp.revert_cards_to_roll(tuple(key for key, _ in cp._roll_sections())))
         self.controls_panel.modified_synced.connect(self.roll_tab_header.refresh)
-        return tab_page(
-            self.roll_tab_header,
+        cards = tab_page(
             cp.roll_flat_scan_hint,
             cp.film_section,
             cp.assembly_section,
@@ -540,6 +539,7 @@ class RightPanel(QWidget):
             cp.optics_section,
             cp.sensor_section,
         )
+        return held_page(cards, self.roll_tab_header)
 
     def active_tab_header(self):
         """The header bar of whatever tab is in front, or None on a tab that owns no
