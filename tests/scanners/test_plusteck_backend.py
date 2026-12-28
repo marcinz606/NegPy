@@ -204,6 +204,17 @@ def test_open_session_shares_the_same_backend_cache(tmp_path, monkeypatch):
     assert fake.scan_trigger_count == 1, f"expected exactly one physical scan, got {fake.calls}"
 
 
+def test_session_eject_ends_the_session_and_is_idempotent(tmp_path, monkeypatch):
+    fake = _FakePlusteck(tmp_path)
+    backend = _make_backend(monkeypatch, fake)
+    session = backend.open_session(DEVICE_ID)
+    assert session.eject() is False
+    assert session.eject() is False
+    with pytest.raises(RuntimeError, match="is closed"):
+        session.scan(_params(frame=1), progress=None, cancel=threading.Event())
+    session.close()
+
+
 def test_different_dpi_forces_a_fresh_pass(tmp_path, monkeypatch):
     """The cache key is (dpi, capture_ir) -- a genuinely different request
     must not be served from a stale pass at another resolution."""

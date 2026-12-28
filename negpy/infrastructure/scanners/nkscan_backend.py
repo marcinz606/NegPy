@@ -259,13 +259,17 @@ class NkscanSession:
         return self._backend._scan_on_session(self._session, self.device_id, self._model, params, progress, cancel)
 
     def eject(self) -> bool:
-        self._require_open()
-        with self._backend._mapped_errors():
-            ejected = bool(self._session.eject())
-        self._backend.forget_frames(self.device_id)
-        if ejected:
-            self._backend._returned.discard(self.device_id)
-        return ejected
+        if self._closed:
+            return False
+        try:
+            with self._backend._mapped_errors():
+                ejected = bool(self._session.eject())
+            self._backend.forget_frames(self.device_id)
+            if ejected:
+                self._backend._returned.discard(self.device_id)
+            return ejected
+        finally:
+            self.close()
 
     def close(self) -> None:
         if self._closed:

@@ -383,14 +383,24 @@ def test_a_session_scan_reuses_the_one_hold() -> None:
     assert len(module.opened[-1].scans) == 2
 
 
-def test_a_closed_session_refuses_everything() -> None:
+def test_a_closed_session_refuses_scans_and_eject_is_a_noop() -> None:
     backend, _ = make_backend()
     session = backend.open_session(DEVICE_ID)
     session.close()
     with pytest.raises(RuntimeError, match="is closed"):
         session.scan(_PARAMS, lambda *_: None, threading.Event())
-    with pytest.raises(RuntimeError, match="is closed"):
-        session.eject()
+    assert session.eject() is False
+
+
+def test_ejecting_a_session_releases_the_hold() -> None:
+    backend, module = make_backend(with_eject=True)
+    session = backend.open_session(DEVICE_ID)
+    assert session.eject() is True
+    assert module.opened[-1].ejects == 1
+    assert session.eject() is False
+    assert module.opened[-1].ejects == 1
+    with backend.open_session(DEVICE_ID) as reopened:
+        assert reopened.device_id == DEVICE_ID
 
 
 def test_a_failure_to_stage_still_releases_the_unit() -> None:
