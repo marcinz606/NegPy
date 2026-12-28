@@ -3977,6 +3977,7 @@
   "{summary} · preview {value}/{total}": "{summary} · プレビュー {value}/{total}",
   "{summary} · {value} left out": "{summary} · {value} 枚を除外",
   "{temp:.0f} °C": "{temp:.0f} °C",
+  "{title} Guide": "{title} ガイド",
   "{title} is running; export once it finishes.": "{title} の実行中です。終了してからエクスポートしてください。",
   "{title} is this frame's own": "{title}はこのフレーム独自の設定です",
   "{title}: {name} ({current}/{total})": "{title}：{name}（{current}/{total}）",

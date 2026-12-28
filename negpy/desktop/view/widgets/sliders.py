@@ -13,11 +13,10 @@ from PyQt6.QtWidgets import (
     QLayout,
     QSizePolicy,
     QSpacerItem,
-    QToolTip,
     QVBoxLayout,
 )
 from PyQt6.QtGui import QPainter, QPainterPath, QColor, QPen, QValidator
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QPointF, QRectF, QEvent, QLocale, QSize
+from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QPoint, QPointF, QRect, QRectF, QEvent, QLocale, QSize
 from negpy.desktop.view.styles.theme import THEME
 from negpy.kernel.system.i18n import tr
 from negpy.desktop.view.styles.templates import (
@@ -273,15 +272,14 @@ class PillSlider(QSlider):
             self.release()
         super().changeEvent(event)
 
-    def event(self, event) -> bool:
-        if event.type() == QEvent.Type.ToolTip and self.isEnabled() and (end := self.end_at(event.pos().x())):
-            raises = (end > 0) == self.right_raises
-            text = (
-                tr("Increase by one step, or by ten with Shift held") if raises else tr("Decrease by one step, or by ten with Shift held")
-            )
-            QToolTip.showText(event.globalPos(), wrap_tooltip(text), self)
-            return True
-        return super().event(event)
+    def tip_at(self, pos: QPoint) -> tuple[str, QRect | None] | None:
+        """The - and + have their own tips; the line between them shows the row's."""
+        end = self.end_at(pos.x()) if self.isEnabled() else 0
+        if not end:
+            return None
+        raises = (end > 0) == self.right_raises
+        text = tr("Increase by one step, or by ten with Shift held") if raises else tr("Decrease by one step, or by ten with Shift held")
+        return text, QRect(self.width() - self.END_WIDTH if end > 0 else 0, 0, self.END_WIDTH, self.height())
 
     def paintEvent(self, event) -> None:
         live = self.isEnabled()

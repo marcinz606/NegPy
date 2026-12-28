@@ -68,12 +68,20 @@ def _filter_qt_messages(mode, context, message: str) -> None:
 
 class AppEventFilter(QObject):
     """The app-wide event rules, in one filter so each event crosses into Python once. Combo and
-    spin boxes never take the wheel, every tooltip wraps (Qt never wraps plain text), an
-    icon-only button takes its tooltip's first clause as its accessible name, and a macOS window
-    takes the theme's background (``mac_window``)."""
+    spin boxes never take the wheel, every tooltip is markup and shows in NegPy's own window
+    (``widgets/tooltip.py``), an icon-only button takes its tooltip's first clause as its
+    accessible name, and a macOS window takes the theme's background (``mac_window``)."""
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        from negpy.desktop.view.widgets.tooltip import Tooltips
+
+        self._tooltips = Tooltips(self)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         kind = event.type()
+        if self._tooltips.handle(kind, obj, event):
+            return True
         if kind == QEvent.Type.Show and isinstance(obj, QWidget):
             from negpy.desktop.view.mac_window import paint_window_background
 

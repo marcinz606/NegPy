@@ -3977,6 +3977,7 @@
   "{summary} · preview {value}/{total}": "{summary} · forhåndsvisning {value}/{total}",
   "{summary} · {value} left out": "{summary} · {value} utelatt",
   "{temp:.0f} °C": "{temp:.0f} °C",
+  "{title} Guide": "Veiledning for {title}",
   "{title} is running; export once it finishes.": "{title} kjører; eksporter når den er ferdig.",
   "{title} is this frame's own": "{title} er dette bildets eget",
   "{title}: {name} ({current}/{total})": "{title}: {name} ({current}/{total})",

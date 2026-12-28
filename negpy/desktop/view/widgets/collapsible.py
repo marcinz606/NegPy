@@ -20,6 +20,7 @@ from negpy.desktop.view.styles.templates import (
     HEADER_HEIGHT,
     accessible_name_from_tooltip,
     edit_count_width,
+    guide_button,
     header_button,
     labeled_action,
     paint_edit_count,
@@ -287,7 +288,7 @@ class CollapsibleSection(QWidget):
         if info:
             # Nested in the header button, like reset_btn: it eats its own clicks, so opening the help
             # does not also collapse the section.
-            self.info_btn = header_button(header_icon("fa5s.info-circle"), tr("Open the {title} guide", title=title))
+            self.info_btn = guide_button(tr("Open the {title} guide", title=title))
             self.info_btn.clicked.connect(self.info_requested)
             if header:
                 btn_layout.addWidget(self.info_btn)

@@ -3977,6 +3977,7 @@
   "{summary} · preview {value}/{total}": "{summary} · Vorschau {value}/{total}",
   "{summary} · {value} left out": "{summary} · {value} ausgelassen",
   "{temp:.0f} °C": "{temp:.0f} °C",
+  "{title} Guide": "Anleitung {title}",
   "{title} is running; export once it finishes.": "{title} läuft. Exportiere nach dem Ende.",
   "{title} is this frame's own": "{title} gehört nur zu diesem Bild",
   "{title}: {name} ({current}/{total})": "{title}: {name} ({current}/{total})",

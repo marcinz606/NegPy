@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 import qtawesome as qta
-from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import QListWidget, QToolTip, QWidget
+from PyQt6.QtWidgets import QListWidget, QWidget
 
 from negpy.desktop.view.styles.theme import THEME
 from negpy.kernel.system.i18n import tr
@@ -83,6 +83,8 @@ class CaptureStrip(QWidget):
     photoDropped = pyqtSignal(str, int)
     quickLookRequested = pyqtSignal(str, str)  # "frame" and its index, or "photo" and its path
     sizeStepped = pyqtSignal(int)  # +1 or -1 from Ctrl and the wheel
+
+    tip_as_written = True  # file names
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -455,15 +457,9 @@ class CaptureStrip(QWidget):
             return
         event.ignore()
 
-    def event(self, event) -> bool:
-        if event.type() == QEvent.Type.ToolTip:
-            hit = self._hit_at(event.pos())
-            if hit is not None and hit.tooltip:
-                QToolTip.showText(event.globalPos(), hit.tooltip, self)
-            else:
-                QToolTip.hideText()
-            return True
-        return super().event(event)
+    def tip_at(self, pos: QPoint) -> tuple[str, QRect | None] | None:
+        hit = self._hit_at(pos)
+        return (hit.tooltip, hit.rect) if hit is not None and hit.tooltip else None
 
     # ── drag a photo from the reference list ─────────────────────────────
     @staticmethod

@@ -3977,6 +3977,7 @@
   "{summary} · preview {value}/{total}": "{summary} · anteprima {value}/{total}",
   "{summary} · {value} left out": "{summary} · {value} esclusi",
   "{temp:.0f} °C": "{temp:.0f} °C",
+  "{title} Guide": "Guida: {title}",
   "{title} is running; export once it finishes.": "{title} è in esecuzione; esporta quando ha finito.",
   "{title} is this frame's own": "{title} è proprio di questo fotogramma",
   "{title}: {name} ({current}/{total})": "{title}: {name} ({current}/{total})",

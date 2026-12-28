@@ -23,6 +23,7 @@ from negpy.desktop.view.styles.templates import (
     tool_toggle,
 )
 from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, SCHEMES, THEME, use_scheme
+from negpy.desktop.view.widgets import tooltip
 from negpy.desktop.view.widgets.segmented_choice import ToggleMenuButton
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.flat_rows import paint_fill
@@ -138,6 +139,14 @@ def test_text_scope_icons_and_focus_read_on_every_surface_they_lie_on(scheme, co
         assert _contrast(THEME.text_hint, ground) >= 4.5, ground
     for ground in (THEME.bg_panel, THEME.bg_card):
         assert _contrast(THEME.border_focus, ground) >= 3, ground
+    # A tooltip's box and the words in it.
+    assert _tip_box().name() == QColor(THEME.bg_selected).name()
+    assert _contrast(THEME.text_secondary, THEME.bg_selected) >= 4.5
+
+
+def _tip_box() -> QColor:
+    image = tooltip._draw(tooltip.Tip(body="Words"), 1.0).toImage()
+    return image.pixelColor(image.width() // 2, tooltip._SHADOW + 3)
 
 
 def test_an_edited_card_draws_no_stripe_on_its_header(qapp):
