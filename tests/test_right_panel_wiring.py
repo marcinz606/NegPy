@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QAbstractScrollArea, QHeaderView
 
 from conftest import FakeController, FakeRepo
 from negpy.desktop.session import AppState
@@ -22,6 +23,7 @@ from negpy.desktop.view.sidebar.right_panel import RightPanel, saved_group_key
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.desktop.view.widgets.sub_tabs import PageScroll, PageStack
+from negpy.desktop.view.widgets.wheel_glide import WheelGlide
 
 
 def _panel_stub(last_metrics: dict, peek_frame: Optional[dict] = None) -> MagicMock:
@@ -403,6 +405,16 @@ def test_the_panel_is_never_narrower_than_its_widest_page(qapp) -> None:
     needs = [scroll.least_width() for scroll in right.findChildren(PageScroll)]
     assert len(needs) > 10
     assert right.minimumSizeHint().width() >= max(needs)
+
+
+def test_the_mouse_wheel_glides_everything_in_the_panel_that_scrolls(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    # A combo box's menu is a window of its own.
+    areas = [a for a in right.findChildren(QAbstractScrollArea) if a.window() is right and not isinstance(a, QHeaderView)]
+    # A list without a scroll bar is as tall as its rows, and the page scrolls it.
+    areas = [a for a in areas if a.verticalScrollBarPolicy() != Qt.ScrollBarPolicy.ScrollBarAlwaysOff]
+    assert len(areas) > 10
+    assert [a for a in areas if a.verticalScrollBar().findChild(WheelGlide) is None] == []
 
 
 def test_the_library_guide_button_sits_on_its_toolbar(qapp) -> None:

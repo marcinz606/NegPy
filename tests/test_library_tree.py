@@ -68,6 +68,18 @@ def test_folder_and_virtual_rolls_appear_together_sorted_by_name(widget, tree_di
     assert not widget.empty_label.isVisibleTo(widget)
 
 
+def test_a_wheel_line_is_one_roll(widget):
+    for i in range(40):
+        create_virtual_roll(widget.repo, f"Roll {i}", [])
+    widget.reload()
+    widget.resize(400, 500)
+    widget.show()
+    QApplication.processEvents()
+    bar = widget.tree.verticalScrollBar()
+    assert bar.maximum() > 0
+    assert bar.singleStep() == widget.tree.visualItemRect(widget.tree.topLevelItem(0)).height()
+
+
 def _icon_names(widget, monkeypatch) -> list:
     names = []
     monkeypatch.setattr(

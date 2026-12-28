@@ -19,6 +19,7 @@ from negpy.desktop.view.confirm import confirm_delete_named
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import hint_label, wrap_tooltip
 from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
+from negpy.desktop.view.widgets.wheel_glide import WheelGlide
 from negpy.domain.models import WorkspaceConfig
 from negpy.services.assets.presets import Presets, is_valid_preset_name
 
@@ -56,6 +57,7 @@ class PresetsSidebar(BaseSidebar):
         self.preset_list.setSizeAdjustPolicy(QListWidget.SizeAdjustPolicy.AdjustToContents)
         self.preset_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.preset_list.setMaximumHeight(180)
+        WheelGlide(self.preset_list)
         self.layout.addWidget(self.preset_list)
         self.empty_hint = hint_label(tr("No presets yet. Click Save… to keep the current settings under a name."))
         self.layout.addWidget(self.empty_hint)

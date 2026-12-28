@@ -8,6 +8,7 @@ from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection, HeaderChartBand
 from negpy.desktop.view.widgets.overflow_bar import OverflowBar
 from negpy.desktop.view.widgets.panel_tab import PanelTab
+from negpy.desktop.view.widgets.wheel_glide import WheelGlide
 
 
 def tab_page(*widgets: QWidget) -> QWidget:
@@ -53,10 +54,16 @@ class PageScroll(QScrollArea):
     def __init__(self, page: QWidget):
         super().__init__()
         self.setWidgetResizable(True)
+        self._glide = WheelGlide(self)
         # A click on the page ends typing in a box; Tab goes on to the page's first control.
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setWidget(page)
         self.verticalScrollBar().rangeChanged.connect(self._fit_margin)
+
+    def focusNextPrevChild(self, forward: bool) -> bool:  # noqa: N802
+        # Qt scrolls to the control that takes the focus from where the page is now.
+        self._glide.finish()
+        return super().focusNextPrevChild(forward)
 
     def least_width(self) -> int:
         """What the page needs beside a scroll bar or a full margin, whichever it shows."""
