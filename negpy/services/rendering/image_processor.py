@@ -255,7 +255,7 @@ def _resolve_armed_autocrop(img: np.ndarray, settings: WorkspaceConfig) -> Tuple
         # Marked here too, so a later resolver call on these settings (export, then its own
         # pipeline) does not fit again.
         geom = dc_replace(geom, autocrop_squared=True)
-    rect = resolve_autocrop_rect(img, geom, APP_CONFIG.preview_render_size)
+    rect = resolve_autocrop_rect(img, geom, APP_CONFIG.preview_render_size, slide=settings.process.process_mode == ProcessMode.E6)
     if rect is None and not tried:
         return settings, None
     if rect is not None:
@@ -296,7 +296,7 @@ def _resolve_meter_rect(
     if memo is not None and (source_key, key) in memo:
         rect = memo[(source_key, key)]
     else:
-        rect = resolve_meter_rect(img, geom, APP_CONFIG.preview_render_size)
+        rect = resolve_meter_rect(img, geom, APP_CONFIG.preview_render_size, slide=proc.process_mode == ProcessMode.E6)
         if memo is not None:
             if len(memo) >= _METER_MEMO_SIZE:
                 memo.pop(next(iter(memo)))

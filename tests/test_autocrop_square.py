@@ -5,10 +5,12 @@ from dataclasses import replace
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.geometry.logic import autocrop_detection_key
 from negpy.features.geometry.models import holds_own_skew
+from negpy.features.process.models import ProcessMode
 from negpy.services.rendering.image_processor import ArmedCrop, _resolve_armed_autocrop
 
 IMG = np.zeros((40, 60, 3), np.float32)
@@ -30,7 +32,7 @@ def _square(fine=1.5, cv=0.7, ch=0.0):
 def test_a_fresh_arm_is_squared_then_cropped_on_the_squared_frame():
     seen = []
 
-    def crop(_img, geometry, _size):
+    def crop(_img, geometry, _size, **_):
         seen.append(geometry)
         return (0.1, 0.1, 0.9, 0.9)
 
@@ -44,6 +46,14 @@ def test_a_fresh_arm_is_squared_then_cropped_on_the_squared_frame():
     assert resolved.skew == (1.5, 0.7, 0.0)
     assert resolved.key == autocrop_detection_key(settings.geometry)
     assert settings.geometry.crop_rect == (0.1, 0.1, 0.9, 0.9)
+
+
+@pytest.mark.parametrize("mode", list(ProcessMode))
+def test_detection_is_told_when_the_film_is_a_slide(mode):
+    armed = _armed(autocrop_square=False)
+    with patch("negpy.services.rendering.image_processor.resolve_autocrop_rect", return_value=None) as crop:
+        _resolve_armed_autocrop(IMG, replace(armed, process=replace(armed.process, process_mode=mode)))
+    assert crop.call_args.kwargs["slide"] == (mode == ProcessMode.E6)
 
 
 def test_square_off_crops_as_before():

@@ -108,13 +108,13 @@ Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt e
 
 Når denne fanen åpnes, går kortene Filtrering, Tone og Papirrespons tilbake til **Global**, så disse kontrollene endrer hele bildet.
 
-<!-- panel:autocrop src:33ceed8a -->
+<!-- panel:autocrop src:771925b2 -->
 ### 4.1 Beskjæring
 
 Velg den delen av bildet du vil beholde, selv eller med autobeskjæring.
 
 *   **Tegn**: dra en beskjæring på bildet. Dra et hjørne for å endre størrelsen, innsiden for å flytte den, eller utenfor boksen for å rotere. `Enter` eller **Ferdig** beholder beskjæringen, og `Esc` setter tilbake beskjæringen du hadde før. På et dreid eller vippet bilde stopper beskjæringen ved kanten av skanningen. **×** fjerner en beskjæring du har tegnet. Tegning slår av autobeskjæring.
-*   **Autobeskjær** (også på linjen i fanen Geometri): finner kantene i bildet og beskjærer etter dem. Den leter bare én gang: når du dreier eller vipper bildet, følger beskjæringen med. Slå Autobeskjær av og på for å lete på nytt.
+*   **Autobeskjær** (også på linjen i fanen Geometri): finner kantene i bildet og beskjærer etter dem. Når skanningen også viser deler av nabobildene, beholder autobeskjæring det største bildet nærmest midten. Den leter bare én gang: når du dreier eller vipper bildet, følger beskjæringen med. Slå Autobeskjær av og på for å lete på nytt.
 *   **Forhold**: formen på beskjæringen, for eksempel `3:2` eller `1:1`, dreid for å passe bildet. **Fri** bruker formen NegPy finner, og du kan dra én side om gangen. **Oppdag** velger den nærmeste standardformen.
 *   **Veiledning**: komposisjonslinjer, for eksempel tredjedeler, mens du tegner. Roterknappen dreier dem.
 *   **Modus** (folden Innstillinger for autobeskjæring): **Bare bildet** beskjærer til bildet. **Filmkant** beholder hele filmen med kanten og hullene.
@@ -122,7 +122,7 @@ Velg den delen av bildet du vil beholde, selv eller med autobeskjæring.
 *   **Rett opp først**: retter bildet etter filmkantene før autobeskjæring beskjærer det.
 *   **Beskjær alle bilder** (Bare bildet): beskjærer alle bilder sammen. Tydelige bilder hjelper utydelige, og beskjæringer du har tegnet, blir stående.
 
-Autobeskjæring krever at skannerlyset eller holderen er den lyseste delen av skanningen. Den lar et bilde være i fred når bildet er like lyst som lyset, eller når neste bilde fyller en stor del av én side. Beskjær et slikt bilde selv, eller bruk **Filmkant** og juster innover.
+Autobeskjæring krever at skannerlyset eller holderen er den lyseste delen av skanningen. Den lar et bilde være i fred når bildet er like lyst som lyset, eller når ingen tydelig spalte skiller det fra neste bilde. Beskjær et slikt bilde selv, eller bruk **Filmkant** og juster innover.
 
 <!-- panel:geometry src:d2d44e95 -->
 ### 4.2 Rett opp

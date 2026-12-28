@@ -829,7 +829,7 @@ def _finds_a_crop(monkeypatch) -> dict:
     """Auto Crop with Square First, on a photo without edges: the geometry it finds."""
     found = dict(fine_rotation=2.0, crop_rect=(0.1, 0.1, 0.8, 0.8))
     monkeypatch.setattr(image_processor, "squared_geometry", lambda _img, geometry, _mode: (replace(geometry, fine_rotation=2.0), None))
-    monkeypatch.setattr(image_processor, "resolve_autocrop_rect", lambda *_: found["crop_rect"])
+    monkeypatch.setattr(image_processor, "resolve_autocrop_rect", lambda *_, **__: found["crop_rect"])
     return found
 
 
