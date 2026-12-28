@@ -681,13 +681,18 @@ Felles for begge skannerne.
 *   Linjen under viser hvor neste skanning lagres. Den advarer når separate bilder ville havnet i en mappe som allerede er en rull.
 *   **Format** og **Filnavn** (filmskanner): TIFF, eller TIFF (mono) for S/H, og filnavnmønsteret (`{{ date }}`, `{{ seq }}`).
 
-<!-- panel:scan_strip src:135ca0e1 -->
+<!-- panel:scan_strip src:582c41f0 -->
 ### Stripeforhåndsvisning
 
-Viser hele stripen, for å plassere og velge bildene før skanningen. **Bruk innramming** beholder innrammingen og **Skann** skanner. **Stopp forhåndsvisning** avslutter en forhåndsvisning tidlig.
+Viser hele stripen, for å plassere og velge bildene før skanningen. Klikk på et bilde for å åpne det stort til høyre.
 
-*   **Beskjær**: dra på et bilde. **Fjern beskjæringer** fjerner alle beskjæringer.
-*   **Forskyvning**: flytter hvert bilde langs filmen for å rette det inn etter bildene. Den hvite boksen viser bildet NegPy fant.
+*   **Alle**, **Ingen** og nummeret under hvert bilde velger bildene som skal skannes. Et bilde som er av, er mørkt.
+*   **Beskjæring**: dra på det store bildet. **Fjern beskjæring** fjerner beskjæringen av dette bildet, og **Fjern beskjæringer** fjerner alle.
+*   **Forskyvning** (Bilde): flytter bare dette bildet. Klikk på verdien for å skrive inn en. Den hvite boksen viser bildet NegPy fant.
+*   **Forhåndsvis bilde** (øye, stripemater): skanner forhåndsvisningen av dette bildet på nytt.
+*   **Forskyvning** (Hele stripen): flytter hvert bilde langs filmen for å rette det inn etter bildene. En gul linje sier fra når den kutter i et bilde.
 *   **Avdrift**: en forskyvning som vokser fra bilde til bilde.
-*   Glidebryteren under hver flis flytter bare det bildet.
-*   **Størrelse** angir flisstørrelsen. **Alle**, **Ingen** og bryteren for hvert bilde velger bilder. **Forhåndsvis bilde** skanner ett bilde på nytt.
+*   **Forhåndsvis alle** (stripemater) eller **Oppdag bilder** skanner forhåndsvisningene. **Stopp forhåndsvisning** eller `Esc` avslutter tidlig og beholder bildene som er funnet.
+*   **Størrelse** angir flisstørrelsen.
+*   **Taster**: i stripen bytter piltastene bilde, og `mellomrom` slår det av eller på. I det store bildet flytter piltastene beskjæringen, `Shift` sammen med dem endrer størrelsen, og `Delete` fjerner den.
+*   **Bruk innramming** beholder innrammingen, og **Skann** starter også skanningen. **Avbryt** spør før endringene dine går tapt.

@@ -738,6 +738,8 @@ class CompactSlider(BaseSlider):
         self.label = QLabel(tr(label))
         self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.setToolTip(label)
+        self.slider.setAccessibleName(self.label.text())
+        self.spin.setAccessibleName(self.label.text())
 
         self._update_edited_state()
 

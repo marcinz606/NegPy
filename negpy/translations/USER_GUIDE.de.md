@@ -681,13 +681,18 @@ Gilt für beide Scanner.
 *   Die Zeile darunter zeigt, wohin der nächste Scan geht. Sie warnt, wenn einzelne Fotos in einem Ordner landen würden, der schon eine Rolle ist.
 *   **Format** und **Dateiname** (Filmscanner): TIFF oder TIFF (mono) für S/W, und das Muster für den Dateinamen (`{{ date }}`, `{{ seq }}`).
 
-<!-- panel:scan_strip src:135ca0e1 -->
+<!-- panel:scan_strip src:582c41f0 -->
 ### Streifenvorschau
 
-Zeigt den ganzen Streifen, um die Bilder vor dem Scan zu platzieren und zu wählen. **Bildausschnitt anwenden** behält den Bildausschnitt, und **Scan** scannt. **Vorschau stoppen** beendet eine Vorschau vorzeitig.
+Zeigt den ganzen Streifen, um die Bilder vor dem Scan zu platzieren und zu wählen. Klicke auf ein Bild, um es rechts groß zu öffnen.
 
-*   **Zuschnitt**: Ziehe auf einem Bild. **Zuschnitte leeren** entfernt alle Zuschnitte.
-*   **Versatz**: verschiebt jedes Bild entlang des Films, damit es zu den Bildern passt. Der weiße Rahmen zeigt das Bild, das NegPy gefunden hat.
+*   **Alle**, **Keine** und die Nummer unter jedem Bild wählen die Bilder für den Scan. Ein ausgeschaltetes Bild ist dunkel.
+*   **Zuschnitt**: Ziehe auf dem großen Bild. **Zuschnitt löschen** entfernt den Zuschnitt dieses Bildes, **Zuschnitte löschen** entfernt alle.
+*   **Versatz** (Bild): verschiebt nur dieses Bild. Klicke auf den Wert, um einen einzugeben. Der weiße Rahmen zeigt das Bild, das NegPy gefunden hat.
+*   **Bildvorschau** (Auge, Streifeneinzug): scannt die Vorschau dieses Bildes erneut.
+*   **Versatz** (Ganzer Streifen): verschiebt jedes Bild entlang des Films, damit es zu den Bildern passt. Eine gelbe Zeile meldet, wenn er in ein Bild schneidet.
 *   **Drift**: ein Versatz, der von Bild zu Bild wächst.
-*   Der Regler unter jeder Kachel verschiebt nur dieses Bild.
-*   **Größe** legt die Kachelgröße fest. **Alle**, **Keine** und der Schalter jedes Bildes wählen Bilder. **Vorschau-Bild** scannt ein Bild erneut.
+*   **Alle in der Vorschau** (Streifeneinzug) oder **Bilder erkennen** scannt die Vorschauen. **Vorschau stoppen** oder `Esc` beendet das vorzeitig und behält die gefundenen Bilder.
+*   **Größe** legt die Kachelgröße fest.
+*   **Tasten**: Im Streifen wechseln die Pfeiltasten das Bild, und die `Leertaste` schaltet es ein oder aus. Im großen Bild verschieben die Pfeiltasten den Zuschnitt, mit `Umschalt` ändern sie seine Größe, und `Entf` entfernt ihn.
+*   **Bildausschnitt anwenden** behält den Bildausschnitt, und **Scan** startet auch den Scan. **Abbrechen** fragt, bevor deine Änderungen verloren gehen.

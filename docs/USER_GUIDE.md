@@ -940,13 +940,18 @@ Shared by both scanners.
 <!-- panel:scan_strip -->
 ### Strip preview
 
-Shows the whole strip, to place and pick the frames before the scan. **Apply Framing** keeps the framing and **Scan** scans. **Stop Preview** ends a preview early.
+Shows the whole strip, to place and pick the frames before the scan. Click a frame to open it large on the right.
 
-*   **Crop**: drag on a frame. **Clear Crops** removes all crops.
-*   **Offset**: moves every frame along the film to line it up with the pictures. The white box shows the frame NegPy found.
+*   **All**, **None** and the number under each frame pick the frames to scan. A frame that is off is dark.
+*   **Crop**: drag on the large picture. **Clear Crop** removes the crop of this frame, and **Clear Crops** removes all of them.
+*   **Offset** (Frame): moves this frame alone. Click the value to type one. The white box shows the frame NegPy found.
+*   **Preview This Frame** (eye, strip feeder): scans this frame's preview again.
+*   **Offset** (Whole Strip): moves every frame along the film to line it up with the pictures. An amber line says when it cuts into a picture.
 *   **Drift**: an offset that grows from frame to frame.
-*   The slider under each tile moves that frame alone.
-*   **Size** sets the tile size. **All**, **None** and each frame's toggle pick frames. **Preview frame** scans one frame again.
+*   **Preview All** (strip feeder) or **Detect Frames** scans the previews. **Stop Preview** or `Esc` ends this early and keeps the frames found.
+*   **Size** sets the tile size.
+*   **Keys**: in the strip, the arrow keys change the frame and `Space` turns it on or off. In the large picture, the arrow keys move the crop, `Shift` with them resizes it, and `Delete` removes it.
+*   **Apply Framing** keeps the framing, and **Scan** also starts the scan. **Cancel** asks before it drops your changes.
 
 ---
 

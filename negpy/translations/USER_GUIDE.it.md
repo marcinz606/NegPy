@@ -935,16 +935,21 @@ Condiviso da entrambi gli scanner.
 *   La riga sotto mostra dove va la prossima scansione. Avvisa quando le foto separate finirebbero in una cartella che è già un rullino.
 *   **Formato** e **Nome file** (scanner per pellicola): TIFF, oppure TIFF (mono) per il B/N, e il modello del nome file (`{{ date }}`, `{{ seq }}`).
 
-<!-- panel:scan_strip src:135ca0e1 -->
+<!-- panel:scan_strip src:582c41f0 -->
 ### Anteprima della striscia
 
-Mostra l'intera striscia, per posizionare e scegliere i fotogrammi prima della scansione. **Applica inquadratura** conserva l'inquadratura e **Scansiona** esegue la scansione. **Ferma anteprima** termina in anticipo un'anteprima.
+Mostra l'intera striscia, per posizionare e scegliere i fotogrammi prima della scansione. Fai clic su un fotogramma per aprirlo in grande a destra.
 
-*   **Ritaglio**: trascina su un fotogramma. **Cancella ritagli** rimuove tutti i ritagli.
-*   **Scostamento**: sposta ogni fotogramma lungo la pellicola per allinearlo alle immagini. Il riquadro bianco mostra il fotogramma trovato da NegPy.
+*   **Tutti**, **Nessuna** e il numero sotto ogni fotogramma scelgono i fotogrammi da scansionare. Un fotogramma escluso è scuro.
+*   **Ritaglio**: trascina sull'immagine grande. **Cancella ritaglio** rimuove il ritaglio di questo fotogramma e **Cancella ritagli** li rimuove tutti.
+*   **Scostamento** (Fotogramma): sposta solo questo fotogramma. Fai clic sul valore per digitarne uno. Il riquadro bianco mostra il fotogramma trovato da NegPy.
+*   **Anteprima del fotogramma** (occhio, alimentatore di strisce): scansiona di nuovo l'anteprima di questo fotogramma.
+*   **Scostamento** (Intera striscia): sposta ogni fotogramma lungo la pellicola per allinearlo alle immagini. Una riga ambra avvisa quando taglia un'immagine.
 *   **Deriva**: uno scostamento che cresce da un fotogramma all'altro.
-*   Il cursore sotto ogni tessera sposta solo quel fotogramma.
-*   **Dimensioni** imposta la dimensione delle tessere. **Tutti**, **Nessuno** e l'interruttore di ogni fotogramma scelgono i fotogrammi. **Anteprima del fotogramma** scansiona di nuovo un fotogramma.
+*   **Anteprima di tutti** (alimentatore di strisce) o **Rileva fotogrammi** scansiona le anteprime. **Ferma anteprima** o `Esc` termina in anticipo e conserva i fotogrammi trovati.
+*   **Dimensioni** imposta la dimensione delle tessere.
+*   **Tasti**: nella striscia i tasti freccia cambiano fotogramma e `Spazio` lo include o lo esclude. Nell'immagine grande i tasti freccia spostano il ritaglio, con `Maiusc` lo ridimensionano e `Canc` lo rimuove.
+*   **Applica inquadratura** conserva l'inquadratura e **Scansiona** avvia anche la scansione. **Annulla** chiede conferma prima di perdere le modifiche.
 
 ---
 
