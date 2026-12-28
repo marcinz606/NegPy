@@ -545,9 +545,9 @@ class BaseSlider(QWidget):
         loaded config onto this reused widget) and rebases the commit baseline — or a
         later drag landing on a value some *other* image last committed here would
         silently no-op in _on_committed. Internal gesture steps (adjust_by, dbl-click
-        reset, label-scrub) pass False so their own trailing _on_committed() still sees
+        reset, step) pass False so their own trailing _on_committed() still sees
         the pre-gesture baseline and fires correctly. A sync to the value already shown
-        rebases nothing: it can land in a pause of a scrub or of a mirror's drag, where this
+        rebases nothing: it can land in a pause of a held step or of a mirror's drag, where this
         slider is not down."""
         if self.slider.isSliderDown() or self.spin.hasFocus():
             return
@@ -681,7 +681,8 @@ class BaseSlider(QWidget):
         if event.type() == QEvent.Type.MouseButtonDblClick:
             if obj is getattr(self, "slider", None) and not self.slider.resets_at(event.position().x()):
                 return False  # fast clicks beside the handle are steps
-            self._reset_to_default()
+            if self.isEnabled():
+                self._reset_to_default()
             return True
         # The collector clears the attributes before Qt hides the children of a window it frees.
         if obj is getattr(self, "slider", None) and event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
@@ -702,9 +703,11 @@ class BaseSlider(QWidget):
         p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), THEME.radius_md, THEME.radius_md)
 
 
+_CLICK_EVENTS = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease)
+
+
 class CompactSlider(BaseSlider):
-    """One row: label, track, value; click the value to type one. A drag on the label scrubs the
-    value."""
+    """One row: label, track, value; click the value to type one. A double-click on the label resets it."""
 
     def __init__(
         self,
@@ -761,13 +764,7 @@ class CompactSlider(BaseSlider):
         self.spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
         self.spin.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
-        # Label-scrub: drag the label horizontally to change value
-        self.label.setCursor(Qt.CursorShape.SizeHorCursor)
         self.label.installEventFilter(self)
-        self._scrub_active = False
-        self._scrubbing = False
-        self._scrub_start_x = 0.0
-        self._scrub_start_val = 0.0
         self._band_press = False
 
         layout.addWidget(self.label)
@@ -903,49 +900,15 @@ class CompactSlider(BaseSlider):
             self.setProperty("edited", edited)
 
     def eventFilter(self, obj, event) -> bool:
-        if self._torn_down():
-            return False
-        if obj is getattr(self, "label", None):  # absent while the collector frees the window
-            et = event.type()
-            if et == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
-                if not self.isEnabled():
-                    return True
-                self._scrub_active = True
-                self._scrubbing = False
-                self._scrub_start_x = event.position().x()
-                self._scrub_start_val = self.spin.value()
-                return True
-            if et == QEvent.Type.MouseMove and self._scrub_active and self.isEnabled():
-                dx = event.position().x() - self._scrub_start_x
-                # Within the drag distance it is still a click, so a shaky click never nudges the value.
-                if not self._scrubbing and abs(dx) < QApplication.startDragDistance():
-                    return True
-                self._scrubbing = True
-                span = self._max - self._min
-                sensitivity = span / 400.0
-                mods = event.modifiers()
-                if mods & Qt.KeyboardModifier.ShiftModifier:
-                    sensitivity *= 0.1
-                elif mods & Qt.KeyboardModifier.ControlModifier:
-                    sensitivity *= 10.0
-                new_val = max(self._min, min(self._max, self._scrub_start_val + dx * sensitivity))
-                self.setValue(new_val, _rebase_commit=False)
-                # throttle like groove drags; a direct emit renders per mouse-move
-                self._schedule_emit()
-                return True
-            if et == QEvent.Type.MouseButtonRelease and self._scrub_active:
-                self._let_go()
+        # A click on the name ends here: Find would take it as a click on the row and jump to the card.
+        if obj is getattr(self, "label", None) and event.type() in _CLICK_EVENTS:
+            if Qt.MouseButton.LeftButton in event.button() | event.buttons():
                 return True
         return super().eventFilter(obj, event)
 
     def _let_go(self) -> None:
         self._band_press = False
         super()._let_go()
-        if self._scrub_active:
-            self._scrub_active = False
-            if self._scrubbing:
-                self._on_committed()
-                self.dragEnded.emit()
 
 
 class PowerWarpSlider(CompactSlider):

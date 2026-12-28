@@ -5,14 +5,21 @@ import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QColor, QMouseEvent
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
 
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.sliders import CYAN_TINT, CompactSlider, KelvinSlider, clone_slider
 
 
-def _label_event(event_type, x: float, button=Qt.MouseButton.LeftButton, buttons=Qt.MouseButton.LeftButton):
+def _label_event(event_type, x: float, buttons=Qt.MouseButton.LeftButton):
     pos = QPointF(x, 5.0)
-    return QMouseEvent(event_type, pos, pos, button, buttons, Qt.KeyboardModifier.NoModifier)
+    return QMouseEvent(event_type, pos, pos, Qt.MouseButton.LeftButton, buttons, Qt.KeyboardModifier.NoModifier)
+
+
+def _drag_handle(slider: CompactSlider, value: float) -> None:
+    """A move of the held handle to value."""
+    bar = slider.slider
+    bar.drag_to(bar._x_from_pos(bar._pos_of(slider._to_int(value))), Qt.KeyboardModifier.NoModifier)
 
 
 def test_adjust_by_emits_change_and_commit(qapp):
@@ -67,7 +74,7 @@ def test_integer_slider_keyboard_step_is_unaffected(qapp):
     assert slider.slider.singleStep() == 5
 
 
-def test_label_scrub_debounces_value_changes(qapp):
+def test_a_drag_debounces_value_changes(qapp):
     """The handle must never wait on a render.
 
     Emitting mid-drag pulls the whole per-render UI fan-out onto the handle's own
@@ -79,21 +86,19 @@ def test_label_scrub_debounces_value_changes(qapp):
     slider.valueChanged.connect(changed)
     slider.valueCommitted.connect(committed)
 
-    press = _label_event(QEvent.Type.MouseButtonPress, 0.0)
-    move = _label_event(QEvent.Type.MouseMove, 40.0, button=Qt.MouseButton.NoButton)
-    move_again = _label_event(QEvent.Type.MouseMove, 60.0, button=Qt.MouseButton.NoButton)
-    release = _label_event(QEvent.Type.MouseButtonRelease, 60.0, buttons=Qt.MouseButton.NoButton)
-
-    assert slider.eventFilter(slider.label, press)
-    assert slider.eventFilter(slider.label, move)
-    assert slider.eventFilter(slider.label, move_again)
+    slider.resize(500, 30)
+    slider.layout().activate()
+    slider.slider.press_at(slider.slider._handle_x(), Qt.KeyboardModifier.NoModifier)
+    _drag_handle(slider, 1.2)
+    _drag_handle(slider, 1.3)
 
     changed.assert_not_called()
     assert slider.timer.isActive()
-    assert slider.value() == 1.3  # dx=60 * span/400 sensitivity
+    assert slider.value() == pytest.approx(1.3, abs=0.01)
+    live = slider.value()
 
-    assert slider.eventFilter(slider.label, release)
-    committed.assert_called_once_with(1.3)
+    slider.slider.release()
+    committed.assert_called_once_with(live)
     # The commit renders that value, so the pending frame must not fire again.
     assert not slider.timer.isActive()
 
@@ -183,25 +188,24 @@ def test_a_max_wait_frame_does_not_leak_into_the_next_gesture(qapp):
     assert changed.call_args_list == [((1.2,),), ((1.2,),)]
 
 
-def test_label_scrub_renders_on_the_max_wait_and_commits_once(qapp):
+def test_a_held_step_renders_on_the_max_wait_and_commits_once(qapp):
     slider = CompactSlider("Density", 0.0, 2.0, 1.0)
     changed = MagicMock()
     committed = MagicMock()
     slider.valueChanged.connect(changed)
     slider.valueCommitted.connect(committed)
 
-    assert slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseButtonPress, 0.0))
-    assert slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseMove, 40.0, button=Qt.MouseButton.NoButton))
+    bar = slider.slider
+    bar.press_at(bar._handle_x() + bar.HEIGHT, Qt.KeyboardModifier.NoModifier)
     assert slider.max_wait.isActive()
     slider.max_wait.timeout.emit()
-    changed.assert_called_once_with(1.2)
+    changed.assert_called_once_with(1.01)
 
-    assert slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseMove, 60.0, button=Qt.MouseButton.NoButton))
-    release = _label_event(QEvent.Type.MouseButtonRelease, 60.0, buttons=Qt.MouseButton.NoButton)
-    assert slider.eventFilter(slider.label, release)
+    bar._on_repeat()
+    bar.release()
 
-    committed.assert_called_once_with(1.3)
-    changed.assert_called_once_with(1.2)
+    committed.assert_called_once_with(1.02)
+    changed.assert_called_once_with(1.01)
     assert not slider.timer.isActive() and not slider.max_wait.isActive()
     assert slider._wait_emitted is None
 
@@ -715,15 +719,42 @@ def test_a_sync_during_a_mirror_drag_does_not_swallow_its_commit(qapp):
     committed.assert_called_once_with(1.5)
 
 
-def test_a_sync_during_a_label_scrub_does_not_swallow_its_commit(qapp):
+def test_a_sync_during_a_held_step_does_not_swallow_its_commit(qapp):
     slider = CompactSlider("Density", 0.0, 2.0, 1.0)
     committed = MagicMock()
     slider.valueCommitted.connect(committed)
 
-    slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseButtonPress, 0.0))
-    slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseMove, 40.0))
+    bar = slider.slider
+    bar.press_at(bar._handle_x() + bar.HEIGHT, Qt.KeyboardModifier.NoModifier)
     live = slider.value()
     slider.setValue(live)
-    slider.eventFilter(slider.label, _label_event(QEvent.Type.MouseButtonRelease, 40.0))
+    bar.release()
 
+    assert live != 1.0
     committed.assert_called_once_with(live)
+
+
+def test_the_name_does_not_move_the_slider(qapp):
+    """It shows the tooltip, and a double-click on it resets."""
+    slider = CompactSlider("Density", 0.0, 2.0, 1.0, value=1.5)
+    slider.setToolTip("How light or dark the print is.")
+    changed, committed = MagicMock(), MagicMock()
+    slider.valueChanged.connect(changed)
+    slider.valueCommitted.connect(committed)
+    slider.resize(500, 30)
+    slider.layout().activate()
+
+    def send(kind, x, buttons=Qt.MouseButton.LeftButton):
+        QApplication.sendEvent(slider.label, _label_event(kind, x, buttons=buttons))
+
+    for end in (5.0, 60.0, 300.0):  # a click, and drags that end on the name and on the track
+        send(QEvent.Type.MouseButtonPress, 5.0)
+        send(QEvent.Type.MouseMove, end)
+        send(QEvent.Type.MouseButtonRelease, end, Qt.MouseButton.NoButton)
+    assert slider.value() == 1.5 and not slider.timer.isActive() and not slider.slider.isSliderDown()
+    changed.assert_not_called()
+    assert slider.label.cursor().shape() == Qt.CursorShape.ArrowCursor
+    assert "How light or dark" in slider.label.toolTip()
+
+    send(QEvent.Type.MouseButtonDblClick, 5.0)
+    committed.assert_called_once_with(1.0)

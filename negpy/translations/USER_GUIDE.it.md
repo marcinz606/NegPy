@@ -58,7 +58,7 @@ Per la matematica dietro ogni passaggio, leggi [PIPELINE.md](PIPELINE.md).
 
 ### Usare i controlli
 
-Su un cursore, fai clic sul valore per digitare un numero, trascina il nome per regolarlo (**Maiusc** per passi fini) e fai doppio clic per reimpostarlo. Una freccia nasconde i controlli di regolazione fine; un punto su una sezione chiusa, un riquadro o una scheda segnala un valore modificato. In un menu a tendina, **‹** e **›** scorrono tra le scelte. Ogni riquadro ha una freccia di reimpostazione e una **ⓘ** che apre la sua parte di questa guida. Lì, `Ctrl++`, `Ctrl+-` e `Ctrl+0` cambiano la dimensione del testo.
+Su un cursore, fai clic sul valore per digitare un numero, trascina la maniglia per regolarlo (**Maiusc** per passi fini) e fai doppio clic per reimpostarlo. Una freccia nasconde i controlli di regolazione fine; un punto su una sezione chiusa, un riquadro o una scheda segnala un valore modificato. In un menu a tendina, **‹** e **›** scorrono tra le scelte. Ogni riquadro ha una freccia di reimpostazione e una **ⓘ** che apre la sua parte di questa guida. Lì, `Ctrl++`, `Ctrl+-` e `Ctrl+0` cambiano la dimensione del testo.
 
 Una scheda con più riquadri ha una barra come **3 riquadri su 5 modificati**, con reimposta, **Reimposta al rullino**, **Applica** e comprimi per l'intera scheda. Nelle schede Rullino e Metadati, la barra nomina i riquadri che questo fotogramma mantiene per sé, e **Applica** li dà al rullino. In una scheda Fotogramma, copia la scheda su altri fotogrammi.
 

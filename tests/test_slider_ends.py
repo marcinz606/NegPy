@@ -84,6 +84,24 @@ def test_a_double_click_steps_beside_the_handle_and_resets_on_it(qapp):
     assert slider.value() == 2.0
 
 
+@pytest.mark.parametrize("part", ["name", "handle", "value"])
+def test_a_double_click_does_not_reset_a_locked_slider(qapp, part):
+    slider, committed = _slider()
+    slider.setValue(4.0)
+    slider.setEnabled(False)
+    widget, at = {
+        "name": (slider.label, slider.label.rect().center()),
+        "handle": (slider.slider, _handle(slider)),
+        "value": (slider.spin.lineEdit(), slider.spin.lineEdit().rect().center()),
+    }[part]
+    QTest.mouseDClick(widget, LEFT, pos=at)
+    assert slider.value() == 4.0 and committed == []
+    slider.setEnabled(True)
+    QTest.mouseDClick(widget, LEFT, pos=at)
+    # A double-click on the value selects it to type over.
+    assert (slider.value(), committed) == ((4.0, []) if part == "value" else (2.0, [2.0]))
+
+
 def _send(slider: CompactSlider, kind: QEvent.Type, pos: QPoint) -> None:
     QApplication.sendEvent(slider.slider, QMouseEvent(kind, QPointF(pos), LEFT, LEFT, Qt.KeyboardModifier.NoModifier))
 

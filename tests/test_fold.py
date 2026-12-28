@@ -190,7 +190,7 @@ def _mouse(widget, kind, x, buttons=None):
     QApplication.sendEvent(widget, QMouseEvent(kind, pos, widget.mapToGlobal(pos), left, held, Qt.KeyboardModifier.NoModifier))
 
 
-def test_a_click_on_the_parents_name_leaves_the_fold_and_a_drag_still_scrubs():
+def test_a_click_or_a_drag_on_the_parents_name_leaves_the_fold_and_the_value():
     """A click on the name is half of the reset double-click; only the chevron toggles."""
     from PyQt6.QtCore import QEvent
 
@@ -199,15 +199,11 @@ def test_a_click_on_the_parents_name_leaves_the_fold_and_a_drag_still_scrubs():
     section.show()
     before = grade.value()
 
-    _mouse(grade.label, QEvent.Type.MouseButtonPress, 10)
-    _mouse(grade.label, QEvent.Type.MouseMove, 12)
-    _mouse(grade.label, QEvent.Type.MouseButtonRelease, 12)
-    assert not fold.is_open() and grade.value() == before, "a click within the drag distance is a click"
-
-    _mouse(grade.label, QEvent.Type.MouseButtonPress, 10)
-    _mouse(grade.label, QEvent.Type.MouseMove, 60)
-    _mouse(grade.label, QEvent.Type.MouseButtonRelease, 60)
-    assert not fold.is_open() and grade.value() != before, "a drag scrubs and leaves the fold alone"
+    for end in (12, 60):
+        _mouse(grade.label, QEvent.Type.MouseButtonPress, 10)
+        _mouse(grade.label, QEvent.Type.MouseMove, end)
+        _mouse(grade.label, QEvent.Type.MouseButtonRelease, end)
+        assert not fold.is_open() and grade.value() == before
 
 
 def test_a_click_on_a_field_rows_name_leaves_the_fold():
