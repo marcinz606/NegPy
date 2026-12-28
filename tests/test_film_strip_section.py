@@ -28,6 +28,8 @@ def win(qapp):
         strip_splitter=splitter,
         toolbar=toolbar,
         _strip_open_height=300,
+        _strip_opened_for_search=False,
+        light_table_active=lambda: False,
         _strip_handle_width=splitter.handleWidth(),
         controller=MagicMock(),
         state=SimpleNamespace(canvas_bg_index=0),
@@ -84,6 +86,61 @@ def test_the_filter_key_opens_the_roll_row_and_the_strip(win):
 
     MainWindow.focus_search(win)
 
-    win.toolbar.set_mode.assert_called_once_with("roll")
+    win.toolbar.set_mode.assert_called_once_with("roll", for_search=True)
     assert win.film_strip_expanded()
     win.file_browser.focus_search.assert_called_once()
+
+
+@pytest.mark.parametrize("was_open", [True, False])
+def test_leaving_the_search_puts_the_strip_back(win, was_open):
+    win.set_film_strip_expanded(was_open)
+    win.file_browser.focus_search = win.file_browser.clear_search = MagicMock()
+    MainWindow.focus_search(win)
+    # A second press finds the strip open already, and must not forget who opened it.
+    MainWindow.focus_search(win)
+
+    MainWindow.leave_search(win)
+
+    assert win.film_strip_expanded() is was_open
+    win.toolbar.leave_search_mode.assert_called_once_with()
+    assert win.file_browser.clear_search.call_count == 3
+
+
+def test_leaving_the_search_keeps_a_strip_opened_by_hand(win):
+    win.set_film_strip_expanded(False)
+    win.file_browser.focus_search = win.file_browser.clear_search = MagicMock()
+    MainWindow.focus_search(win)
+    MainWindow.toggle_film_strip(win)
+    MainWindow.toggle_film_strip(win)
+
+    MainWindow.leave_search(win)
+
+    assert win.film_strip_expanded()
+
+
+def test_a_search_in_the_light_table_saves_nothing_about_the_strip(win):
+    win.set_film_strip_expanded(False, persist=False)
+    win.light_table_active = lambda: True
+    win.file_browser.focus_search = win.file_browser.clear_search = MagicMock()
+    save = win.controller.session.repo.save_global_setting
+    save.reset_mock()
+
+    MainWindow.focus_search(win)
+    assert win.film_strip_expanded()
+    MainWindow.leave_search(win)
+
+    assert not win.film_strip_expanded()
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize("found", [0, 3])
+def test_leaving_the_search_keeps_the_strip_that_holds_library_results(win, found):
+    win.set_film_strip_expanded(False)
+    win.file_browser.focus_search = win.file_browser.clear_search = MagicMock()
+    MainWindow.focus_search(win)
+    MainWindow._keep_search_open(win, found)
+
+    MainWindow.leave_search(win)
+
+    assert win.film_strip_expanded() is bool(found)
+    assert win.toolbar.keep_search_mode.called is bool(found)

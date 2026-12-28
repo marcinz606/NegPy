@@ -4,7 +4,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeyEvent, QKeySequence, QShortcut
-from PyQt6.QtWidgets import QApplication, QDockWidget, QWidget
+from PyQt6.QtWidgets import QAbstractSpinBox, QApplication, QDockWidget, QLineEdit, QWidget
 
 from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.desktop.view.styles.templates import is_text_input_focused
@@ -20,6 +20,7 @@ from negpy.desktop.view.confirm import (
 )
 from negpy.desktop.view.widgets.granular_settings_dialog import open_paste_dialog, open_sticky_dialog, open_sync_bounds_dialog
 from negpy.desktop.view.widgets.rgb_triplet_dialog import open_triplet_dialog
+from negpy.desktop.view.widgets.saved_line_edit import SavedLineEdit
 from negpy.desktop.view.shortcut_registry import (
     REGISTRY,
     load_bindings,
@@ -139,6 +140,31 @@ def _step_file(controller, step: int) -> None:
 def _zoom_light_table(window, steps: int) -> None:
     if window.light_table_active():
         window.file_browser.light_table_view.zoom(steps)
+
+
+def _leave_typing(window) -> bool:
+    """Give the keyboard back to the shortcuts, and end the search in a search or filter box. True when
+    that is all Esc does: in a number box it still cancels the tool too, because a slider keeps the
+    focus after Enter."""
+    popup = QApplication.activePopupWidget()
+    if popup is not None:
+        # Qt runs this shortcut while a box's list of suggestions is open. Esc closes the list first.
+        popup.close()
+        return True
+    focused = QApplication.focusWidget()
+    if focused is None or not is_text_input_focused():
+        return False
+    if isinstance(focused, SavedLineEdit):
+        focused.cancel_typing()
+    else:
+        focused.clearFocus()
+    if focused is window.file_browser.search_input:
+        window.leave_search()
+    elif isinstance(focused, QLineEdit) and focused.isClearButtonEnabled():
+        focused.clear()
+    # Enter keeps a crop and opens a Light Table frame only where the focus is.
+    (window.file_browser.light_table_view if window.light_table_active() else window.canvas.overlay).setFocus()
+    return not isinstance(focused, QAbstractSpinBox)
 
 
 def _context_cancel(controller, window) -> None:
@@ -543,8 +569,8 @@ class ShortcutManager:
         self.apply_bindings(self.bindings)
 
     def _build_held_actions(self) -> dict[str, Callable[[int], None]]:
-        """Keys that act differently when held. Only the key does: a menu item has no release,
-        so menus and action_for() keep the plain toggle."""
+        """Keys that act differently when held, and Esc, which leaves a text box first. Only the key
+        does: a menu item has no release, so menus and action_for() keep the plain action."""
         controller = self.window.controller
         held = {
             action_id: self._spring_loaded(flag, toggle)
@@ -558,6 +584,7 @@ class ShortcutManager:
         held["toggle_compare"] = lambda key: self.key_hold.press(
             key, on_tap=controller.toggle_compare, on_hold=controller.begin_compare_hold, on_end=controller.end_compare_hold
         )
+        held["cancel_tool"] = lambda _key: _leave_typing(self.window) or _context_cancel(controller, self.window)
         return held
 
     def _spring_loaded(self, flag: str, toggle: Callable[..., None]) -> Callable[[int], None]:

@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import QCompleter, QHBoxLayout, QLineEdit, QToolButton, QWi
 
 from negpy.desktop.view.styles.templates import HEADER_BUTTON_SIZE, default_button_height
 from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.saved_line_edit import SavedLineEdit
 
 
 _NONE_LABEL = tr("— None —")
@@ -91,10 +92,11 @@ class SearchableGearCombo(QWidget):
         self._selected_id = ""
         self._updating = False
 
-        self._line = QLineEdit(self)
+        self._line = SavedLineEdit(self)
         self._line.setPlaceholderText(placeholder)
         self._line.textEdited.connect(self._on_text_edited)
         self._line.editingFinished.connect(self._on_editing_finished)
+        self._line.typing_canceled.connect(lambda: self.set_selected_id(self._selected_id))
         self._line.installEventFilter(self)
         self._line.addAction(qta.icon("fa5s.search", color=THEME.text_secondary), QLineEdit.ActionPosition.LeadingPosition)
 
@@ -280,8 +282,9 @@ class SearchableGearCombo(QWidget):
                 self.style().unpolish(self)
                 self.style().polish(self)
             if etype == QEvent.Type.FocusIn:
-                if self._line.text():
-                    QTimer.singleShot(0, self._line.selectAll)
+                from_list = event.reason() == Qt.FocusReason.PopupFocusReason
+                if from_list or self._line.text():
+                    QTimer.singleShot(0, self._select_unless_typed if from_list else self._line.selectAll)
             elif etype == QEvent.Type.FocusOut:
                 if not self._popup_visible():
                     QTimer.singleShot(0, self._finalize)
@@ -295,6 +298,11 @@ class SearchableGearCombo(QWidget):
                 self._commit_on_return()
                 return True
         return super().eventFilter(watched, event)
+
+    def _select_unless_typed(self) -> None:
+        """The list closed. After a pick the next letter starts a new search; a half-typed word goes on."""
+        if not self._line.isModified():
+            self._line.selectAll()
 
     def _commit_on_return(self) -> None:
         text = self._line.text().strip()
@@ -314,6 +322,12 @@ class SearchableGearCombo(QWidget):
     def _finalize(self) -> None:
         """Settle the field: commit exact matches, clear on empty, else revert."""
         if self._updating:
+            return
+        self._proxy.set_query("")
+        if not self._line.isModified():
+            # Nothing typed: a selection the list no longer holds stays. The box's own menu keeps the focus here.
+            if not self._line.hasFocus():
+                self._show_selected_text()
             return
         text = self._line.text().strip()
         if not text or text.casefold() == self._none_label.casefold():

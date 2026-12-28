@@ -381,6 +381,7 @@ class ActionToolbar(QWidget):
 
         saved_mode = self.session.repo.get_global_setting(_MODE_SETTING_KEY, _MODES[0])
         self._mode = saved_mode if saved_mode in _MODES else _MODES[0]
+        self._mode_before_search: str | None = None
         mode_tip = tr("What the toolbar shows: the photo's tools, or the roll's filter, sort and actions")
         self.mode_switch = SegmentedChoice((("fa5s.image", tr("Photo")), ("fa5s.film", tr("Roll"))), mode_tip, data=_MODES)
         self._tip(self.mode_switch, mode_tip, "toggle_toolbar_mode")
@@ -1458,15 +1459,24 @@ class ActionToolbar(QWidget):
     def mode(self) -> str:
         return self._mode
 
-    def set_mode(self, mode: str) -> None:
+    def set_mode(self, mode: str, for_search: bool = False) -> None:
+        """``for_search`` shows the row until ``leave_search_mode``; any other switch keeps its row."""
         if mode == self._mode:
             return
+        self._mode_before_search = self._mode if for_search else None
         self._mode = mode
         self.session.repo.save_global_setting(_MODE_SETTING_KEY, mode)
         self.mode_switch.blockSignals(True)
         self.mode_switch.setCurrentIndex(_MODES.index(mode))
         self.mode_switch.blockSignals(False)
         self._sync_rows()
+
+    def leave_search_mode(self) -> None:
+        if self._mode_before_search is not None:
+            self.set_mode(self._mode_before_search)
+
+    def keep_search_mode(self) -> None:
+        self._mode_before_search = None
 
     def toggle_mode(self) -> None:
         self.set_mode("roll" if self._mode == "photo" else "photo")

@@ -35,6 +35,7 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import group_fold, rail_fold
+from negpy.desktop.view.widgets.saved_line_edit import SavedLineEdit
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup
 from negpy.desktop.view.widgets.step_combo import StepCombo
@@ -555,7 +556,7 @@ class ScanSidebar(QWidget):
         self.framing_body, framing = self._body()
 
         # Which frames the batch scans, for roll and strip feeders only.
-        self.frame_spec_edit = QLineEdit()
+        self.frame_spec_edit = SavedLineEdit()
         self.frame_spec_edit.setPlaceholderText(tr("All Frames"))
         self.frame_spec_edit.setToolTip(wrap_tooltip(tr("Frames to scan, such as 1-6 or 1,2,5, or empty for every frame.")))
         self.frame_spec_widget = self._row_widget(field_row(tr("Frames"), self.frame_spec_edit))
@@ -669,6 +670,7 @@ class ScanSidebar(QWidget):
             gain_slider.valueChanged.connect(lambda _v: self._update_settings_from_ui())
         self.frame_spec_edit.textChanged.connect(self._on_frame_spec_typed)
         self.frame_spec_edit.editingFinished.connect(self._update_settings_from_ui)
+        self.frame_spec_edit.typing_canceled.connect(self._sync_frame_spec)
         self.scan_window_btn.clicked.connect(self._on_set_scan_window)
         self.scan_window_clear_btn.clicked.connect(self._on_clear_scan_window)
         self.prescan_btn.clicked.connect(self._on_prescan)

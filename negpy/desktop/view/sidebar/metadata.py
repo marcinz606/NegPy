@@ -46,6 +46,7 @@ from negpy.desktop.view.widgets.granular_settings_dialog import open_sequential_
 from negpy.desktop.view.widgets.description_fields_dialog import DescriptionFieldsDialog
 from negpy.desktop.view.widgets.gear_catalog_dialog import resolve_other_gear_pick
 from negpy.desktop.view.widgets.location_picker_dialog import LocationPickerDialog
+from negpy.desktop.view.widgets.saved_line_edit import SavedLineEdit
 from negpy.desktop.view.widgets.searchable_gear_combo import SearchableGearCombo
 from negpy.features.metadata.capture import (
     CAPTURE_DATE_HINT,
@@ -169,7 +170,7 @@ class MetadataSidebar(BaseSidebar):
         place_row = QHBoxLayout()
         place_row.setSpacing(THEME.space_sm)
         place_row.addWidget(field_label(tr("Place"), FIELD_LABEL_WIDTH))
-        self.place_edit = QLineEdit()
+        self.place_edit = SavedLineEdit()
         self.place_edit.setPlaceholderText(tr("Pick on a map, or paste coordinates"))
         self.place_edit.setToolTip(tr("Where the picture was taken: paste coordinates or a map link, or pick a place on the map."))
         place_row.addWidget(self.place_edit, 1)
@@ -580,6 +581,7 @@ class MetadataSidebar(BaseSidebar):
 
         self.capture_date_edit.textChanged.connect(self._on_capture_date_changed)
         self.place_edit.editingFinished.connect(self._on_place_edited)
+        self.place_edit.typing_canceled.connect(self._set_place_text_quiet)
         self.place_map_btn.clicked.connect(self._open_location_picker)
         self.place_clear_btn.clicked.connect(self._on_place_clear)
         self.timezone_combo.selection_changed.connect(self._on_timezone_changed)

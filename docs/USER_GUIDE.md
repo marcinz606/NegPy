@@ -92,7 +92,7 @@ A new frame gets the roll's film type, and the crop, print stock and Lab setting
 *   **Probe at Cursor** (`Shift+I`, **Overlays** menu): shows the density and zone under the pointer.
 *   **Find** (`Ctrl+K`): finds any slider, card or action by name, or by another app's word (*contrast* finds **ISO-R Grade**).
 
-`Esc` closes any peek, split or test strip.
+`Esc` closes any peek, split or test strip. While you type in a box, the first `Esc` leaves the box. In a search or filter box it also clears the search.
 
 ### Pick Better
 
