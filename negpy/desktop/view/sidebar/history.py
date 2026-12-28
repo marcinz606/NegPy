@@ -162,7 +162,7 @@ class HistoryPanel(BaseSidebar):
         self.work_prints.menu_requested.connect(self._on_work_print_menu)
         self.save_btn.clicked.connect(self.save_work_print)
         self.apply_metadata_btn.toggled.connect(self._on_apply_metadata_toggled)
-        self.undo_btn.clicked.connect(self.controller.session.undo)
+        self.undo_btn.clicked.connect(self.controller.undo)
         self.redo_btn.clicked.connect(self.controller.session.redo)
         self.controller.session.history_changed.connect(self._refresh_when_shown)
         self.controller.session.work_prints_changed.connect(self._refresh_when_shown)

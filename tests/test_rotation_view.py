@@ -15,6 +15,8 @@ from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QHBoxLayout, QWidget
 
+from negpy.desktop.proof_session import ProofSession
+from negpy.features.proof.logic import ProofKind
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import AppState, DesktopSessionManager, ToolMode
 from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_as, print_film_scale, print_view
@@ -249,7 +251,7 @@ def test_a_drag_back_to_its_start_asks_for_the_print(ctl):
         {"gpu_viewport_failed": True},
         {"compare_mode": True},
         {"compare_hold": True},
-        {"test_strip": True},
+        {"proof": ProofSession(ProofKind.TONE)},
         {"zones_overlay": True},
         {"export_size_view": True},
         {"flat_peek": True},
@@ -334,12 +336,6 @@ def test_no_pick_reads_the_picture_on_screen_from_a_dropped_print(ctl, same):
     metrics = {"base_positive": printed, "normalized_log": film if same else printed, "memo_key": "k"}
     ctl._on_render_finished(None, metrics | {"source_hash": ctl.state.current_file_hash})
     assert ("normalized_log" in ctl.state.last_metrics) is not same
-
-
-def test_closing_the_split_in_the_crop_tool_leaves_a_test_strip_on_its_way(ctl):
-    ctl.state.active_tool, ctl.state.compare_mode, ctl.state.test_strip_pending = ToolMode.CROP_MANUAL, True, True
-    ctl.close_compare()
-    assert ctl.state.test_strip_pending and ctl._film is not None
 
 
 def test_a_failed_gpu_frame_counts_until_the_next_good_one(ctl):
@@ -578,7 +574,7 @@ def test_marks_that_appear_under_the_hand_get_their_metrics(ctl):
 
 def test_the_handle_of_the_crop_tool_holds_the_meter(ctl):
     """No slider is down. The film view is off here, so each step renders."""
-    ctl.state.active_tool, ctl.state.test_strip = ToolMode.CROP_MANUAL, True
+    ctl.state.active_tool, ctl.state.proof = ToolMode.CROP_MANUAL, ProofSession(ProofKind.TONE)
     _turn_to(ctl, 1.0)
     assert ctl.tasks[-1].hold_meter
 

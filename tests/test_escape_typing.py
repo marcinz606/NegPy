@@ -41,11 +41,12 @@ def window(qapp):
     win.canvas = SimpleNamespace(overlay=overlay)
     state = MagicMock(active_tool=ToolMode.CROP_MANUAL)
     for view in (
-        "test_strip test_strip_pending pick_better pick_better_pending negative_peek average_peek embedded_peek flatfield_peek flat_peek"
+        "negative_peek average_peek embedded_peek flatfield_peek flat_peek"
         " export_size_view compare_mode compare_hold grain_focuser zone_pins zones_overlay"
     ).split():
         setattr(state, view, False)
     state.zone_arm_target = None
+    state.proof = None
     win.controller = MagicMock(state=state)
     manager = ShortcutManager.__new__(ShortcutManager)
     manager.window, manager.key_hold = win, MagicMock()

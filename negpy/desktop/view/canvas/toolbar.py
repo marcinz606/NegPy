@@ -2,7 +2,7 @@ from negpy.kernel.system.i18n import tr
 from dataclasses import dataclass
 
 import qtawesome as qta
-from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QColor, QCursor, QIcon, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractButton,
@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.controller import AppController
+from negpy.desktop.proof_session import ProofSession
 from negpy.desktop.session import ZONE_STYLES, ToolMode, flipped_config, rotated_config
 from negpy.desktop.view.canvas.hud import INFO_LEVEL_LABELS
 from negpy.desktop.view.canvas.overlay import zone_colors
@@ -48,10 +49,9 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.split_button import make_split_button
-from negpy.desktop.view.widgets.step_combo import StepCombo
-from negpy.features.exposure.papers import resolve_paper
 from negpy.features.process.models import ProcessMode
 from negpy.features.process.path import RenderPath, render_path
+from negpy.features.proof.logic import ProofKind
 from negpy.services.assets import rolls
 from negpy.kernel.system.text import count_of
 
@@ -332,6 +332,8 @@ def load_toolbar_items(repo) -> list[str]:
 
 class ActionToolbar(QWidget):
     """The bar under the Film Strip: the photo's tools or, in Roll mode, the strip's own row."""
+
+    custom_routing_requested = pyqtSignal()
 
     def __init__(self, controller: AppController):
         super().__init__()
@@ -892,7 +894,7 @@ class ActionToolbar(QWidget):
         self._rebuild_row()
 
         self._build_tool_row(v_layout, icon_size, btn_height)
-        self._build_paper_row(v_layout, btn_height)
+        self._build_proof_row(v_layout, btn_height)
         self._build_zone_row(v_layout)
         self._build_average_row(v_layout)
         self._build_light_table_row(v_layout, icon_size, rotate_icon_size, btn_height)
@@ -929,7 +931,7 @@ class ActionToolbar(QWidget):
         self.btn_tool_undo = QToolButton()
         self.btn_tool_undo.setIcon(_icon("mdi.undo"))
         self._tip(self.btn_tool_undo, tr("Undo"), "undo")
-        self.btn_tool_undo.clicked.connect(self.session.undo)
+        self.btn_tool_undo.clicked.connect(self.controller.undo)
         self.btn_tool_redo = QToolButton()
         self.btn_tool_redo.setIcon(_icon("mdi.redo"))
         self._tip(self.btn_tool_redo, tr("Redo"), "redo")
@@ -954,80 +956,83 @@ class ActionToolbar(QWidget):
         layout.addWidget(self.btn_tool_done)
         v_layout.addWidget(self._tool_row, 0, Qt.AlignmentFlag.AlignHCenter)
 
-    def _build_paper_row(self, v_layout: QVBoxLayout, btn_height: int) -> None:
-        """While the paper test strip is up the bar names it; once a band is shown full frame it
-        steps between papers and keeps one."""
-        self._paper_row = QWidget()
-        self._paper_row.hide()
-        layout = QHBoxLayout(self._paper_row)
+    def _build_proof_row(self, v_layout: QVBoxLayout, btn_height: int) -> None:
+        """While the proof view is open the bar names it and holds its step, its range and its exits."""
+        self._proof_folds: list[tuple[QWidget, bool]] = []
+        self._proof_row = QWidget()
+        self._proof_row.hide()
+        layout = QHBoxLayout(self._proof_row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(THEME.space_md)
-        self.paper_layout = SegmentedChoice(
-            (("mdi.view-column-outline", tr("Strip")), ("mdi.view-grid-outline", tr("Grid"))),
-            tr("Strip shows a band of the frame per paper; Grid shows every paper on the whole frame, small."),
-            data=("bands", "grid"),
+        self.proof_name = field_label("")
+        self.proof_title = hint_label("")
+        self.proof_title.setWordWrap(False)
+        self.proof_step = SegmentedChoice(
+            ((None, tr("Fine")), (None, tr("Medium")), (None, tr("Coarse"))),
+            tr("How far each version around the center is from it."),
         )
-        self.paper_layout.currentChanged.connect(lambda _i: self.controller.set_paper_strip_layout(self.paper_layout.currentData()))
-        self.paper_strip_hint = hint_label(tr("Click a paper to see it on the whole frame"))
-        self.paper_strip_hint.setWordWrap(False)
-        self.paper_strip_combo = StepCombo()
-        self._tip(
-            self.paper_strip_combo,
-            tr("The paper shown full frame: the arrows step to the neighbor paper, the name opens the list"),
-            ("prev_file", "next_file"),
+        self.proof_step.currentChanged.connect(self.controller.set_proof_step)
+        self.proof_region = SegmentedChoice(
+            (("fa5s.globe", tr("Global")), ("fa5s.moon", tr("Shadows")), ("fa5s.sun", tr("Highlights"))),
+            tr("Change the color of the whole picture, or mostly of its dark or bright parts."),
         )
-        self.paper_strip_combo.currentIndexChanged.connect(self.controller.show_paper_strip)
-        self._paper_separator = self._create_separator()
-        self.btn_paper_back = labeled_action("fa5s.arrow-left", tr("Strip"), "")
-        self._tip(self.btn_paper_back, tr("Back to every paper"), "cancel_tool")
-        self.btn_paper_back.clicked.connect(lambda: self.controller.show_paper_strip(None))
-        self.btn_paper_keep = labeled_action("fa5s.check", tr("Keep"), tr("Print on this paper: make it the Print stock"), primary=True)
-        self.btn_paper_keep.clicked.connect(lambda: self.controller.keep_paper_strip())
-        self.btn_paper_back.setFixedHeight(btn_height)
-        self.btn_paper_keep.setFixedHeight(BAR_BUTTON_HEIGHT)
-        for btn in (self.btn_paper_back, self.btn_paper_keep):
+        self.proof_region.currentChanged.connect(self.controller.set_proof_region)
+        self.btn_proof_routing = labeled_action(
+            "fa5s.route", tr("Custom Routing…"), tr("Set the order in which the rounds visit the controls")
+        )
+        self.btn_proof_routing.clicked.connect(lambda: self.custom_routing_requested.emit())
+        self.btn_proof_undo = icon_button("fa5s.undo", "")
+        self._tip(self.btn_proof_undo, tr("Go back to the version before the last click"), "undo")
+        self.btn_proof_undo.clicked.connect(lambda: self.controller.undo_proof_pick())
+        self.btn_proof_keep = labeled_action("fa5s.check", tr("Keep"), tr("Keep the version in the center (Enter)"), primary=True)
+        self.btn_proof_keep.clicked.connect(lambda: self.controller.keep_proof())
+        self.btn_proof_close = icon_button("fa5s.times", "")
+        self._tip(self.btn_proof_close, tr("Close and go back to the edit you started with"), "cancel_tool")
+        self.btn_proof_close.clicked.connect(lambda: self.controller.cancel_proof())
+        for widget in (self.proof_step, self.proof_region, self.btn_proof_keep):
+            widget.setFixedHeight(BAR_BUTTON_HEIGHT)
+        for btn in (self.btn_proof_routing, self.btn_proof_undo, self.btn_proof_close):
+            btn.setFixedHeight(btn_height)
+        for btn in (self.btn_proof_routing, self.btn_proof_keep):
             # A narrow bar lays out at minimum widths, which would cut the label down to the icon.
             btn.setMinimumWidth(btn.sizeHint().width())
-        self.btn_paper_close = icon_button("fa5s.times", tr("Close the Paper Test Strip"))
-        self.btn_paper_close.clicked.connect(lambda: self.controller.toggle_paper_strip(force=False))
-        for widget in (self.paper_layout, self.paper_strip_combo):
-            widget.setFixedHeight(BAR_BUTTON_HEIGHT)
-        self.btn_paper_close.setFixedHeight(btn_height)
-        layout.addWidget(field_label(tr("Paper test strip")))
         for widget in (
-            self.paper_layout,
-            self.paper_strip_hint,
-            self.paper_strip_combo,
-            self._paper_separator,
-            self.btn_paper_back,
-            self.btn_paper_keep,
-            self.btn_paper_close,
+            self.proof_name,
+            self.proof_title,
+            self.proof_step,
+            self.proof_region,
+            self.btn_proof_routing,
+            self.btn_proof_undo,
+            self.btn_proof_keep,
+            self.btn_proof_close,
         ):
             layout.addWidget(widget)
-        v_layout.addWidget(self._paper_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._proof_row, 0, Qt.AlignmentFlag.AlignHCenter)
 
-    def _sync_paper_row(self) -> None:
-        combo = self.paper_strip_combo
-        labels = [tr(resolve_paper(key).label) for key in self.controller.paper_strip_keys()]
-        state = self.session.state
-        shown = state.test_strip_expanded
-        self.paper_layout.blockSignals(True)
-        self.paper_layout.setCurrentIndex(max(0, self.paper_layout.findData(state.test_strip_layout)))
-        self.paper_layout.blockSignals(False)
-        self.btn_paper_back.setText(icon_text(tr("Grid") if state.test_strip_layout == "grid" else tr("Strip")))
-        self.btn_paper_back.setMinimumWidth(self.btn_paper_back.sizeHint().width())
-        combo.blockSignals(True)
-        if [combo.itemText(i) for i in range(combo.count())] != labels:
-            combo.clear()
-            combo.addItems(labels)
-            combo.setMinimumWidth(combo.sizeHint().width())
-        if shown is not None:
-            combo.setCurrentIndex(shown)
-        combo.blockSignals(False)
-        self.paper_layout.setVisible(shown is None)
-        self.paper_strip_hint.setVisible(shown is None)
-        for widget in (combo, self._paper_separator, self.btn_paper_back, self.btn_paper_keep):
-            widget.setVisible(shown is not None)
+    def _sync_proof_row(self, proof: ProofSession) -> None:
+        self.proof_name.setText(
+            {
+                ProofKind.TONE: tr("Test strip"),
+                ProofKind.COLOR: tr("Ring-around"),
+                ProofKind.PAPER: tr("Paper test strip"),
+                ProofKind.PICK: tr("Pick Better"),
+            }[proof.kind]
+        )
+        self.proof_title.setText(proof.title or proof.cells[0].label)
+        self.proof_title.setMinimumWidth(self.proof_title.sizeHint().width())
+        for choice, index in ((self.proof_step, proof.step), (self.proof_region, proof.region)):
+            choice.blockSignals(True)
+            choice.setCurrentIndex(index)
+            choice.blockSignals(False)
+        # In the order a narrow bar drops them.
+        self._proof_folds = [
+            (self.proof_name, True),
+            (self.btn_proof_routing, proof.kind is ProofKind.PICK),
+            (self.proof_title, bool(self.proof_title.text())),
+            (self.proof_region, proof.kind is ProofKind.COLOR),
+            (self.proof_step, proof.kind is not ProofKind.PAPER),
+        ]
+        self.btn_proof_undo.setEnabled(bool(proof.picks))
         self._relayout()
 
     def _build_zone_row(self, v_layout: QVBoxLayout) -> None:
@@ -1302,13 +1307,13 @@ class ActionToolbar(QWidget):
         if swapped:
             self._shown_tool = mode
             self._swap_tool_slider(spec[2] if spec else "")
-        # An armed tool outranks the paper strip, which outranks the Zone Overlay, which outranks
+        # An armed tool outranks the proof view, which outranks the Zone Overlay, which outranks
         # the view row.
-        paper = spec is None and state.test_strip_kind == "paper" and bool(state.test_strip)
-        average = spec is None and not paper and state.average_peek
-        rows = (spec is not None, paper, spec is None and not paper and not average and bool(state.zones_overlay), average)
-        if paper:
-            self._sync_paper_row()
+        proof = state.proof if spec is None else None
+        average = spec is None and proof is None and state.average_peek
+        rows = (spec is not None, proof is not None, spec is None and proof is None and not average and bool(state.zones_overlay), average)
+        if proof is not None:
+            self._sync_proof_row(proof)
         if average:
             self._sync_average_row()
         if rows != self._shown_rows:
@@ -1316,7 +1321,7 @@ class ActionToolbar(QWidget):
             if rows[2]:
                 self._sync_zone_row()
             self._tool_row.setVisible(rows[0])
-            self._paper_row.setVisible(rows[1])
+            self._proof_row.setVisible(rows[1])
             self._zone_row.setVisible(rows[2])
             self._average_row.setVisible(rows[3])
             self._sync_rows()
@@ -1571,7 +1576,7 @@ class ActionToolbar(QWidget):
         self.btn_flip_h.clicked.connect(lambda: self.flip("horizontal"))
         self.btn_flip_v.clicked.connect(lambda: self.flip("vertical"))
 
-        self.btn_undo.clicked.connect(self.session.undo)
+        self.btn_undo.clicked.connect(self.controller.undo)
         self.btn_redo.clicked.connect(self.session.redo)
 
         controller = self.controller
@@ -1621,7 +1626,7 @@ class ActionToolbar(QWidget):
         controller.brush_size_changed.connect(self._sync_brush_tool_slider)
         controller.zones_overlay_changed.connect(lambda _on: self._sync_tool_row())
         controller.average_peek_changed.connect(lambda _on: self._sync_tool_row())
-        controller.test_strip_changed.connect(lambda _up: self._sync_tool_row())
+        controller.proof_changed.connect(self._sync_tool_row)
         controller.zones_style_changed.connect(lambda _style: self._sync_zone_row())
         self.session.color_vision_changed.connect(self._sync_zone_row)
 
@@ -1644,7 +1649,7 @@ class ActionToolbar(QWidget):
             ("cursor_probe", controller.toggle_cursor_probe),
         ):
             self._ov_view_actions[flag].triggered.connect(lambda checked, toggle=toggle: toggle(force=checked))
-        self._ov_undo_action.triggered.connect(self.session.undo)
+        self._ov_undo_action.triggered.connect(self.controller.undo)
         self._ov_redo_action.triggered.connect(self.session.redo)
 
     def _on_overflow_unload(self) -> None:
@@ -1690,11 +1695,6 @@ class ActionToolbar(QWidget):
         canvas.zoom_to_original()
 
     def rotate(self, direction: int) -> None:
-        # A proof on the canvas takes the rotation instead of the image. Must precede the
-        # handedness fix below, which is geometry-only.
-        if self.controller.rotate_test_strip(direction):
-            return
-
         state = self.session.state
         # A selection that leaves out the open frame (a ctrl-click toggled it off, or a Light
         # Table click picked another frame) must not rotate it: selection wins over "what's on
@@ -1897,7 +1897,7 @@ class ActionToolbar(QWidget):
         for widget in (
             self._view_row,
             self._tool_row,
-            self._paper_row,
+            self._proof_row,
             self._zone_row,
             self._average_row,
             self._light_table_row,
@@ -2111,6 +2111,15 @@ class ActionToolbar(QWidget):
             for widget in optional:
                 widget.setVisible(True)
             for widget in optional:
+                if self._bar_width() <= w:
+                    break
+                widget.setVisible(False)
+            self._activate_layout()
+            return
+        if not self._proof_row.isHidden():
+            for widget, used in self._proof_folds:
+                widget.setVisible(used)
+            for widget, _ in self._proof_folds:
                 if self._bar_width() <= w:
                     break
                 widget.setVisible(False)

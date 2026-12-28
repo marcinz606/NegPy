@@ -72,7 +72,7 @@ class BasicSidebar(BaseSidebar):
         self.controls.modified_synced.connect(self.sync_ui)
         self.controller.image_updated.connect(self.sync_ui)
         self.controller.tool_sync_requested.connect(self.sync_ui)
-        self.controller.test_strip_changed.connect(lambda _up: self.sync_ui())
+        self.controller.proof_changed.connect(self.sync_ui)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)

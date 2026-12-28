@@ -92,11 +92,23 @@ A new frame gets the roll's film type, and the crop, print stock and Lab setting
 *   **Probe at Cursor** (`Shift+I`, **Overlays** menu): shows the density and zone under the pointer.
 *   **Find** (`Ctrl+K`): finds any slider, card or action by name, or by another app's word (*contrast* finds **ISO-R Grade**).
 
-`Esc` closes any peek, split or test strip. While you type in a box, the first `Esc` leaves the box. In a search or filter box it also clears the search.
+`Esc` closes any peek or split. In a proof it puts back the edit you started with. While you type in a box, the first `Esc` leaves the box. In a search or filter box it also clears the search.
+
+### Proofs
+
+A proof shows your photo in the center with other versions around it. **Test Strip**, **Ring-around**, **Paper Test Strip** and **Pick Better** all work this way.
+
+*   **Pick**: click a version. It moves to the center, and new versions print around it. The arrow keys pick too.
+*   **Look closer**: scroll to zoom and drag to move. The tiles stay in place, and every tile shows the same part of the photo.
+*   **Fine**, **Medium** and **Coarse**: how far the versions are from the center.
+*   **Undo** (`Ctrl+Z`): goes back one pick.
+*   **Keep** (`Enter`): closes the proof and saves the center, as one undo step. `Esc` or × puts back the edit you started with.
+
+A change to any other control also keeps the center and closes the proof.
 
 ### Pick Better
 
-**Pick Better** (the balance scale on the Exposure tab's bar) helps when you are not sure which slider to move. It shows your edit in the middle with two versions beside it. Click the better one, or the middle to skip. Each round tunes one control, and later rounds repeat in finer steps. **Difference** sets how far apart the two versions are, and **Custom Routing** sets the order of the controls. **OK** or `Esc` ends it and keeps your picks.
+**Pick Better** (the balance scale on the Exposure tab's bar) helps when you are not sure which slider to move. It is a proof with two versions beside your edit. Click the better one, or the middle to skip. Each round tunes one control, and later rounds repeat in finer steps. **Custom Routing** sets the order of the controls.
 
 ### The tour
 
@@ -265,7 +277,7 @@ The first tab under **Frame**. Each control here is the same one as on its own c
 
 *   **Auto**: lets NegPy set the brightness and contrast of each frame (Auto Density and Auto Grade together).
 *   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color.
-*   **Test Strip**: shows a grid of versions at different brightness and contrast. Click the one you like.
+*   **Test Strip**: puts lighter, darker, softer and harder versions around your photo. Click the one you like.
 *   **Auto Crop**: finds the edges of the picture and crops to them.
 *   **Print Density**: how light or dark the print is. Lower is lighter.
 *   **ISO-R Grade**: the contrast. A lower number gives more contrast.
@@ -329,7 +341,7 @@ How light or dark the print is, and how much contrast it has.
     *   **Set Targets…**: the brightness and contrast Auto aims for.
     *   **Bake Auto Density/Grade**: keeps this frame's automatic values and turns Auto off for it.
     *   **Hold Black**: when you lighten the shadows, the deepest blacks stay black.
-*   **Test Strip** (`Shift+T`): a grid of versions at different brightness and contrast. Click the one you like. `Esc` closes it.
+*   **Test Strip** (`Shift+T`): versions around your photo, darker toward the bottom and with more contrast toward the right. Click one to move there, then press **Keep**.
 *   **Shadows Density** / **Highlights Density** (fold under Print Density): darken or lighten only the shadows or the highlights.
 *   **Shadows Grade** / **Highlights Grade** (fold under ISO-R Grade): contrast in the shadows or the highlights only.
 *   **Printing Aids** (fold):
@@ -348,7 +360,7 @@ Corrects the color of the print, as the color filters of a darkroom enlarger do.
 *   **Pick WB**: click something in the picture that should be gray, and NegPy corrects the color to make it gray.
 *   **Temperature**: makes the picture warmer or cooler.
 *   **Cyan / Magenta / Yellow**: shift the color between cyan and red, magenta and green, or yellow and blue.
-*   **Ring-around** (`Shift+F`): shows the picture as a grid of slightly different colors. Click the one that looks right. `Esc` closes it.
+*   **Ring-around** (`Shift+F`): puts six slightly different colors around your photo. Click the one that looks right, then press **Keep**. It can change the whole photo, or mostly its shadows or highlights.
 *   **Cast Removal**: removes a color cast that differs between the dark and bright parts of the picture. It starts at 0.5 (half) on color negatives and at 0 on slides. Leaves, sky and water do not count as gray, so they keep their color.
 *   **Filter**: a colored filter, as on the camera lens for black-and-white film. It shows only on a color negative or color slide in B&W, and replaces the controls above. Each filter darkens the colors opposite to its own. Yellow #8, Deep Yellow #15, Orange #21 and Red #25 make a blue sky darker, step by step. Red also makes leaves dark and skin pale. Yellow-Green #11 and Green #58 make leaves lighter and skin darker. None gives the look of a normal black-and-white film.
 
@@ -358,7 +370,7 @@ Corrects the color of the print, as the color filters of a darkroom enlarger do.
 The paper the picture prints on, and how it turns light into tones from black to white.
 
 *   **Print stock**: the paper. A real paper sets the contrast curve and the colors from its maker's data. **Digital (Adobe RGB)**, the default, is an ideal paper. **Digital (Pakon)** has the colors of a Pakon lab scanner. **Digital (Frontier)** has the colors and the contrast curve of a Fujifilm Frontier lab scan. **Digital (Nikon Scan)** has those of Nikon Scan, the software of the Nikon Coolscan film scanners.
-*   **Paper Test Strip** (the striped button): prints the frame on every paper. Click a paper to see it large, step with the arrow keys, and press **Keep** to use it.
+*   **Paper Test Strip** (the striped button): prints your photo on every paper. Click a paper to swap it with the center, then press **Keep**.
 *   **Dye Separation**: color strength in the print. 1 is unchanged. **Separation Damping** puts more of the change on dull colors and less on strong ones. **Chroma** on the Look tab changes all colors evenly instead.
 *   **Paper White**: shows the white of real paper, a little darker than pure white.
 *   **Paper Black**: shows the black of real paper, a little lighter than pure black.

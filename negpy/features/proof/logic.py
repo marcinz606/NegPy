@@ -55,17 +55,14 @@ def _distinct(cells: Sequence[ProofCell]) -> List[ProofCell]:
     return list(seen.values())
 
 
-def ring_cells(exposure: ExposureConfig, step: int, region: int, wide: bool) -> List[ProofCell]:
+def ring_cells(exposure: ExposureConfig, step: int, region: int) -> List[ProofCell]:
     """The six filtration steps of the color wheel, on the filters of one tonal range."""
     magenta, yellow = RING_FIELDS[region]
     size = RING_STEPS_CC[step] / RING_CC_PER_UNIT
-    slots = _RING_WIDE if wide else _RING_TALL
     cells = [ProofCell("", (0, 0), exposure)]
     for hue, (m, y) in _RING_MOVES.items():
-        moved = {
-            field: _step(getattr(exposure, field), by * size, _FILTER_RANGE) for field, by in ((magenta, m), (yellow, y)) if by
-        }
-        cells.append(ProofCell(hue, slots[hue], replace(exposure, **moved), hue))
+        moved = {field: _step(getattr(exposure, field), by * size, _FILTER_RANGE) for field, by in ((magenta, m), (yellow, y)) if by}
+        cells.append(ProofCell(hue, _RING_WIDE[hue], replace(exposure, **moved), hue))
     return _distinct(cells)
 
 
@@ -107,8 +104,9 @@ def paper_cells(exposure: ExposureConfig, order: Sequence[Tuple[str, str]]) -> L
     return [ProofCell(name, slot, replace(exposure, paper_profile=key)) for (key, name), slot in zip(order, slots)]
 
 
-def pick_cells(exposure: ExposureConfig, left: ExposureConfig, right: ExposureConfig) -> List[ProofCell]:
-    return [ProofCell("", (0, 0), exposure), ProofCell("A", (-1, 0), left), ProofCell("B", (1, 0), right)]
+def pick_cells(exposure: ExposureConfig, left: ExposureConfig, right: ExposureConfig, skip: str) -> List[ProofCell]:
+    """`skip` names the center, which passes the round."""
+    return [ProofCell(skip, (0, 0), exposure), ProofCell("A", (-1, 0), left), ProofCell("B", (1, 0), right)]
 
 
 def cell_rects(slots: Sequence[Slot], aspect: float, width: float, height: float, gap: float) -> List[Rect]:
@@ -123,10 +121,14 @@ def cell_rects(slots: Sequence[Slot], aspect: float, width: float, height: float
     return [(width / 2 + x * (w + gap) - w / 2, height / 2 + y * (h + gap) - h / 2, w, h) for x, y in slots]
 
 
-def ring_is_wide(aspect: float, width: float, height: float, gap: float) -> bool:
-    """True when the three-row ring gives the larger cells."""
-    wide, tall = (cell_rects([(0, 0), *slots.values()], aspect, width, height, gap) for slots in (_RING_WIDE, _RING_TALL))
-    return not tall or (bool(wide) and wide[0][2] >= tall[0][2])
+def layout(cells: Sequence[ProofCell], aspect: float, width: float, height: float, gap: float) -> List[Rect]:
+    """`cell_rects` for a proof. The ring takes the arrangement that gives the larger cells."""
+    rects = cell_rects([c.slot for c in cells], aspect, width, height, gap)
+    if any(c.hue for c in cells):
+        tall = cell_rects([_RING_TALL.get(c.hue, c.slot) for c in cells], aspect, width, height, gap)
+        if tall and (not rects or tall[0][2] > rects[0][2]):
+            return tall
+    return rects
 
 
 def clamp_pan(zoom: float, px: float, py: float) -> Tuple[float, float]:

@@ -472,11 +472,47 @@ class TestZonePlacementLifecycle(unittest.TestCase):
 
     def test_arming_a_zone_takes_the_canvas_from_the_strip(self):
         self.controller.toggle_test_strip()
-        mosaics = tuple(np.zeros((8, 8, 3), np.float32) for _ in range(4))
-        self.controller.on_strip_finished(mosaics, (0, 0, 8, 8))
-        self.assertTrue(self.controller.state.test_strip)
+        self.assertIsNotNone(self.controller.state.proof)
         self._arm(5.0)
-        self.assertFalse(self.controller.state.test_strip)
+        self.assertIsNone(self.controller.state.proof)
+
+    def test_the_grain_focuser_toggles_without_a_render_and_outlives_one(self):
+        announced: list = []
+        self.controller.grain_focuser_changed.connect(announced.append)
+        n = len(self.render_tasks)
+        self.controller.toggle_grain_focuser()
+        self.controller.toggle_grain_focuser()
+        self.controller.toggle_grain_focuser(force=True)
+        self.controller.toggle_grain_focuser(force=True)
+        self.assertEqual(announced, [True, False, True, True])
+        self.assertEqual(len(self.render_tasks), n)
+        self.controller.request_render()
+        self.assertTrue(self.controller.state.grain_focuser)
+
+    def test_the_clipping_overlay_and_zone_highlight_never_render(self):
+        clip: list = []
+        highlight: list = []
+        self.controller.clipping_overlay_changed.connect(clip.append)
+        self.controller.zone_highlight_changed.connect(lambda: highlight.append(self.controller.state.zone_highlight))
+        n = len(self.render_tasks)
+        self.controller.toggle_clipping_overlay()
+        self.controller.toggle_clipping_overlay(force=True)
+        self.controller.set_zone_highlight(4)
+        self.controller.set_zone_highlight(4)
+        self.controller.set_zone_highlight(None)
+        self.assertEqual((clip, highlight), ([True, True], [4, None]))
+        self.assertEqual(len(self.render_tasks), n)
+
+    def test_zone_hover_highlight_off_clears_and_ignores_hover(self):
+        highlight: list = []
+        self.controller.zone_highlight_changed.connect(lambda: highlight.append(self.controller.state.zone_highlight))
+        self.controller.set_zone_highlight(3)
+        self.controller.toggle_zone_hover_highlight(force=False)
+        self.controller.set_zone_highlight(5)
+        self.controller.toggle_zone_hover_highlight()
+        self.controller.set_zone_highlight(5)
+        self.assertEqual(highlight, [3, None, 5])
+        self.assertTrue(self.controller.state.zone_hover_highlight)
 
     def test_apply_with_no_pins_commits_nothing(self):
         self._arm()
