@@ -1,3 +1,4 @@
+import pytest
 from PyQt6.QtCore import QPoint
 from PyQt6.QtWidgets import QApplication
 
@@ -259,3 +260,93 @@ def test_segmented_chip_is_warm_while_live_and_gray_while_disabled(qapp):
     disabled = seg.grab().toImage().pixelColor(probe).name()
 
     assert (live, disabled) == (QColor(THEME.bg_checked).name(), QColor(THEME.bg_selected).name())
+
+
+def _drawn_columns(seg_widget, index):
+    """The columns of segment *index*, in logical pixels from the segment's left edge, that hold
+    something drawn: the icon and the label, the track or the chip behind them being flat."""
+    seg = seg_widget._segments()[index]
+    img = seg_widget.grab().toImage()
+    d = img.devicePixelRatio()
+    x0, x1 = round((seg.left() + 5) * d), round((seg.right() - 5) * d)
+    rows = range(round(5 * d), img.height() - round(5 * d))
+    flat = img.pixelColor(x0, rows[0]).lightness()
+    cols = [x for x in range(x0, x1) if any(abs(img.pixelColor(x, y).lightness() - flat) > 16 for y in rows)]
+    return [x / d - seg.left() for x in cols], seg.width(), d
+
+
+def _labeled(icon, current, width=360, label="White Light"):
+    from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
+
+    w = SegmentedChoice((("fa5s.camera", "Camera"), (icon, label)), "tip")
+    w.resize(width, w.sizeHint().height())
+    assert w._show_icons()  # a narrow track drops them
+    if current:
+        w.setCurrentIndex(1)
+    return w
+
+
+@pytest.mark.parametrize("current", [False, True])
+@pytest.mark.parametrize("icon", ["", "fa5s.camera", "mdi6.lightbulb-outline", "fa5s.i-cursor"])
+def test_segmented_centers_what_it_draws(qapp, icon, current):
+    """The empty margins left and right of the icon and label are equal, whatever the glyph's
+    width in its box. Centered on the box, the lightbulb's were 3 px apart."""
+    for width in (340, 353, 360):
+        for label in ("White Light", "RGB"):
+            cols, seg_width, d = _drawn_columns(_labeled(icon, current, width, label), 1)
+            left, right = cols[0], seg_width - cols[-1] - 1 / d
+            # One device pixel for landing on whole pixels, one for a faint edge column.
+            assert abs(left - right) <= 2 / d + 1e-6, (width, label, left, right)
+
+
+@pytest.mark.parametrize("current", [False, True])
+@pytest.mark.parametrize("icon", ["fa5s.camera", "fa5s.i-cursor"])  # one-piece glyphs: the first break is the gap
+def test_segmented_icon_gap_does_not_depend_on_the_glyph_width(qapp, icon, current):
+    from negpy.desktop.view.styles.theme import THEME
+
+    for width in (340, 353, 360):
+        cols, _, d = _drawn_columns(_labeled(icon, current, width), 1)
+        gap = next(b - a for a, b in zip(cols, cols[1:]) if b - a > 1.5 / d) - 1 / d
+        assert abs(gap - THEME.space_lg) <= 1 / d + 1e-6, (width, gap)
+
+
+@pytest.mark.parametrize("icon", ["mdi6.lightbulb-outline", "fa5s.camera", "fa5s.i-cursor"])
+def test_segmented_icon_only_segment_centers_what_the_icon_draws(qapp, icon):
+    from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
+
+    w = SegmentedChoice((("fa5s.camera", "Camera"), (icon, "Light")), "tip", icon_only=(1,))
+    w.resize(200, w.sizeHint().height())
+    cols, seg_width, d = _drawn_columns(w, 1)
+    assert abs(cols[0] - (seg_width - cols[-1] - 1 / d)) <= 1 / d + 1e-6
+
+
+def test_segmented_edit_counts_line_up_whatever_the_glyphs(qapp):
+    from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
+
+    def count_start(icon):
+        w = SegmentedChoice((("fa5s.camera", "Camera"), (icon, "Light")), "tip", icon_only=(1,))
+        w.resize(200, w.sizeHint().height())
+        bare, _, d = _drawn_columns(w, 1)
+        w.set_edited(1, 3)
+        cols, _, _ = _drawn_columns(w, 1)
+        return min(c for c in cols if c > bare[-1] + 1 / d)
+
+    assert count_start("fa5s.camera") == count_start("fa5s.i-cursor")
+
+
+def test_icon_ink_is_where_the_glyph_has_pixels(qapp):
+    import qtawesome as qta
+    from PyQt6.QtCore import QSize
+
+    from negpy.desktop.view.widgets.segmented_choice import icon_ink
+
+    for name in ("fa5s.window-minimize", "fa5s.i-cursor", "fa5s.moon"):  # low in its box; narrow; a faint edge
+        for dpr in (1.0, 2.0):
+            ink = icon_ink(name, 14, dpr)
+            img = qta.icon(name, color="#ffffff").pixmap(QSize(14, 14), dpr).toImage()
+            n = img.width()
+            seen = [(x, y) for x in range(n) for y in range(n) if img.pixelColor(x, y).alpha() >= 40]
+            xs, ys = [x / dpr for x, _ in seen], [y / dpr for _, y in seen]
+            assert (ink.left(), ink.top()) <= (min(xs), min(ys))
+            assert (ink.right(), ink.bottom()) >= (max(xs) + 1 / dpr, max(ys) + 1 / dpr)
+            assert ink.width() <= max(xs) - min(xs) + 3 / dpr and ink.height() <= max(ys) - min(ys) + 3 / dpr
