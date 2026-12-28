@@ -163,10 +163,10 @@ class ToneSidebar(BaseSidebar):
         self.split_grade_fold.attach(self.grade_trim_slider)
         process, process_default = self.state.config.process, DEFAULT_WORKSPACE_CONFIG.process
         self.white_point_slider = CompactSlider(
-            tr("White Point"), -0.25, 0.25, process_default.white_point_offset, value=process.white_point_offset, has_neutral=True
+            tr("White Point"), -0.5, 0.5, process_default.white_point_offset, value=process.white_point_offset, has_neutral=True
         )
         self.black_point_slider = CompactSlider(
-            tr("Black Point"), -0.25, 0.25, process_default.black_point_offset, value=process.black_point_offset, has_neutral=True
+            tr("Black Point"), -0.5, 0.5, process_default.black_point_offset, value=process.black_point_offset, has_neutral=True
         )
         self.layout.addLayout(
             slider_rows(
