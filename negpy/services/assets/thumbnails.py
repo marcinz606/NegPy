@@ -1,7 +1,9 @@
-from typing import Any, Callable, Dict, Optional, Tuple
+import math
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image
 import rawpy
+from negpy.features.geometry.models import GeometryConfig
 from negpy.kernel.system.config import APP_CONFIG
 import negpy_core
 import numpy as np
@@ -11,7 +13,7 @@ from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, decodes_camera_wb, embedded_preview
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.kernel.system.logging import get_logger
-from negpy.services.assets.thumbnail_fingerprint import QUICK
+from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK, QUICK, decode_comment, encode_comment, is_quick
 
 logger = get_logger(__name__)
 
@@ -40,6 +42,18 @@ def thumbnail_cache_key(file_hash: str, is_triplet: bool) -> str:
     where a slide got cached as an inverted negative."""
     base = f"{file_hash}-rgb" if is_triplet else file_hash
     return f"{base}-v3"
+
+
+def orientation_transposes(geometry: GeometryConfig) -> List[Image.Transpose]:
+    """The steps that turn a thumbnail from how its file stands to how *geometry* shows the frame, in
+    `apply_geometry_orientation`'s order."""
+    turns = (Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_270)
+    steps = [turns[geometry.rotation % 4 - 1]] if geometry.rotation % 4 else []
+    if geometry.flip_horizontal:
+        steps.append(Image.Transpose.FLIP_LEFT_RIGHT)
+    if geometry.flip_vertical:
+        steps.append(Image.Transpose.FLIP_TOP_BOTTOM)
+    return steps
 
 
 def _fast_demosaic(raw: Any, file_path: str = "") -> np.ndarray:
@@ -150,6 +164,24 @@ def decode_bounded_source_preview(
     return Image.fromarray(assemble_rgb(red, green, blue, align=False))
 
 
+# Cut off each side of the picture box, as a share of it: a soft or tilted edge still shows some holder.
+_AREA_INSET = 0.03
+
+
+def _picture_area(linear: np.ndarray) -> Tuple[int, int, int, int]:
+    """The (y1, y2, x1, x2) of the picture that preview_positive measures: inside the film holder or the bare
+    light around the film, or the whole frame when neither shows."""
+    from negpy.features.geometry.logic import resolve_meter_rect
+
+    h, w = linear.shape[:2]
+    rect = resolve_meter_rect(linear, GeometryConfig(), float(max(h, w)))
+    if rect is None:
+        return 0, h, 0, w
+    x1, y1, x2, y2 = rect
+    dx, dy = _AREA_INSET * (x2 - x1), _AREA_INSET * (y2 - y1)
+    return int((y1 + dy) * h), math.ceil((y2 - dy) * h), int((x1 + dx) * w), math.ceil((x2 - dx) * w)
+
+
 def preview_positive(img: Image.Image, process_mode: str = "") -> Image.Image:
     """Invert a negative preview so the filmstrip reads as photographs before a frame
     has ever been opened.
@@ -177,7 +209,8 @@ def preview_positive(img: Image.Image, process_mode: str = "") -> Image.Image:
     # A lone narrowband exposure carries its picture in one channel, and the other two hold
     # only near-black noise that the log would stretch into a solid color cast; negpy_core
     # borrows the channel that has the signal, so it renders as the monochrome it is.
-    return Image.fromarray(negpy_core.log_stretch_u8(np.ascontiguousarray(linear, dtype=np.float32)))
+    linear = np.ascontiguousarray(linear, dtype=np.float32)
+    return Image.fromarray(negpy_core.log_stretch_area_u8(linear, _picture_area(linear)))
 
 
 def get_thumbnail_worker(
@@ -193,17 +226,19 @@ def get_thumbnail_worker(
     process_mode: str = "",
     *,
     split_axis: str = "x",
+    remake: Optional[Sequence[Image.Transpose]] = None,
     fast_only: bool = False,
     should_cancel: Optional[Callable[[], bool]] = None,
 ) -> Optional[Image.Image]:
     """
-    Checks cache -> extracts/renders -> resize.
+    Checks cache -> extracts/renders -> resize. The result stands as the file does. *remake* makes a cached
+    OLD_QUICK one again, turned by the steps it holds.
     """
     try:
         cache_key = thumbnail_cache_key(file_hash, bool(green_path and blue_path))
         if asset_store:
             cached = asset_store.get_thumbnail(cache_key)
-            if isinstance(cached, Image.Image):
+            if isinstance(cached, Image.Image) and not (remake is not None and decode_comment(cached.info.get("comment")) == OLD_QUICK):
                 return cached
 
         ts = APP_CONFIG.thumbnail_size
@@ -229,11 +264,16 @@ def get_thumbnail_worker(
         # pixel, and on a full-size decode its temporaries cost a gigabyte per worker.
         img.thumbnail((ts, ts), Image.Resampling.LANCZOS)
         square_img: Image.Image = prepare_thumbnail(preview_positive(img, process_mode), ts)
+        for step in remake or ():
+            square_img = square_img.transpose(step)
 
         # A canvas render may have saved this frame's thumbnail during the decode; keep it.
-        if asset_store and asset_store.get_thumbnail_fingerprint(cache_key) in (None, QUICK):
-            asset_store.save_thumbnail(cache_key, square_img, fingerprint=QUICK)
+        if asset_store:
+            stored = asset_store.get_thumbnail_fingerprint(cache_key)
+            if stored is None or is_quick(stored):
+                asset_store.save_thumbnail(cache_key, square_img, fingerprint=QUICK)
 
+        square_img.info["comment"] = encode_comment(QUICK)  # as one read back from the store carries it
         return square_img
     except InterruptedError:
         return None

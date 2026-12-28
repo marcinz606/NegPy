@@ -232,12 +232,15 @@ from negpy.desktop.settings_catalog import (
     changed_settings,
     meter_inputs_key,
 )
-from negpy.services.assets.thumbnails import asset_thumbnail_key
+from negpy.services.assets.thumbnails import asset_thumbnail_key, orientation_transposes
 from negpy.services.assets.thumbnail_fingerprint import (
     NON_PIXEL_SECTIONS,
+    OLD_QUICK as THUMB_OLD_QUICK,
+    OUT_OF_DATE as THUMB_OUT_OF_DATE,
     QUICK as THUMB_QUICK,
     decode_comment,
     is_current as thumbnail_is_current,
+    is_quick as thumbnail_is_quick,
     thumbnail_fingerprint,
 )
 from negpy.services.assets import semantic_model
@@ -871,10 +874,16 @@ class AppController(QObject):
         # Hashes a pre-emption cut short, retried once the pre-empting batch is done.
         self._thumbnail_render_resume: set[str] = set()
         self._stale_seed_pending: list[dict] = []
+        # Thumbnail keys of loaded frames that show a first preview: nothing has rendered them yet.
+        self._first_previews: set[str] = set()
         self._dotted_refresh_waiting = False
+        # A stop holds for the first previews it left, until automatic updates ask for all of them again.
+        self._first_previews_stopped = False
+        # Thumbnail key to settings fingerprint of each background render that is being made into a thumbnail.
+        self._renders_landing: Dict[str, str] = {}
         # True between cancel_thumbnail_refresh() and the worker's cancelled signal
         # landing — marks that cancellation as a user stop, not a pre-emption, so the
-        # cancelled handler discards the backlog instead of resuming it.
+        # cancelled handler does not resume the frames still pending.
         self._thumbnail_render_user_cancelled = False
         # [decode seconds, render seconds, frames] of the running refresh.
         self._thumbnail_render_timing = [0.0, 0.0, 0]
@@ -885,6 +894,8 @@ class AppController(QObject):
         # otherwise permanent, since get_thumbnail_worker serves it straight back on every
         # later request without re-deriving orientation.
         self._thumbnail_pending_correction: Dict[str, List[Any]] = {}
+        # Thumbnail key to the turns asked for with each first preview that is being made again.
+        self._quick_remakes: Dict[str, List[Any]] = {}
 
         # Which caller owns the embedding batch currently running on the shared
         # EmbeddingWorker -- "embeddings" (in-session) or "library_index" (whole
@@ -1459,9 +1470,24 @@ class AppController(QObject):
             # tell a slide from a negative reliably, and inverting a positive is what put
             # negatives in the filmstrip. They are copies because these dicts cross to a
             # worker thread and uploaded_files must not grow a stale mode.
-            stamped = {k: {**f, "process_mode": self.session.stored_process_mode(f)} for k, f in zip(keys, missing)}
+            stamped = {
+                k: {**f, "process_mode": self.session.stored_process_mode(f), "remake": self._quick_remake_turns(f, k)}
+                for k, f in zip(keys, missing)
+            }
         self._thumbnail_backlog = [stamped[k] for k in keys]
         self.thumbnail_requested.emit(list(self._thumbnail_backlog))
+
+    def _quick_remake_turns(self, asset: dict, key: str) -> Optional[list]:
+        """The turns for a stored OLD_QUICK thumbnail that the worker makes again, None to keep the stored one.
+        A frame turned since it was asked for has that turn waiting for the result, so the same turns go out again."""
+        if self.asset_store.get_thumbnail_fingerprint(key) != THUMB_OLD_QUICK:
+            return None
+        if key not in self._quick_remakes or key not in self._thumbnail_pending_correction:
+            self._thumbnail_pending_correction.pop(key, None)  # the settings hold every turn made so far
+            # A whole-frame scan of joined halves stands as its file does: each half has its own turn.
+            joined = self.diptych_pair(asset) is not None
+            self._quick_remakes[key] = [] if joined else orientation_transposes(self._config_for_batch_asset(asset).geometry)
+        return self._quick_remakes[key]
 
     def thumbnail_turn_snapshot(self) -> dict[str, Optional[bool]]:
         """Per selected frame but the active one: whether its stored thumbnail shows its settings,
@@ -1477,7 +1503,7 @@ class AppController(QObject):
                 continue
             key = asset_thumbnail_key(asset)
             stored = self.asset_store.get_thumbnail_fingerprint(key)
-            if stored is None or stored == THUMB_QUICK:
+            if stored is None or thumbnail_is_quick(stored):
                 result[key] = None
             else:
                 result[key] = key not in self.state.stale_thumbnails and self._thumbnail_matches(asset, stored)
@@ -1496,9 +1522,9 @@ class AppController(QObject):
         their OWN current content, never from each other: a frame that rendered on
         the canvas has a memory icon ahead of its disk JPEG (persisted lazily), and
         deriving one from the other would clobber whichever is more current. A frame
-        with no disk-cached thumbnail yet is still mid-decode in generate_missing_
-        thumbnails, so the turn is queued instead and replayed onto that decode's own
-        result in _apply_thumbnails."""
+        with no disk-cached thumbnail yet, or one that is made again, is still mid-decode
+        in generate_missing_thumbnails, so the turn is queued instead and replayed onto
+        that decode's own result in _apply_thumbnails."""
         changed = False
         assets = {asset_thumbnail_key(a): a for a in self.state.uploaded_files} if before else {}
         for key in keys:
@@ -1508,12 +1534,15 @@ class AppController(QObject):
                 self.state.thumbnails[key] = QIcon(icon.pixmap(sizes[0]).transformed(qt_transform))
                 changed = True
             cached = self.asset_store.get_thumbnail(key)
-            if cached is not None:
-                # Stale unless ``before`` shows it matched the old geometry; a quick one stays quick.
-                was_quick = decode_comment(cached.info.get("comment")) == THUMB_QUICK
-                fingerprint = THUMB_QUICK if was_quick else None
-                if before is not None and before.get(key):
-                    fingerprint = self._turned_fingerprint(assets.get(key))
+            mark = decode_comment(cached.info.get("comment")) if cached is not None else None
+            # A turn that waits already is replayed onto the picture as it was made, so the next one waits too.
+            in_place = sizes or (mark != THUMB_OLD_QUICK and key not in self._thumbnail_pending_correction)
+            if cached is not None and in_place:
+                # Stale unless ``before`` shows it matched the old geometry; a quick one keeps its mark.
+                fingerprint = mark if thumbnail_is_quick(mark) else None
+                matched = before.get(key) if before is not None else None
+                if matched is not None:
+                    fingerprint = self._turned_fingerprint(assets.get(key)) if matched else THUMB_OUT_OF_DATE
                 self.asset_store.save_thumbnail(key, cached.transpose(pil_transpose), fingerprint=fingerprint)
             else:
                 self._thumbnail_pending_correction.setdefault(key, []).append(pil_transpose)
@@ -1539,6 +1568,9 @@ class AppController(QObject):
     def _clear_turned_stale_flags(self, keys: list, before: Optional[dict[str, Optional[bool]]]) -> None:
         """A thumbnail already stale before the turn stays flagged."""
         self.state.stale_thumbnails.difference_update(k for k in keys if before is None or before.get(k) is not False)
+        stale = self.state.stale_thumbnails.intersection(keys)
+        if self.state.auto_thumbnail_refresh and stale:
+            self.refresh_thumbnails_for([a["hash"] for a in self.state.uploaded_files if asset_thumbnail_key(a) in stale])
 
     def flip_thumbnails(self, keys: list, horizontal: bool, before: Optional[dict[str, Optional[bool]]] = None) -> None:
         """Mirrors each cached thumbnail in place. See _turn_thumbnails for why
@@ -1582,24 +1614,28 @@ class AppController(QObject):
         keys whose image would not decode."""
         broken = set()
         loaded = {asset_thumbnail_key(f) for f in self.state.uploaded_files}
-        # Stale beyond this roll's own lifetime: drop it rather than replay it onto an
-        # unrelated future frame that happens to share the same content hash.
-        for key in set(self._thumbnail_pending_correction) - loaded:
-            del self._thumbnail_pending_correction[key]
         for key, pil_img in new_thumbs.items():
             # A frame that already rendered on the canvas has the correct inverted
             # thumbnail, so keep this batch from overwriting it with the placeholder.
-            if pil_img and key in loaded and key not in self.state.rendered_thumbnails:
+            if pil_img and key not in self.state.rendered_thumbnails:
                 pending = self._thumbnail_pending_correction.pop(key, None)
+                self._quick_remakes.pop(key, None)
                 if pending:
                     for pil_transpose in pending:
                         pil_img = pil_img.transpose(pil_transpose)
                     # This decode's own disk write (inside get_thumbnail_worker) already
                     # landed in the old orientation and is served back verbatim from then
-                    # on, so it needs the same correction, not just the in-memory icon.
+                    # on, so it needs the same correction, not just the in-memory icon. That
+                    # holds for a frame whose roll was left since, too.
                     self.asset_store.save_thumbnail(key, pil_img, fingerprint=THUMB_QUICK)
+                if key not in loaded:
+                    continue
                 if not self._set_thumbnail(key, pil_img):
                     broken.add(key)
+                elif thumbnail_is_quick(decode_comment(pil_img.info.get("comment"))):
+                    self._first_previews.add(key)
+                    # Asked for again with each one: a new request ends the queue of the last, which uses this up.
+                    self._dotted_refresh_waiting = True
         self.session.asset_model.refresh_thumbnails(new_thumbs.keys())
         return broken
 
@@ -1745,11 +1781,24 @@ class AppController(QObject):
             if pil_img and self._set_thumbnail(key, pil_img):
                 self.state.rendered_thumbnails.add(key)
                 self.state.stale_thumbnails.discard(key)
+                self._first_previews.discard(key)
+                self._thumbnail_pending_correction.pop(key, None)
+                self._check_landed_render(key, self._renders_landing.pop(key, None))
         self.session.asset_model.refresh_thumbnails(new_thumbs.keys())
         if self.canvas is not None:
             # A GPU frame's zoom map is drawn from its thumbnail.
             self.canvas.refresh_navigator()
         self._resume_background_thumbnails()
+
+    def _check_landed_render(self, key: str, fingerprint: Optional[str]) -> None:
+        """Flags a background render whose frame was edited or turned while the thumbnail was being made."""
+        asset = next((a for a in self.state.uploaded_files if asset_thumbnail_key(a) == key), None) if fingerprint else None
+        if asset is None or asset["hash"] == self.state.current_file_hash:
+            return
+        if self.thumbnail_fingerprint_for(self._config_for_batch_asset(asset)) != fingerprint:
+            self.state.stale_thumbnails.add(key)
+            if self.state.auto_thumbnail_refresh:
+                self.refresh_thumbnails_for([asset["hash"]])
 
     def _pause_background_thumbnails(self) -> None:
         """Give the selected frame exclusive access to native decode memory."""
@@ -3001,6 +3050,7 @@ class AppController(QObject):
         for key in set(self.state.thumbnails) - keys:
             del self.state.thumbnails[key]
         self.state.stale_thumbnails &= keys
+        self._first_previews &= keys
         for h in set(self.state.embeddings) - hashes:
             del self.state.embeddings[h]
         for h in set(self.state.source_exif) - hashes:
@@ -5210,6 +5260,7 @@ class AppController(QObject):
         started on too large a folder by mistake. Unlike a real batch's pre-emption,
         this discards the backlog instead of resuming it once norm_thread is free."""
         self._thumbnail_render_resume.clear()
+        self._first_previews_stopped = True
         if self._thumbnail_render_running:
             self._thumbnail_render_user_cancelled = True
             self.thumbnail_render_worker.cancel(self._thumbnail_render_generation)
@@ -5253,7 +5304,7 @@ class AppController(QObject):
         if key in self.state.stale_thumbnails:
             return True
         stored = self.asset_store.get_thumbnail_fingerprint(key)
-        if stored is None or stored == THUMB_QUICK:
+        if stored is None or thumbnail_is_quick(stored):
             return True
         return not self._thumbnail_matches(asset, stored)
 
@@ -5285,7 +5336,7 @@ class AppController(QObject):
             if key in self.state.stale_thumbnails:
                 continue
             stored = self.asset_store.get_thumbnail_fingerprint(key)
-            if stored is None or stored == THUMB_QUICK:
+            if stored is None or thumbnail_is_quick(stored):
                 continue
             if not self._thumbnail_matches(asset, stored):
                 self.state.stale_thumbnails.add(key)
@@ -5300,17 +5351,25 @@ class AppController(QObject):
     def _on_auto_thumbnail_refresh_changed(self, on: bool) -> None:
         if on:
             self._refresh_dotted_thumbnails()
+        else:
+            self.cancel_thumbnail_refresh()
 
     def _refresh_dotted_thumbnails(self) -> None:
-        """Renders every loaded frame that shows a stale dot, except frames already in flight.
-        Waits for the first-thumbnail queue to go idle, so a roll's load decodes come first."""
+        """With automatic updates on, renders every loaded frame that shows a stale dot or a first preview,
+        except frames already in flight. Waits for the first-thumbnail queue to go idle, so a roll's load
+        decodes come first."""
+        if not self.state.auto_thumbnail_refresh:
+            return
         if self._thumbnail_queue_active:
             self._dotted_refresh_waiting = True
             return
         self._dotted_refresh_waiting = False
-        stale = self.state.stale_thumbnails
-        in_flight = self._thumbnail_render_pending if self._thumbnail_render_running else set()
-        hashes = [a["hash"] for a in self.state.uploaded_files if asset_thumbnail_key(a) in stale and a["hash"] not in in_flight]
+        self._first_previews_stopped = False
+        wanted = self.state.stale_thumbnails | self._first_previews
+        # After a stop, the frames still pending come back without a picture.
+        ending = not self._thumbnail_render_running or self._thumbnail_render_user_cancelled
+        in_flight = set() if ending else self._thumbnail_render_pending
+        hashes = [a["hash"] for a in self.state.uploaded_files if asset_thumbnail_key(a) in wanted and a["hash"] not in in_flight]
         if hashes:
             self.refresh_thumbnails_for(hashes)
 
@@ -5428,8 +5487,21 @@ class AppController(QObject):
         if asset_hash == self.state.current_file_hash:
             return  # opened since dispatch — the live render already owns its thumbnail
         asset = next((a for a in self.state.uploaded_files if a.get("hash") == asset_hash), None)
-        if asset is None or self._config_for_batch_asset(asset) != frame.config:
-            return  # removed, or edited again since dispatch — this render is stale
+        if asset is None:
+            # Removed, or its roll was left: the run starts again with the frames that are loaded now.
+            self._preempt_background_thumbnail_refresh()
+            return
+        fingerprint = self.thumbnail_fingerprint_for(frame.config)
+        if self.thumbnail_fingerprint_for(self._config_for_batch_asset(asset)) != fingerprint:
+            # Edited since dispatch. A first preview has no dot to bring it back, and an edit that new frames
+            # take over changes the rest of the run too, so the run restarts with the current settings.
+            waits = self.state.auto_thumbnail_refresh and not self._thumbnail_render_user_cancelled
+            if waits and frame.thumbnail_key in self._first_previews:
+                self._thumbnail_render_resume.add(asset_hash)
+                self._preempt_background_thumbnail_refresh()
+            return
+        self._first_previews.discard(frame.thumbnail_key)
+        self._renders_landing[frame.thumbnail_key] = fingerprint
         cs, monitor_bytes, proof = self.display_transform_params()
         self.thumbnail_update_requested.emit(
             ThumbnailUpdateTask(
@@ -5439,22 +5511,32 @@ class AppController(QObject):
                 monitor_icc_bytes=monitor_bytes,
                 proof=proof,
                 persist=True,
-                fingerprint=self.thumbnail_fingerprint_for(frame.config),
+                fingerprint=fingerprint,
             )
         )
 
     def _on_thumbnail_render_finished(self, count: int) -> None:
         if not self._thumbnail_render_running:
             return  # stale completion from an already-cleared generation
+        # What is left gave no picture: a first preview is tried again only when its roll next opens.
+        failed = self._thumbnail_render_pending
+        self._first_previews -= {asset_thumbnail_key(a) for a in self.state.uploaded_files if a.get("hash") in failed}
         self.set_status(tr("Updated {value}", value=count_of(count, "thumbnail")), 3000)
         self._finish_thumbnail_render_generation()
+        if self._thumbnail_render_running or self._first_previews_stopped or not self.state.auto_thumbnail_refresh:
+            return
+        # Opened when its render came in, and left before the canvas had one.
+        passed = [a["hash"] for a in self.state.uploaded_files if asset_thumbnail_key(a) in self._first_previews]
+        if self._thumbnail_queue_active:
+            self._dotted_refresh_waiting |= bool(passed)
+        else:
+            self.refresh_thumbnails_for(passed)
 
     def _on_thumbnail_render_cancelled(self) -> None:
         if self._thumbnail_render_user_cancelled:
-            # Stopped outright, not pre-empted: discard the backlog instead of the
-            # routine path's resume, and say so — this one the user did ask for.
-            self._thumbnail_render_user_cancelled = False
-            self._thumbnail_render_resume.clear()
+            # Stopped outright, not pre-empted: no resume of what is pending, and say so,
+            # because this one the user did ask for. A backlog now is newer than the stop, which
+            # discarded the one it found.
             self.set_status(tr("Thumbnail update canceled"), 3000)
             self._finish_thumbnail_render_generation()
             return
@@ -5479,6 +5561,7 @@ class AppController(QObject):
         no return to the event loop in between; that ordering is what keeps this
         redispatch queued behind, never ahead of, the batch that pre-empted it."""
         self._thumbnail_render_running = False
+        self._thumbnail_render_user_cancelled = False
         self._thumbnail_render_pending = set()
         self.status_progress_requested.emit(0, 0)
         self.thumbnail_refresh_progress.emit("")
@@ -6433,6 +6516,7 @@ class AppController(QObject):
                 break
         else:
             return
+        self._preempt_background_thumbnail_refresh()
         self._background_baseline = BackgroundBaseline(roll_id, scene_id, hashes, inputs, saved is not None)
         self._on_background_baseline_progress(0, len(frames))
         self.bg_norm_worker.arm()
@@ -11676,7 +11760,7 @@ class AppController(QObject):
         if key in self.state.stale_thumbnails or self.diptych_pair(asset) is not None:
             return
         stored = self.asset_store.get_thumbnail_fingerprint(key)
-        if stored is None or stored == THUMB_QUICK or self._thumbnail_matches(asset, stored):
+        if stored is None or thumbnail_is_quick(stored) or self._thumbnail_matches(asset, stored):
             return
         self.state.stale_thumbnails.add(key)
         self.session.asset_model.refresh()

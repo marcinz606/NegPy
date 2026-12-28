@@ -129,3 +129,48 @@ def test_thumbnail_log_stretch_is_pinned():
     linear = _srgb_numpy((rng.integers(0, 256, (90, 130, 3)) / 255).astype(np.float32))
     linear[..., 2] *= 0.01  # a near-empty channel borrows the strongest
     assert digest(negpy_core.log_stretch_u8(linear)) == "926248e2592ff86509f1988ba9aaf606bbc24fe6143d29d55bab0941c681d062"
+
+
+def _area_stretch_numpy(linear, area):
+    y1, y2, x1, x2 = area
+    density = -np.log10(np.maximum(linear, 1e-4))
+    low, high = np.percentile(density[y1:y2, x1:x2], (1, 99), axis=(0, 1))
+    spans = (high - low) * max(1.0, 0.2 / (high - low).max())  # one factor, so the channels keep their balance
+    return np.clip((density - low) / spans, 0, 1) * 255
+
+
+@pytest.mark.parametrize("area", [(0, 90, 0, 130), (12, 71, 30, 100)])
+def test_area_stretch_reads_its_percentiles_inside_the_area(area):
+    linear = _srgb_numpy((np.random.default_rng(12).integers(0, 256, (90, 130, 3)) / 255).astype(np.float32))
+    linear[:12] = 0.0
+    linear[..., 2] *= 0.03  # a strong mask: under 5 % of the strongest, but a picture
+    got = negpy_core.log_stretch_area_u8(linear, area).astype(float)
+    assert np.max(np.abs(got - _area_stretch_numpy(linear, area))) <= 1
+
+
+@pytest.mark.parametrize("contrast", [0.02, 0.1, 0.5])
+def test_area_stretch_widens_a_flat_picture_by_one_factor(contrast):
+    density = np.random.default_rng(4).uniform(0, 1, (60, 80, 3)) * [0.4, 0.7, 1.0] * contrast + 0.1
+    linear = (10.0**-density).astype(np.float32)
+    area = (0, 60, 0, 80)
+    got = negpy_core.log_stretch_area_u8(linear, area).astype(float)
+    assert np.max(np.abs(got - _area_stretch_numpy(linear, area))) <= 1
+
+
+def test_area_stretch_takes_a_constant_image():
+    assert not negpy_core.log_stretch_area_u8(np.full((4, 5, 3), 0.5, np.float32), (0, 4, 0, 5)).any()
+
+
+def test_area_stretch_borrows_only_for_a_channel_without_a_picture():
+    linear = np.random.default_rng(3).uniform(0.1, 0.9, (40, 50, 3)).astype(np.float32)
+    linear[..., 1] *= 0.004
+    linear[:10] = 1.0  # bare light outside the picture is no signal
+    got = negpy_core.log_stretch_area_u8(linear, (10, 40, 0, 50))
+    red_is_strongest = np.array_equal(got[..., 1], got[..., 0])
+    assert red_is_strongest or np.array_equal(got[..., 1], got[..., 2])
+
+
+@pytest.mark.parametrize("area", [(0, 0, 0, 5), (0, 4, 5, 5), (0, 5, 0, 5), (0, 4, 0, 6)])
+def test_area_stretch_refuses_an_area_without_pixels_or_outside_the_image(area):
+    with pytest.raises(ValueError):
+        negpy_core.log_stretch_area_u8(np.zeros((4, 5, 3), np.float32), area)
