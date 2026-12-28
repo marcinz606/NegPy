@@ -262,7 +262,7 @@ class PillSlider(QSlider):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.translate(0, (self.height() - h) // 2)
-        p.setPen(QPen(QColor(THEME.border_input), 1))
+        p.setPen(QPen(QColor(THEME.border_primary if live else THEME.border_input), 1))
         p.setBrush(QColor(THEME.bg_input))
         p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), THEME.radius_md, THEME.radius_md)
 
