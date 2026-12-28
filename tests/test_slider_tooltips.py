@@ -11,7 +11,7 @@ def test_label_tooltip_defaults_to_name_plus_reset_hint():
 
     assert s.toolTip().startswith("<qt>")
     assert "Density" in s.toolTip()
-    assert "Double-click to reset" in s.toolTip()
+    assert "Double-click the handle to reset" in s.toolTip()
     assert s.label.toolTip() == s.toolTip()
 
 
@@ -20,7 +20,7 @@ def test_explanatory_tooltip_reaches_both_halves():
     s.setToolTip("Overall print density — lower = brighter")
 
     assert "Overall print density" in s.toolTip()
-    assert s.toolTip().count("Double-click to reset") == 1
+    assert s.toolTip().count("Double-click the handle to reset") == 1
     assert s.label.toolTip() == s.toolTip()
 
 
@@ -31,7 +31,7 @@ def test_shortcut_chips_survive_unescaped():
     assert "<table" in s.toolTip()
     assert "&lt;table" not in s.toolTip()
     # The hint follows the chips, inside the <qt> document.
-    assert s.toolTip().index("<table") < s.toolTip().index("Double-click to reset")
+    assert s.toolTip().index("<table") < s.toolTip().index("Double-click the handle to reset")
     assert s.toolTip().endswith("</qt>")
     assert s.label.toolTip() == s.toolTip()
 
