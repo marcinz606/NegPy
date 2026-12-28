@@ -62,22 +62,37 @@ for each position, and uses the ones that match the scan.
 ## Measure the film-path profile
 
 The light source gives an uneven pattern that shows only when film is in the light path. The driver
-removes it with a profile of your scanner. Do this once per scanner, and on the 5400 once more with
-`--grain-dissolver`.
+removes it with a profile of your own scanner. Do this once per scanner, and again if you change
+its lamp.
 
-1. Put a strip with a clear frame (an unexposed frame or the leader) in the holder. Leave one slot
-   without film.
-2. Run the command. It finds the clear frame and the open slot, and asks before it goes on.
+The profile is measured with the `dimage5400` command. The NegPy download does not include this
+command, so install it separately:
 
-   ```bash
-   uv run dimage5400 profile
-   ```
+- **Windows:** install Python from [python.org](https://www.python.org), then run
+  `py -m pip install dimage5400`. Use `py -m dimage5400 profile` in the steps below.
+- **Linux and macOS:** run `pip install dimage5400` in a Python virtual environment. Use
+  `dimage5400 profile`.
+- **NegPy from source:** the command is already installed. Use `uv run dimage5400 profile`.
 
-3. Eject the holder. Turn the strip half a turn flat on the table, so that the other end goes in
-   first. Keep the same side down.
-4. Insert the holder and run the same command again.
+You need a strip of developed film with a clear frame: film with no image on it, such as the
+unexposed end of a negative roll. Do not use the leader, which is dark on negatives. Leave at least
+one slot of the holder without film.
 
-`uv run dimage5400 profile --help` lists the options.
+1. Close NegPy. Only one program can use the scanner at a time.
+2. Switch the scanner on with no holder inside. Wait until the lamp stops blinking.
+3. Run the profile command. It calibrates the scanner, then asks for the holder. Insert it.
+4. The command finds the clear frame and the open slot. Check them, then press Enter.
+5. When the first pass is complete, eject the holder. Turn the strip half a turn flat on the table,
+   so that the other end goes in first. Keep the same side down.
+6. Run the same command again, and insert the holder when it asks. This saves the profile.
+7. On the 5400, do steps 3 to 6 again with `--grain-dissolver` added to the command.
+
+On the 5400, the first pass also measures how the scanner responds to exposure. Auto exposure uses
+the result. The 5400 II has a fixed exposure limit.
+
+NegPy uses the profile the next time it starts. The files are in `~/.local/share/dimage5400/`
+(`%LOCALAPPDATA%\dimage5400\` on Windows). Do not share them between scanners. Add `--help` to the
+command for the other options.
 
 ## Frame position
 
