@@ -785,6 +785,7 @@ class ThumbnailWorker(QObject):
                     float(f_info.get("gutter_thickness") or 0.0),
                     str(f_info.get("process_mode") or ""),
                     split_axis=str(f_info.get("split_axis") or "x"),
+                    remake=f_info.get("remake"),
                     fast_only=not self._slow_phase,
                     should_cancel=self._cancel_requested.is_set,
                 )

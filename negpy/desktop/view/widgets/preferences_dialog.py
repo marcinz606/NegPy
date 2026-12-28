@@ -375,7 +375,7 @@ class PreferencesDialog(QDialog):
             "mdi6.image-sync-outline",
             tr("Update Thumbnails Automatically"),
             self.session.state.auto_thumbnail_refresh,
-            tr("Render out-of-date thumbnails again in the background"),
+            tr("Render thumbnails of new frames, and out-of-date ones, in the background"),
         )
         self.auto_thumbnails_box.toggled.connect(self.session.set_auto_thumbnail_refresh)
         self._add_toggles(grid, row, self.semantic_box, self.auto_thumbnails_box)
