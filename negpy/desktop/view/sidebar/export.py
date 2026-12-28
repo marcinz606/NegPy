@@ -26,7 +26,6 @@ from negpy.desktop.view.styles.templates import (
     field_label,
     field_row,
     FIELD_LABEL_WIDTH,
-    header_actions,
     hint_label,
     icon_button,
     icon_text,
@@ -81,6 +80,7 @@ class ExportSidebar(BaseSidebar):
 
         # The output intent reframes the whole form, so it comes first.
         body = QWidget()
+        body.setProperty("fields_to_edge", True)
         self._body = QVBoxLayout(body)
         self._body.setContentsMargins(0, 0, 0, 0)
         self._body.setSpacing(THEME.space_lg)
@@ -166,7 +166,7 @@ class ExportSidebar(BaseSidebar):
         self.export_size_btn.toggled.connect(self._on_export_size_clicked)
         self.controller.export_size_view_changed.connect(self._on_export_size_view_changed)
 
-        self.contact_sheet_btn.clicked.connect(self.controller.request_contact_sheet)
+        self.contact_sheet_action.triggered.connect(lambda _checked=False: self.controller.request_contact_sheet())
         self.printing_notes_btn.clicked.connect(self.controller.request_printing_notes_export)
         self.printing_notes_preview_btn.toggled.connect(lambda checked: self.controller.toggle_printing_notes(force=checked))
         self.controller.printing_notes_changed.connect(self._on_printing_notes_changed)
@@ -303,27 +303,20 @@ class ExportSidebar(BaseSidebar):
 
     def apply_shortcut_tooltips(self) -> None:
         for btn, action in (
-            (self.contact_sheet_btn, "contact_sheet"),
             (self.soft_proof_btn, "toggle_soft_proof"),
             (self.proof_scopes_btn, "toggle_proof_scopes"),
         ):
             btn.setToolTip(wrap_tooltip(tooltip_with_shortcut(btn.plain_tooltip, action)))
+        self.contact_sheet_action.setToolTip(wrap_tooltip(tooltip_with_shortcut(self._CONTACT_SHEET_TIP, "contact_sheet")))
 
     def _add_flat_master_section(self) -> None:
         """Output-intent override: Print (default) or Flat digital intermediate."""
         self.recipe_hint = hint_label("")
         self.recipe_hint.setVisible(False)
         self._body.addWidget(self.recipe_hint)
-        self._intent_header = section_subheader(tr("OUTPUT INTENT"))
-        self.contact_sheet_btn = labeled_action(
-            "fa5s.th",
-            tr("Contact Sheet…"),
-            tr("Lay every visible frame out as film strips on photographic paper, then export the sheet"),
-        )
-        intent_row = header_actions(self._intent_header, self.contact_sheet_btn)
         # It opens its card, whose own padding is room enough.
-        intent_row.setContentsMargins(0, 0, 0, 0)
-        self._body.addLayout(intent_row)
+        self._intent_header = section_subheader(tr("OUTPUT INTENT"), top=1)
+        self._body.addWidget(self._intent_header)
 
         # What Flat and Linear turn on rides a rail under the choice; Print has none.
         rail_body = QWidget()
@@ -1125,6 +1118,8 @@ class ExportSidebar(BaseSidebar):
         ),
     }
 
+    _CONTACT_SHEET_TIP = tr("Lay every visible frame out as film strips on photographic paper, then export the sheet")
+
     # Only the current-frame scope has a binding; the others fall through to the plain tooltip.
     _EXPORT_SCOPE_SHORTCUTS = {"current": "export"}
 
@@ -1168,10 +1163,15 @@ class ExportSidebar(BaseSidebar):
     def _add_export_section(self) -> None:
         """Primary Export action beside what it will write: the menu arrow selects the sticky scope."""
         menu, self._export_scope_actions = self._build_scope_menu(self._EXPORT_SCOPES, self._set_export_scope)
+        # An action, not a scope: it opens its dialog and leaves the button's scope as it is.
+        menu.addSeparator()
+        self.contact_sheet_action = menu.addAction(tr("Contact Sheet…"))
+        self.contact_sheet_action.setToolTip(wrap_tooltip(self._CONTACT_SHEET_TIP))
+        menu.setToolTipsVisible(True)
         self._export_menu = menu
 
         container, self.export_main_btn, self.export_menu_btn = make_split_button(tr("Export"), "mdi6.export-variant", menu, primary=True)
-        self.export_menu_btn.setToolTip(tr("Choose what the Export button does"))
+        self.export_menu_btn.setToolTip(tr("Choose what the Export button does, or make a contact sheet"))
         self.export_summary = hint_label("")
         self.export_summary.tip_as_written = True  # it names a folder
         # A long folder name must not set the panel's least width.
@@ -1438,6 +1438,8 @@ class ExportSidebar(BaseSidebar):
         pairing can't be encoded (JPEG XL only tags a subset of color spaces)."""
         self._refresh_export_summary()
         has_photo = bool(self.state.current_file_path)
+        # The menu also opens Contact Sheet, which a format that blocks Export does not touch.
+        self.export_menu_btn.setEnabled(has_photo)
         linear_on = self.state.linear_output
         if linear_on:
             from negpy.services.export.linear_output import is_linear_output_supported
@@ -1445,7 +1447,6 @@ class ExportSidebar(BaseSidebar):
             path = self.state.current_file_path or ""
             supported = bool(path) and is_linear_output_supported(path)
             self.export_main_btn.setEnabled(supported)
-            self.export_menu_btn.setEnabled(has_photo)
             if hasattr(self, "linear_expansion_row"):
                 self._refresh_linear_expansion_combo()
         else:
@@ -1454,7 +1455,6 @@ class ExportSidebar(BaseSidebar):
                 conf = self.controller.recipe_export_config()
                 blocked = not self.state.flat_output and export_blocked(conf.export_fmt, conf.export_color_space)
             self.export_main_btn.setEnabled(has_photo and not blocked)
-            self.export_menu_btn.setEnabled(has_photo and not blocked)
 
     def sync_ui(self) -> None:
         conf = self.state.config.export

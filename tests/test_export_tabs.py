@@ -3,6 +3,7 @@ the Export button pinned above all of them."""
 
 import re
 from dataclasses import replace
+from unittest.mock import patch
 
 from negpy.desktop.view.sidebar.export import ExportSidebar
 from negpy.domain.models import ExportPresetOutputMode
@@ -30,7 +31,6 @@ def test_each_card_sits_on_its_tab(qapp) -> None:
     assert _page(sidebar, "file").isAncestorOf(sidebar.form)
     assert _page(sidebar, "proof").isAncestorOf(sidebar._soft_proof_section)
     assert _page(sidebar, "presets").isAncestorOf(sidebar._presets_section)
-    assert _page(sidebar, "file").isAncestorOf(sidebar.contact_sheet_btn)
     assert _page(sidebar, "alongside").isAncestorOf(sidebar.alongside_section)
 
 
@@ -135,3 +135,21 @@ def test_a_folder_name_shows_as_written(qapp) -> None:
     sidebar = _sidebar()
     _open(sidebar, "/scans/roll/a.tif", output_mode=ExportPresetOutputMode.ABSOLUTE, export_path="/out/<b>50%</b>")
     assert "&lt;b&gt;50%" in sidebar.export_summary.text()
+
+
+def test_the_menu_stays_on_while_the_format_blocks_export(qapp) -> None:
+    sidebar = _sidebar()
+    _open(sidebar, "/scans/roll/a.tif")
+    with patch.object(sidebar.form, "is_export_blocked", return_value=True):
+        sidebar._refresh_export_enabled()
+    assert not sidebar.export_main_btn.isEnabled() and sidebar.export_menu_btn.isEnabled()
+
+
+def test_every_row_of_the_file_card_ends_at_one_edge(qapp) -> None:
+    sidebar = _sidebar()
+    sidebar.resize(500, 1200)
+    sidebar.show()
+    qapp.processEvents()
+    form = sidebar.form
+    rows = (sidebar.intent_btn, form.fmt_combo, form.jpeg_progressive_btn, form.mode_btn, sidebar.export_size_btn, form.ratio_combo)
+    assert len({w.mapTo(sidebar, w.rect().topRight()).x() for w in rows}) == 1

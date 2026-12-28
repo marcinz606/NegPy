@@ -807,10 +807,10 @@ File aggiuntivi accanto alla stampa. Ognuno ha un interruttore a sinistra e un'a
 *   **Densità / gradazione automatica**: **Fissa all'esportazione** fissa la luminosità e il contrasto automatici di ogni fotogramma esportato, così non cambiano in seguito. **Fissa sul rullino** lo fa subito per ogni fotogramma visibile.
 *   **File collaterali di modifica**: **Salva all'esportazione** scrive accanto a ogni sorgente un file `.negpy` con la modifica. **Esporta file collaterali** li scrive per tutti i fotogrammi visibili. Clic destro su un fotogramma → **Carica modifica da file collaterale…** ne rilegge uno.
 
-<!-- panel:contact_sheet src:cc84fd86 -->
+<!-- panel:contact_sheet src:68b2cdfa -->
 ### Provino a contatto
 
-Nella scheda **File**, accanto a **Intento di uscita**. Un provino a contatto mostra l'intero rullino come strisce di pellicola su un unico foglio di carta, come fa una stampa a contatto in camera oscura.
+Nel menu della freccia del pulsante **Esporta**. Un provino a contatto mostra l'intero rullino come strisce di pellicola su un unico foglio di carta, come fa una stampa a contatto in camera oscura.
 
 *   **Provino a contatto…**: apre il foglio. Trascina un lato della carta per ridimensionarla.
 *   **Formato della pellicola**: 35mm, 35mm mezzo formato o 120 (con **Dimensioni del fotogramma** per il 120).

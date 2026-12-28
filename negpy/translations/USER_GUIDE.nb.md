@@ -559,10 +559,10 @@ Ekstra filer ved siden av kopien. Hver har en bryter til venstre og en engangsha
 *   **Autotetthet / -gradering**: **Bak inn ved eksport** fastsetter den automatiske lysheten og kontrasten for hvert eksporterte bilde, så de ikke endres senere. **Bak inn i rullen** gjør det for hvert synlig bilde nå.
 *   **Redigeringssidefiler**: **Lagre ved eksport** skriver en `.negpy`-fil med redigeringen ved siden av hver kilde. **Eksporter sidefiler** skriver dem for alle synlige bilder. Høyreklikk et bilde → **Last inn redigering fra sidefil…** leser en tilbake.
 
-<!-- panel:contact_sheet src:cc84fd86 -->
+<!-- panel:contact_sheet src:68b2cdfa -->
 ### Kontaktark
 
-På fanen **Fil**, ved siden av **Utdatahensikt**. Et kontaktark viser hele rullen som filmstriper på ett papirark, slik en kontaktkopi i mørkerommet gjør.
+I menyen på pilen til **Eksporter**-knappen. Et kontaktark viser hele rullen som filmstriper på ett papirark, slik en kontaktkopi i mørkerommet gjør.
 
 *   **Kontaktark…**: åpner arket. Dra en kant av papiret for å endre størrelsen.
 *   **Filmformat**: 35 mm, 35 mm halvformat eller 120 (med **Bildestørrelse** for 120).

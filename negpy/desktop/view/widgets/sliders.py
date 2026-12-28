@@ -1146,7 +1146,8 @@ def _row_layout(widget: QWidget) -> QHBoxLayout | None:
 
 def align_slider_columns(root: QWidget) -> None:
     """Give every CompactSlider under root the widest label and value among them, and every field
-    label the label column."""
+    label the label column. A root whose fields_to_edge property is set is a form with few sliders: its
+    fields end at the card's edge, in line with its buttons, instead of at the track's end."""
     sliders = root.findChildren(CompactSlider)
     if not sliders:
         return
@@ -1161,7 +1162,7 @@ def align_slider_columns(root: QWidget) -> None:
     value_width = max(w[1] for w in widths)
     for slider in sliders:
         slider.set_column_widths(label_width - _label_inset(slider), value_width)
-    # A field row spans the slider's label (track gap included) and track; the value column stays clear.
+    # A field row spans the slider's label (track gap included) and track; the value column stays clear unless fields_to_edge.
     slider_row = QWidget.layout(sliders[0])
     margins = slider_row.contentsMargins()
     trail = slider_row.spacing()
@@ -1182,5 +1183,7 @@ def align_slider_columns(root: QWidget) -> None:
             if item.widget() is not None and item.widget().property("value_column"):
                 # The item's hint, not the widget's: it honors a fixed size.
                 reserve -= item.sizeHint().width() + row.spacing()
+        if root.property("fields_to_edge"):
+            reserve = 0
         spacer.changeSize(max(reserve, 0), 0, QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         row.invalidate()

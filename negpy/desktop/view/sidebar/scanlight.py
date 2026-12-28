@@ -50,7 +50,6 @@ from negpy.desktop.view.styles.templates import (
     ICON_BUTTON_WIDTH,
     field_row,
     header_actions,
-    header_row,
     hint_label,
     icon_button,
     icon_text,
@@ -426,6 +425,7 @@ class ScanlightSidebar(QWidget):
 
         # Scanlight only: _set_rgb_mode shows it once a poll finds one.
         self.light_body = QWidget()
+        self.light_body.setProperty("fields_to_edge", True)
         self.light_body.setVisible(False)
         rgb = QVBoxLayout(self.light_body)
         rgb.setContentsMargins(0, 0, 0, 0)
@@ -461,8 +461,12 @@ class ScanlightSidebar(QWidget):
         self.preset_new_btn.setMenu(add_menu)
         self.preset_save_btn = icon_button("fa5s.save", tr("Save the hand-set recipe as a named preset (only while setting one by hand)"))
         self.preset_del_btn = icon_button("fa5s.trash", tr("Delete the selected preset"))
-        rgb.addLayout(header_row(section_subheader(tr("PRESET")), self.preset_new_btn, self.preset_save_btn, self.preset_del_btn))
-        rgb.addWidget(self.preset_combo)
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(THEME.space_md)
+        preset_row.addWidget(self.preset_combo, 1)
+        for btn in (self.preset_new_btn, self.preset_save_btn, self.preset_del_btn):
+            preset_row.addWidget(btn)
+        rgb.addLayout(preset_row)
         self.preset_hint = hint_label("")
         self.preset_hint.setVisible(False)
         rgb.addWidget(self.preset_hint)

@@ -406,6 +406,7 @@ class ScanSidebar(QWidget):
         layout.addWidget(self.device_body)
 
         self.quality_body, quality = self._body()
+        self.quality_body.setProperty("fields_to_edge", True)
 
         # What is on the film: it decides which way the frame boundaries read on a strip, and
         # whether an IR pass has anything to see.

@@ -793,7 +793,7 @@ The card at the top holds the **Export** button, whichever sub-tab is open. Belo
 
 ### Export button
 
-Its arrow picks what to export: this frame (`Ctrl+E`), the selected frames or all visible frames. The text beside it shows how many frames it writes, the file type, the color space and the folder. NegPy asks first when a batch holds unedited frames.
+Its arrow picks what to export: this frame (`Ctrl+E`), the selected frames or all visible frames. It also opens the [Contact Sheet](#contact-sheet). The text beside it shows how many frames it writes, the file type, the color space and the folder. NegPy asks first when a batch holds unedited frames.
 
 <!-- panel:export_presets -->
 ### Presets
@@ -812,7 +812,7 @@ Extra files beside the print. Each has a switch on the left and a one-time actio
 <!-- panel:contact_sheet -->
 ### Contact Sheet
 
-On the **File** tab, beside **Output Intent**. A contact sheet shows the whole roll as film strips on one sheet of paper, as a darkroom contact print does.
+In the menu on the arrow of the **Export** button. A contact sheet shows the whole roll as film strips on one sheet of paper, as a darkroom contact print does.
 
 *   **Contact Sheet…**: opens the sheet. Drag an edge of the paper to resize it.
 *   **Film format**: 35mm, 35mm Half Frame or 120 (with **Frame size** for 120).
