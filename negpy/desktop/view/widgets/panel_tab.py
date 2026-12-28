@@ -1,6 +1,6 @@
 """The right panel's tabs."""
 
-from PyQt6.QtCore import QRect, QRectF, Qt
+from PyQt6.QtCore import QRect, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen
 from PyQt6.QtWidgets import QAbstractButton
 import qtawesome as qta
@@ -54,15 +54,21 @@ class PanelTab(QAbstractButton):
             self.setFixedWidth(self.ICON_ONLY_WIDTH)
 
     @staticmethod
-    def min_width(labels: list[str], *, stacked: bool) -> int:
-        """Widest name at the checked weight, with room for its edit count, so a tab spills into »
+    def min_width(labels: list[str], *, stacked: bool, edits: int = 99) -> int:
+        """Widest name at the checked weight, with room for a count of ``edits``, so a tab spills into »
         before either clips."""
         text = max(QFontMetrics(_font(True)).horizontalAdvance(label) for label in labels)
-        return text + 2 * THEME.space_md if stacked else text + _ICON + THEME.space_md + _count_width(99) + 2 * (THEME.space_xs + 1)
+        return text + 2 * THEME.space_md if stacked else text + _ICON + THEME.space_md + _count_width(edits) + 2 * (THEME.space_xs + 1)
+
+    def sizeHint(self) -> QSize:
+        """The room for the name and the count shown now, clear of the chip's sides."""
+        least = self.min_width([self.text()], stacked=self._stacked, edits=self._edits)
+        return QSize(least if self._stacked else least + THEME.space_sm, self.height())
 
     def set_edits(self, count: int) -> None:
         if count != self._edits:
             self._edits = count
+            self.updateGeometry()
             self.update()
 
     def edits(self) -> int:

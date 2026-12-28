@@ -1,6 +1,6 @@
 from negpy.kernel.system.i18n import tr
 import qtawesome as qta
-from PyQt6.QtCore import QRectF, QSize
+from PyQt6.QtCore import QEvent, QRectF, QSize
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QMenu, QToolButton, QWidget
 
@@ -70,6 +70,12 @@ class OverflowBar(QWidget):
     def sizeHint(self) -> QSize:
         return QSize(self._room(range(len(self._items))) or self._min_item, self._height)
 
+    def event(self, event) -> bool:
+        # A tab's count changed, maybe while the bar was hidden.
+        if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Show):
+            self._relayout()
+        return super().event(event)
+
     def resizeEvent(self, event) -> None:
         self._relayout()
         super().resizeEvent(event)
@@ -89,7 +95,11 @@ class OverflowBar(QWidget):
         while fits < count and self._room(range(fits + 1)) <= avail - self.OVERFLOW_W:
             fits += 1
         if 0 <= self._pinned and self._pinned >= fits:
-            return list(range(fits - 1)) + [self._pinned]
+            # It can be wider than the tab it replaces.
+            kept = fits
+            while kept and self._room([*range(kept), self._pinned]) > avail - self.OVERFLOW_W:
+                kept -= 1
+            return [*range(kept), self._pinned]
         return list(range(fits))
 
     def _relayout(self) -> None:
@@ -105,6 +115,11 @@ class OverflowBar(QWidget):
         mins = [0 if width else self._mins[i] for i, width in zip(visible, own)]
         if room // share >= max(mins, default=0):
             mins = [0] * len(mins)
+        needs = [0 if width else self._items[i][0].sizeHint().width() for i, width in zip(visible, own)]
+        spare = (room - sum(mins)) // share
+        if any(least + spare < need for least, need, width in zip(mins, needs, own) if not width):
+            # A tab is tight, so each gets what it shows now and an equal part of the rest.
+            mins = needs
         room -= sum(mins)
         x = 0
         slot = 0

@@ -1,7 +1,8 @@
 import pytest
-from PyQt6.QtWidgets import QPushButton
+from PyQt6.QtWidgets import QPushButton, QWidget
 
 from negpy.desktop.view.widgets.overflow_bar import OverflowBar
+from negpy.desktop.view.widgets.panel_tab import PanelTab
 
 
 @pytest.fixture
@@ -53,6 +54,36 @@ def test_pinned_button_is_never_spilled(qapp, tabs):
     tabs.set_pinned(9)
     visible = _resize(qapp, tabs, 120)
     assert 9 in visible and visible[-1] == 9
+
+
+@pytest.mark.parametrize("last, room, visible", [(90, 190, [0, 1, 3]), (90, 189, [0, 3]), (90, 120, [3]), (20, 120, [0, 1, 3])])
+def test_a_pinned_button_spills_only_as_many_as_it_needs(qapp, last, room, visible):
+    bar = OverflowBar(height=38, min_item=80)
+    for i, least in enumerate((50, 50, 50, last)):
+        bar.add_button(QWidget(), f"Tab {i}", least)
+    bar.show()
+    bar.set_pinned(3)
+
+    assert _resize(qapp, bar, room + OverflowBar.OVERFLOW_W) == visible
+    assert bar.buttons[3].width() >= last
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_a_tab_takes_room_from_the_others_when_its_count_grows(qapp, hidden):
+    bar = OverflowBar(height=38, min_item=80)
+    for name in ("Geometry", "Finish"):
+        bar.add_button(PanelTab("mdi6.crop", name), name, PanelTab.min_width([name], stacked=False))
+    bar.show()
+    _resize(qapp, bar, bar.sizeHint().width())
+    before = [tab.width() for tab in bar.buttons]
+
+    bar.setVisible(not hidden)
+    bar.buttons[1].set_edits(100)
+    bar.show()
+    qapp.processEvents()
+
+    after = [tab.width() for tab in bar.buttons]
+    assert after[1] > before[1] and sum(after) == sum(before)
 
 
 def test_a_fixed_width_tile_keeps_its_width_and_the_rest_share_the_room(qapp):
