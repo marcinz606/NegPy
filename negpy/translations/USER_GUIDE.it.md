@@ -156,15 +156,15 @@ Per un fotogramma di questo tipo, la scheda Esporta nasconde le impostazioni fis
 
 ## 2. Libreria e Striscia pellicola
 
-<!-- panel:library src:586fff17 -->
+<!-- panel:library src:844134ee -->
 ### Libreria
 
 La scheda **Libreria** (`Ctrl+L`) elenca i tuoi **rullini**. Un rullino è un gruppo di fotogrammi con un nome, di solito una pellicola: un **rullino-cartella** o un **rullino virtuale**. L'importazione registra la cartella; NegPy non sposta, rinomina né elimina mai i tuoi file.
 
 *   **+**: **Importa cartella come rullino…** crea un rullino da una cartella e lo apre. **Importa sottocartelle come rullini…** crea un rullino da ogni sottocartella che contiene immagini. Anche trascinare delle cartelle sulla Libreria le importa.
-*   **Fai doppio clic** su un rullino (o premi Invio) per aprirlo.
-*   **⋮** o clic destro su un rullino: **Apri**, **Chiudi tutti…** (il rullino aperto), **Analisi del rullino**, **Rinomina…**, **Individua cartella…**, **Rimuovi fotogrammi mancanti…**, **Salva nel rullino-cartella**, **Ripristina fotogrammi rimossi…**, **Reimposta rullino…** (con i suoi fotogrammi) ed **Elimina…**. Ripristina fotogrammi rimossi annulla Rimuovi dal rullino. Elimina conserva i file e le modifiche condivise e dimentica il resto; Aggiorna non aggiunge di nuovo un rullino-cartella eliminato.
-*   **Filtra i rullini…** (`Ctrl+F`) e **Ordina** ti aiutano a trovare un rullino. **⋮ → Aggiorna** trova nuove sottocartelle e riconta i fotogrammi. **⋮ → Filtri di ricerca…** elenca i nomi di cartella da saltare (inizialmente `export`). Aggiorna salta la tua sottocartella di esportazione. Un filtro nasconde un rullino che salta, e le sue impostazioni restano.
+*   **Fai clic** su un rullino per vedere alcune delle sue foto e i suoi dati sopra l'elenco. **Fai doppio clic** (o premi Invio) per aprirlo.
+*   **⋮** o clic destro mostra che cosa puoi fare ora con un rullino: **Apri**, **Chiudi tutti…**, **Analisi del rullino**, **Rinomina…**, **Individua cartella…**, **Rimuovi fotogrammi mancanti…**, **Salva nel rullino-cartella**, **Ripristina fotogrammi rimossi…**, **Reimposta rullino…** ed **Elimina…**. Elimina conserva i file e le modifiche condivise e dimentica il resto; Aggiorna non aggiunge di nuovo un rullino-cartella eliminato.
+*   **Filtra i rullini…** (`Ctrl+F`) trova i rullini per nome, cartella o pellicola. **Ordina** li dispone per nome o per data di aggiunta. **⋮ → Aggiorna** trova nuove sottocartelle e riconta i fotogrammi. **⋮ → Filtri di ricerca…** elenca i nomi di cartella da saltare (inizialmente `export`). Un filtro nasconde un rullino che salta, e le sue impostazioni restano.
 
 Un rullino la cui cartella o i cui fotogrammi sono stati spostati fuori da NegPy mostra **cartella mancante** o **file mancanti**. **Individua cartella…** trova la nuova cartella. Un nome di cartella che corrisponde alla tua attrezzatura ("penf" per "Pen F") apre le Impostazioni del rullino già compilate.
 

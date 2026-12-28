@@ -715,6 +715,7 @@ QPushButton#header_action:disabled {
 /* The Library's roll rows (see sidebar/library_tree.py): the delegate paints them. */
 QTreeWidget#roll_tree {
     background: transparent;
+    selection-background-color: transparent;
     border: none;
     outline: none;
 }

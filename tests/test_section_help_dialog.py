@@ -218,7 +218,7 @@ def test_a_nested_item_is_indented_and_lighter_than_its_parent() -> None:
 def test_an_item_without_a_name_runs_across_both_columns() -> None:
     dlg = SectionHelpDialog("library", "Library")
     rows = rows_of(dlg)
-    table, row = rows["Double-click a roll (or press Enter) to open it."]
+    table, row = rows["Click a roll to see its facts and a few photos above the list. Double-click it (or press Enter) to open it."]
     assert table.cellAt(row, 0).columnSpan() == 2
 
 
