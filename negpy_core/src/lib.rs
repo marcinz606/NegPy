@@ -51,6 +51,7 @@ pub mod sift;
 pub mod skew;
 pub mod stats;
 pub mod stitch;
+pub mod thin;
 pub mod toning;
 pub mod transfer;
 pub mod warp;
@@ -114,5 +115,6 @@ fn negpy_core(m: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> 
     py::pool::register(m)?;
     py::fade::register(m)?;
     py::chart::register(m)?;
+    py::thin::register(m)?;
     py::jpeg::register(m)
 }

@@ -57,6 +57,7 @@ fn chroma_denoise<'py>(
     img: PyReadonlyArrayDyn<'py, f32>,
     sigma: f64,
     k: PyReadonlyArray1<'py, f32>,
+    shadow: f32,
     to_xyz: PyReadonlyArray2<'py, f32>,
     to_rgb: PyReadonlyArray2<'py, f32>,
     white: PyReadonlyArray1<'py, f32>,
@@ -80,7 +81,7 @@ fn chroma_denoise<'py>(
             .as_slice_mut()
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         super::detach(py, dst.len(), || {
-            lab::chroma_denoise(src, (h, w), sigma, k, spaces, dst)
+            lab::chroma_denoise(src, (h, w), sigma, k, shadow, spaces, dst)
         })
         .ok_or_else(|| PyValueError::new_err("the image is too small for the blur"))?;
     }

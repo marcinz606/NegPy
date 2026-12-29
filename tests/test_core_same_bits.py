@@ -113,6 +113,10 @@ _CASES = {
         2.2,
     ),
     "neutral_bands": _neutral_bands,
+    "thin_lift": lambda: _filled(
+        lambda out: negpy_core.thin_lift(_IMG3, (-0.1, -0.2, -0.3), (0.2974, 0.6273, 0.0753), (3.8, 0.18, 0.25, 0.7, 1.3), 0.0098, out)
+    ),
+    "shadow_chroma": lambda: negpy_core.shadow_chroma(_IMG3 * np.float32(0.05), 0.22, *WORKING_LAB),
     "slide_extremes": lambda: np.array(negpy_core.slide_extremes(_FADE_GRID, -5.0, [99.0, 1.0, 99.99999, 0.00001]), np.float32),
     "fade_white": lambda: np.array(negpy_core.fade_white(_FADE_GRID - np.float32(0.15), -5.0, 99.9), np.float32),
     "mean_percentiles": lambda: np.array(negpy_core.mean_percentiles(_FADE_GRID * np.float32(-1.2), [0.5, 5.0, 50.0, 95.0, 99.5], 64)),
@@ -258,6 +262,8 @@ _HASHES = {
     "unmix_log": "73edc03deb7e068718e77264608858efaec4b64776f64645da9f4aef54ec23b4",
     "unmix_log_anchored": "0d1d92c5fdf62796f89d844d8c03bd2c8fc9cd8da35f11f44b9fa9cbeb1507f4",
     "apply_crossover": "5c233999329b7d782e4b21064eec54b9dc4d568559983e39f45f395999ac1231",
+    "thin_lift": "f74f58a9eba0891aa96927ae2404e087801370f4c3e433964de4702847e23414",
+    "shadow_chroma": "a4739e0a4cd1952e2d8c8c606aef70b6ad38719e0b7d1b621f0d461bfe7660f0",
     "neutral_bands": "028b29a75bd7d884a628f65b4554caedd12790af546f0d470cb73803a7a66648",
     "slide_extremes": "6af3d7b670e81cbfe86b9b2efec6d2a10205ec35ed29dfa86dbb176f849ea90a",
     "fade_white": "ff6f7ea8e12ee6fd7e82827b5a887775f4c394961074de37aa099a147139e42f",

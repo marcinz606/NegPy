@@ -19,7 +19,7 @@ def test_chroma_denoise_output_is_pinned():
     for shape in [(97, 131), (3, 4), (300, 200)]:
         for sigma in [0.5, 2.0, 6.0]:
             img = rng.random((*shape, 3), dtype=np.float32)
-            outs.append(negpy_core.chroma_denoise(img, sigma, gaussian_kernel_1d(sigma), *WORKING_LAB))
+            outs.append(negpy_core.chroma_denoise(img, sigma, gaussian_kernel_1d(sigma), 0.0, *WORKING_LAB))
     assert digest(*outs) == "8c4dce1aab011563c1fcc53782cc17515c971fddf155186690c55f427e0e2552"
 
 

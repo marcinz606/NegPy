@@ -36,6 +36,7 @@ pub mod sensor;
 pub mod skew;
 pub mod stats;
 pub mod stitch;
+pub mod thin;
 pub mod toning;
 pub mod transfer;
 pub mod warp;
