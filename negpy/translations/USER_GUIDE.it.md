@@ -408,7 +408,7 @@ Disegna una forma, poi rendi solo quell'area più chiara (schermatura) o più sc
 
 ## 6. Scheda Aspetto
 
-<!-- panel:lab src:e8e4a89c -->
+<!-- panel:lab src:766bce62 -->
 ### 6.1 Lab: colore e dettaglio
 
 Le regolazioni che uno scanner da laboratorio fa dopo la stampa.
@@ -419,6 +419,7 @@ Le regolazioni che uno scanner da laboratorio fa dopo la stampa.
 *   **Nitidezza**: rende più nitidi i dettagli senza bordi colorati. La sua sezione contiene **Metodo** (Maschera di nitidezza rende i contorni più netti; Deconvoluzione annulla la sfocatura dello scanner), **Raggio** (la dimensione del dettaglio, in pixel esportati; valutalo in **Dimensioni di esportazione** o con il **Focometro**) e **Mascheratura** (rende nitidi solo i contorni, così cielo e pelle restano uniformi).
 *   **Mascheratura automatica** (la bacchetta accanto a Metodo, anche nell'intestazione della scheda): imposta la Mascheratura in base alla grana di ogni fotogramma. Mascheratura mostra il valore in uso, e un trascinamento lo sposta in su o in giù da lì. Un'esportazione misura di nuovo la grana alle proprie dimensioni.
 *   **CLAHE**: contrasto locale, per far emergere i dettagli. Valori forti possono sembrare innaturali.
+*   **Riduzione grana**: attenua la grana della pellicola e conserva i bordi. Misura la grana di ogni scansione, quindi un solo valore va bene per qualsiasi pellicola o scanner. Un'anteprima piccola non mostra l'effetto: usa **Dimensioni di esportazione**, il **Focometro** o **Anteprima HQ**. A 0 è disattivata.
 *   **Bagliore** (sezione Effetti): un alone morbido attorno alle zone luminose, come la messa a fuoco morbida di uno scanner da minilab.
 *   **Alonatura** (sezione Effetti): un alone rosso attorno alle zone luminose, come danno alcune pellicole.
 

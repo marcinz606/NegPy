@@ -94,6 +94,7 @@ class TestThumbnailFingerprint:
                 sharpen_radius=config.lab.sharpen_radius + 1,
                 sharpen_masking=config.lab.sharpen_masking + 0.1,
                 chroma_denoise=config.lab.chroma_denoise + 1,
+                grain_reduction=0.5,
             ),
             retouch=replace(config.retouch, dust_remove=not config.retouch.dust_remove, manual_heal_strokes=[((0.5, 0.5),)]),
         )
