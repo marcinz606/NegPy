@@ -13,6 +13,11 @@ logger = get_logger(__name__)
 _PREVIEW_DEPTH = 8  # previews are for looking at, not for developing
 
 
+def _preview_depth(supported_depths: tuple[int, ...]) -> int:
+    """The preview depth, or the lowest depth the device offers when it has no 8-bit mode."""
+    return _PREVIEW_DEPTH if _PREVIEW_DEPTH in supported_depths else min(supported_depths, default=_PREVIEW_DEPTH)
+
+
 class PerFrameRollSession:
     """Whole-strip preview built from single-frame scans.
 
@@ -29,6 +34,7 @@ class PerFrameRollSession:
         self._device = device
         self._dpi = dpi
         caps = device.capabilities
+        self._depth = _preview_depth(caps.supported_depths)
         self.slot_count = max(1, caps.adapter_frame_capacity or 1)
         self.offset_range = (0.0, 1.0)
         self.supports_single_slot_preview = True
@@ -55,7 +61,7 @@ class PerFrameRollSession:
             offset_mm = self._offset_mm(slot)
             params = ScanParams(
                 dpi=self._dpi,
-                depth=_PREVIEW_DEPTH,
+                depth=self._depth,
                 capture_ir=False,
                 window=None,
                 frame_offset_mm=offset_mm,

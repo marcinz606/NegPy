@@ -609,7 +609,7 @@ NegPy の外でフォルダーやフレームが移動したロールには、**
 - **スキャナー**：専用のフィルムスキャナーには**フィルムスキャナー**（デバイス、フィルムと品質、フレーミングのカード）、コピースタンドのカメラには**カメラ**（カメラとプリセットのカード）。
 - **スキャン**：スキャンを開始します。実行中は**停止**に変わります。横または下の文字は、スキャンの内容と、その後の進行状況を示します。カメラの場合は、まだ足りないものも示します。
 
-<!-- panel:scan_device src:f3e6524c -->
+<!-- panel:scan_device src:d184bd18 -->
 ## デバイス
 
 - **バックエンド**：**SANE**（Linux と macOS）、**Nikon Coolscan (nkscan)**、**pyOpticfilm (Plustek)**。調整項目はスキャナーが報告する内容に従います。
@@ -620,7 +620,7 @@ NegPy の外でフォルダーやフレームが移動したロールには、**
 
 スキャン中、NegPy は macOS と Windows をスリープさせません。Linux では長いロールの前に自動サスペンドをオフにしてください。
 
-**Plustek**：OpticFilm 8200i SE、8200i、8100 V2、8300i SE、7600i v1、7600i v2 が使えます。他の機種は SANE を試してください。Windows では先に USB ドライバーを設定します（[PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)）。**Coolscan**：SANE は不要です。Linux の USB ではベンダー `04b0` の udev ルールが必要です。
+**Plustek**：OpticFilm 8200i SE、8200i、8100 V2、8300i SE、135i、7600i v1、7600i v2 が使えます。他の機種は SANE を試してください。135i はホルダーのコマをスキャンします。**今すぐ取り出す** の後は、次のスキャンの前にホルダーを引き抜いて入れ直してください。Windows では先に USB ドライバーを設定します（[PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)）。**Coolscan**：SANE は不要です。Linux の USB ではベンダー `04b0` の udev ルールが必要です。
 
 <!-- panel:scan_quality src:19166f73 -->
 ## フィルムと品質

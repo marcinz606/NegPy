@@ -871,7 +871,7 @@ Scan film straight into NegPy. The card at the top picks the scanner and holds t
 
 NegPy keeps macOS and Windows awake while it scans. On Linux, turn off automatic suspend before a long roll.
 
-**Plustek**: the OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 and 7600i v2 work; for other models, try SANE. On Windows, set up the USB driver first ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: needs no SANE. On Linux, USB needs a udev rule for vendor `04b0`.
+**Plustek**: the OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 135i, 7600i v1 and 7600i v2 work; for other models, try SANE. The 135i scans the frames of its holder. After an eject, pull the holder out and insert it again before the next scan. On Windows, set up the USB driver first ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: needs no SANE. On Linux, USB needs a udev rule for vendor `04b0`.
 
 <!-- panel:scan_quality -->
 ### Film & Quality

@@ -860,7 +860,7 @@ Esegui la scansione della pellicola direttamente in NegPy. Il riquadro **Scanner
 *   **Scanner**: **Scanner per pellicola** per uno scanner dedicato alle pellicole (i riquadri Dispositivo, Pellicola e qualità e Inquadratura), oppure **Fotocamera** per una fotocamera su uno stativo di riproduzione (i riquadri Fotocamera e Preimpostazione).
 *   **Scansiona**: avvia la scansione e diventa **Ferma** mentre è in corso. Il testo accanto o sotto mostra che cosa farà la scansione, poi il suo avanzamento. Per una fotocamera indica anche che cosa manca ancora.
 
-<!-- panel:scan_device src:f3e6524c -->
+<!-- panel:scan_device src:d184bd18 -->
 ### Dispositivo
 
 *   **Backend**: **SANE** (Linux e macOS), **Nikon Coolscan (nkscan)** o **pyOpticfilm (Plustek)**. I controlli seguono ciò che lo scanner riporta.
@@ -871,7 +871,7 @@ Esegui la scansione della pellicola direttamente in NegPy. Il riquadro **Scanner
 
 NegPy tiene svegli macOS e Windows durante la scansione. Su Linux, disattiva la sospensione automatica prima di un rullino lungo.
 
-**Plustek**: funzionano OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 e 7600i v2; per altri modelli, prova SANE. Su Windows, installa prima il driver USB ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: non richiede SANE. Su Linux, l'USB richiede una regola udev per il produttore `04b0`.
+**Plustek**: funzionano OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 135i, 7600i v1 e 7600i v2; per altri modelli, prova SANE. Il 135i scansiona i fotogrammi del suo supporto. Dopo un'espulsione, estrai il supporto e inseriscilo di nuovo prima della scansione successiva. Su Windows, installa prima il driver USB ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: non richiede SANE. Su Linux, l'USB richiede una regola udev per il produttore `04b0`.
 
 <!-- panel:scan_quality src:19166f73 -->
 ### Pellicola e qualità

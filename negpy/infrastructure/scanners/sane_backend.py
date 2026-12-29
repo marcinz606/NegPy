@@ -20,6 +20,7 @@ from negpy.infrastructure.scanners.base import (
 from negpy.infrastructure.scanners.params import (
     CANONICAL_DPI_STOPS,
     ScanParams,
+    cap_window_extent,
     clamp_frame_offset_mm,
     dpi_stops_in_range,
     film_reads_positive,
@@ -1384,9 +1385,7 @@ class SaneBackend:
             window = params.window
             extent_cap = _frame_extent_cap(option_map, offset_mm)
             if extent_cap is not None:
-                x1, y1, x2, y2 = window if window is not None else (0.0, 0.0, 1.0, 1.0)
-                y2 = min(y2, extent_cap)
-                window = (x1, min(y1, y2), x2, y2)
+                window = cap_window_extent(window, extent_cap)
             _apply_scan_window(dev, option_map, window)
 
             if progress:
