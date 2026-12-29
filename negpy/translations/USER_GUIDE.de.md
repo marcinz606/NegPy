@@ -613,7 +613,7 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 *   **Scanner**: **Filmscanner** für einen eigenen Filmscanner (die Karten Gerät, Film & Qualität und Bildausschnitt), oder **Kamera** für eine Kamera auf einem Reprostativ (die Karten Kamera und Vorgabe).
 *   **Scan**: startet den Scan und wird währenddessen zu **Stopp**. Der Text daneben oder darunter zeigt, was der Scan macht, und dann seinen Fortschritt. Bei einer Kamera nennt er auch, was noch fehlt.
 
-<!-- panel:scan_device src:f3e6524c -->
+<!-- panel:scan_device src:d184bd18 -->
 ### Gerät
 
 *   **Backend**: **SANE** (Linux und macOS), **Nikon Coolscan (nkscan)** oder **pyOpticfilm (Plustek)**. Die Regler richten sich nach den Angaben des Scanners.
@@ -624,7 +624,7 @@ Der Tab **Proof** zeigt am Bildschirm, wie das Bild auf einem bestimmten Drucker
 
 NegPy hält macOS und Windows während des Scans wach. Schalte unter Linux vor einer langen Rolle den automatischen Ruhezustand aus.
 
-**Plustek**: Der OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1 und 7600i v2 funktionieren. Probiere bei anderen Modellen SANE. Richte unter Windows zuerst den USB-Treiber ein ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: braucht kein SANE. Unter Linux braucht USB eine udev-Regel für den Hersteller `04b0`.
+**Plustek**: Der OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 135i, 7600i v1 und 7600i v2 funktionieren. Probiere bei anderen Modellen SANE. Der 135i scannt die Bilder in seinem Halter. Zieh den Halter nach dem Auswerfen heraus und setz ihn vor dem nächsten Scan neu ein. Richte unter Windows zuerst den USB-Treiber ein ([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: braucht kein SANE. Unter Linux braucht USB eine udev-Regel für den Hersteller `04b0`.
 
 <!-- panel:scan_quality src:19166f73 -->
 ### Film & Qualität

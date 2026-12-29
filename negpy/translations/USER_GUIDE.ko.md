@@ -617,7 +617,7 @@ NegPy는 새 사진도 처음 불러올 때 한 번 똑바른 방향으로 돌�
 - **스캐너**: 전용 필름 스캐너에는 **필름 스캐너**(장치, 필름 및 품질, 프레이밍 카드), 복사대의 카메라에는 **카메라**(카메라와 사전 설정 카드).
 - **스캔**: 스캔을 시작하며, 실행 중에는 **중지**로 바뀝니다. 옆이나 아래의 글은 스캔할 내용과 이후 진행 상황을 보여 줍니다. 카메라의 경우 아직 부족한 것도 알려 줍니다.
 
-<!-- panel:scan_device src:f3e6524c -->
+<!-- panel:scan_device src:d184bd18 -->
 ## 장치
 
 - **백엔드**: **SANE**(Linux와 macOS), **Nikon Coolscan (nkscan)**, **pyOpticfilm (Plustek)**. 조정 항목은 스캐너가 알려주는 내용을 따릅니다.
@@ -628,7 +628,7 @@ NegPy는 새 사진도 처음 불러올 때 한 번 똑바른 방향으로 돌�
 
 스캔하는 동안 NegPy는 macOS와 Windows가 잠들지 않게 합니다. Linux에서는 긴 롤을 스캔하기 전에 자동 절전을 끄세요.
 
-**Plustek**: OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 7600i v1, 7600i v2를 지원합니다. 다른 기종은 SANE을 써 보세요. Windows에서는 먼저 USB 드라이버를 설정하세요([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: SANE이 필요 없습니다. Linux의 USB에는 공급업체 `04b0`용 udev 규칙이 필요합니다.
+**Plustek**: OpticFilm 8200i SE, 8200i, 8100 V2, 8300i SE, 135i, 7600i v1, 7600i v2를 지원합니다. 다른 기종은 SANE을 써 보세요. 135i는 홀더의 프레임을 스캔합니다. **지금 꺼내기** 뒤에는 다음 스캔 전에 홀더를 빼서 다시 넣으세요. Windows에서는 먼저 USB 드라이버를 설정하세요([PLUSTEK_WINDOWS.md](PLUSTEK_WINDOWS.md)). **Coolscan**: SANE이 필요 없습니다. Linux의 USB에는 공급업체 `04b0`용 udev 규칙이 필요합니다.
 
 <!-- panel:scan_quality src:19166f73 -->
 ## 필름 및 품질

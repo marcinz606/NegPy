@@ -265,6 +265,16 @@ def test_plustek_backend_hides_sane_window_control() -> None:
     assert sidebar.scan_window_status.isVisibleTo(sidebar) is False
 
 
+def test_plustek_strip_device_gets_the_strip_preview_control() -> None:
+    loader_caps = replace(MINIMAL_CAPS, adapter_frame_capacity=6, adapter_frame_control=True, can_eject=True, frame_pitch_mm=37.9)
+    device = replace(MINIMAL_DEVICE, capabilities=loader_caps)
+    sidebar, _ = _sidebar(device, settings={"backend": "plustek"})
+    assert sidebar.scan_window_widget.isVisibleTo(sidebar) is True
+    assert sidebar.scan_window_row_label.text() == "Batch"
+    assert sidebar.scan_window_btn.text() == " Preview Strip…"
+    assert sidebar.prescan_widget.isVisibleTo(sidebar) is False
+
+
 def test_sane_backend_keeps_single_holder_window_control(monkeypatch) -> None:
     sidebar, _ = _sidebar(MINIMAL_DEVICE, settings={"backend": "plustek"})
     monkeypatch.setattr(sidebar, "_current_backend_id", lambda: "sane")

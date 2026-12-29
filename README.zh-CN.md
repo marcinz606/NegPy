@@ -55,7 +55,7 @@ NegPy 能把胶片底片和反转片的扫描件转成成品照片。我写它�
 
 ### 拍摄
 
-* 胶片扫描仪：通过 USB 连接的 Plustek OpticFilm 8200i SE、8200i、8100 V2、8300i SE、7600i v1 和 7600i v2，以及 Nikon Coolscan、Reflecta、Pacific Image 和所有 SANE 支持的设备。
+* 胶片扫描仪：通过 USB 连接的 Plustek OpticFilm 8200i SE、8200i、8100 V2、8300i SE、135i、7600i v1 和 7600i v2，以及 Nikon Coolscan、Reflecta、Pacific Image 和所有 SANE 支持的设备。
 * 联机相机扫描（macOS 和 Linux），包括使用 [Scanlight](https://github.com/jackw01/scanlight) 的窄带 RGB 拍摄和亚像素三色合并（[指南](docs/CAMERA_SCANNING.md)）。
 * 平场校正、针对窄带光的传感器校准，以及从文件中读取的镜头校正。
 * 支持相机 RAW、TIFF、DNG、JPEG XL，以及 Pakon、Coolscan NEF、Flextight FFF 和 Noritsu 等扫描仪格式。

@@ -246,6 +246,13 @@ def clamp_frame_offset_mm(offset_mm: float, pitch_mm: float) -> float:
     return min(offset, max(0.0, pitch_mm - MIN_FRAME_EXTENT_MM))
 
 
+def cap_window_extent(window: tuple[float, float, float, float] | None, cap: float) -> tuple[float, float, float, float]:
+    """`window` (the whole frame when None) with its feed-axis bottom held at `cap`, a fraction of the frame."""
+    x1, y1, x2, y2 = window if window is not None else (0.0, 0.0, 1.0, 1.0)
+    y2 = min(y2, cap)
+    return (x1, min(y1, y2), x2, y2)
+
+
 def scan_window_to_area(
     rect: tuple[float, float, float, float] | None,
     max_area_mm: tuple[float, float],

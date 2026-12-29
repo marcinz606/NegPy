@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -67,6 +68,15 @@ def test_previews_are_cheap_reads() -> None:
     assert params.autofocus is False
     assert params.auto_exposure is False
     assert params.window is None
+
+
+def test_preview_uses_the_lowest_depth_the_device_has() -> None:
+    device = _device()
+    device = replace(device, capabilities=replace(device.capabilities, supported_depths=(16,)))
+    backend = _FakeBackend()
+    list(_session(backend, device=device).preview((1,), cancel=threading.Event()))
+
+    assert backend.params_seen[0].depth == 16
 
 
 def test_a_failed_slot_is_yielded_and_the_strip_continues() -> None:
