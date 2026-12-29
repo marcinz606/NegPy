@@ -1,4 +1,4 @@
-"""A slider moved without its handle held (a label scrub, wheel steps, arrow keys, a press beside the handle)
+"""A slider moved without its handle held (wheel steps, arrow keys, a press beside the handle)
 against the syncs that land while its newest value still waits in its timers."""
 
 import time
@@ -133,23 +133,10 @@ def app(panels):
     panels.settle()
 
 
-def _mouse(widget, kind, x: float, y: float = 4.0) -> None:
+def _mouse(widget, kind, x: float, y: float) -> None:
     pos = QPointF(x, y)
     held = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseButtonRelease else Qt.MouseButton.LeftButton
     QApplication.sendEvent(widget, QMouseEvent(kind, pos, pos, Qt.MouseButton.LeftButton, held, _NONE))
-
-
-class _Scrub:
-    def __init__(self, slider):
-        self.slider, self.x = slider, 100.0
-        _mouse(slider.label, QEvent.Type.MouseButtonPress, self.x)
-
-    def move(self) -> None:
-        self.x += 20.0
-        _mouse(self.slider.label, QEvent.Type.MouseMove, self.x)
-
-    def release(self) -> None:
-        _mouse(self.slider.label, QEvent.Type.MouseButtonRelease, self.x)
 
 
 class _Track:
@@ -202,7 +189,7 @@ class _HeldStep:
         self.slider.slider.release()
 
 
-_GESTURES = pytest.mark.parametrize("gesture", [_Scrub, _Wheel, _Arrow, _HeldStep])
+_GESTURES = pytest.mark.parametrize("gesture", [_Wheel, _Arrow, _HeldStep])
 
 
 def _step(hand) -> float:
@@ -261,11 +248,11 @@ def test_a_slow_scroll_adds_up_over_the_syncs(app, where, sync, meters):
 
 
 @pytest.mark.parametrize("where", ["card", "mirror"])
-def test_a_scrub_saves_its_last_value_after_a_render_lands_before_the_release(app, where):
+def test_a_held_step_saves_its_last_value_after_a_render_lands_before_the_release(app, where):
     slider = app.slider(where)
     commits = []
     app.tone.density_slider.valueCommitted.connect(commits.append)
-    hand = _Scrub(slider)
+    hand = _HeldStep(slider)
     _step(hand)
     newest = _move_that_waits(hand)
     app.render_lands()
@@ -274,7 +261,7 @@ def test_a_scrub_saves_its_last_value_after_a_render_lands_before_the_release(ap
     assert app.exposure.density == app.saved(app.a).density == newest
 
     # The next gesture starts from the saved value, which no live step sent.
-    hand = _Scrub(slider)
+    hand = _HeldStep(slider)
     newest = _move_that_waits(hand)
     app.render_lands()
     hand.release()
@@ -321,7 +308,7 @@ def test_undo_takes_back_the_value_that_waits_and_redo_returns_it(app, gesture, 
     assert app.exposure.density == hand.slider.value() == newest
 
 
-@pytest.mark.parametrize("gesture", [_Track, _Scrub, _HeldStep])
+@pytest.mark.parametrize("gesture", [_Track, _HeldStep])
 @pytest.mark.parametrize("where", ["card", "mirror"])
 @pytest.mark.parametrize("waits", [False, True])
 def test_a_slider_held_over_a_file_switch_lets_go_of_it(app, gesture, where, waits):
@@ -341,7 +328,7 @@ def test_a_slider_held_over_a_file_switch_lets_go_of_it(app, gesture, where, wai
     assert app.exposure.density == app.saved(app.b).density == hand.slider.value() == 1.7
 
 
-@pytest.mark.parametrize("grab", ["label", "track", "above the track"])
+@pytest.mark.parametrize("grab", ["track", "above the track"])
 def test_a_drag_that_goes_on_after_a_file_switch_leaves_the_next_photo_alone(app, grab):
     """By mouse events, because Qt goes on with its own drag of the track."""
     slider = app.slider("card")
@@ -350,7 +337,6 @@ def test_a_drag_that_goes_on_after_a_file_switch_leaves_the_next_photo_alone(app
     track = slider.slider.geometry()
     x = track.width() / 2
     widget, x, y = {
-        "label": (slider.label, 10.0, 4.0),
         "track": (slider.slider, x, track.height() / 2),
         "above the track": (slider, track.left() + x, track.top() - 3.0),
     }[grab]
@@ -368,7 +354,7 @@ def test_a_drag_that_goes_on_after_a_file_switch_leaves_the_next_photo_alone(app
     assert app.exposure.density == app.saved(app.b).density == slider.value() == 1.0
 
 
-@pytest.mark.parametrize("gesture", [_Track, _Scrub, _HeldStep])
+@pytest.mark.parametrize("gesture", [_Track, _HeldStep])
 @pytest.mark.parametrize("waits", [False, True])
 def test_a_slider_held_over_an_undo_does_not_redo_it(app, gesture, waits):
     start = app.exposure.density
@@ -472,7 +458,7 @@ def test_a_reset_that_moves_a_choice_replaces_the_value_that_waits(app):
     assert app.state.config.finish.vignette_stops == hand.slider.value() == 0.0
 
 
-@pytest.mark.parametrize("gesture", [_Track, _Scrub, _Wheel, _Arrow, _HeldStep])
+@pytest.mark.parametrize("gesture", [_Track, _Wheel, _Arrow, _HeldStep])
 @pytest.mark.parametrize("where", ["card", "mirror"])
 def test_a_gesture_alone_syncs_the_panels_only_after_it(app, gesture, where, monkeypatch):
     """A full sync takes long enough to slow a drag down."""
@@ -522,7 +508,7 @@ def test_a_value_that_waits_stays_on_the_channel_it_was_made_on(app, gesture):
     assert (app.exposure.toe, app.exposure.toe_trim_red, hand.slider.value()) == (newest, 0.0, 0.0)
 
 
-@pytest.mark.parametrize("gesture", [_Track, _Scrub, _HeldStep])
+@pytest.mark.parametrize("gesture", [_Track, _HeldStep])
 def test_a_drag_in_find_goes_on_when_its_first_step_turns_the_page(app, gesture):
     paper = app.cards.paper_sidebar
     paper.ch_btn.setCurrentIndex(0)

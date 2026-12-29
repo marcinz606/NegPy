@@ -2,7 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, QPoint, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QRectF, pyqtSignal
 from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtTest import QTest
 
@@ -103,16 +103,6 @@ def test_the_release_is_the_last_word_on_the_grid(slider_of, name, end) -> None:
     seen = len(guide.calls)
     QTest.qWait(60)
     assert len(guide.calls) == seen
-
-
-def test_a_drag_on_the_label_ends_like_one_on_the_handle(slider_of) -> None:
-    guide = _Guide()
-    slider = slider_of("fine_rot_slider", guide)
-    QTest.mousePress(slider.label, Qt.MouseButton.LeftButton, pos=QPoint(2, 2))
-    QTest.mouseMove(slider.label, QPoint(60, 2))
-    QTest.qWait(60)
-    QTest.mouseRelease(slider.label, Qt.MouseButton.LeftButton, pos=QPoint(60, 2))
-    assert "show" in guide.calls and guide.calls[-1] == "hide"
 
 
 def test_the_grid_stays_a_moment_after_a_single_step(slider_of) -> None:

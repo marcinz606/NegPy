@@ -1221,7 +1221,7 @@ class ActionToolbar(QWidget):
             tr("Light Table: the frames to a row; fewer frames are larger"),
             ("light_table_zoom_in", "light_table_zoom_out"),
         )
-        # An icon in place of the name, which keeps the name's drag and double-click reset.
+        # An icon in place of the name, which keeps the name's double-click reset.
         self.frames_per_row.setFixedHeight(default_button_height())
         self.frames_per_row.slider.setMinimumWidth(self.frames_per_row.slider.sizeHint().width())
 

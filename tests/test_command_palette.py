@@ -1,9 +1,11 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtGui import QKeyEvent
-from PyQt6.QtWidgets import QListWidget, QVBoxLayout, QWidget
+import pytest
+from PyQt6.QtCore import QEvent, QPointF, Qt
+from PyQt6.QtGui import QKeyEvent, QMouseEvent
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QListWidget, QVBoxLayout, QWidget
 
 from conftest import FakeController, FakeRepo
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
@@ -122,6 +124,55 @@ def test_a_slider_row_drives_the_real_control(qapp):
     mirror = palette.results.itemWidget(palette.results.item(0)).findChild(CompactSlider)
     mirror.mirror_value(0.4, commit=True)
     assert abs(toe.value() - 0.4) < 1e-9
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_a_slider_rows_name_leaves_find_open_and_its_double_click_resets(qapp, monkeypatch, locked):
+    window, _root, toe = _fake_window()
+    toe.setValue(0.4)
+    toe.setEnabled(not locked)
+    opened = []
+    monkeypatch.setattr(CommandPalette, "_activate", lambda _self, item: opened.append(item))
+    palette = CommandPalette(window)
+    palette.show()
+    palette.query.setText("to")
+    rows = [palette.results.itemWidget(palette.results.item(i)).findChild(CompactSlider) for i in range(palette.results.count())]
+    mirror, other = next(r for r in rows if r is not None), rows.index(None)
+    palette.results.setCurrentRow(other)
+    name = mirror.label
+
+    QTest.mouseClick(name, Qt.MouseButton.LeftButton)
+    QTest.mousePress(name, Qt.MouseButton.LeftButton)
+    for x in (10, 40, 90):
+        pos = QPointF(x, 5)
+        move = QMouseEvent(
+            QEvent.Type.MouseMove,
+            pos,
+            name.mapToGlobal(pos),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(name, move)
+    QTest.mouseRelease(name, Qt.MouseButton.LeftButton)
+    assert not opened and palette.results.currentRow() == other
+
+    # The list knows of the right press, so a left release that got through would count as its click.
+    for act, button in (
+        (QTest.mousePress, Qt.MouseButton.RightButton),
+        (QTest.mousePress, Qt.MouseButton.LeftButton),
+        (QTest.mouseRelease, Qt.MouseButton.RightButton),
+        (QTest.mouseRelease, Qt.MouseButton.LeftButton),
+    ):
+        act(name, button)
+    assert not opened
+    palette.results.setCurrentRow(other)
+    assert mirror.value() == toe.value() == 0.4
+
+    QTest.mouseDClick(name, Qt.MouseButton.LeftButton)
+    assert not opened and palette.results.currentRow() == other
+    assert mirror.value() == toe.value() == (0.4 if locked else 0.0)
+    palette.close()
 
 
 def test_enter_opens_the_first_hit(qapp, monkeypatch):
