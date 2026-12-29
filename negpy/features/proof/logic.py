@@ -132,6 +132,19 @@ def layout(cells: Sequence[ProofCell], aspect: float, width: float, height: floa
     return rects
 
 
+def neighbor(rects: Sequence[Rect], index: int, dx: int, dy: int) -> int:
+    """The nearest cell on one side of a cell, or the cell itself where that side has none. A cell off
+    the line counts double, so a row is walked to its end before another row is entered."""
+    centers = [(x + w / 2, y + h / 2) for x, y, w, h in rects]
+    x0, y0 = centers[index]
+    best, nearest = index, float("inf")
+    for i, (x, y) in enumerate(centers):
+        ahead, aside = (x - x0) * dx + (y - y0) * dy, abs((x - x0) * dy + (y - y0) * dx)
+        if ahead > 0.5 and ahead + 2 * aside < nearest - 0.5:
+            best, nearest = i, ahead + 2 * aside
+    return best
+
+
 def clamp_pan(zoom: float, px: float, py: float) -> Tuple[float, float]:
     """Keep the picture over its whole cell. Pan is in cell sizes."""
     limit = max(0.0, (zoom - 1.0) / 2)

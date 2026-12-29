@@ -97,7 +97,7 @@ A new frame gets the roll's film type, and the crop, print stock and Lab setting
 
 A proof shows your photo in the center with other versions around it. **Test Strip**, **Ring-around**, **Paper Test Strip** and **Pick Better** all work this way.
 
-*   **Pick**: click a version. It moves to the center, and new versions print around it. The arrow keys pick too.
+*   **Pick**: click a version. It moves to the center, and new versions print around it. With the keys, the arrows move a white frame and `Space` picks the version in it.
 *   **Look closer**: scroll to zoom and drag to move. The tiles stay in place, and every tile shows the same part of the photo.
 *   **Fine**, **Medium** and **Coarse**: how far the versions are from the center.
 *   **Undo** (`Ctrl+Z`): goes back one pick.

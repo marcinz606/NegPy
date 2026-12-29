@@ -2317,6 +2317,7 @@
   "Pick the custom border color…": "사용자 정의 테두리 색상을 선택하세요…",
   "Pick the day on a calendar": "달력에서 날짜를 고릅니다",
   "Pick the file for this channel": "이 채널에 대한 파일을 선택하세요",
+  "Pick the framed version in the proof view": "비교 보기에서 테두리가 있는 버전 선택",
   "Pick the three exposures of a trichrome frame by hand": "삼색 프레임의 세 노출을 직접 고르기",
   "Pick the {value} you own from the built-in list, or add a custom one.": "기본 제공 목록에서 소유한 {value}을 선택하거나 맞춤 값을 추가하세요.",
   "Pick three <b>bare-light</b> exposures, red only, green only and blue only, with no film in the holder and the light and camera settings you scan with. Expose just below clipping. With a tethered camera and a Scanlight, <b>Capture from Camera…</b> shoots them for you.": "<b>광원만</b> 찍은 세 장(빨강만, 초록만, 파랑만)을 고르세요. 홀더에 필름 없이, 스캔할 때와 같은 광원과 카메라 설정으로 찍습니다. 클리핑 바로 아래로 노출하세요. 테더링한 카메라와 Scanlight가 있으면 <b>카메라로 촬영…</b>이 대신 찍습니다.",

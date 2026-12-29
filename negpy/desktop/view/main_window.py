@@ -871,7 +871,6 @@ class MainWindow(QMainWindow):
         self.controller.proof_changed.connect(self.canvas.proof_view.sync)
         self.controller.proof_changed.connect(self._refresh_image_info)
         self.canvas.proof_picked.connect(self.controller.pick_proof_cell)
-        self.canvas.proof_stepped.connect(self.controller.step_proof)
         self.canvas.proof_kept.connect(self.controller.keep_proof)
         self.toolbar.custom_routing_requested.connect(self._on_custom_routing_clicked)
         self.controller.local_drag_changed.connect(self.canvas.overlay.set_local_slider_drag)

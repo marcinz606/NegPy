@@ -2317,6 +2317,7 @@
   "Pick the custom border color…": "カスタムの余白の色を選択…",
   "Pick the day on a calendar": "カレンダーで日付を選びます",
   "Pick the file for this channel": "このチャンネルのファイルを選択してください",
+  "Pick the framed version in the proof view": "プルーフ表示で枠の付いたバージョンを選ぶ",
   "Pick the three exposures of a trichrome frame by hand": "トリクロームフレームの 3 つの露出を手動で選びます",
   "Pick the {value} you own from the built-in list, or add a custom one.": "内蔵リストから持っている {value} を選ぶか、カスタムのものを追加します。",
   "Pick three <b>bare-light</b> exposures, red only, green only and blue only, with no film in the holder and the light and camera settings you scan with. Expose just below clipping. With a tethered camera and a Scanlight, <b>Capture from Camera…</b> shoots them for you.": "<b>光源だけ</b>を撮った 3 枚（赤のみ、緑のみ、青のみ）を選びます。ホルダーにフィルムを入れず、スキャン時と同じ光源とカメラの設定で撮ります。白飛びのすぐ手前に露出します。テザー接続のカメラと Scanlight があれば、<b>カメラから撮影…</b>が代わりに撮影します。",

@@ -131,9 +131,11 @@ def _reset_selected(window, controller) -> None:
         controller.request_render()
 
 
-def _step_file(controller, step: int) -> None:
+def _step_file(window, controller, step: int) -> None:
     """Previous/next file, or the version on that side while the proof view is open."""
-    if not controller.step_proof(step, 0):
+    if controller.state.proof is not None:
+        window.canvas.proof_view.move_frame(step, 0)
+    else:
         (controller.session.next_file if step > 0 else controller.session.prev_file)()
 
 
@@ -628,8 +630,8 @@ class ShortcutManager:
         right = self.window.right_panel
 
         actions: dict[str, Callable[[], None]] = {
-            "prev_file": lambda: _step_file(controller, -1),
-            "next_file": lambda: _step_file(controller, 1),
+            "prev_file": lambda: _step_file(self.window, controller, -1),
+            "next_file": lambda: _step_file(self.window, controller, 1),
             "first_file": controller.session.first_file,
             "last_file": controller.session.last_file,
             "toggle_keep": lambda: controller.session.toggle_mark("keeper"),
@@ -759,6 +761,7 @@ class ShortcutManager:
             "toggle_test_strip": controller.toggle_test_strip,
             "toggle_paper_strip": controller.toggle_paper_strip,
             "toggle_pick_better": controller.toggle_pick_better,
+            "pick_proof_version": self.window.canvas.proof_view.pick_framed,
             "finish_pick_better": controller.keep_proof,
             "undo_pick_better": controller.undo_proof_pick,
             "toggle_ring_around": controller.toggle_ring_around,

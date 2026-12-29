@@ -11,6 +11,7 @@ from negpy.features.proof.logic import (
     cell_rects,
     clamp_pan,
     layout,
+    neighbor,
     paper_cells,
     pick_cells,
     ring_cells,
@@ -118,6 +119,35 @@ def test_ring_arrangement_follows_the_print():
     assert rows == [3, 3]
     wide, tall = (layout(cells, aspect, 1400, 900, 6)[1:] for aspect in (1.5, 0.66))
     assert max(abs(y + h / 2 - 450) / h for _, y, _, h in wide) > 0.9 > max(abs(y + h / 2 - 450) / h for _, y, _, h in tall)
+
+
+def _reached(rects) -> set:
+    seen, todo = {0}, [0]
+    while todo:
+        at = todo.pop()
+        for step in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            to = neighbor(rects, at, *step)
+            if to not in seen:
+                seen.add(to)
+                todo.append(to)
+    return seen
+
+
+@pytest.mark.parametrize("aspect", [1.5, 1.0, 0.66])
+def test_the_arrow_keys_reach_every_version(aspect):
+    pick = pick_cells(BASE, replace(BASE, density=1.3), replace(BASE, density=0.7), "Skip")
+    proofs = [ring_cells(BASE, MEDIUM, 0), tone_cells(BASE, MEDIUM), pick]
+    proofs += [paper_cells(BASE, [(f"p{i}", "") for i in range(count)]) for count in range(1, 30)]
+    for cells in proofs:
+        assert _reached(layout(cells, aspect, 1400, 900, 6)) == set(range(len(cells)))
+
+
+def test_an_arrow_goes_straight_first_and_stops_at_the_edge():
+    cells = tone_cells(BASE, MEDIUM)
+    rects = layout(cells, 1.5, 1400, 900, 6)
+    right = neighbor(rects, 0, 1, 0)
+    assert cells[right].slot == (1, 0) and neighbor(rects, right, 1, 0) == right
+    assert cells[neighbor(rects, right, 0, -1)].slot == (1, -1)
 
 
 def test_view_shows_the_whole_print_at_fit_and_never_leaves_it():

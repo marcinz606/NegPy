@@ -2317,6 +2317,7 @@
   "Pick the custom border color…": "选择自定义边框颜色…",
   "Pick the day on a calendar": "在日历上选择日期",
   "Pick the file for this channel": "选择此通道的文件",
+  "Pick the framed version in the proof view": "选取试样视图中带框的版本",
   "Pick the three exposures of a trichrome frame by hand": "手动选择三色扫描画面的三次曝光",
   "Pick the {value} you own from the built-in list, or add a custom one.": "从内置列表选择你拥有的{value}，或添加自定义条目。",
   "Pick three <b>bare-light</b> exposures, red only, green only and blue only, with no film in the holder and the light and camera settings you scan with. Expose just below clipping. With a tethered camera and a Scanlight, <b>Capture from Camera…</b> shoots them for you.": "选择三张<b>只拍光源</b>的照片：只有红、只有绿、只有蓝，片夹中不放胶片，光源和相机设置与扫描时相同。曝光刚好低于截断。使用联机相机和 Scanlight 时，<b>从相机拍摄…</b>会替你拍摄。",

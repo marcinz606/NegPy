@@ -196,26 +196,11 @@ def test_a_paper_swaps_with_the_center_and_back(ctl):
     assert len(ctl.jobs) == jobs, "every paper is already printed"
 
 
-def test_the_arrows_step_papers_in_the_dropdowns_order_and_stop_at_the_ends(ctl):
-    _open(ctl, ProofKind.PAPER)
-    keys = list(ctl._paper_names())
-    at = keys.index(ctl.state.config.exposure.paper_profile)
-    assert ctl.step_proof(1, 0)
-    assert ctl.state.config.exposure.paper_profile == keys[at + 1]
-    for _ in range(len(keys) + 2):
-        assert ctl.step_proof(-1, 0)
-    assert ctl.state.config.exposure.paper_profile == keys[0]
-
-
-def test_the_arrows_pass_through_without_a_proof(ctl):
-    assert not ctl.step_proof(1, 0)
-
-
 def test_ring_opens_on_the_filtration_cards_range(ctl):
     ctl.state.filtration_region = 1
     proof = _open(ctl, ProofKind.COLOR)
     before = ctl.state.config.exposure
-    assert ctl.step_proof(1, 0)
+    ctl.pick_proof_cell(next(i for i, cell in enumerate(proof.cells) if cell.hue == "R"))
     after = ctl.state.config.exposure
     assert proof.region == 1 and after == replace(before, shadow_magenta=0.1, shadow_yellow=0.1)
 

@@ -1,5 +1,7 @@
 """The proof view on a real canvas: one zoom for every cell, clicks, drags and the frame's own zoom."""
 
+from unittest.mock import MagicMock
+
 import numpy as np
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
@@ -10,6 +12,7 @@ from PyQt6.QtWidgets import QApplication
 from negpy.desktop.proof_session import ProofSession
 from negpy.desktop.session import AppState
 from negpy.desktop.view.canvas.widget import ImageCanvas
+from negpy.desktop.view.keyboard_shortcuts import _step_file
 from negpy.features.exposure.models import ExposureConfig
 from negpy.features.proof.logic import MEDIUM, ProofKind, source_window, tone_cells
 from negpy.kernel.system.config import APP_CONFIG
@@ -209,14 +212,60 @@ def test_a_cell_still_printing_shows_the_center_dimmed(canvas):
     assert colors[0] > colors[1] > 0
 
 
-def test_the_keys_step_and_keep(canvas):
-    _open(canvas)
-    steps, kept = [], []
-    canvas.proof_stepped.connect(lambda dx, dy: steps.append((dx, dy)))
-    canvas.proof_kept.connect(lambda: kept.append(True))
-    for key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Return):
+def _open_away_from_the_pointer(canvas, printed=9) -> ProofSession:
+    """The frame starts under the pointer when it rests on a version."""
+    proof = _open(canvas, printed)
+    canvas.proof_view.leaveEvent(QEvent(QEvent.Type.Leave))
+    return proof
+
+
+def _key(canvas, *keys) -> None:
+    for key in keys:
         QApplication.sendEvent(canvas.proof_view, QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier))
-    assert steps == [(-1, 0), (1, 0), (0, -1), (0, 1)] and kept == [True]
+
+
+def test_the_arrows_frame_a_version_space_picks_it_and_enter_keeps(canvas):
+    proof = _open_away_from_the_pointer(canvas)
+    picked, kept = [], []
+    canvas.proof_picked.connect(picked.append)
+    canvas.proof_kept.connect(lambda: kept.append(True))
+    _key(canvas, Qt.Key.Key_Space)
+    assert picked == [], "the center takes no pick"
+    _key(canvas, Qt.Key.Key_Right, Qt.Key.Key_Up)
+    assert picked == []
+    _key(canvas, Qt.Key.Key_Space, Qt.Key.Key_Return)
+    assert [proof.cells[i].slot for i in picked] == [(1, -1)] and kept == [True]
+
+
+def test_the_frame_keeps_its_place_through_a_round_until_the_pointer_moves(canvas):
+    proof = _open_away_from_the_pointer(canvas)
+    view = canvas.proof_view
+    _key(canvas, Qt.Key.Key_Down)
+    proof.cells = [proof.cells[0], *reversed(proof.cells[1:])]
+    view.sync()
+    assert proof.cells[view._hover].slot == (0, 1)
+    QTest.mouseMove(view, _center(view, 2))
+    assert view._hover == 2
+
+
+def test_the_file_step_keys_move_the_frame_while_a_proof_is_open(canvas):
+    """Left and Right are the previous and next photo, and a shortcut takes the key before the view."""
+    proof = _open_away_from_the_pointer(canvas)
+    window, controller = MagicMock(canvas=canvas), MagicMock(state=canvas.state)
+    _step_file(window, controller, 1)
+    assert proof.cells[canvas.proof_view._hover].slot == (1, 0)
+    controller.session.next_file.assert_not_called()
+    canvas.state.proof = None
+    _step_file(window, controller, 1)
+    controller.session.next_file.assert_called_once_with()
+
+
+def test_a_version_that_still_prints_can_be_framed_and_not_picked(canvas):
+    _open_away_from_the_pointer(canvas, printed=1)
+    picked: list = []
+    canvas.proof_picked.connect(picked.append)
+    _key(canvas, Qt.Key.Key_Left, Qt.Key.Key_Space)
+    assert canvas.proof_view._hover and picked == []
 
 
 def test_a_tiny_window_paints_and_takes_clicks(canvas):

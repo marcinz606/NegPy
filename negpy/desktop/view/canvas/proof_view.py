@@ -12,7 +12,7 @@ from negpy.desktop.session import AppState
 from negpy.desktop.view.styles.templates import with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.features.exposure.models import ExposureConfig
-from negpy.features.proof.logic import clamp_pan, layout, source_window
+from negpy.features.proof.logic import Slot, clamp_pan, layout, neighbor, source_window
 from negpy.kernel.system.config import APP_CONFIG
 
 if TYPE_CHECKING:
@@ -39,7 +39,6 @@ class ProofView(QWidget):
     canvas and takes its mouse; zoom and pan here leave the canvas's own as they were."""
 
     picked = pyqtSignal(int)
-    stepped = pyqtSignal(int, int)  # an arrow key: columns, rows
     kept = pyqtSignal()  # Enter
     view_changed = pyqtSignal()  # zoomed, opened or closed
 
@@ -49,7 +48,8 @@ class ProofView(QWidget):
         self._overlay = overlay
         self.zoom = 1.0
         self._pan = (0.0, 0.0)
-        self._hover: Optional[int] = None
+        self._hover: Optional[int] = None  # the framed cell, under the pointer or moved to by the keys
+        self._key_slot: Optional[Slot] = None  # its place while the keys hold it, until the pointer moves
         self._press: Optional[QPointF] = None
         self._drag: Optional[QPointF] = None
         # Per picture: the display transform it was converted under, then the image and its halves.
@@ -70,7 +70,7 @@ class ProofView(QWidget):
                 self.hide()
                 self._images.clear()
                 self._last_center = []
-                self._press = self._drag = self._hover = None
+                self._press = self._drag = self._hover = self._key_slot = None
                 self.view_changed.emit()
             return
         self._images = {exposure: entry for exposure, entry in self._images.items() if exposure in proof.frames}
@@ -84,7 +84,10 @@ class ProofView(QWidget):
             # The keys are single letters and arrows, which a focused number box would take as text.
             self.setFocus()
             self.view_changed.emit()
-        self._sync_hover(QPointF(self.mapFromGlobal(self.cursor().pos())))
+        if self._key_slot is None:
+            self._sync_hover(QPointF(self.mapFromGlobal(self.cursor().pos())))
+        else:
+            self._hover = next((i for i, cell in enumerate(proof.cells) if cell.slot == self._key_slot), None)
         self.update()
 
     def _open_on(self, seen: QRectF) -> None:
@@ -116,6 +119,19 @@ class ProofView(QWidget):
         if proof is None or index is None or proof.frame(index) is None:
             return False
         return index > 0 or proof.progress is not None
+
+    def move_frame(self, dx: int, dy: int) -> None:
+        """An arrow key: frame the next version on that side, from the center when none is framed."""
+        proof, rects = self.state.proof, self._rects()
+        if proof is None or not rects:
+            return
+        self._hover = neighbor([(r.x(), r.y(), r.width(), r.height()) for r in rects], self._hover or 0, dx, dy)
+        self._key_slot = proof.cells[self._hover].slot
+        self.update()
+
+    def pick_framed(self) -> None:
+        if self._hover is not None and self._pickable(self._hover):
+            self.picked.emit(self._hover)
 
     def zoom_at(self, zoom: float, anchor: Optional[QPointF] = None) -> None:
         """Zoom every cell about the picture point under `anchor`, or about the cell's center."""
@@ -197,7 +213,8 @@ class ProofView(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(THEME.border_checked_hover), 1.5))
         painter.drawRect(rects[0].adjusted(-1.5, -1.5, 1.5, 1.5))
-        if self._pickable(self._hover) and self._hover is not None:
+        # The keys can stop on a version that still prints; the pointer frames only what a click picks.
+        if self._hover is not None and (self._pickable(self._hover) or (self._key_slot is not None and self._hover > 0)):
             for color, width in ((with_alpha(THEME.mark_shadow, 140), 3.5), (with_alpha(THEME.mark_photo, 235), 1.5)):
                 painter.setPen(QPen(color, width))
                 painter.drawRect(rects[self._hover])
@@ -259,6 +276,7 @@ class ProofView(QWidget):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
+        self._key_slot = None
         if self._press is not None and self._drag is None:
             if (pos - self._press).manhattanLength() >= QApplication.startDragDistance():
                 self._drag = self._press
@@ -286,7 +304,7 @@ class ProofView(QWidget):
         event.accept()
 
     def leaveEvent(self, event) -> None:
-        self._hover = None
+        self._hover = self._key_slot = None
         self.update()
         super().leaveEvent(event)
 
@@ -295,9 +313,13 @@ class ProofView(QWidget):
             self.kept.emit()
             event.accept()
             return
+        if event.key() == Qt.Key.Key_Space:
+            self.pick_framed()
+            event.accept()
+            return
         arrow = _ARROWS.get(event.key())
         if arrow is None:
             super().keyPressEvent(event)
             return
-        self.stepped.emit(*arrow)
+        self.move_frame(*arrow)
         event.accept()

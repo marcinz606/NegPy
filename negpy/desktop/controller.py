@@ -4786,23 +4786,6 @@ class AppController(QObject):
             proof.papers = tuple(papers)
         self._set_proof_center(proof.cells[index].exposure)
 
-    def step_proof(self, dx: int, dy: int) -> bool:
-        """An arrow key takes the version on that side; papers step in dropdown order. True = consumed."""
-        proof = self.state.proof
-        if proof is None:
-            return False
-        if proof.kind is ProofKind.PAPER:
-            keys = list(self._paper_names())
-            wanted = keys.index(proof.papers[0]) + (dx or dy)
-            if 0 <= wanted < len(keys):
-                self.pick_proof_cell(proof.papers.index(keys[wanted]))
-            return True
-        for index, cell in enumerate(proof.cells):
-            if index and cell.slot == (dx, dy):
-                self.pick_proof_cell(index)
-                break
-        return True
-
     def undo_proof_pick(self) -> None:
         proof = self.state.proof
         if proof is None or not proof.picks:
