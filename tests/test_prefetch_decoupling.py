@@ -267,9 +267,7 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
                 low_res = PreviewLoadTask(path, session.state.workspace_color_space, True, generation=ctrl._prefetch_gen)
                 prev_gen = ctrl._prefetch_gen
                 ctrl.load_file(path)
-                self.assertFalse(
-                    ctrl.preview_load_state.prefetch_is_current(prev_gen, path, render_mod._task_decode_sig(low_res))
-                )
+                self.assertFalse(ctrl.preview_load_state.prefetch_is_current(prev_gen, path, render_mod._task_decode_sig(low_res)))
             finally:
                 ctrl.prefetch_load_worker.shutdown()
                 for val in vars(ctrl).values():
