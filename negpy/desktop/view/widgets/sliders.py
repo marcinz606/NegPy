@@ -1,4 +1,5 @@
 import math
+import re
 import weakref
 from time import perf_counter
 from typing import ClassVar, NamedTuple, Optional
@@ -19,6 +20,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtGui import QPainter, QPainterPath, QColor, QPen, QValidator
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QPoint, QPointF, QRect, QRectF, QEvent, QLocale, QSize
 from negpy.desktop.view.styles.theme import THEME
+from negpy.features.exposure.shown_units import ShownScale
 from negpy.kernel.system.i18n import tr
 from negpy.desktop.view.styles.templates import (
     BarInks,
@@ -80,6 +82,8 @@ class PillSlider(QSlider):
     _KNOB = 14
     _SIGN = 7
     _LINE = 4
+    # Counts the presses of a sign, on all sliders.
+    _presses: ClassVar[int] = 0
 
     def __init__(self, default: int = 0, right_raises: bool = True):
         super().__init__(Qt.Orientation.Horizontal)
@@ -99,6 +103,7 @@ class PillSlider(QSlider):
         self._press_side = 0
         self._grab_offset = 0.0
         self._held_side = 0
+        self._press_number = 0
         self._hover_side = 0
         self._repeat = QTimer(self)
         self._repeat.timeout.connect(self._on_repeat)
@@ -202,6 +207,8 @@ class PillSlider(QSlider):
             self.sliderReleased.emit()
         elif self._press_side:
             self._held_side = self._press_side
+            PillSlider._presses += 1
+            self._press_number = PillSlider._presses
             self._repeat.start(_REPEAT_DELAY_MS)
             self.update()
             self._step()
@@ -386,6 +393,51 @@ class _NoScrollSpinBox(QDoubleSpinBox):
         return self.sizeHint()
 
 
+class _ScaledSpinBox(_NoScrollSpinBox):
+    """Holds the stored value and shows it on another scale."""
+
+    _DECIMALS = 6
+
+    def __init__(self, scale: ShownScale):
+        self._scale = scale  # first: Qt asks for the text while it constructs
+        super().__init__()
+        self.setDecimals(self._DECIMALS)
+
+    def _number(self, text: str) -> float | None:
+        body = text.replace(",", ".").removesuffix(self.suffix()).strip()
+        return round(float(body), self._scale.decimals) if re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)", body) else None
+
+    def textFromValue(self, value: float) -> str:
+        return self._scale.text(value)
+
+    def valueFromText(self, text: str) -> float:
+        number = self._number(text)
+        # The number already there is no edit: read back, it would round the stored value.
+        if number is None or number == self._scale.shown(self.value()):
+            return self.value()
+        return self._scale.stored(number)
+
+    def validate(self, text: str, pos: int):
+        number = self._number(text)
+        if number is None:
+            partial = text.replace(",", ".").removesuffix(self.suffix()).strip() in ("", "+", "-", ".", "+.", "-.")
+            return QValidator.State.Intermediate if partial else QValidator.State.Invalid, text, pos
+        inside = self.minimum() <= self._scale.stored(number) <= self.maximum()
+        return QValidator.State.Acceptable if inside else QValidator.State.Intermediate, text, pos
+
+    def fixup(self, text: str) -> str:
+        number = self._number(text)
+        if number is None:
+            return self.text()
+        return self._scale.text(min(max(self._scale.stored(number), self.minimum()), self.maximum()))
+
+    def stepBy(self, steps: int) -> None:
+        self.setValue(self._scale.stored(self._scale.shown(self.value()) + steps * self._scale.step))
+
+    def stepEnabled(self) -> QDoubleSpinBox.StepEnabledFlag:
+        return QDoubleSpinBox.StepEnabledFlag.StepUpEnabled | QDoubleSpinBox.StepEnabledFlag.StepDownEnabled
+
+
 class BaseSlider(QWidget):
     """
     Base class for sliders with value synchronization, debouncing, and reset functionality.
@@ -414,9 +466,14 @@ class BaseSlider(QWidget):
         precision: int = 100,
         has_neutral: bool = False,
         inverted: bool = False,
+        scale: ShownScale | None = None,
         parent=None,
     ):
         super().__init__(parent)
+        self.scale = scale
+        if scale is not None:
+            # The track runs in the shown numbers, which rise to the right.
+            precision, inverted = 10**scale.decimals, False
         if precision <= 0:
             raise ValueError(f"precision is the value-to-track scale and must be positive, not {precision}")
         self._min = min_val
@@ -426,11 +483,13 @@ class BaseSlider(QWidget):
         self._last_committed_value = default_val
         # What the edit holds as far as this slider knows: the last value it sent or was given.
         self._known: float = default_val
+        # The press of a sign, here or on a copy, that the last step belongs to. 0 for none.
+        self._step_press = 0
 
         # sorted() keeps a decreasing value->int mapping (e.g. Kelvin->mired) legal.
         lo, hi = sorted((self._to_int(min_val), self._to_int(max_val)))
         rises = self._to_int(max_val) >= self._to_int(min_val)
-        self.slider = PillSlider(self._to_int(default_val), right_raises=rises != inverted)
+        self.slider = PillSlider(self._to_int(default_val), right_raises=scale is not None or rises != inverted)
         if inverted:
             self.slider.setInvertedAppearance(True)
             self.slider.setInvertedControls(True)
@@ -439,7 +498,7 @@ class BaseSlider(QWidget):
         self.slider.setRange(lo, hi)
         self.slider.setValue(self._to_int(default_val))
 
-        self.spin = _NoScrollSpinBox()
+        self.spin = _NoScrollSpinBox() if scale is None else _ScaledSpinBox(scale)
         self.spin.setRange(min_val, max_val)
         self.spin.setValue(default_val)
 
@@ -480,6 +539,8 @@ class BaseSlider(QWidget):
         current_val = self.spin.value()
         shown = self._wait_emitted
         self._wait_emitted = None
+        if not pending and self._at_rest():
+            return
         if current_val != self._last_committed_value:
             self._last_committed_value = current_val
             self._send(self.valueCommitted, current_val)
@@ -488,16 +549,27 @@ class BaseSlider(QWidget):
             # would put the preview back on the committed value.
             self._emit_value()
 
+    def _at_rest(self) -> bool:
+        """Nothing was sent since the last commit or sync, and the box shows that value, though it may round it."""
+        return self._known == self._last_committed_value and self._shown(self.spin.value()) == self._shown(self._known)
+
     def _to_int(self, value: float) -> int:
         """Value -> slider int; subclasses override the pair for nonlinear
         travel. Must stay stateless: called during __init__.
 
         round(), not int(): truncation drops the handle a step on the
         commit->sync round-trip (e.g. 0.29*100 == 28.9999) — a visible jump-back."""
+        if self.scale is not None:
+            value = self.scale.shown(value)
         return round(value * self._precision)
 
     def _from_int(self, i: int) -> float:
-        return i / self._precision
+        value = i / self._precision
+        return value if self.scale is None else self.scale.stored(value)
+
+    def _shown(self, value: float) -> float:
+        """The number the row shows for a stored value."""
+        return round(float(value), self.spin.decimals()) if self.scale is None else self.scale.shown(value)
 
     def _on_slider_changed(self, value: int) -> None:
         f_val = self._from_int(value)
@@ -510,7 +582,8 @@ class BaseSlider(QWidget):
         self.slider.blockSignals(True)
         self.slider.setValue(self._to_int(value))
         self.slider.blockSignals(False)
-        self._schedule_emit()
+        if not self._at_rest():  # Qt sends this for Return in an unchanged box too
+            self._schedule_emit()
 
     def _schedule_emit(self) -> None:
         """Trailing debounce, with at most one frame per `_MAX_WAIT_MS` while the drag moves.
@@ -536,6 +609,7 @@ class BaseSlider(QWidget):
 
     def _emit_value(self) -> None:
         self._emitted_at = perf_counter()
+        self._step_press = BaseSlider._sign_press()
         self._send(self.valueChanged, self.spin.value())
 
     def _send(self, signal, value: float) -> None:
@@ -560,12 +634,17 @@ class BaseSlider(QWidget):
             if self.timer.isActive():
                 # The known value again is the echo of an earlier step: the newer value still waits here.
                 # Any other comes from outside and replaces the one that waits.
-                decimals = self.spin.decimals()
-                if round(float(value), decimals) == round(self._known, decimals):
+                if self._shown(value) == self._shown(self._known):
                     return
                 self._drop_waiting()
+        at_rest = self._at_rest()
+        if _rebase_commit:
+            if self._step_press and self._step_press == BaseSlider._sign_press():
+                # At a limit, the render answers a held step with another number, here or on a copy.
+                # The release still has to save the step.
+                _rebase_commit = False
             self._known = float(value)
-        shown = self.spin.value()
+        shown = self._shown(self.spin.value())
         self.slider.blockSignals(True)
         self.spin.blockSignals(True)
         self.spin.setValue(value)
@@ -575,7 +654,7 @@ class BaseSlider(QWidget):
             self.slider.setValue(self._to_int(value))
         self.slider.blockSignals(False)
         self.spin.blockSignals(False)
-        if _rebase_commit and self.spin.value() != shown:
+        if _rebase_commit and (at_rest or self._shown(self.spin.value()) != shown):
             self._last_committed_value = value
 
     def replace_value(self, value: float) -> None:
@@ -596,6 +675,12 @@ class BaseSlider(QWidget):
     def _in_hand() -> Optional["BaseSlider"]:
         slider = BaseSlider._last_moved() if BaseSlider._last_moved is not None else None
         return None if slider is None or sip.isdeleted(slider) or slider._torn_down() else slider
+
+    @staticmethod
+    def _sign_press() -> int:
+        """The number of the press that holds a sign down now, on any slider. 0 for none."""
+        slider = BaseSlider._in_hand()
+        return slider.slider._press_number if slider is not None and slider.slider._held_side else 0
 
     @staticmethod
     def ahead_of_panels() -> bool:
@@ -648,8 +733,7 @@ class BaseSlider(QWidget):
             self.slider.update()
 
     def is_default(self, value: float) -> bool:
-        decimals = self.spin.decimals()
-        return round(float(value), decimals) == round(self._default, decimals)
+        return self._shown(value) == self._shown(self._default)
 
     def adjust_by(self, delta: float) -> None:
         new_value = max(self._min, min(self._max, self.value() + delta))
@@ -715,6 +799,8 @@ _CLICK_EVENTS = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Typ
 class CompactSlider(BaseSlider):
     """One row: label, track, value; click the value to type one. A double-click on the label resets it."""
 
+    find_words = ""  # another name Find takes for this slider
+
     def __init__(
         self,
         label: str,
@@ -729,10 +815,14 @@ class CompactSlider(BaseSlider):
         inverted: bool = False,
         value: float | None = None,
         tint: Tint | None = None,
+        scale: ShownScale | None = None,
         parent=None,
     ):
-        """*default_val* is the reset value; *value*, when given, is the starting value."""
-        super().__init__(min_val, max_val, default_val, precision=precision, has_neutral=has_neutral, inverted=inverted, parent=parent)
+        """*default_val* is the reset value; *value*, when given, is the starting value. All of them are
+        stored values; with a *scale* the row shows other numbers, and *scale* sets its step, unit and direction."""
+        super().__init__(
+            min_val, max_val, default_val, precision=precision, has_neutral=has_neutral, inverted=inverted, scale=scale, parent=parent
+        )
         self.slider.tint = tint
 
         self._label_color = color
@@ -752,13 +842,16 @@ class CompactSlider(BaseSlider):
 
         self._update_edited_state()
 
+        if scale is not None:
+            step, precision, unit = scale.step, self._precision, scale.suffix
         self.spin.setSingleStep(step)
         # The slider's own arrow-key step lives in its internal precision-scaled int
         # space; without the scaling, a fractional step (most of them) never reaches
         # it and every slider falls back to Qt's raw 1-unit default (1/precision).
         self.slider.setSingleStep(max(1, round(step * precision)))
         if step >= 1.0:
-            self.spin.setDecimals(0)
+            if scale is None:
+                self.spin.setDecimals(0)
             self.slider.setTickInterval(int(step))
         # Qt moves a wheel notch by at most one page, so a page is never finer than the value shows.
         self.slider.scroll_page = self.slider.pageStep()
@@ -782,10 +875,15 @@ class CompactSlider(BaseSlider):
             self.setValue(value)
 
     def step(self, direction: int) -> None:
-        """Move one step up (1) or down (-1), ten with Shift held, without committing."""
+        """Move the shown number one step up (1) or down (-1), ten with Shift held, without committing."""
         if self.spin.hasFocus():
             self.spin.clearFocus()  # setValue skips a focused field; its typed value commits first
         count = 10 if QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+        if self.scale is not None:
+            target = self.scale.stored(self.scale.shown(self.value()) + direction * count * self.scale.step)
+            self.setValue(target, _rebase_commit=False)
+            self._schedule_emit()
+            return
         # A step finer than the shown decimals would round back onto the same value.
         step = max(self.spin.singleStep(), 10.0 ** -self.spin.decimals())
         target = self.value() + direction * count * step
@@ -887,7 +985,7 @@ class CompactSlider(BaseSlider):
             self._update_edited_state()
 
     def _update_edited_state(self) -> None:
-        edited = self.isEnabled() and abs(self.spin.value() - self._default) > 1e-6
+        edited = self.isEnabled() and not self.is_default(self.spin.value())
         inks = self.slider.inks
         name, value, dim = (inks.ink, inks.ink, inks.dim) if inks else (THEME.mark_edited, THEME.text_primary, THEME.text_hint)
         rest = self._label_color or (name if edited else dim)
@@ -1057,6 +1155,7 @@ def clone_slider(src: CompactSlider) -> CompactSlider:
             unit=src.spin.suffix(),
             inverted=src.slider.invertedAppearance(),
             tint=src.slider.tint,
+            scale=src.scale,
             **extra,
         )
         # Decimals are not a constructor argument, so a fine slider would drop back to 2.

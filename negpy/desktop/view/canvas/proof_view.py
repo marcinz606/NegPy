@@ -12,6 +12,7 @@ from negpy.desktop.view.styles.templates import bar_inks, ink_on, with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.spinner import SPIN_INTERVAL_MS, SPIN_STEP_DEG, SPINNER_RADIUS, draw_spinner
 from negpy.features.exposure.models import ExposureConfig
+from negpy.features.exposure.shown_units import shown_change, shown_text
 from negpy.features.proof.logic import ProofCell, ProofKind, Slot, clamp_pan, layout, neighbor, source_window
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.i18n import tr
@@ -142,14 +143,26 @@ class ProofView(QWidget):
         if proof.kind is not ProofKind.TONE:
             return [], [(i, cell.group, "") for i, cell in enumerate(proof.cells) if cell.group and not cell.slot[0]]
         shown, center = self._overlay.shown_exposure(), proof.cells[0].exposure
-        columns = [(0, tr("ISO-R Grade"), f"{shown.grade:.0f}")]
-        rows = [(0, tr("Print Density"), f"{shown.density:.2f}")]
+        columns = [(0, tr("ISO-R Grade"), shown_text("grade", shown.grade, ".0f"))]
+        rows = [(0, tr("Print Density"), shown_text("density", shown.density, ".2f"))]
         for i, cell in enumerate(proof.cells):
             col, row = cell.slot
             if col and not row:
-                columns.append((i, tr("Softer") if col < 0 else tr("Harder"), f"{round(cell.exposure.grade - center.grade, 2):+g}"))
+                columns.append(
+                    (
+                        i,
+                        tr("Softer") if col < 0 else tr("Harder"),
+                        f"{shown_change('grade', round(cell.exposure.grade - center.grade, 2)):+g}",
+                    )
+                )
             elif row and not col:
-                rows.append((i, tr("Lighter") if row < 0 else tr("Darker"), f"{round(cell.exposure.density - center.density, 2):+g}"))
+                rows.append(
+                    (
+                        i,
+                        tr("Lighter") if row < 0 else tr("Darker"),
+                        f"{shown_change('density', round(cell.exposure.density - center.density, 2)):+g}",
+                    )
+                )
         return columns, rows
 
     def _fonts(self) -> Tuple[QFont, QFont]:

@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure.papers import PAPER_PROFILES, effective_paper_profile
+from negpy.features.exposure.shown_units import shown_scale
 from negpy.features.geometry.logic import autocrop_detection_key, match_orientation
 from negpy.features.geometry.models import GeometryConfig, orients_on_arm, with_auto_crop_field
 from negpy.features.metadata.capture import place_summary
@@ -66,7 +67,10 @@ class SettingRow:
         return f"{self.section}.{self.fields[0]}"
 
 
-def _fmt_scalar(v) -> str:
+def _fmt_scalar(v, field: str = "") -> str:
+    scale = shown_scale(field)
+    if scale is not None and isinstance(v, (int, float)):
+        return scale.text(v)
     if isinstance(v, bool):
         return tr("On") if v else tr("Off")
     if v is None:
@@ -82,9 +86,9 @@ def _format(row: SettingRow, values: tuple) -> str:
     if row.fmt is not None:
         return row.fmt(values)
     if len(values) == 1:
-        return _fmt_scalar(values[0])
+        return _fmt_scalar(values[0], row.fields[0])
     if row.channels and len(row.channels) == len(values):
-        return " ".join(f"{c}{_fmt_scalar(v)}" for c, v in zip(row.channels, values))
+        return " ".join(f"{c}{_fmt_scalar(v, f)}" for c, f, v in zip(row.channels, row.fields, values))
     return " / ".join(_fmt_scalar(v) for v in values)
 
 
@@ -837,7 +841,7 @@ def preset_summary(data: Mapping[str, Any]) -> str:
     deliberately store a default value. Unknown keys are skipped."""
     lines = []
     for title, rows in CATALOG:
-        labels = [r.label for r in rows if any(f in data for f in r.fields)]
+        labels = [tr(r.label) for r in rows if any(f in data for f in r.fields)]
         if labels:
-            lines.append(f"{title}: {', '.join(labels)}")
+            lines.append(f"{tr(title)}: {', '.join(labels)}")
     return "\n".join(lines)

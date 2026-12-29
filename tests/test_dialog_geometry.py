@@ -13,7 +13,7 @@ from tests.conftest import FakeController, FakeRepo, dialog_classes
 
 NEGPY = Path(__file__).resolve().parents[1] / "negpy"
 KEY = "dialog_geometry_probe"
-FIXED_SIZE = {"CommandPalette"}
+FIXED_SIZE = {"CommandPalette", "ControlNamesDialog"}
 # Callables that pass the store on to a dialog they build.
 FORWARDERS = {"resolve_other_gear_pick", "GearItemsPanel", "GearPresetsPanel"}
 SIZING = {"resize", "setMinimumSize", "setMinimumWidth", "setWindowFlags", "float_over_app"}

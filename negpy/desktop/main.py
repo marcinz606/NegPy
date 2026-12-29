@@ -1,9 +1,9 @@
-from negpy.kernel.system.i18n import configure, install_qt_translations, tr
+from negpy.kernel.system.i18n import DARKROOM, configure, install_qt_translations, language, tr
 import os
 import sys
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, Qt, QThreadPool, qInstallMessageHandler
+from PyQt6.QtCore import QEvent, QObject, Qt, QThreadPool, QTimer, qInstallMessageHandler
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QProxyStyle, QStyle, QWidget
 
@@ -267,6 +267,19 @@ def _run_headless_render(launch, override_cfg) -> int:
         return 1
 
 
+def _ask_control_names(repo: StorageRepository) -> bool:
+    """False when the user quits NegPy instead of answering."""
+    from negpy.desktop.view.widgets.control_names_dialog import ControlNamesDialog
+
+    dialog = ControlNamesDialog()
+    dialog.exec()
+    if dialog.quitting:
+        return False
+    repo.save_global_setting("ui_names", dialog.names())
+    configure(language(), dialog.names())
+    return True
+
+
 def main() -> None:
     """
     Desktop entry point.
@@ -275,7 +288,7 @@ def main() -> None:
     setup_logging(level=override_cfg.log_level_int)
     _install_exception_hook()  # log unhandled slot exceptions to negpy.log instead of aborting
 
-    from negpy.desktop.launch import LaunchArgsError, LaunchServer, hand_off, parse_launch_args, server_name
+    from negpy.desktop.launch import LaunchArgsError, LaunchRequest, LaunchServer, hand_off, parse_launch_args, server_name
 
     # Before any database opens: a second launch hands its files to the open window and exits.
     try:
@@ -316,12 +329,11 @@ def main() -> None:
         # can be applied through QT_SCALE_FACTOR, which Qt reads only at startup.
         repo = StorageRepository(APP_CONFIG.edits_db_path, APP_CONFIG.settings_db_path)
         repo.initialize()
-        configure(str(repo.get_global_setting("ui_language", "system") or "system"))
+        names = repo.get_global_setting("ui_names", None)
+        # Asked before the tour, once: a start that ended at the question asks again.
+        ask_names = names is None and not repo.get_global_setting("tutorial_seen", False)
+        configure(str(repo.get_global_setting("ui_language", "system") or "system"), str(names or DARKROOM))
         use_scheme(str(repo.get_global_setting("ui_color_scheme", DEFAULT_SCHEME)))
-
-        # Load the catalog and the colors before UI modules construct their static parts.
-        from negpy.desktop.controller import AppController
-        from negpy.desktop.session import DesktopSessionManager
 
         # Preferences fills in the performance numbers override.toml left alone. After the
         # file's own apply() above, and still before QApplication reads any of them.
@@ -371,9 +383,6 @@ def main() -> None:
         qInstallMessageHandler(_filter_qt_messages)
         app = QApplication(sys.argv)
 
-        # Let Qt choose its platform before rendercanvas can override it at import time.
-        from negpy.desktop.view.main_window import MainWindow
-
         install_qt_translations(app)
         app.setApplicationName("NegPy")
         app.setStyle(_AppStyle("Fusion"))
@@ -388,15 +397,31 @@ def main() -> None:
 
             apply_theme(app)
 
+        # Before the question, so a second launch finds this one. What it sends waits for the window.
+        launch_server = LaunchServer(handoff_name, app)
+        waiting: list[LaunchRequest] = []
+        keep = launch_server.received.connect(waiting.append)
+        if ask_names and not _ask_control_names(repo):
+            sys.exit(0)
+
+        # After the catalogs and the colors, which fix the static parts of these modules. After QApplication
+        # too: Qt chooses its platform before rendercanvas can override it at import time.
+        from negpy.desktop.controller import AppController
+        from negpy.desktop.session import DesktopSessionManager
+        from negpy.desktop.view.main_window import MainWindow
+
         session_manager = DesktopSessionManager(repo)
         controller = AppController(session_manager)
 
         window = MainWindow(controller)
-        launch_server = LaunchServer(handoff_name, app)
-        launch_server.received.connect(window.open_launch_request)
         if launch.paths:
             window.open_launch_request(launch)
         window.show()
+        launch_server.received.disconnect(keep)
+        launch_server.received.connect(window.open_launch_request)
+        for request in waiting:
+            # After the first show has opened this launch's own files.
+            QTimer.singleShot(0, lambda request=request: window.open_launch_request(request))
 
         exit_code = app.exec()
         controller.cleanup()

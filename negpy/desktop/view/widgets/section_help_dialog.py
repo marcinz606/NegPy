@@ -4,7 +4,7 @@ docs/USER_GUIDE.md provides the English guides; localized guides use the same pa
 Both ship in the frozen build. Stable panel keys select each slice independently of its title.
 """
 
-from negpy.kernel.system.i18n import language, tr
+from negpy.kernel.system.i18n import digital_names, language, tr
 
 import re
 import sys
@@ -70,17 +70,22 @@ _HEADING_GAP = 2 * THEME.space_xl
 
 
 def _guides() -> dict[str, str]:
-    return _localized_guides(language())
+    return _localized_guides(language(), digital_names())
 
 
 @lru_cache(maxsize=4)
-def _localized_guides(locale: str) -> dict[str, str]:
+def _localized_guides(locale: str, digital: bool = False) -> dict[str, str]:
     """Section key → the markdown under its heading. Empty when the doc is unreadable,
-    which just means no section offers a guide."""
+    which just means no section offers a guide. *digital* swaps in the panels whose control
+    names or numbers differ in the Digital set."""
     guides = _read_guides("docs/USER_GUIDE.md") or _read_guides("negpy/translations/USER_GUIDE.en.md")
+    # Fall back per panel so missing translations keep the help button available.
+    if digital:
+        guides.update(_read_guides("negpy/translations/USER_GUIDE.digital.en.md"))
     if locale != "en":
-        # Fall back per panel so missing translations keep the help button available.
         guides.update(_read_guides(f"negpy/translations/USER_GUIDE.{locale}.md"))
+        if digital:
+            guides.update(_read_guides(f"negpy/translations/USER_GUIDE.digital.{locale}.md"))
     return guides
 
 

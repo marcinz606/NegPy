@@ -1,6 +1,6 @@
 """Find: one box that reaches every slider, card and action by name."""
 
-from negpy.kernel.system.i18n import tr
+from negpy.kernel.system.i18n import digital_names, other_names, tr
 
 from dataclasses import dataclass
 
@@ -122,6 +122,7 @@ class Entry:
     page: tuple[SegmentedChoice, int] | None = None
     value: float | None = None
     control: str = ""  # a paged slider's name without its page, for synonyms and order
+    other_names: tuple[str, ...] = ()  # its names in the set not in use
 
     @property
     def stem(self) -> str:
@@ -139,9 +140,10 @@ def make_entry(
 ) -> Entry:
     stem = control or name
     aliases = [word for word, names in SYNONYMS.items() if any(stem == tr(label) for label in names)]
+    others = {*other_names(stem), *filter(None, [getattr(target, "find_words", "")])}
     originals = {label for names in SYNONYMS.values() for label in names if tr(label) == stem}
     words = " ".join([name, where, *aliases, *sorted(originals)]).casefold()
-    return Entry(kind, name, where, target, words, page, value, control)
+    return Entry(kind, name, where, target, words, page, value, control, tuple(sorted(other.casefold() for other in others)))
 
 
 def show_page(entry: Entry) -> None:
@@ -150,8 +152,20 @@ def show_page(entry: Entry) -> None:
         chooser.setCurrentIndex(index)
 
 
+def _closeness(names: tuple[str, ...], q: str) -> int:
+    if q in names:
+        return 1
+    if any(name.startswith(q) for name in names):
+        return 2
+    if any(word.startswith(q) for name in names for word in name.split()):
+        return 3
+    return 4 if any(q in name for name in names) else 5
+
+
 def rank(entries: list[Entry], query: str) -> list[Entry]:
-    """Entries holding every query word: synonyms first, then exact, prefix, word prefix, substring."""
+    """Entries holding every query word: synonyms first, then exact, prefix, word prefix, substring. A
+    Darkroom name counts as much as the Digital one shown, after it on a tie; a Digital name in the Darkroom set
+    only adds its control at the end."""
     q = " ".join(query.casefold().split())
     if not q:
         return []
@@ -163,21 +177,17 @@ def rank(entries: list[Entry], query: str) -> list[Entry]:
                 synonym_rank[name] = min(i, synonym_rank.get(name, i))
     scored = []
     for entry in entries:
-        if not all(token in entry.words for token in q.split()):
+        named = all(token in entry.words for token in q.split())
+        if not named and not all(token in entry.words or any(token in name for name in entry.other_names) for token in q.split()):
             continue
-        name = entry.name.casefold()
         if entry.stem in synonym_rank:
             score = (0, synonym_rank[entry.stem])
-        elif name == q or entry.stem.casefold() == q:
-            score = (1, 0)
-        elif name.startswith(q):
-            score = (2, 0)
-        elif any(word.startswith(q) for word in name.split()):
-            score = (3, 0)
-        elif q in name:
-            score = (4, 0)
         else:
-            score = (5, 0)
+            score = (_closeness((entry.name.casefold(), entry.stem.casefold()), q) if named else 6, 0)
+            if digital_names():
+                # The scan's Exposure was never Print Density: the slider with the Digital numbers comes first.
+                renamed = 1 if getattr(entry.target, "scale", None) is not None else 2
+                score = min(score, (_closeness(entry.other_names, q), renamed))
         scored.append((score, _KIND_ORDER[entry.kind], entry.stem, entry.page[1] if entry.page else 0, entry))
     scored.sort(key=lambda item: item[:4])
     return [item[4] for item in scored]

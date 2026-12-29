@@ -1,4 +1,4 @@
-from negpy.kernel.system.i18n import LANGUAGES, tr
+from negpy.kernel.system.i18n import DARKROOM, LANGUAGES, tr
 import os
 from dataclasses import dataclass, fields
 
@@ -30,6 +30,7 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, SCHEMES, THEME, ThemeConfig
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
+from negpy.desktop.view.widgets.control_names_dialog import names_choice, names_example
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.desktop.view.widgets.model_download_dialog import ClipDownloadDialog, OrientDownloadDialog, megabytes
 from negpy.desktop.view.widgets.step_combo import StepCombo
@@ -264,6 +265,16 @@ class PreferencesDialog(QDialog):
         self.language_combo.currentIndexChanged.connect(self._on_language_changed)
         grid.addWidget(field_label(tr("Language")), row, 0)
         grid.addWidget(self.language_combo, row, 1)
+        row += 1
+
+        self.names_choice = names_choice()
+        self.names_choice.setCurrentIndex(max(0, self.names_choice.findData(self.repo.get_global_setting("ui_names", DARKROOM))))
+        self.names_choice.currentChanged.connect(self._on_names_changed)
+        grid.addWidget(field_label(tr("Control names")), row, 0)
+        grid.addWidget(self.names_choice, row, 1)
+        row += 1
+        self.names_hint = hint_label(names_example(self.names_choice.currentData()))
+        grid.addWidget(self.names_hint, row, 0, 1, 2)
         row += 1
 
         grid.addWidget(field_label(tr("UI scale")), row, 0)
@@ -621,6 +632,11 @@ class PreferencesDialog(QDialog):
 
     def _on_language_changed(self, index: int) -> None:
         self.repo.save_global_setting("ui_language", self.language_combo.currentData())
+        self._mark_restart()
+
+    def _on_names_changed(self, index: int) -> None:
+        self.repo.save_global_setting("ui_names", self.names_choice.currentData())
+        self.names_hint.setText(names_example(self.names_choice.currentData()))
         self._mark_restart()
 
     def _on_sticky_settings_changed(self, checked: bool) -> None:

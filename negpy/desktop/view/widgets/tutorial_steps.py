@@ -348,7 +348,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
                 value=_k("toggle_ring_around"),
             ),
             lambda w: cp(w).color_section,
-            task=tr("Click Pick WB, then a gray area in the picture, or drag a filter slider."),
+            task=tr("Click Pick WB, then a gray area in the picture, or drag a color slider."),
             watch=lambda w: (w.state.config.exposure.wb_cyan, w.state.config.exposure.wb_magenta, w.state.config.exposure.wb_yellow),
             guide=("color", "Filtration"),
             offer=_DEMO,

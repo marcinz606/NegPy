@@ -44,6 +44,7 @@ from negpy.desktop.view.shortcut_registry import (
     default_bindings,
     default_slider_steps,
 )
+from negpy.desktop.view.slider_shortcut_groups import SLIDER_GROUP_BY_ID
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.desktop.view.widgets.key_sequence_edit import KeypadAwareKeySequenceEdit
@@ -66,6 +67,8 @@ class ShortcutEditorDialog(QDialog):
         self._initial_slider_steps = dict(slider_steps or default_slider_steps())
         self._edits: dict[str, KeypadAwareKeySequenceEdit] = {}
         self._step_edits: dict[str, QDoubleSpinBox] = {}
+        # The number put in each box and the step it stands for, None for the default.
+        self._shown_steps: dict[str, tuple[float, float | None]] = {}
         self._sections: dict[str, CollapsibleSection] = {}
         self._row_widgets: dict[str, QFrame] = {}
         self._row_focus_edits: dict[str, KeypadAwareKeySequenceEdit] = {}
@@ -348,14 +351,19 @@ class ShortcutEditorDialog(QDialog):
         spin.setDecimals(group.step_decimals)
         spin.setMinimum(10**-group.step_decimals)
         spin.setMaximum(10_000.0)
-        spin.setSingleStep(group.default_step)
+        spin.setSingleStep(group.shown_step(group.default_step))
         spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
         if group.step_suffix:
             spin.setSuffix(group.step_suffix)
-        spin.setValue(self._initial_slider_steps.get(group.id, group.default_step))
         spin.setToolTip(tr("Amount applied per shortcut press"))
         self._step_edits[group.id] = spin
+        self._show_step(group.id, self._initial_slider_steps.get(group.id, group.default_step))
         return spin
+
+    def _show_step(self, group_id: str, step: float) -> None:
+        spin = self._step_edits[group_id]
+        spin.setValue(SLIDER_GROUP_BY_ID[group_id].shown_step(step))
+        self._shown_steps[group_id] = (spin.value(), step)
 
     def _reset_all(self) -> None:
         for action_id, key in default_bindings().items():
@@ -363,7 +371,8 @@ class ShortcutEditorDialog(QDialog):
                 self._edits[action_id].setKeySequence(QKeySequence(key))
         for group_id, value in default_slider_steps().items():
             if group_id in self._step_edits:
-                self._step_edits[group_id].setValue(value)
+                self._show_step(group_id, value)
+                self._shown_steps[group_id] = (self._step_edits[group_id].value(), None)
         self._reload_search_model()
 
     def _portable(self, edit: KeypadAwareKeySequenceEdit) -> str:
@@ -373,7 +382,16 @@ class ShortcutEditorDialog(QDialog):
         return {action_id: self._portable(edit) for action_id, edit in self._edits.items()}
 
     def slider_steps(self) -> dict[str, float]:
-        return {group_id: float(spin.value()) for group_id, spin in self._step_edits.items()}
+        """Without the steps a reset cleared: each set of names has defaults of its own."""
+        steps = {}
+        for group_id, spin in self._step_edits.items():
+            # A step the box can only show rounded stays as it is until someone changes it.
+            shown, step = self._shown_steps[group_id]
+            if spin.value() != shown:
+                step = SLIDER_GROUP_BY_ID[group_id].stored_step(spin.value())
+            if step is not None:
+                steps[group_id] = step
+        return steps
 
     def _save(self) -> None:
         seen: dict[tuple[str, str], str] = {}

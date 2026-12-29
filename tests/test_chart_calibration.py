@@ -4,6 +4,7 @@ import pytest
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.process import chart as ch
 from negpy.kernel.image.logic import lab_to_rgb_working, working_oetf_encode
+from negpy.kernel.system import i18n
 
 _CELL = 20
 _GAP = 6
@@ -191,6 +192,15 @@ def test_dialog_saves_a_measured_profile(monkeypatch, tmp_path) -> None:
     assert CrosstalkProfiles.get_type("Test Rig") == "measured"
     assert CrosstalkProfiles.get_matrix("Test Rig")[1] == pytest.approx(-0.1)
     assert dlg.cancel_btn.text() == "Close"
+    # The Digital set's Cyan is a slider; the chart's is a patch.
+    try:
+        i18n.configure("en", i18n.DIGITAL)
+        monkeypatch.setattr(dlg, "_chart", lambda: ch.COLORCHECKER_24)
+        after = np.where(np.array(ch.COLORCHECKER_24.patch_names) == "Cyan", 9.0, after)
+        dlg._on_fitted(ch.ChartFit(tuple(m), np.full(24, 9.0), after + 3.0, 1, np.full(24, 8.0), after))
+    finally:
+        i18n.configure("en")
+    assert "Farthest patch: Cyan, 9.0" in dlg.result_label.text()
     dlg.done(0)
 
 

@@ -3,6 +3,7 @@ from dataclasses import replace
 
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure.logic import kelvin_to_wb, wb_to_kelvin
+from negpy.features.exposure.shown_units import shown_change
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.transparency.logic import slide_kelvin_to_wb, slide_wb_to_kelvin
 from negpy.kernel.system.i18n import tr
@@ -209,4 +210,4 @@ def move_summary(old: WorkspaceConfig, new: WorkspaceConfig, progress: PickBette
     delta = param_value(new, param) - param_value(old, param)
     if abs(delta) < 1e-9:
         return tr(param.name)
-    return f"{tr(param.name)} {delta:+g}"
+    return f"{tr(param.name)} {shown_change(param.field, delta):+g}"

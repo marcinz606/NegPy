@@ -1,8 +1,9 @@
-from negpy.kernel.system.i18n import tr
+from negpy.kernel.system.i18n import digital_names, tr
 import qtawesome as qta
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QColorDialog
 
+from negpy.features.exposure.shown_units import shown_scale
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.icons import small
@@ -24,7 +25,12 @@ class FinishSidebar(BaseSidebar):
 
         self.layout.addWidget(section_subheader(tr("VIGNETTE")))
 
-        self.vignette_burn_slider = CompactSlider(tr("Burn"), -2.0, 2.0, default.vignette_stops, value=conf.vignette_stops, unit=" st")
+        # Not a Digital name of "Burn": a Dodge & Burn mask keeps that word in both sets.
+        burn, other = (tr("Amount"), tr("Burn")) if digital_names() else (tr("Burn"), tr("Amount"))
+        self.vignette_burn_slider = CompactSlider(
+            burn, -2.0, 2.0, default.vignette_stops, value=conf.vignette_stops, unit=" st", scale=shown_scale("vignette_stops")
+        )
+        self.vignette_burn_slider.find_words = other
 
         self.vignette_size_slider = CompactSlider(tr("Size"), 0.0, 1.0, default.vignette_size, value=conf.vignette_size)
         self.vignette_roundness_slider = CompactSlider(tr("Roundness"), 0.0, 1.0, default.vignette_roundness, value=conf.vignette_roundness)
