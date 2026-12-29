@@ -6,6 +6,7 @@ from typing import Dict, List, Sequence, Tuple
 
 from negpy.features.exposure.models import ExposureConfig
 from negpy.features.exposure.placement import DENSITY_RANGE
+from negpy.kernel.system.i18n import mark, tr
 
 Slot = Tuple[float, float]  # (column, row) offset from the center, in cells
 Rect = Tuple[float, float, float, float]  # x, y, width, height
@@ -31,13 +32,21 @@ _GRADE_RANGE = (50.0, 180.0)
 # (magenta, yellow) steps per color. One filter comes before two, so at the end of a slider the
 # cell that survives a duplicate carries the color it really moves toward.
 _RING_MOVES = {"Y": (0, 1), "M": (1, 0), "G": (-1, 0), "B": (0, -1), "R": (1, 1), "C": (-1, -1)}
+_HUE_NAMES = {
+    "Y": mark("Yellow"),
+    "M": mark("Magenta"),
+    "G": mark("Green"),
+    "B": mark("Blue"),
+    "R": mark("Red"),
+    "C": mark("Cyan"),
+}
 _RING_WIDE: Dict[str, Slot] = {"G": (-0.5, -1), "Y": (0.5, -1), "C": (-1, 0), "R": (1, 0), "B": (-0.5, 1), "M": (0.5, 1)}
 _RING_TALL: Dict[str, Slot] = {"G": (-1, -0.5), "Y": (1, -0.5), "C": (-2, 0), "R": (2, 0), "B": (-1, 0.5), "M": (1, 0.5)}
 
 
 @dataclass(frozen=True)
 class ProofCell:
-    label: str
+    label: str  # the name under the picture
     slot: Slot
     exposure: ExposureConfig
     hue: str = ""
@@ -60,15 +69,16 @@ def ring_cells(exposure: ExposureConfig, step: int, region: int) -> List[ProofCe
     """The six filtration steps of the color wheel, on the filters of one tonal range."""
     magenta, yellow = RING_FIELDS[region]
     size = RING_STEPS_CC[step] / RING_CC_PER_UNIT
-    cells = [ProofCell("", (0, 0), exposure)]
+    cells = [ProofCell(tr("Your edit"), (0, 0), exposure)]
     for hue, (m, y) in _RING_MOVES.items():
         moved = {field: _step(getattr(exposure, field), by * size, _FILTER_RANGE) for field, by in ((magenta, m), (yellow, y)) if by}
-        cells.append(ProofCell(hue, _RING_WIDE[hue], replace(exposure, **moved), hue))
+        cells.append(ProofCell(tr(_HUE_NAMES[hue]), _RING_WIDE[hue], replace(exposure, **moved), hue))
     return _distinct(cells)
 
 
 def tone_cells(exposure: ExposureConfig, step: int) -> List[ProofCell]:
-    """Density down the rows and grade across the columns, one step each way. A higher ISO-R is softer."""
+    """Density down the rows and grade across the columns, one step each way. A higher ISO-R is softer.
+    The cells take no label: the view names each row and column once."""
     d_step, g_step = TONE_STEPS[step]
     cells = [ProofCell("", (0, 0), exposure)]
     for row, col in ((-1, 0), (0, -1), (0, 1), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)):
@@ -77,9 +87,7 @@ def tone_cells(exposure: ExposureConfig, step: int) -> List[ProofCell]:
             moved["density"] = _step(exposure.density, row * d_step, DENSITY_RANGE)
         if col:
             moved["grade"] = _step(exposure.grade, -col * g_step, _GRADE_RANGE)
-        names = {"density": "D", "grade": "R"}
-        label = "  ".join(f"{names[f]} {round(v - getattr(exposure, f), 2):+g}" for f, v in moved.items())
-        cells.append(ProofCell(label, (col, row), replace(exposure, **moved)))
+        cells.append(ProofCell("", (col, row), replace(exposure, **moved)))
     return _distinct(cells)
 
 
@@ -105,28 +113,29 @@ def paper_cells(exposure: ExposureConfig, order: Sequence[Tuple[str, str]]) -> L
     return [ProofCell(name, slot, replace(exposure, paper_profile=key)) for (key, name), slot in zip(order, slots)]
 
 
-def pick_cells(exposure: ExposureConfig, left: ExposureConfig, right: ExposureConfig, skip: str) -> List[ProofCell]:
-    """`skip` names the center, which passes the round."""
-    return [ProofCell(skip, (0, 0), exposure), ProofCell("A", (-1, 0), left), ProofCell("B", (1, 0), right)]
+def pick_cells(exposure: ExposureConfig, left: ExposureConfig, right: ExposureConfig) -> List[ProofCell]:
+    return [ProofCell(tr("Your edit"), (0, 0), exposure), ProofCell("A", (-1, 0), left), ProofCell("B", (1, 0), right)]
 
 
-def cell_rects(slots: Sequence[Slot], aspect: float, width: float, height: float, gap: float) -> List[Rect]:
-    """Equal cells of the print's aspect, as large as the area takes; empty when there is no room."""
+def cell_rects(slots: Sequence[Slot], aspect: float, width: float, height: float, gap: float, caption: float = 0) -> List[Rect]:
+    """Equal cells of the print's aspect, as large as the area takes, each with `caption` free under it;
+    empty when there is no room."""
     if not slots or aspect <= 0:
         return []
     reach_x, reach_y = (max(abs(s[axis]) for s in slots) for axis in (0, 1))
-    w = min((width - 2 * reach_x * gap) / (2 * reach_x + 1), (height - 2 * reach_y * gap) / (2 * reach_y + 1) * aspect)
+    w = min((width - 2 * reach_x * gap) / (2 * reach_x + 1), ((height - 2 * reach_y * gap) / (2 * reach_y + 1) - caption) * aspect)
     h = w / aspect
     if w < 1 or h < 1:
         return []
-    return [(width / 2 + x * (w + gap) - w / 2, height / 2 + y * (h + gap) - h / 2, w, h) for x, y in slots]
+    tall = h + caption
+    return [(width / 2 + x * (w + gap) - w / 2, height / 2 + y * (tall + gap) - tall / 2, w, h) for x, y in slots]
 
 
-def layout(cells: Sequence[ProofCell], aspect: float, width: float, height: float, gap: float) -> List[Rect]:
+def layout(cells: Sequence[ProofCell], aspect: float, width: float, height: float, gap: float, caption: float = 0) -> List[Rect]:
     """`cell_rects` for a proof. The ring takes the arrangement that gives the larger cells."""
-    rects = cell_rects([c.slot for c in cells], aspect, width, height, gap)
+    rects = cell_rects([c.slot for c in cells], aspect, width, height, gap, caption)
     if any(c.hue for c in cells):
-        tall = cell_rects([_RING_TALL.get(c.hue, c.slot) for c in cells], aspect, width, height, gap)
+        tall = cell_rects([_RING_TALL.get(c.hue, c.slot) for c in cells], aspect, width, height, gap, caption)
         if tall and (not rects or tall[0][2] > rects[0][2]):
             return tall
     return rects

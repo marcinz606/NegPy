@@ -1,5 +1,6 @@
 """The proof view on a real canvas: one zoom for every cell, clicks, drags and the frame's own zoom."""
 
+from dataclasses import replace
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -16,7 +17,7 @@ from negpy.desktop.view.keyboard_shortcuts import _step_file
 from negpy.desktop.view.styles.templates import contrast
 from negpy.desktop.view.styles.theme import THEME
 from negpy.features.exposure.models import ExposureConfig
-from negpy.features.proof.logic import MEDIUM, ProofKind, source_window, tone_cells
+from negpy.features.proof.logic import MEDIUM, ProofKind, ring_cells, source_window, tone_cells
 from negpy.kernel.system.config import APP_CONFIG
 
 _LEFT = Qt.MouseButton.LeftButton
@@ -218,6 +219,61 @@ def test_a_cell_still_printing_shows_a_plain_tile(canvas):
         return {shot.pixelColor(int((rect.x() + fx * rect.width()) * scale), y).name() for fx in (0.2, 0.5, 0.8)}
 
     assert len(across(0)) > 1 and len(across(5)) == 1
+
+
+@pytest.mark.parametrize("size", [(900, 620), (460, 420), (1400, 500)])
+@pytest.mark.parametrize("kind", [ProofKind.TONE, ProofKind.COLOR])
+def test_the_words_lie_outside_the_pictures(canvas, kind, size):
+    proof = _open(canvas)
+    canvas.proof_view.resize(*size)
+    if kind is ProofKind.COLOR:
+        proof.kind, proof.cells = kind, ring_cells(ExposureConfig(), MEDIUM, 0)
+        proof.frames = {cell.exposure: _frame(0.5) for cell in proof.cells}
+        canvas.proof_view.sync()
+    view = canvas.proof_view
+    rects, lines = view._place()
+    assert lines
+    shot = view.grab().toImage()
+    scale = shot.width() / view.width()
+    ground = view._background().name()
+
+    def colors(x0, y0, x1, y1) -> set:
+        steps = [i / 40 for i in range(41)]
+        return {shot.pixelColor(int((x0 + (x1 - x0) * u) * scale), int((y0 + (y1 - y0) * v) * scale)).name() for u in steps for v in steps}
+
+    for r in rects:
+        assert len(colors(r.x() + 4, r.y() + 4, r.x() + r.width() * 0.4, r.bottom() - 4)) == 1
+    if kind is ProofKind.TONE:
+        left, top = min(r.x() for r in rects), min(r.y() for r in rects)
+        assert len(colors(left, 0, max(r.right() for r in rects), top - 4)) > 1, "column headings"
+        assert len(colors(0, top, left - 4, max(r.bottom() for r in rects))) > 1, "row headings"
+    else:
+        for r in rects:
+            assert len(colors(r.x(), r.bottom() + 6, r.right(), r.bottom() + 22)) > 1
+    edges = (
+        colors(0, 0, view.width() - 1, 1)
+        | colors(0, 0, 1, view.height() - 1)
+        | colors(view.width() - 2, 0, view.width() - 1, view.height() - 1)
+    )
+    assert edges == {ground}
+
+
+def test_the_headings_name_the_controls_with_their_value_now(canvas):
+    proof = _open(canvas)
+    view = canvas.proof_view
+    canvas.state.config = replace(canvas.state.config, exposure=replace(ExposureConfig(), grade=103.0, density=0.89))
+    view.sync()
+    assert view._columns == {0.0: ("ISO-R Grade", "103"), -1: ("Softer", "+10"), 1: ("Harder", "-10")}
+    assert view._rows == {0.0: ("Print Density", "0.89"), -1: ("Lighter", "-0.2"), 1: ("Darker", "+0.2")}
+    proof.cells = [cell for cell in proof.cells if cell.slot[0] <= 0]
+    view.sync()
+    assert 1 not in view._columns, "no heading for a column that a slider's end removes"
+
+
+def test_no_words_where_the_pictures_are_small(canvas):
+    _open(canvas)
+    canvas.proof_view.resize(200, 180)
+    assert canvas.proof_view._place()[1] == 0
 
 
 @pytest.mark.parametrize("ground", ["black", "dark_grey", "mid_grey", "light_grey", "white"])

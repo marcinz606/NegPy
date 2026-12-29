@@ -90,17 +90,19 @@ def test_every_paper_has_its_own_slot(count):
 
 def test_pick_puts_the_center_between_the_two():
     left, right = replace(BASE, density=1.3), replace(BASE, density=0.7)
-    cells = pick_cells(BASE, left, right, "Skip")
-    assert [(c.label, c.slot, c.exposure) for c in cells] == [("Skip", (0, 0), BASE), ("A", (-1, 0), left), ("B", (1, 0), right)]
+    cells = pick_cells(BASE, left, right)
+    assert [(c.label, c.slot, c.exposure) for c in cells] == [("Your edit", (0, 0), BASE), ("A", (-1, 0), left), ("B", (1, 0), right)]
 
 
 @pytest.mark.parametrize("aspect", [1.5, 1.0, 0.66, 3.0])
 @pytest.mark.parametrize("size", [(1400, 900), (600, 1200)])
-def test_cells_fill_the_area_without_overlap(aspect, size):
+@pytest.mark.parametrize("caption", [0, 24])
+def test_cells_and_their_names_fill_the_area_without_overlap(aspect, size, caption):
     for cells in (ring_cells(BASE, MEDIUM, 0), tone_cells(BASE, MEDIUM)):
-        rects = layout(cells, aspect, *size, 6)
+        rects = layout(cells, aspect, *size, 6, caption)
+        assert all(w / h == pytest.approx(aspect) for _, _, w, h in rects)
+        rects = [(x, y, w, h + caption) for x, y, w, h in rects]
         for i, (x, y, w, h) in enumerate(rects):
-            assert w / h == pytest.approx(aspect)
             assert x >= -1e-6 and y >= -1e-6 and x + w <= size[0] + 1e-6 and y + h <= size[1] + 1e-6
             for x2, y2, w2, h2 in rects[:i]:
                 assert x + w <= x2 + 1e-6 or x2 + w2 <= x + 1e-6 or y + h <= y2 + 1e-6 or y2 + h2 <= y + 1e-6
@@ -135,7 +137,7 @@ def _reached(rects) -> set:
 
 @pytest.mark.parametrize("aspect", [1.5, 1.0, 0.66])
 def test_the_arrow_keys_reach_every_version(aspect):
-    pick = pick_cells(BASE, replace(BASE, density=1.3), replace(BASE, density=0.7), "Skip")
+    pick = pick_cells(BASE, replace(BASE, density=1.3), replace(BASE, density=0.7))
     proofs = [ring_cells(BASE, MEDIUM, 0), tone_cells(BASE, MEDIUM), pick]
     proofs += [paper_cells(BASE, [(f"p{i}", "") for i in range(count)]) for count in range(1, 30)]
     for cells in proofs:
@@ -148,6 +150,10 @@ def test_an_arrow_goes_straight_first_and_stops_at_the_edge():
     right = neighbor(rects, 0, 1, 0)
     assert cells[right].slot == (1, 0) and neighbor(rects, right, 1, 0) == right
     assert cells[neighbor(rects, right, 0, -1)].slot == (1, -1)
+
+
+def test_the_ring_names_its_colors_in_full():
+    assert [c.label for c in ring_cells(BASE, MEDIUM, 0)] == ["Your edit", "Yellow", "Magenta", "Green", "Blue", "Red", "Cyan"]
 
 
 def test_view_shows_the_whole_print_at_fit_and_never_leaves_it():

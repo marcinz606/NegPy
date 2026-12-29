@@ -4703,7 +4703,7 @@ class AppController(QObject):
             return paper_cells(exposure, [(key, names[key]) for key in proof.papers])
         if proof.progress is not None:
             left, right = current_pair(self.state.config, proof.progress, scale=PICK_SCALES[proof.step])
-            return pick_cells(exposure, left.exposure, right.exposure, tr("Skip"))
+            return pick_cells(exposure, left.exposure, right.exposure)
         return tone_cells(exposure, proof.step)
 
     def _print_proof(self) -> None:

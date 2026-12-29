@@ -54,6 +54,7 @@ from negpy.features.exposure.analysis import (
     zone_shares,
 )
 from negpy.features.exposure.bw_filter import printed_exposure, printed_local
+from negpy.features.exposure.models import ExposureConfig
 from negpy.features.exposure.densitometer import zone_roman
 from negpy.features.geometry.logic import (
     compute_geometry_crop_rect,
@@ -3709,11 +3710,15 @@ class CanvasOverlay(QWidget):
         path = self.state.current_file_path
         return os.path.basename(path) if path else ""
 
-    def recipe(self, *, brief: bool = False, with_frame: bool = True) -> List[str]:
-        """The print recipe with the metered values the sliders show."""
+    def shown_exposure(self) -> ExposureConfig:
+        """The exposure the print renders, with the metered values the sliders show."""
         conf = self.state.config
         meters = self.state.auto_meters.get(self.state.current_file_hash or "", {})
-        exposure = replace(printed_exposure(conf.process, conf.exposure), **shown_values(conf, meters))
+        return replace(printed_exposure(conf.process, conf.exposure), **shown_values(conf, meters))
+
+    def recipe(self, *, brief: bool = False, with_frame: bool = True) -> List[str]:
+        conf = self.state.config
+        exposure = self.shown_exposure()
         local = printed_local(conf.process, conf.local)
         return recipe_lines(exposure, local, conf.finish, frame=self._frame_name() if with_frame else "", brief=brief)
 

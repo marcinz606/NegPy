@@ -1026,7 +1026,7 @@ class ActionToolbar(QWidget):
                 ProofKind.PICK: tr("Pick Better"),
             }[proof.kind]
         )
-        self.proof_title.setText(proof.title or proof.cells[0].label)
+        self.proof_title.setText(proof.title)
         self.proof_title.setMinimumWidth(self.proof_title.sizeHint().width())
         for choice, index in ((self.proof_step, proof.step), (self.proof_region, proof.region)):
             choice.blockSignals(True)

@@ -1381,7 +1381,7 @@ class TestProofRow(unittest.TestCase):
     def test_the_row_shows_the_session_and_does_not_write_it_back(self):
         tb = self._proof_up(ProofKind.COLOR, step=2, region=1)
         self.assertEqual((tb.proof_step.currentIndex(), tb.proof_region.currentIndex()), (2, 1))
-        self.assertEqual(tb.proof_title.text(), "Ektacolor")
+        self.assertTrue(tb.proof_title.isHidden(), "the center carries its name in the view")
         self.assertFalse(tb.btn_proof_undo.isEnabled())
         tb.controller.set_proof_step.assert_not_called()
         tb.controller.set_proof_region.assert_not_called()

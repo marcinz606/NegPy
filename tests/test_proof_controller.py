@@ -305,7 +305,9 @@ def test_removing_the_last_photo_keeps_the_picks(ctl):
 
 def test_quitting_keeps_the_picks(ctl):
     picked = _picked(ctl)
-    ctl.cleanup()
+    # The GPU device is shared: a canvas of another test can still read from it.
+    with patch("negpy.desktop.controller.GPUDevice.destroy_singleton"):
+        ctl.cleanup()
     assert _saved(ctl) == picked
 
 
