@@ -788,6 +788,30 @@ def ir_defect_score(ratio: np.ndarray, cutoff: float, onset: float = _IR_GAIN_ID
     return negpy_core.ir_defect_score(np.ascontiguousarray(ratio, dtype=np.float32), constants)
 
 
+def ir_repair_score(
+    ratio: np.ndarray, img_det: np.ndarray, cutoff: float, onset: float, *, overlay: bool = True
+) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """Fill score and optional preview overlay. A thin ridge needs no extra pixel of erosion."""
+    score, corrected, _ = ir_repair_masks(ratio, img_det, cutoff, onset, overlay=overlay)
+    return score, corrected
+
+
+def ir_repair_masks(
+    ratio: np.ndarray, img_det: np.ndarray, cutoff: float, onset: float, *, overlay: bool = True
+) -> Tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
+    """Route the primary cores before a thin scratch can join two components."""
+    from negpy.features.retouch.ir_scratch import faint_scratch_mask
+
+    score = ir_defect_score(ratio, cutoff, onset)
+    routed = route_wide_defects(score)
+    scratches = faint_scratch_mask(ratio, img_det, onset, routed)
+    score[scratches] = _IR_SCORE_FLOOR
+    if not overlay:
+        return score, None, routed
+    scratches |= ratio < onset
+    return score, scratches, routed
+
+
 def _fill_supports(buffer_long_edge: int, factor: float) -> Tuple[int, ...]:
     """Fill ladder in buffer px: ``_IR_FILL_SCALES`` at the detection plane, plus a coarse rung
     at the reference footprint when detection runs finer than it. Both ends carry: a small fine

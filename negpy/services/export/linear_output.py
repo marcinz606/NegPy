@@ -292,11 +292,12 @@ def _apply_ice(rgb: np.ndarray, ir: np.ndarray, retouch: RetouchConfig) -> np.nd
         apply_ir_attenuation,
         apply_score_repair,
         downsample_ir,
-        ir_defect_score,
         ir_attenuation_onset,
         ir_detect_cutoff,
         ir_detect_target,
-        ir_ratio_and_gain,
+        ir_gain,
+        ir_ratio,
+        ir_repair_score,
     )
 
     target = ir_detect_target(max(rgb.shape[:2]), max(rgb.shape[:2]))
@@ -308,11 +309,11 @@ def _apply_ice(rgb: np.ndarray, ir: np.ndarray, retouch: RetouchConfig) -> np.nd
     else:
         rgb_det = rgb
     onset = ir_attenuation_onset(retouch.ir_threshold)
-    ratio_det, gain_det, degenerate, _ = ir_ratio_and_gain(ir_det, rgb_det, onset)
+    ratio_det, rgb_det, degenerate, gammas = ir_ratio(ir_det, rgb_det)
     if degenerate:
         return rgb
-    score_det = ir_defect_score(ratio_det, ir_detect_cutoff(retouch.ir_threshold, retouch.ir_attenuation), onset)
-    out = apply_ir_attenuation(rgb, gain_det) if retouch.ir_attenuation else rgb
+    score_det, _ = ir_repair_score(ratio_det, rgb_det, ir_detect_cutoff(retouch.ir_threshold, retouch.ir_attenuation), onset, overlay=False)
+    out = apply_ir_attenuation(rgb, ir_gain(ratio_det, rgb_det, gammas, onset)) if retouch.ir_attenuation else rgb
     out = apply_score_repair(out, score_det)
     return out
 

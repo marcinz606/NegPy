@@ -70,12 +70,12 @@ from negpy.features.retouch.logic import (
     hair_bake_token,
     ir_bake_token,
     luma_bake_token,
-    ir_defect_score,
     ir_detect_cutoff,
     ir_detect_target,
     ir_attenuation_onset,
     ir_gain,
     ir_ratio,
+    ir_repair_masks,
     is_search_stroke,
     lines_to_score,
     manual_bake_token,
@@ -670,15 +670,16 @@ class ImageProcessor:
         onset = ir_attenuation_onset(ret.ir_threshold)
         cached = self._ir_recon_cache.get(key)
         if cached is not None:
-            out, routed = cached
+            out, routed, corrected = cached
         else:
             self._slow_step("removing IR dust")
-            score_det = ir_defect_score(ratio_det, ir_detect_cutoff(ret.ir_threshold, ret.ir_attenuation), onset)
+            score_det, corrected, routed = ir_repair_masks(
+                ratio_det, img_det, ir_detect_cutoff(ret.ir_threshold, ret.ir_attenuation), onset
+            )
             out = apply_ir_attenuation(img, ir_gain(ratio_det, img_det, gammas, onset)) if ret.ir_attenuation else img
             out = apply_score_repair(out, score_det)
-            routed = route_wide_defects(score_det)
-            self._ir_recon_cache.put(key, (out, routed))
-        return out, (ratio_det < onset), False, routed
+            self._ir_recon_cache.put(key, (out, routed, corrected))
+        return out, corrected, False, routed
 
     def _hair_inpaint(self, img: np.ndarray, hair_masks: List[np.ndarray], cache_key: str, label: str = _DUST_STEP) -> np.ndarray:
         """Structure-following inpaint of detected hairs, baked into the source before
