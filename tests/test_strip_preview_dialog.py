@@ -1461,10 +1461,10 @@ def test_a_crop_on_the_large_picture_belongs_to_the_current_frame() -> None:
 
     QTest.keyClick(dialog.frame_view, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
     assert list(dialog.frame_windows()) == [2]
-    assert dialog._tiles[2].label.window() == pytest.approx((0.0, 0.0, 0.99, 1.0))
+    assert dialog._tiles[2].label.scan_rect() == pytest.approx((0.0, 0.0, 0.99, 1.0))
 
     dialog._select(3)
-    assert dialog.frame_view.window() is None
+    assert dialog.frame_view.scan_rect() is None
     dialog._select(2)
     dialog.clear_crop_btn.click()
     assert dialog.frame_windows() == {}

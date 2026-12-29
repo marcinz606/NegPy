@@ -84,7 +84,8 @@ class ScanWindowLabel(QLabel):
         self._rect = tuple(rect) if rect is not None else None  # type: ignore[assignment]
         self.update()
 
-    def window(self) -> Optional[Rect]:
+    def scan_rect(self) -> Optional[Rect]:
+        """A method named ``window`` hides ``QWidget.window()``, which app-wide event filters call."""
         return self._rect
 
     def set_offset_indicators(self, indicators: list[tuple[float, str]]) -> None:

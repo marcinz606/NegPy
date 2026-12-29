@@ -2,7 +2,7 @@
 no addressable frame adapter (Plustek: one manual holder, not a strip/roll feeder —
 see StripPreviewDialog for that case).
 
-Read after ``exec()`` via ``window()``.
+Read after ``exec()`` via ``scan_rect()``.
 """
 
 from negpy.kernel.system.i18n import tr
@@ -95,8 +95,8 @@ class QuickScanPreviewDialog(RollPreviewSignalsMixin, QDialog):
 
     # ── result getters ────────────────────────────────────────────────
 
-    def window(self):
-        return self.label.window()
+    def scan_rect(self):
+        return self.label.scan_rect()
 
     def scan_requested(self) -> bool:
         """True when the dialog was accepted via Scan Frame (start now), not Apply Window."""
