@@ -4715,6 +4715,9 @@ class AppController(QObject):
         # The round before stays, so Undo and a step back need no new print.
         shown.update(cell.exposure for cell in proof.cells)
         proof.frames = {exposure: frame for exposure, frame in proof.frames.items() if exposure in shown}
+        display = self.display_transform_params()
+        if display != proof.display:
+            proof.display, proof.frames = display, {}
         if proof.progress is not None:
             param = PICK_PARAMS[effective_order(proof.progress)[proof.progress.param_index]]
             proof.title = tr("Round {round} · {name}", round=proof.progress.round_number, name=tr(param.name))
@@ -4723,11 +4726,12 @@ class AppController(QObject):
         missing = tuple(cell.exposure for cell in proof.cells if cell.exposure not in proof.frames)
         if missing:
             cam_xyz, camera_wb = self._effective_cam_xyz()
+            raw = self.state.preview_raw
             self._pool_overwrites += 1
             self._shared_texture_taken()
             self.proof_requested.emit(
                 ProofTask(
-                    buffer=self.state.preview_raw,
+                    buffer=raw,
                     config=self.state.config,
                     source_hash=self.state.current_file_hash or "preview",
                     # Never HQ: a cell shows a fraction of the canvas, and every round prints several.
@@ -4739,7 +4743,10 @@ class AppController(QObject):
                     detect_buffer=self.state.preview_detect,
                     cam_xyz=cam_xyz,
                     camera_wb=camera_wb,
+                    gain_slices=self._preview_gain_slices(self.active_diptych()),
                     source_orientation=self.state.preview_orientation,
+                    full_size=raw is not None and holds_grain(raw.shape, self.state.original_res),
+                    display=display,
                 )
             )
         self.proof_changed.emit()
@@ -9496,6 +9503,9 @@ class AppController(QObject):
         """Repaint the frame on screen through the current display transform, before the render
         that follows lands. Skipped while the shared GPU output texture holds another render, and
         after a turn or flip, when base_positive is still the frame from before it."""
+        proof = self.state.proof
+        if proof is not None and proof.display != self.display_transform_params():
+            self._print_proof()  # its pictures are in the old colors
         if self.state.last_metrics.get("display_orient") is None and self.picture_is_whole():
             self.display_transform_changed.emit()
 

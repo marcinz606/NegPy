@@ -17,6 +17,7 @@ from rendercanvas.qt import BITMAP_FORMAT_MAP
 from negpy.infrastructure.display.color_mgmt import get_display_lut
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.infrastructure.display.icc_lut import DEFAULT_LUT_SIZE
+from negpy.infrastructure.gpu.display_lut import display_lut_texture
 from negpy.kernel.image.logic import WORKING_INV_GAMMA
 from negpy.kernel.system.logging import get_logger
 
@@ -248,9 +249,6 @@ class GPUCanvasWidget(QWidget):
         when None), with the soft proof folded in when one is active. On any failure
         an identity LUT is uploaded so the binding always exists and display is a
         pass-through.
-
-        Stored as rgba16float: 8-bit texels would quantize the proof away, and f32 is
-        not filterable in core WebGPU.
         """
         try:
             lut = get_display_lut(self._working_color_space, self._monitor_icc_bytes, self._proof)
@@ -258,33 +256,7 @@ class GPUCanvasWidget(QWidget):
             logger.warning("Display LUT build failed, using identity: %s", e)
             lut = None
 
-        if lut is None:
-            # Identity ramp: texel value == its normalized coordinate.
-            n = DEFAULT_LUT_SIZE
-            axis = np.linspace(0.0, 1.0, n, dtype=np.float32)
-            r, g, b = np.meshgrid(axis, axis, axis, indexing="ij")
-            lut = np.stack((r, g, b), axis=-1).astype(np.float32)
-        n = lut.shape[0]
-        self._lut_n = n
-
-        # Reorder to (b, g, r, c) so the fastest data axis (r) maps to texture width.
-        arr = np.ascontiguousarray(lut.transpose(2, 1, 0, 3))
-        rgba = np.ones((n, n, n, 4), dtype=np.float16)
-        rgba[..., :3] = arr.astype(np.float16)
-        rgba = np.ascontiguousarray(rgba)
-
-        lut_tex = self.device.create_texture(
-            size=(n, n, n),
-            dimension=wgpu.TextureDimension.d3,
-            format=wgpu.TextureFormat.rgba16float,
-            usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST,
-        )
-        self.device.queue.write_texture(
-            {"texture": lut_tex},
-            rgba,
-            {"bytes_per_row": n * 8, "rows_per_image": n},
-            (n, n, n),
-        )
+        lut_tex, self._lut_n = display_lut_texture(self.device, lut)
         self.lut_view = lut_tex.create_view(dimension=wgpu.TextureViewDimension.d3)
         self.lut_sampler = self.device.create_sampler(
             mag_filter=wgpu.FilterMode.linear,

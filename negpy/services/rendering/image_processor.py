@@ -46,6 +46,7 @@ from negpy.features.lab.logic import apply_resize_sharpening
 from negpy.services.rendering.ice import ice_settings, ice_token
 from negpy.services.rendering.lens import flatfield_source, lens_decode_token, metadata_lens_corrections, prepare_lens_source
 from negpy.features.geometry.logic import (
+    crop_roi,
     autocrop_detection_key,
     fit_crop_to_photo,
     meter_detection_key,
@@ -96,7 +97,7 @@ from negpy.features.stitch.models import stitch_has_triplets, stitch_token
 from negpy.domain.interfaces import PipelineContext
 from negpy.services.rendering.base_read import NOT_READ, base_log_for, cached_base_log
 from negpy.services.rendering.engine import DarkroomEngine
-from negpy.services.rendering.gpu_engine import GPUEngine
+from negpy.services.rendering.gpu_engine import CropWindow, GPUEngine, crop_window
 from negpy.services.rendering.source_identity import size_token, without_size
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.gpu.device import GPUDevice
@@ -282,6 +283,15 @@ def _resolve_armed_autocrop(img: np.ndarray, settings: WorkspaceConfig) -> Tuple
 
 
 _METER_MEMO_SIZE = 64
+
+
+class ProofSource(NamedTuple):
+    """What many prints of one large photo start from, in the place of the photo and its edit."""
+
+    pixels: ImageBuffer  # pre-corrected, repaired and as small as the prints
+    name: str  # its source hash; a drag's stand-in can have the same size
+    settings: WorkspaceConfig
+    window: Optional[CropWindow]
 
 
 class MeterBox(NamedTuple):
@@ -787,15 +797,18 @@ class ImageProcessor:
         self._clone_img, self._clone_strokes, self._clone_out = img, strokes, out
         return out
 
-    def _grain_bake(self, img: np.ndarray, settings: WorkspaceConfig) -> np.ndarray:
-        """Grain Reduction for a preview. After the clones, so copied and healed grain goes with the rest."""
+    def _grain_bake(self, img: np.ndarray, settings: WorkspaceConfig, full_size: bool) -> Tuple[np.ndarray, str]:
+        """Grain Reduction for a preview that holds the source's grain, and its token. After the clones, so copied
+        and healed grain goes with the rest."""
         amount = settings.lab.grain_reduction
+        if not full_size or amount <= 0.0 or self._is_flat(settings):
+            self._grain_cache = None
+            return img, ""
         cached = self._grain_cache
-        if cached is not None and cached[0] is img and cached[1] == amount:
-            return cached[2]
-        out = apply_grain_reduction(img, amount)
-        self._grain_cache = (img, amount, out)
-        return out
+        if cached is None or cached[0] is not img or cached[1] != amount:
+            cached = self._grain_cache = (img, amount, apply_grain_reduction(img, amount))
+        timing.lap("grain")
+        return cached[2], grain_token(amount)
 
     def _manual_bake_incremental(
         self,
@@ -890,6 +903,107 @@ class ImageProcessor:
         self._held_meter_rect = (still_key, settings.process.meter_rect)
         return settings, resolved
 
+    def held_readings(self) -> tuple:
+        """What a drag of the photo on the canvas holds, for `hold_readings` after other renders."""
+        engine = self.engine_gpu
+        return self._held_meter_rect, engine, None if engine is None else (engine._analysis_cache, engine._clip_cache)
+
+    def hold_readings(self, held: tuple) -> None:
+        self._held_meter_rect, engine, readings = held
+        if engine is not None:
+            engine._analysis_cache, engine._clip_cache = readings
+
+    def _precorrected(
+        self, img: ImageBuffer, settings: WorkspaceConfig, pre_key: tuple, gain_slices: tuple, source_orientation: int
+    ) -> ImageBuffer:
+        """`precorrect_source`, cached under its `precorrect_key`."""
+        cached = self._precorrect_cache.get(pre_key)
+        if cached is not None:
+            return cached
+        done = precorrect_source(img, settings, gain_slices, source_orientation)
+        # Both no-op'd: caching would pin a second reference to the same buffer.
+        if done is not img:
+            self._precorrect_cache.put(pre_key, done)
+        return done
+
+    def _bake_repairs(
+        self,
+        img: ImageBuffer,
+        settings: WorkspaceConfig,
+        auto_hash: str,
+        repair_hash: str,
+        ir_buffer: Optional[np.ndarray],
+        detect_buffer: Optional[np.ndarray],
+    ) -> Tuple[ImageBuffer, Optional[np.ndarray], bool, Optional[np.ndarray], List[np.ndarray]]:
+        """Every defect repair, in order, each from its cache where it can: (repaired buffer, IR mask, IR degenerate,
+        dust score, hair masks). The caller holds `_prepare_gate`."""
+        orig_ret = settings.retouch
+        unbaked = _search_source(img, orig_ret)
+        img, ir_corrected_mask, ir_degenerate, ir_routed = self._ir_bake(img, ir_buffer, settings, auto_hash)
+        timing.lap("IR repair")
+
+        detected_dust, hair_masks = self._detect_luma(settings, img, auto_hash, detect_buffer)
+        if ir_corrected_mask is not None and (detected_dust is not None or hair_masks):
+            # What IR already repaired is not repaired again from the visible.
+            detected_dust, hair_masks = _without_ir(detected_dust, hair_masks, ir_corrected_mask)
+        dust_label = _dust_step_label(orig_ret)
+        timing.lap("dust detect")
+        auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
+        img = self._luma_bake(img, detected_dust, auto_hash + hair_bake_token(orig_ret), dust_label)
+        timing.lap("dust repair")
+        if auto_hairs:
+            img = self._hair_inpaint(img, auto_hairs, auto_hash + hair_bake_token(orig_ret), dust_label)
+        timing.lap("hair repair")
+        img, manual_routed = self._manual_bake(img, settings, repair_hash, unbaked, detect_buffer)
+        timing.lap("heal")
+        img = self._clone_bake(img, settings)
+        timing.lap("clone")
+        if ir_routed is not None or manual_routed:
+            hair_masks = auto_hairs + manual_routed  # never mutate the cached list
+        return img, ir_corrected_mask, ir_degenerate, detected_dust, hair_masks
+
+    def proof_source(
+        self,
+        img: ImageBuffer,
+        settings: WorkspaceConfig,
+        source_hash: str,
+        print_edge: float,
+        ir_buffer: Optional[np.ndarray] = None,
+        detect_buffer: Optional[np.ndarray] = None,
+        gain_slices: tuple = (),
+        source_orientation: int = 1,
+        full_size: bool = False,
+    ) -> Optional[ProofSource]:
+        """*img* pre-corrected and repaired as `run_pipeline` renders it, averaged down until its print is *print_edge*
+        px long, with its `crop_window`, if that saves enough. None for a photo no larger than the print. The repairs
+        run at full size, so the frame on the canvas keeps its own in the caches."""
+        h, w = img.shape[:2]
+        if max(h, w) <= print_edge:
+            return None
+        pre_key = precorrect_key(source_hash, img.shape, settings, False, gain_slices, source_orientation)
+        img = self._precorrected(img, settings, pre_key, gain_slices, source_orientation)
+        auto_hash, repair_hash, base_hash = _bake_keys(source_hash, settings, settings.process.demosaic_preview, ir_buffer is not None)
+        with self._prepare_gate:
+            img = self._bake_repairs(img, settings, auto_hash, repair_hash, ir_buffer, detect_buffer)[0]
+            img, grain = self._grain_bake(img, settings, full_size)
+        base_hash += grain
+        # Before the canvas's first render has frozen them, the small copy would find others.
+        settings, _ = _resolve_armed_autocrop(img, settings)
+        settings, _ = _resolve_meter_rect(img, settings, self._meter_memo, base_hash)
+        geometry = settings.geometry
+        turned = (w, h) if geometry.rotation % 4 in (1, 3) else (h, w)
+        y1, y2, x1, x2 = crop_roi(geometry, turned, render_scale_factor(img.shape)) or (0, turned[0], 0, turned[1])
+        scale = print_edge / max(1, y2 - y1, x2 - x1)
+        if scale < 1.0:
+            size = (max(1, round(w * scale)), max(1, round(h * scale)))
+            img = negpy_core.resize_area(np.ascontiguousarray(img, dtype=np.float32), size)
+            # Sharpening counts in pixels, and the canvas sharpens the full size.
+            settings = dc_replace(settings, lab=dc_replace(settings.lab, sharpen_radius=settings.lab.sharpen_radius * scale))
+            if _uses_meter_rect(settings):  # the rounded size can have another aspect
+                key = meter_detection_key(geometry, img.shape)
+                settings = dc_replace(settings, process=dc_replace(settings.process, meter_key=key))
+        return ProofSource(img, base_hash + "\x00proof", settings, crop_window(img, settings))
+
     def run_pipeline(
         self,
         img: ImageBuffer,
@@ -920,6 +1034,7 @@ class ImageProcessor:
         scope_lut: Optional[np.ndarray] = None,
         tiled_to_texture: bool = False,
         full_size: bool = False,
+        window: Optional[CropWindow] = None,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. A tiled frame is an
         ndarray unless ``tiled_to_texture``, for a caller that shows it from the GPU. ``source_baked``:
@@ -927,24 +1042,16 @@ class ImageProcessor:
         so Grain Reduction applies. ``skip_flatfield``: *img* is already flat-fielded.
         ``hold_meter``: mid-drag, a change of rotation, tilt, swing or distortion keeps the last readings.
         ``gain_slices`` and ``source_orientation``: the ``slice_half`` cuts and the EXIF orientation
-        of *img*, for the flat-field gain."""
+        of *img*, for the flat-field gain. ``window``: `crop_window` of *img*, which the GPU then draws alone."""
         # Flat-field is a source pre-correction, before geometry and crop. Folding its token
         # into source_hash invalidates the engine cache when it changes. Stitch buffers arrive
         # per-part flat-fielded, because correcting the composite canvas as one frame would
         # stretch the gain map across the seam. Shape is in the key: HQ re-decodes the same
         # file larger under an unchanged source_hash.
         pre_key = precorrect_key(source_hash, img.shape, settings, skip_flatfield, gain_slices, source_orientation)
-        cached = self._precorrect_cache.get(pre_key)
-        if cached is not None:
-            img = cached
-        else:
-            source = img
-            # skip_flatfield buffers come from _load_source_f32, which already applied both.
-            if not skip_flatfield:
-                img = precorrect_source(img, settings, gain_slices, source_orientation)
-            # Both no-op'd: caching would pin a second reference to the same buffer.
-            if img is not source:
-                self._precorrect_cache.put(pre_key, img)
+        # skip_flatfield buffers come from _load_source_f32 or proof_source, which already applied both.
+        if not skip_flatfield:
+            img = self._precorrected(img, settings, pre_key, gain_slices, source_orientation)
         timing.lap("flat-field/unmix")
         source_base = NOT_READ
         if film_base is None and render_path(settings.process) is RenderPath.PRINT:
@@ -959,44 +1066,20 @@ class ImageProcessor:
         # Bake the IR correction before detection so meters/stats see the corrected buffer.
         # Gated: the bake caches are single-slot and the export prefetch bakes on a helper thread.
         want_ir = settings.retouch.ir_dust_remove and ir_buffer is not None and not self._is_flat(settings)
+        ir_corrected_mask, ir_degenerate = None, False
+        detected_dust: Optional[np.ndarray] = None
+        hair_masks: List[np.ndarray] = []
         with self._prepare_gate:
             timing.lap("wait for prefetch")
             # The bake caches key on settings, not on the buffer: on a baked source a lookup can hit
             # the export's own entry and return a stage from before the heals, so no bake runs.
-            ir_corrected_mask, ir_degenerate, ir_routed = None, False, None
-            detected_dust: Optional[np.ndarray] = None
-            hair_masks: List[np.ndarray] = []
-            orig_ret = settings.retouch
             if not source_baked:
-                unbaked = _search_source(img, orig_ret)
-                img, ir_corrected_mask, ir_degenerate, ir_routed = self._ir_bake(img, ir_buffer, settings, auto_hash)
-                timing.lap("IR repair")
-
-                detected_dust, hair_masks = self._detect_luma(settings, img, auto_hash, detect_buffer)
-                if ir_corrected_mask is not None and (detected_dust is not None or hair_masks):
-                    # What IR already repaired is not repaired again from the visible.
-                    detected_dust, hair_masks = _without_ir(detected_dust, hair_masks, ir_corrected_mask)
-                dust_label = _dust_step_label(orig_ret)
-                timing.lap("dust detect")
-                auto_hairs = hair_masks + ([] if ir_routed is None else [ir_routed])
-                img = self._luma_bake(img, detected_dust, auto_hash + hair_bake_token(orig_ret), dust_label)
-                timing.lap("dust repair")
-                if auto_hairs:
-                    img = self._hair_inpaint(img, auto_hairs, auto_hash + hair_bake_token(orig_ret), dust_label)
-                timing.lap("hair repair")
-                img, manual_routed = self._manual_bake(img, settings, repair_hash, unbaked, detect_buffer)
-                timing.lap("heal")
-                img = self._clone_bake(img, settings)
-                timing.lap("clone")
-                if full_size and settings.lab.grain_reduction > 0.0 and not self._is_flat(settings):
-                    img = self._grain_bake(img, settings)
-                    base_hash += grain_token(settings.lab.grain_reduction)
-                    timing.lap("grain")
-                else:
-                    self._grain_cache = None
-                if ir_routed is not None or manual_routed:
-                    hair_masks = auto_hairs + manual_routed  # never mutate the cached list
-            hair_token = hair_bake_token(orig_ret) if hair_masks else ""
+                img, ir_corrected_mask, ir_degenerate, detected_dust, hair_masks = self._bake_repairs(
+                    img, settings, auto_hash, repair_hash, ir_buffer, detect_buffer
+                )
+                img, grain = self._grain_bake(img, settings, full_size)
+                base_hash += grain
+            hair_token = hair_bake_token(settings.retouch) if hair_masks else ""
 
         source_hash = base_hash + hair_token + size_token(w_cols, h_orig) + _camera_token(cam_xyz, camera_wb)
 
@@ -1053,7 +1136,10 @@ class ImageProcessor:
         if self._is_flat(settings):
             prefer_gpu = False
 
-        needs_tiling = bool(prefer_gpu and self.engine_gpu and self.engine_gpu.requires_tiling(img, settings, render_size_ref))
+        if window is not None and window.geometry != settings.geometry:
+            window = None  # cut for another crop
+        drawn = img if window is None else window.pixels
+        needs_tiling = bool(prefer_gpu and self.engine_gpu and self.engine_gpu.requires_tiling(drawn, settings, render_size_ref))
         if needs_tiling and crop_preview_full:
             prefer_gpu = False
 
@@ -1098,6 +1184,7 @@ class ImageProcessor:
                             displayed_output=displayed_output,
                             displayed_moved=displayed_moved,
                             scope_lut=scope_lut,
+                            window=window,
                         )
                 context.metrics.update(gpu_metrics)
                 return processed, context.metrics

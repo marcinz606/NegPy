@@ -1,15 +1,17 @@
 """The proof view on a real canvas: one zoom for every cell, clicks, drags and the frame's own zoom."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PyQt6.QtGui import QColor, QKeyEvent, QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
+from negpy.desktop.converters import ImageConverter
 from negpy.desktop.proof_session import ProofSession
 from negpy.desktop.session import AppState
 from negpy.desktop.view.canvas.widget import ImageCanvas
@@ -29,6 +31,10 @@ def _frame(level: float) -> np.ndarray:
     return frame
 
 
+def _picture(level: float) -> list:
+    return [ImageConverter.to_qimage(_frame(level), "Adobe RGB")]
+
+
 @pytest.fixture
 def canvas(qapp):
     state = AppState()
@@ -44,7 +50,7 @@ def canvas(qapp):
 def _open(canvas, printed=9) -> ProofSession:
     proof = ProofSession(ProofKind.TONE, cells=tone_cells(ExposureConfig(), MEDIUM))
     for i, cell in enumerate(proof.cells[:printed]):
-        proof.frames[cell.exposure] = _frame(0.3 + 0.07 * i)
+        proof.frames[cell.exposure] = _picture(0.3 + 0.07 * i)
     canvas.state.proof = proof
     canvas.proof_view.sync()
     return proof
@@ -82,7 +88,7 @@ def test_it_covers_the_canvas_while_a_proof_is_up_and_goes_with_it(canvas):
     assert view.size() == canvas.overlay.size()
     canvas.state.proof = None
     view.sync()
-    assert view.isHidden() and not view._images
+    assert view.isHidden() and not view._drawn and not view._drawn_cells
 
 
 def test_it_waits_for_the_center(canvas):
@@ -228,7 +234,7 @@ def test_the_words_lie_outside_the_pictures(canvas, kind, size):
     canvas.proof_view.resize(*size)
     if kind is ProofKind.COLOR:
         proof.kind, proof.cells = kind, ring_cells(ExposureConfig(), MEDIUM, 0)
-        proof.frames = {cell.exposure: _frame(0.5) for cell in proof.cells}
+        proof.frames = {cell.exposure: _picture(0.5) for cell in proof.cells}
         canvas.proof_view.sync()
     view = canvas.proof_view
     rects, lines = view._place()
@@ -339,7 +345,7 @@ def test_the_spinner_turns_only_while_a_cell_prints(canvas):
     view._advance_spinner()
     assert view._spin_angle > 0
     for cell in proof.cells:
-        proof.frames[cell.exposure] = _frame(0.5)
+        proof.frames[cell.exposure] = _picture(0.5)
     view.sync()
     assert not view._spin_timer.isActive()
     proof.frames.clear()  # a turned photo prints the center again too
@@ -423,8 +429,13 @@ def test_a_new_round_replaces_the_pictures_it_does_not_reuse(canvas):
     kept = proof.cells[1].exposure
     proof.frames = {kept: proof.frames[kept]}
     view.sync()
-    assert set(view._images) == {kept}
     assert view.isVisible() and view._rects(), "the last center holds the layout until the next one is printed"
+    shot = view.grab().toImage()
+    scale = shot.width() / view.width()
+    # Away from the middle, where the spinner turns.
+    corners = [r.topLeft() + QPointF(r.width() / 8, r.height() / 8) for r in view._rects()]
+    shown = [shot.pixelColor(int(c.x() * scale), int(c.y() * scale)).rgb() for c in corners]
+    assert shown[1] != shown[0] and set(shown[2:]) == {shown[0]}, "its own picture, and plain tiles"
 
 
 def test_closing_gives_the_keyboard_back_to_the_canvas(canvas):
@@ -435,3 +446,127 @@ def test_closing_gives_the_keyboard_back_to_the_canvas(canvas):
     canvas.state.proof = None
     canvas.proof_view.sync()
     assert canvas.overlay.hasFocus()
+
+
+def _asked(view, monkeypatch) -> list:
+    asked: list = []
+    monkeypatch.setattr(view, "update", lambda *a: asked.append(a[0] if a else view.rect()))
+    return asked
+
+
+@pytest.mark.parametrize("under_the_pointer", [False, True])
+def test_a_picture_that_comes_repaints_its_own_cell(canvas, monkeypatch, under_the_pointer):
+    view = canvas.proof_view
+    proof = _open(canvas, printed=3)
+    # Under the pointer it gets its frame with its picture, and that reaches past the cell.
+    at = _center(view, 3) if under_the_pointer else QPoint(-500, -500)
+    monkeypatch.setattr(view, "cursor", lambda: SimpleNamespace(pos=lambda: view.mapToGlobal(at)))
+    view.sync()
+    before = view.grab().toImage()
+    asked = _asked(view, monkeypatch)
+    proof.frames[proof.cells[3].exposure] = _picture(0.9)
+    view.sync()
+    cells = [rect.toAlignedRect() for rect in view._rects()]
+    assert len(asked) == 1 and [i for i, cell in enumerate(cells) if asked[0].intersects(cell)] == [3]
+    assert asked[0].contains(cells[3])
+    # What lies outside the area it asked for did not change.
+    after, k = view.grab().toImage(), before.devicePixelRatio()
+    near = [int(v * k) for v in asked[0].adjusted(-30, -30, 30, 30).intersected(view.rect()).getRect()]
+    every = [(x, y) for x in range(0, after.width(), 3) for y in range(0, after.height(), 3)]
+    every += [(x, y) for x in range(near[0], near[0] + near[2]) for y in range(near[1], near[1] + near[3])]
+    changed = [(x, y) for x, y in every if after.pixel(x, y) != before.pixel(x, y)]
+    assert changed and all(asked[0].contains(int(x / k), int(y / k)) for x, y in changed)
+    asked.clear()
+    view.sync()
+    assert not asked
+
+
+def test_a_view_too_small_for_its_cells_takes_a_picture(canvas, monkeypatch):
+    view = canvas.proof_view
+    proof = _open(canvas, printed=3)
+    monkeypatch.setattr(view, "cursor", lambda: SimpleNamespace(pos=lambda: QPoint(-500, -500)))
+    view.sync()  # no frame that could move
+    monkeypatch.setattr(view, "_rects", lambda: [])
+    proof.frames[proof.cells[3].exposure] = _picture(0.9)
+    view.sync()
+    view.grab()
+
+
+def test_a_new_center_or_a_new_round_repaints_every_cell(canvas, monkeypatch):
+    view = canvas.proof_view
+    proof = _open(canvas, printed=1)
+    asked = _asked(view, monkeypatch)
+    center = proof.frames.pop(proof.cells[0].exposure)
+    view.sync()
+    proof.frames[proof.cells[0].exposure] = center
+    view.sync()
+    assert asked == [view.rect()]
+    proof.cells = list(proof.cells)
+    view.sync()
+    assert asked == [view.rect()] * 2
+
+
+def test_a_part_of_the_view_paints_as_the_whole_does(canvas):
+    view = canvas.proof_view
+    _open(canvas, printed=5)
+    whole = view.grab().toImage()
+    k = whole.devicePixelRatio()
+    # Each cell, then parts of several, as the spinner and other windows ask for.
+    areas = [view._reach(rect) for rect in view._rects()] + [view._rects()[8].toAlignedRect(), QRect(200, 150, 400, 300)]
+    for area in areas:
+        area = area.intersected(view.rect())
+        part = view.grab(area).toImage()
+        same = whole.copy(int(area.x() * k), int(area.y() * k), part.width(), part.height())
+        same.setDevicePixelRatio(k)
+        assert part.convertToFormat(same.format()) == same
+
+
+def test_a_small_cell_draws_from_the_half_that_came_with_the_picture(canvas):
+    view = canvas.proof_view
+    proof = _open(canvas, printed=0)
+    for cell in proof.cells:
+        proof.frames[cell.exposure] = [
+            ImageConverter.to_qimage(np.full((h, w, 3), v, np.float32)) for h, w, v in ((1066, 1600, 0.2), (533, 800, 0.8))
+        ]
+    view.sync()
+    ratio = view.devicePixelRatioF()
+    assert view._rects()[1].width() * ratio * 2 < 1600
+
+    def lightness() -> int:
+        shot = view.grab().toImage()
+        return shot.pixelColor(int(_center(view, 1).x() * ratio), int(_center(view, 1).y() * ratio)).lightness()
+
+    small = lightness()
+    view.zoom_at(8.0)
+    assert small > lightness()
+
+
+def test_headings_that_change_repaint_the_whole_view(canvas, monkeypatch):
+    view = canvas.proof_view
+    _open(canvas)
+    view.sync()  # takes the frame to the pointer, wherever that rests
+    asked = _asked(view, monkeypatch)
+    view.sync()
+    assert not asked
+    # The headings give the edit's own values.
+    config = canvas.state.config
+    canvas.state.config = replace(config, exposure=replace(config.exposure, density=config.exposure.density + 0.3))
+    view.sync()
+    assert asked == [view.rect()]
+
+
+def test_a_frame_that_moves_to_another_version_repaints_the_whole_view(canvas, monkeypatch):
+    """The keys hold a place, and a version can come to lie there."""
+    view = canvas.proof_view
+    proof = ProofSession(ProofKind.COLOR, cells=ring_cells(ExposureConfig(), MEDIUM, 0))
+    proof.frames = {cell.exposure: _picture(0.5) for cell in proof.cells}
+    canvas.state.proof = proof
+    view.sync()
+    view.leaveEvent(QEvent(QEvent.Type.Leave))
+    _key(canvas, Qt.Key.Key_Right)
+    held = view._hover
+    asked = _asked(view, monkeypatch)
+    other = next(i for i in range(1, len(proof.cells)) if i != held)
+    proof.cells[held], proof.cells[other] = proof.cells[other], proof.cells[held]
+    view.sync()
+    assert view._hover == other and asked == [view.rect()]

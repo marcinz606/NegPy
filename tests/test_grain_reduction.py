@@ -104,6 +104,21 @@ def test_only_a_full_size_render_applies_it_and_a_second_one_reuses_it():
     assert _count(proc, film, _config(0.7), full_size=True, source_baked=True) == 0
 
 
+def test_a_proof_prints_from_the_photo_without_its_grain():
+    """It takes the canvas's own bake and leaves it there for the frame that comes back."""
+    _, film = _film(0.0, (128, 160))
+    proc, prints = ImageProcessor(use_gpu=False), {}
+    _count(proc, film, _config(1.0), full_size=True)
+    with patch.object(ip_mod, "apply_grain_reduction", side_effect=apply_grain_reduction) as bake:
+        for full_size in (True, False):
+            prints[full_size] = proc.proof_source(film, _config(1.0), "grain", 80.0, full_size=full_size)
+            if full_size:
+                assert _count(proc, film, _config(1.0), full_size=True) == bake.call_count == 0
+    clean = negpy_core.resize_area(apply_grain_reduction(film, 1.0), (80, 64))
+    np.testing.assert_array_equal(prints[True].pixels, clean)
+    assert not np.array_equal(prints[False].pixels, clean) and prints[True].name != prints[False].name
+
+
 def test_a_flat_master_keeps_its_grain():
     _, film = _film(0.0, (128, 160))
     config = _config(0.5)
