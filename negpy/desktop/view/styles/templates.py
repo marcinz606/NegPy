@@ -48,6 +48,7 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.view.styles.fonts import complete_mac_font, ui_font_family
+from negpy.desktop.view.styles.icons import load_icons
 from negpy.desktop.view.styles.theme import THEME
 
 _CHOICE_LABELS = {
@@ -152,6 +153,7 @@ def load_stylesheet() -> str:
 
 def apply_theme(app: QApplication) -> None:
     """The style sheet, font and palette of the whole app, in the order they need."""
+    load_icons()
     app.setStyleSheet(load_stylesheet())
     complete_mac_font(app)
     app.setPalette(themed_palette(app.palette()))
@@ -164,7 +166,7 @@ def default_button_height() -> int:
     global _default_btn_height
     if _default_btn_height is None:
         ref = QPushButton(tr(" Ref"))
-        ref.setIcon(qta.icon("fa5s.circle"))
+        ref.setIcon(qta.icon("ph.circle-fill"))
         _default_btn_height = ref.sizeHint().height()
     return _default_btn_height
 
@@ -389,7 +391,7 @@ def clearable_tool_toggle(icon_name: str, label: str, tooltip: str, clear_toolti
     inset = THEME.space_sm
     # Both sides, so the label stays centered and never runs under the ×.
     btn.setStyleSheet(f"QPushButton {{padding-left: {HEADER_BUTTON_SIZE + inset}px; padding-right: {HEADER_BUTTON_SIZE + inset}px;}}")
-    btn.clear_btn = header_button(qta.icon("fa5s.times", color=THEME.text_primary), clear_tooltip)
+    btn.clear_btn = header_button(qta.icon("ph.x-bold", color=THEME.text_primary), clear_tooltip)
     btn.clear_btn.setParent(btn)
     btn.clear_btn.hide()
     _PinRight(btn.clear_btn, inset)
@@ -500,12 +502,6 @@ TEST_STRIP_SWEEP = Sweep((THEME.canvas_bg_white, THEME.mode_bw), angle=45)
 PAPER_STRIP_SWEEP = Sweep((THEME.canvas_bg_white, THEME.mode_c41))
 
 
-def clipping_sweep(pair: tuple[str, str]) -> Sweep:
-    """The Clipping Overlay's own two colors, a Color vision pair: clipped highlights, then clipped shadows."""
-    shadow, highlight = pair
-    return Sweep((highlight, shadow))
-
-
 class _GradientIconEngine(QIconEngine):
     """Paints a qtawesome glyph, then fills its shape with a sweep. A disabled or checked glyph
     stays flat, gray or `text_primary`, so it reads like every other toggle in that state."""
@@ -600,9 +596,7 @@ class _LitOnHover(QObject):
 
 def guide_button(tooltip: str) -> QPushButton:
     """The ⓘ that opens a guide: a header button that lights up under the pointer."""
-    rest, lit = (
-        qta.icon("fa5s.info-circle", color=color, color_disabled=THEME.text_muted) for color in (THEME.text_hint, THEME.text_primary)
-    )
+    rest, lit = (qta.icon("ph.info-bold", color=color, color_disabled=THEME.text_muted) for color in (THEME.text_hint, THEME.text_primary))
     btn = header_button(rest, tooltip)
     _LitOnHover(btn, rest, lit)
     return btn
@@ -650,7 +644,7 @@ def wrap_tooltip(text: str, footer: str = "") -> str:
 
 
 # A warning or an error leads with an icon, so it never rests on its hue alone.
-_HINT_ICONS = {"warning": ("mdi6.alert-outline", "warn_amber"), "error": ("mdi6.alert-circle-outline", "error_text")}
+_HINT_ICONS = {"warning": ("ph.warning-bold", "warn_amber"), "error": ("ph.warning-circle-bold", "error_text")}
 
 
 class _HintLabel(QLabel):

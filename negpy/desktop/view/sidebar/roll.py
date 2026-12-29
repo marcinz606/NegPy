@@ -59,8 +59,8 @@ class RollAnalysisSidebar(BaseSidebar):
 
         self.roll_combo = SearchableGearCombo(placeholder=tr("Search rolls…"))
         self.roll_combo.setToolTip(wrap_tooltip(tr("Picking a roll loads its saved baseline onto the loaded files.")))
-        self.reanalyze_btn = self._labeled_action("fa5s.tachometer-alt", tr("Analyze Roll"), BATCH_ANALYSIS_TOOLTIP)
-        self.from_frame_btn = self._labeled_action("fa5s.crosshairs", tr("Use This Frame"), FROM_FRAME_TOOLTIP)
+        self.reanalyze_btn = self._labeled_action("ph.gauge", tr("Analyze Roll"), BATCH_ANALYSIS_TOOLTIP)
+        self.from_frame_btn = self._labeled_action("ph.crosshair-simple", tr("Use This Frame"), FROM_FRAME_TOOLTIP)
         self.layout.addLayout(header_actions(section_subheader(tr("ROLL BASELINE")), self.reanalyze_btn))
         self.roll_status_hint = hint_label("", "muted")
         self.layout.addWidget(self.roll_status_hint)
@@ -71,7 +71,7 @@ class RollAnalysisSidebar(BaseSidebar):
         self.layout.addWidget(self.other_roll_fold)
 
         self.scenes_header = section_subheader(tr("SCENES"))
-        self.detect_scenes_btn = self._labeled_action("mdi6.lightbulb-group-outline", tr("Detect"), DETECT_SCENES_TOOLTIP)
+        self.detect_scenes_btn = self._labeled_action("ph.lightbulb", tr("Detect"), DETECT_SCENES_TOOLTIP)
         self.layout.addLayout(header_actions(self.scenes_header, self.detect_scenes_btn))
         self.scene_rows = QWidget()
         self._scene_rows_layout = QVBoxLayout(self.scene_rows)
@@ -90,10 +90,10 @@ class RollAnalysisSidebar(BaseSidebar):
         )
         self.layout.addWidget(self.found_hint)
         self.discard_all_btn = self._labeled_action(
-            "fa5s.times", tr("Discard All"), tr("Forget every group: their frames stay with the roll baseline.")
+            "ph.x", tr("Discard All"), tr("Forget every group: their frames stay with the roll baseline.")
         )
         self.accept_all_btn = labeled_action(
-            "fa5s.check", tr("Accept All"), tr("Make every group a scene and give each one its own baseline."), primary=True
+            "ph.check", tr("Accept All"), tr("Make every group a scene and give each one its own baseline."), primary=True
         )
         self.found_actions = QWidget()
         actions_layout = QHBoxLayout(self.found_actions)
@@ -233,7 +233,7 @@ class RollAnalysisSidebar(BaseSidebar):
             if isinstance(part, QLabel):
                 part.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             face.addWidget(part, stretch)
-        more = self._icon_action("fa5s.ellipsis-v", tr("More actions for “{value}”", value=name))
+        more = self._icon_action("np.dots-vertical", tr("More actions for “{value}”", value=name))
         more.clicked.connect(lambda: self._scene_menu(scene_id, name, count).popup(more.mapToGlobal(more.rect().bottomLeft())))
         row_layout.addWidget(select, 1)
         row_layout.addWidget(more)
@@ -281,9 +281,9 @@ class RollAnalysisSidebar(BaseSidebar):
             edit.returnPressed.connect(lambda k=k, e=edit: self.controller.rename_found_scene(k, e.text().strip()))
             row_layout.addWidget(edit, 1)
             row_layout.addWidget(hint_label(count_of(len(scene["hashes"]), "frame"), "muted"))
-            accept = self._icon_action("fa5s.check", tr("Accept: make this group a scene and give its frames their own baseline."))
+            accept = self._icon_action("ph.check", tr("Accept: make this group a scene and give its frames their own baseline."))
             accept.clicked.connect(lambda _=False, k=k: self._accept_found([k]))
-            discard = self._icon_action("fa5s.times", tr("Discard: forget this group, and its frames stay with the roll baseline."))
+            discard = self._icon_action("ph.x", tr("Discard: forget this group, and its frames stay with the roll baseline."))
             discard.clicked.connect(lambda _=False, k=k: self.controller.discard_found_scenes([k]))
             row_layout.addWidget(accept)
             row_layout.addWidget(discard)

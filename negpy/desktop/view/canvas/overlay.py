@@ -3335,7 +3335,7 @@ class CanvasOverlay(QWidget):
     def _rotation_cursor(self) -> QCursor:
         """A rotate-icon cursor for hovering the crop rotation handles."""
         if self._rotate_cursor is None:
-            pix = qta.icon("fa5s.sync-alt", color="white").pixmap(22, 22)
+            pix = qta.icon("ph.arrows-clockwise-bold", color="white").pixmap(22, 22)
             self._rotate_cursor = QCursor(pix)
         return self._rotate_cursor
 
@@ -3371,7 +3371,7 @@ class CanvasOverlay(QWidget):
         if self._rot_handle_pixmap is None:
             # Rendered at 2x the drawn size so it stays crisp on hi-DPI screens.
             size = int((_ROT_HANDLE_RADIUS_PX - 3.0) * 4)
-            self._rot_handle_pixmap = qta.icon("fa5s.sync-alt", color="white").pixmap(size, size)
+            self._rot_handle_pixmap = qta.icon("ph.arrows-clockwise-bold", color="white").pixmap(size, size)
         return self._rot_handle_pixmap
 
     def _oriented_target_ratio(self, dx: float, dy: float) -> Optional[float]:

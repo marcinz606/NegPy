@@ -149,7 +149,7 @@ class ExportSettingsForm(QWidget):
         self.quality_spin.valueChanged.connect(self._on_changed)
         quality_box.addWidget(self.quality_spin)
         self.jpeg_progressive_btn = tool_toggle(
-            "fa5s.stream", tr("Progressive"), tr("Save a JPEG that loads in passes on a web page."), align_left=True
+            "np.bars-staggered", tr("Progressive"), tr("Save a JPEG that loads in passes on a web page."), align_left=True
         )
         self.jpeg_progressive_btn.toggled.connect(self._on_changed)
         quality_box.addWidget(self.jpeg_progressive_btn)
@@ -192,7 +192,7 @@ class ExportSettingsForm(QWidget):
         jxl_box.setContentsMargins(0, 0, 0, 0)
 
         self.jxl_lossless_btn = tool_toggle(
-            "fa5s.gem", tr("Lossless"), tr("Encode without loss, or turn this off to set the loss with Distance."), align_left=True
+            "np.gem", tr("Lossless"), tr("Encode without loss, or turn this off to set the loss with Distance."), align_left=True
         )
         self.jxl_lossless_btn.setChecked(True)
         self.jxl_lossless_btn.toggled.connect(self._on_jxl_lossless_toggled)
@@ -219,7 +219,7 @@ class ExportSettingsForm(QWidget):
         webp_box.setContentsMargins(0, 0, 0, 0)
 
         self.webp_lossless_btn = tool_toggle(
-            "fa5s.gem", tr("Lossless"), tr("Encode without loss, and use Quality to set the compression effort."), align_left=True
+            "np.gem", tr("Lossless"), tr("Encode without loss, and use Quality to set the compression effort."), align_left=True
         )
         self.webp_lossless_btn.toggled.connect(self._on_changed)
         webp_box.addWidget(self.webp_lossless_btn)
@@ -319,7 +319,7 @@ class ExportSettingsForm(QWidget):
         parent.addWidget(self._color_section)
 
         self.icc_import_btn = labeled_action(
-            "fa5s.folder-open", tr("Import"), tr("Import an ICC profile into {user_icc_dir}", user_icc_dir=APP_CONFIG.user_icc_dir)
+            "ph.folder-open", tr("Import"), tr("Import an ICC profile into {user_icc_dir}", user_icc_dir=APP_CONFIG.user_icc_dir)
         )
         self.icc_import_btn.clicked.connect(self._import_icc)
         root.addLayout(header_actions(section_subheader(tr("COLOR MANAGEMENT")), self.icc_import_btn))
@@ -459,7 +459,7 @@ class ExportSettingsForm(QWidget):
         self.abspath_edit = QLineEdit()
         self.abspath_edit.setToolTip(tr("Export folder"))
         self.abspath_edit.textChanged.connect(self._on_changed)
-        self.abspath_browse_btn = icon_button("fa5s.folder-open", tr("Choose export folder"))
+        self.abspath_browse_btn = icon_button("ph.folder-open", tr("Choose export folder"))
         self.abspath_browse_btn.clicked.connect(self._browse_output_path)
         self._abspath_container = self._row_widget(field_row(tr("Path"), self.abspath_edit, self.abspath_browse_btn))
         root.addWidget(self._abspath_container)
@@ -473,7 +473,7 @@ class ExportSettingsForm(QWidget):
         root.addLayout(field_row(tr("Filename"), self.filename_edit))
 
         self.overwrite_btn = tool_toggle(
-            "fa5s.copy",
+            "ph.copy",
             tr("Overwrite Existing Files"),
             tr("Replace an existing file without asking, instead of asking first."),
             align_left=True,

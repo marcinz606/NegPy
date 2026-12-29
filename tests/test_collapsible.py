@@ -62,7 +62,7 @@ class TestNonCollapsible:
     def test_title_and_icon_are_unaffected(self) -> None:
         import qtawesome as qta
 
-        icon = qta.icon("fa5s.cog")
+        icon = qta.icon("ph.gear-six")
         section = CollapsibleSection("Title", collapsible=False, icon=icon)
         assert section.title_label.text() == "Title"
 
@@ -211,19 +211,19 @@ def test_a_status_gives_way_before_the_cards_name() -> None:
 class TestMakeSection:
     def test_collapsible_reads_and_persists_the_setting(self) -> None:
         repo = FakeRepo(section_expanded_demo=False)
-        section = make_section(repo, "Demo", "demo", QWidget(), "fa5s.cog")
+        section = make_section(repo, "Demo", "demo", QWidget(), "ph.gear-six")
         assert section.content_area.isHidden() is True
         section.toggle_button.setChecked(True)
         assert repo.data["section_expanded_demo"] is True
 
     def test_non_collapsible_ignores_the_persisted_setting(self) -> None:
         repo = FakeRepo(section_expanded_demo=False)
-        section = make_section(repo, "Demo", "demo", QWidget(), "fa5s.cog", collapsible=False)
+        section = make_section(repo, "Demo", "demo", QWidget(), "ph.gear-six", collapsible=False)
         assert section.content_area.isHidden() is False
 
     def test_non_collapsible_never_writes_the_setting(self) -> None:
         repo = FakeRepo()
-        make_section(repo, "Demo", "demo", QWidget(), "fa5s.cog", collapsible=False)
+        make_section(repo, "Demo", "demo", QWidget(), "ph.gear-six", collapsible=False)
         assert "section_expanded_demo" not in repo.data
 
 
@@ -347,8 +347,8 @@ def test_the_compare_eye_sits_left_of_reset_and_shows_with_it(qapp) -> None:
 def test_the_guide_button_keeps_one_place_at_the_end_of_every_header(qapp, collapsible) -> None:
     plain = CollapsibleSection("Plain", info=True)
     full = CollapsibleSection("Full", info=True, collapsible=collapsible)
-    full.add_header_toggle("fa5s.adjust", "Toggle")
-    full.add_header_button("fa5s.clone", "Copy")
+    full.add_header_toggle("ph.circle-half", "Toggle")
+    full.add_header_button("ph.copy-simple", "Copy")
     full.add_compare_button("Hold")
     full.set_scope_buttons(True, "frame")
     full.set_modified(2)

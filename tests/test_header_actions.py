@@ -9,7 +9,7 @@ def test_actions_take_a_quarter_of_the_row_each(qapp, count):
     host = QWidget()
     col = QVBoxLayout(host)
     col.setContentsMargins(0, 0, 0, 0)
-    buttons = [labeled_action("fa5s.redo", f"Action {i}", "tip") for i in range(count)]
+    buttons = [labeled_action("ph.arrows-clockwise", f"Action {i}", "tip") for i in range(count)]
     col.addLayout(header_actions(section_subheader("ANALYSIS"), *buttons))
     host.resize(400, 80)
     host.show()
@@ -26,7 +26,7 @@ def test_a_narrow_row_keeps_every_label(qapp):
     host = QWidget()
     col = QVBoxLayout(host)
     col.setContentsMargins(0, 0, 0, 0)
-    buttons = [labeled_action("fa5s.redo", "Reanalyze", "tip"), labeled_action("fa5s.crosshairs", "Use Frame", "tip")]
+    buttons = [labeled_action("ph.arrows-clockwise", "Reanalyze", "tip"), labeled_action("ph.crosshair-simple", "Use Frame", "tip")]
     col.addLayout(header_actions(section_subheader("ROLLS"), *buttons))
     host.resize(300, 80)
     host.show()

@@ -261,7 +261,7 @@ class RollSettingsDialog(QDialog):
         )
         self.place_edit.editingFinished.connect(self._on_place_edited)
         row.addWidget(self.place_edit, 1)
-        map_btn = icon_button("fa5s.map-marked-alt", tr("Pick the capture place on a map (contacts OpenStreetMap)"))
+        map_btn = icon_button("ph.map-pin", tr("Pick the capture place on a map (contacts OpenStreetMap)"))
         map_btn.clicked.connect(self._open_location_picker)
         row.addWidget(map_btn)
         return self._group("Place", body)
@@ -417,7 +417,9 @@ class RollSettingsDialog(QDialog):
         self.preset_combo.setToolTip(wrap_tooltip(tr("Click and type to search the saved sets of metadata values.")))
         self.preset_combo.set_labeled_items([(n, n) for n in sorted(MetadataPresets.list_presets())], "")
         row.addWidget(self.preset_combo, 1)
-        load_btn = labeled_action("fa5s.download", tr("Load"), tr("Fill these fields from the preset, and turn on the groups it stores"))
+        load_btn = labeled_action(
+            "ph.download-simple", tr("Load"), tr("Fill these fields from the preset, and turn on the groups it stores")
+        )
         load_btn.clicked.connect(self._on_load_preset)
         row.addWidget(load_btn)
         return row

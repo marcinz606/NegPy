@@ -7,7 +7,7 @@ from negpy.desktop.view.widgets.panel_tab import PanelTab
 
 
 def test_an_icon_only_tab_keeps_its_name_for_the_menu_and_find(qapp):
-    tab = PanelTab("mdi6.star-outline", "Favorites", icon_only=True)
+    tab = PanelTab("ph.star", "Favorites", icon_only=True)
     assert tab.text() == "Favorites" and not tab.icon().isNull()
     assert tab.minimumWidth() == tab.maximumWidth() == PanelTab.ICON_ONLY_WIDTH
 
@@ -22,7 +22,7 @@ def _image(tab, width: int, height: int = 38):
 
 
 def test_a_checked_tab_takes_the_warm_chip(qapp):
-    tab = PanelTab("mdi6.crop", "Geometry")
+    tab = PanelTab("ph.crop", "Geometry")
     probe = (THEME.space_xs + THEME.space_sm, 19)
     rest = _image(tab, 105).pixelColor(*probe).name()
     tab.setChecked(True)
@@ -33,7 +33,7 @@ def test_a_checked_tab_takes_the_warm_chip(qapp):
 
 @pytest.mark.parametrize("room, counts", [(99, (3, 42)), (100, (100,))])
 def test_the_edit_count_stays_inside_the_chip_of_a_narrow_tab(qapp, room, counts):
-    tab = PanelTab("mdi6.crop", "Geometry")
+    tab = PanelTab("ph.crop", "Geometry")
     tab.setChecked(True)
     width = PanelTab.min_width(["Geometry"], stacked=False, edits=room)
     plain = _image(tab, width)
@@ -48,7 +48,7 @@ def test_the_edit_count_stays_inside_the_chip_of_a_narrow_tab(qapp, room, counts
 
 
 def test_only_the_keyboard_draws_the_focus_ring(qapp, monkeypatch):
-    tab = PanelTab("mdi6.tag-outline", "Metadata")
+    tab = PanelTab("ph.tag", "Metadata")
     tab.setChecked(True)
     monkeypatch.setattr(tab, "hasFocus", lambda: True)
 

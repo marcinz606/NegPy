@@ -277,7 +277,7 @@ def test_auto_mirror_shares_the_tone_cards_menu_beside_pick_better():
     header = TabHeader("Exposure")
     panel = MagicMock()
     panel._pick_better_tooltip = ControlsPanel._pick_better_tooltip
-    auto = ToggleMenuButton("fa5s.magic", "", "Auto")
+    auto = ToggleMenuButton("ph.magic-wand", "", "Auto")
     density = auto.add_toggle("Auto Density", "")
     panel.tone_sidebar.auto_btn = auto
 

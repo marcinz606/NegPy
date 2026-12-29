@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtGui import QFontMetrics, QIcon, QPainter
 from PyQt6.QtCore import QEvent, QObject, QSize, Qt, pyqtSignal
+from negpy.desktop.view.styles.icons import small
 from negpy.desktop.view.styles.templates import (
     CARD_RAIL,
     FIELD_LABEL_WIDTH,
@@ -48,15 +49,15 @@ def roll_revert_icon(color: str, cutout: str = THEME.bg_card) -> QIcon:
     """Reset to Roll's icon, shared by the section headers and the frame-wide menu items:
     the reset arrow at full height, a film frame cut into its lower right. The cut-out is
     painted in `cutout`, the color of the surface under the icon."""
-    film_offset = (0.188, 0.2)
+    film_offset = (0.2, 0.21)
     return qta.icon(
-        "fa5s.undo",
-        "fa5s.circle",
-        "fa5s.film",
+        "ph.arrow-counter-clockwise-bold",
+        "ph.circle-fill",
+        "np.film-strip-bold",
         options=[
             {"color": color, "color_disabled": THEME.text_muted},
-            {"color": cutout, "scale_factor": 0.924, "offset": film_offset},
-            {"color": color, "color_disabled": THEME.text_muted, "scale_factor": 0.66, "offset": film_offset},
+            {"color": cutout, "color_disabled": cutout, "scale_factor": 1.0, "offset": film_offset},
+            {"color": color, "color_disabled": THEME.text_muted, "scale_factor": 0.7, "offset": film_offset},
         ],
     )
 
@@ -67,7 +68,7 @@ _HEADER_ACTION_HEIGHT = 22
 
 
 def header_icon(name: str) -> QIcon:
-    return qta.icon(name, color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
+    return qta.icon(small(name), color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
 
 
 class _HoldReleaseGuard(QObject):
@@ -280,7 +281,7 @@ class CollapsibleSection(QWidget):
         # Built by add_compare_button; shown with reset_btn.
         self.compare_btn: Optional[QPushButton] = None
 
-        self.reset_btn = header_button(header_icon("fa5s.undo"), tr("Reset {title} to defaults", title=title))
+        self.reset_btn = header_button(header_icon("ph.arrow-counter-clockwise"), tr("Reset {title} to defaults", title=title))
         self.reset_btn.setVisible(False)
         self.reset_btn.clicked.connect(self._on_reset_clicked)
         btn_layout.addWidget(self.reset_btn)
@@ -370,9 +371,9 @@ class CollapsibleSection(QWidget):
         if self.chevron_label is None:
             return
         if expanded:
-            self.chevron_label.setPixmap(qta.icon("fa5s.chevron-down", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
+            self.chevron_label.setPixmap(qta.icon("ph.caret-down-bold", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
         else:
-            self.chevron_label.setPixmap(qta.icon("fa5s.chevron-right", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
+            self.chevron_label.setPixmap(qta.icon("ph.caret-right-bold", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
 
     def set_modified(self, count: int) -> None:
         """Count the edits after the title and show the reset button. The count is the
@@ -458,7 +459,7 @@ class CollapsibleSection(QWidget):
 
     def add_compare_button(self, tooltip: str) -> QPushButton:
         """The eye left of Reset: held, the canvas shows the frame without this card."""
-        btn = header_button(header_icon("fa5s.eye"), tooltip)
+        btn = header_button(header_icon("ph.eye"), tooltip)
         btn.setVisible(self.modified_count > 0)
         _HoldReleaseGuard(btn)
         self._header_row.insertWidget(self._header_row.indexOf(self.reset_btn), btn)
@@ -502,10 +503,11 @@ class CollapsibleSection(QWidget):
     def roll_scope_menu(self) -> QMenu:
         """What Roll asks on a frame with its own values: whose values to keep."""
         menu = QMenu(self)
-        take = menu.addAction(header_icon("fa5s.undo"), tr("Use the Roll's Values"))
+        inks = {"color": THEME.text_hint, "color_disabled": THEME.text_muted}
+        take = menu.addAction(qta.icon("ph.arrow-counter-clockwise", **inks), tr("Use the Roll's Values"))
         take.setEnabled(self.roll_revert_available)
         take.triggered.connect(self.roll_revert_requested)
-        give = menu.addAction(header_icon("fa5s.film"), tr("Give These Values to the Roll"))
+        give = menu.addAction(qta.icon("np.film-strip", **inks), tr("Give These Values to the Roll"))
         give.triggered.connect(lambda: self.scope_selected.emit("roll"))
         return menu
 
@@ -606,7 +608,7 @@ def make_section(
     section = CollapsibleSection(
         title,
         expanded=expanded,
-        icon=qta.icon(icon_name, color=THEME.text_hint),
+        icon=qta.icon(small(icon_name), color=THEME.text_hint),
         header_chart=header_chart,
         info=has_guide(key),
         collapsible=collapsible,

@@ -181,7 +181,7 @@ class GranularSettingsDialog(QDialog):
         check_none = labeled_action("", tr("All Off"), tr("Turn off every listed setting"))
         check_none.clicked.connect(lambda: self._set_all_checked(False))
         self._show_unchanged = labeled_toggle(
-            "fa5s.eye", tr("Show Defaults"), False, tr("List settings still at their default, so they can be applied too")
+            "ph.eye", tr("Show Defaults"), False, tr("List settings still at their default, so they can be applied too")
         )
         self._show_unchanged.toggled.connect(self._apply_visibility)
         self._show_unchanged.setVisible(self._preselect_ids is None)
@@ -629,7 +629,7 @@ class SequentialFrameDialog(QDialog):
         root.addLayout(dir_row)
 
         self.skip_reject_box = labeled_toggle(
-            "mdi6.close-circle-outline",
+            "ph.x-circle",
             tr("Skip Rejected Frames"),
             False,
             tr("Leave frames in the rejected state out of the run; the numbers fill the frames that remain."),

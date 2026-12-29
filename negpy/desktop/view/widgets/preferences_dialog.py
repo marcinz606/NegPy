@@ -313,14 +313,14 @@ class PreferencesDialog(QDialog):
         row += 1
 
         self.shortcut_hints_box = labeled_toggle(
-            "fa5s.keyboard",
+            "ph.keyboard",
             tr("Shortcut Hints"),
             state.shortcut_hints,
             tr("After you use a control with the mouse, show its keyboard shortcut once per session"),
         )
         self.shortcut_hints_box.toggled.connect(self.session.set_shortcut_hints)
         self.analysis_below_box = labeled_toggle(
-            "fa5s.chart-bar",
+            "ph.chart-bar",
             tr("Analysis Below Controls"),
             state.analysis_below,
             tr("Show the Analysis card under the controls, instead of above them"),
@@ -328,9 +328,9 @@ class PreferencesDialog(QDialog):
         self.analysis_below_box.toggled.connect(self.session.set_analysis_below)
         shortcuts, toolbar, layout = _buttons(
             (
-                (tr("Customize Shortcuts…"), "fa5s.keyboard", tr("Change the keys for each action"), self._open_shortcut_editor),
-                (tr("Edit Toolbar…"), "fa5s.wrench", tr("Choose the buttons on the canvas bar"), self._open_toolbar_editor),
-                (tr("Reset Panel Layout"), "fa5s.thumbtack", tr("Move every panel back to its default place"), self._reset_panel_layout),
+                (tr("Customize Shortcuts…"), "ph.keyboard", tr("Change the keys for each action"), self._open_shortcut_editor),
+                (tr("Edit Toolbar…"), "ph.wrench", tr("Choose the buttons on the canvas bar"), self._open_toolbar_editor),
+                (tr("Reset Panel Layout"), "ph.push-pin", tr("Move every panel back to its default place"), self._reset_panel_layout),
             )
         )
         self._add_toggles(grid, row, self.shortcut_hints_box, self.analysis_below_box)
@@ -355,11 +355,11 @@ class PreferencesDialog(QDialog):
         row += 1
 
         self.canvas_outline_box = labeled_toggle(
-            "mdi6.border-outside", tr("Photo Outline"), state.canvas_outline, tr("Draw a thin line around the photo on the canvas")
+            "np.outline", tr("Photo Outline"), state.canvas_outline, tr("Draw a thin line around the photo on the canvas")
         )
         self.canvas_outline_box.toggled.connect(self.session.set_canvas_outline)
         self.strip_scrollbar_box = labeled_toggle(
-            "mdi6.gesture-swipe-horizontal",
+            "ph.arrows-left-right",
             tr("Film Strip Scroll Bar"),
             state.film_strip_scrollbar,
             tr("Show the scroll bar under the Film Strip; the wheel scrolls the strip without it"),
@@ -369,14 +369,14 @@ class PreferencesDialog(QDialog):
         row += 1
 
         self.sticky_zoom_box = labeled_toggle(
-            "mdi6.magnify-plus-outline",
+            "ph.magnifying-glass-plus",
             tr("Sticky Zoom"),
             state.sticky_zoom,
             tr("Keep the zoom level when switching images, instead of resetting to fit"),
         )
         self.sticky_zoom_box.toggled.connect(self.session.set_sticky_zoom)
         self.invert_zoom_box = labeled_toggle(
-            "mdi6.swap-vertical", tr("Reverse Scroll Zoom"), state.invert_zoom_scroll, tr("Scroll up zooms out instead of in")
+            "ph.arrows-down-up", tr("Reverse Scroll Zoom"), state.invert_zoom_scroll, tr("Scroll up zooms out instead of in")
         )
         self.invert_zoom_box.toggled.connect(self.session.set_invert_zoom_scroll)
         self._add_toggles(grid, row, self.sticky_zoom_box, self.invert_zoom_box)
@@ -387,7 +387,7 @@ class PreferencesDialog(QDialog):
         state = self.session.state
 
         self.sticky_settings_box = labeled_toggle(
-            "fa5s.thumbtack",
+            "ph.push-pin",
             tr("Carry Settings Between Frames"),
             state.sticky_settings_enabled,
             tr("Apply Persistent Settings to a file with no saved edit, instead of starting at default settings"),
@@ -398,11 +398,11 @@ class PreferencesDialog(QDialog):
             (
                 (
                     tr("Persistent Settings…"),
-                    "fa5s.thumbtack",
+                    "ph.push-pin",
                     tr("Choose which edits carry onto the next file you open"),
                     self._open_sticky_dialog,
                 ),
-                (tr("Manage Database…"), "fa5s.database", tr("See and clear the data that NegPy stores"), self._open_database_dialog),
+                (tr("Manage Database…"), "ph.database", tr("See and clear the data that NegPy stores"), self._open_database_dialog),
             )
         )
         self._persistent_settings_button.setEnabled(state.sticky_settings_enabled)
@@ -410,14 +410,14 @@ class PreferencesDialog(QDialog):
         grid.addWidget(hint_label(tr("Persistent Settings chooses which edits carry onto the next file you open.")), 1, 0, 1, 2)
 
         self.auto_thumbnails_box = labeled_toggle(
-            "mdi6.image-sync-outline",
+            "np.image-sync",
             tr("Update Thumbnails Automatically"),
             self.session.state.auto_thumbnail_refresh,
             tr("Render thumbnails of new frames, and out-of-date ones, in the background"),
         )
         self.auto_thumbnails_box.toggled.connect(self.session.set_auto_thumbnail_refresh)
         self.auto_roll_average_box = labeled_toggle(
-            "mdi6.filmstrip",
+            "np.film-strip-fill",
             tr("Measure Roll Average Automatically"),
             self.session.state.auto_roll_average,
             tr("Measure the roll average in the background when a frame is new or its crop or Metering changed"),
@@ -469,7 +469,7 @@ class PreferencesDialog(QDialog):
 
         subheader(tr("GPU"))
         self.gpu_box = labeled_toggle(
-            "fa5s.microchip",
+            "ph.cpu",
             tr("GPU Acceleration"),
             self.session.state.gpu_enabled and self._gpu_available,
             tr("Render the pipeline on the GPU"),
@@ -492,7 +492,7 @@ class PreferencesDialog(QDialog):
             hint(tr("No GPU available on this hardware. NegPy uses the CPU."))
         number(NUMBER_ROWS[0])
         self.low_vram_tiling_box = labeled_toggle(
-            "fa5s.memory",
+            "np.memory",
             tr("Reduce Export Memory Use"),
             APP_CONFIG.low_vram_export_tiling,
             tr("Export in smaller pieces, which is slower but stops export crashes on a GPU with little memory."),
@@ -503,7 +503,7 @@ class PreferencesDialog(QDialog):
         else:
             self.low_vram_tiling_box.toggled.connect(self._on_low_vram_tiling_changed)
         self.vram_warning_box = labeled_toggle(
-            "fa5s.exclamation-triangle",
+            "ph.warning",
             tr("Show GPU Memory Warning"),
             bool(self.repo.get_global_setting("show_vram_capped_warning", default=True)),
             tr("Show a message when a scan is reduced to fit the GPU texture cap."),
@@ -527,14 +527,14 @@ class PreferencesDialog(QDialog):
         grid.setHorizontalSpacing(THEME.space_md)
         grid.setColumnStretch(0, 1)
         self.semantic_box = labeled_toggle(
-            "mdi.image-search-outline",
+            "np.image-search",
             tr("Search by Meaning"),
             self.session.state.semantic_search_enabled,
             tr("Type a plain-language description in the Film Strip search box to find frames, instead of field:value terms"),
         )
         self.semantic_box.toggled.connect(self._on_semantic_search_changed)
         self.auto_orient_box = labeled_toggle(
-            "mdi6.compass-outline",
+            "ph.compass",
             tr("Auto Orient New Photos"),
             self.session.state.auto_orient_new,
             tr("Turn each photo upright once, when you first load it. A photo you edited or turned stays as it is."),

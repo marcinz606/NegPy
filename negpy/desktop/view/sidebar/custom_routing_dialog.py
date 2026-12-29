@@ -69,7 +69,7 @@ class CustomRoutingDialog(QDialog):
 
         root.addWidget(self._build_list())
         self._randomize_toggle = labeled_toggle(
-            "fa5s.random", tr("Randomize"), randomize, tr("Shuffle the order on each run; the order set here is used only when this is off")
+            "ph.shuffle", tr("Randomize"), randomize, tr("Shuffle the order on each run; the order set here is used only when this is off")
         )
         root.addWidget(self._randomize_toggle)
         root.addWidget(hint_label(tr("When on, each run shuffles this order; the order you set here is used only when Randomize is off.")))

@@ -16,17 +16,17 @@ class TrichromeSidebar(BaseSidebar):
 
     def _init_ui(self) -> None:
         self.enable_btn = self._small_toggle(
-            "mdi.google-circles-communities",
+            "ph.circles-three",
             tr("Trichrome Mode"),
             self.controller.rgb_scan_mode_for_roll(self.state.active_roll_id),
             wrap_tooltip(tr("Make each frame from three exposures (red, green and blue), a setting that each roll keeps.")),
             align_left=True,
         )
         self.merge_btn = self._icon_action(
-            "fa5s.object-group", tr("Merge Exposures (Trichrome): join the three selected frames into one, finding red, green and blue.")
+            "np.arrows-merge", tr("Merge Exposures (Trichrome): join the three selected frames into one, finding red, green and blue.")
         )
-        self.split_btn = self._icon_action("fa5s.object-ungroup", tr("Split Trichrome: turn this frame back into its three exposures."))
-        self.edit_btn = self._icon_action("fa5s.pen", tr("Edit Trichrome…: pick this frame's three exposures by hand."))
+        self.split_btn = self._icon_action("np.arrows-split", tr("Split Trichrome: turn this frame back into its three exposures."))
+        self.edit_btn = self._icon_action("ph.pencil-simple", tr("Edit Trichrome…: pick this frame's three exposures by hand."))
         row = QHBoxLayout()
         row.addWidget(self.enable_btn, 1)
         row.addWidget(self.merge_btn)

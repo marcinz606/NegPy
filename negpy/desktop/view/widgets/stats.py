@@ -83,15 +83,15 @@ class ZonePlacementRows(QWidget):
             swatch.setStyleSheet(f"background: {color}; border-radius: {THEME.radius_md}px;")
             name = QLabel("")
             name.setStyleSheet(name_css)
-            minus = header_button(qta.icon("fa5s.minus", color=THEME.text_secondary), tr("One third of a zone darker"))
-            plus = header_button(qta.icon("fa5s.plus", color=THEME.text_secondary), tr("One third of a zone lighter"))
+            minus = header_button(qta.icon("ph.minus-bold", color=THEME.text_secondary), tr("One third of a zone darker"))
+            plus = header_button(qta.icon("ph.plus-bold", color=THEME.text_secondary), tr("One third of a zone lighter"))
             target = QLabel("")
             target.setStyleSheet(value_css)
             target.setAlignment(Qt.AlignmentFlag.AlignCenter)
             target.setMinimumWidth(34)
             lands = QLabel("")
             lands.setStyleSheet(warn_css)
-            remove = header_button(qta.icon("fa5s.times", color=THEME.text_secondary), tr("Remove this pin"))
+            remove = header_button(qta.icon("ph.x-bold", color=THEME.text_secondary), tr("Remove this pin"))
             minus.clicked.connect(lambda _=False, idx=i: self._step(idx, -1.0 / 3.0))
             plus.clicked.connect(lambda _=False, idx=i: self._step(idx, 1.0 / 3.0))
             remove.clicked.connect(lambda _=False, idx=i: self.remove_clicked.emit(idx))
@@ -256,7 +256,7 @@ class FactsLine(QWidget):
             self._draw_sign(painter, 0)
 
     def _draw_sign(self, painter: QPainter, x: int) -> None:
-        sign = qta.icon("mdi6.alert", color=THEME.warn_amber).pixmap(QSize(self._SIGN, self._SIGN), self.devicePixelRatioF())
+        sign = qta.icon("ph.warning-fill", color=THEME.warn_amber).pixmap(QSize(self._SIGN, self._SIGN), self.devicePixelRatioF())
         painter.drawPixmap(x, (self.height() - self._SIGN) // 2, sign)
 
 

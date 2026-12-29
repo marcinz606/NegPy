@@ -129,7 +129,7 @@ class ProcessSidebar(BaseSidebar):
 
         mode_row = QHBoxLayout()
         mode_col.addLayout(mode_row)
-        self.mode_btn = SegmentedChoice(tuple(("mdi6.film", label, color) for _mode, label, color, _tip in _MODES), tr("Film process"))
+        self.mode_btn = SegmentedChoice(tuple(("np.film-roll", label, color) for _mode, label, color, _tip in _MODES), tr("Film process"))
         for i, (*_rest, tip) in enumerate(_MODES):
             self.mode_btn.set_choice_tooltip(i, tip)
         mode_row.addWidget(self.mode_btn, 1)
@@ -138,13 +138,13 @@ class ProcessSidebar(BaseSidebar):
         # already a finished positive is a fact about the file, not a Normalization
         # setting to dig for.
         self.positive_source_btn = self._labeled_toggle(
-            "fa5s.image",
+            "ph.image",
             tr("Positive"),
             conf.positive_source,
             (tr("Positive, slides only: the file is already a positive, such as a scanned print or another app's export.")),
         )
         # "&&": QPushButton reads a single "&" as a mnemonic and hides it.
-        self.slide_bw_btn = self._labeled_toggle("fa5s.adjust", tr("B&W Slide").replace("&", "&&"), conf.slide_bw, "")
+        self.slide_bw_btn = self._labeled_toggle("ph.circle-half", tr("B&W Slide").replace("&", "&&"), conf.slide_bw, "")
         slide_row = QHBoxLayout()
         slide_row.setSpacing(THEME.space_sm)
         slide_row.addWidget(self.positive_source_btn, 1)
@@ -165,7 +165,7 @@ class ProcessSidebar(BaseSidebar):
         mode_col.addWidget(self.source_encoding_row)
 
         self.lock_bounds_btn = self._small_toggle(
-            "fa5s.lock",
+            "np.lock",
             tr("Lock"),
             False,
             tr("Lock Bounds: keep this frame's measured black and white points, even when the crop or Roll Analysis changes."),
@@ -182,7 +182,7 @@ class ProcessSidebar(BaseSidebar):
         analysis_col.setSpacing(THEME.space_sm)
         self.analysis_buffer_slider = CompactSlider(tr("Analysis Buffer"), 0.0, 0.25, default.analysis_buffer, value=conf.analysis_buffer)
         self.reanalyze_frame_btn = self._labeled_action(
-            "fa5s.redo",
+            "ph.arrows-clockwise",
             tr("Measure Alone"),
             tr("Measure Alone: take this frame off the roll average and measure it on its own, from its current crop."),
         )
@@ -194,7 +194,7 @@ class ProcessSidebar(BaseSidebar):
         self.set_clipping(None, None)
 
         self.analysis_region_btn = clearable_tool_toggle(
-            "fa5s.vector-square",
+            "ph.bounding-box",
             tr("Draw Region"),
             tr("Draw a region on the picture for NegPy to measure, then double-click inside it to confirm."),
             tr("Clear Region: let NegPy pick the area to measure."),
@@ -230,13 +230,13 @@ class ProcessSidebar(BaseSidebar):
         analysis_col.addWidget(self.clip_fold)
 
         self.dmin_btn = clearable_tool_toggle(
-            "mdi6.circle-outline",
+            "ph.circle",
             tr("Dmin"),
             tr("Dmin: click the film base or the deepest shadow to set this frame's black point by hand."),
             tr("Clear Dmin: measure the black point automatically again."),
         )
         self.dmax_btn = clearable_tool_toggle(
-            "mdi6.circle",
+            "ph.circle-fill",
             tr("Dmax"),
             tr("Dmax: click the brightest highlight to set this frame's white point by hand."),
             tr("Clear Dmax: measure the white point automatically again."),
@@ -263,19 +263,19 @@ class ProcessSidebar(BaseSidebar):
         baseline_col.addWidget(self.baseline_source_hint)
         avg_row = QHBoxLayout()
         self.use_luma_avg_btn = self._small_toggle(
-            "mdi6.brightness-6",
+            "np.sun-half",
             tr("Luma"),
             conf.use_luma_average,
             tr("Use the roll's average black and white points, with color still per frame; right-click turns every average on or off."),
         )
         self.use_color_avg_btn = self._small_toggle(
-            "mdi6.palette-outline",
+            "ph.palette",
             tr("Color"),
             conf.use_color_average,
             tr("Use the roll's average color balance, with black and white points still per frame."),
         )
         self.use_cast_avg_btn = self._small_toggle(
-            "mdi6.scale-balance",
+            "ph.scales",
             tr("Cast"),
             conf.use_cast_average,
             tr("Color negatives only: use the roll's gray balance for Cast Removal, so frames under one light match."),

@@ -7,6 +7,7 @@ from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.view.widgets.sliders import CYAN_TINT, MAGENTA_TINT, YELLOW_TINT, CompactSlider, SliderGroup, slider_rows
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.session import ToolMode
+from negpy.desktop.view.styles.icons import small
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import header_button, hint_label, section_subheader, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
@@ -27,9 +28,9 @@ _TONE_TIPS = {
 _TONE_FULL_TIP = tr("{count} masks already carry a tone limit, so set one of them to All to limit this one.", count=MAX_KEYED_MASKS)
 
 _SHAPE_ICONS = {
-    MaskShape.POLYGON: "fa5s.draw-polygon",
-    MaskShape.OVAL: "fa5s.circle",
-    MaskShape.GRADIENT: "fa5s.grip-lines",
+    MaskShape.POLYGON: "np.polygon",
+    MaskShape.OVAL: "np.oval",
+    MaskShape.GRADIENT: "ph.equals",
 }
 
 
@@ -51,17 +52,17 @@ class LocalSidebar(BaseSidebar):
 
     def _init_ui(self) -> None:
         self.draw_btn = self._tool_toggle(
-            "fa5s.draw-polygon",
+            "np.polygon",
             tr("Draw"),
             tr("Draw Mask: click to place points, then double-click or press Enter to close the shape."),
         )
         self.oval_btn = self._tool_toggle(
-            "fa5s.circle",
+            "np.oval",
             tr("Oval"),
             tr("Oval: drag out an oval, then use its handles to move, stretch and turn it."),
         )
         self.gradient_btn = self._tool_toggle(
-            "fa5s.grip-lines",
+            "ph.equals",
             tr("Card"),
             tr("Card Edge: a burn that fades out, dragged from the full-strength edge to where it ends."),
         )
@@ -112,7 +113,7 @@ class LocalSidebar(BaseSidebar):
 
         self._tone_keys = (MaskKey.OFF, MaskKey.HIGHLIGHTS, MaskKey.SHADOWS)
         self.tone_btn = SegmentedChoice(
-            (("fa5s.adjust", tr("All")), ("fa5s.sun", tr("Highlights")), ("fa5s.moon", tr("Shadows"))),
+            (("ph.circle-half", tr("All")), ("ph.sun", tr("Highlights")), ("ph.moon", tr("Shadows"))),
             tr("Which tones inside the selected mask's shape it acts on"),
         )
 
@@ -182,7 +183,7 @@ class LocalSidebar(BaseSidebar):
 
     @staticmethod
     def _toggle_icon(icon_name: str, on: bool):
-        return qta.icon(icon_name, color=THEME.text_primary if on else THEME.text_hint)
+        return qta.icon(small(icon_name), color=THEME.text_primary if on else THEME.text_hint)
 
     def _build_mask_row(self, i: int, mask) -> _MaskRow:
         dodge, burn = palette_for(self.state.color_vision).dodge_burn
@@ -218,7 +219,7 @@ class LocalSidebar(BaseSidebar):
         # The shape icon enables/disables the mask's effect; the row dims to text_muted while
         # disabled.
         shape_btn = header_button(
-            qta.icon(_SHAPE_ICONS[mask.shape], color=color if mask.enabled else THEME.text_muted),
+            qta.icon(small(_SHAPE_ICONS[mask.shape]), color=color if mask.enabled else THEME.text_muted),
             tr("Click to enable or disable this mask's effect on the render"),
         )
         label = QLabel(f"{i + 1}.  {kind}   " + "  ".join(values))
@@ -228,17 +229,17 @@ class LocalSidebar(BaseSidebar):
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         # Bright while on, like any toggle; the card itself instead of the hole cut in it.
-        invert = header_button(self._toggle_icon("fa5s.yin-yang", mask.invert), tr("Invert: act everywhere except inside this mask."))
+        invert = header_button(self._toggle_icon("np.yin-yang", mask.invert), tr("Invert: act everywhere except inside this mask."))
         invert.setCheckable(True)
         invert.setChecked(mask.invert)
 
         visible = i not in self.state.local_hidden_masks
         eye = header_button(
-            self._toggle_icon("fa5s.eye" if visible else "fa5s.eye-slash", visible), tr("Show or hide this mask's outline on the canvas")
+            self._toggle_icon("ph.eye" if visible else "ph.eye-slash", visible), tr("Show or hide this mask's outline on the canvas")
         )
         eye.setCheckable(True)
         eye.setChecked(visible)
-        delete = header_button(qta.icon("fa5s.trash-alt", color=THEME.text_primary), tr("Delete this mask"))
+        delete = header_button(qta.icon("ph.trash-bold", color=THEME.text_primary), tr("Delete this mask"))
 
         lay.addWidget(shape_btn)
         lay.addWidget(label)
@@ -255,7 +256,7 @@ class LocalSidebar(BaseSidebar):
         return row
 
     def _on_eye_toggled(self, i: int, checked: bool, btn: QPushButton) -> None:
-        btn.setIcon(self._toggle_icon("fa5s.eye" if checked else "fa5s.eye-slash", checked))
+        btn.setIcon(self._toggle_icon("ph.eye" if checked else "ph.eye-slash", checked))
         self.controller.set_local_mask_visible(i, checked)
 
     def sync_ui(self) -> None:

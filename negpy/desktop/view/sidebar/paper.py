@@ -6,6 +6,7 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
 from negpy.desktop.view.sidebar.tone import _CH_LABEL, _CH_SUFFIX, channel_pages, channel_selector
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
+from negpy.desktop.view.styles.icons import small
 from negpy.desktop.view.styles.templates import (
     ICON_BUTTON_WIDTH,
     PAPER_STRIP_SWEEP,
@@ -21,7 +22,7 @@ from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, MEDIUM_NAMES, pr
 from negpy.features.proof.logic import ProofKind
 
 # Each PaperProfile.medium's icon in the Print stock list.
-_MEDIA_ICONS = {"digital": "mdi6.monitor", "paper": "mdi6.file-image-outline", "film": "mdi6.filmstrip"}
+_MEDIA_ICONS = {"digital": "ph.monitor", "paper": "np.file-image", "film": "np.film-strip-fill"}
 
 
 class PaperSidebar(BaseSidebar):
@@ -46,13 +47,13 @@ class PaperSidebar(BaseSidebar):
             for ch in _CH_SUFFIX
         )
         self.paper_black_btn = self._small_toggle(
-            "fa5s.circle",
+            "ph.circle-fill",
             "",
             conf.paper_black,
             tr("Paper Black: show the black of real paper, a little lighter than pure black."),
         )
         self.paper_dmin_btn = self._small_toggle(
-            "fa5s.file",
+            "ph.file",
             "",
             conf.paper_dmin,
             tr("Paper White: show the white of real paper, a little darker than pure white."),
@@ -75,14 +76,14 @@ class PaperSidebar(BaseSidebar):
         if idx >= 0:
             self.paper_combo.setCurrentIndex(idx)
         self.paper_strip_btn = self._tool_toggle(
-            "mdi.view-column-outline",
+            "ph.columns",
             "",
             tooltip_with_shortcut(
                 tr("Paper Test Strip: compare the picture on every paper, and click the better one."),
                 "toggle_paper_strip",
             ),
         )
-        self.paper_strip_btn.setIcon(gradient_icon("mdi.view-column-outline", PAPER_STRIP_SWEEP))
+        self.paper_strip_btn.setIcon(gradient_icon("ph.columns", PAPER_STRIP_SWEEP))
         self.paper_strip_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.paper_strip_btn.setProperty("value_column", True)
         self.paper_strip_btn.clicked.connect(lambda checked: self.controller.toggle_paper_strip(force=checked))
@@ -167,7 +168,7 @@ class PaperSidebar(BaseSidebar):
             if key is None:
                 self.paper_combo.add_header(label)
             else:
-                icon = qta.icon(_MEDIA_ICONS[medium], color=THEME.text_primary, color_disabled=THEME.text_muted)
+                icon = qta.icon(small(_MEDIA_ICONS[medium]), color=THEME.text_primary, color_disabled=THEME.text_muted)
                 self.paper_combo.addItem(icon, label, key)
 
     def _on_paper_changed(self, _idx: int) -> None:

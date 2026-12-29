@@ -73,7 +73,7 @@ def test_a_pinned_button_spills_only_as_many_as_it_needs(qapp, last, room, visib
 def test_a_tab_takes_room_from_the_others_when_its_count_grows(qapp, hidden):
     bar = OverflowBar(height=38, min_item=80)
     for name in ("Geometry", "Finish"):
-        bar.add_button(PanelTab("mdi6.crop", name), name, PanelTab.min_width([name], stacked=False))
+        bar.add_button(PanelTab("ph.crop", name), name, PanelTab.min_width([name], stacked=False))
     bar.show()
     _resize(qapp, bar, bar.sizeHint().width())
     before = [tab.width() for tab in bar.buttons]

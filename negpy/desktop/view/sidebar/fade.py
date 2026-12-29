@@ -14,8 +14,8 @@ from negpy.features.process.fade import RATIO_BOUNDS, RED_SURVIVAL_BOUNDS, estim
 from negpy.features.process.fade_estimate import GrayMemo, auto_red_changes, run_estimate
 from negpy.features.process.path import RenderPath, render_path
 
-_REMOVE_STAIN_ICON = "fa5s.tint-slash"
-_AUTO_RED_ICON = "mdi6.arrow-expand-vertical"
+_REMOVE_STAIN_ICON = "np.drop-slash"
+_AUTO_RED_ICON = "np.expand-vertical"
 
 
 def _estimated(conf) -> bool:
@@ -54,7 +54,7 @@ class FadeSidebar(BaseSidebar):
 
         self.fade_estimate_row = QHBoxLayout()
         self.estimate_fade_btn = labeled_action(
-            "fa5s.magic",
+            "ph.magic-wand",
             tr("Estimate"),
             tr("Sets the Survival sliders from the grays in this frame. If it finds no result, set them by hand."),
         )
@@ -68,12 +68,12 @@ class FadeSidebar(BaseSidebar):
         self.fade_roll_header = section_subheader(tr("ROLL"))
         self.fade_roll_row = QHBoxLayout()
         self.estimate_roll_btn = labeled_action(
-            "fa5s.layer-group",
+            "ph.stack",
             tr("Estimate Roll"),
             tr("Reads every slide on the roll, or the selected ones, and gives every frame one set of fade values."),
         )
         self.share_crossover_btn = labeled_action(
-            "fa5s.retweet",
+            "np.arrows-loop",
             tr("Share Crossover"),
             tr("Gives the crossover of this frame to every frame on the roll: use a frame with clear grays in light and dark areas."),
         )

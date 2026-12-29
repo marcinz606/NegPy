@@ -170,7 +170,7 @@ class _Tile(QWidget):
         mat.setContentsMargins(_MAT, _MAT, _MAT, _MAT)
         mat.addWidget(self.label)
 
-        self.toggle = compact_button(tool_toggle("fa5s.check", str(frame), tr("Scan frame {frame}", frame=frame)))
+        self.toggle = compact_button(tool_toggle("ph.check", str(frame), tr("Scan frame {frame}", frame=frame)))
         self.toggle.setAccessibleName(tr("Scan frame {frame}", frame=frame))
         self.toggle.setMinimumWidth(self.toggle.sizeHint().width())  # below it, the button drops its number
         self.toggle.setChecked(checked)
@@ -391,9 +391,9 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
     def _build_frame_card(self) -> QWidget:
         """The current frame, large, and what acts on it alone."""
         self.frame_title = section_subheader(tr("Frame"), top=1)
-        self.prev_btn = icon_button("fa5s.chevron-left", tr("Previous Frame"))
+        self.prev_btn = icon_button("ph.caret-left", tr("Previous Frame"))
         self.prev_btn.clicked.connect(lambda: self._step_frame(-1))
-        self.next_btn = icon_button("fa5s.chevron-right", tr("Next Frame"))
+        self.next_btn = icon_button("ph.caret-right", tr("Next Frame"))
         self.next_btn.clicked.connect(lambda: self._step_frame(1))
         head = header_row(self.frame_title, self.prev_btn, self.next_btn)
         head.setContentsMargins(0, 0, 0, 0)
@@ -406,11 +406,11 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         self.frame_offset_slider = CompactSlider(tr("Offset"), -span, span, 0.0, step=0.1, precision=10, unit=" mm")
         self.frame_offset_slider.setToolTip(_FRAME_OFFSET_TIP)
 
-        self.frame_toggle = labeled_toggle("fa5s.check", tr("Scan This Frame"), True, tr("Include this frame in the scan"))
+        self.frame_toggle = labeled_toggle("ph.check", tr("Scan This Frame"), True, tr("Include this frame in the scan"))
         self.frame_toggle.toggled.connect(self._on_frame_toggled)
-        self.clear_crop_btn = labeled_action("fa5s.crop", tr("Clear Crop"), tr("Scan the whole frame instead"))
+        self.clear_crop_btn = labeled_action("ph.crop", tr("Clear Crop"), tr("Scan the whole frame instead"))
         self.clear_crop_btn.clicked.connect(self.frame_view.clear_window)
-        self.preview_frame_btn = icon_button("fa5s.eye", tr("Preview This Frame: scan the preview of this frame again."))
+        self.preview_frame_btn = icon_button("ph.eye", tr("Preview This Frame: scan the preview of this frame again."))
         self.preview_frame_btn.clicked.connect(self._on_preview_current)
         self.preview_frame_btn.setVisible(not self._caps.strip_pass)
         actions = QHBoxLayout()
@@ -444,10 +444,10 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         self.preview_dpi_label.setVisible(not self._discovers)
         self.preview_dpi_combo.setVisible(not self._discovers)
         if self._discovers:
-            self.preview_all_btn = labeled_action("fa5s.eye", tr("Detect Frames"), tr("Find the frames on the strip and preview each one."))
+            self.preview_all_btn = labeled_action("ph.eye", tr("Detect Frames"), tr("Find the frames on the strip and preview each one."))
         else:
             self.preview_all_btn = labeled_action(
-                "fa5s.eye", tr("Preview All"), tr("Preview every frame position at the preview resolution.")
+                "ph.eye", tr("Preview All"), tr("Preview every frame position at the preview resolution.")
             )
         self.preview_all_btn.clicked.connect(self._on_preview_all)
         self.warning = hint_label("", "warning")
@@ -482,7 +482,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         self.ok_btn = QPushButton(tr("Apply Framing"))
         self.ok_btn.setToolTip(tr("Keep this framing and selection, and return to the Scan panel"))
         self.ok_btn.clicked.connect(self.accept)
-        self.scan_btn = QPushButton(qta.icon("fa5s.play", color=THEME.text_primary), icon_text(tr("Scan")))
+        self.scan_btn = QPushButton(qta.icon("ph.play", color=THEME.text_primary), icon_text(tr("Scan")))
         self.scan_btn.setToolTip(tr("Scan the frames that are on now, with the current settings"))
         self.scan_btn.clicked.connect(self._on_scan_clicked)
         row = QHBoxLayout()

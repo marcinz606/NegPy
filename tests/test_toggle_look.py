@@ -53,16 +53,16 @@ def _fill_at_rest_and_under_mouse(qapp, button) -> tuple[str, str]:
 
 def test_hover_on_a_toggle_that_is_off_draws_no_fill(qapp):
     """The fill means checked."""
-    for button in (tool_toggle("fa5s.circle", "Oval", ""), ToggleMenuButton("fa5s.magic", "", "")):
+    for button in (tool_toggle("ph.circle", "Oval", ""), ToggleMenuButton("ph.magic-wand", "", "")):
         rest, hover = _fill_at_rest_and_under_mouse(qapp, button)
         assert rest == hover, type(button).__name__
 
 
 def test_a_compact_toggle_matches_the_segments_beside_it(qapp):
     """Off it is a bare segment, on the current one: the same track, and a chip of the same height."""
-    choice = SegmentedChoice((("mdi6.waveform", "A"), ("mdi6.target", "B")), "", icon_only=(0, 1), compact=True)
+    choice = SegmentedChoice((("ph.activity", "A"), ("ph.crosshair", "B")), "", icon_only=(0, 1), compact=True)
     choice.resize(choice.sizeHint().width(), choice.height())
-    toggle = CompactToggle("mdi6.math-log", "Log Scale: shows small areas")
+    toggle = CompactToggle("np.log", "Log Scale: shows small areas")
     assert toggle.size() == QSize(choice.width() // 2, choice.height()) and toggle.accessibleName() == "Log Scale"
 
     def column(widget, x) -> list[str]:
@@ -80,7 +80,7 @@ def test_a_compact_toggle_matches_the_segments_beside_it(qapp):
 
 
 def test_a_compact_toggle_answers_a_press(qapp):
-    toggle = CompactToggle("mdi6.math-log", "Log Scale: shows small areas")
+    toggle = CompactToggle("np.log", "Log Scale: shows small areas")
     rest = toggle.grab().toImage()
     toggle.setDown(True)
     assert toggle.grab().toImage() != rest
@@ -90,7 +90,7 @@ def test_a_compact_toggle_answers_a_press(qapp):
 
 
 def test_hover_on_an_action_fills(qapp):
-    rest, hover = _fill_at_rest_and_under_mouse(qapp, labeled_action("fa5s.undo", "Reset", ""))
+    rest, hover = _fill_at_rest_and_under_mouse(qapp, labeled_action("ph.arrow-u-up-left", "Reset", ""))
     assert rest != hover, (rest, hover)
 
 
@@ -192,7 +192,7 @@ def test_an_edited_card_draws_no_stripe_on_its_header(qapp):
 def test_a_primary_button_is_a_dark_red_fill(qapp):
     host = QWidget()
     host.setStyleSheet(load_stylesheet())
-    button = labeled_action("fa5s.check", "Export", "", primary=True)
+    button = labeled_action("ph.check", "Export", "", primary=True)
     QHBoxLayout(host).addWidget(button)
     host.resize(240, 60)
     image = host.grab().toImage()
@@ -217,10 +217,10 @@ def test_a_button_sits_on_the_track_surface_in_a_subheader_too_and_a_flat_one_on
     host = QWidget()
     host.setObjectName("host")
     host.setStyleSheet(load_stylesheet() + f"#host {{ background: {THEME.bg_card}; }}")
-    boxed = labeled_action("fa5s.undo", "Reset", "")
-    subheader = icon_button("fa5s.trash-alt", "Clear")
+    boxed = labeled_action("ph.arrow-u-up-left", "Reset", "")
+    subheader = icon_button("ph.trash", "Clear")
     header_row(section_subheader("Clone"), subheader)
-    flat = icon_button("fa5s.undo", "Undo")
+    flat = icon_button("ph.arrow-u-up-left", "Undo")
     flat.setFlat(True)
     layout = QHBoxLayout(host)
     for w in (boxed, subheader, flat):
@@ -399,7 +399,7 @@ def test_collapsible_headers_keep_hover_and_focus_and_inert_headers_take_no_focu
 def test_keyboard_focus_is_a_neutral_gray_edge(qapp):
     from negpy.desktop.view.widgets.step_combo import StepCombo
 
-    for widget in (labeled_action("fa5s.undo", "Reset", ""), StepCombo.of(["Print", "Flat"], "")):
+    for widget in (labeled_action("ph.arrow-u-up-left", "Reset", ""), StepCombo.of(["Print", "Flat"], "")):
         host, _image = _on_card(widget)
         host.activateWindow()
         widget.setFocus(Qt.FocusReason.TabFocusReason)

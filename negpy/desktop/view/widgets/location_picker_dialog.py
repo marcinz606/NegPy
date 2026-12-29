@@ -92,7 +92,7 @@ class LocationPickerDialog(QDialog):
         self.search_edit.setPlaceholderText(tr("e.g. Tokyo, Japan"))
         self.search_edit.setToolTip(tr("Type a place name, then choose a match to put the pin there."))
         self.search_edit.addAction(
-            qta.icon("fa5s.search", color=THEME.text_secondary),
+            qta.icon("ph.magnifying-glass", color=THEME.text_secondary),
             QLineEdit.ActionPosition.LeadingPosition,
         )
         self.search_edit.textEdited.connect(self._on_search_text_edited)

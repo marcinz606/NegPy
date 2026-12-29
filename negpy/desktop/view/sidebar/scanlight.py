@@ -404,15 +404,15 @@ class ScanlightSidebar(QWidget):
         dock.setContentsMargins(0, 0, 0, 0)
         dock.setSpacing(THEME.space_md)
         self.film_choice = SegmentedChoice(
-            (("fa5s.pause", tr("Off")), ("fa5s.step-forward", tr("Next Frame")), ("fa5s.fast-forward", tr("Whole Strip"))),
+            (("ph.pause", tr("Off")), ("ph.skip-forward", tr("Next Frame")), ("ph.fast-forward", tr("Whole Strip"))),
             tr("What the Lento Dock does with the film when you click Scan."),
             data=("off", "next", "strip"),
         )
         self.film_choice.setCurrentIndex(max(0, self.film_choice.findData(self._settings.film_transport)))
-        self.eject_btn = icon_button("fa5s.eject", tr("Eject: move the strip out of the dock."))
+        self.eject_btn = icon_button("ph.eject", tr("Eject: move the strip out of the dock."))
         dock.addLayout(field_row(tr("Film"), self.film_choice, self.eject_btn))
         self.strip_flat_btn = labeled_toggle(
-            "fa5s.vector-square",
+            "np.vignette",
             tr("Shoot Flat Field"),
             self._settings.strip_flat,
             tr("After the strip ejects, shoot the empty dock and use it as the roll's Flat Field profile."),
@@ -435,7 +435,7 @@ class ScanlightSidebar(QWidget):
         self.preset_combo.setToolTip(wrap_tooltip(tr("Pick a preset: one of your own, or a built-in one added under +.")))
         self.preset_combo.setPlaceholderText(tr("Hand-set recipe (unsaved)"))
         # One "+" with a menu, like the Library's import: the two ways to add a preset.
-        self.preset_new_btn = icon_button("fa5s.plus", tr("Add a preset: calibrate on the film base, set one by hand, or pick a built-in"))
+        self.preset_new_btn = icon_button("ph.plus", tr("Add a preset: calibrate on the film base, set one by hand, or pick a built-in"))
         self.preset_new_btn.setObjectName("icon_menu_btn")
         add_menu = QMenu(self.preset_new_btn)
         add_menu.setToolTipsVisible(True)
@@ -459,8 +459,10 @@ class ScanlightSidebar(QWidget):
             action.triggered.connect(lambda _checked=False, name=name: self._on_builtin_picked(name))
             self.builtin_actions[name] = action
         self.preset_new_btn.setMenu(add_menu)
-        self.preset_save_btn = icon_button("fa5s.save", tr("Save the hand-set recipe as a named preset (only while setting one by hand)"))
-        self.preset_del_btn = icon_button("fa5s.trash", tr("Delete the selected preset"))
+        self.preset_save_btn = icon_button(
+            "ph.floppy-disk", tr("Save the hand-set recipe as a named preset (only while setting one by hand)")
+        )
+        self.preset_del_btn = icon_button("ph.trash", tr("Delete the selected preset"))
         preset_row = QHBoxLayout()
         preset_row.setSpacing(THEME.space_md)
         preset_row.addWidget(self.preset_combo, 1)
@@ -487,7 +489,7 @@ class ScanlightSidebar(QWidget):
         self.w_slider.setToolTip(tr("White LED, used only by white-light presets: it cannot light together with red, green and blue."))
         recipe.addLayout(slider_rows(self.r_slider, self.g_slider, self.b_slider, self.w_slider))
         self.light_btn = labeled_toggle(
-            "fa5s.power-off", tr("Light On"), False, tr("Turn the Scanlight on at the framing light, or turn it off.")
+            "ph.power", tr("Light On"), False, tr("Turn the Scanlight on at the framing light, or turn it off.")
         )
         recipe.addWidget(self.light_btn)
 
@@ -502,7 +504,7 @@ class ScanlightSidebar(QWidget):
         _exp.setContentsMargins(0, 0, 0, 0)
         _exp.setSpacing(THEME.space_md)
         self.meter_btn = labeled_action(
-            "fa5s.tachometer-alt",
+            "ph.gauge",
             tr("Meter"),
             tr("Meter: set the shutter so the film base lands just under clipping, at this ISO and aperture."),
         )
@@ -517,7 +519,7 @@ class ScanlightSidebar(QWidget):
         _mode.setSpacing(THEME.space_xs)
         _mode.addLayout(field_row(tr("Capture mode"), self.capture_btn))
         self.bulb_release_btn = SegmentedChoice(
-            (("fa5b.usb", tr("USB")), ("fa5s.plug", tr("Cable"))),
+            (("np.usb", tr("USB")), ("np.plug", tr("Cable"))),
             _BULB_RELEASE_TOOLTIP,
             data=(BulbRelease.USB.value, BulbRelease.CABLE.value),
         )
@@ -525,7 +527,7 @@ class ScanlightSidebar(QWidget):
         # A Blend frame is one exposure under all three LEDs, so the sensor leak needs a profile. A
         # calibrated Blend preset brings its own; this row asks for one when the preset has none.
         self.blend_sensor_combo = StepCombo.of((), _BLEND_SENSOR_TOOLTIP)
-        self.blend_sensor_btn = icon_button("fa5s.vials", tr("Make a profile from three shots of the bare light: red, green and blue."))
+        self.blend_sensor_btn = icon_button("np.test-tubes", tr("Make a profile from three shots of the bare light: red, green and blue."))
         self._reload_blend_sensor_profiles()
         self.blend_sensor_row = QWidget()
         self.blend_sensor_row.setObjectName("collapsible_content_body")
@@ -560,7 +562,7 @@ class ScanlightSidebar(QWidget):
         )
         self.ir_shutter_stepper.activated.connect(lambda _i: self._on_ir_shutter_changed())
         self.ir_toggle = tool_toggle(
-            "mdi.led-on",
+            "np.led",
             "",
             tr(
                 "Infrared: end every scan with an infrared exposure for dust removal, with infrared LEDs, an infrared-capable camera and manual focus."
@@ -589,10 +591,10 @@ class ScanlightSidebar(QWidget):
         action_col = QVBoxLayout(self.action_row)
         action_col.setContentsMargins(0, 0, 0, 0)
         action_col.setSpacing(THEME.space_md)
-        self.lv_btn = labeled_toggle("fa5s.video", tr("Live View"), False, tr("Open the live view to frame and focus"))
-        self.retake_btn = icon_button("fa5s.redo", tr("Retake: capture the last frame again, without advancing the frame number"))
+        self.lv_btn = labeled_toggle("ph.video-camera", tr("Live View"), False, tr("Open the live view to frame and focus"))
+        self.retake_btn = icon_button("ph.arrow-clockwise", tr("Retake: capture the last frame again, without advancing the frame number"))
         self.keep_light_btn = tool_toggle(
-            "fa5s.lightbulb",
+            "ph.lightbulb",
             "",
             tr("Keep Light On: keep the Scanlight lit after each scan, to frame the next shot on the camera's screen."),
         )
@@ -607,7 +609,7 @@ class ScanlightSidebar(QWidget):
         self.scan_btn.setObjectName("scan_btn")
         self.scan_btn.setFixedHeight(default_button_height())
         self.scan_btn.setProperty("scanning", "false")
-        self.scan_btn.setIcon(qta.icon("fa5s.camera", color=THEME.text_on_accent))
+        self.scan_btn.setIcon(qta.icon("ph.camera", color=THEME.text_on_accent))
         actions.addWidget(self.scan_btn, 1)
         action_col.addLayout(actions)
         # Below the buttons, so a line that comes or goes never moves Scan.
@@ -2673,9 +2675,7 @@ class ScanlightSidebar(QWidget):
             self.status_strip.stop_progress()
             self._capturing = ()
         self.scan_btn.setText(icon_text(tr("Stop") if active else tr("Scan")))
-        self.scan_btn.setIcon(
-            qta.icon("fa5s.stop" if active else "fa5s.camera", color=THEME.text_primary if active else THEME.text_on_accent)
-        )
+        self.scan_btn.setIcon(qta.icon("ph.stop" if active else "ph.camera", color=THEME.text_primary if active else THEME.text_on_accent))
         # Qt re-reads a QSS property selector only on a repolish.
         self.scan_btn.setProperty("scanning", "true" if active else "false")
         style = self.scan_btn.style()

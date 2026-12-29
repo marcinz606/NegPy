@@ -5,13 +5,13 @@ from PyQt6.QtWidgets import QApplication
 from negpy.desktop.view.widgets import segmented_choice
 from negpy.desktop.view.widgets.segmented_choice import MenuButton
 
-_CHOICES = (("fa5s.globe", "Global"), ("fa5s.moon", "Shadows"), ("fa5s.sun", "Highlights"))
+_CHOICES = (("ph.globe", "Global"), ("ph.moon", "Shadows"), ("ph.sun", "Highlights"))
 
 
 def test_toggle_menu_button_is_checked_while_any_option_is_on(qapp):
     from negpy.desktop.view.widgets.segmented_choice import ToggleMenuButton
 
-    btn = ToggleMenuButton("fa5s.magic", "Auto", "tip")
+    btn = ToggleMenuButton("ph.magic-wand", "Auto", "tip")
     a = btn.add_toggle("A", "a")
     b = btn.add_toggle("B", "b")
     assert not btn.isChecked()
@@ -34,7 +34,7 @@ def test_a_right_click_turns_every_option_on_then_off(qapp):
 
     from negpy.desktop.view.widgets.segmented_choice import ToggleMenuButton
 
-    btn = ToggleMenuButton("fa5s.magic", "Auto", "tip", toggle_all=True)
+    btn = ToggleMenuButton("ph.magic-wand", "Auto", "tip", toggle_all=True)
     a = btn.add_toggle("A", "a")
     btn.add_toggle("B", "b")
     hidden = btn.add_toggle("C", "c")
@@ -58,7 +58,7 @@ def test_a_mirror_takes_the_same_right_click(qapp):
 
     from negpy.desktop.view.widgets.segmented_choice import ToggleMenuButton
 
-    btn = ToggleMenuButton("fa5s.magic", "", "tip", toggle_all=True)
+    btn = ToggleMenuButton("ph.magic-wand", "", "tip", toggle_all=True)
     btn.add_toggle("A", "a")
     mirror = QPushButton()
     btn.mirror_right_click(mirror)
@@ -74,7 +74,7 @@ def test_a_right_click_does_nothing_without_toggle_all(qapp):
 
     from negpy.desktop.view.widgets.segmented_choice import ToggleMenuButton
 
-    btn = ToggleMenuButton("fa5s.magic", "Auto", "tip")
+    btn = ToggleMenuButton("ph.magic-wand", "Auto", "tip")
     btn.add_toggle("A", "a")
     asked = []
     btn.toggledAll.connect(asked.append)
@@ -85,8 +85,8 @@ def test_a_right_click_does_nothing_without_toggle_all(qapp):
 def test_tool_toggle_centers_by_default_and_left_aligns_on_request(qapp):
     from negpy.desktop.view.styles.templates import tool_toggle
 
-    assert "text-align" not in tool_toggle("fa5s.magic", "Label", "tip").styleSheet()
-    assert "text-align: left" in tool_toggle("fa5s.magic", "Label", "tip", align_left=True).styleSheet()
+    assert "text-align" not in tool_toggle("ph.magic-wand", "Label", "tip").styleSheet()
+    assert "text-align: left" in tool_toggle("ph.magic-wand", "Label", "tip", align_left=True).styleSheet()
 
 
 def test_the_click_that_dismissed_the_menu_does_not_reopen_it(qapp, monkeypatch):
@@ -294,7 +294,7 @@ def _drawn_columns(seg_widget, index):
 def _labeled(icon, current, width=360, label="White Light"):
     from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 
-    w = SegmentedChoice((("fa5s.camera", "Camera"), (icon, label)), "tip")
+    w = SegmentedChoice((("ph.camera", "Camera"), (icon, label)), "tip")
     w.resize(width, w.sizeHint().height())
     assert w._show_icons()  # a narrow track drops them
     if current:
@@ -303,7 +303,7 @@ def _labeled(icon, current, width=360, label="White Light"):
 
 
 @pytest.mark.parametrize("current", [False, True])
-@pytest.mark.parametrize("icon", ["", "fa5s.camera", "mdi6.lightbulb-outline", "fa5s.i-cursor"])
+@pytest.mark.parametrize("icon", ["", "ph.camera", "ph.lightbulb", "ph.dots-three-vertical"])
 def test_segmented_centers_what_it_draws(qapp, icon, current):
     """The empty margins left and right of the icon and label are equal, whatever the glyph's
     width in its box. Centered on the box, the lightbulb's were 3 px apart."""
@@ -316,7 +316,7 @@ def test_segmented_centers_what_it_draws(qapp, icon, current):
 
 
 @pytest.mark.parametrize("current", [False, True])
-@pytest.mark.parametrize("icon", ["fa5s.camera", "fa5s.i-cursor"])  # one-piece glyphs: the first break is the gap
+@pytest.mark.parametrize("icon", ["ph.camera", "ph.dots-three-vertical"])  # one-piece glyphs: the first break is the gap
 def test_segmented_icon_gap_does_not_depend_on_the_glyph_width(qapp, icon, current):
     from negpy.desktop.view.styles.theme import THEME
 
@@ -326,11 +326,11 @@ def test_segmented_icon_gap_does_not_depend_on_the_glyph_width(qapp, icon, curre
         assert abs(gap - THEME.space_lg) <= 1 / d + 1e-6, (width, gap)
 
 
-@pytest.mark.parametrize("icon", ["mdi6.lightbulb-outline", "fa5s.camera", "fa5s.i-cursor"])
+@pytest.mark.parametrize("icon", ["ph.lightbulb", "ph.camera", "ph.dots-three-vertical"])
 def test_segmented_icon_only_segment_centers_what_the_icon_draws(qapp, icon):
     from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 
-    w = SegmentedChoice((("fa5s.camera", "Camera"), (icon, "Light")), "tip", icon_only=(1,))
+    w = SegmentedChoice((("ph.camera", "Camera"), (icon, "Light")), "tip", icon_only=(1,))
     w.resize(200, w.sizeHint().height())
     cols, seg_width, d = _drawn_columns(w, 1)
     assert abs(cols[0] - (seg_width - cols[-1] - 1 / d)) <= 1 / d + 1e-6
@@ -340,26 +340,27 @@ def test_segmented_edit_counts_line_up_whatever_the_glyphs(qapp):
     from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 
     def count_start(icon):
-        w = SegmentedChoice((("fa5s.camera", "Camera"), (icon, "Light")), "tip", icon_only=(1,))
+        w = SegmentedChoice((("ph.camera", "Camera"), (icon, "Light")), "tip", icon_only=(1,))
         w.resize(200, w.sizeHint().height())
         bare, _, d = _drawn_columns(w, 1)
         w.set_edited(1, 3)
         cols, _, _ = _drawn_columns(w, 1)
         return min(c for c in cols if c > bare[-1] + 1 / d)
 
-    assert count_start("fa5s.camera") == count_start("fa5s.i-cursor")
+    assert count_start("ph.camera") == count_start("ph.dots-three-vertical")
 
 
 def test_icon_ink_is_where_the_glyph_has_pixels(qapp):
     import qtawesome as qta
     from PyQt6.QtCore import QSize
 
+    from negpy.desktop.view.styles.icons import small
     from negpy.desktop.view.widgets.segmented_choice import icon_ink
 
-    for name in ("fa5s.window-minimize", "fa5s.i-cursor", "fa5s.moon"):  # low in its box; narrow; a faint edge
+    for name in ("ph.wifi-none", "ph.dots-three-vertical", "ph.moon"):  # low in its box; narrow; a faint edge
         for dpr in (1.0, 2.0):
             ink = icon_ink(name, 14, dpr)
-            img = qta.icon(name, color="#ffffff").pixmap(QSize(14, 14), dpr).toImage()
+            img = qta.icon(small(name), color="#ffffff").pixmap(QSize(14, 14), dpr).toImage()
             n = img.width()
             seen = [(x, y) for x in range(n) for y in range(n) if img.pixelColor(x, y).alpha() >= 40]
             xs, ys = [x / dpr for x, _ in seen], [y / dpr for _, y in seen]

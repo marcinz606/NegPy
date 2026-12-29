@@ -172,46 +172,52 @@ _MODE_SETTING_KEY = "toolbar_mode"
 
 # (state flag, icon, label, shortcut id, tooltip); index 0 is the edit itself.
 _VIEW_SOURCES: tuple[tuple[str, str, str, str, str], ...] = (
-    ("", "fa5s.image", tr("Print"), "", tr("The edit, as it prints")),
+    ("", "ph.image", tr("Print"), "", tr("The edit, as it prints")),
     (
         "export_size_view",
-        "fa5s.ruler-combined",
+        "np.resize",
         tr("Export Size"),
         "toggle_export_size_view",
         tr("The frame as it exports, at the size the Export panel sets, to judge sharpening and grain"),
     ),
-    ("compare_mode", "fa5s.adjust", tr("Before / After"), "toggle_compare", tr("Split against the default conversion; drag the divider")),
+    (
+        "compare_mode",
+        "np.square-split-horizontal",
+        tr("Before / After"),
+        "toggle_compare",
+        tr("Split against the default conversion; drag the divider"),
+    ),
     (
         "negative_peek",
-        "fa5s.film",
+        "np.film-strip",
         tr("Negative"),
         "toggle_negative_peek",
         tr("The scan as loaded, before inversion and edits."),
     ),
     (
         "average_peek",
-        "mdi6.filmstrip",
+        "np.film-strip-fill",
         tr("Roll Average"),
         "toggle_average_peek",
         tr("This frame printed on the roll's average, to try it before you apply it"),
     ),
     (
         "flat_peek",
-        "fa5s.eye",
+        "ph.eye",
         tr("Flat Scan"),
         "toggle_flat_peek",
         tr("The flat master: the scan as a log-encoded digital intermediate, with no print curve"),
     ),
     (
         "embedded_peek",
-        "fa5s.camera",
+        "ph.camera",
         tr("Embedded"),
         "toggle_embedded_peek",
         tr("The camera's own JPEG of this shot, for comparison."),
     ),
     (
         "flatfield_peek",
-        "fa5s.lightbulb",
+        "np.vignette",
         tr("Flat Field"),
         "toggle_flatfield_peek",
         tr("Flat Field check: how evenly the Flat Field profile from Optics corrects the light"),
@@ -379,41 +385,41 @@ class ActionToolbar(QWidget):
         self._mode = saved_mode if saved_mode in _MODES else _MODES[0]
         self._mode_before_search: str | None = None
         mode_tip = tr("What the toolbar shows: the photo's tools, or the roll's filter, sort and actions")
-        self.mode_switch = SegmentedChoice((("fa5s.image", tr("Photo")), ("fa5s.film", tr("Roll"))), mode_tip, data=_MODES)
+        self.mode_switch = SegmentedChoice((("ph.image", tr("Photo")), ("np.film-strip", tr("Roll"))), mode_tip, data=_MODES)
         self._tip(self.mode_switch, mode_tip, "toggle_toolbar_mode")
         self.mode_switch.setCurrentIndex(_MODES.index(self._mode))
         self.mode_switch.setFixedHeight(BAR_BUTTON_HEIGHT)
         self.mode_switch.currentChanged.connect(lambda _i: self.set_mode(self.mode_switch.currentData()))
 
         self.btn_prev = QToolButton()
-        self.btn_prev.setIcon(_icon("fa5s.chevron-left"))
+        self.btn_prev.setIcon(_icon("ph.caret-left"))
         self._tip(self.btn_prev, tr("Previous"), "prev_file")
         self.btn_next = QToolButton()
-        self.btn_next.setIcon(_icon("fa5s.chevron-right"))
+        self.btn_next.setIcon(_icon("ph.caret-right"))
         self._tip(self.btn_next, tr("Next"), "next_file")
 
-        # Undo and Redo live in the main toolbar (mdi arrows, distinct from the rotate icons'
+        # Undo and Redo live in the main toolbar (curved arrows, distinct from the rotate icons'
         # file-with-arrow glyphs below).
         self.btn_undo = QToolButton()
-        self.btn_undo.setIcon(_icon("mdi.undo"))
+        self.btn_undo.setIcon(_icon("ph.arrow-u-up-left"))
         self._tip(self.btn_undo, tr("Undo"), "undo")
         self.btn_redo = QToolButton()
-        self.btn_redo.setIcon(_icon("mdi.redo"))
+        self.btn_redo.setIcon(_icon("ph.arrow-u-up-right"))
         self._tip(self.btn_redo, tr("Redo"), "redo")
 
         self.btn_rot_l = QToolButton()
-        self.btn_rot_l.setIcon(_icon("mdi6.rotate-left"))
+        self.btn_rot_l.setIcon(_icon("np.rotate-left"))
         self._tip(self.btn_rot_l, tr("Rotate CCW"), "rotate_ccw")
         self.btn_rot_r = QToolButton()
-        self.btn_rot_r.setIcon(_icon("mdi6.rotate-right"))
+        self.btn_rot_r.setIcon(_icon("np.rotate-right"))
         self._tip(self.btn_rot_r, tr("Rotate CW"), "rotate_cw")
         self.btn_flip_h = QToolButton()
         self.btn_flip_h.setCheckable(True)
-        self.btn_flip_h.setIcon(_icon("mdi6.flip-horizontal", checkable=True))
+        self.btn_flip_h.setIcon(_icon("np.flip-horizontal", checkable=True))
         self._tip(self.btn_flip_h, tr("Flip Horizontal"), "flip_h")
         self.btn_flip_v = QToolButton()
         self.btn_flip_v.setCheckable(True)
-        self.btn_flip_v.setIcon(_icon("mdi6.flip-vertical", checkable=True))
+        self.btn_flip_v.setIcon(_icon("np.flip-vertical", checkable=True))
         self._tip(self.btn_flip_v, tr("Flip Vertical"), "flip_v")
 
         # The zoom readout opens the presets, since users zoom directly on the canvas.
@@ -469,16 +475,16 @@ class ActionToolbar(QWidget):
         self._export_scope = 0
         self._export_menu = QMenu(self)
         self._export_menu.setToolTipsVisible(True)
-        self.export_split, self.btn_export, self.btn_export_menu = make_split_button(tr("Export"), "mdi6.export-variant", self._export_menu)
+        self.export_split, self.btn_export, self.btn_export_menu = make_split_button(tr("Export"), "ph.export", self._export_menu)
         self.export_split.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.btn_export.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
-        self.overlays_menu = ToggleMenuButton("fa5s.layer-group", "", tr("Overlays: marks drawn over the frame that never change the edit"))
+        self.overlays_menu = ToggleMenuButton("ph.stack", "", tr("Overlays: marks drawn over the frame that never change the edit"))
         self._overlay_actions = {}
         for flag, icon, label, key, tip, toggle in (
             (
                 "zones_overlay",
-                "mdi6.numeric-5-box-outline",
+                "np.square-v",
                 tr("Zone Overlay"),
                 "toggle_zones",
                 tr("Show which Adams zone each part of the print falls in"),
@@ -486,7 +492,7 @@ class ActionToolbar(QWidget):
             ),
             (
                 "clipping_overlay",
-                "fa5s.adjust",
+                "np.zebra",
                 tr("Clipping Overlay"),
                 "toggle_clipping_overlay",
                 tr("Mark paper black and paper white on the frame"),
@@ -494,7 +500,7 @@ class ActionToolbar(QWidget):
             ),
             (
                 "printing_notes",
-                "mdi.playlist-edit",
+                "np.list-pencil",
                 tr("Printing Notes"),
                 "toggle_printing_notes",
                 tr("The dodge and burn map and the print recipe"),
@@ -502,7 +508,7 @@ class ActionToolbar(QWidget):
             ),
             (
                 "grain_focuser",
-                "fa5s.search-plus",
+                "ph.magnifying-glass-plus",
                 tr("Grain Focuser"),
                 "toggle_grain_focuser",
                 tr("Grain focuser: shows the exported pixels at the pointer at their true size, with a sharpness number to compare areas."),
@@ -510,7 +516,7 @@ class ActionToolbar(QWidget):
             ),
             (
                 "cursor_probe",
-                "fa5s.crosshairs",
+                "ph.crosshair-simple",
                 tr("Probe at Cursor"),
                 "toggle_cursor_probe",
                 tr("Zone, print density and ΔD of the pixel under the pointer"),
@@ -539,7 +545,7 @@ class ActionToolbar(QWidget):
         self._info_actions[2].setToolTip(tr("Adds the film, camera and lens, the proof and the export size"))
 
         # Opens the Roll Average row; checked while the frame uses an average.
-        self._average_icon = _icon("mdi6.filmstrip", checkable=True)
+        self._average_icon = _icon("np.film-strip-fill", checkable=True)
         self._average_warning: str | None = None
         self.btn_average = self._action_button(
             self._average_icon,
@@ -552,47 +558,47 @@ class ActionToolbar(QWidget):
         self._average_right_click.toggledAll.connect(self._on_use_all_averages)
 
         self.btn_tools = MenuButton(tr("Tools: crop, straighten, the pickers, masks and retouching, each with its own row here"))
-        self.btn_tools.setIcon(_icon("fa5s.tools"))
+        self.btn_tools.setIcon(_icon("np.tools"))
         self._show_tools_name(True)
         self._fill_tools_menu(self.btn_tools.choice_menu)
 
         # One-shot actions that otherwise live only in the ⋯ menu.
         self.btn_reference = self._action_button(
-            _icon("fa5s.thumbtack"),
+            _icon("ph.push-pin"),
             tr("Reference view: pin this frame beside the canvas, to match others to it"),
             "toggle_reference",
             self._toggle_reference,
         )
         self.btn_light_table = self._action_button(
-            _icon("fa5s.th", checkable=True),
+            _icon("np.squares-nine", checkable=True),
             tr("Light Table: the whole roll in rows, in place of the canvas"),
             "toggle_light_table",
             self._toggle_light_table,
         )
         self.btn_light_table.setCheckable(True)
         self.btn_copy = self._action_button(
-            _icon("fa5s.copy"), tr("Copy this frame's settings to the clipboard"), "copy", self.session.copy_settings
+            _icon("np.pages"), tr("Copy this frame's settings to the clipboard"), "copy", self.session.copy_settings
         )
         self.btn_copy_bounds = self._action_button(
-            _icon("fa5s.clone"),
+            _icon("np.pages-plus"),
             tr("Copy settings plus the metering/normalization bounds"),
             "copy_with_bounds",
             self.session.copy_settings_with_bounds,
         )
         self.btn_paste = self._action_button(
-            _icon("fa5s.paste"),
+            _icon("ph.clipboard"),
             tr("Paste the copied settings onto this frame, or every selected frame"),
             "paste",
             lambda: open_paste_dialog(self, self.controller),
         )
         self.btn_sync_bounds = self._action_button(
-            _icon("fa5s.crosshairs"),
+            _icon("ph.arrows-in-line-horizontal"),
             tr("Sync Bounds: give other frames this frame's measured black and white points, and nothing else"),
             "sync_bounds",
             lambda: open_sync_bounds_dialog(self, self.session),
         )
         self.btn_reset = self._action_button(
-            _icon("fa5s.history"),
+            _icon("ph.arrow-counter-clockwise"),
             tr("Reset Settings: discard all edits and return this frame to its default look"),
             None,
             self.session.reset_settings,
@@ -604,25 +610,25 @@ class ActionToolbar(QWidget):
             self.controller.revert_frame_to_roll,
         )
         self.btn_unload = self._action_button(
-            _icon("fa5s.times-circle"),
+            _icon("ph.x-circle"),
             tr("Unload: remove this frame from the session and keep its saved edit"),
             None,
             self._on_overflow_unload,
         )
         self.btn_palette = self._action_button(
-            _icon("fa5s.search"),
+            _icon("ph.magnifying-glass"),
             tr("Find any slider, card or action by name, and open it"),
             "command_palette",
             self._show_palette,
         )
         self.btn_preferences = self._action_button(
-            _icon("fa5s.cog"),
+            _icon("np.gear"),
             tr("Preferences: interface, performance and storage settings for the whole app"),
             "open_preferences",
             self._show_preferences,
         )
         self.btn_shortcuts = self._action_button(
-            _icon("fa5s.keyboard"),
+            _icon("ph.keyboard"),
             tr("Show the full keyboard shortcuts reference"),
             "show_shortcuts",
             self._show_shortcuts,
@@ -630,7 +636,7 @@ class ActionToolbar(QWidget):
 
         self.btn_overflow = QToolButton()
         self.btn_overflow.setObjectName("toolbar_overflow")
-        self.btn_overflow.setIcon(_icon("fa5s.ellipsis-h"))
+        self.btn_overflow.setIcon(_icon("np.dots"))
         self.btn_overflow.setToolTip(tr("More actions"))
         self.btn_overflow.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
 
@@ -638,20 +644,20 @@ class ActionToolbar(QWidget):
         overflow_menu.setToolTipsVisible(True)  # so the GPU action can surface its backend/status
 
         # The menu holds every action, whatever the row shows at the current width.
-        find_action = overflow_menu.addAction(_icon("fa5s.search"), tr("Find Control or Action…"), self._show_palette)
+        find_action = overflow_menu.addAction(_icon("ph.magnifying-glass"), tr("Find Control or Action…"), self._show_palette)
         self._label(find_action, tr("Find Control or Action…"), "command_palette")
         find_action.setToolTip(tr("Find any slider, card or action by name, and open it"))
-        self._fill_tools_menu(overflow_menu.addMenu(_icon("fa5s.tools"), tr("Tools")))
+        self._fill_tools_menu(overflow_menu.addMenu(_icon("np.tools"), tr("Tools")))
 
         # What the canvas shows, in the groups the row's own Zoom, Print and Overlays menus use. The
         # views are the Print menu's own actions.
-        view_menu = overflow_menu.addMenu(_icon("fa5s.eye"), tr("View"))
+        view_menu = overflow_menu.addMenu(_icon("ph.eye"), tr("View"))
         view_menu.setToolTipsVisible(True)
         self._menu_section(view_menu, tr("Zoom"))
         self._ov_hq_action = view_menu.addAction(tr("HQ Preview"))
         self._ov_hq_action.setCheckable(True)
         self._menu_tip(self._ov_hq_action, tr("Toggle high-quality (full-resolution) preview"), "toggle_hq")
-        self._ov_fit_action = view_menu.addAction(_icon("fa5s.expand"), tr("Fit to Window"))
+        self._ov_fit_action = view_menu.addAction(_icon("ph.corners-out"), tr("Fit to Window"))
         self._menu_tip(self._ov_fit_action, tr("Fit to Window"), "fit_view")
         self._ov_original_action = view_menu.addAction(tr("Original Size (1:1)"))
         self._ov_original_action.setCheckable(True)
@@ -699,55 +705,57 @@ class ActionToolbar(QWidget):
         self._menu_tip(self.controls_action, tr("Toggle Controls Panel"), "toggle_right_panel")
         overflow_menu.addSeparator()
 
-        self._ov_prev_action = overflow_menu.addAction(_icon("fa5s.chevron-left"), tr("Previous Frame"))
+        self._ov_prev_action = overflow_menu.addAction(_icon("ph.caret-left"), tr("Previous Frame"))
         self._menu_tip(self._ov_prev_action, tr("Previous Frame"), "prev_file")
-        self._ov_next_action = overflow_menu.addAction(_icon("fa5s.chevron-right"), tr("Next Frame"))
+        self._ov_next_action = overflow_menu.addAction(_icon("ph.caret-right"), tr("Next Frame"))
         self._menu_tip(self._ov_next_action, tr("Next Frame"), "next_file")
         overflow_menu.addSeparator()
 
-        self._ov_undo_action = overflow_menu.addAction(_icon("mdi.undo"), tr("Undo"))
+        self._ov_undo_action = overflow_menu.addAction(_icon("ph.arrow-u-up-left"), tr("Undo"))
         self._menu_tip(self._ov_undo_action, tr("Undo"), "undo")
-        self._ov_redo_action = overflow_menu.addAction(_icon("mdi.redo"), tr("Redo"))
+        self._ov_redo_action = overflow_menu.addAction(_icon("ph.arrow-u-up-right"), tr("Redo"))
         self._menu_tip(self._ov_redo_action, tr("Redo"), "redo")
         overflow_menu.addSeparator()
 
-        self._ov_rot_l_action = overflow_menu.addAction(_icon("mdi6.rotate-left"), tr("Rotate CCW"))
+        self._ov_rot_l_action = overflow_menu.addAction(_icon("np.rotate-left"), tr("Rotate CCW"))
         self._menu_tip(self._ov_rot_l_action, tr("Rotate CCW"), "rotate_ccw")
-        self._ov_rot_r_action = overflow_menu.addAction(_icon("mdi6.rotate-right"), tr("Rotate CW"))
+        self._ov_rot_r_action = overflow_menu.addAction(_icon("np.rotate-right"), tr("Rotate CW"))
         self._menu_tip(self._ov_rot_r_action, tr("Rotate CW"), "rotate_cw")
         # Actions, like Rotate, so they carry the row buttons' icons; the row's buttons show the flip state.
-        self._ov_flip_h_action = overflow_menu.addAction(_icon("mdi6.flip-horizontal"), tr("Flip Horizontal"))
+        self._ov_flip_h_action = overflow_menu.addAction(_icon("np.flip-horizontal"), tr("Flip Horizontal"))
         self._menu_tip(self._ov_flip_h_action, tr("Flip Horizontal"), "flip_h")
-        self._ov_flip_v_action = overflow_menu.addAction(_icon("mdi6.flip-vertical"), tr("Flip Vertical"))
+        self._ov_flip_v_action = overflow_menu.addAction(_icon("np.flip-vertical"), tr("Flip Vertical"))
         self._menu_tip(self._ov_flip_v_action, tr("Flip Vertical"), "flip_v")
         overflow_menu.addSeparator()
 
-        self._action_copy = overflow_menu.addAction(_icon("fa5s.copy"), tr("Copy Settings"), self.session.copy_settings)
+        self._action_copy = overflow_menu.addAction(_icon("np.pages"), tr("Copy Settings"), self.session.copy_settings)
         self._label(self._action_copy, tr("Copy Settings"), "copy")
         self._action_copy.setToolTip(tr("Copy this frame's settings to the clipboard"))
         self._action_copy_bounds = overflow_menu.addAction(
-            _icon("fa5s.copy"),
+            _icon("np.pages-plus"),
             tr("Copy Settings + Bounds"),
             self.session.copy_settings_with_bounds,
         )
         self._label(self._action_copy_bounds, tr("Copy Settings + Bounds"), "copy_with_bounds")
         self._action_copy_bounds.setToolTip(tr("Copy settings plus the metering/normalization bounds"))
         self._action_paste = overflow_menu.addAction(
-            _icon("fa5s.paste"),
+            _icon("ph.clipboard"),
             tr("Paste Settings…"),
             lambda: open_paste_dialog(self, self.controller),
         )
         self._label(self._action_paste, tr("Paste Settings…"), "paste")
         self._action_paste.setToolTip(tr("Paste the copied settings onto this frame, or every selected frame"))
         self._action_sync_bounds = overflow_menu.addAction(
-            _icon("fa5s.crosshairs"),
+            _icon("ph.arrows-in-line-horizontal"),
             tr("Sync Bounds…"),
             lambda: open_sync_bounds_dialog(self, self.session),
         )
         self._label(self._action_sync_bounds, tr("Sync Bounds…"), "sync_bounds")
         self._action_sync_bounds.setToolTip(tr("Give other frames this frame's metering bounds, and nothing else"))
         overflow_menu.addSeparator()
-        reset_settings_action = overflow_menu.addAction(_icon("fa5s.history"), tr("Reset Settings"), self.session.reset_settings)
+        reset_settings_action = overflow_menu.addAction(
+            _icon("ph.arrow-counter-clockwise"), tr("Reset Settings"), self.session.reset_settings
+        )
         reset_settings_action.setToolTip(tr("Discard all edits and return this frame to its default look"))
         self._action_reset_to_roll = overflow_menu.addAction(
             roll_revert_icon(THEME.text_primary), tr("Reset to Roll Settings"), self.controller.revert_frame_to_roll
@@ -755,26 +763,26 @@ class ActionToolbar(QWidget):
         self._label(self._action_reset_to_roll, tr("Reset to Roll Settings"), "reset_to_roll")
         self._action_reset_to_roll.setToolTip(tr("Return every card that differs from the roll to the roll's settings"))
         overflow_menu.aboutToShow.connect(lambda: self._action_reset_to_roll.setEnabled(self.controller.can_revert_frame_to_roll()))
-        unload_action = overflow_menu.addAction(_icon("fa5s.times-circle"), tr("Unload…"), self._on_overflow_unload)
+        unload_action = overflow_menu.addAction(_icon("ph.x-circle"), tr("Unload…"), self._on_overflow_unload)
         unload_action.setToolTip(tr("Remove this frame from the session and keep its saved edit"))
         overflow_menu.addSeparator()
-        self._ov_export_action = overflow_menu.addAction(_icon("mdi6.export-variant"), tr("Export"))
+        self._ov_export_action = overflow_menu.addAction(_icon("ph.export"), tr("Export"))
         overflow_menu.addSeparator()
 
-        prefs_action = overflow_menu.addAction(_icon("fa5s.sliders-h"), tr("Preferences…"), self._show_preferences)
+        prefs_action = overflow_menu.addAction(_icon("np.gear"), tr("Preferences…"), self._show_preferences)
         self._label(prefs_action, tr("Preferences…"), "open_preferences")
         prefs_action.setToolTip(tr("Interface, performance and storage settings for the whole app"))
-        self._help_menu = overflow_menu.addMenu(_icon("fa5s.question-circle"), tr("Help"))
+        self._help_menu = overflow_menu.addMenu(_icon("ph.question"), tr("Help"))
         self._help_menu.setToolTipsVisible(True)
-        tour_action = self._help_menu.addAction(_icon("fa5s.map-signs"), tr("Take the Tour"), self._show_tour)
+        tour_action = self._help_menu.addAction(_icon("np.signposts"), tr("Take the Tour"), self._show_tour)
         self._label(tour_action, tr("Take the Tour"), "show_tour")
         tour_action.setToolTip(tr("Replay the guided feature tour"))
-        shortcuts_action = self._help_menu.addAction(_icon("fa5s.keyboard"), tr("Keyboard Shortcuts…"), self._show_shortcuts)
+        shortcuts_action = self._help_menu.addAction(_icon("ph.keyboard"), tr("Keyboard Shortcuts…"), self._show_shortcuts)
         self._label(shortcuts_action, tr("Keyboard Shortcuts…"), "show_shortcuts")
         shortcuts_action.setToolTip(tr("Show the full keyboard shortcuts reference"))
         self._help_menu.addSeparator()
-        self._update_action = self._help_menu.addAction(_icon("fa5s.sync-alt"), tr("Check for Updates…"), self._check_for_updates)
-        about_action = self._help_menu.addAction(_icon("fa5s.info-circle"), tr("About NegPy…"), self._show_about)
+        self._update_action = self._help_menu.addAction(_icon("ph.arrows-clockwise"), tr("Check for Updates…"), self._check_for_updates)
+        about_action = self._help_menu.addAction(_icon("ph.info"), tr("About NegPy…"), self._show_about)
         about_action.setToolTip(tr("Version and project page"))
         self.btn_overflow.setMenu(overflow_menu)
 
@@ -890,18 +898,18 @@ class ActionToolbar(QWidget):
         self.tool_hint = hint_label()
         self.tool_hint.setWordWrap(False)
         self.btn_tool_undo = QToolButton()
-        self.btn_tool_undo.setIcon(_icon("mdi.undo"))
+        self.btn_tool_undo.setIcon(_icon("ph.arrow-u-up-left"))
         self._tip(self.btn_tool_undo, tr("Undo"), "undo")
         self.btn_tool_undo.clicked.connect(self.controller.undo)
         self.btn_tool_redo = QToolButton()
-        self.btn_tool_redo.setIcon(_icon("mdi.redo"))
+        self.btn_tool_redo.setIcon(_icon("ph.arrow-u-up-right"))
         self._tip(self.btn_tool_redo, tr("Redo"), "redo")
         self.btn_tool_redo.clicked.connect(self.session.redo)
         for btn in (self.btn_tool_undo, self.btn_tool_redo):
             btn.setIconSize(icon_size)
             btn.setFixedHeight(btn_height)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_tool_done = labeled_action("fa5s.check", tr("Done"), "", primary=True)
+        self.btn_tool_done = labeled_action("ph.check", tr("Done"), "", primary=True)
         self.btn_tool_done.setToolTip(wrap_tooltip(tr("Finish the line or shape in progress and leave the tool, keeping its changes")))
         self.btn_tool_done.setFixedHeight(btn_height)
         # A narrow bar lays out at minimum widths, which would cut the label down to the icon.
@@ -937,15 +945,15 @@ class ActionToolbar(QWidget):
         )
         self.proof_step.currentChanged.connect(self.controller.set_proof_step)
         self.proof_region = SegmentedChoice(
-            (("fa5s.globe", tr("Global")), ("fa5s.moon", tr("Shadows")), ("fa5s.sun", tr("Highlights"))),
+            (("ph.globe", tr("Global")), ("ph.moon", tr("Shadows")), ("ph.sun", tr("Highlights"))),
             tr("Change the color of the whole picture, or mostly of its dark or bright parts."),
         )
         self.proof_region.currentChanged.connect(self.controller.set_proof_region)
         self.btn_proof_routing = labeled_action(
-            "fa5s.route", tr("Custom Routing…"), tr("Set the order in which the rounds visit the controls")
+            "ph.path", tr("Custom Routing…"), tr("Set the order in which the rounds visit the controls")
         )
         self.btn_proof_routing.clicked.connect(lambda: self.custom_routing_requested.emit())
-        self.btn_proof_undo = icon_button("fa5s.undo", "")
+        self.btn_proof_undo = icon_button("ph.arrow-u-up-left", "")
         self._tip(self.btn_proof_undo, tr("Go back to the version before the last click"), "undo")
         self.btn_proof_undo.clicked.connect(lambda: self.controller.undo_proof_pick())
         self.btn_proof_skip = labeled_action("", tr("Skip"), "")
@@ -954,7 +962,7 @@ class ActionToolbar(QWidget):
         self.btn_proof_cancel = labeled_action("", tr("Cancel"), "")
         self._tip(self.btn_proof_cancel, tr("Close and go back to the edit you started with"), "cancel_tool")
         self.btn_proof_cancel.clicked.connect(lambda: self.controller.cancel_proof())
-        self.btn_proof_keep = labeled_action("fa5s.check", tr("Keep"), tr("Keep the marked version (Enter)"), primary=True)
+        self.btn_proof_keep = labeled_action("ph.check", tr("Keep"), tr("Keep the marked version (Enter)"), primary=True)
         self.btn_proof_keep.clicked.connect(lambda: self.controller.keep_proof())
         for widget in (self.proof_step, self.proof_region):
             widget.setFixedHeight(BAR_BUTTON_HEIGHT)
@@ -1017,14 +1025,14 @@ class ActionToolbar(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(THEME.space_md)
         self.zone_style = SegmentedChoice(
-            tuple(zip(("fa5s.palette", "mdi6.gradient-horizontal", "mdi.grid"), ZONE_STYLES.values())),
+            tuple(zip(("ph.palette", "np.gradient-square", "np.grid-nine"), ZONE_STYLES.values())),
             tr("Zone Overlay look: a color per zone, eleven gray steps, or zone numbers on a grid."),
             data=tuple(ZONE_STYLES),
         )
         self.zone_style.currentChanged.connect(lambda _i: self.controller.set_zones_style(self.zone_style.currentData()))
         self.zone_legend = ZoneLegend()
         self.zone_legend.zone_hovered.connect(self.controller.highlight_zone)
-        self.btn_zone_close = icon_button("fa5s.times", tr("Close the Zone Overlay"))
+        self.btn_zone_close = icon_button("ph.x", tr("Close the Zone Overlay"))
         self.btn_zone_close.clicked.connect(lambda: self.controller.toggle_zones_overlay(force=False))
         self.zone_style.setFixedHeight(BAR_BUTTON_HEIGHT)
         self.btn_zone_close.setFixedHeight(BAR_TRACK_BUTTON_HEIGHT)
@@ -1046,7 +1054,7 @@ class ActionToolbar(QWidget):
         layout.setSpacing(THEME.space_md)
         self._average_label = field_label(tr("Roll average"))
         self.average_scope = SegmentedChoice(
-            (("mdi6.select-group", tr("Scene")), ("fa5s.film", tr("Roll"))),
+            (("np.images", tr("Scene")), ("np.film-strip", tr("Roll"))),
             tr("Which average the peek prints with: the scene's or the roll's"),
             data=("scene", "roll"),
         )
@@ -1058,21 +1066,21 @@ class ActionToolbar(QWidget):
         self.average_hint.setWordWrap(False)
         self._average_toggles = {
             "use_luma_average": tool_toggle(
-                "mdi6.brightness-6", tr("Luma"), tr("The roll's average black and white points; right-click turns every average on or off.")
+                "np.sun-half", tr("Luma"), tr("The roll's average black and white points; right-click turns every average on or off.")
             ),
-            "use_color_average": tool_toggle("mdi6.palette-outline", tr("Color"), tr("The roll's average color balance.")),
-            "use_cast_average": tool_toggle("mdi6.scale-balance", tr("Cast"), tr("The roll's gray balance for Cast Removal.")),
+            "use_color_average": tool_toggle("ph.palette", tr("Color"), tr("The roll's average color balance.")),
+            "use_cast_average": tool_toggle("ph.scales", tr("Cast"), tr("The roll's gray balance for Cast Removal.")),
         }
         for field_name, toggle in self._average_toggles.items():
             toggle.setFixedHeight(BAR_TRACK_BUTTON_HEIGHT)
             toggle.toggled.connect(lambda on, f=field_name: self.controller.set_average_peek_axes(**{f: on}))
         self._average_row_right_click = RightClickToggleAll(list(self._average_toggles.values()))
         self._average_row_right_click.toggledAll.connect(self._on_average_all)
-        self.btn_average_keep = labeled_action("fa5s.check", tr("Apply"), "", primary=True)
+        self.btn_average_keep = labeled_action("ph.check", tr("Apply"), "", primary=True)
         self.btn_average_keep.setToolTip(wrap_tooltip(tr("Apply these averages to this frame, as one edit")))
         self.btn_average_keep.setMinimumWidth(self.btn_average_keep.sizeHint().width())
         self.btn_average_keep.clicked.connect(self.controller.keep_average_peek)
-        self.btn_average_close = icon_button("fa5s.times", tr("Leave the frame as it was"))
+        self.btn_average_close = icon_button("ph.x", tr("Leave the frame as it was"))
         self.btn_average_close.clicked.connect(lambda: self.controller.toggle_average_peek(force=False))
         self.btn_average_keep.setFixedHeight(BAR_TRACK_BUTTON_HEIGHT)
         self.btn_average_close.setFixedHeight(BAR_TRACK_BUTTON_HEIGHT)
@@ -1148,30 +1156,30 @@ class ActionToolbar(QWidget):
         self.selection_count.setWordWrap(False)
         self.selection_count.setToolTip(tr("A click selects a frame, and a double-click or Enter opens it"))
 
-        self.btn_lt_keep = tool_toggle("mdi6.check-circle-outline", tr("Keep"), "")
+        self.btn_lt_keep = tool_toggle("ph.check-circle", tr("Keep"), "")
         self._tip(self.btn_lt_keep, tr("Keep the selected frames"), "toggle_keep")
         self.btn_lt_keep.clicked.connect(lambda: self._mark_selection("keeper"))
-        self.btn_lt_reject = tool_toggle("mdi6.close-circle-outline", tr("Reject"), "")
+        self.btn_lt_reject = tool_toggle("ph.x-circle", tr("Reject"), "")
         self._tip(self.btn_lt_reject, tr("Reject the selected frames: batch export skips them"), "toggle_reject")
         self.btn_lt_reject.clicked.connect(lambda: self._mark_selection("excluded"))
         turn = [
             self._action_button(
-                _icon("mdi6.compass-outline"),
+                _icon("ph.compass"),
                 tr("Auto Orient"),
                 "auto_orient",
                 lambda: self.controller.request_batch_auto_orient(assets=self._selected_frames()),
             ),
-            self._action_button(_icon("mdi6.rotate-left"), tr("Rotate CCW"), "rotate_ccw", lambda: self.rotate(1)),
-            self._action_button(_icon("mdi6.rotate-right"), tr("Rotate CW"), "rotate_cw", lambda: self.rotate(-1)),
-            self._action_button(_icon("mdi6.flip-horizontal"), tr("Flip Horizontal"), "flip_h", lambda: self.flip("horizontal")),
-            self._action_button(_icon("mdi6.flip-vertical"), tr("Flip Vertical"), "flip_v", lambda: self.flip("vertical")),
+            self._action_button(_icon("np.rotate-left"), tr("Rotate CCW"), "rotate_ccw", lambda: self.rotate(1)),
+            self._action_button(_icon("np.rotate-right"), tr("Rotate CW"), "rotate_cw", lambda: self.rotate(-1)),
+            self._action_button(_icon("np.flip-horizontal"), tr("Flip Horizontal"), "flip_h", lambda: self.flip("horizontal")),
+            self._action_button(_icon("np.flip-vertical"), tr("Flip Vertical"), "flip_v", lambda: self.flip("vertical")),
         ]
         for btn in turn:
             btn.setIconSize(icon_size)
-        self.btn_lt_auto_crop = labeled_action("fa5s.magic", tr("Auto Crop"), "")
+        self.btn_lt_auto_crop = labeled_action("ph.crop", tr("Auto Crop"), "")
         self._tip(self.btn_lt_auto_crop, tr("Auto Crop the selected frames; crops you drew stay"), None)
         self.btn_lt_auto_crop.clicked.connect(lambda: self.controller.request_batch_auto_crop(assets=self._selected_frames()))
-        self.btn_lt_export = labeled_action("mdi6.export-variant", tr("Export"), "")
+        self.btn_lt_export = labeled_action("ph.export", tr("Export"), "")
         self._tip(self.btn_lt_export, tr("Export the selected frames with the Export tab's settings, skipping rejected frames"), None)
         self.btn_lt_export.clicked.connect(self.controller.request_export_selected)
         self.btn_lt_more = MenuButton(tr("More actions for the selected frames"))
@@ -1514,7 +1522,7 @@ class ActionToolbar(QWidget):
             f'{dropdown}[filtering="true"]{chevron(True)}'
         )
         icon_size = QSize(BAR_ICON_SIZE, BAR_ICON_SIZE)
-        self.frames_per_row.label.setPixmap(qta.icon("mdi6.resize", color=inks.dim).pixmap(icon_size))
+        self.frames_per_row.label.setPixmap(qta.icon("np.resize", color=inks.dim).pixmap(icon_size))
         for control in (*self.findChildren(SegmentedChoice), *self.findChildren(MenuButton), self.frames_per_row, self._tool_slider):
             if control is not None:
                 control.set_inks(inks)
@@ -1789,8 +1797,8 @@ class ActionToolbar(QWidget):
             self._update_dot = CornerDot(self.btn_overflow, THEME.status_success)
         self._update_dot.set_active(True)
         # The dot on ⋯ leads to Help, where the update waits.
-        self._help_menu.menuAction().setIcon(qta.icon("fa5s.download", color=THEME.status_success))
-        self._update_action.setIcon(qta.icon("fa5s.download", color=THEME.status_success))
+        self._help_menu.menuAction().setIcon(qta.icon("ph.download-simple", color=THEME.status_success))
+        self._update_action.setIcon(qta.icon("ph.download-simple", color=THEME.status_success))
         self._update_action.setText(tr("Update to v{version}…", version=version))
 
     def _check_for_updates(self) -> None:
@@ -1919,7 +1927,7 @@ class ActionToolbar(QWidget):
         if warning != self._average_warning:
             self._average_warning = warning
             self.btn_average.setIcon(
-                qta.icon("mdi6.alert", color=warning) if warning else self._bar_icon(self.btn_average, self._average_icon)
+                qta.icon("ph.warning", color=warning) if warning else self._bar_icon(self.btn_average, self._average_icon)
             )
         if self.btn_average.isEnabled() or not printed:
             tip = tooltip_with_shortcut(

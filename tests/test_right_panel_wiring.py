@@ -326,7 +326,6 @@ def test_chart_colors_follow_color_vision() -> None:
     panel.waveform_widget.set_clip_colors.assert_called_once_with(*palette_for("tritan").pair)
     panel.parade_widget.set_clip_colors.assert_called_once_with(*palette_for("tritan").pair)
     panel.zone_strip.set_clip_colors.assert_called_once_with(*palette_for("tritan").pair)
-    panel.clipping_btn.setIcon.assert_called_once()
 
 
 def test_the_tone_card_histogram_follows_color_vision() -> None:

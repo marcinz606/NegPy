@@ -50,13 +50,13 @@ def test_control_factories_strip_shortcut_markup_and_detail_from_accessible_name
     guard = _installed(qapp)
     try:
         undo_tip = tooltip_with_shortcut("Undo: step back one edit", "undo")
-        assert icon_button("fa5s.undo", undo_tip).accessibleName() == "Undo"
-        assert tool_toggle("fa5s.undo", "", undo_tip).accessibleName() == "Undo"
+        assert icon_button("ph.arrow-u-up-left", undo_tip).accessibleName() == "Undo"
+        assert tool_toggle("ph.arrow-u-up-left", "", undo_tip).accessibleName() == "Undo"
         assert header_button(QIcon(), undo_tip).accessibleName() == "Undo"
-        assert ToggleMenuButton("fa5s.magic", "", undo_tip).accessibleName() == "Undo"
+        assert ToggleMenuButton("ph.magic-wand", "", undo_tip).accessibleName() == "Undo"
 
         seg = SegmentedChoice(
-            (("mdi6.filmstrip", "Negative"), ("mdi6.image-outline", "Print")),
+            (("np.film-strip", "Negative"), ("ph.image", "Print")),
             tooltip_with_shortcut("Curve view: choose what the plot shows", "toggle_parade_overlay"),
             icon_only=(0, 1),
         )

@@ -22,7 +22,7 @@ from negpy.desktop.view.styles.templates import (
     section_subheader,
     wrap_tooltip,
 )
-from negpy.desktop.view.widgets.collapsible import FLAT_SCAN_HINT, CollapsibleSection, make_section
+from negpy.desktop.view.widgets.collapsible import FLAT_SCAN_HINT, CollapsibleSection, header_icon, make_section
 from negpy.desktop.view.widgets.charts import MiniCurveWidget, MiniHistogramWidget, MiniRGBHistogramWidget
 from negpy.desktop.view.styles.theme import THEME
 from negpy.domain.models import reaches_flat_master
@@ -200,7 +200,7 @@ class ControlsPanel(QWidget):
             tr("Presets"),
             "presets",
             self.presets_sidebar,
-            icon_name="fa5s.magic",
+            icon_name="ph.cards",
         )
 
         self.geometry_sidebar = GeometrySidebar(self.controller)
@@ -208,7 +208,7 @@ class ControlsPanel(QWidget):
             tr("Straighten"),
             "geometry",
             self.geometry_sidebar,
-            icon_name="fa5s.ruler",
+            icon_name="ph.ruler",
         )
 
         self.autocrop_sidebar = AutocropSidebar(self.controller)
@@ -217,7 +217,7 @@ class ControlsPanel(QWidget):
             tr("Crop"),
             "autocrop",
             self.autocrop_sidebar,
-            icon_name="fa5s.crop-alt",
+            icon_name="ph.crop",
         )
 
         # The scanning optics: lens warp and light falloff. One card, still two roll cards
@@ -241,7 +241,7 @@ class ControlsPanel(QWidget):
             tr("Optics"),
             "optics",
             optics_body,
-            icon_name="fa5s.circle-notch",
+            icon_name="np.lens",
         )
 
         self.scan_setup_sidebar = ScanSetupSidebar(self.controller)
@@ -262,7 +262,7 @@ class ControlsPanel(QWidget):
         setup_layout.addLayout(scan_row)
         setup_layout.addWidget(scan_fold)
         self.orient_roll_btn = labeled_action(
-            "mdi6.compass-outline",
+            "ph.compass",
             tr("Auto Orient Roll"),
             tr("Auto Orient Roll: turn every frame upright. A frame with no clear way up stays as it is."),
         )
@@ -272,7 +272,7 @@ class ControlsPanel(QWidget):
             tr("Setup"),
             "film",
             setup_body,
-            icon_name="mdi6.film",
+            icon_name="np.film-roll",
             collapsible=False,
         )
         # Each roll keeps its own Trichrome and Half Frame state, so neither has a scope pair.
@@ -288,7 +288,7 @@ class ControlsPanel(QWidget):
             tr("Frame Assembly"),
             "assembly",
             assembly_body,
-            icon_name="mdi.view-split-vertical",
+            icon_name="np.frame-split",
         )
 
         # Where this frame's bounds come from: the Use Luma/Color Average switches, then the
@@ -307,7 +307,7 @@ class ControlsPanel(QWidget):
             tr("Roll Analysis"),
             "baseline",
             baseline_body,
-            icon_name="mdi6.filmstrip",
+            icon_name="np.film-strip-fill",
         )
 
         # How this frame measures its own bounds, and what nudges the result. The persisted
@@ -323,7 +323,7 @@ class ControlsPanel(QWidget):
             tr("Metering"),
             "process",
             metering_body,
-            icon_name="fa5s.tachometer-alt",
+            icon_name="ph.gauge",
             header_chart=self.metering_histogram,
         )
 
@@ -335,7 +335,7 @@ class ControlsPanel(QWidget):
             tr("Calibration"),
             "sensor",
             self.sensor_sidebar,
-            icon_name="fa5s.vials",
+            icon_name="ph.swatches",
         )
 
         self.fade_sidebar = FadeSidebar(self.controller)
@@ -343,7 +343,7 @@ class ControlsPanel(QWidget):
             tr("Fade Restoration"),
             "fade",
             self.fade_sidebar,
-            icon_name="mdi6.image-filter-vintage",
+            icon_name="np.image-fade",
         )
 
         self.demosaic_sidebar = DemosaicSidebar(self.controller)
@@ -352,7 +352,7 @@ class ControlsPanel(QWidget):
             tr("Raw Decode"),
             "demosaic",
             self.demosaic_sidebar,
-            icon_name="mdi6.grid",
+            icon_name="np.grid-nine",
         )
 
         # The Roll tab's own copy of the Flat Scan hint, placed by RightPanel.
@@ -367,7 +367,7 @@ class ControlsPanel(QWidget):
             tr("Filtration"),
             "color",
             self.color_sidebar,
-            icon_name="fa5s.palette",
+            icon_name="ph.palette",
             header_chart=self.color_histogram,
         )
 
@@ -377,7 +377,7 @@ class ControlsPanel(QWidget):
             tr("Tone"),
             "tone",
             self.tone_sidebar,
-            icon_name="fa5s.sun",
+            icon_name="ph.circle-half",
             header_chart=self.tone_histogram,
         )
 
@@ -387,7 +387,7 @@ class ControlsPanel(QWidget):
             tr("Paper Response"),
             "paper",
             self.paper_sidebar,
-            icon_name="fa5s.scroll",
+            icon_name="np.scroll",
             header_chart=self.paper_curve,
         )
 
@@ -396,7 +396,7 @@ class ControlsPanel(QWidget):
             tr("Lab"),
             "lab",
             self.lab_sidebar,
-            icon_name="fa5s.flask",
+            icon_name="ph.flask",
         )
 
         self.altproc_sidebar = AltProcessSidebar(self.controller)
@@ -404,7 +404,7 @@ class ControlsPanel(QWidget):
             tr("Alternative Processes"),
             "altproc",
             self.altproc_sidebar,
-            icon_name="fa5s.fire",
+            icon_name="ph.flame",
         )
 
         self.toning_sidebar = ToningSidebar(self.controller)
@@ -412,7 +412,7 @@ class ControlsPanel(QWidget):
             tr("Toning"),
             "toning",
             self.toning_sidebar,
-            icon_name="fa5s.tint",
+            icon_name="ph.drop",
         )
 
         self.retouch_sidebar = RetouchSidebar(self.controller)
@@ -420,7 +420,7 @@ class ControlsPanel(QWidget):
             tr("Retouch"),
             "retouch",
             self.retouch_sidebar,
-            icon_name="fa5s.brush",
+            icon_name="np.bandage",
         )
 
         self.local_sidebar = LocalSidebar(self.controller)
@@ -428,7 +428,7 @@ class ControlsPanel(QWidget):
             tr("Dodge & Burn"),
             "local",
             self.local_sidebar,
-            icon_name="fa5s.adjust",
+            icon_name="np.dodge",
         )
 
         self.finish_sidebar = FinishSidebar(self.controller)
@@ -436,7 +436,7 @@ class ControlsPanel(QWidget):
             tr("Finishing"),
             "finish",
             self.finish_sidebar,
-            icon_name="fa5s.paint-brush",
+            icon_name="ph.paint-brush",
         )
 
         # Group the sections into workflow pages (each becomes a tab in RightPanel). Calibration,
@@ -496,16 +496,16 @@ class ControlsPanel(QWidget):
                     self._add_pick_better(header)
                     self._add_auto_mirror(header)
                 elif key == "geometry":
-                    self.auto_crop_mirror_btn = header.add_mirror(self.autocrop_sidebar.auto_frame_btn)
+                    self.auto_crop_mirror_btn = header.add_mirror(self.autocrop_sidebar.auto_frame_btn, header_icon("ph.magic-wand"))
                     self.square_to_film_mirror_btn = header.add_mirror(
                         self.geometry_sidebar.auto_skew_btn,
-                        qta.icon("fa5s.ruler-combined", color=THEME.text_hint, color_disabled=THEME.text_muted),
+                        qta.icon("np.angle-bold", color=THEME.text_hint, color_disabled=THEME.text_muted),
                     )
                 elif key == "color":
-                    self.auto_masking_mirror_btn = header.add_mirror(self.lab_sidebar.auto_masking_btn)
+                    self.auto_masking_mirror_btn = header.add_mirror(self.lab_sidebar.auto_masking_btn, header_icon("ph.magic-wand"))
                 elif key == "finish":
-                    self.optical_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.auto_dust_btn)
-                    self.ir_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.ir_dust_btn)
+                    self.optical_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.auto_dust_btn, header_icon("ph.eraser"))
+                    self.ir_removal_mirror_btn = header.add_mirror(self.retouch_sidebar.ir_dust_btn, header_icon("np.heat-waves"))
             self.pages.append(
                 {
                     "key": key,
@@ -528,7 +528,7 @@ class ControlsPanel(QWidget):
 
     def _add_pick_better(self, header: TabHeader) -> None:
         """Pick Better tunes Filtration, Tone and Paper Response, so it sits on the Exposure tab's header."""
-        self.pick_better_btn = header.add_lead_toggle(gradient_icon("fa5s.balance-scale"), self._pick_better_tooltip())
+        self.pick_better_btn = header.add_lead_toggle(gradient_icon("ph.scales-bold"), self._pick_better_tooltip())
         self.pick_better_btn.clicked.connect(lambda checked: self.controller.toggle_pick_better(force=checked))
         # Session state, not config, so the button follows the controller rather than sync_ui.
         self.controller.proof_changed.connect(self._sync_pick_better_btn)
@@ -536,7 +536,7 @@ class ControlsPanel(QWidget):
     def _add_auto_mirror(self, header: TabHeader) -> None:
         """The Tone card's Auto button again on the tab's header: the one menu, so both stay in step."""
         auto = self.tone_sidebar.auto_btn
-        icon = qta.icon("fa5s.magic", color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
+        icon = qta.icon("ph.magic-wand-bold", color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
         self.auto_mirror_btn = header.add_lead_toggle(icon, auto.plain_tooltip)
         self.auto_mirror_btn.setMenu(auto.choice_menu)
         self.auto_mirror_btn.setChecked(auto.isChecked())
@@ -634,7 +634,7 @@ class ControlsPanel(QWidget):
             section.roll_revert_requested.connect(lambda k=key: self.controller.revert_to_roll(_SECTION_CARDS.get(k, (k,))))
         for key, section in self._frame_sections():
             apply_btn = section.add_header_button(
-                "fa5s.clone", tr("Apply to Frames: copy this card to the selected frames or the whole roll…")
+                "ph.copy-simple", tr("Apply to Frames: copy this card to the selected frames or the whole roll…")
             )
             apply_btn.clicked.connect(lambda _=False, k=key: open_apply_dialog(self, self.controller.session, rows=frame_card_rows(k)))
         for key, section in self._roll_sections() + self._frame_sections():

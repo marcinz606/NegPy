@@ -62,12 +62,14 @@ class PresetsSidebar(BaseSidebar):
 
         row = QHBoxLayout()
         self.apply_btn = self._labeled_action(
-            "fa5s.check", tr("Apply…"), tr("Apply the selected preset to the current image (or double-click a preset)")
+            "ph.check", tr("Apply…"), tr("Apply the selected preset to the current image (or double-click a preset)")
         )
-        self.save_btn = self._labeled_action("fa5s.save", tr("Save…"), tr("Pick which of the current settings to store as a new preset"))
+        self.save_btn = self._labeled_action(
+            "ph.floppy-disk", tr("Save…"), tr("Pick which of the current settings to store as a new preset")
+        )
 
-        self.edit_btn = self._icon_action("fa5s.pen", tr("Edit the selected preset: rename it or change which settings it stores"))
-        self.delete_btn = self._icon_action("fa5s.trash", tr("Delete the selected preset"))
+        self.edit_btn = self._icon_action("ph.pencil-simple", tr("Edit the selected preset: rename it or change which settings it stores"))
+        self.delete_btn = self._icon_action("ph.trash", tr("Delete the selected preset"))
 
         row.addWidget(self.apply_btn, stretch=1)
         row.addWidget(self.save_btn, stretch=1)

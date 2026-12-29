@@ -105,7 +105,7 @@ class HistoryPanel(BaseSidebar):
         self.work_prints.setToolTip(_WORK_PRINT_TOOLTIP)
         self.work_prints_hint = hint_label(tr("Keep this edit as a named version."))
         self.save_btn = labeled_action(
-            "mdi6.bookmark-plus-outline",
+            "np.bookmark-plus",
             tr("Save Work Print…"),
             tooltip_with_shortcut(tr("Save Work Print: keep the current edit as a named version"), "save_work_print"),
         )
@@ -129,7 +129,7 @@ class HistoryPanel(BaseSidebar):
         prints_col.addWidget(self.work_prints_hint)
         prints_col.addLayout(foot)
         self.work_prints_section = make_section(
-            repo, tr("Work Prints"), "work_prints", prints_body, "mdi6.bookmark-outline", default_expanded=True
+            repo, tr("Work Prints"), "work_prints", prints_body, "ph.bookmark-simple", default_expanded=True
         )
 
         self.list = RowList(_RowDelegate, _ROW_HEIGHT)
@@ -147,9 +147,11 @@ class HistoryPanel(BaseSidebar):
                 )
             )
         )
-        self.history_section = make_section(repo, tr("Edit History"), "edit_history", history_body, "fa5s.history", default_expanded=True)
-        self.undo_btn = self.history_section.add_header_button("mdi.undo", tooltip_with_shortcut(tr("Undo"), "undo"))
-        self.redo_btn = self.history_section.add_header_button("mdi.redo", tooltip_with_shortcut(tr("Redo"), "redo"))
+        self.history_section = make_section(
+            repo, tr("Edit History"), "edit_history", history_body, "ph.clock-counter-clockwise", default_expanded=True
+        )
+        self.undo_btn = self.history_section.add_header_button("ph.arrow-u-up-left", tooltip_with_shortcut(tr("Undo"), "undo"))
+        self.redo_btn = self.history_section.add_header_button("ph.arrow-u-up-right", tooltip_with_shortcut(tr("Redo"), "redo"))
 
         self.layout.addWidget(self.work_prints_section)
         self.layout.addWidget(self.history_section)
@@ -187,7 +189,7 @@ class HistoryPanel(BaseSidebar):
         state = self.controller.state
         names = session.work_prints()
         self.work_prints.clear()
-        icon = qta.icon("mdi6.bookmark-outline", color=THEME.text_secondary)
+        icon = qta.icon("ph.bookmark-simple", color=THEME.text_secondary)
         for name in names:
             self.work_prints.addItem(QListWidgetItem(icon, name))
         self.work_prints.fit()

@@ -323,7 +323,7 @@ class AssignCaptureTimesDialog(QDialog):
         self.direction_choice.currentChanged.connect(self._on_direction_changed)
         # A button reads a single & as a mnemonic mark.
         label = tr("Photos in B&W").replace("&", "&&")
-        self.bw_toggle = labeled_toggle("fa5s.adjust", label, bw_roll, tr("Show the phone photos in black and white, like the film"))
+        self.bw_toggle = labeled_toggle("ph.circle-half", label, bw_roll, tr("Show the phone photos in black and white, like the film"))
         self.bw_toggle.toggled.connect(self._on_bw_toggled)
         # Checked, the label turns semibold and outgrows the size hint of the regular weight.
         self.bw_toggle.setMinimumWidth(self.bw_toggle.sizeHint().width() + THEME.space_xl)
@@ -406,8 +406,8 @@ class AssignCaptureTimesDialog(QDialog):
         self.cmp_row.quickLookRequested.connect(self._quick_look)
         col.addWidget(self.cmp_row, 1)
         nav = QHBoxLayout()
-        self.earlier_btn = labeled_action("fa5s.arrow-left", tr("Earlier Gap"), tr("Show the photo one gap earlier in the film strip"))
-        self.later_btn = labeled_action("fa5s.arrow-right", tr("Later Gap"), tr("Show the photo one gap later in the film strip"))
+        self.earlier_btn = labeled_action("ph.arrow-left", tr("Earlier Gap"), tr("Show the photo one gap earlier in the film strip"))
+        self.later_btn = labeled_action("ph.arrow-right", tr("Later Gap"), tr("Show the photo one gap later in the film strip"))
         self.earlier_btn.clicked.connect(lambda: self._compare_move(-1))
         self.later_btn.clicked.connect(lambda: self._compare_move(1))
         middle = QVBoxLayout()
@@ -424,9 +424,9 @@ class AssignCaptureTimesDialog(QDialog):
         actions = QHBoxLayout()
         actions.setSpacing(THEME.space_md)
         self.place_btn = labeled_action(
-            "fa5s.check", tr("Place Here"), tr("Put the photo in this gap, or take it out when it is already here"), primary=True
+            "ph.check", tr("Place Here"), tr("Put the photo in this gap, or take it out when it is already here"), primary=True
         )
-        self.skip_btn = labeled_action("fa5s.forward", tr("Skip"), tr("Leave this photo out of the strip and show the next one"))
+        self.skip_btn = labeled_action("ph.skip-forward", tr("Skip"), tr("Leave this photo out of the strip and show the next one"))
         self.place_btn.clicked.connect(self._compare_toggle)
         self.skip_btn.clicked.connect(self._compare_skip)
         for button in (self.earlier_btn, self.later_btn, self.place_btn, self.skip_btn):
@@ -489,9 +489,9 @@ class AssignCaptureTimesDialog(QDialog):
         row = QHBoxLayout()
         row.setSpacing(THEME.space_md)
         self.action_text = hint_label()
-        self.move_btn = labeled_action("fa5s.arrows-alt-h", tr("Move"), tr("Choose a new place in the film strip for this photo"))
-        self.remove_btn = labeled_action("fa5s.times", tr("Remove from Strip"), tr("Take this photo out of the film strip"))
-        self.stop_btn = labeled_action("fa5s.ban", tr("Stop Placing"), tr("Stop placing the chosen photo"))
+        self.move_btn = labeled_action("ph.arrows-left-right", tr("Move"), tr("Choose a new place in the film strip for this photo"))
+        self.remove_btn = labeled_action("ph.x", tr("Remove from Strip"), tr("Take this photo out of the film strip"))
+        self.stop_btn = labeled_action("ph.prohibit", tr("Stop Placing"), tr("Stop placing the chosen photo"))
         row.addWidget(self.action_text, 1)
         for widget in (self.move_btn, self.remove_btn, self.stop_btn):
             row.addWidget(widget)
@@ -518,25 +518,25 @@ class AssignCaptureTimesDialog(QDialog):
         self.time_edit = QLineEdit()
         self.time_edit.setToolTip(wrap_tooltip(tr("A known time for this frame, in its time zone")))
         self.time_edit.editingFinished.connect(self._on_time_edited)
-        self.time_clear_btn = icon_button("fa5s.times", tr("Remove the typed time"))
+        self.time_clear_btn = icon_button("ph.x", tr("Remove the typed time"))
         self.time_clear_btn.clicked.connect(self._on_time_cleared)
         col.addLayout(field_row(tr("Time"), self.time_edit, self.time_clear_btn))
 
         self.day_edit = QLineEdit()
         self.day_edit.setToolTip(wrap_tooltip(tr("The day of this frame and the frames after it in the segment")))
         self.day_edit.editingFinished.connect(self._on_day_edited)
-        self.day_calendar_btn = icon_button("fa5s.calendar-alt", tr("Pick the day on a calendar"))
+        self.day_calendar_btn = icon_button("ph.calendar-blank", tr("Pick the day on a calendar"))
         self.day_calendar_btn.clicked.connect(self._on_pick_day)
-        self.day_clear_btn = icon_button("fa5s.times", tr("Follow the frame before"))
+        self.day_clear_btn = icon_button("ph.x", tr("Follow the frame before"))
         self.day_clear_btn.clicked.connect(lambda: self._clear_own("day"))
         col.addLayout(field_row(tr("Day"), self.day_edit, self.day_calendar_btn, self.day_clear_btn))
 
         self.place_edit = QLineEdit()
         self.place_edit.setReadOnly(True)
         self.place_edit.setToolTip(wrap_tooltip(tr("A place for this frame and the frames after it in the segment")))
-        self.place_map_btn = icon_button("fa5s.map-marked-alt", tr("Pick the capture place on a map (contacts OpenStreetMap)"))
+        self.place_map_btn = icon_button("ph.map-pin", tr("Pick the capture place on a map (contacts OpenStreetMap)"))
         self.place_map_btn.clicked.connect(self._on_pick_place)
-        self.place_clear_btn = icon_button("fa5s.times", tr("Follow the frame before"))
+        self.place_clear_btn = icon_button("ph.x", tr("Follow the frame before"))
         self.place_clear_btn.clicked.connect(lambda: self._clear_own("place"))
         col.addLayout(field_row(tr("Place"), self.place_edit, self.place_map_btn, self.place_clear_btn))
 
@@ -546,7 +546,7 @@ class AssignCaptureTimesDialog(QDialog):
             tr("A time zone for this frame and the frames after it, or empty to take the zone of each frame's place")
         )
         self.zone_combo.selection_changed.connect(self._on_zone_chosen)
-        self.zone_clear_btn = icon_button("fa5s.times", tr("Follow the frame before"))
+        self.zone_clear_btn = icon_button("ph.x", tr("Follow the frame before"))
         self.zone_clear_btn.clicked.connect(lambda: self._clear_own("zone"))
         col.addLayout(field_row(tr("Time zone"), self.zone_combo, self.zone_clear_btn))
 
@@ -580,13 +580,11 @@ class AssignCaptureTimesDialog(QDialog):
         )
         self.days_choice.currentChanged.connect(lambda _i: self._fill_references())
         head.addWidget(self.days_choice)
-        self.add_photos_btn = labeled_action(
-            "mdi6.file-image-outline", tr("Add Photos…"), tr("Add phone photos (HEIC or JPEG) of the same days")
-        )
+        self.add_photos_btn = labeled_action("np.file-image", tr("Add Photos…"), tr("Add phone photos (HEIC or JPEG) of the same days"))
         self.add_photos_btn.clicked.connect(self._on_add_photos)
         head.addWidget(self.add_photos_btn)
         self.remove_photo_btn = labeled_action(
-            "fa5s.trash-alt", tr("Remove Photo"), tr("Take the selected photo out of the list and the film strip")
+            "ph.trash", tr("Remove Photo"), tr("Take the selected photo out of the list and the film strip")
         )
         self.remove_photo_btn.clicked.connect(self._on_remove_photo)
         head.addWidget(self.remove_photo_btn)
@@ -637,7 +635,7 @@ class AssignCaptureTimesDialog(QDialog):
 
     def _build_footer(self) -> QHBoxLayout:
         footer = QHBoxLayout()
-        self.info_btn = icon_button("fa5s.info-circle", tr("How Assign Capture Times works"))
+        self.info_btn = icon_button("ph.info", tr("How Assign Capture Times works"))
         self.info_btn.setVisible(has_guide(_GUIDE_KEY))
         self.info_btn.clicked.connect(lambda: SectionHelpDialog(_GUIDE_KEY, tr("Assign Capture Times"), self, repo=self._repo).exec())
         footer.addWidget(self.info_btn)

@@ -23,7 +23,7 @@ def _card(repo, *widgets):
     layout = QVBoxLayout(body)
     for w in widgets:
         layout.addWidget(w)
-    return make_section(repo, "Tone", "tone", body, "fa5s.adjust", default_expanded=True)
+    return make_section(repo, "Tone", "tone", body, "ph.circle-half", default_expanded=True)
 
 
 def _grade_card(repo):
@@ -141,7 +141,7 @@ def test_a_field_row_opens_with_the_chevron_and_stays_aligned():
     layout = QVBoxLayout(body)
     layout.addLayout(row)
     layout.addWidget(fold)
-    make_section(repo, "Crop", "autocrop", body, "fa5s.crop", default_expanded=True)
+    make_section(repo, "Crop", "autocrop", body, "ph.crop", default_expanded=True)
 
     assert row.itemAt(0).widget() is fold.button
     assert isinstance(row.itemAt(1).widget(), FieldLabel)
@@ -156,7 +156,7 @@ def test_a_group_fold_header_folds_its_items():
     layout = QVBoxLayout(body)
     layout.addLayout(header)
     layout.addWidget(fold)
-    section = make_section(repo, "Lab", "lab", body, "fa5s.flask", default_expanded=True)
+    section = make_section(repo, "Lab", "lab", body, "ph.flask", default_expanded=True)
     section.show()
 
     assert fold.button.text() == "EFFECTS" and not glow.isVisible()
@@ -216,7 +216,7 @@ def test_a_click_on_a_field_rows_name_leaves_the_fold():
     layout = QVBoxLayout(body)
     layout.addLayout(row)
     layout.addWidget(fold)
-    make_section(repo, "Crop", "autocrop", body, "fa5s.crop", default_expanded=True)
+    make_section(repo, "Crop", "autocrop", body, "ph.crop", default_expanded=True)
 
     _mouse(row.itemAt(1).widget(), QEvent.Type.MouseButtonRelease, 5)
     assert not fold.is_open()
@@ -230,7 +230,7 @@ def test_a_fold_can_start_open_until_the_user_closes_it():
     layout = QVBoxLayout(body)
     layout.addLayout(header)
     layout.addWidget(fold)
-    make_section(repo, "Paper", "paper", body, "fa5s.scroll", default_expanded=True)
+    make_section(repo, "Paper", "paper", body, "np.scroll", default_expanded=True)
     assert fold.is_open()
 
     fold.button.click()
@@ -270,7 +270,7 @@ def test_the_analysis_stats_report_a_warning(qapp):
 def test_a_clearable_tools_visible_clear_marks_the_closed_fold():
     from negpy.desktop.view.styles.templates import clearable_tool_toggle
 
-    btn = clearable_tool_toggle("fa5s.crosshairs", "Dmin", "tip", "clear")
+    btn = clearable_tool_toggle("ph.crosshair-simple", "Dmin", "tip", "clear")
     _row, fold = group_fold("test_picks", "Pick by Hand", btn)
     assert not fold.button.edits()
     btn.clear_btn.setVisible(True)

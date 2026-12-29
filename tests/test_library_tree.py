@@ -139,7 +139,7 @@ def test_a_virtual_roll_shows_a_search_icon_and_its_member_count(widget, monkeyp
     """Roll kind reads off the icon's shape: colour carries other meanings already."""
     create_virtual_roll(widget.repo, "Portra", ["/a.nef", "/b.nef"])
 
-    assert _icon_names(widget, monkeypatch) == ["mdi6.text-search"]
+    assert _icon_names(widget, monkeypatch) == ["np.list-search"]
     assert _count(widget.tree.topLevelItem(0)) == "2 photos"
 
 

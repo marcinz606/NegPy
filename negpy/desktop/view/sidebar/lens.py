@@ -38,13 +38,13 @@ class LensSidebar(BaseSidebar):
         self.distortion_slider.setToolTip(wrap_tooltip(tr("Straightens lines that bow out (positive) or in (negative).")))
 
         self.metadata_distortion_btn = self._labeled_toggle(
-            "fa5s.camera",
+            "ph.camera",
             tr("Distortion"),
             conf.lens_distortion_from_metadata,
             tr("Use the file's own lens distortion correction, in place of the slider."),
         )
         self.metadata_ca_btn = self._labeled_toggle(
-            "fa5s.camera",
+            "ph.camera",
             tr("CA"),
             conf.lens_ca_from_metadata,
             tr("Use the file's own correction for color fringes."),

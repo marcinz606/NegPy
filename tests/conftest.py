@@ -31,6 +31,9 @@ def qapp():
         # rendercanvas forces xcb at import on Wayland, which would open real windows.
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         app = QApplication(sys.argv)
+    from negpy.desktop.view.styles.icons import load_icons
+
+    load_icons()
     yield app
     app.quit()
     app.processEvents()

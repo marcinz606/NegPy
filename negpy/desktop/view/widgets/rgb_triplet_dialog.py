@@ -31,7 +31,7 @@ class RgbTripletDialog(QDialog):
             self._edits[label] = edit
 
         self._align = labeled_toggle(
-            "fa5s.crosshairs",
+            "ph.intersect",
             tr("Align Channels"),
             align,
             tr("Register red and blue to the green exposure, to a fraction of a pixel, to remove fringing from capture drift."),

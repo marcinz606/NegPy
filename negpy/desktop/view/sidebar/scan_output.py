@@ -71,11 +71,11 @@ class ScanOutputPanel(QWidget):
         self.folder_edit = SavedLineEdit(self._settings.output_folder)
         self.folder_edit.setPlaceholderText(tr("Output folder…"))
         self.folder_edit.setToolTip(wrap_tooltip(tr("Where scanned frames are written")))
-        self.browse_btn = icon_button("fa5s.folder-open", tr("Choose the output folder"))
+        self.browse_btn = icon_button("ph.folder-open", tr("Choose the output folder"))
         layout.addLayout(field_row(tr("Folder"), self.folder_edit, self.browse_btn))
 
         self.scans_are_btn = SegmentedChoice(
-            (("fa5s.images", tr("Separate Photos")), ("fa5s.film", tr("One Roll"))), _SCANS_ARE_TIP, data=(False, True)
+            (("np.images", tr("Separate Photos")), ("np.film-strip", tr("One Roll"))), _SCANS_ARE_TIP, data=(False, True)
         )
         self.scans_are_btn.setCurrentIndex(self.scans_are_btn.findData(self._settings.scan_as_roll))
         layout.addLayout(field_row(tr("Scans are"), self.scans_are_btn))
@@ -85,7 +85,7 @@ class ScanOutputPanel(QWidget):
         self.roll_edit.setToolTip(
             wrap_tooltip(tr("The roll's name and subfolder; leave it empty to make the output folder itself the roll"))
         )
-        self.new_roll_btn = icon_button("fa5s.plus", _NEW_ROLL_TIP)
+        self.new_roll_btn = icon_button("ph.plus", _NEW_ROLL_TIP)
         roll_row = field_row(tr("Roll"), self.roll_edit, self.new_roll_btn)
         self._roll_widgets = [roll_row.itemAt(i).widget() for i in range(roll_row.count())]
         layout.addLayout(roll_row)

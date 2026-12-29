@@ -112,8 +112,8 @@ class CaptureStrip(QWidget):
         self.setAcceptDrops(True)
         self.setFixedHeight(HEIGHT)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._phone_icon = qta.icon("fa5s.mobile-alt", color=THEME.warn_amber)
-        self._clock_icon = qta.icon("fa5s.clock", color=THEME.warn_amber)
+        self._phone_icon = qta.icon("np.phone", color=THEME.warn_amber)
+        self._clock_icon = qta.icon("ph.clock-fill", color=THEME.warn_amber)
 
     # ── content ───────────────────────────────────────────────────────────
     def set_content(
