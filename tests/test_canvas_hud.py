@@ -6,7 +6,7 @@ from pathlib import Path
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QWidget
 
-from negpy.desktop.view.canvas.hud import CanvasHud
+from negpy.desktop.view.canvas.hud import _BAR_TOP, CanvasHud
 from negpy.desktop.view.styles.theme import THEME
 
 
@@ -127,7 +127,7 @@ def test_set_progress_show_hide(qapp):
 
 def _bar_pixels(hud):
     image = hud.grab().toImage()
-    return [image.pixelColor(x, 7).name() for x in range(image.width())]
+    return [image.pixelColor(x, _BAR_TOP + 1).name() for x in range(image.width())]
 
 
 def test_a_short_batch_paints_one_segment_per_item(qapp):
@@ -162,6 +162,25 @@ def test_a_job_with_abort_does_not_change_the_strips_height(qapp):
     hud.set_abortable(True)
     hud.set_progress(1, 4)
     assert hud.heightForWidth(hud.width()) <= hud.minimumHeight()
+
+
+def test_abort_and_undo_show_their_whole_text(qapp):
+    """The line is lower than a standard button, whose padding would clip the text."""
+    hud = _hud()
+    for button in (hud.abort_button, hud.undo_button):
+        button.ensurePolished()
+        assert button.sizeHint().height() <= button.height()
+
+
+def test_abort_takes_the_canvas_bars_track_on_every_background(qapp):
+    from negpy.desktop.view.styles.templates import bar_inks
+
+    hud = _hud()
+    for ground in (THEME.bg_panel, "#808080", "#FFFFFF"):
+        hud.set_ground(ground)
+        inks = bar_inks(ground)
+        assert f"background: {inks.track}" in hud.abort_button.styleSheet()
+        assert f"color: {inks.ink}" in hud.abort_button.styleSheet()
 
 
 def test_zoom_note_survives_a_metadata_refresh(qapp):
@@ -206,7 +225,7 @@ def test_abort_shows_only_for_an_abortable_job(qapp):
 
 def test_frame_position_follows_the_film_strip_order_and_filter(qapp):
     from negpy.desktop.session import AppState, AssetListModel
-    from negpy.desktop.view.canvas.toolbar import frame_position
+    from negpy.desktop.view.canvas.hud import frame_position
 
     state = AppState()
     state.uploaded_files = [
@@ -243,12 +262,12 @@ def test_info_off_shows_nothing():
     assert frame_info(INFO_OFF, _config(), "roll.nef", "4032 x 3024 px", ["Paper"]) == ("", "")
 
 
-def test_info_basic_is_name_size_and_the_brief_recipe():
+def test_info_basic_is_count_name_size_and_the_brief_recipe():
     from negpy.desktop.view.canvas.hud import INFO_BASIC, frame_info
 
     recipe = ["Crystal Archive", "Print Density 1.10", "Grade ISO-R 2"]
     assert frame_info(INFO_BASIC, _config(), "roll.nef", "4032 x 3024 px", recipe, "3 / 36", "Crystal") == (
-        "roll.nef · 4032 x 3024 px",
+        "3 / 36 · roll.nef · 4032 x 3024 px",
         "Crystal Archive · Print Density 1.10 · Grade ISO-R 2",
     )
 
@@ -296,10 +315,17 @@ def test_clear_message_leaves_a_newer_message(qapp):
     assert not hud.message.isHidden()
 
 
-def test_the_strip_is_as_tall_as_a_bar_row(qapp):
-    from negpy.desktop.view.styles.templates import TOP_ROW_HEIGHT
+def test_a_job_and_its_buttons_fit_the_info_line(qapp):
+    from negpy.desktop.view.styles.templates import INFO_LINE_HEIGHT
 
-    assert _hud().minimumHeight() == TOP_ROW_HEIGHT
+    hud = _hud()
+    hud.update_info("frame.dng", "Grade 2")
+    hud.showMessage("Exporting: a.tif (1/3)", -1)
+    hud.set_progress(1, 3)
+    hud.set_abortable(True)
+    hud.offer_undo()
+    assert hud.minimumHeight() == INFO_LINE_HEIGHT
+    assert hud.heightForWidth(hud.width()) <= INFO_LINE_HEIGHT, "a job that starts must not move the photo"
 
 
 def test_a_bar_track_is_as_tall_as_a_bar_field():

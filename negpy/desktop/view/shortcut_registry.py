@@ -112,6 +112,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_zone_hover_highlight": ShortcutEntry(
         "", tr("Zone Highlight: show the zone strip's hovered zone alone on the frame"), tr("Tools")
     ),
+    "cycle_curve_view": ShortcutEntry("", tr("Curve view: Negative, Print or Both"), tr("Tools")),
     "toggle_parade_overlay": ShortcutEntry("", tr("Parade Overlay: R, G and B on one plot, white where they agree"), tr("Tools")),
     "toggle_scan_parade_base": ShortcutEntry(
         "", tr("Base Relative: the scan Parade's density above each channel's film base"), tr("Tools")
@@ -307,6 +308,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_invert_zoom_scroll": ShortcutEntry("", tr("Reverse scroll-to-zoom direction (scroll up zooms out)"), tr("View")),
     "toggle_canvas_outline": ShortcutEntry("", tr("Photo outline (a thin line around the photo on the canvas)"), tr("View")),
     "toggle_film_strip_scrollbar": ShortcutEntry("", tr("Show or hide the Film Strip's scroll bar"), tr("View")),
+    "toggle_analysis_below": ShortcutEntry("", tr("Show the Analysis card above or below the controls"), tr("View")),
     "toggle_shortcut_hints": ShortcutEntry("", tr("Shortcut hints (show a control's keys after a mouse edit)"), tr("View")),
     "toggle_film_strip": ShortcutEntry("Ctrl+[", tr("Collapse or expand the Film Strip"), tr("View")),
     "toggle_toolbar_mode": ShortcutEntry("", tr("Switch the toolbar between the photo's tools and the roll's"), tr("View")),

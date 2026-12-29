@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from conftest import shut_window
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPainterPath, QPolygonF
@@ -139,27 +140,13 @@ class _App:
         }[kind](event)
 
 
-def _shut(app: _App) -> None:
-    app.win.close()
-    # Not `cleanup`, which destroys the GPU device for the tests after this one.
-    for name, thread in vars(app.ctl).items():
-        if name.endswith("_thread") and thread is not None and thread.isRunning():
-            thread.quit()
-            thread.wait()
-    for owner in (app.ctl, *QApplication.allWidgets()):
-        for timer in vars(owner).values():
-            if isinstance(timer, QTimer) and not sip.isdeleted(timer):
-                timer.stop()
-    sip.delete(app.win)
-
-
 @pytest.fixture(scope="module")
 def window(qapp, tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(MainWindow, "_maybe_restore_session", lambda self: None)
         app = _App(tmp_path_factory.mktemp("window"))
         yield app
-    _shut(app)
+    shut_window(app.win, app.ctl)
 
 
 @pytest.fixture
@@ -1950,6 +1937,8 @@ def test_escape_while_typing_keeps_the_crop_and_drops_a_typed_angle(app):
 
 def test_a_layout_from_before_the_tab_row_grew_opens_with_every_tab_once(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(MainWindow, "_maybe_restore_session", lambda self: None)
+    # QTest's double click leaves the button down for the tests after it, and a pressed button reads as a drag of the edge.
+    monkeypatch.setattr(QApplication, "mouseButtons", lambda: Qt.MouseButton.NoButton)
     runs = []
 
     def start() -> MainWindow:
@@ -1979,7 +1968,7 @@ def test_a_layout_from_before_the_tab_row_grew_opens_with_every_tab_once(qapp, t
     finally:
         for run in runs:
             run.win.close()
-            _shut(run)
+            shut_window(run.win, run.ctl)
 
 
 @pytest.fixture

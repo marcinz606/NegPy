@@ -225,3 +225,19 @@ def test_a_label_change_while_icon_only_measures_the_new_label(panel, qapp):
         browser._label_save_roll_button(to_folder)
         assert not browser.save_roll_btn.text()
         assert browser._save_named_width == widths[to_folder]
+
+
+def test_a_narrow_row_drops_the_frames_name_after_the_save_label(panel, qapp):
+    browser = panel.file_browser
+    row = browser.roll_row
+    browser._show_save_roll(True)
+    row.show()
+    seen = []
+    for width in [*range(1000, 280, -10), *range(280, 1000, 10)]:
+        row.resize(width, 40)
+        for _ in range(3):
+            qapp.processEvents()
+        names = bool(browser.save_roll_btn.text()), browser.roll_menu_btn.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
+        if not seen or seen[-1] != names:
+            seen.append(names)
+    assert seen == [(True, True), (False, True), (False, False), (False, True), (True, True)]
