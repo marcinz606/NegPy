@@ -378,3 +378,32 @@ def test_arming_a_zone_renders_the_edit_the_picks_made(ctl):
         ctl.arm_zone_target(5.0)
     assert ctl.state.proof is None
     render.assert_called()
+
+
+def test_a_half_frame_proof_takes_the_flat_field_of_its_half(ctl, monkeypatch):
+    half = (2, 0.5, None, 0.0, "x")
+    monkeypatch.setattr(ctl, "_active_half", lambda: half)
+    ctl.toggle_test_strip()
+    assert ctl.jobs[-1].gain_slices == (half,)
+
+
+def test_only_a_photo_of_the_source_size_loses_its_grain_in_the_proof(ctl):
+    h, w = ctl.state.preview_raw.shape[:2]
+    for scale, full_size in ((1, True), (4, False)):
+        ctl.state.original_res = (scale * h, scale * w)
+        ctl.toggle_test_strip()
+        assert ctl.jobs[-1].full_size is full_size
+        ctl.toggle_test_strip()
+
+
+def test_new_display_colors_print_the_round_again(ctl):
+    proof = _open(ctl)
+    assert ctl.jobs[-1].display == ctl.display_transform_params() == proof.display
+    jobs = len(ctl.jobs)
+    ctl.repaint_display()
+    assert len(ctl.jobs) == jobs and proof.frames
+    ctl.state.monitor_icc_bytes = b"another screen"
+    ctl.repaint_display()
+    assert ctl.state.proof is proof and not proof.frames
+    assert ctl.jobs[-1].display[1] == b"another screen"
+    assert ctl.jobs[-1].exposures == ctl.jobs[jobs - 1].exposures

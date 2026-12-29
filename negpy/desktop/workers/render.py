@@ -13,6 +13,7 @@ import numpy as np
 from photo_upright import OrientPrediction, smooth_roll
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
 
+from negpy.desktop.converters import ImageConverter
 from negpy.domain.interfaces import PipelineContext
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure.models import RenderIntent
@@ -56,12 +57,14 @@ from negpy.features.geometry.orient import (
 )
 from negpy.features.geometry.processor import GeometryProcessor
 from negpy.features.geometry.skew import squared_geometry
+from negpy.infrastructure.display.color_mgmt import get_display_lut
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
-from negpy.infrastructure.gpu.resources import GPUTexture
+from negpy.infrastructure.gpu.resources import GPUTexture, RgbFrame
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.memory import available_system_memory_bytes
 from negpy.kernel.system import timing
+from negpy.services.rendering.display_reader import DisplayReader
 from negpy.services.rendering.preview_manager import estimate_rgb_triplet_preview_memory
 from negpy.services.rendering.image_processor import ImageProcessor, preview_takes_unmix, read_source_base
 from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
@@ -234,7 +237,12 @@ class ProofTask:
     cam_xyz: Optional[list] = None
     # As-shot WB multipliers, needed only when the buffer was decoded without WB.
     camera_wb: Optional[list] = None
+    gain_slices: tuple = ()
     source_orientation: int = 1
+    # `buffer` holds the source's own grain, as in RenderTask.
+    full_size: bool = False
+    # AppController.display_transform_params: the pictures come back in the display's colors.
+    display: tuple = (WORKING_COLOR_SPACE, None, None)
 
 
 @dataclass(frozen=True)
@@ -433,7 +441,7 @@ class RenderWorker(QObject):
 
     finished = pyqtSignal(object, dict)  # (ndarray|GPUTexture, metrics)
     metrics_updated = pyqtSignal(dict)  # Late-arriving metrics (histogram, etc.)
-    proof_frame = pyqtSignal(int, object, object)  # (request, ExposureConfig, the picture as an ndarray)
+    proof_frame = pyqtSignal(int, object, object)  # (request, ExposureConfig, QImages: the picture and maybe its half)
     proof_failed = pyqtSignal(int)
     busy = pyqtSignal(str)  # a slow uncached pipeline step is starting
     error = pyqtSignal(str)
@@ -638,35 +646,82 @@ class RenderWorker(QObject):
     @pyqtSlot(ProofTask)
     def build_proof(self, task: ProofTask) -> None:
         """Print each version with the canvas's own ImageProcessor, so a cell shows the pixels the canvas
-        would. Only exposure fields differ, and the metering is cached without them. Metrics are
-        dropped: the real render owns the writeback."""
+        would. A large photo is repaired and averaged down once, to the size of the prints, and only its crop
+        is drawn. Only exposure fields differ, and the metering is cached without them. Metrics are dropped:
+        the real render owns the writeback."""
+        reader: Optional[DisplayReader] = None
+        coming: deque = deque()  # the versions in the reader, oldest first
+        held = self._processor.held_readings()  # a drag can start while the view is open
         try:
-            for exposure in task.exposures:
+            if task.request != self.proof_request:
+                return
+            buffer, source_hash, config = task.buffer, task.source_hash, task.config
+            planes: dict = {"ir_buffer": task.ir_buffer, "detect_buffer": task.detect_buffer}
+            correction: dict = {
+                "gain_slices": task.gain_slices,
+                "source_orientation": task.source_orientation,
+                "full_size": task.full_size,
+            }
+            baked = self._processor.proof_source(buffer, config, source_hash, task.preview_size, **planes, **correction)
+            if baked is not None:
+                buffer, source_hash, config = baked.pixels, baked.name, baked.settings
+                planes, correction = {}, {"skip_flatfield": True, "source_baked": True, "window": baked.window}
+            todo, gpu = deque(task.exposures), task.gpu_enabled
+            while todo:
                 if task.request != self.proof_request:
                     return
+                exposure = todo.popleft()
                 result, metrics = self._processor.run_pipeline(
-                    task.buffer,
-                    replace(task.config, exposure=exposure),
-                    task.source_hash,
+                    buffer,
+                    replace(config, exposure=exposure),
+                    source_hash,
                     render_size_ref=task.preview_size,
-                    prefer_gpu=task.gpu_enabled,
+                    prefer_gpu=gpu,
                     readback_metrics=False,
-                    ir_buffer=task.ir_buffer,
-                    detect_buffer=task.detect_buffer,
                     wants_uv_grid=False,
                     cam_xyz=task.cam_xyz,
                     camera_wb=task.camera_wb,
-                    source_orientation=task.source_orientation,
+                    **planes,
+                    **correction,
                 )
+                rect = metrics.get("content_rect")
+                on_gpu = isinstance(result, GPUTexture) and not isinstance(result, RgbFrame)
+                try:
+                    if on_gpu:
+                        coming.append(exposure)
+                        if reader is None:
+                            assert self._processor.engine_gpu is not None
+                            reader = DisplayReader(self._processor.engine_gpu, get_display_lut(*task.display))
+                        reader.start(result, rect or (0, 0, result.width, result.height))
+                    # Each is read back while the GPU prints the next, except the first: the view opens on it.
+                    behind = 1 if on_gpu and todo and exposure is not task.exposures[0] else 0
+                    while reader is not None and len(coming) > behind and task.request == self.proof_request:
+                        with reader.take() as levels:
+                            pictures = [ImageConverter.from_rgb32(level) for level in levels]
+                        self.proof_frame.emit(task.request, coming.popleft(), pictures)
+                except Exception:
+                    # The GPU is gone, or has no room for the picture.
+                    logger.warning("A proof print did not come back from the GPU; the CPU prints the rest", exc_info=True)
+                    todo.extendleft(reversed(coming if on_gpu else [*coming, exposure]))
+                    coming.clear()
+                    gpu = False
+                    continue
+                if on_gpu:
+                    continue
                 if isinstance(result, GPUTexture):
-                    result = result.readback()
-                x, y, w, h = metrics.get("content_rect") or (0, 0, result.shape[1], result.shape[0])
-                # GPU readback is RGBA, and ImageConverter.to_qimage takes RGB.
-                self.proof_frame.emit(task.request, exposure, np.ascontiguousarray(result[y : y + h, x : x + w, :3]))
+                    result = result.read_rgb()
+                x, y, w, h = rect or (0, 0, result.shape[1], result.shape[0])
+                # A CPU frame can carry alpha, and ImageConverter.to_qimage takes RGB.
+                picture = ImageConverter.to_qimage(np.ascontiguousarray(result[y : y + h, x : x + w, :3]), *task.display)
+                self.proof_frame.emit(task.request, exposure, [picture])
         except Exception as e:
             logger.exception("Proof render failed")
             self.error.emit(str(e))
             self.proof_failed.emit(task.request)
+        finally:
+            self._processor.hold_readings(held)
+            if reader is not None:
+                reader.close()
 
 
 class ThumbnailWorker(QObject):

@@ -1,19 +1,18 @@
 """The proof view: the current edit and its alternatives on the canvas, all at one zoom and pan."""
 
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Set, Tuple
 
-import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen
 from PyQt6.QtWidgets import QApplication, QWidget
 
-from negpy.desktop.converters import ImageConverter
+from negpy.desktop.proof_session import ProofSession
 from negpy.desktop.session import AppState
 from negpy.desktop.view.styles.templates import bar_inks, ink_on, with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.spinner import SPIN_INTERVAL_MS, SPIN_STEP_DEG, SPINNER_RADIUS, draw_spinner
 from negpy.features.exposure.models import ExposureConfig
-from negpy.features.proof.logic import ProofKind, Slot, clamp_pan, layout, neighbor, source_window
+from negpy.features.proof.logic import ProofCell, ProofKind, Slot, clamp_pan, layout, neighbor, source_window
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.i18n import tr
 
@@ -28,6 +27,7 @@ _SIDE_OFFSET_PX = 14.0
 _DOT_PX = 10.0
 _MARK_ARM_PX = 18.0
 _MARK_OFFSET_PX = 3.5  # in the gap, so the marks cover no print
+_FRAME_PX = 4  # what the frame around a cell reaches past it
 _HUES = {
     "R": THEME.channel_red_text,
     "G": THEME.channel_green_text,
@@ -58,8 +58,9 @@ class ProofView(QWidget):
         self._key_slot: Optional[Slot] = None  # its place while the keys hold it, until the pointer moves
         self._press: Optional[QPointF] = None
         self._drag: Optional[QPointF] = None
-        # Per picture: the display transform it was converted under, then the image and its halves.
-        self._images: Dict[ExposureConfig, Tuple[tuple, np.ndarray, List[QImage]]] = {}
+        # The round on screen, and which of its pictures the last repaint had.
+        self._drawn_cells: List[ProofCell] = []
+        self._drawn: Set[ExposureConfig] = set()
         self._aspect = 0.0  # of the center, which holds the layout
         self._columns: _Headings = []
         self._rows: _Headings = []
@@ -83,15 +84,15 @@ class ProofView(QWidget):
                 if self.hasFocus():
                     self._overlay.setFocus()
                 self.hide()
-                self._images.clear()
+                self._drawn_cells, self._drawn = [], set()
                 self._press = self._drag = self._hover = self._key_slot = None
                 self.view_changed.emit()
             return
         center = proof.frame(0)
         if center is not None:
-            self._aspect = center.shape[1] / center.shape[0]
+            self._aspect = center[0].width() / center[0].height()
+        words, hover = (self._columns, self._rows), self._hover
         self._columns, self._rows = self._headings()
-        self._images = {exposure: entry for exposure, entry in self._images.items() if exposure in proof.frames}
         if self.isHidden():
             if not proof.up:
                 return
@@ -106,7 +107,24 @@ class ProofView(QWidget):
             self._sync_hover(QPointF(self.mapFromGlobal(self.cursor().pos())))
         else:
             self._hover = next((i for i, cell in enumerate(proof.cells) if cell.slot == self._key_slot), None)
-        self.update()
+        self._repaint_new(proof, words != (self._columns, self._rows) or hover != self._hover)
+
+    def _repaint_new(self, proof: ProofSession, moved: bool) -> None:
+        """Repaint the cells whose picture has just come; all of them when anything else changed. A new round and
+        a new center move the layout."""
+        new = [i for i, cell in enumerate(proof.cells) if cell.exposure in proof.frames and cell.exposure not in self._drawn]
+        rects = self._rects()
+        if moved or not rects or proof.cells is not self._drawn_cells or 0 in new:
+            self.update()
+        else:
+            for i in new:
+                self.update(self._reach(rects[i]))
+        self._drawn_cells, self._drawn = proof.cells, set(proof.frames)
+
+    @staticmethod
+    def _reach(rect: QRectF) -> QRect:
+        """A cell with the frame around it, in whole pixels."""
+        return rect.toAlignedRect().adjusted(-_FRAME_PX, -_FRAME_PX, _FRAME_PX, _FRAME_PX)
 
     def _open_on(self, seen: QRectF) -> None:
         """Start on the part of the picture the canvas shows, at the canvas's zoom."""
@@ -218,16 +236,7 @@ class ProofView(QWidget):
             return 1.0
         source_edge = max(self.state.original_res or (0, 0))
         reduced = min(1.0, APP_CONFIG.preview_render_size / source_edge) if source_edge else 1.0
-        return rects[0].width() * self.devicePixelRatioF() / frame.shape[1] * reduced
-
-    def _levels(self, exposure: ExposureConfig, frame: np.ndarray) -> List[QImage]:
-        o = self._overlay
-        key = (id(frame), o._display_cs, o._monitor_icc_bytes, o._proof)
-        held = self._images.get(exposure)
-        if held is None or held[0] != key:
-            held = (key, frame, [ImageConverter.to_qimage(frame, o._display_cs, o._monitor_icc_bytes, o._proof)])
-            self._images[exposure] = held
-        return held[2]
+        return rects[0].width() * self.devicePixelRatioF() / frame[0].width() * reduced
 
     def _draw_picture(self, painter: QPainter, rect: QRectF, levels: List[QImage]) -> None:
         x, y, w, h = source_window(self.zoom, *self._pan)
@@ -249,18 +258,20 @@ class ProofView(QWidget):
         image = levels[level]
         painter.drawImage(rect, image, QRectF(x * image.width(), y * image.height(), w * image.width(), h * image.height()))
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), self._background())
+        painter.fillRect(event.rect(), self._background())
         proof = self.state.proof
         rects, lines = self._place()
         if proof is None or not rects:
             return
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        for i, (cell, rect) in enumerate(zip(proof.cells, rects)):
+        for i, rect in enumerate(rects):
+            if not event.region().intersects(self._reach(rect)):
+                continue
             frame = proof.frame(i)
             if frame is not None:
-                self._draw_picture(painter, rect, self._levels(cell.exposure, frame))
+                self._draw_picture(painter, rect, frame)
             else:
                 self._draw_waiting(painter, rect)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -298,6 +309,7 @@ class ProofView(QWidget):
         middle = rect.center() - QPointF(0, line)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         draw_spinner(painter, middle, self._spin_angle, QColor(inks.dim))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)  # the edges of the next cells stay as they are
         painter.setPen(QColor(inks.ink))
         below = QRectF(rect.x(), middle.y() + SPINNER_RADIUS + THEME.space_md, rect.width(), line)
         painter.drawText(below, Qt.AlignmentFlag.AlignCenter, text)

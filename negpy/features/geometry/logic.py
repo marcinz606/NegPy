@@ -1019,6 +1019,28 @@ def frame_to_film_matrix(geometry: GeometryConfig, w: int, h: int) -> np.ndarray
     return np.linalg.inv(to_px) @ turn @ to_px @ keystone_inverse_normalized(geometry.converge_v, geometry.converge_h)
 
 
+def warp_window(img: ImageBuffer, geometry: GeometryConfig, rect: Tuple[int, int, int, int]) -> ImageBuffer:
+    """The part `rect` (x1, y1, x2, y2) of the oriented photo *img* after rotation, distortion and keystone. It reads
+    *img* once, as transform.wgsl does: warps in a row lose what the first one pushes out of the frame."""
+    h, w = img.shape[:2]
+    x1, y1, x2, y2 = rect
+    m = keystone_inverse_normalized(geometry.converge_v, geometry.converge_h).astype(np.float32)
+    u = (np.arange(x1, x2, dtype=np.float32) + 0.5) / w
+    v = ((np.arange(y1, y2, dtype=np.float32) + 0.5) / h)[:, None]
+    den = m[2, 0] * u + m[2, 1] * v + 1.0
+    # From the frame's center, in pixels.
+    x = ((m[0, 0] * u + m[0, 1] * v + m[0, 2]) / den - 0.5) * w
+    y = ((m[1, 0] * u + m[1, 1] * v + m[1, 2]) / den - 0.5) * h
+    if abs(geometry.distortion_k1) >= _DISTORT_EPS:
+        s = compute_distortion_scale(geometry.distortion_k1, w, h)
+        gain = s * (1.0 + geometry.distortion_k1 * s * s * (x * x + y * y) / (0.25 * (w * w + h * h)))
+        x, y = x * gain, y * gain
+    a = math.radians(geometry.fine_rotation)
+    c, s = math.cos(a), math.sin(a)
+    map_x, map_y = x * c - y * s + (w - 1) * 0.5, x * s + y * c + (h - 1) * 0.5
+    return negpy_core.remap(np.ascontiguousarray(img, dtype=np.float32), map_x.astype(np.float32), map_y.astype(np.float32))
+
+
 def _unwarp_point(px: float, py: float, geometry: GeometryConfig, w: int, h: int) -> Tuple[float, float]:
     """Undo keystone, distortion and fine rotation: where an output point lies in the oriented frame."""
     p = np.linalg.inv(keystone_matrix(geometry.converge_v, geometry.converge_h, w, h)) @ np.array([px, py, 1.0])
