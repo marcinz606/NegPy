@@ -17,15 +17,11 @@ from negpy.desktop.view.widgets.fold import group_fold, rail_fold
 from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.features.exposure.logic import per_channel_dye_separation
-from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, profiles_for_mode
+from negpy.features.exposure.papers import DEFAULT_PROFILE_KEY, MEDIUM_NAMES, profiles_for_mode
 from negpy.features.proof.logic import ProofKind
 
-# Each PaperProfile.medium's (icon, header) in the Print stock list.
-_MEDIA = {
-    "digital": ("mdi6.monitor", tr("Digital")),
-    "paper": ("mdi6.file-image-outline", tr("Paper")),
-    "film": ("mdi6.filmstrip", tr("Print film")),
-}
+# Each PaperProfile.medium's icon in the Print stock list.
+_MEDIA_ICONS = {"digital": "mdi6.monitor", "paper": "mdi6.file-image-outline", "film": "mdi6.filmstrip"}
 
 
 class PaperSidebar(BaseSidebar):
@@ -161,7 +157,7 @@ class PaperSidebar(BaseSidebar):
         entries: list[tuple[str, str | None, str]] = []
         for key, prof in profiles_for_mode(process_mode):
             if not entries or entries[-1][2] != prof.medium:
-                entries.append((_MEDIA[prof.medium][1], None, prof.medium))
+                entries.append((tr(MEDIUM_NAMES[prof.medium]), None, prof.medium))
             entries.append((tr(prof.label), key, prof.medium))
         current = [(self.paper_combo.itemText(i), self.paper_combo.itemData(i)) for i in range(self.paper_combo.count())]
         if [(label, key) for label, key, _ in entries] == current:
@@ -171,7 +167,7 @@ class PaperSidebar(BaseSidebar):
             if key is None:
                 self.paper_combo.add_header(label)
             else:
-                icon = qta.icon(_MEDIA[medium][0], color=THEME.text_primary, color_disabled=THEME.text_muted)
+                icon = qta.icon(_MEDIA_ICONS[medium], color=THEME.text_primary, color_disabled=THEME.text_muted)
                 self.paper_combo.addItem(icon, label, key)
 
     def _on_paper_changed(self, _idx: int) -> None:

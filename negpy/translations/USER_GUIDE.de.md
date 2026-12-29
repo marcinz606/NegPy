@@ -178,13 +178,13 @@ Korrigiert die Farbe des Abzugs, wie die Farbfilter eines Vergrößerers in der 
 *   **Farbstichentfernung**: entfernt einen Farbstich, der in den dunklen und hellen Teilen des Bildes unterschiedlich ist. Der Start liegt bei 0,5 (halb) bei Farbnegativen und bei 0 bei Dias. Blätter, Himmel und Wasser gelten nicht als grau und behalten ihre Farbe.
 *   **Filter**: ein Farbfilter, wie er bei Schwarzweißfilm vor dem Kameraobjektiv sitzt. Er erscheint nur bei einem Farbnegativ oder Farbdia in S/W, und ersetzt die Regler darüber. Jeder Filter dunkelt die Farben ab, die seiner eigenen gegenüberliegen. Gelb #8, Tiefgelb #15, Orange #21 und Rot #25 machen einen blauen Himmel Schritt für Schritt dunkler. Rot macht außerdem Blätter dunkel und Haut blass. Gelbgrün #11 und Grün #58 machen Blätter heller und Haut dunkler. Keiner gibt den Look eines normalen Schwarzweißfilms.
 
-<!-- panel:paper src:ac7ac658 -->
+<!-- panel:paper src:c3669d9e -->
 ### 5.3 Papierverhalten: das Papier
 
 Das Papier, auf das das Bild abgezogen wird, und wie es Licht in Tonwerte von Schwarz bis Weiß umsetzt.
 
 *   **Papier**: das Abzugspapier. Ein echtes Papier legt Kontrastkurve und Farben nach den Daten seines Herstellers fest. **Digital (Adobe RGB)**, der Standard, ist ein ideales Papier. **Digital (Pakon)** hat die Farben eines Pakon-Laborscanners. **Digital (Frontier)** hat die Farben und die Kontrastkurve eines Fujifilm-Frontier-Laborscans. **Digital (Nikon Scan)** hat die von Nikon Scan, der Software der Nikon-Coolscan-Filmscanner.
-*   **Papier-Probestreifen** (die gestreifte Schaltfläche): zieht dein Foto auf jedem Papier ab. Klicke auf ein Papier, um es mit der Mitte zu tauschen, und drücke dann **Behalten**.
+*   **Papier-Probestreifen** (die gestreifte Schaltfläche): zieht dein Foto auf jedem Papier ab, in den Gruppen der Liste „Papier“. Klicke auf ein Papier, um es zu verwenden, und drücke dann **Behalten**.
 *   **Farbstofftrennung**: Farbstärke im Abzug. 1 ist unverändert. **Trennungsdämpfung** legt mehr von der Änderung auf matte Farben und weniger auf kräftige. **Chroma** im Tab Look ändert stattdessen alle Farben gleichmäßig.
 *   **Papierweiß**: zeigt das Weiß von echtem Papier, etwas dunkler als reines Weiß.
 *   **Papierschwarz**: zeigt das Schwarz von echtem Papier, etwas heller als reines Schwarz.

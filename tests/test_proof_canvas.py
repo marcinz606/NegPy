@@ -263,11 +263,20 @@ def test_the_headings_name_the_controls_with_their_value_now(canvas):
     view = canvas.proof_view
     canvas.state.config = replace(canvas.state.config, exposure=replace(ExposureConfig(), grade=103.0, density=0.89))
     view.sync()
-    assert view._columns == {0.0: ("ISO-R Grade", "103"), -1: ("Softer", "+10"), 1: ("Harder", "-10")}
-    assert view._rows == {0.0: ("Print Density", "0.89"), -1: ("Lighter", "-0.2"), 1: ("Darker", "+0.2")}
+    at = [cell.slot for cell in proof.cells]
+    assert {at[i]: words for i, *words in view._columns} == {
+        (0, 0): ["ISO-R Grade", "103"],
+        (-1, 0): ["Softer", "+10"],
+        (1, 0): ["Harder", "-10"],
+    }
+    assert {at[i]: words for i, *words in view._rows} == {
+        (0, 0): ["Print Density", "0.89"],
+        (0, -1): ["Lighter", "-0.2"],
+        (0, 1): ["Darker", "+0.2"],
+    }
     proof.cells = [cell for cell in proof.cells if cell.slot[0] <= 0]
     view.sync()
-    assert 1 not in view._columns, "no heading for a column that a slider's end removes"
+    assert [name for _, name, _ in view._columns] == ["ISO-R Grade", "Softer"], "no heading for a column that a slider's end removes"
 
 
 def test_no_words_where_the_pictures_are_small(canvas):

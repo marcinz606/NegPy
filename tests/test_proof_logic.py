@@ -73,19 +73,38 @@ def test_tone_up_is_lighter_and_right_is_harder():
     assert (at[(1, -1)].density, at[(1, -1)].grade) == (pytest.approx(0.8), 105.0)
 
 
-def test_paper_rows_put_the_center_in_the_middle():
-    order = [(f"p{i}", f"P{i}") for i in range(13)]
-    cells = paper_cells(BASE, order)
-    assert cells[0].exposure.paper_profile == "p0" and cells[0].slot == (0, 0)
-    rows = {y: sum(c.slot[1] == y for c in cells) for y in (-1, 0, 1)}
-    assert rows == {-1: 4, 0: 5, 1: 4}
-    assert [sum(c.slot[1] == y for c in paper_cells(BASE, order[:7])) for y in (-1, 0, 1)] == [2, 3, 2]
+def _papers(*counts):
+    return [(f"g{g}", [(f"p{g}.{i}", f"P{g}.{i}") for i in range(count)]) for g, count in enumerate(counts)]
 
 
-@pytest.mark.parametrize("count", range(1, 30))
-def test_every_paper_has_its_own_slot(count):
-    cells = paper_cells(BASE, [(f"p{i}", "") for i in range(count)])
-    assert len({c.slot for c in cells}) == count and cells[0].slot == (0, 0)
+def test_a_paper_keeps_its_place_whichever_one_the_edit_is_on():
+    def places(key, aspect):
+        cells = paper_cells(replace(BASE, paper_profile=key), _papers(4, 7, 2))
+        assert cells[0].exposure.paper_profile == key
+        return {c.exposure.paper_profile: rect for c, rect in zip(cells, layout(cells, aspect, 1200, 700, 6, 24))}
+
+    for aspect in (0.66, 1.5):
+        assert places("p0.0", aspect) == places("p1.4", aspect)
+
+
+def test_each_group_of_papers_has_its_own_rows_and_a_wide_photo_shorter_ones():
+    rows = {}
+    for aspect in (0.66, 1.5):
+        cells = paper_cells(BASE, _papers(4, 7, 2))
+        rects = layout(cells, aspect, 1200, 700, 6, 24)
+        at = {}
+        for cell, (_, y, *_) in zip(cells, rects):
+            at.setdefault(round(y), []).append(cell.group)
+        assert all(len(set(groups)) == 1 for groups in at.values())
+        rows[aspect] = [len(at[y]) for y in sorted(at)]
+        left = min(x for x, *_ in rects)
+        assert all(rect[0] == pytest.approx(left) for cell, rect in zip(cells, rects) if not cell.slot[0])
+    assert rows == {0.66: [4, 7, 2], 1.5: [4, 4, 3, 2]}
+
+
+def test_a_paper_of_another_mode_leaves_the_first_one_marked():
+    cells = paper_cells(replace(BASE, paper_profile="gone"), _papers(1, 2))
+    assert cells[0].exposure.paper_profile == "p0.0"
 
 
 def test_pick_puts_the_center_between_the_two():
@@ -139,7 +158,7 @@ def _reached(rects) -> set:
 def test_the_arrow_keys_reach_every_version(aspect):
     pick = pick_cells(BASE, replace(BASE, density=1.3), replace(BASE, density=0.7))
     proofs = [ring_cells(BASE, MEDIUM, 0), tone_cells(BASE, MEDIUM), pick]
-    proofs += [paper_cells(BASE, [(f"p{i}", "") for i in range(count)]) for count in range(1, 30)]
+    proofs += [paper_cells(BASE, _papers(*counts)) for counts in ((1,), (4, 7, 2), (1, 9), (1, 1, 12), (3, 3, 3))]
     for cells in proofs:
         assert _reached(layout(cells, aspect, 1400, 900, 6)) == set(range(len(cells)))
 

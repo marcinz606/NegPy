@@ -36,7 +36,7 @@ _HUES = {
     "M": THEME.filter_magenta,
     "Y": THEME.filter_yellow,
 }
-_Headings = Dict[float, Tuple[str, str]]  # (name, value) by the column or the row of a slot
+_Headings = List[Tuple[int, str, str]]  # (a cell of the column or row, name, value)
 _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
 
 
@@ -61,8 +61,8 @@ class ProofView(QWidget):
         # Per picture: the display transform it was converted under, then the image and its halves.
         self._images: Dict[ExposureConfig, Tuple[tuple, np.ndarray, List[QImage]]] = {}
         self._aspect = 0.0  # of the center, which holds the layout
-        self._columns: _Headings = {}
-        self._rows: _Headings = {}
+        self._columns: _Headings = []
+        self._rows: _Headings = []
         self._spin_angle = 0
         self._spin_timer = QTimer(self)
         self._spin_timer.setInterval(SPIN_INTERVAL_MS)
@@ -116,19 +116,22 @@ class ProofView(QWidget):
         self._pan = clamp_pan(self.zoom, (0.5 - center.x()) * self.zoom, (0.5 - center.y()) * self.zoom)
 
     def _headings(self) -> Tuple[_Headings, _Headings]:
-        """Test Strip: the columns and the rows, the middle ones with the control and its value now."""
+        """The columns and the rows. Test Strip gives the middle ones the control and its value now;
+        Paper Test Strip names each group at its first row."""
         proof = self.state.proof
-        if proof is None or proof.kind is not ProofKind.TONE:
-            return {}, {}
+        if proof is None:
+            return [], []
+        if proof.kind is not ProofKind.TONE:
+            return [], [(i, cell.group, "") for i, cell in enumerate(proof.cells) if cell.group and not cell.slot[0]]
         shown, center = self._overlay.shown_exposure(), proof.cells[0].exposure
-        columns = {0.0: (tr("ISO-R Grade"), f"{shown.grade:.0f}")}
-        rows = {0.0: (tr("Print Density"), f"{shown.density:.2f}")}
-        for cell in proof.cells:
+        columns = [(0, tr("ISO-R Grade"), f"{shown.grade:.0f}")]
+        rows = [(0, tr("Print Density"), f"{shown.density:.2f}")]
+        for i, cell in enumerate(proof.cells):
             col, row = cell.slot
             if col and not row:
-                columns[col] = (tr("Softer") if col < 0 else tr("Harder"), f"{round(cell.exposure.grade - center.grade, 2):+g}")
+                columns.append((i, tr("Softer") if col < 0 else tr("Harder"), f"{round(cell.exposure.grade - center.grade, 2):+g}"))
             elif row and not col:
-                rows[row] = (tr("Lighter") if row < 0 else tr("Darker"), f"{round(cell.exposure.density - center.density, 2):+g}")
+                rows.append((i, tr("Lighter") if row < 0 else tr("Darker"), f"{round(cell.exposure.density - center.density, 2):+g}"))
         return columns, rows
 
     def _fonts(self) -> Tuple[QFont, QFont]:
@@ -148,13 +151,13 @@ class ProofView(QWidget):
         plain, bold = (QFontMetricsF(font) for font in self._fonts())
         named = any(cell.label for cell in proof.cells)
         in_one_line = max(
-            (bold.horizontalAdvance(f"{name} ") + plain.horizontalAdvance(value) for name, value in self._columns.values()), default=0
+            (bold.horizontalAdvance(f"{name} ") + plain.horizontalAdvance(value) for _, name, value in self._columns), default=0
         )
         for lines in (1, 2, 0):
             head = lines * bold.height() + 2 * _WORDS_OFFSET_PX if lines and self._columns else 0.0
             side = 0.0
             if lines and self._rows:
-                side = _SIDE_OFFSET_PX + max(max(bold.horizontalAdvance(n), plain.horizontalAdvance(v)) for n, v in self._rows.values())
+                side = _SIDE_OFFSET_PX + max(max(bold.horizontalAdvance(n), plain.horizontalAdvance(v)) for _, n, v in self._rows)
             caption = _CAPTION_PX if lines and named else 0.0
             placed = layout(proof.cells, self._aspect, area.width() - side, area.height() - head, _GAP_PX, caption)
             width = placed[0][2] if placed else 0.0
@@ -269,7 +272,7 @@ class ProofView(QWidget):
                 painter.setPen(QPen(color, width))
                 painter.drawRect(rects[self._hover])
         if lines:
-            self._draw_headings(painter, rects[0], lines)
+            self._draw_headings(painter, rects, lines)
             self._draw_captions(painter, rects)
 
     def _draw_marks(self, painter: QPainter, rect: QRectF) -> None:
@@ -319,24 +322,24 @@ class ProofView(QWidget):
             painter.drawText(QPointF(x, y + QFontMetricsF(font).ascent()), text)
             x += width
 
-    def _draw_headings(self, painter: QPainter, center: QRectF, lines: int) -> None:
+    def _draw_headings(self, painter: QPainter, rects: List[QRectF], lines: int) -> None:
         plain, bold = self._fonts()
         metrics = QFontMetricsF(bold)
         painter.setPen(QColor(ink_on(THEME.text_primary, self._background().name())))
-        pitch_x, pitch_y = center.width() + _GAP_PX, center.height() + _GAP_PX
-        top = center.y() - pitch_y - _WORDS_OFFSET_PX - lines * metrics.height()
-        for col, (name, value) in self._columns.items():
-            x = center.center().x() + col * pitch_x
+        top = min(r.y() for r in rects) - _WORDS_OFFSET_PX - lines * metrics.height()
+        for i, name, value in self._columns:
+            x = rects[i].center().x()
             if lines == 1:
                 self._draw_line(painter, x, top, 0.5, (f"{name} ", bold), (value, plain))
             else:
-                self._draw_line(painter, x, top, 0.5, (metrics.elidedText(name, Qt.TextElideMode.ElideRight, pitch_x), bold))
+                name = metrics.elidedText(name, Qt.TextElideMode.ElideRight, rects[i].width() + _GAP_PX)
+                self._draw_line(painter, x, top, 0.5, (name, bold))
                 self._draw_line(painter, x, top + metrics.height(), 0.5, (value, plain))
-        right = center.x() - pitch_x - _SIDE_OFFSET_PX
-        for row, (name, value) in self._rows.items():
-            y = center.center().y() + row * pitch_y
-            self._draw_line(painter, right, y - metrics.height(), 1, (name, bold))
-            self._draw_line(painter, right, y, 1, (value, plain))
+        right = min(r.x() for r in rects) - _SIDE_OFFSET_PX
+        for i, name, value in self._rows:
+            y = rects[i].center().y() - metrics.height() * (1 if value else 0.5)
+            self._draw_line(painter, right, y, 1, (name, bold))
+            self._draw_line(painter, right, y + metrics.height(), 1, (value, plain))
 
     def _draw_captions(self, painter: QPainter, rects: List[QRectF]) -> None:
         proof = self.state.proof

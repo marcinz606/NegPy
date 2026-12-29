@@ -988,7 +988,7 @@ class ActionToolbar(QWidget):
         self.btn_proof_undo = icon_button("fa5s.undo", "")
         self._tip(self.btn_proof_undo, tr("Go back to the version before the last click"), "undo")
         self.btn_proof_undo.clicked.connect(lambda: self.controller.undo_proof_pick())
-        self.btn_proof_keep = labeled_action("fa5s.check", tr("Keep"), tr("Keep the version in the center (Enter)"), primary=True)
+        self.btn_proof_keep = labeled_action("fa5s.check", tr("Keep"), tr("Keep the marked version (Enter)"), primary=True)
         self.btn_proof_keep.clicked.connect(lambda: self.controller.keep_proof())
         self.btn_proof_close = icon_button("fa5s.times", "")
         self._tip(self.btn_proof_close, tr("Close and go back to the edit you started with"), "cancel_tool")

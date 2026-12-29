@@ -50,6 +50,7 @@ class ProofCell:
     slot: Slot
     exposure: ExposureConfig
     hue: str = ""
+    group: str = ""  # Paper Test Strip: the heading of its rows; `slot` is then its place in the group, and the group
 
 
 def _step(value: float, by: float, bounds: Tuple[float, float]) -> float:
@@ -91,26 +92,15 @@ def tone_cells(exposure: ExposureConfig, step: int) -> List[ProofCell]:
     return _distinct(cells)
 
 
-def _paper_slots(count: int) -> List[Slot]:
-    """Centered rows with the middle of the middle row first: 13 papers lie 4/5/4, 7 lie 2/3/2."""
-    rows = 1 if count <= 3 else 3 if count <= 15 else 5
-    middle = -(-count // rows) | 1
-    lengths = [0] * rows
-    lengths[rows // 2] = min(middle, count)
-    others = [r for r in range(rows) if r != rows // 2]
-    left = count - lengths[rows // 2]
-    for i, r in enumerate(others):
-        lengths[r] = (left + len(others) - 1 - i) // len(others)
-    # An even middle row still needs a slot at (0, 0), so it is laid out as if it were one longer.
-    slots = [(c - (max(n, middle if r == rows // 2 else n) - 1) / 2, float(r - rows // 2)) for r, n in enumerate(lengths) for c in range(n)]
-    slots.sort(key=lambda s: s != (0, 0))
-    return slots
-
-
-def paper_cells(exposure: ExposureConfig, order: Sequence[Tuple[str, str]]) -> List[ProofCell]:
-    """One cell per (print stock, name); the first is the center."""
-    slots = _paper_slots(len(order))
-    return [ProofCell(name, slot, replace(exposure, paper_profile=key)) for (key, name), slot in zip(order, slots)]
+def paper_cells(exposure: ExposureConfig, groups: Sequence[Tuple[str, Sequence[Tuple[str, str]]]]) -> List[ProofCell]:
+    """One cell per (print stock, name) of each named group. A paper keeps its slot whichever one the edit
+    is on; the edit's own comes first in the list, as the center of every proof does."""
+    cells = [
+        ProofCell(name, (column, row), replace(exposure, paper_profile=key), group=group)
+        for row, (group, papers) in enumerate(groups)
+        for column, (key, name) in enumerate(papers)
+    ]
+    return sorted(cells, key=lambda cell: cell.exposure.paper_profile != exposure.paper_profile)
 
 
 def pick_cells(exposure: ExposureConfig, left: ExposureConfig, right: ExposureConfig) -> List[ProofCell]:
@@ -131,8 +121,22 @@ def cell_rects(slots: Sequence[Slot], aspect: float, width: float, height: float
     return [(width / 2 + x * (w + gap) - w / 2, height / 2 + y * (tall + gap) - tall / 2, w, h) for x, y in slots]
 
 
+def _wrapped(cells: Sequence[ProofCell], per_row: int) -> List[Slot]:
+    """Slots of grouped cells: each group on rows of its own, `per_row` at most, all from one left edge."""
+    first_row, rows = {}, 0
+    for group in sorted({c.slot[1] for c in cells}):
+        first_row[group] = rows
+        rows += -(-sum(c.slot[1] == group for c in cells) // per_row)
+    columns = min(per_row, 1 + int(max(c.slot[0] for c in cells)))
+    return [(c.slot[0] % per_row - (columns - 1) / 2, first_row[c.slot[1]] + c.slot[0] // per_row - (rows - 1) / 2) for c in cells]
+
+
 def layout(cells: Sequence[ProofCell], aspect: float, width: float, height: float, gap: float, caption: float = 0) -> List[Rect]:
-    """`cell_rects` for a proof. The ring takes the arrangement that gives the larger cells."""
+    """`cell_rects` for a proof. The ring and the papers take the arrangement that gives the largest cells."""
+    if any(c.group for c in cells):
+        longest = 1 + int(max(c.slot[0] for c in cells))
+        tries = [cell_rects(_wrapped(cells, n), aspect, width, height, gap, caption) for n in range(1, longest + 1)]
+        return max(tries, key=lambda rects: rects[0][2] if rects else 0.0)
     rects = cell_rects([c.slot for c in cells], aspect, width, height, gap, caption)
     if any(c.hue for c in cells):
         tall = cell_rects([_RING_TALL.get(c.hue, c.slot) for c in cells], aspect, width, height, gap, caption)

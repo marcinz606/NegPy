@@ -9,6 +9,7 @@ import pytest
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager, ToolMode
+from negpy.features.exposure.papers import profiles_for_mode
 from negpy.features.process.models import ProcessMode
 from negpy.features.proof.logic import ProofKind
 from negpy.infrastructure.storage.repository import StorageRepository
@@ -185,15 +186,24 @@ def test_a_failed_print_closes_the_view(ctl):
     assert ctl.state.proof is None
 
 
-def test_a_paper_swaps_with_the_center_and_back(ctl):
+def test_a_pick_marks_another_paper_and_moves_none(ctl):
     proof = _open(ctl, ProofKind.PAPER)
     first, jobs = ctl.state.config.exposure.paper_profile, len(ctl.jobs)
+    places = {cell.exposure.paper_profile: cell.slot for cell in proof.cells}
+    second = proof.cells[4].exposure.paper_profile
     ctl.pick_proof_cell(4)
-    second = ctl.state.config.exposure.paper_profile
-    assert second != first and proof.cells[4].exposure.paper_profile == first
-    ctl.pick_proof_cell(4)
+    assert ctl.state.config.exposure.paper_profile == second == proof.cells[0].exposure.paper_profile
+    assert {cell.exposure.paper_profile: cell.slot for cell in proof.cells} == places
+    ctl.undo_proof_pick()
     assert ctl.state.config.exposure.paper_profile == first
     assert len(ctl.jobs) == jobs, "every paper is already printed"
+
+
+def test_the_papers_follow_the_print_stock_list(ctl):
+    proof = _open(ctl, ProofKind.PAPER)
+    listed = [key for key, _ in profiles_for_mode(ctl.state.config.process.process_mode)]
+    assert [cell.exposure.paper_profile for cell in sorted(proof.cells, key=lambda cell: cell.slot[::-1])] == listed
+    assert list(dict.fromkeys(cell.group for cell in proof.cells)) == ["Digital", "Paper", "Print film"]
 
 
 def test_ring_opens_on_the_filtration_cards_range(ctl):

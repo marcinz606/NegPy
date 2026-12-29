@@ -445,6 +445,8 @@ def compose_density_matrices(dye: Optional[np.ndarray], sat: Optional[np.ndarray
 # look up fine.
 _MODE_KIND: Dict[str, str] = {ProcessMode.C41: "ra4", ProcessMode.BW: "bw"}
 _MEDIUM_ORDER = ("digital", "paper", "film")
+# The names of the media in the Print stock list and in Paper Test Strip.
+MEDIUM_NAMES = {"digital": mark("Digital"), "paper": mark("Paper"), "film": mark("Print film")}
 
 
 def profiles_for_mode(process_mode: str) -> List[Tuple[str, PaperProfile]]:

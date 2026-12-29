@@ -95,15 +95,15 @@ A new frame gets the roll's film type, and the crop, print stock and Lab setting
 
 ### Proofs
 
-A proof shows your photo in the center, in white corner marks, with other versions around it. **Test Strip**, **Ring-around**, **Paper Test Strip** and **Pick Better** all work this way.
+A proof shows your photo and other versions of it side by side. White corner marks show the one your edit is on. **Test Strip**, **Ring-around**, **Paper Test Strip** and **Pick Better** all work this way.
 
-*   **Pick**: click a version. It moves to the center, and new versions print around it. With the keys, the arrows move a white frame and `Space` picks the version in it.
+*   **Pick**: click a version. It moves to the center, and new versions print around it. In **Paper Test Strip** the papers stay in place and the marks move. With the keys, the arrows move a white frame and `Space` picks the version in it.
 *   **Look closer**: scroll to zoom and drag to move. The tiles stay in place, and every tile shows the same part of the photo.
-*   **Fine**, **Medium** and **Coarse**: how far the versions are from the center.
+*   **Fine**, **Medium** and **Coarse**: how far the versions are from your edit.
 *   **Undo** (`Ctrl+Z`): goes back one pick.
-*   **Keep** (`Enter`): closes the proof and saves the center, as one undo step. `Esc` or × puts back the edit you started with.
+*   **Keep** (`Enter`): closes the proof and saves the marked version, as one undo step. `Esc` or × puts back the edit you started with.
 
-A change to any other control also keeps the center and closes the proof.
+A change to any other control also keeps the marked version and closes the proof.
 
 ### Pick Better
 
@@ -376,7 +376,7 @@ Corrects the color of the print, as the color filters of a darkroom enlarger do.
 The paper the picture prints on, and how it turns light into tones from black to white.
 
 *   **Print stock**: the paper. A real paper sets the contrast curve and the colors from its maker's data. **Digital (Adobe RGB)**, the default, is an ideal paper. **Digital (Pakon)** has the colors of a Pakon lab scanner. **Digital (Frontier)** has the colors and the contrast curve of a Fujifilm Frontier lab scan. **Digital (Nikon Scan)** has those of Nikon Scan, the software of the Nikon Coolscan film scanners.
-*   **Paper Test Strip** (the striped button): prints your photo on every paper. Click a paper to swap it with the center, then press **Keep**.
+*   **Paper Test Strip** (the striped button): prints your photo on every paper, in the groups of the Print stock list. Click a paper to use it, then press **Keep**.
 *   **Dye Separation**: color strength in the print. 1 is unchanged. **Separation Damping** puts more of the change on dull colors and less on strong ones. **Chroma** on the Look tab changes all colors evenly instead.
 *   **Paper White**: shows the white of real paper, a little darker than pure white.
 *   **Paper Black**: shows the black of real paper, a little lighter than pure black.
