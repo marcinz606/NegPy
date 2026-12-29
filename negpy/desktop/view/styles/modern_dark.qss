@@ -901,9 +901,27 @@ QPushButton:focus, QToolButton:focus {
     border: 1px solid @border_focus;
 }
 
-/* Find (see widgets/command_palette.py). */
-QDialog#command_palette {
-    border: 1px solid @border_hover;
+/* Find (see widgets/command_palette.py), which draws its own box. */
+QLineEdit#palette_query, QLineEdit#palette_query:focus {
+    background: transparent;
+    border: none;
+    padding: 6px 0px;
+    font-size: @font_size_titlepx;
+}
+
+QPushButton#palette_clear {
+    background-color: @text_unit;
+    /* In the box's color, so the circle looks smaller than the area that takes clicks. */
+    border: 2px solid @bg_card;
+    border-radius: 12px;
+}
+
+QPushButton#palette_clear:hover, QPushButton#palette_clear:focus {
+    background-color: @text_secondary;
+}
+
+KeyCap {
+    font-size: @font_size_smallpx;
 }
 
 QListWidget#palette_results {
@@ -913,12 +931,33 @@ QListWidget#palette_results {
 
 QListWidget#palette_results::item {
     border: none;
+    border-radius: @radius_lgpx;
     margin: 0px;
     padding: 0px;
 }
 
+QListWidget#palette_results::item:hover {
+    background-color: @bg_header;
+}
+
 QListWidget#palette_results::item:selected {
-    background-color: @bg_menu_selected;
+    background-color: @bg_selected;
+}
+
+QListWidget#palette_results > QWidget#qt_scrollarea_vcontainer {
+    background: transparent;
+}
+
+QListWidget#palette_results QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 0px;
+}
+
+QListWidget#palette_results QScrollBar::handle:vertical {
+    background: @border_hover;
+    border-radius: 3px;
+    margin: 2px 0px 2px 4px;
 }
 
 QWidget#palette_row, QListWidget#palette_results QSlider {

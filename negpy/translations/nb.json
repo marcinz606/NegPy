@@ -2382,7 +2382,6 @@
   "Presets": "Forhåndsinnstillinger",
   "Presets are off for a frame opened from the command line.": "Forhåndsinnstillinger er av for et bilde som ble åpnet fra kommandolinjen.",
   "Presets are off while the output intent is Linear.": "Forhåndsinnstillinger er av mens utdatahensikten er Lineær.",
-  "Press Esc to close.": "Trykk Esc for å lukke.",
   "Press {value} and type a word such as “grade”.": "Trykk {value} og skriv et ord som «gradering».",
   "Press {value} for the split. Press it again to close it.": "Trykk {value} for delingen. Trykk igjen for å lukke den.",
   "Press {value} to keep this frame.": "Trykk {value} for å beholde dette bildet.",

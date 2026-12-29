@@ -6,7 +6,6 @@ their own tips also has `tip_at(pos)`, which returns (text, rect of the part) or
 """
 
 import html
-import os
 import re
 from dataclasses import dataclass
 from math import ceil
@@ -20,18 +19,17 @@ from PyQt6.QtGui import (
     QFontMetricsF,
     QGuiApplication,
     QPainter,
-    QPainterPath,
     QPalette,
     QPixmap,
-    QRegion,
     QTextDocument,
     QTextOption,
 )
 from PyQt6.QtWidgets import QAbstractButton, QAbstractItemView, QApplication, QHeaderView, QLabel, QMenu, QWidget
 
 from negpy.desktop.view.styles.fonts import ui_font_family
-from negpy.desktop.view.styles.templates import sentence_start, set_line_height, with_alpha, wrap_tooltip
+from negpy.desktop.view.styles.templates import sentence_start, set_line_height, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.floating import SHADOW, cut_to_box, key_cap_size, paint_box, paint_key_cap
 
 # Longest line of text, about 50 characters. The keys come on top of it, so they never squeeze the text.
 MAX_TEXT_WIDTH = 350
@@ -43,10 +41,6 @@ _POINTER_HEIGHT = 20
 _TALL = 48
 _PAD_X, _PAD_Y = THEME.space_2xl, THEME.space_xl
 _LINE_HEIGHT = 125
-_KEY_FILL_ALPHA = 30
-# Room around the box for its shadow, a faint one: the box's lighter surface sets it off already.
-_SHADOW = 6
-_SHADOW_DROP = 1
 _FADE_MS = 120
 # Bridges the gap between two controls, so the box moves over instead of blinking.
 _LINGER_MS = 120
@@ -167,9 +161,8 @@ def _draw(tip: Tip, dpr: float) -> QPixmap:
     """The box and its shadow."""
     key_font = _font()
     metrics = QFontMetricsF(key_font)
-    key_height = ceil(metrics.height()) + THEME.space_xs
-    key_widths = [max(key_height, ceil(metrics.horizontalAdvance(key)) + 2 * THEME.space_md) for key in tip.keys]
-    keys_width = sum(key_widths) + THEME.space_sm * max(0, len(key_widths) - 1)
+    caps = [key_cap_size(key, key_font) for key in tip.keys]
+    keys_width = sum(cap.width() for cap in caps) + THEME.space_sm * max(0, len(caps) - 1)
     beside_keys = keys_width + 2 * THEME.space_xl if tip.keys else 0
 
     # The keys share the first line: the name's, or the text's where the tip has no name.
@@ -194,31 +187,18 @@ def _draw(tip: Tip, dpr: float) -> QPixmap:
         spare = ceil(last.layout().lineAt(0).height() * last.blockFormat().lineHeight() / 100) - glyphs
     text_height = sum(heights) + sum(gaps) - spare
 
-    box = QRectF(_SHADOW, _SHADOW, width + 2 * _PAD_X, text_height + 2 * _PAD_Y)
-    pixmap = QPixmap(QSize(int(box.right()) + _SHADOW, int(box.bottom()) + _SHADOW) * dpr)
+    box = QRectF(SHADOW, SHADOW, width + 2 * _PAD_X, text_height + 2 * _PAD_Y)
+    pixmap = QPixmap(QSize(int(box.right()) + SHADOW, int(box.bottom()) + SHADOW) * dpr)
     pixmap.setDevicePixelRatio(dpr)
     pixmap.fill(Qt.GlobalColor.transparent)
     p = QPainter(pixmap)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(with_alpha(THEME.mark_shadow, 6))
-    for spread in range(_SHADOW - _SHADOW_DROP, 0, -1):
-        ring = box.adjusted(-spread, -spread, spread, spread).translated(0, _SHADOW_DROP)
-        p.drawRoundedRect(ring, THEME.radius_xl + spread, THEME.radius_xl + spread)
-    p.setBrush(QColor(THEME.bg_selected))
-    p.drawRoundedRect(box, THEME.radius_xl, THEME.radius_xl)
+    paint_box(p, box, THEME.bg_selected)
 
     left, top = box.left() + _PAD_X, box.top() + _PAD_Y
     x = left + width - keys_width
-    for key, key_width in zip(tip.keys, key_widths):
-        cap = QRectF(x, top + (glyphs - key_height) / 2, key_width, key_height)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(with_alpha(THEME.text_primary, _KEY_FILL_ALPHA))
-        p.drawRoundedRect(cap, THEME.radius_md, THEME.radius_md)
-        p.setPen(QColor(THEME.text_primary))
-        p.setFont(key_font)
-        p.drawText(cap, Qt.AlignmentFlag.AlignCenter, key)
-        x += key_width + THEME.space_sm
+    for key, cap in zip(tip.keys, caps):
+        paint_key_cap(p, QRectF(x, top + (glyphs - cap.height()) / 2, cap.width(), cap.height()), key, key_font)
+        x += cap.width() + THEME.space_sm
     for (doc, color), height, gap in zip(rows, heights, [*gaps, 0]):
         p.save()
         p.translate(QPointF(left, top))
@@ -229,12 +209,6 @@ def _draw(tip: Tip, dpr: float) -> QPixmap:
         top += height + gap
     p.end()
     return pixmap
-
-
-def _blends() -> bool:
-    """Whether a window's clear pixels show what is behind it. An X11 desktop may have no compositor and
-    draw them black, and Qt cannot tell, so there the box goes without its shadow."""
-    return QGuiApplication.platformName() != "xcb" or bool(os.environ.get("WAYLAND_DISPLAY"))
 
 
 class _TipWindow(QWidget):
@@ -263,11 +237,8 @@ class _TipWindow(QWidget):
     def present(self, face: QPixmap, box_at: QPoint) -> None:
         """Fades in from hidden; a box already in view changes and moves at once."""
         self._face = face
-        self.setGeometry(QRect(box_at - QPoint(_SHADOW, _SHADOW), face.deviceIndependentSize().toSize()))
-        if not _blends():
-            shape = QPainterPath()
-            shape.addRoundedRect(QRectF(self.rect().adjusted(_SHADOW, _SHADOW, -_SHADOW, -_SHADOW)), THEME.radius_xl, THEME.radius_xl)
-            self.setMask(QRegion(shape.toFillPolygon().toPolygon()))
+        self.setGeometry(QRect(box_at - QPoint(SHADOW, SHADOW), face.deviceIndependentSize().toSize()))
+        cut_to_box(self)
         self.update()
         self._fade.setDirection(QVariantAnimation.Direction.Forward)  # turns a running fade-out around
         if not self.isVisible():
@@ -366,7 +337,7 @@ class Tooltips(QObject):
         face = _draw(tip, screen.devicePixelRatio())
         anchor = (part or owner.rect()) & owner.visibleRegion().boundingRect()
         anchor = QRect(owner.mapToGlobal(anchor.topLeft()), anchor.size())
-        size = face.deviceIndependentSize().toSize() - QSize(2 * _SHADOW, 2 * _SHADOW)
+        size = face.deviceIndependentSize().toSize() - QSize(2 * SHADOW, 2 * SHADOW)
         in_menu = window.windowType() == Qt.WindowType.Popup and part is not None
         edge = THEME.space_sm
         bounds = screen.availableGeometry().adjusted(edge, edge, -edge, -edge)

@@ -207,7 +207,7 @@ def test_text_and_focus_read_on_every_surface_they_lie_on(scheme, color_scheme):
 
 def _tip_box() -> QColor:
     image = tooltip._draw(tooltip.Tip(body="Words"), 1.0).toImage()
-    return image.pixelColor(image.width() // 2, tooltip._SHADOW + 3)
+    return image.pixelColor(image.width() // 2, tooltip.SHADOW + 3)
 
 
 def test_an_edited_card_draws_no_stripe_on_its_header(qapp):
