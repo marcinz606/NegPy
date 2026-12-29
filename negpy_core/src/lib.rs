@@ -4,6 +4,7 @@ pub mod analysis;
 pub mod autocrop;
 pub mod bounds;
 pub mod capture;
+pub mod chart;
 pub mod color;
 pub mod components;
 pub mod contours;
@@ -110,5 +111,6 @@ fn negpy_core(m: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> 
     py::zones::register(m)?;
     py::pool::register(m)?;
     py::fade::register(m)?;
+    py::chart::register(m)?;
     py::jpeg::register(m)
 }
