@@ -1,5 +1,8 @@
 """The proof view on a real canvas: one zoom for every cell, clicks, drags and the frame's own zoom."""
 
+from dataclasses import replace
+from unittest.mock import MagicMock
+
 import numpy as np
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
@@ -10,8 +13,11 @@ from PyQt6.QtWidgets import QApplication
 from negpy.desktop.proof_session import ProofSession
 from negpy.desktop.session import AppState
 from negpy.desktop.view.canvas.widget import ImageCanvas
+from negpy.desktop.view.keyboard_shortcuts import _step_file
+from negpy.desktop.view.styles.templates import contrast
+from negpy.desktop.view.styles.theme import THEME
 from negpy.features.exposure.models import ExposureConfig
-from negpy.features.proof.logic import MEDIUM, ProofKind, source_window, tone_cells
+from negpy.features.proof.logic import MEDIUM, ProofKind, ring_cells, source_window, tone_cells
 from negpy.kernel.system.config import APP_CONFIG
 
 _LEFT = Qt.MouseButton.LeftButton
@@ -200,23 +206,204 @@ def test_the_cells_show_the_same_part_of_their_own_picture(canvas):
     assert at(8, 0.3).lightness() > at(1, 0.3).lightness()
 
 
-def test_a_cell_still_printing_shows_the_center_dimmed(canvas):
+def test_a_cell_still_printing_shows_a_plain_tile(canvas):
+    """A faded picture under the label Harder reads as a soft print."""
     _open(canvas, printed=1)
     view = canvas.proof_view
     shot = view.grab().toImage()
     scale = shot.width() / view.width()
-    colors = [shot.pixelColor(int(c.x() * scale) - 20, int(c.y() * scale)).lightness() for c in (_center(view, 0), _center(view, 5))]
-    assert colors[0] > colors[1] > 0
+
+    def across(index) -> set:
+        rect = view._rects()[index]
+        y = int((rect.bottom() - 12) * scale)
+        return {shot.pixelColor(int((rect.x() + fx * rect.width()) * scale), y).name() for fx in (0.2, 0.5, 0.8)}
+
+    assert len(across(0)) > 1 and len(across(5)) == 1
 
 
-def test_the_keys_step_and_keep(canvas):
+@pytest.mark.parametrize("size", [(900, 620), (460, 420), (1400, 500)])
+@pytest.mark.parametrize("kind", [ProofKind.TONE, ProofKind.COLOR])
+def test_the_words_lie_outside_the_pictures(canvas, kind, size):
+    proof = _open(canvas)
+    canvas.proof_view.resize(*size)
+    if kind is ProofKind.COLOR:
+        proof.kind, proof.cells = kind, ring_cells(ExposureConfig(), MEDIUM, 0)
+        proof.frames = {cell.exposure: _frame(0.5) for cell in proof.cells}
+        canvas.proof_view.sync()
+    view = canvas.proof_view
+    rects, lines = view._place()
+    assert lines
+    shot = view.grab().toImage()
+    scale = shot.width() / view.width()
+    ground = view._background().name()
+
+    def colors(x0, y0, x1, y1) -> set:
+        steps = [i / 40 for i in range(41)]
+        return {shot.pixelColor(int((x0 + (x1 - x0) * u) * scale), int((y0 + (y1 - y0) * v) * scale)).name() for u in steps for v in steps}
+
+    for r in rects:
+        assert len(colors(r.x() + 4, r.y() + 4, r.x() + r.width() * 0.4, r.bottom() - 4)) == 1
+    if kind is ProofKind.TONE:
+        left, top = min(r.x() for r in rects), min(r.y() for r in rects)
+        assert len(colors(left, 0, max(r.right() for r in rects), top - 4)) > 1, "column headings"
+        assert len(colors(0, top, left - 4, max(r.bottom() for r in rects))) > 1, "row headings"
+    else:
+        for r in rects:
+            assert len(colors(r.x(), r.bottom() + 6, r.right(), r.bottom() + 22)) > 1
+    edges = (
+        colors(0, 0, view.width() - 1, 1)
+        | colors(0, 0, 1, view.height() - 1)
+        | colors(view.width() - 2, 0, view.width() - 1, view.height() - 1)
+    )
+    assert edges == {ground}
+
+
+def test_the_headings_name_the_controls_with_their_value_now(canvas):
+    proof = _open(canvas)
+    view = canvas.proof_view
+    canvas.state.config = replace(canvas.state.config, exposure=replace(ExposureConfig(), grade=103.0, density=0.89))
+    view.sync()
+    at = [cell.slot for cell in proof.cells]
+    assert {at[i]: words for i, *words in view._columns} == {
+        (0, 0): ["ISO-R Grade", "103"],
+        (-1, 0): ["Softer", "+10"],
+        (1, 0): ["Harder", "-10"],
+    }
+    assert {at[i]: words for i, *words in view._rows} == {
+        (0, 0): ["Print Density", "0.89"],
+        (0, -1): ["Lighter", "-0.2"],
+        (0, 1): ["Darker", "+0.2"],
+    }
+    proof.cells = [cell for cell in proof.cells if cell.slot[0] <= 0]
+    view.sync()
+    assert [name for _, name, _ in view._columns] == ["ISO-R Grade", "Softer"], "no heading for a column that a slider's end removes"
+
+
+def _pick(canvas, **moved) -> None:
+    """A pick moves these fields of the edit."""
+    state = canvas.state
+    state.proof.picks.append((state.config.exposure, None))
+    state.config = replace(state.config, exposure=replace(state.config.exposure, **moved))
+
+
+def test_the_picks_are_told_as_a_distance_from_the_start(canvas):
     _open(canvas)
-    steps, kept = [], []
-    canvas.proof_stepped.connect(lambda dx, dy: steps.append((dx, dy)))
-    canvas.proof_kept.connect(lambda: kept.append(True))
-    for key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Return):
+    overlay = canvas.overlay
+    assert overlay.proof_moves() == []
+    grade = canvas.state.config.exposure.grade
+    _pick(canvas, grade=grade - 10)
+    _pick(canvas, grade=grade - 20, shadow_magenta=0.1)
+    assert overlay.proof_moves() == [f"ISO-R Grade {grade:g} → {grade - 20:g}", "Shadows CMY C0 M0 Y0 → C0 M0.1 Y0"]
+    _pick(canvas, grade=grade, shadow_magenta=0.0)
+    assert overlay.proof_moves() == []
+
+
+def test_the_distance_gives_the_values_the_sliders_show_and_only_of_what_was_picked(canvas, monkeypatch):
+    """Under an auto the sliders show the metered value, which moves with other settings."""
+    _open(canvas)
+    exposure = canvas.state.config.exposure
+    monkeypatch.setattr(
+        "negpy.desktop.view.canvas.overlay.shown_values",
+        lambda conf, _meters: {"density": conf.exposure.density - 0.1062, "shadow_density": conf.exposure.density / 10},
+    )
+    _pick(canvas, density=exposure.density + 0.2)
+    was, now = exposure.density - 0.1062, exposure.density + 0.0938
+    assert canvas.overlay.proof_moves() == [f"Print Density {round(was, 2):g} → {round(now, 2):g}"]
+
+
+def test_no_words_where_the_pictures_are_small(canvas):
+    _open(canvas)
+    canvas.proof_view.resize(200, 180)
+    assert canvas.proof_view._place()[1] == 0
+
+
+@pytest.mark.parametrize("ground", ["black", "dark_grey", "mid_grey", "light_grey", "white"])
+def test_the_center_marks_read_on_every_canvas_background(canvas, ground):
+    _open(canvas)
+    view, bg = canvas.proof_view, getattr(THEME, f"canvas_bg_{ground}")
+    canvas.set_background_color(*QColor(bg).getRgbF()[:3])
+    shot = view.grab().toImage()
+    scale = shot.width() / view.width()
+    center = view._rects()[0]
+    for corner, dx, dy in ((center.topLeft(), 1, -1), (center.bottomRight(), -1, 1)):
+        # Down through the horizontal arm, in the gap beside the print.
+        column = [shot.pixelColor(round((corner.x() + 6 * dx) * scale), round((corner.y() + i / 4 * dy) * scale)) for i in range(4, 24)]
+        assert max(contrast(c.name(), bg) for c in column) >= 3
+        assert all(c.hsvSaturation() < 20 for c in column), "a colored mark shifts how the print reads"
+
+
+def test_the_spinner_turns_only_while_a_cell_prints(canvas):
+    proof = _open(canvas, printed=1)
+    view = canvas.proof_view
+    assert view._spin_timer.isActive()
+    view._advance_spinner()
+    assert view._spin_angle > 0
+    for cell in proof.cells:
+        proof.frames[cell.exposure] = _frame(0.5)
+    view.sync()
+    assert not view._spin_timer.isActive()
+    proof.frames.clear()  # a turned photo prints the center again too
+    view.sync()
+    assert view._spin_timer.isActive()
+    canvas.state.proof = None
+    view.sync()
+    assert not view._spin_timer.isActive()
+
+
+def _open_away_from_the_pointer(canvas, printed=9) -> ProofSession:
+    """The frame starts under the pointer when it rests on a version."""
+    proof = _open(canvas, printed)
+    canvas.proof_view.leaveEvent(QEvent(QEvent.Type.Leave))
+    return proof
+
+
+def _key(canvas, *keys) -> None:
+    for key in keys:
         QApplication.sendEvent(canvas.proof_view, QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier))
-    assert steps == [(-1, 0), (1, 0), (0, -1), (0, 1)] and kept == [True]
+
+
+def test_the_arrows_frame_a_version_space_picks_it_and_enter_keeps(canvas):
+    proof = _open_away_from_the_pointer(canvas)
+    picked, kept = [], []
+    canvas.proof_picked.connect(picked.append)
+    canvas.proof_kept.connect(lambda: kept.append(True))
+    _key(canvas, Qt.Key.Key_Space)
+    assert picked == [], "the center takes no pick"
+    _key(canvas, Qt.Key.Key_Right, Qt.Key.Key_Up)
+    assert picked == []
+    _key(canvas, Qt.Key.Key_Space, Qt.Key.Key_Return)
+    assert [proof.cells[i].slot for i in picked] == [(1, -1)] and kept == [True]
+
+
+def test_the_frame_keeps_its_place_through_a_round_until_the_pointer_moves(canvas):
+    proof = _open_away_from_the_pointer(canvas)
+    view = canvas.proof_view
+    _key(canvas, Qt.Key.Key_Down)
+    proof.cells = [proof.cells[0], *reversed(proof.cells[1:])]
+    view.sync()
+    assert proof.cells[view._hover].slot == (0, 1)
+    QTest.mouseMove(view, _center(view, 2))
+    assert view._hover == 2
+
+
+def test_the_file_step_keys_move_the_frame_while_a_proof_is_open(canvas):
+    """Left and Right are the previous and next photo, and a shortcut takes the key before the view."""
+    proof = _open_away_from_the_pointer(canvas)
+    window, controller = MagicMock(canvas=canvas), MagicMock(state=canvas.state)
+    _step_file(window, controller, 1)
+    assert proof.cells[canvas.proof_view._hover].slot == (1, 0)
+    controller.session.next_file.assert_not_called()
+    canvas.state.proof = None
+    _step_file(window, controller, 1)
+    controller.session.next_file.assert_called_once_with()
+
+
+def test_a_version_that_still_prints_can_be_framed_and_not_picked(canvas):
+    _open_away_from_the_pointer(canvas, printed=1)
+    picked: list = []
+    canvas.proof_picked.connect(picked.append)
+    _key(canvas, Qt.Key.Key_Left, Qt.Key.Key_Space)
+    assert canvas.proof_view._hover and picked == []
 
 
 def test_a_tiny_window_paints_and_takes_clicks(canvas):

@@ -13,6 +13,7 @@ from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.geometry.models import GeometryConfig
+from negpy.features.process.models import ProcessMode
 
 SLIDE = {"name": "a.nef", "path": "/f/a.nef", "hash": "hash-a"}
 FRESH = {"name": "b.nef", "path": "/f/b.nef", "hash": "hash-b"}
@@ -23,6 +24,7 @@ def _controller(stored: dict):
     c.state.uploaded_files = [dict(SLIDE), dict(FRESH)]
     c.state.thumbnails = {}
     c.session.stored_mode_and_orientation = lambda asset: (stored.get(asset["hash"], ""), (0, False, False))
+    c.session.opening_process_mode = lambda asset: stored.get(asset["hash"], "Color Negative")
     return c
 
 
@@ -32,13 +34,13 @@ def _emitted(controller) -> list:
 
 
 class BatchRequest(unittest.TestCase):
-    def test_stored_mode_rides_along(self):
+    def test_the_mode_a_frame_opens_with_rides_along(self):
         controller = _controller({"hash-a": "Transparency"})
 
         AppController.generate_missing_thumbnails(controller)
 
         modes = {f["hash"]: f["process_mode"] for f in _emitted(controller)}
-        self.assertEqual(modes, {"hash-a": "Transparency", "hash-b": ""})
+        self.assertEqual(modes, {"hash-a": "Transparency", "hash-b": "Color Negative"})
 
     def test_the_session_assets_are_not_touched(self):
         """The dicts cross to a worker thread, and a mode written back here would outlive
@@ -175,6 +177,15 @@ class StoredMode(unittest.TestCase):
         with patch("negpy.desktop.session.load_or_promote", return_value=None):
             session.stored_mode_and_orientation = lambda asset: DesktopSessionManager.stored_mode_and_orientation(session, asset)
             self.assertEqual(DesktopSessionManager.stored_process_mode(session, dict(FRESH)), "")
+
+    def test_an_undecided_frame_opens_with_the_mode_of_its_fresh_config(self):
+        session = MagicMock()
+        session.stored_process_mode = lambda asset: "B&W" if asset["hash"] == "hash-a" else ""
+        session.config_for_asset.return_value.process.process_mode = ProcessMode.E6
+
+        self.assertEqual(DesktopSessionManager.opening_process_mode(session, dict(SLIDE)), "B&W")
+        session.config_for_asset.assert_not_called()
+        self.assertEqual(DesktopSessionManager.opening_process_mode(session, dict(FRESH)), "Transparency")
 
     def test_a_frame_is_turned_by_its_edit_else_by_auto_orient(self):
         def stands(saved, **asset) -> tuple:

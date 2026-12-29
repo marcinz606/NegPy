@@ -178,7 +178,7 @@ from negpy.services.export.frame_merge import (
     needs_camera_matrix,
     part_files,
 )
-from negpy.features.exposure.papers import profiles_for_mode
+from negpy.features.exposure.papers import MEDIUM_NAMES, profiles_for_mode
 from negpy.features.exposure.models import ExposureConfig, RenderIntent
 from negpy.features.exposure.logic import (
     calculate_wb_shifts,
@@ -1535,14 +1535,13 @@ class AppController(QObject):
         keys = [asset_thumbnail_key(f) for f in missing]
         stamped = {asset_thumbnail_key(f): f for f in self._thumbnail_backlog} if reuse_stamps else {}
         if not all(k in stamped for k in keys):
-            # Copies, carrying each frame's stored film process. The source decode cannot
-            # tell a slide from a negative reliably, and inverting a positive is what put
-            # negatives in the filmstrip. They are copies because these dicts cross to a
+            # Copies, carrying the film process each frame opens with: the source decode cannot
+            # tell a slide from a negative reliably. They are copies because these dicts cross to a
             # worker thread and uploaded_files must not grow a stale mode.
             stamped = {}
             for k, f in zip(keys, missing):
                 mode, orientation = self.session.stored_mode_and_orientation(f)
-                stamped[k] = {**f, "process_mode": mode, "orientation": orientation}
+                stamped[k] = {**f, "process_mode": mode or self.session.opening_process_mode(f), "orientation": orientation}
         self._thumbnail_backlog = [stamped[k] for k in keys]
         self.thumbnail_requested.emit(list(self._thumbnail_backlog))
 
@@ -1827,7 +1826,7 @@ class AppController(QObject):
             return
         self._embedding_batch_owner = "embeddings"
         self.set_status(tr("Indexing for search by meaning…"))
-        self.embedding_requested.emit([{**f, "process_mode": self.session.stored_process_mode(f)} for f in missing])
+        self.embedding_requested.emit([{**f, "process_mode": self.session.opening_process_mode(f)} for f in missing])
 
     def index_library(self) -> None:
         """Indexes every file under library_roots() for search by meaning, not just
@@ -2986,8 +2985,9 @@ class AppController(QObject):
         unsaved (autodetect), and a split scan saves its edits under each half's hash."""
         if file_path == self.state.current_file_path:
             return str(self.state.config.process.process_mode)
-        stored = self.session.stored_process_mode
-        return stored({"hash": file_hash, "path": file_path}) or stored({"hash": half_hash(file_hash, 1), "path": file_path, "half": 1})
+        scan = {"hash": file_hash, "path": file_path}
+        half = {"hash": half_hash(file_hash, 1), "path": file_path, "half": 1}
+        return self.session.stored_process_mode(scan) or self.session.opening_process_mode(half)
 
     def open_half_frame_dialog(
         self,
@@ -4656,9 +4656,13 @@ class AppController(QObject):
     def toggle_pick_better(self, force: Optional[bool] = None) -> None:
         self.toggle_proof(ProofKind.PICK, force)
 
-    def _paper_names(self) -> dict[str, str]:
-        """The print stocks in the Print stock dropdown's order."""
-        return {key: tr(profile.short) for key, profile in profiles_for_mode(self.state.config.process.process_mode)}
+    def _paper_groups(self) -> list[tuple[str, list[tuple[str, str]]]]:
+        """The print stocks in the Print stock list's groups and order, as (heading, [(key, name)])."""
+        profiles = profiles_for_mode(self.state.config.process.process_mode)
+        return [
+            (tr(MEDIUM_NAMES[medium]), [(key, tr(profile.short)) for key, profile in members])
+            for medium, members in itertools.groupby(profiles, key=lambda entry: entry[1].medium)
+        ]
 
     def toggle_proof(self, kind: ProofKind, force: Optional[bool] = None) -> None:
         """Open the proof view on one kind of alternatives, or close it and keep its center."""
@@ -4685,11 +4689,6 @@ class AppController(QObject):
         proof = ProofSession(kind, step=self._proof_steps.get(kind, MEDIUM))
         if kind is ProofKind.COLOR:
             proof.region = self.state.filtration_region
-        elif kind is ProofKind.PAPER:
-            keys = list(self._paper_names())
-            current = self.state.config.exposure.paper_profile
-            current = current if current in keys else keys[0]
-            proof.papers = (current, *(key for key in keys if key != current))
         elif kind is ProofKind.PICK:
             proof.progress = start_pick_better(self.state.config)
         self.state.proof = proof
@@ -4700,11 +4699,10 @@ class AppController(QObject):
         if proof.kind is ProofKind.COLOR:
             return ring_cells(exposure, proof.step, proof.region)
         if proof.kind is ProofKind.PAPER:
-            names = self._paper_names()
-            return paper_cells(exposure, [(key, names[key]) for key in proof.papers])
+            return paper_cells(exposure, self._paper_groups())
         if proof.progress is not None:
             left, right = current_pair(self.state.config, proof.progress, scale=PICK_SCALES[proof.step])
-            return pick_cells(exposure, left.exposure, right.exposure, tr("Skip"))
+            return pick_cells(exposure, left.exposure, right.exposure)
         return tone_cells(exposure, proof.step)
 
     def _print_proof(self) -> None:
@@ -4771,7 +4769,7 @@ class AppController(QObject):
         if index == 0 and proof.progress is None:
             return
         before = self.state.config
-        proof.picks.append((before.exposure, proof.papers, proof.progress))
+        proof.picks.append((before.exposure, proof.progress))
         if proof.progress is not None:
             if index == 0:
                 _, proof.progress = reject_and_advance(before, proof.progress)
@@ -4781,34 +4779,19 @@ class AppController(QObject):
             side = 0 if proof.cells[index].slot[0] < 0 else 1
             after, proof.progress = apply_pick(before, progress, side, scale=PICK_SCALES[proof.step])
             self.set_status(move_summary(before, after, progress), 3000)
-        elif proof.papers:
-            papers = list(proof.papers)
-            papers[0], papers[index] = papers[index], papers[0]
-            proof.papers = tuple(papers)
         self._set_proof_center(proof.cells[index].exposure)
 
-    def step_proof(self, dx: int, dy: int) -> bool:
-        """An arrow key takes the version on that side; papers step in dropdown order. True = consumed."""
+    def skip_proof_round(self) -> None:
+        """Pick Better: go on to the next control with the edit as it is."""
         proof = self.state.proof
-        if proof is None:
-            return False
-        if proof.kind is ProofKind.PAPER:
-            keys = list(self._paper_names())
-            wanted = keys.index(proof.papers[0]) + (dx or dy)
-            if 0 <= wanted < len(keys):
-                self.pick_proof_cell(proof.papers.index(keys[wanted]))
-            return True
-        for index, cell in enumerate(proof.cells):
-            if index and cell.slot == (dx, dy):
-                self.pick_proof_cell(index)
-                break
-        return True
+        if proof is not None and proof.progress is not None:
+            self.pick_proof_cell(0)
 
     def undo_proof_pick(self) -> None:
         proof = self.state.proof
         if proof is None or not proof.picks:
             return
-        exposure, proof.papers, proof.progress = proof.picks.pop()
+        exposure, proof.progress = proof.picks.pop()
         self._set_proof_center(exposure)
 
     def undo(self) -> None:

@@ -3,26 +3,31 @@
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFontMetricsF, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.session import AppState
-from negpy.desktop.view.styles.templates import with_alpha
+from negpy.desktop.view.styles.templates import bar_inks, ink_on, with_alpha
 from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.spinner import SPIN_INTERVAL_MS, SPIN_STEP_DEG, SPINNER_RADIUS, draw_spinner
 from negpy.features.exposure.models import ExposureConfig
-from negpy.features.proof.logic import clamp_pan, layout, source_window
+from negpy.features.proof.logic import ProofKind, Slot, clamp_pan, layout, neighbor, source_window
 from negpy.kernel.system.config import APP_CONFIG
+from negpy.kernel.system.i18n import tr
 
 if TYPE_CHECKING:
     from negpy.desktop.view.canvas.overlay import CanvasOverlay
 
 _GAP_PX = float(THEME.space_md)
-_LABEL_INSET_PX = 8.0
-_LABEL_MIN_CELL_PX = 60.0
+_WORDS_MIN_CELL_PX = 60.0
+_CAPTION_PX = 24.0
+_WORDS_OFFSET_PX = 6.0  # clear of the center marks
+_SIDE_OFFSET_PX = 14.0
 _DOT_PX = 10.0
-_WAITING_OPACITY = 0.35
+_MARK_ARM_PX = 18.0
+_MARK_OFFSET_PX = 3.5  # in the gap, so the marks cover no print
 _HUES = {
     "R": THEME.channel_red_text,
     "G": THEME.channel_green_text,
@@ -31,6 +36,7 @@ _HUES = {
     "M": THEME.filter_magenta,
     "Y": THEME.filter_yellow,
 }
+_Headings = List[Tuple[int, str, str]]  # (a cell of the column or row, name, value)
 _ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
 
 
@@ -39,7 +45,6 @@ class ProofView(QWidget):
     canvas and takes its mouse; zoom and pan here leave the canvas's own as they were."""
 
     picked = pyqtSignal(int)
-    stepped = pyqtSignal(int, int)  # an arrow key: columns, rows
     kept = pyqtSignal()  # Enter
     view_changed = pyqtSignal()  # zoomed, opened or closed
 
@@ -49,12 +54,19 @@ class ProofView(QWidget):
         self._overlay = overlay
         self.zoom = 1.0
         self._pan = (0.0, 0.0)
-        self._hover: Optional[int] = None
+        self._hover: Optional[int] = None  # the framed cell, under the pointer or moved to by the keys
+        self._key_slot: Optional[Slot] = None  # its place while the keys hold it, until the pointer moves
         self._press: Optional[QPointF] = None
         self._drag: Optional[QPointF] = None
         # Per picture: the display transform it was converted under, then the image and its halves.
         self._images: Dict[ExposureConfig, Tuple[tuple, np.ndarray, List[QImage]]] = {}
-        self._last_center: List[QImage] = []
+        self._aspect = 0.0  # of the center, which holds the layout
+        self._columns: _Headings = []
+        self._rows: _Headings = []
+        self._spin_angle = 0
+        self._spin_timer = QTimer(self)
+        self._spin_timer.setInterval(SPIN_INTERVAL_MS)
+        self._spin_timer.timeout.connect(self._advance_spinner)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -63,16 +75,22 @@ class ProofView(QWidget):
     def sync(self) -> None:
         """Follow the proof session: open on its first picture, close with it, repaint in between."""
         proof = self.state.proof
+        waiting = proof is not None and any(proof.frame(i) is None for i in range(len(proof.cells)))
+        if waiting != self._spin_timer.isActive():  # a restart per printed cell would hold the arc still
+            self._spin_timer.start() if waiting else self._spin_timer.stop()
         if proof is None:
             if not self.isHidden():
                 if self.hasFocus():
                     self._overlay.setFocus()
                 self.hide()
                 self._images.clear()
-                self._last_center = []
-                self._press = self._drag = self._hover = None
+                self._press = self._drag = self._hover = self._key_slot = None
                 self.view_changed.emit()
             return
+        center = proof.frame(0)
+        if center is not None:
+            self._aspect = center.shape[1] / center.shape[0]
+        self._columns, self._rows = self._headings()
         self._images = {exposure: entry for exposure, entry in self._images.items() if exposure in proof.frames}
         if self.isHidden():
             if not proof.up:
@@ -84,7 +102,10 @@ class ProofView(QWidget):
             # The keys are single letters and arrows, which a focused number box would take as text.
             self.setFocus()
             self.view_changed.emit()
-        self._sync_hover(QPointF(self.mapFromGlobal(self.cursor().pos())))
+        if self._key_slot is None:
+            self._sync_hover(QPointF(self.mapFromGlobal(self.cursor().pos())))
+        else:
+            self._hover = next((i for i, cell in enumerate(proof.cells) if cell.slot == self._key_slot), None)
         self.update()
 
     def _open_on(self, seen: QRectF) -> None:
@@ -94,19 +115,60 @@ class ProofView(QWidget):
         center = seen.center()
         self._pan = clamp_pan(self.zoom, (0.5 - center.x()) * self.zoom, (0.5 - center.y()) * self.zoom)
 
-    def _rects(self) -> List[QRectF]:
+    def _headings(self) -> Tuple[_Headings, _Headings]:
+        """The columns and the rows. Test Strip gives the middle ones the control and its value now;
+        Paper Test Strip names each group at its first row."""
         proof = self.state.proof
-        frame = proof.frame(0) if proof is not None else None
         if proof is None:
-            return []
-        if frame is not None:
-            aspect = frame.shape[1] / frame.shape[0]
-        elif self._last_center:
-            aspect = self._last_center[0].width() / self._last_center[0].height()
-        else:
-            return []
+            return [], []
+        if proof.kind is not ProofKind.TONE:
+            return [], [(i, cell.group, "") for i, cell in enumerate(proof.cells) if cell.group and not cell.slot[0]]
+        shown, center = self._overlay.shown_exposure(), proof.cells[0].exposure
+        columns = [(0, tr("ISO-R Grade"), f"{shown.grade:.0f}")]
+        rows = [(0, tr("Print Density"), f"{shown.density:.2f}")]
+        for i, cell in enumerate(proof.cells):
+            col, row = cell.slot
+            if col and not row:
+                columns.append((i, tr("Softer") if col < 0 else tr("Harder"), f"{round(cell.exposure.grade - center.grade, 2):+g}"))
+            elif row and not col:
+                rows.append((i, tr("Lighter") if row < 0 else tr("Darker"), f"{round(cell.exposure.density - center.density, 2):+g}"))
+        return columns, rows
+
+    def _fonts(self) -> Tuple[QFont, QFont]:
+        plain = QFont(self.font())
+        plain.setPixelSize(THEME.font_size_base)
+        bold = QFont(plain)
+        bold.setBold(True)
+        return plain, bold
+
+    def _place(self) -> Tuple[List[QRectF], int]:
+        """The pictures, and the lines of a column heading: two where one is too wide for its column,
+        none where the pictures are too small for any words."""
+        proof = self.state.proof
+        if proof is None or not self._aspect:
+            return [], 0
         area = QRectF(self.rect()).adjusted(_GAP_PX, _GAP_PX, -_GAP_PX, -_GAP_PX)
-        return [QRectF(*r).translated(area.topLeft()) for r in layout(proof.cells, aspect, area.width(), area.height(), _GAP_PX)]
+        plain, bold = (QFontMetricsF(font) for font in self._fonts())
+        named = any(cell.label for cell in proof.cells)
+        in_one_line = max(
+            (bold.horizontalAdvance(f"{name} ") + plain.horizontalAdvance(value) for _, name, value in self._columns), default=0
+        )
+        for lines in (1, 2, 0):
+            head = lines * bold.height() + 2 * _WORDS_OFFSET_PX if lines and self._columns else 0.0
+            side = 0.0
+            if lines and self._rows:
+                side = _SIDE_OFFSET_PX + max(max(bold.horizontalAdvance(n), plain.horizontalAdvance(v)) for _, n, v in self._rows)
+            caption = _CAPTION_PX if lines and named else 0.0
+            placed = layout(proof.cells, self._aspect, area.width() - side, area.height() - head, _GAP_PX, caption)
+            width = placed[0][2] if placed else 0.0
+            if not lines or (width >= _WORDS_MIN_CELL_PX and (lines == 2 or in_one_line <= width)):
+                break
+        # The headings lie in the free space at the left where there is some, so the pictures stay centered.
+        left = side - min(side / 2, min((x for x, *_ in placed), default=0.0))
+        return [QRectF(*r).translated(area.x() + left, area.y() + head) for r in placed], lines
+
+    def _rects(self) -> List[QRectF]:
+        return self._place()[0]
 
     def cell_at(self, pos: QPointF) -> Optional[int]:
         return next((i for i, rect in enumerate(self._rects()) if rect.contains(pos)), None)
@@ -116,6 +178,19 @@ class ProofView(QWidget):
         if proof is None or index is None or proof.frame(index) is None:
             return False
         return index > 0 or proof.progress is not None
+
+    def move_frame(self, dx: int, dy: int) -> None:
+        """An arrow key: frame the next version on that side, from the center when none is framed."""
+        proof, rects = self.state.proof, self._rects()
+        if proof is None or not rects:
+            return
+        self._hover = neighbor([(r.x(), r.y(), r.width(), r.height()) for r in rects], self._hover or 0, dx, dy)
+        self._key_slot = proof.cells[self._hover].slot
+        self.update()
+
+    def pick_framed(self) -> None:
+        if self._hover is not None and self._pickable(self._hover):
+            self.picked.emit(self._hover)
 
     def zoom_at(self, zoom: float, anchor: Optional[QPointF] = None) -> None:
         """Zoom every cell about the picture point under `anchor`, or about the cell's center."""
@@ -178,63 +253,114 @@ class ProofView(QWidget):
         painter = QPainter(self)
         painter.fillRect(self.rect(), self._background())
         proof = self.state.proof
-        rects = self._rects()
+        rects, lines = self._place()
         if proof is None or not rects:
             return
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        center = proof.frame(0)
-        if center is not None:
-            self._last_center = self._levels(proof.cells[0].exposure, center)
         for i, (cell, rect) in enumerate(zip(proof.cells, rects)):
             frame = proof.frame(i)
             if frame is not None:
                 self._draw_picture(painter, rect, self._levels(cell.exposure, frame))
-            elif self._last_center:
-                painter.setOpacity(_WAITING_OPACITY if i else 1.0)
-                self._draw_picture(painter, rect, self._last_center)
-                painter.setOpacity(1.0)
+            else:
+                self._draw_waiting(painter, rect)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(THEME.border_checked_hover), 1.5))
-        painter.drawRect(rects[0].adjusted(-1.5, -1.5, 1.5, 1.5))
-        if self._pickable(self._hover) and self._hover is not None:
+        self._draw_marks(painter, rects[0])
+        # The keys can stop on a version that still prints; the pointer frames only what a click picks.
+        if self._hover is not None and (self._pickable(self._hover) or (self._key_slot is not None and self._hover > 0)):
             for color, width in ((with_alpha(THEME.mark_shadow, 140), 3.5), (with_alpha(THEME.mark_photo, 235), 1.5)):
                 painter.setPen(QPen(color, width))
                 painter.drawRect(rects[self._hover])
-        if rects[0].width() >= _LABEL_MIN_CELL_PX:
-            self._draw_labels(painter, rects)
+        if lines:
+            self._draw_headings(painter, rects, lines)
+            self._draw_captions(painter, rects)
+
+    def _draw_marks(self, painter: QPainter, rect: QRectF) -> None:
+        """Four corner marks around the center. They are neutral: a colored edge shifts how the eye reads a print's color."""
+        box = rect.adjusted(-_MARK_OFFSET_PX, -_MARK_OFFSET_PX, _MARK_OFFSET_PX, _MARK_OFFSET_PX)
+        arm = min(_MARK_ARM_PX, box.width() / 4, box.height() / 4)
+        path = QPainterPath()
+        for corner, dx, dy in ((box.topLeft(), 1, 1), (box.topRight(), -1, 1), (box.bottomRight(), -1, -1), (box.bottomLeft(), 1, -1)):
+            path.moveTo(corner + QPointF(dx * arm, 0))
+            path.lineTo(corner)
+            path.lineTo(corner + QPointF(0, dy * arm))
+        for color, width in ((with_alpha(THEME.mark_shadow, 190), 4.0), (QColor(THEME.mark_photo), 2.0)):
+            painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.MiterJoin))
+            painter.drawPath(path)
+
+    def _draw_waiting(self, painter: QPainter, rect: QRectF) -> None:
+        """A plain tile: any picture here would read as the version its label names."""
+        inks = bar_inks(self._background().name())
+        painter.fillRect(rect, QColor(inks.track))
+        text, line = tr("Printing…"), painter.fontMetrics().height()
+        if painter.fontMetrics().horizontalAdvance(text) > rect.width() or 4 * SPINNER_RADIUS + line > rect.height():
+            return
+        middle = rect.center() - QPointF(0, line)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        draw_spinner(painter, middle, self._spin_angle, QColor(inks.dim))
+        painter.setPen(QColor(inks.ink))
+        below = QRectF(rect.x(), middle.y() + SPINNER_RADIUS + THEME.space_md, rect.width(), line)
+        painter.drawText(below, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _advance_spinner(self) -> None:
+        self._spin_angle = (self._spin_angle + SPIN_STEP_DEG) % 360
+        proof = self.state.proof
+        for i, rect in enumerate(self._rects()):
+            if proof is not None and proof.frame(i) is None:
+                self.update(rect.toAlignedRect())
 
     def _background(self) -> QColor:
         return getattr(self._overlay.parent(), "_bg_color", QColor(THEME.canvas_bg_black))
 
-    def _draw_labels(self, painter: QPainter, rects: List[QRectF]) -> None:
+    @staticmethod
+    def _draw_line(painter: QPainter, x: float, y: float, align: float, *words: Tuple[str, QFont]) -> None:
+        """One line of words with its left edge (align 0), middle (0.5) or right edge (1) at x."""
+        widths = [QFontMetricsF(font).horizontalAdvance(text) for text, font in words]
+        x -= sum(widths) * align
+        for (text, font), width in zip(words, widths):
+            painter.setFont(font)
+            painter.drawText(QPointF(x, y + QFontMetricsF(font).ascent()), text)
+            x += width
+
+    def _draw_headings(self, painter: QPainter, rects: List[QRectF], lines: int) -> None:
+        plain, bold = self._fonts()
+        metrics = QFontMetricsF(bold)
+        painter.setPen(QColor(ink_on(THEME.text_primary, self._background().name())))
+        top = min(r.y() for r in rects) - _WORDS_OFFSET_PX - lines * metrics.height()
+        for i, name, value in self._columns:
+            x = rects[i].center().x()
+            if lines == 1:
+                self._draw_line(painter, x, top, 0.5, (f"{name} ", bold), (value, plain))
+            else:
+                name = metrics.elidedText(name, Qt.TextElideMode.ElideRight, rects[i].width() + _GAP_PX)
+                self._draw_line(painter, x, top, 0.5, (name, bold))
+                self._draw_line(painter, x, top + metrics.height(), 0.5, (value, plain))
+        right = min(r.x() for r in rects) - _SIDE_OFFSET_PX
+        for i, name, value in self._rows:
+            y = rects[i].center().y() - metrics.height() * (1 if value else 0.5)
+            self._draw_line(painter, right, y, 1, (name, bold))
+            self._draw_line(painter, right, y + metrics.height(), 1, (value, plain))
+
+    def _draw_captions(self, painter: QPainter, rects: List[QRectF]) -> None:
         proof = self.state.proof
         if proof is None:
             return
-        font = painter.font()
-        font.setBold(True)
-        font.setPixelSize(THEME.font_size_base)
-        painter.setFont(font)
-        metrics = QFontMetricsF(font)
-        outline = QPen(with_alpha(THEME.mark_shadow, 190), 3.0)
-        outline.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        for cell, rect in zip(proof.cells, rects):
-            box = rect.adjusted(_LABEL_INSET_PX, _LABEL_INSET_PX, -_LABEL_INSET_PX, -_LABEL_INSET_PX)
+        plain, bold = self._fonts()
+        ink = QColor(ink_on(THEME.text_primary, self._background().name()))
+        for i, (cell, rect) in enumerate(zip(proof.cells, rects)):
+            font = plain if i else bold
+            metrics = QFontMetricsF(font)
+            dot = _DOT_PX * 1.5 if cell.hue else 0.0
+            text = metrics.elidedText(cell.label, Qt.TextElideMode.ElideRight, rect.width() - dot)
+            x, y = rect.center().x() + dot / 2, rect.bottom() + _WORDS_OFFSET_PX
             if cell.hue:
-                dot = QRectF(box.x(), box.y() + (metrics.height() - _DOT_PX) / 2, _DOT_PX, _DOT_PX)
+                left = x - metrics.horizontalAdvance(text) / 2 - dot
                 painter.setPen(QPen(with_alpha(THEME.mark_shadow, 190), 1.5))
                 painter.setBrush(QColor(_HUES[cell.hue]))
-                painter.drawEllipse(dot)
+                painter.drawEllipse(QRectF(left, y + (metrics.height() - _DOT_PX) / 2, _DOT_PX, _DOT_PX))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                box.setLeft(dot.right() + _DOT_PX / 2)
-            text = metrics.elidedText(cell.label, Qt.TextElideMode.ElideRight, box.width())
-            path = QPainterPath()
-            # The strokes of a variable font overlap, and the default rule cuts the overlaps out.
-            path.setFillRule(Qt.FillRule.WindingFill)
-            path.addText(box.x(), box.y() + metrics.ascent(), font, text)
-            # A full outline, because the print's own border can be as white as the text.
-            painter.strokePath(path, outline)
-            painter.fillPath(path, QColor(THEME.mark_photo))
+            painter.setPen(ink)
+            self._draw_line(painter, x, y, 0.5, (text, font))
 
     def _sync_hover(self, pos: QPointF) -> None:
         hover = self.cell_at(pos) if self._drag is None else None
@@ -259,6 +385,7 @@ class ProofView(QWidget):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
+        self._key_slot = None
         if self._press is not None and self._drag is None:
             if (pos - self._press).manhattanLength() >= QApplication.startDragDistance():
                 self._drag = self._press
@@ -286,7 +413,7 @@ class ProofView(QWidget):
         event.accept()
 
     def leaveEvent(self, event) -> None:
-        self._hover = None
+        self._hover = self._key_slot = None
         self.update()
         super().leaveEvent(event)
 
@@ -295,9 +422,13 @@ class ProofView(QWidget):
             self.kept.emit()
             event.accept()
             return
+        if event.key() == Qt.Key.Key_Space:
+            self.pick_framed()
+            event.accept()
+            return
         arrow = _ARROWS.get(event.key())
         if arrow is None:
             super().keyPressEvent(event)
             return
-        self.stepped.emit(*arrow)
+        self.move_frame(*arrow)
         event.accept()

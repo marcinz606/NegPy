@@ -27,10 +27,10 @@ Per la matematica dietro ogni passaggio, leggi [PIPELINE.md](PIPELINE.md).
 ### Disposizione dello schermo
 
 *   **Area di lavoro** (al centro): l'immagine. Scorri o pizzica per lo zoom, trascina per spostarti e fai doppio clic per passare da adatta a 100%. Il clic destro offre opzioni di visualizzazione, copia e incolla delle impostazioni, reimpostazioni e **Chiudi**.
-*   **Striscia pellicola** (in basso): i fotogrammi aperti in una riga. Trascina il bordo superiore della barra degli strumenti per ridimensionarla; `Ctrl+[` la ripiega.
-*   **Barra degli strumenti** (sotto l'area di lavoro): **Foto** contiene navigazione, zoom, rotazione, **Strumenti** (ritaglio, prelievi, maschere, ritocco), annulla, il menu **Stampa** (Prima / Dopo e le sbirciate), **Media del rullino**, **Esporta** e **Sovrapposizioni**. **Esporta** fa ciò che fa il pulsante del pannello Esporta, e la sua freccia sceglie i fotogrammi. **Rullino** contiene importazione, filtro, ordinamento e azioni del rullino della Striscia pellicola. Il menu **⋯** contiene tutte le azioni, comprese le **Preferenze…**.
-*   **Controlli** (a destra): le schede **Libreria**, **Rullino**, **Fotogramma**, **Metadati**, **Esporta** e **Scansione**. Solo Rullino e Fotogramma cambiano l'immagine. Trascina il pannello dal bordo superiore per renderlo mobile.
-*   **Info fotogramma** (`I`): la striscia sopra l'area di lavoro. Mostra a sinistra nome file, pellicola e dimensioni, a destra la ricetta di stampa e al centro i messaggi. Un'operazione in corso riempie la barra lungo il bordo superiore, un segmento per fotogramma per un lotto breve; **Interrompi** la ferma.
+*   **Striscia pellicola** (in basso): i fotogrammi aperti in una riga. Trascina il suo bordo superiore per ridimensionarla. La freccia su quel bordo, o `Ctrl+[`, la chiude e la apre.
+*   **Barra degli strumenti** (sopra l'area di lavoro): **Foto** contiene le frecce dei fotogrammi, zoom, il menu **Stampa** (Prima / Dopo e le sbirciate), **Media del rullino**, **Sovrapposizioni**, rotazione, **Strumenti** (ritaglio, prelievi, maschere, ritocco), annulla ed **Esporta**. **Esporta** fa ciò che fa il pulsante del pannello Esporta, e la sua freccia sceglie i fotogrammi. **Rullino** contiene importazione, filtro, ordinamento e azioni del rullino della Striscia pellicola. Una finestra stretta nasconde alcuni pulsanti. Il menu **⋯** contiene tutte le azioni, comprese le **Preferenze…**.
+*   **Controlli** (a destra): le schede **Libreria**, **Rullino**, **Fotogramma**, **Metadati**, **Esporta** e **Scansione**. Solo Rullino e Fotogramma cambiano l'immagine. La freccia accanto al pannello, o `Ctrl+]`, lo nasconde e lo mostra. Trascina il pannello dal bordo superiore per renderlo mobile.
+*   **Info fotogramma** (`I`): la riga sotto l'area di lavoro. Mostra a sinistra numero del fotogramma, nome file, pellicola e dimensioni, a destra la ricetta di stampa e al centro i messaggi. Un'operazione in corso riempie la barra lungo il bordo superiore, un segmento per fotogramma per un lotto breve; **Interrompi** la ferma.
 
 **Maiusc+H** nasconde i pannelli, e **Reimposta la disposizione dei pannelli** (Preferenze → Interfaccia, oppure `Ctrl+Maiusc+L`) li ripristina. Quando non è aperto nulla, l'area di lavoro offre **Carica scansioni…** e **Fai la visita guidata**.
 
@@ -71,7 +71,7 @@ Ogni riquadro delle schede **Rullino** e **Metadati** ha nell'intestazione la sc
 *   Perché i fotogrammi seguano di nuovo il rullino in un riquadro della scheda Rullino, copia il riquadro da un fotogramma che segue il rullino, poi incollalo su di essi.
 *   Un riquadro di una scheda **Fotogramma** contiene i valori propri di questo fotogramma. Il suo pulsante di copia, **Applica ai fotogrammi**, li copia una volta sulla selezione o sull'intero rullino.
 
-Fai clic destro sull'intestazione di un riquadro per **Copia le impostazioni del riquadro**, **Applica ai fotogrammi…** (in una scheda Fotogramma) e **Annulla la modifica a più fotogrammi**. Dopo un Applica, Incolla, Reimposta o un invio al rullino su più fotogrammi, la striscia dei messaggi sopra l'immagine offre anche **Annulla**, che riporta indietro tutti i fotogrammi insieme. Funziona fino alla tua modifica successiva. Un'impostazione cambiata di nuovo dopo l'invio mantiene il suo nuovo valore. Sui fotogrammi che non formano un unico rullino, **Rullino** è grigio finché non li salvi come rullino.
+Fai clic destro sull'intestazione di un riquadro per **Copia le impostazioni del riquadro**, **Applica ai fotogrammi…** (in una scheda Fotogramma) e **Annulla la modifica a più fotogrammi**. Dopo un Applica, Incolla, Reimposta o un invio al rullino su più fotogrammi, la riga delle info sotto l'immagine offre anche **Annulla**, che riporta indietro tutti i fotogrammi insieme. Funziona fino alla tua modifica successiva. Un'impostazione cambiata di nuovo dopo l'invio mantiene il suo nuovo valore. Sui fotogrammi che non formano un unico rullino, **Rullino** è grigio finché non li salvi come rullino.
 
 ### Cosa passa al fotogramma successivo
 
@@ -174,10 +174,10 @@ Un rullino-cartella contiene solo i file della propria cartella. Un file che agg
 
 Per salvare come rullino i fotogrammi della Striscia pellicola, usa la Striscia pellicola. **Salva nel rullino-cartella** rende i fotogrammi che provengono tutti da una cartella il rullino di quella cartella; gli altri suoi file risultano rimossi. **Salva come rullino virtuale…** conserva esattamente questi fotogrammi, da qualsiasi cartella. Salva nel rullino-cartella trasforma anche un rullino virtuale di una sola cartella nel rullino di quella cartella. Il nuovo rullino parte con le impostazioni, i blocchi dei riquadri e le modifiche fatte solo nel rullino aperto. Un fotogramma ha un'unica modifica in ogni rullino che lo contiene; clic destro → **Modifica in modo indipendente in questo rullino** gli dà una modifica propria in un rullino.
 
-<!-- panel:frames src:d42daa73 -->
+<!-- panel:frames src:170515a5 -->
 ### Striscia pellicola
 
-La **Striscia pellicola** sotto la barra degli strumenti mostra i fotogrammi aperti in una riga. Trascina verso l'alto il bordo superiore della barra per ingrandire i fotogrammi.
+La **Striscia pellicola** sotto la foto mostra i fotogrammi aperti in una riga. Trascina verso l'alto il suo bordo superiore per ingrandire i fotogrammi.
 
 La riga **Rullino** della barra degli strumenti contiene:
 
@@ -187,9 +187,9 @@ La riga **Rullino** della barra degli strumenti contiene:
 *   **Filtro foglio**: tutti i fotogrammi, solo da tenere, nascondi scartati, solo non contrassegnati, oppure i fotogrammi incerti per l'orientamento automatico. Il pulsante è evidenziato mentre un filtro nasconde dei fotogrammi.
 *   **Impostazioni del rullino** (l'etichetta): attrezzatura e dettagli della pellicola per questo fotogramma, per la selezione o per il rullino.
 *   **Applica**: copia le impostazioni scelte di questo fotogramma sulla selezione o sul rullino.
-*   **⋮**: **Aggiungi file…**, **Aggiungi cartella…**, **Salva nel rullino-cartella**, **Salva come rullino virtuale…**, **Aggiorna miniature**, **Cartella monitorata** (carica i nuovi file che uno scanner salva nella cartella del fotogramma più recente), **Chiudi…**, **Chiudi tutti…** (svuota la Striscia pellicola; il rullino resta nella Libreria), **Reimposta i fotogrammi ai valori predefiniti…**, **Ripristina fotogrammi rimossi…** e **Guida alla Striscia pellicola…**.
+*   **Fotogrammi**: **Aggiungi file…**, **Aggiungi cartella…**, **Salva nel rullino-cartella**, **Salva come rullino virtuale…**, **Aggiorna miniature**, **Cartella monitorata** (carica i nuovi file che uno scanner salva nella cartella del fotogramma più recente), **Chiudi…**, **Chiudi tutti…** (svuota la Striscia pellicola; il rullino resta nella Libreria), **Reimposta i fotogrammi ai valori predefiniti…**, **Ripristina fotogrammi rimossi…** e **Guida alla Striscia pellicola…**.
 
-Il pulsante a griglia apre il **Tavolo luminoso** (`Maiusc+G`): l'intero rullino in righe, per lo smistamento. Un clic seleziona un fotogramma, un doppio clic o `Invio` lo apre. La barra degli strumenti agisce sui fotogrammi selezionati: **Tieni**, **Scarta**, ruota e rifletti, **Ritaglio automatico** ed **Esporta**, mentre ⋯ contiene il resto del menu del clic destro. Il cursore **Fotogrammi per riga**, `+` e `-`, oppure `Ctrl` con la rotellina cambiano la dimensione dei fotogrammi. `Esc` torna indietro, e così uno strumento dell'area di lavoro o una sbirciata.
+Il pulsante a griglia apre il **Tavolo luminoso** (`Maiusc+G`): l'intero rullino in righe, per lo smistamento. Un clic seleziona un fotogramma, un doppio clic o `Invio` lo apre. La barra degli strumenti agisce sui fotogrammi selezionati: **Tieni**, **Scarta**, ruota e rifletti, **Ritaglio automatico** ed **Esporta**, e il menu **Selezionati** contiene l'intero menu del clic destro. Il cursore **Fotogrammi per riga**, `+` e `-`, oppure `Ctrl` con la rotellina cambiano la dimensione dei fotogrammi. `Esc` torna indietro, e così uno strumento dell'area di lavoro o una sbirciata.
 
 #### Filtrare
 
@@ -227,14 +227,14 @@ Una scena è un gruppo di fotogrammi scattati con la stessa luce. Ha un proprio 
 
 ---
 
-<!-- panel:analysis src:56068bbc -->
+<!-- panel:analysis src:2e8a51a3 -->
 ## 3. Lettura dell'analisi
 
 Questa lettura descrive il fotogramma corrente mentre lo modifichi.
 
 #### Grafico
 
-*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. L'istogramma del negativo sta sul bordo inferiore, quello della stampa sul destro. Passa il puntatore per seguire un tono fino alla sua zona.
+*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. **Negativo** e **Stampa** mostrano un istogramma ciascuno; **Entrambi** li mostra insieme. Passa il puntatore per seguire un tono fino alla sua zona.
 *   **Forma d'onda**: la luminosità della stampa lungo il fotogramma.
 *   **Parata**: rosso, verde e blu affiancati; un soggetto grigio si trova alla stessa altezza in tutti e tre. **Sovrapposizione Parata** mette i tre in un unico grafico.
 *   **Vettorscopio**: i colori della stampa attorno a un punto centrale. Un gruppo decentrato è una dominante di colore.
@@ -245,7 +245,7 @@ Questa lettura descrive il fotogramma corrente mentre lo modifichi.
 
 #### Tosatura
 
-I triangoli a destra avvisano del nero puro (in basso) o del bianco puro (in alto). **Sovrapposizione tosatura** (il pulsante a semicerchio) segna quelle parti sull'immagine. **Evidenziazione zona** (il pulsante a pennarello) mostra solo la zona sotto il puntatore sul fotogramma.
+I triangoli avvisano del nero puro o del bianco puro nella stampa. **Sovrapposizione tosatura** (il pulsante a semicerchio) segna quelle parti sull'immagine. **Evidenziazione zona** (il pulsante a pennarello) mostra solo la zona sotto il puntatore sul fotogramma.
 
 #### Zone e collocazione delle zone
 
@@ -312,12 +312,12 @@ Scegli la parte dell'immagine da conservare, a mano o con il Ritaglio automatico
 
 Il Ritaglio automatico richiede che la luce dello scanner o il supporto sia la parte più luminosa della scansione. Lascia stare un fotogramma quando l'immagine è luminosa quanto la luce, o quando il fotogramma successivo occupa gran parte di un lato. Ritaglia a mano un fotogramma del genere, oppure usa **Bordo della pellicola** e rifila verso l'interno.
 
-<!-- panel:geometry src:b71b38ab -->
+<!-- panel:geometry src:00371d01 -->
 ### 4.2 Raddrizza
 
 Ruota l'immagine e mettila in bolla.
 
-*   **Ruota** e **Rifletti**: ruotano l'immagine di un quarto di giro o la specchiano. La barra degli strumenti ha gli stessi pulsanti.
+*   **Ruota** e **Rifletti**: ruotano l'immagine di un quarto di giro o la specchiano. La barra degli strumenti ha **Ruota**, e il menu **⋯** li ha entrambi.
 *   **Orientamento automatico**: ruota l'immagine, o tutti i fotogrammi selezionati, nel verso giusto a quarti di giro. Un'immagine senza un verso chiaro resta com'è; **Orientamento automatico incerto** nel filtro foglio mostra solo quei fotogrammi. **Orienta il rullino** (scheda Configurazione nella tab Rullino) ruota ogni fotogramma.
 *   **Livella**: traccia una linea lungo l'orizzonte o un bordo verticale, e l'immagine ruota per metterla in bolla.
 *   **Allinea alla pellicola** (anche sulla barra della scheda Geometria): allinea l'immagine ai bordi della pellicola. Ignora il contenuto dell'immagine, quindi una foto scattata inclinata resta inclinata.
@@ -370,13 +370,13 @@ Corregge il colore della stampa, come fanno i filtri colorati di un ingranditore
 *   **Rimozione della dominante**: rimuove una dominante di colore diversa tra le parti scure e chiare dell'immagine. Parte da 0,5 (metà) sui negativi a colori e da 0 sulle diapositive. Foglie, cielo e acqua non contano come grigio, quindi mantengono il loro colore.
 *   **Filtro**: un filtro colorato, come sull'obiettivo della fotocamera per la pellicola in bianco e nero. Compare solo su un negativo a colori o una diapositiva a colori in B/N, e sostituisce i controlli precedenti. Ogni filtro scurisce i colori opposti al proprio. Giallo n. 8, Giallo intenso n. 15, Arancione n. 21 e Rosso n. 25 scuriscono un cielo blu, passo dopo passo. Il rosso rende anche scure le foglie e pallida la pelle. Giallo-verde n. 11 e Verde n. 58 schiariscono le foglie e scuriscono la pelle. Nessuno dà l'aspetto di una normale pellicola in bianco e nero.
 
-<!-- panel:paper src:ac7ac658 -->
+<!-- panel:paper src:c3669d9e -->
 ### 5.3 Risposta della carta: la carta
 
 La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in toni dal nero al bianco.
 
 *   **Supporto di stampa**: la carta. Una carta reale stabilisce la curva di contrasto e i colori in base ai dati del produttore. **Digitale (Adobe RGB)**, quella predefinita, è una carta ideale. **Digitale (Pakon)** ha i colori di uno scanner da laboratorio Pakon. **Digitale (Frontier)** ha i colori e la curva di contrasto di una scansione da laboratorio Fujifilm Frontier. **Digitale (Nikon Scan)** ha quelli di Nikon Scan, il software degli scanner per pellicola Nikon Coolscan.
-*   **Striscia di prova della carta** (il pulsante a righe): stampa la foto su ogni carta. Fai clic su una carta per scambiarla con il centro, poi premi **Tieni**.
+*   **Striscia di prova della carta** (il pulsante a righe): stampa la foto su ogni carta, nei gruppi dell'elenco Supporto di stampa. Fai clic su una carta per usarla, poi premi **Tieni**.
 *   **Separazione dei coloranti**: intensità del colore nella stampa. 1 è invariato. **Smorzamento della separazione** applica più modifica ai colori spenti e meno a quelli intensi. **Croma** nella scheda Aspetto cambia invece tutti i colori in modo uniforme.
 *   **Bianco carta**: mostra il bianco di una carta reale, un po' più scuro del bianco puro.
 *   **Nero carta**: mostra il nero di una carta reale, un po' più chiaro del nero puro.
@@ -842,14 +842,14 @@ Nel menu della freccia del pulsante **Esporta**. Un provino a contatto mostra l'
 
 I fogli vengono salvati come `contact_sheet.jpg` (`contact_sheet_1of2.jpg` e così via per un rullino lungo).
 
-<!-- panel:soft_proof src:30d8d5c3 -->
+<!-- panel:soft_proof src:fee28ad5 -->
 ### Prova a video
 
 La scheda **Prova** mostra sullo schermo come apparirà l'immagine stampata su una data stampante e carta. Cambia solo l'anteprima, mai l'esportazione. La carta non può mostrare colori luminosi come quelli di uno schermo, quindi una prova corretta appare più spenta.
 
-*   **Prova a video** (`Maiusc+P`): attiva o disattiva la prova. Mentre è attiva, le info del fotogramma sopra la foto mostrano **Prova** e il profilo.
+*   **Prova a video** (`Maiusc+P`): attiva o disattiva la prova. Mentre è attiva, le info del fotogramma sotto la foto mostrano **Prova** e il profilo.
 *   **Preimpostazione**: una configurazione salvata di stampante e carta.
-*   **Profilo**: il profilo della stampante o della carta. Segue il profilo di esportazione finché non ne scegli uno. Un profilo in scala di grigi rende grigia l'anteprima, quindi un fotogramma a colori mostra un avviso ambra sopra la foto.
+*   **Profilo**: il profilo della stampante o della carta. Segue il profilo di esportazione finché non ne scegli uno. Un profilo in scala di grigi rende grigia l'anteprima, quindi un fotogramma a colori mostra un avviso ambra sotto la foto.
 *   **Intento**: **Colorimetrico relativo** mantiene esatti i colori stampabili e tosa gli altri. **Percettivo** comprime tutti i colori, il che si adatta alle immagini molto colorate. **Saturazione** è per grafici e illustrazioni.
 *   **Compensazione del punto del nero**: fa corrispondere il tono più scuro al nero della carta.
 *   **Simula il bianco della carta** e **Simula il nero dell'inchiostro**: mostrano il bianco e il nero reali della carta.
@@ -981,6 +981,7 @@ Menu **⋯** → **Preferenze…** (`Ctrl+,`). Le modifiche si applicano subito;
 *   **Schema di colori**: pannelli **Scuro** o **Grigio**, dopo un riavvio.
 *   **Visione dei colori**: i colori dei segni che si distinguono solo per colore (sovrapposizione della polvere, maschere, sovrapposizione delle zone, tosatura). Scegli l'impostazione per protanopia o deuteranopia, tritanopia o acromatopsia.
 *   **Suggerimenti delle scorciatoie** (inizialmente attivo): dopo che usi un controllo con il mouse, un avviso nell'area di lavoro mostra la sua scorciatoia da tastiera, una volta per sessione.
+*   **Analisi sotto i controlli**: mette il riquadro Analisi in fondo al pannello, così i controlli iniziano subito sotto le schede. È disattivato per impostazione predefinita.
 *   **Personalizza scorciatoie…**, **Modifica barra degli strumenti…** e **Reimposta la disposizione dei pannelli**.
 
 ### Area di lavoro e striscia pellicola

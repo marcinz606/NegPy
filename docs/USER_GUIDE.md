@@ -27,10 +27,10 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 ### Screen layout
 
 *   **Canvas** (center): the picture. Scroll or pinch to zoom, drag to pan, and double-click to switch between fit and 100%. Right-click for view options, copy and paste of settings, resets and **Unload**.
-*   **Film Strip** (bottom): the open frames in one row. Drag the toolbar's top edge to resize it; `Ctrl+[` folds it away.
-*   **Toolbar** (under the canvas): **Photo** holds navigation, zoom, rotate, **Tools** (crop, pickers, masks, retouching), undo, the **Print** menu (Before / After and the peeks), **Roll Average**, **Export** and **Overlays**. **Export** does what the Export panel's button does, and its chevron picks the frames. **Roll** holds the Film Strip's import, filter, sort and roll actions. The **⋯** menu holds every action, **Preferences…** included.
-*   **Controls** (right): the tabs **Library**, **Roll**, **Frame**, **Metadata**, **Export** and **Scan**. Only Roll and Frame change the picture. Drag the panel by its top edge to float it.
-*   **Frame Info** (`I`): the strip above the canvas. It shows the file name, film and size on the left, the print recipe on the right, and messages in the middle. A running job fills the bar along its top edge, one segment per frame for a short batch; **Abort** stops it.
+*   **Film Strip** (bottom): the open frames in one row. Drag its top edge to resize it. The arrow on that edge, or `Ctrl+[`, closes and opens it.
+*   **Toolbar** (above the canvas): **Photo** holds the frame arrows, zoom, the **Print** menu (Before / After and the peeks), **Roll Average**, **Overlays**, rotate, **Tools** (crop, pickers, masks, retouching), undo and **Export**. **Export** does what the Export panel's button does, and its chevron picks the frames. **Roll** holds the Film Strip's import, filter, sort and roll actions. A narrow window hides some of the buttons. The **⋯** menu holds every action, **Preferences…** included.
+*   **Controls** (right): the tabs **Library**, **Roll**, **Frame**, **Metadata**, **Export** and **Scan**. Only Roll and Frame change the picture. The arrow beside the panel, or `Ctrl+]`, hides and shows it. Drag the panel by its top edge to float it.
+*   **Frame Info** (`I`): the line below the canvas. It shows the frame count, file name, film and size on the left, the print recipe on the right, and messages in the middle. A running job fills the bar along its top edge, one segment per frame for a short batch; **Abort** stops it.
 
 **Shift+H** hides the panels, and **Reset Panel Layout** (Preferences → Interface, or `Ctrl+Shift+L`) restores them. With nothing open, the canvas offers **Load Scans…** and **Take the Tour**.
 
@@ -70,7 +70,7 @@ Each card on the **Roll** and **Metadata** tabs has the choice **Frame** | **Rol
 *   To make frames follow the roll again on a Roll tab card, copy it from a frame that follows the roll, then paste it onto them.
 *   A card on a **Frame** tab holds this frame's own values. Its copy button, **Apply to Frames**, copies them once to the selection or the whole roll.
 
-Right-click a card header for **Copy Card Settings**, **Apply to Frames…** (on a Frame tab) and **Undo Change to Several Frames**. After an Apply, Paste, Reset or Roll push to several frames, the message strip above the picture also offers **Undo**, which puts every frame back at once. It works until your next edit. A setting that changed again after the push keeps its new value. On frames that are not one roll, **Roll** is gray until you save them as a roll.
+Right-click a card header for **Copy Card Settings**, **Apply to Frames…** (on a Frame tab) and **Undo Change to Several Frames**. After an Apply, Paste, Reset or Roll push to several frames, the info line below the picture also offers **Undo**, which puts every frame back at once. It works until your next edit. A setting that changed again after the push keeps its new value. On frames that are not one roll, **Roll** is gray until you save them as a roll.
 
 ### What carries to the next frame
 
@@ -95,19 +95,21 @@ A new frame gets the roll's film type, and the crop, print stock and Lab setting
 
 ### Proofs
 
-A proof shows your photo in the center with other versions around it. **Test Strip**, **Ring-around**, **Paper Test Strip** and **Pick Better** all work this way.
+A proof shows your photo and other versions of it side by side. White corner marks show the one your edit is on. **Test Strip**, **Ring-around**, **Paper Test Strip** and **Pick Better** all work this way.
 
-*   **Pick**: click a version. It moves to the center, and new versions print around it. The arrow keys pick too.
+*   **Pick**: click a version. It moves to the center, and new versions print around it. In **Paper Test Strip** the papers stay in place and the marks move. With the keys, the arrows move a white frame and `Space` picks the version in it.
+*   **From start**: the line below the photo shows how far your picks moved the edit, for example "ISO-R Grade 103 → 94".
 *   **Look closer**: scroll to zoom and drag to move. The tiles stay in place, and every tile shows the same part of the photo.
-*   **Fine**, **Medium** and **Coarse**: how far the versions are from the center.
+*   **Fine**, **Medium** and **Coarse**: how far the versions are from your edit.
 *   **Undo** (`Ctrl+Z`): goes back one pick.
-*   **Keep** (`Enter`): closes the proof and saves the center, as one undo step. `Esc` or × puts back the edit you started with.
+*   **Keep** (`Enter`): closes the proof and saves the marked version, as one undo step.
+*   **Cancel** (`Esc`): closes the proof and puts back the edit you started with.
 
-A change to any other control also keeps the center and closes the proof.
+A change to any other control also keeps the marked version and closes the proof.
 
 ### Pick Better
 
-**Pick Better** (the balance scale on the Exposure tab's bar) helps when you are not sure which slider to move. It is a proof with two versions beside your edit. Click the better one, or the middle to skip. Each round tunes one control, and later rounds repeat in finer steps. **Custom Routing** sets the order of the controls.
+**Pick Better** (the balance scale on the Exposure tab's bar) helps when you are not sure which slider to move. It is a proof with two versions beside your edit. Click the better one, or **Skip** when you see no better one. Each round tunes one control, and later rounds repeat in finer steps. **Custom Routing** sets the order of the controls.
 
 ### The tour
 
@@ -177,7 +179,7 @@ On the Film Strip, **Save to Folder Roll** makes frames that all come from one f
 <!-- panel:frames -->
 ### Film Strip
 
-The **Film Strip** under the toolbar shows the open frames in one row. Drag the toolbar's top edge up for larger frames.
+The **Film Strip** under the photo shows the open frames in one row. Drag its top edge up for larger frames.
 
 The toolbar's **Roll** row holds:
 
@@ -187,9 +189,9 @@ The toolbar's **Roll** row holds:
 *   **Sheet filter**: all frames, keepers, hide rejected, unmarked, or **Auto Orient Not Sure**. It is highlighted while it hides frames.
 *   **Roll Settings** (the tag): gear and film details for this frame, the selection or the roll.
 *   **Apply**: copies chosen settings of this frame to the selection or the roll.
-*   **⋮**: **Add Files…**, **Add Folder…**, **Save to Folder Roll**, **Save as Virtual Roll…**, **Update Thumbnails**, **Hot Folder** (loads new files that a scanner saves in the newest frame's folder), **Unload…**, **Unload All…** (empties the Film Strip; the roll stays in the Library), **Reset Frames to Defaults…**, **Restore Removed Frames…** and **Film Strip Guide…**.
+*   **Frames**: **Add Files…**, **Add Folder…**, **Save to Folder Roll**, **Save as Virtual Roll…**, **Update Thumbnails**, **Hot Folder** (loads new files that a scanner saves in the newest frame's folder), **Unload…**, **Unload All…** (empties the Film Strip; the roll stays in the Library), **Reset Frames to Defaults…**, **Restore Removed Frames…** and **Film Strip Guide…**.
 
-The grid button opens the **Light Table** (`Shift+G`): the whole roll in rows, for sorting. A click selects a frame, and a double-click or `Enter` opens it. The toolbar acts on the selected frames: **Keep**, **Reject**, rotate and flip, **Auto Crop** and **Export**, and ⋯ holds the rest of the right-click menu. Its **Frames per Row** slider, `+` and `-`, or `Ctrl` with the wheel change the frame size. `Esc` goes back, and so does a canvas tool or peek.
+The grid button opens the **Light Table** (`Shift+G`): the whole roll in rows, for sorting. A click selects a frame, and a double-click or `Enter` opens it. The toolbar acts on the selected frames: **Keep**, **Reject**, rotate and flip, **Auto Crop** and **Export**, and the **Selected** menu holds the whole right-click menu. Its **Frames per Row** slider, `+` and `-`, or `Ctrl` with the wheel change the frame size. `Esc` goes back, and so does a canvas tool or peek.
 
 #### Filtering
 
@@ -234,7 +236,7 @@ Describes the current frame.
 
 #### Chart
 
-*   **Curve**: the paper's curve, from the negative (across) to the print (up). Steeper means more contrast. The negative's histogram is at the bottom, the print's at the right. Hover to follow a tone to its zone.
+*   **Curve**: the paper's curve, from the negative (across) to the print (up). Steeper means more contrast. **Negative** and **Print** show one histogram each; **Both** shows the two. Hover to follow a tone to its zone.
 *   **Waveform**: print brightness across the frame.
 *   **Parade**: red, green and blue side by side; a gray subject sits at one height in all three. **Parade Overlay** puts the three on one plot.
 *   **Vectorscope**: the print's colors around a center point. A cluster off center is a color cast.
@@ -245,7 +247,7 @@ Describes the current frame.
 
 #### Clipping
 
-Triangles at the right warn of pure black (bottom) or pure white (top). **Clipping Overlay** (the half circle) marks them on the picture. **Zone Highlight** (the marker) shows the hovered zone alone.
+Triangles warn of pure black or pure white in the print. **Clipping Overlay** (the half circle) marks them on the picture. **Zone Highlight** (the marker) shows the hovered zone alone.
 
 #### Zones and zone placement
 
@@ -317,7 +319,7 @@ Auto Crop needs the scanner light or holder to be the brightest part of the scan
 
 Turn the picture and make it level.
 
-*   **Rotate** and **Flip**: turn the picture a quarter turn, or mirror it. The toolbar has the same buttons.
+*   **Rotate** and **Flip**: turn the picture a quarter turn, or mirror it. The toolbar has **Rotate**, and the **⋯** menu has both.
 *   **Auto Orient**: turns the picture, or all selected frames, upright in quarter turns. A picture with no clear way up stays as it is; **Auto Orient Not Sure** in the Sheet filter shows just those frames. **Auto Orient Roll** ([§10.1](#101-setup)) turns every frame.
 *   **Level**: draw a line along the horizon or a vertical edge, and the picture turns to make it level.
 *   **Square to Film** (also on the Geometry tab's bar): lines the picture up with the edges of the film. It ignores what is in the picture, so a photo taken at a tilt stays tilted.
@@ -376,7 +378,7 @@ Corrects the color of the print, as the color filters of a darkroom enlarger do.
 The paper the picture prints on, and how it turns light into tones from black to white.
 
 *   **Print stock**: the paper. A real paper sets the contrast curve and the colors from its maker's data. **Digital (Adobe RGB)**, the default, is an ideal paper. **Digital (Pakon)** has the colors of a Pakon lab scanner. **Digital (Frontier)** has the colors and the contrast curve of a Fujifilm Frontier lab scan. **Digital (Nikon Scan)** has those of Nikon Scan, the software of the Nikon Coolscan film scanners.
-*   **Paper Test Strip** (the striped button): prints your photo on every paper. Click a paper to swap it with the center, then press **Keep**.
+*   **Paper Test Strip** (the striped button): prints your photo on every paper, in the groups of the Print stock list. Click a paper to use it, then press **Keep**.
 *   **Dye Separation**: color strength in the print. 1 is unchanged. **Separation Damping** puts more of the change on dull colors and less on strong ones. **Chroma** on the Look tab changes all colors evenly instead.
 *   **Paper White**: shows the white of real paper, a little darker than pure white.
 *   **Paper Black**: shows the black of real paper, a little lighter than pure black.
@@ -847,9 +849,9 @@ Sheets are saved as `contact_sheet.jpg` (`contact_sheet_1of2.jpg` and on for a l
 
 The **Proof** tab shows on screen how the picture will look when printed on a given printer and paper. It changes the preview only, never the export. Paper cannot show colors as bright as a screen, so a correct proof looks duller.
 
-*   **Proof on Screen** (`Shift+P`): turns the proof on or off. While it is on, the frame info above the photo shows **Proof** and the profile.
+*   **Proof on Screen** (`Shift+P`): turns the proof on or off. While it is on, the frame info below the photo shows **Proof** and the profile.
 *   **Preset**: a saved printer and paper setup.
-*   **Profile**: the printer or paper profile. It follows the export profile until you pick one. A gray profile makes the preview gray, so a color frame then shows an amber warning above the photo.
+*   **Profile**: the printer or paper profile. It follows the export profile until you pick one. A gray profile makes the preview gray, so a color frame then shows an amber warning below the photo.
 *   **Intent**: **Relative Colorimetric** keeps printable colors exact and clips the rest. **Perceptual** compresses all colors, which suits very colorful pictures. **Saturation** is for charts and graphics.
 *   **Black Point Compensation**: maps the darkest tone to the paper's black.
 *   **Simulate Paper White** and **Simulate Ink Black**: show the paper's real white and black.
@@ -981,6 +983,7 @@ Shows the whole strip, to place and pick the frames before the scan. Click a fra
 *   **Color scheme**: **Dark** or **Gray** panels, after a restart.
 *   **Color vision**: colors for marks that differ by color alone (dust overlay, masks, Zone Overlay, clipping). Pick the setting for protanopia or deuteranopia, tritanopia, or achromatopsia.
 *   **Shortcut Hints** (on at first): after you use a control with the mouse, a toast on the canvas shows its keyboard shortcut, once per session.
+*   **Analysis Below Controls**: puts the Analysis card at the bottom of the panel, so the controls start right under the tabs. Off is the default.
 *   **Customize Shortcuts…**, **Edit Toolbar…** and **Reset Panel Layout**.
 
 ### Canvas & Film Strip

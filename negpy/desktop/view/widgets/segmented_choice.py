@@ -218,6 +218,22 @@ def _measure_label(label: str, font: QFont, dpr: float) -> tuple[float, float]:
     return (ink.left() - pad, ink.width()) if not ink.isEmpty() else (0.0, 0.0)
 
 
+def _paint_track(p: QPainter, rect: QRect, edge: str, fill: str) -> None:
+    p.setPen(QPen(QColor(edge), 1))
+    p.setBrush(QColor(fill))
+    p.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), THEME.radius_lg, THEME.radius_lg)
+
+
+def _paint_chip(p: QPainter, segment: QRectF, live: bool, lit: bool = False) -> None:
+    """The fill of a chosen segment, inside its track. A disabled track keeps a gray chip, so the
+    warm chip always means a live choice."""
+    fill, edge = (THEME.bg_checked_hover, THEME.border_checked_hover) if lit else (THEME.bg_checked, THEME.border_checked)
+    p.setPen(QPen(QColor(edge), 1) if live else Qt.PenStyle.NoPen)
+    p.setBrush(QColor(fill if live else THEME.bg_selected))
+    pad = THEME.space_xs + 0.5
+    p.drawRoundedRect(segment.adjusted(pad, pad, -pad, -pad), THEME.radius_lg - pad / 2, THEME.radius_lg - pad / 2)
+
+
 class SegmentedChoice(QWidget):
     """One choice out of two to four, all in view: a track whose current segment is filled. A choice
     is (icon, label) or (icon, label, icon color); an icon_only segment shows its label as a
@@ -426,9 +442,8 @@ class SegmentedChoice(QWidget):
 
         inks = self._inks
         edge = inks.track if inks else THEME.border_input if self._compact else THEME.border_primary
-        p.setPen(QPen(QColor(THEME.border_focus if self.hasFocus() and self._tab_focus else edge), 1))
-        p.setBrush(QColor(inks.track if inks else THEME.bg_card if self._compact else THEME.bg_input))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), THEME.radius_lg, THEME.radius_lg)
+        fill = inks.track if inks else THEME.bg_card if self._compact else THEME.bg_input
+        _paint_track(p, self.rect(), THEME.border_focus if self.hasFocus() and self._tab_focus else edge, fill)
 
         if live and 0 <= self._hover != self._index and self._enabled[self._hover]:
             p.setPen(Qt.PenStyle.NoPen)
@@ -438,11 +453,7 @@ class SegmentedChoice(QWidget):
         chip = QRectF(segments[self._index])
         if self._slide.state() == QVariantAnimation.State.Running:
             chip.moveLeft(self._chip_x)
-        # A disabled track keeps a gray chip, so the warm chip always means a live choice.
-        p.setPen(QPen(QColor(THEME.border_checked), 1) if live else Qt.PenStyle.NoPen)
-        p.setBrush(QColor(THEME.bg_checked if live else THEME.bg_selected))
-        pad = THEME.space_xs + 0.5
-        p.drawRoundedRect(chip.adjusted(pad, pad, -pad, -pad), THEME.radius_lg - pad / 2, THEME.radius_lg - pad / 2)
+        _paint_chip(p, chip, live)
 
         p.setPen(QPen(QColor(inks.line if inks else edge), 1))
         inset = THEME.space_md + 1
@@ -492,3 +503,37 @@ class SegmentedChoice(QWidget):
                     count_x = r.center().x() + self._ICON / 2 + THEME.space_xs
                     top = r.center().y() - self._ICON / 2 - THEME.space_xs
                 paint_edit_count(p, count_x, top, self._edited[i], THEME.text_primary if usable else THEME.text_muted)
+
+
+class CompactToggle(QPushButton):
+    """An on/off icon in the look of the compact SegmentedChoice beside it: a track of one segment,
+    with the chip while it is on."""
+
+    def __init__(self, icon_name: str, tooltip: str, parent=None, icon_size: int = SegmentedChoice._ICON):
+        super().__init__(parent)
+        self._icon_name = icon_name
+        self._icon_size = icon_size
+        self.setCheckable(True)
+        self.setFixedSize(ICON_BUTTON_WIDTH, COMPACT_BUTTON_HEIGHT)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setToolTip(wrap_tooltip(tooltip))
+        self.setAccessibleName(accessible_name_from_tooltip(tooltip))
+        self.plain_tooltip = tooltip
+
+    def paintEvent(self, e) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        live, on = self.isEnabled(), self.isChecked()
+        hover = live and self.underMouse()
+        _paint_track(p, self.rect(), THEME.border_focus if self.hasFocus() else THEME.border_input, THEME.bg_card)
+        if on or self.isDown():
+            _paint_chip(p, QRectF(self.rect()), live, lit=hover or self.isDown())
+        elif hover:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(THEME.surface_hover_faint))
+            p.drawRoundedRect(QRectF(self.rect()), THEME.radius_lg, THEME.radius_lg)
+        dpr, size = self.devicePixelRatioF(), self._icon_size
+        color = THEME.text_muted if not live else THEME.text_primary if on else THEME.text_hint
+        x = math.floor((self.width() / 2 - icon_ink(self._icon_name, size, dpr).center().x()) * dpr + 0.5) / dpr
+        pix = qta.icon(self._icon_name, color=color).pixmap(QSize(size, size), dpr)
+        p.drawPixmap(QPointF(x, (self.height() - size) // 2), pix)

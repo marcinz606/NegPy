@@ -27,7 +27,7 @@ class TestPreferencesDialog(unittest.TestCase):
         cards = {card.toggle_button.accessibleName(): card for card in dlg.findChildren(CollapsibleSection)}
         self.assertEqual(list(cards), ["Interface", "Canvas & Film Strip", "Frames & Edits", "Performance", "ML Models"])
         for title, controls in {
-            "Interface": (dlg.language_combo, dlg.vision_combo, dlg.shortcut_hints_box),
+            "Interface": (dlg.language_combo, dlg.vision_combo, dlg.shortcut_hints_box, dlg.analysis_below_box),
             "Canvas & Film Strip": (dlg.canvas_combo, dlg.strip_scrollbar_box, dlg.sticky_zoom_box),
             "Frames & Edits": (dlg.sticky_settings_box, dlg.auto_thumbnails_box),
             "Performance": (dlg.gpu_box, dlg.vram_warning_box, *dlg._spins.values()),
@@ -94,6 +94,12 @@ class TestPreferencesDialog(unittest.TestCase):
         self.assertTrue(dlg.strip_scrollbar_box.isChecked())
         dlg.strip_scrollbar_box.setChecked(False)
         dlg.session.set_film_strip_scrollbar.assert_called_once_with(False)
+
+    def test_analysis_below_defaults_off_and_goes_through_the_session(self):
+        dlg = _dlg()
+        self.assertFalse(dlg.analysis_below_box.isChecked())
+        dlg.analysis_below_box.setChecked(True)
+        dlg.session.set_analysis_below.assert_called_once_with(True)
 
     def test_automatic_thumbnail_updates_default_off_and_go_through_the_session(self):
         dlg = _dlg()

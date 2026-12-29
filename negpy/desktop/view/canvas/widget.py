@@ -139,7 +139,6 @@ class ImageCanvas(QWidget):
     straighten_completed = pyqtSignal(float)
     keystone_line_marked = pyqtSignal(str, float, float, float, float)
     proof_picked = pyqtSignal(int)
-    proof_stepped = pyqtSignal(int, int)
     proof_kept = pyqtSignal()
     zone_pin_moved = pyqtSignal(int, float, float, bool)
     zone_placement_confirmed = pyqtSignal()
@@ -216,7 +215,6 @@ class ImageCanvas(QWidget):
         self.overlay.keystone_line_marked.connect(self.keystone_line_marked.emit)
         self.proof_view = self.overlay.proof_view
         self.proof_view.picked.connect(self.proof_picked.emit)
-        self.proof_view.stepped.connect(self.proof_stepped.emit)
         self.proof_view.view_changed.connect(self._on_proof_view_changed)
         self.proof_view.kept.connect(self.proof_kept.emit)
         self.overlay.zone_pin_moved.connect(self.zone_pin_moved.emit)
@@ -226,7 +224,7 @@ class ImageCanvas(QWidget):
         self.overlay.local_vertex_deleted.connect(self.local_vertex_deleted.emit)
         self.overlay.zoom_toggle_requested.connect(self.toggle_zoom_at)
 
-        # The window docks the strip above the canvas; parented here only until then.
+        # The window docks the info line below the canvas; parented here only until then.
         self.hud = CanvasHud(self)
         self.navigator = CanvasNavigator(self)
         self.navigator.center_requested.connect(self.center_on)

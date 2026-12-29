@@ -76,6 +76,8 @@ _MAX_FEEDER_OFFSET_MM = 10.0
 _TILE_H = 140  # default tile height; width follows the device aspect
 _TILE_H_MIN, _TILE_H_MAX = 90, 340  # what the size slider spans
 _MAT = THEME.space_sm  # round a tile's picture; the mats of two tiles are the gap between them
+_LINE = _MAT // 2  # the current frame's line, in the middle of the mat as on the Film Strip
+_LINE_GAP = (_MAT - _LINE) // 2  # on each side of that line
 _MIN_CELL_W = 120  # a frame number and its offset, side by side
 _DEFAULT_COLS, _DEFAULT_ROWS = 4, 4  # tiles in view when the dialog first opens on a roll
 _DEFAULT_CHROME_H = 104  # the default height's part above and below the grid
@@ -167,7 +169,7 @@ class _Tile(QWidget):
         self._mat.setObjectName("stripMat")
         self.label = ScanWindowLabel(editable=False)
         mat = QVBoxLayout(self._mat)
-        mat.setContentsMargins(_MAT, _MAT, _MAT, _MAT)
+        mat.setContentsMargins(_LINE_GAP, _LINE_GAP, _LINE_GAP, _LINE_GAP)
         mat.addWidget(self.label)
 
         self.toggle = compact_button(tool_toggle("fa5s.check", str(frame), tr("Scan frame {frame}", frame=frame)))
@@ -199,8 +201,10 @@ class _Tile(QWidget):
         self.offset_value.setVisible(bool(offset))
 
     def set_current(self, current: bool) -> None:
-        color = THEME.border_checked_hover if current else "transparent"
-        self._mat.setStyleSheet(f"#stripMat {{ background: {color}; border-radius: {THEME.radius_lg}px; }}")
+        color = THEME.border_open if current else "transparent"
+        self._mat.setStyleSheet(
+            f"#stripMat {{ margin: {_LINE_GAP}px; border: {_LINE}px solid {color}; border-radius: {THEME.radius_md}px; }}"
+        )
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:

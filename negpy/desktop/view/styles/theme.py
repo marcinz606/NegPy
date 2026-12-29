@@ -37,6 +37,9 @@ class ThemeConfig:
     bg_checked_hover: str = "#5B4544"
     border_checked: str = "#714A4A"
     border_checked_hover: str = "#865050"
+    # The open frame's line on the Film Strip, the Light Table and the Strip Preview; any other selected frame
+    # takes border_checked_hover.
+    border_open: str = "#C47C7C"
     # The primary action: the strongest button on a panel.
     bg_primary: str = "#724241"
     bg_primary_hover: str = "#824747"

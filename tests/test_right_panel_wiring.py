@@ -123,11 +123,44 @@ def test_only_an_expanded_analysis_drag_sets_the_saved_height():
     assert panel._analysis_expanded_size == 300
     panel.controller.session.repo.save_global_setting.assert_not_called()
 
-    panel.splitter.sizes.return_value = [500, 400]
     panel.analysis_section.toggle_button.isChecked.return_value = True
-    RightPanel._on_analysis_splitter_moved(panel)
-    assert panel._analysis_expanded_size == 500
-    panel.controller.session.repo.save_global_setting.assert_called_once_with("analysis_splitter_sizes", [500, 400])
+    for pane, sizes in ((0, [500, 400]), (1, [400, 500])):
+        panel._analysis_expanded_size = 300
+        panel.splitter.indexOf.return_value = pane
+        panel.splitter.sizes.return_value = sizes
+        RightPanel._on_analysis_splitter_moved(panel)
+        assert panel._analysis_expanded_size == 500
+        panel.controller.session.repo.save_global_setting.assert_called_with("analysis_splitter_sizes", [500, 400])
+
+
+@pytest.mark.parametrize("below", [False, True])
+def test_analysis_moves_between_the_top_and_the_bottom_of_the_panel(qapp, below) -> None:
+    controller = FakeController(FakeRepo(analysis_splitter_sizes=[300, 600]))
+    controller.session.state.analysis_below = below
+    right = RightPanel(controller)
+    right._switch_group(right._group_keys.index("frame"))
+    right.resize(500, 1000)
+    right.show()
+    right.analysis_section.set_expanded(True)
+    qapp.processEvents()
+
+    for place in (below, not below, below):
+        right._place_analysis(place)
+        qapp.processEvents()
+        analysis, tabs = right.analysis_section.geometry(), right.group_stack.geometry()
+        assert (analysis.top() > tabs.bottom()) is place
+        assert analysis.height() == 300
+        assert not any(right.splitter.isCollapsible(i) for i in range(2))
+
+        right.analysis_section.set_expanded(False)
+        qapp.processEvents()
+        assert right.analysis_section.height() < 60
+        assert not right.splitter.handle(1).isEnabled()
+        right.analysis_section.set_expanded(True)
+        qapp.processEvents()
+        assert right.analysis_section.height() == 300
+        assert right.splitter.handle(1).isEnabled()
+    right.close()
 
 
 def test_analysis_split_waits_for_the_first_show():

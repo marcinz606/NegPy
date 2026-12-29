@@ -231,7 +231,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
                 "<b>Apply</b> keeps it. A film mark on the Film Strip shows the frames that use the average.",
                 value=_k("toggle_average_peek"),
             ),
-            lambda w: w.toolbar.btn_average,
+            lambda w: w.toolbar.btn_average if w.toolbar.btn_average.isVisible() else w.toolbar.source_choice,
         ),
         step(
             FRAMING,
@@ -432,7 +432,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             SEEING,
             tr("The Analysis Readout"),
             tr(
-                "The readout above the tabs describes the print: the paper curve with histograms, a strip of zones "
+                "This readout describes the print: the paper curve with histograms, a strip of zones "
                 "from black to white, and warnings when parts go pure black or white."
             ),
             lambda w: rp(w).analysis_section,

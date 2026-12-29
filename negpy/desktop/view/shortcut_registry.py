@@ -112,6 +112,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_zone_hover_highlight": ShortcutEntry(
         "", tr("Zone Highlight: show the zone strip's hovered zone alone on the frame"), tr("Tools")
     ),
+    "cycle_curve_view": ShortcutEntry("", tr("Curve view: Negative, Print or Both"), tr("Tools")),
     "toggle_parade_overlay": ShortcutEntry("", tr("Parade Overlay: R, G and B on one plot, white where they agree"), tr("Tools")),
     "toggle_scan_parade_base": ShortcutEntry(
         "", tr("Base Relative: the scan Parade's density above each channel's film base"), tr("Tools")
@@ -134,7 +135,9 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_test_strip": ShortcutEntry("Shift+T", tr("Density × grade test strip"), tr("Tools")),
     "toggle_paper_strip": ShortcutEntry("", tr("Paper test strip: the frame on every print stock"), tr("Tools")),
     "toggle_pick_better": ShortcutEntry("", tr("Pick Better: pick the better of two images"), tr("Exposure")),
-    "finish_pick_better": ShortcutEntry("", tr("Keep the center of the proof view"), tr("Exposure")),
+    "pick_proof_version": ShortcutEntry("", tr("Pick the framed version in the proof view"), tr("Exposure")),
+    "skip_pick_better": ShortcutEntry("", tr("Skip this round of Pick Better"), tr("Exposure")),
+    "finish_pick_better": ShortcutEntry("", tr("Keep the marked version in the proof view"), tr("Exposure")),
     "undo_pick_better": ShortcutEntry("", tr("Undo the last click in the proof view"), tr("Exposure")),
     "toggle_ring_around": ShortcutEntry("Shift+F", tr("Color ring-around (M/Y filtration)"), tr("Tools")),
     "toggle_grain_focuser": ShortcutEntry("Shift+L", tr("Grain focuser loupe"), tr("Tools")),
@@ -305,6 +308,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_invert_zoom_scroll": ShortcutEntry("", tr("Reverse scroll-to-zoom direction (scroll up zooms out)"), tr("View")),
     "toggle_canvas_outline": ShortcutEntry("", tr("Photo outline (a thin line around the photo on the canvas)"), tr("View")),
     "toggle_film_strip_scrollbar": ShortcutEntry("", tr("Show or hide the Film Strip's scroll bar"), tr("View")),
+    "toggle_analysis_below": ShortcutEntry("", tr("Show the Analysis card above or below the controls"), tr("View")),
     "toggle_shortcut_hints": ShortcutEntry("", tr("Shortcut hints (show a control's keys after a mouse edit)"), tr("View")),
     "toggle_film_strip": ShortcutEntry("Ctrl+[", tr("Collapse or expand the Film Strip"), tr("View")),
     "toggle_toolbar_mode": ShortcutEntry("", tr("Switch the toolbar between the photo's tools and the roll's"), tr("View")),

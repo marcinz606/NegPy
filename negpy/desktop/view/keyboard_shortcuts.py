@@ -131,9 +131,11 @@ def _reset_selected(window, controller) -> None:
         controller.request_render()
 
 
-def _step_file(controller, step: int) -> None:
+def _step_file(window, controller, step: int) -> None:
     """Previous/next file, or the version on that side while the proof view is open."""
-    if not controller.step_proof(step, 0):
+    if controller.state.proof is not None:
+        window.canvas.proof_view.move_frame(step, 0)
+    else:
         (controller.session.next_file if step > 0 else controller.session.prev_file)()
 
 
@@ -628,8 +630,8 @@ class ShortcutManager:
         right = self.window.right_panel
 
         actions: dict[str, Callable[[], None]] = {
-            "prev_file": lambda: _step_file(controller, -1),
-            "next_file": lambda: _step_file(controller, 1),
+            "prev_file": lambda: _step_file(self.window, controller, -1),
+            "next_file": lambda: _step_file(self.window, controller, 1),
             "first_file": controller.session.first_file,
             "last_file": controller.session.last_file,
             "toggle_keep": lambda: controller.session.toggle_mark("keeper"),
@@ -754,11 +756,14 @@ class ShortcutManager:
             "toggle_clipping_overlay": controller.toggle_clipping_overlay,
             "toggle_zone_hover_highlight": controller.toggle_zone_hover_highlight,
             "toggle_analysis_overlay": right.analysis_overlay_btn.toggle,
+            "cycle_curve_view": right.cycle_curve_view,
             "toggle_parade_overlay": lambda: _toggle_if_live(right.parade_overlay_btn),
             "toggle_scan_parade_base": lambda: _toggle_if_live(right.scan_base_btn),
             "toggle_test_strip": controller.toggle_test_strip,
             "toggle_paper_strip": controller.toggle_paper_strip,
             "toggle_pick_better": controller.toggle_pick_better,
+            "pick_proof_version": self.window.canvas.proof_view.pick_framed,
+            "skip_pick_better": controller.skip_proof_round,
             "finish_pick_better": controller.keep_proof,
             "undo_pick_better": controller.undo_proof_pick,
             "toggle_ring_around": controller.toggle_ring_around,
@@ -785,6 +790,7 @@ class ShortcutManager:
             "toggle_film_strip_scrollbar": lambda: controller.session.set_film_strip_scrollbar(
                 not controller.session.state.film_strip_scrollbar
             ),
+            "toggle_analysis_below": lambda: controller.session.set_analysis_below(not controller.session.state.analysis_below),
             "toggle_shortcut_hints": lambda: controller.session.set_shortcut_hints(not controller.session.state.shortcut_hints),
             "toggle_film_strip": self.window.toggle_film_strip,
             "toggle_toolbar_mode": self.window.toolbar.toggle_mode,
@@ -917,6 +923,8 @@ class ShortcutManager:
         self.window.controls_panel.apply_shortcut_tooltips()
         self.window.right_panel.apply_shortcut_tooltips()
         self.window.toolbar.apply_shortcut_tooltips()
+        for arrow in (self.window.strip_arrow, self.window.panel_arrow):
+            arrow.apply_shortcut_tooltip()
         # The macOS menu bar carries key equivalents of its own; a rebind has to reach them
         # or the retired key keeps working from the menu.
         menus = getattr(self.window, "mac_menus", None)

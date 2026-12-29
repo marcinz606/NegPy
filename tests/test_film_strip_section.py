@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QSplitter, QVBoxLayout, QWidget
 
 from negpy.desktop.view import main_window
@@ -18,7 +18,6 @@ def win(qapp):
     QVBoxLayout(pane).addWidget(strip)
     toolbar = MagicMock()
     toolbar.isAncestorOf.return_value = False
-    toolbar.sizeHint.return_value = QSize(400, 30)
     splitter.addWidget(QWidget())
     splitter.addWidget(pane)
     splitter.resize(400, 800)
@@ -34,7 +33,9 @@ def win(qapp):
         _strip_open_height=300,
         _strip_opened_for_search=False,
         light_table_active=lambda: False,
-        _strip_handle_width=splitter.handleWidth(),
+        panel_edge=QWidget(),
+        strip_arrow=MagicMock(),
+        panel_arrow=MagicMock(),
         controller=MagicMock(),
         state=SimpleNamespace(canvas_bg_index=0),
     )
@@ -44,21 +45,22 @@ def win(qapp):
     splitter.hide()
 
 
-def test_a_collapsed_strip_is_its_toolbar_and_the_canvas_takes_the_rest(win, qapp):
+def test_a_collapsed_strip_leaves_its_edge_and_the_canvas_takes_the_rest(win, qapp):
     before = win.strip_splitter.sizes()
     handle = win.strip_splitter.handleWidth()
 
     MainWindow.toggle_film_strip(win)
     qapp.processEvents()
-    assert win.strip_splitter.handleWidth() == 0, "the canvas sits on the toolbar"
-    assert win.strip_splitter.sizes()[1] == 30
+    assert win.strip_splitter.handleWidth() == handle
+    win.strip_arrow.point.assert_called_with("up")
+    assert win.strip_splitter.sizes()[1] == 0
     assert win.file_browser.isHidden()
     win.controller.session.repo.save_global_setting.assert_called_with("section_expanded_frames", False)
 
     MainWindow.toggle_film_strip(win)
     qapp.processEvents()
     assert win.strip_splitter.sizes()[1] == before[1]
-    assert win.strip_splitter.handleWidth() == handle
+    win.strip_arrow.point.assert_called_with("down")
     assert not win.file_browser.isHidden()
 
 
@@ -70,7 +72,8 @@ def test_everything_around_the_photo_takes_the_canvas_background(win):
 
     ground = CANVAS_COLORS[0][0]
     assert f"background: {ground}" in win.strip_splitter.styleSheet()
-    for part in (win.canvas.hud, win.file_browser, win.toolbar):
+    assert f"background: {ground}" in win.panel_edge.styleSheet()
+    for part in (win.canvas.hud, win.file_browser, win.toolbar, win.strip_arrow, win.panel_arrow):
         part.set_ground.assert_called_once_with(ground)
 
 
@@ -84,7 +87,7 @@ def test_only_an_open_strip_saves_its_height(win):
     win.set_film_strip_expanded(True)
     save.reset_mock()
     MainWindow._on_strip_splitter_moved(win)
-    save.assert_called_once_with("film_strip_splitter_sizes", win.strip_splitter.sizes())
+    save.assert_called_once_with("film_strip_sizes", win.strip_splitter.sizes())
 
 
 def test_the_filter_key_opens_the_roll_row_and_the_strip(win):
