@@ -1192,8 +1192,9 @@ class MainWindow(QMainWindow):
 
     def _on_rotation_live(self, geometry) -> None:
         """Turn the picture on screen now, ahead of any render."""
-        if self.state.compare_mode:
-            self.canvas.gpu_widget.end_turn()  # the other half of the split turns with the render only
+        st = self.state
+        if st.compare_mode and (isinstance(st.compare_before, np.ndarray) or not self.controller._before_on_film()):
+            self.canvas.gpu_widget.end_turn()  # this split turns with its renders only
         else:
             self.canvas.gpu_widget.turn_to(geometry.fine_rotation)
         self._place_film()

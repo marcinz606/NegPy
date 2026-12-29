@@ -1020,7 +1020,8 @@ class CanvasOverlay(QWidget):
     def refresh_compare(self) -> None:
         """Repaint the split after the stashed baseline frame changed (or went away)."""
         self._compare_qimage_cache = None
-        self._split_dragging = False
+        # A new baseline leaves the divider in the hand.
+        self._split_dragging &= self._compare_split_active() and not self._compare_hold_active()
         self.sync_retouch_hover()
 
     def on_compare_hold_changed(self) -> None:
@@ -1149,6 +1150,12 @@ class CanvasOverlay(QWidget):
 
     def _stands_in(self) -> bool:
         return self._shows_print() and self.film is not None and self.film.paper is not None
+
+    def split_aligned(self) -> bool:
+        """The two halves of the split have one place on screen: as prints, or as whole films."""
+        if self.film is not None and self._tool_mode not in UNCROPPED_PREVIEW_TOOLS:
+            return self.state.compare_before_film is not None
+        return self.content_aligned()
 
     def _host_buffer(self) -> Optional[np.ndarray]:
         """The displayed frame as NumPy, in working space. Reads the GPU texture back on
@@ -1593,10 +1600,11 @@ class CanvasOverlay(QWidget):
         painter.restore()
 
     def _draw_ui(self, painter: QPainter) -> None:
-        content_aligned = self.content_aligned()
-        if self._compare_hold_active() and content_aligned and self._gpu_compare_active():
+        content_aligned, split_aligned = self.content_aligned(), self.split_aligned()
+        if self._compare_hold_active() and split_aligned and self._gpu_compare_active():
             self._local_mask_screen_polys = []
             self._local_mask_screen_ctrl = []
+            self._dim_film(painter)
             self._draw_compare_hold(painter)
             return
         if getattr(self.parent(), "_gpu_surface_latched", False) and content_aligned:
@@ -1607,14 +1615,18 @@ class CanvasOverlay(QWidget):
             return
 
         gpu_split_clipped = False
-        if self._compare_split_active() and content_aligned and self._gpu_compare_active():
-            target = self._content_view_rect()
+        split = self._compare_split_active() and split_aligned
+        if split and self._gpu_compare_active():
+            target = self._split_rect()
             split_w = self._split_screen_x() - target.left()
             if not target.isEmpty() and split_w > 0.0:
                 full_path = QPainterPath()
                 full_path.addRect(QRectF(self.rect()))
                 before_path = QPainterPath()
-                before_path.addRect(QRectF(target.left(), target.top(), split_w, target.height()))
+                if self.film is not None and self.film.paper is None:  # the split goes on over the film around the crop
+                    before_path.addRect(QRectF(0.0, 0.0, self._split_screen_x(), self.height()))
+                else:
+                    before_path.addRect(QRectF(target.left(), target.top(), split_w, target.height()))
                 painter.save()
                 painter.setClipPath(full_path.subtracted(before_path))
                 gpu_split_clipped = True
@@ -1757,9 +1769,7 @@ class CanvasOverlay(QWidget):
             self._draw_printing_notes(painter)
 
         window = None if self._tool_mode == ToolMode.CROP_MANUAL else self._film_box()
-        if window is not None and self.film is not None and self.film.paper is None:
-            self._dim_around(painter, window)
-            _draw_dashed_frame(painter, window)
+        self._dim_film(painter)
 
         if self._rotation_grid_visible:
             self._draw_rotation_grid(painter, self._film_box() or visible_rect)
@@ -1772,7 +1782,7 @@ class CanvasOverlay(QWidget):
 
         # Keyed off the stashed baseline, not state.compare_mode: the toggle flips before its
         # render lands, and half a split with no before frame is just the edit.
-        if self._compare_split_active() and content_aligned:
+        if split:
             self._draw_compare_split(painter)
 
         # Exclusive with the split above, so the two badges cannot land on each other.
@@ -1796,7 +1806,7 @@ class CanvasOverlay(QWidget):
             self._draw_cursor_probe(painter)
 
         # Over everything: the marks above describe the edit, not the baseline.
-        if self._compare_hold_active() and content_aligned:
+        if self._compare_hold_active() and split_aligned:
             self._draw_compare_hold(painter)
 
     def _film_box(self) -> Optional[QRectF]:
@@ -1805,6 +1815,16 @@ class CanvasOverlay(QWidget):
             return None
         x1, y1, x2, y2 = (self._tool_mode == ToolMode.CROP_MANUAL and self._crop_rect_norm) or self.film.crop
         return QRectF(self._norm_to_screen(x1, y1), self._norm_to_screen(x2, y2))
+
+    def _dim_film(self, painter: QPainter) -> None:
+        """Darken the whole film around the crop, on both halves of a split. The crop tool draws its own."""
+        window = self._film_box()
+        if window is not None and self.film is not None and self.film.paper is None and self._tool_mode != ToolMode.CROP_MANUAL:
+            painter.save()
+            painter.setClipping(False)
+            self._dim_around(painter, window)
+            _draw_dashed_frame(painter, window)
+            painter.restore()
 
     def _dim_around(self, painter: QPainter, window: QRectF) -> None:
         """Darken the picture outside `window`. QPainterPath.subtracted() can keep all of it when the two share edges."""
@@ -1837,7 +1857,7 @@ class CanvasOverlay(QWidget):
         m = to_screen @ np.linalg.inv(self.film.to_film) @ np.linalg.inv(to_screen)
         painter.save()
         if self.film.paper is not None:
-            painter.setClipRect(self._film_box())
+            painter.setClipRect(self._film_box(), Qt.ClipOperation.IntersectClip)
         # QTransform multiplies row vectors.
         painter.setTransform(QTransform(*(float(n) for n in m.T.ravel())), True)
         try:
@@ -1989,7 +2009,7 @@ class CanvasOverlay(QWidget):
                 return vrect
             sx, sy = vrect.width() / bw, vrect.height() / bh
             return QRectF(vrect.x() + off_x * sx, vrect.y() + off_y * sy, cw * sx, ch * sy)
-        return self._content_view_rect()
+        return self._split_rect()
 
     def _draw_compare_hold(self, painter: QPainter) -> None:
         """The baseline over the whole picture while the compare key is held."""
@@ -2005,8 +2025,12 @@ class CanvasOverlay(QWidget):
             painter, self.state.compare_reference_label or tr("BEFORE"), target.left() + THEME.space_xl, target.top() + THEME.space_xl
         )
 
+    def _split_rect(self) -> QRectF:
+        """Screen rect of the picture that the split divides."""
+        return self._film_box() or self._content_view_rect()
+
     def _split_screen_x(self) -> float:
-        rect = self._content_view_rect()
+        rect = self._split_rect()
         return rect.x() + float(np.clip(self.state.compare_split, 0.0, 1.0)) * rect.width()
 
     def _compare_split_active(self) -> bool:
@@ -2020,7 +2044,7 @@ class CanvasOverlay(QWidget):
         Each half is mapped through its own content rect, so a border or mat on the edit —
         which the baseline never has — cannot shift the picture across the divider.
         """
-        target = self._content_view_rect()
+        target = self._split_rect()
         if target.isEmpty():
             return
 
@@ -4049,14 +4073,9 @@ class CanvasOverlay(QWidget):
     def _hit_compare_split(self, pos: QPointF) -> bool:
         """True when `pos` is on the before/after divider. Only with no tool armed: a tool
         owns its clicks, and the divider spans the whole frame height."""
-        if (
-            not self._compare_split_active()
-            or self._compare_hold_active()
-            or not self.content_aligned()
-            or self._tool_mode != ToolMode.NONE
-        ):
+        if not self._compare_split_active() or self._compare_hold_active() or not self.split_aligned() or self._tool_mode != ToolMode.NONE:
             return False
-        rect = self._content_view_rect()
+        rect = self._split_rect()
         if rect.isEmpty() or not (rect.top() <= pos.y() <= rect.bottom()):
             return False
         return abs(pos.x() - self._split_screen_x()) <= _SPLIT_GRAB_PX
@@ -4174,7 +4193,7 @@ class CanvasOverlay(QWidget):
 
         # First: a divider drag owns the mouse, and no tool or readout should see it.
         if self._split_dragging:
-            rect = self._content_view_rect()
+            rect = self._split_rect()
             if not rect.isEmpty():
                 self.state.compare_split = float(np.clip((event.position().x() - rect.x()) / rect.width(), 0.0, 1.0))
                 gpu = getattr(self.parent(), "gpu_widget", None)

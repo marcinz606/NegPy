@@ -17,11 +17,19 @@ from PyQt6.QtWidgets import QHBoxLayout, QWidget
 
 from negpy.desktop.proof_session import ProofSession
 from negpy.features.proof.logic import ProofKind
-from negpy.desktop.controller import AppController
+from negpy.desktop.controller import AppController, baseline_compare_config
 from negpy.desktop.session import AppState, DesktopSessionManager, ToolMode
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.styles.templates import bar_inks
-from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_as, print_film_scale, print_view
+from negpy.desktop.view.canvas.film_view import (
+    FilmView,
+    film_to_texture,
+    film_view,
+    print_as,
+    print_film_scale,
+    print_to_texture,
+    print_view,
+)
 from negpy.desktop.view.canvas.gpu_widget import _UNIFORM_FLOATS, GPUCanvasWidget
 from negpy.desktop.view.canvas.toolbar import ActionToolbar
 from negpy.desktop.view.canvas.widget import ImageCanvas
@@ -228,6 +236,346 @@ def test_the_crop_tool_shows_the_whole_film_at_rest_too(ctl):
     assert ctl.hand_geometry is None and len(ctl.tasks) == sent + 1 and ctl.tasks[-1].rotation_view
 
 
+def _open_split(ctl) -> None:
+    ctl.state.current_file_hash, ctl.state.compare_mode = "a", True
+    ctl.state.config = _sub(_cropped(fine_rotation=1.0), "exposure", density=2.0)
+    ctl.state.compare_before, ctl.state.compare_before_key = MagicMock(spec=GPUTexture), ctl._compare_before_key()
+    ctl._compare_before_turn = ctl._compare_turn()
+
+
+def _land(ctl, **metrics) -> None:
+    """The last render asked for comes back."""
+    task = ctl.tasks[-1]
+    echo = {name: getattr(task, name) for name in ("source_hash", "crop_preview_full", "compare", "compare_key", "memo_key", "interactive")}
+    film = task.config.geometry if task.rotation_view else None
+    texture = MagicMock(spec=GPUTexture, pooled=True)
+    texture.clone_gpu.return_value = MagicMock(spec=GPUTexture)
+    ctl._on_render_finished(None, {"base_positive": texture, "rotation_view": film, **echo, **metrics})
+
+
+def test_a_drag_of_the_split_takes_one_film_of_each_half(ctl):
+    _open_split(ctl)
+    start = ctl.state.config
+    kept = []
+    ctl.compare_render_starting.connect(lambda clone, keep: kept.append(keep))
+    for angle in (2.0, 3.0):
+        _turn_to(ctl, angle)
+    (before,) = ctl.tasks
+    assert before.compare and before.rotation_view and before.config == baseline_compare_config(start), "metered as the baseline on screen"
+    assert before.hold_meter and not before.hold_scopes and before.buffer is ctl.state.preview_proxy
+    assert kept == [True], "the prints turn until the films are there"
+
+    _land(ctl)
+    assert ctl.state.compare_before_film.geometry.fine_rotation == 3.0
+    assert len(ctl.tasks) == 2 and ctl.tasks[1].rotation_view and not ctl.tasks[1].compare
+    _land(ctl)
+    ctl.state.config = _sub(ctl.state.config, "geometry", crop_rect=(0.25, 0.25, 0.75, 0.65))
+    _turn_to(ctl, 4.0)
+    assert len(ctl.tasks) == 2, "one render of each serves the drag, also where the crop shrinks"
+
+    ctl.end_rotation_drag()
+    _frame(ctl)
+    _land(ctl)
+    assert [(t.compare, t.rotation_view) for t in ctl.tasks[2:]] == [(False, False), (True, False)]
+    assert ctl.state.compare_before_film is not None, "it serves the new print until that baseline lands"
+    _land(ctl)
+    assert ctl.state.compare_before_film is None and ctl.state.compare_before_key == ctl._compare_before_key()
+
+
+def test_the_film_of_the_baseline_goes_first_when_a_render_is_running(ctl):
+    _open_split(ctl)
+    ctl._is_rendering = True
+    ctl.move_rotation(2.0)
+    ctl.request_render(readback_metrics=False)
+    assert ctl.tasks == [] and ctl._pending_render_task.compare and ctl._pending_render_task.rotation_view
+
+
+def test_a_baseline_read_back_from_the_gpu_is_a_print(ctl):
+    _open_split(ctl)
+    _turn_to(ctl, 2.0)
+    _land(ctl)
+    ctl.end_rotation_drag()
+    _frame(ctl)
+    _land(ctl)
+    assert ctl.state.compare_before_film is not None
+    texture = MagicMock(spec=GPUTexture, pooled=True)
+    texture.clone_gpu.side_effect = RuntimeError("out of memory")
+    texture.readback.return_value = np.zeros((4, 4, 4), np.float32)
+    _land(ctl, base_positive=texture)
+    assert isinstance(ctl.state.compare_before, np.ndarray) and ctl.state.compare_before_film is None
+
+
+def test_the_split_of_a_photo_with_no_turn_and_no_crop_needs_a_film_too(ctl):
+    """Without them, the baseline as a print and as a film differ in nothing else."""
+    _open_split(ctl)
+    ctl.state.config = WorkspaceConfig()
+    ctl.state.compare_before_key = ctl._compare_before_key()
+    ctl.move_rotation(0.0)
+    ctl._is_rendering = False
+    ctl.request_render(readback_metrics=False)
+    (task,) = ctl.tasks
+    assert task.compare and task.rotation_view
+    _land(ctl)
+    assert ctl.state.compare_before_film is not None and ctl.state.compare_before_key == ctl._compare_before_key()
+    ctl.end_rotation_drag()
+    _frame(ctl)
+    _land(ctl)
+    assert ctl.tasks[-1].compare and not ctl.tasks[-1].rotation_view
+
+
+def test_a_film_of_the_baseline_that_lands_after_the_release_is_kept(ctl):
+    _open_split(ctl)
+    _turn_to(ctl, 2.0)
+    ctl.end_rotation_drag()
+    ctl.request_render()
+    _land(ctl)
+    assert ctl.state.compare_before_film is not None
+    assert len(ctl.tasks) == 2 and not ctl.tasks[1].compare and not ctl.tasks[1].rotation_view
+
+
+def test_a_film_of_the_baseline_that_fails_after_the_release_leaves_the_next_drag_alone(ctl):
+    _open_split(ctl)
+    _turn_to(ctl, 2.0)
+    ctl.end_rotation_drag()
+    ctl.request_render()
+    texture = MagicMock(spec=GPUTexture, pooled=True)
+    texture.clone_gpu.side_effect = RuntimeError("out of memory")
+    _land(ctl, base_positive=texture)
+    _turn_to(ctl, 3.0)
+    assert ctl.tasks[-1].compare and ctl.tasks[-1].rotation_view
+
+
+def test_a_baseline_print_that_lands_in_the_next_drag_leaves_the_film(ctl):
+    """The hand is back at the angle of the release, so the print is of this edit too."""
+    _open_split(ctl)
+    _turn_to(ctl, 2.0)
+    _land(ctl)
+    _land(ctl)
+    ctl.end_rotation_drag()
+    _frame(ctl)
+    _land(ctl)
+    print_task, film = ctl.tasks[-1], ctl.state.compare_before
+    assert print_task.compare and not print_task.rotation_view and ctl.state.compare_before_film is not None
+    for angle in (3.0, 2.0):
+        ctl.move_rotation(angle)
+        ctl.state.config = _sub(ctl.state.config, "geometry", fine_rotation=angle)
+        ctl.request_render(readback_metrics=False)
+    assert ctl._pending_render_task.rotation_view and print_task.compare_key == ctl._compare_before_key(film=False)
+    _land(ctl)
+    assert ctl.state.compare_before is film and ctl.state.compare_before_film is not None
+    assert ctl.tasks[-1].rotation_view and not ctl.tasks[-1].compare
+    _land(ctl)
+    ctl.end_rotation_drag()
+    _frame(ctl)
+    _land(ctl)
+    _land(ctl)
+    assert ctl.state.compare_before_film is None and ctl.state.compare_before_key == ctl._compare_before_key()
+
+
+@pytest.mark.parametrize("fails", ["render", "copy"])
+def test_a_split_whose_baseline_cannot_turn_renders_each_step(ctl, fails):
+    _open_split(ctl)
+    _turn_to(ctl, 2.0)
+    texture = MagicMock(spec=GPUTexture, pooled=True)
+    texture.clone_gpu.side_effect = RuntimeError("out of memory")
+    staged = []
+    ctl.compare_before_staged.connect(staged.append)
+    _land(ctl, base_positive=np.zeros((4, 4, 3), np.float32) if fails == "render" else texture, gpu_fallback=fails == "render")
+    assert staged == ([False] if fails == "render" else [True]) and not texture.readback.called
+    assert ctl.state.compare_before_film is None and not isinstance(ctl.state.compare_before, np.ndarray)
+    sent = len(ctl.tasks)
+    for angle in (3.0, 4.0):
+        _turn_to(ctl, angle)
+        for _ in range(3):  # the edit, its baseline, and the edit again
+            _land(ctl)
+        assert ctl.state.compare_before_film is None and ctl.state.compare_before_key == ctl._compare_before_key()
+    assert [(t.compare, t.rotation_view) for t in ctl.tasks[sent:]] == [(False, False), (True, False), (False, False)] * 2
+
+    if fails == "copy":
+        ctl.end_rotation_drag()
+        ctl._is_rendering = False
+        ctl._request_compare_baseline()
+        _land(ctl)
+        _turn_to(ctl, 5.0)
+        assert ctl.tasks[-1].compare and ctl.tasks[-1].rotation_view, "a later drag tries again"
+
+
+def test_a_baseline_that_waited_for_a_render_is_the_one_the_split_needs_now(ctl):
+    _open_split(ctl)
+    ctl._is_rendering = True
+    ctl.move_rotation(2.0)
+    ctl._request_compare_baseline()
+    assert ctl._pending_render_task.rotation_view
+    ctl.end_rotation_drag()
+    ctl._is_rendering = False
+    ctl._dispatch_pending_render()
+    (task,) = ctl.tasks
+    assert task.compare and not task.rotation_view and task.buffer is ctl.state.preview_raw
+
+
+def test_a_print_of_the_baseline_never_takes_the_place_of_its_film(ctl):
+    _open_split(ctl)
+    ctl.state.compare_before_key, before = "old", ctl.state.compare_before
+    ctl._request_compare_baseline()
+    assert not ctl.tasks[-1].rotation_view
+    ctl.move_rotation(2.0)
+    _land(ctl)
+    assert ctl.state.compare_before is before
+    assert ctl.tasks[-1].compare and ctl.tasks[-1].rotation_view
+
+
+def test_a_film_of_the_baseline_that_comes_late_leaves_the_print(ctl):
+    _open_split(ctl)
+    before = ctl.state.compare_before
+    ctl.move_rotation(2.0)
+    assert _frame(ctl, readback_metrics=False).rotation_view
+    ctl.end_rotation_drag()
+    _land(ctl)
+    assert ctl.state.compare_before is before and ctl.state.compare_before_film is None
+
+
+def test_a_baseline_that_waited_goes_on_under_a_turned_film(ctl):
+    """After a quarter turn a baseline waits for the edit's print, which a drag does not show."""
+    _open_split(ctl)
+    ctl._is_rendering = True
+    ctl.move_rotation(2.0)
+    ctl.request_render(readback_metrics=False)
+    ctl.state.last_metrics["display_orient"] = (1, False)
+    ctl._is_rendering = False
+    ctl._dispatch_pending_render()
+    (task,) = ctl.tasks
+    assert task.compare and task.rotation_view
+
+
+def _print_behind_the_hand(ctl) -> None:
+    """A print runs, and the hand moved on: its film waits for that of a new baseline."""
+    _open_split(ctl)
+    _turn_to(ctl, 2.0)
+    _land(ctl)
+    _land(ctl)
+    ctl.state.config = _sub(ctl.state.config, "process", white_point_offset=0.1)
+    ctl._is_rendering = True
+    ctl.request_render()
+    ctl.move_rotation(3.0)
+    ctl.request_render(readback_metrics=False)
+    assert not ctl._pending_render_task.compare, "the print is still the one to come"
+    ctl._is_rendering = False
+    ctl._dispatch_pending_render()
+    assert ctl.tasks[-1].memo_key
+
+
+@pytest.mark.parametrize("orient", [None, (1, False)], ids=["upright", "turned"])
+def test_a_print_that_is_dropped_leaves_the_split_its_films(ctl, orient):
+    _print_behind_the_hand(ctl)
+    ctl.state.last_metrics["display_orient"] = orient
+    shown = ctl.state.last_metrics["base_positive"]
+    _land(ctl, metered_anchor=0.7)
+    assert ctl.state.last_metrics["base_positive"] is shown
+    assert "a" not in ctl.state.auto_meters, "the sliders show the readings of the picture on screen"
+    assert ctl.tasks[-1].compare and ctl.tasks[-1].rotation_view
+    _land(ctl)
+    assert not ctl.tasks[-1].compare and ctl.tasks[-1].rotation_view
+
+
+def test_a_print_that_is_dropped_sends_on_the_baseline_that_waits(ctl):
+    _print_behind_the_hand(ctl)
+    ctl.request_render(readback_metrics=False)
+    sent, waits = len(ctl.tasks), ctl._pending_render_task
+    assert waits.compare and waits.rotation_view
+    _land(ctl)
+    assert len(ctl.tasks) == sent + 1 and ctl._pending_render_task is None
+
+
+def test_a_print_is_shown_after_an_edit_of_the_geometry_under_a_resting_hand(ctl):
+    """The turn of the hand began under another geometry, so the split needs prints until its next move."""
+    _print_behind_the_hand(ctl)
+    ctl.state.config = _sub(ctl.state.config, "geometry", autocrop_offset=9)
+    sent = len(ctl.tasks)
+    ctl._is_rendering = True
+    ctl.request_render(readback_metrics=False)
+    assert len(ctl.tasks) == sent and not ctl._pending_render_task, "no film of this edit beside that of another"
+    print_ = _frame(ctl)
+    _land(ctl)
+    assert ctl.state.last_metrics["memo_key"] == print_.memo_key
+    assert ctl.tasks[-1].compare and not ctl.tasks[-1].rotation_view
+    _land(ctl)
+
+    sent = len(ctl.tasks)
+    ctl.state.config = _sub(ctl.state.config, "exposure", density=1.5)
+    ctl.request_render(readback_metrics=False)
+    assert len(ctl.tasks) == sent and not ctl._pending_render_task, "nor beside the print of the baseline"
+
+
+def test_a_print_from_the_cpu_is_shown_in_a_drag_of_the_split(ctl):
+    _print_behind_the_hand(ctl)
+    pixels = np.zeros((4, 4, 3), np.float32)
+    _land(ctl, base_positive=pixels, gpu_fallback=True)
+    assert ctl.state.last_metrics["base_positive"] is pixels
+
+
+@pytest.mark.parametrize("up", ["film", "film as the print", "print"])
+def test_the_split_needs_both_halves_in_one_place(qapp, up):
+    canvas, film = _canvas(qapp), _film(fine_rotation=4.0)
+    canvas.state.compare_mode, canvas.state.compare_before = True, MagicMock(spec=GPUTexture)
+    canvas.overlay.film = {"film": film, "film as the print": replace(film, paper=(1.0, 1.0, 1.0)), "print": None}[up]
+    assert canvas.overlay.split_aligned() == (up == "print")
+    canvas.state.compare_before_film = WorkspaceConfig()
+    assert canvas.overlay.split_aligned()
+
+
+def test_a_film_of_a_work_print_lies_under_the_picture_and_keeps_its_vignette(qapp):
+    canvas = _canvas(qapp)
+    st = canvas.state
+    st.compare_before_film = _sub(_cropped(), "finish", vignette_stops=1.5, vignette_size=0.7, vignette_roundness=0.2)
+    st.preview_raw = np.zeros((400, 600, 3), np.float32)
+    st.config = _cropped(fine_rotation=5.0)
+    canvas._last_buffer, canvas._last_content_rect = _texture(240, 160), (24, 32, 168, 96)
+    to_film, vignette = canvas._before_film()
+    expected = print_to_texture(st.config.geometry, st.compare_before_film.geometry, (400, 600), (0.1, 0.2, 0.7, 0.6))
+    np.testing.assert_allclose(to_film, expected)
+    assert vignette == (1.5, 0.7, 0.2)
+
+
+def test_a_cleared_canvas_has_no_baseline_to_place(qapp):
+    canvas = _canvas(qapp)
+    canvas.state.compare_before_film, canvas.state.preview_raw = WorkspaceConfig(), np.zeros((400, 600, 3), np.float32)
+    canvas.clear()
+    assert canvas._before_film() is None
+
+
+def test_a_hold_in_a_drag_of_the_split_has_the_film_of_the_baseline(ctl):
+    _open_split(ctl)
+    _turn_to(ctl, 2.0)
+    _land(ctl)
+    _land(ctl)
+    sent, film = len(ctl.tasks), ctl.state.compare_before
+    ctl.begin_compare_hold()
+    assert ctl.state.compare_hold and ctl.state.compare_before is film and len(ctl.tasks) == sent
+    _turn_to(ctl, 3.0)
+    assert ctl.state.compare_before is film and len(ctl.tasks) == sent, "the canvas turns it"
+
+    ctl.end_compare_hold()
+    ctl.end_rotation_drag()
+    ctl._is_rendering = False
+    ctl.begin_compare_hold()
+    task = ctl.tasks[-1]
+    assert ctl.state.compare_before is film and task.compare and not task.rotation_view, "until its print lands"
+    _land(ctl)
+    assert ctl.state.compare_before is not film and ctl.state.compare_before_film is None
+
+
+def test_a_hold_without_the_split_drops_the_film_of_a_baseline(ctl):
+    """The edit's print lands after the baseline's, so nothing would show the two in one place."""
+    _open_split(ctl)
+    _turn_to(ctl, 2.0)
+    _land(ctl)
+    ctl.state.compare_mode, ctl._is_rendering = False, False
+    ctl.begin_compare_hold()
+    task = ctl.tasks[-1]
+    assert ctl.state.compare_hold and ctl.state.compare_before is None and task.compare and not task.rotation_view
+    assert task.config.geometry.fine_rotation == 2.0
+
+
 def test_another_slider_keeps_the_crop(ctl):
     drag = _frame(ctl, readback_metrics=False)
     assert not drag.rotation_view and not drag.crop_preview_full
@@ -251,7 +599,6 @@ def test_a_drag_back_to_its_start_asks_for_the_print(ctl):
     [
         {"gpu_enabled": False},
         {"gpu_viewport_failed": True},
-        {"compare_mode": True},
         {"compare_hold": True},
         {"proof": ProofSession(ProofKind.TONE)},
         {"zones_overlay": True},
@@ -953,7 +1300,7 @@ def _uniforms(canvas: ImageCanvas) -> tuple[float, ...]:
     return struct.unpack(f"{_UNIFORM_FLOATS}f", gpu.device.queue.write_buffer.call_args.args[2])
 
 
-_TEXEL_SCALE, _ORIENT = 8, 20
+_TEXEL_SCALE, _BEFORE_SCALE, _ORIENT = 8, 11, 20
 
 
 def _drawn_rect(canvas: ImageCanvas) -> tuple[float, ...]:
@@ -1312,9 +1659,16 @@ def _packed(picture: np.ndarray) -> RgbFrame:
 
 
 def _draw(
-    picture: np.ndarray, shown: float = 0.0, hand: float = 0.0, pivot=(0.5, 0.5), film: FilmView | None = None, packed: bool = False
+    picture: np.ndarray,
+    shown: float = 0.0,
+    hand: float = 0.0,
+    pivot=(0.5, 0.5),
+    film: FilmView | None = None,
+    packed: bool = False,
+    before: tuple | None = None,
 ) -> np.ndarray:
-    """The canvas shader's output for `picture`, one screen pixel per texel."""
+    """The canvas shader's output for `picture`, one screen pixel per texel. `before`: the left half of a split, with
+    its `before_film` and the rect of its picture."""
     h, w = picture.shape[:2]
     sw, sh = (w, h) if film is None else (int(film.placement[0]), int(film.placement[1]))
     device = GPUDevice.get().device
@@ -1339,6 +1693,11 @@ def _draw(
     gpu.set_shown_rotation(shown, pivot)
     gpu.turn_to(hand)
     gpu.update_texture(_packed(picture) if packed else texture)
+    if before is not None:
+        baseline = GPUTexture(before[0].shape[1], before[0].shape[0])
+        baseline.upload(before[0])
+        gpu.before_film = before[1]
+        gpu.set_compare_state(baseline, *before[2:], *(None,) * (4 - len(before)), 0.5, 1)
     gpu._draw_frame()
     return screen.readback()[..., :3].copy()
 
@@ -1382,6 +1741,78 @@ def _at_frame_size(view: FilmView) -> FilmView:
     """The frame at one screen pixel per film pixel, with nothing around it."""
     w, h = view.placement[4:]
     return replace(view, placement=(w, h, 0.0, 0.0, w, h))
+
+
+@needs_gpu
+@pytest.mark.parametrize("rendered", [{}, {"rotation": 1}, {"flip_horizontal": True}], ids=["same", "quarter", "flip"])
+def test_each_half_of_the_split_is_its_own_film(qapp, rendered):
+    """The baseline can be from before a quarter turn or flip."""
+    edit = _smooth(200, 300)
+    baseline = 1.0 - edit[::-1] + 0.05 * np.random.default_rng(0).random((200, 300, 3), np.float32)  # grain shows the filter
+    geometry = _cropped(fine_rotation=6.0, converge_v=5.0).geometry
+    view, dark = _at_frame_size(film_view(geometry, edit.shape)), (1.5, 0.8, 0.0)
+    texture = np.ascontiguousarray(apply_geometry_orientation(baseline, rendered.get("rotation", 0), "flip_horizontal" in rendered, False))
+    split = _draw(edit, film=view, before=(texture, (film_to_texture(geometry, replace(geometry, **rendered)), dark)))
+    x1, _y1, x2, _y2 = view.crop
+    middle = round(150 * (x1 + x2))
+    np.testing.assert_allclose(split[:, : middle - 1], _draw(baseline, film=replace(view, vignette=dark))[:, : middle - 1], atol=1e-3)
+    np.testing.assert_array_equal(split[:, middle + 1 :], _draw(edit, film=view)[:, middle + 1 :])
+
+
+def test_each_half_of_the_split_has_the_filter_for_its_own_size(qapp):
+    canvas = _canvas(qapp)
+    gpu, to_same = canvas.gpu_widget, np.eye(3)
+    gpu.update_texture(_texture(300, 200))
+    gpu.film, gpu.compare_mode_code = film_view(_cropped(fine_rotation=5.0).geometry, (400, 600)), 1
+    for size, ratio in (((300, 200), 1.0), ((600, 400), 0.5)):
+        gpu.before_texture_view, gpu.before_image_size, gpu.before_film = MagicMock(), size, (to_same, (0.0, 0.0, 0.0))
+        drawn = _uniforms(canvas)
+        assert drawn[_BEFORE_SCALE] == pytest.approx(drawn[_TEXEL_SCALE] * ratio)
+
+
+@needs_gpu
+@pytest.mark.parametrize("hand", [6.0, 8.0], ids=["still", "turning"])
+def test_a_print_beside_a_film_of_the_baseline_has_both_in_place(qapp, hand):
+    film, geometry = _smooth(240, 360), _cropped(fine_rotation=6.0).geometry
+    x1, y1, x2, y2 = film_view(geometry, film.shape).crop
+    crop = np.s_[round(y1 * 240) : round(y2 * 240), round(x1 * 360) : round(x2 * 360)]
+    printed = apply_fine_rotation(film, 6.0)[crop]
+    pivot = (0.5 - x1) / (x2 - x1), (0.5 - y1) / (y2 - y1)
+    to_film = print_to_texture(geometry, geometry, film.shape, (0.0, 0.0, 1.0, 1.0))
+    alone = _draw(printed, shown=6.0, hand=hand, pivot=pivot)
+    split = _draw(printed, shown=6.0, hand=hand, pivot=pivot, before=(film, (to_film, (0.0, 0.0, 0.0))))
+    inside = np.s_[20:-20, 20:-20]
+    assert np.abs(split - alone)[inside].mean() < 0.002
+    assert np.abs(split - alone)[inside].max() < 0.02
+    dark = (1.5, 0.8, 0.0)
+    shaded = _draw(printed, shown=6.0, hand=hand, pivot=pivot, before=(film, (to_film, dark)))
+    turned = _at_frame_size(film_view(replace(geometry, fine_rotation=hand), film.shape))
+    half = np.s_[2:-2, 2 : shaded.shape[1] // 2 - 1]
+    assert np.abs(shaded - _draw(film, film=replace(turned, vignette=dark))[crop])[half].mean() < 0.004, "its vignette stays on the crop"
+    two_prints = _draw(printed, shown=6.0, hand=hand, pivot=pivot, before=(printed, None))
+    np.testing.assert_allclose(two_prints, alone, atol=2e-3)
+
+
+@needs_gpu
+def test_the_border_of_a_work_print_stays_out_of_the_turning_split(qapp):
+    edit, printed = _smooth(240, 360), 1.0 - _smooth(240, 360)
+    bordered = np.ones((300, 440, 3), np.float32)
+    bordered[20:260, 50:410] = printed
+    plain, split = (_draw(edit, hand=8.0, before=before) for before in ((printed, None), (bordered, None, (50, 20, 360, 240))))
+    assert np.abs(split - plain).mean() < 1e-3, "the filter reaches one pixel into it"
+
+
+def test_a_print_with_a_border_keeps_its_picture_on_the_film():
+    geometry, shape, picture = _cropped(fine_rotation=5.0, rotation=1).geometry, (240, 360), (0.1, 0.2, 0.7, 0.6)
+    view = film_view(geometry, shape)
+    to_film = print_to_texture(geometry, geometry, shape, picture)
+    half_turned = print_to_texture(geometry, replace(geometry, rotation=3), shape, picture)
+    for fx, fy in ((0.0, 0.0), (1.0, 0.3), (0.4, 1.0)):
+        x, y, w = to_film @ (picture[0] + fx * picture[2], picture[1] + fy * picture[3], 1.0)
+        x1, y1, x2, y2 = view.crop
+        assert (x / w, y / w) == pytest.approx(view.on_film(x1 + fx * (x2 - x1), y1 + fy * (y2 - y1)))
+        turned = half_turned @ (picture[0] + fx * picture[2], picture[1] + fy * picture[3], 1.0)
+        assert turned[:2] / turned[2] == pytest.approx((1.0 - x / w, 1.0 - y / w)), "a film from before a half turn"
 
 
 @pytest.fixture(scope="module")

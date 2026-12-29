@@ -16,6 +16,7 @@ def _controller(**state) -> MagicMock:
     ctrl._card_compare_saved = None
     ctrl._zone_preview_shown = False
     ctrl._compare_before_key.return_value = "k"
+    ctrl._before_on_film.return_value = False
     for name in ("begin_compare_hold", "end_compare_hold", "_restore_card_compare", "_drop_compare_before", "exit_compare"):
         setattr(ctrl, name, getattr(AppController, name).__get__(ctrl))
     return ctrl

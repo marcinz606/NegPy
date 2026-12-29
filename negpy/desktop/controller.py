@@ -475,6 +475,11 @@ def _same_section(a: Any, b: Any) -> bool:
         return False
 
 
+def _unturned(geometry: GeometryConfig) -> GeometryConfig:
+    """`geometry` without the turn and the crop, which the canvas gives the whole film."""
+    return replace(geometry, fine_rotation=0.0, crop_rect=None, crop_detect_key="")
+
+
 def baseline_compare_config(config: WorkspaceConfig) -> WorkspaceConfig:
     """
     The 'before' config for the before/after view: reset the creative sections to defaults
@@ -851,6 +856,7 @@ class AppController(QObject):
         self._card_compare_saved: Optional[Tuple[Optional[WorkspaceConfig], str]] = None
         self._in_flight_compare_key: str = ""
         self._compare_before_turn: tuple = ()  # _compare_turn() of the stashed baseline
+        self._no_before_film = False  # the GPU gave no baseline to turn, so each step of this drag renders the split
         self._active_diptych_memo: tuple[str, Optional[tuple[dict, tuple[WorkspaceConfig, WorkspaceConfig]]]] = ("", None)
         # Halves already known to hold a real edit; spares _may_persist_measured_bounds a
         # repeat lookup per render. Only ever grows, since a row is never deleted mid-session.
@@ -1056,6 +1062,7 @@ class AppController(QObject):
         # and the geometry under the hand.
         self._turn_start: Optional[Tuple[Optional[str], GeometryConfig, GeometryConfig]] = None
         self.hand_geometry: Optional[GeometryConfig] = None
+        self._turned_to = 0.0  # the edit's Fine Rotation at its last render request, behind the hand's in a drag
         self._warping: bool = False  # the handle of a slider that warps the frame is down
         self._unsettled: bool = False  # the edit's last frame is one of a drag
         # (buffer, _film_render_key, Fine Rotation) of the last render asked for, or None when that is not the whole film.
@@ -1522,6 +1529,9 @@ class AppController(QObject):
         last = self._dispatched_render_state
         if last is not None and all(a is b for a, b in zip(self._render_state(), last)):
             return
+        hand, turned = self.hand_geometry, self.state.config.geometry.fine_rotation
+        if hand is not None and turned not in (hand.fine_rotation, self._turned_to):
+            self.end_rotation_drag()  # a reset under the hand, whose next move starts a new drag
         self._render_debounce.start()
 
     def generate_missing_thumbnails(self, *, reuse_stamps: bool = False) -> None:
@@ -9609,7 +9619,20 @@ class AppController(QObject):
         interactive = not readback_metrics and not compare_capture
         ir_buffer = self.state.preview_ir
         detect_buffer = self.state.preview_detect
-        rotation_view = config_override is None and not ephemeral and not compare_capture and self._shows_film(interactive)
+        if plain:
+            self._turned_to = self.state.config.geometry.fine_rotation
+        if compare_capture:
+            rotation_view = self._before_on_film()
+        else:
+            rotation_view = plain and not ephemeral and self._shows_film(interactive)
+            if rotation_view and self.state.compare_mode:
+                on_film, needed = self._before_on_film(), self._compare_before_key()
+                if not on_film or self.state.compare_before_key != needed:
+                    # The baseline goes first, and the edit's film follows it: the two halves turn together.
+                    # An edit of the geometry under the hand waits for its next move, or for the print.
+                    if on_film and self._in_flight_compare_key != needed:
+                        self._request_compare_baseline()
+                    return
         crop_preview_full = rotation_view or (self.state.active_tool in UNCROPPED_PREVIEW_TOOLS and not compare_capture)
         if (interactive or crop_preview_full) and self.state.preview_proxy is not None:
             preview_raw = self.state.preview_proxy
@@ -9618,13 +9641,15 @@ class AppController(QObject):
             detect_buffer = self.state.preview_detect_proxy
         if self.state.ice_status:
             ir_buffer = None  # the decode already ran the chosen IR Removal
-        hold_scopes = rotation_view and self.hand_geometry is not None
+        hold_scopes = rotation_view and not compare_capture and self.hand_geometry is not None
         if plain and not ephemeral:
             self._unsettled = interactive or hold_scopes
-        film = (preview_raw, self._film_render_key(), self.state.config.geometry.fine_rotation) if rotation_view else None
+        film = None
+        if rotation_view and not compare_capture:
+            film = (preview_raw, self._film_render_key(), self.state.config.geometry.fine_rotation)
         if film is not None and self._film is not None and film[0] is self._film[0] and film[1] == self._film[1]:
             if not hold_scopes or self.film_geometry() is not self.hand_geometry:
-                self.film_moved.emit()  # the hand moves the film itself, but not for an undo under it
+                self.film_moved.emit()  # the hand moves the film itself, but not for a quarter turn under it
             if hold_scopes and self.state.peek_frame is None:
                 self._dispatched_render_state = self._render_state()
                 return
@@ -9647,7 +9672,9 @@ class AppController(QObject):
             memo_key = self._render_memo_key()
         if not compare_capture:
             self._expected_render_key = memo_key
-        compare_key = self._render_memo_key(config_override) if compare_capture and config_override is not None else ""
+        compare_key = ""
+        if compare_capture and config_override is not None:
+            compare_key = self._compare_before_key() if rotation_view else self._render_memo_key(config_override)
 
         dip = self.active_diptych()
         halves = dip[1] if dip is not None else None
@@ -9671,7 +9698,7 @@ class AppController(QObject):
             crop_preview_full=crop_preview_full,
             rotation_view=rotation_view,
             hold_scopes=hold_scopes,
-            hold_meter=interactive and plain and (self._warping or self.hand_geometry is not None),
+            hold_meter=(interactive and plain and (self._warping or self.hand_geometry is not None)) or (compare_capture and rotation_view),
             ephemeral=ephemeral,
             memo_key=memo_key,
             compare=compare_capture,
@@ -9732,7 +9759,8 @@ class AppController(QObject):
             self._in_flight_compare_key = task.compare_key
             if task.gpu_enabled and not self.state.gpu_viewport_failed:
                 st = self.state
-                can_keep = (
+                # A film is for a drag, whose picture stays up and turns until its own film lands.
+                can_keep = task.rotation_view or (
                     self._render_state_unchanged()
                     and st.peek_frame is None
                     and not st.flat_peek
@@ -9777,6 +9805,7 @@ class AppController(QObject):
     def end_rotation_drag(self) -> None:
         """Before the release commits, so its render is the print again."""
         self._turn_start = self.hand_geometry = None
+        self._no_before_film = False
         self.rotation_live_ended.emit()
 
     def film_geometry(self) -> GeometryConfig:
@@ -9812,10 +9841,13 @@ class AppController(QObject):
             and not st.last_metrics.get("gpu_fallback")
         )
         return (
-            (turning or st.active_tool == ToolMode.CROP_MANUAL)
+            (
+                (turning and not (st.compare_mode and self._no_before_film))
+                or (st.active_tool == ToolMode.CROP_MANUAL and not st.compare_mode)
+            )
             and st.gpu_enabled
             and not st.gpu_viewport_failed
-            and not (st.compare_mode or st.compare_hold or st.proof is not None or st.export_size_view)
+            and not ((st.compare_hold and not st.compare_mode) or st.proof is not None or st.export_size_view)
             and not (st.flat_peek or st.average_peek or st.negative_peek or st.embedded_peek or st.flatfield_peek)
             and self.active_diptych() is None
         )
@@ -9824,8 +9856,11 @@ class AppController(QObject):
         """What a render of the whole film depends on, and whether it brings the metrics back. A turn and a crop are
         not in it: the canvas moves them."""
         config = self.state.config
-        still = replace(config.geometry, fine_rotation=0.0, crop_rect=None, crop_detect_key="")
-        return self.state.current_file_hash, replace(config, geometry=still), self._overlays_follow_film()
+        return self.state.current_file_hash, replace(config, geometry=_unturned(config.geometry)), self._overlays_follow_film()
+
+    def _before_on_film(self) -> bool:
+        """A turn moves both halves of the split, so the baseline is the whole film for it too."""
+        return self.state.compare_mode and self._turns_the_edit() and self._shows_film(interactive=True)
 
     def _overlays_follow_film(self) -> bool:
         """Something drawn on the canvas reads the frame's film coordinates, which come with the metrics."""
@@ -9871,10 +9906,14 @@ class AppController(QObject):
             return reference_compare_config(reference, self.state.config)
         return baseline_compare_config(self.state.config)
 
-    def _compare_before_key(self) -> str:
-        """Identity of the stashed baseline frame. Creative edits leave it alone (they are
-        reset in the baseline anyway); geometry, process and display changes invalidate it."""
-        return self._render_memo_key(self._baseline_compare_config())
+    def _compare_before_key(self, film: Optional[bool] = None) -> str:
+        """Identity of the stashed baseline frame, by default of the one the split needs now. Creative edits leave it
+        alone (they are reset in the baseline anyway); geometry, process and display changes invalidate it. A turn
+        and a crop leave a baseline alone that is the whole `film`."""
+        config = self._baseline_compare_config()
+        if self._before_on_film() if film is None else film:
+            return "film " + self._render_memo_key(replace(config, geometry=_unturned(config.geometry)))
+        return self._render_memo_key(config)
 
     def _compare_turn(self) -> Tuple[int, bool, bool]:
         """The quarter turns and flips of the current frame. A baseline from before one is
@@ -9885,10 +9924,14 @@ class AppController(QObject):
     def _request_compare_baseline(self) -> None:
         if self.state.preview_raw is None:
             return
-        if not self._is_rendering and self.state.last_metrics.get("display_orient") is not None:
+        on_film = self._before_on_film()  # the edit's film on screen stays, also turned
+        if not self._is_rendering and self.state.last_metrics.get("display_orient") is not None and not on_film:
             self.rerender_active_view()
             return
-        self.request_render(readback_metrics=False, config_override=self._baseline_compare_config(), compare_capture=True)
+        config = self._baseline_compare_config()
+        if on_film and self._turn_start is not None:
+            config = replace(config, geometry=self._turn_start[1])  # what the baseline on screen was metered under
+        self.request_render(readback_metrics=False, config_override=config, compare_capture=True)
 
     def _drop_compare_before(self, *, redraw: bool = True) -> None:
         prev = self.state.compare_before
@@ -9906,8 +9949,9 @@ class AppController(QObject):
         """Keep the baseline render's pixels for the split. The GPU pool overwrites its
         textures on the next frame, so clone in VRAM (or read back on CPU path) now. An HQ
         frame has memory of its own, which is kept as it is."""
-        buffer = metrics.get("base_positive")
+        buffer, film = metrics.get("base_positive"), metrics.get("rotation_view") is not None
         was_gpu_pool = isinstance(buffer, GPUTexture)
+        self._no_before_film |= film and self._turn_start is not None  # until it is in VRAM: only the GPU canvas can turn it
         if was_gpu_pool:
             assert isinstance(buffer, GPUTexture)
             on_gpu = self.state.gpu_enabled and not self.state.gpu_viewport_failed
@@ -9917,8 +9961,11 @@ class AppController(QObject):
                     prev = self.state.compare_before
                     self.state.compare_before = cloned
                     self.state.compare_before_rect = metrics.get("content_rect")
-                    self.state.compare_before_key = self._compare_before_key()
+                    self.state.compare_before_key = self._compare_before_key(film)
+                    self.state.compare_before_film = self._baseline_compare_config() if film else None
                     self._compare_before_turn = self._compare_turn()
+                    if film:
+                        self._no_before_film = False
                     # The compare render overwrote the pool texture the canvas samples: a hold presents
                     # the baseline at once, a split waits for the next edit render.
                     self.compare_before_staged.emit(True)
@@ -9927,6 +9974,9 @@ class AppController(QObject):
                     return
                 except Exception:
                     logger.exception("Failed to clone before/after baseline in VRAM; falling back to readback")
+            if film:
+                self.compare_before_staged.emit(True)
+                return
             try:
                 readback = buffer.readback()
             except Exception:
@@ -9934,12 +9984,12 @@ class AppController(QObject):
                 self.compare_before_staged.emit(True)
                 return
             buffer = np.ascontiguousarray(readback[:, :, :3]) if readback.ndim == 3 and readback.shape[2] >= 3 else readback
-        if not isinstance(buffer, np.ndarray):
+        if film or not isinstance(buffer, np.ndarray):
             return
         prev = self.state.compare_before
         self.state.compare_before = buffer
         self.state.compare_before_rect = metrics.get("content_rect")
-        self.state.compare_before_key = self._compare_before_key()
+        self.state.compare_before_key, self.state.compare_before_film = self._compare_before_key(film=False), None
         self._compare_before_turn = self._compare_turn()
         if was_gpu_pool:
             self.compare_before_staged.emit(True)
@@ -10025,8 +10075,11 @@ class AppController(QObject):
             return
         # Kept after release, so the next hold on this frame needs no render. Drop a stale
         # baseline before raising compare_hold so a rotated/cropped edit never flashes it.
-        need_baseline = not isinstance(st.compare_before, (np.ndarray, GPUTexture)) or st.compare_before_key != self._compare_before_key()
-        if need_baseline and st.compare_before is not None:
+        # The film of a split just turned is not stale: it stays up until its print lands.
+        key = self._compare_before_key()
+        need_baseline = not isinstance(st.compare_before, (np.ndarray, GPUTexture)) or st.compare_before_key != key
+        turned = st.compare_mode and st.compare_before_key == self._compare_before_key(film=True)
+        if need_baseline and st.compare_before is not None and not turned:
             st.compare_before_rect = None
             st.compare_before_key = ""
             self._drop_compare_before(redraw=False)
@@ -11781,8 +11834,9 @@ class AppController(QObject):
             return
 
         # The hand took the slider again, or the crop tool opened, before this print landed, and the film it asked for
-        # since is next.
-        if metrics.get("memo_key") and self._film is not None and self._in_film_view():
+        # since is next. A split that turns with the hand shows no print until the hand is up.
+        split_on_film = self._before_on_film() and not metrics.get("gpu_fallback")
+        if metrics.get("memo_key") and (self._film is not None or split_on_film) and self._in_film_view():
             metrics["dropped"] = True
             if self.hand_geometry is None:
                 self._freeze_resolved_auto_crop(metrics)
@@ -11792,6 +11846,8 @@ class AppController(QObject):
             with self.state.metrics_lock:
                 if metrics.get("normalized_log") is self.state.last_metrics.get("normalized_log"):
                     self.state.last_metrics.pop("normalized_log", None)  # a pick would read this print there
+            if self._film is None and self._pending_render_task is None:
+                self.request_render(readback_metrics=False)
             self._dispatch_pending_render()
             return
 
@@ -11818,8 +11874,12 @@ class AppController(QObject):
                             self.state.last_metrics.pop(k, None)
                     self.state.last_metrics.pop("render_identity", None)
                 self.gpu_textures_released.emit()
-            key_matches = not compare_key or compare_key == self._compare_before_key()
-            if (self.state.compare_mode or self.state.compare_hold) and key_matches:
+            # A film serves the turned picture on screen after the hand is up too, until the print's baseline.
+            key_matches = not compare_key or compare_key == self._compare_before_key(film=metrics.get("rotation_view") is not None)
+            needed = self._compare_before_key() if compare_key else ""
+            # The hand took the slider again: the split has its film, or waits for it, and a print would take its place.
+            unneeded = compare_key not in ("", needed) and (self.state.compare_before_key == needed or self._before_on_film())
+            if (self.state.compare_mode or self.state.compare_hold) and key_matches and not unneeded:
                 self._capture_compare_before(metrics)
             elif isinstance(metrics.get("base_positive"), GPUTexture):
                 self.compare_before_staged.emit(True)
@@ -11827,10 +11887,7 @@ class AppController(QObject):
                 not key_matches
                 and (self.state.compare_mode or self.state.compare_hold)
                 and self._pending_render_task is None
-                and (
-                    not isinstance(self.state.compare_before, (np.ndarray, GPUTexture))
-                    or self.state.compare_before_key != self._compare_before_key()
-                )
+                and (not isinstance(self.state.compare_before, (np.ndarray, GPUTexture)) or self.state.compare_before_key != needed)
             ):
                 self._request_compare_baseline()
             if self._pending_render_task is not None:
@@ -12104,7 +12161,9 @@ class AppController(QObject):
     def _reprint_view(self) -> None:
         """Print again what the canvas shows, after a baseline capture took its texture."""
         unchanged = self._render_state_unchanged()
-        if self.state.average_peek and unchanged:
+        if self._before_on_film():
+            self.request_render(readback_metrics=False)
+        elif self.state.average_peek and unchanged:
             self._render_average_peek()
         elif unchanged and self._zone_preview_shown:
             self._preview_zone_solution()
@@ -12121,19 +12180,13 @@ class AppController(QObject):
                     if not self._is_rendering and self._pool_overwritten():
                         AppController._reprint_view(self)
                     return
-                if self.state.last_metrics.get("display_orient") is not None:
+                if self.state.last_metrics.get("display_orient") is not None and not self._before_on_film():
                     if not self._is_rendering:
                         self.rerender_active_view()
                     return
-                fresh_key = self._compare_before_key()
-                updates: dict[str, Any] = {}
-                if task.compare_key != fresh_key:
-                    updates["config"] = self._baseline_compare_config()
-                    updates["compare_key"] = fresh_key
-                if task.turn_gen != self._geometry_turn_gen:
-                    updates["turn_gen"] = self._geometry_turn_gen
-                if updates:
-                    task = replace(task, **updates)
+                if task.compare_key != self._compare_before_key() or task.turn_gen != self._geometry_turn_gen:
+                    self._request_compare_baseline()
+                    return
             self._emit_render_task(task)
 
     def _on_metrics_updated(self, metrics: Dict[str, Any]) -> None:

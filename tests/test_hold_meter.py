@@ -111,6 +111,44 @@ def test_the_frame_after_a_drag_equals_one_with_no_drag(bench, crop, warp):
 
 
 @needs_gpu
+@pytest.mark.parametrize("of", ["the baseline", "a work print"])
+@pytest.mark.parametrize("crop", ["whole frame", "own crop"])
+def test_each_half_of_the_split_keeps_its_readings_in_a_drag(bench, crop, of):
+    edit = _sub(_sub(_crops()[crop], "exposure", auto_exposure=False), "retouch", dust_threshold=0.5)
+    baseline, readings = _crops()[crop], ("metered_anchor", "textural_range", "scan_clip_fractions")
+    if of == "a work print":
+        baseline = _sub(baseline, "process", analysis_rect=(0.3, 0.3, 0.6, 0.6))
+    still = {cfg.exposure: bench.render(cfg)[1] for cfg in (edit, baseline)}
+    for angle in (3.0, 5.0):
+        for cfg in (baseline, edit):
+            _, held = bench.render(_sub(cfg, "geometry", fine_rotation=angle), hold=True)
+            assert [held[r] for r in readings] == [still[cfg.exposure][r] for r in readings]
+    assert len(bench.proc._held_meter_rects) <= 2
+    for cfg in (edit, baseline):
+        end = _sub(cfg, "geometry", fine_rotation=3.0)
+        assert np.array_equal(bench.render(end)[0], bench.fresh(end)[0]), "the settled frame measures again"
+
+    bench.proc.engine_gpu.drop_held_meter(_sub(edit, "geometry", fine_rotation=8.0).geometry)
+    assert bench.proc.engine_gpu._analysis_cache is None and bench.proc.engine_gpu._other_meter[0] is None
+
+
+@needs_gpu
+def test_other_renders_leave_the_readings_of_both_halves(bench):
+    """The proof view prints with the canvas's own processor."""
+    edit = _sub(_crops()["whole frame"], "exposure", auto_exposure=False)
+    halves = (_crops()["whole frame"], edit)
+    still = {cfg.exposure: bench.render(cfg)[1]["metered_anchor"] for cfg in halves}
+    kept = bench.proc.held_readings()
+    for density in (0.8, 1.2):
+        small = bench.img[::2, ::2].copy()
+        bench.proc.run_pipeline(small, _sub(edit, "exposure", density=density), "proof", render_size_ref=300.0)
+    bench.proc.hold_readings(kept)
+    for cfg in halves:
+        _, held = bench.render(_sub(cfg, "geometry", fine_rotation=4.0), hold=True)
+        assert held["metered_anchor"] == still[cfg.exposure]
+
+
+@needs_gpu
 def test_a_drag_keeps_the_readings_and_measures_nothing(bench, monkeypatch):
     start = _crops()["whole frame"]
     _, before = bench.render(start)
@@ -325,6 +363,18 @@ def test_a_drag_holds_only_a_meter_rect_of_its_own_photo():
     held, _ = proc._meter_rect(img, measured, "film", hold=True)
     assert held.process.meter_rect == resolved.process.meter_rect
     assert held.process.local_floors == (0.0, 0.0, 0.0), "measured without the rect"
+
+
+def test_a_drag_holds_a_meter_rect_for_each_half_of_the_split():
+    """Healed hairs give the edit a source of its own."""
+    proc, img = image_processor.ImageProcessor(), _film(in_holder=True)
+    start = _crops()["whole frame"]
+    turned = _sub(start, "geometry", fine_rotation=1.0)
+    for source in ("an older edit", "film", "healed film", "healed film"):
+        proc._meter_rect(img, start, source, hold=False)
+    for source in ("film", "healed film"):
+        assert proc._meter_rect(img, turned, source, hold=True)[1] is None
+    assert proc._meter_rect(img, turned, "an older edit", hold=True)[1] is not None
 
 
 def test_the_cpu_crop_tool_measures_a_crop_found_again_at_the_same_angle():
