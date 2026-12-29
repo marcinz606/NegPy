@@ -1186,6 +1186,7 @@ class ActionToolbar(QWidget):
 
         # Inverted, so the frames grow to the right like the + key's.
         self.frames_per_row = CompactSlider(tr("Frames per Row"), 1, 2, 1, step=1, precision=1, inverted=True)
+        self.frames_per_row.slider.plus_right = True
         self._tip(
             self.frames_per_row,
             tr("Light Table: the frames to a row; fewer frames are larger"),

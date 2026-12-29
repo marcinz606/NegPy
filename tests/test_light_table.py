@@ -21,6 +21,7 @@ from negpy.desktop.view.sidebar.files import (
     justified_rows,
     print_dmax,
     _RESHAPE_MS,
+    _ThumbnailDelegate,
     picture_in_thumbnail,
     roll_film,
     table_color,
@@ -416,10 +417,27 @@ def test_a_scene_draws_a_line_over_its_frames_that_starts_with_its_name(browser,
     color = QColor(scene_color(2))
 
     assert [_near(image.pixelColor(band.center().x(), band.top() + 1), color) for band in bands] == [False, True, True, False]
-    assert image.pixelColor(bands[2].left(), bands[2].center().y()) == QColor(THEME.border_checked), "the mark still frames the sides"
+    assert image.pixelColor(bands[2].left(), bands[2].center().y()) == QColor(THEME.border_checked_hover), "the mark still frames the sides"
     assert not _near(image.pixelColor(bands[1].center().x(), bands[1].bottom() - 1), color), "only the top border"
     assert _near_any(image, bands[1].left(), bands[1].top() - 6, 14, color), "the name sits on the line at the run's start"
     assert not _near_any(image, bands[2].center().x() - 20, bands[2].top() - 6, 40, color)
+    browser.hide()
+
+
+@pytest.mark.parametrize("ordinal", range(1, 7))
+def test_a_scene_name_reads_on_its_color(browser, qapp, ordinal):
+    from negpy.desktop.view.styles.templates import contrast
+    from negpy.desktop.view.styles.theme import scene_color
+
+    _scene_roll(browser, [(ordinal, "s", "MMMMMM")] * 2)
+    _thumbs(browser, [(300, 200)] * 2)
+    strip = browser.list_view
+    _show_strip(browser)
+    qapp.processEvents()
+    band = strip.itemDelegate().band(strip.visualRect(strip.model().index(0, 0)))
+    image = strip.viewport().grab().toImage()
+    chip = [image.pixelColor(x, y).name() for x in range(band.left() + 4, band.left() + 50) for y in range(band.top() - 5, band.top() + 5)]
+    assert max(contrast(ink, scene_color(ordinal)) for ink in chip) >= 4.5
     browser.hide()
 
 
@@ -819,7 +837,7 @@ def test_a_selected_frame_takes_a_red_line_and_the_open_frame_the_lighter_red(br
         }[side]
         return [image.pixelColor(x + dx * step, y + dy * step) for step in range(1, _FilmDelegate._BORDER + 2)]
 
-    film, open_red, red = out(0, "top")[0], QColor(THEME.border_checked_hover), QColor(THEME.border_checked)
+    film, open_red, red = out(0, "top")[0], QColor(THEME.border_open), QColor(THEME.border_checked_hover)
     assert max(film.getRgb()[:3]) < 40
     assert out(0, "top")[:4] == [film] * 4, "an unselected frame keeps its rebate"
     for side in ("top", "bottom", "left", "right"):
@@ -846,7 +864,7 @@ def test_the_line_keeps_its_width_at_the_ends_of_the_film(browser, qapp, light_t
         _show_strip(browser)
     view.selectAll()
     qapp.processEvents()
-    model, scroll, red = view.model(), view.horizontalScrollBar(), QColor(THEME.border_checked)
+    model, scroll, red = view.model(), view.horizontalScrollBar(), QColor(THEME.border_checked_hover)
     cells = [view.visualRect(model.index(row, 0)) for row in range(model.rowCount())]
     last = max(row for row, cell in enumerate(cells) if cell.top() == cells[0].top())
 
@@ -878,7 +896,7 @@ def test_a_selected_frame_whose_thumbnail_is_still_loading_takes_its_line(browse
     qapp.processEvents()
     band = strip.itemDelegate().band(strip.visualRect(strip.model().index(1, 0)))
 
-    assert strip.viewport().grab().toImage().pixelColor(band.center().x(), band.top() + 1) == QColor(THEME.border_checked)
+    assert strip.viewport().grab().toImage().pixelColor(band.center().x(), band.top() + 1) == QColor(THEME.border_checked_hover)
     browser.hide()
 
 
@@ -939,6 +957,66 @@ def test_the_light_table_does_not_dim_an_idle_picture(browser, qapp):
 
     assert canvas.pixelColor(window.center()) == QColor(40, 160, 220)
     assert strip.pixelColor(window.center()) != QColor(40, 160, 220), "the Film Strip still dims it"
+
+
+def test_a_step_through_the_roll_keeps_the_frames_beside_the_open_one_in_view(browser, qapp):
+    _long_roll(browser, 40)
+    strip, state = browser.list_view, browser.session.state
+    _show_strip(browser)
+    qapp.processEvents()
+    for row in (*range(12), *range(11, 4, -1)):
+        state.selected_file_idx = browser.session.asset_model.display_to_actual(row)
+        state.selected_indices = [state.selected_file_idx]
+        browser.sync_ui()
+        qapp.processEvents()
+        for near in (max(row - 1, 0), row, row + 1):
+            cell = strip.visualRect(strip.model().index(near, 0))
+            assert cell.left() >= 0 and cell.right() <= strip.viewport().width(), (row, near)
+    browser.hide()
+
+
+@pytest.fixture
+def themed(qapp):
+    from negpy.desktop.view.styles.templates import load_stylesheet
+
+    plain = qapp.styleSheet()
+    qapp.setStyleSheet(load_stylesheet())
+    yield
+    qapp.setStyleSheet(plain)
+
+
+@pytest.mark.parametrize("bg", [2, 4])
+def test_a_scroll_bar_with_nothing_to_scroll_is_the_table(themed, browser, qapp, bg):
+    browser.session.set_canvas_bg(bg)
+    view, _vw = _shown_table(browser, qapp)
+    bar, table = view.verticalScrollBar(), QColor(table_color(bg)).name()
+    for count, colors in ((4, {table}), (200, {table, THEME.border_color}), (4, {table})):
+        _long_roll(browser, count)
+        QTest.qWait(3 * _RESHAPE_MS)
+        image = bar.grab().toImage()
+        assert {image.pixelColor(image.width() // 2, y).name() for y in range(4, image.height() - 4, 7)} == colors, count
+    view.hide()
+
+
+def test_a_scaled_screen_shows_a_thumbnail_in_its_own_pixels(qapp):
+    stripes = np.zeros((200, 300, 3), np.uint8)
+    stripes[:, ::2] = 255
+    icon = QIcon(QPixmap.fromImage(_qimage(Image.fromarray(stripes))))
+    model = QStandardItemModel()
+    item = QStandardItem()
+    item.setData(icon, Qt.ItemDataRole.DecorationRole)
+    model.appendRow(item)
+    option = QStyleOptionViewItem()
+    option.rect = QRect(0, 0, 150, 100)
+    option.state |= QStyle.StateFlag.State_Selected
+    canvas = QImage(300, 200, QImage.Format.Format_RGB888)
+    canvas.setDevicePixelRatio(2.0)
+    canvas.fill(0)
+    painter = QPainter(canvas)
+    _ThumbnailDelegate().paint(painter, option, model.index(0, 0))
+    painter.end()
+    row = [canvas.pixelColor(x, 100).red() for x in range(100, 200)]
+    assert max(row) - min(row) > 200, "the stripes stay apart"
 
 
 def _long_roll(browser, count: int) -> None:

@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QMenu, QPushButton
 
 from negpy.desktop.proof_session import ProofSession
@@ -1256,6 +1256,17 @@ class TestModes(unittest.TestCase):
         slider = tb.frames_per_row
         self.assertEqual((slider.value(), slider._min, slider.default_value(), slider._max), (6, 2, 5, 10))
         self.assertEqual(emitted, [])
+
+    def test_the_plus_of_frames_per_row_is_where_the_frames_grow(self):
+        tb = _make_toolbar()
+        tb.set_frames_per_row(6, 2, 5, 10)
+        track = tb.frames_per_row.slider
+        track.resize(200, track.HEIGHT)
+        self.assertTrue(track.plus_right)
+        track.press_at(track.width() - 4, Qt.KeyboardModifier.NoModifier)
+        track.release()
+        self.assertEqual(tb.frames_per_row.value(), 5)
+        self.assertIsNone(track.tip_at(QPoint(track.width() - 4, 5)), "the row's tip says it")
 
     def test_the_saved_mode_comes_back(self):
         controller = _make_toolbar().controller

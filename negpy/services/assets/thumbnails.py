@@ -191,11 +191,9 @@ def preview_positive(img: Image.Image, process_mode: str = "") -> Image.Image:
     """Invert a negative preview so the filmstrip reads as photographs before a frame
     has ever been opened.
 
-    ``process_mode`` is the frame's *stored* film process; it decides outright, and the
-    heuristic runs only when nothing has decided yet. Detection here reads an 8-bit
-    preview — for a slide that is an already-positive embedded JPEG, and warm content
-    trips the orange-mask test into calling it a negative, which is how a transparency
-    reached the filmstrip inverted while the canvas rendered it right.
+    ``process_mode`` is the film process the frame opens with; it decides outright, and the
+    heuristic runs only for a caller that has none. The heuristic reads an 8-bit preview:
+    a warm slide passes its orange-mask test, and a scan whose mask the scanner removed fails it.
 
     Deliberately not the pipeline: per-channel log-density bounds over an 8-bit preview,
     with no config to key on. It is a placeholder that get_rendered_thumbnail supersedes

@@ -91,6 +91,7 @@ from negpy.desktop.view.styles.templates import (
     hint_label,
     icon_text,
     bar_inks,
+    contrast,
     ink_on,
     labeled_action,
     labeled_toggle_qss,
@@ -406,13 +407,15 @@ class _ThumbnailDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        area = option.rect
+        img_rect = self._fit_rect(option.rect, base.size())
+        # In the screen's own pixels, or a scaled screen enlarges the picture a second time.
+        ratio = painter.device().devicePixelRatioF()
         scaled = base.scaled(
-            area.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
+            img_rect.size() * ratio,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        img_rect = self._fit_rect(area, scaled.size())
+        scaled.setDevicePixelRatio(ratio)
 
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
@@ -919,6 +922,10 @@ class _FilmGridView(ThumbnailGridView):
         # Margins, not QSS padding, which would inset the scroll bar too; the film runs off the top and bottom.
         self.setViewportMargins(THEME.space_2xl, 0, THEME.space_2xl, 0)
         self.set_table_color(table_color(AppState.canvas_bg_index))
+        # A bar with nothing to scroll keeps its place, because the viewport sizes the frames, and hides its handle.
+        for bar in (self.verticalScrollBar(), self.horizontalScrollBar()):
+            bar.setEnabled(bar.maximum() > bar.minimum())
+            bar.rangeChanged.connect(lambda low, high, bar=bar: bar.setEnabled(high > low))
 
     def set_table_color(self, color: str) -> None:
         self._table_color = color
@@ -928,7 +935,11 @@ class _FilmGridView(ThumbnailGridView):
             self.setStyleSheet(qss)
 
     def _table_qss(self, color: str) -> str:
-        return f"QListView {{ background-color: {color}; border: none; border-radius: 0; }}"
+        return (
+            f"QListView {{ background-color: {color}; border: none; border-radius: 0; }}"
+            f"QScrollBar:vertical, QScrollBar:horizontal {{ background: {color}; }}"
+            "QScrollBar::add-page, QScrollBar::sub-page, QScrollBar::handle:disabled { background: none; }"
+        )
 
     def set_film(self, geometry: FilmGeometry) -> None:
         """Lays the cells out again for a new film."""
@@ -1303,7 +1314,7 @@ class _FilmGridView(ThumbnailGridView):
         painter.end()
 
     def _paint_marks(self, painter: QPainter, delegate: _FilmDelegate, area: QRect) -> None:
-        """A muted red line around a selected frame's picture, the lighter red on the open frame."""
+        """A red line around a selected frame's picture, the lighter red on the open frame."""
         model, selection = self.model(), self.selectionModel()
         rows = {index.row() for index in selection.selectedIndexes()} if selection is not None else set()
         if self._scene_move is not None and self._scene_move["dragging"]:
@@ -1324,7 +1335,7 @@ class _FilmGridView(ThumbnailGridView):
         last = self.viewport().width() + scroll.maximum() - scroll.value() - width / 2
         # The open frame's line goes over the one it shares.
         for active, window in sorted(marks, key=lambda mark: mark[0]):
-            painter.setPen(QPen(QColor(THEME.border_checked_hover if active else THEME.border_checked), width))
+            painter.setPen(QPen(QColor(THEME.border_open if active else THEME.border_checked_hover), width))
             line = QRectF(window).adjusted(-center, -center, center, center)
             line.setLeft(max(line.left(), first))
             line.setRight(min(line.right(), last))
@@ -1371,8 +1382,7 @@ class _FilmGridView(ThumbnailGridView):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(color)
             painter.drawRoundedRect(chip, _CHIP_RADIUS, _CHIP_RADIUS)
-            luma = 0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()
-            painter.setPen(QColor(THEME.bg_dark if luma > 140 else THEME.text_primary))
+            painter.setPen(QColor(max((THEME.bg_dark, THEME.text_on_accent), key=lambda ink: contrast(ink, scene_color(scene[0])))))
             painter.drawText(chip, Qt.AlignmentFlag.AlignCenter, name)
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
@@ -1400,13 +1410,6 @@ class _FilmStripView(_FilmGridView):
         # Never as needed: the viewport height sizes the frames, so it must not change as the row grows.
         policy = Qt.ScrollBarPolicy.ScrollBarAlwaysOn if shown else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         self.setHorizontalScrollBarPolicy(policy)
-
-    def _table_qss(self, color: str) -> str:
-        return (
-            super()._table_qss(color)
-            + f"QScrollBar:horizontal {{ background: {color}; }}"
-            + "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }"
-        )
 
     def slim_cell(self, index: QModelIndex) -> QSize:
         height, border = self.viewport().height(), _FilmDelegate._BORDER
@@ -2100,7 +2103,9 @@ class FileBrowser(QWidget):
                 if display_row >= 0:
                     qt_idx = model.index(display_row, 0)
                     selection_model.setCurrentIndex(qt_idx, QItemSelectionModel.SelectionFlag.NoUpdate)
-                    self.list_view.scrollTo(qt_idx)
+                    # The frames beside it first, so both show where there is room, and the open frame always does.
+                    for row in (display_row + 1, display_row - 1, display_row):
+                        self.list_view.scrollTo(model.index(row, 0))
         finally:
             selection_model.blockSignals(False)
 

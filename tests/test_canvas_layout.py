@@ -210,3 +210,24 @@ def test_the_frame_count_returns_when_a_filter_that_hid_the_open_frame_goes_off(
         files.clear()
         state.selected_file_idx, state.selected_indices, state.current_file_path, state.current_file_hash = before
         session.asset_model.refresh()
+
+
+def test_the_info_line_of_the_light_table_names_the_selected_frame(win):
+    session, hud = win.controller.session, win.canvas.hud
+    state = session.state
+    state.uploaded_files = [{"name": f"{i}.tif", "path": f"/r/{i}.tif", "hash": f"h{i}"} for i in range(3)]
+    session.asset_model.refresh()
+    state.selected_file_idx, state.selected_indices, state.current_file_path = 2, [2], "/r/2.tif"
+    try:
+        win.set_light_table(True)
+        assert "2.tif" in hud._info[0]
+        session.update_selection([0])
+        assert "0.tif" in hud._info[0] and "1 / 3" in hud._info[0]
+        session.update_selection([0, 1])
+        assert hud._info[0] == "2 frames"
+        win.set_light_table(False)
+        assert "2.tif" in hud._info[0]
+    finally:
+        win.set_light_table(False)
+        state.uploaded_files, state.selected_file_idx, state.selected_indices, state.current_file_path = [], -1, [], None
+        session.asset_model.refresh()
