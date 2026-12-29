@@ -13,6 +13,8 @@ from negpy.desktop.proof_session import ProofSession
 from negpy.desktop.session import AppState
 from negpy.desktop.view.canvas.widget import ImageCanvas
 from negpy.desktop.view.keyboard_shortcuts import _step_file
+from negpy.desktop.view.styles.templates import contrast
+from negpy.desktop.view.styles.theme import THEME
 from negpy.features.exposure.models import ExposureConfig
 from negpy.features.proof.logic import MEDIUM, ProofKind, source_window, tone_cells
 from negpy.kernel.system.config import APP_CONFIG
@@ -216,6 +218,21 @@ def test_a_cell_still_printing_shows_a_plain_tile(canvas):
         return {shot.pixelColor(int((rect.x() + fx * rect.width()) * scale), y).name() for fx in (0.2, 0.5, 0.8)}
 
     assert len(across(0)) > 1 and len(across(5)) == 1
+
+
+@pytest.mark.parametrize("ground", ["black", "dark_grey", "mid_grey", "light_grey", "white"])
+def test_the_center_marks_read_on_every_canvas_background(canvas, ground):
+    _open(canvas)
+    view, bg = canvas.proof_view, getattr(THEME, f"canvas_bg_{ground}")
+    canvas.set_background_color(*QColor(bg).getRgbF()[:3])
+    shot = view.grab().toImage()
+    scale = shot.width() / view.width()
+    center = view._rects()[0]
+    for corner, dx, dy in ((center.topLeft(), 1, -1), (center.bottomRight(), -1, 1)):
+        # Down through the horizontal arm, in the gap beside the print.
+        column = [shot.pixelColor(round((corner.x() + 6 * dx) * scale), round((corner.y() + i / 4 * dy) * scale)) for i in range(4, 24)]
+        assert max(contrast(c.name(), bg) for c in column) >= 3
+        assert all(c.hsvSaturation() < 20 for c in column), "a colored mark shifts how the print reads"
 
 
 def test_the_spinner_turns_only_while_a_cell_prints(canvas):

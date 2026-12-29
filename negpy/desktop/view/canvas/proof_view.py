@@ -24,6 +24,8 @@ _GAP_PX = float(THEME.space_md)
 _LABEL_INSET_PX = 8.0
 _LABEL_MIN_CELL_PX = 60.0
 _DOT_PX = 10.0
+_MARK_ARM_PX = 18.0
+_MARK_OFFSET_PX = 3.5  # in the gap, so the marks cover no print
 _HUES = {
     "R": THEME.channel_red_text,
     "G": THEME.channel_green_text,
@@ -209,8 +211,7 @@ class ProofView(QWidget):
                 self._draw_waiting(painter, rect)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(THEME.border_checked_hover), 1.5))
-        painter.drawRect(rects[0].adjusted(-1.5, -1.5, 1.5, 1.5))
+        self._draw_marks(painter, rects[0])
         # The keys can stop on a version that still prints; the pointer frames only what a click picks.
         if self._hover is not None and (self._pickable(self._hover) or (self._key_slot is not None and self._hover > 0)):
             for color, width in ((with_alpha(THEME.mark_shadow, 140), 3.5), (with_alpha(THEME.mark_photo, 235), 1.5)):
@@ -218,6 +219,19 @@ class ProofView(QWidget):
                 painter.drawRect(rects[self._hover])
         if rects[0].width() >= _LABEL_MIN_CELL_PX:
             self._draw_labels(painter, rects)
+
+    def _draw_marks(self, painter: QPainter, rect: QRectF) -> None:
+        """Four corner marks around the center. They are neutral: a colored edge shifts how the eye reads a print's color."""
+        box = rect.adjusted(-_MARK_OFFSET_PX, -_MARK_OFFSET_PX, _MARK_OFFSET_PX, _MARK_OFFSET_PX)
+        arm = min(_MARK_ARM_PX, box.width() / 4, box.height() / 4)
+        path = QPainterPath()
+        for corner, dx, dy in ((box.topLeft(), 1, 1), (box.topRight(), -1, 1), (box.bottomRight(), -1, -1), (box.bottomLeft(), 1, -1)):
+            path.moveTo(corner + QPointF(dx * arm, 0))
+            path.lineTo(corner)
+            path.lineTo(corner + QPointF(0, dy * arm))
+        for color, width in ((with_alpha(THEME.mark_shadow, 190), 4.0), (QColor(THEME.mark_photo), 2.0)):
+            painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.MiterJoin))
+            painter.drawPath(path)
 
     def _draw_waiting(self, painter: QPainter, rect: QRectF) -> None:
         """A plain tile: any picture here would read as the version its label names."""
