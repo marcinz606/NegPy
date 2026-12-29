@@ -416,7 +416,7 @@ def test_a_scene_draws_a_line_over_its_frames_that_starts_with_its_name(browser,
     color = QColor(scene_color(2))
 
     assert [_near(image.pixelColor(band.center().x(), band.top() + 1), color) for band in bands] == [False, True, True, False]
-    assert image.pixelColor(bands[2].left() + 1, bands[2].center().y()) == QColor(THEME.border_checked), "the mat still frames the sides"
+    assert image.pixelColor(bands[2].left(), bands[2].center().y()) == QColor(THEME.border_checked), "the mark still frames the sides"
     assert not _near(image.pixelColor(bands[1].center().x(), bands[1].bottom() - 1), color), "only the top border"
     assert _near_any(image, bands[1].left(), bands[1].top() - 6, 14, color), "the name sits on the line at the run's start"
     assert not _near_any(image, bands[2].center().x() - 20, bands[2].top() - 6, 40, color)
@@ -791,7 +791,7 @@ def _paint_cell(delegate: _FilmDelegate, hover: bool) -> tuple[QImage, QRect]:
 
 
 @pytest.mark.parametrize("bg", [2, 3])
-def test_a_selected_frame_takes_a_red_mat_and_the_open_frame_the_lighter_red(browser, qapp, bg):
+def test_a_selected_frame_takes_a_red_line_and_the_open_frame_the_lighter_red(browser, qapp, bg):
     from PyQt6.QtCore import QItemSelectionModel
 
     browser.session.set_canvas_bg(bg)
@@ -804,31 +804,72 @@ def test_a_selected_frame_takes_a_red_mat_and_the_open_frame_the_lighter_red(bro
     strip.selectionModel().select(model.index(1, 0), select)
     strip.selectionModel().select(model.index(2, 0), select)
     qapp.processEvents()
-    bands = [strip.itemDelegate().band(strip.visualRect(model.index(row, 0))) for row in range(3)]
     image = strip.viewport().grab().toImage()
-    border = _FilmDelegate._BORDER
+    delegate = strip.itemDelegate()
+    windows = [delegate._window(strip.visualRect(model.index(row, 0))) for row in range(3)]
 
-    def at(row: int, below_top: int) -> QColor:
-        return image.pixelColor(bands[row].center().x(), bands[row].top() + below_top)
+    def out(row: int, side: str) -> list[QColor]:
+        """The pixels outward from the middle of a picture's *side*: its border, then what lies past it."""
+        w = windows[row]
+        x, y, dx, dy = {
+            "left": (w.left(), w.center().y(), -1, 0),
+            "right": (w.right(), w.center().y(), 1, 0),
+            "top": (w.center().x(), w.top(), 0, -1),
+            "bottom": (w.center().x(), w.bottom(), 0, 1),
+        }[side]
+        return [image.pixelColor(x + dx * step, y + dy * step) for step in range(1, _FilmDelegate._BORDER + 2)]
 
-    table, open_red = QColor(table_color(bg)), QColor(THEME.border_checked_hover)
-    assert max(at(0, border - 1).getRgb()[:3]) < 40, "an unselected frame keeps its rebate"
-    assert at(1, border - 1) == open_red, "the mat fills the border"
-    assert at(2, border - 1) == QColor(THEME.border_checked)
-    window = strip.itemDelegate()._window(strip.visualRect(model.index(1, 0)))
-    picture = image.pixelColor(window.center().x(), window.top())
+    film, open_red, red = out(0, "top")[0], QColor(THEME.border_checked_hover), QColor(THEME.border_checked)
+    assert max(film.getRgb()[:3]) < 40
+    assert out(0, "top")[:4] == [film] * 4, "an unselected frame keeps its rebate"
+    for side in ("top", "bottom", "left", "right"):
+        assert out(1, side)[:4] == [film, open_red, open_red, film], f"a line with film on both sides ({side})"
+    for side in ("top", "bottom"):
+        assert out(2, side)[:4] == [film, red, red, film], f"the darker red ({side})"
+    assert out(2, "left")[:4] == out(1, "right")[3::-1], "two selected neighbors share the open frame's line"
+    assert out(1, "top")[4] == out(1, "bottom")[4] == QColor(table_color(bg)), "nothing past the film"
+    corner = windows[1].topLeft()
+    assert image.pixelColor(corner.x() - 2, corner.y() - 2) != open_red, "the line turns with the picture's corner"
+    picture = image.pixelColor(windows[1].center().x(), windows[1].top())
     assert picture.red() < picture.green(), "the picture stays clear"
-    for below_top, alpha in ((-1, 0.9), (-2, 0.8)):
-        faded = [round(alpha * a + (1 - alpha) * b) for a, b in zip(open_red.getRgb()[:3], table.getRgb()[:3])]
-        assert at(1, below_top).getRgb()[:3] == pytest.approx(faded, abs=2), "two pixels past the border fade"
-    assert at(1, -3) == table, "nothing past the mat"
-    x, y = window.center().x(), window.center().y()
-    sides = [(window.left() - border, y), (window.right() + border, y), (x, window.top() - border), (x, window.bottom() + border)]
-    assert [image.pixelColor(px, py) for px, py in sides] == [open_red] * 4, "as wide on every side, over the selected neighbor's"
     browser.hide()
 
 
-def test_a_selected_frame_whose_thumbnail_is_still_loading_takes_its_mat(browser, qapp):
+@pytest.mark.parametrize("light_table", [False, True])
+def test_the_line_keeps_its_width_at_the_ends_of_the_film(browser, qapp, light_table):
+    _long_roll(browser, 40)
+    browser.session.state.current_file_hash = ""
+    if light_table:
+        view, _vw = _shown_table(browser, qapp)
+    else:
+        view = browser.list_view
+        _show_strip(browser)
+    view.selectAll()
+    qapp.processEvents()
+    model, scroll, red = view.model(), view.horizontalScrollBar(), QColor(THEME.border_checked)
+    cells = [view.visualRect(model.index(row, 0)) for row in range(model.rowCount())]
+    last = max(row for row, cell in enumerate(cells) if cell.top() == cells[0].top())
+
+    for row, value, inward in ((0, 0, 1), (last, scroll.maximum(), -1)):
+        scroll.setValue(value)
+        qapp.processEvents()
+        cell = view.visualRect(model.index(row, 0))
+        edge, y = cell.left() if inward == 1 else cell.right(), view.itemDelegate()._window(cell).center().y()
+        image = view.viewport().grab().toImage()
+        assert [image.pixelColor(edge + inward * step, y) for step in range(2)] == [red] * 2
+    if not light_table:
+        # Both edges of the view cut through a picture: no line there.
+        scroll.setValue(cells[3].center().x())
+        qapp.processEvents()
+        image, width = view.viewport().grab().toImage(), view.viewport().width()
+        ends = [view.visualRect(view.indexAt(QPoint(x, y))) for x in (0, width - 1)]
+        assert ends[0].left() < -10 and ends[1].right() > width + 10
+        assert red not in [image.pixelColor(x, y) for x in (0, 1, width - 2, width - 1)]
+    view.hide()
+    browser.hide()
+
+
+def test_a_selected_frame_whose_thumbnail_is_still_loading_takes_its_line(browser, qapp):
     from PyQt6.QtCore import QItemSelectionModel
 
     strip = browser.list_view
