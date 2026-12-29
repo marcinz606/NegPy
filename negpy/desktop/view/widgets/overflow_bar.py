@@ -24,7 +24,7 @@ class OverflowBar(QWidget):
     OVERFLOW_W = 30
 
     def __init__(self, *, height: int = 38, min_item: int = 36, inset: int = 0, track: bool = False, parent=None):
-        """*track* draws the bar as a rounded track, a card's surface; without it a line closes the bar."""
+        """*track* draws the bar as a rounded track, a card's surface; without it the bar is the panel ground."""
         super().__init__(parent)
         self._track = track
         self._height = height
@@ -88,7 +88,6 @@ class OverflowBar(QWidget):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(THEME.bg_panel))
         if not self._track:
-            p.fillRect(0, self.height() - 1, self.width(), 1, QColor(THEME.border_well))
             return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)

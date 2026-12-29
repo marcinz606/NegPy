@@ -2,6 +2,7 @@ import pytest
 from PyQt6.QtWidgets import QPushButton, QWidget
 
 from negpy.desktop.view.widgets.overflow_bar import OverflowBar
+from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.panel_tab import PanelTab
 
 
@@ -162,3 +163,11 @@ def test_inset_pads_both_ends_while_keeping_tiles_flush(qapp):
     visible = _resize(qapp, bar, 150)
     assert len(visible) < 4 and bar.overflow_btn.isVisible()
     assert bar.overflow_btn.geometry().right() + 1 == 140
+
+
+def test_a_bar_with_no_track_is_the_panel_ground_to_its_last_row(qapp):
+    """A line there would part the top tabs from their page, which lies on the same ground."""
+    bar = OverflowBar(height=58)
+    bar.resize(300, 58)
+    image = bar.grab().toImage()
+    assert {image.pixelColor(150, y).name() for y in range(image.height())} == {THEME.bg_panel.lower()}
