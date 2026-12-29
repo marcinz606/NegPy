@@ -75,6 +75,19 @@ class TestBatchAutoCropController:
         assert self.tasks[0].generation == self.controller._autocrop_batch_token
         self.controller._on_batch_autocrop_cancelled()
 
+    def test_request_for_a_selection_runs_in_film_strip_order(self) -> None:
+        """The roll's crops are smoothed along the strip, whatever order the frames were clicked in."""
+        files = [{"name": f"{n}.dng", "path": f"/roll/{n}.dng", "hash": n} for n in ("one", "two", "three")]
+        self.controller.state.uploaded_files = files
+        self.controller.state.current_file_hash = "one"
+        self.controller.state.current_file_path = files[0]["path"]
+        self.session.config_for_asset.side_effect = lambda asset: WorkspaceConfig()
+
+        self.controller.request_batch_auto_crop(assets=[files[2], files[0]])
+
+        assert [frame.file_info["hash"] for frame in self.tasks[0].frames] == ["one", "three"]
+        self.controller._on_batch_autocrop_cancelled()
+
     def test_request_takes_a_frame_with_auto_crop_off(self) -> None:
         """Crop is each frame's own: the run crops every frame without a hand-drawn crop."""
         files = [
@@ -351,6 +364,7 @@ class TestBatchAutoCropController:
         self.controller.state.uploaded_files = [{"name": "a", "path": "/a", "hash": "a"}]
         self.controller.state.thumbnails = {}
         self.session.asset_model.visible_actual_indices_ordered.return_value = [0]
+        self.session.stored_mode_and_orientation.return_value = ("", (0, False, False))
         normalization = []
         thumbnails = []
         discovery = []

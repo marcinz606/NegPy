@@ -7,24 +7,35 @@ import hashlib
 import json
 import os
 from dataclasses import asdict, fields
-from typing import Any, Optional
+from itertools import product
+from typing import Any, Optional, Tuple
+
+from PIL import Image
 
 from negpy.domain.models import WorkspaceConfig
+from negpy.features.geometry.models import orients_on_arm
+from negpy.features.geometry.orient import orientation_key
 
 # Bump in any change that alters rendered pixels for unchanged settings, a changed default included.
 THUMBNAIL_RENDER_VERSION = 51
 
-# Marks a thumbnail made from the source preview, which runs none of the frame's settings.
+# The mark of a thumbnail made from the source preview, which runs none of the frame's settings. See placed().
 QUICK = "quick-2"
 # The mark of one whose inversion measured the film holder too. It is made again once, when its frame loads.
 OLD_QUICK = "quick"
-# The mark of a rendered one that was out of date when it was turned with its frame. No settings give this value,
-# so it stays out of date; without a mark nothing would ever render it again.
+# The mark of a rendered one that was out of date when it was turned with its frame, and that does not say how it
+# stands. No settings give this value, so it stays out of date; without a mark nothing would ever render it again.
 OUT_OF_DATE = "out-of-date"
 
+# Follow a mark: how the picture stands, or that Orient After Crop turned it upright as it was drawn. They are
+# saved as EXIF data, so that an older NegPy, which writes none, still reads the bare mark.
+_STANDS = "@"
+UPRIGHT = _STANDS + "upright"
+_EXIF_DESCRIPTION = 0x010E
+
 _COMMENT_PREFIX = "negpy-thumb:"
-# Without that prefix, so that an older NegPy reads no fingerprint instead of a stale one.
-_QUICK_COMMENT = f"negpy-{QUICK}"
+# Without the prefix above, so that an older NegPy reads no fingerprint instead of a stale one.
+_QUICK_COMMENT_PREFIX = "negpy-"
 
 # Sections that never reach the pixels; every other section counts as shaping the thumbnail.
 NON_PIXEL_SECTIONS = frozenset({"metadata", "export"})
@@ -33,6 +44,7 @@ NON_PIXEL_SECTIONS = frozenset({"metadata", "export"})
 # meter rect, which the source and geometry decide and whose effect lands in the stored bounds,
 # a frame's picked film base, which only the preview's readouts use, and where Dmin/Dmax were picked.
 _UNHASHED_FIELDS: dict[str, frozenset[str]] = {
+    "geometry": frozenset({"rotated_by_hand"}),
     "process": frozenset(
         {
             "demosaic_export",
@@ -116,13 +128,22 @@ def thumbnail_fingerprint(
         # The carrier's width is in print units, so the export print size reaches its pixels.
         payload["carrier_print_size"] = config.export.export_print_size
     blob = json.dumps(payload, sort_keys=True, default=str)
-    return hashlib.sha256(blob.encode()).hexdigest()
+    digest, geometry = hashlib.sha256(blob.encode()).hexdigest(), config.geometry
+    return digest + UPRIGHT if geometry.crop_from_auto and orients_on_arm(geometry) else standing(digest, orientation_key(geometry))
 
 
 def encode_comment(fingerprint: Optional[str]) -> Optional[bytes]:
     if not fingerprint:
         return None
-    return (_QUICK_COMMENT if fingerprint == QUICK else f"{_COMMENT_PREFIX}{fingerprint}").encode("ascii")
+    bare = fingerprint.partition(_STANDS)[0]
+    return f"{_QUICK_COMMENT_PREFIX if bare == QUICK else _COMMENT_PREFIX}{bare}".encode("ascii")
+
+
+def encode_exif(fingerprint: Optional[str]) -> Image.Exif:
+    exif = Image.Exif()
+    if stands := (fingerprint or "").partition(_STANDS)[2]:
+        exif[_EXIF_DESCRIPTION] = stands
+    return exif
 
 
 def decode_comment(raw: Any) -> Optional[str]:
@@ -131,16 +152,63 @@ def decode_comment(raw: Any) -> Optional[str]:
             raw = raw.decode("ascii")
         except UnicodeDecodeError:
             return None
-    if raw == _QUICK_COMMENT:
+    if not isinstance(raw, str):
+        return None
+    if raw == _QUICK_COMMENT_PREFIX + QUICK:
         return QUICK
-    if not isinstance(raw, str) or not raw.startswith(_COMMENT_PREFIX):
+    if raw.startswith(_QUICK_COMMENT_PREFIX + "placed-"):  # by the first builds of Auto Orient, with the old inversion
+        return OLD_QUICK
+    if not raw.startswith(_COMMENT_PREFIX):
         return None
     return raw[len(_COMMENT_PREFIX) :] or None
 
 
+def read_mark(img: Image.Image) -> Optional[str]:
+    """The fingerprint that a stored thumbnail was saved with."""
+    stored = decode_comment(img.info.get("comment"))
+    if stored is None:
+        return None
+    stands = _STANDS + str(img.getexif().get(_EXIF_DESCRIPTION, ""))
+    return stored + stands if stands == UPRIGHT or stands[1:] in _ORIENTATIONS else stored
+
+
+def write_mark(img: Image.Image, fingerprint: str) -> None:
+    """Marks a picture in memory, as one read back from the store is marked."""
+    img.info["comment"] = encode_comment(fingerprint)
+    img.getexif()[_EXIF_DESCRIPTION] = fingerprint.partition(_STANDS)[2]
+
+
+def _code(orientation: Tuple[int, bool, bool]) -> str:
+    rotation, flip_h, flip_v = orientation
+    return f"{rotation % 4}{flip_h:d}{flip_v:d}"
+
+
+_ORIENTATIONS = {_code(o): o for o in product(range(4), (False, True), (False, True))}
+
+
+def placed(orientation: Tuple[int, bool, bool]) -> str:
+    """The mark of a quick thumbnail that stands in *orientation* (see geometry.orient.orientation_key)."""
+    return standing(QUICK, orientation)
+
+
+def placed_orientation(stored: Optional[str]) -> Optional[Tuple[int, bool, bool]]:
+    """What placed() was given, or None for any other mark."""
+    return stands_as(stored) if is_quick(stored) else None
+
+
+def standing(fingerprint: str, orientation: Tuple[int, bool, bool]) -> str:
+    """*fingerprint* for a thumbnail that stands in *orientation*."""
+    return fingerprint.partition(_STANDS)[0] + _STANDS + _code(orientation)
+
+
+def stands_as(stored: Optional[str]) -> Optional[Tuple[int, bool, bool]]:
+    """How a thumbnail with this mark stands, or None when the mark does not say."""
+    return _ORIENTATIONS.get((stored or "").partition(_STANDS)[2])
+
+
 def is_quick(stored: Optional[str]) -> bool:
-    return stored in (QUICK, OLD_QUICK)
+    return (stored or "").partition(_STANDS)[0] in (QUICK, OLD_QUICK)
 
 
 def is_current(stored: Optional[str], current: str) -> bool:
-    return stored is not None and not is_quick(stored) and stored == current
+    return stored is not None and not is_quick(stored) and stored.partition(_STANDS)[0] == current.partition(_STANDS)[0]

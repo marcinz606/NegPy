@@ -32,6 +32,8 @@ dependencies = [
     "wgpu==0.31.1",
     "pyserial>=3.5",
     "negpy-core",
+    # Auto Orient's inference. The model itself downloads on demand.
+    "photo-upright==0.2.0",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

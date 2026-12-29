@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from photo_upright import MODELS
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.view.styles.color_vision import PALETTES
@@ -30,7 +31,7 @@ from negpy.desktop.view.styles.templates import (
 from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, SCHEMES, THEME, ThemeConfig
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
-from negpy.desktop.view.widgets.semantic_download_dialog import ClipDownloadDialog
+from negpy.desktop.view.widgets.model_download_dialog import ClipDownloadDialog, OrientDownloadDialog, megabytes
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.types import AppConfig
 from negpy.infrastructure.gpu.device import GPUDevice
@@ -45,6 +46,7 @@ from negpy.kernel.system.override import (
     load_or_create,
     toml_pinned_keys,
 )
+from negpy.features.geometry.orient import orient_model_available
 from negpy.services.assets import semantic_model
 
 UI_SCALES: tuple[int, ...] = (80, 90, 100, 110, 120)
@@ -211,6 +213,7 @@ class PreferencesDialog(QDialog):
             (tr("Canvas & Film Strip"), self._build_canvas),
             (tr("Frames & Edits"), self._build_frames),
             (tr("Performance"), self._build_performance),
+            (tr("ML Models"), self._build_models),
         ):
             section = CollapsibleSection(title)
             section.set_content(builder())
@@ -414,21 +417,7 @@ class PreferencesDialog(QDialog):
         self.auto_roll_average_box.toggled.connect(self.session.set_auto_roll_average)
         self._add_toggles(grid, 2, self.auto_thumbnails_box, self.auto_roll_average_box)
 
-        self.semantic_box = labeled_toggle(
-            "mdi.image-search-outline",
-            tr("Search by Meaning"),
-            self.session.state.semantic_search_enabled,
-            tr("Type a plain-language description in the Film Strip search box to find frames, instead of field:value terms"),
-        )
-        self.semantic_box.toggled.connect(self._on_semantic_search_changed)
-        self._add_toggles(grid, 3, self.semantic_box)
-        if not semantic_model.clip_model_ready():
-            text = tr(
-                "Downloads a small model ({MODEL_DOWNLOAD_SIZE}) the first time this is turned on.",
-                MODEL_DOWNLOAD_SIZE=semantic_model.MODEL_DOWNLOAD_SIZE,
-            )
-            grid.addWidget(hint_label(text), 4, 0, 1, 2)
-        self._add_toggles(grid, 5, database)
+        self._add_toggles(grid, 3, database)
         return host
 
     def _build_performance(self) -> QWidget:
@@ -524,6 +513,52 @@ class PreferencesDialog(QDialog):
             number(spec)
         return host
 
+    def _build_models(self) -> QWidget:
+        """The features that need a model NegPy downloads, each with its size below it until the model is here."""
+        host, grid = self._grid()
+        grid.setHorizontalSpacing(THEME.space_md)
+        grid.setColumnStretch(0, 1)
+        self.semantic_box = labeled_toggle(
+            "mdi.image-search-outline",
+            tr("Search by Meaning"),
+            self.session.state.semantic_search_enabled,
+            tr("Type a plain-language description in the Film Strip search box to find frames, instead of field:value terms"),
+        )
+        self.semantic_box.toggled.connect(self._on_semantic_search_changed)
+        self.auto_orient_box = labeled_toggle(
+            "mdi6.compass-outline",
+            tr("Auto Orient New Photos"),
+            self.session.state.auto_orient_new,
+            tr("Turn each photo upright once, when you first load it. A photo you edited or turned stays as it is."),
+        )
+        self.auto_orient_box.toggled.connect(self._on_auto_orient_changed)
+        self._semantic_hint = hint_label(tr("Downloads a small model ({size}) once.", size=semantic_model.MODEL_DOWNLOAD_SIZE))
+        self._semantic_hint.setHidden(semantic_model.clip_model_ready())
+        self._orient_hint = hint_label()
+        self._refresh_orient_hint()
+        for column, (box, hint) in enumerate(((self.semantic_box, self._semantic_hint), (self.auto_orient_box, self._orient_hint))):
+            grid.addWidget(box, 0, column)
+            grid.addWidget(hint, 1, column)
+
+        self.orient_model_combo = StepCombo.of(
+            [tr("Full (more accurate)"), tr("Lite (faster)")],
+            tr(
+                "Full is sure about a few more photos. Lite is a smaller download ({lite} instead of {full}) and faster on most computers.",
+                lite=megabytes(MODELS["lite"].bytes),
+                full=megabytes(MODELS["full"].bytes),
+            ),
+            ["full", "lite"],
+        )
+        self.orient_model_combo.setCurrentIndex(self.orient_model_combo.findData(APP_CONFIG.orient_model))
+        self.orient_model_combo.currentIndexChanged.connect(self._on_orient_model_changed)
+        grid.addWidget(field_label(tr("Auto Orient Model")), 2, 0)
+        grid.addWidget(self.orient_model_combo, 2, 1)
+        return host
+
+    def _refresh_orient_hint(self) -> None:
+        self._orient_hint.setText(tr("Downloads a small model ({size}) once.", size=megabytes(MODELS[APP_CONFIG.orient_model].bytes)))
+        self._orient_hint.setHidden(orient_model_available())
+
     def _backend_name(self) -> str:
         try:
             return str(self.controller.render_worker.processor.backend_name)
@@ -602,6 +637,26 @@ class PreferencesDialog(QDialog):
                 return
         if checked != self.session.state.semantic_search_enabled:
             self.session.set_semantic_search_enabled(checked)
+
+    def _on_auto_orient_changed(self, checked: bool) -> None:
+        if checked and not orient_model_available():
+            if OrientDownloadDialog(self, repo=self.repo).exec() != QDialog.DialogCode.Accepted:
+                self.auto_orient_box.setChecked(False)  # cancelled or failed -- stays off
+                return
+            self._refresh_orient_hint()
+        self.session.set_auto_orient_new(checked)
+
+    def _on_orient_model_changed(self, _index: int) -> None:
+        model = self.orient_model_combo.currentData()
+        if model == APP_CONFIG.orient_model:
+            return
+        if not orient_model_available(model):
+            if OrientDownloadDialog(self, repo=self.repo, model=model).exec() != QDialog.DialogCode.Accepted:
+                self.orient_model_combo.setCurrentIndex(self.orient_model_combo.findData(APP_CONFIG.orient_model))
+                return
+        APP_CONFIG.orient_model = model
+        self.repo.save_global_setting("orient_model", model)
+        self._refresh_orient_hint()
 
     def _on_low_vram_tiling_changed(self, checked: bool) -> None:
         APP_CONFIG.low_vram_export_tiling = bool(checked)

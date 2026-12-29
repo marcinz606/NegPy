@@ -101,6 +101,22 @@ def test_the_auto_crop_shortcut_toggles_the_crop_cards_wand():
     manager.window.controls_panel.autocrop_sidebar.auto_frame_btn.toggle.assert_called_once_with()
 
 
+def test_the_auto_orient_shortcuts_press_their_own_buttons():
+    from negpy.desktop.view.keyboard_shortcuts import ShortcutManager
+
+    manager = ShortcutManager.__new__(ShortcutManager)
+    manager.window = MagicMock()
+    controls = manager.window.controls_panel
+
+    manager._build_actions()["batch_orient"]()
+    controls.orient_roll_btn.click.assert_called_once_with()
+    controls.geometry_sidebar.auto_orient_btn.click.assert_not_called()
+
+    manager._build_actions()["auto_orient"]()
+    controls.geometry_sidebar.auto_orient_btn.click.assert_called_once_with()
+    controls.orient_roll_btn.click.assert_called_once_with()
+
+
 def test_draw_unchecked_by_another_tool_leaves_that_tool_on(qapp):
     controller, panel = _panel()
     draw = panel.autocrop_sidebar.manual_crop_btn

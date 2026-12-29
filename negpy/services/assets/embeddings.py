@@ -13,12 +13,30 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from negpy.features.geometry.orient import orientation_key
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
+from negpy.services.assets.rolls import unforked_hash
 from negpy.services.assets.semantic_model import MODEL_VERSION, ClipModel
-from negpy.services.assets.thumbnails import get_thumbnail_worker
+from negpy.services.assets.thumbnails import AS_THE_FILE_STANDS, get_thumbnail_worker, turn_placeholder
 
 logger = get_logger(__name__)
+
+
+def _orientation(f_info: Dict[str, Any], repo: Any) -> Tuple[int, bool, bool]:
+    """How the frame stands: by its edit, else by the way up Auto Orient found. A split scan joined from two
+    edited halves stands as its file does, and so does a frame whose edit cannot be read."""
+    if f_info.get("diptych"):
+        return AS_THE_FILE_STANDS
+    try:
+        saved = repo.load_file_settings(f_info["hash"])
+        if saved is not None:
+            return orientation_key(saved.geometry)
+        base = unforked_hash(f_info["hash"])
+        return (repo.load_upright_turns([base]).get(base) or 0, False, False)
+    except Exception as e:
+        logger.warning(f"Unreadable edit of {f_info['path']}: {e}")
+        return AS_THE_FILE_STANDS
 
 
 async def generate_batch_embeddings(
@@ -44,6 +62,7 @@ async def generate_batch_embeddings(
     completed = 0
 
     def _embed_one(f_info: Dict[str, Any]) -> Optional[np.ndarray]:
+        orientation = _orientation(f_info, repo)
         thumb = get_thumbnail_worker(
             f_info["path"],
             f_info["hash"],
@@ -56,10 +75,12 @@ async def generate_batch_embeddings(
             float(f_info.get("gutter_thickness") or 0.0),
             str(f_info.get("process_mode") or ""),
             split_axis=str(f_info.get("split_axis") or "x"),
+            orientation=orientation,
         )
         if thumb is None:
             return None
-        return model.embed_image(thumb)
+        # The model knows upright pictures best.
+        return model.embed_image(turn_placeholder(thumb, orientation))
 
     async def _worker(f_info: Dict[str, Any]) -> Tuple[str, Optional[np.ndarray]]:
         nonlocal completed

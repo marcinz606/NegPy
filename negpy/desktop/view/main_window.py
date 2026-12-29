@@ -1,13 +1,14 @@
 from negpy.kernel.system.i18n import tr
 import os
 from dataclasses import replace
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 from PIL import Image
 from PyQt6.QtCore import QByteArray, Qt, QEvent, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
+    QDialog,
     QLabel,
     QMainWindow,
     QMenu,
@@ -41,6 +42,7 @@ from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import fit_pane
 from negpy.desktop.view.widgets.command_palette import CommandPalette
 from negpy.desktop.view.widgets.loading_overlay import LoadingOverlay
+from negpy.desktop.view.widgets.model_download_dialog import OrientDownloadDialog
 from negpy.desktop.view.widgets.pinnable_dock import PinnableDockWidget
 from negpy.domain.models import AspectRatio
 from negpy.infrastructure.gpu.resources import GPUTexture
@@ -507,6 +509,9 @@ class MainWindow(QMainWindow):
         repo = self.controller.session.repo
         repo.save_global_setting("tutorial_seen", True)
         repo.save_global_setting("tutorial_resume", 0 if completed else self.tutorial_overlay.index)
+        if self._orient_offer_waits:
+            self._orient_offer_waits = False
+            QTimer.singleShot(0, lambda: self._offer_orient_model(None))
 
     def show_about(self) -> None:
         from negpy.kernel.system.version import GITHUB_REPO, get_app_version
@@ -890,6 +895,32 @@ class MainWindow(QMainWindow):
         self.controller.batch_progress.connect(self._on_batch_progress)
         self.controller.batch_finished.connect(self._on_batch_finished)
         self.canvas.hud.abort_requested.connect(self.controller.abort_active_batch)
+        self._offering_orient_model = False
+        self._orient_offer_waits = False
+        # Later, so a roll that is still opening finishes first.
+        self.controller.orient_model_needed.connect(lambda then: QTimer.singleShot(0, lambda: self._offer_orient_model(then)))
+
+    def _offer_orient_model(self, then: Optional[Callable[[], Any]]) -> None:
+        """Offer Auto Orient's download, then run *then*, or turn the new photos that wait when it is
+        None. Declining for new photos turns their preference off, so the question comes once."""
+        if self._offering_orient_model:
+            return
+        if then is None and self.tutorial_overlay.isVisible():
+            self._orient_offer_waits = True  # the tour loads a new photo of its own
+            return
+        session = self.controller.session
+        self._offering_orient_model = True
+        try:
+            accepted = OrientDownloadDialog(self, repo=session.repo).exec() == QDialog.DialogCode.Accepted
+        finally:
+            self._offering_orient_model = False
+        if accepted:
+            if then is not None:
+                then()
+            self.controller.look_at_new_frames()
+        elif then is None:
+            session.set_auto_orient_new(False)
+            self.controller.set_status(tr("Auto Orient New Photos is off. Turn it on in Preferences › ML Models."), 6000)
 
     def _on_custom_routing_clicked(self) -> None:
         """Open the Custom Routing window seeded with the current route; on Apply, commit it."""

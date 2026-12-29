@@ -32,7 +32,7 @@ class ContactSheetPreviewTask:
 
 class ContactSheetPreviewWorker(QObject):
     prepared = pyqtSignal(int, object)  # generation, list[FrameFacts] in asset order
-    tile_ready = pyqtSignal(int, int, object)  # generation, frame index, ndarray or None
+    tile_ready = pyqtSignal(int, int, object, object)  # generation, frame index, ndarray or None, its rotation or None
     finished = pyqtSignal(int)
 
     def __init__(self) -> None:
@@ -89,6 +89,7 @@ class ContactSheetPreviewWorker(QObject):
                     return
                 info = frame.asset
                 next_path = frames[index + 1].asset.get("path") if index + 1 < len(frames) else None
+                rotations: list[int] = []
                 tile = self._processor.render_display_array(
                     info["path"],
                     tile_params(frame.config),
@@ -103,8 +104,9 @@ class ContactSheetPreviewWorker(QObject):
                     gutter_thickness=float(info.get("gutter_thickness") or 0.0),
                     split_axis=str(info.get("split_axis") or "x"),
                     keep_source=next_path == info.get("path"),
+                    on_rotation=rotations.append,
                 )
-                self.tile_ready.emit(generation, index, tile)
+                self.tile_ready.emit(generation, index, tile, next(iter(rotations), None))
             if not self._is_cancelled(generation):
                 self.finished.emit(generation)
         finally:
@@ -117,7 +119,7 @@ class ContactSheetPreview(QObject):
     """GUI-thread handle on the preview worker."""
 
     prepared = pyqtSignal(int, object)
-    tile_ready = pyqtSignal(int, int, object)
+    tile_ready = pyqtSignal(int, int, object, object)
     _prepare_requested = pyqtSignal(object)
     _render_requested = pyqtSignal(object)
 

@@ -1516,7 +1516,9 @@ class FileBrowser(QWidget):
         # Sheet filter dropdown
         self.sheet_btn = QToolButton()
         self.sheet_btn.setIcon(qta.icon("fa5s.filter", color=THEME.text_primary))
-        self.sheet_btn.setToolTip(tr("Sheet filter: show frames by their keep and reject marks"))
+        self.sheet_btn.setToolTip(
+            tr("Sheet filter: show frames by their keep and reject marks, or the ones Auto Orient was not sure about")
+        )
         self.sheet_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         sheet_menu = QMenu(self.sheet_btn)
         self._sheet_group = QActionGroup(self)
@@ -1525,13 +1527,17 @@ class FileBrowser(QWidget):
         self.act_sheet_keepers = sheet_menu.addAction(tr("Keepers Only"))
         self.act_sheet_unrejected = sheet_menu.addAction(tr("Hide Rejected"))
         self.act_sheet_unmarked = sheet_menu.addAction(tr("Unmarked Only"))
-        for act in (self.act_sheet_all, self.act_sheet_keepers, self.act_sheet_unrejected, self.act_sheet_unmarked):
+        self.act_sheet_unsure = sheet_menu.addAction(tr("Auto Orient Not Sure"))
+        self.act_sheet_unsure.setToolTip(tr("Frames Auto Orient left as they are because it could not tell which way is up"))
+        for act in (self.act_sheet_all, self.act_sheet_keepers, self.act_sheet_unrejected, self.act_sheet_unmarked, self.act_sheet_unsure):
             act.setCheckable(True)
             self._sheet_group.addAction(act)
         self.act_sheet_all.triggered.connect(lambda: self._apply_sheet_filter("all"))
         self.act_sheet_keepers.triggered.connect(lambda: self._apply_sheet_filter("keepers"))
         self.act_sheet_unrejected.triggered.connect(lambda: self._apply_sheet_filter("unrejected"))
         self.act_sheet_unmarked.triggered.connect(lambda: self._apply_sheet_filter("unmarked"))
+        # Not saved: most rolls have no such frame, so the next start could open on an empty strip.
+        self.act_sheet_unsure.triggered.connect(lambda: self._apply_sheet_filter("unsure", save=False))
         sheet_menu.addSeparator()
         self.act_advance_after_mark = sheet_menu.addAction(tr("Advance After Marking"))
         self.act_advance_after_mark.setCheckable(True)
@@ -2190,6 +2196,7 @@ class FileBrowser(QWidget):
         self.act_sheet_keepers.setChecked(mode == "keepers")
         self.act_sheet_unrejected.setChecked(mode == "unrejected")
         self.act_sheet_unmarked.setChecked(mode == "unmarked")
+        self.act_sheet_unsure.setChecked(mode == "unsure")
         # A filter that hides frames takes the chosen-item chip (QSS [filtering]).
         self.sheet_btn.setProperty("filtering", mode != "all")
         self.sheet_btn.style().unpolish(self.sheet_btn)
@@ -2211,6 +2218,8 @@ class FileBrowser(QWidget):
             names.append(tr("Hide Rejected"))
         elif model.sheet_filter == "unmarked":
             names.append(tr("Unmarked Only"))
+        elif model.sheet_filter == "unsure":
+            names.append(tr("Auto Orient Not Sure"))
         return names
 
     def _on_thumbnail_refresh_progress(self, text: str) -> None:
@@ -2630,6 +2639,12 @@ class FileBrowser(QWidget):
         )
         reanalyze = tr("Measure {value} Alone", value=count_of(n, "frame").title()) if on_selection else tr("Measure Alone")
         menu.addAction(reanalyze).triggered.connect(lambda: self.controller.reanalyze_selection())
+        orient_label = (
+            tr("Auto Orient {value}", value=count_of(n, "frame").title())
+            if on_selection
+            else label_with_shortcut(tr("Auto Orient"), "auto_orient")
+        )
+        menu.addAction(orient_label).triggered.connect(self.controller.auto_orient_selection)
         if state.active_roll_id:
             menu.addAction(tr("Use Average")).triggered.connect(lambda: self.controller.set_selection_average(True))
             menu.addAction(tr("Use Own Measurement")).triggered.connect(lambda: self.controller.set_selection_average(False))

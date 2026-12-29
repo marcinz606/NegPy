@@ -114,7 +114,7 @@ def test_an_unedited_frame_exports_its_own_roll_and_frame_not_the_open_ones():
     open_config = replace(open_config, metadata=replace(open_config.metadata, capture_roll="Open", capture_frame=1, film="Portra"))
     own = replace(WorkspaceConfig(), metadata=replace(WorkspaceConfig().metadata, capture_roll="", capture_frame=7))
     ctrl = SimpleNamespace(
-        state=SimpleNamespace(current_file_hash="open", config=open_config),
+        state=SimpleNamespace(current_file_hash="open", config=open_config, selected_file_idx=-1, uploaded_files=[]),
         session=SimpleNamespace(repo=MagicMock(load_file_settings=lambda h: None), config_for_asset=lambda f: own),
         _with_sibling_crosstalk=lambda params, f: params,
         _with_frame_setup=lambda params, f: params,

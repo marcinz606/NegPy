@@ -52,10 +52,18 @@ class GeometrySidebar(BaseSidebar):
         # The toolbar's buttons, here too; MainWindow wires them to the same rotate and flip.
         self.rot_l_btn = self._icon_action("mdi6.rotate-left", tr("Rotate CCW"))
         self.rot_r_btn = self._icon_action("mdi6.rotate-right", tr("Rotate CW"))
+        self.auto_orient_btn = self._icon_action("mdi6.compass-outline", tr("Auto Orient"))
         self.flip_h_btn = self._icon_action("mdi6.flip-horizontal", tr("Flip Horizontal"))
         self.flip_v_btn = self._icon_action("mdi6.flip-vertical", tr("Flip Vertical"))
         self.layout.addLayout(
-            header_row(section_subheader(tr("ROTATE AND FLIP")), self.rot_l_btn, self.rot_r_btn, self.flip_h_btn, self.flip_v_btn)
+            header_row(
+                section_subheader(tr("ROTATE AND FLIP")),
+                self.auto_orient_btn,
+                self.rot_l_btn,
+                self.rot_r_btn,
+                self.flip_h_btn,
+                self.flip_v_btn,
+            )
         )
 
         self.straighten_btn = self._tool_toggle("fa5s.ruler", tr("Level"), tr("Draw a line along a horizon or edge to level the frame"))
@@ -102,6 +110,7 @@ class GeometrySidebar(BaseSidebar):
         self.layout.addWidget(self.crop_to_valid_btn)
 
     def _connect_signals(self) -> None:
+        self.auto_orient_btn.clicked.connect(self.controller.auto_orient_selection)
         self.auto_skew_btn.clicked.connect(self.controller.auto_skew_frame)
         self.straighten_btn.toggled.connect(self._on_straighten_toggled)
         self.keystone_lines_btn.toggled.connect(self._on_keystone_lines_toggled)

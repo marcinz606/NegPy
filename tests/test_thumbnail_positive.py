@@ -6,14 +6,13 @@ from PIL import Image
 
 import negpy_core
 from negpy.kernel.system.config import APP_CONFIG
-from negpy.features.geometry.models import GeometryConfig
 from negpy.kernel.image.logic import apply_geometry_orientation, srgb_to_linear, uint8_to_float32
 from negpy.services.assets.thumbnails import (
     _picture_area,
     get_thumbnail_worker,
-    orientation_transposes,
     preview_positive,
     thumbnail_cache_key,
+    turned_image,
 )
 
 
@@ -98,14 +97,12 @@ class TestPictureArea(unittest.TestCase):
         self.assertTrue(np.array_equal(np.asarray(preview_positive(preview, "Color Negative")), negpy_core.log_stretch_u8(linear)))
 
 
-def test_the_transposes_turn_a_picture_like_the_geometry() -> None:
+def test_a_picture_turns_like_the_geometry() -> None:
     pixels = np.random.default_rng(1).integers(0, 256, (3, 5, 3), dtype=np.uint8)
     for rotation in range(4):
         for flip_h in (False, True):
             for flip_v in (False, True):
-                img = Image.fromarray(pixels)
-                for step in orientation_transposes(GeometryConfig(rotation=rotation, flip_horizontal=flip_h, flip_vertical=flip_v)):
-                    img = img.transpose(step)
+                img = turned_image(Image.fromarray(pixels), (0, False, False), (rotation, flip_h, flip_v))
                 assert np.array_equal(np.asarray(img), apply_geometry_orientation(pixels, rotation, flip_h, flip_v))
 
 

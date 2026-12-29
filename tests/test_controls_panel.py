@@ -384,7 +384,14 @@ def test_the_crop_card_reset_clears_the_crop_through_the_controller_with_its_set
 
     settings = panel.controller.reset_crop.call_args.kwargs
     assert (settings["autocrop_ratio"], settings["autocrop_offset"]) == ("Free", 0)
-    assert set(settings) == {"autocrop_mode", "autocrop_offset", "autocrop_rebate_trim", "autocrop_ratio", "autocrop_square"}
+    assert set(settings) == {
+        "autocrop_mode",
+        "autocrop_offset",
+        "autocrop_rebate_trim",
+        "autocrop_ratio",
+        "autocrop_square",
+        "autocrop_orient",
+    }
 
 
 def test_the_geometry_reset_keeps_the_crop():

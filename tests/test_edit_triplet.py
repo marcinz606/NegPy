@@ -64,6 +64,7 @@ def test_the_three_exposures_become_one_frame(scans):
     assert (asset["path"], asset["green_path"], asset["blue_path"]) == (r, g, b)
     assert asset["hash"] == f"h:{r}" and asset["triplet_by_hand"] is True
     c._apply_roll_forks.assert_called_once_with([asset])
+    c._queue_first_look.assert_called_once()  # Auto Orient has not seen the three as one photo
     c.request_asset_discovery.assert_not_called()
 
 

@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QPushButton
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QMenu, QPushButton
 
 from negpy.desktop.proof_session import ProofSession
 from negpy.features.proof.logic import ProofCell, ProofKind
@@ -679,6 +679,7 @@ class TestFlipRouting(unittest.TestCase):
         ctrl_stub = SimpleNamespace(
             state=state,
             _geometry_turn_gen=0,
+            _orient_unseen=set(),
             _transform_active_thumbnail=lambda _x: None,
             canvas=canvas,
         )
@@ -1174,6 +1175,10 @@ class TestModes(unittest.TestCase):
         tb.session.toggle_mark.assert_called_once_with("excluded")
         tb.btn_lt_auto_crop.click()
         tb.controller.request_batch_auto_crop.assert_called_once_with(assets=state.uploaded_files[:2])
+        on_table = tb.btn_lt_reject.parentWidget().findChildren(QAbstractButton)
+        (orient,) = [b for b, text, _keys in tb._shortcut_tips if text == "Auto Orient" and b in on_table]
+        orient.click()
+        tb.controller.request_batch_auto_orient.assert_called_once_with(assets=state.uploaded_files[:2])
         tb.btn_lt_export.click()
         tb.controller.request_export_selected.assert_called_once()
 

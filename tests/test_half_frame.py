@@ -642,6 +642,7 @@ class TestDiptych:
     def _repo(self, rows, split=("h",)):
         repo = MagicMock()
         repo.load_file_settings_many.side_effect = lambda keys: {k: v for k, v in rows.items() if k in keys}
+        repo.load_upright_turns.return_value = {}
         repo.get_global_setting.side_effect = lambda key, default=None: list(split) if key == SPLIT_SCANS_KEY else default
         return repo
 
@@ -890,9 +891,11 @@ class TestDiptychAsset:
         ctrl._measured_half_rows = {"ha#1"}
         ctrl.set_status = MagicMock()
         ctrl.load_file = MagicMock()
+        ctrl._queue_first_look = MagicMock()
 
         AppController.request_undiptych(ctrl)
 
+        ctrl._queue_first_look.assert_called_once()  # Auto Orient never saw the whole scan
         ctrl.session.repo.save_global_setting.assert_called_once_with(SPLIT_SCANS_KEY, [])
         assert [c.args[0] for c in ctrl.session.repo.delete_file_settings.call_args_list] == ["ha#1", "ha#2"]
         assert asset["diptych"] is False

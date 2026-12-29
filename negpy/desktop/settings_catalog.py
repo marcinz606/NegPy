@@ -18,7 +18,8 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.exposure.papers import PAPER_PROFILES, effective_paper_profile
-from negpy.features.geometry.models import with_auto_crop_field
+from negpy.features.geometry.logic import autocrop_detection_key, match_orientation
+from negpy.features.geometry.models import GeometryConfig, orients_on_arm, with_auto_crop_field
 from negpy.features.metadata.capture import place_summary
 from negpy.features.metadata.models import GEAR_FIELDS, PROCESS_FIELDS, PUSH_PULL_LABELS, SCANNING_FIELDS
 from negpy.features.process.logic import VALID_HIGHLIGHT_LEVELS
@@ -202,6 +203,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Crop Ratio"), "geometry", "autocrop_ratio", sticky=True),
         _row(mark("Crop Mode"), "geometry", "autocrop_mode", sticky=True),
         _row(mark("Square First"), "geometry", "autocrop_square", sticky=True),
+        _row(mark("Orient After Crop"), "geometry", "autocrop_orient", sticky=True),
         # Rect and key copy together: without the key a copied auto rect looks freshly
         # detected on the target.
         _row(mark("Crop"), "geometry", "crop_rect", "crop_detect_key", fmt=lambda v: _fmt_scalar(v[0])),
@@ -509,8 +511,16 @@ def rows_for_section(section: str) -> list[SettingRow]:
 
 
 _LISTED = frozenset((r.section, f) for r in all_rows() for f in r.fields)
-# Written by a render, not by the user, so never a change of its own.
-_MEASURED = frozenset({("process", "local_floors"), ("process", "local_ceils"), ("process", "meter_key"), ("process", "source_color")})
+# Written by a render or along with a listed field, not by the user, so never a change of its own.
+_MEASURED = frozenset(
+    {
+        ("process", "local_floors"),
+        ("process", "local_ceils"),
+        ("process", "meter_key"),
+        ("process", "source_color"),
+        ("geometry", "rotated_by_hand"),
+    }
+)
 
 # The card a change lives on when no catalog row lists its field (a crop rectangle, a heal, a mask).
 _UNLISTED_CARD = {
@@ -583,6 +593,7 @@ CROP_FIELDS = (
     "autocrop_rebate_trim",
     "autocrop_ratio",
     "autocrop_square",
+    "autocrop_orient",
 )
 
 TONE_FIELDS = (
@@ -719,10 +730,32 @@ def catalog_sections(cfg: WorkspaceConfig) -> list[tuple[str, list[tuple[Setting
     return out
 
 
-def apply_selected_fields(source: WorkspaceConfig, target: WorkspaceConfig, rows: Iterable[SettingRow]) -> WorkspaceConfig:
+def _placed_on_target(source: GeometryConfig, target: GeometryConfig, changes: dict) -> dict:
+    """The geometry *changes* for a photo that stands another way up than *source*: its crop, Fine
+    Rotation, Tilt and Swing go to the same part of the scan, not of the screen."""
+    after = replace(target, **{f: changes[f] for f in ("flip_horizontal", "flip_vertical") if f in changes})
+    placed = {"crop_rect", "crop_detect_key", "fine_rotation", "converge_v", "converge_h"} & changes.keys()
+    by_hand = source.rotated_by_hand or target.rotated_by_hand
+    if source.crop_from_auto and (by_hand or source.crop_detect_key != autocrop_detection_key(source)):
+        placed -= {"crop_rect", "crop_detect_key"}  # its key says where it fits; elsewhere Auto Crop looks again
+    if "rotation" in changes or after.rotation == source.rotation or not placed:
+        return changes
+    skew = {"converge_v", "converge_h"}
+    if skew & placed:  # a quarter-turn swaps the two, so the one not chosen comes along with the target's value
+        own, _ = match_orientation(target, None, source)
+        source = replace(source, **{f: getattr(own, f) for f in skew - placed})
+        placed |= skew
+    moved, _ = match_orientation(source, None, after)
+    return {**changes, **{f: getattr(moved, f) for f in placed}}
+
+
+def apply_selected_fields(
+    source: WorkspaceConfig, target: WorkspaceConfig, rows: Iterable[SettingRow], by_hand: bool = True
+) -> WorkspaceConfig:
     """Overlay only the chosen rows' fields from source onto target (one replace
     per section). Fields not listed — per-frame bounds, dust spots, heal strokes,
-    masks — stay the target's own, and so does a camera RAW's fade white."""
+    masks — stay the target's own, and so does a camera RAW's fade white.
+    *by_hand*: a chosen Rotation counts as a turn by hand."""
     rows = list(rows)
     by_section: dict[str, dict] = {}
     for row in rows:
@@ -739,12 +772,18 @@ def apply_selected_fields(source: WorkspaceConfig, target: WorkspaceConfig, rows
     out = with_film_fields(out, by_section.get("process", {}))
     # A crop rect arrives with its own Auto flag; Auto Crop alone switches through with_auto_crop.
     geometry = by_section.get("geometry", {})
+    if geometry:
+        geometry = by_section["geometry"] = _placed_on_target(source.geometry, target.geometry, geometry)
+    if "rotation" in geometry and by_hand:
+        geometry["rotated_by_hand"] = True
     if "crop_rect" in geometry:
         geometry["crop_from_auto"] = source.geometry.crop_from_auto
     elif "crop_from_auto" in geometry:
         out = with_auto_crop_field(out, geometry)
     for section, changes in by_section.items():
         out = replace(out, **{section: replace(getattr(out, section), **changes)})
+    if "crop_rect" in geometry and out.geometry.crop_from_auto and orients_on_arm(out.geometry):
+        out = replace(out, geometry=replace(out.geometry, crop_detect_key=""))  # looked at once its own crop is found
     if any(f in BOUNDS_INPUT_FIELDS for row in rows for f in row.fields):
         out = replace(out, process=replace(out.process, **invalidate_local_bounds(out.process)))
     return out

@@ -32,6 +32,7 @@ def test_placement_rows_start_off_and_the_look_stays_on(qapp):
 def test_only_the_full_picker_starts_placement_off():
     """A card's own Apply to Frames (Crop, Straighten) copies what the user asked for."""
     session = MagicMock()
+    session.rotation_is_found.return_value = False
     with (
         patch.object(gsd, "_apply_targets", return_value=(0, 0, 3)),
         patch.object(gsd, "GranularSettingsDialog") as dialog,

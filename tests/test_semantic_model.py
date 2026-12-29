@@ -12,6 +12,7 @@ import pytest
 from PIL import Image
 
 from negpy.services.assets import semantic_model as sm
+from negpy.services.assets.model_download import ModelDownloadError
 
 
 @pytest.fixture(autouse=True)
@@ -81,7 +82,7 @@ def test_download_cancelled_midway_leaves_no_ready_files():
 
     with (
         patch.object(urllib.request, "urlopen", side_effect=fake_urlopen),
-        pytest.raises(sm.ClipDownloadError),
+        pytest.raises(ModelDownloadError),
     ):
         sm.download_clip_model(is_cancelled=lambda: True)
 

@@ -960,10 +960,11 @@ class PreviewManager:
         )
         return out, dims, meta
 
-    def decode_for_detection(self, file_path: str) -> Optional[ImageBuffer]:
-        """No-WB linear decode for autodetect outside the preview cache."""
+    def decode_for_detection(self, file_path: str, turned: bool = False) -> Optional[ImageBuffer]:
+        """No-WB linear decode for autodetect outside the preview cache. *turned* bakes in the EXIF orientation, as
+        the preview and export decodes do; film detection reads the file as it stands."""
         try:
-            ctx_mgr, _meta = loader_factory.get_loader(
+            ctx_mgr, metadata = loader_factory.get_loader(
                 file_path,
                 linear_raw=True,
                 preview_max_edge=APP_CONFIG.preview_render_size,
@@ -985,7 +986,8 @@ class PreviewManager:
                     demosaic_algorithm=rawpy.DemosaicAlgorithm.LINEAR,
                     user_flip=0,
                 )
-            return uint16_to_float32(ensure_rgb(rgb))
+            image = uint16_to_float32(ensure_rgb(rgb))
+            return apply_exif_orientation(image, metadata.get("orientation", 1)) if turned else image
         except Exception:
             logger.exception("detection decode failed: %s", file_path)
             return None

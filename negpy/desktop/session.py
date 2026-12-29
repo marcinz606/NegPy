@@ -34,6 +34,7 @@ from negpy.desktop.sticky import (
     migrate_legacy,
     migrate_auto_crop_sticky_row,
     migrate_carried_chroma_zero,
+    migrate_orient_after_crop_sticky_row,
     migrate_square_before_crop_sticky_row,
     migrate_legacy_export_destination,
     sticky_snapshot,
@@ -46,10 +47,11 @@ from negpy.features.process.capture_color import is_source_profile
 from negpy.features.process.path import is_mono
 from negpy.services.rendering.ice import ice_film
 from negpy.features.geometry.logic import (
+    autocrop_detection_key,
     flip_geometry_and_analysis,
+    has_manual_crop,
     mirror_normalized_rect,
     move_meter_rect_and_key,
-    has_manual_crop,
     rotate_geometry_and_analysis,
     rotate_normalized_rect,
 )
@@ -71,7 +73,8 @@ from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.kernel.system.config import APP_CONFIG, DEFAULT_WORKSPACE_CONFIG
 from negpy.kernel.system.text import count_of
-from negpy.features.geometry.models import AspectRatio
+from negpy.features.geometry.models import AspectRatio, GeometryConfig
+from negpy.features.geometry.orient import orientation_key, rotation_from_upright
 from negpy.infrastructure.scanners.params import film_format_crop_ratio
 from negpy.services.assets.capture_facts import capture_facts, scan_film
 from negpy.services.assets.capture_modes import BLEND, SINGLE, capture_modes
@@ -231,6 +234,8 @@ class AppState:
     clipboard_rows: Optional[list] = None
     # A Roll tab card copy: its values are one unit, so Paste starts with every row on.
     clipboard_whole_card: bool = False
+    # The clipboard's Rotation is the way up of the copied photo, not a turn by hand: Paste leaves it off.
+    clipboard_rotation_found: bool = False
 
     # ICC Management
     icc_input_path: Optional[str] = None
@@ -289,6 +294,8 @@ class AppState:
     auto_thumbnail_refresh: bool = False
     # Measure the roll average in the background when a frame lacks it; off waits for Roll Analysis
     auto_roll_average: bool = True
+    # Turn each photo upright once, when it is first loaded; off waits for the Auto Orient buttons
+    auto_orient_new: bool = True
     # Preferences > Interface, a key into styles.color_vision.PALETTES
     color_vision: str = "standard"
 
@@ -478,8 +485,30 @@ def _with_turned_geometry(config: WorkspaceConfig, turned: tuple, move: Callable
 
 def rotated_config(config: WorkspaceConfig, direction: int) -> WorkspaceConfig:
     """The edit after a visual quarter-turn: its geometry, analysis rect and metered box."""
+    geometry = config.geometry
+    if geometry.crop_from_auto and geometry.crop_detect_key != autocrop_detection_key(geometry):
+        config = replace(config, geometry=replace(geometry, crop_detect_key=""))  # the turn must not make an outdated key fit
     turned = rotate_geometry_and_analysis(config.geometry, config.process.analysis_rect, direction)
     return _with_turned_geometry(config, turned, lambda rect: rotate_normalized_rect(rect, direction))
+
+
+def hand_rotated_config(config: WorkspaceConfig, direction: int) -> WorkspaceConfig:
+    """rotated_config for the user's own Rotate, which Auto Orient then leaves alone."""
+    turned = rotated_config(config, direction)
+    return replace(turned, geometry=replace(turned.geometry, rotated_by_hand=True))
+
+
+def found_rotation(asset: dict) -> int:
+    """An unmirrored photo's rotation before any turn by hand: the way up that Auto Orient found, else 0."""
+    return int(asset.get("upright") or 0)
+
+
+def turned_by_hand(geometry: GeometryConfig, asset: dict) -> bool:
+    """Whether the photo stands another way than the one Auto Orient found, mirrored before or after that."""
+    upright = asset.get("upright")
+    if geometry.rotation in ((0,) if upright is None else (upright, rotation_from_upright(upright, geometry))):
+        return False
+    return geometry.rotation != 0 or geometry.rotated_by_hand  # Undo of Orient After Crop goes back to 0
 
 
 def flipped_config(config: WorkspaceConfig, horizontal: bool) -> WorkspaceConfig:
@@ -539,6 +568,12 @@ def composite_kind(asset: Dict[str, Any]) -> str:
 def can_edit_triplet(asset: Dict[str, Any]) -> bool:
     """Edit Trichrome rebuilds a plain frame or a triplet; it would drop a composite's parts or a half's split."""
     return composite_kind(asset) in ("", "rgb") and not asset.get("half")
+
+
+def trichrome_doubt(file_hash: str) -> str:
+    """The key in `upright_turns` for a trichrome that Auto Orient looked at itself. A trichrome keeps the hash of
+    its red exposure, and a doubt about that one says nothing about the merged picture."""
+    return file_hash + "#rgb"
 
 
 def is_plain_triplet(asset: Dict[str, Any]) -> bool:
@@ -609,7 +644,7 @@ class AssetListModel(QAbstractListModel):
         self._filter_regex: bool = False
         self._filter_pattern: Optional[re.Pattern] = None
         self._filter_terms: list = []
-        self._sheet_filter: str = "all"  # "all" | "keepers" | "unrejected" | "unmarked"
+        self._sheet_filter: str = "all"  # "all" | "keepers" | "unrejected" | "unmarked" | "unsure"
         self._semantic_query: Optional[np.ndarray] = None
         self._sorted_indices: list[int] = []
         # Each display row's stable identity as of the last rebuild — a cache, not a re-derive
@@ -630,6 +665,8 @@ class AssetListModel(QAbstractListModel):
             indices = [i for i in indices if not files[i].get("excluded")]
         elif self._sheet_filter == "unmarked":
             indices = [i for i in indices if not files[i].get("keeper") and not files[i].get("excluded")]
+        elif self._sheet_filter == "unsure":
+            indices = [i for i in indices if files[i].get("upright", 0) is None]
 
         if self._semantic_query is not None:
             self._sorted_indices = self._rank_by_similarity(indices, files)
@@ -708,7 +745,7 @@ class AssetListModel(QAbstractListModel):
         return self._semantic_query is not None
 
     def set_sheet_filter(self, mode: str) -> None:
-        if mode not in ("all", "keepers", "unrejected", "unmarked"):
+        if mode not in ("all", "keepers", "unrejected", "unmarked", "unsure"):
             mode = "all"
         self._sheet_filter = mode
         self._apply_reindex()
@@ -956,6 +993,18 @@ def resolve_asset_process_mode(params: WorkspaceConfig, asset: dict) -> Workspac
     return with_process_mode(params, str(mode))
 
 
+def resolve_asset_upright(params: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
+    """Turn a frame to the way up that Auto Orient found (``upright``, a stored rotation without mirrors)."""
+    upright = asset.get("upright")
+    if upright is None:
+        return params
+    geometry = params.geometry
+    turns = (rotation_from_upright(upright, geometry) - geometry.rotation) % 4
+    if not turns:
+        return params
+    return rotated_config(params, -turns if geometry.flip_horizontal != geometry.flip_vertical else turns)
+
+
 def resolve_asset_capture(params: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
     """Open a fresh Blend or Single Exposure frame as its capture imported it: C-41, with the
     narrowband rig's decode and print stock. The import applies these only to a frame opened in
@@ -1065,6 +1114,8 @@ def _undo_batch_fields(
         for f in fields(old):
             if not f.init or rolls.same_value(getattr(old, f.name), getattr(wrote, f.name)):
                 continue
+            if f.name == "rotated_by_hand" and stored.rotation != wrote.rotation:
+                continue  # a turn by hand since the batch keeps its mark
             if rolls.same_value(getattr(stored, f.name), getattr(wrote, f.name)):
                 changes[f.name] = getattr(old, f.name)
             else:
@@ -1107,11 +1158,13 @@ class DesktopSessionManager(QObject):
     color_vision_changed = pyqtSignal()
     auto_thumbnail_refresh_changed = pyqtSignal(bool)
     auto_roll_average_changed = pyqtSignal(bool)
+    auto_orient_new_changed = pyqtSignal(bool)
     canvas_bg_changed = pyqtSignal()
     canvas_outline_changed = pyqtSignal()
     film_strip_scrollbar_changed = pyqtSignal(bool)
     settings_synced = pyqtSignal(str)  # Bulk "Apply to selected" done — carries a status message
     frames_edited_offscreen = pyqtSignal(list)  # hashes whose saved edits changed without a render
+    carried_turn_changed = pyqtSignal()  # frames with no edit now open turned or mirrored another way
     batch_recorded = pyqtSignal()  # a change to several frames that undo_last_batch can take back
     file_selected = pyqtSignal(str)  # Emits file path when active file changes
     session_emptied = pyqtSignal()  # Last file removed — the viewer must blank the stale frame
@@ -1145,6 +1198,8 @@ class DesktopSessionManager(QObject):
 
         # Set by carried_crop_kept: a save inside keeps the carried crop as it was.
         self._keep_carried_crop = False
+        # The turn and mirrors frames with no edit open with, as the last save left them.
+        self._carried_turn: Optional[dict] = None
         # Stored Setup records by base hash, and those a capture or scan names for a path not yet hashed.
         self._scan_setups: dict[str, scan_setups.ScanSetup] = {}
         self.pending_scan_setups: dict[str, scan_setups.ScanSetup] = {}
@@ -1152,6 +1207,7 @@ class DesktopSessionManager(QObject):
         migrate_legacy_export_destination(self.repo)
         migrate_auto_crop_sticky_row(self.repo)
         migrate_square_before_crop_sticky_row(self.repo)
+        migrate_orient_after_crop_sticky_row(self.repo)
         migrate_carried_chroma_zero(self.repo)
 
         # Load global hardware settings
@@ -1176,6 +1232,7 @@ class DesktopSessionManager(QObject):
         self.state.film_strip_scrollbar = bool(self.repo.get_global_setting("film_strip_scrollbar", True))
         self.state.auto_thumbnail_refresh = bool(self.repo.get_global_setting("auto_thumbnail_refresh", False))
         self.state.auto_roll_average = bool(self.repo.get_global_setting("auto_roll_average", True))
+        self.state.auto_orient_new = bool(self.repo.get_global_setting("auto_orient_new", True))
         self.state.color_vision = str(self.repo.get_global_setting("color_vision", "standard") or "standard")
         self.state.zone_hover_highlight = bool(self.repo.get_global_setting("zone_hover_highlight", True))
         self.state.cursor_probe = bool(self.repo.get_global_setting("cursor_probe", False))
@@ -1290,7 +1347,7 @@ class DesktopSessionManager(QObject):
     def _carry_thumbnail(self, old: Dict[str, Any], new: Dict[str, Any]) -> None:
         """Give a replacement frame the thumbnail of the frame it was made from.
 
-        The background pass reads no geometry (`get_thumbnail_worker`), so it would render a rotated frame unrotated.
+        A picture that was rendered beats the quick one the background pass would make.
         """
         old_key, new_key = asset_thumbnail_key(old), asset_thumbnail_key(new)
         icon = self.state.thumbnails.get(old_key)
@@ -1396,6 +1453,12 @@ class DesktopSessionManager(QObject):
             self.state.auto_roll_average = on
             self.repo.save_global_setting("auto_roll_average", on)
             self.auto_roll_average_changed.emit(on)
+
+    def set_auto_orient_new(self, on: bool) -> None:
+        if self.state.auto_orient_new != on:
+            self.state.auto_orient_new = on
+            self.repo.save_global_setting("auto_orient_new", on)
+            self.auto_orient_new_changed.emit(on)
 
     def set_color_vision(self, key: str) -> None:
         if self.state.color_vision != key:
@@ -1505,8 +1568,10 @@ class DesktopSessionManager(QObject):
         rows = [r for r in rows if "description_fields" not in r.fields]
 
         sticky_cfg = load_sticky_config(self.repo)
+        if sticky_cfg is not None and not sticky_cfg.geometry.rotated_by_hand:
+            rows = [r for r in rows if r.id != "geometry.rotation"]  # Auto Orient found it for that photo alone
         if sticky_cfg is not None and rows:
-            config = apply_selected_fields(sticky_cfg, config, rows)
+            config = apply_selected_fields(sticky_cfg, config, rows, by_hand=False)
 
         # Unset (None) inherits the sticky roll choice, then the gear-only defaults; an
         # explicit per-frame tuple is left alone.
@@ -1646,6 +1711,7 @@ class DesktopSessionManager(QObject):
         from dataclasses import asdict
 
         snapshot = sticky_snapshot(config)
+        snapshot["rotated_by_hand"] = not self.rotation_is_found(self.state.selected_file_idx, config)
 
         def keep_stored(keys: Iterable[str]) -> None:
             stored = self.repo.get_global_setting(STICKY_CONFIG_KEY)
@@ -1677,14 +1743,22 @@ class DesktopSessionManager(QObject):
                 BRUSH_SIZE_KEY: int(config.retouch.manual_dust_size),
             }
         )
+        turning = {"geometry.rotation", "geometry.flip_horizontal", "geometry.flip_vertical"}
+        turn = {row.id: selected_flat_dict(config, [row]) for row in load_sticky_rows(self.repo) if row.id in turning}
+        if "geometry.rotation" in turn:
+            turn["geometry.rotation"]["rotated_by_hand"] = snapshot["rotated_by_hand"]
+        if turn != self._carried_turn:
+            self._carried_turn = turn
+            self.carried_turn_changed.emit()
 
     @staticmethod
     def _asset_defaults(config: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
         """Overlay everything an asset contributes that is not an edit: what the asset *is*.
 
         Its film process if it is a composite (a fresh hash would otherwise take the stale
-        sticky mode), a merge's seeded shadow lift, and the triplet/stitch/bracket wiring —
-        which also *clears* those on a plain frame, so nothing leaks between assets.
+        sticky mode), which way up Auto Orient found it, a merge's seeded shadow lift, and the
+        triplet/stitch/bracket wiring — which also *clears* those on a plain frame, so nothing
+        leaks between assets.
 
         Shared by hydration and by Reset Settings so the two cannot drift on what an asset
         contributes. They still differ on the edit itself: a fresh open starts from the
@@ -1692,6 +1766,7 @@ class DesktopSessionManager(QObject):
         """
         config = resolve_asset_process_mode(config, asset)
         config = resolve_asset_capture(config, asset)
+        config = resolve_asset_upright(config, asset)
         config = resolve_asset_hdr_seed(config, asset)
         return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(config, asset), asset), asset)
 
@@ -1823,12 +1898,16 @@ class DesktopSessionManager(QObject):
         A composite's inherited mode, else a saved edit's. Deliberately not the sticky
         global: that is a guess about the next file, and a caller asking this question
         wants to know whether an answer exists, not to be handed the last roll's default.
+        """
+        return str(asset["process_mode"]) if asset.get("process_mode") else self.stored_mode_and_orientation(asset)[0]
+
+    def stored_mode_and_orientation(self, asset: dict) -> Tuple[str, Tuple[int, bool, bool]]:
+        """stored_process_mode, and how the frame stands: by its saved edit, else by the way up Auto Orient
+        found. A mirror carried to a frame with no edit is not seen.
 
         Cheaper than config_for_asset on purpose — the filmstrip asks it once per frame of
         a roll, and a full hydration would read every sticky global that many times.
         """
-        if asset.get("process_mode"):
-            return str(asset["process_mode"])
         saved = load_or_promote(
             self.repo,
             asset["hash"],
@@ -1837,7 +1916,8 @@ class DesktopSessionManager(QObject):
             composite=bool(asset.get("hdr_paths") or asset.get("stitch_paths")),
             forked="#roll:" in asset["hash"],
         )
-        return str(saved.process.process_mode) if saved is not None else ""
+        mode = asset.get("process_mode") or (saved.process.process_mode if saved is not None else "")
+        return str(mode), (int(asset.get("upright") or 0) % 4, False, False) if saved is None else orientation_key(saved.geometry)
 
     def select_file(self, index: int, selection_override: Optional[List[int]] = None) -> None:
         """
@@ -1978,6 +2058,59 @@ class DesktopSessionManager(QObject):
                 f["capture"] = mode
             else:
                 f.pop("capture", None)
+
+    def _stamp_upright(self) -> None:
+        """Marks each loaded frame Auto Orient looked at with the rotation it found, ``upright``: None when it could not tell."""
+        files = [f for f in self.state.uploaded_files if f.get("hash")]
+        found = self.repo.load_upright_turns([unforked_hash(f["hash"]) for f in files])
+        for f in files:
+            key = unforked_hash(f["hash"])
+            if key in found:
+                f["upright"] = found[key]
+            else:
+                f.pop("upright", None)
+
+    def store_upright(self, found: Dict[str, Optional[int]]) -> None:
+        """Remember Auto Orient's {asset hash: rotation, or None when it could not tell}, so it looks at
+        no photo twice. A frame with no saved edit opens that way up from now on."""
+        if found:
+            rows = {unforked_hash(h): rotation for h, rotation in found.items()}
+            trichromes = {unforked_hash(f["hash"]) for f in self.state.uploaded_files if is_plain_triplet(f)}
+            rows |= {trichrome_doubt(h): None for h in trichromes & rows.keys()}
+            self.repo.save_upright_turns(rows)
+            self._stamp_upright()
+
+    def stand_upright(self, file_hash: str, upright: int) -> None:
+        """Turn a photo to the way up that Auto Orient's first look found (*upright*, as in resolve_asset_upright).
+        Its saved edit, its undo steps and the last batch's copies of it all turn alike, so the turn is no edit:
+        Undo, Redo and Undo Last Batch go on as if the photo had come in upright. A copy turned by hand stays."""
+
+        def turned(config: WorkspaceConfig) -> WorkspaceConfig:
+            return config if config.geometry.rotated_by_hand else resolve_asset_upright(config, {"upright": upright})
+
+        # A roll's own edit was split off while the photo waited, so the shared one waited too.
+        for key in {file_hash, unforked_hash(file_hash)}:
+            self.repo.rewrite_edits(key, turned)
+        batch = self.last_batch
+        if batch is not None:
+            for configs in (batch.frames, batch.after):
+                if file_hash in configs:
+                    configs[file_hash] = turned(configs[file_hash])
+            if batch.active_hash == file_hash:
+                batch.active_before = turned(batch.active_before)
+        if file_hash == self.state.current_file_hash:
+            if self._preview_history is not None and self._preview_history[0] == file_hash:
+                self._preview_history = (file_hash, turned(self._preview_history[1]))
+            if self._pending_brush_before is not None and self._pending_brush_before[0] == file_hash:
+                self._pending_brush_before = (file_hash, turned(self._pending_brush_before[1]))
+            self.state.config = turned(self.state.config)
+
+    def refresh_unsure_frames(self) -> None:
+        """Lists the frames again after an Auto Orient run, when the strip shows the ones it was not sure
+        about. This can open another frame, so it comes after every write to the open one."""
+        if self.asset_model.sheet_filter == "unsure":
+            self.asset_model.refresh()
+            self.files_changed.emit()
 
     def refresh_capture_marks(self) -> None:
         self._stamp_capture_modes()
@@ -2170,6 +2303,8 @@ class DesktopSessionManager(QObject):
             target_indices = self._scope_indices(scope)
         else:
             target_indices = [self.state.selected_file_idx]
+        # The open frame last: once it is saved, a frame with no edit takes its new mirror.
+        target_indices = sorted(target_indices, key=lambda i: i == self.state.selected_file_idx)
 
         count = 0
         changed_hashes: list[str] = []
@@ -2357,7 +2492,7 @@ class DesktopSessionManager(QObject):
     def rotate_selected_frames(self, direction: int, active_included: bool = True) -> List[str]:
         """Rotates the other selected frames by a quarter-turn. `active_included` only affects the
         count in the status message."""
-        touched_keys = self._turn_selected_frames(lambda config: rotated_config(config, direction))
+        touched_keys = self._turn_selected_frames(lambda config: hand_rotated_config(config, direction))
         if touched_keys:
             total = len(touched_keys) + int(active_included)
             self.settings_synced.emit(tr("Rotated {total} {frame_word}", total=total, frame_word=plural(total, "frame")))
@@ -2908,13 +3043,19 @@ class DesktopSessionManager(QObject):
             self.state.local_selected_mask = -1
         self.update_config(new_config, persist=True)
 
+    def rotation_is_found(self, index: int, config: WorkspaceConfig) -> bool:
+        """Whether *config* stands the way that Auto Orient found for the photo at *index*, untouched by hand."""
+        files = self.state.uploaded_files
+        return 0 <= index < len(files) and config.geometry.rotation != 0 and not turned_by_hand(config.geometry, files[index])
+
     def copy_settings(self, include_bounds: bool = False) -> None:
         import copy
 
         selected = self.state.selected_indices
-        source = self.state.config
+        source, index = self.state.config, self.state.selected_file_idx
         if len(selected) == 1 and not self.selection_is_open_frame():
-            source = self.config_for_asset(self.state.uploaded_files[selected[0]])
+            index = selected[0]
+            source = self.config_for_asset(self.state.uploaded_files[index])
         cfg = copy.deepcopy(source)
         if not include_bounds:
             cfg = replace(
@@ -2927,6 +3068,7 @@ class DesktopSessionManager(QObject):
                 ),
             )
         self.state.clipboard = cfg
+        self.state.clipboard_rotation_found = self.rotation_is_found(index, cfg)
         self.state.clipboard_rows = None
         self.state.clipboard_whole_card = False
         self.state_changed.emit()
@@ -3121,6 +3263,7 @@ class DesktopSessionManager(QObject):
         self._stamp_scenes()
         self._stamp_averages()
         self._stamp_capture_modes()
+        self._stamp_upright()
 
         self.asset_model.refresh()
         self.files_changed.emit()
@@ -3137,6 +3280,11 @@ class DesktopSessionManager(QObject):
         if not valid:
             return
         pos = valid[0]
+        # Parts that Auto Orient turned the same way: their composite stands that way up too.
+        (upright, *others) = {self.state.uploaded_files[i].get("upright") for i in valid}
+        key = unforked_hash(composite["hash"])
+        if upright is not None and not others and not self.repo.load_upright_turns([key]):
+            self.repo.save_upright_turns({key: upright})
         for i in reversed(valid):
             self._drop_thumbnail(self.state.uploaded_files.pop(i))
         marks = self.repo.load_file_marks()
@@ -3145,6 +3293,7 @@ class DesktopSessionManager(QObject):
         self.state.uploaded_files.insert(pos, composite)
         self._stamp_scenes()
         self._stamp_averages([composite["hash"]])
+        self._stamp_upright()
         self.asset_model.refresh()
         self.files_changed.emit()
         self._persist_session()
@@ -3174,6 +3323,7 @@ class DesktopSessionManager(QObject):
         self._stamp_scenes()
         self._stamp_averages()
         self._stamp_capture_modes()
+        self._stamp_upright()
         self.asset_model.refresh()
         self.files_changed.emit()
         self._persist_session()
@@ -3202,6 +3352,7 @@ class DesktopSessionManager(QObject):
         self._stamp_scenes()
         self._stamp_averages()
         self._stamp_capture_modes()
+        self._stamp_upright()
         self.asset_model.refresh()
         self.files_changed.emit()
         self._persist_session()

@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QCo
 
 from negpy.features.flatfield.logic import set_gain_provider
 from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, use_scheme
+from negpy.features.geometry.orient import use_saved_orient_model
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.services.assets.migrations.bounds import migrate_stale_frame_bounds
 from negpy.services.assets.migrations.cast_removal import migrate_legacy_slide_cast_removal
@@ -252,6 +253,7 @@ def _run_headless_render(launch, override_cfg) -> int:
     if os.path.isfile(APP_CONFIG.settings_db_path) and os.path.isfile(APP_CONFIG.edits_db_path):
         repo = StorageRepository(APP_CONFIG.edits_db_path, APP_CONFIG.settings_db_path)
         apply_stored_override(override_cfg, APP_CONFIG, repo.get_global_setting)
+        use_saved_orient_model(repo.get_global_setting)
     app = QCoreApplication(sys.argv)
     app.setApplicationName("NegPy")
     try:
@@ -326,6 +328,7 @@ def main() -> None:
         # skips bool values (see its docstring).
         if override_cfg.low_vram_export_tiling is None:
             APP_CONFIG.low_vram_export_tiling = bool(repo.get_global_setting("low_vram_export_tiling", False))
+        use_saved_orient_model(repo.get_global_setting)
 
         # Resolve flat-field gains by profile id from the on-disk store, which keeps the numpy
         # logic layer free of any storage dependency, then migrate any legacy DB-backed profiles

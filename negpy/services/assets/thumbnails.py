@@ -1,5 +1,5 @@
 import math
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from PIL import Image
 import rawpy
@@ -7,15 +7,32 @@ from negpy.features.geometry.models import GeometryConfig
 from negpy.kernel.system.config import APP_CONFIG
 import negpy_core
 import numpy as np
-from negpy.kernel.image.logic import apply_exif_orientation, ensure_rgb, prepare_thumbnail, srgb_to_linear, uint8_to_float32
+from negpy.kernel.image.logic import (
+    apply_exif_orientation,
+    apply_geometry_orientation,
+    ensure_rgb,
+    prepare_thumbnail,
+    srgb_to_linear,
+    uint8_to_float32,
+)
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.loaders.factory import loader_factory
 from negpy.infrastructure.loaders.helpers import NonStandardFileWrapper, decodes_camera_wb, embedded_preview
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.kernel.system.logging import get_logger
-from negpy.services.assets.thumbnail_fingerprint import OLD_QUICK, QUICK, decode_comment, encode_comment, is_quick
+from negpy.services.assets.thumbnail_fingerprint import (
+    OLD_QUICK,
+    QUICK,
+    is_quick,
+    placed,
+    placed_orientation,
+    read_mark,
+    write_mark,
+)
 
 logger = get_logger(__name__)
+
+AS_THE_FILE_STANDS = (0, False, False)
 
 
 def asset_thumbnail_key(asset: Dict[str, Any]) -> str:
@@ -42,18 +59,6 @@ def thumbnail_cache_key(file_hash: str, is_triplet: bool) -> str:
     where a slide got cached as an inverted negative."""
     base = f"{file_hash}-rgb" if is_triplet else file_hash
     return f"{base}-v3"
-
-
-def orientation_transposes(geometry: GeometryConfig) -> List[Image.Transpose]:
-    """The steps that turn a thumbnail from how its file stands to how *geometry* shows the frame, in
-    `apply_geometry_orientation`'s order."""
-    turns = (Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_270)
-    steps = [turns[geometry.rotation % 4 - 1]] if geometry.rotation % 4 else []
-    if geometry.flip_horizontal:
-        steps.append(Image.Transpose.FLIP_LEFT_RIGHT)
-    if geometry.flip_vertical:
-        steps.append(Image.Transpose.FLIP_TOP_BOTTOM)
-    return steps
 
 
 def _fast_demosaic(raw: Any, file_path: str = "") -> np.ndarray:
@@ -213,6 +218,26 @@ def preview_positive(img: Image.Image, process_mode: str = "") -> Image.Image:
     return Image.fromarray(negpy_core.log_stretch_area_u8(linear, _picture_area(linear)))
 
 
+def turned_image(img: Image.Image, stands: Tuple[int, bool, bool], orientation: Tuple[int, bool, bool]) -> Image.Image:
+    """The pixels of *img*, which *stands* so, in *orientation* (both as in geometry.orient.orientation_key)."""
+    rotation, flip_h, flip_v = stands
+    pixels = apply_geometry_orientation(np.asarray(img.convert("RGB")), 0, flip_h, flip_v)
+    return Image.fromarray(np.ascontiguousarray(apply_geometry_orientation(pixels, orientation[0] - rotation, *orientation[1:])))
+
+
+def turn_placeholder(img: Image.Image, orientation: Tuple[int, bool, bool], asset_store: Any = None, key: str = "") -> Image.Image:
+    """A placeholder turned from how its mark says it stands to *orientation*, and saved so when a store is given.
+    Any other thumbnail comes back as it is."""
+    stands = placed_orientation(read_mark(img))
+    if stands is None or stands == orientation:
+        return img
+    turned = turned_image(img, stands, orientation)
+    write_mark(turned, placed(orientation))
+    if asset_store:
+        asset_store.save_thumbnail(key, turned, fingerprint=placed(orientation))
+    return turned
+
+
 def get_thumbnail_worker(
     file_path: str,
     file_hash: str,
@@ -226,20 +251,33 @@ def get_thumbnail_worker(
     process_mode: str = "",
     *,
     split_axis: str = "x",
-    remake: Optional[Sequence[Image.Transpose]] = None,
+    orientation: Tuple[int, bool, bool] = AS_THE_FILE_STANDS,
+    looked_at: bool = False,
+    remake: bool = False,
     fast_only: bool = False,
     should_cancel: Optional[Callable[[], bool]] = None,
 ) -> Optional[Image.Image]:
     """
-    Checks cache -> extracts/renders -> resize. The result stands as the file does. *remake* makes a cached
-    OLD_QUICK one again, turned by the steps it holds.
+    Checks cache -> extracts/renders -> resize. *orientation* is how the frame stands, and how a new placeholder is
+    made. A stored one comes back as it is, with its mark. *remake* makes those again that may stand another way: a
+    QUICK one that does not say so, if the frame is turned or Auto Orient *looked_at* it since, else it is marked as
+    the file stands. And an OLD_QUICK one always. It needs *process_mode*, or a slide may come out inverted.
     """
+    unknown_turn = None
     try:
         cache_key = thumbnail_cache_key(file_hash, bool(green_path and blue_path))
         if asset_store:
             cached = asset_store.get_thumbnail(cache_key)
-            if isinstance(cached, Image.Image) and not (remake is not None and decode_comment(cached.info.get("comment")) == OLD_QUICK):
-                return cached
+            if isinstance(cached, Image.Image):
+                mark = read_mark(cached)
+                if not remake or mark not in (QUICK, OLD_QUICK):
+                    return cached
+                if mark == QUICK and orientation == AS_THE_FILE_STANDS and not looked_at:
+                    cached = cached.convert("RGB")
+                    write_mark(cached, placed(AS_THE_FILE_STANDS))
+                    asset_store.save_thumbnail(cache_key, cached, fingerprint=placed(AS_THE_FILE_STANDS))
+                    return cached
+                unknown_turn = None if fast_only else cached
 
         ts = APP_CONFIG.thumbnail_size
         img = decode_bounded_source_preview(
@@ -251,7 +289,7 @@ def get_thumbnail_worker(
             should_cancel=should_cancel,
         )
         if img is None:
-            return None
+            return unknown_turn
 
         if half:
             from negpy.services.assets.half_frame import slice_half
@@ -264,22 +302,21 @@ def get_thumbnail_worker(
         # pixel, and on a full-size decode its temporaries cost a gigabyte per worker.
         img.thumbnail((ts, ts), Image.Resampling.LANCZOS)
         square_img: Image.Image = prepare_thumbnail(preview_positive(img, process_mode), ts)
-        for step in remake or ():
-            square_img = square_img.transpose(step)
+        write_mark(square_img, placed(AS_THE_FILE_STANDS))
+        square_img = turn_placeholder(square_img, orientation)
 
         # A canvas render may have saved this frame's thumbnail during the decode; keep it.
         if asset_store:
             stored = asset_store.get_thumbnail_fingerprint(cache_key)
             if stored is None or is_quick(stored):
-                asset_store.save_thumbnail(cache_key, square_img, fingerprint=QUICK)
+                asset_store.save_thumbnail(cache_key, square_img, fingerprint=placed(orientation))
 
-        square_img.info["comment"] = encode_comment(QUICK)  # as one read back from the store carries it
         return square_img
     except InterruptedError:
         return None
     except Exception as e:
         logger.error(f"Thumbnail Error for {file_path}: {e}")
-        return None
+        return unknown_turn
 
 
 def get_rendered_thumbnail(

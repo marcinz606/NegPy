@@ -150,6 +150,7 @@ Per un fotogramma di questo tipo, la scheda Esporta nasconde le impostazioni fis
 *   Una scansione che hai modificato in NegPy usa la sua modifica. Le altre scansioni usano le impostazioni standard.
 *   `--film-mode` imposta la modalità pellicola di una scansione senza una modifica salvata: `color`, `bw`, `slide` o `auto`. `auto` la misura dalla scansione. Senza questa opzione, la scansione viene resa come negativo a colori.
 *   `--auto-crop` ritaglia sull'immagine una scansione che non ha un ritaglio. Usalo per le scansioni che mostrano il supporto o la sorgente luminosa.
+*   `--auto-orient` ruota nel verso giusto una scansione che non ha una rotazione propria. Serve il modello dell'orientamento automatico: per scaricarlo, fai clic una volta su **Orientamento automatico** in NegPy.
 *   Il codice di uscita è 0 quando tutti i file vengono scritti, 1 quando un file non riesce e 2 per un'opzione errata.
 *   Questo comando non cambia la tua libreria NegPy né le tue modifiche. Funziona anche mentre NegPy è aperto.
 
@@ -173,7 +174,7 @@ Un rullino-cartella contiene solo i file della propria cartella. Un file che agg
 
 Per salvare come rullino i fotogrammi della Striscia pellicola, usa la Striscia pellicola. **Salva nel rullino-cartella** rende i fotogrammi che provengono tutti da una cartella il rullino di quella cartella; gli altri suoi file risultano rimossi. **Salva come rullino virtuale…** conserva esattamente questi fotogrammi, da qualsiasi cartella. Salva nel rullino-cartella trasforma anche un rullino virtuale di una sola cartella nel rullino di quella cartella. Il nuovo rullino parte con le impostazioni, i blocchi dei riquadri e le modifiche fatte solo nel rullino aperto. Un fotogramma ha un'unica modifica in ogni rullino che lo contiene; clic destro → **Modifica in modo indipendente in questo rullino** gli dà una modifica propria in un rullino.
 
-<!-- panel:frames src:8ed50a30 -->
+<!-- panel:frames src:d42daa73 -->
 ### Striscia pellicola
 
 La **Striscia pellicola** sotto la barra degli strumenti mostra i fotogrammi aperti in una riga. Trascina verso l'alto il bordo superiore della barra per ingrandire i fotogrammi.
@@ -183,7 +184,7 @@ La riga **Rullino** della barra degli strumenti contiene:
 *   Il nome del rullino e il numero di fotogrammi, di quelli da tenere e di quelli scartati.
 *   La **casella del filtro**: digita parte di un nome file, oppure termini come `film:portra iso:>=400` (vedi sotto). Il pulsante di ricerca, o **Invio**, cerca nell'intera libreria.
 *   **Ordina**: nome, data, scena o numero di fotogramma.
-*   **Filtro foglio**: tutti i fotogrammi, solo da tenere, nascondi scartati, oppure solo non contrassegnati. Il pulsante è evidenziato mentre un filtro nasconde dei fotogrammi.
+*   **Filtro foglio**: tutti i fotogrammi, solo da tenere, nascondi scartati, solo non contrassegnati, oppure i fotogrammi incerti per l'orientamento automatico. Il pulsante è evidenziato mentre un filtro nasconde dei fotogrammi.
 *   **Impostazioni del rullino** (l'etichetta): attrezzatura e dettagli della pellicola per questo fotogramma, per la selezione o per il rullino.
 *   **Applica**: copia le impostazioni scelte di questo fotogramma sulla selezione o sul rullino.
 *   **⋮**: **Aggiungi file…**, **Aggiungi cartella…**, **Salva nel rullino-cartella**, **Salva come rullino virtuale…**, **Aggiorna miniature**, **Cartella monitorata** (carica i nuovi file che uno scanner salva nella cartella del fotogramma più recente), **Chiudi…**, **Chiudi tutti…** (svuota la Striscia pellicola; il rullino resta nella Libreria), **Reimposta i fotogrammi ai valori predefiniti…**, **Ripristina fotogrammi rimossi…** e **Guida alla Striscia pellicola…**.
@@ -204,7 +205,7 @@ Una parola semplice corrisponde al nome del file. I termini `campo:valore` corri
 | `scene:beach` | fotogrammi in una scena |
 | `keeper:` · `rejected:` · `edited:` | fotogrammi contrassegnati o modificati |
 
-I termini si combinano: `film:portra iso:>=400 -rejected:`. I termini dei metadati corrispondono solo ai fotogrammi di cui hai compilato i Metadati. **Ricerca per significato** (attivala in Preferenze → Fotogrammi e modifiche) trova le immagini tramite una descrizione, come "un cane su una spiaggia".
+I termini si combinano: `film:portra iso:>=400 -rejected:`. I termini dei metadati corrispondono solo ai fotogrammi di cui hai compilato i Metadati. **Ricerca per significato** (attivala in Preferenze → Modelli ML) trova le immagini tramite una descrizione, come "un cane su una spiaggia".
 
 ### Contrassegnare i fotogrammi
 
@@ -294,7 +295,7 @@ Quando questa scheda si apre, i riquadri Filtratura, Tono e Risposta della carta
 
 Due riquadri: **Ritaglio** stabilisce la parte dell'immagine che conservi, e **Raddrizza** la ruota e la livella. Entrambi contengono i valori propri di questo fotogramma. Il loro pulsante **Applica ai fotogrammi** li copia sulla selezione o sull'intero rullino ([§1](#fotogramma-o-rullino)).
 
-<!-- panel:autocrop src:33ceed8a -->
+<!-- panel:autocrop src:ddc1a630 -->
 ### 4.1 Ritaglio
 
 Scegli la parte dell'immagine da conservare, a mano o con il Ritaglio automatico.
@@ -306,21 +307,27 @@ Scegli la parte dell'immagine da conservare, a mano o con il Ritaglio automatico
 *   **Modalità** (sezione Impostazioni del ritaglio automatico): **Solo immagine** ritaglia sull'immagine. **Bordo della pellicola** conserva l'intera pellicola con il suo bordo e le perforazioni.
 *   **Scostamento del ritaglio** e **Rifinitura del bordo pellicola** (sezione sotto Modalità): spostano il ritaglio all'interno (positivo) o all'esterno (negativo) del bordo trovato, e stabiliscono quanto entra nel bordo della pellicola (Solo immagine). 0% si ferma al bordo della pellicola e 100% al bordo dell'immagine; oltre il 100% entra nell'immagine per eliminare un bordo bianco.
 *   **Prima squadra**: raddrizza il fotogramma sui bordi della pellicola prima che il Ritaglio automatico lo ritagli.
+*   **Orienta dopo il ritaglio**: ruota l'immagine nel verso giusto dopo che il Ritaglio automatico l'ha ritagliata. Un fotogramma ruotato a mano resta così com'è.
 *   **Ritaglia tutti i fotogrammi** (Solo immagine): ritaglia tutti i fotogrammi insieme. I fotogrammi nitidi aiutano quelli incerti, e i ritagli che hai disegnato restano.
 
 Il Ritaglio automatico richiede che la luce dello scanner o il supporto sia la parte più luminosa della scansione. Lascia stare un fotogramma quando l'immagine è luminosa quanto la luce, o quando il fotogramma successivo occupa gran parte di un lato. Ritaglia a mano un fotogramma del genere, oppure usa **Bordo della pellicola** e rifila verso l'interno.
 
-<!-- panel:geometry src:4e776c3d -->
+<!-- panel:geometry src:b71b38ab -->
 ### 4.2 Raddrizza
 
 Ruota l'immagine e mettila in bolla.
 
 *   **Ruota** e **Rifletti**: ruotano l'immagine di un quarto di giro o la specchiano. La barra degli strumenti ha gli stessi pulsanti.
+*   **Orientamento automatico**: ruota l'immagine, o tutti i fotogrammi selezionati, nel verso giusto a quarti di giro. Un'immagine senza un verso chiaro resta com'è; **Orientamento automatico incerto** nel filtro foglio mostra solo quei fotogrammi. **Orienta il rullino** (scheda Configurazione nella tab Rullino) ruota ogni fotogramma.
 *   **Livella**: traccia una linea lungo l'orizzonte o un bordo verticale, e l'immagine ruota per metterla in bolla.
 *   **Allinea alla pellicola** (anche sulla barra della scheda Geometria): allinea l'immagine ai bordi della pellicola. Ignora il contenuto dell'immagine, quindi una foto scattata inclinata resta inclinata.
 *   **Rotazione fine**: ruota l'immagine di piccole quantità. Positivo è in senso orario. Un ritaglio che hai disegnato si riduce per restare dentro la scansione, anche con Basculaggio e Brandeggio. Si allarga di nuovo quando ruoti indietro, finché non chiudi NegPy.
 *   **Basculaggio** e **Brandeggio** (sezione ripiegabile): raddrizzano un edificio ripreso dal basso (Basculaggio) o un muro ripreso di lato (Brandeggio). **Traccia linee** imposta entrambi da linee lungo i quattro bordi della pellicola.
 *   **Ritaglia gli angoli vuoti**: elimina gli angoli vuoti lasciati da rotazione, Basculaggio e Brandeggio.
+
+NegPy ruota anche ogni nuova foto nel verso giusto una volta, al primo caricamento. Ricorda il risultato e lo usa ogni volta che apri o esporti la foto. Non conta come modifica, quindi la foto continua a seguire i tuoi valori predefiniti. Una foto che hai modificato o ruotato resta com'è. Per evitarlo, disattiva **Orienta le nuove foto** in Preferenze → Modelli ML.
+
+L'orientamento automatico ha bisogno di un piccolo modello (43 MB). NegPy propone il download la prima volta che gli serve. In Preferenze → Modelli ML c'è anche il modello **Lite**: un download più piccolo (10 MB) e più veloce sulla maggior parte dei computer, ma incerto su qualche foto in più.
 
 Ritaglia prima di un Basculaggio o Brandeggio ampio, altrimenti il bordo della pellicola può entrare nell'inquadratura e scurire la stampa. La distorsione dell'obiettivo si corregge in **Ottica** ([§10.7](#107-ottica)).
 
@@ -543,7 +550,7 @@ Ogni modifica che hai fatto, la più recente in alto (le ultime 100). **Ora** in
 
 Questi riquadri contengono ciò che i fotogrammi di un rullino condividono: la pellicola, come è stata scansionata e le misurazioni del rullino. Ogni riquadro ha la scelta Fotogramma | Rullino ([§1](#fotogramma-o-rullino)). La riga sopra i riquadri nomina i riquadri che questo fotogramma mantiene per sé. Un riquadro chiuso dice che cosa contiene, per esempio **Disattivato** o **Mezzo formato**.
 
-<!-- panel:film src:7a8251e0 -->
+<!-- panel:film src:5697c73c -->
 ### 10.1 Configurazione
 
 Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri e controlli compaiono.
@@ -557,6 +564,7 @@ Che pellicola è e come l'hai scansionata. Queste scelte decidono quali riquadri
 *   **Luce bianca / Luce a banda stretta** (non per un negativo B/N): la luce dietro il negativo, come un visore luminoso (bianca) o uno Scanlight (banda stretta). La scelta vale anche come luce per i nuovi file.
 *   **Bilanciamento del bianco** (fotocamera): **Bil. bianco fotocamera** usa il bilanciamento del bianco della fotocamera. **RAW lineare** decodifica in modo neutro, per la luce a banda stretta. Fotocamera e Luce lo impostano.
 *   **Usa su tutto il rullino**: dà a ogni fotogramma del rullino le scelte di questo fotogramma.
+*   **Orienta il rullino**: ruota ogni fotogramma nel verso giusto (§4.2).
 
 Ogni fotogramma conserva le proprie scelte, quindi un rullino può mescolare fotogrammi da fotocamera e da scanner per pellicola. Una scelta cambia i fotogrammi selezionati e mantiene un supporto di stampa che hai scelto tu.
 
@@ -985,7 +993,6 @@ Menu **⋯** → **Preferenze…** (`Ctrl+,`). Le modifiche si applicano subito;
 
 *   **Trasferisci le impostazioni tra i fotogrammi** e **Impostazioni persistenti…**: cosa prende un nuovo fotogramma dall'ultimo (§1).
 *   **Aggiorna automaticamente le miniature**: genera in background le miniature con le impostazioni di ogni fotogramma, Ritaglio automatico incluso. Per un fotogramma nuovo avviene una sola volta, dopo le anteprime rapide del rullino. Una miniatura non aggiornata viene rigenerata quando si apre un rullino e dopo una modifica a molti fotogrammi. Se disattivato (predefinito), un fotogramma nuovo mantiene l'anteprima rapida, e uno non aggiornato il punto ambra, finché non lo apri o non usi **Aggiorna miniature**.
-*   **Ricerca per significato**: trova i fotogrammi tramite una descrizione (§2).
 *   **Gestisci database…**: dimensioni, cancellazione delle modifiche salvate e cartelle della libreria.
 
 ### Prestazioni
@@ -996,6 +1003,12 @@ Menu **⋯** → **Preferenze…** (`Ctrl+,`). Le modifiche si applicano subito;
 *   **Mostra avviso di memoria GPU**: ti avvisa quando un'anteprima HQ viene ridotta per rientrare.
 *   **Dimensioni dell'anteprima**: la risoluzione dell'area di lavoro. Più alta è più nitida e usa più memoria.
 *   **Cache delle anteprime**, **Limite della cache delle anteprime**, **Buffer HQ** e **Fotogrammi resi**: quanta memoria usa NegPy. Ogni riga mostra la raccomandazione per questo computer. Puoi impostare un valore più alto, e il suggerimento diventa allora ambra.
+
+### Modelli ML
+
+*   **Ricerca per significato**: trova i fotogrammi tramite una descrizione (§2).
+*   **Orienta le nuove foto**: ruota ogni foto nel verso giusto una volta, al primo caricamento (§4.2). È attivo per impostazione predefinita.
+*   **Modello per l'orientamento**: **Completo** (43 MB) è sicuro su qualche foto in più. **Lite** (10 MB) è più veloce sulla maggior parte dei computer.
 
 ### Sostituzione all'avvio (`override.toml`)
 

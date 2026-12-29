@@ -11,6 +11,7 @@ from negpy.desktop.view.canvas.toolbar import ActionToolbar
 from negpy.desktop.view.canvas.widget import ImageCanvas
 from negpy.features.geometry.logic import autocrop_detection_key
 from negpy.infrastructure.storage.repository import StorageRepository
+from negpy.services.rendering.image_processor import ArmedCrop
 
 
 @pytest.fixture
@@ -120,7 +121,7 @@ def _remember_overwrite(controller) -> None:
 
 def _detect_crop(controller) -> None:
     key = autocrop_detection_key(controller.state.config.geometry)
-    controller._freeze_resolved_auto_crop({"autocrop_resolved": ((0.1, 0.1, 0.9, 0.9), key, None, False)})
+    controller._freeze_resolved_auto_crop({"autocrop_resolved": ArmedCrop((0.1, 0.1, 0.9, 0.9), key, None, False)})
 
 
 def _edit_other_frame(controller, **sections) -> None:

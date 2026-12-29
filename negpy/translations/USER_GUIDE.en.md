@@ -150,6 +150,7 @@ For such a frame, the Export tab hides the settings that the command set and lis
 *   A scan you edited in NegPy uses its edit. Another scan uses the standard settings.
 *   `--film-mode` sets the Film Mode of a scan with no saved edit: `color`, `bw`, `slide` or `auto`. `auto` measures it from the scan. Without this flag, such a scan renders as a color negative.
 *   `--auto-crop` crops to the picture a scan that has no crop. Use it for scans that show the holder or the light source.
+*   `--auto-orient` turns upright a scan that has no rotation of its own. It needs the Auto Orient model: click **Auto Orient** in NegPy once to download it.
 *   The exit code is 0 when all files are written, 1 when a file fails and 2 for a bad flag.
 *   This command does not change your NegPy library or edits. It works while NegPy is open.
 
@@ -183,7 +184,7 @@ The toolbar's **Roll** row holds:
 *   The roll's name and count of frames, keepers and rejects.
 *   The **filter box**: type part of a file name, or terms such as `film:portra iso:>=400` (below). The search button, or **Enter**, searches the whole library.
 *   **Sort**: name, date, scene or frame number.
-*   **Sheet filter**: all frames, keepers only, hide rejected, or unmarked only. The button is highlighted while a filter hides frames.
+*   **Sheet filter**: all frames, keepers, hide rejected, unmarked, or **Auto Orient Not Sure**. It is highlighted while it hides frames.
 *   **Roll Settings** (the tag): gear and film details for this frame, the selection or the roll.
 *   **Apply**: copies chosen settings of this frame to the selection or the roll.
 *   **⋮**: **Add Files…**, **Add Folder…**, **Save to Folder Roll**, **Save as Virtual Roll…**, **Update Thumbnails**, **Hot Folder** (loads new files that a scanner saves in the newest frame's folder), **Unload…**, **Unload All…** (empties the Film Strip; the roll stays in the Library), **Reset Frames to Defaults…**, **Restore Removed Frames…** and **Film Strip Guide…**.
@@ -204,7 +205,7 @@ A plain word matches the file name. `field:value` terms match frame data, and a 
 | `scene:beach` | frames in a scene |
 | `keeper:` · `rejected:` · `edited:` | marked or edited frames |
 
-Terms combine: `film:portra iso:>=400 -rejected:`. Metadata terms match only frames whose Metadata you filled in. **Search by Meaning** (on in Preferences → Frames & Edits) finds pictures by description, such as "a dog on a beach".
+Terms combine: `film:portra iso:>=400 -rejected:`. Metadata terms match only frames whose Metadata you filled in. **Search by Meaning** (Preferences → ML Models) finds pictures by description, such as "a dog on a beach".
 
 ### Marking frames
 
@@ -306,6 +307,7 @@ Choose the part of the picture to keep, by hand or with Auto Crop.
 *   **Mode** (Auto Crop Settings fold): **Image only** crops to the picture. **Film edge** keeps the whole film with its border and holes.
 *   **Crop Offset** and **Rebate Trim** (fold under Mode): move the crop inside (positive) or outside (negative) the found edge, and set how far it cuts into the film border (Image only). 0% stops at the film edge and 100% at the picture edge; above 100% cuts into the picture to remove a white border.
 *   **Square First**: straightens the frame to its film edges before Auto Crop crops it.
+*   **Orient After Crop**: turns the picture upright after Auto Crop crops it. A frame you rotated stays as it is.
 *   **Crop All Frames** (Image only): crops every frame together. Clear frames help unclear ones, and crops you drew stay.
 
 Auto Crop needs the scanner light or holder to be the brightest part of the scan. It leaves a frame alone when the picture is as bright as the light, or when the next frame fills a large part of one side. Crop such a frame by hand, or use **Film edge** and trim in.
@@ -316,11 +318,16 @@ Auto Crop needs the scanner light or holder to be the brightest part of the scan
 Turn the picture and make it level.
 
 *   **Rotate** and **Flip**: turn the picture a quarter turn, or mirror it. The toolbar has the same buttons.
+*   **Auto Orient**: turns the picture, or all selected frames, upright in quarter turns. A picture with no clear way up stays as it is; **Auto Orient Not Sure** in the Sheet filter shows just those frames. **Auto Orient Roll** ([§10.1](#101-setup)) turns every frame.
 *   **Level**: draw a line along the horizon or a vertical edge, and the picture turns to make it level.
 *   **Square to Film** (also on the Geometry tab's bar): lines the picture up with the edges of the film. It ignores what is in the picture, so a photo taken at a tilt stays tilted.
 *   **Fine Rotation**: turns the picture by small amounts. Positive is clockwise. A crop you drew shrinks to stay inside the scan, also with Tilt and Swing. It grows back when you turn back, until you close NegPy.
 *   **Tilt** and **Swing** (fold): straighten a building shot from below (Tilt) or a wall shot from one side (Swing). **Draw Lines** sets both from lines along the four film edges.
 *   **Crop Empty Corners**: crops away the empty corners that rotation, Tilt and Swing leave.
+
+NegPy also turns each new photo upright once, when you first load it. NegPy remembers the result and uses it whenever you open or export the photo. This does not count as an edit, so the photo keeps following your defaults. A photo you edited or turned stays as it is. To stop this, turn off **Auto Orient New Photos** in Preferences → ML Models.
+
+Auto Orient needs a small model (43 MB). NegPy offers the download the first time it needs the model. Preferences → ML Models also has a **Lite** model: a smaller download (10 MB) and faster on most computers, but not sure about a few more photos.
 
 Crop before a large Tilt or Swing, or the film border can come into view and darken the print. Lens distortion is fixed in **Optics** ([§10.7](#107-optics)).
 
@@ -554,13 +561,14 @@ What the film is and how you scanned it. These choices decide which cards and co
 *   **Encoding** (Positive TIFF): how the samples encode light. **Auto** reads the file's ICC profile, else takes linear above 8 bits and sRGB at 8 bits. **Linear** is a scanner's linear output, such as Nikon Scan with color management off. **2.2** is a 2.2 gamma in Adobe RGB primaries. Pick Linear or 2.2 to match the scanner software.
 *   **Scanned With** (fold): how you scanned this frame.
 *   **Camera / Film Scanner**: what you scanned this frame with, read from the file until you pick one. A pick also sets the Scan tab's scanner. With no frame open, it sets the next scan.
-*   **White Light / Narrowband Light** (not for a B&W negative): the light behind the negative, such as a lightbox (white) or a Scanlight (narrowband). A pick is also the light for new files.
+*   **White Light / Narrowband Light** (not for a B&W negative): the light behind the negative, such as a lightbox (white) or a Scanlight (narrowband). A pick also applies to new files.
 *   **White Balance** (camera): **Camera WB** uses the camera's white balance. **Linear RAW** decodes neutral, for narrowband light. Camera and Light set it.
-*   **Use on Whole Roll**: gives every frame of the roll this frame's choices.
+*   **Use on Whole Roll**: gives the whole roll this frame's choices.
+*   **Auto Orient Roll**: turns every frame upright (§4.2).
 
 Each frame keeps its own choices, so a roll can mix camera and film scanner frames. A pick changes the selected frames and keeps a print stock you picked.
 
-A camera shows Raw Decode and Optics. With narrowband light it also shows Trichrome and Calibration.
+A camera shows Raw Decode and Optics. Narrowband light also shows Trichrome and Calibration.
 
 <!-- panel:assembly -->
 ### 10.2 Frame Assembly
@@ -986,7 +994,6 @@ Shows the whole strip, to place and pick the frames before the scan. Click a fra
 *   **Carry Settings Between Frames** and **Persistent Settings…**: what a new frame takes from the last one (§1).
 *   **Update Thumbnails Automatically**: renders thumbnails in the background with each frame's settings, Auto Crop included. A new frame gets this once, after the quick previews of the roll. An out-of-date thumbnail is rendered again when a roll opens and after a change to many frames. Off (the default), a new frame keeps its quick preview, and an out-of-date one its amber dot, until you open it or use **Update Thumbnails**.
 *   **Measure Roll Average Automatically**: measures the roll average in the background when a frame is new or its crop or Metering changes. On is the default. Off, the average changes only when you run **Roll Analysis**.
-*   **Search by Meaning**: find frames by description (§2).
 *   **Manage Database…**: sizes, clearing saved edits, and library folders.
 
 ### Performance
@@ -997,6 +1004,12 @@ Shows the whole strip, to place and pick the frames before the scan. Click a fra
 *   **Show GPU Memory Warning**: tells you when an HQ preview is reduced to fit.
 *   **Preview size**: the canvas resolution. Higher is sharper and uses more memory.
 *   **Preview cache**, **Preview cache limit**, **HQ buffers** and **Rendered frames**: how much memory NegPy uses. Each row shows the recommendation for this computer. You can set a higher value, and the hint then turns amber.
+
+### ML Models
+
+*   **Search by Meaning**: find frames by description (§2).
+*   **Auto Orient New Photos**: turns each photo upright once, when you first load it (§4.2). On is the default.
+*   **Auto Orient Model**: **Full** (43 MB) is sure about a few more photos. **Lite** (10 MB) is faster on most computers.
 
 ### Startup override (`override.toml`)
 

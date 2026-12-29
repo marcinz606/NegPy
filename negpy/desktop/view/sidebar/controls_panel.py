@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 
 from negpy.desktop.controller import AppController
+from negpy.desktop.session import found_rotation, turned_by_hand
 from negpy.desktop.view.shortcut_registry import label_with_shortcut, tooltip_with_shortcut
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import (
@@ -17,6 +18,7 @@ from negpy.desktop.view.styles.templates import (
     gradient_icon,
     header_actions,
     hint_label,
+    labeled_action,
     section_subheader,
     wrap_tooltip,
 )
@@ -159,6 +161,11 @@ _PRINT_ONLY_CARDS: dict[str, str] = {
 }
 
 
+def _open_asset(state) -> dict:
+    index, files = state.selected_file_idx, state.uploaded_files
+    return files[index] if 0 <= index < len(files) else {}
+
+
 def _default_exposure_field(field: str, process_mode: str):
     """The value *field* defaults to on this frame. Auto Density/Auto Grade
     (auto_meter_for_mode) and Cast Removal (cast_removal_for_mode) default per mode;
@@ -254,6 +261,13 @@ class ControlsPanel(QWidget):
         scan_row.addWidget(self.scan_setup_sidebar.summary)
         setup_layout.addLayout(scan_row)
         setup_layout.addWidget(scan_fold)
+        self.orient_roll_btn = labeled_action(
+            "mdi6.compass-outline",
+            tr("Auto Orient Roll"),
+            tr("Auto Orient Roll: turn every frame upright. A frame with no clear way up stays as it is."),
+        )
+        self.orient_roll_btn.clicked.connect(lambda: self.controller.request_batch_auto_orient())
+        setup_layout.addWidget(self.orient_roll_btn)
         self.film_section = self._make_section(
             tr("Setup"),
             "film",
@@ -672,7 +686,9 @@ class ControlsPanel(QWidget):
             (self.flatfield_sidebar.check_btn, "toggle_flatfield_peek"),
             (self.autocrop_sidebar.auto_frame_btn, "auto_crop"),
             (self.autocrop_sidebar.square_btn, "auto_crop_square"),
+            (self.autocrop_sidebar.orient_btn, "auto_crop_orient"),
             (self.autocrop_sidebar.auto_crop_all_btn, "batch_autocrop"),
+            (self.orient_roll_btn, "batch_orient"),
             (self.tone_sidebar.auto_density_action, "toggle_auto_density"),
             (self.tone_sidebar.auto_grade_action, "toggle_auto_grade"),
             (self.tone_sidebar.auto_both_action, "toggle_auto_both"),
@@ -814,6 +830,7 @@ class ControlsPanel(QWidget):
         for btn, text, action_id in (
             (geo.rot_l_btn, tr("Rotate 90° counter-clockwise."), "rotate_ccw"),
             (geo.rot_r_btn, tr("Rotate 90° clockwise."), "rotate_cw"),
+            (geo.auto_orient_btn, tr("Auto Orient: turn the picture upright."), "auto_orient"),
             (geo.flip_h_btn, tr("Flip the picture left to right."), "flip_h"),
             (geo.flip_v_btn, tr("Flip the picture top to bottom."), "flip_v"),
         ):
@@ -1332,11 +1349,14 @@ class ControlsPanel(QWidget):
 
     def _reset_geometry_fields(self) -> None:
         """Geometry's own fields alone: a plain session.reset_section("geometry") would
-        take Crop and Lens Correction with it."""
+        take Crop and Lens Correction with it. A photo that Auto Orient turned stays upright."""
         from dataclasses import replace
 
         cfg = self.controller.state.config
-        new_geo = replace(cfg.geometry, **{f: getattr(_DEFAULT_GEOMETRY, f) for f in GEOMETRY_FIELDS})
+        defaults = {f: getattr(_DEFAULT_GEOMETRY, f) for f in GEOMETRY_FIELDS} | {
+            "rotation": found_rotation(_open_asset(self.controller.state))
+        }
+        new_geo = replace(cfg.geometry, rotated_by_hand=False, **defaults)
         new_geo = self.controller.keep_crop_on_photo(new_geo)
         self.controller.apply_config(replace(cfg, geometry=new_geo), persist=True)
 
@@ -1438,7 +1458,8 @@ class ControlsPanel(QWidget):
         )
 
         geo = cfg.geometry
-        geometry_count = sum(getattr(geo, f) != getattr(_geo, f) for f in GEOMETRY_FIELDS)
+        geometry_count = sum(getattr(geo, f) != getattr(_geo, f) for f in GEOMETRY_FIELDS if f != "rotation")
+        geometry_count += turned_by_hand(geo, _open_asset(self.controller.state))
         # A rect counts once, as a hand-drawn crop; an auto rect is Auto Crop's result.
         autocrop_count = sum(getattr(geo, f) != getattr(_geo, f) for f in CROP_FIELDS if f not in ("crop_rect", "crop_detect_key"))
         autocrop_count += has_manual_crop(geo)
