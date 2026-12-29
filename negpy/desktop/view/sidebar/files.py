@@ -1449,10 +1449,11 @@ class _FilmStripView(_FilmGridView):
         event.accept()
 
 
-# The Roll row: the widest its roll name and tally get, and the filter box's width below which
-# the save button shows its icon alone.
+# The Roll row: the widest its roll name and tally get, and the filter box's widths below which
+# the save button, then the Frames menu, show their icon alone.
 _ROLL_TITLE_MAX_WIDTH = 280
 _FILTER_ROOM = 140
+_FILTER_LEAST = 90
 # Belongs to the saved session: only a restored session turns the Hot Folder back on.
 _HOT_FOLDER_KEY = "session_hot_folder"
 
@@ -1576,10 +1577,11 @@ class FileBrowser(QWidget):
             btn.setIconSize(icon_size)
             btn.setFixedHeight(btn_height)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        # 1 while the save button shows its icon alone, for want of room for its label.
+        # How many labels the row has no room for: the save button's, then the Frames menu's.
         self._roll_fit = 0
         self._save_label = ""
         self._save_named_width = 0
+        self._frames_named_width = 0
         self._save_roll_wanted = False
         # Naming the save button changes its width, which re-enters the row's layout when done
         # from inside the filter box's resize.
@@ -1678,7 +1680,7 @@ class FileBrowser(QWidget):
 
         self.hot_folder_action = QAction(tr("Hot Folder"), self)
         self.hot_folder_action.setCheckable(True)
-        # The ⋮ menu holds the switch; the row shows this while it is on, since a watched
+        # The Frames menu holds the switch; the row shows this while it is on, since a watched
         # folder keeps loading files. A click turns it off.
         self.hot_folder_btn = QToolButton()
         self.hot_folder_btn.setCheckable(True)
@@ -1697,11 +1699,12 @@ class FileBrowser(QWidget):
         self.roll_menu_btn = QToolButton()
         self.roll_menu_btn.setIcon(qta.icon("fa5s.ellipsis-v", color=THEME.text_primary))
         self.roll_menu_btn.setIconSize(icon_size)
+        self.roll_menu_btn.setText(tr("Frames"))
         self.roll_menu_btn.setFixedHeight(btn_height)
         self.roll_menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.roll_menu_btn.setToolTip(tr("Add frames, the Hot Folder, and start, close or reset the roll"))
         self.roll_menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.roll_menu_btn.setObjectName("toolbar_overflow")
+        self._name_frames_button()
         roll_menu = QMenu(self.roll_menu_btn)
         roll_menu.setToolTipsVisible(True)
         roll_menu.addAction(tr("Add Files…")).triggered.connect(self.prompt_add_files)
@@ -1731,7 +1734,7 @@ class FileBrowser(QWidget):
         self.roll_menu_btn.setMenu(roll_menu)
 
         # The toolbar's Roll mode shows this row: what the strip holds, the box that filters the
-        # frames and searches the library, how they are sorted and shown, Apply and the ⋮ menu.
+        # frames and searches the library, how they are sorted and shown, Apply and the Frames menu.
         self.roll_row = QWidget()
         roll_layout = QHBoxLayout(self.roll_row)
         roll_layout.setContentsMargins(0, 0, 0, 0)
@@ -1947,8 +1950,7 @@ class FileBrowser(QWidget):
         self.restore_removed_action.setEnabled(is_folder and bool(self.controller.removed_frame_count(roll_id)))
 
     def _on_reset_roll(self) -> None:
-        """Reset every visible frame back to its own defaults, from the Film Strip
-        header's ⋮ menu."""
+        """Reset every visible frame back to its own defaults, from the Frames menu."""
         count = len(self.session.asset_model.visible_actual_indices_ordered())
         if count and confirm_reset_frames(self, count, roll=True):
             self.controller.request_reset_roll()
@@ -1973,7 +1975,7 @@ class FileBrowser(QWidget):
         self._save_to_folder = to_folder
         if to_folder:
             self._save_label = tr("Save to Folder Roll")
-            tip = tr("Save these frames as a folder roll, or use Save as Virtual Roll… in the ⋮ menu to keep exactly these frames")
+            tip = tr("Save these frames as a folder roll, or use Save as Virtual Roll… in the Frames menu to keep exactly these frames")
         else:
             self._save_label = tr("Save as Virtual Roll…")
             tip = tr("Save these frames as a virtual roll, a fixed list of frames that new files never join")
@@ -1990,6 +1992,19 @@ class FileBrowser(QWidget):
         if self._roll_fit:
             name_labeled_button(btn, text, sheet, False)
 
+    def _name_frames_button(self) -> None:
+        """The Frames menu's name and chevron, or its icon alone while the row has no room for them."""
+        btn = self.roll_menu_btn
+        # Measured named every time, as the save button is.
+        for named in (True, False) if self._roll_fit > 1 else (True,):
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly if named else Qt.ToolButtonStyle.ToolButtonIconOnly)
+            btn.setObjectName("" if named else "toolbar_overflow")
+            btn.setProperty("dropdown", named)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            if named:
+                self._frames_named_width = btn.sizeHint().width()
+
     def _on_save_roll_button(self) -> None:
         self._forget_save_choice()
         if self._save_choice()[0] == "ready":
@@ -1998,7 +2013,7 @@ class FileBrowser(QWidget):
             self._on_save_roll_clicked()
 
     def _sync_save_actions(self) -> None:
-        """Save to Folder Roll in the ⋮ menu, read again as the menu opens. Save as Virtual Roll…
+        """Save to Folder Roll in the Frames menu, read again as the menu opens. Save as Virtual Roll…
         stays enabled, so its shortcut always works; with nothing loaded the save says so."""
         self._forget_save_choice()
         choice, reason = self._save_choice()
@@ -2341,14 +2356,19 @@ class FileBrowser(QWidget):
         return False
 
     def _fit_roll_row(self) -> None:
-        """The save button shows its icon alone while its label would leave the filter box narrower than _FILTER_ROOM."""
-        label = self._save_named_width - self.save_roll_btn.sizeHint().width() if self._roll_fit else 0
-        room = self.search_input.width() - label
+        """The labels give way to the filter box: the save button's below _FILTER_ROOM, the Frames menu's below _FILTER_LEAST."""
+        save_label = self._save_named_width - self.save_roll_btn.sizeHint().width() if self._roll_fit else 0
+        frames_label = self._frames_named_width - self.roll_menu_btn.sizeHint().width() if self._roll_fit > 1 else 0
+        room = self.search_input.width() - frames_label
         # A step back needs a margin: a width right at the edge must not flicker.
-        fit = 0 if room >= _FILTER_ROOM + (THEME.space_2xl if self._roll_fit else 0) else 1
+        if room - save_label >= _FILTER_ROOM + (THEME.space_2xl if self._roll_fit else 0):
+            fit = 0
+        else:
+            fit = 1 if room >= _FILTER_LEAST + (THEME.space_2xl if self._roll_fit > 1 else 0) else 2
         if fit != self._roll_fit:
             self._roll_fit = fit
             self._name_save_roll_button()
+            self._name_frames_button()
 
     def _on_adjust_half_frame_split(self, path: str, base_hash: str) -> None:
         """Open the rectangle editor for one file, defaulting Apply to just that

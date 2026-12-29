@@ -206,7 +206,7 @@ def test_abort_shows_only_for_an_abortable_job(qapp):
 
 def test_frame_position_follows_the_film_strip_order_and_filter(qapp):
     from negpy.desktop.session import AppState, AssetListModel
-    from negpy.desktop.view.canvas.toolbar import frame_position
+    from negpy.desktop.view.canvas.hud import frame_position
 
     state = AppState()
     state.uploaded_files = [
@@ -243,12 +243,12 @@ def test_info_off_shows_nothing():
     assert frame_info(INFO_OFF, _config(), "roll.nef", "4032 x 3024 px", ["Paper"]) == ("", "")
 
 
-def test_info_basic_is_name_size_and_the_brief_recipe():
+def test_info_basic_is_count_name_size_and_the_brief_recipe():
     from negpy.desktop.view.canvas.hud import INFO_BASIC, frame_info
 
     recipe = ["Crystal Archive", "Print Density 1.10", "Grade ISO-R 2"]
     assert frame_info(INFO_BASIC, _config(), "roll.nef", "4032 x 3024 px", recipe, "3 / 36", "Crystal") == (
-        "roll.nef · 4032 x 3024 px",
+        "3 / 36 · roll.nef · 4032 x 3024 px",
         "Crystal Archive · Print Density 1.10 · Grade ISO-R 2",
     )
 

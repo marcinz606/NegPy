@@ -187,3 +187,26 @@ def test_a_rebind_reaches_the_arrows(win):
     finally:
         win.shortcut_manager.apply_bindings(old)
     assert "Alt" not in win.strip_arrow.toolTip()
+
+
+def test_the_frame_count_returns_when_a_filter_that_hid_the_open_frame_goes_off(win):
+    session = win.controller.session
+    files, state = session.state.uploaded_files, session.state
+    before = state.selected_file_idx, list(state.selected_indices), state.current_file_path, state.current_file_hash
+    files[:] = [{"name": f"{n}.raw", "path": f"/tmp/{n}.raw", "hash": n, "keeper": n == "b"} for n in "abc"]
+    state.selected_file_idx, state.selected_indices, state.current_file_path, state.current_file_hash = 0, [0], "/tmp/a.raw", "a"
+    session.asset_model.refresh()
+
+    def count() -> str:
+        return win.canvas.hud.lbl_left.text().split(" · ")[0]
+
+    try:
+        assert count() == "1 / 3"
+        session.asset_model.set_sheet_filter("keepers")
+        state.selected_file_idx, state.selected_indices = -1, []
+        win.file_browser._apply_sheet_filter("all", save=False)
+        assert count() == "1 / 3"
+    finally:
+        files.clear()
+        state.selected_file_idx, state.selected_indices, state.current_file_path, state.current_file_hash = before
+        session.asset_model.refresh()

@@ -68,13 +68,20 @@ def _export_line(export: Any) -> str:
     return " · ".join(p for p in (size, paper) if p)
 
 
+def frame_position(model, actual_idx: int) -> str:
+    """n / total in the Film Strip's order and filter, the one Next and Previous follow."""
+    total = model.rowCount()
+    row = model.actual_to_display(actual_idx)
+    return f"{row + 1} / {total}" if total > 1 and row >= 0 else ""
+
+
 def frame_info(level: int, config: Any, filename: str, res: str, recipe: List[str], position: str = "", proof: str = "") -> Tuple[str, str]:
     """Left and right strip text for an info level: the frame on the left, its print recipe on the right.
     The caller passes the brief recipe at Basic and the whole one at Full."""
     if level == INFO_OFF or not filename:
         return "", ""
     if level == INFO_BASIC:
-        return " · ".join(s for s in (filename, res) if s), " · ".join(recipe)
+        return " · ".join(s for s in (position, filename, res) if s), " · ".join(recipe)
     meta = config.metadata
     left = " · ".join(s for s in (position, filename, res, _film_line(meta), _camera_line(meta)) if s)
     right = " · ".join(s for s in (*recipe, _export_line(config.export), tr("Proof: {value}", value=proof) if proof else "") if s)

@@ -27,9 +27,9 @@ from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_as, print_film_scale, print_view
-from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, frame_info
+from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, frame_info, frame_position
 from negpy.desktop.view.canvas.reference_pane import ReferencePane
-from negpy.desktop.view.canvas.toolbar import ActionToolbar, frame_position
+from negpy.desktop.view.canvas.toolbar import ActionToolbar
 from negpy.desktop.view.canvas.widget import ImageCanvas
 from negpy.desktop.view.keyboard_shortcuts import RetouchDeleteKeyFilter, SpacePanKeyFilter, setup_keyboard_shortcuts
 from negpy.desktop.view.mac_menu_bar import install_mac_menus
@@ -850,6 +850,8 @@ class MainWindow(QMainWindow):
         self.controller.session.file_selected.connect(lambda _: self.canvas.overlay.on_file_changed())
         self.controller.preview_load_requested.connect(lambda _: self.canvas.overlay.sync_retouch_hover())
         self.controller.session.asset_model.layoutChanged.connect(lambda *_: self._refresh_image_info())
+        # A filter that shows the open frame again selects it after the layout change.
+        self.controller.session.state_changed.connect(self._refresh_image_info)
         self.controller.session.session_emptied.connect(self._on_session_emptied)
 
         self.canvas.clicked.connect(self.controller.handle_canvas_clicked)
