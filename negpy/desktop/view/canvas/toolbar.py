@@ -940,7 +940,7 @@ class ActionToolbar(QWidget):
         self.proof_title = hint_label("")
         self.proof_title.setWordWrap(False)
         self.proof_step = SegmentedChoice(
-            ((None, tr("Fine")), (None, tr("Medium")), (None, tr("Coarse"))),
+            (("", tr("Fine")), ("", tr("Medium")), ("", tr("Coarse"))),
             tr("How far each version around the center is from it."),
         )
         self.proof_step.currentChanged.connect(self.controller.set_proof_step)

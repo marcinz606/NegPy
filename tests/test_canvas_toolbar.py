@@ -1433,6 +1433,12 @@ class TestProofRow(unittest.TestCase):
             },
         )
 
+    def test_each_proof_paints_its_row(self):
+        for kind in ProofKind:
+            with self.subTest(kind), patch("sys.excepthook") as hook:  # Qt aborts on an unhandled paint error
+                self._proof_up(kind)._proof_row.grab()
+                hook.assert_not_called()
+
     def test_the_row_shows_the_session_and_does_not_write_it_back(self):
         tb = self._proof_up(ProofKind.COLOR, step=2, region=1)
         self.assertEqual((tb.proof_step.currentIndex(), tb.proof_region.currentIndex()), (2, 1))
