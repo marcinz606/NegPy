@@ -9,7 +9,6 @@ import negpy_core
 import numpy as np
 from negpy.kernel.image.logic import (
     apply_exif_orientation,
-    apply_geometry_orientation,
     ensure_rgb,
     prepare_thumbnail,
     srgb_to_linear,
@@ -216,11 +215,21 @@ def preview_positive(img: Image.Image, process_mode: str = "") -> Image.Image:
     return Image.fromarray(negpy_core.log_stretch_area_u8(linear, _picture_area(linear)))
 
 
+_QUARTER_TURNS = ([], [Image.Transpose.ROTATE_90], [Image.Transpose.ROTATE_180], [Image.Transpose.ROTATE_270])
+
+
 def turned_image(img: Image.Image, stands: Tuple[int, bool, bool], orientation: Tuple[int, bool, bool]) -> Image.Image:
     """The pixels of *img*, which *stands* so, in *orientation* (both as in geometry.orient.orientation_key)."""
-    rotation, flip_h, flip_v = stands
-    pixels = apply_geometry_orientation(np.asarray(img.convert("RGB")), 0, flip_h, flip_v)
-    return Image.fromarray(np.ascontiguousarray(apply_geometry_orientation(pixels, orientation[0] - rotation, *orientation[1:])))
+    turns = (orientation[0] - stands[0]) % 4
+    mirror, flip = Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.FLIP_TOP_BOTTOM
+    # Undo the mirrors of *stands*, turn, then mirror for *orientation*.
+    steps = [mirror] * stands[1] + [flip] * stands[2] + _QUARTER_TURNS[turns] + [mirror] * orientation[1] + [flip] * orientation[2]
+    turned = img.convert("RGB")
+    turned.info = {}  # the mark is the caller's to write
+    # Not negpy_core: its threads develop the photos, and the wait for them is many times longer than this turn.
+    for step in steps:
+        turned = turned.transpose(step)
+    return turned
 
 
 def turn_placeholder(img: Image.Image, orientation: Tuple[int, bool, bool], asset_store: Any = None, key: str = "") -> Image.Image:

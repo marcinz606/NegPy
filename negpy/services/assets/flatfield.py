@@ -23,6 +23,9 @@ class FlatFieldProfile(NamedTuple):
     source: str  # provenance path of the reference the gain was baked from
 
 
+_profiles: Dict[str, Tuple[Tuple[int, ...], FlatFieldProfile]] = {}  # by path, with the file revision it was read from
+
+
 class StoredCheck(NamedTuple):
     gain: np.ndarray
     reference: Optional[np.ndarray]  # the reference's check copy; None on a profile baked before checks
@@ -157,18 +160,29 @@ class FlatFieldProfiles:
     def get(profile_id: str) -> Optional[FlatFieldProfile]:
         """Profile metadata (name, k1, source), or None if the file is gone.
 
-        Metadata-only read — the gain array is not decompressed, so this stays cheap
-        on the hot path (the sidebar rebuilds the profile list on every config sync).
+        Metadata-only read — the gain array is not decompressed. Kept per file revision: each
+        read of a frame's settings asks for its profile, and a roll reads them for every frame.
         """
+        path = FlatFieldProfiles._path_for_id(profile_id)
+        try:
+            stat = os.stat(path)
+        except (OSError, ValueError):  # ValueError: an id no file can have, from a damaged edit
+            return None
+        revision = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)  # ctime: its access rights changed
+        kept = _profiles.get(path)
+        if kept is not None and kept[0] == revision:
+            return kept[1]
         data = FlatFieldProfiles._read(profile_id, ("name", "k1", "source"))
         if data is None:
             return None
-        return FlatFieldProfile(
+        profile = FlatFieldProfile(
             id=profile_id,
             name=str(data["name"]) if "name" in data else profile_id,
             k1=float(data["k1"]) if "k1" in data else 0.0,
             source=str(data["source"]) if "source" in data else "",
         )
+        _profiles[path] = (revision, profile)
+        return profile
 
     @staticmethod
     def list_profiles() -> List[Tuple[str, str]]:

@@ -266,6 +266,34 @@ def test_reset_everything_empties_the_global_setting_cache(tmp_path):
     assert repo.get_global_setting("a") is None
 
 
+def test_a_saved_edit_is_parsed_once_until_it_is_written_again(tmp_path):
+    repo, other = _repo(tmp_path), _repo(tmp_path)
+    before = WorkspaceConfig()
+    after = replace(before, geometry=replace(before.geometry, rotation=1))
+    repo.save_file_settings("h", before)
+    assert repo.load_file_settings("h") is repo.load_file_settings("h")
+
+    repo.save_file_settings("h", after)
+    assert repo.load_file_settings("h").geometry.rotation == 1
+    other.save_file_settings("h", before)  # by another window
+    assert repo.load_file_settings("h").geometry.rotation == 0
+    repo.delete_file_settings("h")
+    assert repo.load_file_settings("h") is None
+
+
+def test_only_so_many_and_no_huge_edits_stay_in_memory(tmp_path, monkeypatch):
+    monkeypatch.setattr("negpy.infrastructure.storage.repository._KEPT_EDITS", 3)
+    repo, plain = _repo(tmp_path), WorkspaceConfig()
+    heals = [([(0.123456, 0.654321)] * 40, 9.0) for _ in range(150)]
+    repo.save_file_settings("huge", replace(plain, retouch=replace(plain.retouch, manual_heal_strokes=heals)))
+    assert repo.load_file_settings("huge") == repo.load_file_settings("huge")
+    assert "huge" not in repo._settings_parse
+    for i in range(8):
+        repo.save_file_settings(f"h{i}", plain)
+        repo.load_file_settings(f"h{i}")
+        assert len(repo._settings_parse) <= 3
+
+
 def test_load_all_history_reuses_parsed_steps(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     base = WorkspaceConfig()

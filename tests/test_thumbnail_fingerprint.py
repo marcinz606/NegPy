@@ -248,6 +248,12 @@ def _current_defaults() -> dict[str, dict[str, str]]:
     }
 
 
+def test_a_value_serializes_as_json_writes_it() -> None:
+    """Stored thumbnails hold a hash of these texts: one that changes turns them all stale."""
+    values = [0, 1, True, None, "", "1.0", (), [1.0], {"b": 1, "a": 2}, SharpenMethod.USM, 0.0, -0.0, 1.0, 0.1 + 0.2, 1e-7, 1e16, 5e-324]
+    assert [tf._serialize(v) for v in values] == [json.dumps(v, sort_keys=True, default=str) for v in values]
+
+
 def test_a_changed_default_bumps_the_render_version() -> None:
     # Fields missing from the golden are not checked; NEGPY_RECORD_THUMBNAIL_DEFAULTS=1 records them.
     with open(_DEFAULTS_GOLDEN) as fh:

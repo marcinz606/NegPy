@@ -1750,10 +1750,13 @@ class AppController(QObject):
     def _stand_thumbnail(self, asset: dict, key: str, img: Any, matched: bool = False) -> Any:
         """*img* turned to how its frame stands, and saved so. *matched*: it showed its frame's settings before the
         frame turned. One whose way nothing tells comes back as it is."""
-        stored, wanted = read_mark(img), self._orientation_of(asset)
+        if self.diptych_pair(asset) is not None:
+            return turn_placeholder(img, AS_THE_FILE_STANDS, self.asset_store, key)
+        config = self._config_for_batch_asset(asset)
+        stored, wanted = read_mark(img), orientation_key(config.geometry)
         if placed_orientation(stored) is not None:
             return turn_placeholder(img, wanted, self.asset_store, key)
-        if stored is None or stored.endswith(UPRIGHT) or thumbnail_is_quick(stored) or self.diptych_pair(asset) is not None:
+        if stored is None or stored.endswith(UPRIGHT) or thumbnail_is_quick(stored):
             return img
         recorded = stands_as(stored)
         stands = recorded or self._older_thumbnail_stands(asset, stored)
@@ -1763,7 +1766,7 @@ class AppController(QObject):
             matched = thumbnail_is_current(stored, self._fingerprint_as_drawn(asset, stands))
         if matched:
             self.state.stale_thumbnails.discard(key)
-        fingerprint = self.thumbnail_fingerprint_for(self._config_for_batch_asset(asset)) if matched else stored
+        fingerprint = self.thumbnail_fingerprint_for(config) if matched else stored
         turned = turned_image(img, stands, wanted)
         self.asset_store.save_thumbnail(key, turned, fingerprint=standing(fingerprint, wanted))
         return turned

@@ -456,8 +456,7 @@ class WorkspaceConfig:
             logger.warning("Dropping unknown config keys: %s", sorted(unknown))
 
         def filter_keys(config_cls: Any, d: Dict[str, Any]) -> Dict[str, Any]:
-            valid = config_cls.__dataclass_fields__.keys()
-            return {k: v for k, v in d.items() if k in valid}
+            return {k: d[k] for k in config_cls.__dataclass_fields__ if k in d}
 
         def _build_local(d: Dict[str, Any]) -> LocalAdjustmentsConfig:
             masks = []
