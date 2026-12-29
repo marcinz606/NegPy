@@ -105,14 +105,16 @@ COMPACT_BUTTON_HEIGHT = 26
 # rows read as one control set.
 TOOLBAR_BUTTON_HEIGHT = 28
 TOOLBAR_ICON_SIZE = 16
-# The canvas bar under the picture, the app's main toolbar: larger than a section toolbar.
+# The canvas bar above the picture, the app's main toolbar: larger than a section toolbar.
 # Every box on the bar is this tall: a track, a field, a segmented control.
 BAR_BUTTON_HEIGHT = 36
 # A track's edge sits this far outside the buttons it groups, as a segmented chip sits inside its track.
 BAR_TRACK_PAD = THEME.space_xs + 0.5
 BAR_TRACK_BUTTON_HEIGHT = BAR_BUTTON_HEIGHT - int(2 * BAR_TRACK_PAD)
-# The canvas strip: a line of text with room above it for the job bar.
+# The canvas bar, one row high.
 TOP_ROW_HEIGHT = BAR_BUTTON_HEIGHT + 2 * THEME.space_md
+# The info line below the picture: a line of text with room above it for the job bar.
+INFO_LINE_HEIGHT = 28
 BAR_ICON_SIZE = 18
 
 _default_btn_height: int | None = None

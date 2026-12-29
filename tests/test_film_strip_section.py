@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QSplitter, QVBoxLayout, QWidget
 
 from negpy.desktop.view import main_window
@@ -18,7 +18,6 @@ def win(qapp):
     QVBoxLayout(pane).addWidget(strip)
     toolbar = MagicMock()
     toolbar.isAncestorOf.return_value = False
-    toolbar.sizeHint.return_value = QSize(400, 30)
     splitter.addWidget(QWidget())
     splitter.addWidget(pane)
     splitter.resize(400, 800)
@@ -44,14 +43,14 @@ def win(qapp):
     splitter.hide()
 
 
-def test_a_collapsed_strip_is_its_toolbar_and_the_canvas_takes_the_rest(win, qapp):
+def test_a_collapsed_strip_leaves_nothing_and_the_canvas_takes_the_rest(win, qapp):
     before = win.strip_splitter.sizes()
     handle = win.strip_splitter.handleWidth()
 
     MainWindow.toggle_film_strip(win)
     qapp.processEvents()
-    assert win.strip_splitter.handleWidth() == 0, "the canvas sits on the toolbar"
-    assert win.strip_splitter.sizes()[1] == 30
+    assert win.strip_splitter.handleWidth() == 0
+    assert win.strip_splitter.sizes()[1] == 0
     assert win.file_browser.isHidden()
     win.controller.session.repo.save_global_setting.assert_called_with("section_expanded_frames", False)
 
@@ -84,7 +83,7 @@ def test_only_an_open_strip_saves_its_height(win):
     win.set_film_strip_expanded(True)
     save.reset_mock()
     MainWindow._on_strip_splitter_moved(win)
-    save.assert_called_once_with("film_strip_splitter_sizes", win.strip_splitter.sizes())
+    save.assert_called_once_with("film_strip_sizes", win.strip_splitter.sizes())
 
 
 def test_the_filter_key_opens_the_roll_row_and_the_strip(win):

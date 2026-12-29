@@ -224,7 +224,7 @@ class ImageCanvas(QWidget):
         self.overlay.local_vertex_deleted.connect(self.local_vertex_deleted.emit)
         self.overlay.zoom_toggle_requested.connect(self.toggle_zoom_at)
 
-        # The window docks the strip above the canvas; parented here only until then.
+        # The window docks the info line below the canvas; parented here only until then.
         self.hud = CanvasHud(self)
         self.navigator = CanvasNavigator(self)
         self.navigator.center_requested.connect(self.center_on)

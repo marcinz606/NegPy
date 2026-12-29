@@ -36,6 +36,7 @@ from negpy.desktop.view.styles.templates import (
     BAR_TRACK_BUTTON_HEIGHT,
     BAR_TRACK_PAD,
     BAR_ICON_SIZE,
+    TOP_ROW_HEIGHT,
     CornerDot,
     bar_icon,
     bar_inks,
@@ -338,7 +339,7 @@ def load_toolbar_items(repo) -> list[str]:
 
 
 class ActionToolbar(QWidget):
-    """The bar between the canvas and the Film Strip: the photo's tools or, in Roll mode, the strip's own row."""
+    """The bar above the canvas: the photo's tools or, in Roll mode, the Film Strip's own row."""
 
     custom_routing_requested = pyqtSignal()
 
@@ -367,10 +368,12 @@ class ActionToolbar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         # The window sets the width, never the buttons: set_available_width hides what does not fit.
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        # Two rows show for a moment when one takes the other's place; the canvas must not resize for it.
+        self.setFixedHeight(TOP_ROW_HEIGHT)
         main_layout = QHBoxLayout(self)
         main_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
-        # The last track reaches past its buttons; its edge lines up with the info strip's text.
-        main_layout.setContentsMargins(THEME.space_xl, THEME.space_lg, THEME.space_xl + math.ceil(BAR_TRACK_PAD), THEME.space_lg)
+        # The last track reaches past its buttons; its edge lines up with the info line's text.
+        main_layout.setContentsMargins(THEME.space_xl, THEME.space_md, THEME.space_xl + math.ceil(BAR_TRACK_PAD), THEME.space_md)
         main_layout.setSpacing(THEME.space_md)
 
         self._rows = QWidget()
@@ -385,7 +388,7 @@ class ActionToolbar(QWidget):
         row_layout = QHBoxLayout(self._view_row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(THEME.space_md)
-        v_layout.addWidget(self._view_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._view_row, 0, Qt.AlignmentFlag.AlignRight)
 
         icon_size = QSize(BAR_ICON_SIZE, BAR_ICON_SIZE)
         btn_height = BAR_TRACK_BUTTON_HEIGHT
@@ -958,7 +961,7 @@ class ActionToolbar(QWidget):
         layout.addWidget(self.btn_tool_redo)
         layout.addWidget(self._create_separator())
         layout.addWidget(self.btn_tool_done)
-        v_layout.addWidget(self._tool_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._tool_row, 0, Qt.AlignmentFlag.AlignRight)
 
     def _build_proof_row(self, v_layout: QVBoxLayout, btn_height: int) -> None:
         """While the proof view is open the bar names it and holds its step, its range and its exits."""
@@ -1020,7 +1023,7 @@ class ActionToolbar(QWidget):
             self.btn_proof_keep,
         ):
             layout.addWidget(widget)
-        v_layout.addWidget(self._proof_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._proof_row, 0, Qt.AlignmentFlag.AlignRight)
 
     def _sync_proof_row(self, proof: ProofSession) -> None:
         self.proof_name.setText(
@@ -1074,7 +1077,7 @@ class ActionToolbar(QWidget):
         layout.addWidget(self._create_separator())
         layout.addWidget(self.zone_legend)
         layout.addWidget(self.btn_zone_close)
-        v_layout.addWidget(self._zone_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._zone_row, 0, Qt.AlignmentFlag.AlignRight)
 
     def _build_average_row(self, v_layout: QVBoxLayout) -> None:
         """While the Roll Average peek is up the bar names the baseline, holds the averages it
@@ -1125,7 +1128,7 @@ class ActionToolbar(QWidget):
         layout.addWidget(self._create_separator())
         layout.addWidget(self.btn_average_keep)
         layout.addWidget(self.btn_average_close)
-        v_layout.addWidget(self._average_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._average_row, 0, Qt.AlignmentFlag.AlignRight)
 
     def _on_average_all(self, on: bool) -> None:
         shown = {f: on for f, t in self._average_toggles.items() if not t.isHidden() and t.isEnabled()}
@@ -1252,7 +1255,7 @@ class ActionToolbar(QWidget):
             for widget in group:
                 layout.addWidget(widget)
         layout.insertWidget(0, self.selection_count)
-        v_layout.addWidget(self._light_table_row, 0, Qt.AlignmentFlag.AlignHCenter)
+        v_layout.addWidget(self._light_table_row, 0, Qt.AlignmentFlag.AlignRight)
 
     def _selected_frames(self) -> list[dict]:
         state = self.session.state
@@ -1278,7 +1281,7 @@ class ActionToolbar(QWidget):
         win = self.window()
         if isinstance(win, MainWindow):
             menu = win.file_browser.build_frame_menu()
-            menu.exec(self.btn_lt_more.mapToGlobal(QPoint(0, -menu.sizeHint().height())))
+            menu.exec(self.btn_lt_more.mapToGlobal(self.btn_lt_more.rect().bottomLeft()))
 
     def _name_light_table_buttons(self, named: bool) -> None:
         for btn, text, sheet in self._lt_labeled:

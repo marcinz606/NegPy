@@ -90,6 +90,15 @@ def _read_screen_icc(screen: object) -> Optional[bytes]:
     return data
 
 
+def _strip_sizes(repo) -> list[int]:
+    """The saved (canvas, Film Strip) heights."""
+    for key, toolbar in ((_STRIP_SIZES_KEY, 0), (_STRIP_AND_TOOLBAR_SIZES_KEY, _TOOLBAR_IN_STRIP)):
+        saved = repo.get_global_setting(key)
+        if isinstance(saved, list) and len(saved) == 2:
+            return [int(saved[0]), max(0, int(saved[1]) - toolbar)]
+    return list(_STRIP_DEFAULT_SPLIT)
+
+
 class _EmptyStateOverlay(QWidget):
     """Shown on top of the canvas when no image is loaded.
 
@@ -148,7 +157,11 @@ class _EmptyStateOverlay(QWidget):
 
 
 # (canvas, Film Strip) heights until the splitter is first dragged; Qt scales them to the window.
-_STRIP_DEFAULT_SPLIT = (700, 300)
+_STRIP_DEFAULT_SPLIT = (752, 248)
+_STRIP_SIZES_KEY = "film_strip_sizes"
+# Older sizes, whose second height also holds the toolbar.
+_STRIP_AND_TOOLBAR_SIZES_KEY = "film_strip_splitter_sizes"
+_TOOLBAR_IN_STRIP = 52
 _CANVAS_MIN_HEIGHT = 120
 _LOADING_MESSAGE = tr("Processing…")
 # The Film Strip section's key, so a strip folded before keeps its fold.
@@ -378,27 +391,26 @@ class MainWindow(QMainWindow):
         self.reference_pane = ReferencePane(self.canvas.background_color)
         self.reference_pane.closed.connect(self.close_reference)
         self.reference_pane.hide()
-        # The strip spans both pages, so a job started on the Light Table reports there too.
+        # The info line spans both pages, so a job started on the Light Table reports there too.
         self.central_column = QWidget()
         column = QVBoxLayout(self.central_column)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
-        column.addWidget(self.canvas.hud)
         column.addWidget(self.central_stack, 1)
+        column.addWidget(self.canvas.hud)
         self.central_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.central_splitter.setHandleWidth(1)
         self.central_splitter.addWidget(self.reference_pane)
         self.central_splitter.addWidget(self.central_column)
         self.central_splitter.setCollapsible(1, False)
-        # The toolbar under the canvas, the Film Strip at the window's bottom: the splitter sets the
-        # strip's height, the toolbar's chevron collapses it.
+        # The toolbar above the canvas and the reference, the Film Strip at the window's bottom: the
+        # splitter sets the strip's height, the toolbar's button collapses it.
         self.file_browser = FileBrowser(self.controller)
         self.toolbar.set_roll_row(self.file_browser.roll_row)
         self.strip_pane = QWidget()
         pane_layout = QVBoxLayout(self.strip_pane)
         pane_layout.setContentsMargins(0, 0, 0, 0)
         pane_layout.setSpacing(0)
-        pane_layout.addWidget(self.toolbar)
         pane_layout.addWidget(self.file_browser, 1)
         self.strip_splitter = QSplitter(Qt.Orientation.Vertical)
         self.strip_splitter.setObjectName("strip_splitter")
@@ -410,6 +422,7 @@ class MainWindow(QMainWindow):
         self.strip_splitter.setCollapsible(1, False)
         self.strip_splitter.setStretchFactor(0, 1)
         self.strip_splitter.setStretchFactor(1, 0)
+        self.central_layout.addWidget(self.toolbar)
         self.central_layout.addWidget(self.strip_splitter, stretch=1)
         self._strip_open_before_light_table = True
 
@@ -455,11 +468,7 @@ class MainWindow(QMainWindow):
         self.drawer.installEventFilter(self)
         # The visibility keys are what the toggles write, so they win over the dock snapshot.
         self.drawer.setVisible(repo.get_global_setting("panel_right_visible", True))
-        saved_strip = repo.get_global_setting("film_strip_splitter_sizes")
-        if isinstance(saved_strip, list) and len(saved_strip) == 2:
-            self.strip_splitter.setSizes([int(s) for s in saved_strip])
-        else:
-            self.strip_splitter.setSizes(list(_STRIP_DEFAULT_SPLIT))
+        self.strip_splitter.setSizes(_strip_sizes(repo))
         self._strip_open_height = self.strip_splitter.sizes()[1]
         self.strip_splitter.splitterMoved.connect(self._on_strip_splitter_moved)
         expanded = bool(repo.get_global_setting(_STRIP_EXPANDED_KEY, True))
@@ -552,14 +561,13 @@ class MainWindow(QMainWindow):
         self.controller.session.repo.save_global_setting("panel_right_visible", True)
 
     def _apply_strip_constraints(self, expanded: bool) -> None:
-        """A collapsed Film Strip is exactly its toolbar tall, so no drag can open an empty pane;
+        """A collapsed Film Strip leaves no pane and no handle, so no drag can open an empty one;
         expanding gives back the height it had open."""
-        # Collapsed, the canvas sits on the toolbar with no handle between.
         self.strip_splitter.setHandleWidth(self._strip_handle_width if expanded else 0)
-        fit_pane(self.strip_splitter, 1, expanded, self._strip_open_height, self.toolbar.sizeHint().height(), _CANVAS_MIN_HEIGHT)
+        fit_pane(self.strip_splitter, 1, expanded, self._strip_open_height, 0, _CANVAS_MIN_HEIGHT)
 
     def _sync_canvas_ground(self) -> None:
-        """The info strip, the Film Strip's handle and the toolbar take the canvas background, so no edge shows between them."""
+        """The info line, the Film Strip's handle and the toolbar take the canvas background, so no edge shows between them."""
         color = table_color(self.state.canvas_bg_index)
         self.strip_splitter.setStyleSheet(f"QSplitter#strip_splitter::handle {{ background: {color}; }}")
         for part in (self.canvas.hud, self.file_browser, self.toolbar):
@@ -569,7 +577,7 @@ class MainWindow(QMainWindow):
         if not self.film_strip_expanded():
             return
         self._strip_open_height = self.strip_splitter.sizes()[1]
-        self.controller.session.repo.save_global_setting("film_strip_splitter_sizes", self.strip_splitter.sizes())
+        self.controller.session.repo.save_global_setting(_STRIP_SIZES_KEY, self.strip_splitter.sizes())
 
     def film_strip_expanded(self) -> bool:
         return not self.file_browser.isHidden()
@@ -684,7 +692,7 @@ class MainWindow(QMainWindow):
             self.set_light_table(False)
 
     def set_light_table(self, on: bool) -> None:
-        """The grid takes the place of the canvas and the Film Strip, over the toolbar; the controls panel
+        """The grid takes the place of the canvas and the Film Strip, under the toolbar; the controls panel
         stays as it is. Esc, Shift+G, the toolbar's grid button or opening a frame leaves it."""
         if on and self.controller.session.asset_model.rowCount() == 0:
             on = False
@@ -1203,7 +1211,7 @@ class MainWindow(QMainWindow):
         return geometry.fine_rotation, ((0.5 - x1) / (x2 - x1), (0.5 - y1) / (y2 - y1))
 
     def _refresh_image_info(self) -> None:
-        """Updates the frame info in the canvas strip."""
+        """Updates the frame info in the info line."""
         st = self.state
         if not st.current_file_path:
             self.canvas.hud.set_zoom_note("")

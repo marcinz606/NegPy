@@ -183,3 +183,22 @@ def pytest_runtestloop(session):
         GPUDevice.destroy_singleton()
     except Exception:
         pass
+
+
+def shut_window(window, controller) -> None:
+    """Ends a test's MainWindow with its threads and timers."""
+    from PyQt6 import sip
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QApplication
+
+    window.close()
+    # Not `cleanup`, which destroys the GPU device for the tests after this one.
+    for name, thread in vars(controller).items():
+        if name.endswith("_thread") and thread is not None and thread.isRunning():
+            thread.quit()
+            thread.wait()
+    for owner in (controller, *QApplication.allWidgets()):
+        for timer in vars(owner).values():
+            if isinstance(timer, QTimer) and not sip.isdeleted(timer):
+                timer.stop()
+    sip.delete(window)

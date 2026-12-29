@@ -7,7 +7,7 @@ from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QTextLayout, QTextLine
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
-from negpy.desktop.view.styles.templates import COMPACT_BUTTON_HEIGHT, TOP_ROW_HEIGHT, contrast, ink_on, labeled_action, with_alpha
+from negpy.desktop.view.styles.templates import INFO_LINE_HEIGHT, contrast, ink_on, labeled_action, with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.domain.models import ExportResolutionMode
@@ -16,8 +16,11 @@ from negpy.features.geometry.models import AspectRatio
 _DEFAULT_MESSAGE_MS = 2500
 # Long enough to read the batch message and reach the button.
 _UNDO_OFFER_MS = 8000
-_BAR_HEIGHT = 6
-_BAR_TOP = THEME.space_sm
+_BAR_HEIGHT = 4
+_BAR_TOP = 1
+# The text and the buttons share the room below the job bar.
+_TEXT_TOP = _BAR_TOP + _BAR_HEIGHT + THEME.space_xs
+_TEXT_BOTTOM = 1
 # The unfilled part of the bar: the text color, thinned.
 _TRACK_ALPHA = 50
 #: Up to this many items, the bar splits into one segment per item.
@@ -129,7 +132,7 @@ class _InfoLabel(ElidedLabel):
 
 class CanvasHud(QWidget):
     """
-    Strip docked above the canvas, on the canvas background: frame info at the sides, the latest
+    Line docked below the canvas, on the canvas background: frame info at the sides, the latest
     message or job in the middle, and job progress as a bar along its top edge. It hides when it has
     nothing to show, so Frame Info Off gives the canvas its full height at rest.
     """
@@ -139,11 +142,11 @@ class CanvasHud(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        # A minimum, not a fixed height: a long message wraps and the strip grows for it.
-        self.setMinimumHeight(TOP_ROW_HEIGHT)
+        # A minimum, not a fixed height: a long message wraps and the line grows for it.
+        self.setMinimumHeight(INFO_LINE_HEIGHT)
 
         self._row = layout = QHBoxLayout(self)
-        layout.setContentsMargins(THEME.space_xl, _BAR_TOP + _BAR_HEIGHT + THEME.space_xs, THEME.space_xl, _BAR_TOP + _BAR_HEIGHT)
+        layout.setContentsMargins(THEME.space_xl, _TEXT_TOP, THEME.space_xl, _TEXT_BOTTOM)
         layout.setSpacing(THEME.space_xl)
 
         self.lbl_left = _InfoLabel()
@@ -165,7 +168,7 @@ class CanvasHud(QWidget):
         self.undo_button.clicked.connect(self._on_undo)
         self.undo_button.hide()
         for button in (self.abort_button, self.undo_button):
-            button.setFixedHeight(COMPACT_BUTTON_HEIGHT)
+            button.setFixedHeight(INFO_LINE_HEIGHT - _TEXT_TOP - _TEXT_BOTTOM)
         self._undo_timer = QTimer(self)
         self._undo_timer.setSingleShot(True)
         self._undo_timer.timeout.connect(self.withdraw_undo)

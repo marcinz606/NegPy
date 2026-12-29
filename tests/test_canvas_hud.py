@@ -6,7 +6,7 @@ from pathlib import Path
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QWidget
 
-from negpy.desktop.view.canvas.hud import CanvasHud
+from negpy.desktop.view.canvas.hud import _BAR_TOP, CanvasHud
 from negpy.desktop.view.styles.theme import THEME
 
 
@@ -127,7 +127,7 @@ def test_set_progress_show_hide(qapp):
 
 def _bar_pixels(hud):
     image = hud.grab().toImage()
-    return [image.pixelColor(x, 7).name() for x in range(image.width())]
+    return [image.pixelColor(x, _BAR_TOP + 1).name() for x in range(image.width())]
 
 
 def test_a_short_batch_paints_one_segment_per_item(qapp):
@@ -296,10 +296,17 @@ def test_clear_message_leaves_a_newer_message(qapp):
     assert not hud.message.isHidden()
 
 
-def test_the_strip_is_as_tall_as_a_bar_row(qapp):
-    from negpy.desktop.view.styles.templates import TOP_ROW_HEIGHT
+def test_a_job_and_its_buttons_fit_the_info_line(qapp):
+    from negpy.desktop.view.styles.templates import INFO_LINE_HEIGHT
 
-    assert _hud().minimumHeight() == TOP_ROW_HEIGHT
+    hud = _hud()
+    hud.update_info("frame.dng", "Grade 2")
+    hud.showMessage("Exporting: a.tif (1/3)", -1)
+    hud.set_progress(1, 3)
+    hud.set_abortable(True)
+    hud.offer_undo()
+    assert hud.minimumHeight() == INFO_LINE_HEIGHT
+    assert hud.heightForWidth(hud.width()) <= INFO_LINE_HEIGHT, "a job that starts must not move the photo"
 
 
 def test_a_bar_track_is_as_tall_as_a_bar_field():

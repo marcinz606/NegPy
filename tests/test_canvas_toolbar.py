@@ -2,6 +2,8 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QMenu, QPushButton
 
@@ -1462,6 +1464,29 @@ def test_the_bar_has_one_track_for_the_photo_and_one_for_the_window():
     assert not any(t.intersects(rect(tb.mode_switch)) for t in tracks)
     assert dividers and all(photo.intersects(d) or window.intersects(d) for d in dividers)
     assert tb.btn_tools.isFlat() and not tb.btn_tool_done.isFlat()
+    tb.close()
+
+
+@pytest.mark.parametrize("width", [760, 1400, 2000])
+def test_the_photo_tools_sit_at_the_right_and_the_mode_switch_never_moves(width):
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtWidgets import QLineEdit
+
+    tb = _make_toolbar()
+    tb.set_roll_row(QLineEdit())
+    _shown(tb, width)
+
+    def span(w):
+        left = w.mapTo(tb, QPoint(0, 0)).x()
+        return left, left + w.width()
+
+    switch = tb.mode_switch.mapTo(tb, QPoint(0, 0))
+    assert 0 <= span(tb.btn_light_table)[0] - span(tb._view_row)[1] <= 20
+
+    tb.set_mode("roll")
+    QApplication.processEvents()
+    assert tb.mode_switch.mapTo(tb, QPoint(0, 0)) == switch
+    assert tb._roll_row.width() == tb._rows.width(), "the filter box takes all the room"
     tb.close()
 
 
