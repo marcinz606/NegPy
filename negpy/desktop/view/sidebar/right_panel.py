@@ -154,7 +154,7 @@ def default_analysis_split(screen) -> list[int]:
 
 class RightPanel(QWidget):
     """Right sidebar panel: a flat tab switcher across Library / Roll / Frame / Metadata / Export /
-    Scan, in the order an edit moves through them. Analysis is pinned above Roll and Frame. Metadata
+    Scan, in the order an edit moves through them. Analysis is pinned above or below Roll and Frame. Metadata
     pins its Preview above its own sub-tabs, and Export and Scan pin the card with their button on top."""
 
     analysis_overlay_changed = pyqtSignal()
@@ -253,7 +253,7 @@ class RightPanel(QWidget):
             if key == "scan":
                 self._scan_group_index = i
 
-        # Vertical splitter lets the user resize Analysis vs. the tabs below
+        # Vertical splitter lets the user resize Analysis vs. the tabs
         self.splitter = QSplitter(Qt.Orientation.Vertical)
         self.splitter.setObjectName("panel_vsplitter")
         self.splitter.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
@@ -276,11 +276,12 @@ class RightPanel(QWidget):
         self.splitter.setSizes(sizes)
         self.splitter.splitterMoved.connect(self._on_analysis_splitter_moved)
 
-        # Collapsing the Analysis section hands its splitter space back to the tabs below and pins
-        # the header at the top, instead of leaving a large empty pane.
+        # Collapsing the Analysis section hands its splitter space back to the tabs and pins
+        # the header at the edge, instead of leaving a large empty pane.
         self._analysis_expanded_size = sizes[0]
         self._analysis_split_shown = False
         self.analysis_section.expanded_changed.connect(self._resize_splitter_for_analysis)
+        self._place_analysis(self.controller.session.state.analysis_below)
 
         layout.addWidget(self.group_switcher)
         layout.addWidget(self.splitter, 1)
@@ -667,14 +668,22 @@ class RightPanel(QWidget):
         if not self.analysis_section.toggle_button.isChecked():
             return
         sizes = self.splitter.sizes()
+        # Saved as (Analysis, tabs) in either position.
+        if self.splitter.indexOf(self.analysis_section) == 1:
+            sizes.reverse()
         self._analysis_expanded_size = sizes[0]
         self.controller.session.repo.save_global_setting("analysis_splitter_sizes", sizes)
+
+    def _place_analysis(self, below: bool) -> None:
+        self.splitter.insertWidget(int(below), self.analysis_section)
+        self._resize_splitter_for_analysis(self.analysis_section.toggle_button.isChecked())
 
     def _resize_splitter_for_analysis(self, expanded: bool) -> None:
         self.splitter.setHandleWidth(PANE_GAP if expanded else PANE_GAP_FOLDED)
         self.splitter.handle(1).setEnabled(expanded)
         header = max(1, self.analysis_section.sizeHint().height())
-        fit_pane(self.splitter, 0, expanded, self._analysis_expanded_size, header, 120, resize=self._analysis_split_shown)
+        pane = self.splitter.indexOf(self.analysis_section)
+        fit_pane(self.splitter, pane, expanded, self._analysis_expanded_size, header, 120, resize=self._analysis_split_shown)
 
     def apply_shortcut_tooltips(self) -> None:
         """Append the current keyboard shortcut (action id `tab_<key>`) to each tab tooltip,
@@ -895,6 +904,7 @@ class RightPanel(QWidget):
 
     def _connect_signals(self) -> None:
         self.controller.image_updated.connect(self._update_analysis)
+        self.controller.session.analysis_below_changed.connect(self._place_analysis)
         self.controller.pixel_readout_rgb.connect(self._on_pixel_rgb)
         self.controller.pixel_readout.connect(self._on_pixel_readout)
         self.controller.densitometer_readout.connect(self._on_densitometer)

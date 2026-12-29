@@ -789,6 +789,7 @@ class ShortcutManager:
             "toggle_film_strip_scrollbar": lambda: controller.session.set_film_strip_scrollbar(
                 not controller.session.state.film_strip_scrollbar
             ),
+            "toggle_analysis_below": lambda: controller.session.set_analysis_below(not controller.session.state.analysis_below),
             "toggle_shortcut_hints": lambda: controller.session.set_shortcut_hints(not controller.session.state.shortcut_hints),
             "toggle_film_strip": self.window.toggle_film_strip,
             "toggle_toolbar_mode": self.window.toolbar.toggle_mode,

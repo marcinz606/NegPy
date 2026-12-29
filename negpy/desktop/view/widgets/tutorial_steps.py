@@ -432,7 +432,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             SEEING,
             tr("The Analysis Readout"),
             tr(
-                "The readout above the tabs describes the print: the paper curve with histograms, a strip of zones "
+                "This readout describes the print: the paper curve with histograms, a strip of zones "
                 "from black to white, and warnings when parts go pure black or white."
             ),
             lambda w: rp(w).analysis_section,

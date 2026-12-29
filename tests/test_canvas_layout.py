@@ -101,3 +101,15 @@ def test_a_row_that_takes_the_place_of_another_does_not_resize_the_canvas(win):
 @pytest.mark.parametrize("row", ["_view_row", "_tool_row", "_proof_row", "_zone_row", "_average_row", "_light_table_row", "_roll_row"])
 def test_every_row_fits_the_height_of_the_bar(win, row):
     assert getattr(win.toolbar, row).sizeHint().height() <= BAR_BUTTON_HEIGHT
+
+
+def test_the_analysis_preference_moves_the_card_at_once(win):
+    panel = win.right_panel
+    panel.show_tab_by_key("basic")
+    try:
+        for below in (True, False):
+            win.controller.session.set_analysis_below(below)
+            QApplication.processEvents()
+            assert (_span(win, panel.analysis_section)[0] > _span(win, panel.group_stack)[0]) is below
+    finally:
+        win.controller.session.set_analysis_below(False)

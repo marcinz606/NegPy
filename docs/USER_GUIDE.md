@@ -982,6 +982,7 @@ Shows the whole strip, to place and pick the frames before the scan. Click a fra
 *   **Color scheme**: **Dark** or **Gray** panels, after a restart.
 *   **Color vision**: colors for marks that differ by color alone (dust overlay, masks, Zone Overlay, clipping). Pick the setting for protanopia or deuteranopia, tritanopia, or achromatopsia.
 *   **Shortcut Hints** (on at first): after you use a control with the mouse, a toast on the canvas shows its keyboard shortcut, once per session.
+*   **Analysis Below Controls**: puts the Analysis card at the bottom of the panel, so the controls start right under the tabs. Off is the default.
 *   **Customize Shortcuts…**, **Edit Toolbar…** and **Reset Panel Layout**.
 
 ### Canvas & Film Strip

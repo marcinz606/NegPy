@@ -319,6 +319,13 @@ class PreferencesDialog(QDialog):
             tr("After you use a control with the mouse, show its keyboard shortcut once per session"),
         )
         self.shortcut_hints_box.toggled.connect(self.session.set_shortcut_hints)
+        self.analysis_below_box = labeled_toggle(
+            "fa5s.chart-bar",
+            tr("Analysis Below Controls"),
+            state.analysis_below,
+            tr("Show the Analysis card under the controls, instead of above them"),
+        )
+        self.analysis_below_box.toggled.connect(self.session.set_analysis_below)
         shortcuts, toolbar, layout = _buttons(
             (
                 (tr("Customize Shortcuts…"), "fa5s.keyboard", tr("Change the keys for each action"), self._open_shortcut_editor),
@@ -326,8 +333,9 @@ class PreferencesDialog(QDialog):
                 (tr("Reset Panel Layout"), "fa5s.thumbtack", tr("Move every panel back to its default place"), self._reset_panel_layout),
             )
         )
-        self._add_toggles(grid, row, self.shortcut_hints_box, shortcuts)
-        self._add_toggles(grid, row + 1, toolbar, layout)
+        self._add_toggles(grid, row, self.shortcut_hints_box, self.analysis_below_box)
+        self._add_toggles(grid, row + 1, shortcuts, toolbar)
+        self._add_toggles(grid, row + 2, layout)
         return host
 
     def _build_canvas(self) -> QWidget:

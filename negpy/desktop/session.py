@@ -290,6 +290,8 @@ class AppState:
     canvas_outline: bool = False
     # The scroll bar under the Film Strip; the wheel and a trackpad scroll the strip without it
     film_strip_scrollbar: bool = True
+    # The Analysis card under the Roll and Frame tabs' controls instead of above them
+    analysis_below: bool = False
     # Render the thumbnails of frames a bulk edit wrote without opening them; off marks them stale
     auto_thumbnail_refresh: bool = False
     # Measure the roll average in the background when a frame lacks it; off waits for Roll Analysis
@@ -1162,6 +1164,7 @@ class DesktopSessionManager(QObject):
     canvas_bg_changed = pyqtSignal()
     canvas_outline_changed = pyqtSignal()
     film_strip_scrollbar_changed = pyqtSignal(bool)
+    analysis_below_changed = pyqtSignal(bool)
     settings_synced = pyqtSignal(str)  # Bulk "Apply to selected" done — carries a status message
     frames_edited_offscreen = pyqtSignal(list)  # hashes whose saved edits changed without a render
     carried_turn_changed = pyqtSignal()  # frames with no edit now open turned or mirrored another way
@@ -1230,6 +1233,7 @@ class DesktopSessionManager(QObject):
             self.state.canvas_bg_index = int(saved_bg)
         self.state.canvas_outline = bool(self.repo.get_global_setting("canvas_outline", False))
         self.state.film_strip_scrollbar = bool(self.repo.get_global_setting("film_strip_scrollbar", True))
+        self.state.analysis_below = bool(self.repo.get_global_setting("analysis_below", False))
         self.state.auto_thumbnail_refresh = bool(self.repo.get_global_setting("auto_thumbnail_refresh", False))
         self.state.auto_roll_average = bool(self.repo.get_global_setting("auto_roll_average", True))
         self.state.auto_orient_new = bool(self.repo.get_global_setting("auto_orient_new", True))
@@ -1441,6 +1445,12 @@ class DesktopSessionManager(QObject):
             self.state.film_strip_scrollbar = shown
             self.repo.save_global_setting("film_strip_scrollbar", shown)
             self.film_strip_scrollbar_changed.emit(shown)
+
+    def set_analysis_below(self, below: bool) -> None:
+        if self.state.analysis_below != below:
+            self.state.analysis_below = below
+            self.repo.save_global_setting("analysis_below", below)
+            self.analysis_below_changed.emit(below)
 
     def set_auto_thumbnail_refresh(self, on: bool) -> None:
         if self.state.auto_thumbnail_refresh != on:

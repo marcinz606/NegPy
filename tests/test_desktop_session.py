@@ -455,6 +455,14 @@ class TestDesktopSessionSync(unittest.TestCase):
         self.mock_repo.save_global_setting.assert_called_with("film_strip_scrollbar", False)
         self.assertEqual(shown, [False])
 
+    def test_analysis_starts_above_the_controls_and_persists_when_moved(self):
+        moved = []
+        self.session.analysis_below_changed.connect(moved.append)
+        self.assertFalse(self.session.state.analysis_below)
+        self.session.set_analysis_below(True)
+        self.mock_repo.save_global_setting.assert_called_with("analysis_below", True)
+        self.assertEqual(moved, [True])
+
     def test_shortcut_hints_start_on_and_persist_when_turned_off(self):
         self.assertTrue(self.session.state.shortcut_hints)
         self.session.set_shortcut_hints(False)
