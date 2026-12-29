@@ -65,6 +65,14 @@ def film_to_texture(geometry: GeometryConfig, rendered: GeometryConfig) -> np.nd
     return _oriented(rendered) @ np.linalg.inv(_oriented(geometry))
 
 
+def print_to_texture(geometry: GeometryConfig, rendered: GeometryConfig, shape: Tuple[int, ...], picture: NormRect) -> np.ndarray:
+    """A print under `geometry`, with its picture at `picture` (x, y, w, h) -> a film texture rendered under `rendered`, both 0..1."""
+    view = film_view(geometry, shape)
+    (x1, y1, x2, y2), (x, y, w, h) = view.crop, picture
+    to_frame = np.array([[(x2 - x1) / w, 0.0, x1 - x * (x2 - x1) / w], [0.0, (y2 - y1) / h, y1 - y * (y2 - y1) / h], [0.0, 0.0, 1.0]])
+    return film_to_texture(geometry, rendered) @ view.to_film @ to_frame
+
+
 @dataclass(frozen=True)
 class FilmView:
     """`crop` is in the frame's 0..1 coordinates, where the turned film's corners reach past 0 and 1."""

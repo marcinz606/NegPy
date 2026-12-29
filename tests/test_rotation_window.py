@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager, ToolMode
 from negpy.desktop.view.canvas import overlay as overlay_module
-from negpy.desktop.view.canvas.film_view import film_to_texture, film_view, print_film_scale
+from negpy.desktop.view.canvas.film_view import film_to_texture, film_view, print_film_scale, print_to_texture
 from negpy.desktop.view.mac_menu_bar import MacMenuBar
 from negpy.desktop.view.main_window import _PANEL_FITS_TABS_KEY, MainWindow
 from negpy.desktop.view.sidebar.favourites import mirror_slider
@@ -570,17 +570,6 @@ def test_a_peek_in_the_crop_tool_is_not_drawn_as_a_film(app):
     app.ctl.toggle_negative_peek(False)
     app.settle()
     assert app.updates[0] is None and app.updates[-1] is not None
-
-
-def test_compare_under_the_hand_shows_both_halves_as_rendered(app):
-    app.open()
-    app.slider.slider.setSliderDown(True)
-    app.turn(2.0)
-    app.ctl.toggle_compare()
-    app.settle()
-    app.turn(12.0)
-    app.settle()
-    assert app.state.compare_mode and app.canvas.gpu_widget._turn() == 0.0
 
 
 def _draw_level(app) -> None:
@@ -1332,15 +1321,246 @@ def test_the_crop_stays_bright_where_the_picture_ends_at_its_edges(app, monkeypa
         assert image.pixelColor(QPointF(x - 25, y + h / 2).toPoint()).lightness() < 128
 
 
-def test_the_split_turns_both_halves_with_the_render(app):
+def test_a_level_line_in_the_split_waits_for_the_print(app):
     app.open()
     app.ctl.toggle_compare()
     app.settle()
+    gpu, state, tasks = app.canvas.gpu_widget, app.state, []
+    app.ctl.render_requested.connect(tasks.append)
+    _draw_level(app)
+    app.settle()
+    assert [(task.compare, task.rotation_view) for task in tasks] == [(False, False), (True, False), (False, False)]
+    assert abs(state.config.geometry.fine_rotation) > 1.0 and gpu.compare_mode_code == 1 and gpu._turn() == 0.0
+
+
+@pytest.mark.parametrize("shown", ["a turning print", "the film", "the film as the print"])
+def test_the_marks_of_the_edit_stay_on_its_half_of_a_turning_split(app, monkeypatch, shown):
+    app.open()
+    app.ctl.toggle_compare()
+    app.settle()
+    everywhere = QRectF(-9999.0, -9999.0, 19999.0, 19999.0)
+    monkeypatch.setattr(app.overlay, "_draw_dust_overlay", lambda painter, *_: painter.fillRect(everywhere, QColor(255, 0, 0)))
+    monkeypatch.setattr(app.state, "dust_overlay_mode", "marked")
+
+    def color(at: QPointF) -> QColor:
+        picture = app.overlay.grab().toImage()
+        return picture.pixelColor((at * picture.devicePixelRatio()).toPoint())
+
+    def red(at: QPointF) -> bool:
+        return color(at).red() > 200 and color(at).green() < 60
+
     app.slider.slider.setSliderDown(True)
     app.slider.slider.setValue(app.slider._to_int(5.0))
-    assert not app.canvas.gpu_widget._turning and app.canvas.gpu_widget._turn() == 0.0
-    app.release()
-    assert app.updates and not any(app.updates), "the film would cover the other half"
+    if shown != "a turning print":
+        _until(lambda: app.canvas.film is not None and app.state.compare_before_film is not None, "both films arrive")
+        app.settle()
+    if shown == "the film as the print":
+        app.slider.slider.setSliderDown(False)
+        assert app.canvas.film.paper is not None
+    box = app.overlay._split_rect()
+    split, y = app.overlay._split_screen_x(), box.center().y() + 31.0
+    assert red(QPointF(split + 30.0, y)) and not red(QPointF(split - 30.0, y))
+    if shown == "the film":
+        after, before = (color(QPointF(split + x, box.top() - 12.0)) for x in (30.0, -30.0))
+        assert after.red() > 40 and before.red() < 10, "nor on the film around the crop"
+        assert before.alpha() > 100, "both sides are dim there"
+
+
+@pytest.mark.parametrize("why", ["zone overlay", "no memory for the baseline"])
+def test_a_split_without_films_turns_with_its_renders_only(app, monkeypatch, why):
+    """The baseline on screen is older than the edit, so a turn on top of it goes back at each render."""
+    app.open()
+    app.ctl.toggle_compare()
+    app.settle()
+    if why == "zone overlay":
+        monkeypatch.setattr(app.state, "zones_overlay", True)
+    else:
+        monkeypatch.setattr(app.ctl, "_no_before_film", True)
+    _hold_renders(app, monkeypatch)
+    app.slider.slider.setSliderDown(True)
+    app.slider.slider.setValue(app.slider._to_int(5.0))
+    gpu = app.canvas.gpu_widget
+    assert gpu.compare_mode_code == 1 and app.canvas.film is None and gpu._turn() == 0.0
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("change", ["undo", "reset", "quarter"])
+def test_a_change_under_the_hand_ends_its_drag(app, split, change):
+    app.open()
+    app.ctl.apply_config(replace(app.state.config, exposure=replace(app.state.config.exposure, density=1.2)), persist=True)
+    if split:
+        app.ctl.toggle_compare()
+    app.settle()
+    began = app.state.config.geometry
+    app.drag(4.0)
+    if change == "undo":
+        app.ctl.session.undo()
+    elif change == "reset":
+        app.ctl.session.reset_settings()
+    else:
+        app.win.toolbar.rotate(1)
+    app.settle()
+    gpu, geometry = app.canvas.gpu_widget, app.state.config.geometry
+    assert geometry.fine_rotation == (-4.0 if change == "quarter" else began.fine_rotation)
+    assert app.canvas.film is None and gpu._turn() == 0.0 and gpu.compare_mode_code == int(split)
+    assert gpu.displayed_angle() == pytest.approx(geometry.fine_rotation), "the print is the edit's"
+
+    assert app.slider.slider.isSliderDown() == (change != "undo"), "an undo lets go of the slider"
+    app.slider.slider.setSliderDown(True)
+    app.slider.slider.setValue(app.slider._to_int(6.0))
+    assert app.ctl.hand_geometry.fine_rotation == -6.0 and gpu._turn() != 0.0, "the hand goes on from there"
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_an_edit_from_a_key_leaves_the_film_under_a_moving_hand(app, split):
+    """The slider's edit follows a tick after the hand, which is no undo."""
+    app.open()
+    if split:
+        app.ctl.toggle_compare()
+        app.settle()
+    app.drag(4.0)
+    app.settle()
+    app.slider.slider.setValue(app.slider._to_int(5.0))
+    config = app.state.config
+    assert config.geometry.fine_rotation == -4.0 and app.ctl.hand_geometry.fine_rotation == -5.0
+    app.ctl.apply_config(replace(config, exposure=replace(config.exposure, density=1.3)), persist=True)
+    assert app.ctl.hand_geometry is not None and app.canvas.film.paper is None
+    app.turn(6.0)
+    assert app.canvas.film.paper is None and app.state.config.geometry.fine_rotation == -6.0
+
+
+@pytest.mark.parametrize("change", ["quarter", "flip", "offset", "process"])
+def test_a_key_that_changes_the_baseline_leaves_both_films_under_a_moving_hand(app, monkeypatch, change):
+    app.open()
+    app.ctl.toggle_compare()
+    app.settle()
+    app.drag(4.0)
+    app.settle()
+    gpu, state, drawn, draw = app.canvas.gpu_widget, app.state, [], app.canvas.gpu_widget._draw_frame
+
+    def checked() -> None:
+        draw()
+        film = app.canvas.film
+        drawn.append(film is not None and film.paper is None and gpu.compare_mode_code == 1 and gpu.before_film is not None)
+
+    def press() -> None:
+        process = state.config.process
+        {
+            "quarter": lambda: app.win.toolbar.rotate(1),
+            "flip": lambda: app.win.toolbar.flip("horizontal"),
+            "offset": app.win.shortcut_manager._actions["offset_inc"],
+            "process": lambda: app.ctl.apply_config(
+                replace(state.config, process=replace(process, white_point_offset=process.white_point_offset + 0.1)), persist=True
+            ),
+        }[change]()
+
+    monkeypatch.setattr(gpu, "_draw_frame", checked)
+    _hold_renders(app, monkeypatch)
+    press()
+    _until(lambda: app.held, "the print of that edit is asked for")
+    assert not app.held[0].compare and not app.held[0].rotation_view
+    app.turn(5.0)
+    app.let_go()
+    assert drawn and all(drawn), "that print never shows"
+    assert state.canvas_value("rotation_view") and state.compare_before_key == app.ctl._compare_before_key(film=True)
+
+    drawn.clear()
+    press()
+    app.settle()
+    assert gpu.compare_mode_code == 1
+    if change == "process":
+        assert drawn and all(drawn) and state.canvas_value("rotation_view"), "nor with the hand at rest"
+        app.release()
+    assert app.canvas.film is None and gpu.before_film is None and state.canvas_value("render_identity")[1] == state.config
+
+
+def test_the_compare_key_shows_the_baseline_at_once_in_a_drag_of_the_split(app, monkeypatch):
+    app.open()
+    app.ctl.toggle_compare()
+    app.settle()
+    app.drag(4.0)
+    app.settle()
+    gpu, dimmed = app.canvas.gpu_widget, []
+    monkeypatch.setattr(app.overlay, "_dim_around", lambda painter, window: dimmed.append(window))
+    _hold_renders(app, monkeypatch)
+    app.ctl.begin_compare_hold()
+    assert gpu.compare_mode_code == 2 and gpu.before_film is not None and app.held == []
+    app.overlay.grab()
+    assert dimmed, "dim around the crop, as before the key"
+    assert app.overlay._compare_hold_target_rect() == app.overlay._film_box(), "the badge stays in the crop's corner"
+    app.turn(5.0)
+    assert gpu.compare_mode_code == 2 and app.held == []
+    app.ctl.end_compare_hold()
+    assert gpu.compare_mode_code == 1
+
+    app.slider.slider.setSliderDown(False)
+    app.ctl.begin_compare_hold()
+    assert gpu.compare_mode_code == 2, "after the release too"
+
+
+@pytest.mark.parametrize("opened", ["before the drag", "under the hand"])
+def test_the_split_turns_with_the_hand(app, monkeypatch, opened):
+    app.open()
+    gpu, state = app.canvas.gpu_widget, app.state
+    app.ctl.apply_config(replace(state.config, finish=replace(state.config.finish, vignette_stops=1.0)), persist=False)
+    app.settle()
+    drawn, draw = [], gpu._draw_frame
+
+    def checked() -> None:
+        """Every picture has the halves in one place."""
+        draw()
+        if gpu.compare_mode_code == 1 and gpu.before_film is not None:
+            to_before, vignette = gpu.before_film
+            expected = np.eye(3)
+            if gpu.film is None:
+                shown = state.canvas_value("render_identity")[1].geometry
+                expected = print_to_texture(shown, state.compare_before_film.geometry, state.preview_raw.shape, (0.0, 0.0, 1.0, 1.0))
+            drawn.append(np.allclose(to_before / to_before[2, 2], expected / expected[2, 2]) and vignette[0] == 0.0)
+
+    monkeypatch.setattr(gpu, "_draw_frame", checked)
+    if opened == "before the drag":
+        app.ctl.toggle_compare()
+        app.settle()
+        assert gpu.compare_mode_code == 1 and gpu.before_film is None
+    app.slider.slider.setSliderDown(True)
+    app.slider.slider.setValue(app.slider._to_int(5.0))
+    if opened == "before the drag":
+        assert gpu._turn() == pytest.approx(math.radians(-5.0)) and gpu.compare_mode_code == 1, "both prints turn at once"
+    else:
+        app.ctl.toggle_compare()
+    _until(lambda: app.canvas.film is not None and state.compare_before_film is not None, "both films arrive")
+    app.settle()
+    app.updates.clear()
+    app.turn(8.0, 12.0)
+    assert app.updates == [] and gpu.compare_mode_code == 1 and gpu.before_film is not None
+    box = app.overlay._film_box()
+    assert app.overlay._split_screen_x() == pytest.approx(box.center().x()) and app.overlay._hit_compare_split(box.center())
+    grip = box.center()
+    app.mouse(QEvent.Type.MouseButtonPress, grip)
+    for share in (0.25, 0.5):
+        grip.setX(box.left() + share * box.width())
+        app.mouse(QEvent.Type.MouseMove, grip)
+        assert state.compare_split == pytest.approx(share)
+    app.mouse(QEvent.Type.MouseButtonRelease, grip)
+
+    app.slider.slider.setSliderDown(False)
+    assert app.canvas.film.paper is not None and gpu.compare_mode_code == 1 and gpu.before_film is not None
+    _until(lambda: app.canvas.film is None, "the print lands")
+    assert gpu.compare_mode_code == 1 and (gpu.before_film is None) == (state.compare_before_film is None)
+    app.settle()
+    assert state.compare_before_film is None and gpu.before_film is None and gpu.compare_mode_code == 1
+    assert not any(app.updates) and drawn and all(drawn)
+
+
+def test_a_baseline_the_overlay_paints_turns_with_the_render(app):
+    app.open()
+    app.ctl.toggle_compare()
+    app.settle()
+    app.state.compare_before = np.zeros((200, 300, 3), np.float32)
+    app.ctl.move_rotation(5.0)
+    assert app.canvas.gpu_widget._turn() == 0.0
+    app.ctl.end_rotation_drag()
+    app.settle()
 
 
 @pytest.mark.parametrize("asks_for", ["the split", "a hold", "the flat scan", "film base", "a density drag"])

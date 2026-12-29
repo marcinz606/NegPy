@@ -549,7 +549,7 @@ class ImageProcessor:
         self._precorrect_cache = _TwoSlotCache(resolution=1)
         self._meter_memo: Dict[Tuple[str, str], Any] = {}
         # (source and geometry without its warps, meter rect) of the last frame that resolved one.
-        self._held_meter_rect: Optional[Tuple[Tuple[str, str], Any]] = None
+        self._held_meter_rects: Dict[Tuple[str, str], Any] = {}  # of the last two frames, for the halves of the split
 
         # Source-space dust detection cache. Geometry is out of the key because strokes are
         # source-normalized, and resolution is out so an export reuses the preview regions.
@@ -888,30 +888,33 @@ class ImageProcessor:
         """_resolve_meter_rect. With `hold`, a frame that differs only by its warps keeps the last rect,
         and reports nothing to freeze."""
         if not _uses_meter_rect(settings):
-            self._held_meter_rect = None
+            if settings.process.analysis_rect is None:  # one half of the split can meter a region of its own
+                self._held_meter_rects.clear()
             return settings, None
         proc = settings.process
         still = dc_replace(settings.geometry, fine_rotation=0.0, converge_v=0.0, converge_h=0.0, distortion_k1=0.0)
         # A drag on a high resolution preview renders its smaller copy.
         still_key = without_size(source_key), meter_detection_key(still, img.shape)
-        held = self._held_meter_rect
-        if hold and held is not None and held[0] == still_key:
-            rect = held[1]
+        held = self._held_meter_rects
+        if hold and still_key in held:
+            rect = held[still_key]
             stale = invalidate_local_bounds(proc) if rect != proc.meter_rect else {}
             return dc_replace(settings, process=dc_replace(proc, meter_rect=rect, **stale)), None
         settings, resolved = _resolve_meter_rect(img, settings, self._meter_memo, source_key)
-        self._held_meter_rect = (still_key, settings.process.meter_rect)
+        held.pop(still_key, None)
+        self._held_meter_rects = dict([*held.items(), (still_key, settings.process.meter_rect)][-2:])
         return settings, resolved
 
     def held_readings(self) -> tuple:
         """What a drag of the photo on the canvas holds, for `hold_readings` after other renders."""
         engine = self.engine_gpu
-        return self._held_meter_rect, engine, None if engine is None else (engine._analysis_cache, engine._clip_cache)
+        readings = None if engine is None else (engine._analysis_cache, engine._clip_cache, engine._other_meter)
+        return dict(self._held_meter_rects), engine, readings
 
     def hold_readings(self, held: tuple) -> None:
-        self._held_meter_rect, engine, readings = held
+        self._held_meter_rects, engine, readings = held
         if engine is not None:
-            engine._analysis_cache, engine._clip_cache = readings
+            engine._analysis_cache, engine._clip_cache, engine._other_meter = readings
 
     def _precorrected(
         self, img: ImageBuffer, settings: WorkspaceConfig, pre_key: tuple, gain_slices: tuple, source_orientation: int

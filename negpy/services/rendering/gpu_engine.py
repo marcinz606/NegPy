@@ -584,6 +584,7 @@ class GPUEngine:
         self._last_analysis_key: Optional[tuple] = None
         # (analysis_key, per-channel clipped fractions) for the scan-exposure warning.
         self._clip_cache: Optional[tuple] = None
+        self._other_meter: Tuple[Optional[tuple], Optional[tuple]] = None, None  # both caches, of the frame metered before
         # (key, prefiltered grid, clip fractions), keyed without the clip sliders.
         self._prefilter_cache: Optional[tuple] = None
         # (key, white) of the last fade white measured for a stale one, so drag ticks reuse it.
@@ -874,6 +875,8 @@ class GPUEngine:
         this cache alone, and the next drag would hold them."""
         if self._analysis_cache is not None and self._analysis_cache[0][-1] != _warps(geometry):
             self._analysis_cache = None
+        if self._other_meter[0] is not None and self._other_meter[0][0][-1] != _warps(geometry):
+            self._other_meter = None, None
 
     def _film_plane(self, name: str, key: tuple, plane: Optional[np.ndarray], shape: Tuple[int, int]) -> Optional[np.ndarray]:
         """_plane_on_film for the (geometry, frame) in `key`, kept until the key changes."""
@@ -1062,6 +1065,11 @@ class GPUEngine:
         if analysis_source_hash is not None and not tiling_mode:
             analysis_key = _analysis_cache_key(settings, analysis_source_hash, film_base)
             cached = self._analysis_cache
+            if cached is not None and _still(cached[0]) != _still(analysis_key):
+                # The two halves of the split render in turn, and each keeps its readings.
+                kept, self._other_meter = self._other_meter, (cached, self._clip_cache)
+                self._analysis_cache, self._clip_cache = kept
+                cached = self._analysis_cache
             if hold_meter and cached is not None and cached[0] != analysis_key and _still(cached[0]) == _still(analysis_key):
                 # Held readings take a key that no measured frame has, so a settled frame never reads them.
                 analysis_key = (*analysis_key[:-1], None)

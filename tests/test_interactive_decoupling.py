@@ -79,6 +79,7 @@ class TestSettleOnlyWorkIsSkipped(unittest.TestCase):
             _is_rendering=True,
             _clear_busy_toast=MagicMock(),
             _film=None,
+            _before_on_film=lambda: False,
             _first_render_t0=None,
             _pending_render_task=None,
             _thumb_config=object(),

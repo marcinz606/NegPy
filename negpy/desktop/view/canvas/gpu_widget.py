@@ -26,7 +26,7 @@ logger = get_logger(__name__)
 # The canvas draws opaque pixels only. With an alpha channel, Qt blends each one instead of copying it.
 BITMAP_FORMAT_MAP["rgba-u8"] = QImage.Format.Format_RGBX8888
 
-_UNIFORM_FLOATS = 56
+_UNIFORM_FLOATS = 72
 
 
 class GPUCanvasWidget(QWidget):
@@ -57,6 +57,8 @@ class GPUCanvasWidget(QWidget):
         self.before_content_rect: Optional[Tuple[int, int, int, int]] = None
         self.compare_mode_code: int = 0  # 0: off, 1: split, 2: full-frame hold
         self._drawn_compare_mode: int = 0
+        # (edit texture -> before texture, vignette) of a before image that is the whole film, or None for a print.
+        self.before_film: Optional[Tuple[np.ndarray, Tuple[float, float, float]]] = None
         self.compare_split: float = 0.5
         self._dummy_before_tex: Optional[Any] = None
         self._dummy_before_view: Optional[Any] = None
@@ -468,7 +470,11 @@ class GPUCanvasWidget(QWidget):
             bg: vec4<f32>,             // around the film the display color, around the crop the paper before the LUT
             vignette: vec4<f32>,       // of a film, x: stops of the encoded color (0: off), y: size, z: roundness
             vignette_at: vec4<f32>,    // (x, y, w, h) of the crop on the quad
-            vignette_px: vec4<f32>     // xy: the crop's size in pixels
+            vignette_px: vec4<f32>,    // xy: the crop's size in pixels
+            before_x: vec4<f32>,       // rows of the 3x3 map from the after uv to a before image that is a film; before_x.w: 1 with one
+            before_y: vec4<f32>,
+            before_z: vec4<f32>,
+            before_vignette: vec4<f32> // of that film, as vignette
         };
         @group(0) @binding(1) var<uniform> params: RenderUniforms;
 
@@ -609,26 +615,36 @@ class GPUCanvasWidget(QWidget):
         }
 
         // finish.wgsl's falloff, on the crop as it stands on the canvas.
-        fn vignette_gain(quad_uv: vec2<f32>) -> f32 {
+        fn vignette_gain(vignette: vec4<f32>, quad_uv: vec2<f32>) -> f32 {
             let full = params.vignette_px.xy;
             let center = full * 0.5;
             let px = (quad_uv - params.vignette_at.xy) / params.vignette_at.zw * full - 0.5;
             let off = abs(px - center);
             let d_radial = length(off) / max(length(center), 1.0);
             let d_rect = max(off.x / max(center.x, 1.0), off.y / max(center.y, 1.0));
-            let d = mix(d_radial, d_rect, params.vignette.z);
-            let midpoint = 1.0 - params.vignette.y;
+            let d = mix(d_radial, d_rect, vignette.z);
+            let midpoint = 1.0 - vignette.y;
             let t = clamp((d - midpoint) / max(1e-6, 1.0 - midpoint), 0.0, 1.0);
-            return exp2(-params.vignette.x * 0.5 * (1.0 - cos(t * 3.14159265)));
+            return exp2(-vignette.x * 0.5 * (1.0 - cos(t * 3.14159265)));
         }
 
         @fragment
         fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let on_film = params.film_x.w > 0.5;
+            let on_paper = params.film_y.w > 0.5;
             let quad = vec3<f32>(in.uv, 1.0);
             let film_uv = vec2<f32>(dot(params.film_x.xyz, quad), dot(params.film_y.xyz, quad)) / dot(params.film_z.xyz, quad);
             // Distance to the film's edge in screen pixels, for a smooth one.
             let inside = min(film_uv, 1.0 - film_uv) / max(fwidth(film_uv), vec2<f32>(1e-9));
+            let size = vec2<f32>(image_dims(false));
+            let c = cos(params.turn.x);
+            let s = sin(params.turn.x);
+            let d = (in.uv - params.turn.yz) * size;
+            let turned = params.turn.yz + vec2<f32>(c * d.x - s * d.y, s * d.x + c * d.y) / size;
+            var uv = select(in.uv, turned, params.turn.x != 0.0);
+            if (on_film) {
+                uv = film_uv;
+            }
             let mode = params.filt.y;
             var use_before = false;
             var b_uv = in.uv;
@@ -648,9 +664,20 @@ class GPUCanvasWidget(QWidget):
                 if (orient >= 4) {
                     split_u = 1.0 - split_u;
                 }
-                if (in_content && (mode > 1.5 || split_u < params.filt.z)) {
+                // The split goes on over the film around the crop.
+                if ((in_content || on_film) && (mode > 1.5 || split_u < params.filt.z)) {
                     use_before = true;
-                    b_uv = params.before_content.xy + c_uv * params.before_content.zw;
+                    let at = (uv - params.after_content.xy) / max(params.after_content.zw, vec2<f32>(1e-6));
+                    b_uv = params.before_content.xy + at * params.before_content.zw;
+                    if (params.turn.x != 0.0) {
+                        // A turned print repeats its edge past the picture, not its border.
+                        let texel = 0.5 / vec2<f32>(image_dims(true));
+                        b_uv = clamp(b_uv, params.before_content.xy + texel, params.before_content.xy + params.before_content.zw - texel);
+                    }
+                    if (params.before_x.w > 0.5) {
+                        let p = vec3<f32>(uv, 1.0);
+                        b_uv = vec2<f32>(dot(params.before_x.xyz, p), dot(params.before_y.xyz, p)) / dot(params.before_z.xyz, p);
+                    }
                 }
             }
 
@@ -663,25 +690,16 @@ class GPUCanvasWidget(QWidget):
                     col = sampleBilinear(true, b_uv);
                 }
             } else {
-                let size = vec2<f32>(image_dims(false));
-                let c = cos(params.turn.x);
-                let s = sin(params.turn.x);
-                let d = (in.uv - params.turn.yz) * size;
-                let turned = params.turn.yz + vec2<f32>(c * d.x - s * d.y, s * d.x + c * d.y) / size;
-                var uv = select(in.uv, turned, params.turn.x != 0.0);
-                if (on_film) {
-                    uv = film_uv;
-                }
                 if (params.filt.x >= 1.0) {
                     col = sampleBicubic(false, uv);
                 } else {
                     col = sampleBilinear(false, uv);
                 }
             }
-            if (params.vignette.x != 0.0) {
-                col = vec4<f32>(col.rgb * vignette_gain(in.uv), col.a);
+            let vignette = select(params.vignette, params.before_vignette, use_before);
+            if (vignette.x != 0.0) {
+                col = vec4<f32>(col.rgb * vignette_gain(vignette, in.uv), col.a);
             }
-            let on_paper = params.film_y.w > 0.5;
             if (on_paper) {
                 let c_uv = (in.uv - params.after_content.xy) / params.after_content.zw;
                 if (any(c_uv < vec2<f32>(0.0)) || any(c_uv > vec2<f32>(1.0))) {
@@ -814,7 +832,7 @@ class GPUCanvasWidget(QWidget):
             raw_iw, raw_ih = float(max(1, geom_size[0])), float(max(1, geom_size[1]))
             iw, ih = (raw_ih, raw_iw) if rot % 2 == 1 else (raw_iw, raw_ih)
             fw, fh, fx, fy, pw, ph = (iw, ih, 0.0, 0.0, iw, ih)
-            film_rows, around, vignette = (0.0,) * 12, self._bg, (0.0,) * 12
+            film_rows, around, vignette, before_rows = (0.0,) * 12, self._bg, (0.0,) * 12, (0.0,) * 16
             if self.film is not None:
                 fw, fh, fx, fy, pw, ph = self.film.placement
                 iw = (raw_ih if self.film.sideways else raw_iw) / self.film.covers[0]
@@ -840,9 +858,9 @@ class GPUCanvasWidget(QWidget):
                 crop = (cx1 - x1) / (x2 - x1), (cy1 - y1) / (y2 - y1), (cx2 - cx1) / (x2 - x1), (cy2 - cy1) / (y2 - y1)
                 stops, size, roundness = self.film.vignette
                 vignette = (stops * WORKING_INV_GAMMA, size, roundness, 0.0, *crop, *self.film.crop_size(), 0.0, 0.0)
+                ax, ay, aw, ah = crop
                 if self.film.paper is not None:
                     around = self.film.paper
-                    ax, ay, aw, ah = crop
             bx, by, bw, bh = self._norm_rect(self.before_content_rect, self.before_image_size)
             biw, bih = float(max(1, self.before_image_size[0])), float(max(1, self.before_image_size[1]))
             eff_aw, eff_ah = (ah, aw) if rot % 2 == 1 else (aw, ah)
@@ -851,6 +869,15 @@ class GPUCanvasWidget(QWidget):
                 (nw * self.zoom * eff_aw) / max(1.0, eff_bw),
                 (nh * self.zoom * eff_ah) / max(1.0, eff_bh),
             )
+
+            after_scale = r * (pw / iw) * self.zoom
+            if self.before_film is not None:
+                to_before, (stops, size, roundness) = self.before_film
+                before_rows = *to_before[0], 1.0, *to_before[1], 0.0, *to_before[2], 0.0, stops * WORKING_INV_GAMMA, size, roundness, 0.0
+                if self.film is None:
+                    vignette = (0.0,) * 4 + (ax, ay, aw, ah, aw * raw_iw, ah * raw_ih, 0.0, 0.0)
+                spread = abs(np.linalg.det(to_before[:2, :2] / to_before[2, 2]))
+                before_scale = after_scale * math.sqrt(raw_iw * raw_ih / max(1e-9, spread * biw * bih))
 
             before_view = self.before_texture_view if self.before_texture_view is not None else self._dummy_before_view
             # An image comes as a texture view or, from an RgbFrame, as a buffer. The other binding takes a dummy.
@@ -870,7 +897,7 @@ class GPUCanvasWidget(QWidget):
                     self.pan_y,
                     float(self._lut_n),
                     # Screen pixels per image pixel: r fits the image, zoom scales it.
-                    r * (pw / iw) * self.zoom,
+                    after_scale,
                     active_mode,
                     self.compare_split,
                     before_scale,
@@ -893,6 +920,7 @@ class GPUCanvasWidget(QWidget):
                     *around,
                     1.0,
                     *vignette,
+                    *before_rows,
                 ),
             )
 

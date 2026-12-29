@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import QStackedLayout, QMenu, QWidget, QPinchGesture, QGest
 from PyQt6.QtGui import QCursor, QImage, QMouseEvent, QNativeGestureEvent, QPainter, QColor, QWheelEvent
 from PyQt6.QtCore import QEvent, QRectF, QSize, pyqtSignal, Qt, QPointF
 from negpy.desktop.session import ToolMode, AppState
-from negpy.desktop.view.canvas.film_view import FilmView
+from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, print_to_texture
 from negpy.desktop.view.canvas.gpu_widget import GPUCanvasWidget
 from negpy.desktop.view.canvas.hud import CanvasHud
 from negpy.desktop.view.canvas.analysis_plate import AnalysisPlate
@@ -849,6 +849,7 @@ class ImageCanvas(QWidget):
                 self.gpu_widget.update_texture(buffer, content_rect)
             # The overlay paints at once, and a requested draw comes later: marks of one view over the picture of another.
             if stale_bitmap or swapped:
+                self._sync_gpu_compare(redraw=False)
                 self.gpu_widget._draw_now()
             self.overlay.update_buffer(
                 None,
@@ -956,7 +957,7 @@ class ImageCanvas(QWidget):
 
     def _sync_gpu_compare(self, *, redraw: bool = True) -> None:
         before = self.state.compare_before
-        aligned = self.overlay.content_aligned()
+        aligned = self.overlay.split_aligned()
         if not isinstance(before, GPUTexture):
             self._gpu_hold_drawn = False
         latched = self.hold_latched()
@@ -972,6 +973,7 @@ class ImageCanvas(QWidget):
             self._gpu_surface_latched = True
         elif redraw:
             self._gpu_surface_latched = False
+        self.gpu_widget.before_film = self._before_film() if mode_code else None
         self.gpu_widget.set_compare_state(
             before if mode_code else None,
             self.state.compare_before_rect,
@@ -980,6 +982,20 @@ class ImageCanvas(QWidget):
             mode_code,
             redraw=redraw,
         )
+
+    def _before_film(self) -> Optional[Tuple[np.ndarray, Tuple[float, float, float]]]:
+        """GPUCanvasWidget.before_film for the baseline and the edit that are up."""
+        before, raw, buf = self.state.compare_before_film, self.state.preview_raw, self._last_buffer
+        if before is None or raw is None or buf is None:
+            return None
+        finish = before.finish
+        vignette = finish.vignette_stops, finish.vignette_size, finish.vignette_roundness
+        if self.film is not None:
+            return film_to_texture(self.state.canvas_value("rotation_view"), before.geometry), vignette
+        identity = self.state.canvas_value("render_identity")
+        geometry = identity[1].geometry if identity else self.state.config.geometry
+        picture = self.gpu_widget._norm_rect(self._last_content_rect, (buf.width, buf.height))
+        return print_to_texture(geometry, before.geometry, raw.shape, picture), vignette
 
     def _edit_is_kept(self) -> bool:
         """The edit on screen is in memory no compare render writes into: a clone, or an HQ frame."""
