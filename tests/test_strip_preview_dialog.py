@@ -101,6 +101,33 @@ def _rgb():
     return np.zeros((8, 8, 3), dtype=np.uint8)
 
 
+def test_the_current_frame_takes_the_film_strips_line():
+    from PyQt6.QtGui import QColor
+
+    from negpy.desktop.view.styles.theme import THEME
+
+    ctl = _FakeController()
+    dialog = StripPreviewDialog(ctl, _device(3))
+    dialog.show()
+    ctl.deliver_all((1, 2, 3))
+
+    def mat(frame: int) -> list[str]:
+        """The pixels of the mat from its left edge to the picture, half way down."""
+        QApplication.processEvents()
+        tile = dialog._tiles[frame]
+        image, label = tile._mat.grab().toImage(), tile.label
+        assert (label.x(), label.y()) == (4, 4)
+        return [image.pixelColor(x, label.y() + label.height() // 2).name() for x in range(4)]
+
+    ground, line = mat(2)[0], QColor(THEME.border_open).name()
+    assert mat(1) == [ground, line, line, ground]
+    assert mat(2) == [ground] * 4
+    dialog._select(2)
+    assert mat(1) == [ground] * 4
+    assert mat(2) == [ground, line, line, ground]
+    dialog.done(0)
+
+
 def _double_click(slider, x: int | None = None) -> None:
     QTest.mouseDClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(round(slider._handle_x()) if x is None else x, slider.height() // 2))
 
