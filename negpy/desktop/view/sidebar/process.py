@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
 )
 
 from negpy.desktop.session import ToolMode
+from negpy.desktop.settings_catalog import THIN_CORRECTIONS
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import (
     channel_markup,
@@ -229,6 +230,25 @@ class ProcessSidebar(BaseSidebar):
         analysis_col.addWidget(self.analysis_buffer_slider)
         analysis_col.addWidget(self.clip_fold)
 
+        self.thin_combo = StepCombo.of(
+            [label for _strength, label in THIN_CORRECTIONS],
+            tr(
+                "Thin Negatives: brings out detail in an underexposed color negative and keeps its black; well-exposed frames do not change."
+            ),
+            [strength for strength, _label in THIN_CORRECTIONS],
+        )
+        self.thin_hint = hint_label("")
+        self.thin_row = QWidget()
+        thin_col = QVBoxLayout(self.thin_row)
+        thin_col.setContentsMargins(0, 0, 0, 0)
+        thin_col.setSpacing(THEME.space_sm)
+        thin_col.addLayout(field_row(tr("Thin negatives"), self.thin_combo))
+        self.thin_color_slider = CompactSlider(tr("Warm Lights"), 0.0, 1.0, default.thin_color, value=conf.thin_color, has_neutral=True)
+        self.thin_color_slider.setToolTip(tr("Warm Lights: how much color lamps, firelight and lit skin keep in a corrected frame."))
+        thin_col.addWidget(self.thin_color_slider)
+        thin_col.addWidget(self.thin_hint)
+        analysis_col.addWidget(self.thin_row)
+
         self.dmin_btn = clearable_tool_toggle(
             "ph.circle",
             tr("Dmin"),
@@ -313,6 +333,9 @@ class ProcessSidebar(BaseSidebar):
         self.analysis_buffer_slider.valueCommitted.connect(lambda v: self._on_buffer_changed(v, persist=True))
         self.analysis_buffer_slider.dragStarted.connect(lambda: self.controller.analysis_buffer_drag_changed.emit(True))
         self.analysis_buffer_slider.dragEnded.connect(lambda: self.controller.analysis_buffer_drag_changed.emit(False))
+        self.thin_combo.currentIndexChanged.connect(self._on_thin_correction_changed)
+        self.thin_color_slider.valueChanged.connect(lambda v: self._on_thin_color_changed(v, persist=False))
+        self.thin_color_slider.valueCommitted.connect(lambda v: self._on_thin_color_changed(v, persist=True))
         self.analysis_region_btn.toggled.connect(self._on_analysis_region_toggled)
         self.clear_analysis_region_btn.clicked.connect(self.controller.clear_analysis_region)
         for btn, mode, field in ((self.dmin_btn, ToolMode.DMIN_PICK, "manual_dmin"), (self.dmax_btn, ToolMode.DMAX_PICK, "manual_dmax")):
@@ -368,6 +391,14 @@ class ProcessSidebar(BaseSidebar):
 
     def _toggle_roll_axis(self, **axis: bool) -> None:
         self.controller.set_roll_average(**axis)
+
+    def _on_thin_correction_changed(self, _index: int) -> None:
+        self.controller.set_roll_default("process", thin_correction=float(self.thin_combo.currentData()))
+
+    def _on_thin_color_changed(self, val: float, persist: bool = True) -> None:
+        self.controller.set_roll_default(
+            "process", persist=persist, readback_metrics=persist, thin_color=val, **invalidate_local_bounds(self.state.config.process)
+        )
 
     def _on_analysis_region_toggled(self, checked: bool) -> None:
         self.controller.set_active_tool(ToolMode.ANALYSIS_DRAW if checked else ToolMode.NONE)
@@ -570,6 +601,23 @@ class ProcessSidebar(BaseSidebar):
             both_picked = conf.manual_dmin is not None and conf.manual_dmax is not None
             self.luma_range_clip_slider.setEnabled(not locked and not conf.use_luma_average and not both_picked)
             self.color_range_clip_slider.setEnabled(not locked and not conf.use_color_average and not both_picked)
+
+            self.thin_row.setVisible(conf.process_mode == ProcessMode.C41)
+            self.thin_combo.setEnabled(not locked)
+            nearest = min(range(len(THIN_CORRECTIONS)), key=lambda i: abs(THIN_CORRECTIONS[i][0] - conf.thin_correction))
+            self.thin_combo.setCurrentIndex(nearest)
+            lifted = conf.thin_lift is not None
+            self.thin_color_slider.setValue(conf.thin_color)
+            # Between a change and its measurement the frame has no lift, and the slider stays in reach.
+            # A frame on both roll averages saves no bounds, so there the last render tells the gap from a well-exposed frame.
+            metrics = self.state.last_metrics
+            was_lifted = metrics.get("thin_lift") is not None and metrics.get("source_hash") == self.state.current_file_hash
+            unmeasured = was_lifted if rides else not conf.is_local_initialized
+            usable = not locked and conf.thin_correction > 0.0 and (lifted or unmeasured)
+            self.thin_color_slider.setEnabled(usable)
+            self.thin_hint.setVisible(lifted)
+            if lifted:
+                self.thin_hint.setText(tr("Underexposed: corrected {value}%", value=max(1, round(conf.thin_lift[0] * 100))))
         finally:
             self.block_signals(False)
 
@@ -587,6 +635,8 @@ class ProcessSidebar(BaseSidebar):
             self.use_cast_avg_btn,
             self.luma_range_clip_slider,
             self.color_range_clip_slider,
+            self.thin_combo,
+            self.thin_color_slider,
             self.positive_source_btn,
             self.slide_bw_btn,
             self.source_encoding_btn,

@@ -389,7 +389,7 @@ Måler hele rullen én gang og deler resultatet, så bildene fra én film kopier
 *   **Scener**: grupper av bilder med sitt eget grunnlag ([Scener](#scenes)). Klikk en scene for å velge bildene i den. Menyen **⋮** har **Analyser scene…**, **Gi scenen nytt navn…** og **Slett scene…**.
 *   **Oppdag**: finner gruppene av bilder under et annet lys enn rullen og viser dem på lysbordet. Hver gruppe venter under scenene dine. For å endre en gruppe drar du bilder til en annen gruppe, eller til et bilde uten scene for å utelate dem; høyreklikk › **Scene** gjør det samme. Gi gruppen et navn, og **Godta** den som en scene med eget grunnlag, eller **Forkast** den.
 
-<!-- panel:process src:dbdec75e -->
+<!-- panel:process src:6b191aca -->
 ### 10.4 Lysmåling: negativ → positiv
 
 For å gjøre et negativ om til et positiv måler NegPy de mørkeste og lyseste delene (svart- og hvitpunktet) og fargen på filmen. Disse kontrollene angir hva den måler.
@@ -401,6 +401,8 @@ For å gjøre et negativ om til et positiv måler NegPy de mørkeste og lyseste 
 *   **Lås grenser**: beholder svart- og hvitpunktet for dette bildet, selv når beskjæringen eller rullanalysen endres.
 *   **Luma-områdeklipping** (fold): hvor stramt svart og hvitt settes. Positiv gir mer kontrast, for tette eller tåkete negativer. Negativ beholder flere detaljer i skygger og høylys.
 *   **Fargeklipping** (fold): hvor stramt fargebalansen settes.
+*   **Tynne negativer**: henter fram detaljer i et undereksponert fargenegativ og beholder svarttonen. Godt eksponerte bilder endres ikke.
+*   **Varme lys**: hvor mye farge lamper, ildskjær og opplyst hud beholder i et korrigert bilde. Lavere er blekere.
 *   **Dmin** / **Dmax** (folden Velg selv): for et bilde som NegPy måler dårlig. Klikk **Dmin**, og så filmbasen eller den dypeste skyggen, for å angi svartpunktet. Klikk **Dmax**, og så det lyseste høylyset, for å angi hvitpunktet. Hver **×** fjerner sitt eget punkt. Begge er av mens bildet kopieres etter rullens gjennomsnitt.
 
 Et **dias** trenger ingen invertering: tonekontrollene former bildet direkte. Autotetthet og autogradering starter av; slå dem på for et falmet dias. På et dias angir Tegn område området som Beregn, Fjern flekk, Fjerning av fargestikk, Autotetthet og Autogradering måler. Tegn det før du klikker Beregn. Med Lightroom-begreper er Eksponering lik Kopitetthet (lavere er lysere), Kontrast lik ISO-R-gradering, og Skygger og Høylys lik Skyggetetthet og Høylystetthet.

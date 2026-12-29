@@ -171,7 +171,7 @@ Ogni fotogramma conserva le proprie scelte, quindi un rullino può mescolare fot
 
 Una fotocamera mostra Decodifica RAW e Ottica. Con luce a banda stretta mostra anche Tricromia e Calibrazione.
 
-<!-- panel:process src:e44b2bfe -->
+<!-- panel:process src:7cb215fe -->
 ## 10.4 Misurazione: negativo → positivo
 
 Per trasformare un negativo in un positivo, NegPy ne misura le parti più scure e più chiare (i punti del nero e del bianco) e il colore della pellicola. Questi controlli stabiliscono cosa misura.
@@ -183,6 +183,8 @@ Per trasformare un negativo in un positivo, NegPy ne misura le parti più scure 
 *   **Blocca limiti**: mantiene i punti del nero e del bianco di questo fotogramma, anche quando cambiano il ritaglio o l'Analisi del rullino.
 *   **Tosatura della gamma di luma** (sezione ripiegabile): quanto strettamente vengono impostati il nero e il bianco. Positivo dà più contrasto, per negativi densi o velati. Negativo conserva più dettaglio nelle ombre e nelle alte luci.
 *   **Tosatura colore** (sezione ripiegabile): quanto strettamente viene impostato il bilanciamento del colore.
+*   **Negativi sottili**: recupera i dettagli di un negativo a colori sottoesposto e ne mantiene il nero. I fotogrammi ben esposti non cambiano.
+*   **Luci calde**: quanto colore conservano lampade, luce del fuoco e pelle illuminata in un fotogramma corretto. Più basso è più pallido.
 *   **Dmin** / **Dmax** (sezione Scegli a mano): per un fotogramma che NegPy misura male. Fai clic su **Dmin**, poi sulla base della pellicola o sull'ombra più profonda, per impostare il punto del nero. Fai clic su **Dmax**, poi sull'alta luce più brillante, per impostare il punto del bianco. Ogni **×** cancella il proprio punto. Entrambi sono disattivati mentre il fotogramma stampa sulla media del rullino.
 
 Una **diapositiva** non richiede inversione: i controlli tonali modellano direttamente l'immagine. Esposizione automatica e Contrasto automatico partono disattivati; attivali per una diapositiva sbiadita. Su una diapositiva, Disegna regione stabilisce l'area misurata da Stima, Rimuovi macchia, Rimozione della dominante, Esposizione automatica e Contrasto automatico. Disegnala prima di fare clic su Stima.

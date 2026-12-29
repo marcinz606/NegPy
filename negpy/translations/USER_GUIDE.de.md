@@ -389,7 +389,7 @@ Misst die ganze Rolle einmal und teilt das Ergebnis, damit die Bilder eines Film
 *   **Szenen**: Gruppen von Bildern mit eigener Basislinie ([Szenen](#scenes)). Klicke auf eine Szene, um ihre Bilder auszuwählen. Ihr Menü **⋮** enthält **Szene analysieren…**, **Szene umbenennen…** und **Szene löschen…**.
 *   **Erkennen**: findet die Gruppen von Bildern unter anderem Licht als die Rolle und zeigt sie auf dem Leuchttisch. Jede Gruppe wartet unter deinen Szenen. Um eine Gruppe zu ändern, ziehe Bilder auf eine andere Gruppe oder auf ein Bild ohne Szene, um sie auszuschließen. Rechtsklick › **Szene** macht dasselbe. Gib ihr einen Namen und **Übernehme** sie als Szene mit eigener Basislinie, oder **Verwirf** sie.
 
-<!-- panel:process src:dbdec75e -->
+<!-- panel:process src:6b191aca -->
 ### 10.4 Messung: Negativ → Positiv
 
 Um ein Negativ in ein Positiv umzuwandeln, misst NegPy die dunkelsten und hellsten Stellen (Schwarz- und Weißpunkt) und die Farbe des Films. Diese Regler bestimmen, was NegPy misst.
@@ -401,6 +401,8 @@ Um ein Negativ in ein Positiv umzuwandeln, misst NegPy die dunkelsten und hellst
 *   **Grenzen sperren**: behält Schwarz- und Weißpunkt dieses Bildes, auch wenn sich der Zuschnitt oder die Rollenanalyse ändert.
 *   **Luma-Bereichsbeschnitt** (Klappbereich): wie eng Schwarz und Weiß gesetzt werden. Positive Werte geben mehr Kontrast, für dichte oder verschleierte Negative. Negative Werte erhalten mehr Details in Schatten und Lichtern.
 *   **Farbbeschnitt** (Klappbereich): wie eng die Farbbalance gesetzt wird.
+*   **Dünne Negative**: holt Details aus einem unterbelichteten Farbnegativ und behält sein Schwarz. Gut belichtete Bilder ändern sich nicht.
+*   **Warme Lichter**: wie viel Farbe Lampen, Feuerschein und beleuchtete Haut in einem korrigierten Bild behalten. Niedriger ist blasser.
 *   **Dmin** / **Dmax** (Klappbereich Von Hand wählen): für ein Bild, das NegPy schlecht misst. Klicke **Dmin**, dann die Filmbasis oder den tiefsten Schatten, um den Schwarzpunkt zu setzen. Klicke **Dmax**, dann das hellste Licht, um den Weißpunkt zu setzen. Jedes **×** löscht seinen eigenen Punkt. Beide sind aus, solange das Bild auf dem Rollenmittelwert druckt.
 
 Ein **Dia** braucht keine Umkehrung: Die Tonwertregler formen das Bild direkt. Auto-Dichte und Auto-Gradation sind aus. Schalte sie für ein verblasstes Dia ein. Auf einem Dia legt Bereich zeichnen die Fläche fest, die Schätzen, Schleier entfernen, Farbstichentfernung, Auto-Dichte und Auto-Gradation messen. Zeichne ihn, bevor du auf Schätzen klickst. In Lightroom-Begriffen ist Belichtung die Abzugsdichte (niedriger ist heller), Kontrast die ISO-R-Gradation, und Schatten und Lichter sind die Dichte von Schatten und Lichtern.

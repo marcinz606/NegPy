@@ -940,6 +940,8 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
             "analysis_buffer",
             "luma_range_clip",
             "color_range_clip",
+            "thin_correction",
+            "thin_color",
         ),
     ),
     # Which baseline this frame's bounds come from -- the roll's shared meter or its own

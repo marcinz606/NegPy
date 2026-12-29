@@ -386,3 +386,29 @@ def test_a_frame_the_analysis_left_out_says_why(qapp):
     assert sidebar.baseline_source_hint.property("hint") == "warning"
     assert not shown({"use_luma_average": True}, "h2"), "a frame inside the average"
     assert not shown({}), "a roll that does not print on its average leaves nothing out"
+
+
+def test_thin_negatives_switches_stay_in_reach_until_the_frame_is_measured(qapp):
+    """A change of version drops the lift until the render measures it again: that gap locks nobody out."""
+    controller, sidebar = _sidebar()
+    cfg = controller.state.config
+    lift = (1.0, 1.0, -0.9, -1.0, -1.1, 1.0, 1.0, 1.0, 0.1, 0.0)
+    measured = {"local_floors": (-2.0,) * 3, "local_ceils": (-1.0,) * 3}
+    averages = {"use_luma_average": True, "use_color_average": True}
+    cases = (
+        ({"thin_correction": 1.0}, True),
+        ({"thin_correction": 1.0, "thin_lift": lift, **measured}, True),
+        ({"thin_correction": 1.0, **measured}, False),
+        ({"thin_correction": 0.0}, False),
+        ({"thin_correction": 1.0, "lock_bounds": True}, False),
+        ({"thin_correction": 1.0, **averages}, False),
+        ({"thin_correction": 1.0, "thin_lift": lift, **averages}, True),
+        ({"thin_correction": 1.0, **averages, "was_lifted": True}, True),
+    )
+    controller.state.current_file_hash = "h1"
+    for fields, usable in cases:
+        fields = dict(fields)
+        controller.state.last_metrics = {"source_hash": "h1", "thin_lift": lift if fields.pop("was_lifted", False) else None}
+        controller.state.config = replace(cfg, process=replace(cfg.process, process_mode=ProcessMode.C41, **fields))
+        sidebar.sync_ui()
+        assert sidebar.thin_color_slider.isEnabled() is usable, fields

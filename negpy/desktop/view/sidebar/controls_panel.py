@@ -31,7 +31,13 @@ from negpy.features.altprocess.models import AltProcessConfig
 from negpy.features.toning.models import ToningConfig
 from negpy.features.proof.logic import ProofKind
 from negpy.features.geometry.logic import has_manual_crop
-from negpy.features.process.models import FADE_METER_FIELDS, ProcessMode, auto_meter_for_mode, cast_removal_for_mode
+from negpy.features.process.models import (
+    FADE_METER_FIELDS,
+    ProcessMode,
+    auto_meter_for_mode,
+    cast_removal_for_mode,
+    invalidate_local_bounds,
+)
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.finish.models import FinishConfig
 from negpy.features.flatfield.models import FlatFieldConfig
@@ -39,6 +45,7 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.domain.models import WorkspaceConfig
 from negpy.services.assets.rolls import ROLL_DEFAULT_FIELDS
 from negpy.desktop.settings_catalog import (
+    BOUNDS_INPUT_FIELDS,
     COLOR_FIELDS,
     CROP_FIELDS,
     FRAME_CARD_FIELDS,
@@ -120,6 +127,8 @@ _METERING_FIELDS = (
     "lock_bounds",
     "luma_range_clip",
     "color_range_clip",
+    "thin_correction",
+    "thin_color",
 )
 _BASELINE_FIELDS = (
     "use_luma_average",
@@ -1336,6 +1345,11 @@ class ControlsPanel(QWidget):
 
         cfg = self.controller.state.config
         new_proc = replace(cfg.process, **{f: getattr(_DEFAULT_PROCESS, f) for f in fields})
+        # The saved bounds hold the picks too, which BOUNDS_INPUT_FIELDS leaves out.
+        if any(
+            getattr(new_proc, f) != getattr(cfg.process, f) for f in (*BOUNDS_INPUT_FIELDS, "manual_dmin", "manual_dmax") if f in fields
+        ):
+            new_proc = replace(new_proc, **invalidate_local_bounds(new_proc))
         self.controller.apply_config(replace(cfg, process=new_proc), persist=True)
         self.controller.sync_roll_card_locks(cards, cfg)
 

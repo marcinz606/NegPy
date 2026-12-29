@@ -171,7 +171,7 @@ Hvert bilde beholder sine egne valg, så en rull kan blande bilder fra kamera og
 
 Et kamera viser RAW-dekoding og Optikk. Med smalbåndslys viser det også Trichrome og Kalibrering.
 
-<!-- panel:process src:e44b2bfe -->
+<!-- panel:process src:7cb215fe -->
 ## 10.4 Lysmåling: negativ → positiv
 
 For å gjøre et negativ om til et positiv måler NegPy de mørkeste og lyseste delene (svart- og hvitpunktet) og fargen på filmen. Disse kontrollene angir hva den måler.
@@ -183,6 +183,8 @@ For å gjøre et negativ om til et positiv måler NegPy de mørkeste og lyseste 
 *   **Lås grenser**: beholder svart- og hvitpunktet for dette bildet, selv når beskjæringen eller rullanalysen endres.
 *   **Luma-områdeklipping** (fold): hvor stramt svart og hvitt settes. Positiv gir mer kontrast, for tette eller tåkete negativer. Negativ beholder flere detaljer i skygger og høylys.
 *   **Fargeklipping** (fold): hvor stramt fargebalansen settes.
+*   **Tynne negativer**: henter fram detaljer i et undereksponert fargenegativ og beholder svarttonen. Godt eksponerte bilder endres ikke.
+*   **Varme lys**: hvor mye farge lamper, ildskjær og opplyst hud beholder i et korrigert bilde. Lavere er blekere.
 *   **Dmin** / **Dmax** (folden Velg selv): for et bilde som NegPy måler dårlig. Klikk **Dmin**, og så filmbasen eller den dypeste skyggen, for å angi svartpunktet. Klikk **Dmax**, og så det lyseste høylyset, for å angi hvitpunktet. Hver **×** fjerner sitt eget punkt. Begge er av mens bildet kopieres etter rullens gjennomsnitt.
 
 Et **dias** trenger ingen invertering: tonekontrollene former bildet direkte. Autoeksponering og autokontrast starter av; slå dem på for et falmet dias. På et dias angir Tegn område området som Beregn, Fjern flekk, Fjerning av fargestikk, Autoeksponering og Autokontrast måler. Tegn det før du klikker Beregn.
