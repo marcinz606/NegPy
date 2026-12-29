@@ -264,7 +264,7 @@ from negpy.services.assets.thumbnail_fingerprint import (
     thumbnail_fingerprint,
 )
 from negpy.services.assets import semantic_model
-from negpy.features.retouch.logic import downsample_ir, trace_scratch
+from negpy.features.retouch.logic import trace_scratch
 from negpy.features.retouch.models import HEAL_REBUILD, HEAL_SIZE_MAX, HEAL_SIZE_MIN, RetouchConfig
 from negpy.features.pickbetter.logic import (
     apply_pick,
@@ -339,36 +339,6 @@ def _rig_fields(light: str) -> dict:
     """The decode and print stock the scanning-setup rule gives a camera under `light`."""
     linear_raw, paper = scan_setup_values("camera", light)
     return {"linear_raw": linear_raw, "paper_profile": paper}
-
-
-def _interactive_proxy(raw: Optional[Any]) -> Optional[Any]:
-    """Preview-resolution stand-in for an HQ buffer; None when one is not needed.
-
-    Every downstream cost scales with this buffer, so interactive frames render
-    against it rather than the full-resolution original.
-    """
-    if not isinstance(raw, np.ndarray) or raw.ndim < 2:
-        return None
-    long_edge = max(raw.shape[:2])
-    if long_edge <= APP_CONFIG.preview_render_size:
-        return None
-    scale = APP_CONFIG.preview_render_size / float(long_edge)
-    w, h = max(1, round(raw.shape[1] * scale)), max(1, round(raw.shape[0] * scale))
-    return negpy_core.resize_area(np.ascontiguousarray(raw, dtype=np.float32), (w, h))
-
-
-def _interactive_ir_proxy(ir: Optional[Any], proxy: Optional[Any]) -> Optional[Any]:
-    """IR plane matched to ``proxy``'s shape, or None when no proxy is in use.
-
-    Not a plain resize: a defect is a *minimum* in IR transmittance, which area
-    averaging removes.
-    """
-    if proxy is None or not isinstance(ir, np.ndarray):
-        return None
-    h, w = proxy.shape[:2]
-    if ir.shape[:2] == (h, w):
-        return ir
-    return downsample_ir(ir, max(h, w), dims=(w, h))
 
 
 def _capture_import_key(path: str) -> str:
@@ -3812,6 +3782,7 @@ class AppController(QObject):
         detect_preview: Any = None,
         generation: Optional[int] = None,
         source_color: Optional[bool] = None,
+        proxies: tuple = (None, None, None),
     ) -> None:
         for f in self.state.uploaded_files:
             if f["path"] == file_path and f.pop("decode_failed", None) is not None:
@@ -3838,12 +3809,11 @@ class AppController(QObject):
         self.state.preview_lens_path = file_path
         self.state.preview_lens_token = decoded_lens_token
         self._decoded_source_token = source_token(self.state.config)
-        self.state.preview_proxy = _interactive_proxy(raw)
+        # The load worker shrinks them: on a large scan that would hold up every key and click here.
+        self.state.preview_proxy, self.state.preview_ir_proxy, self.state.preview_detect_proxy = proxies
         self.state.preview_ir = ir_preview
         self._ir_token_changed.emit(camera_ir_token(file_path, *self.state.config.stitch.stitch_paths))
-        self.state.preview_ir_proxy = _interactive_ir_proxy(ir_preview, self.state.preview_proxy)
         self.state.preview_detect = detect_preview
-        self.state.preview_detect_proxy = _interactive_ir_proxy(detect_preview, self.state.preview_proxy)
         self.state.has_ir = ir_preview is not None
         ice = cam_matrix[5] if cam_matrix and len(cam_matrix) > 5 else (None, "", None, 0.0)
         self.state.ice_scan, self.state.ice_status, self.state.preview_ice, self.state.ice_share = ice

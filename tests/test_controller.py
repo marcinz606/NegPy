@@ -2937,6 +2937,26 @@ class TestAppController(unittest.TestCase):
         mock_slot.assert_called_once_with()
         self.controller.request_render.assert_called_once_with()
 
+    def test_preview_loaded_takes_the_workers_proxies_and_shrinks_nothing(self):
+        """It runs on the UI thread, where shrinking a large scan holds up every key and click."""
+        self.controller.request_render = MagicMock()
+        self.controller._requested_file_path = "scan.dng"
+        raw, plane = np.zeros((1200, 2400, 3), dtype=np.float32), np.zeros((1200, 2400), dtype=np.float32)
+        proxies = tuple(np.zeros((800, 1600, 3), dtype=np.float32) for _ in range(3))
+
+        with patch("negpy_core.resize_area") as area, patch("negpy_core.morphology_ex") as erode:
+            self.controller._on_preview_loaded("scan.dng", raw, (1200, 2400), "", plane, "", None, raw, None, None, proxies)
+
+        area.assert_not_called()
+        erode.assert_not_called()
+        state = self.controller.state
+        for got, want in zip((state.preview_proxy, state.preview_ir_proxy, state.preview_detect_proxy), proxies):
+            self.assertIs(got, want)
+
+        self.controller._on_preview_loaded("scan.dng", raw, (1200, 2400), "", None, "")
+        left = (state.preview_proxy, state.preview_ir_proxy, state.preview_detect_proxy)
+        self.assertEqual(left, (None, None, None), "a small photo must not keep the last large one's")
+
     def test_the_measured_source_fact_is_stored_and_keeps_the_saved_mode(self):
         from negpy.features.process.models import ProcessMode
 
@@ -2973,7 +2993,8 @@ class TestAppController(unittest.TestCase):
         self.controller._requested_file_path = "current.dng"
         self.controller.state.preview_raw = None
 
-        self.controller._on_preview_loaded("stale.dng", object(), (10, 20), "", None, "")
+        self.controller._on_preview_loaded("stale.dng", object(), (10, 20), "", None, "", proxies=(object(),) * 3)
+        self.assertIsNone(self.controller.state.preview_proxy)
 
         self.assertIsNone(self.controller.state.preview_raw)
         self.controller.request_render.assert_not_called()
