@@ -58,11 +58,14 @@ from negpy.features.geometry.logic import (
 from negpy.features.process.models import (
     SCAN_SETUP_PAPERS,
     ProcessMode,
+    THIN_FIELDS,
     invalidate_local_bounds,
     mode_aware_exposure_reset,
     scan_setup_values,
     with_process_mode,
+    with_thin_reference,
 )
+from negpy.features.process.thin import scan_logs
 from negpy.infrastructure.loaders.source_kind import is_scanned_positive_source, with_ice_default, with_scanner_positive_default
 from negpy.features.rgbscan.models import RgbScanConfig, is_rgb_triplet
 from negpy.features.hdr.logic import resolve_anchor, seed_shadow_density
@@ -940,13 +943,14 @@ class AssetListModel(QAbstractListModel):
 def _source_effective_bounds(process) -> Optional[tuple]:
     """The floors/ceils a source frame is currently rendering with.
 
-    Roll baseline when the source is on one, else its per-frame meter. Returns
+    Roll baseline when the source is on one, else its per-frame meter, in the scan's own
+    densities: another frame does not hold this one's Thin Negatives lift. Returns
     None when the source was never analysed (all-zero) — nothing to broadcast.
     """
     if process.is_locked_initialized and (process.use_luma_average or process.use_color_average):
         return process.locked_floors, process.locked_ceils
     if process.is_local_initialized:
-        return process.local_floors, process.local_ceils
+        return scan_logs(process, process.local_floors), scan_logs(process, process.local_ceils)
     return None
 
 
@@ -1824,8 +1828,16 @@ class DesktopSessionManager(QObject):
         if fresh and (seed := rolls.frame_seed(self.repo, roll_id)):
             config = with_frame_seed(config, seed)
         file_hash = unforked_hash(asset["hash"])
+        own = config.process
         config = rolls.resolve_roll_config(self.repo, roll_id, file_hash, config)
-        return rolls.resolve_roll_baseline(self.repo, roll_id, file_hash, config)
+        if any(getattr(own, name) != getattr(config.process, name) for name in THIN_FIELDS):
+            config = replace(config, process=replace(config.process, **invalidate_local_bounds(config.process)))
+        config = rolls.resolve_roll_baseline(self.repo, roll_id, file_hash, config)
+        process = with_thin_reference(
+            config.process,
+            rolls.thin_reference(self.repo, roll_id, config.process.film_base, own_first=not self.state.active_roll_id),
+        )
+        return config if process is config.process else replace(config, process=process)
 
     @staticmethod
     def _without_unbaselined_averages(config: WorkspaceConfig) -> WorkspaceConfig:
@@ -3134,6 +3146,7 @@ class DesktopSessionManager(QObject):
                     cfg.process,
                     local_floors=(0.0, 0.0, 0.0),
                     local_ceils=(0.0, 0.0, 0.0),
+                    thin_lift=None,
                     lock_bounds=False,
                 ),
             )
@@ -3172,6 +3185,7 @@ class DesktopSessionManager(QObject):
                     cfg.process,
                     local_floors=clip.process.local_floors,
                     local_ceils=clip.process.local_ceils,
+                    thin_lift=clip.process.thin_lift,
                     lock_bounds=clip.process.lock_bounds,
                 ),
             )

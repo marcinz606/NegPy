@@ -9,15 +9,17 @@ from negpy.features.lab.logic import (
     apply_glow_and_halation,
     apply_lab_sharpening,
     apply_saturation,
+    apply_shadow_chroma,
     auto_masking,
 )
 from negpy.features.lab.models import LabConfig
 
 
 class PhotoLabProcessor:
-    def __init__(self, config: LabConfig, mono: bool = False):
+    def __init__(self, config: LabConfig, mono: bool = False, shadow_chroma: float = 0.0):
         self.config = config
         self.mono = mono
+        self.shadow_chroma = shadow_chroma  # thin.shadow_chroma
 
     def process(self, image: ImageBuffer, context: PipelineContext) -> ImageBuffer:
         """
@@ -27,7 +29,10 @@ class PhotoLabProcessor:
 
         chroma_radius = chroma_denoise_radius(self.config.chroma_denoise, self.mono)
         if chroma_radius > 0:
-            img = apply_chroma_denoise(img, chroma_radius, context.scale_factor)
+            img = apply_chroma_denoise(img, chroma_radius, context.scale_factor, self.shadow_chroma)
+
+        if self.shadow_chroma > 0.0:
+            img = apply_shadow_chroma(img, self.shadow_chroma)
 
         if self.config.saturation != 1.0 or self.config.skin_protection > 0:
             img = apply_saturation(img, self.config.saturation, self.config.skin_protection)

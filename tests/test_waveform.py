@@ -633,7 +633,7 @@ def _scan_parade_peaks(prefer_gpu: bool, crop_preview_full: bool):
     x = np.linspace(0.0, 1.0, 512, dtype=np.float32)[None, :, None]
     img = np.ascontiguousarray(np.broadcast_to(0.03 + 0.8 * x, (200, 512, 3)).astype(np.float32))
     cfg = WorkspaceConfig()
-    cfg = replace(cfg, geometry=replace(cfg.geometry, crop_rect=(0.5, 0.0, 1.0, 1.0)))
+    cfg = replace(cfg, geometry=replace(cfg.geometry, crop_rect=(0.5, 0.0, 1.0, 1.0)), process=replace(cfg.process, thin_correction=0.0))
     tag = f"cropfull|{prefer_gpu}|{crop_preview_full}"
     _out, metrics = ImageProcessor().run_pipeline(
         img, cfg, tag, render_size_ref=512, prefer_gpu=prefer_gpu, readback_metrics=True, crop_preview_full=crop_preview_full
@@ -758,7 +758,7 @@ def test_wgsl_full_scale_columns_match_the_cpu() -> None:
     img = np.ascontiguousarray(np.repeat(img[None], 200, axis=0))
     img[:, 200:, 0] = 1.0
     proc = ImageProcessor()
-    cfg = WorkspaceConfig()
+    cfg = WorkspaceConfig.from_flat_dict({"thin_correction": 0.0})
 
     _c, cpu_metrics = proc.run_pipeline(img, cfg, "fs|cpu", render_size_ref=300, prefer_gpu=False, readback_metrics=True)
     _g, gpu_metrics = proc.run_pipeline(img, cfg, "fs|gpu", render_size_ref=300, prefer_gpu=True, readback_metrics=True)

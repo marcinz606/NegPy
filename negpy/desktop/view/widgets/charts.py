@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import QWIDGETSIZE_MAX, QApplication, QBoxLayout, QHBoxLayo
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import with_alpha, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
+from negpy.features.exposure.models import ThinPrint
 
 
 _CLIP_THRESH = 0.005  # fraction of pixels considered "clipping"
@@ -552,6 +553,7 @@ class PhotometricCurveWidget(QWidget):
         mask: tuple[float, float, tuple[float, float, float]] | None = None,
         highlight_hold: float = 0.0,
         shadow_density: float | None = None,
+        thin_black: ThinPrint | None = None,
     ) -> None:
         from negpy.features.exposure.logic import (
             _expit,
@@ -567,7 +569,7 @@ class PhotometricCurveWidget(QWidget):
 
         self._flat = flat
         # process_mode None (e.g. flat-master peek) collapses to the neutral default.
-        paper = effective_paper_profile(params.paper_profile, process_mode, params.tone_version)
+        paper = effective_paper_profile(params.paper_profile, process_mode, params.tone_version, thin_black)
         d_min = paper.d_min if params.paper_dmin else 0.0
 
         # Slope and pivot come from the render path (session panel). Fall back to the same
@@ -621,6 +623,7 @@ class PhotometricCurveWidget(QWidget):
                 shadow_grade_delta=sg_ch,
                 highlight_grade_delta=hg_ch,
                 curvature=curv_ch,
+                thin_black=thin_black,
             )
             return np.column_stack((plt_x, print_curve_output(curve, xv)))
 
@@ -674,7 +677,9 @@ class PhotometricCurveWidget(QWidget):
                 from negpy.features.exposure.papers import effective_paper_profile
 
                 mg3 = per_channel_midtone_gamma(
-                    effective_paper_profile(params.paper_profile, process_mode), params.midtone_gamma, snap_trims
+                    effective_paper_profile(params.paper_profile, process_mode, params.tone_version, thin_black),
+                    params.midtone_gamma,
+                    snap_trims,
                 )
                 toe3, sh3, tw3, sw3 = print_knees(slopes[1], params.toe, params.shoulder, knee_trims[:3], knee_trims[3:], paper=paper)
                 ch_colors = (QColor(THEME.channel_red_text), QColor(THEME.channel_green_text), QColor(THEME.channel_blue_text))

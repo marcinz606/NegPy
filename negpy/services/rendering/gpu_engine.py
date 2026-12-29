@@ -120,6 +120,7 @@ from negpy.features.process.fade import (
 from negpy.features.exposure.bw_filter import collapse_weights, plane_weights, printed_exposure, printed_local
 from negpy.features.process.models import FADE_METER_FIELDS, FADE_RENDER_FIELDS, ProcessMode, per_channel_point_offsets, pooled_neutral_axis
 from negpy.features.process.path import RenderPath, is_mono, render_path
+from negpy.features.process.thin import shadow_chroma, thin_black
 from negpy.features.toning.logic import toned_black
 from negpy.features.toning.processor import compensated_black
 from negpy.infrastructure.gpu.device import GPUDevice
@@ -439,6 +440,7 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
         p.crosstalk_process,
         p.use_cast_average,
         p.locked_neutral_axis,
+        p.thin_lift,
         *(getattr(p, f) for f in FADE_RENDER_FIELDS),
         g.rotation,
         g.flip_horizontal,
@@ -454,6 +456,11 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
         exposure_models.TARGETS_REVISION,
         _warps(g),
     )
+
+
+def held_meter_key(settings: WorkspaceConfig, source_hash: str) -> tuple:
+    """What a frame of a drag must share with the frame before it to keep a reading of it."""
+    return _still(_analysis_cache_key(settings, source_hash))
 
 
 def _fill_analysis_overrides(cache, key, bounds, anchor, textural, neutral, shadow, highlight, density=None):
@@ -2118,6 +2125,7 @@ class GPUEngine:
             "final_bounds": final_bounds,
             "log_bounds_base": base_bounds,
             "norm_density_range": luminance_density_range(bounds),
+            "thin_black": None if transfer else thin_black(settings.process, bounds, unmix_m),
             "density_above_base": density_above_base_value,
             "base_source": "picked" if film_base is not None else "read",
             "film_base_density": base_scan_density(read_base_log, unmix_m),
@@ -2277,6 +2285,7 @@ class GPUEngine:
         diffusion_mix: float = 0.0,
     ) -> None:
         """Packs and uploads all pipeline parameters to the unified UBO."""
+        unmix_source = unmix
         # scale_s uses the post-rotation dims the geometry pass emits. Zeroed for tiled
         # export below, where geometry runs on the CPU instead.
         w_rot, h_rot = full_dims
@@ -2480,7 +2489,8 @@ class GPUEngine:
 
         exp = printed_exposure(settings.process, settings.exposure)
         local = printed_local(settings.process, settings.local)
-        paper = effective_paper_profile(exp.paper_profile, settings.process.process_mode, exp.tone_version)
+        thin_print = thin_black(settings.process, bounds, unmix_source)
+        paper = effective_paper_profile(exp.paper_profile, settings.process.process_mode, exp.tone_version, thin_print)
         pc = effective_constants(paper)  # tonal overrides; non-paper keys == EXPOSURE_CONSTANTS
         d_min = paper.d_min if exp.paper_dmin else 0.0
         # metered_anchor may be measured for stats even when auto_exposure is off, so let
@@ -2509,6 +2519,7 @@ class GPUEngine:
             grade_trims=(exp.grade_trim_red, exp.grade_trim_green, exp.grade_trim_blue),
             shadow_point=shadow_point,
             midtone_gamma=mg,
+            thin_black=thin_print,
         )
         hl_auto = (
             highlight_hold_offset(
@@ -2587,6 +2598,7 @@ class GPUEngine:
         curve_metrics = {
             "final_bounds": LogNegativeBounds(adj_floors, adj_ceils),
             "norm_density_range": lum_range,
+            "thin_black": thin_print,
             "metered_anchor": metered_anchor,
             "textural_range": textural_range,
             "shadow_point": shadow_point,
@@ -2747,7 +2759,7 @@ class GPUEngine:
                 self._chroma_kernel_key = chroma_sigma
         hal_amounts = halation_amounts(lab.halation_strength, is_mono(settings.process))
         l_data = struct.pack(
-            "ffffffffffffffff",
+            "ffffffffffffffffffff",
             float(lab.sharpen),
             float(lab.chroma_denoise),
             float(lab.saturation),
@@ -2763,6 +2775,10 @@ class GPUEngine:
             1.0 if lab.sharpen_auto_masking else 0.0,
             *hal_amounts,
             float(min(h_rot, w_rot)),
+            shadow_chroma(settings.process),
+            0.0,
+            0.0,
+            0.0,
         )
 
         is_bw = 1 if is_mono(settings.process) else 0
@@ -3611,6 +3627,7 @@ class GPUEngine:
             log_bounds=global_bounds,
             log_bounds_base=global_base_bounds,
             norm_density_range=luminance_density_range(global_bounds),
+            thin_black=None if transfer else thin_black(settings.process, global_bounds, unmix_m),
             textural_range=global_textural_range,
             shadow_point=global_shadow_point,
             highlight_point=global_highlight_point,

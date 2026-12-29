@@ -53,6 +53,7 @@ from negpy.features.exposure.normalization import (
 )
 from negpy.features.local.logic import compute_local_maps, has_filter_planes, limited_indices
 from negpy.features.local.models import LocalAdjustmentsConfig
+from negpy.features.process.thin import thin_black
 from negpy.features.process.models import ProcessConfig, ProcessMode, per_channel_point_offsets, pooled_neutral_axis
 from negpy.kernel.image.logic import get_luminance
 
@@ -144,6 +145,7 @@ class NormalizationProcessor:
         pre_trim_bounds = bounds
 
         context.metrics["norm_density_range"] = luminance_density_range(bounds)
+        context.metrics["thin_black"] = thin_black(self.config, bounds, unmix)
         context.metrics["density_above_base"] = density_above_base(context.metrics.get("base_log"), pre_trim_bounds, prefiltered, unmix)
 
         wp3, bp3 = per_channel_point_offsets(self.config)
@@ -234,7 +236,8 @@ class PhotometricProcessor:
         if self.config.render_intent == RenderIntent.FLAT:
             return self._process_flat(image, context)
 
-        paper = effective_paper_profile(self.config.paper_profile, context.process_mode, self.config.tone_version)
+        thin_print = context.metrics.get("thin_black")
+        paper = effective_paper_profile(self.config.paper_profile, context.process_mode, self.config.tone_version, thin_print)
         d_min = paper.d_min if self.config.paper_dmin else 0.0
         anchor = context.metrics.get("metered_anchor") if self.config.auto_exposure else None
         lum_range = context.metrics.get("norm_density_range")
@@ -259,6 +262,7 @@ class PhotometricProcessor:
             grade_trims=(self.config.grade_trim_red, self.config.grade_trim_green, self.config.grade_trim_blue),
             shadow_point=context.metrics.get("shadow_point"),
             midtone_gamma=mg,
+            thin_black=context.metrics.get("thin_black"),
         )
         context.metrics["print_slopes"] = slopes
         hl_point = context.metrics.get("highlight_point")

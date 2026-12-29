@@ -25,7 +25,7 @@ from negpy.domain.models import (
 )
 from negpy.features.altprocess.models import AltProcess
 from negpy.features.process.capture_color import is_source_profile, wb_only_cam_xyz
-from negpy.features.process.models import DemosaicMode, ProcessMode, invalidate_local_bounds
+from negpy.features.process.models import THIN_FIELDS, DemosaicMode, ProcessMode, invalidate_local_bounds
 from negpy.features.process.path import RenderPath, is_mono, positive_decode, render_path
 from negpy.features.process.logic import (
     demosaic_token,
@@ -38,9 +38,11 @@ from negpy.features.process.logic import (
     highlight_reconstruction_token,
     linear_raw_token,
 )
+from negpy.features.process import thin
 from negpy.features.process.sensor import apply_sensor_correction, effective_sensor_matrix, sensor_token
 from negpy.features.exposure.analysis import COLOR_HIST_BINS
 from negpy.features.exposure.models import RenderIntent
+from negpy.features.exposure.normalization import prefilter_log_grid, resolve_analysis_region
 from negpy.features.flatfield.logic import apply_flatfield, flatfield_token
 from negpy.features.lab.logic import apply_resize_sharpening
 from negpy.services.rendering.camera_ir import camera_ir_token, load_camera_ir, warp_camera_ir
@@ -57,6 +59,7 @@ from negpy.features.geometry.logic import (
 )
 from negpy.features.geometry.models import crops_frame, orients_on_arm, squares_on_arm
 from negpy.features.geometry.orient import orient_turns_for_linear
+from negpy.features.geometry.processor import GeometryProcessor
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.retouch.logic import (
     apply_hair_inpaint,
@@ -98,7 +101,7 @@ from negpy.features.stitch.models import stitch_has_triplets, stitch_token
 from negpy.domain.interfaces import PipelineContext
 from negpy.services.rendering.base_read import NOT_READ, base_log_at_other_size, base_log_for, cached_base_log
 from negpy.services.rendering.engine import DarkroomEngine
-from negpy.services.rendering.gpu_engine import CropWindow, GPUEngine, crop_window
+from negpy.services.rendering.gpu_engine import CropWindow, GPUEngine, crop_window, held_meter_key
 from negpy.services.rendering.source_identity import size_token, without_size
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.gpu.device import GPUDevice
@@ -334,6 +337,57 @@ def _resolve_meter_rect(
     return dc_replace(settings, process=resolved), MeterBox(rect, key, autocrop_detection_key(geom))
 
 
+def _resolve_thin_lift(
+    img: np.ndarray, settings: WorkspaceConfig, memo: Optional[Dict[Any, Any]] = None, source_key: str = ""
+) -> WorkspaceConfig:
+    """This render's settings with the Thin Negatives lift its source takes, or none. A frame with
+    measured bounds keeps the lift saved beside them, None included, whatever the control says. Runs after the crop and the
+    meter rect are resolved, and measures a preview-size copy, so a preview and an export agree."""
+    proc = settings.process
+    # A frame on both roll averages saves no bounds: under Lock Bounds its saved lift is the measurement.
+    if thin.applies(proc) and (proc.is_local_initialized or (proc.lock_bounds and proc.thin_lift is not None)):
+        return settings
+    if proc.thin_correction <= 0.0 or not thin.applies(proc):
+        return settings if proc.thin_lift is None else dc_replace(settings, process=dc_replace(proc, thin_lift=None))
+    key = (source_key, repr((settings.geometry, proc.analysis_buffer, proc.analysis_rect, proc.meter_rect)))
+    reading = None if memo is None else memo.get(key)
+    if reading is None:
+        reading = _thin_reading(img, settings)
+        if memo is not None:
+            if len(memo) >= _METER_MEMO_SIZE:
+                memo.pop(next(iter(memo)))
+            memo[key] = reading
+    lift = thin.solve_lift(proc, reading)
+    return settings if lift == proc.thin_lift else dc_replace(settings, process=dc_replace(proc, thin_lift=lift))
+
+
+def _lifted(img: np.ndarray, settings: WorkspaceConfig) -> np.ndarray:
+    lift = settings.process.thin_lift
+    return img if lift is None else thin.lift_source(img, lift)
+
+
+def _with_thin_metrics(metrics: Dict[str, Any], settings: WorkspaceConfig) -> Dict[str, Any]:
+    """*metrics* with the lift the bounds were measured under, for the controller to save beside
+    them, and the density readout taken back to the scan's own densities."""
+    lift = settings.process.thin_lift
+    metrics["thin_lift"] = lift
+    readout = metrics.get("density_above_base")
+    if lift is not None and readout is not None:
+        base = metrics.get("film_base") or metrics.get("base_log") or metrics.get("source_base_log")
+        metrics["density_above_base"] = thin.scan_readout(settings.process, readout, base if isinstance(base, tuple) else None)
+    return metrics
+
+
+def _thin_reading(img: np.ndarray, settings: WorkspaceConfig) -> thin.ThinReading:
+    small = _downsample_to_long_edge(img, APP_CONFIG.preview_render_size)
+    h, w = small.shape[:2]
+    ctx = PipelineContext(original_size=(h, w), scale_factor=1.0, process_mode=settings.process.process_mode)
+    shown = GeometryProcessor(settings.geometry).process(small, ctx)
+    proc = settings.process
+    roi, buffer = resolve_analysis_region(shown.shape, ctx.active_roi, proc.analysis_buffer, proc.analysis_rect, proc.meter_rect)
+    return thin.read_frame(prefilter_log_grid(shown, roi, buffer))
+
+
 def _camera_token(cam_xyz: Optional[list], camera_wb: Optional[list]) -> str:
     """The camera matrix and as-shot WB a slide's transfer reads; an Input ICC swaps them."""
     if cam_xyz is None and camera_wb is None:
@@ -556,6 +610,10 @@ class ImageProcessor:
         self._meter_memo: Dict[Tuple[str, str], Any] = {}
         # (source and geometry without its warps, meter rect) of the last frame that resolved one.
         self._held_meter_rect: Optional[Tuple[Tuple[str, str], Any]] = None
+        self._thin_memo: Dict[Any, Any] = {}
+        # (source and what the lift reads but its geometry, lift) of the last frame.
+        self._held_lift: Optional[Tuple[tuple, Optional[tuple]]] = None
+        self._thin_cache = _TwoSlotCache()
 
         # Source-space dust detection cache. Geometry is out of the key because strokes are
         # source-normalized, and resolution is out so an export reuses the preview regions.
@@ -818,6 +876,18 @@ class ImageProcessor:
         timing.lap("grain")
         return cached[2], grain_token(amount)
 
+    def _thin_bake(self, img: np.ndarray, settings: WorkspaceConfig, source_key: str) -> np.ndarray:
+        """The Thin Negatives lift, after every repair so they work on the scan itself."""
+        lift = settings.process.thin_lift
+        if lift is None:
+            return img
+        ckey = (source_key, lift, img.shape)
+        cached = self._thin_cache.get(ckey)
+        if cached is None:
+            cached = thin.lift_source(img, lift)
+            self._thin_cache.put(ckey, cached)
+        return cached
+
     def _manual_bake_incremental(
         self,
         img: np.ndarray,
@@ -911,13 +981,25 @@ class ImageProcessor:
         self._held_meter_rect = (still_key, settings.process.meter_rect)
         return settings, resolved
 
+    def _thin_lift(self, img: np.ndarray, settings: WorkspaceConfig, source_key: str, hold: bool) -> WorkspaceConfig:
+        """_resolve_thin_lift. With `hold`, a frame that differs only by its warps keeps the last lift."""
+        proc = settings.process
+        controls = tuple(getattr(proc, name) for name in ("film_base", "thin_reference", *THIN_FIELDS))
+        key = (*held_meter_key(settings, source_key), *controls)
+        held = self._held_lift
+        if hold and held is not None and held[0] == key and thin.applies(proc) and not proc.is_local_initialized:
+            return settings if held[1] == proc.thin_lift else dc_replace(settings, process=dc_replace(proc, thin_lift=held[1]))
+        settings = _resolve_thin_lift(img, settings, self._thin_memo, source_key)
+        self._held_lift = (key, settings.process.thin_lift)
+        return settings
+
     def held_readings(self) -> tuple:
         """What a drag of the photo on the canvas holds, for `hold_readings` after other renders."""
         engine = self.engine_gpu
-        return self._held_meter_rect, engine, None if engine is None else (engine._analysis_cache, engine._clip_cache)
+        return (self._held_meter_rect, self._held_lift), engine, None if engine is None else (engine._analysis_cache, engine._clip_cache)
 
     def hold_readings(self, held: tuple) -> None:
-        self._held_meter_rect, engine, readings = held
+        (self._held_meter_rect, self._held_lift), engine, readings = held
         if engine is not None:
             engine._analysis_cache, engine._clip_cache = readings
 
@@ -1104,6 +1186,16 @@ class ImageProcessor:
         if self.engine_gpu and not hold_meter:
             self.engine_gpu.drop_held_meter(settings.geometry)
         timing.lap("auto crop/meter area")
+        if source_baked:
+            # The source hash leaves out bakes that a baked source holds, so nothing is kept under it.
+            settings = _resolve_thin_lift(img, settings)
+            img = _lifted(img, settings)
+        else:
+            settings = self._thin_lift(img, settings, source_hash, hold_meter)
+            with self._prepare_gate:
+                img = self._thin_bake(img, settings, source_hash)
+        source_hash += thin.lift_token(settings.process)
+        timing.lap("thin negative")
 
         context = PipelineContext(
             scale_factor=scale_factor,
@@ -1152,6 +1244,8 @@ class ImageProcessor:
 
         if window is not None and window.geometry != settings.geometry:
             window = None  # cut for another crop
+        if window is not None and settings.process.thin_lift is not None:
+            window = window._replace(pixels=thin.lift_source(window.pixels, settings.process.thin_lift))
         drawn = img if window is None else window.pixels
         needs_tiling = bool(prefer_gpu and self.engine_gpu and self.engine_gpu.requires_tiling(drawn, settings, render_size_ref))
         if needs_tiling and crop_preview_full:
@@ -1201,7 +1295,7 @@ class ImageProcessor:
                             window=window,
                         )
                 context.metrics.update(gpu_metrics)
-                return processed, context.metrics
+                return processed, _with_thin_metrics(context.metrics, settings)
             except Exception:
                 logger.exception("Hardware acceleration failed, falling back to CPU")
                 self.engine_gpu.cleanup(collect=False)
@@ -1209,7 +1303,7 @@ class ImageProcessor:
 
         with timing.step("CPU"):
             processed = self.engine_cpu.process(img, settings, source_hash, context)
-        return processed, context.metrics
+        return processed, _with_thin_metrics(context.metrics, settings)
 
     def shrunk_frame(self, frame: GPUTexture) -> np.ndarray:
         """Host pixels of a rendered frame for its thumbnail, no larger than a preview."""
@@ -1769,6 +1863,10 @@ class ImageProcessor:
         if prefer_gpu and self.engine_gpu:
             # Mirrors run_pipeline's base_hash, so a multi-preset batch of one frame
             # reuses the source upload and the meter cache.
+            render_params = _resolve_thin_lift(f32_buffer, render_params)
+            f32_buffer = _lifted(f32_buffer, render_params)
+            timing.lap("thin negative")
+            export_token += thin.lift_token(render_params.process)
             export_hash = export_token + f"|res{w_raw}x{h_raw}|half{half}:{split_x}:{crop_rect}:{gutter_thickness}"
             with timing.step("GPU"):
                 buffer, _gpu_metrics = self.engine_gpu.process(
@@ -2298,6 +2396,8 @@ class ImageProcessor:
                 prefer_gpu = False
 
             if prefer_gpu and self.engine_gpu:
+                params = _resolve_thin_lift(f32_buffer, params)
+                f32_buffer = _lifted(f32_buffer, params)
                 buffer, _ = self.engine_gpu.process(
                     f32_buffer,
                     params,
@@ -2843,7 +2943,7 @@ class ImageProcessor:
         self._source_cache_key = None
         self._source_cache_value = None
         self._precorrect_cache.clear()
-        for cache in (self._hair_cache, self._ir_recon_cache, self._luma_cache, self._manual_cache):
+        for cache in (self._hair_cache, self._ir_recon_cache, self._luma_cache, self._manual_cache, self._thin_cache):
             cache.drop_older()
         self._prepare_slot = None
 

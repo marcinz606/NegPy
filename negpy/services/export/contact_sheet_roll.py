@@ -515,6 +515,10 @@ def straight_proof_config(config: WorkspaceConfig, floors: Optional[tuple], ceil
             locked_ceils=tuple(float(v) + shift for v in ceils),
             use_cast_average=False,
             locked_neutral_axis=None,
+            thin_correction=0.0,
+            local_floors=(0.0, 0.0, 0.0),
+            local_ceils=(0.0, 0.0, 0.0),
+            thin_lift=None,
         )
     defaults = DEFAULT_WORKSPACE_CONFIG
     return replace(

@@ -1313,6 +1313,25 @@ def roll_normalization(repo: Any, roll_id: str) -> Optional[Dict[str, Any]]:
     }
 
 
+def thin_base_measured(repo: Any, roll_id: str) -> bool:
+    """Whether the roll's saved baseline comes from an analysis that also read the film base."""
+    return "thin" in ((roll_for_id(repo, roll_id) or {}).get("normalization") or {})
+
+
+def thin_reference(repo: Any, roll_id: Optional[str], own: Optional[tuple] = None, own_first: bool = False) -> Optional[tuple]:
+    """The roll's clear film base and channel range ratio for Thin Negatives, six raw log10 and ratio
+    numbers and a 1.0 after a picked base: the one picked with the Film Base tool, else the measured one. None before
+    either. *own* is the frame's picked base, which wins over the measured one, and with *own_first* over the roll's pick."""
+    entry = roll_for_id(repo, roll_id) if roll_id else None
+    measured = ((entry or {}).get("normalization") or {}).get("thin")
+    rolls_pick = roll_film_base(repo, roll_id)
+    picked = own or rolls_pick if own_first else rolls_pick or own
+    if measured is None:
+        return (*picked, 1.0, 1.0, 1.0, 1.0) if picked and rolls_pick else None
+    ratio = tuple(float(v) for v in measured[3:6])
+    return (*picked, *ratio, 1.0) if picked else (*(float(v) for v in measured[:3]), *ratio)
+
+
 def _saved_axis(saved: dict) -> Optional[tuple]:
     axis = saved.get("axis")
     return neutral_axis_tuple(axis) if axis is not None else None
@@ -1329,13 +1348,16 @@ def set_roll_normalization(
     bounds_version: int = BOUNDS_VERSION,
     frames: Optional[tuple] = None,
     inputs: Optional[Dict[str, str]] = None,
+    thin: Any = _ABSENT,
 ) -> None:
     """Records a Roll Analysis result as the roll's own baseline, overwriting whatever was
-    there. *inputs* is each measured frame's meter_inputs_key. No-op for an unknown roll id."""
+    there. *inputs* is each measured frame's meter_inputs_key. *thin* is thin.pool_reference's; a caller
+    that did not measure it keeps the roll's. No-op for an unknown roll id."""
     store = _read(repo)
     entry = store.get(roll_id)
     if entry is None:
         return
+    kept = (entry.get("normalization") or {}).get("thin", _ABSENT)
     entry["normalization"] = {
         "floors": list(floors),
         "ceils": list(ceils),
@@ -1348,6 +1370,9 @@ def set_roll_normalization(
         entry["normalization"]["frames"] = list(frames)
     if inputs is not None:
         entry["normalization"]["inputs"] = dict(inputs)
+    thin = kept if thin is _ABSENT else thin
+    if thin is not _ABSENT:
+        entry["normalization"]["thin"] = list(thin) if thin is not None else None
     _write(repo, store)
 
 

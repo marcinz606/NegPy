@@ -61,6 +61,8 @@ _UNTESTED: Dict[str, str] = {
     "sensor_matrix": "source bake in ImageProcessor",
     "sensor_profile": "source bake in ImageProcessor",
     "sensor_unmix": "source bake in ImageProcessor",
+    "thin_correction": "source bake in ImageProcessor",
+    "thin_color": "source bake in ImageProcessor",
     "analysis_rect": "drawn on the canvas",
     "manual_dmin": "picked on the canvas",
     "manual_dmax": "picked on the canvas",

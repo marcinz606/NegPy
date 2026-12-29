@@ -21,6 +21,7 @@ METER_KEYS = (
     "final_bounds",
     "log_bounds",
     "neutral_axis_refs",
+    "thin_black",
     "auto_masking",
 )
 

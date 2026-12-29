@@ -191,6 +191,10 @@
    "slide_bw": "false",
    "source_color": "null",
    "source_encoding": "\"auto\"",
+   "thin_color": "1.0",
+   "thin_correction": "1.0",
+   "thin_lift": "null",
+   "thin_reference": "null",
    "use_cast_average": "false",
    "use_color_average": "false",
    "use_luma_average": "false",
@@ -228,5 +232,5 @@
    "vanadium_strength": "0.0"
   }
  },
- "render_version": 52
+ "render_version": 53
 }

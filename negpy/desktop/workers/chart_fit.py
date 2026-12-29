@@ -48,6 +48,8 @@ def chart_fit_config(config: WorkspaceConfig, matrix: np.ndarray) -> WorkspaceCo
         lock_bounds=False,
         local_floors=(0.0, 0.0, 0.0),
         local_ceils=(0.0, 0.0, 0.0),
+        thin_correction=0.0,
+        thin_lift=None,
     )
     return replace(config, process=process, exposure=replace(config.exposure, paper_profile=DEFAULT_PROFILE_KEY))
 

@@ -201,6 +201,22 @@ def test_a_pick_with_no_roll_open_sets_the_frames_own_base():
     ctrl.set_status.assert_called_once_with("Film base set for this frame", 3000)
 
 
+def test_a_pick_on_a_corrected_frame_is_the_scans_own():
+    from dataclasses import replace
+    from unittest.mock import MagicMock
+
+    from negpy.features.process.thin import lifted_logs
+
+    ctrl = _controller(_repo_with_roll()[0])
+    bounds, clicked = LogNegativeBounds(floors=(-2.0,) * 3, ceils=(-0.5,) * 3), (-1.0, -1.05, -1.12)
+    lift = (1.0, 1.0, -0.95, -1.0, -1.05, 1.0, 1.0, 1.0, 0.1, 1.0)
+    seen = lifted_logs(replace(ctrl.state.config.process, thin_lift=lift), clicked)
+    ctrl.state.last_metrics = {"final_bounds": bounds, "thin_lift": lift}
+    ctrl._sample_normalized_patch = MagicMock(return_value=[tuple((v + 2.0) / 1.5 for v in seen)] * 9)
+    ctrl._handle_film_base_pick(0.5, 0.5)
+    np.testing.assert_allclose(ctrl.state.config.process.film_base, clicked, atol=1e-4)
+
+
 def test_a_pick_in_an_open_roll_sets_the_rolls_base():
     repo, roll_id = _repo_with_roll()
     ctrl = _controller(repo, roll_id=roll_id)
@@ -219,6 +235,27 @@ def test_clear_forgets_the_base_in_use():
     ctrl = _controller(repo, roll_id=roll_id, own=OWN_BASE)
     ctrl.clear_film_base()
     assert rolls.roll_film_base(repo, roll_id) is None and ctrl.state.config.process.film_base == OWN_BASE
+
+
+def test_clear_takes_the_base_out_of_the_open_frame():
+    from dataclasses import replace
+
+    repo, roll_id = _repo_with_roll()
+    rolls.set_roll_film_base(repo, roll_id, ROLL_BASE)
+    ctrl = _controller(repo, roll_id=roll_id)
+    ctrl.state.current_file_hash = "h"
+    process = replace(
+        ctrl.state.config.process,
+        thin_reference=(*ROLL_BASE, 1.0, 1.0, 1.0, 1.0),
+        local_floors=(-2.0,) * 3,
+        local_ceils=(-1.0,) * 3,
+    )
+    ctrl.state.config = replace(ctrl.state.config, process=process)
+    ctrl._may_persist_measured_bounds = lambda: True
+    ctrl.session.update_config = lambda config, **_k: setattr(ctrl.state, "config", config)
+    ctrl.clear_film_base()
+    assert ctrl.state.config.process.thin_reference is None
+    assert not ctrl.state.config.process.is_local_initialized
 
 
 def test_a_frames_own_base_round_trips_and_leaves_thumbnails_alone():

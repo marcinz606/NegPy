@@ -17,6 +17,8 @@ from negpy.features.exposure.logic import (
     effective_midtone_gamma,
     grade_to_slope,
     slope_to_grade,
+    thin_pivot,
+    thin_slope_factor,
 )
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TONE_VERSION, ExposureConfig
 from negpy.features.exposure.papers import effective_constants, effective_paper_profile, slope_gain
@@ -28,8 +30,8 @@ NEUTRAL: Dict[str, float] = {f: float(getattr(ExposureConfig(), f)) for f in ("d
 SHOWN: Tuple[str, ...] = (*NEUTRAL, "highlight_hold")
 
 
-def _paper(exposure: ExposureConfig, process_mode: Optional[str]) -> Tuple[Any, float]:
-    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version)
+def _paper(exposure: ExposureConfig, process_mode: Optional[str], metrics: Mapping[str, Any]) -> Tuple[Any, float]:
+    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version, metrics.get("thin_black"))
     return profile, (profile.d_min if exposure.paper_dmin else 0.0)
 
 
@@ -39,10 +41,11 @@ def _density_shift(exposure: ExposureConfig, process_mode: Optional[str], metric
     anchor = metrics.get("metered_anchor")
     if not exposure.auto_exposure or anchor is None:
         return None
-    profile, d_min = _paper(exposure, process_mode)
+    profile, d_min = _paper(exposure, process_mode, metrics)
     slope = curve_params_from_metrics(exposure, process_mode, metrics)[0][1]
     mg = effective_midtone_gamma(profile, exposure.midtone_gamma)
-    gap = compute_pivot(slope, 1.0, d_min, float(anchor), profile, mg) - compute_pivot(slope, 1.0, d_min, paper=profile)
+    metered = thin_pivot(slope, 1.0, d_min, float(anchor), profile, mg, metrics.get("thin_black"))
+    gap = metered - compute_pivot(slope, 1.0, d_min, paper=profile)
     return gap / float(effective_constants(profile)["density_multiplier"])
 
 
@@ -50,10 +53,19 @@ def _auto_slope(exposure: ExposureConfig, process_mode: Optional[str], metrics: 
     lum_range, textural = metrics.get("norm_density_range"), metrics.get("textural_range")
     if not exposure.auto_normalize_contrast or lum_range is None or textural is None:
         return None
-    profile, d_min = _paper(exposure, process_mode)
+    profile, d_min = _paper(exposure, process_mode, metrics)
     anchor = metrics.get("metered_anchor") if exposure.auto_exposure else None
     mg = effective_midtone_gamma(profile, exposure.midtone_gamma)
-    return auto_base_slope(exposure.grade, True, lum_range, textural, metrics.get("shadow_point"), anchor, d_min, profile, mg)
+    slope = auto_base_slope(exposure.grade, True, lum_range, textural, metrics.get("shadow_point"), anchor, d_min, profile, mg)
+    return slope * _thin_factor(exposure, process_mode, metrics)
+
+
+def _thin_factor(exposure: ExposureConfig, process_mode: Optional[str], metrics: Mapping[str, Any]) -> float:
+    profile, d_min = _paper(exposure, process_mode, metrics)
+    anchor = metrics.get("metered_anchor") if exposure.auto_exposure else None
+    mg = effective_midtone_gamma(profile, exposure.midtone_gamma)
+    meters = (metrics.get("norm_density_range"), metrics.get("textural_range"), metrics.get("shadow_point"))
+    return thin_slope_factor(metrics.get("thin_black"), *meters, anchor, d_min, profile, mg)
 
 
 def print_shown_values(
@@ -67,7 +79,7 @@ def print_shown_values(
         shown["density"] = exposure.density - shift
     slope = _auto_slope(exposure, process_mode, metrics) if "grade" in fields else None
     if slope is not None:
-        shown["grade"] = slope_to_grade(slope, metrics["norm_density_range"], slope_gain(_paper(exposure, process_mode)[0]))
+        shown["grade"] = slope_to_grade(slope, metrics["norm_density_range"], slope_gain(_paper(exposure, process_mode, metrics)[0]))
     if exposure.auto_normalize_contrast and metrics.get("highlight_point") is not None:
         if exposure.tone_version >= TONE_VERSION:
             if "highlight_hold" in fields:
@@ -91,10 +103,11 @@ def print_stored_value(
             return shown
         lum_range = metrics["norm_density_range"]
         r_eff = effective_grade_range(True, lum_range, metrics["textural_range"])
-        gain = slope_gain(_paper(exposure, process_mode)[0])
-        slope = grade_to_slope(shown, lum_range, gain)
+        gain = slope_gain(_paper(exposure, process_mode, metrics)[0])
+        thin = _thin_factor(exposure, process_mode, metrics)
+        slope = grade_to_slope(shown, lum_range, gain) / thin
         # Under the Shadow Reach floor a softer grade is the ISO R ratio on the floored meter slope.
-        floored = _auto_slope(replace(exposure, grade=NEUTRAL["grade"]), process_mode, metrics)
+        floored = _auto_slope(replace(exposure, grade=NEUTRAL["grade"]), process_mode, metrics) / thin
         if slope < floored and floored > grade_to_slope(NEUTRAL["grade"], r_eff, gain):
             return min(NEUTRAL["grade"] * floored / slope, float(EXPOSURE_CONSTANTS["iso_r_max"]))
         return slope_to_grade(slope, r_eff, gain)

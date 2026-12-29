@@ -32,6 +32,7 @@ def _drop_stale_bounds(conn: sqlite3.Connection, table: str, key_cols: tuple[str
             continue
         data["local_floors"] = [0.0, 0.0, 0.0]
         data["local_ceils"] = [0.0, 0.0, 0.0]
+        data["thin_lift"] = None
         conn.execute(f"UPDATE {table} SET settings_json = ? WHERE {where}", (json.dumps(data, default=str), *keys))
 
 

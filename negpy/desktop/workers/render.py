@@ -2725,8 +2725,9 @@ class NormalizationWorker(QObject):
     """
 
     progress = pyqtSignal(int, int, str, bool)
-    # floors, ceils, outlier hashes, pooled neutral axis (None when no frame has one).
-    finished = pyqtSignal(tuple, tuple, list, object)
+    # floors, ceils, outlier hashes, pooled neutral axis (None when no frame has one), and
+    # thin.pool_reference of the color negatives (None without one).
+    finished = pyqtSignal(tuple, tuple, list, object, object)
     # Detect Scenes: the hashes of each group of frames under another light.
     detected = pyqtSignal(list)
     # A BatchOrientResult per frame of `NormalizationTask.orient`, ahead of `finished`.
@@ -2771,6 +2772,7 @@ class NormalizationWorker(QObject):
             unmix_log_image,
         )
         from negpy.features.process.models import ProcessMode
+        from negpy.features.process.thin import pool_reference, read_frame
         from negpy.features.geometry.logic import meter_detection_key, resolve_meter_rect
         from negpy.features.geometry.processor import GeometryProcessor
 
@@ -2865,20 +2867,20 @@ class NormalizationWorker(QObject):
                         color_clip=color_range_clip,
                         unmix=unmix,
                     )
-                    axis = None
+                    axis = thin_reading = None
                     if process_mode == ProcessMode.C41:
 
-                        def _measure_c41_axis():
-                            grid = unmix_log_image(prefilter_log_grid(transformed, roi, buffer), unmix)
-                            return measure_neutral_axis_from_log(grid, bounds, None, 0.0)
+                        def _measure_c41():
+                            grid = prefilter_log_grid(transformed, roi, buffer)
+                            return measure_neutral_axis_from_log(unmix_log_image(grid, unmix), bounds, None, 0.0), read_frame(grid)
 
-                        axis = await asyncio.to_thread(_measure_c41_axis)
+                        axis, thin_reading = await asyncio.to_thread(_measure_c41)
 
                     async with lock:
                         completed += 1
                         count = completed
                     self.progress.emit(count, total, f_info["name"], has_crop)
-                    return bounds.floors, bounds.ceils, f_info["hash"], axis
+                    return bounds.floors, bounds.ceils, f_info["hash"], axis, thin_reading
                 except Exception as e:
                     logger.error(f"Failed to analyze {f_info['name']}: {e}")
                     async with lock:
@@ -2929,7 +2931,9 @@ class NormalizationWorker(QObject):
                 np.array([r[1] for r in valid_results]),
             )
             axis = pool_neutral_axis([r[3] for r in valid_results], outliers)
-            self.finished.emit(pooled.floors, pooled.ceils, [r[2] for r, out in zip(valid_results, outliers) if out], axis)
+            reference = pool_reference([r[4] for r in valid_results if r[4] is not None])
+            kept_own = [r[2] for r, out in zip(valid_results, outliers) if out]
+            self.finished.emit(pooled.floors, pooled.ceils, kept_own, axis, reference)
 
         except Exception as e:
             logger.error(f"Batch Normalization failure: {e}")

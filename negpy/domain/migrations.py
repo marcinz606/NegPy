@@ -264,6 +264,10 @@ def migrate_flat_config(data: Dict[str, Any]) -> Dict[str, Any]:
     # An edit saved before the automatic tone was retuned prints as it did (ExposureConfig.tone_version).
     data.setdefault("tone_version", 1)
 
+    # A saved edit from before Thin Negatives keeps its look.
+    if "process_mode" in data:
+        data.setdefault("thin_correction", 0.0)
+
     if "export_fmt" in data:
         data["export_fmt"] = migrate_export_fmt(str(data["export_fmt"]))
 

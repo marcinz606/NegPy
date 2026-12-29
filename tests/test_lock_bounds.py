@@ -30,7 +30,7 @@ class TestInvalidateLocalBounds(unittest.TestCase):
     def test_unlocked_returns_zero_tuples(self):
         proc = ProcessConfig(local_floors=_FLOORS, local_ceils=_CEILS, lock_bounds=False)
         result = invalidate_local_bounds(proc)
-        self.assertEqual(result, {"local_floors": (0.0, 0.0, 0.0), "local_ceils": (0.0, 0.0, 0.0)})
+        self.assertEqual(result, {"local_floors": (0.0, 0.0, 0.0), "local_ceils": (0.0, 0.0, 0.0), "thin_lift": None})
 
     def test_locked_returns_empty_dict(self):
         proc = ProcessConfig(local_floors=_FLOORS, local_ceils=_CEILS, lock_bounds=True)

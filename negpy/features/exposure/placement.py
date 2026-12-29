@@ -84,7 +84,16 @@ def _zones_of(exposure: Any, process_mode: Optional[str], metrics: Any, vals: An
     slopes, pivots, curvs = curve_params_from_metrics(exposure, process_mode, metrics)
     hold = auto_highlight_from_metrics(exposure, process_mode, metrics)
     sh = exposure.shadow_density + auto_shadow_from_metrics(exposure, process_mode, metrics)
-    curve = print_curve(exposure, slopes[1], pivots[1], process_mode, curvature=curvs[1], shadow_density=sh, highlight_hold=hold)
+    curve = print_curve(
+        exposure,
+        slopes[1],
+        pivots[1],
+        process_mode,
+        curvature=curvs[1],
+        shadow_density=sh,
+        highlight_hold=hold,
+        thin_black=metrics.get("thin_black"),
+    )
     return np.asarray(zone_of_encoded(print_curve_output(curve, vals).astype(np.float64)))
 
 

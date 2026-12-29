@@ -46,7 +46,8 @@ def test_gpu_failure_releases_partial_allocations_before_cpu_fallback() -> None:
     service.engine_cpu.process = MagicMock(side_effect=lambda img, _settings, _source_hash, _context: img)
     source = np.full((4, 6, 3), 0.5, dtype=np.float32)
 
-    out, metrics = service.run_pipeline(source, WorkspaceConfig(), "failed", render_size_ref=6.0)
+    off = WorkspaceConfig.from_flat_dict({"thin_correction": 0.0})
+    out, metrics = service.run_pipeline(source, off, "failed", render_size_ref=6.0)
 
     assert out is source
     assert metrics["gpu_fallback"] is True

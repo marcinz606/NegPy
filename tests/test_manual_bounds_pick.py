@@ -86,6 +86,20 @@ def test_each_tool_sets_its_own_end_and_disarms():
     assert ctrl.state.config.process.manual_dmin_at == (0.5, 0.5)
 
 
+def test_a_pick_on_a_corrected_frame_is_held_in_the_scans_own_densities():
+    from dataclasses import replace
+
+    from negpy.features.process.thin import lifted_logs
+
+    ctrl = _controller()
+    lift = (1.0, 1.0, -0.1, -0.1, -0.1, 1.0, 1.0, 1.0, 0.1, 0, 0.0)
+    ctrl.state.last_metrics["thin_lift"] = lift
+    _click(ctrl, "manual_dmax", (0.1, 0.2, 0.3))
+    proc = ctrl.state.config.process
+    assert proc.manual_dmax[1] > -0.7
+    assert lifted_logs(replace(proc, thin_lift=lift), proc.manual_dmax) == pytest.approx((-0.9, -0.8, -0.7), abs=2e-3)
+
+
 def test_clear_forgets_only_its_own_end():
     ctrl = _controller()
     _click(ctrl, "manual_dmin", (0.9, 0.8, 0.7))
