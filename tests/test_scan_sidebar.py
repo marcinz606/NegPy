@@ -523,7 +523,7 @@ def test_sane_backend_scan_window_opens_the_quick_preview_dialog(monkeypatch) ->
         def exec(self) -> bool:
             return True
 
-        def window(self):
+        def scan_rect(self):
             return rect
 
         def scan_requested(self) -> bool:

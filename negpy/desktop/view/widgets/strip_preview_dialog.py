@@ -620,7 +620,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
     def _sync_view(self) -> None:
         tile = self._tile_in_view()
         self.frame_view.show_same_as(tile.label if tile is not None else ScanWindowLabel(editable=False))
-        self.clear_crop_btn.setEnabled(self.frame_view.window() is not None)
+        self.clear_crop_btn.setEnabled(self.frame_view.scan_rect() is not None)
 
     def _on_crop_changed(self, rect) -> None:
         tile = self._tile_in_view()
@@ -662,7 +662,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
         """Per-frame crops. A frame with no tile keeps its saved crop."""
         merged = dict(self._initial_windows)
         for frame, tile in self._tiles.items():
-            window = tile.label.window()
+            window = tile.label.scan_rect()
             if window is None:
                 merged.pop(frame, None)
             else:
@@ -785,7 +785,7 @@ class StripPreviewDialog(RollPreviewSignalsMixin, QDialog):
 
     def _on_clear_all(self) -> None:
         for tile in self._tiles.values():
-            if tile.label.window() is not None:
+            if tile.label.scan_rect() is not None:
                 self._touched = True
                 tile.label.clear_window()
         self._sync_view()

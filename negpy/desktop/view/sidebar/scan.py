@@ -1568,7 +1568,7 @@ class ScanSidebar(QWidget):
             repo=self.controller.session.repo,
         )
         if dialog.exec():
-            self.settings = replace(self._settings, scan_window=dialog.window())
+            self.settings = replace(self._settings, scan_window=dialog.scan_rect())
             self._update_scan_window_status()
             if dialog.scan_requested():
                 self._on_scan()

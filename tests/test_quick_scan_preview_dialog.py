@@ -15,9 +15,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import sys
 
 import numpy as np
-from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QEvent, QObject, Qt, pyqtSignal
+from PyQt6.QtGui import QKeyEvent
+from PyQt6.QtWidgets import QApplication, QDialog
 
+from negpy.desktop.view.widgets.floating_panel import float_over_app
 from negpy.desktop.view.widgets.quick_scan_preview_dialog import QuickScanPreviewDialog
 from negpy.infrastructure.scanners.base import ScannerCapabilities, ScannerDevice
 from negpy.infrastructure.scanners.params import ScanMode
@@ -122,7 +124,7 @@ def test_initial_window_is_restored_but_no_image_until_previewed():
     rect = (0.1, 0.1, 0.5, 0.5)
     dialog = QuickScanPreviewDialog(_FakeController(), _device(), initial_window=rect)
 
-    assert dialog.window() == rect
+    assert dialog.scan_rect() == rect
     assert dialog.label.has_frame() is False
 
 
@@ -132,7 +134,7 @@ def test_clear_removes_the_window():
 
     dialog.clear_btn.click()
 
-    assert dialog.window() is None
+    assert dialog.scan_rect() is None
 
 
 def test_scan_button_sets_scan_requested_and_accepts():
@@ -218,3 +220,18 @@ def test_the_exits_name_their_object_and_enter_scans() -> None:
     assert dialog.ok_btn.text() == "Apply Window"
     assert dialog.scan_btn.text().strip() == "Scan Frame"
     assert dialog.scan_btn.isDefault() is True
+
+
+def test_a_key_passes_the_key_guard_of_a_floating_panel(monkeypatch):
+    """The guard calls window() on each widget from the focused one up to the dialog. PyQt aborts the process on
+    an error there, unless an excepthook takes it."""
+    errors: list = []
+    monkeypatch.setattr(sys, "excepthook", lambda _type, error, _tb: errors.append(error))
+    float_over_app(QDialog(), platform="darwin")
+    dialog = QuickScanPreviewDialog(_FakeController(), _device(), initial_window=(0.1, 0.1, 0.5, 0.5))
+
+    key = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(dialog.label, key)
+
+    assert errors == []
+    assert dialog.label.window() is dialog
