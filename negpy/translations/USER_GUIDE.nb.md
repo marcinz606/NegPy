@@ -51,14 +51,14 @@ Et vanlig ord samsvarer med filnavnet. `field:value`-uttrykk samsvarer med bilde
 
 Uttrykk kan kombineres: `film:portra iso:>=400 -rejected:`. Metadatauttrykk samsvarer bare med bilder der du har fylt ut metadataene. **Søk etter betydning** (slå det på i Innstillinger → ML-modeller) finner bilder etter en beskrivelse, for eksempel "en hund på en strand".
 
-<!-- panel:analysis src:56068bbc -->
+<!-- panel:analysis src:2e8a51a3 -->
 ## 3. Analyseavlesning
 
 Denne avlesningen beskriver det gjeldende bildet mens du redigerer.
 
 #### Diagram
 
-*   **Kurve**: papirets kurve, fra negativet (bortover) til kopien (oppover). Brattere betyr mer kontrast. Histogrammet til negativet står på den nedre kanten, histogrammet til kopien på den høyre. Hold pekeren over for å følge en tone til sonen.
+*   **Kurve**: papirets kurve, fra negativet (bortover) til kopien (oppover). Brattere betyr mer kontrast. **Negativ** og **Kopi** viser hvert sitt histogram; **Begge** viser begge. Hold pekeren over for å følge en tone til sonen.
 *   **Bølgeform**: lysheten i kopien over bildet.
 *   **Parade**: rød, grønn og blå side om side; et grått motiv ligger i samme høyde i alle tre. **Paradeoverlegg** legger de tre i ett plott.
 *   **Vektorskop**: fargene i kopien rundt et midtpunkt. En klynge utenfor midten er et fargestikk.
@@ -69,7 +69,7 @@ Denne avlesningen beskriver det gjeldende bildet mens du redigerer.
 
 #### Klipping
 
-Trekanter til høyre advarer om helt svart (nederst) eller helt hvitt (øverst). **Klippeoverlegg** (knappen med halvsirkelen) markerer disse delene på bildet. **Soneutheving** (markørknappen) viser bare sonen under pekeren på bildet.
+Trekanter advarer om helt svart eller helt hvitt i kopien. **Klippeoverlegg** (knappen med halvsirkelen) markerer disse delene på bildet. **Soneutheving** (markørknappen) viser bare sonen under pekeren på bildet.
 
 #### Soner og soneplassering
 

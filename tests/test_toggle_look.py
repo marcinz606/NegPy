@@ -1,5 +1,5 @@
 import pytest
-from PyQt6.QtCore import QPoint, QRect, Qt
+from PyQt6.QtCore import QPoint, QRect, QSize, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
@@ -24,7 +24,7 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, SCHEMES, THEME, use_scheme
 from negpy.desktop.view.widgets import tooltip
-from negpy.desktop.view.widgets.segmented_choice import ToggleMenuButton
+from negpy.desktop.view.widgets.segmented_choice import CompactToggle, SegmentedChoice, ToggleMenuButton
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.flat_rows import paint_fill
 from negpy.desktop.view.widgets.step_combo import StepCombo
@@ -56,6 +56,37 @@ def test_hover_on_a_toggle_that_is_off_draws_no_fill(qapp):
     for button in (tool_toggle("fa5s.circle", "Oval", ""), ToggleMenuButton("fa5s.magic", "", "")):
         rest, hover = _fill_at_rest_and_under_mouse(qapp, button)
         assert rest == hover, type(button).__name__
+
+
+def test_a_compact_toggle_matches_the_segments_beside_it(qapp):
+    """Off it is a bare segment, on the current one: the same track, and a chip of the same height."""
+    choice = SegmentedChoice((("mdi6.waveform", "A"), ("mdi6.target", "B")), "", icon_only=(0, 1), compact=True)
+    choice.resize(choice.sizeHint().width(), choice.height())
+    toggle = CompactToggle("mdi6.math-log", "Log Scale: shows small areas")
+    assert toggle.size() == QSize(choice.width() // 2, choice.height()) and toggle.accessibleName() == "Log Scale"
+
+    def column(widget, x) -> list[str]:
+        image = widget.grab().toImage()
+        return [image.pixelColor(x, y).name() for y in range(widget.height())]
+
+    # Between the chip's rounded corner and the icon, on the current segment and on the other one.
+    assert column(toggle, 28) == column(choice, choice.width() - 8)
+    toggle.setChecked(True)
+    assert column(toggle, 8) == column(choice, 8)
+    assert QColor(THEME.bg_checked).name() in column(toggle, 8)
+    toggle.setEnabled(False)
+    choice.setEnabled(False)
+    assert column(toggle, 8) == column(choice, 8)
+
+
+def test_a_compact_toggle_answers_a_press(qapp):
+    toggle = CompactToggle("mdi6.math-log", "Log Scale: shows small areas")
+    rest = toggle.grab().toImage()
+    toggle.setDown(True)
+    assert toggle.grab().toImage() != rest
+    toggle.setDown(False)
+    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton)
+    assert toggle.isChecked()
 
 
 def test_hover_on_an_action_fills(qapp):

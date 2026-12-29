@@ -27,16 +27,15 @@ from negpy.desktop.view.sidebar.metadata import MetadataSidebar
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import (
     CARD_RAIL,
-    COMPACT_BUTTON_HEIGHT,
     clipping_sweep,
-    compact_button,
     gradient_icon,
-    tool_toggle,
+    wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
-from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
+from negpy.desktop.view.widgets.segmented_choice import CompactToggle, SegmentedChoice
 from negpy.desktop.view.widgets.sliders import align_slider_columns
 from negpy.desktop.view.widgets.charts import (
+    CURVE_VIEWS,
     ZONE_STRIP_WIDTH,
     ChartWell,
     PhotometricCurveWidget,
@@ -178,8 +177,9 @@ class RightPanel(QWidget):
             self.group_switcher.sizeHint().width(),
             self.switcher.sizeHint().width(),
         )
-        # The widest page sets the least width: a translation can need more than the constant.
-        self._min_width = max(_PANEL_MIN_WIDTH, *(s.least_width() for s in self.findChildren(PageScroll)))
+        # The widest page or the chart row sets the least width: a translation can need more than the constant.
+        chart_row = self._chart_tools.minimumSize().width() + 2 * CARD_RAIL
+        self._min_width = max(_PANEL_MIN_WIDTH, chart_row, *(s.least_width() for s in self.findChildren(PageScroll)))
         self._connect_signals()
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
@@ -322,7 +322,9 @@ class RightPanel(QWidget):
         self._scan_base_source = ""
 
         repo = self.controller.session.repo
-        self.scale_btn = tool_toggle("", tr("Log"), tr("Log Scale: shows small areas, such as clipped ends, that the linear scale hides"))
+        self.scale_btn = CompactToggle(
+            "mdi6.math-log", tr("Log Scale: shows small areas, such as clipped ends, that the linear scale hides"), icon_size=18
+        )
         self.scale_btn.setChecked(bool(repo.get_global_setting("histogram_log_scale")))
         self.curve_widget.set_log_scale(self.scale_btn.isChecked())
         self.waveform_widget.set_log_scale(self.scale_btn.isChecked())
@@ -367,34 +369,44 @@ class RightPanel(QWidget):
         self.chart_stack.setCurrentIndex(self.view_btn.currentIndex())
         self._sync_scale_btn()
 
+        self.curve_view_btn = SegmentedChoice(
+            (("mdi6.filmstrip", tr("Negative")), ("mdi6.image-outline", tr("Print")), ("mdi6.compare", tr("Both"))),
+            tr("Curve view"),
+            data=CURVE_VIEWS,
+            icon_only=(0, 1, 2),
+            compact=True,
+        )
+        self.curve_view_btn.set_choice_tooltip(0, tr("Negative: the scan's tones on the curve, over the step wedge"))
+        self.curve_view_btn.set_choice_tooltip(1, tr("Print: the print's red, green and blue tones, over the zone strip"))
+        self.curve_view_btn.set_choice_tooltip(2, tr("Both: the curve with the scan's and the print's tones on one plot"))
+        self.curve_view_btn.setCurrentIndex(max(0, self.curve_view_btn.findData(repo.get_global_setting("analysis_curve_view", "both"))))
+        self.curve_view_btn.currentChanged.connect(self._on_curve_view)
+
         self._wedge_available = False
         self._zones_available = False
 
-        self.parade_overlay_btn = tool_toggle("fa5s.layer-group", "", tr("Parade Overlay: R, G and B on one plot, white where they agree"))
+        self.parade_overlay_btn = CompactToggle("fa5s.layer-group", tr("Parade Overlay: R, G and B on one plot, white where they agree"))
         self.parade_overlay_btn.setChecked(bool(repo.get_global_setting("parade_overlay", False)))
         self.parade_overlay_btn.toggled.connect(self._on_parade_overlay)
-        self.scan_base_btn = tool_toggle("fa5s.ruler-vertical", "", _SCAN_BASE_TIP)
+        self.scan_base_btn = CompactToggle("fa5s.ruler-vertical", _SCAN_BASE_TIP)
         self.scan_base_btn.setChecked(bool(repo.get_global_setting("scan_parade_base_relative", False)))
         self.scan_base_btn.toggled.connect(self._on_scan_base)
         self.parade_widget.set_base_relative(self.scan_base_btn.isChecked())
         self._sync_parade_overlay()
         self.controller.session.color_vision_changed.connect(self._sync_parade_overlay)
         self._sync_parade_tools()
-        compact_button(self.scale_btn)
-        for btn in (self.scan_base_btn, self.parade_overlay_btn):
-            btn.setFixedHeight(COMPACT_BUTTON_HEIGHT)
 
-        tool_row = QHBoxLayout()
+        self._chart_tools = tool_row = QHBoxLayout()
         tool_row.setContentsMargins(0, 0, 0, 0)
         tool_row.addWidget(self.view_btn)
         tool_row.addStretch(1)
+        tool_row.addWidget(self.curve_view_btn)
         tool_row.addWidget(self.scan_base_btn)
         tool_row.addWidget(self.parade_overlay_btn)
         tool_row.addWidget(self.scale_btn)
 
         analysis_layout.addLayout(tool_row)
         self.chart_row = ScopeRow(self.chart_stack, self.zone_strip)
-        self.step_wedge.setContentsMargins(0, 0, ZONE_STRIP_WIDTH + 1, 0)
         self.chart_well = ChartWell(self.chart_row, self.step_wedge)
         analysis_layout.addWidget(self.chart_well, 1)
         self._sync_strips()
@@ -695,6 +707,7 @@ class RightPanel(QWidget):
         self._refresh_zone_strip_hint()
         self._sync_parade_overlay()
         self.scan_base_btn.setToolTip(tooltip_with_shortcut(_SCAN_BASE_TIP, "toggle_scan_parade_base"))
+        self.curve_view_btn.setToolTip(wrap_tooltip(tooltip_with_shortcut(self.curve_view_btn.plain_tooltip, "cycle_curve_view")))
         self.basic_sidebar.sync_ui()
         self.library_tree.apply_shortcut_tooltips()
         self.metadata_sidebar.apply_shortcut_tooltips()
@@ -755,13 +768,27 @@ class RightPanel(QWidget):
         self._sync_strips()
         self.controller.refresh_analysis_scopes()
 
+    def _on_curve_view(self, _index: int) -> None:
+        self.controller.session.repo.save_global_setting("analysis_curve_view", self.curve_view_btn.currentData())
+        self._sync_strips()
+
     def _sync_strips(self) -> None:
-        """Each strip shows beside a chart that has its axis: the wedge under the Curve, the zones
-        beside every chart that draws print tones up its height."""
-        view = self.view_btn.currentData()
-        self.step_wedge.setVisible(self._wedge_available and view == "curve")
-        self.zone_strip.setVisible(self._zones_available and view != "vectorscope")
-        if view == "vectorscope" and self.controller.state.zone_arm_target is not None:
+        """Each strip shows beside a chart that has its axis: the wedge under a curve, the zones
+        beside every chart that draws print tones up its height and under the one that draws them across."""
+        chart, picked = self.view_btn.currentData(), self.curve_view_btn.currentData()
+        on_curve = chart == "curve"
+        self.curve_view_btn.setVisible(on_curve)
+        self.curve_widget.set_view(picked)
+        # Without a print the chart draws the negative's view, whatever the choice.
+        drawn = self.curve_widget.view() if on_curve else None
+        zones = self._zones_available and chart != "vectorscope" and drawn != "negative"
+        self.chart_row.set_strip_under(drawn == "print")
+        self.zone_strip.setVisible(zones)
+        self.step_wedge.setVisible(self._wedge_available and drawn in ("negative", "both"))
+        # The wedge keeps clear of the strip, so its steps stay under the chart's axis.
+        self.step_wedge.setContentsMargins(0, 0, ZONE_STRIP_WIDTH + 1 if zones else 0, 0)
+        no_strip = chart == "vectorscope" or (on_curve and picked == "negative")
+        if no_strip and self.controller.state.zone_arm_target is not None:
             # A zone picked on the strip waits for a canvas click; with the strip gone it cannot be seen.
             self.controller.disarm_zone_target()
 
@@ -777,6 +804,13 @@ class RightPanel(QWidget):
         if zones is not None:
             self._zones_available = zones
         self._sync_strips()
+
+    def cycle_curve_view(self) -> None:
+        """Next of Negative, Print and Both; from another chart, show the Curve chart first."""
+        if self.view_btn.currentData() != "curve":
+            self.set_analysis_view("curve")
+            return
+        self.curve_view_btn.setCurrentIndex((self.curve_view_btn.currentIndex() + 1) % self.curve_view_btn.count())
 
     def cycle_analysis_view(self) -> None:
         self.view_btn.setCurrentIndex((self.view_btn.currentIndex() + 1) % self.view_btn.count())

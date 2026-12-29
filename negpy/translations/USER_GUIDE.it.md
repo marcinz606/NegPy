@@ -227,14 +227,14 @@ Una scena è un gruppo di fotogrammi scattati con la stessa luce. Ha un proprio 
 
 ---
 
-<!-- panel:analysis src:56068bbc -->
+<!-- panel:analysis src:2e8a51a3 -->
 ## 3. Lettura dell'analisi
 
 Questa lettura descrive il fotogramma corrente mentre lo modifichi.
 
 #### Grafico
 
-*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. L'istogramma del negativo sta sul bordo inferiore, quello della stampa sul destro. Passa il puntatore per seguire un tono fino alla sua zona.
+*   **Curva**: la curva della carta, dal negativo (in orizzontale) alla stampa (in verticale). Più è ripida, più contrasto. **Negativo** e **Stampa** mostrano un istogramma ciascuno; **Entrambi** li mostra insieme. Passa il puntatore per seguire un tono fino alla sua zona.
 *   **Forma d'onda**: la luminosità della stampa lungo il fotogramma.
 *   **Parata**: rosso, verde e blu affiancati; un soggetto grigio si trova alla stessa altezza in tutti e tre. **Sovrapposizione Parata** mette i tre in un unico grafico.
 *   **Vettorscopio**: i colori della stampa attorno a un punto centrale. Un gruppo decentrato è una dominante di colore.
@@ -245,7 +245,7 @@ Questa lettura descrive il fotogramma corrente mentre lo modifichi.
 
 #### Tosatura
 
-I triangoli a destra avvisano del nero puro (in basso) o del bianco puro (in alto). **Sovrapposizione tosatura** (il pulsante a semicerchio) segna quelle parti sull'immagine. **Evidenziazione zona** (il pulsante a pennarello) mostra solo la zona sotto il puntatore sul fotogramma.
+I triangoli avvisano del nero puro o del bianco puro nella stampa. **Sovrapposizione tosatura** (il pulsante a semicerchio) segna quelle parti sull'immagine. **Evidenziazione zona** (il pulsante a pennarello) mostra solo la zona sotto il puntatore sul fotogramma.
 
 #### Zone e collocazione delle zone
 

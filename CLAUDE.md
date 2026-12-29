@@ -118,7 +118,7 @@ Every feature lives in `negpy/features/<name>/`:
 **A new control reuses an existing one. It never introduces a new look.** Call the factory of the closest existing control with the same tokens; copy nothing. A new size, color, width, spacing value, button shape or toggle idiom needs the user's agreement first: the panels share one tab stack, so a private look shows beside the shared one.
 
 - **Controls come from a factory** in `styles/templates.py`, never a bare `QPushButton` + `setStyleSheet`.
-  - `tool_toggle`: icon-only or icon+label toggle. `clearable_tool_toggle`: one whose tool leaves a saved result, with an inline × that clears it.
+  - `tool_toggle`: icon-only or icon+label toggle. `CompactToggle` (`widgets/segmented_choice.py`): an icon toggle beside a compact `SegmentedChoice`, in the same track and chip (Log Scale over the Analysis chart). `clearable_tool_toggle`: one whose tool leaves a saved result, with an inline × that clears it.
   - `labeled_toggle` (checkable) and `labeled_action`, its one-shot twin; `primary=True` for the panel's one call to action. A factory puts the gap between icon and label (`icon_text`), so a label never starts with a space.
   - `icon_button`: icon-only action. `header_button`: a section header's small flat icon.
   - `gradient_icon(name, sweep)`: for the one icon in a row that must stand out. Every sweep is a named constant beside `RGB_SWEEP` with one meaning; `clipping_sweep` takes the Color vision pair, as the Clipping Overlay does.

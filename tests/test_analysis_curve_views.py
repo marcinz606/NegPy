@@ -1,5 +1,5 @@
 """The Analysis charts share two axes with their strips: the negative runs across, over the step
-wedge, and the print runs up, beside the zone strip."""
+wedge, and the print runs up, beside the zone strip. The Curve chart's Print view lays the print across."""
 
 from unittest.mock import MagicMock
 
@@ -12,11 +12,15 @@ from PyQt6.QtTest import QTest
 from negpy.desktop.view.sidebar.right_panel import RightPanel
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.charts import (
+    CURVE_VIEWS,
+    STEP_WEDGE_HEIGHT,
     ZONE_STRIP_WIDTH,
     PhotometricCurveWidget,
+    ScopeRow,
     StepWedgeWidget,
     WaveformWidget,
     ZoneStripWidget,
+    _tone_x,
 )
 from negpy.features.exposure.analysis import OUTPUT_HIST_BINS, encoded_of_zone
 
@@ -140,31 +144,157 @@ def test_the_wedge_steps_sit_under_the_chart_axis(qapp) -> None:
     assert image.pixel(40, 13) == QColor(THEME.bg_well).rgb() and image.pixel(1160, 13) == QColor(THEME.bg_well).rgb()
 
 
-def _panel(view: str) -> MagicMock:
+def _lying_strip(width: int = 440) -> ZoneStripWidget:
+    strip = ZoneStripWidget()
+    strip.set_upright(False)
+    strip.resize(width, STEP_WEDGE_HEIGHT)
+    return strip
+
+
+def test_a_lying_strip_puts_each_zone_under_its_tone(qapp) -> None:
+    strip = _lying_strip()
+    bounds = strip._cell_bounds()
+    assert bounds[0][0] == 0 and bounds[-1][1] == 440
+    assert all(a[1] == b[0] for a, b in zip(bounds, bounds[1:]))
+    for zone, (left, right) in enumerate(bounds):
+        assert left <= _tone_x(encoded_of_zone(zone), 440) <= right
+        assert strip._cell_at((left + right) / 2) == zone
+    assert strip._cell_at(0) == 0 and strip._cell_at(439.9) == 10
+
+
+def test_the_strip_turns_with_the_row(qapp) -> None:
+    chart, strip = PhotometricCurveWidget(), ZoneStripWidget()
+    row = ScopeRow(chart, strip)
+    row.resize(300, 200)
+
+    def laid_out() -> tuple[int, int, int, int]:
+        row.layout().activate()
+        return strip.geometry().getRect()
+
+    upright = (300 - ZONE_STRIP_WIDTH, 0, ZONE_STRIP_WIDTH, 200)
+    assert laid_out() == upright
+    row.set_strip_under(True)
+    assert laid_out() == (0, 200 - STEP_WEDGE_HEIGHT, 300, STEP_WEDGE_HEIGHT) and chart.width() == 300
+    row.set_strip_under(False)
+    assert laid_out() == upright
+
+
+def test_the_print_view_stands_the_histogram_on_the_lying_strip(qapp) -> None:
+    widget = _curve(bins_at=128)
+    widget.set_view("print")
+    image = widget.grab().toImage()
+    x = round(_tone_x(128.5 / OUTPUT_HIST_BINS, 240))
+    peak = [QColor(image.pixel(column, 40)).lightness() for column in range(x - 2, x + 3)]
+    assert max(peak) > QColor(image.pixel(x + 40, 40)).lightness() + 30
+
+
+def test_the_negative_view_draws_no_print_histogram(qapp) -> None:
+    widget = _curve(bins_at=128)
+    widget.set_view("negative")
+    with_print = widget.grab().toImage()
+    widget.set_output_histogram(None)
+    assert widget.grab().toImage() == with_print
+    widget.set_view("both")
+    assert widget.grab().toImage() != with_print
+
+
+@pytest.mark.parametrize("view", CURVE_VIEWS)
+def test_without_a_print_every_view_is_the_negative(qapp, view) -> None:
+    widget = _curve()
+    widget.set_view(view)
+    assert widget.view() == view
+    widget.set_show_print(False)
+    assert widget.view() == "negative"
+    widget.set_show_print(True)
+    widget._flat = True
+    assert widget.view() == "negative"
+
+
+@pytest.mark.parametrize(("view", "zones"), [("negative", [5]), ("print", []), ("both", [5])])
+def test_hover_traces_only_over_the_negative_axis(qapp, view, zones) -> None:
+    widget = _curve()
+    widget.set_view(view)
+    traced: list = []
+    widget.zone_traced.connect(traced.append)
+    _hover(widget, widget._wx(encoded_of_zone(5), 240))
+    assert traced == zones
+
+
+def test_the_print_view_marks_clipping_at_the_ends_of_its_axis(qapp) -> None:
+    widget = PhotometricCurveWidget()
+    widget.resize(240, 220)
+    widget.set_view("print")
+    plain = widget.grab().toImage()
+
+    def changed(columns) -> bool:
+        image = widget.grab().toImage()
+        return any(image.pixel(x, y) != plain.pixel(x, y) for x in columns for y in range(0, 30))
+
+    widget._clip_low = {0: True}
+    assert changed(range(0, 10)) and not changed(range(230, 240))
+    widget._clip_low, widget._clip_high = {}, {2: True}
+    assert changed(range(230, 240)) and not changed(range(0, 10))
+
+
+def _panel(view: str, picked: str = "both", drawn: str | None = None) -> MagicMock:
     panel = MagicMock()
     panel.view_btn.currentData.return_value = view
+    panel.curve_view_btn.currentData.return_value = picked
+    panel.curve_widget.view.return_value = drawn or picked
     panel._wedge_available = True
     panel._zones_available = True
     return panel
 
 
 @pytest.mark.parametrize(
-    ("view", "wedge", "zones"),
-    [("curve", True, True), ("waveform", False, True), ("parade", False, True), ("vectorscope", False, False)],
+    ("view", "picked", "drawn", "wedge", "zones", "under"),
+    [
+        ("curve", "both", "both", True, True, False),
+        ("curve", "negative", "negative", True, False, False),
+        ("curve", "print", "print", False, True, True),
+        ("curve", "print", "negative", True, False, False),  # a peek has no print to draw
+        ("waveform", "negative", "negative", False, True, False),
+        ("parade", "print", "print", False, True, False),
+        ("vectorscope", "both", "both", False, False, False),
+    ],
 )
-def test_each_strip_shows_beside_the_charts_with_its_axis(view, wedge, zones) -> None:
-    panel = _panel(view)
+def test_each_strip_shows_beside_the_charts_with_its_axis(view, picked, drawn, wedge, zones, under) -> None:
+    panel = _panel(view, picked, drawn)
     RightPanel._sync_strips(panel)
     panel.step_wedge.setVisible.assert_called_once_with(wedge)
     panel.zone_strip.setVisible.assert_called_once_with(zones)
+    panel.chart_row.set_strip_under.assert_called_once_with(under)
+    panel.step_wedge.setContentsMargins.assert_called_once_with(0, 0, ZONE_STRIP_WIDTH + 1 if zones else 0, 0)
+    panel.curve_view_btn.setVisible.assert_called_once_with(view == "curve")
 
 
-def test_the_vectorscope_drops_a_waiting_zone_pick() -> None:
-    for view, dropped in (("vectorscope", True), ("curve", False)):
-        panel = _panel(view)
-        panel.controller.state.zone_arm_target = 3.0
-        RightPanel._sync_strips(panel)
-        assert panel.controller.disarm_zone_target.called == dropped
+@pytest.mark.parametrize(
+    ("view", "picked", "drawn", "dropped"),
+    [
+        ("vectorscope", "both", "both", True),
+        ("curve", "negative", "negative", True),
+        ("curve", "print", "print", False),
+        ("curve", "both", "negative", False),  # the strip comes back when the peek ends
+        ("waveform", "negative", "negative", False),
+    ],
+)
+def test_a_view_without_the_zone_strip_drops_a_waiting_zone_pick(view, picked, drawn, dropped) -> None:
+    panel = _panel(view, picked, drawn)
+    panel.controller.state.zone_arm_target = 3.0
+    RightPanel._sync_strips(panel)
+    assert panel.controller.disarm_zone_target.called == dropped
+
+
+def test_the_curve_view_key_shows_the_curve_chart_first() -> None:
+    panel = _panel("waveform")
+    RightPanel.cycle_curve_view(panel)
+    panel.set_analysis_view.assert_called_once_with("curve")
+    panel.curve_view_btn.setCurrentIndex.assert_not_called()
+    panel = _panel("curve")
+    panel.curve_view_btn.currentIndex.return_value = 2
+    panel.curve_view_btn.count.return_value = 3
+    RightPanel.cycle_curve_view(panel)
+    panel.curve_view_btn.setCurrentIndex.assert_called_once_with(0)
 
 
 def test_only_the_open_chart_shows_its_name(qapp) -> None:

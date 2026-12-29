@@ -236,7 +236,7 @@ Describes the current frame.
 
 #### Chart
 
-*   **Curve**: the paper's curve, from the negative (across) to the print (up). Steeper means more contrast. The negative's histogram is at the bottom, the print's at the right. Hover to follow a tone to its zone.
+*   **Curve**: the paper's curve, from the negative (across) to the print (up). Steeper means more contrast. **Negative** and **Print** show one histogram each; **Both** shows the two. Hover to follow a tone to its zone.
 *   **Waveform**: print brightness across the frame.
 *   **Parade**: red, green and blue side by side; a gray subject sits at one height in all three. **Parade Overlay** puts the three on one plot.
 *   **Vectorscope**: the print's colors around a center point. A cluster off center is a color cast.
@@ -247,7 +247,7 @@ Describes the current frame.
 
 #### Clipping
 
-Triangles at the right warn of pure black (bottom) or pure white (top). **Clipping Overlay** (the half circle) marks them on the picture. **Zone Highlight** (the marker) shows the hovered zone alone.
+Triangles warn of pure black or pure white in the print. **Clipping Overlay** (the half circle) marks them on the picture. **Zone Highlight** (the marker) shows the hovered zone alone.
 
 #### Zones and zone placement
 
