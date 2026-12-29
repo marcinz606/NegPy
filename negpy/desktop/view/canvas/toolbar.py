@@ -988,19 +988,22 @@ class ActionToolbar(QWidget):
         self.btn_proof_undo = icon_button("fa5s.undo", "")
         self._tip(self.btn_proof_undo, tr("Go back to the version before the last click"), "undo")
         self.btn_proof_undo.clicked.connect(lambda: self.controller.undo_proof_pick())
-        self.btn_proof_keep = labeled_action("fa5s.check", tr("Keep"), tr("Keep the version in the center (Enter)"), primary=True)
+        self.btn_proof_skip = labeled_action("", tr("Skip"), "")
+        self._tip(self.btn_proof_skip, tr("Change nothing and go on to the next control"), "skip_pick_better")
+        self.btn_proof_skip.clicked.connect(lambda: self.controller.skip_proof_round())
+        self.btn_proof_cancel = labeled_action("", tr("Cancel"), "")
+        self._tip(self.btn_proof_cancel, tr("Close and go back to the edit you started with"), "cancel_tool")
+        self.btn_proof_cancel.clicked.connect(lambda: self.controller.cancel_proof())
+        self.btn_proof_keep = labeled_action("fa5s.check", tr("Keep"), tr("Keep the marked version (Enter)"), primary=True)
         self.btn_proof_keep.clicked.connect(lambda: self.controller.keep_proof())
-        self.btn_proof_close = icon_button("fa5s.times", "")
-        self._tip(self.btn_proof_close, tr("Close and go back to the edit you started with"), "cancel_tool")
-        self.btn_proof_close.clicked.connect(lambda: self.controller.cancel_proof())
         for widget in (self.proof_step, self.proof_region):
             widget.setFixedHeight(BAR_BUTTON_HEIGHT)
-        for btn in (self.btn_proof_routing, self.btn_proof_undo, self.btn_proof_keep, self.btn_proof_close):
+        labeled = (self.btn_proof_routing, self.btn_proof_skip, self.btn_proof_cancel, self.btn_proof_keep)
+        for btn in (*labeled, self.btn_proof_undo):
             btn.setFixedHeight(btn_height)
-        for btn in (self.btn_proof_routing, self.btn_proof_undo, self.btn_proof_keep, self.btn_proof_close):
-            # The arrow keys and Enter belong to the view.
+            # The arrow keys, Space and Enter belong to the view.
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        for btn in (self.btn_proof_routing, self.btn_proof_keep):
+        for btn in labeled:
             # A narrow bar lays out at minimum widths, which would cut the label down to the icon.
             btn.setMinimumWidth(btn.sizeHint().width())
         for widget in (
@@ -1011,8 +1014,10 @@ class ActionToolbar(QWidget):
             self._create_separator(),
             self.btn_proof_routing,
             self.btn_proof_undo,
+            self.btn_proof_skip,
+            self._create_separator(),
+            self.btn_proof_cancel,
             self.btn_proof_keep,
-            self.btn_proof_close,
         ):
             layout.addWidget(widget)
         v_layout.addWidget(self._proof_row, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -1020,13 +1025,13 @@ class ActionToolbar(QWidget):
     def _sync_proof_row(self, proof: ProofSession) -> None:
         self.proof_name.setText(
             {
-                ProofKind.TONE: tr("Test strip"),
+                ProofKind.TONE: tr("Test Strip"),
                 ProofKind.COLOR: tr("Ring-around"),
-                ProofKind.PAPER: tr("Paper test strip"),
+                ProofKind.PAPER: tr("Paper Test Strip"),
                 ProofKind.PICK: tr("Pick Better"),
             }[proof.kind]
         )
-        self.proof_title.setText(proof.title or proof.cells[0].label)
+        self.proof_title.setText(proof.title)
         self.proof_title.setMinimumWidth(self.proof_title.sizeHint().width())
         for choice, index in ((self.proof_step, proof.step), (self.proof_region, proof.region)):
             choice.blockSignals(True)
@@ -1038,6 +1043,7 @@ class ActionToolbar(QWidget):
             (self.btn_proof_routing, proof.kind is ProofKind.PICK),
             (self.proof_title, bool(self.proof_title.text())),
             (self.proof_region, proof.kind is ProofKind.COLOR),
+            (self.btn_proof_skip, proof.kind is ProofKind.PICK),  # a click on the center skips too
             (self.proof_step, proof.kind is not ProofKind.PAPER),
         ]
         self.btn_proof_undo.setEnabled(bool(proof.picks))

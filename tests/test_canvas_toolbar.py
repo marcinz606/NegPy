@@ -1367,24 +1367,31 @@ class TestProofRow(unittest.TestCase):
         shown = {}
         for kind in ProofKind:
             tb = self._proof_up(kind)
-            shown[kind] = tuple(not w.isHidden() for w in (tb.proof_step, tb.proof_region, tb.btn_proof_routing))
+            shown[kind] = tuple(not w.isHidden() for w in (tb.proof_step, tb.proof_region, tb.btn_proof_routing, tb.btn_proof_skip))
         self.assertEqual(
             shown,
             {
-                ProofKind.TONE: (True, False, False),
-                ProofKind.COLOR: (True, True, False),
-                ProofKind.PAPER: (False, False, False),
-                ProofKind.PICK: (True, False, True),
+                ProofKind.TONE: (True, False, False, False),
+                ProofKind.COLOR: (True, True, False, False),
+                ProofKind.PAPER: (False, False, False, False),
+                ProofKind.PICK: (True, False, True, True),
             },
         )
 
     def test_the_row_shows_the_session_and_does_not_write_it_back(self):
         tb = self._proof_up(ProofKind.COLOR, step=2, region=1)
         self.assertEqual((tb.proof_step.currentIndex(), tb.proof_region.currentIndex()), (2, 1))
-        self.assertEqual(tb.proof_title.text(), "Ektacolor")
+        self.assertTrue(tb.proof_title.isHidden(), "the center carries its name in the view")
         self.assertFalse(tb.btn_proof_undo.isEnabled())
         tb.controller.set_proof_step.assert_not_called()
         tb.controller.set_proof_region.assert_not_called()
+
+    def test_cancel_comes_before_keep_as_in_a_dialog(self):
+        tb = self._proof_up(ProofKind.PICK)
+        self.assertEqual([tb.btn_proof_cancel.text(), tb.btn_proof_keep.text().strip()], ["Cancel", "Keep"])
+        layout = tb._proof_row.layout()
+        self.assertLess(layout.indexOf(tb.btn_proof_cancel), layout.indexOf(tb.btn_proof_keep))
+        self.assertEqual(layout.indexOf(tb.btn_proof_keep), layout.count() - 1)
 
     def test_a_narrow_bar_keeps_the_exits_and_a_wide_one_brings_the_rest_back(self):
         tb = self._proof_up(ProofKind.COLOR)
@@ -1394,15 +1401,23 @@ class TestProofRow(unittest.TestCase):
         self.assertFalse(tb.proof_step.isHidden())
         tb.set_available_width(1)
         self.assertTrue(tb.proof_step.isHidden() and tb.proof_region.isHidden())
-        for exit_ in (tb.btn_proof_undo, tb.btn_proof_keep, tb.btn_proof_close):
+        for exit_ in (tb.btn_proof_undo, tb.btn_proof_keep, tb.btn_proof_cancel):
             self.assertFalse(exit_.isHidden())
         tb.set_available_width(full)
         self.assertFalse(tb.proof_name.isHidden() or tb.proof_region.isHidden())
         self.assertTrue(tb.btn_proof_routing.isHidden())
 
+    def test_skip_gives_way_before_the_step_which_has_no_other_place(self):
+        tb = self._proof_up(ProofKind.PICK, title="Round 1")
+        width = tb._bar_width()
+        while tb.btn_proof_skip.isVisibleTo(tb):
+            width -= 10
+            tb.set_available_width(width)
+        self.assertTrue(tb.proof_step.isVisibleTo(tb))
+
     def test_a_click_on_the_row_leaves_the_keys_with_the_view(self):
         tb = self._proof_up()
-        for btn in (tb.btn_proof_routing, tb.btn_proof_undo, tb.btn_proof_keep, tb.btn_proof_close):
+        for btn in (tb.btn_proof_routing, tb.btn_proof_undo, tb.btn_proof_skip, tb.btn_proof_keep, tb.btn_proof_cancel):
             self.assertEqual(btn.focusPolicy(), Qt.FocusPolicy.NoFocus)
 
     def test_the_row_drives_the_session(self):
@@ -1413,8 +1428,10 @@ class TestProofRow(unittest.TestCase):
         tb.controller.set_proof_region.assert_called_once_with(2)
         tb.btn_proof_keep.click()
         tb.controller.keep_proof.assert_called_once_with()
-        tb.btn_proof_close.click()
+        tb.btn_proof_cancel.click()
         tb.controller.cancel_proof.assert_called_once_with()
+        tb.btn_proof_skip.click()
+        tb.controller.skip_proof_round.assert_called_once_with()
         asked: list = []
         tb.custom_routing_requested.connect(lambda: asked.append(True))
         tb.btn_proof_routing.click()

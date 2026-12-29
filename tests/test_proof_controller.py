@@ -9,6 +9,7 @@ import pytest
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager, ToolMode
+from negpy.features.exposure.papers import profiles_for_mode
 from negpy.features.process.models import ProcessMode
 from negpy.features.proof.logic import ProofKind
 from negpy.infrastructure.storage.repository import StorageRepository
@@ -185,37 +186,43 @@ def test_a_failed_print_closes_the_view(ctl):
     assert ctl.state.proof is None
 
 
-def test_a_paper_swaps_with_the_center_and_back(ctl):
+def test_a_pick_marks_another_paper_and_moves_none(ctl):
     proof = _open(ctl, ProofKind.PAPER)
     first, jobs = ctl.state.config.exposure.paper_profile, len(ctl.jobs)
+    places = {cell.exposure.paper_profile: cell.slot for cell in proof.cells}
+    second = proof.cells[4].exposure.paper_profile
     ctl.pick_proof_cell(4)
-    second = ctl.state.config.exposure.paper_profile
-    assert second != first and proof.cells[4].exposure.paper_profile == first
-    ctl.pick_proof_cell(4)
+    assert ctl.state.config.exposure.paper_profile == second == proof.cells[0].exposure.paper_profile
+    assert {cell.exposure.paper_profile: cell.slot for cell in proof.cells} == places
+    ctl.undo_proof_pick()
     assert ctl.state.config.exposure.paper_profile == first
     assert len(ctl.jobs) == jobs, "every paper is already printed"
 
 
-def test_the_arrows_step_papers_in_the_dropdowns_order_and_stop_at_the_ends(ctl):
-    _open(ctl, ProofKind.PAPER)
-    keys = list(ctl._paper_names())
-    at = keys.index(ctl.state.config.exposure.paper_profile)
-    assert ctl.step_proof(1, 0)
-    assert ctl.state.config.exposure.paper_profile == keys[at + 1]
-    for _ in range(len(keys) + 2):
-        assert ctl.step_proof(-1, 0)
-    assert ctl.state.config.exposure.paper_profile == keys[0]
+def test_the_papers_follow_the_print_stock_list(ctl):
+    proof = _open(ctl, ProofKind.PAPER)
+    listed = [key for key, _ in profiles_for_mode(ctl.state.config.process.process_mode)]
+    assert [cell.exposure.paper_profile for cell in sorted(proof.cells, key=lambda cell: cell.slot[::-1])] == listed
+    assert list(dict.fromkeys(cell.group for cell in proof.cells)) == ["Digital", "Paper", "Print film"]
 
 
-def test_the_arrows_pass_through_without_a_proof(ctl):
-    assert not ctl.step_proof(1, 0)
+def test_skip_goes_on_a_round_and_does_nothing_in_the_other_proofs(ctl):
+    proof = _open(ctl, ProofKind.PICK)
+    exposure, title = ctl.state.config.exposure, proof.title
+    ctl.skip_proof_round()
+    assert ctl.state.config.exposure == exposure and proof.title != title and len(proof.picks) == 1
+    proof = _open(ctl, ProofKind.TONE)
+    ctl.skip_proof_round()
+    assert proof.picks == []
+    ctl.cancel_proof()
+    ctl.skip_proof_round()
 
 
 def test_ring_opens_on_the_filtration_cards_range(ctl):
     ctl.state.filtration_region = 1
     proof = _open(ctl, ProofKind.COLOR)
     before = ctl.state.config.exposure
-    assert ctl.step_proof(1, 0)
+    ctl.pick_proof_cell(next(i for i, cell in enumerate(proof.cells) if cell.hue == "R"))
     after = ctl.state.config.exposure
     assert proof.region == 1 and after == replace(before, shadow_magenta=0.1, shadow_yellow=0.1)
 
@@ -320,7 +327,9 @@ def test_removing_the_last_photo_keeps_the_picks(ctl):
 
 def test_quitting_keeps_the_picks(ctl):
     picked = _picked(ctl)
-    ctl.cleanup()
+    # The GPU device is shared: a canvas of another test can still read from it.
+    with patch("negpy.desktop.controller.GPUDevice.destroy_singleton"):
+        ctl.cleanup()
     assert _saved(ctl) == picked
 
 

@@ -871,7 +871,6 @@ class MainWindow(QMainWindow):
         self.controller.proof_changed.connect(self.canvas.proof_view.sync)
         self.controller.proof_changed.connect(self._refresh_image_info)
         self.canvas.proof_picked.connect(self.controller.pick_proof_cell)
-        self.canvas.proof_stepped.connect(self.controller.step_proof)
         self.canvas.proof_kept.connect(self.controller.keep_proof)
         self.toolbar.custom_routing_requested.connect(self._on_custom_routing_clicked)
         self.controller.local_drag_changed.connect(self.canvas.overlay.set_local_slider_drag)
@@ -1216,18 +1215,19 @@ class MainWindow(QMainWindow):
         proof = ""
         if st.soft_proof_enabled:
             proof = os.path.splitext(os.path.basename(st.proof_icc_path))[0] if st.proof_icc_path else tr("Export profile")
-        self.canvas.hud.update_info(
-            *frame_info(
-                st.canvas_info_level,
-                st.config,
-                os.path.basename(st.current_file_path),
-                f"{w} × {h} px",
-                self.canvas.overlay.recipe(brief=st.canvas_info_level == INFO_BASIC, with_frame=False),
-                frame_position(self.controller.session.asset_model, st.selected_file_idx),
-                proof,
-            ),
-            name=os.path.basename(st.current_file_path),
+        left, right = frame_info(
+            st.canvas_info_level,
+            st.config,
+            os.path.basename(st.current_file_path),
+            f"{w} × {h} px",
+            self.canvas.overlay.recipe(brief=st.canvas_info_level == INFO_BASIC, with_frame=False),
+            frame_position(self.controller.session.asset_model, st.selected_file_idx),
+            proof,
         )
+        moves = self.canvas.overlay.proof_moves()
+        if moves and right:
+            right = tr("From start: {value}", value=" · ".join(moves))
+        self.canvas.hud.update_info(left, right, name=os.path.basename(st.current_file_path))
         self._on_zoom_info_changed(self.canvas.zoom_level)
 
     def _canvas_advisory(self) -> str:

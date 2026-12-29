@@ -2340,7 +2340,7 @@ def test_a_photo_that_turns_in_the_proof_view_stays_upright(app, leave: str) -> 
     files = _add(app, "a")
     app.session.select_file(0)
     before = app.state.config.exposure
-    app.state.proof = ProofSession(ProofKind.TONE, picks=[(before, (), None)])
+    app.state.proof = ProofSession(ProofKind.TONE, picks=[(before, None)])
     picked = replace(before, density=before.density + 0.5)
     app.session.update_config(replace(app.state.config, exposure=picked), persist=False, render=False)
 

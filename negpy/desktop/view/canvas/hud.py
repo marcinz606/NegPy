@@ -27,7 +27,8 @@ _SEGMENT_GAP = 4
 # Between two facts in the frame info: em spaces.
 _GAP = "\u2003"
 _ONE_LINE = 1e6
-_NUMBER = re.compile(r"[+\-−]?\d[\d.,]*")
+# In "old → new" only the new value: a number with an arrow ahead of it in its own entry is the old one.
+_NUMBER = re.compile(rf"[+\-−]?\d[\d.,]*(?![\d.,])(?![^{_GAP}→]*→)")
 
 INFO_OFF, INFO_BASIC, INFO_FULL = range(3)
 INFO_LEVEL_LABELS = (tr("Off"), tr("Basic"), tr("Full"))

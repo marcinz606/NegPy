@@ -558,6 +558,17 @@ def changed_settings(prev: WorkspaceConfig, config: WorkspaceConfig) -> list[tup
     return changed
 
 
+def setting_moves(before: WorkspaceConfig, after: WorkspaceConfig) -> list[str]:
+    """ "Control old → new" for each listed setting that differs between two configs, in catalog order."""
+    moves = []
+    for _title, rows in CATALOG:
+        for row in rows:
+            old, new = (tuple(getattr(getattr(config, row.section), f) for f in row.fields) for config in (before, after))
+            if old != new:
+                moves.append(f"{tr(row.label)} {_format(row, old)} → {_format(row, new)}")
+    return moves
+
+
 # Filtration, Tone and Paper Response split ExposureConfig for modified counts and scoped resets.
 # render_intent (flat-master output) is in none.
 COLOR_FIELDS = (

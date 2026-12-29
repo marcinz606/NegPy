@@ -4,7 +4,7 @@ import math
 import os
 import sys
 import time
-from dataclasses import replace
+from dataclasses import fields, replace
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -29,9 +29,10 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QApplication, QWidget
 
-from negpy.desktop.auto_sliders import shown_values
+from negpy.desktop.auto_sliders import NEUTRAL, shown_values
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.session import RETOUCH_TOOLS, UNCROPPED_PREVIEW_TOOLS, AppState, ToolMode
+from negpy.desktop.settings_catalog import setting_moves
 from negpy.desktop.view.canvas.film_view import FilmView, NormRect
 from negpy.desktop.view.canvas.crop_guides import CropGuide, guide_shapes
 from negpy.desktop.view.canvas.navigator import visible_part
@@ -54,6 +55,7 @@ from negpy.features.exposure.analysis import (
     zone_shares,
 )
 from negpy.features.exposure.bw_filter import printed_exposure, printed_local
+from negpy.features.exposure.models import ExposureConfig
 from negpy.features.exposure.densitometer import zone_roman
 from negpy.features.geometry.logic import (
     compute_geometry_crop_rect,
@@ -3709,11 +3711,32 @@ class CanvasOverlay(QWidget):
         path = self.state.current_file_path
         return os.path.basename(path) if path else ""
 
-    def recipe(self, *, brief: bool = False, with_frame: bool = True) -> List[str]:
-        """The print recipe with the metered values the sliders show."""
-        conf = self.state.config
+    def shown_exposure(self, exposure: Optional[ExposureConfig] = None) -> ExposureConfig:
+        """An exposure (the edit's own by default) as it renders, with the metered values the sliders show."""
+        conf = self.state.config if exposure is None else replace(self.state.config, exposure=exposure)
         meters = self.state.auto_meters.get(self.state.current_file_hash or "", {})
-        exposure = replace(printed_exposure(conf.process, conf.exposure), **shown_values(conf, meters))
+        return replace(printed_exposure(conf.process, conf.exposure), **shown_values(conf, meters))
+
+    def proof_moves(self) -> List[str]:
+        """What the picks of the open proof changed since it opened, as "control old → new"."""
+        proof, conf = self.state.proof, self.state.config
+        if proof is None or not proof.picks:
+            return []
+        start = proof.picks[0][0]
+        # Only what a pick moved: an auto can move the shown value of a control nobody touched.
+        picked = [f.name for f in fields(start) if getattr(start, f.name) != getattr(conf.exposure, f.name)]
+        now, was = self.shown_exposure(), self.shown_exposure(start)
+        was = replace(now, **{name: getattr(was, name) for name in picked})
+        # As the sliders round them: an auto gives values between two steps.
+        old, new = (
+            replace(conf, exposure=replace(e, **{name: round(getattr(e, name), 0 if name == "grade" else 2) for name in NEUTRAL}))
+            for e in (was, now)
+        )
+        return setting_moves(old, new)
+
+    def recipe(self, *, brief: bool = False, with_frame: bool = True) -> List[str]:
+        conf = self.state.config
+        exposure = self.shown_exposure()
         local = printed_local(conf.process, conf.local)
         return recipe_lines(exposure, local, conf.finish, frame=self._frame_name() if with_frame else "", brief=brief)
 
