@@ -70,6 +70,7 @@ from negpy.features.geometry.logic import (
 )
 from negpy.features.exposure.logic import tone_key_weight_np
 from negpy.features.exposure.placement import key_edges
+from negpy.features.exposure.shown_units import as_shown
 from negpy.features.local.logic import limited_indices, min_points, outline_points, overlapping_masks, rasterise
 from negpy.features.local.models import MaskShape
 from negpy.features.process.path import RenderPath, render_path
@@ -3729,7 +3730,7 @@ class CanvasOverlay(QWidget):
         was = replace(now, **{name: getattr(was, name) for name in picked})
         # As the sliders round them: an auto gives values between two steps.
         old, new = (
-            replace(conf, exposure=replace(e, **{name: round(getattr(e, name), 0 if name == "grade" else 2) for name in NEUTRAL}))
+            replace(conf, exposure=replace(e, **{name: as_shown(name, getattr(e, name), 0 if name == "grade" else 2) for name in NEUTRAL}))
             for e in (was, now)
         )
         return setting_moves(old, new)

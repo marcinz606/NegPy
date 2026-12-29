@@ -422,7 +422,14 @@ def load_slider_steps(repo) -> dict[str, float]:
 
 def save_slider_steps(repo, steps: dict[str, float]) -> None:
     defaults = default_slider_steps()
-    overrides = {group_id: value for group_id, value in steps.items() if group_id in defaults and float(value) != defaults[group_id]}
+    # The two sets of names have defaults of their own, so a step saved in one stays even where it is the other's default.
+    saved = repo.get_global_setting("shortcut_slider_steps", {}) or {}
+    kept = saved if isinstance(saved, dict) else {}
+    overrides = {
+        group_id: value
+        for group_id, value in steps.items()
+        if group_id in defaults and (float(value) != defaults[group_id] or kept.get(group_id) == value)
+    }
     repo.save_global_setting("shortcut_slider_steps", overrides)
 
 

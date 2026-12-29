@@ -2,6 +2,7 @@
 
 import json
 import logging
+from functools import lru_cache
 from pathlib import Path
 from string import Formatter
 from typing import TYPE_CHECKING, Any
@@ -28,8 +29,12 @@ LANGUAGES = (
     ("nb", "Norsk bokmål"),
     ("it", "Italiano"),
 )
+DARKROOM, DIGITAL = "darkroom", "digital"
+# The two sets of control names. Digital renames controls as photo editors do; see features/exposure/shown_units.py.
+NAME_SETS = ((DARKROOM, mark("Darkroom")), (DIGITAL, mark("Digital")))
 _language = "en"
 _messages: dict[str, str] = {}
+_digital: dict[str, str] = {}
 _formatter = Formatter()
 _qt_translator: "QTranslator | None" = None
 
@@ -59,23 +64,33 @@ def fields(text: str) -> list[tuple[str, str, str | None]]:
     return sorted(placeholders, key=lambda value: (value[0], value[1], value[2] or ""))
 
 
-def configure(choice: str = "system") -> str:
-    """Load the catalog before UI imports fix the language of module constants."""
-    global _language, _messages
-    language = resolve_language(choice)
+def _catalog(name: str) -> dict[str, str]:
     messages: dict[str, str] = {}
-    if language != "en":
-        try:
-            raw = json.loads(Path(get_resource_path(f"negpy/translations/{language}.json")).read_text(encoding="utf-8"))
-            for source, translated in raw.items():
-                try:
-                    if isinstance(translated, str) and translated and fields(source) == fields(translated):
-                        messages[source] = translated
-                except ValueError:
-                    logging.getLogger(__name__).warning("Invalid translation format: %s", source)
-        except (OSError, ValueError, AttributeError, TypeError):
-            logging.getLogger(__name__).warning("Translation catalog unavailable: %s", language, exc_info=True)
-    _language, _messages = language, messages
+    try:
+        raw = json.loads(Path(get_resource_path(f"negpy/translations/{name}.json")).read_text(encoding="utf-8"))
+        for source, translated in raw.items():
+            try:
+                if isinstance(translated, str) and translated and fields(source) == fields(translated):
+                    messages[source] = translated
+            except ValueError:
+                logging.getLogger(__name__).warning("Invalid translation format: %s", source)
+    except (OSError, ValueError, AttributeError, TypeError):
+        logging.getLogger(__name__).warning("Translation catalog unavailable: %s", name, exc_info=True)
+    return messages
+
+
+@lru_cache(maxsize=1)
+def _digital_catalog(language: str) -> dict[str, str]:
+    return _catalog(f"digital.{language}")
+
+
+def configure(choice: str = "system", names: str = DARKROOM) -> str:
+    """Load the catalogs before UI imports fix the language and the names of module constants."""
+    global _language, _messages, _digital
+    language = resolve_language(choice)
+    messages = _catalog(language) if language != "en" else {}
+    digital = _digital_catalog(language) if names == DIGITAL else {}
+    _language, _messages, _digital = language, messages, digital
     return language
 
 
@@ -83,10 +98,27 @@ def language() -> str:
     return _language
 
 
+def digital_names() -> bool:
+    return bool(_digital)
+
+
+def other_names(text: str) -> tuple[str, ...]:
+    """What the set of names not in use calls the control named *text*."""
+    pairs = ((_messages.get(source, source), digital) for source, digital in _digital_catalog(_language).items())
+    if _digital:
+        return tuple(darkroom for darkroom, digital in pairs if digital == text)
+    return tuple(digital for darkroom, digital in pairs if darkroom == text)
+
+
 def tr(source: str, /, **values: Any) -> str:
     """Translate the template first; insert file names, paths and user text as values."""
-    text = _messages.get(source, source)
+    text = _digital.get(source) or _messages.get(source, source)
     return text.format(**values) if values else text
+
+
+def tr_plain(source: str) -> str:
+    """tr without the Digital names, for a word that also means something else: a chart patch is Cyan in both sets."""
+    return _messages.get(source, source)
 
 
 def install_qt_translations(app: "QCoreApplication") -> None:

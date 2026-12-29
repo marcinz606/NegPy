@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from negpy.features.exposure.shown_units import ShownScale, shown_scale
 from negpy.kernel.system.i18n import tr
 
 from dataclasses import dataclass
@@ -19,6 +20,14 @@ class SliderShortcutGroup:
     step_suffix: str = ""
     inc_sign: float = 1.0
     dec_sign: float = -1.0
+    scale: ShownScale | None = None
+
+    # Steps are saved as stored values, and read as the slider shows them.
+    def shown_step(self, step: float) -> float:
+        return step if self.scale is None else self.scale.shown_step(step)
+
+    def stored_step(self, shown: float) -> float:
+        return shown if self.scale is None else self.scale.stored_step(shown)
 
 
 def _g(
@@ -33,7 +42,14 @@ def _g(
     step_suffix: str = "",
     inc_sign: float = 1.0,
     dec_sign: float = -1.0,
+    field: str = "",
 ) -> SliderShortcutGroup:
+    scale = shown_scale(field or id)
+    if scale is not None:
+        # The up key raises the number the slider shows.
+        default_step, step_decimals, step_suffix = scale.stored_step(scale.key_step), scale.decimals, scale.suffix
+        inc_sign = 1.0 if scale.unit > 0 else -1.0
+        dec_sign = -inc_sign
     return SliderShortcutGroup(
         id=id,
         label=label,
@@ -45,6 +61,7 @@ def _g(
         step_suffix=step_suffix,
         inc_sign=inc_sign,
         dec_sign=dec_sign,
+        scale=scale,
     )
 
 
@@ -86,7 +103,15 @@ SLIDER_GROUPS: tuple[SliderShortcutGroup, ...] = (
     _g("highlight_grade", tr("Highlights Grade ↑/↓"), "highlight_grade_inc", "highlight_grade_dec", 1.0, tr("Exposure"), step_decimals=0),
     _g("dye_separation", tr("Dye Separation ↑/↓"), "dye_separation_inc", "dye_separation_dec", 0.01, tr("Exposure")),
     _g("separation_damping", tr("Separation Damping ↑/↓"), "separation_damping_inc", "separation_damping_dec", 0.01, tr("Exposure")),
-    _g("contrast_mask", tr("Contrast Mask ↑/↓"), "contrast_mask_inc", "contrast_mask_dec", 0.01, tr("Exposure")),
+    _g(
+        "contrast_mask",
+        tr("Contrast Mask ↑/↓"),
+        "contrast_mask_inc",
+        "contrast_mask_dec",
+        0.01,
+        tr("Exposure"),
+        field="contrast_mask_strength",
+    ),
     _g("diffusion", tr("Diffusion ↑/↓"), "diffusion_inc", "diffusion_dec", 0.02, tr("Exposure")),
     _g("preflash", tr("Preflash ↑/↓"), "preflash_inc", "preflash_dec", 0.01, tr("Exposure")),
     _g("offset", tr("Crop Offset ↑/↓"), "offset_inc", "offset_dec", 1.0, tr("Geometry"), step_decimals=0, step_suffix=" px"),
@@ -96,8 +121,8 @@ SLIDER_GROUPS: tuple[SliderShortcutGroup, ...] = (
     _g("analysis_buffer", tr("Analysis Buffer ↑/↓"), "analysis_buffer_inc", "analysis_buffer_dec", 0.01, tr("Process")),
     _g("luma_range_clip", tr("Luma Range Clip ↑/↓"), "luma_range_clip_inc", "luma_range_clip_dec", 1.0, tr("Process"), step_decimals=0),
     _g("color_range_clip", tr("Color Clip ↑/↓"), "color_range_clip_inc", "color_range_clip_dec", 1.0, tr("Process"), step_decimals=0),
-    _g("white_point", tr("White Point ↑/↓"), "white_point_inc", "white_point_dec", 0.01, tr("Exposure")),
-    _g("black_point", tr("Black Point ↑/↓"), "black_point_inc", "black_point_dec", 0.01, tr("Exposure")),
+    _g("white_point", tr("White Point ↑/↓"), "white_point_inc", "white_point_dec", 0.01, tr("Exposure"), field="white_point_offset"),
+    _g("black_point", tr("Black Point ↑/↓"), "black_point_inc", "black_point_dec", 0.01, tr("Exposure"), field="black_point_offset"),
     _g("render_ev", tr("Render Exposure ↑/↓"), "render_ev_inc", "render_ev_dec", 0.05, tr("Process"), step_suffix=" EV"),
     _g("separation", tr("Crosstalk ↑/↓"), "separation_inc", "separation_dec", 0.01, tr("Process")),
     _g("chroma_denoise", tr("Chroma Denoise ↑/↓"), "chroma_denoise_inc", "chroma_denoise_dec", 0.01, tr("Lab")),
@@ -126,7 +151,7 @@ SLIDER_GROUPS: tuple[SliderShortcutGroup, ...] = (
     _g("shadow_strength", tr("Shadow strength ↑/↓"), "shadow_strength_inc", "shadow_strength_dec", 0.01, tr("Toning")),
     _g("highlight_hue", tr("Highlight hue ↑/↓"), "highlight_hue_inc", "highlight_hue_dec", 0.01, tr("Toning")),
     _g("highlight_strength", tr("Highlight strength ↑/↓"), "highlight_strength_inc", "highlight_strength_dec", 0.01, tr("Toning")),
-    _g("vignette_str", tr("Vignette burn ↑/↓"), "vignette_str_inc", "vignette_str_dec", 0.01, tr("Finishing")),
+    _g("vignette_str", tr("Vignette burn ↑/↓"), "vignette_str_inc", "vignette_str_dec", 0.01, tr("Finishing"), field="vignette_stops"),
     _g("vignette_size", tr("Vignette size ↑/↓"), "vignette_size_inc", "vignette_size_dec", 0.01, tr("Finishing")),
     _g("border_size", tr("Border width ↑/↓"), "border_size_inc", "border_size_dec", 0.01, tr("Finishing")),
 )

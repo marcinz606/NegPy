@@ -18,6 +18,7 @@ from negpy.desktop.view.widgets.sliders import CompactSlider, slider_rows
 from negpy.features.hdr.models import hdr_active
 from negpy.features.exposure.auto_sliders import NEUTRAL
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TUNABLE_TARGETS, apply_targets
+from negpy.features.exposure.shown_units import shown_scale
 from negpy.features.proof.logic import ProofKind
 
 _ISO_R_MIN = float(EXPOSURE_CONSTANTS["iso_r_min"])
@@ -66,10 +67,14 @@ class ToneSidebar(BaseSidebar):
         conf = self.state.config.exposure
         default = DEFAULT_WORKSPACE_CONFIG.exposure
 
-        self.density_slider = CompactSlider(tr("Print Density"), -1.0, 3.0, conf.density)
+        self.density_slider = CompactSlider(tr("Print Density"), -1.0, 3.0, conf.density, scale=shown_scale("density"))
         # Travel matches the kernel's grade clamp, so the slider never offers a grade it would clip.
-        self.grade_slider = CompactSlider(tr("ISO-R Grade"), _ISO_R_MIN, _ISO_R_MAX, conf.grade, step=1.0, inverted=True, unit=" R")
-        self.grade_trim_slider = CompactSlider(tr("Grade"), -30.0, 30.0, 0.0, step=1.0, inverted=True, unit=" R")
+        self.grade_slider = CompactSlider(
+            tr("ISO-R Grade"), _ISO_R_MIN, _ISO_R_MAX, conf.grade, step=1.0, inverted=True, unit=" R", scale=shown_scale("grade")
+        )
+        self.grade_trim_slider = CompactSlider(
+            tr("Grade"), -30.0, 30.0, 0.0, step=1.0, inverted=True, unit=" R", scale=shown_scale("grade_trim_red")
+        )
         self.grade_trim_slider.setToolTip(
             tr("Contrast of this color layer only, for a color cast that differs between shadows and highlights.")
         )
@@ -149,24 +154,56 @@ class ToneSidebar(BaseSidebar):
         self.auto_merged_hint.setVisible(False)
         self.layout.addWidget(self.auto_merged_hint)
 
-        self.shadow_density_slider = CompactSlider(tr("Shadows Density"), -1.0, 1.0, conf.shadow_density)
-        self.highlight_density_slider = CompactSlider(tr("Highlights Density"), -1.0, 1.0, conf.highlight_density)
+        self.shadow_density_slider = CompactSlider(
+            tr("Shadows Density"), -1.0, 1.0, conf.shadow_density, scale=shown_scale("shadow_density")
+        )
+        self.highlight_density_slider = CompactSlider(
+            tr("Highlights Density"), -1.0, 1.0, conf.highlight_density, scale=shown_scale("highlight_density")
+        )
         density_fold = rail_fold("tone_density", self.density_slider, self.shadow_density_slider, self.highlight_density_slider)
 
         self.shadow_grade_slider = CompactSlider(
-            tr("Shadows Grade"), -50.0, 50.0, default.shadow_grade, value=conf.shadow_grade, step=1.0, inverted=True, unit=" R"
+            tr("Shadows Grade"),
+            -50.0,
+            50.0,
+            default.shadow_grade,
+            value=conf.shadow_grade,
+            step=1.0,
+            inverted=True,
+            unit=" R",
+            scale=shown_scale("shadow_grade"),
         )
         self.highlight_grade_slider = CompactSlider(
-            tr("Highlights Grade"), -50.0, 50.0, default.highlight_grade, value=conf.highlight_grade, step=1.0, inverted=True, unit=" R"
+            tr("Highlights Grade"),
+            -50.0,
+            50.0,
+            default.highlight_grade,
+            value=conf.highlight_grade,
+            step=1.0,
+            inverted=True,
+            unit=" R",
+            scale=shown_scale("highlight_grade"),
         )
         self.split_grade_fold = rail_fold("tone_split_grade", self.grade_slider, self.shadow_grade_slider, self.highlight_grade_slider)
         self.split_grade_fold.attach(self.grade_trim_slider)
         process, process_default = self.state.config.process, DEFAULT_WORKSPACE_CONFIG.process
         self.white_point_slider = CompactSlider(
-            tr("White Point"), -0.5, 0.5, process_default.white_point_offset, value=process.white_point_offset, has_neutral=True
+            tr("White Point"),
+            -0.5,
+            0.5,
+            process_default.white_point_offset,
+            value=process.white_point_offset,
+            has_neutral=True,
+            scale=shown_scale("white_point_offset"),
         )
         self.black_point_slider = CompactSlider(
-            tr("Black Point"), -0.5, 0.5, process_default.black_point_offset, value=process.black_point_offset, has_neutral=True
+            tr("Black Point"),
+            -0.5,
+            0.5,
+            process_default.black_point_offset,
+            value=process.black_point_offset,
+            has_neutral=True,
+            scale=shown_scale("black_point_offset"),
         )
         self.layout.addLayout(
             slider_rows(
@@ -181,7 +218,12 @@ class ToneSidebar(BaseSidebar):
         )
 
         self.contrast_mask_slider = CompactSlider(
-            tr("Contrast Mask"), 0.0, 1.0, default.contrast_mask_strength, value=conf.contrast_mask_strength
+            tr("Contrast Mask"),
+            0.0,
+            1.0,
+            default.contrast_mask_strength,
+            value=conf.contrast_mask_strength,
+            scale=shown_scale("contrast_mask_strength"),
         )
         self.contrast_mask_slider.setToolTip(
             tr(
@@ -189,8 +231,10 @@ class ToneSidebar(BaseSidebar):
             )
         )
         # Light given to the paper, not the shape of its curve, so it sits with the exposure controls.
-        self.preflash_slider = CompactSlider(tr("Preflash"), 0.0, 1.0, default.preflash, value=conf.preflash)
-        self.diffusion_slider = CompactSlider(tr("Diffusion"), 0.0, 1.0, default.diffusion, value=conf.diffusion)
+        self.preflash_slider = CompactSlider(tr("Preflash"), 0.0, 1.0, default.preflash, value=conf.preflash, scale=shown_scale("preflash"))
+        self.diffusion_slider = CompactSlider(
+            tr("Diffusion"), 0.0, 1.0, default.diffusion, value=conf.diffusion, scale=shown_scale("diffusion")
+        )
         self.diffusion_slider.setToolTip(tr("Diffusion: a soft glow that spreads dark areas into bright ones and softens edges, off at 0."))
         aids_header, self.aids_fold = group_fold(
             "tone_aids", tr("Printing Aids"), self.preflash_slider, self.diffusion_slider, self.contrast_mask_slider

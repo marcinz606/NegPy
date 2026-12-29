@@ -103,6 +103,8 @@ def test_keys_and_the_reset_hint_are_read_from_a_slider():
         "A sentence that runs on for much longer than a name does: then more",
         "ファイル名のパターン。例：{date}",
         "Tone: Print Density, Snap\nLab: Sharpening",
+        "Contrast in the shadows only (Darkroom: Shadows Grade).",
+        "仅暗部的对比度（暗房：暗部反差等级）。",
     ],
 )
 def test_a_text_without_a_name_stays_whole(text):

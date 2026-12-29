@@ -50,8 +50,11 @@ _SHADOW_DROP = 1
 _FADE_MS = 120
 # Bridges the gap between two controls, so the box moves over instead of blinking.
 _LINGER_MS = 120
-# A name ends at the first colon. A path, a sentence and a text of several "name: value" lines have none.
-_NAME = re.compile(r"(?!/)((?:(?!\. )[^<:：。！？]){1,40})(?:: |：)\s*((?:(?!<br>[^<:：]{1,40}(?:: |：)).)+)", re.DOTALL)
+# A name ends at the first colon. A path, a sentence, a text of several "name: value" lines and a colon
+# inside brackets have none.
+_NAME = re.compile(
+    r"(?!/)(?![^:：]*[(（][^)）:：]*[:：])((?:(?!\. )[^<:：。！？]){1,40})(?:: |：)\s*((?:(?!<br>[^<:：]{1,40}(?:: |：)).)+)", re.DOTALL
+)
 
 
 @dataclass(frozen=True)

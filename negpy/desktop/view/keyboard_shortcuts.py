@@ -936,8 +936,9 @@ class ShortcutManager:
         self.apply_bindings(bindings)
 
     def update_slider_steps(self, steps: dict[str, float]) -> None:
-        save_slider_steps(self.window.controller.session.repo, steps)
-        self.slider_steps = dict(steps)
+        repo = self.window.controller.session.repo
+        save_slider_steps(repo, steps)
+        self.slider_steps = load_slider_steps(repo)
 
     def open_editor(self, parent=None) -> bool:
         from negpy.desktop.view.widgets.shortcut_editor import ShortcutEditorDialog
