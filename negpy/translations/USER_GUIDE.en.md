@@ -421,6 +421,7 @@ The adjustments a lab scanner makes after the print.
 *   **Sharpening**: sharpens detail without colored edges. Its fold holds **Method** (Unsharp Mask makes edges crisper; Deconvolution undoes the scanner's blur), **Radius** (the size of the detail, in exported pixels; judge it in **Export Size** or with the **Grain Focuser**) and **Masking** (sharpen only edges, so sky and skin stay smooth).
 *   **Auto Masking** (the wand beside Method, also on the tab header): sets Masking from the grain of each frame. Masking shows the value in use, and a drag moves it up or down from there. An export measures the grain again at its own size.
 *   **CLAHE**: local contrast, to bring out detail. Strong values can look unnatural.
+*   **Grain Reduction**: smooths the film grain and keeps edges. It measures the grain of each scan, so one value fits any film or scanner. A small preview does not show it: use **Export Size**, the **Grain Focuser** or **HQ Preview**. It is off at 0.
 *   **Glow** (Effects fold): a soft glow around bright areas, like the soft focus of a minilab scanner.
 *   **Halation** (Effects fold): a red glow around bright areas, as some films give.
 

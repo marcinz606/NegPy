@@ -7,6 +7,7 @@ from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.auto_sliders import auto_masking_share, shown_masking, stored_masking
 from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, field_label, hint_label, section_subheader
 from negpy.desktop.view.widgets.step_combo import StepCombo
+from negpy.features.lab.grain import holds_grain
 from negpy.features.lab.logic import NEUTRAL_MASKING
 from negpy.features.lab.models import SharpenMethod
 from negpy.features.process.path import is_mono
@@ -66,7 +67,10 @@ class LabSidebar(BaseSidebar):
         )
 
         self.clahe_slider = CompactSlider(tr("CLAHE"), 0.0, 1.0, default.clahe_strength, value=conf.clahe_strength)
-        self.layout.addLayout(slider_rows(self.sharpen_slider, sharpen_fold, self.clahe_slider))
+        self.grain_slider = CompactSlider(tr("Grain Reduction"), 0.0, 1.0, default.grain_reduction, value=conf.grain_reduction)
+        self.grain_hint = hint_label(tr("This preview is too small to show it. Use Export Size or HQ Preview."))
+        self.grain_hint.setVisible(False)
+        self.layout.addLayout(slider_rows(self.sharpen_slider, sharpen_fold, self.clahe_slider, self.grain_slider, self.grain_hint))
 
         self.glow_slider = CompactSlider(tr("Glow"), 0.0, 1.0, default.glow_amount, value=conf.glow_amount)
         self.halation_slider = CompactSlider(tr("Halation"), 0.0, 1.0, default.halation_strength, value=conf.halation_strength)
@@ -132,6 +136,16 @@ class LabSidebar(BaseSidebar):
             lambda v: self.update_config_section("lab", persist=True, readback_metrics=True, chroma_denoise=v)
         )
 
+        self.grain_slider.valueChanged.connect(
+            lambda v: self.update_config_section("lab", persist=False, readback_metrics=False, grain_reduction=v)
+        )
+        self.grain_slider.valueCommitted.connect(
+            lambda v: self.update_config_section("lab", persist=True, readback_metrics=True, grain_reduction=v)
+        )
+        self.grain_slider.valueChanged.connect(lambda _v: self._sync_grain_hint())
+        self.controller.image_updated.connect(self._sync_grain_hint)
+        self.controller.export_size_view_changed.connect(lambda _on: self._sync_grain_hint())
+
         self.glow_slider.valueChanged.connect(
             lambda v: self.update_config_section("lab", persist=False, readback_metrics=False, glow_amount=v)
         )
@@ -161,6 +175,11 @@ class LabSidebar(BaseSidebar):
         self.sharpen_masking_slider.setValue(shown_masking(config, meters))
         self.sharpen_masking_slider.blockSignals(False)
 
+    def _sync_grain_hint(self) -> None:
+        state = self.state
+        reduced = state.preview_raw is not None and not holds_grain(state.preview_raw.shape, state.original_res)
+        self.grain_hint.setVisible(self.grain_slider.value() > 0 and reduced and not state.export_size_view)
+
     def _set_masking(self, value: float, persist: bool) -> None:
         # A value at the slider's default is a reset: back to the neutral offset exactly.
         if self.sharpen_masking_slider.is_default(value):
@@ -183,6 +202,7 @@ class LabSidebar(BaseSidebar):
             self.saturation_slider.setValue(conf.saturation)
             self.skin_protection_slider.setValue(conf.skin_protection)
             self.chroma_denoise_slider.setValue(conf.chroma_denoise)
+            self.grain_slider.setValue(conf.grain_reduction)
             self.glow_slider.setValue(conf.glow_amount)
             self.halation_slider.setValue(conf.halation_strength)
 
@@ -193,6 +213,7 @@ class LabSidebar(BaseSidebar):
         finally:
             self.block_signals(False)
         self._sync_masking()
+        self._sync_grain_hint()
         self._sync_rails()
 
     def _sync_rails(self) -> None:
@@ -213,6 +234,7 @@ class LabSidebar(BaseSidebar):
             self.saturation_slider,
             self.skin_protection_slider,
             self.chroma_denoise_slider,
+            self.grain_slider,
             self.glow_slider,
             self.halation_slider,
         ]

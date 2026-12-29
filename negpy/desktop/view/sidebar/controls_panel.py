@@ -975,6 +975,7 @@ class ControlsPanel(QWidget):
         )
         lab.sharpen_radius_slider.setToolTip(tr("Size of the detail to sharpen, in pixels: small for fine grain, larger for soft scans."))
         lab.sharpen_masking_slider.setToolTip(tr("Sharpens only edges, so sky, skin and grain stay smooth."))
+        lab.grain_slider.setToolTip(tr("Smooths the film grain and keeps edges sharp, at the full size of the scan."))
         lab.glow_slider.setToolTip(
             tooltip_with_shortcut(
                 tr("A soft glow around bright areas, like the soft focus of a minilab scanner."),
@@ -1418,6 +1419,7 @@ class ControlsPanel(QWidget):
                 lab.clahe_strength != _lab.clahe_strength,
                 lab.sharpen != _lab.sharpen,
                 lab.chroma_denoise != _lab.chroma_denoise and not unused_in_mode("lab", "chroma_denoise", cfg),
+                lab.grain_reduction != _lab.grain_reduction,
                 lab.glow_amount != _lab.glow_amount,
                 lab.halation_strength != _lab.halation_strength,
             ]

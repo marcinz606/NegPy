@@ -89,7 +89,7 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
     "clarity": ("CLAHE", "Contrast Mask"),
     "local contrast": ("CLAHE",),
     "sharpness": ("Sharpening",),
-    "noise": ("Chroma Denoise",),
+    "noise": ("Chroma Denoise", "Grain Reduction"),
     "orange mask": ("Cast Removal",),
     "invert": ("Setup",),
     "straighten": ("Fine Rotation",),

@@ -16,6 +16,7 @@ import sys
 from dataclasses import replace
 from types import SimpleNamespace
 
+import numpy as np
 from PyQt6.QtWidgets import QApplication
 
 from negpy.desktop.view.sidebar.lab import LabSidebar
@@ -26,11 +27,13 @@ if not QApplication.instance():
     _app = QApplication(sys.argv)
 
 
-def _sidebar(sharpen_method=SharpenMethod.USM, meters=None, **lab_fields) -> LabSidebar:
+def _sidebar(sharpen_method=SharpenMethod.USM, meters=None, preview=None, **lab_fields) -> LabSidebar:
     lab = replace(WorkspaceConfig().lab, sharpen_method=sharpen_method, **lab_fields)
     config = replace(WorkspaceConfig(), lab=lab)
     state = SimpleNamespace(config=config, auto_meters={"h": meters or {}}, current_file_hash="h")
-    controller = SimpleNamespace(state=state, image_updated=SimpleNamespace(connect=lambda _slot: None))
+    state.preview_raw, state.original_res, state.export_size_view = preview, (4000, 6000), False
+    signal = SimpleNamespace(connect=lambda _slot: None)
+    controller = SimpleNamespace(state=state, image_updated=signal, export_size_view_changed=signal)
     return LabSidebar(controller)
 
 
@@ -98,3 +101,16 @@ def test_skin_protection_and_the_sharpen_rail_gray_out_at_their_parents_neutral(
     sidebar._sync_rails()
     assert sidebar.skin_protection_slider.isEnabled()
     assert all(w.isEnabled() for w in rail)
+
+
+def test_grain_reduction_says_when_the_preview_is_too_small_to_show_it() -> None:
+    small, full = np.zeros((1067, 1600, 3), np.uint8), np.zeros((4000, 6000, 3), np.uint8)
+    assert not _hint_shown(small, 0.0)
+    assert _hint_shown(small, 0.5)
+    assert not _hint_shown(full, 0.5)
+
+
+def _hint_shown(preview, amount: float) -> bool:
+    sidebar = _sidebar(preview=preview, grain_reduction=amount)
+    sidebar.sync_ui()
+    return not sidebar.grain_hint.isHidden()

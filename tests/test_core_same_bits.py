@@ -16,6 +16,8 @@ from negpy.kernel.image.logic import WORKING_LAB
 _RNG = np.random.default_rng(2026)
 _IMG3 = _RNG.random((97, 131, 3), dtype=np.float32)
 _IMG1 = (_RNG.random((83, 61), dtype=np.float32) - 0.4) * 5
+# Its own generator: a draw from _RNG would move every case after it.
+_RNG_FILM = 0.2 + 0.05 * np.random.default_rng(5).random((203, 331, 3), dtype=np.float32)
 _GRAY = negpy_core.bgr_to_gray((_IMG3 * 255).astype(np.uint8))
 _M = np.array([[0.58, 0.19, 0.19], [0.30, 0.63, 0.08], [0.03, 0.07, 0.99]], np.float32)
 
@@ -117,6 +119,7 @@ _CASES = {
     ),
     "skin_chroma_rein": lambda: negpy_core.skin_chroma_rein(_LAB, np.float32(0.6)),
     "matmul_3x3": lambda: negpy_core.matmul_3x3(_IMG3, _M),
+    "reduce_grain": lambda: negpy_core.reduce_grain(_RNG_FILM, 0.8),
     "saturation": lambda: negpy_core.saturation(_IMG3, np.float32(1.6), np.float32(0.8), *WORKING_LAB),
     "print_curve": lambda: apply_characteristic_curve(
         _IMG3 * 0.8 - 0.1, (0.45, 2.1), (0.5, 2.0), (0.55, 1.9), toe=0.3, shoulder=0.2, midtone_gamma=0.2, shadow_density=-0.1, bpc=True
@@ -246,6 +249,7 @@ _HASHES = {
     "lab_to_rgb": "34016e7f9aebcfdf780b67b96b128041c6ba1ac2a427f4e87b5413dcc7345eef",
     "skin_chroma_rein": "6def89b9f456f16abf406c351745bbb791f15bc69e5b03f2e478ed7391839b01",
     "matmul_3x3": "d80c524d23c1bc6b7d9592b638a5fb84d4b51691efac9b71b40fbf529e67c019",
+    "reduce_grain": "288f4df887a42b86ff4874068a761454b8c034c752f4bf8400586097d5392c0c",
     "saturation": "300727a8b542117598f44a4b6e3c770e637128a48fe5e90d75e750cc80a2b49b",
     "print_curve": "c06516de4316987b8cb37dcf977915373302d36b0bd6c1018e3e4bfba0929b09",
     "chemical_toning": "7ddd3949c04bd5af38177bfcd6576888092bf73ad173206c34b153d6cce5d648",

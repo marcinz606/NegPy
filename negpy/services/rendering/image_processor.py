@@ -84,6 +84,7 @@ from negpy.features.retouch.logic import (
     route_wide_defects,
 )
 from negpy.features.retouch.clone import apply_clone_strokes, clone_token
+from negpy.features.lab.grain import apply_grain_reduction, grain_token
 from negpy.features.retouch.heal import apply_heal_strokes
 from negpy.features.retouch.models import IceSettings, RetouchConfig
 from negpy.features.rgbscan.logic import merge_rgb_triplet, rgbscan_token
@@ -577,6 +578,8 @@ class ImageProcessor:
         self._clone_img: Optional[np.ndarray] = None
         self._clone_strokes: tuple = ()
         self._clone_out: Optional[np.ndarray] = None
+        # (input buffer, amount, result) of the last Grain Reduction in a preview.
+        self._grain_cache: Optional[Tuple[np.ndarray, float, np.ndarray]] = None
 
         # Prefetched export source for the batch worker. The gate serializes the
         # prepare compute: the decode/bake caches above are single-slot.
@@ -784,6 +787,16 @@ class ImageProcessor:
         self._clone_img, self._clone_strokes, self._clone_out = img, strokes, out
         return out
 
+    def _grain_bake(self, img: np.ndarray, settings: WorkspaceConfig) -> np.ndarray:
+        """Grain Reduction for a preview. After the clones, so copied and healed grain goes with the rest."""
+        amount = settings.lab.grain_reduction
+        cached = self._grain_cache
+        if cached is not None and cached[0] is img and cached[1] == amount:
+            return cached[2]
+        out = apply_grain_reduction(img, amount)
+        self._grain_cache = (img, amount, out)
+        return out
+
     def _manual_bake_incremental(
         self,
         img: np.ndarray,
@@ -906,10 +919,12 @@ class ImageProcessor:
         displayed_moved: bool = False,
         scope_lut: Optional[np.ndarray] = None,
         tiled_to_texture: bool = False,
+        full_size: bool = False,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. A tiled frame is an
         ndarray unless ``tiled_to_texture``, for a caller that shows it from the GPU. ``source_baked``:
-        *img* already holds every source repair. ``skip_flatfield``: *img* is already flat-fielded.
+        *img* already holds every source repair. ``full_size``: *img* holds the source's own grain,
+        so Grain Reduction applies. ``skip_flatfield``: *img* is already flat-fielded.
         ``hold_meter``: mid-drag, a change of rotation, tilt, swing or distortion keeps the last readings.
         ``gain_slices`` and ``source_orientation``: the ``slice_half`` cuts and the EXIF orientation
         of *img*, for the flat-field gain."""
@@ -973,6 +988,12 @@ class ImageProcessor:
                 timing.lap("heal")
                 img = self._clone_bake(img, settings)
                 timing.lap("clone")
+                if full_size and settings.lab.grain_reduction > 0.0 and not self._is_flat(settings):
+                    img = self._grain_bake(img, settings)
+                    base_hash += grain_token(settings.lab.grain_reduction)
+                    timing.lap("grain")
+                else:
+                    self._grain_cache = None
                 if ir_routed is not None or manual_routed:
                     hair_masks = auto_hairs + manual_routed  # never mutate the cached list
             hair_token = hair_bake_token(orig_ret) if hair_masks else ""
@@ -1539,6 +1560,10 @@ class ImageProcessor:
         f32_buffer = self._clone_bake(f32_buffer, params)
         timing.lap("clone")
         export_token = detect_key + (hair_bake_token(orig_ret) if (auto_hairs or manual_routed) else "")
+        if not self._is_flat(params):
+            f32_buffer = apply_grain_reduction(f32_buffer, params.lab.grain_reduction)
+            export_token += grain_token(params.lab.grain_reduction)
+            timing.lap("grain")
         return f32_buffer, source_cs, export_token
 
     def prefetch_export_source(

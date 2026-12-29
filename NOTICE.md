@@ -4,6 +4,12 @@ original-floor writer rule, interior-radius routing with feathered compositing)
 from digital-fauxice, Copyright (c) 2026 Rohan Pandula, MIT License.
 https://github.com/rohanpandula/digital-fauxice
 
+Grain Reduction (negpy_core/src/grain.rs) follows the block transform and the
+magnitude gain of Digital GEM as documented and reimplemented in GEM-RE, Copyright (c) 2026
+ozbargain10, MIT License. Modified by NegPy: it measures the grain in log density per
+frame and uses one gain for all channels.
+https://github.com/ozbargain10/GEM-RE
+
 The crossover table of Fade Restoration (`measure_crossover`, `crossover_offsets`,
 `_shape_cubic` and `tone_band_refs` in negpy/features/process/fade.py, `neutral_bands`
 in negpy_core/src/fade.rs) ports the per-band neutral lean, the mean-shift cluster,

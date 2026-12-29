@@ -62,7 +62,9 @@ _UNHASHED_FIELDS: dict[str, frozenset[str]] = {
             "fade_neutrals_mix",
         }
     ),
-    "lab": frozenset({"sharpen", "sharpen_method", "sharpen_radius", "sharpen_masking", "sharpen_auto_masking", "chroma_denoise"}),
+    "lab": frozenset(
+        {"sharpen", "sharpen_method", "sharpen_radius", "sharpen_masking", "sharpen_auto_masking", "chroma_denoise", "grain_reduction"}
+    ),
 }
 
 _BELOW_THUMBNAIL_SECTIONS = frozenset({"retouch"})

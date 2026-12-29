@@ -221,6 +221,7 @@ from negpy.features.geometry.orient import (
 from negpy.features.geometry.skew import squared_geometry
 from negpy.features.geometry.processor import CropProcessor, GeometryProcessor
 from negpy.domain.interfaces import PipelineContext
+from negpy.features.lab.grain import holds_grain
 from negpy.features.lab.models import LabConfig
 from negpy.features.local.models import LocalAdjustmentsConfig
 from negpy.features.process.fade_roll import ROLL_MIN_FRAMES
@@ -9682,6 +9683,7 @@ class AppController(QObject):
             split_axis=str(dip[0].get("split_axis") or "x") if dip is not None else "x",
             gain_slices=self._preview_gain_slices(dip),
             source_orientation=self.state.preview_orientation,
+            full_size=not ephemeral and holds_grain(preview_raw.shape, self.state.original_res),
             film_base=self.film_base(),
             interactive_scopes=interactive_scopes,
             turn_gen=self._geometry_turn_gen,

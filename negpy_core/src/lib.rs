@@ -15,6 +15,7 @@ pub mod fade;
 pub mod filter;
 pub mod finish;
 pub mod flatfield;
+pub mod grain;
 pub mod gray;
 pub mod hdr;
 pub mod heal;

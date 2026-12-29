@@ -212,6 +212,8 @@ class RenderTask:
     turn_gen: int = 0
     # The canvas draws from the GPU, so an HQ frame need not come back to host memory.
     canvas_on_gpu: bool = False
+    # `buffer` holds the source's own grain (features.lab.grain.holds_grain).
+    full_size: bool = False
 
 
 @dataclass(frozen=True)
@@ -500,6 +502,7 @@ class RenderWorker(QObject):
                 film_base=task.film_base,
                 gain_slices=task.gain_slices + ((n, task.split_x, None, task.gutter_thickness, task.split_axis),),
                 source_orientation=task.source_orientation,
+                full_size=task.full_size,
             )
             if isinstance(out, GPUTexture):
                 out = np.ascontiguousarray(out.readback()[:, :, :3])
@@ -553,6 +556,7 @@ class RenderWorker(QObject):
                         displayed_moved=task.displayed_moved,
                         scope_lut=task.scope_lut,
                         tiled_to_texture=task.canvas_on_gpu,
+                        full_size=task.full_size,
                     )
 
                 # CPU renders have no in-shader histogram; bin the float output here.
