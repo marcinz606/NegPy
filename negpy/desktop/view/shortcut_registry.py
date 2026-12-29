@@ -135,6 +135,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_paper_strip": ShortcutEntry("", tr("Paper test strip: the frame on every print stock"), tr("Tools")),
     "toggle_pick_better": ShortcutEntry("", tr("Pick Better: pick the better of two images"), tr("Exposure")),
     "pick_proof_version": ShortcutEntry("", tr("Pick the framed version in the proof view"), tr("Exposure")),
+    "skip_pick_better": ShortcutEntry("", tr("Skip this round of Pick Better"), tr("Exposure")),
     "finish_pick_better": ShortcutEntry("", tr("Keep the marked version in the proof view"), tr("Exposure")),
     "undo_pick_better": ShortcutEntry("", tr("Undo the last click in the proof view"), tr("Exposure")),
     "toggle_ring_around": ShortcutEntry("Shift+F", tr("Color ring-around (M/Y filtration)"), tr("Tools")),

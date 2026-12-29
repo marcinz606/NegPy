@@ -762,6 +762,7 @@ class ShortcutManager:
             "toggle_paper_strip": controller.toggle_paper_strip,
             "toggle_pick_better": controller.toggle_pick_better,
             "pick_proof_version": self.window.canvas.proof_view.pick_framed,
+            "skip_pick_better": controller.skip_proof_round,
             "finish_pick_better": controller.keep_proof,
             "undo_pick_better": controller.undo_proof_pick,
             "toggle_ring_around": controller.toggle_ring_around,

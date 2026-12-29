@@ -206,6 +206,18 @@ def test_the_papers_follow_the_print_stock_list(ctl):
     assert list(dict.fromkeys(cell.group for cell in proof.cells)) == ["Digital", "Paper", "Print film"]
 
 
+def test_skip_goes_on_a_round_and_does_nothing_in_the_other_proofs(ctl):
+    proof = _open(ctl, ProofKind.PICK)
+    exposure, title = ctl.state.config.exposure, proof.title
+    ctl.skip_proof_round()
+    assert ctl.state.config.exposure == exposure and proof.title != title and len(proof.picks) == 1
+    proof = _open(ctl, ProofKind.TONE)
+    ctl.skip_proof_round()
+    assert proof.picks == []
+    ctl.cancel_proof()
+    ctl.skip_proof_round()
+
+
 def test_ring_opens_on_the_filtration_cards_range(ctl):
     ctl.state.filtration_region = 1
     proof = _open(ctl, ProofKind.COLOR)

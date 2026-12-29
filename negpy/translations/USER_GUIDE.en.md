@@ -102,13 +102,14 @@ A proof shows your photo and other versions of it side by side. White corner mar
 *   **Look closer**: scroll to zoom and drag to move. The tiles stay in place, and every tile shows the same part of the photo.
 *   **Fine**, **Medium** and **Coarse**: how far the versions are from your edit.
 *   **Undo** (`Ctrl+Z`): goes back one pick.
-*   **Keep** (`Enter`): closes the proof and saves the marked version, as one undo step. `Esc` or × puts back the edit you started with.
+*   **Keep** (`Enter`): closes the proof and saves the marked version, as one undo step.
+*   **Cancel** (`Esc`): closes the proof and puts back the edit you started with.
 
 A change to any other control also keeps the marked version and closes the proof.
 
 ### Pick Better
 
-**Pick Better** (the balance scale on the Exposure tab's bar) helps when you are not sure which slider to move. It is a proof with two versions beside your edit. Click the better one, or the middle to skip. Each round tunes one control, and later rounds repeat in finer steps. **Custom Routing** sets the order of the controls.
+**Pick Better** (the balance scale on the Exposure tab's bar) helps when you are not sure which slider to move. It is a proof with two versions beside your edit. Click the better one, or **Skip** when you see no better one. Each round tunes one control, and later rounds repeat in finer steps. **Custom Routing** sets the order of the controls.
 
 ### The tour
 

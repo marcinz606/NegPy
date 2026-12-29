@@ -4780,6 +4780,12 @@ class AppController(QObject):
             self.set_status(move_summary(before, after, progress), 3000)
         self._set_proof_center(proof.cells[index].exposure)
 
+    def skip_proof_round(self) -> None:
+        """Pick Better: go on to the next control with the edit as it is."""
+        proof = self.state.proof
+        if proof is not None and proof.progress is not None:
+            self.pick_proof_cell(0)
+
     def undo_proof_pick(self) -> None:
         proof = self.state.proof
         if proof is None or not proof.picks:
