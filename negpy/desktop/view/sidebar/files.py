@@ -784,7 +784,7 @@ def justified_rows(aspects: list[float], width: int, height: int, gap: int) -> l
     return rows
 
 
-# The corner radius of a scene's name chip; a selection mat's is half a pixel more.
+# The corner radius of a scene's name chip.
 _CHIP_RADIUS = 3
 
 
@@ -1296,40 +1296,39 @@ class _FilmGridView(ThumbnailGridView):
         painter = QPainter(self.viewport())
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        # A scene's line and name chip lie on its frames' top border, over their selection mats.
+        # A scene's line and name chip lie on its frames' top border, over their selection marks.
         self._paint_marks(painter, delegate, event.rect())
         self._paint_scenes(painter, delegate, event.rect())
         self._paint_scene_move(painter)
         painter.end()
 
     def _paint_marks(self, painter: QPainter, delegate: _FilmDelegate, area: QRect) -> None:
-        """A muted red mat over a selected frame's border, the lighter red on the open frame."""
+        """A muted red line around a selected frame's picture, the lighter red on the open frame."""
         model, selection = self.model(), self.selectionModel()
         rows = {index.row() for index in selection.selectedIndexes()} if selection is not None else set()
         if self._scene_move is not None and self._scene_move["dragging"]:
             rows -= set(self._scene_move["rows"])
-        # As wide on every side: the border around the picture, then one pixel at 90% and one at 80%; on
-        # the left and right it reaches over the neighbors' border.
-        rings = ((delegate._BORDER, 1.0), (delegate._BORDER + 1, 0.9), (delegate._BORDER + 2, 0.8))
-        reach = rings[-1][0]
+        # Centered in the border, half as wide, so film shows on both sides of the line and two
+        # selected neighbors share one. It follows the picture's rounded corners.
+        width, center = delegate._BORDER // 2, delegate._BORDER / 2
+        radius = delegate._RADIUS + center
         marks = []
         for row in sorted(rows):
             index = model.index(row, 0)
             cell = self.visualRect(index)
-            if cell.adjusted(-reach, 0, reach, 0).intersects(area):
+            if cell.adjusted(-width, 0, width, 0).intersects(area):
                 marks.append((delegate.is_active(index.data(Qt.ItemDataRole.UserRole) or {}), delegate._window(cell)))
-        # The open frame's mat goes over a selected neighbor's.
+        # The film's ends hold half a border: the line moves in there, or the view would cut it to half its width.
+        scroll = self.horizontalScrollBar()
+        first = width / 2 - scroll.value()
+        last = self.viewport().width() + scroll.maximum() - scroll.value() - width / 2
+        # The open frame's line goes over the one it shares.
         for active, window in sorted(marks, key=lambda mark: mark[0]):
-            color = QColor(THEME.border_checked_hover if active else THEME.border_checked)
-            inside = QPainterPath()
-            inside.addRect(QRectF(window))
-            for grow, alpha in rings:
-                edge = QPainterPath()
-                radius = _CHIP_RADIUS + 0.5 + grow - delegate._BORDER
-                edge.addRoundedRect(QRectF(window).adjusted(-grow, -grow, grow, grow), radius, radius)
-                color.setAlphaF(alpha)
-                painter.fillPath(edge.subtracted(inside), color)
-                inside = edge
+            painter.setPen(QPen(QColor(THEME.border_checked_hover if active else THEME.border_checked), width))
+            line = QRectF(window).adjusted(-center, -center, center, center)
+            line.setLeft(max(line.left(), first))
+            line.setRight(min(line.right(), last))
+            painter.drawRoundedRect(line, radius, radius)
 
     def _paint_scenes(self, painter: QPainter, delegate: _FilmDelegate, area: QRect) -> None:
         """A scene's line across the top border of each run of its frames on one row, its name in a chip at the run's
@@ -2048,7 +2047,7 @@ class FileBrowser(QWidget):
         }
         target_actual = set(self.session.state.selected_indices)
 
-        # The open frame's mat follows the session, not the selection; slider drags change neither.
+        # The open frame's mark follows the session, not the selection; slider drags change neither.
         self._sync_film()
         viewport_key = (
             self.session.state.current_file_hash,
