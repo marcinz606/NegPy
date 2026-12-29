@@ -1,10 +1,39 @@
 import threading
-from typing import Optional
+import time
+from typing import Any, Optional
 import wgpu  # type: ignore
 from negpy.infrastructure.gpu.cffi_warm import warm_wgpu_cffi_types
 from negpy.kernel.system.logging import get_logger
 
 logger = get_logger(__name__)
+
+_POLL_S = 0.0005
+# How long a device that is going away lets the open waits end. wgpu-py gives its own poll thread as long.
+_LAST_WAITS_S = 1.0
+
+
+def _poll_in_steps(device: Any) -> None:
+    """Keep the device free for other threads while one waits for the GPU. wgpu-py waits inside one native
+    call that locks the device, so the canvas could not submit its draw until the render's work was done."""
+    poller = getattr(device, "_poller", None)
+    poll = getattr(poller, "_poll_func", None)
+    if poll is None or not hasattr(poller, "_token_ids"):
+        return
+
+    def poll_step(wait: bool) -> None:
+        poll(False)
+        if wait:
+            time.sleep(_POLL_S)
+
+    stop = poller.stop
+
+    def stop_after_waits() -> None:
+        end = time.monotonic() + _LAST_WAITS_S
+        while poller._token_ids and time.monotonic() < end:
+            time.sleep(_POLL_S)
+        stop()
+
+    poller._poll_func, poller.stop = poll_step, stop_after_waits
 
 
 class GPUDevice:
@@ -38,6 +67,7 @@ class GPUDevice:
             if self.adapter:
                 self.device = self.adapter.request_device_sync()
                 self.limits = self.device.limits
+                _poll_in_steps(self.device)
                 logger.info(f"WebGPU Backend: {self.adapter.summary}")
             else:
                 logger.warning("No compatible GPU adapter found")

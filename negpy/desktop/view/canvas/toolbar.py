@@ -490,6 +490,7 @@ class ActionToolbar(QWidget):
             self.source_choice.setText(icon_text(label))
             source_width = max(source_width, self.source_choice.sizeHint().width())
         self.source_choice.setMinimumWidth(source_width)
+        self._shown_source: int | None = None
         self._show_source(0)
 
         # Mirrors the Export panel's button once MainWindow calls mirror_export.
@@ -569,6 +570,7 @@ class ActionToolbar(QWidget):
 
         # Opens the Roll Average row; checked while the frame uses an average.
         self._average_icon = _icon("mdi6.filmstrip", checkable=True)
+        self._average_warning: str | None = None
         self.btn_average = self._action_button(
             self._average_icon,
             tr("Roll Average: try the average on this frame; right-click turns every average on or off."),
@@ -1573,6 +1575,10 @@ class ActionToolbar(QWidget):
     def _show_source(self, index: int) -> None:
         _flag, icon, label, _key, _tip = _VIEW_SOURCES[index]
         self._source_actions[index].setChecked(True)
+        # A new icon lays out and repaints the bar, and every edit comes through here.
+        if index == self._shown_source:
+            return
+        self._shown_source = index
         self.source_choice.setIcon(self._bar_icon(self.source_choice, _icon(icon)))
         self.source_choice.setText(icon_text(label))
 
@@ -1943,8 +1949,12 @@ class ActionToolbar(QWidget):
         printed = render_path(process) is RenderPath.PRINT
         self.btn_average.setEnabled(printed and (found is not None or on))
         outlier = self._average_outlier(state, found)
-        amber = ink_on(THEME.warn_amber, self._inks.track)
-        self.btn_average.setIcon(qta.icon("mdi6.alert", color=amber) if outlier else self._bar_icon(self.btn_average, self._average_icon))
+        warning = ink_on(THEME.warn_amber, self._inks.track) if outlier else None
+        if warning != self._average_warning:
+            self._average_warning = warning
+            self.btn_average.setIcon(
+                qta.icon("mdi6.alert", color=warning) if warning else self._bar_icon(self.btn_average, self._average_icon)
+            )
         if self.btn_average.isEnabled() or not printed:
             tip = tooltip_with_shortcut(
                 tr("Roll Average: try the average on this frame; right-click turns every average on or off."), "toggle_average_peek"

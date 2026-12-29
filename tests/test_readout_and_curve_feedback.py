@@ -52,20 +52,20 @@ def test_curve_ghost_frozen_across_updates_and_cleared() -> None:
     widget.resize(200, 120)
     config = ExposureConfig()
     widget.update_curve(config)
-    original_pts = list(widget._curve_pts)
+    original_pts = widget._curve_pts.tolist()
 
     widget.set_active_param("toe")
-    assert widget._ghost_pts == original_pts
+    assert widget._ghost_pts.tolist() == original_pts
     assert widget._active_param == "toe"
 
     widget.update_curve(replace(config, toe=0.8, grade=80.0))
-    assert widget._curve_pts != original_pts
-    assert widget._ghost_pts == original_pts  # ghost stays frozen at drag start
+    assert widget._curve_pts.tolist() != original_pts
+    assert widget._ghost_pts.tolist() == original_pts  # ghost stays frozen at drag start
     widget.grab()  # exercises ghost + zone emphasis painting
 
     widget.set_active_param("")
     assert widget._active_param is None
-    assert widget._ghost_pts == []
+    assert not len(widget._ghost_pts)
     assert widget._ghost_pivot is None
 
 

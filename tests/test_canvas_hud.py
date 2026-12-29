@@ -365,3 +365,18 @@ def test_a_job_message_leaves_no_gap_before_abort(qapp):
     hud.layout().activate()
     text = hud.message.fontMetrics().horizontalAdvance(hud.message.text())
     assert text <= hud.message.width() <= text + THEME.space_xl
+
+
+def test_the_strip_repaints_only_for_its_bar(qapp, monkeypatch):
+    hud, painted = _hud(), []
+    monkeypatch.setattr(hud, "update", lambda *_: painted.append(1))
+    hud.update_info("roll.nef", "C-41")
+    hud.update_info("roll.nef", "C-41, Density 1.10")
+    assert not painted
+    hud.set_progress(1, 4)
+    hud.set_progress(2, 4)
+    assert len(painted) == 2
+    hud.hide_progress()
+    assert len(painted) == 3, "the bar goes"
+    hud.hide_progress()
+    assert len(painted) == 3

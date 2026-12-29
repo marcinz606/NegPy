@@ -5,7 +5,7 @@ converts back. A toggle flips only the flag.
 """
 
 from dataclasses import replace
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Container, Dict, Mapping, Optional, Tuple
 
 from negpy.features.exposure.logic import (
     auto_base_slope,
@@ -53,19 +53,21 @@ def _auto_slope(exposure: ExposureConfig, process_mode: Optional[str], metrics: 
     return auto_base_slope(exposure.grade, True, lum_range, textural, metrics.get("shadow_point"), anchor, d_min, profile, mg)
 
 
-def print_shown_values(exposure: ExposureConfig, process_mode: Optional[str], metrics: Mapping[str, Any]) -> Dict[str, float]:
-    """Manual-equivalent value of every slider an auto drives, for the autos that are on
-    and metered. Grade is the ISO R that prints the auto's slope on the frame's own range."""
+def print_shown_values(
+    exposure: ExposureConfig, process_mode: Optional[str], metrics: Mapping[str, Any], fields: Container[str] = NEUTRAL
+) -> Dict[str, float]:
+    """Manual-equivalent value of each slider in `fields` that an auto drives, for the autos that
+    are on and metered. Grade is the ISO R that prints the auto's slope on the frame's own range."""
     shown: Dict[str, float] = {}
-    shift = _density_shift(exposure, process_mode, metrics)
+    shift = _density_shift(exposure, process_mode, metrics) if "density" in fields else None
     if shift is not None:
         shown["density"] = exposure.density - shift
-    slope = _auto_slope(exposure, process_mode, metrics)
+    slope = _auto_slope(exposure, process_mode, metrics) if "grade" in fields else None
     if slope is not None:
         shown["grade"] = slope_to_grade(slope, metrics["norm_density_range"], slope_gain(_paper(exposure, process_mode)[0]))
-    if exposure.auto_normalize_contrast and metrics.get("highlight_point") is not None:
+    if "highlight_density" in fields and exposure.auto_normalize_contrast and metrics.get("highlight_point") is not None:
         shown["highlight_density"] = exposure.highlight_density + auto_highlight_from_metrics(exposure, process_mode, metrics)
-    if exposure.auto_normalize_contrast and metrics.get("shadow_point") is not None:
+    if "shadow_density" in fields and exposure.auto_normalize_contrast and metrics.get("shadow_point") is not None:
         shown["shadow_density"] = exposure.shadow_density + auto_shadow_from_metrics(exposure, process_mode, metrics)
     return shown
 
@@ -102,7 +104,7 @@ def grade_at_softest(exposure: ExposureConfig, process_mode: Optional[str], metr
     if metrics.get("norm_density_range") is None:
         return False
     softest = float(EXPOSURE_CONSTANTS["iso_r_max"])
-    if print_shown_values(exposure, process_mode, metrics).get("grade", exposure.grade) >= softest - 0.5:
+    if print_shown_values(exposure, process_mode, metrics, ("grade",)).get("grade", exposure.grade) >= softest - 0.5:
         return False
     slope = curve_params_from_metrics(exposure, process_mode, metrics)[0][1]
     return slope <= curve_params_from_metrics(replace(exposure, grade=softest), process_mode, metrics)[0][1] + 1e-6

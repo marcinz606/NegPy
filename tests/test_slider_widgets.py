@@ -686,8 +686,10 @@ def test_a_slider_rejects_a_scale_that_collapses_its_track(qapp):
 
 
 def test_first_drag_step_arms_zero_delay_and_skips_redundant_label_qss(qapp, monkeypatch):
+    from negpy.desktop.view.widgets import sliders
     from negpy.desktop.view.widgets.sliders import _MAX_WAIT_MS
 
+    monkeypatch.setattr(sliders, "perf_counter", lambda: 10.0)
     slider = CompactSlider("Print Density", 0.0, 2.0, 1.0)
     qss_calls = []
     real_set_qss = slider.label.setStyleSheet
@@ -705,6 +707,39 @@ def test_first_drag_step_arms_zero_delay_and_skips_redundant_label_qss(qapp, mon
     assert len(qss_calls) == 1
     slider.timer.stop()
     slider.max_wait.stop()
+
+
+@pytest.mark.parametrize("since, wait", [(0.0, 16), (0.0105, 6), (0.016, 0), (5.0, 0)])
+def test_a_drag_step_waits_from_the_last_frame(qapp, monkeypatch, since, wait):
+    """Counted from the step itself, a hand moving at the same rate would lose every other step."""
+    from negpy.desktop.view.widgets import sliders
+
+    now = 10.0
+    monkeypatch.setattr(sliders, "perf_counter", lambda: now)
+    slider = CompactSlider("Print Density", 0.0, 2.0, 1.0)
+    slider.slider.setValue(slider._to_int(1.1))
+    slider.max_wait.stop()
+    slider.max_wait.timeout.emit()
+    now += since
+    slider.slider.setValue(slider._to_int(1.2))
+    assert slider.max_wait.isActive() and slider.max_wait.interval() == wait
+    slider.timer.stop()
+    slider.max_wait.stop()
+
+
+def test_the_same_default_does_not_repaint_the_bar(qapp, monkeypatch):
+    slider, painted = CompactSlider("Print Density", 0.0, 2.0, 1.0), []
+    monkeypatch.setattr(slider.slider, "update", lambda *_: painted.append(1))
+    slider.set_default(1.4)
+    assert painted
+    painted.clear()
+    slider.set_default(1.4)
+    assert not painted
+
+    slider.set_range(0.0, 4.0)
+    painted.clear()
+    slider.set_default(2.8)  # the same place on the bar, another value
+    assert len(painted) == 1 and slider.slider.default == slider._to_int(2.8)
 
 
 def test_a_sync_during_a_mirror_drag_does_not_swallow_its_commit(qapp):

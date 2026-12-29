@@ -1,7 +1,11 @@
+import threading
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import numpy as np
 import wgpu  # type: ignore
-from negpy.infrastructure.gpu.device import GPUDevice
+from negpy.infrastructure.gpu.device import GPUDevice, _poll_in_steps
 from negpy.infrastructure.gpu.resources import GPUTexture, GPUBuffer
 from negpy.infrastructure.gpu.shader_loader import ShaderLoader
 
@@ -42,6 +46,34 @@ class TestGPUInfrastructure(unittest.TestCase):
         after = ShaderLoader.load(shader_path)
         self.assertIsNot(before, after)
         device.create_compute_pipeline(layout="auto", compute={"module": after, "entry_point": "main"})
+
+    def test_a_wait_for_the_gpu_leaves_the_device_free(self):
+        """One long poll holds a lock that the canvas's draw on the other thread needs."""
+        waits = []
+        device = SimpleNamespace(_poller=SimpleNamespace(_poll_func=waits.append, _token_ids=set(), stop=lambda: None))
+        _poll_in_steps(device)
+        device._poller._poll_func(True)
+        device._poller._poll_func(False)
+        self.assertEqual(waits, [False, False])
+
+        _poll_in_steps(SimpleNamespace())  # a wgpu-py without a poll thread
+        if self.gpu.is_available:
+            self.assertEqual(GPUDevice.get().device._poller._poll_func.__name__, "poll_step")
+
+    def test_a_device_going_away_lets_open_waits_end(self):
+        open_waits, left = {1}, []
+        poller = SimpleNamespace(_poll_func=lambda wait: None, _token_ids=open_waits, stop=lambda: left.append(set(open_waits)))
+        _poll_in_steps(SimpleNamespace(_poller=poller))
+        answer = threading.Timer(0.05, open_waits.clear)
+        answer.start()
+        poller.stop()
+        answer.join()
+        self.assertEqual(left, [set()])
+
+        open_waits.add(2)  # a GPU that never answers
+        with patch("negpy.infrastructure.gpu.device._LAST_WAITS_S", 0.02):
+            poller.stop()
+        self.assertEqual(left, [set(), {2}])
 
     def test_gpu_texture(self):
         """GPUTexture should initialize and upload data."""

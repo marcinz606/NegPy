@@ -877,11 +877,25 @@ class TestViewChooser(unittest.TestCase):
         self.assertEqual(tb.source_choice.text().strip(), "Embedded")
         tb.controller.toggle_embedded_peek.assert_not_called()
 
+    def test_an_edit_in_the_same_view_sets_no_icon(self):
+        """A new icon lays out and repaints the bar."""
+        tb = _make_toolbar()
+        tb._sync_view_state()
+        with patch.object(tb.source_choice, "setIcon") as set_icon:
+            tb._sync_view_state()
+            set_icon.assert_not_called()
+            tb.session.state.embedded_peek = True
+            tb._sync_view_state()
+            set_icon.assert_called_once()
+
     def test_a_refused_peek_falls_back_to_print(self):
         """A file with no embedded preview leaves the state off; the chooser must not claim it is on."""
         tb = _make_toolbar()
         self._choose(tb, "Embedded")
         self.assertEqual(tb.source_choice.text().strip(), "Print")
+        self.assertEqual(
+            [a.text().split("\t")[0] for a in tb._source_actions if a.isChecked()], [tb._source_actions[0].text().split("\t")[0]]
+        )
 
     def test_flat_scan_needs_no_flat_output(self):
         """The peek renders the flat master from any frame, like its key."""
@@ -1557,6 +1571,23 @@ def test_the_bar_average_button_waits_for_a_roll_baseline(qapp):
     tb = _average_toolbar(None)
     assert not tb.btn_average.isEnabled()
     assert "No average" in tb.btn_average.toolTip()
+
+
+def test_the_bar_average_button_sets_its_icon_when_the_warning_changes(qapp):
+    from negpy.desktop.view.styles.theme import THEME
+
+    tb = _average_toolbar(None)
+    with patch.object(tb.btn_average, "setIcon") as set_icon:
+        for outlier, calls in ((False, 0), (True, 1), (True, 1), (False, 2), (False, 2)):
+            with patch.object(tb, "_average_outlier", return_value=outlier):
+                tb._sync_average_button()
+            assert set_icon.call_count == calls
+        with patch.object(tb, "_average_outlier", return_value=True):
+            colors = []
+            for ground in (THEME.canvas_bg_black, THEME.canvas_bg_white, THEME.canvas_bg_white):
+                tb.set_ground(ground)
+                colors.append(tb._average_warning)
+        assert set_icon.call_count == 4 and colors[0] != colors[1]
 
 
 def test_the_bar_average_button_opens_the_row_and_right_click_writes_all(qapp):

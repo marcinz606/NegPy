@@ -11902,6 +11902,7 @@ class AppController(QObject):
             self.state.compare_before_key = ""
             self._drop_compare_before(redraw=False)
 
+        overlapped = False
         # A render already in flight when the peek went on would otherwise repaint over it.
         if self.state.negative_peek:
             self._paint_negative_peek()
@@ -11913,6 +11914,9 @@ class AppController(QObject):
             self._paint_export_view()
         else:
             self.state.peek_frame = None
+            overlapped = AppController._starts_next_drag_frame(self, metrics)
+            if overlapped:
+                self._dispatch_pending_render()
             self.image_updated.emit()
         self._schedule_export_view()
 
@@ -11952,8 +11956,21 @@ class AppController(QObject):
             AppController._continue_background_work(self)
             return
 
-        self._dispatch_pending_render()
+        if not overlapped:
+            self._dispatch_pending_render()
         AppController._continue_background_work(self)
+
+    def _starts_next_drag_frame(self, metrics: Dict[str, Any]) -> bool:
+        """Whether the queued frame of a drag renders while the panels and the canvas take this one. It never
+        writes the texture this one is in. A comparison may render its baseline first."""
+        task = self._pending_render_task
+        return (
+            task is not None
+            and task.interactive
+            and not task.crop_preview_full
+            and bool(metrics.get("interactive"))
+            and not (self.state.compare_mode or self.state.compare_hold)
+        )
 
     def _measured_fade_white(self, metrics: Dict[str, Any]) -> Dict[str, Any]:
         """The fade white fields a render measured for a stale one (`resolve_fade_white`), to store

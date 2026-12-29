@@ -189,6 +189,22 @@ def test_the_hover_shows_the_detail_under_the_fixed_text(qapp):
     assert tip.index("How contrasty the negative is") < tip.index("Dmax 1.42")
 
 
+def test_a_stat_is_styled_again_only_when_its_warning_changes(qapp, monkeypatch):
+    from negpy.desktop.view.widgets.stats import NegativeStatsWidget
+
+    widget, styled = NegativeStatsWidget(), []
+    widget.update_stats([StatRow("Negative", "1.26 · normal")])
+    style = widget._values[0].setStyleSheet
+    monkeypatch.setattr(widget._values[0], "setStyleSheet", lambda css: (styled.append(css), style(css)))
+    widget.update_stats([StatRow("Negative", "1.30 · normal")])
+    assert not styled
+    widget.update_stats([StatRow("Negative", "0.20 · flat", warn=True)])
+    widget.update_stats([StatRow("Negative", "0.21 · flat", warn=True)])
+    assert styled == [widget._warn_css]
+    widget.update_stats([StatRow("Negative", "1.30 · normal")])
+    assert styled == [widget._warn_css, widget._value_css]
+
+
 def test_both_engines_record_the_same_densities():
     from negpy.infrastructure.gpu.device import GPUDevice
 

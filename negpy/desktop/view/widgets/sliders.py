@@ -1,5 +1,6 @@
 import math
 import weakref
+from time import perf_counter
 from typing import ClassVar, NamedTuple, Optional
 
 from PyQt6 import sip
@@ -449,6 +450,7 @@ class BaseSlider(QWidget):
         self.max_wait.setInterval(_MAX_WAIT_MS)
         # The value max_wait emitted in this gesture, so the trailing frame does not render it again.
         self._wait_emitted: Optional[float] = None
+        self._emitted_at = -math.inf
 
         self._connect_base_signals()
 
@@ -510,12 +512,12 @@ class BaseSlider(QWidget):
 
     def _schedule_emit(self) -> None:
         """Trailing debounce, with at most one frame per `_MAX_WAIT_MS` while the drag moves.
-        A move after a quiet period fires on the next event-loop tick. The drag renders at once,
-        and the move event itself does no render work."""
+        The wait counts from the last frame, not from this move: the moves come about as often, and one
+        that waited again in full would drop the next. A move past it fires on the next event-loop tick.
+        The drag renders at once, and the move event itself does no render work."""
         BaseSlider._last_moved = weakref.ref(self)
         if not self.max_wait.isActive():
-            first_step = not self.timer.isActive() and self._wait_emitted is None
-            self.max_wait.start(0 if first_step else _MAX_WAIT_MS)
+            self.max_wait.start(math.ceil(max(0.0, _MAX_WAIT_MS - (perf_counter() - self._emitted_at) * 1000.0)))
         self.timer.start(_EMIT_INTERVAL_MS)
 
     def _on_max_wait(self) -> None:
@@ -531,6 +533,7 @@ class BaseSlider(QWidget):
             self._emit_value()
 
     def _emit_value(self) -> None:
+        self._emitted_at = perf_counter()
         self._send(self.valueChanged, self.spin.value())
 
     def _send(self, signal, value: float) -> None:
@@ -638,8 +641,9 @@ class BaseSlider(QWidget):
         lo, hi = sorted((self._to_int(self._min), self._to_int(self._max)))
         tick = min(max(self._to_int(round(float(value), self.spin.decimals())), lo), hi)
         self._default = self._from_int(tick)
-        self.slider.default = tick
-        self.slider.update()
+        if tick != self.slider.default:
+            self.slider.default = tick
+            self.slider.update()
 
     def is_default(self, value: float) -> bool:
         decimals = self.spin.decimals()

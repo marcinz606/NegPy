@@ -254,6 +254,12 @@ class ImageCanvas(QWidget):
         self.navigator.raise_()
         self.analysis_plate.raise_()
 
+    def _raise_overlay(self) -> None:
+        """The overlay above the picture, the floating widgets above both. Each raise repaints the canvas."""
+        if self.children()[-3:] != [self.overlay, self.navigator, self.analysis_plate]:
+            self.overlay.raise_()
+            self._raise_floating_widgets()
+
     def set_tool_mode(self, mode: ToolMode) -> None:
         if self._is_panning or self._space_pan_held:
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -858,8 +864,7 @@ class ImageCanvas(QWidget):
             self._drop_preserved_edit(keep=buffer)
             self._sync_gpu_compare()
             self.overlay.show()
-            self.overlay.raise_()
-            self.overlay.update()
+            self.overlay.update_with_picture()
         else:
             self.gpu_widget.display_rotation = 0
             self.gpu_widget.display_flip_h = False
@@ -880,8 +885,7 @@ class ImageCanvas(QWidget):
             self.overlay.update_buffer(buffer, color_space, content_rect, monitor_icc_bytes=monitor_icc_bytes, proof=proof)
             self._drop_preserved_edit()
             self.overlay.show()
-            self.overlay.raise_()
-        self._raise_floating_widgets()
+        self._raise_overlay()
         self._sync_navigator()
         # The image resolution can change between renders, for example on toggling HQ, which
         # shifts the fit scale. Refresh the true-zoom readout for the new buffer.
