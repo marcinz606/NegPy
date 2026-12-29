@@ -1937,6 +1937,8 @@ def test_escape_while_typing_keeps_the_crop_and_drops_a_typed_angle(app):
 
 def test_a_layout_from_before_the_tab_row_grew_opens_with_every_tab_once(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(MainWindow, "_maybe_restore_session", lambda self: None)
+    # QTest's double click leaves the button down for the tests after it, and a pressed button reads as a drag of the edge.
+    monkeypatch.setattr(QApplication, "mouseButtons", lambda: Qt.MouseButton.NoButton)
     runs = []
 
     def start() -> MainWindow:
