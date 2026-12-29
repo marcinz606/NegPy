@@ -5,9 +5,8 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtCore import QEvent, QPointF, QRect, Qt
 from PyQt6.QtGui import QColor, QImage, QMouseEvent
-from PyQt6.QtTest import QTest
 
 from negpy.desktop.view.sidebar.right_panel import RightPanel
 from negpy.desktop.view.styles.theme import THEME
@@ -297,14 +296,29 @@ def test_the_curve_view_key_shows_the_curve_chart_first() -> None:
     panel.curve_view_btn.setCurrentIndex.assert_called_once_with(0)
 
 
-def test_only_the_open_chart_shows_its_name(qapp) -> None:
-    from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
+def test_a_chart_shows_its_name_in_its_corner(qapp) -> None:
+    from negpy.desktop.view.widgets.charts import VectorscopeWidget, WaveformWidget
 
-    choice = SegmentedChoice((("", "Curve"), ("", "Waveform"), ("", "Parade")), "Chart", name_current=True, compact=True)
-    choice.resize(choice.sizeHint())
-    assert choice._icon_only == {1, 2} and choice.tip_at(QPoint(4, 4)) is None
-    QTest.mouseClick(choice, Qt.MouseButton.LeftButton, pos=QPoint(choice.width() - 4, 4))
-    assert choice.currentIndex() == 2 and choice._icon_only == {0, 1}
+    def corner(chart) -> QImage:
+        chart.resize(400, 240)
+        return chart.grab(QRect(0, 0, 90, 20)).toImage()
+
+    for make in (PhotometricCurveWidget, WaveformWidget, lambda: WaveformWidget(parade=True), VectorscopeWidget):
+        chart = make()
+        bare = corner(chart)
+        chart.setAccessibleName("Name")
+        assert corner(chart) != bare
+
+
+def test_a_low_zone_strip_leaves_out_the_numerals_that_would_overlap(qapp) -> None:
+    def has_numerals(height: int) -> bool:
+        strip = ZoneStripWidget()
+        strip.resize(ZONE_STRIP_WIDTH, height)
+        strip.update_data(np.zeros(11))
+        image = strip.grab().toImage()
+        return any(image.pixelColor(x, y) != image.pixelColor(3, y) for y in range(2, height - 2) for x in range(8, 24))
+
+    assert has_numerals(170) and not has_numerals(40)
 
 
 def test_zone_strip_numerals_flip_to_keep_contrast_above_4_5(qapp) -> None:

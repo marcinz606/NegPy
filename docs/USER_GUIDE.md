@@ -980,7 +980,7 @@ Shows the whole strip, to place and pick the frames before the scan. Click a fra
 
 *   **Language**: English, Simplified Chinese, Japanese, Korean, German, Vietnamese, Norwegian Bokmål or Italian, after a restart.
 *   **Control names**: **Darkroom**, as in this guide, or **Digital**, as in other photo editors, after a restart. NegPy also asks on its first start. Digital shows Print Density as Exposure and ISO-R Grade as Contrast, for example. It turns the density and vignette sliders and their shortcuts round, so higher is lighter, and Contrast runs from -100 to 100. Edits, presets and pictures stay the same, and the **ⓘ** guides follow the names.
-*   **UI scale**: 80% to 120%, after a restart.
+*   **UI scale**: 80% to 200%, after a restart.
 *   **Color scheme**: **Dark** or **Gray** panels, after a restart.
 *   **Color vision**: colors for marks that differ by color alone (dust overlay, masks, Zone Overlay, clipping). Pick the setting for protanopia or deuteranopia, tritanopia, or achromatopsia.
 *   **Shortcut Hints** (on at first): after you use a control with the mouse, a toast on the canvas shows its keyboard shortcut, once per session.

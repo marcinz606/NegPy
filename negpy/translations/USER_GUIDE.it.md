@@ -977,7 +977,7 @@ Menu **⋯** → **Preferenze…** (`Ctrl+,`). Le modifiche si applicano subito;
 ### Interfaccia
 
 *   **Lingua**: inglese, cinese semplificato, giapponese, coreano, tedesco, vietnamita, norvegese bokmål o italiano, dopo un riavvio.
-*   **Scala dell'interfaccia**: dall'80% al 120%, dopo un riavvio.
+*   **Scala dell'interfaccia**: dall'80% al 200%, dopo un riavvio.
 *   **Schema di colori**: pannelli **Scuro** o **Grigio**, dopo un riavvio.
 *   **Visione dei colori**: i colori dei segni che si distinguono solo per colore (sovrapposizione della polvere, maschere, sovrapposizione delle zone, tosatura). Scegli l'impostazione per protanopia o deuteranopia, tritanopia o acromatopsia.
 *   **Suggerimenti delle scorciatoie** (inizialmente attivo): dopo che usi un controllo con il mouse, un avviso nell'area di lavoro mostra la sua scorciatoia da tastiera, una volta per sessione.

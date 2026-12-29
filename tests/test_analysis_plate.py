@@ -109,11 +109,7 @@ def test_the_plate_takes_the_zone_strip_with_the_charts(qapp) -> None:
     assert panel.chart_well.isAncestorOf(panel.zone_strip) and not panel.zone_strip.property(ON_PLATE)
 
 
-def test_the_panel_is_never_narrower_than_its_chart_row(qapp, monkeypatch) -> None:
-    from negpy.desktop.view.sidebar import right_panel
-
-    tr = right_panel.tr
-    monkeypatch.setattr(right_panel, "tr", lambda text, **kw: "A long name for the curve" if text == "Curve" else tr(text, **kw))
+def test_the_panel_is_never_narrower_than_its_chart_row(qapp) -> None:
     panel = _panel({"right_panel_group": "frame"})
     panel.analysis_section.set_expanded(True)
     panel.resize(panel.minimumSizeHint().width(), 800)

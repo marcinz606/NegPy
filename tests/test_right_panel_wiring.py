@@ -13,12 +13,15 @@ from unittest.mock import MagicMock
 
 import pytest
 from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
 
 from conftest import FakeController, FakeRepo
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.sidebar.right_panel import RightPanel, saved_group_key
+from negpy.desktop.view.styles.templates import load_stylesheet
+from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.desktop.view.widgets.sub_tabs import PageScroll, PageStack
@@ -160,6 +163,25 @@ def test_analysis_moves_between_the_top_and_the_bottom_of_the_panel(qapp, below)
         qapp.processEvents()
         assert right.analysis_section.height() == 300
         assert right.splitter.handle(1).isEnabled()
+    right.close()
+
+
+def test_analysis_is_a_card_in_line_with_the_cards_of_the_tabs(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    right.setStyleSheet(load_stylesheet())
+    right._switch_group(right._group_keys.index("frame"))
+    right._switch_tab(right._section_tab_index["tone_section"])
+    right.resize(500, 1000)
+    right.show()
+    right.analysis_section.set_expanded(True)
+    qapp.processEvents()
+
+    analysis, tone = right.analysis_section, right.controls_panel.tone_section
+    assert analysis.toggle_button.mapTo(right, QPoint()).x() == tone.toggle_button.mapTo(right, QPoint()).x()
+    image = right.grab().toImage()
+    header, body, well = analysis.toggle_button, analysis.content_area, right.chart_well
+    for widget, at in ((header, QPoint(3, header.height() // 2)), (body, QPoint(3, body.height() // 2)), (well, QPoint(0, 0))):
+        assert image.pixelColor(widget.mapTo(right, at)).name() == QColor(THEME.bg_card).name(), widget
     right.close()
 
 

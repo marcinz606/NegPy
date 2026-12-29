@@ -63,7 +63,6 @@ def roll_revert_icon(color: str, cutout: str = THEME.bg_card) -> QIcon:
 
 
 _CHEVRON = 12
-_PANE_HEADER_HEIGHT = 34
 _HEADER_ACTION_HEIGHT = 22
 
 
@@ -193,9 +192,9 @@ class _Title(QLabel):
 
 class CollapsibleSection(QWidget):
     """
-    A card: a header button over a body, which the header folds. *pane* is for a section that fills a pane of
-    its own (Analysis): it lies on the panel ground, with no card surface. header=False is for one named by
-    its tab alone (Basic, Library): it has no header and never folds, and the caller places info_btn.
+    A card: a header button over a body, which the header folds. header=False is for one named by its tab
+    alone (Basic, Library): it has no header and never folds, and the caller places info_btn. *pane* is for
+    such a body that fills its tab (Library): it lies on the panel ground, with no card surface.
     *header_chart* is a small chart drawn on the header; HeaderChartBand places it.
     """
 
@@ -240,11 +239,10 @@ class CollapsibleSection(QWidget):
             self.toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
         else:
             self.toggle_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.toggle_button.setFixedHeight(_PANE_HEADER_HEIGHT if pane else HEADER_HEIGHT)
+        self.toggle_button.setFixedHeight(HEADER_HEIGHT)
 
         # Styled by the QPushButton#collapsible_header rules in modern_dark.qss.
         self.toggle_button.setObjectName("collapsible_header")
-        self.toggle_button.setProperty("pane", pane)
         if not header:
             self.toggle_button.hide()
 
@@ -328,7 +326,7 @@ class CollapsibleSection(QWidget):
         self.content_area.setProperty("pane", pane)
         self.content_area.setProperty("headless", not header)
         self.content_layout = QVBoxLayout(self.content_area)
-        top = (0 if pane else THEME.space_sm) if header else (THEME.space_lg if pane else CARD_RAIL)
+        top = THEME.space_sm if header else THEME.space_lg if pane else CARD_RAIL
         self.content_layout.setContentsMargins(CARD_RAIL, top, CARD_RAIL, THEME.space_sm if pane else CARD_RAIL)
         self.content_layout.setSpacing(THEME.space_sm)
         self.content_area.setVisible(expanded)
@@ -426,6 +424,7 @@ class CollapsibleSection(QWidget):
     def add_header_toggle(self, icon_name: str, tooltip: str) -> QPushButton:
         btn = header_button(header_icon(icon_name), tooltip)
         btn.setCheckable(True)
+        btn.setProperty("chip", True)
         self._add_to_header(btn)
         return btn
 

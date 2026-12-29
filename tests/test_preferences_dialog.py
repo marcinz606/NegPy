@@ -60,6 +60,16 @@ class TestPreferencesDialog(unittest.TestCase):
     def test_the_scale_combo_opens_on_the_saved_value(self):
         self.assertEqual(_dlg(ui_scale=1.2).scale_combo.currentText(), "120%")
 
+    def test_every_ui_scale_survives_the_next_start(self):
+        from negpy.desktop.main import _saved_ui_scale
+
+        dlg = _dlg()
+        for i in range(dlg.scale_combo.count()):
+            dlg.scale_combo.setCurrentIndex(i)
+            dlg._on_ui_scale_changed(i)
+            self.assertAlmostEqual(_saved_ui_scale(dlg.repo), dlg.scale_combo.itemData(i))
+        self.assertEqual(dlg.scale_combo.itemData(i), 2.0)
+
     def test_vram_warning_box_defaults_on(self):
         self.assertTrue(_dlg().vram_warning_box.isChecked())
 

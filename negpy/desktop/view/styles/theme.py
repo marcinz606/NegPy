@@ -41,8 +41,8 @@ class ThemeConfig:
     # takes border_checked_hover.
     border_open: str = "#C47C7C"
     # The primary action: the strongest button on a panel.
-    bg_primary: str = "#724241"
-    bg_primary_hover: str = "#824747"
+    bg_primary: str = "#8E4C4B"
+    bg_primary_hover: str = "#9E5251"
     # The name of an edited control. A warning takes a sign in warn_amber.
     mark_edited: str = "#FFFFFF"
     # The canvas strip's job bar: it takes the red that stands out more from the canvas background.
@@ -121,8 +121,8 @@ class ThemeConfig:
     # What the Temperature slider's handle turns to at its cool and warm ends.
     temp_cool: str = "#6F92FF"
     temp_warm: str = "#FF9A3C"
-    # A slider's line, and the one gray of all on it: the part from the default to the handle, the
-    # ticks and the signs. Translucent (#AARRGGBB: QColor reads it, not rgba()), so they keep their
+    # A slider's line, and the one gray of all on it: the part from the default to the handle
+    # and the ticks. Translucent (#AARRGGBB: QColor reads it, not rgba()), so they keep their
     # contrast on any surface.
     slider_line: str = "#25000000"
     slider_fill: str = "#33FFFFFF"
@@ -184,6 +184,8 @@ SCHEMES: Dict[str, Dict[str, str]] = {
         "border_primary": "#4C4C4C",
         "border_color": "#595959",
         "border_hover": "#606060",
+        "warn_amber": "#D0A243",
+        "error_text": "#FF8080",
     },
 }
 

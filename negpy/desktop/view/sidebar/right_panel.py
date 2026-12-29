@@ -176,7 +176,7 @@ class RightPanel(QWidget):
             self.switcher.sizeHint().width(),
         )
         # The widest page or the chart row sets the least width: a translation can need more than the constant.
-        chart_row = self._chart_tools.minimumSize().width() + 2 * CARD_RAIL
+        chart_row = self._chart_tools.minimumSize().width() + 4 * CARD_RAIL
         self._min_width = max(_PANEL_MIN_WIDTH, chart_row, *(s.least_width() for s in self.findChildren(PageScroll)))
         self._connect_signals()
 
@@ -299,7 +299,7 @@ class RightPanel(QWidget):
 
         analysis_content = QWidget()
         analysis_layout = QVBoxLayout(analysis_content)
-        analysis_layout.setContentsMargins(0, THEME.space_sm, 0, THEME.space_sm)
+        analysis_layout.setContentsMargins(0, 0, 0, 0)
         analysis_layout.setSpacing(THEME.space_sm)
 
         self.curve_widget = PhotometricCurveWidget()
@@ -343,8 +343,8 @@ class RightPanel(QWidget):
             ),
             tr("Analysis chart"),
             data=("curve", "waveform", "parade", "vectorscope"),
+            icon_only=(0, 1, 2, 3),
             compact=True,
-            name_current=True,
         )
         self.view_btn.set_choice_tooltip(
             0, tr("Curve: the paper curve, from the negative's tones along the bottom to the print's up the side")
@@ -422,7 +422,9 @@ class RightPanel(QWidget):
 
         repo = self.controller.session.repo
         # Roll and Frame each keep their own expanded state; _switch_group restores it.
-        self.analysis_section = make_section(repo, tr("Analysis"), "analysis", analysis_content, "ph.chart-bar", pane=True, persist=False)
+        self.analysis_section = make_section(repo, tr("Analysis"), "analysis", analysis_content, "ph.chart-bar", persist=False)
+        # Off the panel's edges, in line with the cards of the tabs.
+        self.analysis_section.main_layout.setContentsMargins(CARD_RAIL, THEME.space_sm, CARD_RAIL, THEME.space_lg)
         self.analysis_section.expanded_changed.connect(lambda checked: repo.save_global_setting(self._analysis_expanded_setting(), checked))
         # First in the row, so the others keep their place when these two hide.
         self.clear_film_base_btn = self.analysis_section.add_header_button(

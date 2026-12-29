@@ -242,8 +242,8 @@ def _paint_chip(p: QPainter, segment: QRectF, live: bool, lit: bool = False) -> 
 class SegmentedChoice(QWidget):
     """One choice out of two to four, all in view: a track whose current segment is filled. A choice
     is (icon, label) or (icon, label, icon color); an icon_only segment shows its label as a
-    tooltip. With *name_current*, only the current one shows its label. The colored icon of a choice
-    dims while another one is current. *compact* is the low, quieter track over the Analysis chart."""
+    tooltip, and its icon can be one letter, drawn as text. The colored icon of a choice dims while
+    another one is current; a letter does not. *compact* is the low track over the Analysis chart."""
 
     currentChanged = pyqtSignal(int)
 
@@ -258,14 +258,11 @@ class SegmentedChoice(QWidget):
         data: tuple | None = None,
         icon_only: tuple[int, ...] = (),
         compact: bool = False,
-        name_current: bool = False,
     ):
         super().__init__(parent)
         self._choices = tuple(choices)
-        self._compact = compact
         self._data = tuple(data) if data is not None else tuple(range(len(self._choices)))
-        self._name_current = name_current
-        self._icon_only = self._all_but(0) if name_current else frozenset(icon_only)
+        self._icon_only = frozenset(icon_only)
         self._edited = [0] * len(self._choices)
         self._enabled = [True] * len(self._choices)
         self._tips = [""] * len(self._choices)
@@ -287,9 +284,6 @@ class SegmentedChoice(QWidget):
         if self._choices:
             self.setAccessibleDescription(self.choice_text(self._index))
         self.plain_tooltip = tooltip
-
-    def _all_but(self, index: int) -> frozenset[int]:
-        return frozenset(range(len(self._choices))) - {index}
 
     def set_inks(self, inks: BarInks) -> None:
         """The canvas bar's colors, in place of the panel's."""
@@ -323,9 +317,6 @@ class SegmentedChoice(QWidget):
         if not self.signalsBlocked():  # by hand, not by a sync
             BaseSlider.end_gesture()  # a channel or region choice points the same sliders at other settings
         self._index = index
-        if self._name_current:
-            self._icon_only = self._all_but(index)
-            self.updateGeometry()
         self.setAccessibleDescription(self.choice_text(index))
         self.update()
         self.currentChanged.emit(index)
@@ -446,8 +437,8 @@ class SegmentedChoice(QWidget):
         live = self.isEnabled()
 
         inks = self._inks
-        edge = inks.track if inks else THEME.border_input if self._compact else THEME.border_primary
-        fill = inks.track if inks else THEME.bg_card if self._compact else THEME.bg_input
+        edge = inks.track if inks else THEME.border_primary
+        fill = inks.track if inks else THEME.bg_input
         _paint_track(p, self.rect(), THEME.border_focus if self.hasFocus() and self._tab_focus else edge, fill)
 
         if live and 0 <= self._hover != self._index and self._enabled[self._hover]:
@@ -480,15 +471,23 @@ class SegmentedChoice(QWidget):
             # or a side bearing would put it off center.
             dpr = self.devicePixelRatioF()
             text_left, text_w = _label_ink(label, font, dpr) if show_label else (0.0, 0.0)
-            ink = icon_ink(icon_name, self._ICON, dpr) if show_icon else QRectF()
+            letter = len(icon_name) == 1
+            if letter:
+                left, width = _label_ink(icon_name, font, dpr)
+                ink = QRectF(left, 0, width, 0)
+            else:
+                ink = icon_ink(icon_name, self._ICON, dpr) if show_icon else QRectF()
             # Between what is drawn: what a glyph as wide as its box had, with the box's margin.
             gap = THEME.space_lg if (show_icon and show_label) else 0
             # Drawn in the segment's own padding, so an edit never moves the other segments.
             count_w = edit_count_width(self._edited[i]) if show_label else 0
             # On a whole device pixel, where Qt puts a pixmap anyway and where the label was measured.
             x = math.floor((r.center().x() - (ink.width() + gap + text_w + count_w) / 2) * dpr + 0.5) / dpr
-            if show_icon:
-                tint = color[0] if color else (THEME.text_primary if current else dim)
+            tint = color[0] if color else (THEME.text_primary if current else dim)
+            if letter:
+                p.setPen(QColor(tint if usable else off))
+                p.drawText(QRectF(x - ink.left(), r.top(), r.width(), r.height()), Qt.AlignmentFlag.AlignVCenter, icon_name)
+            elif show_icon:
                 p.setOpacity(1.0 if (current or not color or not usable) else 0.55)
                 pix = qta.icon(small(icon_name), color=tint if usable else off).pixmap(QSize(self._ICON, self._ICON), dpr)
                 p.drawPixmap(QPointF(x - ink.left(), int(r.center().y() - self._ICON / 2)), pix)
@@ -530,7 +529,7 @@ class CompactToggle(QPushButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         live, on = self.isEnabled(), self.isChecked()
         hover = live and self.underMouse()
-        _paint_track(p, self.rect(), THEME.border_focus if self.hasFocus() else THEME.border_input, THEME.bg_card)
+        _paint_track(p, self.rect(), THEME.border_focus if self.hasFocus() else THEME.border_primary, THEME.bg_input)
         if on or self.isDown():
             _paint_chip(p, QRectF(self.rect()), live, lit=hover or self.isDown())
         elif hover:

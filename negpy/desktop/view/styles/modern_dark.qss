@@ -410,7 +410,7 @@ QFrame#collapsible_content[headless="true"] {
     border-radius: @radius_xlpx;
 }
 
-/* A section that fills its own pane lies on the panel ground. */
+/* A body that fills its tab lies on the panel ground. */
 QFrame#collapsible_content[pane="true"] {
     background-color: @bg_panel;
     border-radius: 0;
@@ -491,7 +491,7 @@ QPushButton#collapsible_reset_btn:hover {
     background: @bg_selected;
     border-radius: 3px;
 }
-/* A toggle in a tab header or a sub-header that is on takes the chip of a chosen item. */
+/* A toggle in a header or a sub-header that is on takes the chip of a chosen item. */
 QFrame#header_track QPushButton#collapsible_reset_btn:checked, QPushButton#collapsible_reset_btn[chip="true"]:checked {
     background-color: @bg_checked;
     border: 1px solid @border_checked;
@@ -655,21 +655,6 @@ QPushButton#collapsible_header:hover, QPushButton#collapsible_header:checked:hov
 
 /* A card that never collapses has no click target, so its header keeps one look. */
 QPushButton#collapsible_header[checkable="false"]:hover {
-    background-color: @bg_card;
-}
-
-QPushButton#collapsible_header[pane="true"], QPushButton#collapsible_header[pane="true"]:checked {
-    background-color: @bg_panel;
-    border-radius: 0;
-}
-
-/* Folded, a line parts it from the tabs under it. */
-QPushButton#collapsible_header[pane="true"]:!checked {
-    border-bottom: 1px solid @border_input;
-    border-radius: 0;
-}
-
-QPushButton#collapsible_header[pane="true"]:hover, QPushButton#collapsible_header[pane="true"]:checked:hover {
     background-color: @bg_card;
 }
 
