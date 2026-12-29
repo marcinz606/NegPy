@@ -84,6 +84,8 @@ class PillSlider(QSlider):
     def __init__(self, default: int = 0, right_raises: bool = True):
         super().__init__(Qt.Orientation.Horizontal)
         self.right_raises = right_raises
+        # The end that shows the +, for a row whose lower value is the larger thing to the user.
+        self.plus_right = right_raises
         self.default = default
         self.handle_color: Optional[str] = None
         self.tint: Optional[Tint] = None
@@ -280,9 +282,9 @@ class PillSlider(QSlider):
         super().changeEvent(event)
 
     def tip_at(self, pos: QPoint) -> tuple[str, QRect | None] | None:
-        """The - and + have their own tips; the line between them shows the row's."""
+        """The - and + have their own tips; the line between them, and signs against the value, show the row's."""
         end = self.end_at(pos.x()) if self.isEnabled() else 0
-        if not end:
+        if not end or self.plus_right != self.right_raises:
             return None
         raises = (end > 0) == self.right_raises
         text = tr("Increase by one step, or by ten with Shift held") if raises else tr("Decrease by one step, or by ten with Shift held")
@@ -319,7 +321,7 @@ class PillSlider(QSlider):
         for side, x in ((-1, self.END_WIDTH // 2), (1, w - self.END_WIDTH // 2)):
             sign = shape()
             sign.addRect(QRectF(x - half, middle - 0.65, self._SIGN, 1.3))
-            if (side > 0) == self.right_raises:
+            if (side > 0) == self.plus_right:
                 sign.addRect(QRectF(x - 0.65, middle - half, 1.3, self._SIGN))
             p.fillPath(sign, QColor((inks.ink if inks else THEME.text_primary) if live and side == lit else rest))
 

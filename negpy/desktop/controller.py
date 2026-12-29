@@ -1534,14 +1534,13 @@ class AppController(QObject):
         keys = [asset_thumbnail_key(f) for f in missing]
         stamped = {asset_thumbnail_key(f): f for f in self._thumbnail_backlog} if reuse_stamps else {}
         if not all(k in stamped for k in keys):
-            # Copies, carrying each frame's stored film process. The source decode cannot
-            # tell a slide from a negative reliably, and inverting a positive is what put
-            # negatives in the filmstrip. They are copies because these dicts cross to a
+            # Copies, carrying the film process each frame opens with: the source decode cannot
+            # tell a slide from a negative reliably. They are copies because these dicts cross to a
             # worker thread and uploaded_files must not grow a stale mode.
             stamped = {}
             for k, f in zip(keys, missing):
                 mode, orientation = self.session.stored_mode_and_orientation(f)
-                stamped[k] = {**f, "process_mode": mode, "orientation": orientation}
+                stamped[k] = {**f, "process_mode": mode or self.session.opening_process_mode(f), "orientation": orientation}
         self._thumbnail_backlog = [stamped[k] for k in keys]
         self.thumbnail_requested.emit(list(self._thumbnail_backlog))
 
@@ -1826,7 +1825,7 @@ class AppController(QObject):
             return
         self._embedding_batch_owner = "embeddings"
         self.set_status(tr("Indexing for search by meaning…"))
-        self.embedding_requested.emit([{**f, "process_mode": self.session.stored_process_mode(f)} for f in missing])
+        self.embedding_requested.emit([{**f, "process_mode": self.session.opening_process_mode(f)} for f in missing])
 
     def index_library(self) -> None:
         """Indexes every file under library_roots() for search by meaning, not just
@@ -2985,8 +2984,9 @@ class AppController(QObject):
         unsaved (autodetect), and a split scan saves its edits under each half's hash."""
         if file_path == self.state.current_file_path:
             return str(self.state.config.process.process_mode)
-        stored = self.session.stored_process_mode
-        return stored({"hash": file_hash, "path": file_path}) or stored({"hash": half_hash(file_hash, 1), "path": file_path, "half": 1})
+        scan = {"hash": file_hash, "path": file_path}
+        half = {"hash": half_hash(file_hash, 1), "path": file_path, "half": 1}
+        return self.session.stored_process_mode(scan) or self.session.opening_process_mode(half)
 
     def open_half_frame_dialog(
         self,

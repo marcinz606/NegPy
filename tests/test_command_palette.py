@@ -170,6 +170,7 @@ def test_a_slider_rows_name_leaves_find_open_and_its_double_click_resets(qapp, m
     assert mirror.value() == toe.value() == 0.4
 
     QTest.mouseDClick(name, Qt.MouseButton.LeftButton)
+    QTest.mouseRelease(name, Qt.MouseButton.LeftButton)  # Qt holds the button after mouseDClick, for every later test.
     assert not opened and palette.results.currentRow() == other
     assert mirror.value() == toe.value() == (0.4 if locked else 0.0)
     palette.close()

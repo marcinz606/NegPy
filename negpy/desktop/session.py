@@ -1911,6 +1911,10 @@ class DesktopSessionManager(QObject):
         """
         return str(asset["process_mode"]) if asset.get("process_mode") else self.stored_mode_and_orientation(asset)[0]
 
+    def opening_process_mode(self, asset: dict) -> str:
+        """The film process the frame opens with: the decided one, else its roll's or the carried Film Mode."""
+        return self.stored_process_mode(asset) or str(self.config_for_asset(asset).process.process_mode)
+
     def stored_mode_and_orientation(self, asset: dict) -> Tuple[str, Tuple[int, bool, bool]]:
         """stored_process_mode, and how the frame stands: by its saved edit, else by the way up Auto Orient
         found. A mirror carried to a frame with no edit is not seen.

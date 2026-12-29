@@ -27,7 +27,7 @@ from negpy.desktop.session import RETOUCH_TOOLS, ToolMode
 from negpy.infrastructure.loaders.constants import SUPPORTED_RAW_EXTENSIONS
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_as, print_film_scale, print_view
-from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, frame_info, frame_position
+from negpy.desktop.view.canvas.hud import INFO_BASIC, INFO_FULL, INFO_OFF, frame_info, frame_position
 from negpy.desktop.view.canvas.reference_pane import ReferencePane
 from negpy.desktop.view.canvas.toolbar import ActionToolbar
 from negpy.desktop.view.canvas.widget import ImageCanvas
@@ -852,6 +852,7 @@ class MainWindow(QMainWindow):
         self.controller.session.asset_model.layoutChanged.connect(lambda *_: self._refresh_image_info())
         # A filter that shows the open frame again selects it after the layout change.
         self.controller.session.state_changed.connect(self._refresh_image_info)
+        self.central_stack.currentChanged.connect(lambda _: self._refresh_image_info())
         self.controller.session.session_emptied.connect(self._on_session_emptied)
 
         self.canvas.clicked.connect(self.controller.handle_canvas_clicked)
@@ -1252,6 +1253,9 @@ class MainWindow(QMainWindow):
     def _refresh_image_info(self) -> None:
         """Updates the frame info in the info line."""
         st = self.state
+        if self.light_table_active() and st.selected_indices != [st.selected_file_idx]:
+            self._describe_selection()
+            return
         if not st.current_file_path:
             self.canvas.hud.set_zoom_note("")
             self.canvas.hud.set_advisory("")
@@ -1276,6 +1280,21 @@ class MainWindow(QMainWindow):
             right = tr("From start: {value}", value=" · ".join(moves))
         self.canvas.hud.update_info(left, right, name=os.path.basename(st.current_file_path))
         self._on_zoom_info_changed(self.canvas.zoom_level)
+
+    def _describe_selection(self) -> None:
+        """The info line on the Light Table: the one selected frame, or how many there are."""
+        st, session = self.state, self.controller.session
+        frames = [i for i in st.selected_indices if 0 <= i < len(st.uploaded_files)]
+        left = right = name = ""
+        if len(frames) == 1:
+            asset = st.uploaded_files[frames[0]]
+            name = os.path.basename(asset["path"])
+            position = frame_position(session.asset_model, frames[0])
+            left, right = frame_info(st.canvas_info_level, session.config_for_asset(asset), name, "", [], position)
+        elif frames and st.canvas_info_level != INFO_OFF:
+            left = count_of(len(frames), "frame")
+        self.canvas.hud.set_zoom_note("")
+        self.canvas.hud.update_info(left, right, name=name)
 
     def _canvas_advisory(self) -> str:
         """A standing warning about a state that makes the whole preview misleading."""
