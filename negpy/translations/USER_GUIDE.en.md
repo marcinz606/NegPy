@@ -27,9 +27,9 @@ For the math behind each step, read [PIPELINE.md](PIPELINE.md).
 ### Screen layout
 
 *   **Canvas** (center): the picture. Scroll or pinch to zoom, drag to pan, and double-click to switch between fit and 100%. Right-click for view options, copy and paste of settings, resets and **Unload**.
-*   **Film Strip** (bottom): the open frames in one row. Drag its top edge to resize it; `Ctrl+[` folds it away.
+*   **Film Strip** (bottom): the open frames in one row. Drag its top edge to resize it. The arrow on that edge, or `Ctrl+[`, closes and opens it.
 *   **Toolbar** (above the canvas): **Photo** holds navigation, zoom, rotate, **Tools** (crop, pickers, masks, retouching), undo, the **Print** menu (Before / After and the peeks), **Roll Average**, **Export** and **Overlays**. **Export** does what the Export panel's button does, and its chevron picks the frames. **Roll** holds the Film Strip's import, filter, sort and roll actions. The **⋯** menu holds every action, **Preferences…** included.
-*   **Controls** (right): the tabs **Library**, **Roll**, **Frame**, **Metadata**, **Export** and **Scan**. Only Roll and Frame change the picture. Drag the panel by its top edge to float it.
+*   **Controls** (right): the tabs **Library**, **Roll**, **Frame**, **Metadata**, **Export** and **Scan**. Only Roll and Frame change the picture. The arrow beside the panel, or `Ctrl+]`, hides and shows it. Drag the panel by its top edge to float it.
 *   **Frame Info** (`I`): the line below the canvas. It shows the file name, film and size on the left, the print recipe on the right, and messages in the middle. A running job fills the bar along its top edge, one segment per frame for a short batch; **Abort** stops it.
 
 **Shift+H** hides the panels, and **Reset Panel Layout** (Preferences → Interface, or `Ctrl+Shift+L`) restores them. With nothing open, the canvas offers **Load Scans…** and **Take the Tour**.

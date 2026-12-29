@@ -27,9 +27,9 @@ Per la matematica dietro ogni passaggio, leggi [PIPELINE.md](PIPELINE.md).
 ### Disposizione dello schermo
 
 *   **Area di lavoro** (al centro): l'immagine. Scorri o pizzica per lo zoom, trascina per spostarti e fai doppio clic per passare da adatta a 100%. Il clic destro offre opzioni di visualizzazione, copia e incolla delle impostazioni, reimpostazioni e **Chiudi**.
-*   **Striscia pellicola** (in basso): i fotogrammi aperti in una riga. Trascina il suo bordo superiore per ridimensionarla; `Ctrl+[` la ripiega.
+*   **Striscia pellicola** (in basso): i fotogrammi aperti in una riga. Trascina il suo bordo superiore per ridimensionarla. La freccia su quel bordo, o `Ctrl+[`, la chiude e la apre.
 *   **Barra degli strumenti** (sopra l'area di lavoro): **Foto** contiene navigazione, zoom, rotazione, **Strumenti** (ritaglio, prelievi, maschere, ritocco), annulla, il menu **Stampa** (Prima / Dopo e le sbirciate), **Media del rullino**, **Esporta** e **Sovrapposizioni**. **Esporta** fa ciò che fa il pulsante del pannello Esporta, e la sua freccia sceglie i fotogrammi. **Rullino** contiene importazione, filtro, ordinamento e azioni del rullino della Striscia pellicola. Il menu **⋯** contiene tutte le azioni, comprese le **Preferenze…**.
-*   **Controlli** (a destra): le schede **Libreria**, **Rullino**, **Fotogramma**, **Metadati**, **Esporta** e **Scansione**. Solo Rullino e Fotogramma cambiano l'immagine. Trascina il pannello dal bordo superiore per renderlo mobile.
+*   **Controlli** (a destra): le schede **Libreria**, **Rullino**, **Fotogramma**, **Metadati**, **Esporta** e **Scansione**. Solo Rullino e Fotogramma cambiano l'immagine. La freccia accanto al pannello, o `Ctrl+]`, lo nasconde e lo mostra. Trascina il pannello dal bordo superiore per renderlo mobile.
 *   **Info fotogramma** (`I`): la riga sotto l'area di lavoro. Mostra a sinistra nome file, pellicola e dimensioni, a destra la ricetta di stampa e al centro i messaggi. Un'operazione in corso riempie la barra lungo il bordo superiore, un segmento per fotogramma per un lotto breve; **Interrompi** la ferma.
 
 **Maiusc+H** nasconde i pannelli, e **Reimposta la disposizione dei pannelli** (Preferenze → Interfaccia, oppure `Ctrl+Maiusc+L`) li ripristina. Quando non è aperto nulla, l'area di lavoro offre **Carica scansioni…** e **Fai la visita guidata**.

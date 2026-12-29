@@ -200,6 +200,11 @@ class CanvasHud(QWidget):
         self._progress_timer.timeout.connect(self.hide_progress)
         self._sync()
 
+    def set_right_inset(self, inset: int) -> None:
+        margins = self._row.contentsMargins()
+        margins.setRight(inset)
+        self._row.setContentsMargins(margins)
+
     def set_ground(self, ground: str) -> None:
         """The canvas background, which the strip fills with and its text reads against."""
         self._ground = ground

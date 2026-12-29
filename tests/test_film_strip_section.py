@@ -33,7 +33,9 @@ def win(qapp):
         _strip_open_height=300,
         _strip_opened_for_search=False,
         light_table_active=lambda: False,
-        _strip_handle_width=splitter.handleWidth(),
+        panel_edge=QWidget(),
+        strip_arrow=MagicMock(),
+        panel_arrow=MagicMock(),
         controller=MagicMock(),
         state=SimpleNamespace(canvas_bg_index=0),
     )
@@ -43,13 +45,14 @@ def win(qapp):
     splitter.hide()
 
 
-def test_a_collapsed_strip_leaves_nothing_and_the_canvas_takes_the_rest(win, qapp):
+def test_a_collapsed_strip_leaves_its_edge_and_the_canvas_takes_the_rest(win, qapp):
     before = win.strip_splitter.sizes()
     handle = win.strip_splitter.handleWidth()
 
     MainWindow.toggle_film_strip(win)
     qapp.processEvents()
-    assert win.strip_splitter.handleWidth() == 0
+    assert win.strip_splitter.handleWidth() == handle
+    win.strip_arrow.point.assert_called_with("up")
     assert win.strip_splitter.sizes()[1] == 0
     assert win.file_browser.isHidden()
     win.controller.session.repo.save_global_setting.assert_called_with("section_expanded_frames", False)
@@ -57,7 +60,7 @@ def test_a_collapsed_strip_leaves_nothing_and_the_canvas_takes_the_rest(win, qap
     MainWindow.toggle_film_strip(win)
     qapp.processEvents()
     assert win.strip_splitter.sizes()[1] == before[1]
-    assert win.strip_splitter.handleWidth() == handle
+    win.strip_arrow.point.assert_called_with("down")
     assert not win.file_browser.isHidden()
 
 
@@ -69,7 +72,8 @@ def test_everything_around_the_photo_takes_the_canvas_background(win):
 
     ground = CANVAS_COLORS[0][0]
     assert f"background: {ground}" in win.strip_splitter.styleSheet()
-    for part in (win.canvas.hud, win.file_browser, win.toolbar):
+    assert f"background: {ground}" in win.panel_edge.styleSheet()
+    for part in (win.canvas.hud, win.file_browser, win.toolbar, win.strip_arrow, win.panel_arrow):
         part.set_ground.assert_called_once_with(ground)
 
 

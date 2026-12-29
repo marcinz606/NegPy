@@ -405,14 +405,6 @@ class ActionToolbar(QWidget):
         self.mode_switch.setFixedHeight(BAR_BUTTON_HEIGHT)
         self.mode_switch.currentChanged.connect(lambda _i: self.set_mode(self.mode_switch.currentData()))
 
-        # Not checkable: an open panel is the resting state, and the checked look means armed.
-        self.btn_toggle_strip = QToolButton()
-        self._tip(self.btn_toggle_strip, tr("Collapse or expand the Film Strip"), "toggle_film_strip")
-        self.btn_toggle_strip.setIcon(_icon("mdi6.dock-bottom"))
-        self.btn_toggle_right = QToolButton()
-        self.btn_toggle_right.setIcon(_icon("mdi6.dock-right"))
-        self._tip(self.btn_toggle_right, tr("Toggle Controls Panel"), "toggle_right_panel")
-
         self.btn_prev = QToolButton()
         self.btn_prev.setIcon(_icon("fa5s.chevron-left"))
         self._tip(self.btn_prev, tr("Previous"), "prev_file")
@@ -745,6 +737,14 @@ class ActionToolbar(QWidget):
         self._ov_notes_action = view_menu.addAction(overlay_icon["printing_notes"], tr("Printing Notes"))
         self._ov_notes_action.setCheckable(True)
         self._menu_tip(self._ov_notes_action, tr("The dodge and burn map and the print recipe"), "toggle_printing_notes")
+        # The window runs these two and sets their check marks.
+        self._menu_section(view_menu, tr("Panels"))
+        self.film_strip_action = view_menu.addAction(tr("Film Strip"))
+        self.film_strip_action.setCheckable(True)
+        self._menu_tip(self.film_strip_action, tr("Collapse or expand the Film Strip"), "toggle_film_strip")
+        self.controls_action = view_menu.addAction(tr("Controls"))
+        self.controls_action.setCheckable(True)
+        self._menu_tip(self.controls_action, tr("Toggle Controls Panel"), "toggle_right_panel")
         overflow_menu.addSeparator()
 
         self._ov_undo_action = overflow_menu.addAction(_icon("mdi.undo"), tr("Undo"))
@@ -819,8 +819,6 @@ class ActionToolbar(QWidget):
         self.btn_overflow.setMenu(overflow_menu)
 
         standard_buttons = [
-            self.btn_toggle_strip,
-            self.btn_toggle_right,
             self.btn_prev,
             self.btn_next,
             self.btn_rot_l,
@@ -907,8 +905,8 @@ class ActionToolbar(QWidget):
         main_layout.addWidget(self._create_separator())
         main_layout.addWidget(self._rows, 1)
         main_layout.addWidget(self._create_separator())
-        for widget in (self.btn_light_table, self.btn_overflow, self._create_separator(), self.btn_toggle_strip, self.btn_toggle_right):
-            main_layout.addWidget(widget)
+        main_layout.addWidget(self.btn_light_table)
+        main_layout.addWidget(self.btn_overflow)
         self._adopt_row(self)
         self._sync_rows()
 

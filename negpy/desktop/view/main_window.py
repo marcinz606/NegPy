@@ -8,7 +8,9 @@ from PIL import Image
 from PyQt6.QtCore import QByteArray, Qt, QEvent, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QDialog,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMenu,
@@ -40,6 +42,7 @@ from negpy.desktop.view.update_notice import UpdateNotice
 from negpy.desktop.view.styles.templates import choice_label, hint_label, labeled_action
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import fit_pane
+from negpy.desktop.view.widgets.edge_arrow import EDGE_WIDTH, EdgeArrow
 from negpy.desktop.view.widgets.command_palette import CommandPalette
 from negpy.desktop.view.widgets.loading_overlay import LoadingOverlay
 from negpy.desktop.view.widgets.model_download_dialog import OrientDownloadDialog
@@ -404,7 +407,7 @@ class MainWindow(QMainWindow):
         self.central_splitter.addWidget(self.central_column)
         self.central_splitter.setCollapsible(1, False)
         # The toolbar above the canvas and the reference, the Film Strip at the window's bottom: the
-        # splitter sets the strip's height, the toolbar's button collapses it.
+        # splitter sets the strip's height, the arrow on its handle collapses it.
         self.file_browser = FileBrowser(self.controller)
         self.toolbar.set_roll_row(self.file_browser.roll_row)
         self.strip_pane = QWidget()
@@ -414,8 +417,7 @@ class MainWindow(QMainWindow):
         pane_layout.addWidget(self.file_browser, 1)
         self.strip_splitter = QSplitter(Qt.Orientation.Vertical)
         self.strip_splitter.setObjectName("strip_splitter")
-        self._strip_handle_width = self.strip_splitter.handleWidth()
-        self._sync_canvas_ground()
+        self.strip_splitter.setHandleWidth(EDGE_WIDTH)
         self.strip_splitter.addWidget(self.central_splitter)
         self.strip_splitter.addWidget(self.strip_pane)
         self.strip_splitter.setCollapsible(0, False)
@@ -423,7 +425,23 @@ class MainWindow(QMainWindow):
         self.strip_splitter.setStretchFactor(0, 1)
         self.strip_splitter.setStretchFactor(1, 0)
         self.central_layout.addWidget(self.toolbar)
-        self.central_layout.addWidget(self.strip_splitter, stretch=1)
+        self.strip_arrow = EdgeArrow(tr("Collapse or expand the Film Strip"), "toggle_film_strip", upright=False)
+        handle_layout = QHBoxLayout(self.strip_splitter.handle(1))
+        handle_layout.setContentsMargins(0, 0, 0, 0)
+        handle_layout.addWidget(self.strip_arrow, 0, Qt.AlignmentFlag.AlignCenter)
+        # The controls panel's edge is beside the dock, not in it, so its arrow stays when the panel hides.
+        self.panel_arrow = EdgeArrow(tr("Toggle Controls Panel"), "toggle_right_panel", upright=True)
+        self.panel_edge = QWidget()
+        self.panel_edge.setObjectName("panel_edge")
+        self.panel_edge.setFixedWidth(EDGE_WIDTH)
+        edge_layout = QVBoxLayout(self.panel_edge)
+        edge_layout.setContentsMargins(0, 0, 0, 0)
+        edge_layout.addWidget(self.panel_arrow, 0, Qt.AlignmentFlag.AlignCenter)
+        self.photo_row = QHBoxLayout()
+        self.photo_row.addWidget(self.strip_splitter, 1)
+        self.photo_row.addWidget(self.panel_edge)
+        self.central_layout.addLayout(self.photo_row, stretch=1)
+        self._sync_canvas_ground()
         self._strip_open_before_light_table = True
 
         self.setCentralWidget(self.central_widget)
@@ -561,17 +579,31 @@ class MainWindow(QMainWindow):
         self.controller.session.repo.save_global_setting("panel_right_visible", True)
 
     def _apply_strip_constraints(self, expanded: bool) -> None:
-        """A collapsed Film Strip leaves no pane and no handle, so no drag can open an empty one;
+        """A collapsed Film Strip leaves only the arrow on its edge, and no drag can open an empty pane;
         expanding gives back the height it had open."""
-        self.strip_splitter.setHandleWidth(self._strip_handle_width if expanded else 0)
+        self.strip_splitter.handle(1).setCursor(Qt.CursorShape.SplitVCursor if expanded else Qt.CursorShape.ArrowCursor)
+        self.strip_arrow.point("down" if expanded else "up")
+        self.toolbar.film_strip_action.setChecked(expanded)
         fit_pane(self.strip_splitter, 1, expanded, self._strip_open_height, 0, _CANVAS_MIN_HEIGHT)
 
     def _sync_canvas_ground(self) -> None:
-        """The info line, the Film Strip's handle and the toolbar take the canvas background, so no edge shows between them."""
+        """The info line, the panels' edges and the toolbar take the canvas background, so no line shows between them."""
         color = table_color(self.state.canvas_bg_index)
         self.strip_splitter.setStyleSheet(f"QSplitter#strip_splitter::handle {{ background: {color}; }}")
-        for part in (self.canvas.hud, self.file_browser, self.toolbar):
+        self.panel_edge.setStyleSheet(f"QWidget#panel_edge {{ background: {color}; }}")
+        for part in (self.canvas.hud, self.file_browser, self.toolbar, self.strip_arrow, self.panel_arrow):
             part.set_ground(color)
+
+    def _sync_panel_edge(self, *_args) -> None:
+        """The controls panel's arrow is on the side where the panel docks, the right one while it floats."""
+        docked = not self.drawer.isFloating()
+        shown = docked and not self.drawer.isHidden()
+        left = docked and self.dockWidgetArea(self.drawer) == Qt.DockWidgetArea.LeftDockWidgetArea
+        self.photo_row.setDirection(QBoxLayout.Direction.RightToLeft if left else QBoxLayout.Direction.LeftToRight)
+        self.panel_arrow.point("left" if left == shown else "right")
+        # The edge already holds the info line's text off the panel, in line with the toolbar's end.
+        self.canvas.hud.set_right_inset(THEME.space_xl if left else THEME.space_xl - EDGE_WIDTH)
+        self.toolbar.controls_action.setChecked(not self.drawer.isHidden())
 
     def _on_strip_splitter_moved(self, *_args) -> None:
         if not self.film_strip_expanded():
@@ -786,10 +818,15 @@ class MainWindow(QMainWindow):
         self.update_notice.update_found.connect(self.toolbar.set_update_available)
         self.controller.session.state_changed.connect(self._update_title)
 
-        # visibilityChanged only mirrors the button, and it also fires on close and minimize, so
-        # persist in the toggle methods instead and the saved state survives exit.
-        self.toolbar.btn_toggle_strip.clicked.connect(self.toggle_film_strip)
-        self.toolbar.btn_toggle_right.clicked.connect(self.toggle_controls_dock)
+        self.strip_arrow.clicked.connect(self.toggle_film_strip)
+        self.toolbar.film_strip_action.triggered.connect(self.toggle_film_strip)
+        self.panel_arrow.clicked.connect(self.toggle_controls_dock)
+        self.toolbar.controls_action.triggered.connect(self.toggle_controls_dock)
+        # visibilityChanged also fires on close and minimize, so it only turns the arrow, and the
+        # toggle methods save the state.
+        for changed in (self.drawer.visibilityChanged, self.drawer.topLevelChanged, self.drawer.dockLocationChanged):
+            changed.connect(self._sync_panel_edge)
+        self._sync_panel_edge()
         self.controller.image_updated.connect(self._on_image_updated)
         self.controller.display_transform_changed.connect(self._on_display_transform_changed)
         self.controller.rotation_live.connect(self._on_rotation_live)

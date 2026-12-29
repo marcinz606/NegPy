@@ -923,6 +923,8 @@ class ShortcutManager:
         self.window.controls_panel.apply_shortcut_tooltips()
         self.window.right_panel.apply_shortcut_tooltips()
         self.window.toolbar.apply_shortcut_tooltips()
+        for arrow in (self.window.strip_arrow, self.window.panel_arrow):
+            arrow.apply_shortcut_tooltip()
         # The macOS menu bar carries key equivalents of its own; a rebind has to reach them
         # or the retired key keeps working from the menu.
         menus = getattr(self.window, "mac_menus", None)

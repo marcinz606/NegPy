@@ -138,8 +138,7 @@ class TestCanvasToolbarResponsive(unittest.TestCase):
             self.assertTrue(tb.btn_prev.isVisible())
             self.assertTrue(tb.btn_next.isVisible())
             self.assertTrue(tb.btn_overflow.isVisible())
-            self.assertTrue(tb.btn_toggle_strip.isVisible())
-            self.assertTrue(tb.btn_toggle_right.isVisible())
+            self.assertTrue(tb.btn_light_table.isVisible())
 
     def test_full_width_shows_every_chosen_control(self):
         tb = _make_toolbar()
@@ -161,7 +160,6 @@ class TestCanvasToolbarResponsive(unittest.TestCase):
         QApplication.processEvents()
 
         row = [
-            tb.btn_toggle_strip,
             tb.btn_prev,
             tb.position_label,
             tb.btn_next,
@@ -176,7 +174,6 @@ class TestCanvasToolbarResponsive(unittest.TestCase):
             tb.source_choice,
             tb.overlays_menu,
             tb.btn_overflow,
-            tb.btn_toggle_right,
         ]
         edges = {(w.mapTo(tb, w.rect().topLeft()).y(), w.mapTo(tb, w.rect().bottomLeft()).y()) for w in row if w.isVisible()}
         self.assertEqual(len(edges), 1, f"toolbar controls disagree on top/bottom edges: {sorted(edges)}")
@@ -213,7 +210,7 @@ class TestCanvasToolbarResponsive(unittest.TestCase):
 
         view = submenus["View"].actions()
         headers = [a.defaultWidget().text() for a in view if isinstance(a, QWidgetAction)]
-        self.assertEqual([h.upper() for h in headers], ["ZOOM", "COMPARE", "PEEK", "OVERLAYS"])
+        self.assertEqual([h.upper() for h in headers], ["ZOOM", "COMPARE", "PEEK", "OVERLAYS", "PANELS"])
         for action in (tb._ov_hq_action, tb._ov_compare_action, tb._ov_flat_peek_action, tb._ov_zones_action, tb._ov_notes_action):
             self.assertIn(action, view)
         self.assertIn(tb._update_action, submenus["Help"].actions())
@@ -265,12 +262,6 @@ class TestCanvasToolbarResponsive(unittest.TestCase):
             if flag in tb._overlay_actions:
                 self.assertTrue(action.isCheckable())
                 self.assertEqual(action.icon().cacheKey(), tb._overlay_actions[flag].icon().cacheKey())
-
-    def test_panel_toggles_are_not_checkable(self):
-        """An open panel is the resting state; the accent fill means armed."""
-        tb = _make_toolbar()
-        self.assertFalse(tb.btn_toggle_strip.isCheckable())
-        self.assertFalse(tb.btn_toggle_right.isCheckable())
 
     def test_every_keyed_overflow_item_shows_its_key(self):
         tb = _make_toolbar()
@@ -1460,7 +1451,7 @@ def test_the_bar_has_one_track_for_the_photo_and_one_for_the_window():
 
     photo, window = tracks
     assert all(photo.contains(rect(b)) for b in tb._view_row.findChildren(QAbstractButton) if b.isVisible())
-    assert window.contains(rect(tb.btn_overflow)) and window.contains(rect(tb.btn_toggle_right))
+    assert window.contains(rect(tb.btn_overflow)) and window.contains(rect(tb.btn_light_table))
     assert not any(t.intersects(rect(tb.mode_switch)) for t in tracks)
     assert dividers and all(photo.intersects(d) or window.intersects(d) for d in dividers)
     assert tb.btn_tools.isFlat() and not tb.btn_tool_done.isFlat()

@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import FakeRepo, shut_window
-from PyQt6.QtCore import QPoint
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from negpy.desktop.controller import AppController
@@ -12,6 +13,7 @@ from negpy.desktop.session import DesktopSessionManager, ToolMode
 from negpy.desktop.view.canvas import widget
 from negpy.desktop.view.main_window import _STRIP_DEFAULT_SPLIT, MainWindow, _strip_sizes
 from negpy.desktop.view.styles.templates import BAR_BUTTON_HEIGHT, INFO_LINE_HEIGHT
+from negpy.desktop.view.widgets.edge_arrow import EDGE_WIDTH
 from negpy.infrastructure.storage.repository import StorageRepository
 
 
@@ -38,7 +40,7 @@ def window(qapp, tmp_path_factory):
 def win(window):
     yield window
     window.close_reference()
-    window.set_film_strip_expanded(True)
+    window.reset_panel_layout()
     QApplication.processEvents()
 
 
@@ -60,7 +62,7 @@ def test_a_closed_film_strip_gives_the_photo_all_of_its_height(win):
     opened = win.canvas.height()
     win.set_film_strip_expanded(False)
     QApplication.processEvents()
-    assert _span(win, win.canvas.hud)[1] == _span(win, win.centralWidget())[1]
+    assert _span(win, win.canvas.hud)[1] == _span(win, win.centralWidget())[1] - EDGE_WIDTH
 
     win.set_film_strip_expanded(True)
     QApplication.processEvents()
@@ -113,3 +115,75 @@ def test_the_analysis_preference_moves_the_card_at_once(win):
             assert (_span(win, panel.analysis_section)[0] > _span(win, panel.group_stack)[0]) is below
     finally:
         win.controller.session.set_analysis_below(False)
+
+
+def _click(arrow) -> None:
+    QTest.mouseClick(arrow, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+
+
+def _left(win, part) -> int:
+    return part.mapTo(win, QPoint(0, 0)).x()
+
+
+def test_the_strip_arrow_closes_the_strip_and_stays_to_open_it_again(win):
+    arrow, item = win.strip_arrow, win.toolbar.film_strip_action
+    assert _span(win, arrow)[1] <= _span(win, win.file_browser)[0]
+    for expanded in (False, True):
+        _click(arrow)
+        assert win.film_strip_expanded() is expanded is item.isChecked()
+        assert arrow.isVisible() and _span(win, arrow)[1] <= win.height()
+        assert arrow._to == ("down" if expanded else "up")
+
+
+def test_the_panel_arrow_hides_the_panel_and_stays_to_show_it_again(win):
+    arrow, item = win.panel_arrow, win.toolbar.controls_action
+    for shown in (False, True):
+        _click(arrow)
+        assert win.drawer.isVisible() is shown is item.isChecked()
+        assert arrow.isVisible() and _left(win, arrow) + EDGE_WIDTH == _left(win, win.centralWidget()) + win.centralWidget().width()
+        assert arrow._to == ("right" if shown else "left")
+
+
+def test_the_panel_arrow_follows_the_panel_to_the_left_side(win):
+    win.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, win.drawer)
+    QApplication.processEvents()
+    assert _left(win, win.panel_arrow) == _left(win, win.centralWidget())
+    assert win.panel_arrow._to == "left"
+    _click(win.panel_arrow)
+    assert win.panel_arrow._to == "right"
+
+
+def test_the_panel_arrow_docks_a_floating_panel(win):
+    win.drawer.setFloating(True)
+    QApplication.processEvents()
+    assert win.panel_arrow._to == "left" and win.toolbar.controls_action.isChecked()
+    _click(win.panel_arrow)
+    assert not win.drawer.isFloating() and win.drawer.isVisible()
+    assert win.panel_arrow._to == "right" and win.toolbar.controls_action.isChecked()
+
+
+def test_the_menu_items_run_the_same_toggles(win):
+    win.toolbar.film_strip_action.trigger()
+    win.toolbar.controls_action.trigger()
+    assert not win.film_strip_expanded() and win.drawer.isHidden()
+
+
+def test_a_closed_strip_cannot_be_dragged_open(win):
+    _click(win.strip_arrow)
+    handle = win.strip_splitter.handle(1)
+    assert handle.cursor().shape() == Qt.CursorShape.ArrowCursor
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=QPoint(20, 4))
+    QTest.mouseMove(handle, QPoint(20, -150))
+    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=QPoint(20, -150))
+    assert win.strip_splitter.sizes()[1] == 0
+
+
+def test_a_rebind_reaches_the_arrows(win):
+    old = win.shortcut_manager.bindings
+    try:
+        win.shortcut_manager.apply_bindings({**old, "toggle_film_strip": "Ctrl+Alt+7"})
+        assert "Alt" in win.strip_arrow.toolTip()
+    finally:
+        win.shortcut_manager.apply_bindings(old)
+    assert "Alt" not in win.strip_arrow.toolTip()
