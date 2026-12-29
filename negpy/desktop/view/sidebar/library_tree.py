@@ -48,6 +48,7 @@ from negpy.desktop.view.widgets.flat_rows import ICON, more_rect, paint_fill, pa
 from negpy.desktop.view.widgets.collapsible import headless_card
 from negpy.desktop.view.widgets.roll_details import RollDetails
 from negpy.desktop.view.widgets.sort_button import SortButton
+from negpy.desktop.view.widgets.wheel_glide import WheelGlide
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.workers.roll_photos import spread
 from negpy.kernel.system.text import count_of
@@ -425,6 +426,9 @@ class LibraryTree(QWidget):
 
         self.tree = _RollTree()
         self.tree.setObjectName("roll_tree")
+        WheelGlide(self.tree)
+        # Qt derives the step from the rows at the end of the tree, and the gaps above some of them would count.
+        self.tree.verticalScrollBar().setSingleStep(_ROW)
         self.tree.setColumnCount(1)
         self.tree.setHeaderHidden(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)

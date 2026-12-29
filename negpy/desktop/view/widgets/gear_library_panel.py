@@ -62,6 +62,7 @@ from negpy.desktop.view.widgets.flat_rows import ICON, RowList, more_rect, paint
 from negpy.desktop.view.widgets.gear_catalog_dialog import GearCatalogDialog, resolve_other_gear_pick
 from negpy.desktop.view.widgets.granular_settings_dialog import GranularSettingsDialog
 from negpy.desktop.view.widgets.step_combo import StepCombo
+from negpy.desktop.view.widgets.wheel_glide import WheelGlide
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.metadata.gear_logic import (
     CATEGORY_SEARCH_PLACEHOLDER,
@@ -252,6 +253,7 @@ class GearItemsPanel(QWidget):
 
         self.item_list = QListWidget()
         self.item_list.setMaximumHeight(_LIST_MAX_HEIGHT)
+        WheelGlide(self.item_list)
         self.item_list.currentRowChanged.connect(self._on_item_changed)
         root.addWidget(self.item_list)
 

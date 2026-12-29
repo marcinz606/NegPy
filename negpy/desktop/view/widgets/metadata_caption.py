@@ -19,6 +19,7 @@ from negpy.desktop.view.styles.templates import (
 )
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.elided_label import ElidedLabel
+from negpy.desktop.view.widgets.wheel_glide import WheelGlide
 from negpy.features.metadata.payload import MetadataPayload
 from negpy.kernel.system.i18n import tr
 
@@ -173,6 +174,7 @@ class MetadataCaption(QWidget):
         self.rows.setAlignment(Qt.AlignmentFlag.AlignTop)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        WheelGlide(scroll)
         scroll.setWidget(body)
         layout = QVBoxLayout(well)
         layout.setContentsMargins(THEME.space_lg, THEME.space_md, THEME.space_lg, THEME.space_md)
