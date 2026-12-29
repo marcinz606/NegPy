@@ -280,6 +280,10 @@ def _ask_control_names(repo: StorageRepository) -> bool:
     return True
 
 
+def _saved_ui_scale(repo: StorageRepository) -> float:
+    return max(0.8, min(2.0, float(repo.get_global_setting("ui_scale", 1.0) or 1.0)))
+
+
 def main() -> None:
     """
     Desktop entry point.
@@ -370,8 +374,7 @@ def main() -> None:
         migrate_bw_source_color(repo)
         migrate_roll_names(repo)
 
-        scale = float(repo.get_global_setting("ui_scale", 1.0) or 1.0)
-        scale = max(0.8, min(1.2, scale))
+        scale = _saved_ui_scale(repo)
         if scale != 1.0 and "QT_SCALE_FACTOR" not in os.environ:
             os.environ["QT_SCALE_FACTOR"] = f"{scale:.2f}"
 

@@ -50,7 +50,7 @@ from negpy.kernel.system.override import (
 from negpy.features.geometry.orient import orient_model_available
 from negpy.services.assets import semantic_model
 
-UI_SCALES: tuple[int, ...] = (80, 90, 100, 110, 120)
+UI_SCALES: tuple[int, ...] = (80, 90, 100, 110, 120, 150, 200)
 SCHEME_LABELS: dict[str, str] = {DEFAULT_SCHEME: tr("Dark"), "gray": tr("Gray")}
 
 

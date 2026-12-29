@@ -36,6 +36,19 @@ def _draw_plated_text(painter: QPainter, rect: QRect, flags: Qt.AlignmentFlag, t
     painter.drawText(rect, flags, text)
 
 
+def _draw_name(painter: QPainter, chart: QWidget, left: int = 0) -> None:
+    """The chart's name in its top-left corner, because its segment over the chart is an icon alone."""
+    name = chart.accessibleName()
+    if not name:
+        return
+    font = QFont(chart.font())
+    font.setPixelSize(THEME.font_size_small)
+    font.setWeight(QFont.Weight.DemiBold)
+    painter.setFont(font)
+    corner = chart.rect().adjusted(THEME.space_md + left, THEME.space_xs, 0, 0)
+    _draw_plated_text(painter, corner, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, name)
+
+
 ON_PLATE = "on_plate"
 
 
@@ -697,6 +710,7 @@ class PhotometricCurveWidget(QWidget):
             return
         if not len(self._curve_pts):
             _fill_ground(painter, self)
+            _draw_name(painter, self)
             return
         w = self.width()
         h = self.height()
@@ -806,6 +820,8 @@ class PhotometricCurveWidget(QWidget):
                 mx = int(_tone_x(value / 255, w))
                 painter.drawLine(mx, 0, mx, h)
         self._draw_clip_indicators(painter, w, h, across=True)
+        # The clip marks take the corner.
+        _draw_name(painter, self, 3 * _CLIP_MARK_PITCH if any(self._clip_low.values()) else 0)
 
     def _draw_backdrop(self, painter: _ChartPainter, w: int, h: int) -> None:
         """The ground, the grid and the negative's histogram, which stay as they are while a print control is
@@ -882,6 +898,8 @@ class PhotometricCurveWidget(QWidget):
             density = min(max(self._probe_x, 0.0), 1.0) * self._density_range
             text = tr("Negative {density} prints as Zone {zone}", density=f"{density:.2f}", zone=ZONE_LABELS[self._zone_at(self._probe_x)])
             _draw_plated_text(painter, row, Qt.AlignmentFlag.AlignLeft, text)
+        else:
+            _draw_name(painter, self)
 
     def _draw_mask_band(self, painter: QPainter, w: int, h: int) -> None:
         """The Contrast Mask's reach: filled between the base curve and the curve a flat
@@ -1316,6 +1334,8 @@ class WaveformWidget(QWidget):
                     painter.setPen(QPen(with_alpha(THEME.text_primary if self._split() else hex_, 220), 1, Qt.PenStyle.DotLine))
                     y = int(min(max(h - tone * h, 1.0), h - 2.0))
                     painter.drawLine(rect.x(), y, rect.x() + rect.width() - 1, y)
+        else:
+            _draw_name(painter, self)
 
         if self._marker is not None and counts is not None:
             x, *tones = self._marker
@@ -1482,6 +1502,7 @@ class VectorscopeWidget(QWidget):
             )
             lx, ly = center.x() + cos * (rim + 8), center.y() - sin * (rim + 8)
             painter.drawText(QRectF(lx - 6, ly - 6, 12, 12), Qt.AlignmentFlag.AlignCenter, label)
+        _draw_name(painter, self)
 
         if self._marker is not None and self._counts is not None:
             a, b = self._marker
@@ -1687,8 +1708,9 @@ class ZoneStripWidget(QWidget):
                     lin = [((c / 255.0) / 12.92 if c / 255.0 <= 0.04045 else ((c / 255.0 + 0.055) / 1.055) ** 2.4) for c in (r, g, b)]
                     luma = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
                     ink = THEME.mark_shadow if luma > 0.179 else THEME.text_on_accent
-                painter.setPen(QPen(QColor(ink)))
-                painter.drawText(cell, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextDontClip, ZONE_LABELS[i])
+                if not self._upright or cell.height() > painter.fontMetrics().capHeight():
+                    painter.setPen(QPen(QColor(ink)))
+                    painter.drawText(cell, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextDontClip, ZONE_LABELS[i])
                 if i == self._traced:
                     painter.setPen(QPen(QColor(THEME.mark_photo), 1))
                     painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1895,8 +1917,8 @@ class _WellEdge(QWidget):
         edge.addRoundedRect(rect, THEME.radius_lg, THEME.radius_lg)
         outside = QPainterPath()
         outside.addRect(QRectF(self.rect()))
-        # The well sits on the panel ground: the corners take its color.
-        painter.fillPath(outside.subtracted(edge), QColor(THEME.bg_panel))
+        # The well sits on a card: the corners take its color.
+        painter.fillPath(outside.subtracted(edge), QColor(THEME.bg_card))
         painter.setPen(QPen(QColor(THEME.border_well), 1))
         for chart in self.parentWidget().shown()[1:]:
             y = chart.y() - 0.5

@@ -76,7 +76,7 @@ class PillSlider(QSlider):
     stepReleased = pyqtSignal()
 
     HEIGHT = 20
-    END_WIDTH = 17
+    END_WIDTH = 20
     # A press this wide round the handle grabs it; the handle is drawn smaller.
     _HANDLE = HEIGHT - 2
     _KNOB = 14
@@ -320,7 +320,7 @@ class PillSlider(QSlider):
         p.fillPath(track, QColor(inks.line if inks else THEME.slider_line))
 
         lit = self._held_side or (0 if self.isSliderDown() else self._hover_side)
-        rest = THEME.border_primary if not live else THEME.text_unit if self.underMouse() else THEME.slider_fill
+        rest = THEME.border_primary if not live else THEME.text_secondary if self.underMouse() else THEME.text_unit
         if inks:
             rest = inks.dim if live and self.underMouse() else inks.off
         half = self._SIGN / 2

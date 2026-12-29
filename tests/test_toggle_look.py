@@ -71,12 +71,41 @@ def test_a_compact_toggle_matches_the_segments_beside_it(qapp):
 
     # Between the chip's rounded corner and the icon, on the current segment and on the other one.
     assert column(toggle, 28) == column(choice, choice.width() - 8)
+    assert column(toggle, 28)[4] == QColor(THEME.bg_input).name(), "the track of every other choice"
     toggle.setChecked(True)
     assert column(toggle, 8) == column(choice, 8)
     assert QColor(THEME.bg_checked).name() in column(toggle, 8)
     toggle.setEnabled(False)
     choice.setEnabled(False)
     assert column(toggle, 8) == column(choice, 8)
+
+
+def test_a_header_toggle_that_is_on_takes_the_chip(qapp):
+    section = CollapsibleSection("Analysis")
+    toggle = section.add_header_toggle("np.zebra", "Clipping Overlay")
+    toggle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    host, _image = _on_card(section)
+
+    def fill() -> str:
+        at = toggle.mapTo(host, QPoint(3, toggle.height() // 2))
+        return host.grab().toImage().pixelColor(at).name()
+
+    assert fill() == QColor(THEME.bg_card).name()
+    toggle.setChecked(True)
+    assert fill() == QColor(THEME.bg_checked).name()
+
+
+def test_a_channel_segment_is_its_letter_in_full_color_also_beside_the_current_one(qapp):
+    from negpy.desktop.view.sidebar.tone import _CH_COLORS, channel_selector
+
+    choice = channel_selector("Channel")
+    choice.resize(choice.sizeHint())
+    image = choice.grab().toImage()
+    for i, (name, color) in enumerate(zip(("Red", "Green", "Blue"), _CH_COLORS), start=1):
+        r = choice._segments()[i].toRect()
+        drawn = [image.pixelColor(x, y).name() for x in range(r.left() + 2, r.right() - 2) for y in range(4, r.height() - 4)]
+        assert max(_contrast(c, THEME.bg_input) for c in drawn) >= 0.95 * _contrast(color, THEME.bg_input), name
+        assert choice.tip_at(r.center())[0] == choice.choice_text(i) == name
 
 
 def test_a_compact_toggle_answers_a_press(qapp):
@@ -165,9 +194,12 @@ def color_scheme():
 def test_text_and_focus_read_on_every_surface_they_lie_on(scheme, color_scheme):
     color_scheme(scheme)
     for ground in (THEME.bg_card, THEME.bg_panel, THEME.bg_input, THEME.bg_well):
-        assert _contrast(THEME.text_hint, ground) >= 4.5, ground
+        for text in (THEME.text_hint, THEME.warn_amber, THEME.error_text):
+            assert _contrast(text, ground) >= 4.5, (text, ground)
     for ground in (THEME.bg_panel, THEME.bg_card):
         assert _contrast(THEME.border_focus, ground) >= 3, ground
+    for ground in (THEME.bg_panel, THEME.bg_card):
+        assert _contrast(THEME.text_unit, ground) >= 3, "the signs of a slider"
     # A tooltip's box and the words in it.
     assert _tip_box().name() == QColor(THEME.bg_selected).name()
     assert _contrast(THEME.text_secondary, THEME.bg_selected) >= 4.5
@@ -199,6 +231,12 @@ def test_a_primary_button_is_a_dark_red_fill(qapp):
     probe = button.geometry().topLeft() + QPoint(4, button.height() // 2)
 
     assert image.pixelColor(probe).name() == QColor(THEME.bg_primary).name()
+
+
+def test_the_primary_action_stands_apart_from_a_chosen_item():
+    assert _contrast(THEME.bg_primary, THEME.bg_checked) >= 1.4
+    for fill in (THEME.bg_primary, THEME.bg_primary_hover):
+        assert _contrast(THEME.text_on_accent, fill) >= 4.5
 
 
 def test_a_progress_bar_fills_with_the_chip(qapp):

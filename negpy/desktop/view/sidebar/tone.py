@@ -32,7 +32,7 @@ _CH_COLORS = (THEME.channel_red_text, THEME.channel_green_text, THEME.channel_bl
 def channel_selector(tooltip: str) -> SegmentedChoice:
     """[Global/R/G/B]: Global edits the shared curve, a channel its per-layer trims."""
     return SegmentedChoice(
-        (("ph.globe", tr("Global")), *(("ph.circle-fill", n, c) for n, c in zip((tr("Red"), tr("Green"), tr("Blue")), _CH_COLORS))),
+        (("ph.globe", tr("Global")), *zip("RGB", (tr("Red"), tr("Green"), tr("Blue")), _CH_COLORS)),
         tooltip,
         icon_only=(1, 2, 3),
     )
