@@ -137,11 +137,24 @@ class _InfoLabel(ElidedLabel):
         layout.draw(QPainter(self), QPointF(x, rect.top() + (rect.height() - line.height()) / 2))
 
 
+class _MessageLabel(ElidedLabel):
+    """Rich text (a Shortcut Hint) draws as Qt draws it, and never elides."""
+
+    def is_elided(self) -> bool:
+        return not Qt.mightBeRichText(self.text()) and super().is_elided()
+
+    def paintEvent(self, a0) -> None:  # noqa: N802
+        if Qt.mightBeRichText(self.text()):
+            QLabel.paintEvent(self, a0)
+        else:
+            super().paintEvent(a0)
+
+
 class CanvasHud(QWidget):
     """
     Line docked below the canvas, on the canvas background: frame info at the sides, the latest
-    message or job in the middle, and job progress as a bar along its top edge. It hides when it has
-    nothing to show, so Frame Info Off gives the canvas its full height at rest.
+    message or job in the middle, and job progress as a bar along its top edge. It keeps one height
+    and stays in place when empty, because each change of its height moves the photo.
     """
 
     abort_requested = pyqtSignal()
@@ -149,8 +162,7 @@ class CanvasHud(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        # A minimum, not a fixed height: a long message wraps and the line grows for it.
-        self.setMinimumHeight(INFO_LINE_HEIGHT)
+        self.setFixedHeight(INFO_LINE_HEIGHT)
 
         self._row = layout = QHBoxLayout(self)
         layout.setContentsMargins(THEME.space_xl, _TEXT_TOP, THEME.space_xl, _TEXT_BOTTOM)
@@ -162,9 +174,7 @@ class CanvasHud(QWidget):
         self.lbl_right.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.lbl_left.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
-        # Wraps: a message that says why a file will not open, and what to do, needs more than one line.
-        self.message = QLabel()
-        self.message.setWordWrap(True)
+        self.message = _MessageLabel()
         self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.message.hide()
 
@@ -181,7 +191,8 @@ class CanvasHud(QWidget):
         self._undo_timer.timeout.connect(self.withdraw_undo)
 
         layout.addWidget(self.lbl_left, 1)
-        layout.addWidget(self.message, 2)
+        # No stretch: a long message takes the room of the sides before it elides.
+        layout.addWidget(self.message)
         layout.addWidget(self.abort_button)
         layout.addWidget(self.undo_button)
         layout.addWidget(self.lbl_right, 1)
@@ -275,10 +286,7 @@ class CanvasHud(QWidget):
     def _show_text(self, text: str, kind: str) -> None:
         self._message_kind = kind
         self._style_message()
-        self.message.setText(text)
-        # A wrapping label asks for more width than a short text needs.
-        self.message.ensurePolished()
-        self.message.setMaximumWidth(max(map(self.message.fontMetrics().horizontalAdvance, text.splitlines())) + THEME.space_sm)
+        self.message.setText(" ".join(text.splitlines()))
         self.message.show()
 
     def _style_message(self) -> None:
@@ -347,7 +355,6 @@ class CanvasHud(QWidget):
         # Equal sides center the message; with none, each side takes the room its text needs.
         for label in (self.lbl_left, self.lbl_right):
             self._row.setStretchFactor(label, 1 if middle else max(1, label.sizeHint().width()))
-        self.setVisible(bool(left or right or self._zoom_note or self._total or middle))
         if (self._done, self._total) != self._shown_progress:
             self._shown_progress = self._done, self._total
             self.update()

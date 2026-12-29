@@ -1019,12 +1019,10 @@ class MainWindow(QMainWindow):
             self.controller.set_status(tr("Could not write {path}", path=path), 4000, kind="error")
 
     def _on_loading_started(self) -> None:
-        """Keep the previous frame visible (dimmed) instead of blanking. The note goes in the strip
-        only while it is up: popping the strip for each load would resize the canvas every frame."""
+        """Keep the previous frame visible (dimmed) instead of blanking."""
         self.empty_state.setVisible(False)
         self.loading_overlay.start()
-        if not self.canvas.hud.isHidden():
-            self.canvas.hud.showMessage(_LOADING_MESSAGE, LoadingOverlay.MAX_VISIBLE_MS)
+        self.canvas.hud.showMessage(_LOADING_MESSAGE, LoadingOverlay.MAX_VISIBLE_MS)
 
     def _stop_loading(self, *_args) -> None:
         self.loading_overlay.stop()

@@ -100,6 +100,31 @@ def test_a_row_that_takes_the_place_of_another_does_not_resize_the_canvas(win):
     assert heights == []
 
 
+@pytest.mark.parametrize("info", [("frame.dng · 6000 × 4000 px", "Grade 2"), ("", "")], ids=["info", "off"])
+def test_an_export_does_not_resize_the_canvas(win, info):
+    hud = win.canvas.hud
+    shown = hud._info
+    hud.update_info(*info)
+    QApplication.processEvents()
+    heights = []
+    resized = win.canvas.resizeEvent
+    win.canvas.resizeEvent = lambda event: heights.append(event.size().height()) or resized(event)
+    try:
+        for step in (
+            lambda: win._on_batch_started("Exporting", True),
+            lambda: win._on_batch_progress(1, 1, "frame.dng"),
+            win._on_batch_finished,
+            lambda: win._on_export_finished(3.21, [], "/scans/" + "2026-12 Marbella Portra 400 roll 03/" * 6),
+            hud._expire_message,
+        ):
+            step()
+            QApplication.processEvents()
+    finally:
+        del win.canvas.resizeEvent
+        hud.update_info(*shown)
+    assert heights == []
+
+
 @pytest.mark.parametrize("row", ["_view_row", "_tool_row", "_proof_row", "_zone_row", "_average_row", "_light_table_row", "_roll_row"])
 def test_every_row_fits_the_height_of_the_bar(win, row):
     assert getattr(win.toolbar, row).sizeHint().height() <= BAR_BUTTON_HEIGHT
