@@ -940,16 +940,6 @@ ROLL_DEFAULT_FIELDS: Dict[str, tuple] = {
             "analysis_buffer",
             "luma_range_clip",
             "color_range_clip",
-            # Film-base (Dmin) and Dmax corrections, per dye layer: a fact of the stock
-            # and its development, not of one frame.
-            "white_point_offset",
-            "black_point_offset",
-            "white_point_trim_red",
-            "white_point_trim_green",
-            "white_point_trim_blue",
-            "black_point_trim_red",
-            "black_point_trim_green",
-            "black_point_trim_blue",
         ),
     ),
     # Which baseline this frame's bounds come from -- the roll's shared meter or its own

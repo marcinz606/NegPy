@@ -770,7 +770,8 @@ class GearPresetsPanel(QWidget):
 
         self.edit_btn = labeled_action("fa5s.pen", tr("Edit"), tr("Rename the preset, or change which fields it stores"))
         self.edit_btn.clicked.connect(self._edit_preset)
-        root.addLayout(header_actions(section_subheader(tr("DETAILS")), self.edit_btn))
+        self._details_header = section_subheader(tr("DETAILS"))
+        root.addLayout(header_actions(self._details_header, self.edit_btn))
 
         self.preset_panel = QWidget()
         preset_layout = QVBoxLayout(self.preset_panel)
@@ -914,7 +915,8 @@ class GearPresetsPanel(QWidget):
         has_frame = self._current_config_fn() is not None
         self.add_btn.setEnabled(has_frame)
         self.apply_btn.setEnabled(has_frame and self._apply_allowed and bool(self._selected_preset()))
-        self.edit_btn.setEnabled(bool(self._selected_preset()))
+        for widget in (self._details_header, self.edit_btn, self.preset_panel):
+            widget.setVisible(bool(self._selected_preset()))
 
     def _on_preset_menu(self, pos) -> None:
         item = self.item_list.itemAt(pos)
@@ -1222,7 +1224,6 @@ class GearPresetsPanel(QWidget):
         self.presets_changed.emit()
 
     def _clear_form(self) -> None:
-        self.preset_name_label.setText(tr("No preset selected"))
         self._updating = True
         try:
             self.preset_notes_edit.clear()

@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from negpy.features.exposure.stats import negative_statistics
+from negpy.features.exposure.stats import FACT_ROWS, negative_statistics
 from negpy.features.retouch.logic import repair_coverage
 
 
@@ -73,7 +73,7 @@ class TestStatsWidgetCapacity(unittest.TestCase):
         """Repair pushed the read-out past the four rows the widget used to hold."""
         from negpy.desktop.view.widgets.stats import NegativeStatsWidget
 
-        rows = negative_statistics(1.3, 0.46, 0.0, 0.0, scan_clip=(0.5, 0.0, 0.0), repair=(0.02, 0.0, 0.0))
+        rows = negative_statistics(1.3, 0.46, 0.0, 0.0, scan_clip=(0.5, 0.0, 0.0), repair=(0.02, 0.0, 0.0))[FACT_ROWS:]
         widget = NegativeStatsWidget()
         widget.update_stats(rows)
         self.assertGreaterEqual(widget._ROWS, len(rows))
@@ -83,7 +83,7 @@ class TestStatsWidgetCapacity(unittest.TestCase):
         from negpy.desktop.view.widgets.stats import NegativeStatsWidget
 
         widget = NegativeStatsWidget()
-        widget.update_stats(negative_statistics(1.3, 0.46, 0.0, 0.0))
+        widget.update_stats(negative_statistics(1.3, 0.46, 0.0, 0.0)[FACT_ROWS:])
         self.assertTrue(all(lbl.isVisibleTo(widget) for lbl in widget._names))
 
 

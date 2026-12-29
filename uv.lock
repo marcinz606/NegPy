@@ -154,7 +154,7 @@ wheels = [
 
 [[package]]
 name = "dimage5400"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "libusb-package", marker = "sys_platform == 'win32'" },
@@ -162,9 +162,9 @@ dependencies = [
     { name = "pyusb" },
     { name = "tifffile" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7c/6b/f79852b37d1a57ba7a697b456cef5b7baf76ba8266c7f94efa82fc167e98/dimage5400-0.1.0.tar.gz", hash = "sha256:9d91e6de92bb29d803eebce9980ebb8214867df8b509547dab3684d691eeef56", size = 51390, upload-time = "2026-11-28T06:06:16.755Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/04/b5/39fb2e7bd66432125530e2b36744d71c2c47e71fc12d0a5674d439b9b7f7/dimage5400-0.1.1.tar.gz", hash = "sha256:bc4357e1ade6faec41473e8d0df1853c6df3573315cc755f5311499191707f4b", size = 214961, upload-time = "2026-12-28T11:01:09.892Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/14/34/3d3c3cefed6d162f93158aba2c1f4ae832927ff89b2112c77ae647d11014/dimage5400-0.1.0-py3-none-any.whl", hash = "sha256:9da782e265c0f3248699930545124e4d0abd041ca218d7cffceb04346f575d37", size = 47132, upload-time = "2026-11-28T06:06:15.727Z" },
+    { url = "https://files.pythonhosted.org/packages/36/f7/a76f7435b92d4b19b91c119a1d38e033316b705931d5c7c464aa9394e77b/dimage5400-0.1.1-py3-none-any.whl", hash = "sha256:4c2bcf3a2367bfd9d2c41eefa69ba99100ec5bc8976d4c0e03f4c43dd4e02a8d", size = 49832, upload-time = "2026-12-28T11:01:08.789Z" },
 ]
 
 [[package]]
@@ -430,7 +430,7 @@ sane = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dimage5400", marker = "extra == 'dimage5400'", specifier = "==0.1.0" },
+    { name = "dimage5400", marker = "extra == 'dimage5400'", specifier = "==0.1.1" },
     { name = "gphoto2", marker = "sys_platform != 'win32' and extra == 'camera'", specifier = ">=2.5" },
     { name = "imagecodecs", specifier = "==2026.6.6" },
     { name = "imageio", specifier = "==2.37.3" },
@@ -466,7 +466,7 @@ dev = [
     { name = "ruff", specifier = "==0.14.10" },
     { name = "ty", specifier = ">=0.0.26" },
 ]
-dimage5400 = [{ name = "dimage5400", specifier = "==0.1.0" }]
+dimage5400 = [{ name = "dimage5400", specifier = "==0.1.1" }]
 nkscan = [{ name = "nkscan", specifier = ">=0.24.0" }]
 pieusb = [{ name = "pieusb", specifier = ">=0.3.7" }]
 plustek = [{ name = "pyopticfilm", specifier = ">=1.4" }]

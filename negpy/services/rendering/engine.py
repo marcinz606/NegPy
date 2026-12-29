@@ -55,8 +55,9 @@ logger = get_logger(__name__)
 def base_processor(settings: WorkspaceConfig) -> Any:
     """The base stage's normalization: the negative's measured stretch, or a slide's fixed window."""
     if render_path(settings.process) is RenderPath.PRINT:
-        return NormalizationProcessor(settings.process)
-    return TransparencyBaseProcessor(settings.process, slide_exposure(settings.process, settings.exposure).cast_removal_strength)
+        return NormalizationProcessor(settings.process, APP_CONFIG.preview_render_size)
+    cast_strength = slide_exposure(settings.process, settings.exposure).cast_removal_strength
+    return TransparencyBaseProcessor(settings.process, cast_strength, APP_CONFIG.preview_render_size)
 
 
 def exposure_processor(settings: WorkspaceConfig, white_space: str = "") -> Any:
@@ -257,6 +258,8 @@ class DarkroomEngine:
             settings.process.locked_ceils,
             settings.process.local_floors,
             settings.process.local_ceils,
+            settings.process.manual_dmin,
+            settings.process.manual_dmax,
             settings.process.white_point_offset,
             settings.process.black_point_offset,
             settings.process.white_point_trim_red,

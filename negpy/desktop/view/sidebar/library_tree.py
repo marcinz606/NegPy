@@ -3,8 +3,8 @@ import os
 from typing import Any
 
 import qtawesome as qta
-from PyQt6.QtCore import QDateTime, QLocale, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QShortcut
+from PyQt6.QtCore import QDateTime, QLocale, QModelIndex, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from negpy.desktop.view.sidebar.roll import BATCH_ANALYSIS_DISABLED_TOOLTIP, BATCH_ANALYSIS_TOOLTIP
+from negpy.desktop.view.sidebar.roll import BATCH_ANALYSIS_TOOLTIP
 from negpy.desktop.view.confirm import (
     confirm_delete_named,
     confirm_delete_several,
@@ -40,17 +40,19 @@ from negpy.desktop.view.shortcut_registry import label_with_shortcut, tooltip_wi
 from negpy.desktop.view.styles.templates import (
     TOOLBAR_BUTTON_HEIGHT,
     TOOLBAR_ICON_SIZE,
-    accessible_name_from_tooltip,
     hint_label,
     labeled_action,
     wrap_tooltip,
 )
-from negpy.desktop.view.widgets.flat_rows import ICON, more_press, more_rect, paint_fill, paint_more, paint_pill, two_line_rects
+from negpy.desktop.view.widgets.flat_rows import ICON, more_rect, paint_fill, paint_more, paint_pill
+from negpy.desktop.view.widgets.collapsible import headless_card
+from negpy.desktop.view.widgets.roll_details import RollDetails
 from negpy.desktop.view.widgets.sort_button import SortButton
 from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.workers.roll_photos import spread
 from negpy.kernel.system.text import count_of
 from negpy.services.assets import rolls
-from negpy.services.assets.composites import frame_count, saved_composites
+from negpy.services.assets.composites import frame_paths, saved_composites
 from negpy.services.assets.library import folder_counts, folder_image_paths, folder_label
 from negpy.services.assets.rehome import (
     RELINK_FOLDER_TAKEN,
@@ -98,10 +100,10 @@ _RELINK_MESSAGES = {
     RELINK_NOT_A_FOLDER: tr("That folder is not available."),
     RELINK_NOT_A_FOLDER_ROLL: tr("This roll no longer exists as a folder roll."),
 }
-# The line under a roll's name (count, film mode, stock, scenes, date), or a folder row's roll count.
+# What the details card says of a roll (count, film mode, stock, scenes, date), or a folder row's roll count.
 _DETAIL_ROLE = Qt.ItemDataRole.UserRole + 4
-# The film-mode dot ahead of that line; "" for none.
-_DOT_ROLE = Qt.ItemDataRole.UserRole + 5
+# The film mode's (name, dot color); ("", "") for none.
+_MODE_ROLE = Qt.ItemDataRole.UserRole + 5
 _FRAMES_ROLE = Qt.ItemDataRole.UserRole + 6
 # A folder row's roll-name prefix ("a/b"): the row's identity, since rolls from two disk trees can share it.
 _PREFIX_ROLE = Qt.ItemDataRole.UserRole + 7
@@ -109,14 +111,19 @@ _PREFIX_ROLE = Qt.ItemDataRole.UserRole + 7
 _PATH_ROLE = Qt.ItemDataRole.UserRole + 8
 # A virtual roll's last disk check: (a folder of its frames is gone, count of frames not on disk), or None before one.
 _GONE_ROLE = Qt.ItemDataRole.UserRole + 9
+# The amber words on a roll's row when files are not on disk; "" for none.
+_NOTE_ROLE = Qt.ItemDataRole.UserRole + 10
+# The files the details card shows.
+_PHOTOS_ROLE = Qt.ItemDataRole.UserRole + 11
 
 
 def _gone(item: QTreeWidgetItem) -> tuple[bool, int]:
     return item.data(0, _GONE_ROLE) or (False, 0)
 
 
-_ROLL_ROW = 46
-_FOLDER_ROW = 30
+_ROW = 28
+# Above a folder row, and between a folder's rolls and the roll after them.
+_GROUP_GAP = THEME.space_lg
 
 # The Setup card's names and the Film Strip's mode colors.
 _MODES = {
@@ -152,6 +159,12 @@ def _disk_state(path: Any) -> Any:
     return (not all(present.values()), gone)
 
 
+def _name_parts(entry: dict) -> list[str]:
+    """A folder roll's name as its folders and itself; a virtual roll's name is one part, whatever it holds."""
+    name = entry.get("name", "")
+    return name.split(rolls.ROLL_PATH_SEP) if entry.get("kind") == "folder" else [name]
+
+
 def _short_date(timestamp: float) -> str:
     date = QDateTime.fromSecsSinceEpoch(int(timestamp)).date()
     same_year = date.year() == QDateTime.currentDateTime().date().year()
@@ -160,20 +173,29 @@ def _short_date(timestamp: float) -> str:
 
 
 class _RollDelegate(QStyledItemDelegate):
-    """A roll row: its name over a line that says what it is, the open roll marked with an Open
-    pill, ⋮ on hover. A folder row is one line: the folder and how many rolls it holds."""
+    """A roll row: its name, film mode and photo count in columns, the open roll marked with an Open
+    pill. A folder row heads its rolls with a line and how many it holds."""
 
     def __init__(self, tree: QTreeWidget, active_roll):
         super().__init__(tree)
+        self._tree = tree
         self._active_roll = active_roll
 
+    def gap(self, index) -> int:
+        """The space above a row, which its fill, ⋮ and chevron leave out."""
+        above = next((r for r in range(index.row() - 1, -1, -1) if not self._tree.isRowHidden(r, index.parent())), None)
+        if above is None:
+            return 0
+        return _GROUP_GAP if None in (index.data(_ROLL_ID_ROLE), index.siblingAtRow(above).data(_ROLL_ID_ROLE)) else 0
+
     def sizeHint(self, option, index) -> QSize:  # noqa: N802
-        return QSize(option.rect.width(), _ROLL_ROW if index.data(_ROLL_ID_ROLE) is not None else _FOLDER_ROW)
+        return QSize(option.rect.width(), _ROW + self.gap(index))
 
     def paint(self, p: QPainter, option, index) -> None:
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = option.rect.adjusted(0, 1, 0, -1)
+        row = option.rect.adjusted(0, self.gap(index), 0, 0)
+        rect = row.adjusted(0, 1, 0, -1)
         roll_id = index.data(_ROLL_ID_ROLE)
         is_open = roll_id is not None and roll_id == self._active_roll()
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
@@ -184,48 +206,65 @@ class _RollDelegate(QStyledItemDelegate):
         font.setPixelSize(THEME.font_size_base)
         small = QFont(font)
         small.setPixelSize(THEME.font_size_small)
+        name_font = QFont(font)
+        name_font.setWeight(QFont.Weight(THEME.weight_semibold if is_open or roll_id is None else THEME.weight_regular))
+        metrics, small_metrics = QFontMetrics(name_font), QFontMetrics(small)
         x = rect.left() + THEME.space_lg
-        icon = index.data(Qt.ItemDataRole.DecorationRole)
-        if icon is not None:
-            icon.paint(p, QRect(x, rect.center().y() - ICON // 2, ICON, ICON))
-            x += ICON + THEME.space_lg
-        right = more_rect(option.rect).left() - THEME.space_md
+        right = more_rect(row).left() - THEME.space_md
         name = index.data(Qt.ItemDataRole.DisplayRole) or ""
-        detail = index.data(_DETAIL_ROLE) or ""
+
+        def small_text(text: str, left: int, width: int, color: str, align=Qt.AlignmentFlag.AlignLeft) -> None:
+            p.setFont(small)
+            p.setPen(QColor(color))
+            p.drawText(QRect(left, rect.top(), width, rect.height()), Qt.AlignmentFlag.AlignVCenter | align, text)
+
+        def name_text(color: str, room: int) -> int:
+            text = metrics.elidedText(name, Qt.TextElideMode.ElideRight, room)
+            p.setFont(name_font)
+            p.setPen(QColor(color))
+            p.drawText(QRect(x, rect.top(), room, rect.height()), Qt.AlignmentFlag.AlignVCenter, text)
+            return metrics.horizontalAdvance(text)
 
         if roll_id is None:
-            p.setFont(small)
-            p.setPen(QColor(THEME.text_hint))
-            width = QFontMetrics(small).horizontalAdvance(detail)
-            p.drawText(QRect(right - width, rect.top(), width, rect.height()), Qt.AlignmentFlag.AlignVCenter, detail)
-            p.setFont(font)
-            p.setPen(QColor(THEME.text_secondary))
-            text = QFontMetrics(font).elidedText(name, Qt.TextElideMode.ElideRight, right - width - THEME.space_md - x)
-            p.drawText(QRect(x, rect.top(), right - x, rect.height()), Qt.AlignmentFlag.AlignVCenter, text)
+            detail = index.data(_DETAIL_ROLE) or ""
+            width = small_metrics.horizontalAdvance(detail)
+            small_text(detail, right - width, width, THEME.text_hint)
+            end = x + name_text(THEME.text_secondary, right - width - 2 * THEME.space_lg - x)
+            y = rect.center().y()
+            p.setPen(QColor(THEME.border_primary))
+            p.drawLine(end + THEME.space_lg, y, max(end + THEME.space_lg, right - width - THEME.space_lg), y)
             p.restore()
             return
 
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        if icon is not None:
+            icon.paint(p, QRect(x, rect.center().y() - ICON // 2, ICON, ICON))
+            x += ICON + THEME.space_md
+        # text_hint is too dim on the chips.
+        ink = THEME.text_secondary if is_open or selected else THEME.text_hint
+        if not index.data(_MISSING_ROLE):
+            count = small_metrics.horizontalAdvance("0000")
+            small_text(str(index.data(_FRAMES_ROLE) or 0), right - count, count, ink, Qt.AlignmentFlag.AlignRight)
+            mode, dot = index.data(_MODE_ROLE) or ("", "")
+            dot_width = 7 + THEME.space_md
+            width = dot_width + max(small_metrics.horizontalAdvance(label) for label, _color in _MODES.values())
+            right -= count + THEME.space_lg + width
+            if mode:
+                small_text(mode, right + dot_width, width - dot_width, ink)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(dot))
+                p.drawEllipse(right, rect.center().y() - 3, 7, 7)
+            right -= THEME.space_lg
+        note = index.data(_NOTE_ROLE)
+        if note:
+            width = small_metrics.horizontalAdvance(note)
+            small_text(note, right - width, width, THEME.warn_amber)
+            right -= width + THEME.space_lg
         if is_open:
-            right = paint_pill(p, right, rect.center().y(), tr("Open"), small, accent=True) - THEME.space_md
-        name_font = QFont(font)
-        name_font.setWeight(QFont.Weight(THEME.weight_semibold if is_open else THEME.weight_regular))
-        name_metrics, small_metrics = QFontMetrics(name_font), QFontMetrics(small)
-        name_line, line = two_line_rects(rect, x, right, name_metrics, small_metrics)
-        p.setFont(name_font)
-        p.setPen(QColor(THEME.text_primary))
-        p.drawText(name_line, Qt.AlignmentFlag.AlignVCenter, name_metrics.elidedText(name, Qt.TextElideMode.ElideRight, right - x))
-        # The dot's slot stays when a roll records no film mode, so the lines align.
-        dot = index.data(_DOT_ROLE)
-        if dot:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(dot))
-            p.drawEllipse(line.left(), line.center().y() - 3, 7, 7)
-        line.setLeft(line.left() + 7 + THEME.space_md)
-        p.setFont(small)
-        p.setPen(QColor(THEME.warn_amber if index.data(_MISSING_ROLE) else THEME.text_hint))
-        p.drawText(line, Qt.AlignmentFlag.AlignVCenter, small_metrics.elidedText(detail, Qt.TextElideMode.ElideRight, line.width()))
-        if hover:
-            paint_more(p, option.rect)
+            right = paint_pill(p, right, rect.center().y(), tr("Open"), small, accent=True) - THEME.space_lg
+        name_text(THEME.text_primary, right - x)
+        if hover or selected or is_open:
+            paint_more(p, row)
         p.restore()
 
 
@@ -238,12 +277,22 @@ class _RollTree(QTreeWidget):
         super().__init__()
         self.setMouseTracking(True)
         self.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setIndentation(THEME.space_2xl)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu_requested)
 
+    def _gap(self, index: QModelIndex) -> int:
+        delegate = self.itemDelegate()
+        return delegate.gap(index) if isinstance(delegate, _RollDelegate) else 0
+
+    def drawBranches(self, painter, rect, index) -> None:  # noqa: N802
+        super().drawBranches(painter, rect.adjusted(0, self._gap(index), 0, 0), index)
+
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        pos = more_press(self, event)
-        if pos is not None and self.itemAt(pos).data(0, _ROLL_ID_ROLE) is not None:
+        pos = event.position().toPoint()
+        index = self.indexAt(pos)
+        row = self.visualRect(index).adjusted(0, self._gap(index), 0, 0) if index.isValid() else QRect()
+        if index.data(_ROLL_ID_ROLE) is not None and more_rect(row).contains(pos):
             self.menu_requested.emit(pos)
             return
         super().mousePressEvent(event)
@@ -258,8 +307,8 @@ class LibraryTree(QWidget):
     -- is what is opened, renamed or deleted. NegPy owns nothing on disk here.
     Refresh finds new roll folders under those parents and marks rolls whose folder is gone.
 
-    Click selects, double-click or Enter opens a roll -- opening is the expensive
-    step, so it waits for the second click.
+    Click selects and shows the roll in the details card, double-click or Enter opens it --
+    opening is the expensive step, so it waits for the second click.
     """
 
     rolls_changed = pyqtSignal()  # a roll was imported, renamed or deleted
@@ -273,6 +322,7 @@ class LibraryTree(QWidget):
         self._gear = None
         # True while the tree opens folders on its own, so the saved state ignores those expands.
         self._auto_expanding = False
+        self._filtering = False
         self._shown_open_roll = None
         self._collapsed: set[str] = set()
         self._init_ui()
@@ -298,26 +348,24 @@ class LibraryTree(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(THEME.space_sm)
 
-        # Hidden at rest so the Library stays uncluttered; Cmd+F or the search button opens it.
+        self.details = RollDetails(self.controller.asset_store)
+        self.details.open_requested.connect(lambda: self._on_details(self.controller.open_roll))
+        self.details.locate_requested.connect(lambda: self._on_details(self.locate_folder))
+        self.details.menu_requested.connect(self._show_details_menu)
+        self.details_card = headless_card(self.details)
+        layout.addWidget(self.details_card)
+
         self.filter_input = QLineEdit()
         self.filter_input.setPlaceholderText(tr("Filter rolls…"))
-        self.filter_input.setToolTip(tr("Show the rolls whose name or line under it holds this text"))
         self.filter_input.setClearButtonEnabled(True)
         self.filter_input.addAction(qta.icon("fa5s.search", color=THEME.text_secondary), QLineEdit.ActionPosition.LeadingPosition)
         self.filter_input.setFixedHeight(TOOLBAR_BUTTON_HEIGHT)
         self.filter_input.setMinimumWidth(40)
-        self.filter_input.hide()
-        self.filter_input.textChanged.connect(self._on_filter_text_changed)
-
-        self.filter_btn = QToolButton()
-        self.filter_btn.setCheckable(True)
-        self.filter_btn.setIcon(
-            qta.icon("fa5s.search", color=THEME.text_hint, color_on=THEME.text_primary, color_disabled=THEME.text_muted)
-        )
+        self.filter_input.textChanged.connect(self._apply_filter)
         self.apply_shortcut_tooltips()
-        self.filter_btn.toggled.connect(self._on_filter_btn_toggled)
 
-        self.sort_btn = SortButton((("name", tr("Name")), ("date", tr("Date"))), tr("Sort the roll list"))
+        self.sort_btn = SortButton((("name", tr("Name")), ("date", tr("Date Added"))), tr("Sort the roll list"))
+        self.sort_btn.setAccessibleName(tr("Sort the roll list"))
         self.sort_btn.order_selected.connect(lambda order: self.set_sort(order, self._sort_descending, save=True))
         self.sort_btn.direction_selected.connect(lambda descending: self.set_sort(self._sort_order, descending, save=True))
 
@@ -354,25 +402,26 @@ class LibraryTree(QWidget):
         self.index_action.setVisible(False)
         self.more_btn.setMenu(more_menu)
 
-        for btn in (self.filter_btn, self.sort_btn, self.import_btn, self.more_btn):
+        for btn in (self.sort_btn, self.import_btn, self.more_btn):
             btn.setProperty("boxed", True)
             btn.setIconSize(QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE))
             btn.setFixedHeight(TOOLBAR_BUTTON_HEIGHT)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
         for btn in (self.sort_btn, self.import_btn):
-            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             btn.setProperty("dropdown", True)
+        # The search field needs the width; the menu ticks the order in use.
+        self.sort_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.import_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.set_sort(self._sort_order, self._sort_descending)
 
         toolbar = QHBoxLayout()
         toolbar.setContentsMargins(0, 0, 0, 0)
         toolbar.setSpacing(THEME.space_sm)
-        toolbar.addStretch(1)
-        for btn in (self.filter_btn, self.sort_btn, self.import_btn, self.more_btn):
+        toolbar.addWidget(self.filter_input, 1)
+        for btn in (self.sort_btn, self.import_btn, self.more_btn):
             toolbar.addWidget(btn)
         self._toolbar = toolbar
         layout.addLayout(toolbar)
-        layout.addWidget(self.filter_input)
 
         self.tree = _RollTree()
         self.tree.setObjectName("roll_tree")
@@ -382,6 +431,7 @@ class LibraryTree(QWidget):
         self.tree.setItemDelegate(_RollDelegate(self.tree, lambda: self.controller.state.active_roll_id))
         self.tree.itemDoubleClicked.connect(self._on_double_clicked)
         self.tree.menu_requested.connect(self._show_context_menu)
+        self.tree.itemSelectionChanged.connect(self._show_details)
         self.tree.itemExpanded.connect(lambda item: self._remember_folder(item, collapsed=False))
         self.tree.itemCollapsed.connect(lambda item: self._remember_folder(item, collapsed=True))
         # A scoped shortcut rather than an event filter: a filter object that outlives the tree, or
@@ -425,47 +475,60 @@ class LibraryTree(QWidget):
         QWidget.setTabOrder(self.more_btn, btn)
 
     def apply_shortcut_tooltips(self) -> None:
-        tip = tooltip_with_shortcut(tr("Filter rolls…"), "focus_search")
-        self.filter_btn.setToolTip(wrap_tooltip(tip))
-        self.filter_btn.setAccessibleName(accessible_name_from_tooltip(tip))
-
-    def _on_filter_text_changed(self, text: str) -> None:
-        if text and not self.filter_btn.isChecked() and not self.tree.isHidden():
-            self.filter_btn.blockSignals(True)
-            self.filter_btn.setChecked(True)
-            self.filter_btn.blockSignals(False)
-            self.filter_input.show()
-        self._apply_filter()
-
-    def _on_filter_btn_toggled(self, checked: bool) -> None:
-        self.filter_input.setVisible(checked)
-        if checked:
-            self.filter_input.setFocus()
-            self.filter_input.selectAll()
-        else:
-            if self.filter_input.text():
-                self.filter_input.clear()
-            if not self.tree.isHidden():
-                self.tree.setFocus()
+        tip = tooltip_with_shortcut(tr("Show only the rolls whose name, folder, film or other facts hold this text"), "focus_search")
+        self.filter_input.setToolTip(wrap_tooltip(tip))
 
     def focus_filter_bar(self) -> bool:
-        """Open and focus the roll filter input; selects existing text when already open."""
+        """Focus the roll filter and select its text."""
         if self.tree.isHidden():
             return False
         # A floating panel is a window of its own, and only the active window gets the keys.
         self.activateWindow()
-        if not self.filter_btn.isChecked():
-            self.filter_btn.setChecked(True)
-        else:
-            self.filter_input.show()
-            self.filter_input.setFocus()
-            self.filter_input.selectAll()
+        self.filter_input.setFocus()
+        self.filter_input.selectAll()
         return True
 
     def close_filter_bar(self) -> None:
-        if self.filter_input.text():
-            self.filter_input.clear()
-        self.filter_btn.setChecked(False)
+        self.filter_input.clear()
+
+    def _details_item(self) -> QTreeWidgetItem | None:
+        """The roll the details card shows: the current one of the selection, else the open roll."""
+        selected = [item for item in self.tree.selectedItems() if item.data(0, _ROLL_ID_ROLE) is not None]
+        if selected:
+            current = self.tree.currentItem()
+            return next((item for item in selected if item is current), selected[-1])
+        active = self.controller.state.active_roll_id
+        return next((item for item in self._roll_items() if item.data(0, _ROLL_ID_ROLE) == active), None)
+
+    def _show_details(self) -> None:
+        # A rebuild clears the selection on its way; it calls this once it is done.
+        if self._auto_expanding:
+            return
+        item = self._details_item()
+        if item is None:
+            self.details.show_nothing()
+            return
+        roll_id = item.data(0, _ROLL_ID_ROLE)
+        defaults = (rolls.roll_for_id(self.repo, roll_id) or {}).get("defaults") or {}
+        self.details.show_roll(
+            roll_id,
+            item.text(0),
+            item.data(0, _DETAIL_ROLE) or "",
+            item.data(0, _PHOTOS_ROLE) or [],
+            defaults.get("process_mode") or "",
+            is_open=roll_id == self.controller.state.active_roll_id,
+            missing=bool(item.data(0, _MISSING_ROLE)),
+        )
+
+    def _on_details(self, act) -> None:
+        item = self._details_item()
+        if item is not None:
+            act(item.data(0, _ROLL_ID_ROLE))
+
+    def _show_details_menu(self, pos: QPoint) -> None:
+        item = self._details_item()
+        if item is not None:
+            self._show_menu(item, pos)
 
     def prompt_import_folder(self) -> bool:
         """Import Folder as a Roll: recognize one folder and open it.
@@ -618,10 +681,15 @@ class LibraryTree(QWidget):
         self._sort_descending = descending
         self.reload()
 
-    def _sorted(self, entries: list) -> list:
+    def _sorted(self, entries: list, skip: int) -> list:
+        """In the order picked; a name sorts without its first *skip* folders, which the list does not show."""
         if self._sort_order == "date":
             return sorted(entries, key=lambda pair: pair[1].get("created_at", 0.0), reverse=self._sort_descending)
-        return sorted(entries, key=lambda pair: pair[1].get("name", "").casefold(), reverse=self._sort_descending)
+        return sorted(
+            entries,
+            key=lambda pair: [part.casefold() for part in _name_parts(pair[1])[skip if pair[1].get("kind") == "folder" else 0 :]],
+            reverse=self._sort_descending,
+        )
 
     def sync_ui(self) -> None:
         """Shows Index Library only once the feature is on, and only once the model
@@ -635,6 +703,7 @@ class LibraryTree(QWidget):
             # The open roll's mark follows the session, which never rebuilds the tree.
             self.tree.viewport().update()
             self._show_open_roll()
+            self._show_details()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -688,6 +757,7 @@ class LibraryTree(QWidget):
             changed = True
         if changed:
             self._apply_filter()
+            self._show_details()
         self.tree.viewport().update()
         if self._recheck:
             self.check_folders()
@@ -722,6 +792,7 @@ class LibraryTree(QWidget):
         finally:
             self._auto_expanding = False
         self._show_open_roll()
+        self._show_details()
         self.check_folders()
 
     def _show_open_roll(self) -> None:
@@ -746,11 +817,14 @@ class LibraryTree(QWidget):
         saved = self.repo.get_global_setting(rolls.COLLAPSED_FOLDERS_KEY, [])
         self._collapsed = {key for key in saved if isinstance(key, str)} if isinstance(saved, list) else set()
         self.tree.clear()
-        entries = self._sorted(rolls.all_rolls_sorted(self.repo))
+        entries = rolls.all_rolls_sorted(self.repo)
+        skip = self._shared_root([_name_parts(entry) for _roll_id, entry in entries if entry.get("kind") == "folder"])
+        entries = self._sorted(entries, skip)
         self.empty_label.setVisible(not entries)
         self.tree.setVisible(bool(entries))
-        self.filter_btn.setEnabled(bool(entries))
-        if not entries and self.filter_btn.isChecked():
+        self.details_card.setVisible(bool(entries))
+        self.filter_input.setEnabled(bool(entries))
+        if not entries:
             self.close_filter_bar()
         stock_ids = {(entry.get("defaults") or {}).get("film_stock_id") for _roll_id, entry in entries} - {None, ""}
         self._gear = GearProfiles.load_library() if stock_ids else None
@@ -759,9 +833,9 @@ class LibraryTree(QWidget):
         # of one name, so it keeps every folder path under it.
         folders: dict[str, QTreeWidgetItem] = {}
         for roll_id, entry in entries:
-            parts = entry.get("name", "").split(rolls.ROLL_PATH_SEP) if entry.get("kind") == "folder" else [entry.get("name", "")]
+            parts = _name_parts(entry)
             parent = self.tree.invisibleRootItem()
-            for depth in range(1, len(parts)):
+            for depth in range(1 + skip, len(parts)):
                 key = rolls.ROLL_PATH_SEP.join(parts[:depth])
                 folder_path = entry.get("folder_path", "").rstrip("/\\")
                 for _ in range(len(parts) - depth):
@@ -774,8 +848,8 @@ class LibraryTree(QWidget):
                 parent = folders[key]
             parent.addChild(self._make_item(roll_id, entry, parts[-1]))
         self._nest_parent_rolls(folders)
+        self._merge_single_rolls(folders)
         for item in folders.values():
-            item.setData(0, _DETAIL_ROLE, count_of(self._leaf_count(item), "roll"))
             item.setExpanded(item.data(0, _PREFIX_ROLE) not in self._collapsed)
         if not self._collapsed <= folders.keys():
             self._collapsed &= folders.keys()
@@ -785,6 +859,27 @@ class LibraryTree(QWidget):
         self._apply_filter()
         if selected:
             self._select_roll(selected)
+
+    @staticmethod
+    def _shared_root(names: list[list[str]]) -> int:
+        """1 when one folder holds every folder roll and has folders in it, so its row would only indent the list; else 0.
+        A lone folder of rolls keeps its row, because its name can be the only date "01" has."""
+        nested = max((len(parts) for parts in names), default=0) > 2
+        return int(nested and all(len(parts) > 1 for parts in names) and len({parts[0] for parts in names}) == 1)
+
+    def _merge_single_rolls(self, folders: dict[str, QTreeWidgetItem]) -> None:
+        """A folder row with one roll becomes that roll's row, named "folder / roll"."""
+        for key in sorted(folders, key=lambda prefix: prefix.count(rolls.ROLL_PATH_SEP), reverse=True):
+            row = folders[key]
+            if row.childCount() != 1 or row.child(0).data(0, _ROLL_ID_ROLE) is None:
+                continue
+            parent = row.parent() or self.tree.invisibleRootItem()
+            index = parent.indexOfChild(row)
+            item = row.takeChild(0)
+            item.setText(0, f"{row.text(0)} / {item.text(0)}")
+            parent.takeChild(index)
+            parent.insertChild(index, item)
+            del folders[key]
 
     def _nest_parent_rolls(self, folders: dict[str, QTreeWidgetItem]) -> None:
         """Move each folder roll whose folder is a folder row's folder to the top of that row,
@@ -842,7 +937,6 @@ class LibraryTree(QWidget):
         item = QTreeWidgetItem([name])
         item.setFlags(Qt.ItemFlag.ItemIsEnabled)
         item.setData(0, _FOLDER_ROLE, [])
-        item.setIcon(0, qta.icon("mdi6.folder-open-outline", color=THEME.text_secondary))
         return item
 
     @staticmethod
@@ -894,9 +988,6 @@ class LibraryTree(QWidget):
         item.setData(0, _MISSING_ROLE, missing)
         item.setData(0, _PATH_ROLE, folder_path if is_folder else list(entry.get("member_paths") or ()))
         self._set_detail(item, roll_id, entry)
-        # Roll kind reads off the icon's shape: a folder roll is a folder, a virtual one
-        # the search it was built from.
-        item.setIcon(0, qta.icon("mdi6.folder-outline" if is_folder else "mdi6.text-search", color=THEME.text_secondary))
         self._set_tooltips(item, entry, missing)
         return item
 
@@ -920,19 +1011,28 @@ class LibraryTree(QWidget):
         )
 
     def _set_detail(self, item: QTreeWidgetItem, roll_id: str, entry: dict) -> None:
-        """The line under a roll's name: its photos, film mode, stock, scenes and import date."""
-        if item.data(0, _MISSING_ROLE):
-            item.setData(0, _DETAIL_ROLE, tr("folder missing") if entry.get("kind") == "folder" else tr("files missing"))
-            item.setData(0, _DOT_ROLE, "")
-            item.setData(0, _FRAMES_ROLE, 0)
+        """What the row and the details card say of a roll: its photos, film mode, stock, scenes and import date."""
+        missing = item.data(0, _MISSING_ROLE)
+        # Only what is out of the ordinary has an icon: missing files, and a virtual roll.
+        if missing:
+            item.setIcon(0, qta.icon("mdi6.alert-outline", color=THEME.warn_amber))
+        else:
+            item.setIcon(0, QIcon() if entry.get("kind") == "folder" else qta.icon("mdi6.text-search", color=THEME.text_secondary))
+        if missing:
+            note = tr("folder missing") if entry.get("kind") == "folder" else tr("files missing")
+            for role, value in ((_DETAIL_ROLE, note), (_NOTE_ROLE, note), (_MODE_ROLE, ("", "")), (_FRAMES_ROLE, 0), (_PHOTOS_ROLE, [])):
+                item.setData(0, role, value)
             return
         defaults = entry.get("defaults") or {}
-        frames = self._frame_count(roll_id, entry)
+        paths = self._frame_paths(roll_id, entry)
+        frames = len(paths)
         item.setData(0, _FRAMES_ROLE, frames)
+        item.setData(0, _PHOTOS_ROLE, spread(paths))
         parts = [count_of(frames, "photo")]
         gone = (_gone(item))[1]
         if gone:
             parts.append(count_of(gone, "missing", "missing"))
+        item.setData(0, _NOTE_ROLE, count_of(gone, "missing", "missing") if gone else "")
         removed = self.controller.removed_frame_count(roll_id) if entry.get("kind") == "folder" else 0
         if removed:
             parts.append(count_of(removed, "removed", "removed"))
@@ -946,9 +1046,9 @@ class LibraryTree(QWidget):
         if entry.get("scenes"):
             parts.append(count_of(len(entry["scenes"]), "scene"))
         if entry.get("created_at"):
-            parts.append(_short_date(entry["created_at"]))
+            parts.append(tr("added {date}", date=_short_date(entry["created_at"])))
         item.setData(0, _DETAIL_ROLE, " · ".join(parts))
-        item.setData(0, _DOT_ROLE, color)
+        item.setData(0, _MODE_ROLE, (label, color))
 
     def _apply_filter(self) -> None:
         """Hide the rolls the filter box rules out, a folder row with them, and say how many show."""
@@ -956,11 +1056,14 @@ class LibraryTree(QWidget):
         shown = 0
         rolls_ = self._roll_items()
         for item in rolls_:
-            visible = not needle or needle in f"{item.text(0)} {item.data(0, _DETAIL_ROLE) or ''}".casefold()
+            visible = not needle or needle in f"{item.data(0, _NAME_ROLE)} {item.data(0, _DETAIL_ROLE) or ''}".casefold()
             item.setHidden(not visible)
             shown += visible
         for item in reversed(self._folder_items()):
-            item.setHidden(not any(not item.child(i).isHidden() for i in range(item.childCount())))
+            matches, held = len(self._leaf_roll_ids(item)), count_of(self._leaf_count(item), "roll")
+            item.setHidden(not matches)
+            item.setData(0, _DETAIL_ROLE, tr("{shown} of {total}", shown=matches, total=held) if matches < self._leaf_count(item) else held)
+        self._open_matches(bool(needle))
         total = len(rolls_)
         if needle:
             text = tr("{shown} of {total}", shown=shown, total=count_of(total, "roll"))
@@ -970,14 +1073,28 @@ class LibraryTree(QWidget):
         self.tally_label.setText(text)
         self.tally_label.setVisible(bool(total))
 
-    def _frame_count(self, roll_id: str, entry: dict) -> int:
+    def _open_matches(self, filtering: bool) -> None:
+        """A filter opens the folders that hold its matches; without one they go back to how the user left them."""
+        if not filtering and not self._filtering:
+            return
+        self._auto_expanding = True
+        try:
+            for item in self._folder_items():
+                item.setExpanded(filtering or item.data(0, _PREFIX_ROLE) not in self._collapsed)
+        finally:
+            self._auto_expanding = False
+        if self._filtering and not filtering:
+            self._show_open_roll()
+        self._filtering = filtering
+
+    def _frame_paths(self, roll_id: str, entry: dict) -> set[str]:
         if entry.get("kind") == "folder":
             skip = {os.path.normcase(os.path.normpath(p)) for p in entry.get("excluded_paths") or ()}
             paths = [p for p in folder_image_paths(entry.get("folder_path", "")) if os.path.normcase(os.path.normpath(p)) not in skip]
         else:
             paths = entry.get("member_paths") or ()
         triplets = applied_triplets(self.repo, self.controller.rgb_scan_mode_for_roll(roll_id))
-        return frame_count(paths, saved_composites(self.repo), triplets)
+        return frame_paths(paths, saved_composites(self.repo), triplets)
 
     def refresh_active_count(self) -> None:
         """Re-read the open roll's count: a capture or a grouping changes it under a built tree."""
@@ -987,6 +1104,7 @@ class LibraryTree(QWidget):
             if item.data(0, _ROLL_ID_ROLE) == roll_id and not item.data(0, _MISSING_ROLE):
                 self._set_detail(item, roll_id, entry)
                 self._apply_filter()
+                self._show_details()
 
     def _selected_roll_id(self):
         item = self.tree.currentItem()
@@ -1018,12 +1136,14 @@ class LibraryTree(QWidget):
         ]
 
     def _show_context_menu(self, pos) -> None:
-        item = self.tree.itemAt(pos)
+        self._show_menu(self.tree.itemAt(pos), self.tree.viewport().mapToGlobal(pos))
+
+    def _show_menu(self, item: QTreeWidgetItem | None, global_pos: QPoint) -> None:
+        """Only what works on *item* now; an import, when there is no row under the pointer."""
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
         if item is not None and item.data(0, _FOLDER_ROLE):
             menu.addAction(tr("Delete…")).triggered.connect(lambda: self._delete_folder(item))
-            menu.addSeparator()
         elif item is not None and item.data(0, _ROLL_ID_ROLE) is not None:
             roll_id = item.data(0, _ROLL_ID_ROLE)
             selection = self._selected_roll_items()
@@ -1037,10 +1157,9 @@ class LibraryTree(QWidget):
                     menu.addAction(label_with_shortcut(tr("Unload All…"), "close_roll")).triggered.connect(
                         lambda: _unload_all(self, self.controller)
                     )
-                analyze_action = menu.addAction(tr("Roll Analysis"))
-                analyze_action.setEnabled(is_active)
-                analyze_action.setToolTip(BATCH_ANALYSIS_TOOLTIP if is_active else BATCH_ANALYSIS_DISABLED_TOOLTIP)
-                analyze_action.triggered.connect(self.controller.request_batch_normalization)
+                    analyze_action = menu.addAction(tr("Roll Analysis"))
+                    analyze_action.setToolTip(BATCH_ANALYSIS_TOOLTIP)
+                    analyze_action.triggered.connect(self.controller.request_batch_normalization)
                 menu.addAction(tr("Rename…")).triggered.connect(lambda: self._rename_roll(roll_id, name))
                 folders_gone, gone = _gone(item)
                 if folders_gone or folder_roll_missing(self.repo, roll_id):
@@ -1062,24 +1181,20 @@ class LibraryTree(QWidget):
                     folder_action.setToolTip(reason or tr("Make this virtual roll the folder roll of its folder"))
                     folder_action.setEnabled(choice == "ready")
                     folder_action.triggered.connect(lambda: self._save_to_folder_roll(roll_id))
-                if (rolls.roll_for_id(self.repo, roll_id) or {}).get("kind") == "folder":
+                is_folder = (rolls.roll_for_id(self.repo, roll_id) or {}).get("kind") == "folder"
+                if is_folder and self.controller.removed_frame_count(roll_id):
                     restore_action = menu.addAction(label_with_shortcut(tr("Restore Removed Frames…"), "restore_removed_frames"))
                     restore_action.setToolTip(tr("Bring back the frames that Remove from Roll took out of this roll"))
-                    restore_action.setEnabled(bool(self.controller.removed_frame_count(roll_id)))
                     restore_action.triggered.connect(lambda: self._restore_removed(roll_id))
-                reset_action = menu.addAction(label_with_shortcut(tr("Reset Roll…"), "reset_open_roll"))
-                reset_action.setEnabled(is_active)
-                reset_action.setToolTip(
-                    tr("Reset the roll's settings, baseline and scenes, and every frame in it")
-                    if is_active
-                    else tr("Open this roll first, because Reset Roll resets the loaded frames.")
-                )
-                reset_action.triggered.connect(lambda: reset_open_roll(self, self.controller))
+                if is_active:
+                    reset_action = menu.addAction(label_with_shortcut(tr("Reset Roll…"), "reset_open_roll"))
+                    reset_action.setToolTip(tr("Reset the roll's settings, baseline and scenes, and every frame in it"))
+                    reset_action.triggered.connect(lambda: reset_open_roll(self, self.controller))
                 menu.addAction(tr("Delete…")).triggered.connect(lambda: self._delete_roll(roll_id, name))
-            menu.addSeparator()
-        menu.addAction(tr("Import Folder as a Roll…")).triggered.connect(self.prompt_import_folder)
-        menu.addAction(tr("Import Subfolders as Rolls…")).triggered.connect(self.prompt_import_subfolders)
-        menu.exec(self.tree.viewport().mapToGlobal(pos))
+        else:
+            menu.addAction(tr("Import Folder as a Roll…")).triggered.connect(self.prompt_import_folder)
+            menu.addAction(tr("Import Subfolders as Rolls…")).triggered.connect(self.prompt_import_subfolders)
+        menu.exec(global_pos)
 
     def locate_open_roll_folder(self) -> None:
         """The shortcut: locate the open roll's folder when it is gone."""

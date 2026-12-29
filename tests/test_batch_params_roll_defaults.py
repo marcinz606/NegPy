@@ -2,6 +2,8 @@
 
 from dataclasses import replace
 
+import pytest
+
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager
 from negpy.domain.models import WorkspaceConfig
@@ -104,3 +106,36 @@ def test_a_preset_applied_to_the_roll_sticks_on_a_roll_card(tmp_path):
     session.select_file(1)
     session.select_file(0)
     assert session.state.config.process.hue_trim == 5.0
+
+
+def _saved_in_a_roll(tmp_path, monkeypatch, defaults, **process):
+    """The hydrated edit of a frame with measured bounds, in a roll that then took *defaults*."""
+    monkeypatch.setattr("negpy.desktop.session.FlatFieldProfiles.get", lambda _pid: object())
+    repo = StorageRepository(str(tmp_path / "edits.db"), str(tmp_path / "settings.db"))
+    repo.initialize()
+    session = DesktopSessionManager(repo)
+    path = str(tmp_path / "b.tif")
+    roll_id = rolls.create_virtual_roll(repo, "R", [path])
+    session.state.active_roll_id = roll_id
+    asset = {"name": "b.tif", "path": path, "hash": "hb"}
+    # Hydrated once, as an open frame is before its bounds are saved.
+    repo.save_file_settings("hb", WorkspaceConfig(), file_path=path)
+    cfg = session.config_for_asset(asset)
+    cfg = replace(cfg, process=replace(cfg.process, local_floors=(-1.0,) * 3, local_ceils=(-0.1,) * 3, **process))
+    repo.save_file_settings("hb", cfg, file_path=path)
+    rolls.set_roll_defaults(repo, roll_id, **defaults)
+    return session.config_for_asset(asset).process
+
+
+@pytest.mark.parametrize("defaults", [{"analysis_buffer": 0.12}, {"crosstalk_strength": 0.7}, {"apply": True, "profile_id": "p"}])
+def test_a_roll_value_the_meters_read_drops_a_followers_saved_bounds(tmp_path, monkeypatch, defaults):
+    assert not _saved_in_a_roll(tmp_path, monkeypatch, defaults).is_local_initialized
+
+
+def test_a_roll_value_the_meters_do_not_read_keeps_them(tmp_path, monkeypatch):
+    assert _saved_in_a_roll(tmp_path, monkeypatch, {"hue_trim": 12.0}).local_floors == (-1.0,) * 3
+
+
+def test_lock_bounds_keeps_them_under_any_roll_value(tmp_path, monkeypatch):
+    proc = _saved_in_a_roll(tmp_path, monkeypatch, {"analysis_buffer": 0.12}, lock_bounds=True)
+    assert proc.analysis_buffer == 0.12 and proc.local_floors == (-1.0,) * 3

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from negpy.desktop.session import AppState
-from negpy.desktop.settings_catalog import CATALOG, all_rows, rows_for_fields, rows_for_section
+from negpy.desktop.settings_catalog import CATALOG, all_rows, roll_card_rows, rows_for_fields, rows_for_section
 from negpy.desktop.settings_catalog import FRAME_CARD_FIELDS
 from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
@@ -49,12 +49,11 @@ def test_no_two_cards_claim_the_same_row():
             seen[row.id] = key
 
 
-def test_tone_carries_its_print_rows_but_not_the_tonal_range():
-    """Tone is the catalog's own "Tone" plus Contrast Mask, which no card's field tuple
-    names. White/Black Point belong to Normalization."""
-    labels = {r.label for r in _rows_for("tone")}
-    assert {"Print Density", "Contrast Mask"} <= labels
-    assert {"White Point", "Black Trim"} & labels == set()
+def test_tone_carries_its_print_rows_and_the_points():
+    """White and Black Point live on ProcessConfig, so only Tone's field tuple brings them in."""
+    points = {"White Point", "White Point Trim", "Black Point", "Black Point Trim"}
+    assert {"Print Density", "Contrast Mask"} | points <= {r.label for r in _rows_for("tone")}
+    assert points & {r.label for r in roll_card_rows("process")} == set()
 
 
 def test_paper_response_owns_the_paper_curve_rows_and_tone_does_not():

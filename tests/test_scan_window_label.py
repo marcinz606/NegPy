@@ -16,8 +16,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import sys
 
 import pytest
-from PyQt6.QtCore import QPoint
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QPixmap
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from negpy.desktop.view.widgets.scan_window_label import ScanWindowLabel
@@ -172,3 +173,82 @@ def test_an_enlarged_preview_is_drawn_smooth_not_in_blocks() -> None:
     middle = [QColor(shot.pixel(x, row)).red() for x in range(shot.width() * 3 // 10, shot.width() * 7 // 10)]
 
     assert any(40 < v < 215 for v in middle), "the step between the two pixels is not interpolated"
+
+
+# ── cropping ──────────────────────────────────────────────────────────────
+
+
+def _croppable(rect=None) -> tuple[ScanWindowLabel, list]:
+    label = _label(400, 200)
+    label.set_frame(QPixmap(400, 200))
+    label.set_window(rect)
+    changes: list = []
+    label.windowChanged.connect(changes.append)
+    return label, changes
+
+
+def _drag(label: ScanWindowLabel, start: tuple[int, int], end: tuple[int, int]) -> None:
+    QTest.mousePress(label, Qt.MouseButton.LeftButton, pos=QPoint(*start))
+    QTest.mouseMove(label, QPoint(*end))
+    QTest.mouseRelease(label, Qt.MouseButton.LeftButton, pos=QPoint(*end))
+
+
+@pytest.mark.parametrize("rect", [None, (0.3, 0.3, 0.7, 0.7)])
+@pytest.mark.parametrize("wobble", [0, 3])
+def test_a_click_makes_no_crop_and_keeps_the_one_that_is_there(rect, wobble) -> None:
+    label, changes = _croppable(rect)
+
+    _drag(label, (380, 180), (380 - wobble, 180 - wobble))
+
+    assert label.window() == rect
+    assert changes == []
+
+
+def test_a_drag_outside_the_crop_starts_a_new_one_from_the_press() -> None:
+    label, changes = _croppable((0.6, 0.6, 0.9, 0.9))
+
+    _drag(label, (40, 20), (200, 100))
+
+    assert label.window() == pytest.approx((0.1, 0.1, 0.5, 0.5), abs=0.01)
+    assert len(changes) == 1
+
+
+def test_a_view_only_label_leaves_the_mouse_and_the_keyboard_to_its_tile() -> None:
+    label = ScanWindowLabel(editable=False)
+
+    assert label.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    assert label.focusPolicy() == Qt.FocusPolicy.NoFocus
+
+
+def _key(label: ScanWindowLabel, key: Qt.Key, mods=Qt.KeyboardModifier.NoModifier) -> None:
+    QTest.keyClick(label, key, mods)
+
+
+def test_the_keyboard_makes_moves_and_removes_a_crop() -> None:
+    label, changes = _croppable()
+    assert label.focusPolicy() == Qt.FocusPolicy.StrongFocus and label.accessibleName()
+
+    _key(label, Qt.Key.Key_Right)  # the whole frame has nowhere to go
+    assert label.window() is None and changes == []
+
+    _key(label, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
+    _key(label, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier)
+    assert label.window() == pytest.approx((0.0, 0.0, 0.99, 0.99))
+
+    _key(label, Qt.Key.Key_Right)
+    _key(label, Qt.Key.Key_Down)
+    assert label.window() == pytest.approx((0.01, 0.01, 1.0, 1.0))
+    assert len(changes) == 4
+
+    _key(label, Qt.Key.Key_Delete)
+    assert label.window() is None and changes[-1] is None
+
+
+def test_the_keyboard_cannot_shrink_a_crop_to_a_speck() -> None:
+    label, _ = _croppable((0.5, 0.5, 0.53, 0.53))
+
+    for _ in range(9):
+        _key(label, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
+
+    x1, _y1, x2, _y2 = label.window()
+    assert (x1, x2) == pytest.approx((0.5, 0.52))

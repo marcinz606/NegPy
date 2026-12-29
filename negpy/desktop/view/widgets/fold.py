@@ -125,7 +125,7 @@ class Fold(QWidget):
     """Holds content behind FoldButtons. Open or closed is the user's choice, saved per key
     once bound; mode gating hides the content, never the fold, so the buttons hide with it."""
 
-    def __init__(self, key: str, content: QWidget, button: FoldButton, parent=None, *, default_open: bool = False) -> None:
+    def __init__(self, key: str, content: QWidget, button: FoldButton, parent=None, *, default_open: bool = False, names: str = "") -> None:
         super().__init__(parent)
         self.key = key
         self.content = content
@@ -134,6 +134,7 @@ class Fold(QWidget):
         self._open = False
         self._warning = False
         self._default_open = default_open
+        self._item_names = names  # for content with no labeled slider or field to name it by
         self._repo = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -182,7 +183,7 @@ class Fold(QWidget):
             self._repo.save_global_setting(f"fold_{self.key}", open_)
 
     def _sync_tooltip(self) -> None:
-        names = _names(self.content)
+        names = self._item_names or _names(self.content)
         text = (tr("Hide {names}", names=names) if self._open else tr("Show {names}", names=names)) if names else ""
         for button in self.buttons:
             button.setToolTip(wrap_tooltip(text) if text else "")
@@ -214,6 +215,10 @@ class Fold(QWidget):
 
 def _gutter_button(parent: CompactSlider | QHBoxLayout) -> FoldButton:
     button = FoldButton()
+    # The label gives the gutter up for good, so a gated chevron keeps its room.
+    policy = button.sizePolicy()
+    policy.setRetainSizeWhenHidden(True)
+    button.setSizePolicy(policy)
     row = QWidget.layout(parent) if isinstance(parent, CompactSlider) else parent
     anchor = parent if isinstance(parent, CompactSlider) else parent.itemAt(0).widget()
     # An unparented row has no spacing yet; the style's default is space_md.

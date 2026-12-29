@@ -144,10 +144,10 @@ def test_the_readout_colors_each_channel():
     from negpy.desktop.view.sidebar.process import _picked_densities
     from negpy.desktop.view.styles.theme import THEME
 
-    text = _picked_densities((-0.21, -0.48, -0.83))
+    text = _picked_densities("Dmin", (-0.21, -0.48, -0.83))
     for color, part in ((THEME.channel_red_text, "R 0.21"), (THEME.channel_green_text, "G 0.48"), (THEME.channel_blue_text, "B 0.83")):
         assert f'<span style="color:{color}">{part}</span>' in text
-    assert _picked_densities(None) == "Auto"
+    assert text.startswith("Dmin picked: ")
 
 
 def test_a_pick_location_never_reaches_the_thumbnail():
@@ -163,3 +163,19 @@ def test_a_pick_location_never_reaches_the_thumbnail():
         return thumbnail_fingerprint(c, workspace_color_space="Adobe RGB", input_icc_path=None)
 
     assert fp(cfg) == fp(moved)
+
+
+def test_the_cpu_engine_renders_a_second_pick_and_a_cleared_one():
+    from dataclasses import replace
+
+    from negpy.domain.models import WorkspaceConfig
+    from negpy.infrastructure.simulated.images import film
+    from negpy.services.rendering.engine import DarkroomEngine
+
+    img = np.ascontiguousarray(film(120, 180, 3, 8)[0], dtype=np.float32)
+    cfg = WorkspaceConfig()
+    engine = DarkroomEngine()
+    engine.process(img, replace(cfg, process=replace(cfg.process, manual_dmin=(-0.1, -0.1, -0.1))), "pick")
+    for dmin in ((-0.6, -0.6, -0.6), None):
+        picked = replace(cfg, process=replace(cfg.process, manual_dmin=dmin))
+        np.testing.assert_array_equal(engine.process(img, picked, "pick"), DarkroomEngine().process(img, picked, "pick"))

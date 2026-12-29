@@ -3,7 +3,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
-from PyQt6.QtWidgets import QStackedWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
 from negpy.desktop.view.styles.templates import with_alpha
 from negpy.desktop.view.styles.theme import THEME
@@ -21,7 +21,7 @@ class AnalysisPlate(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._charts: Optional[QStackedWidget] = None
+        self._charts: Optional[QWidget] = None
         self._blocked = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(1, 1, 1, 1)
@@ -33,10 +33,10 @@ class AnalysisPlate(QWidget):
     def holds_charts(self) -> bool:
         return self._charts is not None
 
-    def hold(self, charts: QStackedWidget) -> None:
+    def hold(self, charts: QWidget) -> None:
         self._charts = charts
         self._mark_pages(True)
-        # The app sheet gives every widget an opaque ground, the stack included.
+        # The app sheet gives every widget an opaque ground, the charts' holder included.
         charts.setStyleSheet("background: transparent;")
         self.layout().addWidget(charts)
         charts.show()
@@ -56,8 +56,8 @@ class AnalysisPlate(QWidget):
 
     def _mark_pages(self, on_plate: bool) -> None:
         assert self._charts is not None
-        for i in range(self._charts.count()):
-            self._charts.widget(i).setProperty(ON_PLATE, on_plate)
+        for chart in self._charts.findChildren(QWidget):
+            chart.setProperty(ON_PLATE, on_plate)
 
     def _sync(self) -> None:
         self.setVisible(self._charts is not None and not self._blocked)

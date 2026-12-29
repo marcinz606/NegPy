@@ -172,17 +172,17 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             ROLL,
             tr("Frame or Roll"),
             tr(
-                "Each Roll tab card has a <b>Frame / Roll</b> pair. It follows the roll until you change it on one "
-                "frame. <b>Roll</b> gives the roll this frame's value. A Frame tab card copies with <b>Apply to Frames</b>."
+                "Each Roll tab card shows <b>Frame</b> or <b>Roll</b>. It follows the roll until you change it on one "
+                "frame. Click <b>Roll</b> to choose whose values to keep. A Frame tab card copies with <b>Apply to Frames</b>."
             ),
-            lambda w: cp(w).film_section.roll_btn or cp(w).film_section,
+            lambda w: cp(w).film_section.scope_choice or cp(w).film_section,
         ),
         step(
             ROLL,
             tr("Setup"),
             tr(
-                "Start here. Pick the film (<b>Color</b>, <b>B&amp;W</b> or <b>Slide</b>), what you scanned with, "
-                "and the light. NegPy then shows only the controls your setup uses."
+                "Start here. Pick the film (<b>Color</b>, <b>B&amp;W</b> or <b>Slide</b>). Open <b>Scanned With</b> to set "
+                "the camera or scanner and the light. NegPy then shows only the controls your setup uses."
             ),
             lambda w: cp(w).film_section,
             task=tr("Change the film mode, then set it back."),
@@ -216,7 +216,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             ROLL,
             tr("Roll Analysis"),
             tr(
-                "The frames of one film should print alike. <b>Reanalyze</b> measures the whole roll and shares "
+                "The frames of one film should print alike. <b>Analyze Roll</b> measures the whole roll and shares "
                 "the result, so the frames match. It crops the frames that wait for Auto Crop first. <b>Scenes</b> "
                 "get their own."
             ),
@@ -466,10 +466,10 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             tr("Presets"),
             tr(
                 "A <b>preset</b> keeps the settings you choose under a name. Apply it to this frame, the selected "
-                "frames or the whole roll. Presets are on the star tab, with your favorite sliders."
+                "frames or the whole roll. Presets are on the Basic tab, under your favorite sliders."
             ),
             lambda w: cp(w).presets_section,
-            pre_hook=lambda w: rp(w).show_tab_by_key("favourites"),
+            pre_hook=lambda w: rp(w).show_tab_by_key("basic"),
             guide=("presets", "Presets"),
         ),
         step(
@@ -489,7 +489,7 @@ def build(window: "MainWindow") -> list[TutorialStep]:
             tr("Camera, lens and film details go into every export, so photo apps show your film gear. Set them once for the roll."),
             lambda w: rp(w).metadata_sidebar,
             pre_hook=lambda w: rp(w).show_tab_by_key("metadata"),
-            guide=("metadata_gear", "Analog Gear"),
+            guide=("metadata_gear", "Film and Gear"),
         ),
         step(
             OUTPUT,

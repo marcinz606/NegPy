@@ -32,7 +32,7 @@ def _edited_cfg() -> WorkspaceConfig:
 @pytest.fixture
 def session(qapp):
     repo = MagicMock(spec=StorageRepository)
-    repo.get_global_setting.return_value = None
+    repo.get_global_setting.side_effect = lambda key, default=None: default
     repo.load_file_settings.return_value = None
     repo.load_file_settings_by_path.return_value = None
     repo.load_file_settings_many.return_value = {}
@@ -602,7 +602,7 @@ def test_remove_from_menu_cancelled_confirm_removes_nothing(browser, session):
 
 
 def test_add_files_uses_and_saves_last_folder(browser, session):
-    session.repo.get_global_setting.return_value = "/photos/scans"
+    session.repo.get_global_setting.side_effect = lambda key, default=None: "/photos/scans"
     with patch(
         "negpy.desktop.view.sidebar.files.QFileDialog.getOpenFileNames",
         return_value=(["/photos/scans/2024/x.cr2"], ""),
@@ -613,7 +613,7 @@ def test_add_files_uses_and_saves_last_folder(browser, session):
 
 
 def test_add_folder_uses_and_saves_parent_of_last_folder(browser, session):
-    session.repo.get_global_setting.return_value = "/photos/scans"
+    session.repo.get_global_setting.side_effect = lambda key, default=None: "/photos/scans"
     with patch(
         "negpy.desktop.view.sidebar.files.QFileDialog.getExistingDirectory",
         return_value="/photos/scans/2024",
@@ -624,7 +624,7 @@ def test_add_folder_uses_and_saves_parent_of_last_folder(browser, session):
 
 
 def test_add_files_falls_back_to_empty_dir_when_unset(browser, session):
-    session.repo.get_global_setting.return_value = None
+    session.repo.get_global_setting.side_effect = lambda key, default=None: None
     with patch(
         "negpy.desktop.view.sidebar.files.QFileDialog.getOpenFileNames",
         return_value=([], ""),
@@ -695,6 +695,46 @@ def test_the_scroll_bars_sit_on_the_edge_and_the_film_runs_off_the_other_edges(b
     assert table_bar.mapTo(table, table_bar.rect().topRight()).x() == table.width() - 1
     assert table_bar.mapTo(table, table_bar.rect().topLeft()).x() - table_vp.right() > THEME.space_2xl
     assert (table_vp.top(), table_vp.bottom()) == (0, table.height() - 1)
+
+
+def test_a_hidden_scroll_bar_gives_its_height_to_the_strip_and_the_wheel_still_scrolls(browser, qapp):
+    view = browser.list_view
+    browser.resize(300, 260)
+    browser.show()
+    qapp.processEvents()
+    bar = view.horizontalScrollBar()
+    assert bar.isVisible()
+
+    browser.session.set_film_strip_scrollbar(False)
+    qapp.processEvents()
+    assert not bar.isVisible()
+    assert view.viewport().height() == view.height()
+    view.wheelEvent(_wheel(angle_y=-120))
+    assert bar.value() > 0
+
+
+@pytest.mark.parametrize("on_frame", [True, False], ids=["frame", "empty space"])
+def test_the_strips_right_click_toggles_its_scroll_bar(browser, session, qapp, on_frame):
+    shown = []
+
+    def pick(menu, *_):
+        shown.append([a for a in menu.actions() if a.text() == "Film Strip Scroll Bar"])
+        for action in shown[-1]:
+            assert action.isChecked()
+            action.trigger()
+
+    browser.resize(300, 260)
+    browser.show()
+    qapp.processEvents()
+    pos = QPoint(60, 100) if on_frame else QPoint(5, 99999)
+    assert browser.list_view.indexAt(pos).isValid() is on_frame
+    with patch("negpy.desktop.view.sidebar.files.QMenu.exec", pick):
+        browser._show_context_menu(pos, browser.light_table_view)
+        assert shown.pop() == [], "the Light Table has its own scroll bar"
+        browser._show_context_menu(pos)
+    assert len(shown[0]) == 1
+    assert session.state.film_strip_scrollbar is False
+    assert not browser.list_view.horizontalScrollBar().isVisible()
 
 
 def test_the_wheel_moves_the_strip_a_frame_a_notch(browser, qapp):

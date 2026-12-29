@@ -1,6 +1,9 @@
 from negpy.kernel.system.i18n import tr
 import os
 from dataclasses import replace
+from html import escape
+from pathlib import Path
+from types import SimpleNamespace
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QActionGroup
@@ -19,11 +22,10 @@ from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.controller import ROLL_ANALYSIS_NEEDS_A_ROLL
 from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.view.styles.templates import (
-    CARD_RAIL,
+    choice_label,
     field_label,
     field_row,
     FIELD_LABEL_WIDTH,
-    header_actions,
     hint_label,
     icon_button,
     icon_text,
@@ -40,18 +42,22 @@ from negpy.desktop.view.widgets.sliders import CompactSlider, SliderGroup, align
 from negpy.desktop.view.widgets.export_settings_form import ExportSettingsForm, constrain_combo
 from negpy.desktop.view.widgets.split_button import make_split_button
 from negpy.desktop.view.widgets.step_combo import StepCombo
-from negpy.desktop.view.widgets.sub_tabs import SubTabs, tab_page
+from negpy.desktop.view.widgets.sub_tabs import SubTabs, above_pages, tab_page
 from negpy.domain.models import (
     PROOF_INTENT_LABELS,
     ColorSpace,
     ExportFormat,
+    ExportPresetOutputMode,
     ExportResolutionMode,
     ProofIntent,
     export_blocked,
+    flat_export_config,
     preset_display_name,
 )
 from negpy.features.hdr.models import hdr_active
 from negpy.features.stitch.models import stitch_active
+from negpy.desktop.workers.export import is_unset_output_path, resolve_output_dir
+from negpy.kernel.system.text import count_of
 from negpy.services.export.launch_recipe import GROUP_INTENT, recipe_groups, recipe_intent
 from negpy.infrastructure.display.color_spaces import ColorSpaceRegistry
 
@@ -76,6 +82,7 @@ class ExportSidebar(BaseSidebar):
 
         # The output intent reframes the whole form, so it comes first.
         body = QWidget()
+        body.setProperty("fields_to_edge", True)
         self._body = QVBoxLayout(body)
         self._body.setContentsMargins(0, 0, 0, 0)
         self._body.setSpacing(THEME.space_lg)
@@ -111,9 +118,9 @@ class ExportSidebar(BaseSidebar):
             icon_only=("presets", "alongside"),
         )
         self.layout.setContentsMargins(0, THEME.space_xs, 0, 0)
-        self.layout.addWidget(self.tabs, 1)
-        # Pinned under every sub-tab, so the action never moves with the form above it.
+        # Above the sub-tabs, because it exports whichever of them is in front.
         self._add_export_section()
+        self.layout.addWidget(self.tabs, 1)
         self._sync_flat_enabled()
 
         self._rebuild_preset_rows()
@@ -147,6 +154,9 @@ class ExportSidebar(BaseSidebar):
         self.manage_presets_btn.clicked.connect(self._open_presets_dialog)
         self.export_presets_btn.clicked.connect(self._on_export_presets_clicked)
         self.export_main_btn.clicked.connect(self._on_export_clicked)
+        self.linear_format_combo.currentIndexChanged.connect(lambda _: self._refresh_export_summary())
+        self.controller.session.session_emptied.connect(self._refresh_export_enabled)
+        self.controller.session.asset_model.layoutChanged.connect(lambda *_: self._refresh_export_summary())
 
         self.intent_btn.currentChanged.connect(self._on_flat_output_toggled)
         self.flat_peek_btn.toggled.connect(lambda checked: self.controller.toggle_flat_peek(force=checked))
@@ -158,7 +168,7 @@ class ExportSidebar(BaseSidebar):
         self.export_size_btn.toggled.connect(self._on_export_size_clicked)
         self.controller.export_size_view_changed.connect(self._on_export_size_view_changed)
 
-        self.contact_sheet_btn.clicked.connect(self.controller.request_contact_sheet)
+        self.contact_sheet_action.triggered.connect(lambda _checked=False: self.controller.request_contact_sheet())
         self.printing_notes_btn.clicked.connect(self.controller.request_printing_notes_export)
         self.printing_notes_preview_btn.toggled.connect(lambda checked: self.controller.toggle_printing_notes(force=checked))
         self.controller.printing_notes_changed.connect(self._on_printing_notes_changed)
@@ -295,27 +305,20 @@ class ExportSidebar(BaseSidebar):
 
     def apply_shortcut_tooltips(self) -> None:
         for btn, action in (
-            (self.contact_sheet_btn, "contact_sheet"),
             (self.soft_proof_btn, "toggle_soft_proof"),
             (self.proof_scopes_btn, "toggle_proof_scopes"),
         ):
             btn.setToolTip(wrap_tooltip(tooltip_with_shortcut(btn.plain_tooltip, action)))
+        self.contact_sheet_action.setToolTip(wrap_tooltip(tooltip_with_shortcut(self._CONTACT_SHEET_TIP, "contact_sheet")))
 
     def _add_flat_master_section(self) -> None:
         """Output-intent override: Print (default) or Flat digital intermediate."""
         self.recipe_hint = hint_label("")
         self.recipe_hint.setVisible(False)
         self._body.addWidget(self.recipe_hint)
-        self._intent_header = section_subheader(tr("OUTPUT INTENT"))
-        self.contact_sheet_btn = labeled_action(
-            "fa5s.th",
-            tr("Contact Sheet…"),
-            tr("Lay every visible frame out as film strips on photographic paper, then export the sheet"),
-        )
-        intent_row = header_actions(self._intent_header, self.contact_sheet_btn)
         # It opens its card, whose own padding is room enough.
-        intent_row.setContentsMargins(0, 0, 0, 0)
-        self._body.addLayout(intent_row)
+        self._intent_header = section_subheader(tr("OUTPUT INTENT"), top=1)
+        self._body.addWidget(self._intent_header)
 
         # What Flat and Linear turn on rides a rail under the choice; Print has none.
         rail_body = QWidget()
@@ -1120,6 +1123,8 @@ class ExportSidebar(BaseSidebar):
         ),
     }
 
+    _CONTACT_SHEET_TIP = tr("Lay every visible frame out as film strips on photographic paper, then export the sheet")
+
     # Only the current-frame scope has a binding; the others fall through to the plain tooltip.
     _EXPORT_SCOPE_SHORTCUTS = {"current": "export"}
 
@@ -1161,14 +1166,29 @@ class ExportSidebar(BaseSidebar):
         return menu, actions
 
     def _add_export_section(self) -> None:
-        """Primary Export action: the menu arrow selects the sticky scope."""
+        """Primary Export action beside what it will write: the menu arrow selects the sticky scope."""
         menu, self._export_scope_actions = self._build_scope_menu(self._EXPORT_SCOPES, self._set_export_scope)
+        # An action, not a scope: it opens its dialog and leaves the button's scope as it is.
+        menu.addSeparator()
+        self.contact_sheet_action = menu.addAction(tr("Contact Sheet…"))
+        self.contact_sheet_action.setToolTip(wrap_tooltip(self._CONTACT_SHEET_TIP))
+        menu.setToolTipsVisible(True)
         self._export_menu = menu
 
         container, self.export_main_btn, self.export_menu_btn = make_split_button(tr("Export"), "mdi6.export-variant", menu, primary=True)
-        container.setContentsMargins(CARD_RAIL, THEME.space_sm, CARD_RAIL, THEME.space_lg)
-        self.export_menu_btn.setToolTip(tr("Choose what the Export button does"))
-        self.layout.addWidget(container)
+        self.export_menu_btn.setToolTip(tr("Choose what the Export button does, or make a contact sheet"))
+        self.export_summary = hint_label("")
+        self.export_summary.tip_as_written = True  # it names a folder
+        # A long folder name must not set the panel's least width.
+        self.export_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        content = QWidget()
+        content.setObjectName("collapsible_content_body")
+        row = QHBoxLayout(content)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(THEME.space_xl)
+        row.addWidget(self.export_summary, 1)
+        row.addWidget(container, 1)
+        self.layout.addWidget(above_pages(headless_card(content)))
 
         saved = self.controller.session.repo.get_global_setting("export_scope", "current")
         saved = self._RETIRED_EXPORT_SCOPES.get(saved, saved)
@@ -1182,6 +1202,52 @@ class ExportSidebar(BaseSidebar):
         self.export_main_btn.setToolTip(tooltip_with_shortcut(tooltip, self._EXPORT_SCOPE_SHORTCUTS.get(key)))
         if persist:
             self.controller.session.repo.save_global_setting("export_scope", key)
+            self._refresh_export_summary()
+
+    def _scope_files(self) -> list[dict]:
+        """The frames the Export button writes in the current scope."""
+        files = self.state.uploaded_files
+        if self._export_scope == "current":
+            current = [f for f in files if f.get("hash") == self.state.current_file_hash][:1]
+            return current or [{"path": self.state.current_file_path}]
+        if self._export_scope == "selected":
+            indices = [i for i in self.state.selected_indices if 0 <= i < len(files)]
+        else:
+            indices = self.controller.session.asset_model.visible_actual_indices_ordered()
+        return [files[i] for i in indices if not files[i].get("excluded")]
+
+    def _refresh_export_summary(self) -> None:
+        """What a click on Export writes: how many frames, in which file type and color space, and where."""
+        if not self.state.current_file_path:
+            self.export_summary.setText(tr("Open a frame to export it."))
+            self.export_summary.setToolTip("")
+            return
+        if self._export_scope == "current":
+            conf = self.controller.recipe_export_config()
+        else:
+            conf = replace(self.state.config.export, icc_output_path=self.state.icc_output_path)
+        files = self._scope_files()
+        parts = [f'<span style="color: {THEME.text_primary}">{count_of(len(files), "frame")}</span>']
+        if self.state.linear_output:
+            parts += [tr("Linear"), choice_label(ExportFormat.JXL if self.state.linear_format == "jxl" else ExportFormat.TIFF)]
+        else:
+            if self.state.flat_output:
+                parts.append(tr("Flat"))
+                conf = flat_export_config(conf)
+            quality = f" {conf.jpeg_quality}" if conf.export_fmt == ExportFormat.JPEG else ""
+            parts.append(choice_label(conf.export_fmt) + quality)
+            profile = conf.icc_output_path
+            parts.append(escape(os.path.splitext(os.path.basename(profile))[0]) if profile else choice_label(conf.export_color_space))
+        lines = ["  ·  ".join(parts)]
+        rule = SimpleNamespace(output_mode=conf.output_mode, output_subfolder=conf.output_subfolder, output_path=conf.export_path)
+        # Export asks for a folder when an absolute path names none.
+        asks = conf.output_mode == ExportPresetOutputMode.ABSOLUTE and is_unset_output_path(conf.export_path)
+        folders = [] if asks else sorted({resolve_output_dir(f["path"], rule) for f in files})
+        if folders:
+            where = os.path.join(*Path(folders[0]).parts[-2:]) if len(folders) == 1 else count_of(len(folders), "folder")
+            lines.append(tr("Saves to {folder}", folder=f'<span style="color: {THEME.text_primary}">{escape(where)}</span>'))
+        self.export_summary.setText("<br>".join(lines))
+        self.export_summary.setToolTip("\n".join(folders))
 
     def _flush_export_settings(self) -> None:
         """Stop the debounce timer and write the form into state immediately."""
@@ -1191,23 +1257,10 @@ class ExportSidebar(BaseSidebar):
     def _on_export_clicked(self) -> None:
         self._flush_export_settings()
         if self.state.linear_output:
-            scope = self._export_scope
-            if scope == "all":
-                files = [
-                    self.state.uploaded_files[i]
-                    for i in self.controller.session.asset_model.visible_actual_indices_ordered()
-                    if not self.state.uploaded_files[i].get("excluded")
-                ]
-                self.controller.request_linear_output_export(files=files)
-            elif scope == "selected":
-                files = [
-                    self.state.uploaded_files[i]
-                    for i in self.state.selected_indices
-                    if 0 <= i < len(self.state.uploaded_files) and not self.state.uploaded_files[i].get("excluded")
-                ]
-                self.controller.request_linear_output_export(files=files)
-            else:
+            if self._export_scope == "current":
                 self.controller.request_linear_output_export()
+            else:
+                self.controller.request_linear_output_export(files=self._scope_files())
             return
         scope = self._export_scope
         if scope == "selected":
@@ -1386,8 +1439,12 @@ class ExportSidebar(BaseSidebar):
         self.proof_mismatch_label.setVisible(detached)
 
     def _refresh_export_enabled(self) -> None:
-        """Disable the Export action when the current format/color-space pairing
-        can't be encoded (JPEG XL only tags a subset of color spaces)."""
+        """Disable the Export action with no photo open, or when the current format/color-space
+        pairing can't be encoded (JPEG XL only tags a subset of color spaces)."""
+        self._refresh_export_summary()
+        has_photo = bool(self.state.current_file_path)
+        # The menu also opens Contact Sheet, which a format that blocks Export does not touch.
+        self.export_menu_btn.setEnabled(has_photo)
         linear_on = self.state.linear_output
         if linear_on:
             from negpy.services.export.linear_output import is_linear_output_supported
@@ -1395,7 +1452,6 @@ class ExportSidebar(BaseSidebar):
             path = self.state.current_file_path or ""
             supported = bool(path) and is_linear_output_supported(path)
             self.export_main_btn.setEnabled(supported)
-            self.export_menu_btn.setEnabled(True)
             if hasattr(self, "linear_expansion_row"):
                 self._refresh_linear_expansion_combo()
         else:
@@ -1403,8 +1459,7 @@ class ExportSidebar(BaseSidebar):
             if self._launch_recipe() is not None:
                 conf = self.controller.recipe_export_config()
                 blocked = not self.state.flat_output and export_blocked(conf.export_fmt, conf.export_color_space)
-            self.export_main_btn.setEnabled(not blocked)
-            self.export_menu_btn.setEnabled(not blocked)
+            self.export_main_btn.setEnabled(has_photo and not blocked)
 
     def sync_ui(self) -> None:
         conf = self.state.config.export

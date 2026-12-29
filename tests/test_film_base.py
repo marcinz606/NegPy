@@ -246,7 +246,7 @@ def test_with_no_roll_open_clear_leaves_the_library_rolls_base_alone():
     assert _controller(repo, roll_id=roll_id).clearable_film_base()
 
 
-def test_the_film_base_tool_sits_on_the_readouts_header_and_hides_on_a_slide(qapp):
+def test_the_film_base_tool_sits_on_the_analysis_header_and_hides_on_a_slide(qapp):
     from dataclasses import replace
     from unittest.mock import MagicMock
 
@@ -259,12 +259,14 @@ def test_the_film_base_tool_sits_on_the_readouts_header_and_hides_on_a_slide(qap
     controller.clearable_film_base.return_value = True
     panel = RightPanel(controller)
     panel._sync_film_base()
-    header = panel.readouts_fold.button.parentWidget()
-    assert panel.film_base_btn.parentWidget() is header
+    assert panel.analysis_section.toggle_button.isAncestorOf(panel.film_base_btn)
+    assert not panel.film_base_btn.text()
     assert not panel.film_base_btn.isHidden() and not panel.clear_film_base_btn.isHidden()
 
     panel.film_base_btn.click()
     controller.set_active_tool.assert_called_with(ToolMode.FILM_BASE)
+    panel.clear_film_base_btn.click()
+    controller.clear_film_base.assert_called_once()
 
     cfg = controller.state.config
     controller.state.config = replace(cfg, process=replace(cfg.process, process_mode=ProcessMode.E6, positive_source=True))

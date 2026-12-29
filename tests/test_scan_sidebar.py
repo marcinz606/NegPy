@@ -1452,9 +1452,9 @@ def test_a_film_poll_of_another_device_or_without_a_state_changes_nothing() -> N
 
 def test_the_film_poll_waits_for_the_last_answer() -> None:
     sidebar, controller = _sidebar(FULL_DEVICE)
-    # The right panel shows the footer and the cards, never the sidebar itself
+    # The right panel shows the action row and the cards, never the sidebar itself
     host = QWidget()
-    sidebar.footer.setParent(host)
+    sidebar.action_row.setParent(host)
     host.show()
 
     sidebar._poll_media()

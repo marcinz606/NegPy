@@ -37,6 +37,7 @@ from negpy.features.exposure.normalization import (
     density_above_base,
     luminance_density_range,
     measure_anchor_from_log,
+    downsample_for_meters,
     measure_clip_fractions,
     measure_neutral_axis_from_log,
     unmix_log_image,
@@ -216,14 +217,6 @@ _METRICS_AUTO_MASK_BASE = _METRICS_FULL_SCALE_BASE + _METRICS_FULL_SCALE_WORDS
 METRICS_BUFFER_SIZE = (_METRICS_AUTO_MASK_BASE + 1) * 4
 
 
-def _downsample_for_analysis(img: np.ndarray, max_size: int) -> np.ndarray:
-    h, w = img.shape[:2]
-    scale = min(1.0, max_size / max(h, w))
-    if scale >= 1.0:
-        return img
-    return negpy_core.resize_area(np.ascontiguousarray(img, dtype=np.float32), (int(w * scale), int(h * scale)))
-
-
 def _build_analysis_source(
     img: np.ndarray,
     geometry: GeometryConfig,
@@ -239,7 +232,7 @@ def _build_analysis_source(
     about its own center is a different region."""
     analysis_source = apply_geometry_orientation(img, geometry.rotation, geometry.flip_horizontal, geometry.flip_vertical)
     full_h, full_w = analysis_source.shape[:2]
-    analysis_source = _downsample_for_analysis(np.ascontiguousarray(analysis_source), max_size)
+    analysis_source = downsample_for_meters(np.ascontiguousarray(analysis_source), max_size)
     if geometry.fine_rotation != 0.0:
         analysis_source = apply_fine_rotation(analysis_source, geometry.fine_rotation)
     if geometry.distortion_k1 != 0.0:
@@ -3408,7 +3401,7 @@ class GPUEngine:
         def _analysis_img() -> np.ndarray:
             nonlocal analysis_small
             if analysis_small is None:
-                analysis_small = _downsample_for_analysis(img_rot, APP_CONFIG.preview_render_size)
+                analysis_small = downsample_for_meters(img_rot, APP_CONFIG.preview_render_size)
             return analysis_small
 
         # Unmixed like the non-tiled path, lazily: skipped when bounds are locked and no

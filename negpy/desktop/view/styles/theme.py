@@ -40,13 +40,11 @@ class ThemeConfig:
     # The primary action: the strongest button on a panel.
     bg_primary: str = "#724241"
     bg_primary_hover: str = "#824747"
-    # The lit Frame and Roll icons of a card (widgets/collapsible.py set_scope_buttons).
-    scope_frame: str = "#AD8A42"
-    scope_roll: str = "#C47C7C"
     # The name of an edited control. A warning takes a sign in warn_amber.
     mark_edited: str = "#FFFFFF"
-    # The canvas strip's job bar: the one warm red bright enough to read as progress.
+    # The canvas strip's job bar: it takes the red that stands out more from the canvas background.
     progress_fill: str = "#9C3B3B"
+    progress_fill_light: str = "#C47C7C"
     bg_accent_muted: str = "#3F3939"
     border_well: str = "#2B2B34"
     border_input: str = "#34343C"
@@ -58,6 +56,8 @@ class ThemeConfig:
     border_indicator: str = "#696969"
     slider_disabled: str = "#7C7C7C"
     text_on_accent: str = "#FFFFFF"
+    # Buttons of the canvas bar on a light canvas background.
+    text_on_light: str = "#1C1C20"
     text_primary: str = "#E4E4E4"
     text_secondary: str = "#BCBCBC"
     # hint = readable secondary copy (6.8:1 on bg_panel); muted = disabled widgets only, and
@@ -176,8 +176,6 @@ SCHEMES: Dict[str, Dict[str, str]] = {
         "bg_selected": "#484848",
         "bg_hover": "#4C4C4C",
         "bg_menu_selected": "#545454",
-        "scope_frame": "#C49E50",
-        "scope_roll": "#DC9494",
         "border_well": "#4C4C4C",
         "border_input": "#3F3F3F",
         "border_primary": "#4C4C4C",

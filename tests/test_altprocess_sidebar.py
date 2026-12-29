@@ -75,20 +75,8 @@ def test_neither_block_shows_outside_bw() -> None:
     sidebar = AltProcessSidebar(SimpleNamespace(state=SimpleNamespace(config=config)))
     sidebar.sync_ui()
     assert not sidebar.cyano_block.isVisibleTo(sidebar)
-    assert not sidebar.mode_btn.isEnabled()
     for alt in (AltProcess.LITH, AltProcess.SABATTIER):
         config = replace(base, altproc=replace(base.altproc, alt_process=alt))
         sidebar = AltProcessSidebar(SimpleNamespace(state=SimpleNamespace(config=config)))
         sidebar.sync_ui()
         assert not sidebar.lith_block.isVisibleTo(sidebar) and not sidebar.sabattier_block.isVisibleTo(sidebar)
-
-
-def test_a_color_frame_grays_the_panel_and_says_why() -> None:
-    sidebar = _sidebar(Sensitizer.CLASSIC)
-    sidebar.sync_ui()
-    assert sidebar.mode_btn.isEnabled() and not sidebar.color_hint.isVisibleTo(sidebar)
-
-    config = sidebar.state.config
-    sidebar.controller.state.config = replace(config, process=replace(config.process, process_mode=ProcessMode.C41))
-    sidebar.sync_ui()
-    assert not sidebar.mode_btn.isEnabled() and sidebar.color_hint.isVisibleTo(sidebar)

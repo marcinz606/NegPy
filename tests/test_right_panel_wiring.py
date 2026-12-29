@@ -31,6 +31,7 @@ def _panel_stub(last_metrics: dict, peek_frame: Optional[dict] = None) -> MagicM
     panel._clip_fracs = (None, None)
     # Nothing is being soft-proofed in these stubs, so the printability row is absent.
     panel._gamut_fraction.return_value = None
+    panel._lost_shares.return_value = None
     return panel
 
 
@@ -387,7 +388,7 @@ def test_a_click_on_a_page_ends_typing_and_one_on_a_tab_keeps_the_focus(qapp) ->
     right.show()
     right.activateWindow()
     qapp.processEvents()
-    page = right.stack.currentWidget()
+    page = right.stack.currentWidget().findChild(PageScroll)
     box = page.findChild(CompactSlider).spin
     on_page = (page.widget(), right.controls_panel.tone_section.title_label)
     beside = (right.analysis_section.title_label, right.switcher, right.switcher.buttons[right._active_index])
@@ -410,3 +411,14 @@ def test_no_control_takes_the_focus_when_analysis_leaves_with_its_tab(qapp) -> N
     right._switch_group(right._group_keys.index("metadata"))
     qapp.processEvents()
     assert isinstance(qapp.focusWidget(), PageStack)
+
+
+def test_scan_stays_above_the_scrolling_cards_for_either_scanner(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    card = right.scan_source_section
+    assert not any(scroll.isAncestorOf(card) for scroll in right.findChildren(PageScroll))
+    assert card.isAncestorOf(card.info_btn)
+    scan, cam = right.scan_sidebar, right.scanlight_sidebar
+    for source, shown, hidden in (("film", scan, cam), ("camera", cam, scan)):
+        right.show_scan_source(source)
+        assert shown.scan_btn.isVisibleTo(card) and not hidden.scan_btn.isVisibleTo(card)

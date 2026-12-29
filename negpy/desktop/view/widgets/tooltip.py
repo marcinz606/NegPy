@@ -188,7 +188,7 @@ def _draw(tip: Tip, dpr: float) -> QPixmap:
     last = rows[-1][0].lastBlock() if rows else None
     spare = 0
     if last is not None and last.layout().lineCount():
-        spare = round(last.layout().lineAt(0).height() * last.blockFormat().lineHeight() / 100) - glyphs
+        spare = ceil(last.layout().lineAt(0).height() * last.blockFormat().lineHeight() / 100) - glyphs
     text_height = sum(heights) + sum(gaps) - spare
 
     box = QRectF(_SHADOW, _SHADOW, width + 2 * _PAD_X, text_height + 2 * _PAD_Y)

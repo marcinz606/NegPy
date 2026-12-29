@@ -129,6 +129,18 @@ class DispatchOnTheToken(unittest.TestCase):
         # The bounds analysis would otherwise run against the stale pre-reload buffer.
         self.assertFalse(controller.session.update_config.call_args.kwargs["render"])
 
+    def test_ir_removal_measures_the_bounds_again(self):
+        base = WorkspaceConfig()
+        base = replace(base, process=replace(base.process, local_floors=(-1.0,) * 3, local_ceils=(-0.1,) * 3))
+        for lock in (False, True):
+            controller = self._controller(replace(base, process=replace(base.process, lock_bounds=lock)))
+            config = controller.state.config
+
+            self._apply(controller, replace(config, retouch=replace(config.retouch, ir_dust_remove=True)))
+
+            written = controller.session.update_config.call_args.args[0]
+            self.assertEqual(written.process.is_local_initialized, lock)
+
     def test_an_edit_only_re_renders(self):
         base = WorkspaceConfig()
         controller = self._controller(base)

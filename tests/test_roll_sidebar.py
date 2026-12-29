@@ -1,7 +1,7 @@
 """RollAnalysisSidebar: a plain picker over the library's rolls. Picking one is the
 whole action -- it loads that roll's saved Roll Analysis baseline immediately, no
-separate Apply. Reanalyze, beside the picker, runs Roll Analysis itself (the metering
-run that fills the tick in) -- the same action the Library's "Analyze Roll…" offers
+separate Apply. Analyze Roll, on the Roll Baseline header, runs Roll Analysis itself (the metering
+run that fills the tick in) -- the same action the Library's "Roll Analysis" offers
 (tested in test_library_tree.py), reachable here too, enabled only for the loaded roll."""
 
 from dataclasses import replace
@@ -107,20 +107,22 @@ def test_use_this_frame_is_gated_the_same_way_reanalyze_is(qapp):
     assert "Open this roll first" in sidebar.from_frame_btn.toolTip()
 
 
-def test_the_baseline_buttons_sit_on_the_rolls_header(qapp):
+def test_analyze_sits_on_the_baseline_header_and_the_other_baselines_fold(qapp):
     _, sidebar, _ids = _sidebar()
 
     row = sidebar.body.layout().itemAt(0).layout()
     widgets = [row.itemAt(i).widget() for i in range(row.count())]
-    assert widgets[1:] == [sidebar.reanalyze_btn, sidebar.from_frame_btn]
+    assert widgets[1:] == [sidebar.reanalyze_btn]
     assert widgets[0].text() == "ROLL BASELINE"
+    for widget in (sidebar.from_frame_btn, sidebar.roll_combo):
+        assert sidebar.other_roll_fold.isAncestorOf(widget)
 
 
-def test_the_baseline_actions_carry_a_short_label_and_their_full_name_in_the_tooltip(qapp):
+def test_the_baseline_actions_carry_their_names(qapp):
     _, sidebar, ids = _sidebar(roll_names=["Portra 400"], active_name="Portra 400")
     sidebar._on_roll_picked(ids["Portra 400"])
-    assert sidebar.reanalyze_btn.text().strip() == "Reanalyze"
-    assert sidebar.from_frame_btn.text().strip() == "Use Frame"
+    assert sidebar.reanalyze_btn.text().strip() == "Analyze Roll"
+    assert sidebar.from_frame_btn.text().strip() == "Use This Frame"
     assert "Roll Analysis" in sidebar.reanalyze_btn.toolTip()
     assert "Use This Frame" in sidebar.from_frame_btn.toolTip()
 
@@ -222,13 +224,26 @@ def test_status_hint_warns_when_a_different_roll_is_picked(qapp):
     assert sidebar.roll_status_hint.property("hint") == "warning"
 
 
-def test_status_hint_is_blank_when_the_active_roll_is_picked(qapp):
+def test_status_hint_reads_the_active_rolls_own_state(qapp):
     _, sidebar, ids = _sidebar(roll_names=["Tri-X", "Portra 400"], active_name="Portra 400")
 
     sidebar._on_roll_picked(ids["Portra 400"])
 
-    assert sidebar.roll_status_hint.text() == ""
-    assert sidebar.roll_status_hint.isHidden()
+    assert sidebar.roll_status_hint.text() == "Not measured yet."
+    assert sidebar.roll_status_hint.property("hint") == "muted"
+
+
+def test_status_hint_counts_the_measured_frames_and_follows_a_new_analysis(qapp):
+    controller, sidebar, ids = _sidebar(roll_names=["Tri-X"], active_name="Tri-X")
+    repo, roll = controller.session.repo, ids["Tri-X"]
+    rolls.set_roll_normalization(repo, roll, (0.1,) * 3, (0.9,) * 3, frames=("a", "b", "c"))
+    sidebar.sync_ui()
+    assert sidebar.roll_status_hint.text() == "3 frames measured."
+
+    rolls.set_roll_normalization(repo, roll, (0.1,) * 3, (0.9,) * 3, frames=("a", "b", "c"), outliers=("c",))
+    sidebar.sync_ui()
+    assert sidebar.roll_status_hint.text() == "3 frames measured, 1 left out."
+    assert "keeps its own" in sidebar.roll_status_hint.toolTip()
 
 
 def test_status_hint_is_blank_without_an_active_roll(qapp):
@@ -248,9 +263,13 @@ def test_status_hint_flags_a_baseline_from_an_older_analysis_until_reanalyze(qap
     assert sidebar.roll_status_hint.text() == ""
 
 
+def _scene_button(sidebar, k: int):
+    return sidebar._scene_rows_layout.itemAt(k).widget().layout().itemAt(0).widget()
+
+
 def _scene_labels(sidebar):
-    layout = sidebar._scene_rows_layout
-    return [layout.itemAt(i).widget().layout().itemAt(0).widget().text() for i in range(layout.count())]
+    faces = [_scene_button(sidebar, k).layout() for k in range(sidebar._scene_rows_layout.count())]
+    return [" ".join(face.itemAt(i).widget().text() for i in range(1, face.count())) for face in faces]
 
 
 def test_scene_list_shows_each_scene_with_its_loaded_frames(qapp):
@@ -263,9 +282,7 @@ def test_scene_list_shows_each_scene_with_its_loaded_frames(qapp):
 
     sidebar._refresh_scenes()
 
-    labels = _scene_labels(sidebar)
-    assert "Beach · 2 frames · ✓" in labels[0]
-    assert "Night · 0 frames" in labels[1] and "✓" not in labels[1]
+    assert _scene_labels(sidebar) == ["Beach 2 frames · ✓", "Night 0 frames"]
     assert not sidebar.scenes_hint.isVisibleTo(sidebar)
 
 
@@ -278,19 +295,43 @@ def test_a_scene_from_an_older_analysis_gets_an_amber_tick(qapp, monkeypatch):
 
     sidebar._refresh_scenes()
 
-    label = sidebar._scene_rows_layout.itemAt(0).widget().layout().itemAt(0).widget()
-    assert f'<span style="color:{THEME.warn_amber}">✓</span>' in label.text()
-    assert label.toolTip() == STALE_SCENE_TOOLTIP
+    assert f'<span style="color:{THEME.warn_amber}">✓</span>' in _scene_labels(sidebar)[0]
+    assert _scene_button(sidebar, 0).toolTip() == wrap_tooltip(STALE_SCENE_TOOLTIP)
 
 
-def test_scene_row_analyze_runs_scene_analysis(qapp):
+def test_a_click_on_a_scene_selects_its_frames(qapp):
     controller, sidebar, ids = _sidebar(roll_names=["Tri-X"], active_name="Tri-X")
-    sid = rolls.create_scene(controller.session.repo, ids["Tri-X"], "Beach", ["h1"])
-    controller.state.uploaded_files = [{"hash": "h1", "scene": (1, sid, "Beach")}]
+    repo = controller.session.repo
+    beach = rolls.create_scene(repo, ids["Tri-X"], "Beach", ["h1"])
+    rolls.create_scene(repo, ids["Tri-X"], "Night", ["h9"])
+    controller.state.uploaded_files = [{"hash": "h1", "scene": (1, beach, "Beach")}]
     sidebar._refresh_scenes()
 
-    sidebar._scene_rows_layout.itemAt(0).widget().layout().itemAt(1).widget().click()
+    _scene_button(sidebar, 0).click()
+    controller.select_scene_frames.assert_called_once_with(beach)
+    assert not _scene_button(sidebar, 1).isEnabled(), "no loaded frame to select"
+
+
+def test_the_scene_menu_analyzes_renames_and_deletes(qapp):
+    controller, sidebar, ids = _sidebar(roll_names=["Tri-X"], active_name="Tri-X")
+    sid = rolls.create_scene(controller.session.repo, ids["Tri-X"], "Beach", ["h1"])
+    analyze, rename, delete = sidebar._scene_menu(sid, "Beach", 1).actions()
+    assert not sidebar._scene_menu(sid, "Beach", 0).actions()[0].isEnabled()
+
+    analyze.trigger()
     controller.request_scene_analysis.assert_called_once_with(sid)
+
+    with patch("negpy.desktop.view.sidebar.roll.QInputDialog.getText", return_value=("  Harbor ", True)):
+        rename.trigger()
+    controller.request_rename_scene.assert_called_once_with(sid, "Harbor")
+
+    with patch("negpy.desktop.view.confirm.confirm_delete_named", return_value=False):
+        delete.trigger()
+    controller.request_delete_scene.assert_not_called()
+    with patch("negpy.desktop.view.confirm.confirm_delete_named", return_value=True) as ask:
+        delete.trigger()
+    assert ask.call_args.args[1:3] == ("Scene", "Beach")
+    controller.request_delete_scene.assert_called_once_with(sid)
 
 
 def test_empty_roll_shows_the_grouping_hint(qapp):
@@ -302,24 +343,6 @@ def test_scene_block_is_hidden_outside_a_roll(qapp):
     _, sidebar, _ids = _sidebar()
     assert not sidebar.scenes_header.isVisibleTo(sidebar)
     assert not sidebar.scenes_hint.isVisibleTo(sidebar)
-
-
-def test_scene_row_delete_asks_then_deletes(qapp):
-    from unittest.mock import patch
-
-    controller, sidebar, ids = _sidebar(roll_names=["Tri-X"], active_name="Tri-X")
-    sid = rolls.create_scene(controller.session.repo, ids["Tri-X"], "Beach", ["h1"])
-    sidebar._refresh_scenes()
-    delete = sidebar._scene_rows_layout.itemAt(0).widget().layout().itemAt(3).widget()
-
-    with patch("negpy.desktop.view.confirm.confirm_delete_named", return_value=False):
-        delete.click()
-    controller.request_delete_scene.assert_not_called()
-
-    with patch("negpy.desktop.view.confirm.confirm_delete_named", return_value=True) as ask:
-        delete.click()
-    assert ask.call_args.args[1:3] == ("Scene", "Beach")
-    controller.request_delete_scene.assert_called_once_with(sid)
 
 
 def _found(sidebar, k: int, column: int):

@@ -9,7 +9,7 @@ from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QThreadPool, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QIcon
 from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QInputDialog, QMainWindow, QMessageBox, QWidget
 
-from negpy.desktop.view.sidebar.library_tree import _DETAIL_ROLE, _FOLDER_ROLE, _MISSING_ROLE, _PATH_ROLE, LibraryTree
+from negpy.desktop.view.sidebar.library_tree import _DETAIL_ROLE, _FOLDER_ROLE, _MISSING_ROLE, _PATH_ROLE, _PHOTOS_ROLE, LibraryTree
 from negpy.desktop.view.styles.theme import THEME
 from negpy.infrastructure.storage.repository import StorageRepository
 from negpy.services.assets.rolls import ROLLS_KEY, create_virtual_roll, delete_roll, recognize_folder, roll_for_id, saved_rolls
@@ -78,10 +78,10 @@ def _icon_names(widget, monkeypatch) -> list:
     return names
 
 
-def test_a_folder_roll_shows_a_folder_icon_and_its_live_count(widget, tree_dirs, monkeypatch):
+def test_a_folder_roll_has_no_icon_and_shows_its_live_count(widget, tree_dirs, monkeypatch):
     recognize_folder(widget.repo, str(tree_dirs / "roll_a"))
 
-    assert _icon_names(widget, monkeypatch) == ["mdi6.folder-outline"]
+    assert _icon_names(widget, monkeypatch) == []
     assert _count(widget.tree.topLevelItem(0)) == "2 photos"
 
 
@@ -173,6 +173,7 @@ def test_a_collapsed_folder_stays_collapsed_in_the_next_session(qapp, tmp_path, 
 
 def test_a_reload_opens_the_folder_of_the_selected_roll_without_saving_it(widget, tmp_path, tree_dirs):
     recognize_folder(widget.repo, str(tree_dirs / "roll_a"), name="scans/roll_a")
+    recognize_folder(widget.repo, str(tree_dirs / "roll_b"), name="scans/roll_b")
     widget.show()
     widget.reload()
     folder = widget.tree.topLevelItem(0)
@@ -196,7 +197,7 @@ def test_the_open_roll_shows_inside_collapsed_folders_without_saving_them(widget
     widget.repo.save_global_setting("library_collapsed_folders", ["2026/2026-10"])
     widget = _make(tmp_path)
     widget.show()
-    month = widget.tree.topLevelItem(0).child(0)
+    month = widget.tree.topLevelItem(0)
     assert not month.isExpanded()
 
     widget.controller.state.active_roll_id = roll_id
@@ -204,7 +205,7 @@ def test_the_open_roll_shows_inside_collapsed_folders_without_saving_them(widget
 
     assert month.isExpanded() and month.child(0).isExpanded()
     assert widget.repo.get_global_setting("library_collapsed_folders") == ["2026/2026-10"]
-    assert not _make(tmp_path).tree.topLevelItem(0).child(0).isExpanded()
+    assert not _make(tmp_path).tree.topLevelItem(0).isExpanded()
 
 
 def test_a_folder_shared_by_two_disk_trees_stays_collapsed_after_a_sort_change(widget, tmp_path):
@@ -221,11 +222,12 @@ def test_a_folder_shared_by_two_disk_trees_stays_collapsed_after_a_sort_change(w
 
 
 def test_a_deleted_folder_is_forgotten(widget, tree_dirs):
-    roll_id = recognize_folder(widget.repo, str(tree_dirs / "roll_a"), name="scans/roll_a")
+    ids = [recognize_folder(widget.repo, str(tree_dirs / name), name=f"scans/{name}") for name in ("roll_a", "roll_b")]
     widget.reload()
     widget.tree.topLevelItem(0).setExpanded(False)
 
-    delete_roll(widget.repo, roll_id)
+    for roll_id in ids:
+        delete_roll(widget.repo, roll_id)
     widget.reload()
 
     assert widget.repo.get_global_setting("library_collapsed_folders") == []
@@ -237,6 +239,7 @@ def test_a_bad_saved_value_still_builds_the_tree(qapp, tmp_path, tree_dirs, save
     repo.initialize()
     repo.save_global_setting("library_collapsed_folders", saved)
     recognize_folder(repo, str(tree_dirs / "roll_a"), name="scans/roll_a")
+    recognize_folder(repo, str(tree_dirs / "roll_b"), name="scans/roll_b")
 
     folder = _make(tmp_path).tree.topLevelItem(0)
 
@@ -244,7 +247,7 @@ def test_a_bad_saved_value_still_builds_the_tree(qapp, tmp_path, tree_dirs, save
 
 
 def test_a_roll_row_says_what_the_roll_is(widget):
-    from negpy.desktop.view.sidebar.library_tree import _DOT_ROLE
+    from negpy.desktop.view.sidebar.library_tree import _MODE_ROLE
     from negpy.services.assets import rolls
 
     roll_id = create_virtual_roll(widget.repo, "portra", [])
@@ -254,7 +257,7 @@ def test_a_roll_row_says_what_the_roll_is(widget):
     item = widget.tree.topLevelItem(0)
     parts = item.data(0, _DETAIL_ROLE).split(" · ")
     assert parts[:2] == ["0 photos", "B&W"] and len(parts) == 3, "count, film mode, import date"
-    assert item.data(0, _DOT_ROLE) == THEME.mode_bw
+    assert item.data(0, _MODE_ROLE) == ("B&W", THEME.mode_bw)
 
 
 def test_the_filter_box_hides_the_rolls_it_rules_out(widget, tree_dirs):
@@ -296,10 +299,9 @@ def test_a_folder_roll_offers_restore_removed_frames(widget, tree_dirs, monkeypa
     widget._show_context_menu(QPoint(0, 0))
 
     restore = [label for label in actions if label.startswith("Restore Removed Frames…")]
-    if kind == "virtual":
+    if not removed:
         assert restore == []
         return
-    actions[restore[0]].setEnabled.assert_called_once_with(bool(removed))
     with monkeypatch.context() as m:
         m.setattr("negpy.desktop.view.sidebar.library_tree.restore_removed_frames", lambda w, c, r: r == roll_id)
         reload = MagicMock()
@@ -509,7 +511,7 @@ def _menu_with_distinct_actions(monkeypatch):
     return actions
 
 
-def test_right_click_on_the_loaded_roll_offers_an_enabled_analyze_action(widget, monkeypatch):
+def test_right_click_on_the_loaded_roll_offers_analyze_and_reset(widget, monkeypatch):
     roll_id = create_virtual_roll(widget.repo, "Portra", [])
     widget.controller.state.active_roll_id = roll_id
     widget.reload()
@@ -519,7 +521,8 @@ def test_right_click_on_the_loaded_roll_offers_an_enabled_analyze_action(widget,
 
     widget._show_context_menu(QPoint(0, 0))
 
-    actions["Roll Analysis"].setEnabled.assert_called_once_with(True)
+    assert "Roll Analysis" in actions and any(label.startswith("Reset Roll…") for label in actions)
+    assert not any(label.startswith("Import") for label in actions)
 
 
 @pytest.mark.parametrize("open_roll", [True, False])
@@ -538,7 +541,7 @@ def test_only_the_open_roll_offers_unload_all(widget, monkeypatch, open_roll):
     )
 
 
-def test_right_click_on_a_different_roll_offers_a_disabled_analyze_action(widget, monkeypatch):
+def test_right_click_on_a_different_roll_leaves_out_what_needs_it_open(widget, monkeypatch):
     create_virtual_roll(widget.repo, "Portra", [])
     widget.controller.state.active_roll_id = "some-other-roll"
     widget.reload()
@@ -548,7 +551,7 @@ def test_right_click_on_a_different_roll_offers_a_disabled_analyze_action(widget
 
     widget._show_context_menu(QPoint(0, 0))
 
-    actions["Roll Analysis"].setEnabled.assert_called_once_with(False)
+    assert list(actions) == ["Open", "Rename…", "Delete…"]
 
 
 def test_analyze_action_reaches_the_controller(widget, monkeypatch):
@@ -1026,6 +1029,7 @@ def test_nested_rolls_sit_under_their_folder_row(widget, tree_dirs):
 
 def test_a_folder_row_opens_nothing(widget, tree_dirs):
     recognize_folder(widget.repo, str(tree_dirs / "roll_a"), name="20260901/kentmere_400_1")
+    recognize_folder(widget.repo, str(tree_dirs / "roll_b"), name="20260901/kentmere_400_2")
     widget.reload()
 
     widget._on_double_clicked(widget.tree.topLevelItem(0), 0)
@@ -1186,9 +1190,8 @@ def test_a_folder_row_takes_its_parent_rolls_place_in_the_sort(widget, tmp_path)
         recognize_folder(widget.repo, str(tmp_path / "y" / folder), name=f"y/{folder}")
     widget.reload()
 
-    y = widget.tree.topLevelItem(0)
-    assert [y.child(i).text(0) for i in range(y.childCount())] == ["a", "a-b"]
-    assert y.child(0).childCount() == 2
+    assert _names(widget) == ["a", "a-b"]
+    assert widget.tree.topLevelItem(0).childCount() == 2
 
 
 def test_a_folder_row_its_roll_left_is_dropped(widget, tmp_path):
@@ -1206,10 +1209,8 @@ def test_a_parent_roll_renamed_by_label_stays_in_its_folder_row(widget, tmp_path
     recognize_folder(widget.repo, str(tmp_path / "y" / "a"), name="y/July misc")
     widget.reload()
 
-    assert _names(widget) == ["y"]
-    y = widget.tree.topLevelItem(0)
-    assert [y.child(i).text(0) for i in range(y.childCount())] == ["a"]
-    a = y.child(0)
+    assert _names(widget) == ["a"]
+    a = widget.tree.topLevelItem(0)
     assert [a.child(i).text(0) for i in range(a.childCount())] == ["July misc", "roll"]
 
 
@@ -1219,13 +1220,13 @@ def test_deleting_a_folder_row_names_its_parent_roll(widget, tmp_path, monkeypat
     recognize_folder(widget.repo, str(tmp_path / "y" / "a" / "roll"), name="y/a/roll")
     recognize_folder(widget.repo, str(tmp_path / "y" / "a"), name="y/July misc")
     recognize_folder(widget.repo, str(tmp_path / "y" / "b" / "roll"), name="y/b/roll")
+    recognize_folder(widget.repo, str(tmp_path / "y" / "b" / "roll2"), name="y/b/roll2")
     said: list = []
     monkeypatch.setattr("negpy.desktop.view.sidebar.library_tree.confirm_delete_named", lambda *a, **k: said.append(k["informative"]))
     widget.reload()
-    y = widget.tree.topLevelItem(0)
 
-    widget._delete_folder(y.child(0))
-    widget._delete_folder(y.child(1))
+    widget._delete_folder(widget.tree.topLevelItem(0))
+    widget._delete_folder(widget.tree.topLevelItem(1))
 
     assert said[0].endswith("This also deletes the roll “y/July misc”.")
     assert "This also deletes" not in said[1]
@@ -1234,6 +1235,7 @@ def test_deleting_a_folder_row_names_its_parent_roll(widget, tmp_path, monkeypat
 def test_delete_says_what_the_roll_loses_by_kind(widget, tmp_path, monkeypatch):
     (tmp_path / "scans" / "roll_a").mkdir(parents=True)
     folder_id = recognize_folder(widget.repo, str(tmp_path / "scans" / "roll_a"), name="scans/roll_a")
+    recognize_folder(widget.repo, str(tmp_path / "scans" / "roll_b"), name="scans/roll_b")
     set_id = create_virtual_roll(widget.repo, "Picks", [])
     said: list = []
     monkeypatch.setattr("negpy.desktop.view.sidebar.library_tree.confirm_delete_named", lambda *a, **k: said.append(k["informative"]))
@@ -1611,14 +1613,14 @@ def test_deleting_a_folder_row_forgets_the_rolls_a_discovery_filter_hides(widget
     from negpy.services.assets.rolls import all_rolls_sorted, import_sources, import_subfolders_as_rolls, prune_filtered_rolls
     from negpy.services.assets.rolls import set_discovery_filters
 
-    for name in ("roll_a", "scratch/roll_b"):
+    for name in ("roll_a", "roll_c", "scratch/roll_b"):
         (tmp_path / "scans" / name).mkdir(parents=True)
         (tmp_path / "scans" / name / "1.tif").write_bytes(b"x")
     import_subfolders_as_rolls(widget.repo, str(tmp_path / "scans"))
     set_discovery_filters(widget.repo, ["scratch"])
     prune_filtered_rolls(widget.repo)
     widget.reload()
-    assert [e["name"] for _rid, e in all_rolls_sorted(widget.repo)] == ["scans/roll_a"]
+    assert [e["name"] for _rid, e in all_rolls_sorted(widget.repo)] == ["scans/roll_a", "scans/roll_c"]
     monkeypatch.setattr("negpy.desktop.view.sidebar.library_tree.confirm_delete_named", lambda *a, **k: True)
 
     widget._delete_folder(widget.tree.topLevelItem(0))
@@ -1652,7 +1654,7 @@ def test_a_parent_roll_goes_into_the_row_its_name_starts(widget, tmp_path):
     rows = {widget.tree.topLevelItem(i).text(0): widget.tree.topLevelItem(i) for i in range(widget.tree.topLevelItemCount())}
     p = rows["src"].child(0)
     assert [p.child(i).text(0) for i in range(p.childCount())] == ["P", "z"]
-    assert [rows["x"].child(i).text(0) for i in range(rows["x"].childCount())] == ["y"]
+    assert "x / y" in rows
 
 
 def test_a_roll_saved_with_a_trailing_slash_is_not_a_parent_roll(widget, tmp_path, monkeypatch):
@@ -1671,7 +1673,7 @@ def test_a_roll_saved_with_a_trailing_slash_is_not_a_parent_roll(widget, tmp_pat
     assert said[0].endswith("This also deletes the roll “Negatives”.")
 
 
-def test_filter_bar_stays_hidden_at_rest_and_opens_and_closes(widget, tree_dirs):
+def test_the_filter_key_focuses_the_filter_and_escape_clears_it(widget, tree_dirs):
     def visible_names() -> list[str]:
         return [
             widget.tree.topLevelItem(i).text(0)
@@ -1679,8 +1681,7 @@ def test_filter_bar_stays_hidden_at_rest_and_opens_and_closes(widget, tree_dirs)
             if not widget.tree.topLevelItem(i).isHidden()
         ]
 
-    assert widget.filter_input.isHidden()
-    assert not widget.filter_btn.isEnabled()
+    assert not widget.filter_input.isEnabled()
     assert widget.focus_filter_bar() is False
 
     recognize_folder(widget.repo, str(tree_dirs / "roll_a"), name="Portra 400")
@@ -1688,35 +1689,19 @@ def test_filter_bar_stays_hidden_at_rest_and_opens_and_closes(widget, tree_dirs)
     widget.reload()
     widget.show()
 
-    assert widget.filter_btn.isEnabled()
-    assert widget.filter_input.isHidden()
+    assert widget.filter_input.isEnabled()
     assert widget.focus_filter_bar() is True
-    assert not widget.filter_input.isHidden()
-    assert widget.filter_btn.isChecked()
 
     widget.filter_input.setText("portra")
     assert visible_names() == ["Portra 400"]
-    # Repeated Cmd+F selects existing query instead of wiping or closing the filter bar.
+    # Repeated Cmd+F selects the text instead of wiping it.
     assert widget.focus_filter_bar() is True
-    assert not widget.filter_input.isHidden()
     assert widget.filter_input.text() == "portra"
     assert widget.filter_input.selectedText() == "portra"
 
     widget.close_filter_bar()
-    assert widget.filter_input.isHidden()
-    assert not widget.filter_btn.isChecked()
     assert widget.filter_input.text() == ""
     assert visible_names() == ["HP5 Plus", "Portra 400"]
-
-
-def test_programmatic_filter_text_reveals_filter_bar(widget, tree_dirs):
-    recognize_folder(widget.repo, str(tree_dirs / "roll_a"), name="Portra 400")
-    widget.reload()
-    assert widget.filter_input.isHidden()
-
-    widget.filter_input.setText("Portra")
-    assert widget.filter_btn.isChecked()
-    assert not widget.filter_input.isHidden()
 
 
 def test_the_filter_key_types_into_a_tree_in_a_floating_panel(widget, tree_dirs, qapp):
@@ -1734,7 +1719,7 @@ def test_the_filter_key_types_into_a_tree_in_a_floating_panel(widget, tree_dirs,
     assert QApplication.activeWindow() is widget and widget.filter_input.hasFocus()
 
 
-def test_the_filter_closes_with_the_last_roll(widget, tree_dirs):
+def test_the_filter_clears_with_the_last_roll(widget, tree_dirs):
     roll_id = recognize_folder(widget.repo, str(tree_dirs / "roll_a"), name="Portra 400")
     widget.reload()
     widget.focus_filter_bar()
@@ -1742,5 +1727,151 @@ def test_the_filter_closes_with_the_last_roll(widget, tree_dirs):
 
     delete_roll(widget.repo, roll_id)
     widget.reload()
-    assert widget.filter_input.isHidden() and widget.filter_input.text() == ""
-    assert not widget.filter_btn.isEnabled()
+    assert widget.filter_input.text() == ""
+    assert not widget.filter_input.isEnabled()
+
+
+# --- grouping ---------------------------------------------------------------
+
+
+def _import_named(widget, tree_dirs, *names) -> list[str]:
+    """Rolls of these names, each with a folder on disk."""
+    for name in names:
+        (tree_dirs / name).mkdir(parents=True, exist_ok=True)
+    return [recognize_folder(widget.repo, str(tree_dirs / name), name=name) for name in names]
+
+
+def test_the_one_folder_around_every_roll_has_no_row(widget, tree_dirs):
+    _import_named(widget, tree_dirs, "scans/20260901/01", "scans/20260901/02", "scans/roll_c")
+    create_virtual_roll(widget.repo, "picks", [])
+    widget.reload()
+
+    assert _names(widget) == ["20260901", "picks", "roll_c"]
+
+
+def test_a_lone_folder_of_rolls_keeps_its_row(widget, tree_dirs):
+    """Its name is the only date the rolls "01" and "02" have."""
+    _import_named(widget, tree_dirs, "20260901/01", "20260901/02")
+    widget.reload()
+
+    assert _names(widget) == ["20260901"]
+
+
+def test_a_folder_with_one_roll_is_one_row_that_still_opens_and_renames_the_roll(widget, tree_dirs, monkeypatch):
+    first, _other = _import_named(widget, tree_dirs, "20260901/01", "roll_b")
+    widget.reload()
+
+    item = widget.tree.topLevelItem(0)
+    assert item.text(0) == "20260901 / 01"
+    widget._on_double_clicked(item, 0)
+    widget.controller.open_roll.assert_called_once_with(first)
+    monkeypatch.setattr(widget.tree, "itemAt", lambda pos: item)
+    renamed = MagicMock()
+    monkeypatch.setattr(widget, "_rename_roll", renamed)
+    actions = _menu_with_distinct_actions(monkeypatch)
+    widget._show_context_menu(QPoint(0, 0))
+    actions["Rename…"].triggered.connect.call_args.args[0]()
+    renamed.assert_called_once_with(first, "20260901/01")
+
+
+def test_the_filter_reads_folder_names_and_a_folder_row_counts_its_matches(widget, tree_dirs):
+    _import_named(widget, tree_dirs, "trip/portra_1", "trip/hp5", "trip/portra_2", "other")
+    widget.reload()
+    trip = widget.tree.topLevelItem(1)
+    assert trip.data(0, _DETAIL_ROLE) == "3 rolls"
+
+    widget.filter_input.setText("portra")
+    assert trip.data(0, _DETAIL_ROLE) == "2 of 3 rolls"
+    widget.filter_input.setText("trip")
+    assert not any(trip.child(i).isHidden() for i in range(3)) and widget.tree.topLevelItem(0).isHidden()
+    widget.filter_input.clear()
+    assert trip.data(0, _DETAIL_ROLE) == "3 rolls"
+
+
+def test_a_press_on_the_dots_of_a_row_under_a_gap_opens_its_menu(widget, tree_dirs, qapp):
+    from PyQt6.QtTest import QTest
+
+    from negpy.desktop.view.sidebar.library_tree import _GROUP_GAP, _ROW
+    from negpy.desktop.view.widgets.flat_rows import more_rect
+
+    _import_named(widget, tree_dirs, "a/1", "a/2", "b")
+    widget.reload()
+    widget.resize(500, 700)
+    widget.show()
+    qapp.processEvents()
+    asked: list = []
+    widget.tree.menu_requested.disconnect()
+    widget.tree.menu_requested.connect(asked.append)
+
+    rect = widget.tree.visualItemRect(widget.tree.topLevelItem(1))
+    assert rect.height() == _ROW + _GROUP_GAP
+    dots = more_rect(rect.adjusted(0, _GROUP_GAP, 0, 0))
+    QTest.mousePress(widget.tree.viewport(), Qt.MouseButton.LeftButton, pos=dots.bottomLeft())
+    assert asked == [dots.bottomLeft()] and not widget.tree.selectedItems()
+
+
+def test_a_filter_opens_a_folded_folder_and_folds_it_again_without_saving(widget, tree_dirs):
+    _import_named(widget, tree_dirs, "trip/portra", "trip/hp5", "other")
+    widget.reload()
+    trip = widget.tree.topLevelItem(1)
+    trip.setExpanded(False)
+
+    widget.filter_input.setText("portra")
+    assert trip.isExpanded()
+    widget.filter_input.clear()
+    assert not trip.isExpanded()
+    assert widget.repo.get_global_setting("library_collapsed_folders") == ["trip"]
+
+
+# --- details card -----------------------------------------------------------
+
+
+def test_the_details_card_follows_the_selection_and_falls_back_to_the_open_roll(widget, tree_dirs):
+    open_id, other_id = _import_named(widget, tree_dirs, "a", "b")
+    widget.reload()
+    details = widget.details
+    assert not details.open_btn.isEnabled() and not details.menu_btn.isEnabled()
+
+    widget.controller.state.active_roll_id = open_id
+    widget.reload()
+    assert details.name_label.text() == "a"
+    assert details.open_btn.isHidden() and not details.open_label.isHidden()
+
+    widget.tree.setCurrentItem(widget.tree.topLevelItem(1))
+    assert details.name_label.text() == "b" and details.open_label.isHidden()
+    details.open_btn.click()
+    widget.controller.open_roll.assert_called_once_with(other_id)
+
+
+def test_the_details_card_sits_above_the_search_row_and_the_list(widget, tree_dirs, qapp):
+    _import_named(widget, tree_dirs, "a", "b")
+    widget.reload()
+    widget.resize(500, 700)
+    widget.show()
+    qapp.processEvents()
+
+    tops = [w.mapTo(widget, QPoint(0, 0)).y() for w in (widget.details_card, widget.filter_input, widget.tree)]
+    assert tops == sorted(tops) and len(set(tops)) == 3
+
+
+def test_the_details_card_of_a_missing_roll_locates_its_folder(widget, tmp_path, monkeypatch):
+    roll_id = recognize_folder(widget.repo, str(tmp_path / "gone"), name="gone")
+    widget.reload()
+    widget.tree.setCurrentItem(widget.tree.topLevelItem(0))
+    locate = MagicMock()
+    monkeypatch.setattr(widget, "locate_folder", locate)
+
+    assert widget.details.open_btn.text() == "Locate Folder…"
+    widget.details.open_btn.click()
+
+    locate.assert_called_once_with(roll_id)
+    widget.controller.open_roll.assert_not_called()
+
+
+def test_a_long_roll_hands_the_card_only_a_few_photos(widget):
+    create_virtual_roll(widget.repo, "long", [f"/r/{i:03}.nef" for i in range(300)])
+    widget.reload()
+
+    photos = widget.tree.topLevelItem(0).data(0, _PHOTOS_ROLE)
+
+    assert photos == [f"/r/{i:03}.nef" for i in (0, 50, 100, 150, 200, 250)]

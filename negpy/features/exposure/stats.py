@@ -35,14 +35,15 @@ class StatRow:
     warn: bool = False
     detail: str = ""  # lines the row's hover adds under its fixed explanation
     per_channel: bool = False  # the value is R · G · B, which the read-out colors per channel
+    label: str = ""  # its name on the line of facts, translated; empty names it by `name`
+    short_label: str = ""  # that name in a narrow panel, where empty leaves the value alone
 
 
 _LOG10_2 = 0.30103  # one stop in log10-density
 
 
 _NO_BASE = mark(
-    "Dmax, Dmed and Dmin need a film base. Click the clear rebate with the Film Base tool on the "
-    "Metering card; without one, the base is read from the rebate when the scan shows a film edge."
+    "Dmax, Dmed and Dmin need a film base. Click the clear rebate with the Film Base tool; without one, the base is read from the rebate when the scan shows a film edge."
 )
 _SOURCE = {
     "picked": mark("Above the film base set with the Film Base tool"),
@@ -55,7 +56,11 @@ _DENSITY_EXPLAINED = mark(
     "holds something thinner than the base: bare light through a perforation or past the film's edge. "
     "An estimate from the scan: flare reads dense areas low."
 )
-_NEGATIVE_WORDS = {"Flat": mark("Flat negative."), "Contrasty": mark("Contrasty negative."), "Normal": mark("Normal negative.")}
+_NEGATIVE_WORDS = {
+    "Flat": (mark("Flat negative."), mark("Flat negative"), mark("Flat")),
+    "Contrasty": (mark("Contrasty negative."), mark("Contrasty negative"), mark("Contrasty")),
+    "Normal": (mark("Normal negative."), mark("Normal negative"), mark("Normal")),
+}
 _REPAIR_LABELS = (mark("IR"), mark("dust"), mark("painted"))
 
 
@@ -80,18 +85,26 @@ def _negative_row(
 
     ratio = float(norm_density_range) / default_grade_range()
     word = "Flat" if ratio < _DIAG_FLAT else "Contrasty" if ratio > _DIAG_CONTRASTY else "Normal"
-    # The value is only the range, so the read-out fits a narrow panel; the hover names it.
-    return StatRow("Negative", f"Δ{float(norm_density_range):.2f}", detail=f"{tr(_NEGATIVE_WORDS[word])} {detail}")
+    sentence, label, short = (tr(text) for text in _NEGATIVE_WORDS[word])
+    return StatRow("Negative", f"Δ{float(norm_density_range):.2f}", detail=f"{sentence} {detail}", label=label, short_label=short)
 
 
 def _exposure_row(metered_anchor: Optional[float], norm_density_range: Optional[float]) -> StatRow:
     if metered_anchor is None or not norm_density_range:
-        return StatRow("Exposure", _EMPTY)
+        return StatRow("Exposure", _EMPTY, label=tr("Midtones"))
     dev = float(metered_anchor) - float(EXPOSURE_CONSTANTS["assumed_anchor"])
     # Express the midtone offset as stops, scaling the normalized deviation by the negative's
     # density range. Positive is brighter (high-key). Approximate.
     ev = dev * float(norm_density_range) / _LOG10_2
-    return StatRow("Exposure", f"{ev:+.1f} EV")
+    return StatRow("Exposure", f"{ev:+.1f} EV", label=tr("Midtones"))
+
+
+def _lost_row(name: str, share: Optional[float]) -> StatRow:
+    if share is None:
+        return StatRow(name, _EMPTY, short_label=tr(name))
+    percent = share * 100
+    text = f"{percent:.0f}%" if percent >= 10 or percent < 0.05 else f"{percent:.1f}%"
+    return StatRow(name, text, warn=share > _CLIP_WARN, short_label=tr(name))
 
 
 def clipping_row(clip_low: Optional[float], clip_high: Optional[float], compact: bool = False, proofed: bool = False) -> StatRow:
@@ -145,6 +158,10 @@ def _gamut_row(gamut: Optional[float]) -> StatRow:
     return StatRow("Gamut", f"{gamut * 100:.1f}%", warn=gamut > _GAMUT_WARN)
 
 
+# The rows the Analysis card shows on its line of facts; the others are behind its fold.
+FACT_ROWS = 4
+
+
 def negative_statistics(
     norm_density_range: Optional[float],
     metered_anchor: Optional[float],
@@ -156,6 +173,7 @@ def negative_statistics(
     density_above_base: Optional[Tuple[float, float, float]] = None,
     base_source: str = "",
     clip_proofed: bool = False,
+    lost: Optional[Tuple[float, float]] = None,
 ) -> List[StatRow]:
     """
     Negative read-out, in display order. Every row is always present, so the
@@ -165,10 +183,13 @@ def negative_statistics(
     `density_above_base` is (Dmin, Dmed, Dmax) above the clear base, for the Negative row's hover;
     `base_source` says whether that base was "picked" with the Film Base tool or "read" from the rebate.
     `clip_proofed`: the clipping shares are the proofed print's (Proof Scopes).
+    `lost` is the (black, white) share of the negative that prints with no detail.
     """
     return [
         _negative_row(norm_density_range, density_above_base, base_source),
         _exposure_row(metered_anchor, norm_density_range),
+        _lost_row(mark("Black"), None if lost is None else lost[0]),
+        _lost_row(mark("White"), None if lost is None else lost[1]),
         clipping_row(clip_low, clip_high, compact=True, proofed=clip_proofed),
         _scan_clip_row(scan_clip),
         _repair_row(repair),

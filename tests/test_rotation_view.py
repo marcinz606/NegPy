@@ -19,6 +19,8 @@ from negpy.desktop.proof_session import ProofSession
 from negpy.features.proof.logic import ProofKind
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import AppState, DesktopSessionManager, ToolMode
+from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.styles.templates import bar_inks
 from negpy.desktop.view.canvas.film_view import FilmView, film_to_texture, film_view, print_as, print_film_scale, print_view
 from negpy.desktop.view.canvas.gpu_widget import _UNIFORM_FLOATS, GPUCanvasWidget
 from negpy.desktop.view.canvas.toolbar import ActionToolbar
@@ -622,7 +624,11 @@ def test_a_drag_on_a_copy_of_the_slider_is_a_drag(slider, place):
         layout = QHBoxLayout(row)
         row.show()
         bar = SimpleNamespace(
-            _tool_slider=None, _tool_slider_index=0, _tool_layout=layout, _find_widget=lambda path: source if path == "x" else None
+            _tool_slider=None,
+            _tool_slider_index=0,
+            _tool_layout=layout,
+            _inks=bar_inks(THEME.bg_panel),
+            _find_widget=lambda path: source if path == "x" else None,
         )
         ActionToolbar._swap_tool_slider(bar, "x")
         copy = bar._tool_slider

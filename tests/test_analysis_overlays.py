@@ -34,21 +34,22 @@ def test_zone_strip_hover_names_the_cell_and_leaving_clears_it(qapp) -> None:
     from negpy.desktop.view.widgets.charts import ZoneStripWidget
 
     strip = ZoneStripWidget()
-    strip.resize(110, 24)
+    strip.resize(30, 220)
     strip.update_data(np.full(11, 0.1))
     hovered: list = []
     strip.zone_hovered.connect(hovered.append)
 
-    def move(x: float) -> None:
+    def move(y: float) -> None:
         strip.mouseMoveEvent(
             QMouseEvent(
-                QEvent.Type.MouseMove, QPointF(x, 12.0), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier
+                QEvent.Type.MouseMove, QPointF(12.0, y), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier
             )
         )
 
-    move(55.0)
-    move(56.0)  # same cell: no repeat
-    move(105.0)
+    middle = sum(strip._cell_bounds()[5]) / 2
+    move(middle)
+    move(middle + 1)  # same cell: no repeat
+    move(3.0)
     strip.leaveEvent(QEvent(QEvent.Type.Leave))
 
     assert hovered == [5, 10, None]
@@ -93,9 +94,9 @@ def test_clip_marks_take_the_color_vision_pair(qapp) -> None:
     strip = ZoneStripWidget()
     strip.set_clip_colors(shadow, highlight)
     strip.update_data(np.zeros(11), (True, True))
-    strip.resize(220, 26)
+    strip.resize(30, 220)
     image = strip.grab().toImage()
-    assert hue_near(image.pixelColor(2, 2), shadow) and hue_near(image.pixelColor(217, 2), highlight)
+    assert hue_near(image.pixelColor(2, 217), shadow) and hue_near(image.pixelColor(2, 2), highlight)
 
     zebra = zebra_image(np.ones((8, 8), bool), np.zeros((8, 8), bool), (shadow, highlight))
     colors = {zebra.pixelColor(x, y).rgb() & 0xFFFFFF for x in range(8) for y in range(8) if zebra.pixelColor(x, y).alpha()}

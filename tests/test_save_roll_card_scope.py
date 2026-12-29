@@ -78,7 +78,7 @@ def test_saving_the_frames_as_a_roll_turns_every_roll_card_to_roll(controller, p
     controller.state.current_file_hash = _FRAMES[0]
     panel._sync_all_sidebars()
     sections = panel._roll_sections()
-    assert not any(section.roll_btn.isEnabled() for _key, section in sections)
+    assert not any(section.scope_choice.is_choice_enabled(1) for _key, section in sections)
 
     with patch.object(controller.session, "persist_session"):
         assert save(controller)
@@ -87,4 +87,4 @@ def test_saving_the_frames_as_a_roll_turns_every_roll_card_to_roll(controller, p
     panel._sync_debounce.stop()
     panel._sync_all_sidebars()
     for key, section in sections:
-        assert section.roll_btn.isEnabled() and section.roll_btn.isChecked(), key
+        assert section.scope_choice.is_choice_enabled(1) and section.scope_choice.currentData() == "roll", key

@@ -1,6 +1,4 @@
-"""_sync_scope_buttons: each card's Frame/Roll pair and the roll_override_summary
-one-liner that answers "roll-wide or this frame's own". _reset_process_fields: a card's
-reset scoped to only the fields it shows.
+"""_sync_scope_buttons: each card's Frame | Roll choice. _reset_process_fields: a card's reset scoped to only the fields it shows.
 
 Stub-on-unbound-method, like test_right_panel_wiring.py: ControlsPanel pulls in every
 sidebar in the app, so no test here constructs a real one.
@@ -10,7 +8,6 @@ from dataclasses import replace
 from unittest.mock import MagicMock
 
 from negpy.desktop.session import AppState
-from negpy.desktop.settings_catalog import TONE_FIELDS
 from negpy.desktop.view.sidebar.controls_panel import _DEMOSAIC_FIELDS, _FADE_FIELDS, _SENSOR_FIELDS, ControlsPanel
 from negpy.features.exposure.models import ExposureConfig
 from negpy.features.process.models import DemosaicMode, ProcessConfig, ProcessMode
@@ -19,7 +16,6 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 
 def _panel_stub(*, active_roll_id="roll1", locked_cards=()) -> MagicMock:
     panel = MagicMock()
-    panel._ROLL_CARD_LABELS = ControlsPanel._ROLL_CARD_LABELS
     panel.film_section = MagicMock()
     panel.sensor_section = MagicMock()
     panel.fade_section = MagicMock()
@@ -28,7 +24,6 @@ def _panel_stub(*, active_roll_id="roll1", locked_cards=()) -> MagicMock:
     panel.process_section = MagicMock()
     panel.autocrop_section = MagicMock()
     panel.optics_section = MagicMock()
-    panel.roll_override_summary = MagicMock()
     panel._roll_sections = lambda: ControlsPanel._roll_sections(panel)
     panel._frame_sections = lambda: ControlsPanel._frame_sections(panel)
     panel.controller.state.active_roll_id = active_roll_id
@@ -38,15 +33,6 @@ def _panel_stub(*, active_roll_id="roll1", locked_cards=()) -> MagicMock:
 
 def _scope(section) -> str:
     return section.set_scope_buttons.call_args[0][1]
-
-
-def test_sync_scope_buttons_blank_summary_without_an_active_roll():
-    panel = _panel_stub(active_roll_id=None)
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    panel.roll_override_summary.setText.assert_called_once_with("")
-    panel.roll_override_summary.setVisible.assert_called_once_with(False)
 
 
 def test_every_card_reads_frame_with_no_roll_spanning_the_frames():
@@ -81,31 +67,6 @@ def test_an_active_roll_leaves_the_roll_half_usable():
         assert section.set_scope_buttons.call_args.kwargs["roll_enabled"] is True
 
 
-def test_sync_scope_buttons_blank_summary_when_nothing_is_overridden():
-    panel = _panel_stub(locked_cards=())
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    panel.roll_override_summary.setText.assert_called_once_with("")
-
-
-def test_sync_scope_buttons_names_every_overridden_card():
-    panel = _panel_stub(locked_cards={"sensor", "process"})
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    panel.roll_override_summary.setText.assert_called_once_with("Keeps its own value on: Calibration, Metering")
-    panel.roll_override_summary.setVisible.assert_called_once_with(True)
-
-
-def test_sync_scope_buttons_names_film_mode_too():
-    panel = _panel_stub(locked_cards={"film"})
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    panel.roll_override_summary.setText.assert_called_once_with("Keeps its own value on: Setup")
-
-
 def test_sync_scope_buttons_marks_only_the_diverged_card_as_frame():
     panel = _panel_stub(locked_cards={"demosaic"})
 
@@ -135,14 +96,6 @@ def test_sync_scope_buttons_disables_rather_than_hides_the_pair_with_no_roll_ope
     for section in (panel.film_section, panel.sensor_section):
         assert section.set_scope_buttons.call_args[0][0] is True
         assert section.set_scope_buttons.call_args.kwargs["roll_enabled"] is False
-
-
-def test_sync_scope_buttons_names_the_optics_card_once():
-    panel = _panel_stub(locked_cards={"lens", "flatfield"})
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    panel.roll_override_summary.setText.assert_called_once_with("Keeps its own value on: Optics")
 
 
 def test_optics_reads_frame_when_either_of_its_cards_is_locked():
@@ -273,8 +226,7 @@ def test_sync_modified_dots_counts_film_mode_on_its_own_card():
     panel.process_section.set_modified.assert_called_once_with(0)
 
 
-def test_sync_modified_dots_counts_tonal_range_on_normalization():
-    """White/Black Point are Normalization's Tonal Range block, counted with that card."""
+def test_sync_modified_dots_counts_the_points_on_tone():
     panel = MagicMock()
     panel.controller.state = AppState()
     cfg = DEFAULT_WORKSPACE_CONFIG
@@ -287,8 +239,8 @@ def test_sync_modified_dots_counts_tonal_range_on_normalization():
 
     ControlsPanel._sync_modified_dots(panel)
 
-    panel.tone_section.set_modified.assert_called_once_with(0)
-    panel.process_section.set_modified.assert_called_once_with(2)
+    panel.tone_section.set_modified.assert_called_once_with(2)
+    panel.process_section.set_modified.assert_called_once_with(0)
 
 
 def test_sync_modified_dots_leaves_the_scanning_setup_uncounted():
@@ -351,7 +303,6 @@ def test_fade_restoration_has_its_own_scope_pair():
 
     assert _scope(panel.fade_section) == "frame"
     assert _scope(panel.sensor_section) == "roll"
-    panel.roll_override_summary.setText.assert_called_once_with("Keeps its own value on: Fade Restoration")
 
 
 def test_each_card_pushes_only_its_own_roll_card():
@@ -390,15 +341,23 @@ def test_a_card_reset_leaves_the_scanning_setup_alone():
     assert after_demosaic.highlight_reconstruction == DEFAULT_WORKSPACE_CONFIG.process.highlight_reconstruction
 
 
-def test_reset_tone_fields_clears_the_print_controls_alone():
-    """Tonal Range resets with Normalization, the card it sits on."""
+def test_reset_tone_fields_clears_the_print_controls_and_the_points_in_one_step():
     panel = MagicMock()
     panel.controller.state = AppState()
+    cfg = DEFAULT_WORKSPACE_CONFIG
+    panel.controller.state.config = replace(
+        cfg,
+        exposure=replace(cfg.exposure, density=cfg.exposure.density + 0.3, wb_cyan=0.2),
+        process=replace(cfg.process, white_point_offset=0.2, black_point_trim_red=0.1, analysis_buffer=0.2),
+    )
+    panel._card_off_config = lambda key: ControlsPanel._card_off_config(panel, key)
 
     ControlsPanel._reset_tone_fields(panel)
 
-    assert panel._reset_exposure_fields.call_args[0][0] == TONE_FIELDS
-    panel._reset_process_fields.assert_not_called()
+    panel.controller.session.update_config.assert_called_once()
+    reset = panel.controller.session.update_config.call_args.args[0]
+    assert reset.exposure == replace(cfg.exposure, wb_cyan=0.2)
+    assert reset.process == replace(cfg.process, analysis_buffer=0.2)
 
 
 def test_reset_film_fields_routes_through_the_controls_own_setters():
@@ -462,15 +421,6 @@ def test_sync_scope_buttons_offers_reset_to_roll_where_the_controller_finds_one(
     panel.process_section.set_roll_revert.assert_called_with(True)
     panel.optics_section.set_roll_revert.assert_called_with(True)
     panel.film_section.set_roll_revert.assert_called_with(False)
-
-
-def test_the_frame_half_does_not_promise_a_rejoin():
-    """Clicking the lit Frame half does nothing; Reset to Roll is the way back."""
-    panel = _panel_stub(locked_cards=("film",))
-
-    ControlsPanel._sync_scope_buttons(panel)
-
-    assert "rejoin" not in panel.film_section.set_scope_buttons.call_args.kwargs["frame_tooltip"]
 
 
 def test_the_calibration_reset_clears_the_unmix_matrices():

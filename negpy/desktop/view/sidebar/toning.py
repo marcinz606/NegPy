@@ -46,7 +46,8 @@ class ToningSidebar(BaseSidebar):
             )
         )
 
-        self.layout.addWidget(section_subheader(tr("SPLIT TONING")))
+        self.split_header = section_subheader(tr("SPLIT TONING"))
+        self.layout.addWidget(self.split_header)
 
         self.shadow_hue_slider = HueSlider("Shadow Hue", default.shadow_tint_hue, value=conf.shadow_tint_hue)
         self.shadow_str_slider = CompactSlider(
@@ -150,6 +151,7 @@ class ToningSidebar(BaseSidebar):
                 refresh()
 
             self.chemical_header.setVisible(is_bw)
+            self.split_header.setVisible(is_bw)
             self.selenium_slider.setVisible(is_bw)
             self.sepia_slider.setVisible(is_bw)
             self.gold_slider.setVisible(is_bw)

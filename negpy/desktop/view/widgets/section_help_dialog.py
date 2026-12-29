@@ -46,7 +46,7 @@ _HEADING = re.compile(r"^(#{1,6})\s")
 # Cross-doc links ([CROSSTALK.md](CROSSTALK.md)) have nowhere to go from a modal. Flattened
 # to their text, so they read as the file names they are.
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
-# "(§10.6)" and "(Calibration, §10.7)": the number of a section that the window never shows.
+# "(§10.7)" and "(Calibration, §10.8)": the number of a section that the window never shows.
 _SECTION_NUMBER = re.compile(r" ?\(§[\d.]+\)|、§[\d.]+ ?|[,，] ?§[\d.]+")
 _MODIFIER_KEYS = re.compile(r"`((?:Ctrl|Shift|Maiusc|Alt)(?:\+[^`]+)?)`")
 

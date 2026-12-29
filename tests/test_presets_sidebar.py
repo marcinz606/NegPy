@@ -29,6 +29,25 @@ def test_list_populates_with_summary_tooltip(qapp, tmp_path, monkeypatch):
     assert "Print Density" in sb.preset_list.item(0).toolTip()
 
 
+def test_preset_actions_wait_for_a_selected_preset(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
+    sb = _sidebar()
+    actions = (sb.apply_btn, sb.edit_btn, sb.delete_btn)
+    assert not sb.empty_hint.isHidden() and sb.preset_list.isHidden()
+
+    Presets.save_preset("Portra", {"density": 1.5})
+    sb.sync_ui()
+    assert sb.empty_hint.isHidden() and not sb.preset_list.isHidden()
+    assert not any(b.isEnabled() for b in actions) and sb.save_btn.isEnabled()
+
+    sb.preset_list.setCurrentRow(0)
+    assert all(b.isEnabled() for b in actions)
+
+    Presets.delete_preset("Portra")
+    sb.sync_ui()
+    assert not any(b.isEnabled() for b in actions)
+
+
 def test_edit_preset_renames_and_keeps_values(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(APP_CONFIG, "presets_dir", str(tmp_path))
     Presets.save_preset("Old", {"density": 1.5})

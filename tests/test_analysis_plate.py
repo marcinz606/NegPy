@@ -98,6 +98,17 @@ def test_the_overlay_is_wanted_only_while_the_card_is_out_of_view(qapp) -> None:
     assert panel.analysis_overlay_wanted()
 
 
+def test_the_plate_takes_the_zone_strip_with_the_charts(qapp) -> None:
+    panel = _panel({})
+    plate = AnalysisPlate()
+    plate.hold(panel.chart_row)
+    assert plate.isAncestorOf(panel.zone_strip) and panel.zone_strip.property(ON_PLATE)
+    assert panel.curve_widget.property(ON_PLATE) and not plate.isAncestorOf(panel.step_wedge)
+    plate.release()
+    panel.chart_well.take_back()
+    assert panel.chart_well.isAncestorOf(panel.zone_strip) and not panel.zone_strip.property(ON_PLATE)
+
+
 def test_the_panel_cycles_through_every_chart(qapp) -> None:
     panel = _panel({})
     seen = []

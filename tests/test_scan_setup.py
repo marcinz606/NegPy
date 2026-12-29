@@ -173,6 +173,30 @@ class TestScanSetupCard(unittest.TestCase):
         card.sync_ui()
         self.assertIn("Keeps the print stock you picked.", card.hint.text())
 
+    def test_the_summary_reads_the_setup_beside_its_fold(self):
+        card = ScanSetupSidebar(_setup_controller(("camera", "narrowband"), current_file_hash="h"))
+        card.sync_ui()
+        self.assertEqual(card.summary.text(), "Camera · Narrowband Light · Camera WB")
+        card = ScanSetupSidebar(_setup_controller(("scanner", "white"), current_file_hash="h"))
+        card.sync_ui()
+        self.assertEqual(card.summary.text(), "Film Scanner · White Light")
+
+    def test_use_on_whole_roll_asks_first(self):
+        files = [{"name": n, "path": n, "hash": n} for n in "ab"]
+        controller = _setup_controller(("camera", "narrowband"), current_file_hash="a", uploaded_files=files, active_roll_id="r1")
+        card = ScanSetupSidebar(controller)
+        card.sync_ui()
+        for answer in (False, True):
+            controller.apply_scan_setup.reset_mock()
+            with patch("negpy.desktop.view.sidebar.scan_setup.confirm_action", return_value=answer):
+                card.whole_roll_btn.click()
+            self.assertEqual(controller.apply_scan_setup.called, answer)
+        controller.apply_scan_setup.assert_called_once_with("camera", "narrowband", False, whole_roll=True)
+
+        controller.state.active_roll_id = None
+        card.sync_ui()
+        self.assertFalse(card.whole_roll_btn.isEnabled())
+
     def test_the_rig_is_the_open_frames(self):
         self.assertEqual(resolved_rig(_setup_controller(("scanner", "narrowband")).session), ("scanner", "narrowband"))
         self.assertEqual(resolved_rig(_setup_controller(None, default_light="narrowband").session), ("camera", "narrowband"))
@@ -215,6 +239,39 @@ class TestRigCards(unittest.TestCase):
         config = replace(config, process=replace(config.process, hue_trim=4.0))
         panel = self._panel({"capture": "scanner", "light": "white"}, config=config)
         self.assertFalse(panel.sensor_sidebar.light_fold.content.isHidden())
+
+    def test_a_closed_rig_card_says_what_it_holds(self):
+        plain = WorkspaceConfig()
+        panel = self._panel({"capture": "camera", "light": "narrowband"}, config=plain)
+        panel.controller.half_frame_mode_for_roll.return_value = False
+        panel._sync_card_status()
+        cards = (panel.assembly_section, panel.demosaic_section, panel.optics_section, panel.sensor_section)
+        self.assertEqual([card._status.text() for card in cards], ["Off", "Auto", "Off", "Off"])
+
+        panel.controller.half_frame_mode_for_roll.return_value = True
+        panel.controller.state.config = replace(
+            plain,
+            process=replace(plain.process, demosaic_export="DHT", crosstalk_strength=0.5, hue_trim=4.0),
+            geometry=replace(plain.geometry, distortion_k1=0.01),
+            flatfield=FlatFieldConfig(apply=True, profile_id="ff-35"),
+        )
+        panel._sync_all_sidebars()
+        self.assertEqual(
+            [card._status.text() for card in cards], ["Half Frame", "Auto · DHT", "Lens · Flat Field", "Generic C41 0.50 · +4°"]
+        )
+
+    def test_roll_analysis_is_one_line_on_a_slide(self):
+        negative = WorkspaceConfig()
+        panel = self._panel({"capture": "camera", "light": "white"}, config=negative)
+        self.assertTrue(panel.baseline_slide_hint.isHidden())
+        self.assertFalse(panel.process_sidebar.baseline_bar.isHidden())
+        self.assertFalse(panel.roll_sidebar.no_roll_hint.isHidden())
+
+        panel.controller.state.config = replace(negative, process=replace(negative.process, process_mode=ProcessMode.E6))
+        panel._sync_all_sidebars()
+        self.assertFalse(panel.baseline_slide_hint.isHidden())
+        for widget in (panel.process_sidebar.baseline_bar, panel.roll_sidebar, panel.roll_sidebar.no_roll_hint):
+            self.assertTrue(widget.isHidden())
 
     def test_turning_off_flat_field_keeps_optics_in_view_on_that_frame(self):
         on = WorkspaceConfig(flatfield=FlatFieldConfig(apply=True, profile_id="ff-35"))
@@ -403,6 +460,11 @@ class TestApplyScanSetup(unittest.TestCase):
         self.repo.save_file_settings.assert_not_called()
         self.mock_session_manager.push_external_history.assert_not_called()
         self.mock_session_manager.frames_edited_offscreen.emit.assert_not_called()
+
+    def test_the_whole_roll_takes_it_whatever_is_selected(self):
+        self.controller.apply_scan_setup("camera", "narrowband", True, whole_roll=True)
+        stored = {a["hash"] for call in self.mock_session_manager.set_scan_setup.call_args_list for a in call.args[0]}
+        self.assertEqual(stored, {f["hash"] for f in self.controller.state.uploaded_files})
 
     def test_frames_outside_the_selection_are_left_alone(self):
         self.controller.apply_scan_setup("scanner", "narrowband")

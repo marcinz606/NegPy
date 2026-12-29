@@ -53,12 +53,14 @@ class _RowDelegate(QStyledItemDelegate):
         font.setPixelSize(THEME.font_size_base)
         small = QFont(font)
         small.setPixelSize(THEME.font_size_small)
+        # text_hint is too dark to read on the selected fill.
+        muted = THEME.text_secondary if tag == "now" else THEME.text_hint
         x = rect.left() + THEME.space_lg
         number = index.data(_NUMBER_ROLE)
         if number is not None:
             width = QFontMetrics(small).horizontalAdvance("100")
             p.setFont(small)
-            p.setPen(QColor(THEME.text_hint))
+            p.setPen(QColor(muted))
             p.drawText(QRect(x, rect.top(), width, rect.height()), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(number))
             x += width + THEME.space_lg
         icon = index.data(Qt.ItemDataRole.DecorationRole)
@@ -84,7 +86,7 @@ class _RowDelegate(QStyledItemDelegate):
         if detail and x < right:
             font.setStrikeOut(tag == "undone")
             p.setFont(font)
-            p.setPen(QColor(THEME.text_hint))
+            p.setPen(QColor(muted))
             text = QFontMetrics(font).elidedText(f" · {detail}", Qt.TextElideMode.ElideRight, right - x)
             p.drawText(QRect(x, rect.top(), right - x, rect.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
         if hover:

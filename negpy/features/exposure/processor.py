@@ -34,6 +34,7 @@ from negpy.features.exposure.normalization import (
     analyze_log_exposure_bounds_from_log,
     blend_neutral_axis,
     density_above_base,
+    downsample_for_meters,
     luma_source_bounds,
     luminance_density_range,
     measure_anchor_from_log,
@@ -46,6 +47,7 @@ from negpy.features.exposure.normalization import (
     prefilter_log_grid,
     resolve_analysis_region,
     resolve_bounds_detailed,
+    roi_on,
     effective_crosstalk_matrix,
     unmix_log_image,
 )
@@ -61,8 +63,9 @@ class NormalizationProcessor:
     base the engine reads once per source, feeds `density_above_base`; absent, that metric is None.
     """
 
-    def __init__(self, config: ProcessConfig):
+    def __init__(self, config: ProcessConfig, meter_size: Optional[int] = None):
         self.config = config
+        self.meter_size = meter_size  # the meters' longest edge (downsample_for_meters)
 
     def _unmix_key(self) -> tuple:
         c = self.config
@@ -74,12 +77,17 @@ class NormalizationProcessor:
         img_log = negpy_core.log_density_open(np.ascontiguousarray(image, dtype=np.float32))
         # Shared prefilter, once for all five meters, with the ROI and buffer applied here. A
         # freehand analysis_rect overrides the crop ROI and centered buffer for the metered region.
+        metered = downsample_for_meters(image, self.meter_size)
         an_roi, an_buffer = resolve_analysis_region(
-            image.shape, context.active_roi, self.config.analysis_buffer, self.config.analysis_rect, self.config.meter_rect
+            metered.shape,
+            roi_on(context.active_roi, image.shape, metered.shape),
+            self.config.analysis_buffer,
+            self.config.analysis_rect,
+            self.config.meter_rect,
         )
         region = (self.config.analysis_rect, self.config.meter_rect)
-        prefiltered = prefilter_log_grid(image, an_roi, an_buffer)
-        context.metrics["scan_clip_fractions"] = measure_clip_fractions(image, an_roi, an_buffer)
+        prefiltered = prefilter_log_grid(metered, an_roi, an_buffer)
+        context.metrics["scan_clip_fractions"] = measure_clip_fractions(metered, an_roi, an_buffer)
 
         # Capture-side dye unmix on the negative densities, before any metering, so the bounds,
         # anchor and cast refs all read the unmixed film.
@@ -162,9 +170,9 @@ class NormalizationProcessor:
             pooled = pooled_neutral_axis(self.config)
             context.metrics["neutral_axis_refs"] = blend_neutral_axis(own, pooled) if pooled is not None else own
 
-        # Per-frame exposure anchor, measured against the same final bounds the image is
-        # normalized with. Stored unconditionally, since the block grid is cheap.
-        # PhotometricProcessor uses it only when auto_exposure is on.
+        # Per-frame exposure anchor, measured before White/Black Point: an anchor that followed
+        # them would cancel their brightness move. Stored unconditionally, since the block grid
+        # is cheap. PhotometricProcessor uses it only when auto_exposure is on.
         anchor_bounds = luma_source_bounds(self.config, base_bounds)
         context.metrics["metered_anchor"] = measure_anchor_from_log(prefiltered, anchor_bounds, None, 0.0)
         context.metrics["textural_range"] = measure_textural_range_from_log(prefiltered, None, 0.0)

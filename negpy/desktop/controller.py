@@ -231,6 +231,7 @@ from negpy.desktop.settings_catalog import (
     ROLL_CARD_LABELS,
     BOUNDS_INPUT_FIELDS,
     changed_settings,
+    meter_bakes,
     meter_inputs_key,
 )
 from negpy.services.assets.thumbnails import asset_thumbnail_key, orientation_transposes
@@ -2549,9 +2550,17 @@ class AppController(QObject):
             _component_paths(files), replace_existing=True, reselect_path=self.state.current_file_path, announce_rgb=enabled
         )
 
-    def apply_scan_setup(self, capture: Optional[str] = None, light: Optional[str] = None, linear_raw: Optional[bool] = None) -> None:
-        """Store a Setup card pick on the open frame, or the selected frames, and every loaded frame
-        of the same scans. Only what was picked changes; each scan keeps the rest of its own record.
+    def apply_scan_setup(
+        self,
+        capture: Optional[str] = None,
+        light: Optional[str] = None,
+        linear_raw: Optional[bool] = None,
+        *,
+        whole_roll: bool = False,
+    ) -> None:
+        """Store a Setup card pick on the open frame, the selected frames or every loaded frame
+        (*whole_roll*), and every loaded frame of the same scans. Only what was picked changes; each
+        scan keeps the rest of its own record.
         A Capture or Light pick sets White Balance by the rig's rule, and a Color frame on a stock the
         rig picks prints on its light's stock. A picked light becomes the default for frames with no Setup yet."""
         if light is not None:
@@ -2559,7 +2568,8 @@ class AppController(QObject):
         if not self.state.current_file_hash:
             return
         files = self.state.uploaded_files
-        picked = [files[i] for i in (self.state.selected_indices or [self.state.selected_file_idx]) if 0 <= i < len(files)]
+        indices = range(len(files)) if whole_roll else self.state.selected_indices or [self.state.selected_file_idx]
+        picked = [files[i] for i in indices if 0 <= i < len(files)]
         keys = {scan_setups.setup_key(a["hash"]) for a in picked}
         targets = [a for a in files if scan_setups.setup_key(a["hash"]) in keys]
         setups: dict[str, scan_setups.ScanSetup] = {}
@@ -8227,6 +8237,9 @@ class AppController(QObject):
         """
         if config.geometry != self.state.config.geometry:
             config = replace(config, geometry=self._keep_warped_crop(config.geometry))
+        # IR Removal is on no roll card, so no _edit_card drops the bounds measured without it.
+        if meter_bakes(config) != meter_bakes(self.state.config):
+            config = replace(config, process=replace(config.process, **invalidate_local_bounds(config.process)))
         needs_decode = source_token(config) != source_token(self.state.config)
         # render=False on the decode branch: state_changed would analyse bounds against
         # the stale pre-reload buffer.

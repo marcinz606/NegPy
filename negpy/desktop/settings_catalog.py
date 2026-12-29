@@ -171,10 +171,6 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Analysis Buffer"), "process", "analysis_buffer", sticky=True),
         _row(mark("Luma Range Clip"), "process", "luma_range_clip", sticky=True),
         _row(mark("Color Clip"), "process", "color_range_clip", sticky=True),
-        _row(mark("White Point"), "process", "white_point_offset"),
-        _row(mark("White Point Trim"), "process", "white_point_trim_red", "white_point_trim_green", "white_point_trim_blue", channels="RGB"),
-        _row(mark("Black Point"), "process", "black_point_offset"),
-        _row(mark("Black Point Trim"), "process", "black_point_trim_red", "black_point_trim_green", "black_point_trim_blue", channels="RGB"),
     )),
     (mark("Roll Analysis"), (
         _row(mark("Use Average Luma"), "process", "use_luma_average"),
@@ -234,6 +230,10 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Highlights Grade"), "exposure", "highlight_grade"),
         _row(mark("Shadows Grade Trim"), "exposure", "shadow_grade_trim_red", "shadow_grade_trim_green", "shadow_grade_trim_blue", channels="RGB"),
         _row(mark("Highlights Grade Trim"), "exposure", "highlight_grade_trim_red", "highlight_grade_trim_green", "highlight_grade_trim_blue", channels="RGB"),
+        _row(mark("White Point"), "process", "white_point_offset"),
+        _row(mark("White Point Trim"), "process", "white_point_trim_red", "white_point_trim_green", "white_point_trim_blue", channels="RGB"),
+        _row(mark("Black Point"), "process", "black_point_offset"),
+        _row(mark("Black Point Trim"), "process", "black_point_trim_red", "black_point_trim_green", "black_point_trim_blue", channels="RGB"),
         _row(mark("Contrast Mask"), "exposure", "contrast_mask_strength"),
         _row(mark("Diffusion"), "exposure", "diffusion"),
         _row(mark("Preflash"), "exposure", "preflash"),
@@ -328,7 +328,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Fine ICE"), "retouch", "ice_fine"),
     )),
     (mark("Metadata"), (
-        _row(mark("Analog Gear"), "metadata", *GEAR_FIELDS, fmt=_fmt_gear),
+        _row(mark("Film and Gear"), "metadata", *GEAR_FIELDS, fmt=_fmt_gear),
         _row(mark("Capture Date"), "metadata", "capture_date"),
         _row(
             mark("Place"),
@@ -341,7 +341,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
             "capture_timezone",
             fmt=lambda v: place_summary(v[0], v[1], v[2], v[3], v[4]) or "—",
         ),
-        _row(mark("Process"), "metadata", *PROCESS_FIELDS, fmt=_fmt_process),
+        _row(mark("Development"), "metadata", *PROCESS_FIELDS, fmt=_fmt_process),
         _row(mark("Scanning"), "metadata", *SCANNING_FIELDS, fmt=lambda v: _fmt_scalar(v[0])),
         # capture_frame, capture_time_source, capture_anchor_ref and capture_plan are absent: each is unique to one frame.
         _row(mark("Roll"), "metadata", "capture_roll"),
@@ -415,6 +415,13 @@ BOUNDS_INPUT_FIELDS = frozenset(
         "autocrop_mode",
         "crop_rect",
         "crop_detect_key",
+        # Bakes ahead of the meters (meter_bakes).
+        "apply",
+        "profile_id",
+        "ir_dust_remove",
+        "ir_engine",
+        "ice_threshold",
+        "ice_fine",
     }
 )
 
@@ -429,11 +436,11 @@ ROLL_CARD_LABELS = {
     "process": tr("Metering"),
     "lens": tr("Optics"),
     "flatfield": tr("Optics"),
-    "metadata_gear": tr("Analog Gear"),
-    "metadata_capture": tr("Capture"),
-    "metadata_process": tr("Process"),
+    "metadata_gear": tr("Film and Gear"),
+    "metadata_capture": tr("Shot"),
+    "metadata_process": tr("Development"),
     "metadata_scanning": tr("Scanning"),
-    "metadata_exposure": tr("Exposure"),
+    "metadata_exposure": tr("Shot"),
 }
 
 
@@ -441,16 +448,38 @@ ROLL_CARD_LABELS = {
 _METER_INPUTS = tuple(sorted(BOUNDS_INPUT_FIELDS - {"use_luma_average", "use_color_average"} | {"analysis_rect"}))
 
 
-def meter_inputs_key(config: WorkspaceConfig) -> str:
-    """A fingerprint of what metering a frame reads. A roll average records one per frame, so
-    a change to a crop or a Metering setting shows which frames it must measure again."""
+def meter_bakes(config: WorkspaceConfig) -> list[tuple]:
+    """The source bakes that move what the meters read, each only while it is on: a frame without
+    them keeps the key its saved roll average recorded."""
+    flat, ret = config.flatfield, config.retouch
+    bakes: list[tuple] = []
+    if flat.apply and flat.profile_id:
+        bakes.append(("flatfield", flat.profile_id))
+    if ret.ir_dust_remove:
+        bakes.append(("ir", ret.ir_engine, ret.ice_threshold, ret.ice_fine))
+    return bakes
+
+
+def _meter_inputs(config: WorkspaceConfig) -> list[tuple]:
     values = [
         (name, getattr(getattr(config, section), name))
         for name in _METER_INPUTS
         for section in ("process", "geometry")
         if hasattr(getattr(config, section), name)
     ]
-    return hashlib.sha1(repr(values).encode()).hexdigest()[:16]
+    return values + meter_bakes(config)
+
+
+def meter_inputs_key(config: WorkspaceConfig) -> str:
+    """A fingerprint of what metering a frame reads. A roll average records one per frame, so
+    a change to a crop or a Metering setting shows which frames it must measure again."""
+    return hashlib.sha1(repr(_meter_inputs(config)).encode()).hexdigest()[:16]
+
+
+def same_meter_inputs(a: WorkspaceConfig, b: WorkspaceConfig) -> bool:
+    """Whether one frame measures alike under *a* and *b*. By value, not by key: a value read back
+    from a JSON store is a plain string where the config holds an enum."""
+    return _meter_inputs(a) == _meter_inputs(b)
 
 
 def all_rows() -> list[SettingRow]:
@@ -580,6 +609,18 @@ TONE_FIELDS = (
     "preflash",
 )
 
+# The Tone card's White and Black Point, which live on ProcessConfig.
+POINT_FIELDS = (
+    "white_point_offset",
+    "black_point_offset",
+    "white_point_trim_red",
+    "white_point_trim_green",
+    "white_point_trim_blue",
+    "black_point_trim_red",
+    "black_point_trim_green",
+    "black_point_trim_blue",
+)
+
 PAPER_FIELDS = (
     "paper_profile",
     "paper_black",
@@ -610,7 +651,7 @@ FRAME_CARD_FIELDS: dict[str, tuple | None] = {
     "autocrop": CROP_FIELDS,
     "geometry": GEOMETRY_FIELDS,
     "color": COLOR_FIELDS,
-    "tone": TONE_FIELDS,
+    "tone": TONE_FIELDS + POINT_FIELDS,
     "paper": PAPER_FIELDS,
     "lab": None,
     "altproc": None,

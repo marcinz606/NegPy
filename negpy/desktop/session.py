@@ -18,6 +18,7 @@ from negpy.desktop.settings_catalog import (
     ROLL_CARD_LABELS,
     WHITE_BALANCE_ROW_ID,
     apply_selected_fields,
+    same_meter_inputs,
     selected_flat_dict,
 )
 from negpy.features.retouch.models import HEAL_SIZE_MAX, HEAL_SIZE_MIN
@@ -280,11 +281,15 @@ class AppState:
 
     # Canvas background color swatch index (0=Black, 1=Dark Gray, 2=Mid Gray, 3=White, 4=Light Gray)
     canvas_bg_index: int = 2
+    # A thin line around the photo on the canvas
+    canvas_outline: bool = False
+    # The scroll bar under the Film Strip; the wheel and a trackpad scroll the strip without it
+    film_strip_scrollbar: bool = True
     # Render the thumbnails of frames a bulk edit wrote without opening them; off marks them stale
     auto_thumbnail_refresh: bool = False
     # Measure the roll average in the background when a frame lacks it; off waits for Roll Analysis
     auto_roll_average: bool = True
-    # Preferences > Accessibility, a key into styles.color_vision.PALETTES
+    # Preferences > Interface, a key into styles.color_vision.PALETTES
     color_vision: str = "standard"
 
     # When True, switching to a different image keeps the current zoom level
@@ -1103,6 +1108,8 @@ class DesktopSessionManager(QObject):
     auto_thumbnail_refresh_changed = pyqtSignal(bool)
     auto_roll_average_changed = pyqtSignal(bool)
     canvas_bg_changed = pyqtSignal()
+    canvas_outline_changed = pyqtSignal()
+    film_strip_scrollbar_changed = pyqtSignal(bool)
     settings_synced = pyqtSignal(str)  # Bulk "Apply to selected" done — carries a status message
     frames_edited_offscreen = pyqtSignal(list)  # hashes whose saved edits changed without a render
     batch_recorded = pyqtSignal()  # a change to several frames that undo_last_batch can take back
@@ -1165,6 +1172,8 @@ class DesktopSessionManager(QObject):
         saved_bg = self.repo.get_global_setting("canvas_bg_index")
         if saved_bg is not None:
             self.state.canvas_bg_index = int(saved_bg)
+        self.state.canvas_outline = bool(self.repo.get_global_setting("canvas_outline", False))
+        self.state.film_strip_scrollbar = bool(self.repo.get_global_setting("film_strip_scrollbar", True))
         self.state.auto_thumbnail_refresh = bool(self.repo.get_global_setting("auto_thumbnail_refresh", False))
         self.state.auto_roll_average = bool(self.repo.get_global_setting("auto_roll_average", True))
         self.state.color_vision = str(self.repo.get_global_setting("color_vision", "standard") or "standard")
@@ -1363,6 +1372,18 @@ class DesktopSessionManager(QObject):
             self.state.canvas_bg_index = index
             self.repo.save_global_setting("canvas_bg_index", index)
             self.canvas_bg_changed.emit()
+
+    def set_canvas_outline(self, enabled: bool) -> None:
+        if self.state.canvas_outline != enabled:
+            self.state.canvas_outline = enabled
+            self.repo.save_global_setting("canvas_outline", enabled)
+            self.canvas_outline_changed.emit()
+
+    def set_film_strip_scrollbar(self, shown: bool) -> None:
+        if self.state.film_strip_scrollbar != shown:
+            self.state.film_strip_scrollbar = shown
+            self.repo.save_global_setting("film_strip_scrollbar", shown)
+            self.film_strip_scrollbar_changed.emit(shown)
 
     def set_auto_thumbnail_refresh(self, on: bool) -> None:
         if self.state.auto_thumbnail_refresh != on:
@@ -1738,6 +1759,9 @@ class DesktopSessionManager(QObject):
             # A saved edit keeps its own process mode and shadow lift, which are the user's
             # now, so only the wiring overlays apply.
             config = self._overlay_roll_defaults(self._apply_sticky_settings(saved_config, only_global=True, path=asset["path"]), asset)
+            # The saved bounds were measured under the row's own values.
+            if not same_meter_inputs(config, saved_config):
+                config = replace(config, process=replace(config.process, **invalidate_local_bounds(config.process)))
             return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(config, asset), asset), asset)
         # Sticky settings include the global process mode, which a composite must not take over
         # the mode of the frames it was built from. _asset_defaults applies after.
