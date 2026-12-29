@@ -25,7 +25,7 @@ def make_split_button(text: str, icon_name: str, menu: QMenu, *, primary: bool =
     menu_btn = QToolButton()
     menu_btn.setObjectName("split_menu_btn")
     menu_btn.setAutoRaise(False)
-    menu_btn.setIcon(qta.icon("fa5s.chevron-down", color=icon_color, color_disabled=THEME.text_muted))
+    menu_btn.setIcon(qta.icon("ph.caret-down", color=icon_color, color_disabled=THEME.text_muted))
     menu_btn.setIconSize(QSize(18, 18))
     menu_btn.setFixedWidth(ICON_BUTTON_WIDTH)
     menu_btn.setFixedHeight(default_button_height())

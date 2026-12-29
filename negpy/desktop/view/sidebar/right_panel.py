@@ -27,8 +27,6 @@ from negpy.desktop.view.sidebar.metadata import MetadataSidebar
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.desktop.view.styles.templates import (
     CARD_RAIL,
-    clipping_sweep,
-    gradient_icon,
     wrap_tooltip,
 )
 from negpy.desktop.view.styles.theme import THEME
@@ -87,18 +85,18 @@ _ROLL_SECTION_ATTRS = frozenset(
 
 
 _TAB_ICONS = {
-    "library": "mdi6.bookshelf",
-    "roll": "mdi6.filmstrip",
-    "frame": "mdi6.image-outline",
-    "metadata": "mdi6.tag-outline",
-    "export": "mdi6.export-variant",
-    "scan": "mdi6.scanner",
-    "basic": "mdi6.tune-variant",
-    "geometry": "mdi6.crop",
-    "tone": "mdi6.brightness-6",
-    "color": "mdi6.palette-outline",
-    "finish": "mdi6.auto-fix",
-    "history": "mdi6.history",
+    "library": "np.bookshelf",
+    "roll": "np.film-strip-fill",
+    "frame": "ph.image",
+    "metadata": "ph.tag",
+    "export": "ph.export",
+    "scan": "np.scanner",
+    "basic": "np.sliders",
+    "geometry": "ph.crop",
+    "tone": "np.sun-half",
+    "color": "ph.palette",
+    "finish": "ph.magic-wand",
+    "history": "ph.clock-counter-clockwise",
 }
 
 # Frame tabs that show only their icon, after the workflow tabs.
@@ -211,7 +209,7 @@ class RightPanel(QWidget):
         self.scan_page = self._build_scan_page()
 
         library_page = make_section(
-            self.controller.session.repo, tr("Library"), "library", self.library_tree, "mdi6.bookshelf", header=False, pane=True
+            self.controller.session.repo, tr("Library"), "library", self.library_tree, "np.bookshelf", header=False, pane=True
         )
         self.library_tree.add_toolbar_button(library_page.info_btn)
 
@@ -323,7 +321,7 @@ class RightPanel(QWidget):
 
         repo = self.controller.session.repo
         self.scale_btn = CompactToggle(
-            "mdi6.math-log", tr("Log Scale: shows small areas, such as clipped ends, that the linear scale hides"), icon_size=18
+            "np.log", tr("Log Scale: shows small areas, such as clipped ends, that the linear scale hides"), icon_size=18
         )
         self.scale_btn.setChecked(bool(repo.get_global_setting("histogram_log_scale")))
         self.curve_widget.set_log_scale(self.scale_btn.isChecked())
@@ -338,10 +336,10 @@ class RightPanel(QWidget):
         self.chart_stack.addWidget(self.vectorscope_widget)
         self.view_btn = SegmentedChoice(
             (
-                ("mdi6.chart-bell-curve-cumulative", tr("Curve")),
-                ("mdi6.waveform", tr("Waveform")),
-                ("mdi6.view-parallel-outline", tr("Parade")),
-                ("mdi6.target", tr("Vectorscope")),
+                ("np.curve-s", tr("Curve")),
+                ("ph.activity", tr("Waveform")),
+                ("ph.columns", tr("Parade")),
+                ("ph.crosshair", tr("Vectorscope")),
             ),
             tr("Analysis chart"),
             data=("curve", "waveform", "parade", "vectorscope"),
@@ -370,7 +368,7 @@ class RightPanel(QWidget):
         self._sync_scale_btn()
 
         self.curve_view_btn = SegmentedChoice(
-            (("mdi6.filmstrip", tr("Negative")), ("mdi6.image-outline", tr("Print")), ("mdi6.compare", tr("Both"))),
+            (("np.film-strip-fill", tr("Negative")), ("ph.image", tr("Print")), ("np.square-split-horizontal", tr("Both"))),
             tr("Curve view"),
             data=CURVE_VIEWS,
             icon_only=(0, 1, 2),
@@ -385,10 +383,10 @@ class RightPanel(QWidget):
         self._wedge_available = False
         self._zones_available = False
 
-        self.parade_overlay_btn = CompactToggle("fa5s.layer-group", tr("Parade Overlay: R, G and B on one plot, white where they agree"))
+        self.parade_overlay_btn = CompactToggle("ph.stack", tr("Parade Overlay: R, G and B on one plot, white where they agree"))
         self.parade_overlay_btn.setChecked(bool(repo.get_global_setting("parade_overlay", False)))
         self.parade_overlay_btn.toggled.connect(self._on_parade_overlay)
-        self.scan_base_btn = CompactToggle("fa5s.ruler-vertical", _SCAN_BASE_TIP)
+        self.scan_base_btn = CompactToggle("ph.ruler", _SCAN_BASE_TIP)
         self.scan_base_btn.setChecked(bool(repo.get_global_setting("scan_parade_base_relative", False)))
         self.scan_base_btn.toggled.connect(self._on_scan_base)
         self.parade_widget.set_base_relative(self.scan_base_btn.isChecked())
@@ -424,23 +422,23 @@ class RightPanel(QWidget):
 
         repo = self.controller.session.repo
         # Roll and Frame each keep their own expanded state; _switch_group restores it.
-        self.analysis_section = make_section(repo, tr("Analysis"), "analysis", analysis_content, "fa5s.chart-bar", pane=True, persist=False)
+        self.analysis_section = make_section(repo, tr("Analysis"), "analysis", analysis_content, "ph.chart-bar", pane=True, persist=False)
         self.analysis_section.expanded_changed.connect(lambda checked: repo.save_global_setting(self._analysis_expanded_setting(), checked))
         # First in the row, so the others keep their place when these two hide.
         self.clear_film_base_btn = self.analysis_section.add_header_button(
-            "fa5s.times", tr("Clear Film Base: forget the film base this frame uses.")
+            "ph.x", tr("Clear Film Base: forget the film base this frame uses.")
         )
-        self.film_base_btn = self.analysis_section.add_header_toggle("fa5s.crosshairs", _FILM_BASE_TIP)
+        self.film_base_btn = self.analysis_section.add_header_toggle("ph.eyedropper", _FILM_BASE_TIP)
         self.film_base_btn.plain_tooltip = _FILM_BASE_TIP
-        self.clipping_btn = self.analysis_section.add_header_toggle("fa5s.adjust", tr("Clipping Overlay"))
+        self.clipping_btn = self.analysis_section.add_header_toggle("np.zebra", tr("Clipping Overlay"))
         self._sync_chart_colors()
         self.controller.session.color_vision_changed.connect(self._sync_chart_colors)
         self.clipping_btn.setChecked(self.controller.state.clipping_overlay)
         self.clipping_btn.toggled.connect(self.controller.toggle_clipping_overlay)
-        self.zone_highlight_btn = self.analysis_section.add_header_toggle("fa5s.highlighter", tr("Zone Highlight"))
+        self.zone_highlight_btn = self.analysis_section.add_header_toggle("np.highlighter", tr("Zone Highlight"))
         self.zone_highlight_btn.setChecked(self.controller.state.zone_hover_highlight)
         self.zone_highlight_btn.toggled.connect(self.controller.toggle_zone_hover_highlight)
-        self.analysis_overlay_btn = self.analysis_section.add_header_toggle("mdi6.picture-in-picture-bottom-right", tr("Analysis Overlay"))
+        self.analysis_overlay_btn = self.analysis_section.add_header_toggle("ph.picture-in-picture", tr("Analysis Overlay"))
         self.analysis_overlay_btn.setChecked(bool(repo.get_global_setting("analysis_overlay", False)))
         self.analysis_overlay_btn.toggled.connect(self._on_analysis_overlay)
         self.header_facts = FactsLine()
@@ -457,10 +455,8 @@ class RightPanel(QWidget):
         self.history_panel = HistoryPanel(self.controller)
 
         basic = make_section(repo, tr("Basic"), "basic", self.basic_sidebar, _TAB_ICONS["basic"], header=False)
-        favourites = make_section(repo, tr("Favorites"), "favourites", self.favourites_sidebar, "mdi6.star-outline", True)
-        edit_btn = favourites.add_header_button(
-            "fa5s.sliders-h", tr("Edit Favorites…: choose which sliders appear here, and in what order.")
-        )
+        favourites = make_section(repo, tr("Favorites"), "favourites", self.favourites_sidebar, "ph.star", True)
+        edit_btn = favourites.add_header_button("np.sliders", tr("Edit Favorites…: choose which sliders appear here, and in what order."))
         edit_btn.clicked.connect(self.favourites_sidebar.open_editor)
         basic_page = held_page(
             tab_page(basic, favourites, self.controls_panel.presets_section),
@@ -572,7 +568,7 @@ class RightPanel(QWidget):
         scan, cam = self.scan_sidebar, self.scanlight_sidebar
 
         self.scan_source_btn = SegmentedChoice(
-            (("fa5s.camera-retro", tr("Film Scanner")), ("fa5s.camera", tr("Camera"))),
+            (("np.scanner", tr("Film Scanner")), ("ph.camera", tr("Camera"))),
             tr("Scan with a film scanner or a camera on a copy stand"),
             data=("film", "camera"),
         )
@@ -586,20 +582,20 @@ class RightPanel(QWidget):
         action_layout.addLayout(source_row)
         action_layout.addWidget(scan.action_row)
         action_layout.addWidget(cam.action_row)
-        self.scan_source_section = make_section(repo, tr("Scanner"), "scan_source", action_body, "fa5s.exchange-alt", header=False)
+        self.scan_source_section = make_section(repo, tr("Scanner"), "scan_source", action_body, "np.scanner", header=False)
         source_row.addWidget(self.scan_source_section.info_btn)
-        self.scan_device_section = make_section(repo, tr("Device"), "scan_device", scan.device_body, "fa5s.plug", True)
-        self.scan_quality_section = make_section(repo, tr("Film & Quality"), "scan_quality", scan.quality_body, "fa5s.sliders-h", True)
-        self.scan_framing_section = make_section(repo, tr("Framing"), "scan_framing", scan.framing_body, "fa5s.crop-alt", True)
-        self.scan_camera_section = make_section(repo, tr("Camera"), "scan_camera", cam.camera_body, "fa5s.camera", True)
-        self.scan_light_section = make_section(repo, tr("Preset"), "scan_light", cam.light_body, "fa5s.lightbulb", True)
+        self.scan_device_section = make_section(repo, tr("Device"), "scan_device", scan.device_body, "np.plug", True)
+        self.scan_quality_section = make_section(repo, tr("Film & Quality"), "scan_quality", scan.quality_body, "np.sliders", True)
+        self.scan_framing_section = make_section(repo, tr("Framing"), "scan_framing", scan.framing_body, "ph.crop", True)
+        self.scan_camera_section = make_section(repo, tr("Camera"), "scan_camera", cam.camera_body, "ph.camera", True)
+        self.scan_light_section = make_section(repo, tr("Preset"), "scan_light", cam.light_body, "ph.lightbulb", True)
         output_body = QWidget()
         output_layout = QVBoxLayout(output_body)
         output_layout.setContentsMargins(0, 0, 0, 0)
         output_layout.setSpacing(THEME.space_md)
         output_layout.addWidget(self.scan_output)
         output_layout.addWidget(scan.output_body)
-        self.scan_output_section = make_section(repo, tr("Output"), "scan_output", output_body, "fa5s.folder-open", True)
+        self.scan_output_section = make_section(repo, tr("Output"), "scan_output", output_body, "ph.folder-open", True)
 
         cards = tab_page(
             self.scan_device_section,
@@ -914,7 +910,6 @@ class RightPanel(QWidget):
         self.waveform_widget.set_clip_colors(*palette.pair)
         self.parade_widget.set_clip_colors(*palette.pair)
         self.zone_strip.set_clip_colors(*palette.pair)
-        self.clipping_btn.setIcon(gradient_icon("fa5s.adjust", clipping_sweep(palette.pair)))
 
     def _refresh_zone_strip_hint(self) -> None:
         self.zone_strip.set_overlay_hint(tooltip_with_shortcut(tr("Double-click: Zone Overlay on or off"), "toggle_zones"))

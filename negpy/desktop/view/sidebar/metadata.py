@@ -83,9 +83,9 @@ from negpy.services.assets.presets import MetadataPresets
 
 PUSH_PULL_OPTIONS = [PUSH_PULL_LABELS[v] for v in PUSH_PULL_VALUES]
 _TAB_ICONS = {
-    "fields": "mdi6.tag-outline",
-    "presets": "mdi6.tag-multiple-outline",
-    "gear": "mdi6.toolbox-outline",
+    "fields": "ph.tag",
+    "presets": "np.tags",
+    "gear": "np.toolbox",
 }
 _SEQUENCE_TOOLTIP = tr("Assign sequential capture frame numbers to the selected frames or the whole roll")
 _CAPTURE_TIMES_TOOLTIP = tr("Give the selected frames or the whole roll a day, a time in film order, a time zone and a place")
@@ -155,7 +155,7 @@ class MetadataSidebar(BaseSidebar):
         self.format_other_edit.setToolTip(tr("The film format, when the list does not have it."))
         self.format_other_edit.setVisible(conf.format == "Other")
         gear.addWidget(self.format_other_edit)
-        self.gear_section = self._card(tr("Film and Gear"), "gear", gear_body, "fa5s.camera-retro")
+        self.gear_section = self._card(tr("Film and Gear"), "gear", gear_body, "ph.camera")
 
         cap_body, cap = self._card_body()
         self.capture_frame_edit = QLineEdit()
@@ -170,7 +170,7 @@ class MetadataSidebar(BaseSidebar):
         self.capture_date_edit.setPlaceholderText(tr(CAPTURE_DATE_HINT))
         self.capture_date_edit.setText(conf.capture_date)
         self.capture_date_edit.setToolTip(tr("When the picture was taken: a year, a month, a date, or a date and time."))
-        self.capture_times_btn = self._icon_action("fa5s.clock", _CAPTURE_TIMES_TOOLTIP)
+        self.capture_times_btn = self._icon_action("ph.clock", _CAPTURE_TIMES_TOOLTIP)
         cap.addLayout(field_row(tr("Date"), self.capture_date_edit, self.capture_times_btn))
 
         place_row = QHBoxLayout()
@@ -180,9 +180,9 @@ class MetadataSidebar(BaseSidebar):
         self.place_edit.setPlaceholderText(tr("Pick on a map, or paste coordinates"))
         self.place_edit.setToolTip(tr("Where the picture was taken: paste coordinates or a map link, or pick a place on the map."))
         place_row.addWidget(self.place_edit, 1)
-        self.place_map_btn = self._icon_action("fa5s.map-marked-alt", tr("Pick the capture place on a map (contacts OpenStreetMap)"))
+        self.place_map_btn = self._icon_action("ph.map-pin", tr("Pick the capture place on a map (contacts OpenStreetMap)"))
         place_row.addWidget(self.place_map_btn)
-        self.place_clear_btn = self._icon_action("fa5s.times", tr("Clear the capture place"))
+        self.place_clear_btn = self._icon_action("ph.x", tr("Clear the capture place"))
         place_row.addWidget(self.place_clear_btn)
         cap.addLayout(place_row)
 
@@ -198,7 +198,7 @@ class MetadataSidebar(BaseSidebar):
         self.exposure_edit.setText(conf.exposure_override)
         self.exposure_edit.setToolTip(tr("The exposure of the original shot, as text such as 1/125s f/2.8 ISO 400 -1/3ev."))
         cap.addLayout(field_row(tr("Exposure"), self.exposure_edit))
-        self.capture_section = self._card(tr("Shot"), "capture", cap_body, "fa5s.clock")
+        self.capture_section = self._card(tr("Shot"), "capture", cap_body, "ph.clock")
 
         proc_body, proc = self._card_body()
         self.process_combo = SearchableGearCombo(placeholder=tr("Search processes…"))
@@ -234,7 +234,7 @@ class MetadataSidebar(BaseSidebar):
         self.dev_temp_edit.setToolTip(tr("The developer temperature, in degrees Celsius."))
         proc.addLayout(field_row(tr("Temperature"), self.dev_temp_edit))
 
-        self.process_section = self._card(tr("Development"), "process", proc_body, "fa5s.flask", expanded=False)
+        self.process_section = self._card(tr("Development"), "process", proc_body, "ph.flask", expanded=False)
 
         scan_body, scan = self._card_body()
         self.scan_setup_combo = SearchableGearCombo(placeholder=tr("Search scan setups…"))
@@ -252,7 +252,7 @@ class MetadataSidebar(BaseSidebar):
         self.capture_roll_edit.setText(conf.capture_roll)
         self.capture_roll_edit.setToolTip(tr("The scan capture roll name, used in export filename templates as {{ roll }}."))
         scan.addLayout(field_row(tr("Roll"), self.capture_roll_edit))
-        self.scanning_section = self._card(tr("Scanning"), "scanning", scan_body, "mdi6.scanner", expanded=False)
+        self.scanning_section = self._card(tr("Scanning"), "scanning", scan_body, "np.scanner", expanded=False)
 
         self._gear_combo_category = {
             id(self.camera_combo): "cameras",

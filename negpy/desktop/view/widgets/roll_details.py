@@ -107,7 +107,7 @@ class RollDetails(QWidget):
         self.open_btn.clicked.connect(lambda: (self.locate_requested if self._missing else self.open_requested).emit())
         self.menu_btn = QToolButton()
         self.menu_btn.setProperty("boxed", True)
-        self.menu_btn.setIcon(qta.icon("fa5s.ellipsis-v", color=THEME.text_primary, color_disabled=THEME.text_muted))
+        self.menu_btn.setIcon(qta.icon("np.dots-vertical", color=THEME.text_primary, color_disabled=THEME.text_muted))
         self.menu_btn.setIconSize(QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE))
         self.menu_btn.setFixedHeight(COMPACT_BUTTON_HEIGHT)
         self.menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)

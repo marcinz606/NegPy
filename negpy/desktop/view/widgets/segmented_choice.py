@@ -7,6 +7,7 @@ from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize,
 from PyQt6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QFontMetricsF, QImage, QPainter, QPen
 from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QWidget
 
+from negpy.desktop.view.styles.icons import small
 from negpy.desktop.view.styles.templates import (
     COMPACT_BUTTON_HEIGHT,
     ICON_BUTTON_WIDTH,
@@ -92,7 +93,7 @@ class MenuButton(_MenuButton):
 
     def __init__(self, tooltip: str, parent=None):
         super().__init__(tooltip, parent)
-        self._chevron = qta.icon("fa5s.chevron-down", color=THEME.text_secondary, color_disabled=THEME.text_muted)
+        self._chevron = qta.icon("ph.caret-down-bold", color=THEME.text_secondary, color_disabled=THEME.text_muted)
         self._chevron_size = THEME.font_size_small
         self._chevron_inset = THEME.space_2xl
         self.setStyleSheet(
@@ -102,7 +103,7 @@ class MenuButton(_MenuButton):
         )
 
     def set_inks(self, inks: BarInks) -> None:
-        self._chevron = qta.icon("fa5s.chevron-down", color=inks.dim, color_disabled=inks.off)
+        self._chevron = qta.icon("ph.caret-down-bold", color=inks.dim, color_disabled=inks.off)
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -178,11 +179,15 @@ def _ink(img: QImage) -> QRectF:
 
 
 @lru_cache(maxsize=256)
+def _drawing(icon_name: str, size: int) -> str:
+    return small(icon_name) if size <= SegmentedChoice._ICON else icon_name
+
+
 def icon_ink(icon_name: str, size: int, dpr: float) -> QRectF:
     """Where icon *icon_name* has drawn pixels inside its *size* box: a glyph rarely fills the
     box, and a narrow one leaves empty columns on both sides."""
     box = QRectF(0, 0, size, size)
-    ink = _ink(qta.icon(icon_name, color=THEME.mark_photo).pixmap(QSize(size, size), dpr).toImage())
+    ink = _ink(qta.icon(_drawing(icon_name, size), color=THEME.mark_photo).pixmap(QSize(size, size), dpr).toImage())
     return (ink & box) if not ink.isEmpty() else box
 
 
@@ -485,7 +490,7 @@ class SegmentedChoice(QWidget):
             if show_icon:
                 tint = color[0] if color else (THEME.text_primary if current else dim)
                 p.setOpacity(1.0 if (current or not color or not usable) else 0.55)
-                pix = qta.icon(icon_name, color=tint if usable else off).pixmap(QSize(self._ICON, self._ICON), dpr)
+                pix = qta.icon(small(icon_name), color=tint if usable else off).pixmap(QSize(self._ICON, self._ICON), dpr)
                 p.drawPixmap(QPointF(x - ink.left(), int(r.center().y() - self._ICON / 2)), pix)
                 p.setOpacity(1.0)
             if show_label:
@@ -535,5 +540,5 @@ class CompactToggle(QPushButton):
         dpr, size = self.devicePixelRatioF(), self._icon_size
         color = THEME.text_muted if not live else THEME.text_primary if on else THEME.text_hint
         x = math.floor((self.width() / 2 - icon_ink(self._icon_name, size, dpr).center().x()) * dpr + 0.5) / dpr
-        pix = qta.icon(self._icon_name, color=color).pixmap(QSize(size, size), dpr)
+        pix = qta.icon(_drawing(self._icon_name, size), color=color).pixmap(QSize(size, size), dpr)
         p.drawPixmap(QPointF(x, (self.height() - size) // 2), pix)

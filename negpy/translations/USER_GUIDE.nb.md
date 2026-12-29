@@ -51,7 +51,7 @@ Et vanlig ord samsvarer med filnavnet. `field:value`-uttrykk samsvarer med bilde
 
 Uttrykk kan kombineres: `film:portra iso:>=400 -rejected:`. Metadatauttrykk samsvarer bare med bilder der du har fylt ut metadataene. **Søk etter betydning** (slå det på i Innstillinger → ML-modeller) finner bilder etter en beskrivelse, for eksempel "en hund på en strand".
 
-<!-- panel:analysis src:2e8a51a3 -->
+<!-- panel:analysis src:5a2295d5 -->
 ## 3. Analyseavlesning
 
 Denne avlesningen beskriver det gjeldende bildet mens du redigerer.
@@ -69,7 +69,7 @@ Denne avlesningen beskriver det gjeldende bildet mens du redigerer.
 
 #### Klipping
 
-Trekanter advarer om helt svart eller helt hvitt i kopien. **Klippeoverlegg** (knappen med halvsirkelen) markerer disse delene på bildet. **Soneutheving** (markørknappen) viser bare sonen under pekeren på bildet.
+Trekanter advarer om helt svart eller helt hvitt i kopien. **Klippeoverlegg** (knappen med stripene) markerer disse delene på bildet. **Soneutheving** (markørknappen) viser bare sonen under pekeren på bildet.
 
 #### Soner og soneplassering
 
@@ -353,7 +353,7 @@ Hvert bilde beholder sine egne valg, så en rull kan blande bilder fra kamera og
 
 Et kamera viser RAW-dekoding og Optikk. Med smalbåndslys viser det også Trichrome og Kalibrering.
 
-<!-- panel:assembly src:96b2e550 -->
+<!-- panel:assembly src:399d592c -->
 ### 10.2 Bildesammensetning
 
 Hvordan filer blir til bilder. Hver rull beholder sine egne innstillinger her.
@@ -363,8 +363,8 @@ Hvordan filer blir til bilder. Hver rull beholder sine egne innstillinger her.
 For et kamera med smalbåndslys som tar tre bilder av hvert bilde: rødt, grønt og blått.
 
 *   **Trichrome-modus**: slår de tre opptakene sammen til ett fargebilde. Opptakene grupperes etter opptakstid (eller filnavn), så ta de tre opptakene av hvert bilde rett etter hverandre. Opptak som ikke grupperes, blir værende hver for seg.
-*   **Slå sammen eksponeringer (Trichrome)** (gruppeikonet, eller høyreklikk): velg de tre opptakene av et bilde for å slå dem sammen. NegPy finner hvilket opptak som er rødt, grønt og blått.
-*   **Rediger Trichrome…**: velg de tre opptakene av det gjeldende bildet selv. **Juster kanaler** retter dem inn mot hverandre for å fjerne fargekanter. **Del opp Trichrome** (ikonet for å dele opp gruppen, eller høyreklikk) skiller dem igjen.
+*   **Slå sammen eksponeringer (Trichrome)** (ikonet med piler som møtes, eller høyreklikk): velg de tre opptakene av et bilde for å slå dem sammen. NegPy finner hvilket opptak som er rødt, grønt og blått.
+*   **Rediger Trichrome…**: velg de tre opptakene av det gjeldende bildet selv. **Juster kanaler** retter dem inn mot hverandre for å fjerne fargekanter. **Del opp Trichrome** (ikonet med piler som skilles, eller høyreklikk) skiller dem igjen.
 *   **Slå sammen bilde til TIFF-negativ…** (høyreklikk): lagrer en triplett eller en sammensying som én TIFF ved siden av den første kildefilen, med redigeringen. Et alternativ flytter kildefilene til papirkurven.
 
 #### Halvformat

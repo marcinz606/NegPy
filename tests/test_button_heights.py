@@ -9,9 +9,9 @@ def test_labeled_buttons_fit_the_shared_fixed_height(qapp):
     root.setStyleSheet(load_stylesheet())
     layout = QVBoxLayout(root)
     ref = QPushButton(" Ref")
-    ref.setIcon(qta.icon("fa5s.circle"))
-    toggle = labeled_toggle("fa5s.sun", " Highlights", False, "tip")
-    action = labeled_action("fa5s.times", " Clear Region", "tip")
+    ref.setIcon(qta.icon("ph.circle"))
+    toggle = labeled_toggle("ph.sun", " Highlights", False, "tip")
+    action = labeled_action("ph.x", " Clear Region", "tip")
     for w in (ref, toggle, action):
         layout.addWidget(w)
     root.ensurePolished()

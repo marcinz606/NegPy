@@ -48,8 +48,8 @@ class RetouchSidebar(BaseSidebar):
         )
         self.layout.addLayout(field_row(tr("Overlay"), self.overlay_btn))
 
-        self.auto_dust_btn = self._small_toggle("fa5s.magic", tr("Optical Removal"), conf.dust_remove, _OPTICAL_TIP, align_left=True)
-        self.right_click_btn = self._tool_toggle("mdi.cursor-default-click", "", _RIGHT_CLICK_TIP)
+        self.auto_dust_btn = self._small_toggle("ph.eraser", tr("Optical Removal"), conf.dust_remove, _OPTICAL_TIP, align_left=True)
+        self.right_click_btn = self._tool_toggle("np.cursor-click", "", _RIGHT_CLICK_TIP)
         self.right_click_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.right_click_btn.setChecked(self.state.right_click_excludes)
         optical_row = QHBoxLayout()
@@ -66,7 +66,7 @@ class RetouchSidebar(BaseSidebar):
         self.optical_rail = SliderGroup(self.threshold_slider, self.hair_threshold_slider, self.auto_size_slider)
         self.layout.addWidget(self.optical_rail)
 
-        self.ir_dust_btn = self._small_toggle("mdi6.heat-wave", tr("IR Removal"), conf.ir_dust_remove, _IR_REMOVAL_TIP, align_left=True)
+        self.ir_dust_btn = self._small_toggle("np.heat-waves", tr("IR Removal"), conf.ir_dust_remove, _IR_REMOVAL_TIP, align_left=True)
         self.layout.addWidget(self.ir_dust_btn)
         self.ir_threshold_slider = CompactSlider(
             tr("IR Threshold"), 0.05, 0.95, float(default.ir_threshold), value=float(conf.ir_threshold)
@@ -84,7 +84,7 @@ class RetouchSidebar(BaseSidebar):
             tr("ICE Threshold"), 0.5, 40.0, default.ice_threshold * 100.0, value=conf.ice_threshold * 100.0, step=0.5, unit="%"
         )
         self.ice_threshold_slider.setToolTip(wrap_tooltip(_ICE_THRESH_TIP))
-        self.ice_fine_btn = self._small_toggle("fa5s.broom", tr("Fine ICE"), conf.ice_fine, _ICE_FINE_TIP, align_left=True)
+        self.ice_fine_btn = self._small_toggle("np.broom", tr("Fine ICE"), conf.ice_fine, _ICE_FINE_TIP, align_left=True)
         self.ice_hint = hint_label()
         self.ir_rail = SliderGroup(
             self.ir_method_widget, self.ice_hint, self.ice_threshold_slider, self.ice_fine_btn, self.ir_threshold_slider
@@ -99,22 +99,22 @@ class RetouchSidebar(BaseSidebar):
 
         self.layout.addWidget(section_subheader(tr("REPAIR")))
         self.pick_dust_btn = self._tool_toggle(
-            "fa5s.eye-dropper",
+            "np.bandage",
             tr("Heal"),
             tr("Heal: click or paint over a defect, and NegPy rebuilds it from matching film nearby."),
         )
         self.pick_scratch_btn = self._tool_toggle(
-            "fa5s.pen-nib",
+            "ph.pen-nib",
             tr("Scratch"),
             tr("Scratch: click points along a scratch or hair, then press Enter, or Esc to cancel."),
         )
         self.pick_line_btn = self._tool_toggle(
-            "fa5s.grip-lines",
+            "ph.line-segment",
             tr("Line"),
             tr("Line: click once on a long straight scratch, and the whole line is found and repaired."),
         )
         self.clone_btn = self._tool_toggle(
-            "fa5s.clone",
+            "np.stamp",
             tr("Clone"),
             tr("Clone: Alt-click to pick an area, then copy its film over a defect."),
         )
@@ -135,13 +135,13 @@ class RetouchSidebar(BaseSidebar):
         self.layout.addWidget(self.brush_rail)
 
         self.clone_match_btn = self._small_toggle(
-            "fa5s.adjust",
+            "np.tone-match",
             tr("Match Tone"),
             conf.clone_match_tone,
             tr("Keep the copied grain and detail, but match the brightness and color around the destination"),
         )
         self.clone_source_btn = self._tool_toggle(
-            "fa5s.crosshairs",
+            "ph.crosshair-simple",
             tr("Set Source"),
             tr("Pick a new source with the next click on the photo"),
         )
@@ -163,11 +163,11 @@ class RetouchSidebar(BaseSidebar):
         self.layout.addWidget(self.clone_rail)
 
         self.heals_subheader = section_subheader(tr("HEALS · {num_heals}", num_heals=0))
-        self.undo_btn = self._icon_action("fa5s.undo", tr("Undo Last: remove the most recent manual heal"))
-        self.clear_btn = self._icon_action("fa5s.trash-alt", tr("Clear All: remove all manual heals and keep the automatic dust removal."))
+        self.undo_btn = self._icon_action("ph.arrow-u-up-left", tr("Undo Last: remove the most recent manual heal"))
+        self.clear_btn = self._icon_action("ph.trash", tr("Clear All: remove all manual heals and keep the automatic dust removal."))
         self.clones_subheader = section_subheader(tr("CLONES · {num_clones}", num_clones=0))
-        self.clone_undo_btn = self._icon_action("fa5s.undo", tr("Undo Last: remove the most recent clone stroke"))
-        self.clone_clear_btn = self._icon_action("fa5s.trash-alt", tr("Clear All: remove all clone strokes"))
+        self.clone_undo_btn = self._icon_action("ph.arrow-u-up-left", tr("Undo Last: remove the most recent clone stroke"))
+        self.clone_clear_btn = self._icon_action("ph.trash", tr("Clear All: remove all clone strokes"))
         self._heals = (self.heals_subheader, self.undo_btn, self.clear_btn)
         self._clones = (self.clones_subheader, self.clone_undo_btn, self.clone_clear_btn)
         repairs_row = QHBoxLayout()

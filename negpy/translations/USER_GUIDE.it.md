@@ -227,7 +227,7 @@ Una scena è un gruppo di fotogrammi scattati con la stessa luce. Ha un proprio 
 
 ---
 
-<!-- panel:analysis src:2e8a51a3 -->
+<!-- panel:analysis src:5a2295d5 -->
 ## 3. Lettura dell'analisi
 
 Questa lettura descrive il fotogramma corrente mentre lo modifichi.
@@ -245,7 +245,7 @@ Questa lettura descrive il fotogramma corrente mentre lo modifichi.
 
 #### Tosatura
 
-I triangoli avvisano del nero puro o del bianco puro nella stampa. **Sovrapposizione tosatura** (il pulsante a semicerchio) segna quelle parti sull'immagine. **Evidenziazione zona** (il pulsante a pennarello) mostra solo la zona sotto il puntatore sul fotogramma.
+I triangoli avvisano del nero puro o del bianco puro nella stampa. **Sovrapposizione tosatura** (il pulsante a strisce) segna quelle parti sull'immagine. **Evidenziazione zona** (il pulsante a pennarello) mostra solo la zona sotto il puntatore sul fotogramma.
 
 #### Zone e collocazione delle zone
 
@@ -571,7 +571,7 @@ Ogni fotogramma conserva le proprie scelte, quindi un rullino può mescolare fot
 
 Una fotocamera mostra Decodifica RAW e Ottica. Con luce a banda stretta mostra anche Tricromia e Calibrazione.
 
-<!-- panel:assembly src:96b2e550 -->
+<!-- panel:assembly src:399d592c -->
 ### 10.2 Composizione del fotogramma
 
 Come i file diventano fotogrammi. Ogni rullino conserva qui le proprie impostazioni.
@@ -581,8 +581,8 @@ Come i file diventano fotogrammi. Ogni rullino conserva qui le proprie impostazi
 Per una fotocamera con luce a banda stretta che scatta tre foto di ogni fotogramma: rossa, verde e blu.
 
 *   **Modalità tricromia**: unisce i tre scatti in un unico fotogramma a colori. Gli scatti vengono raggruppati per ora di ripresa (o per nome file), quindi scatta i tre scatti di ogni fotogramma uno dopo l'altro. Gli scatti che non si raggruppano restano separati.
-*   **Fondi esposizioni (tricromia)** (icona di gruppo, o clic destro): seleziona i tre scatti di un fotogramma per unirli. NegPy capisce quale scatto è rosso, verde e blu.
-*   **Modifica tricromia…**: scegli a mano i tre scatti del fotogramma corrente. **Allinea canali** li allinea per rimuovere le frange di colore. **Separa tricromia** (icona di separazione, o clic destro) li separa di nuovo.
+*   **Fondi esposizioni (tricromia)** (icona con le frecce che si uniscono, o clic destro): seleziona i tre scatti di un fotogramma per unirli. NegPy capisce quale scatto è rosso, verde e blu.
+*   **Modifica tricromia…**: scegli a mano i tre scatti del fotogramma corrente. **Allinea canali** li allinea per rimuovere le frange di colore. **Separa tricromia** (icona con le frecce che si dividono, o clic destro) li separa di nuovo.
 *   **Fondi fotogramma in negativo TIFF…** (clic destro): salva una terna o un'unione come un unico TIFF accanto al primo file sorgente, con la sua modifica. Un'opzione sposta i file sorgente nel Cestino.
 
 #### Mezzo formato

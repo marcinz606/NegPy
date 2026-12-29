@@ -62,7 +62,7 @@ class SensorSidebar(BaseSidebar):
             )
         )
         self.calibrate_sensor_btn = self._icon_action(
-            "fa5s.vials", tr("Make a profile from three shots of the bare light: red, green and blue.")
+            "np.test-tubes", tr("Make a profile from three shots of the bare light: red, green and blue.")
         )
         row.addWidget(self.sensor_label)
         row.addWidget(self.sensor_combo, 1)
@@ -105,9 +105,9 @@ class SensorSidebar(BaseSidebar):
         self.crosstalk_combo.setToolTip(
             tr("Crosstalk matrix: separates colors that the film's dyes, your light and your sensor mix together.")
         )
-        self.manage_crosstalk_btn = self._icon_action("fa5s.sliders-h", tr("Open the crosstalk matrix editor."))
+        self.manage_crosstalk_btn = self._icon_action("np.sliders", tr("Open the crosstalk matrix editor."))
         self.measure_chart_btn = self._icon_action(
-            "mdi6.palette-swatch-outline", tr("Measure a matrix from a color chart shot on this film and scanned on this rig…")
+            "ph.swatches", tr("Measure a matrix from a color chart shot on this film and scanned on this rig…")
         )
         matrix_row.addWidget(self.crosstalk_label)
         matrix_row.addWidget(self.crosstalk_combo, 1)

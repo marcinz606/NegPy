@@ -312,6 +312,8 @@ from negpy.kernel.system.i18n import configure, tr
 configure(sys.argv[1])
 from PyQt6.QtWidgets import QApplication, QDialog
 app = QApplication([])
+from negpy.desktop.view.styles.icons import load_icons
+load_icons()
 from unittest.mock import MagicMock
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.scan_setup import ScanSetupSidebar
@@ -355,6 +357,8 @@ from negpy.kernel.system.i18n import configure, install_qt_translations, tr
 configure('zh_CN')
 from PyQt6.QtWidgets import QApplication, QDialogButtonBox
 app = QApplication([])
+from negpy.desktop.view.styles.icons import load_icons
+load_icons()
 install_qt_translations(app)
 from negpy.desktop.view.widgets.preferences_dialog import PreferencesDialog
 from negpy.desktop.view.widgets.roll_settings_dialog import RollSettingsDialog
@@ -446,6 +450,8 @@ expected = json.loads(expected_json)
 configure(locale)
 from PyQt6.QtWidgets import QApplication, QDialogButtonBox
 app = QApplication([])
+from negpy.desktop.view.styles.icons import load_icons
+load_icons()
 install_qt_translations(app)
 from negpy.desktop.view.widgets.preferences_dialog import PreferencesDialog
 from negpy.desktop.view.widgets.roll_settings_dialog import RollSettingsDialog

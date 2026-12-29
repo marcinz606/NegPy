@@ -26,22 +26,22 @@ class AltProcessSidebar(BaseSidebar):
         conf = self.state.config.altproc
 
         self._modes = (
-            (AltProcess.NONE, "fa5s.ban", tr("None"), tr("Print normally, with no alternative process.")),
+            (AltProcess.NONE, "ph.prohibit", tr("None"), tr("Print normally, with no alternative process.")),
             (
                 AltProcess.LITH,
-                "fa5s.fire",
+                "ph.flame",
                 tr("Lith"),
                 tr("Lith print: creamy warm highlights and hard, deep blacks, in the paper's color, with only Selenium and Gold toners."),
             ),
             (
                 AltProcess.CYANOTYPE,
-                "fa5s.sun",
+                "ph.sun",
                 tr("Cyanotype"),
                 tr("Cyanotype: a blue print with green highlights, made in UV light, toned with Bleach and Tannin in place of toners."),
             ),
             (
                 AltProcess.SABATTIER,
-                "fa5s.adjust",
+                "np.tones-reversed",
                 tr("Sabattier"),
                 tr("Sabattier: a flash of light during development reverses the light tones and draws light lines along edges."),
             ),

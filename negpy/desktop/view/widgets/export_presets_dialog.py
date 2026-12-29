@@ -82,15 +82,15 @@ class ExportPresetsDialog(QDialog):
         left_layout.addWidget(self.preset_list)
 
         btn_row = QHBoxLayout()
-        self.add_btn = icon_button("fa5s.plus", tr("Add print or flat master preset"))
+        self.add_btn = icon_button("ph.plus", tr("Add print or flat master preset"))
         self.add_btn.clicked.connect(self._show_add_menu)
-        self.dup_btn = icon_button("fa5s.copy", tr("Duplicate preset"))
+        self.dup_btn = icon_button("ph.copy", tr("Duplicate preset"))
         self.dup_btn.clicked.connect(self._duplicate_preset)
-        self.del_btn = icon_button("fa5s.trash-alt", tr("Delete preset"))
+        self.del_btn = icon_button("ph.trash", tr("Delete preset"))
         self.del_btn.clicked.connect(self._delete_preset)
-        self.up_btn = icon_button("fa5s.arrow-up", tr("Move up"))
+        self.up_btn = icon_button("ph.arrow-up", tr("Move up"))
         self.up_btn.clicked.connect(self._move_up)
-        self.down_btn = icon_button("fa5s.arrow-down", tr("Move down"))
+        self.down_btn = icon_button("ph.arrow-down", tr("Move down"))
         self.down_btn.clicked.connect(self._move_down)
 
         for btn in (self.add_btn, self.dup_btn, self.del_btn, self.up_btn, self.down_btn):
@@ -148,9 +148,7 @@ class ExportPresetsDialog(QDialog):
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText(tr("Preset Name"))
         self.name_edit.textChanged.connect(self._on_name_changed)
-        self.enabled_check = labeled_toggle(
-            "fa5s.check", tr("Enabled"), False, tr("Run this preset on every export; off keeps it for later")
-        )
+        self.enabled_check = labeled_toggle("ph.check", tr("Enabled"), False, tr("Run this preset on every export; off keeps it for later"))
         self.enabled_check.toggled.connect(self._on_enabled_changed)
         row.addWidget(self.name_edit)
         row.addWidget(self.enabled_check)

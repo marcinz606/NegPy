@@ -124,7 +124,7 @@ class _EmptyStateOverlay(QWidget):
         layout.setSpacing(THEME.space_xl)
 
         self.load_btn = labeled_action(
-            "fa5s.folder-open", tr("Load Scans…"), tr("Import a folder as a roll, add single files, or scan film"), primary=True
+            "ph.folder-open", tr("Load Scans…"), tr("Import a folder as a roll, add single files, or scan film"), primary=True
         )
         self.load_btn.clicked.connect(self._show_load_menu)
         layout.addWidget(self.load_btn, alignment=Qt.AlignmentFlag.AlignHCenter)

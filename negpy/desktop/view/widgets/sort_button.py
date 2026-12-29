@@ -17,7 +17,7 @@ class SortButton(QToolButton):
 
     def __init__(self, orders: tuple[tuple[str, str], ...], tooltip: str, parent=None):
         super().__init__(parent)
-        self.setIcon(qta.icon("fa5s.sort", color=THEME.text_primary))
+        self.setIcon(qta.icon("ph.sort-ascending", color=THEME.text_primary))
         self.setToolTip(wrap_tooltip(tooltip))
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)

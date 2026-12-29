@@ -53,18 +53,18 @@ class ScanSetupSidebar(BaseSidebar):
 
     def _init_ui(self) -> None:
         self.capture_btn = SegmentedChoice(
-            (("fa5s.camera", tr("Camera")), ("fa5s.camera-retro", tr("Film Scanner"))),
+            (("ph.camera", tr("Camera")), ("np.scanner", tr("Film Scanner"))),
             tr("What this frame was scanned with, which NegPy reads from the file until you pick one."),
             data=(scan_setups.CAMERA, scan_setups.SCANNER),
         )
         self.light_btn = SegmentedChoice(
-            (("mdi6.lightbulb-outline", tr("White Light")), ("mdi6.led-on", tr("Narrowband Light"))),
+            (("ph.lightbulb", tr("White Light")), ("np.led", tr("Narrowband Light"))),
             tr("The light behind the negative"),
             data=(scan_setups.WHITE, scan_setups.NARROWBAND),
         )
         self.wb_header = section_subheader(tr("White Balance"))
         self.linear_raw_btn = SegmentedChoice(
-            (("fa5s.palette", tr("Camera WB")), ("fa5s.sliders-h", tr("Linear RAW"))),
+            (("ph.palette", tr("Camera WB")), ("np.sliders", tr("Linear RAW"))),
             tr("Camera WB uses the camera's white balance, and Linear RAW decodes neutral, for narrowband light."),
             data=(False, True),
         )
@@ -79,7 +79,7 @@ class ScanSetupSidebar(BaseSidebar):
         self.layout.addWidget(self.wb_hint)
         self.layout.addWidget(self.hint)
         self.whole_roll_btn = self._labeled_action(
-            "fa5s.film", tr("Use on Whole Roll"), tr("Give every frame on the roll this frame's camera, light and White Balance.")
+            "np.film-strip", tr("Use on Whole Roll"), tr("Give every frame on the roll this frame's camera, light and White Balance.")
         )
         self.layout.addWidget(self.whole_roll_btn)
         # ControlsPanel places it beside the fold that holds this panel.

@@ -37,7 +37,7 @@ class OverflowBar(QWidget):
         self.setFixedHeight(height)
 
         self.overflow_btn = QToolButton(self)
-        self.overflow_btn.setIcon(qta.icon("fa5s.angle-double-right", color=THEME.text_secondary))
+        self.overflow_btn.setIcon(qta.icon("ph.caret-double-right", color=THEME.text_secondary))
         self.overflow_btn.setIconSize(QSize(16, 16))
         self.overflow_btn.setToolTip(tr("More"))
         self.overflow_btn.setAccessibleName(tr("More"))

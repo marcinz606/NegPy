@@ -45,7 +45,7 @@ class LabSidebar(BaseSidebar):
         self.sharpen_method_combo.setCurrentIndex(self.sharpen_method_combo.findData(str(conf.sharpen_method)))
         method_row.addWidget(self.sharpen_method_combo, 1)
         self.auto_masking_btn = self._small_toggle(
-            "fa5s.magic",
+            "ph.magic-wand",
             "",
             conf.sharpen_auto_masking,
             tr("Auto Masking: sets Masking from the grain of each frame, so grain stays smooth."),

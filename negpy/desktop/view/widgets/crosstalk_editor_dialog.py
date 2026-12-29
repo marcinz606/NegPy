@@ -136,9 +136,9 @@ class CrosstalkEditorDialog(QDialog):
         left_layout.addWidget(self.profile_list)
 
         btns = QHBoxLayout()
-        self.new_btn = icon_button("fa5s.plus", tr("New matrix, starting from identity"))
-        self.copy_btn = icon_button("fa5s.copy", tr("Make an editable copy of the selected profile"))
-        self.delete_btn = icon_button("fa5s.trash-alt", tr("Delete the selected profile"))
+        self.new_btn = icon_button("ph.plus", tr("New matrix, starting from identity"))
+        self.copy_btn = icon_button("ph.copy", tr("Make an editable copy of the selected profile"))
+        self.delete_btn = icon_button("ph.trash", tr("Delete the selected profile"))
         self.new_btn.clicked.connect(self._on_new)
         self.copy_btn.clicked.connect(self._on_copy)
         self.delete_btn.clicked.connect(self._on_delete)
@@ -204,7 +204,7 @@ class CrosstalkEditorDialog(QDialog):
         save_row = QHBoxLayout()
         save_row.addStretch()
         self.save_btn = labeled_action(
-            "fa5s.save", tr("Save to Disk"), tr("Write this profile as a .toml in the NegPy/crosstalk folder, so it is reusable")
+            "ph.floppy-disk", tr("Save to Disk"), tr("Write this profile as a .toml in the NegPy/crosstalk folder, so it is reusable")
         )
         self.save_btn.clicked.connect(self._on_save)
         save_row.addWidget(self.save_btn)
@@ -340,7 +340,7 @@ class CrosstalkEditorDialog(QDialog):
             item = QListWidgetItem(name)
             item.setData(Qt.ItemDataRole.UserRole, name)
             if CrosstalkProfiles.is_bundled(name):
-                item.setIcon(qta.icon("fa5s.lock", color=THEME.text_hint))
+                item.setIcon(qta.icon("np.lock", color=THEME.text_hint))
             self.profile_list.addItem(item)
         self.profile_list.blockSignals(False)
         self._updating = False

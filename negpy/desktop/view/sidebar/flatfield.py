@@ -35,7 +35,7 @@ class FlatFieldSidebar(BaseSidebar):
         row.addWidget(self.profile_combo, 1)
 
         self.enable_btn = self._small_toggle(
-            "fa5s.lightbulb",
+            "np.vignette",
             "",
             False,
             tr("Apply Flat Field: even out the light on this roll with the selected profile."),
@@ -44,7 +44,7 @@ class FlatFieldSidebar(BaseSidebar):
         row.addWidget(self.enable_btn)
 
         self.check_btn = self._small_toggle(
-            "fa5s.eye",
+            "ph.eye",
             "",
             False,
             tr("Check Flat Field: show how well the profile evens out its own reference, where even gray is good."),
@@ -52,8 +52,8 @@ class FlatFieldSidebar(BaseSidebar):
         self.check_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         row.addWidget(self.check_btn)
 
-        self.add_btn = self._labeled_action("fa5s.plus", tr("Add"), tr("Pick a reference image and save it as a named profile"))
-        self.delete_btn = self._labeled_action("fa5s.trash", tr("Remove"), tr("Remove the selected profile"))
+        self.add_btn = self._labeled_action("ph.plus", tr("Add"), tr("Pick a reference image and save it as a named profile"))
+        self.delete_btn = self._labeled_action("ph.trash", tr("Remove"), tr("Remove the selected profile"))
         # add_btn and delete_btn go on the card's FLAT FIELD CORRECTION header (ControlsPanel).
         self.layout.addLayout(row)
 

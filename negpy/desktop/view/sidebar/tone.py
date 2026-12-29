@@ -31,7 +31,7 @@ _CH_COLORS = (THEME.channel_red_text, THEME.channel_green_text, THEME.channel_bl
 def channel_selector(tooltip: str) -> SegmentedChoice:
     """[Global/R/G/B]: Global edits the shared curve, a channel its per-layer trims."""
     return SegmentedChoice(
-        (("fa5s.globe", tr("Global")), *(("fa5s.circle", n, c) for n, c in zip((tr("Red"), tr("Green"), tr("Blue")), _CH_COLORS))),
+        (("ph.globe", tr("Global")), *(("ph.circle-fill", n, c) for n, c in zip((tr("Red"), tr("Green"), tr("Blue")), _CH_COLORS))),
         tooltip,
         icon_only=(1, 2, 3),
     )
@@ -89,7 +89,7 @@ class ToneSidebar(BaseSidebar):
             for ch in _CH_SUFFIX
         )
         self.auto_btn = ToggleMenuButton(
-            "fa5s.magic",
+            "ph.magic-wand",
             "",
             tr("Auto: let NegPy set the brightness and contrast of each frame; right-click turns both on or off."),
             toggle_all=True,
@@ -123,14 +123,14 @@ class ToneSidebar(BaseSidebar):
         self.auto_density_action.setChecked(conf.auto_exposure)
         self.auto_grade_action.setChecked(conf.auto_normalize_contrast)
         self.test_strip_btn = self._tool_toggle(
-            "mdi.view-grid-outline",
+            "ph.squares-four",
             "",
             tooltip_with_shortcut(
                 tr("Test Strip: compare brighter, darker, softer and harder versions of the picture, and click the better one."),
                 "toggle_test_strip",
             ),
         )
-        self.test_strip_btn.setIcon(gradient_icon("mdi.view-grid-outline", TEST_STRIP_SWEEP))
+        self.test_strip_btn.setIcon(gradient_icon("ph.squares-four", TEST_STRIP_SWEEP))
         self.test_strip_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.test_strip_btn.clicked.connect(lambda checked: self.controller.toggle_test_strip(force=checked))
 

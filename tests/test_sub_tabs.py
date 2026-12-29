@@ -67,8 +67,8 @@ def test_a_page_turn_leaves_no_control_focused_and_tab_enters_the_new_page(qapp)
 def test_an_inner_page_turn_takes_the_focus_its_outer_stack_holds(qapp):
     proof = QPushButton("Proof")
     pages = (
-        ("file", "File", "mdi6.file-outline", tab_page(QPushButton("File"))),
-        ("proof", "Proof", "mdi6.printer-outline", tab_page(proof)),
+        ("file", "File", "ph.file", tab_page(QPushButton("File"))),
+        ("proof", "Proof", "ph.printer", tab_page(proof)),
     )
     tabs = SubTabs(FakeRepo(), "export_tab", pages)
     outer = PageStack()

@@ -89,7 +89,7 @@ class FoldButton(QAbstractButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rest = THEME.text_primary if self.underMouse() else THEME.text_secondary if self.text() else THEME.text_hint
         color = THEME.mark_edited if self._edits else rest
-        icon = qta.icon("fa5s.chevron-down" if self.isChecked() else "fa5s.chevron-right", color=color)
+        icon = qta.icon("ph.caret-down-bold" if self.isChecked() else "ph.caret-right-bold", color=color)
         chevron_x = 0 if self.text() else (self.GUTTER - _CHEVRON) // 2
         top = (self.height() - _CHEVRON) // 2
         p.drawPixmap(chevron_x, top, icon.pixmap(_CHEVRON, _CHEVRON))
@@ -108,7 +108,7 @@ class FoldButton(QAbstractButton):
                 center += QPointF(_SIGN / 2, 0)
             else:
                 center = QPointF(chevron_x + _CHEVRON, top)
-            sign = qta.icon("mdi6.alert", color=THEME.warn_amber).pixmap(_SIGN, _SIGN)
+            sign = qta.icon("ph.warning-fill", color=THEME.warn_amber).pixmap(_SIGN, _SIGN)
             p.drawPixmap(int(center.x() - _SIGN / 2), int(center.y() - _SIGN / 2), sign)
         if self.hasFocus():
             p.setBrush(Qt.BrushStyle.NoBrush)

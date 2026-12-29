@@ -62,13 +62,13 @@ class TabHeader(CollapsibleSection):
         self._sections: tuple = ()
 
         self.apply_btn = header_button(
-            qta.icon("fa5s.film" if linked else "fa5s.clone", color=THEME.text_hint, color_disabled=THEME.text_muted),
+            qta.icon("np.film-strip-bold" if linked else "ph.copy-simple-bold", color=THEME.text_hint, color_disabled=THEME.text_muted),
             tr("Give the roll every {title} card this frame changed", title=title)
             if linked
             else tr("Apply to Frames: copy every {title} setting to the selected frames or the whole roll…", title=title),
         )
         self.apply_btn.clicked.connect(self.apply_requested)
-        self.cards_btn = header_button(qta.icon("fa5s.angle-double-up", color=THEME.text_hint), "")
+        self.cards_btn = header_button(qta.icon("ph.caret-double-up-bold", color=THEME.text_hint), "")
         self.cards_btn.clicked.connect(self._toggle_cards)
         self.roll_revert_btn = header_button(
             roll_revert_icon(THEME.text_hint, cutout=THEME.bg_panel), tr("Reset {title} to the roll's settings", title=title)
@@ -94,8 +94,8 @@ class TabHeader(CollapsibleSection):
 
     def add_mirror(self, source: QAbstractButton, icon: QIcon | None = None) -> QPushButton:
         """A lead button that clicks `source`, a card's own button, and follows its check,
-        its enabled state and whether the card hides it. `icon` replaces an icon drawn for a
-        labeled button, which is always lit."""
+        its enabled state and whether the card hides it. `icon` is the header's own drawing,
+        smaller and heavier than the one on `source`."""
         btn = self.add_lead_toggle(icon or source.icon(), source.toolTip())
         btn.plain_tooltip = getattr(source, "plain_tooltip", "")
         btn.setCheckable(source.isCheckable())
@@ -164,7 +164,7 @@ class TabHeader(CollapsibleSection):
     def _sync_cards_button(self) -> None:
         collapse = self._any_expanded()
         tip = tr("Collapse every card on this tab") if collapse else tr("Expand every card on this tab")
-        self.cards_btn.setIcon(qta.icon("fa5s.angle-double-up" if collapse else "fa5s.angle-double-down", color=THEME.text_hint))
+        self.cards_btn.setIcon(qta.icon("ph.caret-double-up-bold" if collapse else "ph.caret-double-down-bold", color=THEME.text_hint))
         self.cards_btn.setToolTip(wrap_tooltip(tip))
         self.cards_btn.setAccessibleName(accessible_name_from_tooltip(tip))
 

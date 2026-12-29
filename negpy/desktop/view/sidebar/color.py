@@ -55,11 +55,11 @@ class ColorSidebar(BaseSidebar):
         color_col.setSpacing(THEME.space_lg)
 
         self.region_btn = SegmentedChoice(
-            (("fa5s.globe", tr("Global")), ("fa5s.moon", tr("Shadows")), ("fa5s.sun", tr("Highlights"))),
+            (("ph.globe", tr("Global")), ("ph.moon", tr("Shadows")), ("ph.sun", tr("Highlights"))),
             tr("Apply the color controls to the whole picture, or mostly to its dark or bright parts."),
         )
         self.pick_wb_btn = self._tool_toggle(
-            "fa5s.eye-dropper",
+            "ph.eyedropper",
             "",
             tooltip_with_shortcut(
                 tr("Click something in the picture that should be gray, and the color is corrected to make it gray."),
@@ -67,14 +67,14 @@ class ColorSidebar(BaseSidebar):
             ),
         )
         self.ring_btn = self._tool_toggle(
-            "mdi.target",
+            "ph.circles-four",
             "",
             tooltip_with_shortcut(
                 tr("Ring-around: compare the picture with a little more of each color, and click the better one."),
                 "toggle_ring_around",
             ),
         )
-        self.ring_btn.setIcon(gradient_icon("mdi.target", RING_AROUND_SWEEP))
+        self.ring_btn.setIcon(gradient_icon("ph.circles-four", RING_AROUND_SWEEP))
         self.pick_wb_btn.setFixedWidth(ICON_BUTTON_WIDTH)
         self.ring_btn.setFixedWidth(ICON_BUTTON_WIDTH)
 

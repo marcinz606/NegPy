@@ -98,10 +98,10 @@ class SearchableGearCombo(QWidget):
         self._line.editingFinished.connect(self._on_editing_finished)
         self._line.typing_canceled.connect(lambda: self.set_selected_id(self._selected_id))
         self._line.installEventFilter(self)
-        self._line.addAction(qta.icon("fa5s.search", color=THEME.text_secondary), QLineEdit.ActionPosition.LeadingPosition)
+        self._line.addAction(qta.icon("ph.magnifying-glass", color=THEME.text_secondary), QLineEdit.ActionPosition.LeadingPosition)
 
         self._arrow = QToolButton(self)
-        self._arrow.setIcon(qta.icon("fa5s.chevron-down", color=THEME.text_secondary, color_disabled=THEME.text_muted))
+        self._arrow.setIcon(qta.icon("ph.caret-down-bold", color=THEME.text_secondary, color_disabled=THEME.text_muted))
         self._arrow.setIconSize(QSize(THEME.font_size_small, THEME.font_size_small))
         self._arrow.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._arrow.setCursor(Qt.CursorShape.ArrowCursor)

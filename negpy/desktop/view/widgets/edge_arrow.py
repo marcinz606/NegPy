@@ -45,4 +45,4 @@ class EdgeArrow(QToolButton):
 
     def _draw_icon(self) -> None:
         inks = bar_inks(self._ground)
-        self.setIcon(qta.icon(f"fa5s.chevron-{self._to}", color=ink_on(THEME.text_hint, self._ground), color_active=inks.ink))
+        self.setIcon(qta.icon(f"ph.caret-{self._to}-bold", color=ink_on(THEME.text_hint, self._ground), color_active=inks.ink))

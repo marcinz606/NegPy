@@ -91,11 +91,11 @@ class MetadataCaption(QWidget):
             label.ensurePolished()
 
         self.fields_btn = compact_button(
-            labeled_toggle("fa5s.list", tr("All Fields"), show_fields, tr("Show every field that the export writes into the file"))
+            labeled_toggle("ph.list-bullets", tr("All Fields"), show_fields, tr("Show every field that the export writes into the file"))
         )
         self.infer_btn = compact_button(
             labeled_action(
-                "fa5s.magic",
+                "ph.magic-wand",
                 tr("Infer from Folder Name"),
                 tr("Fill camera, film stock, ISO and capture date from this roll's folder name"),
             )
@@ -119,7 +119,7 @@ class MetadataCaption(QWidget):
         self.protect_action.toggled.connect(self.protect_toggled)
         self.menu_btn = QToolButton()
         self.menu_btn.setProperty("boxed", True)
-        self.menu_btn.setIcon(qta.icon("fa5s.ellipsis-v", color=THEME.text_primary))
+        self.menu_btn.setIcon(qta.icon("np.dots-vertical", color=THEME.text_primary))
         self.menu_btn.setIconSize(QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE))
         self.menu_btn.setFixedHeight(COMPACT_BUTTON_HEIGHT)
         self.menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)

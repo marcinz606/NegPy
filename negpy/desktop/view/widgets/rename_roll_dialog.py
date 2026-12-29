@@ -29,7 +29,7 @@ class RenameRollDialog(QDialog):
         root.addWidget(self.name_edit)
 
         self.rename_folder_check = labeled_toggle(
-            "fa5s.folder", tr("Rename the Folder Too"), False, tr("Rename the actual folder as well, in place")
+            "ph.folder", tr("Rename the Folder Too"), False, tr("Rename the actual folder as well, in place")
         )
         self.rename_folder_check.setVisible(folder_backed)
         root.addWidget(self.rename_folder_check)

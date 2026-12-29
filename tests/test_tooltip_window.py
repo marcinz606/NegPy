@@ -57,7 +57,7 @@ def add(win: QWidget, widget: QWidget, tip: str = "") -> QWidget:
 
 
 def two_segments(first: str, second: str) -> SegmentedChoice:
-    choice = SegmentedChoice((("fa5s.sun", "Warm"), ("fa5s.snowflake", "Cold")), "")
+    choice = SegmentedChoice((("ph.sun", "Warm"), ("ph.snowflake", "Cold")), "")
     choice.set_choice_tooltip(0, first)
     choice.set_choice_tooltip(1, second)
     return choice
@@ -330,10 +330,10 @@ def test_a_table_header_does_not_break_it(tips, window):
 
 
 def test_a_name_that_is_not_in_view_stays_in_the_tip(tips, window):
-    tab = add(window, PanelTab("fa5s.star", "Favorites", icon_only=True), "Favorites")
+    tab = add(window, PanelTab("ph.star", "Favorites", icon_only=True), "Favorites")
     rest_on(tab)
     assert shown(tips).body == "Favorites"
-    named = add(window, PanelTab("fa5s.star", "Look"), "Look: sharpness and toning")
+    named = add(window, PanelTab("ph.star", "Look"), "Look: sharpness and toning")
     named.setFixedWidth(200)
     QApplication.processEvents()
     rest_on(named)

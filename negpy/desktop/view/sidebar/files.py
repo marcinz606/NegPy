@@ -84,6 +84,7 @@ from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.desktop.view.widgets.marks import CHIP_FILL, CHIP_RING, draw_mark_badge
 from negpy.desktop.view.widgets.sort_button import SortButton
 from negpy.desktop.view.shortcut_registry import label_with_shortcut, tooltip_with_shortcut
+from negpy.desktop.view.styles.icons import small
 from negpy.desktop.view.styles.templates import (
     BAR_BUTTON_HEIGHT,
     BAR_ICON_SIZE,
@@ -141,11 +142,11 @@ class _ThumbnailDelegate(QStyledItemDelegate):
     def __init__(self, parent=None, state: Optional[AppState] = None) -> None:
         super().__init__(parent)
         self._state = state
-        self._placeholder_icon = qta.icon("fa5s.image", color=THEME.text_muted)
-        self._activity_icon = qta.icon("fa5s.image", color=THEME.text_secondary)
-        self._average_icon = qta.icon("mdi6.filmstrip", color=THEME.mark_photo)
-        self._outlier_icon = qta.icon("mdi6.filmstrip", color=THEME.warn_amber)
-        self._own_icon = qta.icon("fa5s.image", color=THEME.mark_photo)
+        self._placeholder_icon = qta.icon("ph.image", color=THEME.text_muted)
+        self._activity_icon = qta.icon("ph.image", color=THEME.text_secondary)
+        self._average_icon = qta.icon("np.film-strip-fill", color=THEME.mark_photo)
+        self._outlier_icon = qta.icon("np.film-strip-fill", color=THEME.warn_amber)
+        self._own_icon = qta.icon(small("ph.image"), color=THEME.mark_photo)
         self._activity_key = ""
         self._activity_index = QPersistentModelIndex()
         self._activity_phase = 0.0
@@ -1512,13 +1513,13 @@ class FileBrowser(QWidget):
         btn_height = BAR_TRACK_BUTTON_HEIGHT
 
         self.apply_btn = QToolButton()
-        self.apply_btn.setIcon(qta.icon("fa5s.clone", color=THEME.text_primary))
+        self.apply_btn.setIcon(qta.icon("ph.copy-simple", color=THEME.text_primary))
         self.apply_btn.setToolTip(tr("Apply settings from the current frame to selected frames or the whole roll"))
         self.apply_btn.clicked.connect(self._open_apply_dialog)
 
         # Sheet filter dropdown
         self.sheet_btn = QToolButton()
-        self.sheet_btn.setIcon(qta.icon("fa5s.filter", color=THEME.text_primary))
+        self.sheet_btn.setIcon(qta.icon("ph.funnel", color=THEME.text_primary))
         self.sheet_btn.setToolTip(
             tr("Sheet filter: show frames by their keep and reject marks, or the ones Auto Orient was not sure about")
         )
@@ -1564,7 +1565,7 @@ class FileBrowser(QWidget):
         self.sort_btn.direction_selected.connect(self._apply_sort_direction)
 
         self.roll_settings_btn = QToolButton()
-        self.roll_settings_btn.setIcon(qta.icon("mdi6.tag-outline", color=THEME.text_primary))
+        self.roll_settings_btn.setIcon(qta.icon("ph.tag", color=THEME.text_primary))
         self.roll_settings_btn.setToolTip(
             tooltip_with_shortcut(
                 tr("Roll Settings: tag gear, film and process details on this frame, the selection or the whole roll."), "roll_settings"
@@ -1613,14 +1614,14 @@ class FileBrowser(QWidget):
         # Same query text, wider net: the box filters what is loaded, and this runs it
         # against every library folder and opens what it finds.
         self.library_search_action = QAction(self)
-        self._box_icons: dict[QAction, str] = {search_mark: "fa5s.search", self.library_search_action: "mdi.folder-search-outline"}
+        self._box_icons: dict[QAction, str] = {search_mark: "ph.magnifying-glass", self.library_search_action: "np.folder-search"}
         self.search_input.addAction(self.library_search_action, QLineEdit.ActionPosition.TrailingPosition)
         self.library_search_action.setToolTip(tr("Search the whole library and load the matches."))
-        self.regex_action = self._box_toggle("mdi6.regex", tr("Regex mode"))
+        self.regex_action = self._box_toggle("np.regex", tr("Regex mode"))
         # Opt-in (Preferences); hidden until then. Mutually exclusive with regex/the
         # structured query language -- ranks this session's frames by meaning instead.
         self.semantic_action = self._box_toggle(
-            "mdi.image-search-outline", tr("Search by meaning: describe what you are looking for, in place of field:value terms")
+            "np.image-search", tr("Search by meaning: describe what you are looking for, in place of field:value terms")
         )
         self.semantic_action.setVisible(False)
         self._sync_box_icons()
@@ -1677,7 +1678,7 @@ class FileBrowser(QWidget):
         # A rename or a kind change in the Library renames the open roll in the title.
         self.library_tree.rolls_changed.connect(self._on_rolls_changed)
 
-        self.save_roll_btn = labeled_action("fa5s.save", tr("Save as Virtual Roll…"), "")
+        self.save_roll_btn = labeled_action("ph.floppy-disk", tr("Save as Virtual Roll…"), "")
         self.save_roll_btn.clicked.connect(self._on_save_roll_button)
 
         self.hot_folder_action = QAction(tr("Hot Folder"), self)
@@ -1686,7 +1687,7 @@ class FileBrowser(QWidget):
         # folder keeps loading files. A click turns it off.
         self.hot_folder_btn = QToolButton()
         self.hot_folder_btn.setCheckable(True)
-        self.hot_folder_btn.setIcon(qta.icon("fa5s.fire", color=THEME.text_hint, color_on=THEME.text_primary))
+        self.hot_folder_btn.setIcon(qta.icon("ph.flame", color=THEME.text_hint, color_on=THEME.text_primary))
         self.hot_folder_btn.clicked.connect(lambda: self.hot_folder_action.setChecked(False))
         self.hot_folder_btn.setVisible(False)
 
@@ -1699,7 +1700,7 @@ class FileBrowser(QWidget):
         self.save_roll_btn.setVisible(False)
 
         self.roll_menu_btn = QToolButton()
-        self.roll_menu_btn.setIcon(qta.icon("fa5s.ellipsis-v", color=THEME.text_primary))
+        self.roll_menu_btn.setIcon(qta.icon("np.dots-vertical", color=THEME.text_primary))
         self.roll_menu_btn.setIconSize(icon_size)
         self.roll_menu_btn.setText(tr("Frames"))
         self.roll_menu_btn.setFixedHeight(btn_height)
@@ -2605,10 +2606,10 @@ class FileBrowser(QWidget):
         """Mirrors the panel toolbar's add/clear tools, for a right click on empty space."""
         icon_color = THEME.text_primary
         menu = QMenu(self)
-        menu.addAction(qta.icon("fa5s.file-import", color=icon_color), tr("Add Files…")).triggered.connect(self.prompt_add_files)
-        menu.addAction(qta.icon("fa5s.folder-plus", color=icon_color), tr("Add Folder…")).triggered.connect(self.prompt_add_folder)
+        menu.addAction(qta.icon("np.file-import", color=icon_color), tr("Add Files…")).triggered.connect(self.prompt_add_files)
+        menu.addAction(qta.icon("ph.folder-plus", color=icon_color), tr("Add Folder…")).triggered.connect(self.prompt_add_folder)
         menu.addSeparator()
-        clear = menu.addAction(qta.icon("fa5s.times-circle", color=icon_color), tr("Unload All…"))
+        clear = menu.addAction(qta.icon("ph.x-circle", color=icon_color), tr("Unload All…"))
         clear.triggered.connect(lambda: _unload_all(self, self.controller))
         clear.setEnabled(bool(self.session.state.uploaded_files))
         return menu

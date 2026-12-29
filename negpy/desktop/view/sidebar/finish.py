@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import QColorDialog
 
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.view.sidebar.base import BaseSidebar
+from negpy.desktop.view.styles.icons import small
 from negpy.desktop.view.styles.templates import field_row, section_subheader, wrap_tooltip
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.fold import show_while
@@ -57,10 +58,10 @@ class FinishSidebar(BaseSidebar):
             [tr("Paper White"), tr("Custom")],
             tr("Paper White matches the border to the paper color; Custom uses the color you pick."),
         )
-        for i, icon in enumerate(("fa5s.file", "fa5s.palette")):
-            self.border_color_btn.setItemIcon(i, qta.icon(icon, color=THEME.text_primary, color_disabled=THEME.text_muted))
+        for i, icon in enumerate(("ph.file", "ph.palette")):
+            self.border_color_btn.setItemIcon(i, qta.icon(small(icon), color=THEME.text_primary, color_disabled=THEME.text_muted))
         self.border_color_btn.setCurrentIndex(0 if conf.border_match_paper else 1)
-        self.color_btn = self._icon_action("fa5s.square", tr("Pick the custom border color…"))
+        self.color_btn = self._icon_action("ph.square-fill", tr("Pick the custom border color…"))
         self._update_color_btn(conf.border_color)
         border_rail = SliderGroup(self.bottom_weight_slider, field_row(tr("Color"), self.border_color_btn, self.color_btn))
         self.layout.addLayout(slider_rows(self.border_slider, border_rail))
@@ -74,7 +75,7 @@ class FinishSidebar(BaseSidebar):
         self.layout.addStretch()
 
     def _update_color_btn(self, hex_color: str) -> None:
-        self.color_btn.setIcon(qta.icon("fa5s.square", color=hex_color))
+        self.color_btn.setIcon(qta.icon("ph.square-fill", color=hex_color))
 
     def _connect_signals(self) -> None:
         self.vignette_burn_slider.valueChanged.connect(

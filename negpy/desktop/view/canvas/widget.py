@@ -79,7 +79,7 @@ def _cursor_for_tool(mode: ToolMode) -> QCursor | Qt.CursorShape:
 
             # Rotated 90°: the glyph's nib swings from bottom-left to top-left and the tail to
             # lower-right, so it reads like a normal pointer with the tip up-left.
-            pix = qta.icon("fa5s.pen-nib", color="white", rotated=90).pixmap(18, 18)
+            pix = qta.icon("np.pen-nib-fill", color="white", rotated=90).pixmap(18, 18)
             _scratch_pen_cursor = QCursor(pix, 2, 2)
         return _scratch_pen_cursor
     return _TOOL_CURSORS.get(mode, Qt.CursorShape.ArrowCursor)

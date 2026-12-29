@@ -67,7 +67,7 @@ class _ChoiceDelegate(QStyledItemDelegate):
         super().paint(painter, opt, index)
         if current:
             r = option.rect
-            check = qta.icon("mdi6.check", color=THEME.text_primary).pixmap(_CHECK, _CHECK)
+            check = qta.icon("ph.check-bold", color=THEME.text_primary).pixmap(_CHECK, _CHECK)
             painter.drawPixmap(r.right() - THEME.space_xl - _CHECK, r.center().y() - _CHECK // 2, check)
 
 
@@ -227,5 +227,5 @@ class StepCombo(QComboBox):
                 p.drawLine(QPointF(x, inset), QPointF(x, self.height() - inset))
 
         self._draw_face(p, cells["face"], live)
-        self._draw_arrow(p, cells["prev"], "fa5s.chevron-left", live and self._step_target(-1) >= 0)
-        self._draw_arrow(p, cells["next"], "fa5s.chevron-right", live and self._step_target(1) >= 0)
+        self._draw_arrow(p, cells["prev"], "ph.caret-left-bold", live and self._step_target(-1) >= 0)
+        self._draw_arrow(p, cells["next"], "ph.caret-right-bold", live and self._step_target(1) >= 0)

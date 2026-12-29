@@ -154,3 +154,13 @@ https://huggingface.co/datasets/naver-clova-ix/cord-v2) and Poly Haven textures
 (CC0, https://polyhaven.com/textures). The release that holds a model lists
 the author and licence of each photo. No training images or teacher weights are
 distributed with NegPy.
+
+The icons are Phosphor Icons, Copyright (c) 2023 Phosphor Icons, MIT License. Most come with
+qtawesome. media/icons/negpy-icons.ttf holds the rest, drawn from Phosphor 2.1.1 and from NegPy's own
+files (scripts/icons, scripts/build_icon_font.py). Its film roll, solid film strip
+and click pointer are "film", "filmstrip" and "cursor-default-click" from Material Design Icons,
+Copyright (c) Pictogrammers, Apache License 2.0, resized. Its solid pen nib is "pen-nib" from Font
+Awesome Free 5, Copyright (c) Fonticons, Inc., CC BY 4.0, resized.
+https://github.com/phosphor-icons/core
+https://github.com/Templarian/MaterialDesign
+https://github.com/FortAwesome/Font-Awesome

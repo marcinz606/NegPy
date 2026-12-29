@@ -58,6 +58,10 @@ _PAINTER_NOISE = (
     "QPainter::setFont: Painter not active",
     "QPainter::setBrush: Painter not active",
     "QPainter::setClipRect: Painter not active",
+    "QPainter::translate: Painter not active",
+    "QPainter::setRenderHint: Painter must be active to set rendering hints",
+    "QPainter::pen: Painter not active",
+    "QPainter::fillPath: Painter not active",
     "QPainter::restore: Unbalanced save/restore",
 )
 

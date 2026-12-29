@@ -358,7 +358,7 @@ class LibraryTree(QWidget):
         self.filter_input = QLineEdit()
         self.filter_input.setPlaceholderText(tr("Filter rolls…"))
         self.filter_input.setClearButtonEnabled(True)
-        self.filter_input.addAction(qta.icon("fa5s.search", color=THEME.text_secondary), QLineEdit.ActionPosition.LeadingPosition)
+        self.filter_input.addAction(qta.icon("ph.magnifying-glass", color=THEME.text_secondary), QLineEdit.ActionPosition.LeadingPosition)
         self.filter_input.setFixedHeight(TOOLBAR_BUTTON_HEIGHT)
         self.filter_input.setMinimumWidth(40)
         self.filter_input.textChanged.connect(self._apply_filter)
@@ -370,7 +370,7 @@ class LibraryTree(QWidget):
         self.sort_btn.direction_selected.connect(lambda descending: self.set_sort(self._sort_order, descending, save=True))
 
         self.import_btn = QToolButton()
-        self.import_btn.setIcon(qta.icon("mdi6.folder-plus-outline", color=THEME.text_primary))
+        self.import_btn.setIcon(qta.icon("ph.folder-plus", color=THEME.text_primary))
         self.import_btn.setText(tr("Import"))
         self.import_btn.setToolTip(wrap_tooltip(tr("Import a folder as a roll, or its subfolders as one roll each")))
         self.import_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -381,7 +381,7 @@ class LibraryTree(QWidget):
 
         self.more_btn = QToolButton()
         self.more_btn.setObjectName("toolbar_overflow")
-        self.more_btn.setIcon(qta.icon("fa5s.ellipsis-v", color=THEME.text_primary))
+        self.more_btn.setIcon(qta.icon("np.dots-vertical", color=THEME.text_primary))
         self.more_btn.setToolTip(tr("Refresh, Discovery Filters and Index Library"))
         self.more_btn.setAccessibleName(tr("More"))
         self.more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -451,13 +451,13 @@ class LibraryTree(QWidget):
         empty_col.setContentsMargins(THEME.space_2xl, THEME.space_2xl * 2, THEME.space_2xl, THEME.space_2xl * 2)
         empty_col.setSpacing(THEME.space_lg)
         icon = QLabel()
-        icon.setPixmap(qta.icon("mdi6.bookshelf", color=THEME.text_muted).pixmap(34, 34))
+        icon.setPixmap(qta.icon("np.bookshelf", color=THEME.text_muted).pixmap(34, 34))
         title = QLabel(tr("No rolls yet"))
         title.setStyleSheet(f"color: {THEME.text_primary}; font-size: {THEME.font_size_header}px; font-weight: {THEME.weight_semibold};")
         hint = hint_label(tr("A folder roll holds a folder of scans, and a virtual roll holds frames you saved."))
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         first = labeled_action(
-            "mdi6.folder-plus-outline", tr("Import Folder as a Roll…"), tr("Make one folder of scans a roll and open it"), primary=True
+            "ph.folder-plus", tr("Import Folder as a Roll…"), tr("Make one folder of scans a roll and open it"), primary=True
         )
         first.clicked.connect(self.prompt_import_folder)
         many = labeled_action("", tr("Import Subfolders as Rolls…"), tr("Make each folder of scans under a parent a roll of its own"))
@@ -1015,9 +1015,9 @@ class LibraryTree(QWidget):
         missing = item.data(0, _MISSING_ROLE)
         # Only what is out of the ordinary has an icon: missing files, and a virtual roll.
         if missing:
-            item.setIcon(0, qta.icon("mdi6.alert-outline", color=THEME.warn_amber))
+            item.setIcon(0, qta.icon("ph.warning", color=THEME.warn_amber))
         else:
-            item.setIcon(0, QIcon() if entry.get("kind") == "folder" else qta.icon("mdi6.text-search", color=THEME.text_secondary))
+            item.setIcon(0, QIcon() if entry.get("kind") == "folder" else qta.icon("np.list-search", color=THEME.text_secondary))
         if missing:
             note = tr("folder missing") if entry.get("kind") == "folder" else tr("files missing")
             for role, value in ((_DETAIL_ROLE, note), (_NOTE_ROLE, note), (_MODE_ROLE, ("", "")), (_FRAMES_ROLE, 0), (_PHOTOS_ROLE, [])):

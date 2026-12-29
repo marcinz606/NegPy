@@ -97,7 +97,7 @@ class PinnableDockWidget(QDockWidget):
             label = QLabel(self.windowTitle())
             label.setStyleSheet(f"color: {THEME.text_primary}; font-weight: bold; background: transparent;")
 
-            pin = header_button(qta.icon("fa5s.thumbtack", color=THEME.text_primary), self._pin_tooltip)
+            pin = header_button(qta.icon("ph.push-pin-bold", color=THEME.text_primary), self._pin_tooltip)
             pin.clicked.connect(self._on_pin)
 
             layout.addWidget(label)

@@ -10,6 +10,7 @@ from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, pyqtSigna
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion, QTextOption
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QTextBrowser, QVBoxLayout, QWidget
 
+from negpy.desktop.view.styles.icons import small
 from negpy.desktop.view.styles.templates import hint_label, icon_text, labeled_action, set_hint_kind, with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.step_combo import StepCombo
@@ -172,9 +173,9 @@ class TutorialOverlay(QWidget):
 
         extras = QHBoxLayout()
         extras.setSpacing(THEME.space_md)
-        self._offer_btn = labeled_action("fa5s.play-circle", "", "")
+        self._offer_btn = labeled_action("ph.play-circle", "", "")
         self._offer_btn.clicked.connect(self._run_offer)
-        self._more_btn = labeled_action("fa5s.book-open", tr("Read More…"), tr("Open the full guide for this panel"))
+        self._more_btn = labeled_action("ph.book-open", tr("Read More…"), tr("Open the full guide for this panel"))
         self._more_btn.clicked.connect(self._read_more)
         extras.addWidget(self._offer_btn)
         extras.addWidget(self._more_btn)
@@ -183,7 +184,7 @@ class TutorialOverlay(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(THEME.space_md)
-        self._prev_btn = labeled_action("fa5s.arrow-left", "", tr("Back (←)"))
+        self._prev_btn = labeled_action("ph.arrow-left", "", tr("Back (←)"))
         self._prev_btn.clicked.connect(self._prev)
         self._skip_btn = labeled_action("", tr("Skip Chapter"), tr("Go to the next chapter of the tour, or to its last step"))
         self._skip_btn.clicked.connect(self._skip_chapter)
@@ -335,7 +336,7 @@ class TutorialOverlay(QWidget):
         step = self._steps[self._idx]
         done = self._task_done
         self._task_icon.setPixmap(
-            qta.icon("fa5s.check-circle" if done else "fa5.circle", color=THEME.status_success if done else THEME.text_hint).pixmap(
+            qta.icon(small("ph.check-circle" if done else "ph.circle"), color=THEME.status_success if done else THEME.text_hint).pixmap(
                 THEME.font_size_base, THEME.font_size_base
             )
         )
