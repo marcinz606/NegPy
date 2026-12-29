@@ -72,7 +72,7 @@ from negpy.features.retouch.logic import (
     ir_attenuation_onset,
     ir_gain,
     ir_ratio,
-    ir_repair_score,
+    ir_repair_masks,
     is_search_stroke,
     lines_to_score,
     manual_bake_token,
@@ -644,10 +644,11 @@ class ImageProcessor:
             out, routed, corrected = cached
         else:
             self._slow_step("removing IR dust")
-            score_det, corrected = ir_repair_score(ratio_det, img_det, ir_detect_cutoff(ret.ir_threshold, ret.ir_attenuation), onset)
+            score_det, corrected, routed = ir_repair_masks(
+                ratio_det, img_det, ir_detect_cutoff(ret.ir_threshold, ret.ir_attenuation), onset
+            )
             out = apply_ir_attenuation(img, ir_gain(ratio_det, img_det, gammas, onset)) if ret.ir_attenuation else img
             out = apply_score_repair(out, score_det)
-            routed = route_wide_defects(score_det)
             self._ir_recon_cache.put(key, (out, routed, corrected))
         return out, corrected, False, routed
 

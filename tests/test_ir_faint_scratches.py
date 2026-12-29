@@ -13,16 +13,23 @@ from negpy.features.retouch.logic import (
     apply_hair_inpaint,
     apply_ir_attenuation,
     apply_score_repair,
+    downsample_ir,
     ir_attenuation_onset,
     ir_defect_score,
     ir_detect_cutoff,
+    ir_detect_target,
+    ir_ratio,
     ir_ratio_and_gain,
+    ir_repair_masks,
     ir_repair_score,
+    preview_planes,
     route_wide_defects,
 )
 from negpy.features.retouch.models import RetouchConfig
+from negpy.kernel.image.logic import uint16_to_float32
 from negpy.services.export.linear_output import _apply_ice
 from negpy.services.rendering.image_processor import ImageProcessor
+from negpy.services.rendering.preview_manager import _preview_dims
 
 _ONSET = ir_attenuation_onset(0.66)
 
@@ -348,6 +355,131 @@ def test_nearby_scratch_preserves_routed_hair_donors():
     repaired = processor._hair_inpaint(baked, [actual], "curved hair")
     assert np.abs(repaired[hair] - clean[hair]).mean() <= np.abs(baseline[hair] - clean[hair]).mean()
     np.testing.assert_array_equal(repaired[hair], baseline[hair])
+
+
+def _scan(height=960, width=5958, seed=1879):
+    rng = np.random.default_rng(seed)
+    x = np.arange(width)
+    rgb = rng.standard_normal((height, width, 3), dtype=np.float32)
+    rgb *= 0.012
+    rgb += 1
+    rgb *= np.array([0.47, 0.52, 0.44], np.float32)
+    rgb *= (1 + 0.08 * np.sin(x / 240)).astype(np.float32)[None, :, None]
+    ir = rng.standard_normal((height, width), dtype=np.float32)
+    ir *= 0.012
+    ir += 1
+    ir *= 0.8
+    # Wires and fabric have no IR counterpart.
+    rgb[30 : height // 6, ::20] *= 0.7
+    rgb[height // 6 : height // 4, ::6] *= 0.85
+    x = x[160:-160]
+    lines = []
+    for y, thickness, visible, drop in (
+        (height * 0.31 + 0.018 * x, 1, 0.06, 0.04),
+        (height * 0.60 - 0.021 * x, 2, 0.045, 0.03),
+        (height * 0.79 + 52 * np.sin(x / 174), 2, 0.10, 0.055),
+    ):
+        row = np.rint(y).astype(int)
+        for offset in range(thickness):
+            rgb[row + offset, x] *= 1 - visible
+            ir[row + offset, x] *= 1 - drop
+        lines.append((row + (thickness - 1) / 2, x))
+    for _ in range(514):
+        col = rng.integers(8, width - 8)
+        row = rng.integers(8, height - 8)
+        size = rng.integers(1, 5)
+        ir[row : row + size, col : col + size] *= 0.45
+        rgb[row : row + size, col : col + size] *= 0.55
+    return np.rint(rgb * 65535).astype(np.uint16), ir, lines
+
+
+def _line_hits(mask, lines, shape):
+    sy, sx = np.divide(mask.shape, shape)
+    return np.array([mask[((y + 0.5) * sy).astype(int), ((x + 0.5) * sx).astype(int)] for y, x in lines])
+
+
+@pytest.mark.parametrize("threshold", [0.66, 0.0])
+def test_downsampled_preview_marks_the_scratches_repaired_at_export(threshold):
+    scan, ir, lines = _scan()
+    dims, _ = _preview_dims(*ir.shape, full_resolution=False)
+    assert dims is not None and dims[0] == 1600
+    planes = preview_planes(scan, dims)
+    assert planes is not None
+    preview = planes[0]
+    preview_ir = downsample_ir(ir, 1600, dims=dims)
+    cfg = WorkspaceConfig(retouch=RetouchConfig(ir_dust_remove=True, ir_threshold=threshold))
+    baked, overlay, degenerate, routed = ImageProcessor()._ir_bake(preview, preview_ir, cfg, "preview")
+    assert not degenerate and overlay is not None and routed is None
+    marked = _line_hits(overlay, lines, ir.shape)
+    changed = _line_hits(np.any(baked != preview, axis=2), lines, ir.shape)
+    assert (marked & changed).mean(axis=1).min() > 0.75
+
+    rgb = uint16_to_float32(scan)
+    repaired = _apply_ice(rgb, ir, cfg.retouch)
+    exported = _line_hits(np.any(repaired != rgb, axis=2), lines, ir.shape)
+    assert exported.mean(axis=1).min() > 0.75
+    assert (marked & exported).mean(axis=1).min() > 0.70
+
+    target = ir_detect_target(ir.shape[1], ir.shape[1])
+    assert target == 3600
+    for sidecar, picture in ((preview_ir, preview), (downsample_ir(ir, target), rgb)):
+        ratio, light, degenerate, _ = ir_ratio(sidecar, picture)
+        assert not degenerate
+        onset = ir_attenuation_onset(threshold)
+        aligned = faint_scratch_mask(ratio, light, onset)
+        misaligned, _, _, _ = ir_ratio(np.roll(sidecar, 41, axis=0), light)
+        shifted = faint_scratch_mask(misaligned, light, onset)
+        assert _line_hits(aligned, lines, ir.shape).mean(axis=1).min() > 0.75
+        assert shifted.sum() < 0.07 * aligned.sum()
+
+
+@pytest.mark.parametrize("width", [1600, 3600])
+def test_only_routed_cores_protect_the_inpaint_donors(width):
+    ratio = np.ones((240, width), np.float32)
+    rgb = np.full((*ratio.shape, 3), 0.5, np.float32)
+    y = 120
+    rgb[y, 40:-40] *= 0.9
+    ratio[y, 40:-40] = 0.96
+    # 514 deep specks, including crossings and a row inside the donor margin.
+    rows, cols = np.divmod(np.arange(514), 100)
+    ratio[y + (rows - 2) * 11, 50 + 15 * cols] = 0.4
+    cutoff = ir_detect_cutoff(0.66, True)
+    primary = ir_defect_score(ratio, cutoff, _ONSET)
+    assert route_wide_defects(primary) is None
+    score, overlay = ir_repair_score(ratio, rgb, cutoff, _ONSET)
+    assert overlay is not None and overlay[y, 40:-40].all()
+    assert route_wide_defects(score) is None
+    assert not overlay[y + 1].any()
+
+    ratio[80:160, 770:800] = 0.4
+    primary = ir_defect_score(ratio, cutoff, _ONSET)
+    routed = route_wide_defects(primary)
+    assert routed is not None
+    score, overlay, actual = ir_repair_masks(ratio, rgb, cutoff, _ONSET)
+    np.testing.assert_array_equal(actual, routed)
+    lo, hi = np.flatnonzero(routed[y])[[0, -1]]
+    np.testing.assert_array_equal(score[y, lo - 16 : hi + 17], primary[y, lo - 16 : hi + 17])
+    assert overlay is not None and overlay[y, lo - 32] and overlay[y, hi + 32]
+
+
+def test_wide_hair_borrows_grain_beyond_the_inpaint_pad():
+    ratio = np.ones((240, 3600), np.float32)
+    rgb = np.full((*ratio.shape, 3), 0.5, np.float32)
+    ratio[50:190, 1788:1812] = 0.4
+    rgb[ratio < 1] = 0.24
+    cutoff = ir_detect_cutoff(0.66, True)
+    primary = ir_defect_score(ratio, cutoff, _ONSET)
+    routed = route_wide_defects(primary)
+    assert routed is not None
+    edge = np.flatnonzero(routed[120])[-1]
+    for gap in (24, 33):
+        ratio[40:-40, edge + gap] = 0.96
+        rgb[40:-40, edge + gap] *= 0.9
+    score, overlay = ir_repair_score(ratio, rgb, cutoff, _ONSET)
+    assert overlay is not None and overlay[50:-50, edge + 33].all()
+    baseline = apply_hair_inpaint(apply_score_repair(rgb, primary), [routed])
+    repaired = apply_hair_inpaint(apply_score_repair(rgb, score), [routed])
+    np.testing.assert_array_equal(repaired[routed > 0], baseline[routed > 0])
 
 
 def _diagonal_stripes(height, width):

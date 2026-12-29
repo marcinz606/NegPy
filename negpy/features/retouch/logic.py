@@ -8,7 +8,6 @@ import numpy as np
 
 from negpy.domain.types import ImageBuffer
 from negpy.features.geometry.logic import smooth_polyline
-from negpy.features.retouch.ir_scratch import faint_scratch_mask
 from negpy.features.retouch.models import HEAL_SIZE_REF
 from negpy.kernel.image.logic import get_luminance
 from negpy.kernel.image.validation import ensure_image
@@ -793,13 +792,24 @@ def ir_repair_score(
     ratio: np.ndarray, img_det: np.ndarray, cutoff: float, onset: float, *, overlay: bool = True
 ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
     """Fill score and optional preview overlay. A thin ridge needs no extra pixel of erosion."""
+    score, corrected, _ = ir_repair_masks(ratio, img_det, cutoff, onset, overlay=overlay)
+    return score, corrected
+
+
+def ir_repair_masks(
+    ratio: np.ndarray, img_det: np.ndarray, cutoff: float, onset: float, *, overlay: bool = True
+) -> Tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
+    """Route the primary cores before a thin scratch can join two components."""
+    from negpy.features.retouch.ir_scratch import faint_scratch_mask
+
     score = ir_defect_score(ratio, cutoff, onset)
-    scratches = faint_scratch_mask(ratio, img_det, onset)
+    routed = route_wide_defects(score)
+    scratches = faint_scratch_mask(ratio, img_det, onset, routed)
     score[scratches] = _IR_SCORE_FLOOR
     if not overlay:
-        return score, None
+        return score, None, routed
     scratches |= ratio < onset
-    return score, scratches
+    return score, scratches, routed
 
 
 def _fill_supports(buffer_long_edge: int, factor: float) -> Tuple[int, ...]:
