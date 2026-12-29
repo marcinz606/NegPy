@@ -164,6 +164,25 @@ def test_a_job_with_abort_does_not_change_the_strips_height(qapp):
     assert hud.heightForWidth(hud.width()) <= hud.minimumHeight()
 
 
+def test_abort_and_undo_show_their_whole_text(qapp):
+    """The line is lower than a standard button, whose padding would clip the text."""
+    hud = _hud()
+    for button in (hud.abort_button, hud.undo_button):
+        button.ensurePolished()
+        assert button.sizeHint().height() <= button.height()
+
+
+def test_abort_takes_the_canvas_bars_track_on_every_background(qapp):
+    from negpy.desktop.view.styles.templates import bar_inks
+
+    hud = _hud()
+    for ground in (THEME.bg_panel, "#808080", "#FFFFFF"):
+        hud.set_ground(ground)
+        inks = bar_inks(ground)
+        assert f"background: {inks.track}" in hud.abort_button.styleSheet()
+        assert f"color: {inks.ink}" in hud.abort_button.styleSheet()
+
+
 def test_zoom_note_survives_a_metadata_refresh(qapp):
     hud = _hud()
     hud.set_zoom_note("preview res · HQ off")

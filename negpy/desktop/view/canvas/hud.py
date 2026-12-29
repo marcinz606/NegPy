@@ -7,7 +7,7 @@ from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QTextLayout, QTextLine
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
-from negpy.desktop.view.styles.templates import INFO_LINE_HEIGHT, contrast, ink_on, labeled_action, with_alpha
+from negpy.desktop.view.styles.templates import INFO_LINE_HEIGHT, bar_inks, contrast, ink_on, labeled_action, with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.domain.models import ExportResolutionMode
@@ -213,11 +213,23 @@ class CanvasHud(QWidget):
         self._row.setContentsMargins(margins)
 
     def set_ground(self, ground: str) -> None:
-        """The canvas background, which the strip fills with and its text reads against."""
+        """The canvas background, which the strip fills with and its text reads against. Its buttons
+        take the canvas bar's track and inks."""
         self._ground = ground
         side = f"color: {ink_on(THEME.text_secondary, ground)}; font-size: {THEME.font_size_base}px; background: transparent;"
         for lbl in (self.lbl_left, self.lbl_right):
             lbl.setStyleSheet(side)
+        inks = bar_inks(ground)
+        # No vertical padding: the line is lower than a standard button, and padding would clip the text.
+        button = (
+            f"QPushButton {{ background: {inks.track}; border: 1px solid {inks.track}; border-radius: {THEME.radius_md}px;"
+            f" color: {inks.ink}; font-size: {THEME.font_size_base}px; padding: 0 {THEME.space_lg}px; }}"
+            f"QPushButton:hover {{ background: {inks.hover}; border-color: {inks.hover}; }}"
+            f"QPushButton:focus {{ border-color: {THEME.border_focus}; }}"
+            f"QPushButton:disabled {{ color: {inks.off}; }}"
+        )
+        for btn in (self.abort_button, self.undo_button):
+            btn.setStyleSheet(button)
         self._style_message()
         self.update()
 
