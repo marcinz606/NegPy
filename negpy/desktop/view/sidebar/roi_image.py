@@ -12,11 +12,12 @@ from negpy.kernel.system.i18n import tr
 from typing import Optional
 
 import numpy as np
-from PyQt6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QLabel, QSizePolicy
 from negpy.desktop.view.styles.templates import with_alpha
 from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.spinner import SPIN_INTERVAL_MS, SPIN_STEP_DEG, SPINNER_RADIUS, draw_spinner
 
 from negpy.services.capture.calibration import Roi
 
@@ -79,7 +80,7 @@ class RoiImageLabel(QLabel):
         self._loading = False
         self._spin_angle = 0
         self._spin_timer = QTimer(self)
-        self._spin_timer.setInterval(70)
+        self._spin_timer.setInterval(SPIN_INTERVAL_MS)
         self._spin_timer.timeout.connect(self._advance_spinner)
 
     def set_frame(self, pixmap: QPixmap) -> None:
@@ -108,7 +109,7 @@ class RoiImageLabel(QLabel):
         self.update()
 
     def _advance_spinner(self) -> None:
-        self._spin_angle = (self._spin_angle + 30) % 360
+        self._spin_angle = (self._spin_angle + SPIN_STEP_DEG) % 360
         self.update()
 
     def set_roi_locked(self, locked: bool) -> None:
@@ -207,16 +208,10 @@ class RoiImageLabel(QLabel):
 
     def _paint_spinner(self, painter: QPainter) -> None:
         """A rotating arc + label on the black frame — signals the stream is buffering."""
-        r = 16.0
-        cx = self.width() / 2.0
         cy = self.height() / 2.0 - 12
-        pen = QPen(QColor(THEME.text_secondary), 3)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        # drawArc angles are 1/16°; sweep a 90° arc rotating with _spin_angle.
-        painter.drawArc(QRectF(cx - r, cy - r, 2 * r, 2 * r), -self._spin_angle * 16, 90 * 16)
+        draw_spinner(painter, QPointF(self.width() / 2.0, cy), self._spin_angle, QColor(THEME.text_secondary))
         painter.setPen(QColor(THEME.text_hint))
-        painter.drawText(QRect(0, int(cy + r + 6), self.width(), 22), Qt.AlignmentFlag.AlignHCenter, tr("Loading live view…"))
+        painter.drawText(QRect(0, int(cy + SPINNER_RADIUS + 6), self.width(), 22), Qt.AlignmentFlag.AlignHCenter, tr("Loading live view…"))
 
     @staticmethod
     def _roi_in_widget(roi, draw_rect: QRect) -> QRect:

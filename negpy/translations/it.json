@@ -2441,6 +2441,7 @@
   "Printing notes (dodge/burn map + print recipe)": "Note di stampa (mappa di schermatura/bruciatura + ricetta di stampa)",
   "Printing notes need a rendered frame": "Le note di stampa richiedono un fotogramma reso",
   "Printing notes saved: {value}": "Note di stampa salvate: {value}",
+  "Printing…": "Stampa in corso…",
   "Prints on the roll average.": "Stampa sulla media del rullino.",
   "Prints on the roll average. Its color is far from the other frames.": "Stampa sulla media del rullino. Il suo colore è lontano da quello degli altri fotogrammi.",
   "Prints on {stock}.": "Stampa su {stock}.",

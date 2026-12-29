@@ -2441,6 +2441,7 @@
   "Printing notes (dodge/burn map + print recipe)": "Ghi chú in (sơ đồ che sáng/phơi thêm + công thức in)",
   "Printing notes need a rendered frame": "Ghi chú in cần một khung hình đã kết xuất",
   "Printing notes saved: {value}": "Đã lưu ghi chú in: {value}",
+  "Printing…": "Đang in…",
   "Prints on the roll average.": "In theo giá trị trung bình của cuộn.",
   "Prints on the roll average. Its color is far from the other frames.": "In theo giá trị trung bình của cuộn. Màu của nó khác xa các khung hình khác.",
   "Prints on {stock}.": "In trên {stock}.",

@@ -2441,6 +2441,7 @@
   "Printing notes (dodge/burn map + print recipe)": "인화 노트(닷징/버닝 맵 + 인화 레시피)",
   "Printing notes need a rendered frame": "인화 노트에는 렌더링된 프레임이 필요합니다.",
   "Printing notes saved: {value}": "저장된 인화 메모: {value}",
+  "Printing…": "인화 중…",
   "Prints on the roll average.": "롤 평균으로 인화합니다.",
   "Prints on the roll average. Its color is far from the other frames.": "롤 평균으로 인화합니다. 색이 다른 프레임과 많이 다릅니다.",
   "Prints on {stock}.": "{stock}에 인화합니다.",

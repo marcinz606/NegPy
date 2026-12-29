@@ -2441,6 +2441,7 @@
   "Printing notes (dodge/burn map + print recipe)": "Kopieringsnotater (kart over skygging/etterbelysning + kopioppskrift)",
   "Printing notes need a rendered frame": "Kopieringsnotater krever et gjengitt bilde",
   "Printing notes saved: {value}": "Kopieringsnotater lagret: {value}",
+  "Printing…": "Kopierer…",
   "Prints on the roll average.": "Kopieres etter rullens gjennomsnitt.",
   "Prints on the roll average. Its color is far from the other frames.": "Kopieres etter rullens gjennomsnitt. Fargen er langt fra de andre bildene.",
   "Prints on {stock}.": "Kopieres på {stock}.",

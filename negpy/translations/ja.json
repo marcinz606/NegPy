@@ -2441,6 +2441,7 @@
   "Printing notes (dodge/burn map + print recipe)": "プリントノート（覆い焼き/焼き込みマップ + プリントレシピ）",
   "Printing notes need a rendered frame": "プリントノートにはレンダリング済みのフレームが必要です",
   "Printing notes saved: {value}": "プリントノートを保存しました: {value}",
+  "Printing…": "プリント中…",
   "Prints on the roll average.": "ロール平均でプリントします。",
   "Prints on the roll average. Its color is far from the other frames.": "ロール平均でプリントします。色がほかのフレームから大きく離れています。",
   "Prints on {stock}.": "{stock} にプリントします。",

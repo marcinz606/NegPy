@@ -2441,6 +2441,7 @@
   "Printing notes (dodge/burn map + print recipe)": "Abzugsnotizen (Abwedeln-/Nachbelichten-Karte + Abzugsrezept)",
   "Printing notes need a rendered frame": "Abzugsnotizen brauchen ein berechnetes Bild",
   "Printing notes saved: {value}": "Abzugsnotizen gespeichert: {value}",
+  "Printing…": "Abzug läuft…",
   "Prints on the roll average.": "Abzug mit dem Rollenmittelwert.",
   "Prints on the roll average. Its color is far from the other frames.": "Abzug mit dem Rollenmittelwert. Seine Farbe ist weit von den anderen Bildern entfernt.",
   "Prints on {stock}.": "Abzug auf {stock}.",

@@ -3,17 +3,19 @@
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFontMetricsF, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.session import AppState
-from negpy.desktop.view.styles.templates import with_alpha
+from negpy.desktop.view.styles.templates import bar_inks, with_alpha
 from negpy.desktop.view.styles.theme import THEME
+from negpy.desktop.view.widgets.spinner import SPIN_INTERVAL_MS, SPIN_STEP_DEG, SPINNER_RADIUS, draw_spinner
 from negpy.features.exposure.models import ExposureConfig
 from negpy.features.proof.logic import Slot, clamp_pan, layout, neighbor, source_window
 from negpy.kernel.system.config import APP_CONFIG
+from negpy.kernel.system.i18n import tr
 
 if TYPE_CHECKING:
     from negpy.desktop.view.canvas.overlay import CanvasOverlay
@@ -22,7 +24,6 @@ _GAP_PX = float(THEME.space_md)
 _LABEL_INSET_PX = 8.0
 _LABEL_MIN_CELL_PX = 60.0
 _DOT_PX = 10.0
-_WAITING_OPACITY = 0.35
 _HUES = {
     "R": THEME.channel_red_text,
     "G": THEME.channel_green_text,
@@ -54,7 +55,11 @@ class ProofView(QWidget):
         self._drag: Optional[QPointF] = None
         # Per picture: the display transform it was converted under, then the image and its halves.
         self._images: Dict[ExposureConfig, Tuple[tuple, np.ndarray, List[QImage]]] = {}
-        self._last_center: List[QImage] = []
+        self._aspect = 0.0  # of the center, which holds the layout
+        self._spin_angle = 0
+        self._spin_timer = QTimer(self)
+        self._spin_timer.setInterval(SPIN_INTERVAL_MS)
+        self._spin_timer.timeout.connect(self._advance_spinner)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -63,16 +68,21 @@ class ProofView(QWidget):
     def sync(self) -> None:
         """Follow the proof session: open on its first picture, close with it, repaint in between."""
         proof = self.state.proof
+        waiting = proof is not None and any(proof.frame(i) is None for i in range(len(proof.cells)))
+        if waiting != self._spin_timer.isActive():  # a restart per printed cell would hold the arc still
+            self._spin_timer.start() if waiting else self._spin_timer.stop()
         if proof is None:
             if not self.isHidden():
                 if self.hasFocus():
                     self._overlay.setFocus()
                 self.hide()
                 self._images.clear()
-                self._last_center = []
                 self._press = self._drag = self._hover = self._key_slot = None
                 self.view_changed.emit()
             return
+        center = proof.frame(0)
+        if center is not None:
+            self._aspect = center.shape[1] / center.shape[0]
         self._images = {exposure: entry for exposure, entry in self._images.items() if exposure in proof.frames}
         if self.isHidden():
             if not proof.up:
@@ -99,17 +109,10 @@ class ProofView(QWidget):
 
     def _rects(self) -> List[QRectF]:
         proof = self.state.proof
-        frame = proof.frame(0) if proof is not None else None
-        if proof is None:
-            return []
-        if frame is not None:
-            aspect = frame.shape[1] / frame.shape[0]
-        elif self._last_center:
-            aspect = self._last_center[0].width() / self._last_center[0].height()
-        else:
+        if proof is None or not self._aspect:
             return []
         area = QRectF(self.rect()).adjusted(_GAP_PX, _GAP_PX, -_GAP_PX, -_GAP_PX)
-        return [QRectF(*r).translated(area.topLeft()) for r in layout(proof.cells, aspect, area.width(), area.height(), _GAP_PX)]
+        return [QRectF(*r).translated(area.topLeft()) for r in layout(proof.cells, self._aspect, area.width(), area.height(), _GAP_PX)]
 
     def cell_at(self, pos: QPointF) -> Optional[int]:
         return next((i for i, rect in enumerate(self._rects()) if rect.contains(pos)), None)
@@ -198,17 +201,12 @@ class ProofView(QWidget):
         if proof is None or not rects:
             return
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        center = proof.frame(0)
-        if center is not None:
-            self._last_center = self._levels(proof.cells[0].exposure, center)
         for i, (cell, rect) in enumerate(zip(proof.cells, rects)):
             frame = proof.frame(i)
             if frame is not None:
                 self._draw_picture(painter, rect, self._levels(cell.exposure, frame))
-            elif self._last_center:
-                painter.setOpacity(_WAITING_OPACITY if i else 1.0)
-                self._draw_picture(painter, rect, self._last_center)
-                painter.setOpacity(1.0)
+            else:
+                self._draw_waiting(painter, rect)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(THEME.border_checked_hover), 1.5))
@@ -220,6 +218,27 @@ class ProofView(QWidget):
                 painter.drawRect(rects[self._hover])
         if rects[0].width() >= _LABEL_MIN_CELL_PX:
             self._draw_labels(painter, rects)
+
+    def _draw_waiting(self, painter: QPainter, rect: QRectF) -> None:
+        """A plain tile: any picture here would read as the version its label names."""
+        inks = bar_inks(self._background().name())
+        painter.fillRect(rect, QColor(inks.track))
+        text, line = tr("Printing…"), painter.fontMetrics().height()
+        if painter.fontMetrics().horizontalAdvance(text) > rect.width() or 4 * SPINNER_RADIUS + line > rect.height():
+            return
+        middle = rect.center() - QPointF(0, line)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        draw_spinner(painter, middle, self._spin_angle, QColor(inks.dim))
+        painter.setPen(QColor(inks.ink))
+        below = QRectF(rect.x(), middle.y() + SPINNER_RADIUS + THEME.space_md, rect.width(), line)
+        painter.drawText(below, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _advance_spinner(self) -> None:
+        self._spin_angle = (self._spin_angle + SPIN_STEP_DEG) % 360
+        proof = self.state.proof
+        for i, rect in enumerate(self._rects()):
+            if proof is not None and proof.frame(i) is None:
+                self.update(rect.toAlignedRect())
 
     def _background(self) -> QColor:
         return getattr(self._overlay.parent(), "_bg_color", QColor(THEME.canvas_bg_black))

@@ -2441,6 +2441,7 @@
   "Printing notes (dodge/burn map + print recipe)": "印相笔记，包含局部加减光图和印相配方",
   "Printing notes need a rendered frame": "印相笔记需要已渲染画面",
   "Printing notes saved: {value}": "印相笔记已保存：{value}",
+  "Printing…": "正在印相…",
   "Prints on the roll average.": "按整卷平均印放。",
   "Prints on the roll average. Its color is far from the other frames.": "按整卷平均印放。其颜色与其他画面相差较大。",
   "Prints on {stock}.": "印在 {stock} 上。",

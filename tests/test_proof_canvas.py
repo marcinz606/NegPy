@@ -203,13 +203,37 @@ def test_the_cells_show_the_same_part_of_their_own_picture(canvas):
     assert at(8, 0.3).lightness() > at(1, 0.3).lightness()
 
 
-def test_a_cell_still_printing_shows_the_center_dimmed(canvas):
+def test_a_cell_still_printing_shows_a_plain_tile(canvas):
+    """A faded picture under the label Harder reads as a soft print."""
     _open(canvas, printed=1)
     view = canvas.proof_view
     shot = view.grab().toImage()
     scale = shot.width() / view.width()
-    colors = [shot.pixelColor(int(c.x() * scale) - 20, int(c.y() * scale)).lightness() for c in (_center(view, 0), _center(view, 5))]
-    assert colors[0] > colors[1] > 0
+
+    def across(index) -> set:
+        rect = view._rects()[index]
+        y = int((rect.bottom() - 12) * scale)
+        return {shot.pixelColor(int((rect.x() + fx * rect.width()) * scale), y).name() for fx in (0.2, 0.5, 0.8)}
+
+    assert len(across(0)) > 1 and len(across(5)) == 1
+
+
+def test_the_spinner_turns_only_while_a_cell_prints(canvas):
+    proof = _open(canvas, printed=1)
+    view = canvas.proof_view
+    assert view._spin_timer.isActive()
+    view._advance_spinner()
+    assert view._spin_angle > 0
+    for cell in proof.cells:
+        proof.frames[cell.exposure] = _frame(0.5)
+    view.sync()
+    assert not view._spin_timer.isActive()
+    proof.frames.clear()  # a turned photo prints the center again too
+    view.sync()
+    assert view._spin_timer.isActive()
+    canvas.state.proof = None
+    view.sync()
+    assert not view._spin_timer.isActive()
 
 
 def _open_away_from_the_pointer(canvas, printed=9) -> ProofSession:
