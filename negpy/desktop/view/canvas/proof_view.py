@@ -46,7 +46,7 @@ class ProofView(QWidget):
     canvas and takes its mouse; zoom and pan here leave the canvas's own as they were."""
 
     picked = pyqtSignal(int)
-    kept = pyqtSignal()  # Enter
+    kept = pyqtSignal()  # Enter, or a double-click on a paper
     view_changed = pyqtSignal()  # zoomed, opened or closed
 
     def __init__(self, state: AppState, overlay: "CanvasOverlay") -> None:
@@ -58,6 +58,7 @@ class ProofView(QWidget):
         self._hover: Optional[int] = None  # the framed cell, under the pointer or moved to by the keys
         self._key_slot: Optional[Slot] = None  # its place while the keys hold it, until the pointer moves
         self._press: Optional[QPointF] = None
+        self._twice = False  # the press is the second of a double-click
         self._drag: Optional[QPointF] = None
         # The round on screen, and which of its pictures the last repaint had.
         self._drawn_cells: List[ProofCell] = []
@@ -400,12 +401,13 @@ class ProofView(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._press = event.position()
+            self._twice = event.type() == QMouseEvent.Type.MouseButtonDblClick
         elif event.button() == Qt.MouseButton.MiddleButton:
             self._drag = event.position()
             self._sync_hover(event.position())
         event.accept()
 
-    # The second press of a quick pair is a press like any other: rounds are clicked through fast.
+    # In the other proofs the second press of a quick pair is a press like any other: rounds are clicked through fast.
     mouseDoubleClickEvent = mousePressEvent
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
@@ -429,8 +431,11 @@ class ProofView(QWidget):
         self._press = self._drag = None
         if event.button() == Qt.MouseButton.LeftButton and pressed is not None and not dragged:
             index = self.cell_at(event.position())
-            if index is not None and index == self.cell_at(pressed) and self._pickable(index):
-                self.picked.emit(index)
+            if index is not None and index == self.cell_at(pressed):
+                if self._pickable(index):
+                    self.picked.emit(index)
+                elif self._twice and index == 0 and self.state.proof.kind is ProofKind.PAPER:
+                    self.kept.emit()  # the first click made this paper the center
         self._sync_hover(event.position())
         event.accept()
 

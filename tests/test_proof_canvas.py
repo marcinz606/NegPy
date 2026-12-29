@@ -19,7 +19,7 @@ from negpy.desktop.view.keyboard_shortcuts import _step_file
 from negpy.desktop.view.styles.templates import contrast
 from negpy.desktop.view.styles.theme import THEME
 from negpy.features.exposure.models import ExposureConfig
-from negpy.features.proof.logic import MEDIUM, ProofKind, ring_cells, source_window, tone_cells
+from negpy.features.proof.logic import MEDIUM, ProofKind, paper_cells, ring_cells, source_window, tone_cells
 from negpy.kernel.system.config import APP_CONFIG
 
 _LEFT = Qt.MouseButton.LeftButton
@@ -115,6 +115,90 @@ def test_a_cell_still_printing_takes_no_click(canvas):
     QTest.mouseClick(view, _LEFT, pos=_center(view, 5))
     QTest.mouseClick(view, _LEFT, pos=_center(view, 1))
     assert picked == [1]
+
+
+_PAPERS = (("Digital", (("neutral", "Neutral"), ("frontier", "Frontier"))), ("Paper", (("ektacolor", "Ektacolor"), ("portra", "Portra"))))
+
+
+@pytest.fixture
+def paper_page(canvas):
+    """The print stocks, with the picks and the closing the controller does."""
+    proof = ProofSession(ProofKind.PAPER, cells=paper_cells(ExposureConfig(paper_profile="neutral"), _PAPERS))
+    for i, cell in enumerate(proof.cells[:3]):
+        proof.frames[cell.exposure] = _picture(0.3 + 0.1 * i)
+    canvas.state.proof, done = proof, []
+
+    def pick(index):
+        done.append(proof.cells[index].exposure.paper_profile)
+        proof.cells = paper_cells(proof.cells[index].exposure, _PAPERS)
+        canvas.proof_view.sync()
+
+    def keep():
+        done.append("keep")
+        canvas.state.proof = None
+        canvas.proof_view.sync()
+
+    canvas.proof_picked.connect(pick)
+    canvas.proof_kept.connect(keep)
+    canvas.proof_view.sync()
+    return done
+
+
+def _double_click(view, pos, end=None) -> None:
+    QTest.mouseClick(view, _LEFT, pos=pos)
+    QTest.mouseDClick(view, _LEFT, pos=pos)
+    if end is not None:
+        QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, _LEFT, pos=end or pos)
+
+
+def test_a_double_click_on_a_paper_picks_it_and_closes_the_page(canvas, paper_page):
+    view = canvas.proof_view
+    paper = canvas.state.proof.cells[2].exposure.paper_profile
+    _double_click(view, _center(view, 2))
+    assert paper_page == [paper, "keep"] and view.isHidden()
+
+
+def test_a_double_click_on_the_marked_paper_closes_the_page(canvas, paper_page):
+    _double_click(canvas.proof_view, _center(canvas.proof_view, 0))
+    assert paper_page == ["keep"]
+
+
+def test_only_a_double_click_on_a_printed_paper_closes_the_page(canvas, paper_page):
+    view = canvas.proof_view
+    for _ in range(2):
+        QTest.mouseClick(view, _LEFT, pos=_center(view, 0))
+    _double_click(view, _center(view, 3))
+    _double_click(view, QPoint(1, 1))
+    _double_click(view, _center(view, 0), end=_center(view, 0) + QPoint(40, 0))
+    QTest.mouseDClick(view, Qt.MouseButton.MiddleButton, pos=_center(view, 0))
+    QTest.mouseRelease(view, Qt.MouseButton.MiddleButton, pos=_center(view, 0))
+    QTest.mouseClick(view, _LEFT, pos=_center(view, 0))
+    assert paper_page == [] and not view.isHidden()
+
+
+def test_a_paper_printed_between_the_two_clicks_is_picked_alone(canvas, paper_page):
+    view, proof = canvas.proof_view, canvas.state.proof
+    cell = proof.cells[3].exposure
+    QTest.mouseClick(view, _LEFT, pos=_center(view, 3))
+    proof.frames[cell] = _picture(0.6)
+    QTest.mouseDClick(view, _LEFT, pos=_center(view, 3))
+    QTest.mouseRelease(view, _LEFT, pos=_center(view, 3))
+    assert paper_page == [cell.paper_profile] and not view.isHidden()
+
+
+def test_the_second_click_of_a_quick_pair_is_a_click_like_any_other_in_the_other_proofs(canvas):
+    proof = _open(canvas)
+    picked, kept = [], []
+    canvas.proof_picked.connect(picked.append)
+    canvas.proof_kept.connect(lambda: kept.append(True))
+    view = canvas.proof_view
+    _double_click(view, _center(view, 0))
+    assert picked == []
+    _double_click(view, _center(view, 3))
+    proof.kind, proof.progress = ProofKind.PICK, object()
+    _double_click(view, _center(view, 0))
+    assert picked == [3, 3, 0, 0] and kept == []
 
 
 def test_a_drag_moves_every_picture_and_picks_none(canvas):
