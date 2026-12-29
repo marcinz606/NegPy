@@ -258,15 +258,17 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
 
                 # load_file sets _foreground_sig synchronously on the UI thread, invalidating a low-res prefetch of the same file.
                 ctrl.preview_load_requested.disconnect()
+                path = f"{tmp}/c.arw"
+                ctrl._requested_file_path = path  # the frame is already open, as when an HQ upgrade reloads it
                 session.state.hq_preview = True
                 session.state.hq_active = True
-                session.state.uploaded_files = [{"name": "c.arw", "path": f"{tmp}/c.arw", "hash": "hc"}]
-                open(f"{tmp}/c.arw", "wb").write(b"raw")
-                low_res = PreviewLoadTask(f"{tmp}/c.arw", session.state.workspace_color_space, True, generation=ctrl._prefetch_gen)
+                session.state.uploaded_files = [{"name": "c.arw", "path": path, "hash": "hc"}]
+                open(path, "wb").write(b"raw")
+                low_res = PreviewLoadTask(path, session.state.workspace_color_space, True, generation=ctrl._prefetch_gen)
                 prev_gen = ctrl._prefetch_gen
-                ctrl.load_file(f"{tmp}/c.arw")
+                ctrl.load_file(path)
                 self.assertFalse(
-                    ctrl.preview_load_state.prefetch_is_current(prev_gen, f"{tmp}/c.arw", render_mod._task_decode_sig(low_res))
+                    ctrl.preview_load_state.prefetch_is_current(prev_gen, path, render_mod._task_decode_sig(low_res))
                 )
             finally:
                 ctrl.prefetch_load_worker.shutdown()
