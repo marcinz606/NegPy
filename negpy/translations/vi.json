@@ -1380,6 +1380,7 @@
   "Freeze Auto Density and Auto Grade into fixed values for every visible frame now": "Cố định ngay Tự động mật độ và Tự động cấp thành giá trị cố định cho mọi khung hình đang hiển thị",
   "From \"{source_name}\"": "Từ “{source_name}”",
   "From spec sheets (approx)": "Từ bảng thông số (xấp xỉ)",
+  "From start: {value}": "Từ lúc bắt đầu: {value}",
   "From the last Apply": "Từ lần Áp dụng trước",
   "From the place: {zone}": "Theo địa điểm: {zone}",
   "From the place: {zone}, UTC{offset}": "Theo địa điểm: {zone}, UTC{offset}",

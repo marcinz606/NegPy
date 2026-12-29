@@ -1380,6 +1380,7 @@
   "Freeze Auto Density and Auto Grade into fixed values for every visible frame now": "Congela ora Densità automatica e Gradazione automatica in valori fissi per ogni fotogramma visibile",
   "From \"{source_name}\"": "Da \"{source_name}\"",
   "From spec sheets (approx)": "Dalle schede tecniche (approssimativo)",
+  "From start: {value}": "Dall'inizio: {value}",
   "From the last Apply": "Dall'ultimo Applica",
   "From the place: {zone}": "Dal luogo: {zone}",
   "From the place: {zone}, UTC{offset}": "Dal luogo: {zone}, UTC{offset}",

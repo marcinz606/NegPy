@@ -1380,6 +1380,7 @@
   "Freeze Auto Density and Auto Grade into fixed values for every visible frame now": "立即将所有可见画面的自动密度和自动反差等级固化为固定值",
   "From \"{source_name}\"": "来自“{source_name}”",
   "From spec sheets (approx)": "来自数据表（近似）",
+  "From start: {value}": "自开始：{value}",
   "From the last Apply": "来自上次应用",
   "From the place: {zone}": "来自地点：{zone}",
   "From the place: {zone}, UTC{offset}": "来自地点：{zone}，UTC{offset}",

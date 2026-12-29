@@ -264,6 +264,13 @@ def test_info_full_adds_gear_proof_and_export():
     assert right == "Crystal Archive · Snap +0.20 · Print 30 cm @ 300 dpi · Proof: Crystal"
 
 
+def test_the_strip_puts_the_new_value_of_a_move_in_bold():
+    from negpy.desktop.view.canvas.hud import _GAP, _NUMBER
+
+    line = _GAP.join(("From start: ISO-R Grade 103 → 94", "Shadows CMY C0 M0 → C0 M0.1", "Print Density 0.89"))
+    assert _NUMBER.findall(line) == ["94", "0", "0.1", "0.89"]
+
+
 def test_info_full_skips_empty_metadata_lines():
     from negpy.desktop.view.canvas.hud import INFO_FULL, frame_info
 

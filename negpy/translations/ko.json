@@ -1380,6 +1380,7 @@
   "Freeze Auto Density and Auto Grade into fixed values for every visible frame now": "표시된 모든 프레임의 자동 농도와 자동 등급을 지금 고정값으로 만듭니다",
   "From \"{source_name}\"": "\"{source_name}\"에서",
   "From spec sheets (approx)": "사양표에서(대략)",
+  "From start: {value}": "시작부터: {value}",
   "From the last Apply": "마지막 적용에서",
   "From the place: {zone}": "장소 기준: {zone}",
   "From the place: {zone}, UTC{offset}": "장소 기준: {zone}, UTC{offset}",

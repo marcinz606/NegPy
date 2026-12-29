@@ -279,6 +279,38 @@ def test_the_headings_name_the_controls_with_their_value_now(canvas):
     assert [name for _, name, _ in view._columns] == ["ISO-R Grade", "Softer"], "no heading for a column that a slider's end removes"
 
 
+def _pick(canvas, **moved) -> None:
+    """A pick moves these fields of the edit."""
+    state = canvas.state
+    state.proof.picks.append((state.config.exposure, None))
+    state.config = replace(state.config, exposure=replace(state.config.exposure, **moved))
+
+
+def test_the_picks_are_told_as_a_distance_from_the_start(canvas):
+    _open(canvas)
+    overlay = canvas.overlay
+    assert overlay.proof_moves() == []
+    grade = canvas.state.config.exposure.grade
+    _pick(canvas, grade=grade - 10)
+    _pick(canvas, grade=grade - 20, shadow_magenta=0.1)
+    assert overlay.proof_moves() == [f"ISO-R Grade {grade:g} → {grade - 20:g}", "Shadows CMY C0 M0 Y0 → C0 M0.1 Y0"]
+    _pick(canvas, grade=grade, shadow_magenta=0.0)
+    assert overlay.proof_moves() == []
+
+
+def test_the_distance_gives_the_values_the_sliders_show_and_only_of_what_was_picked(canvas, monkeypatch):
+    """Under an auto the sliders show the metered value, which moves with other settings."""
+    _open(canvas)
+    exposure = canvas.state.config.exposure
+    monkeypatch.setattr(
+        "negpy.desktop.view.canvas.overlay.shown_values",
+        lambda conf, _meters: {"density": conf.exposure.density - 0.1062, "shadow_density": conf.exposure.density / 10},
+    )
+    _pick(canvas, density=exposure.density + 0.2)
+    was, now = exposure.density - 0.1062, exposure.density + 0.0938
+    assert canvas.overlay.proof_moves() == [f"Print Density {round(was, 2):g} → {round(now, 2):g}"]
+
+
 def test_no_words_where_the_pictures_are_small(canvas):
     _open(canvas)
     canvas.proof_view.resize(200, 180)

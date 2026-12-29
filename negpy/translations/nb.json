@@ -1380,6 +1380,7 @@
   "Freeze Auto Density and Auto Grade into fixed values for every visible frame now": "Frys autotetthet og autogradering til faste verdier for hvert synlig bilde nå",
   "From \"{source_name}\"": "Fra \"{source_name}\"",
   "From spec sheets (approx)": "Fra datablader (omtrentlig)",
+  "From start: {value}": "Fra start: {value}",
   "From the last Apply": "Fra forrige Bruk",
   "From the place: {zone}": "Fra stedet: {zone}",
   "From the place: {zone}, UTC{offset}": "Fra stedet: {zone}, UTC{offset}",

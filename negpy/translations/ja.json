@@ -1380,6 +1380,7 @@
   "Freeze Auto Density and Auto Grade into fixed values for every visible frame now": "表示中の全フレームで自動濃度と自動グレードを今すぐ固定値にします",
   "From \"{source_name}\"": "「{source_name}」から",
   "From spec sheets (approx)": "スペックシートより（おおよそ）",
+  "From start: {value}": "開始時から: {value}",
   "From the last Apply": "前回の適用から",
   "From the place: {zone}": "場所から: {zone}",
   "From the place: {zone}, UTC{offset}": "場所から: {zone}、UTC{offset}",

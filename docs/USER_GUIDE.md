@@ -98,6 +98,7 @@ A new frame gets the roll's film type, and the crop, print stock and Lab setting
 A proof shows your photo and other versions of it side by side. White corner marks show the one your edit is on. **Test Strip**, **Ring-around**, **Paper Test Strip** and **Pick Better** all work this way.
 
 *   **Pick**: click a version. It moves to the center, and new versions print around it. In **Paper Test Strip** the papers stay in place and the marks move. With the keys, the arrows move a white frame and `Space` picks the version in it.
+*   **From start**: the line above the photo shows how far your picks moved the edit, for example "ISO-R Grade 103 → 94".
 *   **Look closer**: scroll to zoom and drag to move. The tiles stay in place, and every tile shows the same part of the photo.
 *   **Fine**, **Medium** and **Coarse**: how far the versions are from your edit.
 *   **Undo** (`Ctrl+Z`): goes back one pick.
