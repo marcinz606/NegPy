@@ -11,6 +11,7 @@ from negpy.desktop.proof_session import ProofSession
 from negpy.features.proof.logic import ProofCell, ProofKind
 from negpy.features.exposure.models import ExposureConfig
 from negpy.desktop.view.canvas.toolbar import DEFAULT_TOOLBAR_IDS, TOOLBAR_ITEM_BY_ID, TOOLBAR_ITEMS, ActionToolbar, load_toolbar_items
+from negpy.desktop.view.shortcut_registry import display_key
 from negpy.desktop.session import ToolMode
 from negpy.domain.models import WorkspaceConfig
 
@@ -266,7 +267,7 @@ class TestCanvasToolbarResponsive(unittest.TestCase):
         tb = _make_toolbar()
         self.assertTrue(tb._ov_fit_action.text().endswith("0"))
         self.assertTrue(tb._ov_rot_r_action.text().endswith("]"))
-        self.assertTrue(tb._ov_next_action.text().endswith("Right"))
+        self.assertTrue(tb._ov_next_action.text().endswith(display_key("Right")))
 
     def test_right_click_offers_edit_toolbar(self):
         tb = _make_toolbar()

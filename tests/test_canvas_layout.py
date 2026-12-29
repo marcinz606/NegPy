@@ -12,6 +12,7 @@ from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager, ToolMode
 from negpy.desktop.view.canvas import widget
 from negpy.desktop.view.main_window import _STRIP_DEFAULT_SPLIT, MainWindow, _strip_sizes
+from negpy.desktop.view.shortcut_registry import display_key
 from negpy.desktop.view.styles.templates import BAR_BUTTON_HEIGHT, INFO_LINE_HEIGHT
 from negpy.desktop.view.widgets.edge_arrow import EDGE_WIDTH
 from negpy.infrastructure.storage.repository import StorageRepository
@@ -206,12 +207,13 @@ def test_a_closed_strip_cannot_be_dragged_open(win):
 
 def test_a_rebind_reaches_the_arrows(win):
     old = win.shortcut_manager.bindings
+    rebound = display_key("Ctrl+Alt+7")
     try:
         win.shortcut_manager.apply_bindings({**old, "toggle_film_strip": "Ctrl+Alt+7"})
-        assert "Alt" in win.strip_arrow.toolTip()
+        assert rebound in win.strip_arrow.toolTip()
     finally:
         win.shortcut_manager.apply_bindings(old)
-    assert "Alt" not in win.strip_arrow.toolTip()
+    assert rebound not in win.strip_arrow.toolTip()
 
 
 def test_the_frame_count_returns_when_a_filter_that_hid_the_open_frame_goes_off(win):
