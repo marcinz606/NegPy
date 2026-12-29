@@ -128,6 +128,12 @@ similarity estimate and Levenberg-Marquardt refinement (ptsetreg.cpp,
 levmarq.cpp). OpenCV, Apache License 2.0. SIFT is by David G. Lowe; its patent
 expired in March 2020.
 
+ML AWB (auto white balance) downloads, only after the user accepts its license, an ONNX conversion of
+CACM (https://github.com/NothingIknow/CACM), Copyright (c) 2027 CACM Authors, MIT License.
+CACM contains weights derived from Meta's DINOv3, under the DINOv3 License
+(media/licenses/DINOV3.md). NegPy ships neither model. negpy/services/assets/white_model.py
+follows CACM's pass schedule.
+
 The capture time zone lookup uses [tzfpy](https://github.com/ringsaturn/tzfpy), Copyright (c)
 ringsaturn, MIT License. Its time zone boundaries come from timezone-boundary-builder via
 tzf-dist, © OpenStreetMap contributors, licensed under the Open Database License (ODbL) 1.0.

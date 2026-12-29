@@ -33,12 +33,14 @@ from negpy.features.proof.logic import ProofKind
 from negpy.features.geometry.logic import has_manual_crop
 from negpy.features.process.models import FADE_METER_FIELDS, ProcessMode, auto_meter_for_mode, cast_removal_for_mode
 from negpy.features.process.path import RenderPath, render_path
+from negpy.features.exposure.auto_wb import with_auto_wb
 from negpy.features.finish.models import FinishConfig
 from negpy.features.flatfield.models import FlatFieldConfig
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.domain.models import WorkspaceConfig
 from negpy.services.assets.rolls import ROLL_DEFAULT_FIELDS
 from negpy.desktop.settings_catalog import (
+    AUTO_WB_FIELDS,
     COLOR_FIELDS,
     CROP_FIELDS,
     FRAME_CARD_FIELDS,
@@ -270,6 +272,13 @@ class ControlsPanel(QWidget):
         )
         self.orient_roll_btn.clicked.connect(lambda: self.controller.request_batch_auto_orient())
         setup_layout.addWidget(self.orient_roll_btn)
+        self.auto_wb_roll_btn = labeled_action(
+            "ph.magic-wand",
+            tr("ML AWB Roll"),
+            tr("ML AWB Roll: auto white balance for every photo by a downloaded model, and Temperature goes back to neutral."),
+        )
+        self.auto_wb_roll_btn.clicked.connect(lambda: self.controller.request_batch_auto_wb())
+        setup_layout.addWidget(self.auto_wb_roll_btn)
         self.film_section = self._make_section(
             tr("Setup"),
             "film",
@@ -598,7 +607,7 @@ class ControlsPanel(QWidget):
         self._sync_clip_colors()
         self.controller.session.color_vision_changed.connect(self._sync_clip_colors)
 
-        self.color_section.reset_requested.connect(lambda: self._reset_exposure_fields(COLOR_FIELDS))
+        self.color_section.reset_requested.connect(self._reset_color_fields)
         self.tone_section.reset_requested.connect(self._reset_tone_fields)
         self.paper_section.reset_requested.connect(lambda: self._reset_exposure_fields(PAPER_FIELDS))
         self.lab_section.reset_requested.connect(lambda: self.controller.session.reset_section("lab"))
@@ -697,6 +706,7 @@ class ControlsPanel(QWidget):
             (self.autocrop_sidebar.orient_btn, "auto_crop_orient"),
             (self.autocrop_sidebar.auto_crop_all_btn, "batch_autocrop"),
             (self.orient_roll_btn, "batch_orient"),
+            (self.auto_wb_roll_btn, "batch_auto_wb"),
             (self.tone_sidebar.auto_density_action, "toggle_auto_density"),
             (self.tone_sidebar.auto_grade_action, "toggle_auto_grade"),
             (self.tone_sidebar.auto_both_action, "toggle_auto_both"),
@@ -843,6 +853,18 @@ class ControlsPanel(QWidget):
             (geo.flip_v_btn, tr("Flip the picture top to bottom."), "flip_v"),
         ):
             btn.setToolTip(tooltip_with_shortcut(text, action_id))
+        self.color_sidebar.auto_wb_btn.setToolTip(
+            tooltip_with_shortcut(
+                tr("ML AWB: auto white balance by a downloaded model, which reads the color of the light in this photo."),
+                "auto_wb_frame",
+            )
+        )
+        self.color_sidebar.auto_wb_strength_slider.setToolTip(
+            tooltip_with_shortcut(
+                tr("How far white moves from NegPy's own measurement to the model's."),
+                ["auto_wb_strength_inc", "auto_wb_strength_dec"],
+            )
+        )
         geo.keystone_lines_btn.setToolTip(
             tooltip_with_shortcut(
                 tr("Draw a line along each edge of the film, and Tilt and Swing make them square."),
@@ -1116,6 +1138,9 @@ class ControlsPanel(QWidget):
         self._synced_config = self.controller.state.config
         process = self.controller.state.config.process
         self.color_section.setVisible(not is_mono(process) or bool(process.source_color))
+        color_negative = process.process_mode == ProcessMode.C41
+        self.auto_wb_roll_btn.setVisible(color_negative)
+        self.auto_wb_roll_btn.setEnabled(color_negative)  # a hidden button still answers its key
         self.altproc_section.setVisible(process.process_mode == ProcessMode.BW)
         self.process_sidebar.sync_ui()
         self.roll_sidebar.sync_ui()
@@ -1318,6 +1343,9 @@ class ControlsPanel(QWidget):
             if key == "tone":
                 cfg = replace(cfg, exposure=replace(cfg.exposure, tone_version=_DEFAULT_EXPOSURE.tone_version))
                 cfg = replace(cfg, process=replace(cfg.process, **{f: getattr(_DEFAULT_PROCESS, f) for f in POINT_FIELDS}))
+            elif key == "color" and cfg.process.auto_wb:
+                off = with_auto_wb(cfg.process, False)
+                cfg = replace(cfg, process=replace(off, **{f: getattr(_DEFAULT_PROCESS, f) for f in AUTO_WB_FIELDS}))
             return cfg
         return replace(cfg, **{key: getattr(_DEFAULT_CONFIG, key)})
 
@@ -1332,6 +1360,9 @@ class ControlsPanel(QWidget):
             self.controller.set_slide_bw(_DEFAULT_PROCESS.slide_bw)
         if proc.process_mode != _DEFAULT_PROCESS.process_mode:
             self.controller.set_process_mode(_DEFAULT_PROCESS.process_mode)
+
+    def _reset_color_fields(self) -> None:
+        self.controller.session.update_config(self._card_off_config("color"), persist=True)
 
     def _reset_tone_fields(self) -> None:
         self.controller.session.update_config(self._card_off_config("tone"), persist=True)
@@ -1413,6 +1444,8 @@ class ControlsPanel(QWidget):
         # The card shows only the Filter in B&W, and the Filter only there.
         shown_color = ("bw_filter",) if is_mono(cfg.process) else tuple(f for f in COLOR_FIELDS if f != "bw_filter")
         color_count = sum(getattr(exp, f) != _default_exposure_field(f, mode) for f in shown_color)
+        if mode == ProcessMode.C41 and cfg.process.auto_wb:
+            color_count += 1 + (cfg.process.auto_wb_strength != _DEFAULT_PROCESS.auto_wb_strength)
         tone_count = sum(getattr(exp, f) != _default_exposure_field(f, mode) for f in TONE_FIELDS)
         tone_count += sum(getattr(cfg.process, f) != getattr(_proc, f) for f in POINT_FIELDS)
         paper_count = sum(

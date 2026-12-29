@@ -7,10 +7,11 @@ from __future__ import annotations
 from negpy.kernel.system.i18n import tr
 
 from functools import partial
+from pathlib import Path
 from typing import Callable, Optional
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QTextBrowser, QVBoxLayout, QWidget
 from photo_upright import MODELS
 
 from negpy.desktop.view.styles.templates import hint_label, pin_dialog_default, wrap_tooltip
@@ -19,6 +20,8 @@ from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
 from negpy.desktop.view.widgets.update_dialog import _own
 from negpy.kernel.system.config import APP_CONFIG
 from negpy.kernel.system.logging import get_logger
+from negpy.kernel.system.paths import get_resource_path
+from negpy.services.assets import white_model
 from negpy.services.assets.model_download import ModelDownloadError
 from negpy.services.assets.orient_model import download_orient_model
 from negpy.services.assets.semantic_model import MODEL_DOWNLOAD_SIZE, download_clip_model
@@ -64,7 +67,9 @@ class _ModelDownload:
     """The body of a download dialog. accept() once the model is on disk; reject() on Cancel or a
     closed window -- the caller only turns the setting on after accept()."""
 
-    def _build(self, download: Callable[..., None], *, title: str, subtitle: str, cancel_tip: str, size: tuple[int, int]) -> None:
+    def _build(
+        self, download: Callable[..., None], *, title: str, subtitle: str, cancel_tip: str, size: tuple[int, int], license_path: str = ""
+    ) -> None:
         self._download = download
         self._worker: Optional[ModelDownloadWorker] = None
 
@@ -85,6 +90,12 @@ class _ModelDownload:
         self.subtitle.setWordWrap(True)
         self.subtitle.setStyleSheet(f"color: {THEME.text_secondary}; font-size: {THEME.font_size_base}px;")
         root.addWidget(self.subtitle)
+
+        if license_path:
+            self.license = QTextBrowser()
+            self.license.setOpenExternalLinks(True)
+            self.license.setMarkdown(Path(get_resource_path(license_path)).read_text(encoding="utf-8"))
+            root.addWidget(self.license, 1)
 
         self.status = hint_label()
         self.status.setVisible(False)
@@ -107,7 +118,7 @@ class _ModelDownload:
         self.cancel_button.setToolTip(wrap_tooltip(cancel_tip))
         self.cancel_button.clicked.connect(self.reject)
         actions.addWidget(self.cancel_button)
-        self.download_button = QPushButton(tr("Download"))
+        self.download_button = QPushButton(tr("Accept and Download") if license_path else tr("Download"))
         self.download_button.setToolTip(wrap_tooltip(tr("Fetch the model once; NegPy keeps it on this computer.")))
         self.download_button.clicked.connect(self._on_download)
         actions.addWidget(self.download_button)
@@ -187,3 +198,21 @@ class OrientDownloadDialog(_ModelDownload, QDialog):
             size=(420, 180),
         )
         remember_dialog_geometry(self, repo, "orient_download")
+
+
+class WhiteDownloadDialog(_ModelDownload, QDialog):
+    def __init__(self, parent: Optional[QWidget] = None, *, repo=None) -> None:
+        super().__init__(parent)
+        self._build(
+            white_model.download_white_model,
+            title=tr("ML AWB"),
+            subtitle=tr(
+                "A one-time download ({size}) of CACM, a model that reads the color of the light. "
+                "It is built on Meta's DINOv3, so its license applies to you:",
+                size=megabytes(white_model.MODEL_BYTES),
+            ),
+            cancel_tip=tr("Stop the download and keep ML AWB off."),
+            size=(560, 520),
+            license_path=white_model.MODEL_LICENSE,
+        )
+        remember_dialog_geometry(self, repo, "white_download")

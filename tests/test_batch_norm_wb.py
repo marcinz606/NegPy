@@ -75,6 +75,24 @@ def test_batch_analysis_decodes_in_render_wb(qapp):
     assert len(floors) == 3 and len(ceils) == 3
 
 
+def test_a_roll_average_reads_the_light_of_each_frame_with_ml_awb(qapp, monkeypatch):
+    from negpy.desktop.workers import render
+
+    read, done = [], []
+    monkeypatch.setattr(render, "light_reader", lambda: lambda picture: read.append(1) or np.array([2.0, 1.0, 0.5]))
+    preview = _FakePreviewService()
+    raw = np.power(10.0, -np.random.default_rng(0).uniform(0.3, 1.8, (64, 64, 1)) * np.array([0.8, 1.0, 1.2])).astype(np.float32)
+    preview.load_linear_preview = lambda *_a, **_k: (raw, raw.shape[:2], {})
+    worker = NormalizationWorker(preview)
+    worker.finished.connect(lambda *result: done.append(result))
+    base = WorkspaceConfig()
+
+    settings = {"h": replace(base, process=replace(base.process, auto_wb=True))}
+    worker.process(NormalizationTask(frames=_frames(settings), workspace_color_space="sRGB"))
+
+    assert done and len(read) == 1
+
+
 def test_batch_analysis_meters_each_frame_with_its_own_buffer_and_luma_range(qapp, monkeypatch):
     """Each file is analyzed with its own saved analysis_buffer / luma_range_clip."""
     import negpy.features.exposure.normalization as norm_mod

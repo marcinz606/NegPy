@@ -24,6 +24,7 @@ from negpy.features.exposure.analysis import (
 from negpy.features.finish.logic import carrier_profiles, linear_carrier_tone
 from negpy.features.finish.processor import carrier_width_px, rebate_tone
 from negpy.features.exposure import models as exposure_models
+from negpy.features.exposure.auto_wb import auto_wb_for
 from negpy.features.exposure.normalization import (
     LogNegativeBounds,
     analyze_log_exposure_bounds_from_log,
@@ -131,6 +132,7 @@ from negpy.kernel.system.logging import get_logger
 from negpy.kernel.system.override import INTEGRATED_GPU_TEXTURE_CAP_DEFAULT
 from negpy.kernel.system.paths import get_resource_path
 from negpy.kernel.system import timing
+from negpy.services.assets.white_model import light_reader, white_model_runs
 from negpy.services.rendering.base_read import NOT_READ, base_log_for, cached_base_log
 from negpy.services.rendering.source_identity import without_size
 from negpy.services.export.print import PrintService
@@ -426,6 +428,10 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
         p.meter_rect,
         p.luma_range_clip,
         p.color_range_clip,
+        p.auto_wb,
+        p.auto_wb_strength,
+        p.auto_wb_contrast,
+        white_model_runs() if p.auto_wb else 0,
         p.use_luma_average,
         p.use_color_average,
         p.locked_floors,
@@ -1237,6 +1243,7 @@ class GPUEngine:
                 percentile_clip=settings.process.luma_range_clip,
                 color_clip=settings.process.color_range_clip,
                 sorted_grid=_sorted(),
+                auto_wb=auto_wb_for(settings.process, unmix_m, light_reader()),
             )
 
         if bounds_override:
@@ -3563,6 +3570,7 @@ class GPUEngine:
                 percentile_clip=settings.process.luma_range_clip,
                 color_clip=settings.process.color_range_clip,
                 sorted_grid=_sorted(),
+                auto_wb=auto_wb_for(settings.process, unmix_m, light_reader()),
             )
 
         if bounds_override:

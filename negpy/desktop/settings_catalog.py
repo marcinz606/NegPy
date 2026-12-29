@@ -26,6 +26,7 @@ from negpy.features.metadata.models import GEAR_FIELDS, PROCESS_FIELDS, PUSH_PUL
 from negpy.features.process.logic import VALID_HIGHLIGHT_LEVELS
 from negpy.features.process.path import is_mono
 from negpy.features.process.models import (
+    ProcessMode,
     FADE_CARD_FIELDS,
     FADE_METER_FIELDS,
     SOURCE_ENCODING_LABELS,
@@ -140,6 +141,10 @@ def _fmt_flatfield(values: tuple) -> str:
     return profile.name if profile else _fmt_scalar(True)
 
 
+def _fmt_auto_wb(values: tuple) -> str:
+    return _fmt_scalar(values[1]) if values[0] else tr("Off")
+
+
 def _fmt_white_balance(values: tuple) -> str:
     return tr("Linear RAW") if values[0] else tr("Camera WB")
 
@@ -168,6 +173,8 @@ def _fmt_highlights(values: tuple) -> str:
 # White Balance is a fact of each scan (its Setup): it pastes only when the user turns it on, and no
 # preset, Replace or carry changes it.
 WHITE_BALANCE_ROW_ID = "process.linear_raw"
+
+AUTO_WB_FIELDS = ("auto_wb", "auto_wb_strength", "auto_wb_contrast")
 
 # fmt: off
 CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
@@ -267,6 +274,8 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Separation Damping"), "exposure", "separation_damping"),
     )),
     (mark("Filtration"), (
+        # The contrast travels with the toggle: without it the toggle reads another scanner's.
+        _row(mark("ML AWB"), "process", *AUTO_WB_FIELDS, fmt=_fmt_auto_wb),
         _row(mark("Cyan"), "exposure", "wb_cyan"),
         _row(mark("Magenta"), "exposure", "wb_magenta"),
         _row(mark("Yellow"), "exposure", "wb_yellow"),
@@ -408,6 +417,9 @@ BOUNDS_INPUT_FIELDS = frozenset(
         "analysis_buffer",
         "luma_range_clip",
         "color_range_clip",
+        "auto_wb",
+        "auto_wb_strength",
+        "auto_wb_contrast",
         "use_luma_average",
         "use_color_average",
         "crosstalk_strength",
@@ -458,7 +470,7 @@ ROLL_CARD_LABELS = {
 
 
 # Fields a frame's own measurement reads: the average flags pick a measurement, they feed none.
-_METER_INPUTS = tuple(sorted(BOUNDS_INPUT_FIELDS - {"use_luma_average", "use_color_average"} | {"analysis_rect"}))
+_METER_INPUTS = tuple(sorted(BOUNDS_INPUT_FIELDS - {"use_luma_average", "use_color_average"} - set(AUTO_WB_FIELDS) | {"analysis_rect"}))
 
 
 def meter_bakes(config: WorkspaceConfig) -> list[tuple]:
@@ -480,7 +492,10 @@ def _meter_inputs(config: WorkspaceConfig) -> list[tuple]:
         for section in ("process", "geometry")
         if hasattr(getattr(config, section), name)
     ]
-    return values + meter_bakes(config)
+    proc = config.process
+    # Only while it is on, as with the bakes: every other frame keeps its recorded key.
+    auto_wb = [("auto_wb", proc.auto_wb_strength, proc.auto_wb_contrast)] if proc.auto_wb and proc.process_mode == ProcessMode.C41 else []
+    return values + meter_bakes(config) + auto_wb
 
 
 def meter_inputs_key(config: WorkspaceConfig) -> str:
@@ -685,7 +700,7 @@ PAPER_FIELDS = (
 FRAME_CARD_FIELDS: dict[str, tuple | None] = {
     "autocrop": CROP_FIELDS,
     "geometry": GEOMETRY_FIELDS,
-    "color": COLOR_FIELDS,
+    "color": COLOR_FIELDS + AUTO_WB_FIELDS,
     "tone": TONE_FIELDS + POINT_FIELDS,
     "paper": PAPER_FIELDS,
     "lab": None,

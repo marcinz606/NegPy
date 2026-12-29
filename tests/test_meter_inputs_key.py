@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 from negpy.desktop.settings_catalog import meter_inputs_key
+from negpy.features.process.models import ProcessMode
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 
 
@@ -40,3 +41,16 @@ def test_a_bake_that_is_off_leaves_the_key_alone():
     off = _with(_with(cfg, "flatfield", apply=False, profile_id="a"), "retouch", ice_threshold=0.3, ice_fine=True)
 
     assert meter_inputs_key(off) == meter_inputs_key(cfg)
+
+
+def test_auto_white_balance_counts_only_while_it_is_on():
+    """A roll average saved before ML AWB still matches its frames."""
+    cfg = DEFAULT_WORKSPACE_CONFIG
+    off = _with(cfg, "process", auto_wb_strength=0.4, auto_wb_contrast=(0.8, 1.2))
+    on = _with(cfg, "process", auto_wb=True)
+
+    assert meter_inputs_key(off) == meter_inputs_key(cfg)
+    slide = _with(cfg, "process", process_mode=ProcessMode.E6)
+    assert meter_inputs_key(_with(slide, "process", auto_wb=True)) == meter_inputs_key(slide)
+    keys = [cfg, on, _with(on, "process", auto_wb_strength=0.4), _with(on, "process", auto_wb_contrast=(0.8, 1.2))]
+    assert len({meter_inputs_key(c) for c in keys}) == len(keys)

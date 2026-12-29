@@ -165,6 +165,25 @@ def _safe_hq_vram_cap() -> Optional[int]:
         return cap if cap > 0 else None
 
 
+def auto_decode_temporary_bytes(path: str, estimate: PreviewMemoryEstimate) -> int:
+    """Transient bytes of an Auto preview decode, which bins a camera raw to half size and so holds far less than
+    the full decode *estimate* counts."""
+    if loader_factory._select_loader(path) is not loader_factory._rawpy:
+        return estimate.temporary_bytes
+    try:
+        fsize = os.path.getsize(path)
+    except OSError:
+        fsize = 0
+    dims = estimate.source_dimensions
+    if dims is not None and dims[0] > 0 and dims[1] > 0:
+        binned = max(dims[0] * dims[1] * 7, fsize * 2, 64 * 1024 * 1024)
+    elif fsize > 0:
+        binned = max(fsize * 4, 128 * 1024 * 1024)
+    else:
+        return estimate.temporary_bytes
+    return min(estimate.temporary_bytes, binned)
+
+
 def estimate_rgb_triplet_preview_memory(
     red_path: str,
     green_path: str,
@@ -208,20 +227,7 @@ def estimate_rgb_triplet_preview_memory(
     fast_auto = not full_resolution and demosaic == DemosaicMode.AUTO
 
     def _channel_temp(path: str, est: PreviewMemoryEstimate) -> int:
-        if not fast_auto or loader_factory._select_loader(path) is not loader_factory._rawpy:
-            return est.temporary_bytes
-        try:
-            fsize = os.path.getsize(path)
-        except OSError:
-            fsize = 0
-        cdims = est.source_dimensions
-        if cdims is not None and cdims[0] > 0 and cdims[1] > 0:
-            raw_temp = max(cdims[0] * cdims[1] * 7, fsize * 2, 64 * 1024 * 1024)
-        elif fsize > 0:
-            raw_temp = max(fsize * 4, 128 * 1024 * 1024)
-        else:
-            raw_temp = est.temporary_bytes
-        return min(est.temporary_bytes, raw_temp)
+        return auto_decode_temporary_bytes(path, est) if fast_auto else est.temporary_bytes
 
     # Red, green, blue in turn, each one's preview-sized output held until the merge.
     held = peak = 0

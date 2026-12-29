@@ -79,6 +79,14 @@ def test_a_card_eye_turns_off_its_own_card_alone(qapp):
     assert tone_off.lab == edit.lab
     assert (tone_off.exposure.density, tone_off.exposure.grade) == (cfg.exposure.density, cfg.exposure.grade)
 
+    controller.state.config = replace(
+        edit, process=replace(edit.process, auto_wb=True, auto_wb_strength=0.4, local_floors=(-2.0,) * 3, local_ceils=(-1.0,) * 3)
+    )
+    color_off = panel._card_off_config("color")
+    assert color_off.process == edit.process, "off, on the default strength, and measured again"
+    assert color_off.exposure.density == edit.exposure.density
+    controller.state.config = edit
+
     lab_off = panel._card_off_config("lab")
     assert lab_off.lab == cfg.lab
     assert lab_off.exposure == edit.exposure

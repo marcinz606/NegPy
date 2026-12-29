@@ -167,11 +167,12 @@ Wie hell oder dunkel der Abzug ist und wie viel Kontrast er hat.
     *   **Kontrastmaske**: öffnet große dunkle Bereiche, hält große helle zurück und erhält feine Details. In der Dunkelkammer entsteht dieser Effekt mit einer weichen, unscharfen Maske auf dem Negativ. Beim digitalen Abzug erreichen Fujifilm-Frontier-Scanner mit HyperTone einen ähnlichen Effekt. Bereiche weit vom mittleren Grau ändern sich am meisten, daher ändert sich ein kontrastarmes Bild wenig.
 *   **Global / R / G / B**: R, G oder B wendet die Gradationen und die Punkte nur auf eine Farbe an, für einen Farbstich, der in Schatten und Lichtern unterschiedlich ist.
 
-<!-- panel:color src:cab0204d -->
+<!-- panel:color src:f8b78bcc -->
 ### 5.2 Filterung: Farbabgleich
 
 Korrigiert die Farbe des Abzugs, wie die Farbfilter eines Vergrößerers in der Dunkelkammer. **Global / Schatten / Lichter** wendet die Farbregler auf das ganze Bild an oder vor allem auf seine dunklen oder hellen Teile.
 
+*   **ML-AWB** (Farbnegativ): automatischer Weißabgleich. Ein heruntergeladenes Modell liest die Farbe des Lichts und korrigiert sie, zum Beispiel unter dunstigem Himmel. **Stärke** legt fest, wie weit. Die anderen Regler wirken zusätzlich. Um ML-AWB für mehrere Fotos umzuschalten, klicke sie im Filmstreifen mit der rechten Maustaste an. Beim Einschalten gehen **Temperatur** und die anderen Farben auf neutral, wie bei den Befehlen **ML-AWB für das Bild** und **ML-AWB für die Rolle**. Diese führen es jedes Mal neu aus.
 *   **WB wählen**: Klicke im Bild auf etwas, das grau sein soll. NegPy korrigiert die Farbe so, dass es grau wird.
 *   **Temperatur**: macht das Bild wärmer oder kühler.
 *   **Cyan / Magenta / Gelb**: verschieben die Farbe zwischen Cyan und Rot, Magenta und Grün oder Gelb und Blau.
@@ -334,7 +335,7 @@ Ein **Arbeitsabzug** ist eine Version dieses Bildes, die du unter einem Namen be
 
 Jede Änderung, die du gemacht hast, die neueste oben (die letzten 100). **Jetzt** markiert den aktuellen Stand. Nach einem Rückgängig erscheinen spätere Schritte als **Rückgängig gemacht**, bis zu deiner nächsten Bearbeitung. Klicke auf einen Schritt, um dorthin zurückzugehen. **⋮** oder Rechtsklick → **Diese Version exportieren…** exportiert einen früheren Stand. **Mit diesem Schritt vergleichen** öffnet **Vorher / Nachher** mit diesem Schritt links, auf deinem aktuellen Zuschnitt. Drücke `\`, um den Vergleich zu schließen.
 
-<!-- panel:film src:5697c73c -->
+<!-- panel:film src:a811de4d -->
 ### 10.1 Einrichtung
 
 Was der Film ist und wie du ihn gescannt hast. Diese Angaben bestimmen, welche Karten und Regler erscheinen.
@@ -342,13 +343,14 @@ Was der Film ist und wie du ihn gescannt hast. Diese Angaben bestimmen, welche K
 *   **Farbe / S/W / Dia**: Farbnegativ (C-41), ein Schwarzweißabzug oder Dia (E-6 und ähnlich). S/W druckt jedes Negativ in Schwarzweiß. Bei einem Farbnegativ bietet die Karte Filterung dann einen Kontrast-Filter.
 *   **Positiv** (nur Dia): für eine Datei, die schon ein Positiv ist, etwa ein gescannter Abzug oder der Export einer anderen App. NegPy überspringt dann Inversion und Messung. Ein Dia, das keine Kamera-RAW ist, etwa ein TIFF, JPEG, JXL, ein Scanner-DNG oder ein Pakon-, Noritsu-, Coolscan- oder Flextight-Scan, startet als Positiv. Eine HDR-Zusammenführung oder ein Stitch solcher Dateien startet auch als Positiv. Für einen verblassten Scan nutze die Karte Ausbleichrestaurierung.
 *   **S/W-Dia** (nur Dia): zeigt das Dia in Schwarzweiß, für S/W-Umkehrfilm wie Scala. Ein Farbdia bekommt dann den Filter.
-*   **Kodierung** (Positiv, TIFF): wie die Werte das Licht kodieren. **Auto** liest das ICC-Profil der Datei, sonst gilt linear über 8 Bit und sRGB bei 8 Bit. **Linear** ist die lineare Ausgabe eines Scanners, etwa Nikon Scan mit ausgeschaltetem Farbmanagement. **2.2** ist ein Gamma von 2,2 in Adobe-RGB-Primärfarben. Wähle Linear oder 2.2 passend zur Scansoftware.
+*   **Kodierung** (Positiv, TIFF): wie die Werte das Licht kodieren. **Auto** liest das ICC-Profil der Datei, sonst gilt linear über 8 Bit und sRGB bei 8 Bit. **Linear** ist die lineare Ausgabe eines Scanners, etwa Nikon Scan mit ausgeschaltetem Farbmanagement. **2.2** ist ein Gamma von 2,2 in Adobe-RGB-Primärfarben.
 *   **Gescannt mit** (Klappbereich): womit du dieses Bild gescannt hast.
 *   **Kamera / Filmscanner**: womit dieses Bild gescannt wurde, aus der Datei gelesen, bis du eine Wahl triffst. Eine Wahl legt auch den Scanner im Scan-Reiter fest. Ist kein Bild geöffnet, richtet sie den nächsten Scan ein.
 *   **Weißlicht / Schmalbandlicht** (nicht für ein S/W-Negativ): das Licht hinter dem Negativ, etwa ein Leuchtkasten (weiß) oder ein Scanlight (schmalbandig). Eine Wahl ist auch das Licht für neue Dateien.
 *   **Weißabgleich** (Kamera): **Kamera-WB** nutzt den Weißabgleich der Kamera. **Linear-RAW** dekodiert neutral, für schmalbandiges Licht. Kamera und Licht stellen ihn ein.
 *   **Für ganze Rolle nutzen**: gibt jedem Bild der Rolle die Angaben dieses Bildes.
 *   **Rolle aufrichten**: dreht jedes Bild aufrecht (§4.2).
+*   **ML-AWB für die Rolle** (Farbnegativ): schaltet ML-AWB für jedes Farbnegativ ein (§5.2).
 
 Jedes Bild behält seine eigenen Angaben, sodass eine Rolle Bilder von Kamera und Filmscanner mischen kann. Eine Wahl ändert die ausgewählten Bilder und behält ein Papier, das du gewählt hast.
 

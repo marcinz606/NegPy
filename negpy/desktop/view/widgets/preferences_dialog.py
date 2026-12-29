@@ -2,6 +2,7 @@ from negpy.kernel.system.i18n import DARKROOM, LANGUAGES, tr
 import os
 from dataclasses import dataclass, fields
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QDialog,
@@ -32,7 +33,7 @@ from negpy.desktop.view.styles.theme import DEFAULT_SCHEME, SCHEMES, THEME, Them
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.control_names_dialog import names_choice, names_example
 from negpy.desktop.view.widgets.dialog_geometry import remember_dialog_geometry
-from negpy.desktop.view.widgets.model_download_dialog import ClipDownloadDialog, OrientDownloadDialog, megabytes
+from negpy.desktop.view.widgets.model_download_dialog import ClipDownloadDialog, OrientDownloadDialog, WhiteDownloadDialog, megabytes
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.domain.types import AppConfig
 from negpy.infrastructure.gpu.device import GPUDevice
@@ -48,7 +49,7 @@ from negpy.kernel.system.override import (
     toml_pinned_keys,
 )
 from negpy.features.geometry.orient import orient_model_available
-from negpy.services.assets import semantic_model
+from negpy.services.assets import semantic_model, white_model
 
 UI_SCALES: tuple[int, ...] = (80, 90, 100, 110, 120, 150, 200)
 SCHEME_LABELS: dict[str, str] = {DEFAULT_SCHEME: tr("Dark"), "gray": tr("Gray")}
@@ -526,7 +527,8 @@ class PreferencesDialog(QDialog):
         return host
 
     def _build_models(self) -> QWidget:
-        """The features that need a model NegPy downloads, each with its size below it until the model is here."""
+        """The features that need a model NegPy downloads, each with its size below it until the model is here. Auto
+        Orient has its choice of model on the next row."""
         host, grid = self._grid()
         grid.setHorizontalSpacing(THEME.space_md)
         grid.setColumnStretch(0, 1)
@@ -544,13 +546,27 @@ class PreferencesDialog(QDialog):
             tr("Turn each photo upright once, when you first load it. A photo you edited or turned stays as it is."),
         )
         self.auto_orient_box.toggled.connect(self._on_auto_orient_changed)
+        self.auto_wb_box = labeled_toggle(
+            "ph.magic-wand",
+            tr("ML AWB New Photos"),
+            self.session.state.auto_wb_new,
+            tr("Auto white balance by a downloaded model, once for each photo when you first load it. A photo you edited stays as it is."),
+        )
+        self.auto_wb_box.toggled.connect(self._on_auto_wb_changed)
         self._semantic_hint = hint_label(tr("Downloads a small model ({size}) once.", size=semantic_model.MODEL_DOWNLOAD_SIZE))
         self._semantic_hint.setHidden(semantic_model.clip_model_ready())
         self._orient_hint = hint_label()
         self._refresh_orient_hint()
-        for column, (box, hint) in enumerate(((self.semantic_box, self._semantic_hint), (self.auto_orient_box, self._orient_hint))):
-            grid.addWidget(box, 0, column)
-            grid.addWidget(hint, 1, column)
+        self._white_hint = hint_label(tr("Downloads a model ({size}) once.", size=megabytes(white_model.MODEL_BYTES)))
+        self._white_hint.setHidden(white_model.white_model_ready())
+        for row, column, span, box, hint in (
+            (0, 0, 1, self.semantic_box, self._semantic_hint),
+            (0, 1, 1, self.auto_wb_box, self._white_hint),
+            (2, 0, 2, self.auto_orient_box, self._orient_hint),
+        ):
+            hint.setContentsMargins(0, 0, 0, THEME.space_md)  # nearer to its own toggle than to the next row
+            grid.addWidget(box, row, column, 1, span)
+            grid.addWidget(hint, row + 1, column, 1, span, Qt.AlignmentFlag.AlignTop)
 
         self.orient_model_combo = StepCombo.of(
             [tr("Full (more accurate)"), tr("Lite (faster)")],
@@ -563,8 +579,11 @@ class PreferencesDialog(QDialog):
         )
         self.orient_model_combo.setCurrentIndex(self.orient_model_combo.findData(APP_CONFIG.orient_model))
         self.orient_model_combo.currentIndexChanged.connect(self._on_orient_model_changed)
-        grid.addWidget(field_label(tr("Auto Orient Model")), 2, 0)
-        grid.addWidget(self.orient_model_combo, 2, 1)
+        choice = QHBoxLayout()
+        choice.setSpacing(THEME.space_xl)
+        choice.addWidget(field_label(tr("Auto Orient Model")))
+        choice.addWidget(self.orient_model_combo, 1)
+        grid.addLayout(choice, 4, 0, 1, 2)
         return host
 
     def _refresh_orient_hint(self) -> None:
@@ -662,6 +681,14 @@ class PreferencesDialog(QDialog):
                 return
             self._refresh_orient_hint()
         self.session.set_auto_orient_new(checked)
+
+    def _on_auto_wb_changed(self, checked: bool) -> None:
+        if checked and not white_model.white_model_ready():
+            if WhiteDownloadDialog(self, repo=self.repo).exec() != QDialog.DialogCode.Accepted:
+                self.auto_wb_box.setChecked(False)  # cancelled or failed -- stays off
+                return
+            self._white_hint.hide()
+        self.session.set_auto_wb_new(checked)
 
     def _on_orient_model_changed(self, _index: int) -> None:
         model = self.orient_model_combo.currentData()

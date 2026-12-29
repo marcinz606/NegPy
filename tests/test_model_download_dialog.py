@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from negpy.desktop.view.widgets import model_download_dialog as dialog_module
-from negpy.desktop.view.widgets.model_download_dialog import ClipDownloadDialog, OrientDownloadDialog
+from negpy.desktop.view.widgets.model_download_dialog import ClipDownloadDialog, OrientDownloadDialog, WhiteDownloadDialog
 
 
 def test_the_download_progress_reads_in_megabytes(qapp):
@@ -79,3 +79,15 @@ def test_auto_orient_downloads_the_model_in_use_or_the_one_asked_for(qapp, monke
     started[0].run()
 
     assert downloaded == [fetched]
+
+
+def test_the_white_model_shows_its_license_before_the_download(qapp, monkeypatch):
+    started = []
+    monkeypatch.setattr(dialog_module.ModelDownloadWorker, "start", lambda self: started.append(self))
+
+    dlg = WhiteDownloadDialog()
+
+    assert "DINOv3 License" in dlg.license.toPlainText()
+    assert not started
+    dlg.download_button.click()
+    assert started[0]._download is dialog_module.white_model.download_white_model

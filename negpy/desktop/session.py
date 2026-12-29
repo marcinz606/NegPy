@@ -44,6 +44,7 @@ from negpy.desktop.sticky import (
 )
 from negpy.desktop.view.canvas.crop_guides import CropGuide
 from negpy.domain.models import PROOF_INTENT_LABELS, ExportPreset, ProofIntent, WorkspaceConfig
+from negpy.features.exposure.auto_wb import with_auto_wb
 from negpy.features.exposure.models import apply_targets
 from negpy.desktop.proof_session import ProofSession
 from negpy.features.process.capture_color import is_source_profile
@@ -305,6 +306,8 @@ class AppState:
     auto_roll_average: bool = True
     # Turn each photo upright once, when it is first loaded; off waits for the Auto Orient buttons
     auto_orient_new: bool = True
+    # Turn ML AWB on once for each color negative, when it is first loaded; off waits for its buttons
+    auto_wb_new: bool = False
     # Preferences > Interface, a key into styles.color_vision.PALETTES
     color_vision: str = "standard"
 
@@ -1014,6 +1017,13 @@ def resolve_asset_upright(params: WorkspaceConfig, asset: dict) -> WorkspaceConf
     return rotated_config(params, -turns if geometry.flip_horizontal != geometry.flip_vertical else turns)
 
 
+def resolve_asset_auto_wb(params: WorkspaceConfig, asset: dict) -> WorkspaceConfig:
+    """ML AWB as marked on a frame with no saved edit (``auto_wb``: on, and its film contrast). It stays
+    on under any Film Mode, because the film check of a first load can still change that."""
+    mark = asset.get("auto_wb")
+    return params if mark is None else replace(params, process=with_auto_wb(params.process, *mark))
+
+
 def resolve_asset_capture(params: WorkspaceConfig, asset: dict, roll_decides: bool = False) -> WorkspaceConfig:
     """Open a fresh Blend or Single Exposure frame as its capture imported it: C-41, with the
     narrowband rig's decode and print stock. The import applies these only to a frame opened in
@@ -1097,7 +1107,8 @@ def resolve_asset_stitch(params: WorkspaceConfig, asset: dict) -> WorkspaceConfi
 @dataclass
 class FrameBatch:
     """What a change to several frames overwrote: each frame's config before it, the open frame's,
-    each frame's card locks per roll, and the roll's values a push replaced (`roll_undo` puts them back).
+    each frame's card locks per roll, and what it changed outside the edits, such as a roll's values
+    (`roll_undo` puts that back, and returns how many frames it moved that are not in `frames`).
     `after` holds what the batch wrote to each frame, and `followers` the config before and after of each frame
     that shows a push through the roll: opening one saves the pushed values into its own edit, whose state
     at the push is in `rows`."""
@@ -1110,7 +1121,7 @@ class FrameBatch:
     after: Dict[str, WorkspaceConfig] = field(default_factory=dict)
     followers: Dict[str, tuple[WorkspaceConfig, WorkspaceConfig]] = field(default_factory=dict)
     rows: Dict[str, WorkspaceConfig] = field(default_factory=dict)
-    roll_undo: Optional[Callable[[], None]] = None
+    roll_undo: Optional[Callable[[], Optional[int]]] = None
     automatic: bool = False  # NegPy made the change itself: `earlier` is the user's own last one, still to be undone
     earlier: Optional["FrameBatch"] = None
 
@@ -1123,7 +1134,8 @@ def _undo_batch_fields(
 ) -> tuple[WorkspaceConfig, set]:
     """*now* with each field the batch changed from *before* to *after* put back, and the (section, field)
     pairs that changed again since and keep their value. A later change is one in the *saved* edit, so a
-    value that only the open frame's roll and sticky overlays show is none. Returns *now* when nothing goes back."""
+    value that only the open frame's roll and sticky overlays show is none, nor are points a render measured
+    since. Returns *now* when nothing goes back."""
     sections: Dict[str, Any] = {}
     kept: set = set()
     for section in fields(WorkspaceConfig):
@@ -1140,6 +1152,16 @@ def _undo_batch_fields(
                 kept.add((section.name, f.name))
         if changes:
             sections[section.name] = replace(getattr(now, section.name), **changes)
+    points = {("process", "local_floors"), ("process", "local_ceils")}
+    if kept & points and not after.process.is_local_initialized and not saved.process.lock_bounds:
+        kept -= points
+        old, wrote = before.process, after.process
+        as_written = replace(saved.process, local_floors=wrote.local_floors, local_ceils=wrote.local_ceils)
+        if as_written == wrote and saved.geometry == after.geometry:
+            measured = {"local_floors": old.local_floors, "local_ceils": old.local_ceils}
+        else:  # the old points no longer fit, so the frame measures again
+            measured = {"local_floors": wrote.local_floors, "local_ceils": wrote.local_ceils}
+        sections["process"] = replace(sections.get("process", now.process), **measured)
     return (replace(now, **sections) if sections else now), kept
 
 
@@ -1194,6 +1216,7 @@ class DesktopSessionManager(QObject):
     auto_thumbnail_refresh_changed = pyqtSignal(bool)
     auto_roll_average_changed = pyqtSignal(bool)
     auto_orient_new_changed = pyqtSignal(bool)
+    auto_wb_new_changed = pyqtSignal(bool)
     canvas_bg_changed = pyqtSignal()
     canvas_outline_changed = pyqtSignal()
     film_strip_scrollbar_changed = pyqtSignal(bool)
@@ -1264,6 +1287,7 @@ class DesktopSessionManager(QObject):
         self.state.auto_thumbnail_refresh = bool(self.repo.get_global_setting("auto_thumbnail_refresh", False))
         self.state.auto_roll_average = bool(self.repo.get_global_setting("auto_roll_average", True))
         self.state.auto_orient_new = bool(self.repo.get_global_setting("auto_orient_new", True))
+        self.state.auto_wb_new = bool(self.repo.get_global_setting("auto_wb_new", False))
         self.state.color_vision = str(self.repo.get_global_setting("color_vision", "standard") or "standard")
         self.state.zone_hover_highlight = bool(self.repo.get_global_setting("zone_hover_highlight", True))
         self.state.cursor_probe = bool(self.repo.get_global_setting("cursor_probe", False))
@@ -1489,6 +1513,12 @@ class DesktopSessionManager(QObject):
             self.state.auto_orient_new = on
             self.repo.save_global_setting("auto_orient_new", on)
             self.auto_orient_new_changed.emit(on)
+
+    def set_auto_wb_new(self, on: bool) -> None:
+        if self.state.auto_wb_new != on:
+            self.state.auto_wb_new = on
+            self.repo.save_global_setting("auto_wb_new", on)
+            self.auto_wb_new_changed.emit(on)
 
     def set_color_vision(self, key: str) -> None:
         if self.state.color_vision != key:
@@ -1785,9 +1815,9 @@ class DesktopSessionManager(QObject):
         """Overlay everything an asset contributes that is not an edit: what the asset *is*.
 
         Its film process if it is a composite (a fresh hash would otherwise take the stale
-        sticky mode), which way up Auto Orient found it, a merge's seeded shadow lift, and the
-        triplet/stitch/bracket wiring — which also *clears* those on a plain frame, so nothing
-        leaks between assets.
+        sticky mode), which way up Auto Orient found it, its ML AWB mark, a merge's seeded
+        shadow lift, and the triplet/stitch/bracket wiring — which also *clears* those on a plain frame,
+        so nothing leaks between assets.
 
         Shared by hydration and by Reset Settings so the two cannot drift on what an asset
         contributes. They still differ on the edit itself: a fresh open starts from the
@@ -1796,6 +1826,7 @@ class DesktopSessionManager(QObject):
         config = resolve_asset_process_mode(config, asset)
         config = resolve_asset_capture(config, asset, roll_decides=self._started_by_new_roll(asset))
         config = resolve_asset_upright(config, asset)
+        config = resolve_asset_auto_wb(config, asset)
         config = resolve_asset_hdr_seed(config, asset)
         return resolve_asset_hdr(resolve_asset_stitch(resolve_asset_rgbscan(config, asset), asset), asset)
 
@@ -2143,6 +2174,25 @@ class DesktopSessionManager(QObject):
             rows |= {trichrome_doubt(h): None for h in trichromes & rows.keys()}
             self.repo.save_upright_turns(rows)
             self._stamp_upright()
+
+    def _stamp_auto_wb(self) -> None:
+        """Marks each loaded frame that has an ML AWB mark with it, ``auto_wb``: (on, film contrast)."""
+        files = [f for f in self.state.uploaded_files if f.get("hash")]
+        found = self.repo.load_auto_wb_marks([unforked_hash(f["hash"]) for f in files])
+        for f in files:
+            mark = found.get(unforked_hash(f["hash"]))
+            if mark is None:
+                f.pop("auto_wb", None)
+            else:
+                f["auto_wb"] = mark
+
+    def store_auto_wb(self, marks: Dict[str, Optional[tuple]]) -> None:
+        """Remember {asset hash: (on, film contrast)} for frames with no saved edit, which open that way from now
+        on. None forgets a mark."""
+        rows = {unforked_hash(h): mark for h, mark in marks.items()}
+        self.repo.delete_auto_wb_marks([h for h, mark in rows.items() if mark is None])
+        self.repo.save_auto_wb_marks({h: mark for h, mark in rows.items() if mark is not None})
+        self._stamp_auto_wb()
 
     def stand_upright(self, file_hash: str, upright: int) -> None:
         """Turn a photo to the way up that Auto Orient's first look found (*upright*, as in resolve_asset_upright).
@@ -2794,8 +2844,7 @@ class DesktopSessionManager(QObject):
                 if any(now_locks[c] != snapshot[c] for c in cards):
                     relocked.add(base)
                 rolls.restore_card_locks(self.repo, roll_id, cards, {base: snapshot})
-        if batch.roll_undo is not None:
-            batch.roll_undo()
+        outside = (batch.roll_undo() or 0) if batch.roll_undo is not None else 0
 
         paths = {f["hash"]: f.get("path", "") for f in self.state.uploaded_files}
         changed = []
@@ -2825,7 +2874,7 @@ class DesktopSessionManager(QObject):
             self.frames_edited_offscreen.emit(changed)
         self.last_batch = batch.earlier
         moved_bases = {unforked_hash(h) for h, (now, undone, _kept) in plans.items() if undone is not now}
-        return moved + len(relocked - moved_bases), kept
+        return moved + outside + len(relocked - moved_bases), kept
 
     def follow_last_batch(self, file_hash: str, config: WorkspaceConfig, names: Iterable[str]) -> None:
         """An automatic write of process *names* to a frame whose baseline or Use Average choices the last
@@ -3353,6 +3402,7 @@ class DesktopSessionManager(QObject):
         self._stamp_averages()
         self._stamp_capture_modes()
         self._stamp_upright()
+        self._stamp_auto_wb()
 
         self.asset_model.refresh()
         self.files_changed.emit()
@@ -3383,6 +3433,7 @@ class DesktopSessionManager(QObject):
         self._stamp_scenes()
         self._stamp_averages([composite["hash"]])
         self._stamp_upright()
+        self._stamp_auto_wb()
         self.asset_model.refresh()
         self.files_changed.emit()
         self._persist_session()
@@ -3413,6 +3464,7 @@ class DesktopSessionManager(QObject):
         self._stamp_averages()
         self._stamp_capture_modes()
         self._stamp_upright()
+        self._stamp_auto_wb()
         self.asset_model.refresh()
         self.files_changed.emit()
         self._persist_session()
@@ -3442,6 +3494,7 @@ class DesktopSessionManager(QObject):
         self._stamp_averages()
         self._stamp_capture_modes()
         self._stamp_upright()
+        self._stamp_auto_wb()
         self.asset_model.refresh()
         self.files_changed.emit()
         self._persist_session()

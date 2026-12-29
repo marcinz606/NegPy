@@ -47,6 +47,7 @@ from negpy.features.finish.processor import FinishProcessor, rebate_tone
 from negpy.kernel.system.config import APP_CONFIG, render_scale_factor
 from negpy.services.view.coordinate_mapping import CoordinateMapping
 from negpy.kernel.system import timing
+from negpy.services.assets.white_model import light_reader, white_model_runs
 from negpy.services.rendering.base_read import base_log_for
 
 logger = get_logger(__name__)
@@ -238,6 +239,7 @@ class DarkroomEngine:
             if ctx.cache_stages and ctx.readback_metrics and render_path(settings.process) is RenderPath.PRINT:
                 ctx.metrics["base_log"] = self._source_base_log(img_in, ctx)
                 ctx.metrics["base_source"] = "picked" if ctx.metrics.get("film_base") is not None else "read"
+            ctx.read_light = light_reader()
             img_in = GeometryProcessor(settings.geometry, sharp=True, meter_size=APP_CONFIG.preview_render_size).process(img_in, ctx)
             return base_processor(settings).process(img_in, ctx)
 
@@ -271,6 +273,10 @@ class DarkroomEngine:
             settings.process.meter_rect,
             settings.process.luma_range_clip,
             settings.process.color_range_clip,
+            settings.process.auto_wb,
+            settings.process.auto_wb_strength,
+            settings.process.auto_wb_contrast,
+            white_model_runs() if settings.process.auto_wb else 0,
             settings.process.use_luma_average,
             settings.process.use_color_average,
             settings.process.is_local_initialized,

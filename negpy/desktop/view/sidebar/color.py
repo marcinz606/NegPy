@@ -5,23 +5,39 @@ from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.desktop.session import ToolMode
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.base import BaseSidebar, SliderPage
-from negpy.desktop.view.styles.templates import ICON_BUTTON_WIDTH, RING_AROUND_SWEEP, field_row, gradient_icon
+from negpy.desktop.view.styles.templates import (
+    ICON_BUTTON_WIDTH,
+    RING_AROUND_SWEEP,
+    field_row,
+    gradient_icon,
+    hint_label,
+)
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import hidden_by_gating
 from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
-from negpy.desktop.view.widgets.sliders import CYAN_TINT, MAGENTA_TINT, YELLOW_TINT, CompactSlider, KelvinSlider, slider_rows
+from negpy.desktop.view.widgets.sliders import (
+    CYAN_TINT,
+    MAGENTA_TINT,
+    YELLOW_TINT,
+    CompactSlider,
+    KelvinSlider,
+    SliderGroup,
+    slider_rows,
+)
 from negpy.desktop.view.widgets.step_combo import StepCombo
+from negpy.features.exposure.auto_wb import takes_auto_wb
 from negpy.features.exposure.logic import kelvin_to_wb, wb_to_kelvin
 from negpy.features.exposure.models import BwFilter
-from negpy.features.process.models import cast_removal_for_mode
+from negpy.features.process.models import ProcessMode, cast_removal_for_mode
 from negpy.features.proof.logic import ProofKind
 from negpy.features.process.path import RenderPath, is_mono, render_path
 from negpy.features.transparency.logic import slide_kelvin_to_wb, slide_wb_to_kelvin
+from negpy.services.assets.white_model import white_model_ready
 
 
 class ColorSidebar(BaseSidebar):
-    """White balance: region CMY, Temperature and Pick WB, and Cast Removal over the whole frame. A B&W print
-    from a color negative shows only the contrast Filter."""
+    """White balance: ML AWB, region CMY, Temperature and Pick WB, and Cast Removal over the whole
+    frame. A B&W print from a color negative shows only the contrast Filter."""
 
     def _init_ui(self) -> None:
         conf = self.state.config.exposure
@@ -53,6 +69,15 @@ class ColorSidebar(BaseSidebar):
         color_col = QVBoxLayout(self.color_block)
         color_col.setContentsMargins(0, 0, 0, 0)
         color_col.setSpacing(THEME.space_lg)
+
+        process = self.state.config.process
+        strength = DEFAULT_WORKSPACE_CONFIG.process.auto_wb_strength
+        self.auto_wb_btn = self._labeled_toggle("ph.magic-wand", tr("ML AWB"), process.auto_wb, "")
+        self.auto_wb_strength_slider = CompactSlider(tr("Strength"), 0.0, 1.0, strength, value=process.auto_wb_strength)
+        self.auto_wb_hint = hint_label(tr("The model is not on this computer. Turn this off and on to download it."), "warning")
+        self.auto_wb_rail = SliderGroup(self.auto_wb_strength_slider, self.auto_wb_hint)
+        color_col.addWidget(self.auto_wb_btn)
+        color_col.addWidget(self.auto_wb_rail)
 
         self.region_btn = SegmentedChoice(
             (("ph.globe", tr("Global")), ("ph.moon", tr("Shadows")), ("ph.sun", tr("Highlights"))),
@@ -156,6 +181,10 @@ class ColorSidebar(BaseSidebar):
             lambda _i: self.update_config_section("exposure", persist=True, bw_filter=self.filter_combo.currentData())
         )
 
+        self.auto_wb_btn.toggled.connect(self.controller.set_auto_wb)
+        self.auto_wb_strength_slider.valueChanged.connect(lambda v: self.controller.set_auto_wb_strength(v, persist=False))
+        self.auto_wb_strength_slider.valueCommitted.connect(lambda v: self.controller.set_auto_wb_strength(v))
+
         self.temp_slider.dragStarted.connect(self._on_temp_drag_started)
         self.temp_slider.dragEnded.connect(self._on_temp_drag_ended)
         self.temp_slider.valueChanged.connect(self._on_temp_changed)
@@ -224,10 +253,22 @@ class ColorSidebar(BaseSidebar):
     def _on_pick_wb_toggled(self, checked: bool) -> None:
         self.controller.set_active_tool(ToolMode.WB_PICK if checked else ToolMode.NONE)
 
+    def _sync_auto_wb(self) -> None:
+        process = self.state.config.process
+        self.auto_wb_btn.setChecked(process.auto_wb)
+        self.auto_wb_strength_slider.setValue(process.auto_wb_strength)
+        negative = process.process_mode == ProcessMode.C41
+        self.auto_wb_btn.setVisible(negative)
+        self.auto_wb_rail.setVisible(negative and process.auto_wb)
+        for w in (self.auto_wb_btn, self.auto_wb_strength_slider):
+            w.setEnabled(takes_auto_wb(process))
+        self.auto_wb_hint.setVisible(not white_model_ready())
+
     def sync_ui(self) -> None:
         conf = self.state.config.exposure
         self.block_signals(True)
         try:
+            self._sync_auto_wb()
             idx = self._region_index()
             self.state.wb_pick_region = idx
             channels = self._REGION_FIELDS[idx]
@@ -262,6 +303,8 @@ class ColorSidebar(BaseSidebar):
     def block_signals(self, blocked: bool) -> None:
         for w in (
             self.filter_combo,
+            self.auto_wb_btn,
+            self.auto_wb_strength_slider,
             self.region_btn,
             self.temp_slider,
             self.cyan_slider,

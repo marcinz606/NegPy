@@ -30,7 +30,8 @@ from negpy.domain.models import (
     WorkspaceConfig,
 )
 from negpy.features.geometry.models import GeometryConfig
-from negpy.features.process.models import DemosaicMode
+from negpy.features.process.models import DemosaicMode, ProcessMode
+from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 from negpy.infrastructure.scanners.params import ScanParams
 from negpy.kernel.image.logic import apply_geometry_orientation
 from negpy.services.assets import rolls
@@ -975,6 +976,19 @@ class TestAppController(unittest.TestCase):
         self.controller.load_file("dummy.dng")
 
         self.assertEqual(tasks[-1].generation, self.controller._prefetch_gen)
+
+    def test_a_frame_the_model_still_has_to_read_loads_it_with_the_decode(self):
+        def loads_it(**process) -> bool:
+            config = DEFAULT_WORKSPACE_CONFIG
+            self.controller.state.config = replace(config, process=replace(config.process, **process))
+            with patch("negpy.desktop.controller.warm_white_model") as warm:
+                self.controller.load_file("dummy.dng")
+            return warm.called
+
+        self.assertFalse(loads_it())
+        self.assertTrue(loads_it(auto_wb=True))
+        self.assertFalse(loads_it(auto_wb=True, local_floors=(-2.0, -2.0, -2.0)), "its white is saved")
+        self.assertFalse(loads_it(auto_wb=True, process_mode=ProcessMode.BW))
 
     def test_a_frame_without_the_source_fact_asks_the_decode_to_measure_it(self):
         tasks = []

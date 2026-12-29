@@ -1,9 +1,10 @@
 from dataclasses import replace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.color import ColorSidebar
 from negpy.features.exposure.logic import wb_to_kelvin
+from negpy.features.process.models import ProcessMode
 
 
 def _sidebar():
@@ -69,7 +70,6 @@ def test_cast_removal_shows_wherever_the_render_honours_it(qapp):
 
     from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
     from negpy.domain.models import WorkspaceConfig
-    from negpy.features.process.models import ProcessMode
     from negpy.services.rendering.engine import DarkroomEngine
 
     controller = MagicMock()
@@ -102,7 +102,6 @@ def test_the_filter_shows_wherever_the_render_honours_it(qapp):
     from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
     from negpy.domain.models import WorkspaceConfig
     from negpy.features.exposure.models import BwFilter
-    from negpy.features.process.models import ProcessMode
     from negpy.services.rendering.engine import DarkroomEngine
 
     controller = MagicMock()
@@ -145,7 +144,6 @@ def test_the_card_count_in_bw_is_the_filter_alone(qapp):
     from negpy.desktop.view.sidebar.controls_panel import ControlsPanel
     from negpy.domain.models import WorkspaceConfig
     from negpy.features.exposure.models import BwFilter
-    from negpy.features.process.models import ProcessMode
 
     controller = MagicMock()
     controller.state = AppState()
@@ -159,3 +157,62 @@ def test_the_card_count_in_bw_is_the_filter_alone(qapp):
         panel._sync_modified_dots()
         counts[mode] = panel.color_section.modified_count
     assert counts == {ProcessMode.C41: 2, ProcessMode.BW: 1}
+
+
+def _with_process(controller, **process):
+    cfg = controller.state.config
+    controller.state.config = replace(cfg, process=replace(cfg.process, **process))
+
+
+def test_auto_wb_shows_for_color_negatives_and_its_strength_while_on(qapp):
+    controller, sidebar = _sidebar()
+
+    sidebar.sync_ui()
+    assert not sidebar.auto_wb_btn.isHidden() and sidebar.auto_wb_rail.isHidden()
+
+    _with_process(controller, auto_wb=True, auto_wb_strength=0.4)
+    sidebar.sync_ui()
+    assert sidebar.auto_wb_btn.isChecked() and not sidebar.auto_wb_rail.isHidden()
+    assert abs(sidebar.auto_wb_strength_slider.value() - 0.4) < 1e-9
+    controller.set_auto_wb.assert_not_called()
+
+    _with_process(controller, process_mode=ProcessMode.E6)
+    sidebar.sync_ui()
+    assert sidebar.auto_wb_btn.isHidden() and sidebar.auto_wb_rail.isHidden()
+
+
+def test_auto_wb_rests_where_the_frame_does_not_measure_its_own_white(qapp):
+    controller, sidebar = _sidebar()
+    for off in ({"lock_bounds": True}, {"use_color_average": True}, {"manual_dmax": (-2.0, -2.0, -2.0)}):
+        plain = controller.state.config
+        _with_process(controller, **off)
+        sidebar.sync_ui()
+        assert not sidebar.auto_wb_btn.isEnabled() and not sidebar.auto_wb_strength_slider.isEnabled(), off
+        controller.state.config = plain
+        sidebar.sync_ui()
+        assert sidebar.auto_wb_btn.isEnabled()
+
+
+def test_the_auto_wb_controls_act_on_this_photo(qapp):
+    controller, sidebar = _sidebar()
+
+    sidebar.auto_wb_btn.click()
+    controller.set_auto_wb.assert_called_once_with(True)
+
+    sidebar.auto_wb_strength_slider.valueChanged.emit(0.3)
+    controller.set_auto_wb_strength.assert_called_once_with(0.3, persist=False)
+    sidebar.auto_wb_strength_slider.valueCommitted.emit(0.3)
+    assert controller.set_auto_wb_strength.call_args.args == (0.3,) and not controller.set_auto_wb_strength.call_args.kwargs
+
+
+def test_auto_wb_hint_names_what_is_missing(qapp):
+    controller, sidebar = _sidebar()
+
+    def hint(ready, contrast):
+        _with_process(controller, auto_wb=True, auto_wb_contrast=contrast)
+        with patch("negpy.desktop.view.sidebar.color.white_model_ready", return_value=ready):
+            sidebar.sync_ui()
+        return "" if sidebar.auto_wb_hint.isHidden() else sidebar.auto_wb_hint.text()
+
+    assert "download" in hint(False, (0.8, 1.2))
+    assert hint(True, None) == hint(True, (0.8, 1.2)) == ""

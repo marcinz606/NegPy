@@ -20,6 +20,7 @@ from negpy.domain.models import (
     flat_master_config,
     preset_from_export_config,
 )
+from negpy.features.exposure.auto_wb import with_auto_wb
 from negpy.features.geometry.models import crops_frame, may_auto_orient, with_auto_crop
 from negpy.features.geometry.orient import orient_model_available, orient_turns_for_linear
 from negpy.features.process.logic import FilmReading
@@ -69,6 +70,18 @@ class _ReadOnlyEdits:
             return None
         except Exception:
             logger.warning("Could not read which way up %s is", file_hash, exc_info=True)
+            return None
+
+    def auto_wb_for(self, file_hash: str) -> Optional[tuple]:
+        """The ML AWB mark that NegPy opens a scan with before any edit."""
+        if self._repo is None:
+            return None
+        try:
+            return self._repo.load_auto_wb_marks([file_hash]).get(file_hash)
+        except sqlite3.OperationalError:  # a library that NegPy has not opened since ML AWB came
+            return None
+        except Exception:
+            logger.warning("Could not read the ML AWB of %s", file_hash, exc_info=True)
             return None
 
     def roll_name(self, path: str) -> str:
@@ -132,11 +145,12 @@ def render_config(
     path: str = "",
     orient: Optional[Callable[[WorkspaceConfig], int]] = None,
     upright: Optional[int] = None,
+    auto_wb: Optional[tuple] = None,
 ) -> WorkspaceConfig:
     """The edit a preview renders with: the saved one or the defaults, with the film check of a
-    first open and the way up that Auto Orient found then (``upright``). ``--film-mode`` sets the
-    Film Mode of a scan with no saved edit, ``--auto-crop`` arms Auto Crop on a frame that has no
-    crop of its own, and ``--auto-orient`` turns an unrotated frame upright."""
+    first open, and the way up (``upright``) and ML AWB (``auto_wb``) it got then.
+    ``--film-mode`` sets the Film Mode of a scan with no saved edit, ``--auto-crop`` arms Auto Crop
+    on a frame that has no crop of its own, and ``--auto-orient`` turns an unrotated frame upright."""
     config = saved if saved is not None else with_ice_default(WorkspaceConfig(), path)
     mode = FILM_MODES.get(recipe.film_mode or "")
     if config.process.source_color is None:
@@ -151,6 +165,8 @@ def render_config(
         from negpy.desktop.session import resolve_asset_upright
 
         config = resolve_asset_upright(config, {"upright": upright})
+    if saved is None and auto_wb is not None:
+        config = replace(config, process=with_auto_wb(config.process, *auto_wb))
     if recipe.auto_crop and not crops_frame(config.geometry) and not config.geometry.crop_from_auto:
         config = with_auto_crop(config, True)
     if recipe.auto_orient and may_auto_orient(config.geometry):
@@ -205,6 +221,7 @@ def run_render(request: LaunchRequest, emit: Callable[[str], None] = lambda m: p
                 path,
                 lambda cfg, p=path: _orient_scan(p, cfg),
                 edits.upright_for(file_hash),
+                edits.auto_wb_for(file_hash),
             )
             export = flat_export_config(delivery) if flat else delivery
             params = replace(flat_master_config(config) if flat else config, export=export)
