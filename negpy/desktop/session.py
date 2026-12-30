@@ -2313,7 +2313,11 @@ class DesktopSessionManager(QObject):
             return 0
         self.update_config(apply_selected_fields(source, self.state.config, rows), persist=True, render=False)
         self.state.config = self._empty_session_config()
-        took = [r for r in rows if selected_flat_dict(self.state.config, [r]) == selected_flat_dict(source, [r])]
+
+        def values(config: WorkspaceConfig, row) -> dict:
+            return {k: v for k, v in selected_flat_dict(config, [row]).items() if k != "tone_version"}  # never carried
+
+        took = [r for r in rows if values(self.state.config, r) == values(source, r)]
         kept = len(rows) - len(took)
         if not took:
             msg = tr("The preset changed nothing. {kept} {kept_noun} kept the carried value.", kept=kept, kept_noun=plural(kept, "setting"))

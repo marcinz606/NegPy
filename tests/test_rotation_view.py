@@ -15,6 +15,7 @@ from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QHBoxLayout, QWidget
 
+from negpy.features.exposure.models import ExposureConfig
 from negpy.desktop.proof_session import ProofSession
 from negpy.features.proof.logic import ProofKind
 from negpy.desktop.controller import AppController
@@ -1406,7 +1407,8 @@ def processor():
 )
 def test_the_film_on_screen_is_the_frame_that_the_edit_renders(qapp, processor, geometry):
     img = _smooth(200, 300) * 0.5 + 0.1
-    cfg = _cropped(**geometry)
+    # A soft grade: the screen resamples the print and the edit the film, and a hard one spreads the two.
+    cfg = replace(_cropped(**geometry), exposure=ExposureConfig(grade=140.0))
 
     def render(**kw):
         out, _metrics = processor.run_pipeline(img, cfg, "film", render_size_ref=300.0, crop_preview_full=True, **kw)

@@ -18,15 +18,18 @@ from negpy.features.exposure.logic import (
     grade_to_slope,
     slope_to_grade,
 )
-from negpy.features.exposure.models import EXPOSURE_CONSTANTS, ExposureConfig
+from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TONE_VERSION, ExposureConfig
 from negpy.features.exposure.papers import effective_constants, effective_paper_profile, slope_gain
 
 # The offsets at which the meter alone decides.
 NEUTRAL: Dict[str, float] = {f: float(getattr(ExposureConfig(), f)) for f in ("density", "grade", "shadow_density", "highlight_density")}
 
+# What print_shown_values gives: the sliders', and the burn that no slider holds but Bake freezes.
+SHOWN: Tuple[str, ...] = (*NEUTRAL, "highlight_hold")
+
 
 def _paper(exposure: ExposureConfig, process_mode: Optional[str]) -> Tuple[Any, float]:
-    profile = effective_paper_profile(exposure.paper_profile, process_mode)
+    profile = effective_paper_profile(exposure.paper_profile, process_mode, exposure.tone_version)
     return profile, (profile.d_min if exposure.paper_dmin else 0.0)
 
 
@@ -54,7 +57,7 @@ def _auto_slope(exposure: ExposureConfig, process_mode: Optional[str], metrics: 
 
 
 def print_shown_values(
-    exposure: ExposureConfig, process_mode: Optional[str], metrics: Mapping[str, Any], fields: Container[str] = NEUTRAL
+    exposure: ExposureConfig, process_mode: Optional[str], metrics: Mapping[str, Any], fields: Container[str] = SHOWN
 ) -> Dict[str, float]:
     """Manual-equivalent value of each slider in `fields` that an auto drives, for the autos that
     are on and metered. Grade is the ISO R that prints the auto's slope on the frame's own range."""
@@ -65,8 +68,12 @@ def print_shown_values(
     slope = _auto_slope(exposure, process_mode, metrics) if "grade" in fields else None
     if slope is not None:
         shown["grade"] = slope_to_grade(slope, metrics["norm_density_range"], slope_gain(_paper(exposure, process_mode)[0]))
-    if "highlight_density" in fields and exposure.auto_normalize_contrast and metrics.get("highlight_point") is not None:
-        shown["highlight_density"] = exposure.highlight_density + auto_highlight_from_metrics(exposure, process_mode, metrics)
+    if exposure.auto_normalize_contrast and metrics.get("highlight_point") is not None:
+        if exposure.tone_version >= TONE_VERSION:
+            if "highlight_hold" in fields:
+                shown["highlight_hold"] = auto_highlight_from_metrics(exposure, process_mode, metrics)
+        elif "highlight_density" in fields:  # version 1 burns in the slider's own zone
+            shown["highlight_density"] = exposure.highlight_density + auto_highlight_from_metrics(exposure, process_mode, metrics)
     if "shadow_density" in fields and exposure.auto_normalize_contrast and metrics.get("shadow_point") is not None:
         shown["shadow_density"] = exposure.shadow_density + auto_shadow_from_metrics(exposure, process_mode, metrics)
     return shown
@@ -91,7 +98,7 @@ def print_stored_value(
         if slope < floored and floored > grade_to_slope(NEUTRAL["grade"], r_eff, gain):
             return min(NEUTRAL["grade"] * floored / slope, float(EXPOSURE_CONSTANTS["iso_r_max"]))
         return slope_to_grade(slope, r_eff, gain)
-    if field == "highlight_density" and exposure.auto_normalize_contrast and metrics.get("highlight_point") is not None:
+    if field == "highlight_density" and "highlight_density" in print_shown_values(exposure, process_mode, metrics, (field,)):
         return shown - auto_highlight_from_metrics(exposure, process_mode, metrics)
     if field == "shadow_density" and exposure.auto_normalize_contrast and metrics.get("shadow_point") is not None:
         return shown - auto_shadow_from_metrics(exposure, process_mode, metrics)

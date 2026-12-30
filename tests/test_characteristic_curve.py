@@ -36,6 +36,7 @@ def _curve(
     shadow_grade=0.0,
     highlight_grade=0.0,
     black_hold=0.0,
+    highlight_hold=0.0,
     n=257,
     x_max=1.0,
 ):
@@ -58,6 +59,7 @@ def _curve(
         highlight_grade_deltas=hg3,
         d_min=d_min,
         black_hold=black_hold,
+        highlight_hold=highlight_hold,
     )
     # Stage outputs linear; compare in the displayed space where goldens are calibrated.
     return x, np.asarray(working_oetf_encode(np.asarray(out)))[0, :, 0].astype(np.float64)
@@ -124,7 +126,7 @@ class TestCalibration(unittest.TestCase):
         .5, .75, 1."""
         x, out = _curve()
         idx = [0, 64, 128, 192, 256]
-        golden = [0.922, 0.783, 0.4, 0.168, 0.098]
+        golden = [0.93, 0.849, 0.531, 0.233, 0.107]
         for i, g in zip(idx, golden):
             self.assertAlmostEqual(out[i], g, delta=0.03, msg=f"x={x[i]:.2f}")
 
@@ -287,8 +289,13 @@ class TestSplitGrade(unittest.TestCase):
         d_min = EXPOSURE_CONSTANTS["d_min"]
         slope = grade_to_slope(115.0, 1.3)
         pivot = compute_pivot(slope, density=1.0, d_min=d_min)
-        for sg, hg, sd, hd in ((-30.0, 20.0, 0.0, 0.0), (25.0, -15.0, 0.4, -0.2)):
-            x, kernel = _curve(shadow_grade=sg, highlight_grade=hg, shadow_density=sd, highlight_density=hd)
+        for sg, hg, sd, hd, hold in (
+            (-30.0, 20.0, 0.0, 0.0, 0.0),
+            (25.0, -15.0, 0.4, -0.2, 0.0),
+            (0.0, 0.0, 0.0, 0.0, 0.5),
+            (0.0, 0.0, 0.3, 0.2, 0.3),
+        ):
+            x, kernel = _curve(shadow_grade=sg, highlight_grade=hg, shadow_density=sd, highlight_density=hd, highlight_hold=hold)
             sg3, hg3 = split_grade_deltas(115.0, sg, hg)
             cc = CharacteristicCurve(
                 contrast=slope,
@@ -298,10 +305,11 @@ class TestSplitGrade(unittest.TestCase):
                 highlight_density=hd,
                 shadow_grade_delta=sg3[0],
                 highlight_grade_delta=hg3[0],
+                highlight_hold=hold,
             )
             d = cc(x.astype(np.float32))
             enc = np.asarray(working_oetf_encode(np.power(10.0, -np.asarray(d)).astype(np.float32))).reshape(-1)
-            np.testing.assert_allclose(enc, kernel, atol=1e-4, err_msg=f"sg={sg} hg={hg}")
+            np.testing.assert_allclose(enc, kernel, atol=1e-4, err_msg=f"sg={sg} hg={hg} hold={hold}")
 
 
 class TestHoldBlack(unittest.TestCase):

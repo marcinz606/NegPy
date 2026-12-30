@@ -34,6 +34,11 @@ class BwFilter(StrEnum):
         return cls.NONE
 
 
+# How a new edit prints its automatic tone. A saved edit keeps the version it was made with, so a
+# retune never moves a finished print (print_constants).
+TONE_VERSION = 2
+
+
 @dataclass(frozen=True)
 class ExposureConfig:
     """
@@ -60,6 +65,8 @@ class ExposureConfig:
     # Ranges are asymmetric: density is log10, so an equal ΔD reads smaller near d_max.
     shadow_density: float = 0.0
     highlight_density: float = 0.0
+    # The Highlight Hold burn that Bake froze, in the hold's own zone. Auto Grade solves its own.
+    highlight_hold: float = 0.0
     # A shadow lift fades to nothing at paper black, so the black point barely moves.
     hold_black: bool = False
     # Tone mask: lifts large dark areas and holds back large bright ones, more the farther they sit
@@ -102,6 +109,8 @@ class ExposureConfig:
     cast_removal_strength: float = 0.5
     auto_exposure: bool = True
     auto_normalize_contrast: bool = True
+    # Set by a load, a reset or a paste, never by a control (migrate_flat_config).
+    tone_version: int = TONE_VERSION
     render_intent: str = RenderIntent.PRINT
     paper_profile: str = "neutral"
     # Density-domain saturation, composed into the dye_mix kernel slot (see
@@ -127,6 +136,7 @@ class ExposureConfig:
         if isinstance(self.cast_removal_strength, bool):
             object.__setattr__(self, "cast_removal_strength", 1.0 if self.cast_removal_strength else 0.0)
         object.__setattr__(self, "bw_filter", BwFilter(self.bw_filter))
+        object.__setattr__(self, "tone_version", int(self.tone_version))
 
 
 EXPOSURE_CONSTANTS: Dict[str, Any] = {
@@ -147,8 +157,10 @@ EXPOSURE_CONSTANTS: Dict[str, Any] = {
     "zone_density_highlight_offset": -0.40,
     # Hold Black: the density span below the paper-black ceiling over which a shadow lift fades.
     "zone_black_hold_taper": 0.6,
-    # Default normalized midtone reference in [0,1] log space (auto_exposure off).
-    "assumed_anchor": 0.46,
+    # Normalized midtone of a typical negative in [0,1] log space: the reference tone with Auto
+    # Density off, and the center it pulls toward. Only the typical reading works here: any other
+    # value leaves (1 - anchor_meter_strength) of the difference in every print.
+    "assumed_anchor": 0.55,
     # ISO R bounds: hardest and softest grade allowed.
     "iso_r_min": 50.0,
     "iso_r_max": 180.0,
@@ -277,6 +289,10 @@ EXPOSURE_CONSTANTS: Dict[str, Any] = {
     "highlight_hold_percentile": 2.0,
     "highlight_hold_density": 0.10,
     "highlight_hold_max": 0.5,
+    # Center of the hold's own zone, from reference_print_density: just past paper white, with
+    # zone_density_sharpness. A burn takes contrast where its weight falls, so centered in the
+    # Zone Density highlight zone it flattened the light midtones.
+    "highlight_hold_zone_offset": -0.85,
     # Auto Grade shadow hold: a partial shadow lift (never a burn) on Shadow Reach's tail past
     # its line plus the overshoot, capped at shadow_hold_max. 0 = off.
     "shadow_hold_strength": 0.40,
@@ -307,6 +323,20 @@ EXPOSURE_CONSTANTS: Dict[str, Any] = {
     # the picture. Inlined as a WGSL literal: change both.
     "separation_damping_ref_spread": 0.35,
 }
+
+# What a version 1 edit prints with: a darker reference tone, and the Highlight Hold burn in the
+# Zone Density highlight zone.
+_TONE_1: Dict[str, float] = {
+    "assumed_anchor": 0.46,
+    "highlight_hold_zone_offset": EXPOSURE_CONSTANTS["zone_density_highlight_offset"],
+}
+
+
+def print_constants(tone_version: int = TONE_VERSION) -> Dict[str, Any]:
+    """EXPOSURE_CONSTANTS as an edit of *tone_version* prints with them; the shared dict itself for
+    the current version."""
+    return EXPOSURE_CONSTANTS if tone_version >= TONE_VERSION else {**EXPOSURE_CONSTANTS, **_TONE_1}
+
 
 # Auto Density / Auto Grade targets the user can retune (Set Targets dialog).
 # App-global, not per-image: one calibration per install. key -> (min, max).

@@ -74,9 +74,11 @@ DESCRIPTION_FIELDS_KEY = "last_description_fields"
 
 
 def sticky_snapshot(config: WorkspaceConfig) -> dict[str, Any]:
-    """Every catalog-reachable field, so any row can be made sticky later."""
+    """Every catalog-reachable field, so any row can be made sticky later. A new photo starts on the
+    current tone version, so the last photo's stays behind."""
     flat = selected_flat_dict(config, all_rows())
     flat.pop("description_fields", None)
+    flat.pop("tone_version", None)
     return flat
 
 

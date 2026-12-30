@@ -87,6 +87,9 @@ pub struct PrintCurve<'a> {
     pub zone_sh_center: f64,
     pub zone_hi_center: f64,
     pub zone_k: f64,
+    /// Highlight Hold: the automatic burn, in its own zone.
+    pub highlight_hold: f64,
+    pub zone_hold_center: f64,
     pub v_star: f64,
     pub midtone_gamma: [f64; 3],
     pub gamma_width: f64,
@@ -399,7 +402,7 @@ fn run(
                     + hg * w_ghi * (*x - p.zone_hi_center);
             }
         }
-        if p.shadow_density != 0.0 || p.highlight_density != 0.0 {
+        if p.shadow_density != 0.0 || p.highlight_density != 0.0 || p.highlight_hold != 0.0 {
             let hold = p.black_hold > 0.0 && p.shadow_density < 0.0;
             let dmx = b.d_max_eff[ch];
             for x in v[..n].iter_mut() {
@@ -408,7 +411,11 @@ fn run(
                     w_zsh *= smoothstep01((dmx - *x) / p.black_hold);
                 }
                 let w_zhi = 1.0 - sigmoid(p.zone_k * (*x - p.zone_hi_center));
-                *x += p.shadow_density * w_zsh + p.highlight_density * w_zhi;
+                let mut d = p.shadow_density * w_zsh + p.highlight_density * w_zhi;
+                if p.highlight_hold != 0.0 {
+                    d += p.highlight_hold * (1.0 - sigmoid(p.zone_k * (*x - p.zone_hold_center)));
+                }
+                *x += d;
             }
         }
         let (dmn, dmx, a_hl, a_sh) = (b.d_min_eff[ch], b.d_max_eff[ch], p.a_sh_base, p.a_toe_base);

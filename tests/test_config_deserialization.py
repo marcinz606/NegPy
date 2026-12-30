@@ -33,7 +33,8 @@ class TestConfigDeserialization(unittest.TestCase):
 
     def test_retired_narrowband_scan_becomes_the_pakon_stock(self):
         self.assertNotIn("narrowband_scan", WorkspaceConfig().to_dict())
-        self.assertEqual(WorkspaceConfig.from_flat_dict({"narrowband_scan": False}), WorkspaceConfig())
+        as_saved = WorkspaceConfig.from_flat_dict({"tone_version": WorkspaceConfig().exposure.tone_version, "narrowband_scan": False})
+        self.assertEqual(as_saved, WorkspaceConfig())
         self.assertEqual(WorkspaceConfig.from_flat_dict({"narrowband_scan": True}).exposure.paper_profile, "pakon")
         for kept in (
             {"paper_profile": "kodak_endura"},

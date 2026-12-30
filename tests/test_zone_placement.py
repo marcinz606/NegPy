@@ -48,6 +48,12 @@ class TestPlacementSolver(unittest.TestCase):
         self.assertEqual(set(sol.fields), {"density", "auto_exposure"})
         self.assertFalse(sol.fields["auto_exposure"])
 
+    def test_the_highlight_hold_burn_counts(self):
+        metrics = {**METRICS, "metered_anchor": 0.6, "highlight_point": -0.1}
+        held = predicted_zone(self.exposure, None, metrics, -0.1)
+        free = predicted_zone(self.exposure, None, {**metrics, "highlight_point": None}, -0.1)
+        self.assertLess(held, free - 0.05)
+
     def test_two_pins_land_on_both_targets(self):
         pins = [_pin(0.65, 3.0), _pin(0.30, 8.0)]
         sol = solve_placement(self.exposure, None, METRICS, pins)

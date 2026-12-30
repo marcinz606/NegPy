@@ -89,10 +89,10 @@ def _negative_row(
     return StatRow("Negative", f"Δ{float(norm_density_range):.2f}", detail=f"{sentence} {detail}", label=label, short_label=short)
 
 
-def _exposure_row(metered_anchor: Optional[float], norm_density_range: Optional[float]) -> StatRow:
+def _exposure_row(metered_anchor: Optional[float], norm_density_range: Optional[float], assumed_anchor: Optional[float] = None) -> StatRow:
     if metered_anchor is None or not norm_density_range:
         return StatRow("Exposure", _EMPTY, label=tr("Midtones"))
-    dev = float(metered_anchor) - float(EXPOSURE_CONSTANTS["assumed_anchor"])
+    dev = float(metered_anchor) - float(EXPOSURE_CONSTANTS["assumed_anchor"] if assumed_anchor is None else assumed_anchor)
     # Express the midtone offset as stops, scaling the normalized deviation by the negative's
     # density range. Positive is brighter (high-key). Approximate.
     ev = dev * float(norm_density_range) / _LOG10_2
@@ -174,6 +174,7 @@ def negative_statistics(
     base_source: str = "",
     clip_proofed: bool = False,
     lost: Optional[Tuple[float, float]] = None,
+    assumed_anchor: Optional[float] = None,
 ) -> List[StatRow]:
     """
     Negative read-out, in display order. Every row is always present, so the
@@ -184,10 +185,11 @@ def negative_statistics(
     `base_source` says whether that base was "picked" with the Film Base tool or "read" from the rebate.
     `clip_proofed`: the clipping shares are the proofed print's (Proof Scopes).
     `lost` is the (black, white) share of the negative that prints with no detail.
+    `assumed_anchor` is the reference tone the anchor was metered against, a new negative's by default.
     """
     return [
         _negative_row(norm_density_range, density_above_base, base_source),
-        _exposure_row(metered_anchor, norm_density_range),
+        _exposure_row(metered_anchor, norm_density_range, assumed_anchor),
         _lost_row(mark("Black"), None if lost is None else lost[0]),
         _lost_row(mark("White"), None if lost is None else lost[1]),
         clipping_row(clip_low, clip_high, compact=True, proofed=clip_proofed),

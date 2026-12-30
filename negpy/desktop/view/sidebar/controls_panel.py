@@ -1306,6 +1306,7 @@ class ControlsPanel(QWidget):
             mode = cfg.process.process_mode
             cfg = replace(cfg, exposure=replace(cfg.exposure, **{f: _default_exposure_field(f, mode) for f in fields}))
             if key == "tone":
+                cfg = replace(cfg, exposure=replace(cfg.exposure, tone_version=_DEFAULT_EXPOSURE.tone_version))
                 cfg = replace(cfg, process=replace(cfg.process, **{f: getattr(_DEFAULT_PROCESS, f) for f in POINT_FIELDS}))
             return cfg
         return replace(cfg, **{key: getattr(_DEFAULT_CONFIG, key)})
@@ -1530,7 +1531,8 @@ class ControlsPanel(QWidget):
 
         self.film_section.set_modified(film_count)
         self.color_section.set_modified(color_count)
-        self.tone_section.set_modified(tone_count)
+        older_tone = render_path(cfg.process) is RenderPath.PRINT and exp.tone_version != _exp.tone_version
+        self.tone_section.set_modified(tone_count, older_tone)
         self.paper_section.set_modified(paper_count)
         self.lab_section.set_modified(lab_count)
         self.altproc_section.set_modified(altproc_count)

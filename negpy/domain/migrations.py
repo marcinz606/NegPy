@@ -261,6 +261,9 @@ def migrate_flat_config(data: Dict[str, Any]) -> Dict[str, Any]:
         data["toe"] = _clamp(float(data.get("toe", 0.0)) + 0.12 * (_width("toe_width") - 2.5))
         data["shoulder"] = _clamp(1.4 * max(float(data.get("shoulder", 0.0)), 0.0) + math.log(_width("shoulder_width") / 2.5, 1.9))
 
+    # An edit saved before the automatic tone was retuned prints as it did (ExposureConfig.tone_version).
+    data.setdefault("tone_version", 1)
+
     if "export_fmt" in data:
         data["export_fmt"] = migrate_export_fmt(str(data["export_fmt"]))
 

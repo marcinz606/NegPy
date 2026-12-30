@@ -55,7 +55,7 @@ logger = get_logger(__name__)
 def base_processor(settings: WorkspaceConfig) -> Any:
     """The base stage's normalization: the negative's measured stretch, or a slide's fixed window."""
     if render_path(settings.process) is RenderPath.PRINT:
-        return NormalizationProcessor(settings.process, APP_CONFIG.preview_render_size)
+        return NormalizationProcessor(settings.process, APP_CONFIG.preview_render_size, settings.exposure.tone_version)
     cast_strength = slide_exposure(settings.process, settings.exposure).cast_removal_strength
     return TransparencyBaseProcessor(settings.process, cast_strength, APP_CONFIG.preview_render_size)
 
@@ -283,6 +283,7 @@ class DarkroomEngine:
             # hash sees, so the revision keys them in. Re-running base sets pipeline_changed, so the
             # exposure stage follows.
             exposure_models.TARGETS_REVISION,
+            settings.exposure.tone_version,
         )
         current_img, pipeline_changed = self._run_stage(current_img, base_key, "base", run_base, context, pipeline_changed)
         timing.lap("geometry/normalize")

@@ -137,7 +137,7 @@ def _metered_sidebar():
     controller.state = AppState()
     controller.state.current_file_hash = "frame"
     controller.state.auto_meters["frame"] = {
-        "metered_anchor": 0.55,
+        "metered_anchor": 0.6,
         "textural_range": 1.1,
         "norm_density_range": 1.4,
         "shadow_point": 0.9,
@@ -158,16 +158,19 @@ def test_print_density_range_matches_its_mirrors(qapp):
     assert (spin.minimum(), spin.maximum()) == DENSITY_RANGE == (pick.lo, pick.hi) == (-1.0, 3.0)
 
 
-def test_auto_driven_sliders_show_what_prints(qapp):
+@pytest.mark.parametrize("tone_version", [1, 2])
+def test_auto_driven_sliders_show_what_prints(qapp, tone_version):
     from negpy.desktop.auto_sliders import shown_values
 
     controller, sidebar = _metered_sidebar()
+    conf = controller.state.config
+    controller.state.config = replace(conf, exposure=replace(conf.exposure, tone_version=tone_version))
     sidebar.sync_ui()
     shown = shown_values(controller.state.config, controller.state.auto_meters["frame"])
 
     assert sidebar.density_slider.value() == pytest.approx(shown["density"], abs=0.005)
     assert sidebar.grade_slider.value() == pytest.approx(shown["grade"], abs=0.5)
-    assert sidebar.highlight_density_slider.value() == pytest.approx(shown["highlight_density"], abs=0.005)
+    assert sidebar.highlight_density_slider.value() == pytest.approx(shown.get("highlight_density", 0.0), abs=0.005)
     # The meter's own choice is the default, so an untouched frame reads as unedited.
     for slider in (sidebar.density_slider, sidebar.grade_slider, sidebar.highlight_density_slider):
         assert not slider.property("edited")
@@ -265,7 +268,8 @@ def test_bake_writes_shown_values_and_turns_both_autos_off(qapp):
     baked = controller.apply_config.call_args.args[0].exposure
     assert not baked.auto_exposure
     assert not baked.auto_normalize_contrast
-    for field in ("density", "grade", "shadow_density", "highlight_density"):
+    assert "highlight_hold" in shown
+    for field in ("density", "grade", "shadow_density", "highlight_density", "highlight_hold"):
         if field in shown:
             assert getattr(baked, field) == pytest.approx(shown[field], abs=0.005)
 

@@ -89,9 +89,14 @@ def _serialize(value: Any) -> str:
     return repr(value) if type(value) is float else _encode(value)
 
 
+# What a missing field means where that is not its default. An edit on tone version 1 has the fingerprint it had
+# before there was one, so it keeps its thumbnail; a new photo names its version and renders.
+_MISSING_MEANS: dict[str, Any] = {"tone_version": 1}
+
+
 @functools.cache
 def _section_defaults(section_type: type) -> dict[str, str]:
-    return {name: _serialize(value) for name, value in asdict(section_type()).items()}
+    return {name: _serialize(_MISSING_MEANS.get(name, value)) for name, value in asdict(section_type()).items()}
 
 
 def _changed_fields(section: Any, skip: frozenset[str]) -> dict[str, Any]:

@@ -71,6 +71,8 @@ struct ExposureUniforms {
     bw: vec4<f32>,
     // Tone-limited masks' filtration (limited_mask_params): R, G, B stops each; w is a pad.
     key_filter: array<vec4<f32>, 4>,
+    // Highlight Hold: x = the automatic burn, y = its zone's center; zw pad.
+    hold: vec4<f32>,
 };
 
 @group(0) @binding(0) var input_tex: texture_2d<f32>;
@@ -365,7 +367,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             w_zsh = w_zsh * t * t * (3.0 - 2.0 * t);
         }
         let w_zhi = 1.0 - fast_sigmoid(4.0 * (v - (params.zone_center - 0.40)));
-        v = v + params.shadow_density * w_zsh + params.d_min_rgb.w * w_zhi;
+        let w_hold = 1.0 - fast_sigmoid(4.0 * (v - params.hold.y));
+        v = v + params.shadow_density * w_zsh + params.d_min_rgb.w * w_zhi + params.hold.x * w_hold;
 
         // 0.7 mirrors KNEE_REACH in logic.py.
         let kd = v - params.v_star;
