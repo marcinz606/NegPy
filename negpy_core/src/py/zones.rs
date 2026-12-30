@@ -127,58 +127,6 @@ fn loupe_acutance(py: Python<'_>, patch: PyReadonlyArray3<'_, f32>) -> PyResult<
     }))
 }
 
-type Lookup<'py> = (
-    Bound<'py, PyArray2<i64>>,
-    Bound<'py, PyArray1<f64>>,
-    Bound<'py, PyArray1<i64>>,
-    Bound<'py, PyArray1<i64>>,
-);
-
-/// `_scope_lookup(size, log)`: (bin per pixel, pixels per bin, unsampled bins, their pixels).
-#[pyfunction]
-fn scope_lookup(py: Python<'_>, size: usize, log: bool) -> PyResult<Lookup<'_>> {
-    let (idx, area, orphans, px) =
-        super::detach(py, size * size, || zones::scope_lookup(size, log));
-    Ok((
-        grid(py, idx, size, size)?,
-        area.into_pyarray(py),
-        orphans.into_pyarray(py),
-        px.into_pyarray(py),
-    ))
-}
-
-/// `vectorscope_density(counts, size, log)` from float64 counts and a `scope_lookup`.
-#[pyfunction]
-fn vectorscope_density<'py>(
-    py: Python<'py>,
-    counts: PyReadonlyArray1<'py, f64>,
-    idx: PyReadonlyArray2<'py, i64>,
-    area: PyReadonlyArray1<'py, f64>,
-    orphans: PyReadonlyArray1<'py, i64>,
-    px: PyReadonlyArray1<'py, i64>,
-) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let bad = |_| PyValueError::new_err("needs contiguous arrays");
-    let (c, i, a, o, p) = (
-        counts.as_slice().map_err(bad)?,
-        idx.as_slice().map_err(bad)?,
-        area.as_slice().map_err(bad)?,
-        orphans.as_slice().map_err(bad)?,
-        px.as_slice().map_err(bad)?,
-    );
-    let n = i.len();
-    if a.len() > c.len()
-        || i.iter().any(|&v| v >= a.len() as i64)
-        || o.len() != p.len()
-        || o.iter().any(|&v| v < 0 || v >= c.len() as i64)
-        || p.iter().any(|&v| v < 0 || v >= n as i64)
-    {
-        return Err(PyValueError::new_err("counts and lookup do not match"));
-    }
-    let out = super::detach(py, n, || zones::vectorscope_density(c, (i, a, o, p)));
-    let size = idx.shape()[0];
-    grid(py, out, size, idx.shape()[1])
-}
-
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(zone_field, m)?)?;
     m.add_function(wrap_pyfunction!(zone_grid, m)?)?;
@@ -186,7 +134,5 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(zone_region_labels, m)?)?;
     m.add_function(wrap_pyfunction!(zone_shares, m)?)?;
     m.add_function(wrap_pyfunction!(zone_occupancy, m)?)?;
-    m.add_function(wrap_pyfunction!(loupe_acutance, m)?)?;
-    m.add_function(wrap_pyfunction!(scope_lookup, m)?)?;
-    m.add_function(wrap_pyfunction!(vectorscope_density, m)?)
+    m.add_function(wrap_pyfunction!(loupe_acutance, m)?)
 }

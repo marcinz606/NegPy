@@ -6,6 +6,7 @@ from dataclasses import replace
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 
 from negpy.desktop.session import AppState
 from negpy.domain.models import WorkspaceConfig
@@ -16,6 +17,7 @@ from negpy.features.exposure.analysis import (
     scope_radius,
     vectorscope_density,
     vectorscope_histogram,
+    vectorscope_image,
 )
 from negpy.features.process.models import ProcessMode
 from negpy.kernel.image.logic import rgb_to_lab_working, working_oetf_decode
@@ -72,10 +74,72 @@ def test_the_display_keeps_every_pixel_and_puts_neutral_at_the_center() -> None:
     gray = vectorscope_histogram(np.full((10, 10, 3), 0.4, dtype=np.float32))
 
     for log in (False, True):
-        assert round(vectorscope_density(counts, 160, log).sum()) == 6400
+        assert abs(vectorscope_density(counts, 255, log).sum() - 6400) < 6400 * 0.03
         density = vectorscope_density(gray, 160, log)
         row, col = np.unravel_index(int(density.argmax()), density.shape)
         assert {int(row), int(col)} <= {79, 80}
+
+
+def _lobe(hue_deg: float, chroma: float, count: float) -> np.ndarray:
+    counts = np.zeros((SCOPE_HUE_BINS, SCOPE_CHROMA_BINS))
+    hue = int((np.deg2rad(hue_deg) + np.pi) / (2 * np.pi) * SCOPE_HUE_BINS)
+    counts[hue, int(scope_radius(chroma, log=True) * SCOPE_CHROMA_BINS)] = count
+    return counts
+
+
+def _image(counts: np.ndarray, log: bool, size: int = 256) -> np.ndarray:
+    faint = np.full((size, size, 3), 100, dtype=np.uint8)
+    dense = np.full((size, size, 3), 240, dtype=np.uint8)
+    return vectorscope_image(counts, faint, dense, log)
+
+
+def test_the_trace_has_no_steps_between_bins() -> None:
+    """An even field drawn at the rim, where a bin is many display pixels wide, stays smooth."""
+    counts = np.zeros((SCOPE_HUE_BINS, SCOPE_CHROMA_BINS))
+    counts[:, 40:] = 1.0
+    counts[90, 50] = 40.0
+
+    for log in (False, True):
+        density = vectorscope_density(counts, 512, log)
+        steps = max(np.abs(np.diff(density, axis=axis)).max() for axis in (0, 1))
+        assert steps < 0.25 * density.max(), f"log={log}"
+
+
+def test_a_rare_color_stays_visible_beside_a_common_one() -> None:
+    counts = _lobe(-110.0, 30.0, 100_000.0) + _lobe(40.0, 30.0, 500.0)
+
+    for log in (False, True):
+        alpha = _image(counts, log)[..., 3]
+        common, rare = alpha[128:, :128].max(), alpha[:128, 128:].max()
+        assert common == 255
+        assert 60 < rare < 200, f"log={log}"
+
+
+def test_denser_colors_move_to_the_dense_tint() -> None:
+    counts = _lobe(-110.0, 30.0, 100_000.0) + _lobe(40.0, 30.0, 500.0)
+    image = _image(counts, True).astype(float)
+    tint = image[..., 0] / np.maximum(image[..., 3], 1.0) * 255.0
+
+    assert tint[128:, :128][image[128:, :128, 3] == 255].max() > 235
+    rare = image[:128, 128:, 3]
+    assert tint[:128, 128:][rare == rare.max()].max() < 150
+
+
+def test_the_picture_does_not_depend_on_the_photo_size() -> None:
+    counts = _lobe(-110.0, 30.0, 900.0) + _lobe(40.0, 10.0, 60.0)
+
+    assert np.abs(_image(counts, True).astype(int) - _image(counts * 64.0, True)).max() <= 1
+
+
+def test_an_empty_scope_and_wrong_shapes() -> None:
+    assert not _image(np.zeros((SCOPE_HUE_BINS, SCOPE_CHROMA_BINS)), True).any()
+    color = np.zeros((64, 64, 3), dtype=np.uint8)
+    with pytest.raises(ValueError):
+        vectorscope_image(np.ones((4, 4)), color, color, True)
+    with pytest.raises(ValueError):
+        vectorscope_image(np.ones((SCOPE_HUE_BINS, SCOPE_CHROMA_BINS)), color, color[:32], True)
+    for size in (8, 40):  # every bin is narrower than a pixel
+        assert _image(np.ones((SCOPE_HUE_BINS, SCOPE_CHROMA_BINS)), False, size).any()
 
 
 @unittest.skipUnless(GPUDevice.get().is_available, "GPU not available")
@@ -118,6 +182,80 @@ def test_vectorscope_widget_paints_both_scales(qapp) -> None:
     widget.grab()
 
 
+def _scope_picture(counts: np.ndarray, log: bool = True) -> tuple[np.ndarray, float]:
+    """(H, W, RGB) of a 300 x 300 scope, and its rim radius."""
+    from PyQt6.QtGui import QImage
+
+    from negpy.desktop.view.widgets.charts import VectorscopeWidget
+
+    widget = VectorscopeWidget()
+    widget.resize(300, 300)
+    widget.set_log_scale(log)
+    widget.set_data(counts)
+    image = widget.grab().toImage().convertToFormat(QImage.Format.Format_RGB888)
+    data = image.constBits()
+    data.setsize(image.sizeInBytes())
+    rows = np.frombuffer(data, np.uint8).reshape(image.height(), image.bytesPerLine())
+    pixels = rows[:, : image.width() * 3].reshape(image.height(), image.width(), 3)
+    scale = image.width() // 300
+    return pixels[::scale, ::scale].astype(int), (300 - widget._LABEL_ROOM) / 2.0
+
+
+def test_a_neutral_print_is_a_gray_dot_and_a_toner_shows_its_hue(qapp) -> None:
+    gray, _rim = _scope_picture(vectorscope_histogram(np.full((50, 50, 3), 0.5, dtype=np.float32)))
+    core = gray[145:155, 145:155].reshape(-1, 3)
+    brightest = core[core.sum(axis=1).argmax()]
+    assert brightest.min() > 180
+    assert np.ptp(brightest) < 12
+
+    toned, rim = _scope_picture(_lobe(70.0, 8.0, 5000.0))
+    r = float(scope_radius(8.0, True)) * rim
+    x, y = int(150 + r * np.cos(np.deg2rad(70.0))), int(150 - r * np.sin(np.deg2rad(70.0)))
+    red, _green, blue = toned[y - 2 : y + 3, x - 2 : x + 3].reshape(-1, 3).max(axis=0)
+    assert red > 200 and red - blue > 60
+
+
+def test_each_lobe_is_drawn_in_its_own_hue(qapp) -> None:
+    """The trace's bytes reach Qt in its channel order."""
+    for hue, channel in ((40.0, 0), (136.0, 1), (-60.0, 2)):
+        pixels, rim = _scope_picture(_lobe(hue, 30.0, 5000.0))
+        r = float(scope_radius(30.0, True)) * rim
+        x, y = int(150 + r * np.cos(np.deg2rad(hue))), int(150 - r * np.sin(np.deg2rad(hue)))
+        assert int(pixels[y, x].argmax()) == channel, f"hue {hue}: {pixels[y, x]}"
+
+
+def test_the_trace_colors_keep_their_hue(qapp) -> None:
+    """A bright tint past the gamut must not turn a sky blue into cyan."""
+    from negpy.desktop.view.widgets.charts import VectorscopeWidget
+
+    widget = VectorscopeWidget()
+    u = (np.arange(widget._SIZE) + 0.5) / widget._SIZE * 2.0 - 1.0
+    x, y = np.meshgrid(u, u[::-1])
+    colored = (np.hypot(x, y) > 0.1) & (np.hypot(x, y) < 1.0)
+
+    for log in (False, True):
+        widget.set_log_scale(log)
+        for bgr in widget._trace_colors():
+            lab = rgb_to_lab_working(working_oetf_decode(np.ascontiguousarray(bgr[..., ::-1], dtype=np.float32) / 255.0))
+            turn = np.angle(np.exp(1j * (np.arctan2(lab[..., 2], lab[..., 1]) - np.arctan2(y, x))))
+            assert np.rad2deg(np.abs(turn[colored]).max()) < 8.0
+
+
+def test_a_ring_value_reads_over_a_bright_trace(qapp) -> None:
+    """The value 20 lies between green and cyan. A trace under it stays dark behind the figures only."""
+    counts = np.zeros((SCOPE_HUE_BINS, SCOPE_CHROMA_BINS))
+    counts[165:180] = 1.0
+    counts[:3] = 1.0
+    pixels, rim = _scope_picture(counts)
+    r = float(scope_radius(20.0, True)) * rim
+    x, y = int(150 + r * np.cos(np.deg2rad(170.0))), int(150 - r * np.sin(np.deg2rad(170.0)))
+    label = pixels[y - 6 : y + 7, x - 9 : x + 10].sum(axis=2)
+    beside = pixels[y - 6 : y + 7, x + 14 : x + 20].sum(axis=2)
+
+    assert label.min() < 150 < 450 < label.max()
+    assert beside.min() > 250
+
+
 def _panel(view: str, mode: ProcessMode, saved: dict) -> MagicMock:
     from negpy.desktop.view.sidebar.right_panel import RightPanel
 
@@ -157,3 +295,69 @@ def test_log_on_the_vectorscope_saves_the_film_modes_own_scale() -> None:
     panel.controller.session.repo.save_global_setting.assert_called_once_with("vectorscope_log_bw", False)
     panel.vectorscope_widget.set_log_scale.assert_called_once_with(False)
     panel.curve_widget.set_log_scale.assert_not_called()
+
+
+def _scope_pixels(widget) -> np.ndarray:
+    from PyQt6.QtGui import QImage
+
+    image = widget.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+    bits = image.constBits()
+    bits.setsize(image.sizeInBytes())
+    return np.frombuffer(bits, np.uint8).reshape(image.height(), -1).copy()
+
+
+def test_a_kept_backdrop_never_shows_an_older_scope(qapp) -> None:
+    """The rings and their values are kept between paints, so each change must look as on a new widget."""
+    from negpy.desktop.view.widgets.charts import VectorscopeWidget
+
+    first, second = (np.zeros((SCOPE_HUE_BINS, SCOPE_CHROMA_BINS)) for _ in range(2))
+    first[20:40, 5:40] = 90.0
+    second[100:130, 10:60] = 40.0
+    states = [((300, 260), False, first), ((300, 260), False, second), ((300, 260), True, second), ((420, 200), True, second)]
+    states += [((420, 200), True, None), ((300, 260), False, first)]
+    used = VectorscopeWidget()
+    for size, log, counts in states:
+        shown = []
+        for widget in (used, VectorscopeWidget()):
+            widget.resize(*size)
+            widget.set_log_scale(log)
+            widget.set_data(counts)
+            shown.append(_scope_pixels(widget))
+        assert np.array_equal(*shown), (size, log)
+
+
+def test_an_update_draws_the_rings_and_their_values_once(qapp, monkeypatch) -> None:
+    from negpy.desktop.view.widgets import charts
+
+    drawn = []
+    layers, value = charts.VectorscopeWidget._draw_backdrop_layers, charts._draw_edged_text
+    monkeypatch.setattr(charts.VectorscopeWidget, "_draw_backdrop_layers", lambda *a: (drawn.append("rings"), layers(*a)))
+    monkeypatch.setattr(charts, "_draw_edged_text", lambda *a: (drawn.append(a[2]), value(*a)))
+    widget = charts.VectorscopeWidget()
+    widget.resize(300, 260)
+    pictures = []
+    for hue in (20, 90, 150):
+        counts = np.zeros((SCOPE_HUE_BINS, SCOPE_CHROMA_BINS))
+        counts[hue, 10:50] = 100.0
+        widget.set_data(counts)
+        pictures.append(_scope_pixels(widget))
+    assert drawn == ["rings", "20", "40"]
+    assert not np.array_equal(pictures[0], pictures[1]) and not np.array_equal(pictures[1], pictures[2])
+
+
+def test_the_photo_behind_the_plate_is_not_kept(qapp) -> None:
+    """On the canvas the photo shows through the scope, and it changes while the scope stays."""
+    from PyQt6.QtWidgets import QWidget
+
+    from negpy.desktop.view.widgets.charts import ON_PLATE, VectorscopeWidget
+
+    photo = QWidget()
+    photo.resize(300, 260)
+    scope = VectorscopeWidget(photo)
+    scope.setProperty(ON_PLATE, True)
+    scope.setGeometry(photo.rect())
+    shown = []
+    for color in ("#204060", "#a08040"):
+        photo.setStyleSheet(f"background: {color}")
+        shown.append(_scope_pixels(photo)[5, 40:43])
+    assert not np.array_equal(*shown)

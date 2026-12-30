@@ -1,4 +1,4 @@
-"""Hash pins of the zone, loupe and vectorscope reads on fixed inputs."""
+"""Hash pins of the zone and loupe reads on fixed inputs."""
 
 import numpy as np
 from core_pin import digest, linux_pin, wave
@@ -33,12 +33,3 @@ def test_loupe_and_labels_pin():
     loupe = [A.loupe_acutance(_frame(seed, (60, 90))) for seed in range(3)]
     labels = [A.zone_region_labels(A.zone_grid(_frame(seed))) for seed in range(3)]
     assert digest(loupe, labels) == "037a61b8a165fb39992944ad37f76016a04ab775873f5bbfbadde5ff8ddbaf25"
-
-
-@linux_pin
-def test_vectorscope_density_pin():
-    counts = np.random.default_rng(2).integers(0, 50, (A.SCOPE_HUE_BINS, A.SCOPE_CHROMA_BINS)).astype(float)
-    assert (
-        digest([A.vectorscope_density(counts, size, log) for size, log in ((256, True), (180, False))])
-        == "b8be1259a44f76609ce91135af8e94526f2dbc6e8bbe8b7eb966552220d9e5d3"
-    )

@@ -177,17 +177,22 @@ def scope_point(rgb: Sequence[float]) -> Tuple[float, float, float]:
 
 
 @lru_cache(maxsize=4)
-def _scope_lookup(size: int, log: bool) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Polar bin of each display pixel (-1 outside the disc), each bin's pixel count, and for
-    the bins no pixel samples (near neutral, finer than a pixel) the flat pixel they fold into."""
-    return negpy_core.scope_lookup(int(size), bool(log))
+def _scope_map(size: int, log: bool) -> Any:
+    """Where the polar bins land on a (size, size) picture, +a right and +b up."""
+    return negpy_core.ScopeMap(int(size), bool(log))
 
 
 def vectorscope_density(counts: Any, size: int, log: bool) -> np.ndarray:
-    """(size, size) pixels per display pixel, +a right and +b up. Each polar bin's count is
-    spread over the display pixels it covers, so a bin's on-screen area does not change its brightness."""
-    flat = np.ascontiguousarray(np.asarray(counts, dtype=float).ravel())
-    return negpy_core.vectorscope_density(flat, *_scope_lookup(size, log))
+    """(size, size) float32 photo pixels per display pixel, smooth across the bins' edges, so a
+    bin's on-screen area does not change its brightness."""
+    return _scope_map(size, log).density(np.ascontiguousarray(counts, dtype=np.float64).ravel())
+
+
+def vectorscope_image(counts: Any, faint: np.ndarray, dense: np.ndarray, log: bool) -> np.ndarray:
+    """(size, size, 4) premultiplied uint8 trace, alpha last. Density on a log scale sets its
+    opacity and moves each pixel from its `faint` to its `dense` color, both (size, size, 3)."""
+    flat = np.ascontiguousarray(counts, dtype=np.float64).ravel()
+    return _scope_map(faint.shape[0], log).image(flat, faint, dense)
 
 
 # Codes above paper black and below paper white that still count as clipped: without Black
