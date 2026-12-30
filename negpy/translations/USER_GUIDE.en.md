@@ -665,11 +665,12 @@ Corrections for the lens and the light, the same for every frame you scan with t
 
 #### Flat Field Correction: even out the light
 
-Removes uneven light, such as darker corners, with a shot of the bare light source.
+Removes uneven light, such as darker corners, with a shot of the bare light source or an estimate from the roll.
 
 *   **Profile**: **+** saves a shot of the bare light as a named profile. The trash button deletes it, and every frame that uses it loses its correction.
+*   **Estimate from Roll**: makes a profile from the clear film at the border of the roll's negatives. Scan with that border in view on at least two facing sides and not overexposed, and keep the camera and light fixed. A shot of the bare light is more accurate.
 *   **Apply Flat Field**: applies the selected profile to this roll.
-*   **Check Flat Field**: shows how well the profile evens out its own shot. Even gray is good; a band or patch shows where it is off.
+*   **Check Flat Field**: shows how well the profile evens out its own shot. Even gray is good; a band or patch shows where it is off. A profile estimated from the roll shows the light it corrects instead.
 
 A frame keeps its own profile unless it follows its roll, so each light and film format can have one. A new camera frame, or a camera frame whose profile is missing, takes the last profile you chose on a camera frame. A new film scanner frame starts with no Optics corrections. With Film Scanner set, this card shows only on a frame that holds one.
 

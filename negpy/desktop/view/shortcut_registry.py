@@ -123,6 +123,7 @@ REGISTRY: dict[str, ShortcutEntry] = {
     "toggle_right_click_excludes": ShortcutEntry("", tr("Toggle right-click excludes from Optical Removal"), tr("Retouch")),
     "toggle_ir_removal": ShortcutEntry("", tr("Toggle IR Removal"), tr("Retouch")),
     "toggle_flat_field": ShortcutEntry("", tr("Toggle Apply Flat Field"), tr("Geometry")),
+    "estimate_flatfield_roll": ShortcutEntry("", tr("Estimate the Flat Field from the roll"), tr("Geometry")),
     "toggle_flatfield_peek": ShortcutEntry("", tr("Check Flat Field (how well the profile corrects its reference)"), tr("Geometry")),
     "batch_autocrop": ShortcutEntry("", tr("Auto-crop all frames"), tr("Geometry")),
     "toggle_auto_density": ShortcutEntry("", tr("Toggle Auto Density"), tr("Exposure")),

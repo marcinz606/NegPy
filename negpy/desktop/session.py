@@ -1143,8 +1143,12 @@ def _undo_measured_bounds(before: WorkspaceConfig, now: WorkspaceConfig, undone:
     def measured_alike(a: WorkspaceConfig, b: WorkspaceConfig) -> bool:
         return same_meter_inputs(a, b) and render_path(a.process) is render_path(b.process)
 
+    def bounds_of(config: WorkspaceConfig) -> tuple:
+        return config.process.local_floors, config.process.local_ceils
+
     locked = undone.process.lock_bounds
-    if undone is now or (now.process.lock_bounds if locked else measured_alike(now, undone)):
+    kept = bounds_of(undone) == bounds_of(now)  # else they are those of *before*, maybe of another crop
+    if undone is now or (now.process.lock_bounds if locked else kept and measured_alike(now, undone)):
         return undone
     if locked or measured_alike(before, undone):
         bounds = {name: getattr(before.process, name) for name in ("local_floors", "local_ceils")}
@@ -2809,6 +2813,13 @@ class DesktopSessionManager(QObject):
         self.last_batch = batch.earlier
         moved_bases = {unforked_hash(h) for h, (now, undone, _kept) in plans.items() if undone is not now}
         return moved + len(relocked - moved_bases), kept
+
+    def last_batch_set_flatfield(self, file_hash: Optional[str]) -> bool:
+        """Whether the last batch gave *file_hash* another Flat Field. The frame then measures again by itself, and
+        that reading goes back with the batch's Undo."""
+        batch = self.last_batch
+        after = batch.after.get(file_hash) if batch is not None and file_hash else None
+        return after is not None and after.flatfield != batch.frames.get(file_hash, batch.active_before).flatfield
 
     def follow_last_batch(self, file_hash: str, config: WorkspaceConfig, names: Iterable[str]) -> None:
         """An automatic write of process *names* to a frame whose baseline or Use Average choices the last

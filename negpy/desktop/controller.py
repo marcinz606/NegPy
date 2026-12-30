@@ -2,6 +2,7 @@ from negpy.kernel.system.i18n import tr
 import itertools
 import math
 import os
+import re
 import time
 from collections import Counter
 from dataclasses import dataclass, fields, replace
@@ -52,6 +53,7 @@ from negpy.desktop.workers.export import (
     resolve_output_dir,
 )
 from negpy.desktop.workers.fade_roll import FadeRollResult, FadeRollTask, FadeRollWorker
+from negpy.desktop.workers.flatfield_roll import FlatFieldRollTask, FlatFieldRollWorker
 from negpy.services.export.launch_recipe import LaunchRecipe, apply_recipe, recipe_intent, recipe_key
 import negpy.desktop.workers.render as _render_workers
 from negpy.desktop.workers.render import (
@@ -251,6 +253,7 @@ from negpy.desktop.settings_catalog import (
     changed_settings,
     meter_bakes,
     meter_inputs_key,
+    same_meter_inputs,
 )
 from negpy.services.assets.thumbnails import AS_THE_FILE_STANDS, asset_thumbnail_key, turn_placeholder, turned_image
 from negpy.services.assets.thumbnail_fingerprint import (
@@ -304,7 +307,7 @@ logger = get_logger(__name__)
 _BUSY_TOAST_MS = 30000
 # Batch owners that share norm_thread (and its CPU) with the background thumbnail
 # refresh — the only ones a running refresh actually needs to get out of the way of.
-_NORM_THREAD_BATCH_OWNERS = frozenset({"autocrop", "normalization", "fade_roll", "orient"})
+_NORM_THREAD_BATCH_OWNERS = frozenset({"autocrop", "normalization", "fade_roll", "flatfield_roll", "orient"})
 
 
 class BackgroundBaseline(NamedTuple):
@@ -692,6 +695,9 @@ class AppController(QObject):
     normalization_requested = pyqtSignal(NormalizationTask)
     background_normalization_requested = pyqtSignal(NormalizationTask)
     fade_roll_requested = pyqtSignal(FadeRollTask)
+    flatfield_roll_requested = pyqtSignal(FlatFieldRollTask)
+    # The line under Estimate from Roll ("" for none) and its hint_label kind.
+    flatfield_roll_hint = pyqtSignal(str, str)
     # The Fade card's hint after Estimate Roll, and the frame names its tooltip lists.
     fade_roll_hint = pyqtSignal(str, str, str)
     batch_autocrop_requested = pyqtSignal(BatchAutoCropTask)
@@ -932,6 +938,7 @@ class AppController(QObject):
         self._autocrop_started_auto: Dict[str, bool] = {}
         # The roll the running Estimate Roll reads.
         self._fade_roll_target: Optional[str] = None
+        self._flatfield_roll_target: Optional[str] = None
         self._autocrop_cancel_requested = False
         self._orient_batch_token: Optional[int] = None
         self._orient_cancel_requested = False
@@ -1029,6 +1036,8 @@ class AppController(QObject):
         self.thumbnail_render_worker.moveToThread(self.norm_thread)
         self.fade_roll_worker = FadeRollWorker(self.preview_service)
         self.fade_roll_worker.moveToThread(self.norm_thread)
+        self.flatfield_roll_worker = FlatFieldRollWorker(self.preview_service)
+        self.flatfield_roll_worker.moveToThread(self.norm_thread)
         self.norm_thread.start()
 
         self.discovery_thread = QThread()
@@ -1375,6 +1384,11 @@ class AppController(QObject):
         self.fade_roll_worker.finished.connect(self._on_fade_roll_finished)
         self.fade_roll_worker.cancelled.connect(lambda: self._on_batch_cancelled("fade_roll"))
         self.fade_roll_worker.error.connect(self._on_fade_roll_error)
+        self.flatfield_roll_requested.connect(self.flatfield_roll_worker.process)
+        self.flatfield_roll_worker.progress.connect(self._on_fade_roll_progress)
+        self.flatfield_roll_worker.finished.connect(self._on_flatfield_roll_finished)
+        self.flatfield_roll_worker.cancelled.connect(lambda: self._on_batch_cancelled("flatfield_roll"))
+        self.flatfield_roll_worker.error.connect(self._on_flatfield_roll_error)
         self.bg_norm_worker.finished.connect(self._on_background_baseline)
         self.bg_norm_worker.progress.connect(self._on_background_baseline_progress)
         self.bg_norm_worker.cancelled.connect(self._on_background_baseline_cancelled)
@@ -2059,6 +2073,7 @@ class AppController(QObject):
             "contact_sheet": self.export_worker,
             "normalization": self.norm_worker,
             "fade_roll": self.fade_roll_worker,
+            "flatfield_roll": self.flatfield_roll_worker,
             "stitch": self.stitch_worker,
             "hdr": self.hdr_worker,
             "frame_merge": self.frame_merge_worker,
@@ -2133,6 +2148,8 @@ class AppController(QObject):
             self.norm_worker.cancel()
         elif self._active_batch == "fade_roll":
             self.fade_roll_worker.cancel()
+        elif self._active_batch == "flatfield_roll":
+            self.flatfield_roll_worker.cancel()
         elif self._active_batch == "autocrop":
             self._autocrop_cancel_requested = True
             self.batch_autocrop_worker.cancel(self._autocrop_batch_token)
@@ -7287,7 +7304,11 @@ class AppController(QObject):
             self.session.frames_edited_offscreen.emit(changed)
         moved = len(changed)
         if current and rides(self.state.config.process, current):
+            batch = self.session.last_batch  # on any frame: this one may follow a roll that got its Flat Field from another
+            keep = batch is not None and any(self.session.last_batch_set_flatfield(h) for h in batch.after)
             self.session.update_config(replace(self.state.config, process=replace(self.state.config.process, **values)), persist=True)
+            if keep:  # the batch is why the roll was measured again, so this write is no later edit
+                self.session.last_batch = batch
             self.request_render()
             moved += 1
         return moved
@@ -8252,6 +8273,155 @@ class AppController(QObject):
             )
         else:
             self.set_status(tr("Flat Field profile '{name}' saved, even to ±{spread:.1%}", name=name, spread=check.spread), 3000)
+
+    def _flatfield_roll_files(self) -> List[str]:
+        """The path of each negative Estimate from Roll reads: single camera files, half frames once.
+        Sorted by name, as the roll was scanned: a folder can list its files in any order, and the estimate
+        compares the first half of the roll with the second."""
+        from negpy.features.hdr.models import hdr_active
+        from negpy.features.rgbscan.models import is_rgb_triplet
+        from negpy.features.stitch.models import stitch_active
+
+        files = set()
+        for asset in self.state.uploaded_files:
+            path = asset.get("path") or ""
+            config = self._config_for_batch_asset(asset)
+            composite = is_rgb_triplet(config.rgbscan) or stitch_active(config.stitch) or hdr_active(config.hdr)
+            if composite or render_path(config.process) is not RenderPath.PRINT or self.session.film_scanner_file(path, asset):
+                continue
+            files.add(path)
+
+        def by_name(path: str) -> tuple:
+            parts = re.split(r"(\d+)", os.path.basename(path).lower())  # every other part is a number: 2 before 10
+            return [int(part) if i % 2 else part for i, part in enumerate(parts)], path
+
+        return sorted(files, key=by_name)
+
+    def estimate_flatfield_from_roll(self) -> None:
+        """Estimate from Roll: works out a Flat Field profile from the clear border of the roll's negatives
+        and gives it to the roll."""
+        from negpy.features.flatfield.from_roll import ROLL_MIN_FRAMES as MIN_FRAMES, sample_frames
+
+        if self._roll_needed(tr("Open or save a roll to estimate it.")) or self._batch_busy(tr("Estimate from Roll")):
+            return
+        files = self._flatfield_roll_files()
+        if len(files) < MIN_FRAMES:
+            self._refuse_flatfield_roll(
+                tr("Estimate from Roll needs at least six negatives scanned with a camera, one file and one exposure each.")
+            )
+            return
+        if self._begin_batch("flatfield_roll", tr("Estimating the light"), abortable=True) is None:
+            return
+        self._flatfield_roll_target = self.state.active_roll_id
+        self.flatfield_roll_hint.emit("", "muted")
+        self.flatfield_roll_requested.emit(FlatFieldRollTask(tuple(files[i] for i in sample_frames(len(files)))))
+
+    def _refuse_flatfield_roll(self, text: str) -> None:
+        self.flatfield_roll_hint.emit(text, "warning")
+        self.set_status(text, 8000, "warning")  # the shortcut works with the card out of sight
+
+    def _on_flatfield_roll_error(self, message: str) -> None:
+        self._on_batch_error("flatfield_roll")
+        self._report_worker_error(tr("Estimate from Roll"), message)
+
+    def _on_flatfield_roll_finished(self, result: Any, read: int, unread: int) -> None:
+        from negpy.features.flatfield.from_roll import ROLL_MIN_FRAMES as MIN_FRAMES, RollFlatReason
+        from negpy.services.assets.flatfield import FlatFieldProfiles
+
+        roll_id = self.state.active_roll_id
+        # The result belongs to the roll it was read from.
+        if roll_id is None or self._flatfield_roll_target != roll_id:
+            self._on_batch_cancelled("flatfield_roll")
+            return
+        self._end_batch("flatfield_roll")
+        skipped = " " + tr("Not read: {count}.", count=unread) if unread else ""
+        if result.gain is None:
+            if read < MIN_FRAMES:
+                text = tr("Too few of the roll's files could be read, so no profile was saved.")
+            elif result.reason is RollFlatReason.MOVED:
+                text = tr(
+                    "The two halves of the roll give different results, so no profile was saved. Add a shot of the bare light instead."
+                )
+            else:
+                text = tr(
+                    "Too little clear film could be read along two facing sides, so no profile was saved. Add a shot of the bare light instead."
+                )
+            self._refuse_flatfield_roll(text + skipped)
+            return
+        roll = rolls.roll_leaf_name(rolls.roll_for_id(self.session.repo, roll_id) or {})
+        name = tr("{roll} (estimated)", roll=roll)
+        taken = {existing for _, existing in FlatFieldProfiles.list_profiles()}
+        numbered = (name if n == 1 else f"{name} {n}" for n in itertools.count(1))
+        profile_id = FlatFieldProfiles.import_gain(result.gain, name=next(n for n in numbered if n not in taken), from_roll=True)
+        self._give_roll_flatfield(roll_id, profile_id)
+        self.flatfield_roll_hint.emit(
+            tr(
+                "Estimated from {used} of {read} frames. The darkest corner has {falloff:.0%} less light.",
+                used=result.used,
+                read=read + unread,
+                falloff=result.falloff,
+            )
+            + skipped,
+            "muted",
+        )
+
+    def _give_roll_flatfield(self, roll_id: str, profile_id: str) -> None:
+        """Gives the open frame and the roll *profile_id*, turned on. A frame locked on the card keeps its own;
+        one undo gives the roll its values back."""
+        repo = self.session.repo
+        fields = {"profile_id": profile_id, "apply": True}
+        snapshot = rolls.roll_fields_snapshot(repo, roll_id, set(fields))
+        frame_hash = self.state.current_file_hash
+        saved = repo.load_file_settings_many([f["hash"] for f in self.state.uploaded_files])
+        own = {f["hash"]: saved.get(f["hash"]) or self.session.config_for_asset(f) for f in self.state.uploaded_files}
+        fresh = self.session._empty_session_config().flatfield  # what a frame that arrives later starts from
+
+        def undo() -> None:
+            rolls.restore_roll_fields(repo, roll_id, snapshot)
+            self._restore_own_flatfield(roll_id, profile_id, own, fresh)
+            self._roll_defaults_changed(roll_id, {"flatfield"})
+            # The batch puts back the frame that was open then; another one open now follows the roll.
+            idx = self.state.selected_file_idx
+            if (
+                self.state.config.flatfield.profile_id == profile_id
+                and self.state.current_file_hash != frame_hash
+                and 0 <= idx < len(self.state.uploaded_files)
+            ):
+                self.apply_config(self.session.config_for_asset(self.state.uploaded_files[idx]), persist=False)
+
+        with self.session.recording_batch(tr("Estimate from Roll")) as batch:
+            rolls.set_roll_defaults(repo, roll_id, **fields)
+            self.set_roll_default("flatfield", **fields)
+            batch.roll_undo = undo
+        self._roll_defaults_changed(roll_id, {"flatfield"})
+
+    def _restore_own_flatfield(self, roll_id: str, profile_id: str, own: Dict[str, WorkspaceConfig], fresh: Any) -> None:
+        """Opening a frame saves what the roll gives it along with its measured levels. Takes *profile_id* out of each
+        such edit again. *own* holds the edits from before, by hash, and *fresh* the Flat Field a new frame starts with.
+        A frame locked on the card since keeps the profile."""
+        repo = self.session.repo
+        hashes = set(own) | {rolls.roll_edit_hash(rolls.unforked_hash(h), roll_id) for h in own}
+        if roll_id == self.state.active_roll_id:
+            hashes |= {f["hash"] for f in self.state.uploaded_files}
+        roll = {k: v for k, v in rolls.roll_defaults(repo, roll_id).items() if k in ("profile_id", "apply")}
+        for file_hash, saved in repo.load_file_settings_many(sorted(hashes)).items():
+            base = rolls.unforked_hash(file_hash)
+            if saved.flatfield.profile_id != profile_id or "flatfield" in rolls.frame_override_cards(repo, roll_id, base):
+                continue
+            was = own.get(file_hash) or own.get(base)  # an edit of its own for this roll comes from the shared one
+            source = was or own.get(base.split("#")[0])  # half of a frame split since: another picture with other levels
+            flat = source.flatfield if source else replace(fresh, **roll)
+
+            def back(config: WorkspaceConfig, was: Optional[WorkspaceConfig] = was, flat: Any = flat) -> WorkspaceConfig:
+                if config.flatfield.profile_id != profile_id:
+                    return config
+                config = replace(config, flatfield=flat)
+                levels = invalidate_local_bounds(config.process)
+                if was and levels and same_meter_inputs(config, was):
+                    levels = dict(local_floors=was.process.local_floors, local_ceils=was.process.local_ceils)
+                return replace(config, process=replace(config.process, **levels))
+
+            repo.rewrite_edits(file_hash, back, work_prints=False)
 
     def delete_flatfield_profile(self, profile_id: str) -> None:
         """
@@ -10796,9 +10966,13 @@ class AppController(QObject):
             )
         else:
             view, _ = evenness_view(1.0 / stored.gain, span=GAIN_VIEW_RANGE)
-            message = tr(
-                "Flat Field '{name}' was saved before the check: showing the light it corrects, darker where there is less light. Save the profile again to check it",
-                name=name,
+            message = (
+                tr("Flat Field '{name}' comes from the roll: showing the light it corrects, darker where there is less light", name=name)
+                if stored.from_roll
+                else tr(
+                    "Flat Field '{name}' was saved before the check: showing the light it corrects, darker where there is less light. Save the profile again to check it",
+                    name=name,
+                )
             )
         if stored.sensor_layout:
             view = apply_exif_orientation(view, self.state.preview_orientation)
@@ -12621,6 +12795,7 @@ class AppController(QObject):
         if self.norm_thread.isRunning():
             self.norm_worker.cancel()
             self.bg_norm_worker.cancel()
+            self.flatfield_roll_worker.cancel()
             self.norm_thread.quit()
             self.norm_thread.wait()
         if self.discovery_thread.isRunning():

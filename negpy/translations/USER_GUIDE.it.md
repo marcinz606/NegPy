@@ -649,7 +649,7 @@ Come un file RAW di fotocamera viene trasformato in pixel. Compare per una fotoc
 *   **Anteprima** / **Esportazione**: il metodo di demosaicizzazione, che ricostruisce i colori che ogni pixel del sensore non vede. **Auto** è veloce a schermo e usa **NegPy** per l'esportazione. **NegPy** è fatto per le scansioni di pellicola e dà alla grana colori più puliti. **VNG** è morbido e **PPG** veloce. **DCB** e **DHT** conservano più dettaglio fine ma possono trasformare la grana in motivi. **AAHD** ammorbidisce i contorni. Sono elencati solo i metodi presenti nella tua versione di LibRaw.
 *   **Recupero** (diapositive): ricostruisce le alte luci bruciate in un RAW di fotocamera. **Miscela** è adatto a sole e cielo. **Ricostruisci** è più forte ma può sbagliare il colore. Un nuovo fotogramma da scanner per pellicola parte con Recupero disattivato. Sotto Recupero compare un avviso quando il fotogramma ha alte luci tosate, che possono diventare rosa.
 
-<!-- panel:optics src:33b2d330 -->
+<!-- panel:optics src:f1a38786 -->
 ### 10.7 Ottica
 
 Correzioni per l'obiettivo e la luce, uguali per ogni fotogramma che scansioni con questa configurazione. Compare per una fotocamera.
@@ -661,11 +661,12 @@ Correzioni per l'obiettivo e la luce, uguali per ogni fotogramma che scansioni c
 
 #### Correzione del campo piatto: uniformare la luce
 
-Rimuove la luce non uniforme, come gli angoli più scuri, con uno scatto della sola sorgente luminosa.
+Rimuove la luce non uniforme, come gli angoli più scuri, con uno scatto della sola sorgente luminosa o una stima dal rullino.
 
 *   **Profilo**: **+** salva uno scatto della sola luce come profilo con un nome. Il pulsante del cestino lo elimina, e ogni fotogramma che lo usa perde la sua correzione.
+*   **Stima dal rullino**: crea un profilo dalla pellicola trasparente al bordo dei negativi del rullino. Scansiona con quel bordo visibile su almeno due lati opposti e non sovraesposto, e tieni ferme fotocamera e luce. Uno scatto della sola luce è più preciso.
 *   **Applica Campo piatto**: applica il profilo selezionato a questo rullino.
-*   **Verifica Campo piatto**: mostra quanto bene il profilo uniforma il proprio scatto. Un grigio uniforme è buon segno; una fascia o una macchia indica dove sbaglia.
+*   **Verifica Campo piatto**: mostra quanto bene il profilo uniforma il proprio scatto. Un grigio uniforme è buon segno; una fascia o una macchia indica dove sbaglia. Un profilo stimato dal rullino mostra invece la luce che corregge.
 
 Un fotogramma mantiene il proprio profilo a meno che non segua il suo rullino, così ogni luce e ogni formato di pellicola può averne uno. Un nuovo fotogramma da fotocamera, o un fotogramma da fotocamera il cui profilo manca, prende l'ultimo profilo che hai scelto su un fotogramma da fotocamera. Un nuovo fotogramma da scanner per pellicola parte senza correzioni di Ottica. Con Scanner per pellicola impostato, questo riquadro compare solo su un fotogramma che ne ha una.
 
