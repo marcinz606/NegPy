@@ -52,7 +52,7 @@ def _to_array(img: QImage) -> np.ndarray:
     rgb = img.convertToFormat(QImage.Format.Format_RGB32)
     bits = rgb.bits()
     bits.setsize(rgb.sizeInBytes())
-    return np.frombuffer(bits, np.uint8).reshape(rgb.height(), rgb.bytesPerLine() // 4, 4)[:, : rgb.width()]
+    return np.frombuffer(bits, np.uint8).reshape(rgb.height(), rgb.bytesPerLine() // 4, 4)[:, : rgb.width()].copy()
 
 
 def test_the_map_paints_when_the_toggle_is_on() -> None:
@@ -130,6 +130,28 @@ def test_the_sheet_carries_the_recipe_in_a_band_below_the_frame() -> None:
 
     assert sheet.width() == W
     assert sheet.height() == H + round(card_size(lines)[1])
+
+
+def test_a_larger_print_gives_the_sheet_its_pixels() -> None:
+    """The preview is small, so the picture in a saved sheet comes from a larger print, border and map with it."""
+    overlay = _overlay()
+    overlay._qimage.fill(0x00FFFFFF)
+    overlay._display_buffer = np.ones((H, W, 3), dtype=np.float32)
+    overlay._content_rect = (20, 10, 160, 180)
+    compose = overlay.printing_notes()
+    overlay.state.config = replace(overlay.state.config, local=LocalAdjustmentsConfig())  # an edit made meanwhile
+    fine = np.zeros((720, 640, 3), dtype=np.float32)
+    fine[:, ::2] = 1.0
+
+    small, large = _to_array(compose(None)), _to_array(compose(fine))
+
+    assert small.shape[1] == W and large.shape[1] == 4 * W and large.shape[0] > 4 * H
+    assert (large[:30, :, :3] > 250).all() and (large[: 4 * H, :70, :3] > 250).all(), "the border is still white"
+    row = large[4 * 170, 90:130, 1].astype(int)
+    assert np.abs(np.diff(row)).min() > 200, "each pixel of the print"
+    (x0, y0), (x1, y1) = ((round(left + p * size) for left, size, p in ((80, 640, v), (40, 720, v))) for v in (0.05, 0.45))
+    burned = large[y0:y1, x0:x1, :3].reshape(-1, 3)
+    assert (burned.max(1).astype(int) - burned.min(1)).max() > 40, "the burn of the edit it was asked for, in its place"
 
 
 def test_no_render_means_no_sheet() -> None:

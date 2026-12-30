@@ -91,6 +91,27 @@ def test_it_covers_the_canvas_while_a_proof_is_up_and_goes_with_it(canvas):
     assert view.isHidden() and not view._drawn and not view._drawn_cells
 
 
+def test_a_sharper_picture_takes_the_place_of_the_first(canvas):
+    proof = _open(canvas)
+    view = canvas.proof_view
+    rects, readout = view._rects(), view.fit_scale()
+    for i in (3, 0):
+        drawn = view.grab().toImage()
+        # The size of the print is rounded, so its shape is a little off.
+        picture = ImageConverter.to_qimage(np.full((801, 1190, 3), 0.95, np.float32), "Adobe RGB")
+        exposure = proof.cells[i].exposure
+        proof.frames[exposure] = [picture]
+        proof.sharp.add(exposure)
+        asked = []
+        view.update = lambda *region: asked.append(region)
+        view.sync()
+        del view.update
+        assert asked, "it is drawn"
+        at = (rects[i].center() * view.devicePixelRatioF()).toPoint()
+        assert view.grab().toImage().pixelColor(at) != drawn.pixelColor(at)
+    assert view._rects() == rects and view.fit_scale() == readout, "the page and its zoom stay"
+
+
 def test_it_waits_for_the_center(canvas):
     _open(canvas, printed=0)
     assert canvas.proof_view.isHidden()

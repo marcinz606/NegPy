@@ -237,7 +237,7 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
                 ctrl.prefetch_load_requested.disconnect()
                 ctrl.prefetch_load_requested.connect(lambda t: emitted.append(t.file_hash or t.file_path))
 
-                # Heavy trichrome/HQ prefetches run one at a time; half-frames sharing file_path do not double-decode.
+                # Heavy trichrome and full-size prefetches run one at a time; half-frames sharing file_path do not double-decode.
                 rgb_cfg = RgbScanConfig(enabled=True, green_path="/g.arw", blue_path="/b.arw", align=True)
                 t_rgb = PreviewLoadTask("/r.arw", "Adobe RGB", False, generation=ctrl._prefetch_gen, for_cache_warm=True, rgbscan=rgb_cfg)
                 t_hq = PreviewLoadTask(
@@ -256,17 +256,17 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
                 self.assertEqual(emitted, ["/r.arw", "s#1", "s#2", "/hq.arw"])
                 ctrl._on_neighbor_prefetch_finished(ctrl._prefetch_gen, "/hq.arw")
 
-                # load_file sets _foreground_sig synchronously on the UI thread, invalidating a low-res prefetch of the same file.
+                # load_file sets _foreground_sig synchronously on the UI thread, invalidating a prefetch of the same file decoded another way.
                 ctrl.preview_load_requested.disconnect()
-                session.state.hq_preview = True
                 session.state.uploaded_files = [{"name": "c.arw", "path": f"{tmp}/c.arw", "hash": "hc"}]
                 open(f"{tmp}/c.arw", "wb").write(b"raw")
-                low_res = PreviewLoadTask(f"{tmp}/c.arw", session.state.workspace_color_space, True, generation=ctrl._prefetch_gen)
+                same = PreviewLoadTask(f"{tmp}/c.arw", session.state.workspace_color_space, True, generation=ctrl._prefetch_gen)
+                other = replace(same, demosaic=DemosaicMode.DCB)
                 prev_gen = ctrl._prefetch_gen
                 ctrl.load_file(f"{tmp}/c.arw")
-                self.assertFalse(
-                    ctrl.preview_load_state.prefetch_is_current(prev_gen, f"{tmp}/c.arw", render_mod._task_decode_sig(low_res))
-                )
+                for task, current in ((same, True), (other, False), (replace(same, full_resolution=True), False)):
+                    sig = render_mod._task_decode_sig(task)
+                    self.assertEqual(ctrl.preview_load_state.prefetch_is_current(prev_gen, f"{tmp}/c.arw", sig), current)
             finally:
                 ctrl.prefetch_load_worker.shutdown()
                 for val in vars(ctrl).values():
@@ -334,7 +334,7 @@ class TestForegroundOverlapsPrefetch(unittest.TestCase):
         )
         dip_slice = (0, 0.5, (0.1, 0.1, 0.8, 0.8), 0.02, "x")
         stub = SimpleNamespace(
-            state=SimpleNamespace(gpu_enabled=False, workspace_color_space="Adobe RGB", hq_preview=False, config=WorkspaceConfig()),
+            state=SimpleNamespace(gpu_enabled=False, workspace_color_space="Adobe RGB", config=WorkspaceConfig()),
             _half_slice_for_asset=lambda _p, _h: None,
             diptych_pair=lambda _a: ("d1", "d2"),
             _saved_half_geometry=lambda _h: HalfGeometry(crop_rect=(0.1, 0.1, 0.8, 0.8), split_x=0.5, gutter_thickness=0.02),

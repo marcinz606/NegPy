@@ -26,7 +26,7 @@ Per la matematica dietro ogni passaggio, leggi [PIPELINE.md](PIPELINE.md).
 
 ### Disposizione dello schermo
 
-*   **Area di lavoro** (al centro): l'immagine. Scorri o pizzica per lo zoom, trascina per spostarti e fai doppio clic per passare da adatta a 100%. Il clic destro offre opzioni di visualizzazione, copia e incolla delle impostazioni, reimpostazioni e **Chiudi**.
+*   **Area di lavoro** (al centro): l'immagine. Scorri o pizzica per lo zoom, trascina per spostarti e fai doppio clic per passare da adatta a 100%. Una modifica appare subito, e il dettaglio completo della scansione segue. Il clic destro offre opzioni di visualizzazione, copia e incolla delle impostazioni, reimpostazioni e **Chiudi**.
 *   **Striscia pellicola** (in basso): i fotogrammi aperti in una riga. Trascina il suo bordo superiore per ridimensionarla. La freccia su quel bordo, o `Ctrl+[`, la chiude e la apre.
 *   **Barra degli strumenti** (sopra l'area di lavoro): **Foto** contiene le frecce dei fotogrammi, zoom, il menu **Stampa** (Prima / Dopo e le sbirciate), **Media del rullino**, **Sovrapposizioni**, rotazione, **Strumenti** (ritaglio, prelievi, maschere, ritocco), annulla ed **Esporta**. **Esporta** fa ciò che fa il pulsante del pannello Esporta, e la sua freccia sceglie i fotogrammi. **Rullino** contiene importazione, filtro, ordinamento e azioni del rullino della Striscia pellicola. Una finestra stretta nasconde alcuni pulsanti. Il menu **⋯** contiene tutte le azioni, comprese le **Preferenze…**.
 *   **Controlli** (a destra): le schede **Libreria**, **Rullino**, **Fotogramma**, **Metadati**, **Esporta** e **Scansione**. Solo Rullino e Fotogramma cambiano l'immagine. La freccia accanto al pannello, o `Ctrl+]`, lo nasconde e lo mostra. Trascina il pannello dal bordo superiore per renderlo mobile.
@@ -408,7 +408,7 @@ Disegna una forma, poi rendi solo quell'area più chiara (schermatura) o più sc
 
 ## 6. Scheda Aspetto
 
-<!-- panel:lab src:766bce62 -->
+<!-- panel:lab src:83649d68 -->
 ### 6.1 Lab: colore e dettaglio
 
 Le regolazioni che uno scanner da laboratorio fa dopo la stampa.
@@ -419,7 +419,7 @@ Le regolazioni che uno scanner da laboratorio fa dopo la stampa.
 *   **Nitidezza**: rende più nitidi i dettagli senza bordi colorati. La sua sezione contiene **Metodo** (Maschera di nitidezza rende i contorni più netti; Deconvoluzione annulla la sfocatura dello scanner), **Raggio** (la dimensione del dettaglio, in pixel esportati; valutalo in **Dimensioni di esportazione** o con il **Focometro**) e **Mascheratura** (rende nitidi solo i contorni, così cielo e pelle restano uniformi).
 *   **Mascheratura automatica** (la bacchetta accanto a Metodo, anche nell'intestazione della scheda): imposta la Mascheratura in base alla grana di ogni fotogramma. Mascheratura mostra il valore in uso, e un trascinamento lo sposta in su o in giù da lì. Un'esportazione misura di nuovo la grana alle proprie dimensioni.
 *   **CLAHE**: contrasto locale, per far emergere i dettagli. Valori forti possono sembrare innaturali.
-*   **Riduzione grana**: attenua la grana della pellicola e conserva i bordi. Misura la grana di ogni scansione, quindi un solo valore va bene per qualsiasi pellicola o scanner. Un'anteprima piccola non mostra l'effetto: usa **Dimensioni di esportazione**, il **Focometro** o **Anteprima HQ**. A 0 è disattivata.
+*   **Riduzione grana**: attenua la grana della pellicola e conserva i bordi. Misura la grana di ogni scansione, quindi un solo valore va bene per qualsiasi pellicola o scanner. L'effetto si vede con lo zoom al 100%. Con l'accelerazione GPU disattivata usa **Dimensioni di esportazione** o il **Focometro**. A 0 è disattivata.
 *   **Bagliore** (sezione Effetti): un alone morbido attorno alle zone luminose, come la messa a fuoco morbida di uno scanner da minilab.
 *   **Alonatura** (sezione Effetti): un alone rosso attorno alle zone luminose, come danno alcune pellicole.
 
@@ -999,12 +999,11 @@ Menu **⋯** → **Preferenze…** (`Ctrl+,`). Le modifiche si applicano subito;
 
 ### Prestazioni
 
-*   **Accelerazione GPU**: esegue la resa sulla scheda grafica. Se disattivata usa la CPU, più lenta, con lo stesso risultato. Se la GPU non funziona all'avvio, una riga ambra qui lo segnala.
+*   **Accelerazione GPU**: esegue la resa sulla scheda grafica. Se disattivata usa la CPU, più lenta. Le esportazioni sono uguali, ma l'area di lavoro mostra solo l'anteprima piccola, senza il dettaglio completo della scansione. Se la GPU non funziona all'avvio, una riga ambra qui lo segnala.
 *   **Limite delle texture GPU**: l'immagine più grande che la GPU carica in una volta. A 0, una GPU integrata usa 6144 px e le altre GPU non hanno limite. Un valore qui sostituisce quel limite. Abbassalo se le esportazioni esauriscono la memoria della GPU.
 *   **Riduci l'uso di memoria in esportazione**: esporta in porzioni più piccole, per un computer in cui le esportazioni esauriscono la memoria della GPU.
-*   **Mostra avviso di memoria GPU**: ti avvisa quando un'anteprima HQ viene ridotta per rientrare.
-*   **Dimensioni dell'anteprima**: la risoluzione dell'area di lavoro. Più alta è più nitida e usa più memoria.
-*   **Cache delle anteprime**, **Limite della cache delle anteprime**, **Buffer HQ** e **Fotogrammi resi**: quanta memoria usa NegPy. Ogni riga mostra la raccomandazione per questo computer. Puoi impostare un valore più alto, e il suggerimento diventa allora ambra.
+*   **Dimensioni dell'anteprima**: le dimensioni dell'anteprima piccola, che una modifica mostra per prima. Un valore più alto è più lento e usa più memoria.
+*   **Cache delle anteprime**, **Limite della cache delle anteprime**, **Buffer a dimensione piena** e **Fotogrammi resi**: quanta memoria usa NegPy. **Buffer a dimensione piena** contiene solo le coppie di mezzi fotogrammi. Ogni riga mostra la raccomandazione per questo computer. Puoi impostare un valore più alto, e il suggerimento diventa allora ambra.
 
 ### Modelli ML
 
@@ -1021,7 +1020,6 @@ Se NegPy si arresta all'avvio o disegna in modo errato, modifica `Documents/NegP
 | `rendering.backend` | `"auto"`, `"vulkan"`, `"dx12"`, `"metal"`, `"cpu"` | Come vengono elaborate le immagini. `"cpu"` disattiva la GPU. |
 | `display.qt_rhi_backend` | `"auto"`, `"vulkan"`, `"d3d12"`, `"metal"`, `"opengl"`, `"software"` | Come viene disegnata la finestra. |
 | `display.qt_platform` | `"auto"`, `"xcb"`, `"wayland"` | Sistema di finestre (solo Linux). |
-| `performance.force_hq_preview` | `true` / `false` | Attiva o disattiva l'Anteprima HQ. |
 | `logging.level` | `"debug"`, `"info"`, `"warning"`, `"error"` | Quanto registra NegPy. Usa `"debug"` per una segnalazione di bug. |
 
 Anche le righe sulla memoria delle Preferenze si possono impostare qui (`max_texture_size`, `preview_render_size`, `preview_cache_max_bytes`, `preview_cache_max_entries`, `preview_cache_max_full_res_entries`, `render_memo_max_entries`).

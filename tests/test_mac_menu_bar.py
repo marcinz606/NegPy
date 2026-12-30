@@ -52,7 +52,6 @@ def window(qapp):
         max_history_index=0,
         clipboard=None,
         compare_mode=False,
-        hq_preview=False,
     )
     win.controller = MagicMock()
     win.controller.session.selection_is_open_frame.return_value = True
@@ -216,7 +215,6 @@ def test_file_edit_and_view_hold_their_items_and_keys(bar):
         "Before / After",
         "Light Table",
         "Reference View",
-        "HQ Preview",
         "-",
         "Film Strip Ctrl+[",
         "Controls Ctrl+]",
@@ -256,7 +254,6 @@ def test_each_item_runs_its_action(bar, window, front):
         "Zoom 200%": "zoom_200",
         "Light Table": "toggle_light_table",
         "Reference View": "toggle_reference",
-        "HQ Preview": "toggle_hq",
         "Film Strip": "toggle_film_strip",
         "Controls": "toggle_right_panel",
     }
@@ -354,7 +351,6 @@ def test_items_that_need_a_frame_are_gray_without_one(bar, window, front):
         "Import Folder as a Roll…",
         "Find Frame or Roll",
         "Find Control or Action…",
-        "HQ Preview",
         "Film Strip",
         "Controls",
     ]
@@ -443,23 +439,23 @@ def test_reset_acts_on_the_selection_like_the_right_click_menu(bar, window, fron
 
 def test_views_that_are_on_get_a_checkmark(bar, window, front):
     front(window)
-    views = ["Before / After", "Light Table", "Reference View", "HQ Preview", "Film Strip", "Controls"]
+    views = ["Before / After", "Light Table", "Reference View", "Film Strip", "Controls"]
 
     def checked() -> list[str]:
         bar.view_menu.aboutToShow.emit()
         return [text for text in views if _by_text(bar, text).isChecked()]
 
     assert checked() == ["Film Strip"]
-    window.state.compare_mode = window.state.hq_preview = True
+    window.state.compare_mode = True
     window.light_table_active.return_value = True
     window.film_strip_expanded.return_value = False
     window.reference_pane.show()
     window.drawer.show()
-    assert checked() == ["Before / After", "Light Table", "Reference View", "HQ Preview", "Controls"]
+    assert checked() == ["Before / After", "Light Table", "Reference View", "Controls"]
 
     # A click flips a checkable item by itself; an action that did nothing must not leave it so.
-    _by_text(bar, "HQ Preview").trigger()
-    assert "HQ Preview" in checked()
+    _by_text(bar, "Before / After").trigger()
+    assert "Before / After" in checked()
 
 
 def _keys(bar) -> set[str]:
@@ -500,10 +496,10 @@ def test_the_picked_item_runs_after_its_menu_closed(bar, window, front):
 
 def test_before_after_never_takes_a_key(bar):
     # Held, its key shows the comparison until release, which a menu item cannot tell.
-    set_current_bindings({**default_bindings(), "toggle_compare": "Ctrl+B", "toggle_hq": "Ctrl+J"})
+    set_current_bindings({**default_bindings(), "toggle_compare": "Ctrl+B", "toggle_film_strip": "Ctrl+J"})
     bar.view_menu.aboutToShow.emit()
     assert _by_text(bar, "Before / After").shortcut().isEmpty()
-    assert _by_text(bar, "HQ Preview").shortcut() == QKeySequence("Ctrl+J")
+    assert _by_text(bar, "Film Strip").shortcut() == QKeySequence("Ctrl+J")
 
 
 def test_full_screen_is_in_view_and_nowhere_else(bar):

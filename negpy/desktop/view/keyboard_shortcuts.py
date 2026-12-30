@@ -868,7 +868,6 @@ class ShortcutManager:
             "show_analysis_help": self.window.right_panel.show_analysis_help,
             "check_for_updates": lambda: self.window.update_notice.check_for_updates(),
             "show_about": self.window.show_about,
-            "toggle_hq": controller.toggle_hq_preview,
             # Button clicks, so the shortcut runs the same gating and toast the mouse gets.
             "toggle_optical_removal": controls.retouch_sidebar.auto_dust_btn.click,
             "toggle_right_click_excludes": controls.retouch_sidebar.right_click_btn.click,

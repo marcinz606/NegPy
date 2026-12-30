@@ -9,9 +9,47 @@ _FINE_MS = 500  # how long a device counts as fine after it sent part of a notch
 _SPRING_MS = 25.0  # a notch is 95% done after about five times this
 
 
-class WheelGlide(QObject):
-    """Glides a scroll area through mouse wheel notches, where Qt jumps three lines at once. It moves like a
-    damped spring, which keeps its speed from one notch to the next, so a fast spin runs evenly."""
+class Spring:
+    """Moves a value like a damped spring, which keeps its speed from one mouse wheel notch to the next, so a fast
+    spin runs evenly."""
+
+    _target: float
+    _start: float
+    _speed: float  # per ms, at the start of the current leg
+    _clock: QElapsedTimer
+    _lead = 0.0  # ms it is ahead of the clock
+    _fine: QElapsedTimer  # since the last part of a notch
+
+    def _by_small_steps(self, event) -> bool:
+        """A trackpad and a high-resolution wheel already move in small steps; easing those adds lag.
+        macOS gives a plain mouse a pixelDelta too, so the phase tells a trackpad apart. Windows and X11
+        send no phase, but parts of a notch, which a fast flick mixes with whole ones."""
+        if event.phase() != Qt.ScrollPhase.NoScrollPhase:
+            return True
+        if event.angleDelta().y() % _NOTCH:
+            self._fine.start()
+        return self._fine.isValid() and self._fine.elapsed() < _FINE_MS
+
+    def _aim(self, target: float, start: float, speed: float) -> None:
+        self._start, self._speed, self._target = start, speed, target
+        self._clock.start()
+
+    def _push(self, target: float, start: float) -> None:
+        """Leaves rest at half the speed of a plain decay: a spring alone starts too slowly for a hand that waits."""
+        self._aim(target, start, 0.5 * (target - start) / _SPRING_MS)
+
+    def _now(self) -> tuple[float, float]:
+        """Position and speed of a critically damped spring on its way from start to target."""
+        t = (self._clock.nsecsElapsed() / 1e6 + self._lead) / _SPRING_MS
+        offset = self._start - self._target
+        pull = self._speed * _SPRING_MS + offset
+        decay = math.exp(-t)
+        left = (offset + pull * t) * decay
+        return self._target + left, (pull * decay - left) / _SPRING_MS
+
+
+class WheelGlide(QObject, Spring):
+    """Glides a scroll area through mouse wheel notches, where Qt jumps three lines at once."""
 
     _pointer_moved = False  # since the last notch; shared, as a spin can run on from a list to its page
 
@@ -62,18 +100,9 @@ class WheelGlide(QObject):
             return False
         WheelGlide._pointer_moved = False
         delta = event.angleDelta()
-        by_wheel = (
-            event.phase() == Qt.ScrollPhase.NoScrollPhase
-            and abs(delta.y()) >= abs(delta.x())
-            and not event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
-        )
-        # A trackpad and a high-resolution wheel already move in small steps; easing those adds lag.
-        # macOS gives a plain mouse a pixelDelta too, so the phase tells a trackpad apart. Windows and X11
-        # send no phase, but parts of a notch, which a fast flick mixes with whole ones.
-        if by_wheel and delta.y() % _NOTCH:
-            self._fine.start()
-        fine = self._fine.isValid() and self._fine.elapsed() < _FINE_MS
-        if not by_wheel or fine:
+        sideways = abs(delta.y()) < abs(delta.x())
+        paged = event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        if sideways or paged or self._by_small_steps(event):
             self.finish()
             return False
         distance = -delta.y() / _NOTCH * QApplication.wheelScrollLines() * self._bar.singleStep()
@@ -94,19 +123,6 @@ class WheelGlide(QObject):
             bar.window().windowHandle().installEventFilter(self)  # for as long as the glide runs
             self._timer.start(max(1, int(1000 / (bar.screen().refreshRate() or 60))))
         return True
-
-    def _aim(self, target: float, start: float, speed: float) -> None:
-        self._start, self._speed, self._target = start, speed, target
-        self._clock.start()
-
-    def _now(self) -> tuple[float, float]:
-        """Position and speed of a critically damped spring on its way from start to target."""
-        t = self._clock.nsecsElapsed() / 1e6 / _SPRING_MS
-        offset = self._start - self._target
-        pull = self._speed * _SPRING_MS + offset
-        decay = math.exp(-t)
-        left = (offset + pull * t) * decay
-        return self._target + left, (pull * decay - left) / _SPRING_MS
 
     def _step(self) -> None:
         position, _speed = self._now()

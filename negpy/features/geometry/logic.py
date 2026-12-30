@@ -1035,16 +1035,22 @@ def is_warped(geometry: GeometryConfig) -> bool:
 
 
 def warp_window(
-    img: ImageBuffer, geometry: GeometryConfig, rect: Optional[Tuple[int, int, int, int]] = None, scratch: Optional[np.ndarray] = None
+    img: ImageBuffer,
+    geometry: GeometryConfig,
+    rect: Optional[Tuple[int, int, int, int]] = None,
+    scratch: Optional[np.ndarray] = None,
+    frame: Optional[Tuple[int, int]] = None,
 ) -> ImageBuffer:
     """The oriented photo *img* after rotation, distortion and keystone, or its part `rect` (x1, y1, x2, y2). It reads
     *img* once, as transform.wgsl does: warps in a row blur it more, and lose what the first one pushes out of the frame.
-    A pixel does not depend on the rect. The result can lie in `scratch`, a flat float32 array that holds it."""
+    A pixel does not depend on the rect. The result can lie in `scratch`, a flat float32 array that holds it. `frame`:
+    the size (height, width) of the warped photo that `rect` lies on, where that is not the size of *img*."""
     h, w = img.shape[:2]
-    x1, y1, x2, y2 = rect or (0, 0, w, h)
+    frame_h, frame_w = frame or (h, w)
+    x1, y1, x2, y2 = rect or (0, 0, frame_w, frame_h)
     if not is_warped(geometry):
         return img[y1:y2, x1:x2]
-    to_uv = np.array([[1.0 / w, 0.0, 0.5 / w], [0.0, 1.0 / h, 0.5 / h], [0.0, 0.0, 1.0]])
+    to_uv = np.array([[1.0 / frame_w, 0.0, 0.5 / frame_w], [0.0, 1.0 / frame_h, 0.5 / frame_h], [0.0, 0.0, 1.0]])
     from_center = np.array([[w, 0.0, -w / 2.0], [0.0, h, -h / 2.0], [0.0, 0.0, 1.0]])
     plane = from_center @ keystone_inverse_normalized(geometry.converge_v, geometry.converge_h) @ to_uv
     gain, bow = 1.0, 0.0

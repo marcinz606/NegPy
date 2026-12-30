@@ -24,6 +24,7 @@ class TestNegativePeekFramesLikeTheTools(unittest.TestCase):
 
         state = SimpleNamespace(
             preview_raw=np.full((40, 60, 3), 0.5, dtype=np.float32),
+            current_file_hash="h1",
             config=_config_with_crop(),
             original_res=(40, 60),
             active_tool=tool,
@@ -51,6 +52,12 @@ class TestNegativePeekFramesLikeTheTools(unittest.TestCase):
         self.assertLess(metrics["base_positive"].shape[0], 40)
 
 
+def _controller() -> MagicMock:
+    controller = MagicMock(display_transform_params=MagicMock(return_value=("sRGB", None, False)))
+    controller.sharp_viewer.on_cpu_view.return_value = False
+    return controller
+
+
 class TestBorderGateReadsTheBuffersFlag(unittest.TestCase):
     def _update(self, metrics: dict, peek_frame: Optional[dict] = None) -> MagicMock:
         from dataclasses import replace
@@ -72,7 +79,7 @@ class TestBorderGateReadsTheBuffersFlag(unittest.TestCase):
                 peek_frame=peek_frame,
             ),
             empty_state=MagicMock(),
-            controller=MagicMock(display_transform_params=MagicMock(return_value=("sRGB", None, False))),
+            controller=_controller(),
             canvas=MagicMock(),
             _export_size_shape=None,
         )
@@ -129,7 +136,7 @@ class TestExportSizeOpensEachSizeAt100(unittest.TestCase):
                 uploaded_files=[{"hash": "h1"}], last_metrics={}, gpu_enabled=False, config=WorkspaceConfig(), export_size_view=True
             ),
             empty_state=MagicMock(),
-            controller=MagicMock(display_transform_params=MagicMock(return_value=("sRGB", None, False))),
+            controller=_controller(),
             canvas=MagicMock(),
             _export_size_shape=None,
         )

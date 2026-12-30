@@ -958,7 +958,15 @@ class TestAppController(unittest.TestCase):
         self.controller.load_file("dummy.dng")
 
         mock_slot.assert_called_once_with(1.0)
-        self.assertFalse(self.controller.state.hq_preview)
+        self.assertFalse(self.controller.state.preview_full)
+
+    def test_a_photo_that_opens_does_not_keep_the_identity_of_the_last_view(self):
+        """Else the sharp parts of a Flat Scan stay over the next photo."""
+        self.controller.preview_load_requested.disconnect(self.controller.preview_load_worker.process)
+        metrics = self.controller.state.last_metrics
+        metrics.update(render_identity=None, override_identity=("photo", self.controller.state.config))
+        self.controller.load_file("next.dng")
+        self.assertFalse(metrics.get("render_identity") or metrics.get("override_identity"))
 
     def test_load_file_tags_the_decode_with_the_current_generation(self):
         tasks = []
@@ -1147,37 +1155,6 @@ class TestAppController(unittest.TestCase):
         self.controller._schedule_prefetch_neighbors.assert_not_called()
         self.assertEqual(self.controller._neighbor_prefetch_generation, self.controller._prefetch_gen)
 
-    def test_vram_capped_message_shown_when_the_setting_is_on(self):
-        self.controller._requested_file_path = "scan.arw"
-        self.controller.session.repo.get_global_setting.return_value = True
-        self.controller.set_status = MagicMock()
-
-        self.controller._on_hq_preview_vram_capped("scan.arw", 6144)
-
-        self.controller.set_status.assert_called_once()
-
-    def test_vram_capped_message_hidden_when_the_setting_is_off(self):
-        """The status message is optional; the downsampling that triggered it (see
-        preview_manager._load_from_open_raw) is not affected by this setting at all."""
-        self.controller._requested_file_path = "scan.arw"
-        self.controller.session.repo.get_global_setting.return_value = False
-        self.controller.set_status = MagicMock()
-
-        self.controller._on_hq_preview_vram_capped("scan.arw", 6144)
-
-        self.controller.set_status.assert_not_called()
-
-    def test_vram_capped_message_hidden_when_gpu_acceleration_is_off(self):
-        """A CPU render never touches the capped GPU texture, so the message is moot."""
-        self.controller._requested_file_path = "scan.arw"
-        self.controller.state.gpu_enabled = False
-        self.controller.session.repo.get_global_setting.return_value = True
-        self.controller.set_status = MagicMock()
-
-        self.controller._on_hq_preview_vram_capped("scan.arw", 6144)
-
-        self.controller.set_status.assert_not_called()
-
     def test_foreground_render_queue_blocks_neighbor_prefetch(self):
         self.controller._foreground_preview_generation = None
         self.controller._neighbor_prefetch_generation = self.controller._prefetch_gen
@@ -1258,45 +1235,103 @@ class TestAppController(unittest.TestCase):
         self.assertEqual(first.protected_file_hashes, ("selected",))
         self.assertEqual(second.protected_file_hashes, ("selected", "previous"))
 
-    def test_hq_preview_without_a_spare_hq_slot_warms_no_neighbor(self):
-        from negpy.kernel.system.config import APP_CONFIG
+    def test_a_neighboring_pair_is_warmed_with_the_small_preview_it_opens_with(self):
+        from negpy.domain.models import WorkspaceConfig
+        from negpy.services.assets.half_frame import HalfGeometry
 
+        cfg = WorkspaceConfig()
+        self.controller.session.repo.load_file_settings.return_value = None
+        self.controller.session.config_for_asset = MagicMock(return_value=cfg)
+        self.controller.film_base_for = MagicMock(return_value=None)
+        self.controller._half_slice_for_asset = MagicMock(return_value=None)
+        self.controller._saved_half_geometry = MagicMock(return_value=HalfGeometry(None, 0.5, 0.0))
+        asset = {"path": "/tmp/neighbor.dng", "hash": "neighbor"}
+
+        for pair in ((cfg, cfg), None):
+            self.controller.diptych_pair = MagicMock(return_value=pair)
+            task = self.controller._neighbor_prefetch_task(asset, generation=4, protected_file_hashes=())
+            self.assertEqual((task.full_resolution, task.half_slice is not None), (False, pair is not None))
+
+    def test_thumbnails_go_on_where_no_neighbor_can_be_warmed(self):
         state = self.controller.state
+        merged = {"stitch_paths": ["/tmp/a.dng", "/tmp/b.dng"]}
         state.uploaded_files = [
-            {"path": "/tmp/previous.dng", "hash": "previous"},
+            {"path": "/tmp/previous.dng", "hash": "previous", **merged},
             {"path": "/tmp/selected.dng", "hash": "selected"},
-            {"path": "/tmp/next.dng", "hash": "next"},
+            {"path": "/tmp/next.dng", "hash": "next", **merged},
         ]
         state.selected_file_idx = 1
         self.controller._prefetch_gen = 4
-        self.controller.session.repo.load_file_settings.return_value = None
         self.controller.session.asset_model = MagicMock()
         self.controller.session.asset_model.visible_actual_indices_ordered.return_value = [0, 1, 2]
-        self.controller._half_slice_for_asset = MagicMock(return_value=None)
-        self.controller._start_next_neighbor_prefetch = MagicMock()
-
-        with (
-            patch("negpy.desktop.controller.GPUDevice.get", return_value=SimpleNamespace(is_integrated=False)),
-            patch.object(APP_CONFIG, "preview_cache_max_full_res_entries", 2),
-        ):
-            state.hq_preview = True
+        with patch.object(AppController, "_resume_background_thumbnails") as resume:
             self.controller._prepare_neighbor_prefetch(4)
-            self.assertEqual(self.controller._neighbor_prefetch_queue, [])
-            self.controller._start_next_neighbor_prefetch.assert_called_once()
+        self.assertEqual(self.controller._neighbor_prefetch_queue, [])
+        resume.assert_called_once()
 
-            state.hq_preview = False
-            self.controller._prepare_neighbor_prefetch(4)
-            self.assertEqual([t.file_hash for t in self.controller._neighbor_prefetch_queue], ["previous", "next"])
-            self.assertFalse(any(t.full_resolution for t in self.controller._neighbor_prefetch_queue))
+    def test_a_pair_opens_small_and_a_single_photo_never_loads_its_whole_scan(self):
+        """A single photo gets its detail from the sharp view."""
+        from negpy.domain.models import WorkspaceConfig
 
-        with (
-            patch("negpy.desktop.controller.GPUDevice.get", return_value=SimpleNamespace(is_integrated=False)),
-            patch.object(APP_CONFIG, "preview_cache_max_full_res_entries", 3),
-        ):
-            state.hq_preview = True
-            self.controller._prepare_neighbor_prefetch(4)
-            self.assertEqual([t.file_hash for t in self.controller._neighbor_prefetch_queue], ["previous", "next"])
-            self.assertTrue(all(t.full_resolution for t in self.controller._neighbor_prefetch_queue))
+        cfg = WorkspaceConfig()
+        tasks = []
+        self.controller.preview_load_requested.connect(tasks.append)
+        self.controller._half_slice_for_diptych = MagicMock(return_value=(0, 0.5, None, 0.0, "x"))
+        self.controller._arm_delayed_spinner = MagicMock()
+
+        def loaded(path="pair.dng", pair=({"hash": "dip"}, (cfg, cfg)), **how) -> bool:
+            self.controller.active_diptych = MagicMock(return_value=pair)
+            self.controller.load_file(path, **how)
+            full = self.controller.state.preview_full
+            self.assertEqual((tasks[-1].full_resolution, self.controller._render_memo.large_entries), (full, full))
+            return full
+
+        self.assertFalse(loaded())
+        self.assertTrue(loaded(preserve_zoom=True, whole_pair=True))
+        self.controller._arm_delayed_spinner.assert_not_called()  # it comes by itself, and nobody waits for it
+        self.assertTrue(loaded(preserve_zoom=True), "decoded another way, it stays whole")
+        self.controller._arm_delayed_spinner.assert_called_once()
+        self.assertFalse(loaded("next.dng"))
+        self.assertFalse(loaded("single.dng", pair=None, preserve_zoom=True, whole_pair=True))
+
+    def test_a_pair_that_loads_larger_stays_in_the_negative_view(self):
+        from negpy.domain.models import WorkspaceConfig
+
+        cfg, state = WorkspaceConfig(), self.controller.state
+        self.controller._half_slice_for_diptych = MagicMock(return_value=(0, 0.5, None, 0.0, "x"))
+        self.controller._arm_delayed_spinner = MagicMock()
+        self.controller.active_diptych = MagicMock(return_value=({"hash": "dip"}, (cfg, cfg)))
+        self.controller.load_file("pair.dng")
+        for whole in (True, False):
+            state.negative_peek, state.peek_frame = True, {"base_positive": np.zeros((2, 2, 3), dtype=np.float32)}
+            self.controller.load_file("pair.dng", preserve_zoom=True, whole_pair=whole)
+            self.assertEqual((state.negative_peek, state.peek_frame is not None), (whole, whole))
+
+    def test_changed_print_targets_outdate_a_kept_print(self):
+        """No edit holds them, so a comparison would keep its other side in the old tones."""
+        from negpy.features.exposure import models
+
+        kept = self.controller._render_memo_key()
+        self.assertEqual(self.controller._render_memo_key(), kept)
+        with patch.object(models, "TARGETS_REVISION", models.TARGETS_REVISION + 1):
+            self.assertNotEqual(self.controller._render_memo_key(), kept)
+
+    def test_going_back_shows_the_print_a_pair_was_left_with(self):
+        from negpy.domain.models import WorkspaceConfig
+
+        cfg, state = WorkspaceConfig(), self.controller.state
+        self.controller._half_slice_for_diptych = MagicMock(return_value=(0, 0.5, None, 0.0, "x"))
+        self.controller.active_diptych = MagicMock(return_value=({"hash": "dip"}, (cfg, cfg)))
+        self.controller._file_hash_for_path = MagicMock(return_value="dip")
+        for full in (True, False):
+            self.controller._render_memo.clear()
+            state.preview_full = full
+            print_ = np.zeros((2, 2, 3), dtype=np.float32)
+            self.controller._render_memo.store("dip", self.controller._render_memo_key(), {"base_positive": print_})
+            state.preview_full = not full
+            self.controller.load_file("pair.dng")
+            self.assertIs(state.last_metrics["base_positive"], print_)
+            self.assertEqual(state.preview_full, full)
 
     def test_neighbor_prefetch_skips_a_diptych_whose_split_is_not_saved(self):
         from negpy.domain.models import WorkspaceConfig
@@ -2901,32 +2936,6 @@ class TestAppController(unittest.TestCase):
         self.controller._on_file_selected_load("dummy.dng")
 
         mock_slot.assert_not_called()
-
-    def test_toggle_hq_preview_preserves_zoom(self):
-        """Test that toggling HQ mode persists via session and preserves zoom."""
-        self.controller.state.current_file_path = "dummy.dng"
-
-        mock_slot = MagicMock()
-        self.controller.zoom_requested.connect(mock_slot)
-
-        self.controller.toggle_hq_preview()
-
-        # Persistence delegated to session
-        self.mock_session_manager.set_hq_preview.assert_called_once_with(True)
-
-        # Zoom should NOT be reset
-        mock_slot.assert_not_called()
-
-    def test_toggle_hq_preview_does_not_file_the_frame_on_screen(self):
-        """No key asks for it again, and an HQ frame would hold hundreds of MB until others push it out."""
-        from negpy.infrastructure.gpu.resources import GPUTexture
-
-        self.controller.state.current_file_path = "dummy.dng"
-        self.controller.state.last_metrics["base_positive"] = shown = MagicMock(spec=GPUTexture)
-        self.controller._last_render_identity = ("hash", "key", None)
-        self.controller.toggle_hq_preview()
-        self.assertIsNone(self.controller._render_memo.get("hash", "key"))
-        self.assertIs(self.controller._spared_texture, shown)
 
     def test_a_rendered_thumbnail_redraws_the_zoom_map(self):
         self.controller.canvas = MagicMock()
@@ -6686,7 +6695,7 @@ class TestNegativePeekColor(unittest.TestCase):
         with (
             patch("negpy.desktop.controller.camera_to_working_matrix", return_value=None),
             patch("negpy.desktop.controller.lightbox_level", return_value=None),
-            patch("negpy.desktop.controller.working_oetf_encode", side_effect=lambda img: img),
+            patch("negpy.features.process.capture_color.working_oetf_encode", side_effect=lambda img: img),
         ):
             self.controller._paint_negative_peek()
         np.testing.assert_array_equal(state.peek_frame["base_positive"], sharp)

@@ -209,6 +209,8 @@ def test_only_the_soft_picture_of_an_hq_drag_gets_a_place():
     state.preview_raw, state.preview_proxy = np.empty(SHARP, np.uint8), np.empty(SOFT, np.uint8)
     win = MagicMock(state=state, _shown_rotation=lambda *_: (None, (0.5, 0.5)), _is_outdated=lambda: False)
     win.controller.preview_long_edge = lambda source: float(max(source.shape))
+    whole = win.controller.sharp_viewer.whole_shape
+    whole.return_value = None
     win.controller.display_transform_params.return_value = ("sRGB", None, None)
     win._sharp_place = lambda *a: MainWindow._sharp_place(win, *a)
 
@@ -220,5 +222,10 @@ def test_only_the_soft_picture_of_an_hq_drag_gets_a_place():
     assert place() == _place(config)
     assert place(interactive=False) is None
     assert place(render_identity=None) is None
-    state.preview_proxy = None  # HQ is off
+    state.preview_proxy = None  # no soft copy
     assert place() is None
+
+    # Every settled print is the soft one: the scan's own pixels go over it.
+    state.preview_raw = np.empty(SOFT, np.uint8)
+    whole.return_value = SHARP[:2]
+    assert place(interactive=False) == _place(config)

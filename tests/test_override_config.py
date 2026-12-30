@@ -55,7 +55,6 @@ class TestOverrideConfigParsing(unittest.TestCase):
         self.assertEqual(cfg.backend, "auto")
         self.assertEqual(cfg.qt_rhi_backend, "auto")
         self.assertEqual(cfg.qt_platform, "auto")
-        self.assertIsNone(cfg.force_hq_preview)
         self.assertIsNone(cfg.max_texture_size)
         self.assertEqual(cfg.log_level, "info")
 
@@ -78,6 +77,7 @@ class TestOverrideConfigParsing(unittest.TestCase):
         data = {
             "rendering": {"backend": "dx12"},
             "display": {"qt_rhi_backend": "d3d12", "qt_platform": "xcb"},
+            # An older file can still name a setting that is gone.
             "performance": {"force_hq_preview": True, "max_texture_size": 4096},
             "logging": {"level": "debug"},
         }
@@ -85,7 +85,6 @@ class TestOverrideConfigParsing(unittest.TestCase):
         self.assertEqual(cfg.backend, "dx12")
         self.assertEqual(cfg.qt_rhi_backend, "d3d12")
         self.assertEqual(cfg.qt_platform, "xcb")
-        self.assertTrue(cfg.force_hq_preview)
         self.assertEqual(cfg.max_texture_size, 4096)
         self.assertEqual(cfg.log_level, "debug")
 
@@ -134,10 +133,6 @@ class TestOverrideConfigParsing(unittest.TestCase):
     def test_parse_max_texture_size_zero_yields_none(self):
         cfg = _parse({"performance": {"max_texture_size": 0}})
         self.assertIsNone(cfg.max_texture_size)
-
-    def test_parse_force_hq_preview_absent_yields_none(self):
-        cfg = _parse({})
-        self.assertIsNone(cfg.force_hq_preview)
 
     def test_parse_low_vram_export_tiling_true(self):
         cfg = _parse({"performance": {"low_vram_export_tiling": True}})
@@ -369,24 +364,6 @@ class TestApplyOverride(unittest.TestCase):
         app_config = _make_app_config(preview_render_size=1600)
         apply(OverrideConfig(preview_render_size=None), app_config)
         self.assertEqual(app_config.preview_render_size, 1600)
-
-    def test_force_hq_preview_true_propagated(self):
-        cfg = OverrideConfig(force_hq_preview=True)
-        app_config = _make_app_config()
-        apply(cfg, app_config)
-        self.assertTrue(app_config.force_hq_preview)
-
-    def test_force_hq_preview_false_propagated(self):
-        cfg = OverrideConfig(force_hq_preview=False)
-        app_config = _make_app_config()
-        apply(cfg, app_config)
-        self.assertFalse(app_config.force_hq_preview)
-
-    def test_force_hq_preview_none_leaves_app_config_unchanged(self):
-        cfg = OverrideConfig(force_hq_preview=None)
-        app_config = _make_app_config()
-        apply(cfg, app_config)
-        self.assertIsNone(app_config.force_hq_preview)
 
     def test_low_vram_export_tiling_true_propagated(self):
         cfg = OverrideConfig(low_vram_export_tiling=True)

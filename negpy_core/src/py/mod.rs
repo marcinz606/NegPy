@@ -57,6 +57,8 @@ thread_local! {
         .ok();
     /// Set on a thread whose large work runs in `background()`, such as a thumbnail worker.
     static BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set on a thread whose large work runs in `beside()`, such as the one of the sharp view.
+    static BESIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Every core. A thread that joined `LOCAL` stays in it, so large work enters this pool
@@ -84,10 +86,26 @@ fn background() -> &'static rayon::ThreadPool {
     })
 }
 
+/// Three quarters of the cores, for work that can take a second. In `all_cores()` a call of the
+/// UI thread would wait behind it.
+fn beside() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        rayon::ThreadPoolBuilder::new()
+            .num_threads((cores - cores / 4).max(1))
+            .thread_name(|i| format!("negpy-beside-{i}"))
+            .build()
+            .expect("cannot start the negpy_core pool beside the UI")
+    })
+}
+
 /// The pool that large work from the calling thread enters.
 fn large_pool() -> &'static rayon::ThreadPool {
     if BACKGROUND.get() {
         background()
+    } else if BESIDE.get() {
+        beside()
     } else {
         all_cores()
     }

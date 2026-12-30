@@ -63,6 +63,28 @@ class TestCropPreviewFullParity(unittest.TestCase):
         self.assertEqual(cpu_metrics["active_roi"], gpu_metrics["active_roi"])
         self.assertIsNotNone(cpu_metrics["active_roi"])
 
+    def test_the_print_says_how_large_it_shows_the_photo(self):
+        """The canvas quotes its zoom against that, in the crop tool too, where the crop is not what is shown."""
+        from negpy.services.rendering.image_processor import ImageProcessor
+
+        processor = ImageProcessor()
+        if processor.engine_gpu is None:
+            self.skipTest("GPU engine not initialised")
+        settings, img = _cropped_and_warped_settings(), self._img()
+
+        def printed(size, **how):
+            return processor.run_pipeline(img, settings, "src", render_size_ref=size, readback_metrics=False, **how)[1]
+
+        size = float(max(img.shape))
+        self.assertEqual(printed(size)["print_scale"], 1.0)
+        self.assertEqual(printed(size, crop_preview_full=True)["print_scale"], 1.0)
+        small = printed(size / 4)
+        _y1, _y2, x1, x2 = small["active_roi"]
+        self.assertEqual(small["print_scale"], small["content_rect"][2] / (x2 - x1))
+        self.assertLess(small["print_scale"], 0.8)
+        _, tiled = processor.engine_gpu._process_tiled(img, settings, scale_factor=1.0)
+        self.assertEqual(tiled["print_scale"], 1.0)
+
     def test_full_frame_off_still_crops_on_gpu(self):
         """full_frame is opt-in: nothing here reaches for it unasked."""
         from negpy.services.rendering.image_processor import ImageProcessor

@@ -445,7 +445,7 @@ def test_gpu_fallback_during_compare_releases_dead_pool_textures_and_notifies():
     ctrl.state.compare_before = old_gpu_before
     ctrl.state.last_metrics["base_positive"] = _FakeGPUTex()
     ctrl.state.last_metrics["normalized_log"] = _FakeGPUTex()
-    ctrl.state.last_metrics["render_identity"] = ("h", ctrl.state.config)
+    ctrl.state.last_metrics["render_identity"] = ctrl.state.last_metrics["override_identity"] = ("h", ctrl.state.config)
 
     with patch("negpy.desktop.controller.GPUTexture", _FakeGPUTex):
         AppController._on_render_finished(
@@ -462,8 +462,8 @@ def test_gpu_fallback_during_compare_releases_dead_pool_textures_and_notifies():
     assert ctrl._last_render_identity is None
     assert "base_positive" not in ctrl.state.last_metrics
     assert "normalized_log" not in ctrl.state.last_metrics
-    assert "render_identity" not in ctrl.state.last_metrics
-    ctrl.gpu_textures_released.emit.assert_called_once()
+    assert not {"render_identity", "override_identity"} & set(ctrl.state.last_metrics)
+    ctrl.gpu_textures_released.emit.assert_called_once_with(True)
     ctrl.set_status.assert_called_once()
     assert isinstance(ctrl.state.compare_before, np.ndarray)
     ctrl.request_render.assert_called_once_with(keep_overlays=True)

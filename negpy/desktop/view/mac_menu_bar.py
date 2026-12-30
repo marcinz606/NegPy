@@ -273,7 +273,6 @@ class MacMenuBar(QMenuBar):
             ready=lambda: self._frame_open() or window.reference_pane.isVisible(),
             checked=lambda: window.reference_pane.isVisible(),
         )
-        self._add_main(menu, tr("HQ Preview"), action_id="toggle_hq", checked=lambda: state.hq_preview)
         menu.addSeparator()
         self._add_main(menu, tr("Film Strip"), action_id="toggle_film_strip", checked=window.film_strip_expanded)
         self._add_main(menu, tr("Controls"), action_id="toggle_right_panel", checked=lambda: window.drawer.isVisible())

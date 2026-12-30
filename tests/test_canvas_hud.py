@@ -174,9 +174,9 @@ def test_abort_takes_the_canvas_bars_track_on_every_background(qapp):
 
 def test_zoom_note_survives_a_metadata_refresh(qapp):
     hud = _hud()
-    hud.set_zoom_note("preview res · HQ off")
+    hud.set_zoom_note("100% · preview res")
     hud.update_info("roll.nef", "C-41")
-    assert hud.lbl_right.text() == "C-41 · preview res · HQ off"
+    assert hud.lbl_right.text() == "C-41 · 100% · preview res"
 
 
 def test_show_message_kind_colours_the_message(qapp):

@@ -72,10 +72,18 @@ class NormalizationProcessor:
         c = self.config
         return (c.crosstalk_strength, c.crosstalk_matrix, c.crosstalk_process)
 
-    def process(self, image: ImageBuffer, context: PipelineContext) -> ImageBuffer:
+    def _density(self, image: ImageBuffer, context: PipelineContext) -> ImageBuffer:
+        """The film's densities, unmixed."""
         # No upper clamp, mirroring normalization.wgsl, which clamps only the low side. Values
         # above 1.0 occur only with flat-field gain and must match the GPU.
         img_log = negpy_core.log_density_open(np.ascontiguousarray(image, dtype=np.float32))
+        return unmix_log_image(img_log, effective_crosstalk_matrix(self.config, context.process_mode))
+
+    def process_part(self, image: ImageBuffer, context: PipelineContext) -> ImageBuffer:
+        """`process` for a part of the photo, on the `final_bounds` in `context.metrics` that the whole photo gave."""
+        return normalize_log_image(self._density(image, context), context.metrics["final_bounds"])
+
+    def process(self, image: ImageBuffer, context: PipelineContext) -> ImageBuffer:
         # Shared prefilter, once for all five meters, with the ROI and buffer applied here. A
         # freehand analysis_rect overrides the crop ROI and centered buffer for the metered region.
         metered = downsample_for_meters(image, self.meter_size) if context.metered is None else context.metered
@@ -92,8 +100,8 @@ class NormalizationProcessor:
 
         # Capture-side dye unmix on the negative densities, before any metering, so the bounds,
         # anchor and cast refs all read the unmixed film.
+        img_log = self._density(image, context)
         unmix = effective_crosstalk_matrix(self.config, context.process_mode)
-        img_log = unmix_log_image(img_log, unmix)
         prefiltered = unmix_log_image(prefiltered, unmix)
 
         def analyze_base() -> LogNegativeBounds:

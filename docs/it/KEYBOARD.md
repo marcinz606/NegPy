@@ -191,7 +191,7 @@ Mentre è aperta una striscia di prova o un ventaglio di prove, `[` e `]` scorro
 ## Mouse
 | Comando | Azione |
 |-----|--------|
-| `Rotellina` | Aumenta / riduci lo zoom (fino al 400%); **Zoom con rotellina invertito** nelle Preferenze inverte la direzione |
+| `Rotellina` | Aumenta / riduci lo zoom (fino al 1600%); **Zoom con rotellina invertito** nelle Preferenze inverte la direzione |
 | `Alt` + `Rotellina` | Dimensione pennello su / giù, per i pennelli Correttivo, Graffio ed esclusione |
 | `Pizzico` | Aumenta / riduci lo zoom; con lo strumento Correttivo o Graffio attivo, oppure con il clic destro impostato per escludere, ridimensiona invece il pennello |
 | `Clic centrale` + `Trascinamento` | Sposta l'immagine ingrandita |

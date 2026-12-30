@@ -328,7 +328,7 @@ def test_the_crop_grows_back_after(ctl, between, found, live):
 
 
 def test_the_crop_grows_back_after_an_undo_on_another_preview_size(ctl):
-    """HQ Preview switched between the turn and the undo."""
+    """The preview has another size at the undo than at the turn."""
     small, ctl.state.preview_raw = ctl.state.preview_raw, _positions((1200, 1800))
     _slider(ctl, 5.0)
     first = ctl.state.config.geometry

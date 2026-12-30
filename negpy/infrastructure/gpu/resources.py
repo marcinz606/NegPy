@@ -242,6 +242,18 @@ class GPUTexture:
             self._rgba_scratch = None
 
 
+class UploadedPicture(GPUTexture):
+    """A picture that the CPU drew, for the canvas alone: no render writes into it, and no pool frees it."""
+
+    pooled = False
+
+    def __init__(self, pixels: np.ndarray) -> None:
+        h, w = pixels.shape[:2]
+        super().__init__(w, h, usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST | wgpu.TextureUsage.COPY_SRC)
+        self.upload(np.ascontiguousarray(pixels))
+        self._rgba_scratch = None  # it is uploaded once
+
+
 class RgbFrame(GPUTexture):
     """A finished picture as float32 RGB in a buffer, rows and pixels without gaps. No texture format
     holds RGB alone, and an unused alpha takes a third more memory.
