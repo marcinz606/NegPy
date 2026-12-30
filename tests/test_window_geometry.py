@@ -2,11 +2,13 @@ import unittest
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtCore import QRect, QSize, Qt
 from PyQt6.QtGui import QShowEvent
 from PyQt6.QtWidgets import QApplication, QMainWindow
 
 from conftest import FakeRepo
 
+from negpy.desktop.view import main_window
 from negpy.desktop.view.main_window import MainWindow, _DEFAULT_H, _DEFAULT_W, _clamp_geometry
 
 
@@ -68,6 +70,79 @@ def test_window_state_survives_restart(qapp: QApplication, mode: str) -> None:
         assert third.geometry() == normal
     finally:
         third.close()
+
+
+def test_a_window_with_a_blended_title_bar_reopens_where_it_was(qapp: QApplication, monkeypatch) -> None:
+    monkeypatch.setattr(main_window, "has_blended_title_bar", lambda _window: True)
+    screen = QApplication.primaryScreen().availableGeometry()
+    # Qt's offscreen windows have a thin frame, so the first place stays clear of the bottom.
+    for place in ((screen.x(), screen.y(), screen.width() // 2, screen.height() - 20), (screen.x() + 60, screen.y(), 480, 320)):
+        repo = _GeometryRepo()
+        first = _GeometryWindow(repo)
+        first.setGeometry(*place)
+        first.show()
+        qapp.processEvents()
+        closed_at = first.geometry()
+        first.close()
+        second = _GeometryWindow(repo)
+        assert second.geometry() == closed_at
+        second.setWindowState(Qt.WindowState.WindowMaximized)
+        second.show()
+        qapp.processEvents()
+        second.close()
+        third = _GeometryWindow(repo)
+        assert third.isMaximized()
+        third.showNormal()
+        qapp.processEvents()
+        assert third.geometry() == closed_at, "a maximized window keeps the place it goes back to"
+        third.close()
+
+
+def test_a_window_with_a_blended_title_bar_opens_without_a_saved_rectangle(qapp: QApplication, monkeypatch) -> None:
+    monkeypatch.setattr(main_window, "has_blended_title_bar", lambda _window: True)
+    repo = _GeometryRepo()
+    first = _GeometryWindow(repo)
+    first.setGeometry(60, 70, 480, 320)
+    first.close()
+    del repo.data["window_geometry"]
+    second = _GeometryWindow(repo)
+    assert second.geometry().size() == QSize(480, 320)
+    second.close()
+
+
+def test_a_window_with_a_blended_title_bar_comes_back_from_a_screen_that_is_gone(qapp: QApplication, monkeypatch) -> None:
+    monkeypatch.setattr(main_window, "has_blended_title_bar", lambda _window: True)
+    repo = _GeometryRepo()
+    first = _GeometryWindow(repo)
+    first.close()
+    repo.data["window_geometry"] = [9000, 9000, 480, 320]
+    second = _GeometryWindow(repo)
+    assert _inside(second.geometry().getRect(), QApplication.primaryScreen().availableGeometry().getRect())
+    second.close()
+
+
+def test_a_window_with_a_blended_title_bar_reopens_on_its_own_screen(qapp: QApplication, monkeypatch) -> None:
+    monkeypatch.setattr(main_window, "has_blended_title_bar", lambda _window: True)
+    repo = _GeometryRepo()
+    _GeometryWindow(repo).close()
+    place = [-1500, 40, 480, 320]
+    repo.data["window_geometry"] = place
+    second_screen = SimpleNamespace(availableGeometry=lambda: QRect(-1600, 0, 1600, 1000))
+    monkeypatch.setattr(main_window.QApplication, "screenAt", lambda spot: second_screen if spot == QRect(*place).center() else None)
+    window = _GeometryWindow(repo)
+    assert list(window.geometry().getRect()) == place
+    window.close()
+
+
+def test_a_usual_title_bar_leaves_the_place_to_qt(qapp: QApplication) -> None:
+    repo = _GeometryRepo()
+    first = _GeometryWindow(repo)
+    first.setGeometry(60, 70, 480, 320)
+    first.close()
+    repo.data["window_geometry"] = [200, 210, 640, 400]
+    window = _GeometryWindow(repo)
+    assert window.geometry().size() == QSize(480, 320)
+    window.close()
 
 
 @pytest.mark.parametrize("encoded", [None, "not valid geometry", "", 123])

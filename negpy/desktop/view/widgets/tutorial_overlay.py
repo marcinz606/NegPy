@@ -10,8 +10,9 @@ from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, pyqtSigna
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion, QTextOption
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QTextBrowser, QVBoxLayout, QWidget
 
+from negpy.desktop.view.mac_title_bar import has_blended_title_bar
 from negpy.desktop.view.styles.icons import small
-from negpy.desktop.view.styles.templates import hint_label, icon_text, labeled_action, set_hint_kind, with_alpha
+from negpy.desktop.view.styles.templates import TOP_ROW_HEIGHT, hint_label, icon_text, labeled_action, set_hint_kind, with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.step_combo import StepCombo
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
@@ -449,13 +450,15 @@ class TutorialOverlay(QWidget):
         self._popup.adjustSize()
         pw, ph = self._POPUP_W, self._popup.height()
         ow, oh, m = self.width(), self.height(), 8
+        # A Mac's window buttons lie on the top row, above the overlay.
+        head = TOP_ROW_HEIGHT if has_blended_title_bar(self._win) else m
 
         if self._hole is None:
             self._popup.setGeometry((ow - pw) // 2, (oh - ph) // 2, pw, ph)
             return
 
         hi = self._hole.adjusted(-self._PAD, -self._PAD, self._PAD, self._PAD)
-        top = max(m, min(int(hi.top()), oh - ph - m))
+        top = max(head, min(int(hi.top()), oh - ph - m))
         center_x = max(m, min(int(hi.center().x()) - pw // 2, ow - pw - m))
         spots = [
             QRectF(x, y, pw, ph)
@@ -467,7 +470,7 @@ class TutorialOverlay(QWidget):
                 (m, top),
                 (ow - pw - m, top),
             )
-            if m <= x <= ow - pw - m and m <= y <= oh - ph - m
+            if m <= x <= ow - pw - m and head <= y <= oh - ph - m
         ]
         clear = [r for r in spots if not r.intersects(hi)]
         if clear:
@@ -477,7 +480,7 @@ class TutorialOverlay(QWidget):
             return
         # A target that fills the window, the canvas: the card sits in its bottom-right corner.
         x = max(m, min(int(hi.right()) - self._GAP - pw, ow - pw - m))
-        y = max(m, min(int(hi.bottom()) - self._GAP - ph, oh - ph - m))
+        y = max(head, min(int(hi.bottom()) - self._GAP - ph, oh - ph - m))
         self._popup.setGeometry(x, y, pw, ph)
 
     def _covered(self, card: QRectF) -> float:

@@ -9,6 +9,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMainWindow, QPushButton, QVBoxLayout, QWidget
 
 from negpy.desktop.view import shortcut_registry
+from negpy.desktop.view.styles.templates import TOP_ROW_HEIGHT
+from negpy.desktop.view.widgets import tutorial_overlay
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.section_help_dialog import has_guide
 from negpy.desktop.view.widgets.tutorial_demo import write_demo
@@ -129,6 +131,38 @@ def test_skip_step_advances_without_the_task() -> None:
     overlay, _ = _started(_host(), steps)
     _click(overlay._next_btn)
     assert overlay.index == 1
+
+
+def test_the_card_stays_below_a_macs_window_buttons(monkeypatch) -> None:
+    win = _host()
+    target = QPushButton("Target", win)
+    target.show()
+    overlay, _ = _started(win, [TutorialStep("A", "Look", "x", lambda _: target)])
+    tops = {}
+    for blended in (False, True):
+        monkeypatch.setattr(tutorial_overlay, "has_blended_title_bar", lambda _win, blended=blended: blended)
+        for rect in ((600, 0, 120, 30), (0, 0, win.width(), 40), (0, 0, win.width(), win.height())):
+            target.setGeometry(*rect)
+            overlay.goto(0)
+            tops.setdefault(blended, []).append(overlay._popup.y())
+    assert min(tops[False]) < TOP_ROW_HEIGHT <= min(tops[True])
+
+    target.setGeometry(win.width() - 300, 0, 300, win.height())
+    overlay.goto(0)
+    assert overlay._popup.y() == TOP_ROW_HEIGHT
+    assert overlay._popup.geometry().right() < target.x()
+
+    card = overlay._popup.height()
+    # Room for the card only above the target, and there it would lie on the buttons.
+    win.resize(win.width(), card + 200)
+    target.setGeometry(0, card + 60, win.width(), 20)
+    overlay.goto(0)
+    assert overlay._popup.y() >= TOP_ROW_HEIGHT
+
+    win.resize(win.width(), card + 100)
+    target.setGeometry(0, 0, win.width(), card + 30)
+    overlay.goto(0)
+    assert overlay._popup.y() == TOP_ROW_HEIGHT
 
 
 def test_target_takes_real_clicks_through_the_mask() -> None:

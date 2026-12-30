@@ -30,6 +30,7 @@ class OverflowBar(QWidget):
         self._height = height
         self._min_item = min_item
         self._inset = inset
+        self._left = inset
         self._items: list[tuple[QWidget, str]] = []
         self._mins: list[int] = []
         self._pinned = -1
@@ -51,6 +52,14 @@ class OverflowBar(QWidget):
         self._mins.append(min_width or self._min_item)
         self._items.append((btn, label))
 
+    def set_title_bar_room(self, room: int) -> None:
+        """Start the tabs clear of the window's buttons, which take *room* at the left on a Mac."""
+        left = max(self._inset, room + THEME.space_md if room else 0)
+        if left != self._left:
+            self._left = left
+            self.updateGeometry()
+            self._relayout()
+
     @property
     def buttons(self) -> list[QWidget]:
         return [widget for widget, _label in self._items]
@@ -69,10 +78,10 @@ class OverflowBar(QWidget):
         return sum(self._own_width(self._items[i][0]) or self._mins[i] for i in items)
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(self._min_item + self.OVERFLOW_W + 2 * self._inset, self._height)
+        return QSize(self._min_item + self.OVERFLOW_W + self._left + self._inset, self._height)
 
     def sizeHint(self) -> QSize:
-        return QSize((self._room(range(len(self._items))) or self._min_item) + 2 * self._inset, self._height)
+        return QSize((self._room(range(len(self._items))) or self._min_item) + self._left + self._inset, self._height)
 
     def event(self, event) -> bool:
         # A tab's count changed, maybe while the bar was hidden.
@@ -113,7 +122,7 @@ class OverflowBar(QWidget):
     def _relayout(self) -> None:
         if not self._items:
             return
-        inner = max(0, self.width() - 2 * self._inset)
+        inner = max(0, self.width() - self._left - self._inset)
         visible = self._visible_items(inner)
         self._hidden = [i for i in range(len(self._items)) if i not in visible]
 
@@ -129,7 +138,7 @@ class OverflowBar(QWidget):
             # A tab is tight, so each gets what it shows now and an equal part of the rest.
             mins = needs
         room -= sum(mins)
-        x = self._inset
+        x = self._left
         slot = 0
         for i, width, least in zip(visible, own, mins):
             if not width:

@@ -1,17 +1,19 @@
 import sys
 import unittest
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from PyQt6.QtCore import QPoint, Qt
-from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QMenu, QPushButton
+from PyQt6.QtCore import QEvent, QObject, QPoint, Qt
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QLabel, QMenu, QPushButton, QWidget
 
 from negpy.desktop.proof_session import ProofSession
 from negpy.features.proof.logic import ProofCell, ProofKind
 from negpy.features.exposure.models import ExposureConfig
 from negpy.desktop.view.canvas.toolbar import DEFAULT_TOOLBAR_IDS, TOOLBAR_ITEM_BY_ID, TOOLBAR_ITEMS, ActionToolbar, load_toolbar_items
 from negpy.desktop.view.shortcut_registry import display_key
+from negpy.desktop.view.widgets.segmented_choice import SegmentedChoice
 from negpy.desktop.session import ToolMode
 from negpy.domain.models import WorkspaceConfig
 
@@ -445,6 +447,23 @@ class TestToolbarCustomization(unittest.TestCase):
         tb._item_ids = ["prev", "flip_h", "flip_v", "zoom"]
         tb._rebuild_row()
         self.assertEqual(self._fold(tb), [("flip_h", "flip_v"), ("prev",), ("zoom",)])
+
+    def test_the_row_starts_clear_of_a_macs_window_buttons(self):
+        from negpy.desktop.view.styles.theme import THEME
+
+        tb = _make_toolbar()
+        tb.show()
+        tb.set_available_width(1600)
+        start, width = tb.mode_switch.x(), tb._bar_width()
+        tb.set_available_width(width)
+        shown = _visible_item_count(tb)
+
+        tb.set_title_bar_room(74, moves_window=True)
+        self.assertEqual(tb.mode_switch.x(), 74 + 2 * THEME.space_md)
+        self.assertLess(_visible_item_count(tb), shown)
+
+        tb.set_title_bar_room(0, moves_window=False)
+        self.assertEqual((tb.mode_switch.x(), _visible_item_count(tb)), (start, shown))
 
     def test_menu_actions_on_the_row_hide_before_the_stock_controls(self):
         tb = _make_toolbar()
@@ -962,6 +981,18 @@ class TestExportMirror(unittest.TestCase):
         self.assertTrue(tb._ov_export_action.text().startswith("Export Roll"))
         menu.actions()[1].setChecked(True)
         self.assertEqual(tb.btn_export.text().strip(), "Export Selected")
+
+    def test_only_the_names_that_do_not_fit_go(self):
+        tb, _source, _menu = self._mirrored()
+        tb.show()
+        tb.set_available_width(4000)
+        QApplication.processEvents()
+        all_names = tb._bar_width()
+        for _ in range(3):
+            tb.set_available_width(all_names - 1)
+            QApplication.processEvents()
+            self.assertEqual((tb.btn_export.text().strip(), tb.btn_tools.text().strip()), ("Frame", "Tools"))
+            self.assertLess(tb._bar_width(), all_names)
 
     def test_a_narrow_bar_shortens_the_export_label_before_it_hides_a_button(self):
         tb, _source, menu = self._mirrored()
@@ -1626,6 +1657,174 @@ def test_the_average_row_says_what_the_frame_has_applied(qapp):
         state.config.process = replace(state.config.process, use_luma_average=True)
         tb._sync_tool_row()
     assert tb.average_hint.text() == "Applied: Luma"
+
+
+def _open_row(name: str) -> ActionToolbar:
+    tb = _make_toolbar()
+    state = tb.session.state
+    if name == "table":
+        tb.set_light_table(True)
+    elif name == "tool":
+        state.active_tool = ToolMode.KEYSTONE_LINES
+    elif name == "zones":
+        state.zones_overlay = True
+    elif name == "proof":
+        state.proof = ProofSession(ProofKind.COLOR, cells=[ProofCell("Ektacolor", (0, 0), ExposureConfig())])
+    elif name == "average":
+        state.average_peek = True
+        state.average_peek_axes = {"use_luma_average": True, "use_color_average": True, "use_cast_average": False}
+        state.config.process = WorkspaceConfig().process
+    with patch("negpy.desktop.view.canvas.toolbar.rolls.frame_saved_baseline", return_value=None):
+        tb._sync_tool_row()
+    tb.show()
+    return tb
+
+
+@pytest.mark.parametrize("name", ["photo", "tool", "proof", "zones", "average", "table"])
+def test_a_row_leaves_a_place_to_move_the_window_by(qapp, name):
+    tb = _open_row(name)
+    controls = (QAbstractButton, QLabel, SegmentedChoice)
+
+    def empty_before_the_row():
+        row = next(row for row in tb._folded_rows if not row.isHidden())
+        starts = [w.mapTo(tb, QPoint(0, 0)).x() for w in row.findChildren(QWidget) if isinstance(w, controls) and w.isVisibleTo(tb)]
+        buttons_end = tb.layout().contentsMargins().left()
+        return min(starts, default=tb.width()) - (buttons_end if tb.mode_switch.isHidden() else tb.mode_switch.geometry().right() + 1)
+
+    tb.set_title_bar_room(74, moves_window=True)
+    gaps, given_up = [], 0
+    for width in (*range(1600, 400, -7), 1600):
+        tb.resize(width, tb.height())
+        tb.set_available_width(width)
+        needed = tb._bar_width()
+        if tb._view_row.layout().contentsMargins().left() == 0:
+            given_up += 1
+            assert tb.mode_switch.isHidden() and needed + 40 > width, "the row still had room for it"
+        elif needed <= width:
+            gaps.append(empty_before_the_row())
+    assert len(gaps) > 50 and min(gaps) >= 40
+    assert (given_up > 0) == (name != "photo"), "a row that is too wide takes the place"
+
+
+def test_a_fold_asked_for_in_the_middle_of_another_waits(qapp):
+    tb = _open_row("tool")
+    tb.set_available_width(1)
+    narrow = tb._bar_width()
+
+    class Asks(QObject):
+        left = 1
+
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.Show and self.left:
+                self.left -= 1
+                tb._relayout()
+            return False
+
+    asks = Asks()
+    tb.mode_switch.installEventFilter(asks)
+    tb.set_available_width(narrow + 10)
+    assert asks.left == 0 and tb.mode_switch.isHidden()
+
+
+def test_a_fold_that_always_asks_for_another_ends(qapp):
+    tb = _open_row("tool")
+    with patch.object(tb, "_fold", side_effect=lambda _w: tb._relayout()) as fold:
+        tb.set_available_width(500)
+        assert fold.call_count == 3
+    tb.set_available_width(4000)
+    assert tb.tool_hint.isVisibleTo(tb)
+
+
+def test_a_folded_mode_switch_gives_its_focus_to_no_button(qapp):
+    tb = _open_row("tool")
+    tb.set_available_width(4000)
+    tb.mode_switch.setFocus()
+    assert tb.focusWidget() is tb.mode_switch
+    tb.set_available_width(1)
+    assert tb.mode_switch.isHidden() and tb.focusWidget() is None
+
+
+def _visible(tb: ActionToolbar) -> list[QWidget]:
+    return [w for w in tb.findChildren(QWidget) if w.isVisibleTo(tb)]
+
+
+@pytest.mark.parametrize("name", ["tool", "proof", "zones", "average", "table"])
+def test_a_row_with_its_own_way_out_drops_the_mode_switch_last(qapp, name):
+    tb = _open_row(name)
+    tb.set_available_width(4000)
+    folds = []
+    while True:
+        shown = _visible(tb)
+        if not folds or shown != folds[-1]:
+            folds.append(shown)
+        width = tb._bar_width()
+        tb.set_available_width(width - 1)
+        if tb._bar_width() == width:
+            break
+    assert len(folds) > 2
+    assert all(tb.mode_switch in shown for shown in folds[:-1]) and tb.mode_switch not in folds[-1]
+    tb.set_available_width(4000)
+    assert not tb.mode_switch.isHidden()
+
+
+def _sync_row(tb: ActionToolbar) -> None:
+    with patch("negpy.desktop.view.canvas.toolbar.rolls.frame_saved_baseline", return_value=None):
+        tb._sync_tool_row()
+
+
+def _assert_folded_for_its_width(tb: ActionToolbar) -> None:
+    shown = _visible(tb)
+    tb.set_available_width(tb._available_width)
+    assert shown == _visible(tb)
+
+
+def test_a_row_folds_again_when_the_tool_in_it_changes(qapp):
+    tb = _open_row("tool")
+    state = tb.session.state
+    steps = [(tool, False) for tool in (ToolMode.WB_PICK, ToolMode.CROP_MANUAL, ToolMode.CLONE, ToolMode.WB_PICK)]
+    steps.insert(3, (ToolMode.CLONE, True))
+    folds = set()
+    for available in range(300, 1100, 20):
+        tb.set_available_width(available)
+        for state.active_tool, state.clone_picking in steps:
+            _sync_row(tb)
+            _assert_folded_for_its_width(tb)
+            folds.add((tb.tool_hint.isHidden(), tb.mode_switch.isHidden()))
+    assert folds == {(False, False), (True, False), (True, True)}
+
+
+def test_the_average_row_folds_again_when_its_text_changes(qapp):
+    tb = _open_row("average")
+    process = tb.session.state.config.process
+    for available in range(300, 1100, 20):
+        tb.set_available_width(available)
+        for applied in (True, False):
+            tb.session.state.config.process = replace(process, use_luma_average=applied, use_color_average=applied)
+            _sync_row(tb)
+            _assert_folded_for_its_width(tb)
+
+
+def test_the_light_table_row_folds_again_when_the_selection_grows(qapp):
+    tb = _open_row("table")
+    for available in range(300, 1300, 10):
+        tb.set_available_width(available)
+        for count in (1, 1240, 1):
+            with patch.object(tb, "_selected_frames", return_value=[{}] * count):
+                tb._sync_light_table_row()
+            _assert_folded_for_its_width(tb)
+
+
+@pytest.mark.parametrize("mode", ["photo", "roll"])
+def test_the_photo_and_the_roll_row_keep_the_mode_switch(qapp, mode):
+    tb = _open_row("zones")
+    tb.set_available_width(1)
+    assert tb.mode_switch.isHidden()
+    tb.set_mode(mode)
+    tb.session.state.zones_overlay = False
+    tb._sync_tool_row()
+    assert not tb.mode_switch.isHidden()
+    tb.set_available_width(1)
+    assert not tb.mode_switch.isHidden()
 
 
 def _average_toolbar(baseline):

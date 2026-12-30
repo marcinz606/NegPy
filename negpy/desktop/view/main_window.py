@@ -5,7 +5,7 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 from PIL import Image
-from PyQt6.QtCore import QByteArray, Qt, QEvent, QTimer, pyqtSignal
+from PyQt6.QtCore import QByteArray, Qt, QEvent, QRect, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -34,6 +34,14 @@ from negpy.desktop.view.canvas.toolbar import ActionToolbar
 from negpy.desktop.view.canvas.widget import ImageCanvas
 from negpy.desktop.view.keyboard_shortcuts import RetouchDeleteKeyFilter, SpacePanKeyFilter, setup_keyboard_shortcuts
 from negpy.desktop.view.mac_menu_bar import install_mac_menus
+from negpy.desktop.view.mac_title_bar import (
+    TitleBarMouse,
+    blend_title_bar,
+    fit_title_bar,
+    has_blended_title_bar,
+    ignore_safe_area,
+    mark_unsaved,
+)
 from negpy.desktop.view.shortcut_hints import HINT_MS, ShortcutHints
 from negpy.desktop.view.shortcut_registry import tooltip_with_shortcut
 from negpy.desktop.view.sidebar.custom_routing_dialog import CustomRoutingDialog
@@ -183,6 +191,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, controller: AppController):
         super().__init__()
+        blend_title_bar(self)
         self.controller = controller
         self.state = controller.state
         self._export_size_shape: Optional[tuple[int, ...]] = None
@@ -212,20 +221,28 @@ class MainWindow(QMainWindow):
 
         self.tutorial_overlay = TutorialOverlay(self)
         self.tutorial_overlay.finished.connect(self._on_tutorial_finished)
+        self._title_bar_mouse = TitleBarMouse(self, (self.toolbar, self.right_panel.group_switcher, self.tutorial_overlay))
+        ignore_safe_area(self)
 
     def _restore_window_geometry(self) -> None:
         """Restore the window state and geometry, with a legacy size/position fallback."""
+        raw = self.controller.session.repo.get_global_setting("window_geometry")
+        saved = None
+        if isinstance(raw, list) and len(raw) == 4 and raw[2] > 0 and raw[3] > 0:
+            saved = tuple(int(v) for v in raw)
         encoded = self.controller.session.repo.get_global_setting("window_geometry_qt")
         if isinstance(encoded, str) and self.restoreGeometry(QByteArray.fromBase64(encoded.encode("utf-8"))):
+            if saved and has_blended_title_bar(self):
+                # Qt kept room for a title bar above the content.
+                on, state = QApplication.screenAt(QRect(*saved).center()) or self.screen(), self.windowState()
+                self.setWindowState(Qt.WindowState.WindowNoState)
+                self.setGeometry(*_clamp_geometry(saved, on.availableGeometry().getRect()))
+                self.setWindowState(state)
             return
         screen = QApplication.primaryScreen()
         if screen is None:
             self.resize(_DEFAULT_W, _DEFAULT_H)
             return
-        raw = self.controller.session.repo.get_global_setting("window_geometry")
-        saved = None
-        if isinstance(raw, list) and len(raw) == 4 and raw[2] > 0 and raw[3] > 0:
-            saved = tuple(int(v) for v in raw)
         rect = screen.availableGeometry()
         x, y, w, h = _clamp_geometry(saved, (rect.x(), rect.y(), rect.width(), rect.height()))
         self.resize(w, h)
@@ -262,6 +279,9 @@ class MainWindow(QMainWindow):
             else:
                 # Qt restores a dock's width late, and again when a maximized window gets its size.
                 QTimer.singleShot(0, self._fit_panel_to_tabs)
+        elif event.type() == QEvent.Type.WindowStateChange and obj is self.windowHandle():
+            # The native window hears of it once the change is over. A widget hears of its own change at the start.
+            QTimer.singleShot(0, self._sync_title_bar)
         return False
 
     def _fit_panel_to_tabs(self) -> None:
@@ -272,8 +292,28 @@ class MainWindow(QMainWindow):
         if width - _TAB_ROW_GROWTH <= self.drawer.width() < width:
             self.resizeDocks([self.drawer], [width], Qt.Orientation.Horizontal)
 
+    def _sync_title_bar(self, *_args) -> None:
+        """Fit the title bar to the row under it, and keep that row clear of the window's buttons: the toolbar,
+        or the tabs of a panel docked at the left."""
+        if not self.isVisible():
+            return  # showEvent does it.
+        tabs = self.right_panel.group_switcher
+        panel_first = (
+            not self.drawer.isHidden()
+            and not self.drawer.isFloating()
+            and self.dockWidgetArea(self.drawer) == Qt.DockWidgetArea.LeftDockWidgetArea
+        )
+        height = (tabs if panel_first else self.toolbar).height()
+        room = fit_title_bar(self, height)
+        self.toolbar.set_title_bar_room(0 if panel_first else room, moves_window=room > 0)
+        for part in (tabs, self.drawer):
+            part.set_title_bar_room(room if panel_first else 0)
+        rows = [self.toolbar, self.tutorial_overlay, *([tabs] if panel_first else [])]
+        self._title_bar_mouse.set_rows(height, *(rows if room else []))
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._sync_title_bar()
         # The window handle, and so its screen, only exists once shown. Wire monitor-profile
         # detection once, then track screen changes.
         if not getattr(self, "_monitor_wired", False):
@@ -281,6 +321,7 @@ class MainWindow(QMainWindow):
             handle = self.windowHandle()
             if handle is not None:
                 handle.screenChanged.connect(lambda _screen: self._refresh_monitor_profile())
+                handle.installEventFilter(self)
             # force=True so a persisted override is resolved even when detection is None.
             self._refresh_monitor_profile(force=True)
 
@@ -485,6 +526,8 @@ class MainWindow(QMainWindow):
         if isinstance(saved_docks, str) and saved_docks:
             self.restoreState(QByteArray.fromBase64(saved_docks.encode("ascii")))
         self.drawer.installEventFilter(self)
+        for moved in (self.drawer.visibilityChanged, self.drawer.topLevelChanged, self.drawer.dockLocationChanged):
+            moved.connect(self._sync_title_bar)
         # The visibility keys are what the toggles write, so they win over the dock snapshot.
         self.drawer.setVisible(repo.get_global_setting("panel_right_visible", True))
         self.strip_splitter.setSizes(_strip_sizes(repo))
@@ -513,6 +556,7 @@ class MainWindow(QMainWindow):
             self.setWindowTitle(tr("{prefix}NegPy — {tool_prefix}{filename}", prefix=prefix, tool_prefix=tool_prefix, filename=filename))
         else:
             self.setWindowTitle(tr("NegPy"))
+        mark_unsaved(self, state.is_dirty)
 
     def _show_scan_tab(self) -> None:
         if not self.drawer.isVisible():

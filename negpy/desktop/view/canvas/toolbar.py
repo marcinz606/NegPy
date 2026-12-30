@@ -170,6 +170,9 @@ _ZOOM_PRESETS = (25, 50, 100, 200, 400)
 _MODES = ("photo", "roll")
 _MODE_SETTING_KEY = "toolbar_mode"
 
+# The empty width at the start of a row to move the window by, where the bar is its title bar.
+_DRAG_ROOM = 40
+
 # (state flag, icon, label, shortcut id, tooltip); index 0 is the edit itself.
 _VIEW_SOURCES: tuple[tuple[str, str, str, str, str], ...] = (
     ("", "ph.image", tr("Print"), "", tr("The edit, as it prints")),
@@ -858,6 +861,8 @@ class ActionToolbar(QWidget):
         }
         self._row_sequence: list[tuple[QWidget, bool]] = []
         self._available_width = 0
+        self._drag_room = 0
+        self._folding = self._fold_again = False
         self._zoom_percent = 100
         self._item_ids = load_toolbar_items(self.session.repo)
         self._rebuild_row()
@@ -867,6 +872,15 @@ class ActionToolbar(QWidget):
         self._build_zone_row(v_layout)
         self._build_average_row(v_layout)
         self._build_light_table_row(v_layout, icon_size, btn_height)
+
+        self._folded_rows = (
+            self._view_row,
+            self._tool_row,
+            self._proof_row,
+            self._zone_row,
+            self._average_row,
+            self._light_table_row,
+        )
 
         main_layout.addWidget(self.mode_switch)
         main_layout.addWidget(self._create_separator())
@@ -1125,7 +1139,7 @@ class ActionToolbar(QWidget):
             lines.append(tr("Far from the scene color") if scene else tr("Far from the roll color"))
         self.average_hint.setText(" · ".join(lines))
         set_hint_kind(self.average_hint, "warning" if outlier else "muted")
-        self.average_hint.setVisible(True)
+        self._relayout()
 
     def _saved_baseline(self, state, scope=None):
         """The baseline the frame's averages read, or the one *scope* names."""
@@ -1237,7 +1251,11 @@ class ActionToolbar(QWidget):
     def _sync_light_table_row(self) -> None:
         """The count and the marks every selected frame shares; the toggles never set state themselves."""
         frames = self._selected_frames()
-        self.selection_count.setText(count_of(len(frames), "frame"))
+        count = count_of(len(frames), "frame")
+        if count != self.selection_count.text():
+            self.selection_count.setText(count)
+            if not self._light_table_row.isHidden():
+                self._relayout()
         for btn, mark in ((self.btn_lt_keep, "keeper"), (self.btn_lt_reject, "excluded")):
             btn.blockSignals(True)
             btn.setChecked(bool(frames) and all(f.get(mark) for f in frames))
@@ -1287,13 +1305,16 @@ class ActionToolbar(QWidget):
         state = self.session.state
         mode = state.active_tool
         spec = _TOOL_ROWS.get(mode)
+        new_hint = False
         if spec is not None:
             name, hint, _path = spec
             button = self._find_widget(_TOOL_BUTTON_PATHS.get(mode, ""))
             self.tool_name.setIcon(self._bar_icon(self.tool_name, button.icon()) if button is not None else QIcon())
             self.tool_name.setText(icon_text(name) if button is not None else name)
             self.tool_name.setMinimumWidth(self.tool_name.sizeHint().width())
-            self.tool_hint.setText(_CLONE_SOURCE_HINT if mode == ToolMode.CLONE and state.clone_picking else hint)
+            hint = _CLONE_SOURCE_HINT if mode == ToolMode.CLONE and state.clone_picking else hint
+            new_hint = hint != self.tool_hint.text()
+            self.tool_hint.setText(hint)
             self.tool_name.setToolTip(self.tool_hint.text())
             self.btn_tool_undo.setEnabled(state.undo_index > 0)
             self.btn_tool_redo.setEnabled(state.undo_index < state.max_history_index)
@@ -1320,6 +1341,8 @@ class ActionToolbar(QWidget):
             self._zone_row.setVisible(rows[2])
             self._average_row.setVisible(rows[3])
             self._sync_rows()
+        elif swapped or new_hint:
+            self._relayout()
         if self._tool_slider is not None:
             self._tool_slider.setEnabled(self._tool_slider_source.isEnabled())
             if not swapped:
@@ -1942,16 +1965,7 @@ class ActionToolbar(QWidget):
 
     def _activate_layout(self) -> None:
         # Innermost first: an outer layout reads its rows' size hints as of their last activation.
-        for widget in (
-            self._view_row,
-            self._tool_row,
-            self._proof_row,
-            self._zone_row,
-            self._average_row,
-            self._light_table_row,
-            self._rows,
-            self,
-        ):
+        for widget in (self.export_split, *self._folded_rows, self._rows, self):
             layout = widget.layout()
             if layout is not None:
                 layout.activate()
@@ -2162,13 +2176,61 @@ class ActionToolbar(QWidget):
         if not self.isWindow() and event.size().width() != event.oldSize().width():
             self.set_available_width(self.width())
 
+    def set_title_bar_room(self, room: int, moves_window: bool) -> None:
+        """Start the bar clear of the window's buttons, which take *room* at the left on a Mac, and keep
+        _DRAG_ROOM empty where the bar *moves_window*. The Roll row has the name of the roll to drag,
+        and in a wider window the empty part before its filter box."""
+        layout = self.layout()
+        assert layout is not None
+        margins = layout.contentsMargins()
+        left = max(THEME.space_xl, room + 2 * THEME.space_md if room else 0)
+        drag_room = _DRAG_ROOM if moves_window else 0
+        if (margins.left(), self._drag_room) != (left, drag_room):
+            margins.setLeft(left)
+            layout.setContentsMargins(margins)
+            self._drag_room = drag_room
+            self._relayout()
+
+    def _start_rows_at(self, x: int) -> None:
+        for row in self._folded_rows:
+            layout = row.layout()
+            if layout is not None:
+                layout.setContentsMargins(x, 0, 0, 0)
+
     def _relayout(self) -> None:
         self.set_available_width(self._available_width or self.width())
+
+    def _fit_mode_switch(self, w: int) -> None:
+        """The Photo | Roll switch goes last, and only beside a row that can be left without it: by Done, by × or by
+        the Light Table button. When the row is too wide even then, it takes the place to move the window by."""
+        if self._bar_width() > w:
+            self.mode_switch.clearFocus()  # Qt would pass the focus on to a button, and Space would press it.
+            self.mode_switch.setVisible(False)
+            if self._bar_width() > w:
+                self._start_rows_at(0)
+        self._activate_layout()
 
     def set_available_width(self, w: int) -> None:
         """Show as many of the chosen controls as fit the bar width. The overflow menu always
         carries the full action set (see _init_ui), so the menu does not follow the row."""
         self._available_width = w
+        # To show a control can lay the window out, and that can ask for a fold in the middle of this one.
+        # The new one waits its turn. A few turns are enough, and they cannot go on for ever.
+        self._fold_again = True
+        if self._folding:
+            return
+        self._folding = True
+        try:
+            for _ in range(3):
+                if self._fold_again:
+                    self._fold_again = False
+                    self._fold(self._available_width)
+        finally:
+            self._folding = False
+
+    def _fold(self, w: int) -> None:
+        self.mode_switch.setVisible(True)
+        self._start_rows_at(self._drag_room)
 
         if not self._tool_row.isHidden():
             # The hint goes first, then the slider: the name, undo and Done always stay.
@@ -2179,7 +2241,7 @@ class ActionToolbar(QWidget):
                 if self._bar_width() <= w:
                     break
                 widget.setVisible(False)
-            self._activate_layout()
+            self._fit_mode_switch(w)
             return
         if not self._proof_row.isHidden():
             for widget, used in self._proof_folds:
@@ -2188,7 +2250,7 @@ class ActionToolbar(QWidget):
                 if self._bar_width() <= w:
                     break
                 widget.setVisible(False)
-            self._activate_layout()
+            self._fit_mode_switch(w)
             return
         if not self._average_row.isHidden():
             # The name goes first, then the hint; the averages, Apply and close always stay.
@@ -2199,7 +2261,7 @@ class ActionToolbar(QWidget):
                 if self._bar_width() <= w:
                     break
                 widget.setVisible(False)
-            self._activate_layout()
+            self._fit_mode_switch(w)
             return
         if not self._zone_row.isHidden():
             # The name goes first, then the legend's readout.
@@ -2210,7 +2272,7 @@ class ActionToolbar(QWidget):
                 if self._bar_width() <= w:
                     break
                 step(False)
-            self._activate_layout()
+            self._fit_mode_switch(w)
             return
         if not self._light_table_row.isHidden():
             # The count goes first, then the buttons' names (their tooltips still name them), then
@@ -2225,7 +2287,7 @@ class ActionToolbar(QWidget):
                 if self._bar_width() <= w:
                     break
                 step(False)
-            self._activate_layout()
+            self._fit_mode_switch(w)
             return
         if self._view_row.isHidden():
             return

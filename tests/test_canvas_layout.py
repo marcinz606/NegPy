@@ -1,19 +1,24 @@
 """Where the toolbar, the canvas, the info line and the Film Strip lie in the real window."""
 
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from conftest import FakeRepo, shut_window
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QDockWidget, QWidget
 
 from negpy.desktop.controller import AppController
 from negpy.desktop.session import DesktopSessionManager, ToolMode
+from negpy.desktop.view import mac_title_bar, main_window
 from negpy.desktop.view.canvas import widget
+from negpy.desktop.view.mac_title_bar import TitleBarMouse
 from negpy.desktop.view.main_window import _STRIP_DEFAULT_SPLIT, MainWindow, _strip_sizes
 from negpy.desktop.view.shortcut_registry import display_key
-from negpy.desktop.view.styles.templates import BAR_BUTTON_HEIGHT, INFO_LINE_HEIGHT
+from negpy.desktop.view.styles.templates import BAR_BUTTON_HEIGHT, INFO_LINE_HEIGHT, TOP_ROW_HEIGHT
+from negpy.desktop.view.widgets import tutorial_overlay
 from negpy.desktop.view.widgets.edge_arrow import EDGE_WIDTH
 from negpy.infrastructure.storage.repository import StorageRepository
 
@@ -27,7 +32,12 @@ def window(qapp, tmp_path_factory):
         mp.setattr(MainWindow, "_maybe_restore_session", lambda self: None)
         mp.setattr(widget, "GPUDevice", SimpleNamespace(get=lambda: SimpleNamespace(is_available=False)))
         controller = AppController(DesktopSessionManager(repo))
-        window = MainWindow(controller)
+        blended = []
+        mp.setattr(main_window, "blend_title_bar", lambda win: blended.append((win, win.testAttribute(Qt.WidgetAttribute.WA_Resized))))
+        with patch.object(mac_title_bar, "has_blended_title_bar", return_value=True):
+            window = MainWindow(controller)
+        assert blended == [(window, False)], "the place of a window depends on its title bar"
+        assert tutorial_overlay.has_blended_title_bar is mac_title_bar.has_blended_title_bar, "the stand-in stays in the tour"
         window.resize(1500, 900)
         window.show()
         window.canvas.hud.clear_message(window.canvas.hud.message.text())
@@ -269,3 +279,111 @@ def test_an_opened_frame_turns_the_panel_to_the_last_frame_page_unless_it_is_hid
         win.file_browser.frame_opened.emit()
         assert panel.active_group_key() == group and win.drawer.isVisible() is shown
     assert panel._tab_keys[panel._active_index] == "geometry"
+
+
+def test_no_panel_keeps_clear_of_a_macs_title_bar_by_itself(win):
+    respects = Qt.WidgetAttribute.WA_ContentsMarginsRespectsSafeArea
+    # A dock gets it each time it floats, and its layout does not read it.
+    parts = [part for part in win.findChildren(QWidget) if not isinstance(part, QDockWidget)]
+    assert [part for part in parts if part.testAttribute(respects)] == []
+
+
+def test_the_empty_part_of_the_roll_row_moves_a_macs_window(win):
+    toolbar, size = win.toolbar, win.size()
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    try:
+        toolbar.set_mode("roll")
+        win.resize(1800, 900)
+        QTest.qWait(1)
+        win._title_bar_mouse.set_rows(TOP_ROW_HEIGHT, toolbar)
+        spot = win.file_browser.search_input.mapTo(toolbar, QPoint(-20, BAR_BUTTON_HEIGHT // 2))
+        part = toolbar.childAt(spot)
+        with patch.object(TitleBarMouse, "_move_window") as move:
+            for kind, x in ((QEvent.Type.MouseButtonPress, 0), (QEvent.Type.MouseMove, 30)):
+                at = QPointF(part.mapFrom(toolbar, spot) + QPoint(x, 0))
+                QApplication.sendEvent(part, QMouseEvent(kind, at, QPointF(part.mapToGlobal(at.toPoint())), left, left, none))
+        assert move.call_count == 1
+    finally:
+        win._sync_title_bar()
+        toolbar.set_mode("photo")
+        win.resize(size)
+
+
+def test_the_leftmost_row_stays_clear_of_a_macs_buttons(win, monkeypatch):
+    tabs, toolbar = win.right_panel.group_switcher, win.toolbar
+    toolbar.set_mode("photo")
+    size = win.size()
+    win.resize(1200, 900)
+    first_tab = tabs.buttons[0].x()
+
+    def starts():
+        QTest.qWait(1)
+        return toolbar.layout().contentsMargins().left() > 74, tabs.buttons[0].x() > 74
+
+    def shown():
+        return [item for item, control in toolbar._row_widgets.items() if control.isVisibleTo(toolbar)]
+
+    def at_top_edge(x):
+        return win.childAt(win.drawer.mapTo(win, QPoint(x, 2)))
+
+    def double_click_on(row, height):
+        """On the last line of a title bar of that height, and on the line below it."""
+        left = Qt.MouseButton.LeftButton
+        for y, answers in ((height - 1, 1), (height, 0)):
+            spot = QPointF(200, y)
+            with patch.object(TitleBarMouse, "_double_click") as double_click:
+                press = QMouseEvent(QEvent.Type.MouseButtonDblClick, spot, spot, left, left, Qt.KeyboardModifier.NoModifier)
+                QApplication.sendEvent(row, press)
+            assert double_click.call_count == answers
+
+    grip = win.drawer.titleBarWidget()
+    assert starts() == (False, False) and at_top_edge(1) is at_top_edge(300) is grip
+    win.toggle_controls_dock()
+    win.hide()
+    monkeypatch.setattr(main_window, "fit_title_bar", lambda *_args: 74)
+    try:
+        win.show()
+        assert starts() == (True, False)
+        win.toggle_controls_dock()
+        assert starts() == (True, False)
+        with patch.object(win, "_sync_title_bar") as sync:
+            for state in (Qt.WindowState.WindowMaximized, Qt.WindowState.WindowNoState):
+                seen = sync.call_count
+                win.setWindowState(state)
+                for _ in range(250):
+                    if sync.call_count == seen:
+                        QTest.qWait(20)
+                assert sync.call_count > seen, "the title bar follows the window's state"
+        win.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, win.drawer)
+        assert starts() == (False, True)
+        assert at_top_edge(73) is tabs and at_top_edge(74) is at_top_edge(300) is grip
+        assert toolbar._view_row.layout().contentsMargins().left() > 0, "the toolbar moves the window here too"
+        assert tabs.height() > toolbar.height() == TOP_ROW_HEIGHT
+        for row in (tabs, win.tutorial_overlay):
+            double_click_on(row, tabs.height())
+        narrow = shown()
+        win.toggle_controls_dock()
+        assert starts() == (True, False)
+        wide = shown()
+        toolbar._relayout()
+        assert len(wide) > len(narrow) and shown() == wide, "the toolbar has the panel's width to use"
+        for row in (toolbar, win.tutorial_overlay):
+            double_click_on(row, TOP_ROW_HEIGHT)
+        win.toggle_controls_dock()
+        win.drawer.setFloating(True)
+        assert starts() == (True, False)
+    finally:
+        win.dock_controls_panel()
+        monkeypatch.undo()
+        win._sync_title_bar()
+        win.resize(size)
+    assert starts() == (False, False) and tabs.buttons[0].x() == first_tab and at_top_edge(1) is grip
+    assert toolbar._view_row.layout().contentsMargins().left() == 0
+
+
+def test_the_close_button_follows_the_unsaved_changes(win, monkeypatch):
+    for dirty in (True, False):
+        monkeypatch.setattr(win.state, "is_dirty", dirty)
+        with patch.object(main_window, "mark_unsaved") as mark_unsaved:
+            win.controller.session.state_changed.emit()
+        mark_unsaved.assert_called_with(win, dirty)
