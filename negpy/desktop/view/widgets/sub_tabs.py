@@ -1,11 +1,13 @@
 from typing import Mapping, Sequence
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QApplication, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
+from PyQt6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, Qt, pyqtSignal
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import QApplication, QLayout, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
 from negpy.desktop.view.styles.templates import CARD_RAIL
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.collapsible import CollapsibleSection, HeaderChartBand
+from negpy.desktop.view.widgets.fold import Fold
 from negpy.desktop.view.widgets.overflow_bar import OverflowBar
 from negpy.desktop.view.widgets.panel_tab import PanelTab
 from negpy.desktop.view.widgets.wheel_glide import WheelGlide
@@ -47,9 +49,32 @@ def held_page(cards: QWidget, *above: QWidget) -> QWidget:
     return page
 
 
+class _SecondClick(QObject):
+    """Takes the second click of a double-click on a button that slides away after the first one. It would
+    change the control that comes under the pointer."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._since = QElapsedTimer()
+        self._at = QPoint()
+
+    def expect(self) -> None:
+        self._at = QCursor.pos()
+        self._since.start()
+        self.parent().window().windowHandle().installEventFilter(self)
+
+    def eventFilter(self, window, event) -> bool:  # noqa: N802
+        if self._since.elapsed() >= QApplication.doubleClickInterval():
+            window.removeEventFilter(self)
+            return False
+        if event.type() not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            return False
+        return (event.globalPosition().toPoint() - self._at).manhattanLength() < QApplication.startDragDistance()
+
+
 class PageScroll(QScrollArea):
     """Scrolls a tab_page. The scroll bar takes its width out of the page's right margin, so the cards
-    keep theirs and stay in line with the tab strip above."""
+    keep theirs and stay in line with the tab strip above. A card or fold that a click opens comes into view."""
 
     def __init__(self, page: QWidget):
         super().__init__()
@@ -58,7 +83,37 @@ class PageScroll(QScrollArea):
         # A click on the page ends typing in a box; Tab goes on to the page's first control.
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setWidget(page)
-        self.verticalScrollBar().rangeChanged.connect(self._fit_margin)
+        # The page grows in the same layout pass as its cards. Else one frame shows them squeezed into its old height.
+        page.layout().setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        self._second_click = _SecondClick(self)
+        openers = [(card.toggle_button, card) for card in page.findChildren(CollapsibleSection)]
+        openers += [(button, fold) for fold in page.findChildren(Fold) for button in fold.buttons]
+        for button, body in openers:
+            button.toggled.connect(lambda _on, w=body: self._lay_out_now(w))
+            # Not toggled: Expand All, a restored state and a jump to a control open cards too.
+            button.clicked.connect(lambda on, b=button, w=body: self._show_opened(b, w) if on else None)
+
+    def _lay_out_now(self, changed: QWidget) -> None:
+        """Qt lays out one level at a time, from changed up to the page, and a frame can come between two."""
+        if not self.isVisible():
+            return
+        while changed is not self.viewport():
+            if (layout := QWidget.layout(changed)) is not None:
+                layout.activate()
+            changed = changed.parentWidget()
+        QApplication.sendEvent(self, QEvent(QEvent.Type.LayoutRequest))  # fits the page and the scroll bar
+
+    def _show_opened(self, button: QWidget, body: QWidget) -> None:
+        """Scroll only as far as shows all of it, or as much as fits under the button that opened it."""
+        if not self.isVisible():
+            return
+        page = self.widget()
+        margins = page.layout().contentsMargins()
+        top = button.mapTo(page, QPoint(0, 0)).y() - margins.top()
+        end = body.mapTo(page, QPoint(0, body.height())).y() + margins.bottom()
+        here = self.verticalScrollBar().value()
+        if self._glide.glide_to(min(top, max(here, end - self.viewport().height()))):
+            self._second_click.expect()
 
     def focusNextPrevChild(self, forward: bool) -> bool:  # noqa: N802
         # Qt scrolls to the control that takes the focus from where the page is now.
@@ -70,12 +125,20 @@ class PageScroll(QScrollArea):
         page = self.widget()
         return page.minimumSizeHint().width() - page.layout().contentsMargins().right() + CARD_RAIL
 
-    def _fit_margin(self, _low: int, high: int) -> None:
-        bar = self.verticalScrollBar().sizeHint().width() if high > 0 else 0
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize and obj is self.widget():
+            self._fit_margin()
+        return super().eventFilter(obj, event)
+
+    def _fit_margin(self) -> None:
+        # From the page's width: Qt changes the scroll bar's range, the page and the view in separate steps,
+        # and a frame can come between them.
+        bar = self.maximumViewportSize().width() - self.widget().width()
         layout = self.widget().layout()
         margins = layout.contentsMargins()
         margins.setRight(max(0, CARD_RAIL - bar))
         layout.setContentsMargins(margins)
+        layout.activate()
 
 
 class PageStack(QStackedWidget):
