@@ -285,6 +285,7 @@ from negpy.infrastructure.gpu.resources import GPUTexture
 from negpy.infrastructure.storage.local_asset_store import LocalAssetStore
 from negpy.kernel.system.config import APP_CONFIG, DEFAULT_WORKSPACE_CONFIG, render_scale_factor
 from negpy.kernel.system.logging import get_logger
+from negpy.services.rendering.image_processor import repairs_source
 from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
 from negpy.services.rendering.preview_manager import PreviewManager
 from negpy.services.rendering.source_identity import source_token
@@ -1136,6 +1137,7 @@ class AppController(QObject):
         self._requested_file_path: str = ""
         self._foreground_preview_generation: Optional[int] = None
         self._neighbor_prefetch_generation: Optional[int] = None
+        self._rehearsal: Optional[RenderTask] = None
         self._neighbor_prefetch_queue: list[PreviewLoadTask] = []
         self._prefetch_wave_tasks: list[tuple[PreviewLoadTask, bool]] = []
         # (generation, path, heavy) of every decode the prefetch worker still holds.
@@ -3862,11 +3864,43 @@ class AppController(QObject):
         generation = self._prefetch_gen
         QTimer.singleShot(50, lambda: self._prepare_neighbor_prefetch(generation))
 
+    def _drag_rehearsal(self, task: RenderTask) -> Optional[RenderTask]:
+        """One drag frame of what *task* renders, for nobody to see. None where a drag prints the same buffer, and where
+        a rehearsal costs more than it saves: the CPU, and the repairs, which are kept for one size of the frame."""
+        st = self.state
+        proxy = st.preview_proxy
+        repaired = repairs_source(task.config.retouch, task.ir_buffer is not None)
+        if proxy is None or repaired or not task.canvas_on_gpu or task.config_override or task.diptych is not None:
+            return None
+        return replace(
+            task,
+            buffer=proxy,
+            ir_buffer=st.preview_ir_proxy,
+            detect_buffer=st.preview_detect_proxy,
+            preview_size=self.preview_long_edge(proxy),
+            full_size=holds_grain(proxy.shape, st.original_res),
+            interactive=True,
+            interactive_scopes=self._interactive_scopes(),
+            memo_key="",
+            wants_thumbnail=False,
+            rehearsal=True,
+        )
+
+    def _rehearse_drag(self) -> None:
+        """Meter the smaller copy that drags print and put it on the GPU, once a photo is up. Its first drag would wait for that."""
+        task, self._rehearsal = self._rehearsal, None
+        st = self.state
+        # A comparison on the canvas can use both output textures.
+        if task is None or task.buffer is not st.preview_proxy or st.compare_mode or st.compare_hold:
+            return
+        self._emit_render(replace(task, config=st.config, film_base=self.film_base()))
+
     def _prepare_neighbor_prefetch(self, generation: int) -> None:
         from negpy.desktop.prefetch_logic import neighbor_assets
 
         if generation != self._prefetch_gen or self._foreground_work_active():
             return
+        self._rehearse_drag()
         index = self.state.selected_file_idx
         files = self.state.uploaded_files
         if index < 0 or not files:
@@ -9704,6 +9738,7 @@ class AppController(QObject):
         self._cancel_neighbor_prefetch()
         if plain and not ephemeral:
             self._dispatched_render_state = self._render_state()
+            self._rehearsal = None if interactive or crop_preview_full else self._drag_rehearsal(task)
 
         if self._is_rendering:
             if compare_capture and self._pending_render_task is not None and not self._pending_render_task.compare:

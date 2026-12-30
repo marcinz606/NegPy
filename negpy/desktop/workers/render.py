@@ -213,6 +213,8 @@ class RenderTask:
     # Monotonic quarter-turn epoch on the controller, echoed in metrics so an in-flight
     # pre-rotation render with an empty memo_key cannot paint over a rotated viewport.
     turn_gen: int = 0
+    # A drag frame that nobody sees and nothing reports. It fills the caches for the first real one.
+    rehearsal: bool = False
     # The canvas draws from the GPU, so an HQ frame need not come back to host memory.
     canvas_on_gpu: bool = False
     # `buffer` holds the source's own grain (features.lab.grain.holds_grain).
@@ -566,6 +568,8 @@ class RenderWorker(QObject):
                         tiled_to_texture=task.canvas_on_gpu,
                         full_size=task.full_size,
                     )
+                if task.rehearsal:
+                    return
 
                 # CPU renders have no in-shader histogram; bin the float output here.
                 if task.readback_metrics and "histogram_raw" not in metrics and isinstance(result, np.ndarray):
@@ -641,7 +645,8 @@ class RenderWorker(QObject):
 
         except Exception as e:
             logger.exception("Render pipeline failed")
-            self.error.emit(str(e))
+            if not task.rehearsal:
+                self.error.emit(str(e))
 
     @pyqtSlot(ProofTask)
     def build_proof(self, task: ProofTask) -> None:
