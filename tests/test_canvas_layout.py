@@ -258,3 +258,14 @@ def test_the_info_line_of_the_light_table_names_the_selected_frame(win):
         win.set_light_table(False)
         state.uploaded_files, state.selected_file_idx, state.selected_indices, state.current_file_path = [], -1, [], None
         session.asset_model.refresh()
+
+
+def test_an_opened_frame_turns_the_panel_to_the_last_frame_page_unless_it_is_hidden(win):
+    panel = win.right_panel
+    panel.show_tab_by_key("geometry")
+    for shown, group in ((True, "frame"), (False, "export")):
+        win.drawer.setVisible(shown)
+        panel.show_tab_by_key("export")
+        win.file_browser.frame_opened.emit()
+        assert panel.active_group_key() == group and win.drawer.isVisible() is shown
+    assert panel._tab_keys[panel._active_index] == "geometry"

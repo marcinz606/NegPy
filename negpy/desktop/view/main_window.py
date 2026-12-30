@@ -518,6 +518,12 @@ class MainWindow(QMainWindow):
             self.toggle_controls_dock()
         self.right_panel.show_tab_by_key("scan")
 
+    def _show_frame_tab(self) -> None:
+        """Turn the controls panel to Frame, at the page it last showed. A hidden panel keeps its tab:
+        Frame could turn a waiting canvas tool on with no panel in view to show it."""
+        if self.drawer.isVisible() and self.right_panel.active_group_key() != "frame":
+            self.right_panel.show_tab_by_key("frame")
+
     def show_library(self, ask_if_unset: bool = True) -> None:
         """Open the Library tab, offering an import when there is no roll yet."""
         if not self.drawer.isVisible():
@@ -788,6 +794,7 @@ class MainWindow(QMainWindow):
         browser = self.file_browser
         self.controller.session.canvas_bg_changed.connect(self._sync_canvas_ground)
         browser.light_table_opened.connect(lambda: self.set_light_table(False))
+        browser.frame_opened.connect(self._show_frame_tab)
         # A canvas tool or peek acts on the photo, so turning one on shows the canvas.
         self.controller.tool_sync_requested.connect(self._leave_light_table_for_canvas)
         for peek in (
