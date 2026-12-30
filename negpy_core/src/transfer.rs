@@ -6,6 +6,10 @@
 use crate::mathf::{exp_f64, exp10_f64, log1p_f64, pow_f64, tanh_f64};
 use rayon::prelude::*;
 
+const LUMA_R: f64 = 0.2974;
+const LUMA_G: f64 = 0.6273;
+const LUMA_B: f64 = 0.0753;
+
 /// Every scalar the curve reads, already in float32 as NumPy's NEP 50 rule rounds them.
 #[derive(Clone, Copy)]
 pub struct Transfer {
@@ -48,6 +52,30 @@ pub struct Transfer {
     pub gain: f32,
 }
 
+/// Dodge and burn on the slide: the planes of `compute_local_maps` and what they are worth here.
+pub struct Local<'a> {
+    /// HxWx`planes`: stops (positive darkens), ISO-R delta, flash (paper only, not read), one
+    /// alpha per tone-limited mask, then filtration stops per channel with `filtered`.
+    pub maps: &'a [f32],
+    pub planes: usize,
+    pub filtered: bool,
+    /// (stops, ISO-R delta, e0, e1, filter R, G, B stops) per tone-limited mask.
+    pub keys: &'a [[f64; 7]],
+    /// Density of one stop, and of one filtration stop per channel ahead of the contrast.
+    pub stop: f64,
+    pub filter_stop: [f64; 3],
+    pub r0: f64,
+    pub r_min: f64,
+    pub r_max: f64,
+}
+
+/// One run's masks as `shape` takes them: a density per channel ahead of the contrast, and a
+/// factor on the contrast.
+struct LocalRun {
+    add: [[f32; RUN]; 3],
+    gain: [f32; RUN],
+}
+
 /// `np.maximum(a, b)` with b not NaN: NaN in `a` propagates.
 #[inline(always)]
 fn np_max(a: f32, b: f32) -> f32 {
@@ -58,6 +86,13 @@ fn np_max(a: f32, b: f32) -> f32 {
 #[inline(always)]
 fn sigmoid(x: f32) -> f32 {
     0.5f32 * (1.0f32 + tanh_f64((0.5f32 * x) as f64) as f32)
+}
+
+/// `tone_key_weight_np` of negpy/features/exposure/logic.py, as the print curve weighs its masks.
+#[inline(always)]
+fn smoothstep01(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// `_softplus`: width * (logaddexp(0, -|t|) + max(t, 0)) with t = x / width.
@@ -71,11 +106,45 @@ fn softplus(x: f32, width: f32) -> f32 {
 /// Pixels per staged run: each step is a flat loop over a run, so the float64 functions vectorize.
 const RUN: usize = 256;
 
+impl Local<'_> {
+    /// The masks over the pixels of `px`, whose planes start at `maps`. The frame's filtration
+    /// and the masks' are divided by the local contrast, so both print the same at every Grade.
+    #[inline(always)]
+    fn run(&self, t: &Transfer, px: &[[f32; 3]], maps: &[f32], out: &mut LocalRun) {
+        for (i, (q, m)) in px.iter().zip(maps.chunks_exact(self.planes)).enumerate() {
+            let (mut ev, mut dr) = (m[0] as f64, m[1] as f64);
+            let mut filter = [0f64; 3];
+            if self.filtered {
+                filter = std::array::from_fn(|ch| m[self.planes - 3 + ch] as f64);
+            }
+            if !self.keys.is_empty() {
+                // The capture's own tone: no mask can move the pixels it selects.
+                let lum = LUMA_R * q[0] as f64 + LUMA_G * q[1] as f64 + LUMA_B * q[2] as f64;
+                for (kp, alpha) in self.keys.iter().zip(&m[3..]) {
+                    let a = *alpha as f64 * smoothstep01((lum - kp[2]) / (kp[3] - kp[2]));
+                    ev += kp[0] * a;
+                    dr += kp[1] * a;
+                    for (f, stops) in filter.iter_mut().zip(&kp[4..]) {
+                        *f += stops * a;
+                    }
+                }
+            }
+            let soft = (self.r0 + dr).clamp(self.r_min, self.r_max) / self.r0;
+            out.gain[i] = (1.0 / soft) as f32;
+            for (ch, f) in filter.iter().enumerate() {
+                out.add[ch][i] = (ev * self.stop
+                    + f * self.filter_stop[ch] * soft
+                    + t.cmy[ch] as f64 * (soft - 1.0)) as f32;
+            }
+        }
+    }
+}
+
 impl Transfer {
     /// `shape(d, ch)` over a run: one channel's capture density through every control above
     /// Dye Separation.
     #[inline(always)]
-    fn shape(&self, d: &mut [f32], ch: usize) {
+    fn shape(&self, d: &mut [f32], ch: usize, local: Option<&LocalRun>) {
         if self.cast_on[ch] {
             let (g, o) = (self.cast_gain[ch], self.cast_offset[ch]);
             d.iter_mut().for_each(|v| *v = *v * g + o);
@@ -84,7 +153,13 @@ impl Transfer {
             let (e, c) = (self.exposure_offset, self.cmy[ch]);
             d.iter_mut().for_each(|v| *v = *v - e + c);
         }
-        if self.contrast_on {
+        if let Some(l) = local {
+            let p = self.pivot;
+            for ((v, a), g) in d.iter_mut().zip(&l.add[ch]).zip(&l.gain) {
+                let (x, k) = (*v + a, self.contrast * g);
+                *v = if k == 1.0 { x } else { p + (x - p) * k };
+            }
+        } else if self.contrast_on {
             let (p, k) = (self.pivot, self.contrast);
             d.iter_mut().for_each(|v| *v = p + (*v - p) * k);
         }
@@ -123,7 +198,13 @@ impl Transfer {
     /// Dye Separation over a run: `dens` (the shaped channels) pulled from or toward the
     /// reference, the mean of the capped and shaped channels.
     #[inline(always)]
-    fn separate(&self, capture: &[[f32; RUN]; 3], dens: &mut [[f32; RUN]; 3], n: usize) {
+    fn separate(
+        &self,
+        capture: &[[f32; RUN]; 3],
+        dens: &mut [[f32; RUN]; 3],
+        n: usize,
+        local: Option<&LocalRun>,
+    ) {
         let (soft, level, off) = (self.cap_softness, self.cap_level, self.cap_offset);
         let mut cap = [0f32; RUN];
         for i in 0..n {
@@ -140,7 +221,7 @@ impl Transfer {
             for i in 0..n {
                 capped[ch][i] = cap[i] - softplus(cap[i] - capture[ch][i], soft);
             }
-            self.shape(&mut capped[ch][..n], ch);
+            self.shape(&mut capped[ch][..n], ch, local);
         }
         for i in 0..n {
             let d_ref = (capped[0][i] + capped[1][i] + capped[2][i]) / 3.0f32;
@@ -171,20 +252,34 @@ impl Transfer {
     "x86_64+avx2+fma",
     "aarch64+neon"
 ))]
-fn transfer_block(t: &Transfer, src: &[[f32; 3]], dst: &mut [[f32; 3]]) {
+fn transfer_block(
+    t: &Transfer,
+    local: Option<&Local>,
+    first: usize,
+    src: &[[f32; 3]],
+    dst: &mut [[f32; 3]],
+) {
     let mut capture = [[0f32; RUN]; 3];
     let mut dens = [[0f32; RUN]; 3];
-    for (o, p) in dst.chunks_mut(RUN).zip(src.chunks(RUN)) {
+    let mut masks = LocalRun {
+        add: [[0f32; RUN]; 3],
+        gain: [1f32; RUN],
+    };
+    for (r, (o, p)) in dst.chunks_mut(RUN).zip(src.chunks(RUN)).enumerate() {
         let n = p.len();
+        let run = local.map(|l| {
+            l.run(t, p, &l.maps[(first + r * RUN) * l.planes..], &mut masks);
+            &masks
+        });
         for ch in 0..3 {
             for i in 0..n {
                 capture[ch][i] = p[i][ch] * t.density_range;
             }
             dens[ch][..n].copy_from_slice(&capture[ch][..n]);
-            t.shape(&mut dens[ch][..n], ch);
+            t.shape(&mut dens[ch][..n], ch, run);
         }
         if t.sep_on {
-            t.separate(&capture, &mut dens, n);
+            t.separate(&capture, &mut dens, n, run);
         }
         for ch in 0..3 {
             for i in 0..n {
@@ -202,12 +297,17 @@ fn transfer_block(t: &Transfer, src: &[[f32; 3]], dst: &mut [[f32; 3]]) {
     }
 }
 
-/// The transfer curve of an HxWx3 normalized image into `dst`.
-pub fn apply_transfer_curve(src: &[f32], t: &Transfer, dst: &mut [f32]) {
+/// The transfer curve of an HxWx3 normalized image into `dst`, with the masks of `local`.
+pub fn apply_transfer_curve(src: &[f32], t: &Transfer, local: Option<&Local>, dst: &mut [f32]) {
+    const BLOCK: usize = 4096;
     let t = *t;
-    dst.par_chunks_mut(3 * 4096)
-        .zip(src.par_chunks(3 * 4096))
-        .for_each(move |(d, s)| transfer_block(&t, s.as_chunks::<3>().0, d.as_chunks_mut::<3>().0));
+    dst.par_chunks_mut(3 * BLOCK)
+        .zip(src.par_chunks(3 * BLOCK))
+        .enumerate()
+        .for_each(move |(i, (d, s))| {
+            let (s, d) = (s.as_chunks::<3>().0, d.as_chunks_mut::<3>().0);
+            transfer_block(&t, local, i * BLOCK, s, d)
+        });
 }
 
 #[cfg(test)]

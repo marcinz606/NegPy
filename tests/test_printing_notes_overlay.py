@@ -13,6 +13,8 @@ from negpy.desktop.view.canvas.overlay import CanvasOverlay
 from negpy.desktop.view.canvas.printing_notes import card_size, notes_sheet
 from negpy.desktop.view.styles.color_vision import palette_for
 from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask, MaskShape
+from negpy.features.process.models import ProcessMode
+from negpy.services.view.printing_notes import mask_notes
 
 W = H = 200
 COLORS = palette_for("standard").dodge_burn
@@ -89,6 +91,21 @@ def test_hidden_masks_are_still_on_the_record() -> None:
     # Both masks in the recipe, and the hidden burn still hatched on the map.
     assert "1 Burn +1 · 2 Dodge −½" in "\n".join(overlay.recipe())
     assert _to_array(sheet)[40, 40].tolist() != [128, 128, 128, 255]
+
+
+def test_a_slides_recipe_and_map_leave_out_the_flash_it_does_not_render() -> None:
+    overlay = _overlay(masks=(replace(BURN, flash=0.4), LocalMask(vertices=DODGE.vertices, flash=0.4)))
+    cfg = overlay.state.config
+    for mode, positive in ((ProcessMode.C41, False), (ProcessMode.E6, False), (ProcessMode.E6, True)):
+        overlay.state.config = replace(cfg, process=replace(cfg.process, process_mode=mode, positive_source=positive))
+        negative = mode == ProcessMode.C41
+        assert ("flash" in "\n".join(overlay.recipe()).lower()) == negative
+        pixmap = QPixmap(W, H)
+        painter = QPainter(pixmap)
+        with patch("negpy.desktop.view.canvas.overlay.mask_notes", wraps=mask_notes) as notes:
+            overlay._draw_printing_notes(painter)
+        painter.end()
+        assert any(mask.flash for mask in notes.call_args.args[0].masks) == negative
 
 
 def test_the_sheet_hatches_the_burn_and_leaves_the_dodge_open() -> None:

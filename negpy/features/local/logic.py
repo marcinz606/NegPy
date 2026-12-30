@@ -1,5 +1,5 @@
 import math
-from typing import List, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 import negpy_core
 import numpy as np
@@ -152,6 +152,25 @@ def compute_local_maps(
         values = (float(mask.stops), float(mask.grade), float(mask.flash))
         specs.append((kind, outline, params, bool(mask.invert), plane, values, filter_stops(mask) if plane < 0 else (0.0, 0.0, 0.0)))
     return negpy_core.local_maps((h, w, planes), specs)
+
+
+def frame_local_maps(config: Optional[LocalAdjustmentsConfig], shape: Tuple[int, ...], context: Any) -> Optional[np.ndarray]:
+    """`compute_local_maps` for the frame a CPU stage renders at `shape`; None without a mask."""
+    if config is None or not config.masks:
+        return None
+    geo = context.metrics.get("geometry_params", {})
+    return compute_local_maps(
+        config,
+        *shape[:2],
+        orig_shape=context.original_size,
+        rotation=geo.get("rotation", 0),
+        fine_rotation=geo.get("fine_rotation", 0.0),
+        flip_horizontal=geo.get("flip_horizontal", False),
+        flip_vertical=geo.get("flip_vertical", False),
+        distortion_k1=context.metrics.get("distortion_k1", 0.0),
+        converge_v=geo.get("converge_v", 0.0),
+        converge_h=geo.get("converge_h", 0.0),
+    )
 
 
 def filter_stops(mask: LocalMask) -> Tuple[float, float, float]:

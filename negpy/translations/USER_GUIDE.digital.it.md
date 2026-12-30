@@ -109,19 +109,19 @@ La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in
     *   **Morbidezza alte luci** (Camera oscura: Spalla): modella il passaggio delle alte luci al bianco. Positivo lo ammorbidisce, negativo lo rende più duro e può perdere dettaglio. Il bianco non si sposta.
 *   **Globale / R / G / B**: R, G o B applica i controlli della curva a un solo strato di colore.
 
-<!-- panel:local src:510facee -->
+<!-- panel:local src:4db95faa -->
 ## 5.4 Schermatura e bruciatura: schiarire o scurire alcune aree
 
-Disegna una forma, poi rendi solo quell'area più chiara (schermatura) o più scura (bruciatura). Una diapositiva non usa questo riquadro, ma le sue maschere restano.
+Disegna una forma, poi rendi solo quell'area più chiara (schermatura) o più scura (bruciatura).
 
 *   **Disegna**: fai clic per collocare i punti. Fai doppio clic, premi Invio o fai clic vicino al punto iniziale per chiudere la forma. Trascina un punto per spostarlo, fai clic su un "+" di un lato per aggiungerne uno, e clic destro su un punto per eliminarlo.
 *   **Ovale**: trascina un ovale. Le sue maniglie lo spostano, lo allungano e lo ruotano.
 *   **Cartoncino**: una bruciatura che sfuma, come un cartoncino mosso sopra la carta. Trascina dal bordo a piena intensità (linea continua) fino al punto in cui finisce (linea tratteggiata).
 *   **Elenco delle maschere**: fai clic su una maschera per selezionarla. Le sue icone la attivano o disattivano, la invertono (agisce ovunque tranne al suo interno), ne mostrano il contorno o la eliminano. I controlli della maschera selezionata compaiono sotto l'elenco.
-*   **Bruciatura**: positivo scurisce l'area, negativo la schiarisce. L'unità è lo stop: +1 raddoppia la luce.
+*   **Bruciatura**: positivo scurisce l'area, negativo la schiarisce. L'unità è lo stop: +1 raddoppia la luce su una stampa e la dimezza su una diapositiva.
 *   **Sfumatura**: quanto è morbido il bordo.
 *   **Contrasto** (Camera oscura: Gradazione): contrasto all'interno della maschera. Positivo dà più contrasto.
-*   **Dettaglio alte luci** (Camera oscura: Lampo): recupera il dettaglio nelle zone chiare all'interno della maschera.
+*   **Dettaglio alte luci** (Camera oscura: Lampo): recupera il dettaglio nelle zone chiare all'interno della maschera. Le diapositive non lo usano.
 *   **Colore** (Camera oscura: Filtratura; sezione ripiegabile): **Rosso/Ciano**, **Verde/Magenta** e **Blu/Giallo** cambiano il colore solo all'interno della maschera, in aggiunta alla scheda Colore. Alza Blu/Giallo per scaldare un'ombra blu. Il bianco e nero non la usa.
 *   **Limite tonale**: **Alte luci** o **Ombre** fa agire la maschera solo sui toni più chiari o più scuri di **Zona tonale** (0 è il nero, V il grigio medio, X il bianco). Una bruciatura del cielo si ferma così alla linea dell'orizzonte. **Morbidezza tonale** stabilisce quanto gradualmente inizia.
 

@@ -92,12 +92,14 @@ from negpy.features.transparency.logic import (
     ZONE_BLACK_TAPER,
     TRANSFER_DENSITY_RANGE,
     measure_transfer_neutral_axis,
+    slide_mask_params,
     transfer_assumed_anchor,
     transfer_auto_terms,
     transfer_bounds,
     transfer_cast_affine,
     transfer_point_offsets,
     transfer_curve_params,
+    transfer_mask_scales,
     wb_split_geometry,
     zone_geometry,
 )
@@ -562,7 +564,7 @@ class GPUEngine:
             "geometry": 80,
             "normalization": 1264,
             "exposure": 544,
-            "transfer": 208,
+            "transfer": 384,
             "clahe_u": 32,
             "lab": 96,
             "lith": 64,
@@ -1653,13 +1655,13 @@ class GPUEngine:
                         tex_local_filter.upload(np.ascontiguousarray(local_maps[:, :, -3:]))
                     # A tiled export passes a per-tile slice, which is not reusable.
                     self._local_ev_key = None if tiled_maps else ev_key
-            # The transfer curve takes no dodge/burn map: local EV is a print-exposure
-            # input, and this path replaces the print.
             curve = "exposure" if render_path(settings.process) is RenderPath.PRINT else "transfer"
             curve_inputs = [tex_expo.view, self._get_uniform_binding(curve)]
             if curve == "exposure":
                 curve_inputs += [tex_local_ev.view, tex_mask.view, tex_local_key.view]
                 curve_inputs += [self._lut_texture(self._exposure_lut).view, tex_local_filter.view]
+            else:
+                curve_inputs += [tex_local_ev.view, tex_local_key.view, tex_local_filter.view]
             if tiling_mode:
                 # The stages' bindings in a row, without the textures that linked them (join_stages).
                 before = [source_tex.view, self._get_uniform_binding("geometry"), self._get_uniform_binding("normalization")]
@@ -2581,7 +2583,10 @@ class GPUEngine:
             "highlight_point": highlight_point,
             "neutral_axis_refs": neutral_axis_refs,
         }
-        key_params = limited_mask_params(local, exp, settings.process.process_mode, curve_metrics)
+        if render_path(settings.process) is RenderPath.PRINT:
+            key_params = limited_mask_params(local, exp, settings.process.process_mode, curve_metrics)
+        else:
+            key_params = slide_mask_params(local, t_e, curve_metrics, t_positive_source)
         key_rows = np.zeros((MAX_KEYED_MASKS, 4), dtype=np.float32)
         key_filter = np.zeros((MAX_KEYED_MASKS, 4), dtype=np.float32)
         if key_params is not None:
@@ -2601,6 +2606,16 @@ class GPUEngine:
         r_min, r_max = float(EXPOSURE_CONSTANTS["iso_r_min"]), float(EXPOSURE_CONSTANTS["iso_r_max"])
         key_meta = struct.pack(
             "ffff", 0.0 if key_params is None else float(len(key_params)), min(max(float(exp.grade), r_min), r_max), r_min, r_max
+        )
+
+        # The slide's own dodge and burn, in the layout of transfer.wgsl.
+        scales = transfer_mask_scales(LogNegativeBounds(adj_floors, adj_ceils), exp.grade, t_contrast)
+        tr_data += (
+            struct.pack("ffff", scales.stop, 1.0 if local.masks else 0.0, 1.0 if has_filter_planes(local) else 0.0, 0.0)
+            + struct.pack("ffff", *scales.filter_stop, 0.0)
+            + key_meta
+            + key_rows.tobytes()
+            + key_filter.tobytes()
         )
 
         # The w-lanes carry per-channel toe (first three vec4s) and shoulder (next three).

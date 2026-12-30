@@ -45,6 +45,7 @@ from negpy.features.exposure.logic import (
     effective_grade_range,
     cast_solve_inputs,
     grade_to_slope,
+    local_ev_scale,
     neutral_axis_affine,
     normalize_refs,
     per_channel_dye_separation,
@@ -53,8 +54,12 @@ from negpy.features.exposure.logic import (
 )
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS, ExposureConfig
 from negpy.features.exposure.normalization import LogNegativeBounds, measure_neutral_axis_from_log
+from negpy.features.exposure.analysis import zone_of_encoded
 from negpy.features.exposure.bw_filter import collapse_weights
+from negpy.features.exposure.placement import mask_param_rows
+from negpy.features.local.models import LocalAdjustmentsConfig, LocalMask, MaskKey
 from negpy.features.process.models import ProcessConfig, per_channel_point_offsets
+from negpy.kernel.image.logic import working_oetf_encode
 from negpy.kernel.image.validation import ensure_image
 
 #: Log-density window the fixed-bounds normalization maps to [0, 1]. The floor is the
@@ -346,6 +351,80 @@ def transfer_stored_value(exposure: ExposureConfig, metrics: Mapping[str, Any], 
     return shown - hl_auto
 
 
+def transfer_zones(exposure: ExposureConfig, metrics: Mapping[str, Any], vals: Any, positive_source: bool = False) -> np.ndarray:
+    """Zones the slide curve puts a gray's normalized-log `vals` on."""
+    _, offset, contrast, hl_auto, sh_auto = _transfer_totals(exposure, metrics)
+    _, _, toe3, sh3 = transfer_curve_params(exposure)
+    gray = np.repeat(np.asarray(vals, dtype=np.float32)[None, :, None], 3, axis=2)
+    out = apply_transfer_curve(
+        gray,
+        offset,
+        contrast,
+        toe3,
+        sh3,
+        shadow_density=exposure.shadow_density + sh_auto,
+        highlight_density=exposure.highlight_density + hl_auto,
+        positive_source=positive_source,
+    )
+    zones = zone_of_encoded(np.asarray(working_oetf_encode(out[0, :, 1:2])).reshape(-1).astype(np.float64))
+    # Light past what float32 holds comes back as NaN, and is white.
+    return np.nan_to_num(np.asarray(zones), nan=10.0)
+
+
+def slide_key_edges(
+    mask: LocalMask, exposure: ExposureConfig, metrics: Mapping[str, Any], positive_source: bool = False
+) -> Tuple[float, float]:
+    """placement.key_edges on the slide curve, looked up between the scan's white and black. A limit that
+    reaches past them runs on at the same rate, so white and black get the weight their zone gives. One
+    that lies past them is looked up in the tones there: a dense slide, or a moved White or Black Point, has some."""
+    vals = np.linspace(1.0, 0.0, 1025)
+    zones = transfer_zones(exposure, metrics, vals, positive_source)
+    half = 0.5 * mask.key_softness
+    low, high = mask.key_zone - half, mask.key_zone + half
+    beyond = 1.0 if high <= zones[0] else -1.0 if low >= zones[-1] else 0.0
+    if beyond:
+        vals = vals + beyond
+        zones = transfer_zones(exposure, metrics, vals, positive_source)
+    black, white = float(zones[0]), float(zones[-1])
+    if low >= white:
+        darker, lighter = vals[-1], vals[-1] - 0.5
+    elif high <= black:
+        darker, lighter = vals[0] + 0.5, vals[0]
+    else:
+        # Without the values the curve clips: they share one zone, and the lookup would take the far one.
+        reached = slice(int(np.sum(zones <= black + 1e-4)) - 1, int(np.argmax(zones >= white - 1e-4)) + 1)
+        lo, hi = max(low, black), min(high, white)
+        darker, lighter = (float(np.interp(z, zones[reached], vals[reached])) for z in (lo, hi))
+        per_zone = max(darker - lighter, 1e-4) / max(hi - lo, 1e-4)
+        darker, lighter = darker + (lo - low) * per_zone, lighter - (high - hi) * per_zone
+    return (darker, lighter) if mask.key == MaskKey.HIGHLIGHTS else (lighter, darker)
+
+
+def slide_mask_params(
+    local: LocalAdjustmentsConfig, exposure: ExposureConfig, metrics: Mapping[str, Any], positive_source: bool = False
+) -> Optional[np.ndarray]:
+    """placement.limited_mask_params on the slide curve."""
+    return mask_param_rows(local, lambda mask: slide_key_edges(mask, exposure, metrics, positive_source))
+
+
+class MaskScales(NamedTuple):
+    """What the planes of compute_local_maps are worth on the slide curve, for CPU and GPU."""
+
+    stop: float  # density of one stop, ahead of the contrast like Print Density's
+    filter_stop: Tuple[float, float, float]  # density of one of `filter_stops`, contrast-free like the frame's filtration
+    r0: float  # the frame's grade and the ISO-R ladder a mask's grade moves on
+    r_min: float
+    r_max: float
+
+
+def transfer_mask_scales(bounds: Any, grade: float, contrast: float) -> MaskScales:
+    c = EXPOSURE_CONSTANTS
+    r_min, r_max = float(c["iso_r_min"]), float(c["iso_r_max"])
+    scale = contrast_free_cmy(local_ev_scale(bounds), contrast)
+    per_stop = (scale[0] * TRANSFER_DENSITY_RANGE, scale[1] * TRANSFER_DENSITY_RANGE, scale[2] * TRANSFER_DENSITY_RANGE)
+    return MaskScales(float(np.log10(2.0)), per_stop, min(max(float(grade), r_min), r_max), r_min, r_max)
+
+
 _SLIDE_BW_NEUTRAL = {
     **{f"{zone}_{dye}": 0.0 for zone in ("wb", "shadow", "highlight") for dye in ("cyan", "magenta", "yellow")},
     **{f"dye_separation_trim_{ch}": 0.0 for ch in ("red", "green", "blue")},
@@ -384,6 +463,9 @@ def apply_transfer_curve(
     separation: float = 1.0,
     separation_trims: Tuple[float, float, float] = (0.0, 0.0, 0.0),
     damping: float = 0.0,
+    local_maps: Optional[np.ndarray] = None,
+    mask_scales: Optional[MaskScales] = None,
+    key_params: Optional[np.ndarray] = None,
 ) -> ImageBuffer:
     """
     Normalized log density -> scene-linear positive.
@@ -408,6 +490,12 @@ def apply_transfer_curve(
     ordinary colors never reach the cap, so for them it is the plain mean.
     `damping` is Separation Damping, tapering each channel's own k by each pixel's own
     chroma (see logic.separation_damping_gain); inert at separation 1.0, same as on the print.
+
+    `local_maps` are the planes of compute_local_maps, worth `mask_scales`: a burn adds density
+    where Print Density does, a mask's filtration where the frame's does, and its grade scales the
+    contrast. `key_params` are the rows of its tone-limited masks (slide_mask_params).
+    So a mask over the whole frame renders as the frame's own sliders at the same values, except that
+    a slider also moves what Auto Grade finds.
     """
     c = TRANSFER_CONSTANTS
     wb_c, wb_k = wb_split_geometry()
@@ -454,7 +542,13 @@ def apply_transfer_curve(
         "positive_source": bool(positive_source),
         "gain": 2.0 ** float(c["transfer_baseline_ev"]),
     }
-    return ensure_image(negpy_core.apply_transfer_curve(np.ascontiguousarray(img_norm, dtype=np.float32), params))
+    img = np.ascontiguousarray(img_norm, dtype=np.float32)
+    if local_maps is None or mask_scales is None:
+        return ensure_image(negpy_core.apply_transfer_curve(img, params))
+    limited = 0 if key_params is None else len(key_params)
+    local = {**mask_scales._asdict(), "filtered": local_maps.shape[2] > 3 + limited}
+    maps = np.ascontiguousarray(local_maps, dtype=np.float32)
+    return ensure_image(negpy_core.apply_transfer_curve(img, params, maps, local, key_params))
 
 
 def transfer_cast_affine(

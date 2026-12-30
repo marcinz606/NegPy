@@ -53,7 +53,7 @@ def test_the_mask_controls_show_only_for_a_selected_mask(qapp):
 
     _set_mode(controller, ProcessMode.E6)
     sidebar.sync_ui()
-    assert sidebar.selected_block.isHidden() and sidebar.mask_hint.isHidden()
+    assert not sidebar.selected_block.isHidden() and sidebar.mask_hint.isHidden()
 
 
 def test_grade_slider_syncs_from_the_selected_mask(qapp):
@@ -294,12 +294,9 @@ def _set_mode(controller, mode: ProcessMode) -> None:
     controller.state.config = replace(cfg, process=replace(cfg.process, process_mode=mode))
 
 
-def test_a_slide_grays_the_panel_and_says_why(qapp):
-    """The slide's transfer curve takes no dodge/burn map, so a mask drawn there would do nothing."""
-    controller, sidebar = _sidebar(LocalMask(vertices=SQUARE, stops=1.0, key=MaskKey.HIGHLIGHTS))
-    _set_mode(controller, ProcessMode.E6)
-    sidebar.sync_ui()
-
+def test_a_slide_keeps_the_panel_without_flash(qapp):
+    """Flash lights the paper, and a slide renders on none. Its value stays for the negative."""
+    controller, sidebar = _sidebar(LocalMask(vertices=SQUARE, stops=1.0, flash=0.4))
     controls = (
         sidebar.draw_btn,
         sidebar.oval_btn,
@@ -309,30 +306,45 @@ def test_a_slide_grays_the_panel_and_says_why(qapp):
         sidebar.grade_slider,
         sidebar.feather_slider,
         sidebar.tone_btn,
-        sidebar.key_zone_slider,
-        sidebar.key_softness_slider,
+        sidebar.yellow_slider,
     )
-    assert not any(w.isEnabled() for w in controls)
-    assert not sidebar.slide_hint.isHidden()
-    assert sidebar.burn_slider.value() == 1.0
+    for mode in (ProcessMode.C41, ProcessMode.E6):
+        _set_mode(controller, mode)
+        sidebar.sync_ui()
+        assert all(w.isEnabled() and not w.isHidden() for w in controls)
+        assert not sidebar.filtration_fold.content.isHidden()
+        assert sidebar.flash_slider.isHidden() == (mode == ProcessMode.E6)
+        assert sidebar.burn_slider.value() == 1.0 and sidebar.flash_slider.value() == 0.4
 
-    _set_mode(controller, ProcessMode.C41)
+        assert ("flash" in _row_text(sidebar)) == (mode == ProcessMode.C41)
+
+    cfg = controller.state.config
+    controller.state.config = replace(cfg, process=replace(cfg.process, slide_bw=True))
     sidebar.sync_ui()
+    assert sidebar.filtration_fold.content.isHidden()
 
-    assert all(w.isEnabled() for w in controls)
-    assert sidebar.slide_hint.isHidden()
+    controller.state.config = replace(cfg, process=replace(cfg.process, positive_source=True))
+    sidebar.sync_ui()
+    assert sidebar.flash_slider.isHidden() and "flash" not in _row_text(sidebar)
 
 
-def test_a_slide_puts_an_armed_mask_tool_down(qapp):
+def test_a_slide_mask_takes_a_tone_limit(qapp):
+    controller, sidebar = _sidebar(LocalMask(vertices=SQUARE, stops=1.0, key=MaskKey.HIGHLIGHTS, key_zone=6.0))
+    _set_mode(controller, ProcessMode.E6)
+    sidebar.sync_ui()
+    assert not sidebar.tone_limit_rail.isHidden() and "VI" in _row_text(sidebar)
+    assert sidebar.key_zone_slider.isEnabled() and sidebar.key_softness_slider.isEnabled()
+    assert sidebar.key_zone_slider.value() == 6.0
+
+
+def test_a_slide_keeps_an_armed_mask_tool(qapp):
     controller, sidebar = _sidebar()
     controller.state.active_tool = ToolMode.LOCAL_OVAL
-    sidebar.sync_ui()
-    controller.cancel_active_tool.assert_not_called()
-
     _set_mode(controller, ProcessMode.E6)
     sidebar.sync_ui()
 
-    controller.cancel_active_tool.assert_called_once()
+    controller.cancel_active_tool.assert_not_called()
+    assert sidebar.oval_btn.isChecked()
 
 
 def test_a_grayed_tool_shortcut_shows_its_tab_without_arming(qapp):

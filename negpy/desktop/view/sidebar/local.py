@@ -9,15 +9,14 @@ from negpy.desktop.view.sidebar.base import BaseSidebar
 from negpy.desktop.session import ToolMode
 from negpy.desktop.view.styles.icons import small
 from negpy.desktop.view.styles.color_vision import palette_for
-from negpy.desktop.view.styles.templates import header_button, hint_label, section_subheader, wrap_tooltip
+from negpy.desktop.view.styles.templates import header_button, hint_label, section_subheader
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.elided_label import ElidedLabel
 from negpy.features.exposure.bw_filter import printed_local
 from negpy.features.exposure.shown_units import shown_scale
 from negpy.features.local.logic import limited_indices
 from negpy.features.local.models import MAX_KEYED_MASKS, MaskKey, MaskShape
-from negpy.features.process.models import ProcessMode
-from negpy.features.process.path import RenderPath, render_path
+from negpy.features.process.path import RenderPath, is_mono, render_path
 from negpy.services.view.printing_notes import after_kind, contrast_label, filtration_label, flash_label, tone_limit_label
 
 
@@ -74,10 +73,6 @@ class LocalSidebar(BaseSidebar):
         for btn in (self.draw_btn, self.oval_btn, self.gradient_btn):
             tool_row.addWidget(btn, 1)
         self.layout.addLayout(tool_row)
-        self.slide_hint = hint_label(tr("Not applied to slides."))
-        self.slide_hint.setToolTip(wrap_tooltip(tr("A slide does not use dodge and burn, but the frame keeps its masks.")))
-        self.slide_hint.setVisible(False)
-        self.layout.addWidget(self.slide_hint)
 
         self.mask_list = QListWidget()
         self.mask_list.setToolTip(tr("Click a mask to select it, or use its icons to turn it on or off, show its outline or delete it."))
@@ -273,17 +268,10 @@ class LocalSidebar(BaseSidebar):
 
     def sync_ui(self) -> None:
         conf = self.state.config.local
-        transfer = render_path(self.state.config.process) is not RenderPath.PRINT
-        # Before the signal block: cancelling re-enters sync_ui through tool_sync_requested.
-        if transfer and self.state.active_tool in self._tool_modes().values():
-            self.controller.cancel_active_tool()
         self.block_signals(True)
         try:
             for btn, mode in self._tool_modes().items():
                 btn.setChecked(self.state.active_tool == mode)
-                btn.setEnabled(not transfer)
-            self.slide_hint.setVisible(transfer)
-            self.mask_list.setEnabled(not transfer)
 
             n = len(conf.masks)
             self.masks_header.setText(tr("MASKS · {n}", n=n))
@@ -308,25 +296,27 @@ class LocalSidebar(BaseSidebar):
                 self.mask_list.setFixedHeight(_MASK_ROW_H * n + 2 * self.mask_list.frameWidth())
             self.mask_list.blockSignals(False)
             mask = conf.masks[idx] if has_selection else None
-            editable = has_selection and not transfer
-            self.selected_block.setVisible(editable)
-            self.mask_hint.setVisible(not editable and not transfer)
+            self.selected_block.setVisible(has_selection)
+            self.mask_hint.setVisible(not has_selection)
             self.mask_hint.setText(tr("Click a mask to change it.") if n else tr("Draw a mask, then set how much it burns or dodges."))
-            self.burn_slider.setEnabled(editable)
+            self.burn_slider.setEnabled(has_selection)
             # The distance between the handles sets the card-edge softness, not a blur.
-            self.feather_slider.setEnabled(editable and mask.shape != MaskShape.GRADIENT)
-            self.grade_slider.setEnabled(editable)
-            self.filtration_fold.content.setEnabled(editable)
-            self.filtration_fold.content.setVisible(self.state.config.process.process_mode != ProcessMode.BW)
+            self.feather_slider.setEnabled(has_selection and mask.shape != MaskShape.GRADIENT)
+            self.grade_slider.setEnabled(has_selection)
+            self.filtration_fold.content.setEnabled(has_selection)
+            process = self.state.config.process
+            self.filtration_fold.content.setVisible(not is_mono(process))
+            # Flash lights the paper, and a slide renders on none.
+            self.flash_slider.setVisible(render_path(process) is RenderPath.PRINT)
             limited = limited_indices(conf)
             full = has_selection and idx not in limited and len(limited) >= MAX_KEYED_MASKS
-            self.tone_btn.setEnabled(editable)
+            self.tone_btn.setEnabled(has_selection)
             for i, key in enumerate(self._tone_keys):
                 blocked = full and key != MaskKey.OFF
                 self.tone_btn.set_choice_enabled(i, not blocked)
                 self.tone_btn.set_choice_tooltip(i, _TONE_FULL_TIP if blocked else _TONE_TIPS[key])
-            keyed = editable and mask.key != MaskKey.OFF
-            self.flash_slider.setEnabled(editable and not keyed)
+            keyed = has_selection and mask.key != MaskKey.OFF
+            self.flash_slider.setEnabled(has_selection and not keyed)
             self.key_zone_slider.setEnabled(keyed)
             self.key_softness_slider.setEnabled(keyed)
             self.tone_limit_rail.setVisible(keyed)

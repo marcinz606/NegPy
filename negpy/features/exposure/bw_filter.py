@@ -6,7 +6,7 @@ import numpy as np
 from negpy.features.exposure.models import BwFilter, ExposureConfig
 from negpy.features.local.models import LocalAdjustmentsConfig
 from negpy.features.process.models import ProcessConfig, ProcessMode
-from negpy.features.process.path import is_mono
+from negpy.features.process.path import RenderPath, is_mono, render_path
 
 # R, G, B weights on the normalized log channels of a color negative: a least-squares fit of a
 # panchromatic film (Tri-X/HP5-like) behind each Wratten filter, on Portra 400's layer
@@ -51,7 +51,11 @@ def printed_exposure(process: ProcessConfig, exposure: ExposureConfig) -> Exposu
 
 
 def printed_local(process: ProcessConfig, local: LocalAdjustmentsConfig) -> LocalAdjustmentsConfig:
-    """The masks the print renders: B&W drops their color filtration, as printed_exposure drops the frame's."""
-    if process.process_mode != ProcessMode.BW:
+    """The masks the frame renders. B&W drops their color filtration, as printed_exposure and slide_exposure drop
+    the frame's. A slide drops their Flash, which lights the paper."""
+    dropped = dict.fromkeys(("cyan", "magenta", "yellow"), 0.0) if is_mono(process) else {}
+    if render_path(process) is not RenderPath.PRINT:
+        dropped["flash"] = 0.0
+    if not dropped:
         return local
-    return replace(local, masks=tuple(replace(m, cyan=0.0, magenta=0.0, yellow=0.0) for m in local.masks))
+    return replace(local, masks=tuple(replace(m, **dropped) for m in local.masks))
