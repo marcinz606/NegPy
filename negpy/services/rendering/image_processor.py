@@ -97,7 +97,7 @@ from negpy.features.stitch.models import stitch_has_triplets, stitch_token
 from negpy.domain.interfaces import PipelineContext
 from negpy.services.rendering.base_read import NOT_READ, base_log_for, cached_base_log
 from negpy.services.rendering.engine import DarkroomEngine
-from negpy.services.rendering.gpu_engine import CropWindow, GPUEngine, crop_window
+from negpy.services.rendering.gpu_engine import CropWindow, GPUEngine, RenderStopped, crop_window
 from negpy.services.rendering.source_identity import size_token, without_size
 from negpy.infrastructure.capture.raw_demosaic import _user_sat
 from negpy.infrastructure.gpu.device import GPUDevice
@@ -1035,6 +1035,7 @@ class ImageProcessor:
         tiled_to_texture: bool = False,
         full_size: bool = False,
         window: Optional[CropWindow] = None,
+        stop: Callable[[], bool] = lambda: False,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Runs the pipeline; returns the result (ndarray or GPUTexture) and metrics. A tiled frame is an
         ndarray unless ``tiled_to_texture``, for a caller that shows it from the GPU. ``source_baked``:
@@ -1042,7 +1043,8 @@ class ImageProcessor:
         so Grain Reduction applies. ``skip_flatfield``: *img* is already flat-fielded.
         ``hold_meter``: mid-drag, a change of rotation, tilt, swing or distortion keeps the last readings.
         ``gain_slices`` and ``source_orientation``: the ``slice_half`` cuts and the EXIF orientation
-        of *img*, for the flat-field gain. ``window``: `crop_window` of *img*, which the GPU then draws alone."""
+        of *img*, for the flat-field gain. ``window``: `crop_window` of *img*, which the GPU then draws alone.
+        ``stop``: a tiled frame raises RenderStopped once it says so."""
         # Flat-field is a source pre-correction, before geometry and crop. Folding its token
         # into source_hash invalidates the engine cache when it changes. Stitch buffers arrive
         # per-part flat-fielded, because correcting the composite canvas as one frame would
@@ -1162,6 +1164,7 @@ class ImageProcessor:
                             render_size_ref=render_size_ref,
                             tiled_to_texture=tiled_to_texture,
                             scope_lut=scope_lut,
+                            stop=stop,
                         )
                     else:
                         self.engine_gpu.evict_stale_textures(destroy=False)
@@ -1188,6 +1191,8 @@ class ImageProcessor:
                         )
                 context.metrics.update(gpu_metrics)
                 return processed, context.metrics
+            except RenderStopped:
+                raise
             except Exception:
                 logger.exception("Hardware acceleration failed, falling back to CPU")
                 self.engine_gpu.cleanup(collect=False)

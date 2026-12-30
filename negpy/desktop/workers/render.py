@@ -67,6 +67,7 @@ from negpy.kernel.system import timing
 from negpy.services.rendering.display_reader import DisplayReader
 from negpy.services.rendering.preview_manager import estimate_rgb_triplet_preview_memory
 from negpy.services.rendering.image_processor import ImageProcessor, preview_takes_unmix, read_source_base
+from negpy.services.rendering.gpu_engine import RenderStopped
 from negpy.services.rendering.prefetch_policy import MIN_RAM_RESERVE_BYTES
 
 logger = get_logger(__name__)
@@ -217,6 +218,8 @@ class RenderTask:
     canvas_on_gpu: bool = False
     # `buffer` holds the source's own grain (features.lab.grain.holds_grain).
     full_size: bool = False
+    # Which render this is, for RenderWorker.unwanted.
+    number: int = 0
 
 
 @dataclass(frozen=True)
@@ -441,6 +444,7 @@ class RenderWorker(QObject):
 
     finished = pyqtSignal(object, dict)  # (ndarray|GPUTexture, metrics)
     metrics_updated = pyqtSignal(dict)  # Late-arriving metrics (histogram, etc.)
+    stopped = pyqtSignal(object)  # the RenderTask; instead of finished, for the unwanted render
     proof_frame = pyqtSignal(int, object, object)  # (request, ExposureConfig, QImages: the picture and maybe its half)
     proof_failed = pyqtSignal(int)
     busy = pyqtSignal(str)  # a slow uncached pipeline step is starting
@@ -452,6 +456,8 @@ class RenderWorker(QObject):
         self._processor.on_slow_step = self.busy.emit
         # Written by the controller's thread, so a click ends the round before it.
         self.proof_request = 0
+        # Written there too: the number of the running task whose picture a drag or a proof has overtaken.
+        self.unwanted: Optional[int] = None
 
     @property
     def processor(self) -> ImageProcessor:
@@ -565,6 +571,7 @@ class RenderWorker(QObject):
                         scope_lut=task.scope_lut,
                         tiled_to_texture=task.canvas_on_gpu,
                         full_size=task.full_size,
+                        stop=lambda: self.unwanted == task.number,
                     )
 
                 # CPU renders have no in-shader histogram; bin the float output here.
@@ -639,6 +646,8 @@ class RenderWorker(QObject):
             self.finished.emit(result, metrics)
             self.metrics_updated.emit(metrics)
 
+        except RenderStopped:
+            self.stopped.emit(task)
         except Exception as e:
             logger.exception("Render pipeline failed")
             self.error.emit(str(e))

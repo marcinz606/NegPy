@@ -5,7 +5,7 @@ import struct
 import time
 from collections import deque
 from dataclasses import replace
-from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, NamedTuple, Optional, Sequence, Tuple
 
 import negpy_core
 import numpy as np
@@ -481,6 +481,10 @@ def _update_analysis_cache(cache, key, bounds, anchor, textural, neutral, shadow
         highlight if highlight is not None else ch,
         density if density is not None else cd,
     )
+
+
+class RenderStopped(Exception):
+    """A tiled render gave up because its caller no longer wants the picture."""
 
 
 class GPUEngine:
@@ -3327,9 +3331,11 @@ class GPUEngine:
         source_base_log: Any = NOT_READ,
         tiled_to_texture: bool = False,
         scope_lut: Optional[np.ndarray] = None,
+        stop: Callable[[], bool] = lambda: False,
     ) -> Tuple[Any, Dict[str, Any]]:
         """High-level processing entry point with automatic tiling. An array comes back, or with
-        ``tiled_to_texture`` an RgbFrame for a tiled frame the GPU can hold."""
+        ``tiled_to_texture`` an RgbFrame for a tiled frame the GPU can hold. A tiled frame raises
+        RenderStopped once ``stop`` says so."""
         self._init_resources()
         # A tiled preview follows frames the canvas may still sample.
         self.evict_stale_textures(destroy=not memory_bounded)
@@ -3348,6 +3354,7 @@ class GPUEngine:
                 source_base_log=source_base_log,
                 to_texture=tiled_to_texture,
                 scope_lut=scope_lut,
+                stop=stop,
             )
         tex_final, metrics = self.process_to_texture(
             img,
@@ -3383,6 +3390,7 @@ class GPUEngine:
         source_base_log: Any = NOT_READ,
         to_texture: bool = False,
         scope_lut: Optional[np.ndarray] = None,
+        stop: Callable[[], bool] = lambda: False,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Processes ultra-high resolution images using memory-efficient tiling."""
         h, w = img.shape[:2]
@@ -3433,6 +3441,11 @@ class GPUEngine:
         preview_scale = min(APP_CONFIG.preview_render_size, self._max_direct_edge()) / max(h, w)
         img_small = negpy_core.resize_linear(np.ascontiguousarray(img, dtype=np.float32), (int(w * preview_scale), int(h * preview_scale)))
 
+        def stop_if_unwanted() -> None:
+            if stop():
+                raise RenderStopped
+
+        stop_if_unwanted()
         # This render meters the whole frame for the tiles; the CLAHE CDF it leaves behind
         # is the one they share. Taken from here rather than from the last preview, which
         # may belong to another image or to settings the export has since moved past.
@@ -3450,6 +3463,7 @@ class GPUEngine:
                 scope_lut=scope_lut,
             )
 
+        stop_if_unwanted()
         global_cdfs = self._readback_clahe_cdf()
         # Every tile and global meter below takes the white the reference pass measured.
         settings = replace(settings, process=with_fade_white(settings.process, metrics_ref.get("fade_white")))
@@ -3507,6 +3521,7 @@ class GPUEngine:
 
         def _log_grid() -> np.ndarray:
             nonlocal log_grid_cache
+            stop_if_unwanted()
             if log_grid_cache is None:
                 log_grid_cache = prefilter_log_grid(_analysis_img(), meter_roi, meter_buffer)
             return log_grid_cache
@@ -3546,6 +3561,7 @@ class GPUEngine:
 
         def _meter_grid() -> np.ndarray:
             nonlocal transfer_grid
+            stop_if_unwanted()
             if not transfer:
                 return _prefiltered()
             if transfer_grid is None:
@@ -3708,8 +3724,12 @@ class GPUEngine:
 
         pooled: list = []  # low VRAM: the tile_shapes the pool holds
         timing.lap("global bounds/setup")
+        stopped = False
         with timing.step("tiles"):
             for tile_index, (ty, tx) in enumerate(tiles):
+                stopped = stop()
+                if stopped:
+                    break
                 tw, th = min(tile_size, crop_w - tx), min(tile_size, crop_h - ty)
                 top, bottom, left, right = windows[ty, tx]
                 iy1, iy2, ix1, ix2 = inputs[ty, tx]
@@ -3758,6 +3778,8 @@ class GPUEngine:
                 resolve_oldest()
             if low_vram:
                 self._release_texture_pool()
+        if stopped or stop():
+            raise RenderStopped
 
         # Mirrors PrintService.apply_layout: only INTER_AREA is area-correct on a shrink.
         shrinking = content_w < crop_w or content_h < crop_h
