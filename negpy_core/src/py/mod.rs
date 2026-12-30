@@ -31,6 +31,7 @@ pub mod register;
 pub mod resize;
 pub mod retouch;
 pub mod rgbscan;
+pub mod scope;
 pub mod sensor;
 pub mod skew;
 pub mod stats;

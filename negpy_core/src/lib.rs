@@ -43,6 +43,7 @@ pub mod register;
 pub mod resize;
 pub mod retouch;
 pub mod rgbscan;
+pub mod scope;
 pub mod seam;
 pub mod sensor;
 pub mod shapes;
@@ -81,6 +82,7 @@ fn negpy_core(m: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> 
     py::process::register(m)?;
     py::phase::register(m)?;
     py::rgbscan::register(m)?;
+    py::scope::register(m)?;
     py::capture::register(m)?;
     py::print_curve::register(m)?;
     py::gray::register(m)?;

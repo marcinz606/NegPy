@@ -1,4 +1,5 @@
 from negpy.kernel.system.i18n import tr
+import math
 from typing import Any, Callable, Iterator
 
 import negpy_core
@@ -9,12 +10,14 @@ from PyQt6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QFontMetricsF,
     QImage,
     QLinearGradient,
     QPainter,
     QPainterPath,
     QPaintEngine,
     QPen,
+    QPixmap,
     QPolygonF,
     QRegion,
 )
@@ -34,6 +37,18 @@ def _draw_plated_text(painter: QPainter, rect: QRect, flags: Qt.AlignmentFlag, t
     painter.fillRect(box, with_alpha(THEME.bg_well, 215))
     painter.setPen(with_alpha(THEME.text_secondary, 230))
     painter.drawText(rect, flags, text)
+
+
+def _draw_edged_text(painter: QPainter, center: QPointF, text: str) -> None:
+    """A value inside a trace, edged in the chart's own surface so it hides as little of the trace as it can."""
+    metrics = QFontMetricsF(painter.font())
+    at = center + QPointF(-metrics.horizontalAdvance(text) / 2, (metrics.ascent() - metrics.descent()) / 2)
+    outline = QPainterPath()
+    outline.addText(at, painter.font(), text)
+    edge = QPen(with_alpha(THEME.bg_well, 215), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    painter.strokePath(outline, edge)
+    painter.setPen(QColor(THEME.text_secondary))
+    painter.drawText(at, text)
 
 
 def _draw_name(painter: QPainter, chart: QWidget, left: int = 0) -> None:
@@ -160,6 +175,20 @@ class _ChartPainter(QPainter):
         px, clip, *place = self._picture
         x0, y0, x1, y1 = clip
         return (clip, *place), px[y0:y1, x0:x1]
+
+    def keep(self, kept: tuple | None, draw: Callable[[], None], source: Any, *settings: Any) -> tuple | None:
+        """Paint with `draw`, or put back the pixels it left before from the same `source` and `settings`. Returns what
+        to pass as `kept` next time. Not for a chart on the plate, since the photo shows through it."""
+        painted = self.pixels()
+        if painted is None:
+            draw()
+            return None
+        place, pixels = painted
+        if kept is not None and kept[0] == (place, settings) and kept[1] is source:
+            pixels[:] = kept[2]
+            return kept
+        draw()
+        return (place, settings), source, pixels.copy()
 
     def fill_under(self, xs: np.ndarray, ys: np.ndarray, floor: float, span: tuple[int, int] | None = None, sideways: bool = False) -> None:
         """Fill a histogram's trace down to `floor` with the brush, only inside the `span` of x when one is given. A
@@ -289,8 +318,7 @@ class PhotometricCurveWidget(QWidget):
         self._density_bins: np.ndarray | None = None
         # The array set_density_histogram last received: the same one again returns early.
         self._density_bins_src: Any = None
-        # (settings, density bins, the pixels drawn from them). See _draw_backdrop.
-        self._backdrop: tuple[tuple, np.ndarray | None, np.ndarray] | None = None
+        self._backdrop: tuple | None = None  # the pixels _ChartPainter.keep holds
         self._output_counts: np.ndarray | None = None  # (4, 256) [R, G, B, L]
         # Per-channel density traces only while Peek Negative is up: the print's own output
         # histogram already carries color information the rest of the time.
@@ -825,18 +853,16 @@ class PhotometricCurveWidget(QWidget):
 
     def _draw_backdrop(self, painter: _ChartPainter, w: int, h: int) -> None:
         """The ground, the grid and the negative's histogram, which stay as they are while a print control is
-        dragged: their pixels are kept for the next paint. On the plate they are not, since it shows through."""
-        painted = None if self.property(ON_PLATE) else painter.pixels()
-        if painted is None:
+        dragged: their pixels are kept for the next paint."""
+
+        def draw() -> None:
             self._draw_backdrop_layers(painter, w, h)
+
+        if self.property(ON_PLATE):
+            draw()
             return
-        place, pixels = painted
-        key = (w, h, place, self._log_scale, self._channel_density, self._usable_x, self._clip_colors)
-        if self._backdrop is not None and self._backdrop[0] == key and self._backdrop[1] is self._density_bins:
-            pixels[:] = self._backdrop[2]
-            return
-        self._draw_backdrop_layers(painter, w, h)
-        self._backdrop = (key, self._density_bins, pixels.copy())
+        settings = (w, h, self._log_scale, self._channel_density, self._usable_x, self._clip_colors)
+        self._backdrop = painter.keep(self._backdrop, draw, self._density_bins, *settings)
 
     def _draw_backdrop_layers(self, painter: _ChartPainter, w: int, h: int) -> None:
         _fill_ground(painter, self)
@@ -1363,10 +1389,14 @@ class WaveformWidget(QWidget):
 
 class VectorscopeWidget(QWidget):
     """The print's CIELAB a*b* plane, +a right and +b up; brightness is the pixel count at a hue
-    and chroma. Rim ticks mark the working-space primaries and secondaries. The log chroma scale
-    opens up the near-neutral center, where a toner or a cast lives."""
+    and chroma, on a log scale. Rim ticks mark the working-space primaries and secondaries. The log
+    chroma scale opens up the near-neutral center, where a toner or a cast lives."""
 
-    _SIZE = 160
+    _SIZE = 255  # small enough for negpy_core to draw on one core, so that a busy machine holds up no frame
+    # L* and the share of chroma where the photo holds few pixels of a color, and where it holds most.
+    _FAINT, _DENSE = (66.0, 1.0), (86.0, 0.9)
+    # A toner's few units of chroma show at least this much color; a neutral shows none.
+    _SHOWN_CHROMA, _NEUTRAL = 50.0, 3.0
     _RINGS = (5.0, 20.0, 40.0)
     _LABEL_ROOM = 28  # the hue letters sit outside the rim
 
@@ -1379,8 +1409,10 @@ class VectorscopeWidget(QWidget):
         self._counts_src: Any = None
         self._log_scale = False
         self._image: QImage | None = None
-        self._hues: dict[bool, np.ndarray] = {}
+        self._colors: dict[bool, tuple[np.ndarray, np.ndarray]] = {}
         self._ticks: list[tuple[str, float]] = []
+        self._backdrop: tuple | None = None  # the pixels _ChartPainter.keep holds
+        self._values: tuple[tuple, QPixmap] | None = None  # (what they were drawn for, the ring values)
         self._marker: tuple[float, float] | None = None
 
     def set_marker(self, ab: tuple[float, float] | None) -> None:
@@ -1410,38 +1442,39 @@ class VectorscopeWidget(QWidget):
         self._image = None
         self.update()
 
-    def _hue_colors(self) -> np.ndarray:
-        """(size, size, 3) uint8: each display pixel's own hue at a chroma that reads, so a
-        near-neutral toner lobe still shows its color."""
-        if self._log_scale not in self._hues:
+    def _trace_colors(self) -> tuple[np.ndarray, np.ndarray]:
+        """Each display pixel's own hue as (size, size, 3) uint8 BGR, for a faint and for a dense trace."""
+        if self._log_scale not in self._colors:
             from negpy.features.exposure.analysis import scope_chroma
             from negpy.kernel.image.logic import lab_to_rgb_working, working_oetf_encode
 
-            n = self._SIZE
-            u = (np.arange(n) + 0.5) / n * 2.0 - 1.0
+            u = (np.arange(self._SIZE) + 0.5) / self._SIZE * 2.0 - 1.0
             x, y = np.meshgrid(u, u[::-1])
-            shown = np.maximum(scope_chroma(np.minimum(np.hypot(x, y), 1.0), self._log_scale), 25.0)
+            chroma = scope_chroma(np.minimum(np.hypot(x, y), 1.0), self._log_scale)
+            shown = np.maximum(chroma, self._SHOWN_CHROMA * np.minimum(chroma / self._NEUTRAL, 1.0))
             hue = np.arctan2(y, x)
-            lab = np.stack([np.full_like(x, 65.0), shown * np.cos(hue), shown * np.sin(hue)], axis=-1).astype(np.float32)
-            rgb = np.asarray(working_oetf_encode(np.clip(lab_to_rgb_working(lab), 0.0, 1.0)))
-            self._hues[self._log_scale] = (np.clip(rgb, 0.0, 1.0) * 255.0).astype(np.uint8)
-        return self._hues[self._log_scale]
+
+            def color(lightness: float, share: float) -> np.ndarray:
+                lab = np.stack([np.full_like(x, lightness), share * shown * np.cos(hue), share * shown * np.sin(hue)], axis=-1)
+                rgb = lab_to_rgb_working(lab.astype(np.float32))
+                # A color past the gamut fades toward its gray, because clipping it would turn its hue.
+                gray = lab_to_rgb_working(np.array([[lightness, 0.0, 0.0]], dtype=np.float32))[0]
+                off = rgb - gray
+                room = np.where(off > 0.0, 1.0 - gray, gray) / np.maximum(np.abs(off), 1e-6)
+                rgb = gray + off * np.minimum(room.min(axis=-1, keepdims=True), 1.0)
+                encoded = np.asarray(working_oetf_encode(np.clip(rgb, 0.0, 1.0).astype(np.float32)))
+                return np.ascontiguousarray((encoded * 255.0 + 0.5).astype(np.uint8)[..., ::-1])
+
+            self._colors[self._log_scale] = color(*self._FAINT), color(*self._DENSE)
+        return self._colors[self._log_scale]
 
     def _trace_image(self) -> QImage | None:
         if self._image is None and self._counts is not None:
-            from negpy.features.exposure.analysis import vectorscope_density
+            from negpy.features.exposure.analysis import vectorscope_image
 
-            density = np.log1p(vectorscope_density(self._counts, self._SIZE, self._log_scale))
-            lit = density[density > 0]
-            if lit.size == 0:
-                return None
-            # The neutral core piles into a few pixels; scaling by its peak would hide every lobe.
-            alpha = np.sqrt(np.clip(density / float(np.percentile(lit, 99)), 0.0, 1.0))
-            rgba = np.zeros((self._SIZE, self._SIZE, 4), dtype=np.uint8)
-            rgba[..., :3] = (self._hue_colors() * alpha[..., None]).astype(np.uint8)
-            rgba[..., 3] = (alpha * 255.0).astype(np.uint8)
-            rgba = np.ascontiguousarray(rgba)
-            self._image = QImage(rgba.data, self._SIZE, self._SIZE, self._SIZE * 4, QImage.Format.Format_RGBA8888_Premultiplied).copy()
+            # BGRA bytes are Qt's own 32-bit layout, which it scales without a conversion.
+            bgra = vectorscope_image(self._counts, *self._trace_colors(), self._log_scale)
+            self._image = QImage(bgra.data, self._SIZE, self._SIZE, self._SIZE * 4, QImage.Format.Format_ARGB32_Premultiplied).copy()
         return self._image
 
     def _hue_ticks(self) -> list[tuple[str, float]]:
@@ -1453,58 +1486,89 @@ class VectorscopeWidget(QWidget):
             self._ticks = [(label, float(np.arctan2(lab[i, 2], lab[i, 1]))) for i, (label, _rgb) in enumerate(primaries)]
         return self._ticks
 
-    def paintEvent(self, event) -> None:
+    def _disc(self) -> tuple[QPointF, float]:
+        """The scope's center and radius."""
+        side = max(8.0, min(self.width(), self.height()) - float(self._LABEL_ROOM))
+        return QPointF(self.width() / 2.0, self.height() / 2.0), side / 2.0
+
+    def _ring_radii(self, rim: float) -> list[tuple[float, float]]:
         from negpy.features.exposure.analysis import scope_radius
 
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        _fill_ground(painter, self)
-        side = max(8.0, min(self.width(), self.height()) - float(self._LABEL_ROOM))
-        rim = side / 2.0
-        center = QPointF(self.width() / 2.0, self.height() / 2.0)
+        return [(chroma, float(scope_radius(chroma, self._log_scale)) * rim) for chroma in self._RINGS]
 
-        font = QFont(self.font())
-        font.setPixelSize(THEME.font_size_micro)
-        painter.setFont(font)
+    def _draw_backdrop_layers(self, painter: QPainter) -> None:
+        """What lies under the trace, or outside it."""
+        center, rim = self._disc()
+        _fill_ground(painter, self)
         painter.setPen(_guide_pen())
-        for chroma in self._RINGS:
-            r = float(scope_radius(chroma, self._log_scale)) * rim
+        for _chroma, r in self._ring_radii(rim):
             painter.drawEllipse(center, r, r)
         painter.drawEllipse(center, rim, rim)
         painter.drawLine(QPointF(center.x() - 6, center.y()), QPointF(center.x() + 6, center.y()))
         painter.drawLine(QPointF(center.x(), center.y() - 6), QPointF(center.x(), center.y() + 6))
+        painter.setPen(QColor(THEME.text_hint))
+        for label, angle in self._hue_ticks():
+            lx, ly = center.x() + float(np.cos(angle)) * (rim + 8), center.y() - float(np.sin(angle)) * (rim + 8)
+            painter.drawText(QRectF(lx - 6, ly - 6, 12, 12), Qt.AlignmentFlag.AlignCenter, label)
 
-        image = self._trace_image()
-        if image is not None:
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            painter.drawImage(QRectF(center.x() - rim, center.y() - rim, side, side), image)
-
-        # Ring values along the widest gap between hue letters, so no label meets a letter.
-        angles = sorted(angle % (2 * np.pi) for _label, angle in self._hue_ticks())
-        gaps = [((b if b > a else b + 2 * np.pi) - a, a) for a, b in zip(angles, angles[1:] + angles[:1])]
-        width, start = max(gaps)
-        cos, sin = float(np.cos(start + width / 2)), float(np.sin(start + width / 2))
+    def _ring_values(self, font: QFont) -> QPixmap:
+        """The ring values on a clear picture of the chart, drawn again only for another size or scale."""
+        ratio = self.devicePixelRatioF()
+        key = (self.width(), self.height(), ratio, self._log_scale)
+        if self._values is not None and self._values[0] == key:
+            return self._values[1]
+        layer = QPixmap(math.ceil(self.width() * ratio), math.ceil(self.height() * ratio))
+        layer.setDevicePixelRatio(ratio)
+        layer.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(layer)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setFont(font)
+        center, rim = self._disc()
+        # Between the green and cyan letters, the hues a photo holds least.
+        angles = dict(self._hue_ticks())
+        between = (angles["G"] + angles["C"] % (2 * np.pi)) / 2
+        cos, sin = float(np.cos(between)), float(np.sin(between))
         last = 0.0
-        for chroma in self._RINGS:
-            r = float(scope_radius(chroma, self._log_scale)) * rim
+        for chroma, r in self._ring_radii(rim):
             if r - last < 14.0:  # a label's height: a closer ring would stack labels
                 continue
             last = r
-            at = QPointF(center.x() + cos * r, center.y() - sin * r)
-            _draw_plated_text(painter, QRect(int(at.x()) - 10, int(at.y()) - 6, 20, 12), Qt.AlignmentFlag.AlignCenter, f"{chroma:.0f}")
+            _draw_edged_text(painter, QPointF(center.x() + cos * r, center.y() - sin * r), f"{chroma:.0f}")
+        painter.end()
+        self._values = (key, layer)
+        return layer
 
-        hint = QColor(THEME.text_hint)
-        for label, angle in self._hue_ticks():
+    def paintEvent(self, event) -> None:
+        painter = _ChartPainter(self, event.region())
+        font = QFont(self.font())
+        font.setPixelSize(THEME.font_size_micro)
+        painter.setFont(font)
+        if self.property(ON_PLATE):
+            self._draw_backdrop_layers(painter)
+        else:
+            self._backdrop = painter.keep(
+                self._backdrop, lambda: self._draw_backdrop_layers(painter), None, self.width(), self.height(), self._log_scale
+            )
+
+        center, rim = self._disc()
+        image = self._trace_image()
+        if image is not None:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawImage(QRectF(center.x() - rim, center.y() - rim, 2 * rim, 2 * rim), image)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.drawPixmap(0, 0, self._ring_values(font))
+
+        painter.setPen(QPen(QColor(THEME.text_hint), 1.5))
+        for _label, angle in self._hue_ticks():
             cos, sin = float(np.cos(angle)), float(np.sin(angle))
-            painter.setPen(QPen(hint, 1.5))
             painter.drawLine(
                 QPointF(center.x() + cos * rim, center.y() - sin * rim), QPointF(center.x() + cos * (rim - 5), center.y() - sin * (rim - 5))
             )
-            lx, ly = center.x() + cos * (rim + 8), center.y() - sin * (rim + 8)
-            painter.drawText(QRectF(lx - 6, ly - 6, 12, 12), Qt.AlignmentFlag.AlignCenter, label)
         _draw_name(painter, self)
 
         if self._marker is not None and self._counts is not None:
+            from negpy.features.exposure.analysis import scope_radius
+
             a, b = self._marker
             r = min(float(scope_radius(float(np.hypot(a, b)), self._log_scale)), 1.0) * rim
             angle = float(np.arctan2(b, a))
