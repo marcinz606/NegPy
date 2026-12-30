@@ -344,8 +344,8 @@ class TestMeasureShadowPoint(unittest.TestCase):
 
 class TestHighlightHold(unittest.TestCase):
     """Auto Grade's soft-exposure half: the brightest textured tone must hold
-    highlight_hold_density instead of printing paper white. One-sided burn via the
-    highlight zone offset; never brightens."""
+    highlight_hold_density instead of printing paper white. One-sided burn in a zone
+    of its own; never brightens."""
 
     ANCHOR = 0.46
     SLOPE = 3.0
@@ -356,7 +356,7 @@ class TestHighlightHold(unittest.TestCase):
     def test_tone_at_paper_white_is_burned_to_hold_density(self):
         hd = highlight_hold_offset(self.SLOPE, self._pivot(), 0.05)
         self.assertGreater(hd, 0.0)
-        curve = CharacteristicCurve(self.SLOPE, self._pivot(), highlight_density=hd)
+        curve = CharacteristicCurve(self.SLOPE, self._pivot(), highlight_hold=hd)
         self.assertAlmostEqual(float(curve(np.array([0.05]))[0]), EXPOSURE_CONSTANTS["highlight_hold_density"], places=2)
 
     def test_paper_white_raises_the_hold_by_the_base(self):
@@ -364,7 +364,7 @@ class TestHighlightHold(unittest.TestCase):
         pivot = compute_pivot(self.SLOPE, 1.0, paper.d_min, anchor=self.ANCHOR, paper=paper)
         hd = highlight_hold_offset(self.SLOPE, pivot, 0.05, d_min=paper.d_min, paper=paper)
         self.assertTrue(0.0 < hd < EXPOSURE_CONSTANTS["highlight_hold_max"])
-        curve = CharacteristicCurve(self.SLOPE, pivot, d_min=paper.d_min, paper=paper, highlight_density=hd)
+        curve = CharacteristicCurve(self.SLOPE, pivot, d_min=paper.d_min, paper=paper, highlight_hold=hd)
         target = paper.d_min + EXPOSURE_CONSTANTS["highlight_hold_density"]
         self.assertAlmostEqual(float(curve(np.array([0.05]))[0]), target, places=2)
 
@@ -373,6 +373,13 @@ class TestHighlightHold(unittest.TestCase):
 
     def test_offset_is_capped(self):
         self.assertEqual(highlight_hold_offset(self.SLOPE, self._pivot(), -1.0), EXPOSURE_CONSTANTS["highlight_hold_max"])
+
+    def test_the_largest_burn_keeps_the_light_midtones_contrast(self):
+        x = np.linspace(0.0, 1.0, 1001)
+        plain = CharacteristicCurve(self.SLOPE, self._pivot())(x)
+        burned = CharacteristicCurve(self.SLOPE, self._pivot(), highlight_hold=EXPOSURE_CONSTANTS["highlight_hold_max"])(x)
+        kept = np.gradient(burned, x) / np.gradient(plain, x)
+        self.assertGreater(float(kept[(plain > 0.65) & (plain < 1.6)].min()), 0.9)
 
     def test_zero_target_disables(self):
         saved = EXPOSURE_CONSTANTS["highlight_hold_density"]
@@ -481,7 +488,7 @@ class TestAutoTargetsThroughMidtoneGamma(unittest.TestCase):
                 self.SLOPE, self._pivot(self.SLOPE), point, d_min=self.PAPER.d_min, paper=self.PAPER, midtone_gamma=mg
             )
             self.assertTrue(0.0 < hd < EXPOSURE_CONSTANTS["highlight_hold_max"], msg=f"mg {mg}")
-            printed = float(self._curve(self.SLOPE, mg, highlight_density=hd)(np.array([point]))[0])
+            printed = float(self._curve(self.SLOPE, mg, highlight_hold=hd)(np.array([point]))[0])
             target = self.PAPER.d_min + EXPOSURE_CONSTANTS["highlight_hold_density"]
             self.assertAlmostEqual(printed, target, places=2, msg=f"mg {mg}")
 

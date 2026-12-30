@@ -373,17 +373,18 @@ class CollapsibleSection(QWidget):
         else:
             self.chevron_label.setPixmap(qta.icon("ph.caret-right-bold", color=THEME.text_secondary).pixmap(_CHEVRON, _CHEVRON))
 
-    def set_modified(self, count: int) -> None:
+    def set_modified(self, count: int, older: bool = False) -> None:
         """Count the edits after the title and show the reset button. The count is the
-        distance from NegPy's defaults; the scope pair carries the roll state."""
+        distance from NegPy's defaults; the scope pair carries the roll state. *older*: the card
+        prints as an older version did, which its reset also changes and which is no edit to count."""
         self.modified_count = count
-        visible = count > 0
+        visible = count > 0 or older
         self.reset_btn.setVisible(visible)
         if self.compare_btn is not None:
             self.compare_btn.setVisible(visible)
         self.title_label.set_edits(count)
         if self.collapsible:
-            self.toggle_button.setAccessibleName(f"{self._title_text} · {count}" if visible else self._title_text)
+            self.toggle_button.setAccessibleName(f"{self._title_text} · {count}" if count > 0 else self._title_text)
 
     def set_roll_revert(self, available: bool) -> None:
         """Whether the roll holds a value for this card that this frame does not follow."""

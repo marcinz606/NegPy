@@ -96,6 +96,12 @@ def _row(label, section, *fields, channels="", fmt=None, sticky=False) -> Settin
     return SettingRow(label, section, tuple(fields), channels, fmt, sticky)
 
 
+def _fmt_highlight_density(values: tuple) -> str:
+    """The slider's value, and after it the burn that Bake froze."""
+    density, hold = (_fmt_scalar(v, "highlight_density") for v in values)
+    return f"{density} / {hold}" if values[1] else density
+
+
 def _fmt_source_encoding(values: tuple) -> str:
     return tr(SOURCE_ENCODING_LABELS[SourceEncoding(values[0])])
 
@@ -231,7 +237,7 @@ CATALOG: list[tuple[str, tuple[SettingRow, ...]]] = [
         _row(mark("Grade Trim"), "exposure", "grade_trim_red", "grade_trim_green", "grade_trim_blue", channels="RGB"),
         _row(mark("Shadows Density"), "exposure", "shadow_density"),
         _row(mark("Hold Black"), "exposure", "hold_black"),
-        _row(mark("Highlights Density"), "exposure", "highlight_density"),
+        _row(mark("Highlights Density"), "exposure", "highlight_density", "highlight_hold", fmt=_fmt_highlight_density),
         _row(mark("Shadows Grade"), "exposure", "shadow_grade"),
         _row(mark("Highlights Grade"), "exposure", "highlight_grade"),
         _row(mark("Shadows Grade Trim"), "exposure", "shadow_grade_trim_red", "shadow_grade_trim_green", "shadow_grade_trim_blue", channels="RGB"),
@@ -541,6 +547,7 @@ _UNLISTED_CARD = {
     "metadata": mark("Metadata"),
     "export": mark("Export"),
 }
+_UNLISTED_FIELD_CARD = {("exposure", "tone_version"): mark("Tone")}
 
 
 def changed_settings(prev: WorkspaceConfig, config: WorkspaceConfig) -> list[tuple[str, str]]:
@@ -559,7 +566,7 @@ def changed_settings(prev: WorkspaceConfig, config: WorkspaceConfig) -> list[tup
         for f in dataclass_fields(after):
             key = (section, f.name)
             if key not in _LISTED and key not in _MEASURED and getattr(before, f.name) != getattr(after, f.name):
-                changed.append((_UNLISTED_CARD.get(section, section), ""))
+                changed.append((_UNLISTED_FIELD_CARD.get(key) or _UNLISTED_CARD.get(section, section), ""))
     return changed
 
 
@@ -621,6 +628,7 @@ TONE_FIELDS = (
     "shadow_density",
     "hold_black",
     "highlight_density",
+    "highlight_hold",
     "shadow_grade",
     "highlight_grade",
     "shadow_grade_trim_red",
@@ -765,13 +773,18 @@ def _placed_on_target(source: GeometryConfig, target: GeometryConfig, changes: d
     return {**changes, **{f: getattr(moved, f) for f in placed}}
 
 
+# The settings that decide a frame's brightness: what they print depends on the tone version.
+_BRIGHTNESS_FIELDS = frozenset({"density", "auto_exposure"})
+
+
 def apply_selected_fields(
     source: WorkspaceConfig, target: WorkspaceConfig, rows: Iterable[SettingRow], by_hand: bool = True
 ) -> WorkspaceConfig:
     """Overlay only the chosen rows' fields from source onto target (one replace
     per section). Fields not listed — per-frame bounds, dust spots, heal strokes,
     masks — stay the target's own, and so does a camera RAW's fade white.
-    *by_hand*: a chosen Rotation counts as a turn by hand."""
+    *by_hand*: a chosen Rotation counts as a turn by hand, and Print Density brings its tone version;
+    settings carried to a new photo do neither."""
     rows = list(rows)
     by_section: dict[str, dict] = {}
     for row in rows:
@@ -792,6 +805,9 @@ def apply_selected_fields(
         geometry = by_section["geometry"] = _placed_on_target(source.geometry, target.geometry, geometry)
     if "rotation" in geometry and by_hand:
         geometry["rotated_by_hand"] = True
+    exposure = by_section.get("exposure", {})
+    if by_hand and _BRIGHTNESS_FIELDS & exposure.keys():
+        exposure["tone_version"] = source.exposure.tone_version  # or the same settings print lighter or darker
     if "crop_rect" in geometry:
         geometry["crop_from_auto"] = source.geometry.crop_from_auto
     elif "crop_from_auto" in geometry:
@@ -807,17 +823,21 @@ def apply_selected_fields(
 
 def selected_flat_dict(cfg: WorkspaceConfig, rows: Iterable[SettingRow]) -> dict[str, Any]:
     """Flat dict of the chosen rows' fields (flat keys are field names). A row's
-    fields travel as a unit, default-valued ones included; a crop rect brings its Auto flag."""
+    fields travel as a unit, default-valued ones included; a crop rect brings its Auto flag, and
+    the brightness its tone version."""
     flat = {f: getattr(getattr(cfg, r.section), f) for r in rows for f in r.fields}
     if "crop_rect" in flat:
         flat["crop_from_auto"] = cfg.geometry.crop_from_auto
+    if _BRIGHTNESS_FIELDS & flat.keys():
+        flat["tone_version"] = cfg.exposure.tone_version
     return flat
 
 
 def preset_config(data: Mapping[str, Any]) -> WorkspaceConfig:
     """A preset's stored fields over defaults, so pickers show the preset's own
-    values rather than the current image's."""
+    values rather than the current image's. One without a tone version is older than it."""
     base = WorkspaceConfig().to_dict()
+    del base["tone_version"]
     base.update(preset_fields(data))
     return WorkspaceConfig.from_flat_dict(base)
 

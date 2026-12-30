@@ -342,6 +342,10 @@ def test_the_compare_eye_sits_left_of_reset_and_shows_with_it(qapp) -> None:
     section.set_modified(0)
     assert eye.isHidden()
 
+    section.set_modified(0, older=True)
+    assert not eye.isHidden() and not section.reset_btn.isHidden()
+    assert section.modified_count == 0 and section.toggle_button.accessibleName() == "Tone"
+
 
 @pytest.mark.parametrize("collapsible", [True, False])
 def test_the_guide_button_keeps_one_place_at_the_end_of_every_header(qapp, collapsible) -> None:

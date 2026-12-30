@@ -6,13 +6,14 @@ outlives a frame switch, and a memo paint shows a frame before its own render la
 from typing import Any, Container, Dict, Mapping, Optional
 
 from negpy.domain.models import WorkspaceConfig
-from negpy.features.exposure.auto_sliders import NEUTRAL, grade_at_softest, print_shown_values, print_stored_value
+from negpy.features.exposure.auto_sliders import SHOWN, grade_at_softest, print_shown_values, print_stored_value
 from negpy.features.lab.logic import NEUTRAL_MASKING, effective_masking
 from negpy.features.process.path import RenderPath, render_path
 from negpy.features.transparency.logic import transfer_shown_values, transfer_stored_value
 
 METER_KEYS = (
     "metered_anchor",
+    "tone_version",
     "textural_range",
     "norm_density_range",
     "shadow_point",
@@ -31,7 +32,7 @@ def record_meters(meters_by_file: Dict[str, Dict[str, Any]], current_hash: str, 
         meters_by_file[current_hash] = {k: metrics.get(k) for k in METER_KEYS}
 
 
-def shown_values(config: WorkspaceConfig, meters: Mapping[str, Any], fields: Container[str] = NEUTRAL) -> Dict[str, float]:
+def shown_values(config: WorkspaceConfig, meters: Mapping[str, Any], fields: Container[str] = SHOWN) -> Dict[str, float]:
     """What the sliders in `fields` show, for each one that an auto drives."""
     if not meters:
         return {}

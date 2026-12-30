@@ -29,7 +29,8 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QApplication, QWidget
 
-from negpy.desktop.auto_sliders import NEUTRAL, shown_values
+from negpy.desktop.auto_sliders import shown_values
+from negpy.features.exposure.auto_sliders import NEUTRAL
 from negpy.desktop.converters import ImageConverter
 from negpy.desktop.session import RETOUCH_TOOLS, UNCROPPED_PREVIEW_TOOLS, AppState, ToolMode
 from negpy.desktop.settings_catalog import setting_moves

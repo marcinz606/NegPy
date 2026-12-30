@@ -210,3 +210,17 @@ def test_print_curve_takes_the_papers_midtone_gamma():
     paper = effective_paper_profile("kodak_endura", ProcessMode.C41)
     assert curve.midtone_gamma == effective_midtone_gamma(paper, 0.1)
     assert curve.midtone_gamma != effective_midtone_gamma(None, 0.1)
+
+
+def test_chart_plots_the_highlight_hold_burn(qapp):
+    from negpy.desktop.view.widgets.charts import PhotometricCurveWidget
+    from negpy.features.exposure.logic import print_curve, print_curve_output
+
+    config = ExposureConfig()
+    w = PhotometricCurveWidget()
+    w.update_curve(config, slope=3.0, pivot=0.3, highlight_hold=0.4)
+    points = np.array([(p[0], p[1]) for p in w._curve_pts], dtype=np.float64)
+    held = print_curve_output(print_curve(config, 3.0, 0.3, highlight_hold=0.4), 1.0 - points[:, 0])
+    free = print_curve_output(print_curve(config, 3.0, 0.3), 1.0 - points[:, 0])
+    np.testing.assert_allclose(points[:, 1], held, atol=1e-9)
+    assert np.max(np.abs(held - free)) > 1e-2

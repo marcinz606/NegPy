@@ -550,7 +550,7 @@ class PhotometricCurveWidget(QWidget):
         process_mode: str | None = None,
         flat: bool = False,
         mask: tuple[float, float, tuple[float, float, float]] | None = None,
-        highlight_density: float | None = None,
+        highlight_hold: float = 0.0,
         shadow_density: float | None = None,
     ) -> None:
         from negpy.features.exposure.logic import (
@@ -567,7 +567,7 @@ class PhotometricCurveWidget(QWidget):
 
         self._flat = flat
         # process_mode None (e.g. flat-master peek) collapses to the neutral default.
-        paper = effective_paper_profile(params.paper_profile, process_mode)
+        paper = effective_paper_profile(params.paper_profile, process_mode, params.tone_version)
         d_min = paper.d_min if params.paper_dmin else 0.0
 
         # Slope and pivot come from the render path (session panel). Fall back to the same
@@ -616,7 +616,7 @@ class PhotometricCurveWidget(QWidget):
                 toe_stretch=tw_ch,
                 shoulder_stretch=sw_ch,
                 midtone_gamma=mg_ch,
-                highlight_density=highlight_density,
+                highlight_hold=highlight_hold,
                 shadow_density=shadow_density,
                 shadow_grade_delta=sg_ch,
                 highlight_grade_delta=hg_ch,

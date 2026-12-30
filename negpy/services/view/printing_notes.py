@@ -168,14 +168,15 @@ def recipe_lines(
         density += tr(" (auto)")
     lines.append(density)
 
-    if not brief and (exposure.shadow_density or exposure.highlight_density):
-        lines.append(
-            tr(
-                "Zone density: shadows {shadows} · highlights {highlights}",
-                shadows=shown_text("shadow_density", exposure.shadow_density, "+.2f"),
-                highlights=shown_text("highlight_density", exposure.highlight_density, "+.2f"),
-            )
+    if not brief and (exposure.shadow_density or exposure.highlight_density or exposure.highlight_hold):
+        zones = tr(
+            "Zone density: shadows {shadows} · highlights {highlights}",
+            shadows=shown_text("shadow_density", exposure.shadow_density, "+.2f"),
+            highlights=shown_text("highlight_density", exposure.highlight_density, "+.2f"),
         )
+        if exposure.highlight_hold:  # the burn that Bake froze, which no slider shows
+            zones += f" · {tr('Highlight Hold')} {shown_text('highlight_density', exposure.highlight_hold, '+.2f')}"
+        lines.append(zones)
 
     grade = tr("Grade ISO-R {value}", value=shown_text("grade", exposure.grade, ".0f"))
     if exposure.auto_normalize_contrast:

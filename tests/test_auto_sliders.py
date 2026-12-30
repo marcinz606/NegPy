@@ -45,11 +45,13 @@ def _edited(**over):
 
 
 def _printed(exposure, metrics):
-    """What the print stage applies: curve params and the total shadow and highlight densities."""
+    """What the print stage applies: curve params, the total shadow density, and the highlight
+    density by the zone it burns in, which version 1 shares with the hold."""
     slopes, pivots, curvs = curve_params_from_metrics(exposure, MODE, metrics)
-    hl = exposure.highlight_density + auto_highlight_from_metrics(exposure, MODE, metrics)
+    hold = auto_highlight_from_metrics(exposure, MODE, metrics)
+    hl = (exposure.highlight_density + hold, 0.0) if exposure.tone_version == 1 else (exposure.highlight_density, hold)
     sh = exposure.shadow_density + auto_shadow_from_metrics(exposure, MODE, metrics)
-    return np.array([*slopes, *pivots, *curvs, hl, sh])
+    return np.array([*slopes, *pivots, *curvs, *hl, sh])
 
 
 @pytest.fixture
@@ -59,22 +61,26 @@ def retuned_target():
     apply_targets(DEFAULT_TARGETS)
 
 
+@pytest.mark.parametrize("tone_version", [1, 2])
 @pytest.mark.parametrize("shadow_point", [None, 0.93, 0.99])
-def test_shown_values_are_what_prints(shadow_point):
+def test_shown_values_are_what_prints(shadow_point, tone_version):
     metrics = _metrics(shadow_point=shadow_point)
-    exposure = _edited()
+    exposure = _edited(tone_version=tone_version)
+    assert auto_highlight_from_metrics(exposure, MODE, metrics) > 0.05
     shown = print_shown_values(exposure, MODE, metrics)
 
     manual = replace(exposure, auto_exposure=False, auto_normalize_contrast=False, **shown)
     np.testing.assert_allclose(_printed(manual, metrics), _printed(exposure, metrics), atol=1e-9)
-    expected = {"density", "grade", "highlight_density"} | ({"shadow_density"} if shadow_point is not None else set())
+    expected = {"density", "grade", "highlight_density" if tone_version == 1 else "highlight_hold"} | (
+        {"shadow_density"} if shadow_point is not None else set()
+    )
     assert set(shown) == expected
 
 
 @pytest.mark.usefixtures("retuned_target")
 @pytest.mark.parametrize("shadow_point", [None, 0.93])
 def test_shown_values_are_what_prints_at_a_retuned_target(shadow_point):
-    test_shown_values_are_what_prints(shadow_point)
+    test_shown_values_are_what_prints(shadow_point, 2)
 
 
 def test_shown_values_follow_the_meter():
@@ -86,10 +92,11 @@ def test_shown_values_follow_the_meter():
 
 
 @pytest.mark.parametrize("field", ["density", "grade", "shadow_density", "highlight_density"])
-def test_stored_value_inverts_shown(field):
+@pytest.mark.parametrize("tone_version", [1, 2])
+def test_stored_value_inverts_shown(field, tone_version):
     metrics = _metrics()
-    exposure = _edited()
-    shown = print_shown_values(exposure, MODE, metrics)[field]
+    exposure = _edited(tone_version=tone_version)
+    shown = print_shown_values(exposure, MODE, metrics).get(field, getattr(exposure, field))
     assert print_stored_value(exposure, MODE, metrics, field, shown) == pytest.approx(getattr(exposure, field), abs=1e-6)
 
 
@@ -233,11 +240,13 @@ def test_stored_grade_inverts_shown_under_the_shadow_reach_floor(stored):
 
 
 @pytest.mark.parametrize("process_mode", [ProcessMode.C41, ProcessMode.E6])
-def test_the_values_of_some_sliders_are_those_of_all(process_mode):
-    config = WorkspaceConfig(exposure=_edited())
+@pytest.mark.parametrize("tone_version", [1, 2])
+def test_the_values_of_some_sliders_are_those_of_all(process_mode, tone_version):
+    config = WorkspaceConfig(exposure=_edited(tone_version=tone_version))
     config = replace(config, process=replace(config.process, process_mode=process_mode))
     shown = shown_values(config, _metrics())
-    assert set(shown) == {"density", "grade", "shadow_density", "highlight_density"}
+    own_zone = tone_version == 2 and process_mode == ProcessMode.C41
+    assert set(shown) == {"density", "grade", "shadow_density", "highlight_hold" if own_zone else "highlight_density"}
     for field, value in shown.items():
         assert shown_values(config, _metrics(), (field,)) == {field: value}
     assert shown_values(config, _metrics(), ()) == {}

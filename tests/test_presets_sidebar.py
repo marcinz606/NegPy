@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog
 
+from negpy.features.exposure.models import TONE_VERSION
 from negpy.desktop.session import DesktopSessionManager
 from negpy.desktop.settings_catalog import all_rows
 from negpy.desktop.view.sidebar.presets import PresetsSidebar
@@ -62,7 +63,8 @@ def test_edit_preset_renames_and_keeps_values(qapp, tmp_path, monkeypatch):
         sb._on_edit_clicked()
 
     assert Presets.list_presets() == ["New"]
-    assert Presets.load_preset("New") == {"density": 1.5}
+    # Saved before tone versions, so it goes on printing as the first one.
+    assert Presets.load_preset("New") == {"density": 1.5, "tone_version": 1}
 
 
 def _session() -> DesktopSessionManager:
@@ -220,7 +222,7 @@ def test_save_with_no_frame_open_stores_the_panel_settings(qapp, tmp_path, monke
     monkeypatch.setattr(GranularSettingsDialog, "name", lambda dlg: "Carried")
     monkeypatch.setattr(GranularSettingsDialog, "selected", lambda dlg: [_density_row()])
     sb._on_save_clicked()
-    assert Presets.load_preset("Carried") == {"density": 1.7}
+    assert Presets.load_preset("Carried") == {"density": 1.7, "tone_version": TONE_VERSION}
     assert [sb.preset_list.item(i).text() for i in range(sb.preset_list.count())] == ["Carried"]
 
 

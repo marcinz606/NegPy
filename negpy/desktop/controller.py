@@ -489,7 +489,10 @@ def baseline_compare_config(config: WorkspaceConfig) -> WorkspaceConfig:
     """
     return replace(
         config,
-        exposure=mode_aware_exposure_reset(config.process.process_mode, DEFAULT_WORKSPACE_CONFIG.exposure),
+        exposure=replace(
+            mode_aware_exposure_reset(config.process.process_mode, DEFAULT_WORKSPACE_CONFIG.exposure),
+            tone_version=config.exposure.tone_version,
+        ),
         lab=LabConfig(),
         local=LocalAdjustmentsConfig(),
         altproc=AltProcessConfig(),
@@ -11520,6 +11523,8 @@ class AppController(QObject):
             fields["grade"] = shown["grade"]
             if "highlight_density" in shown:
                 fields["highlight_density"] = shown["highlight_density"]
+            if "highlight_hold" in shown:
+                fields["highlight_hold"] = shown["highlight_hold"]
             if "shadow_density" in shown:
                 fields["shadow_density"] = shown["shadow_density"]
             fields["auto_normalize_contrast"] = False
@@ -11558,7 +11563,7 @@ class AppController(QObject):
             process_mode=params.process.process_mode,
         )
         transformed = GeometryProcessor(params.geometry).process(raw, ctx)
-        NormalizationProcessor(params.process).process(transformed, ctx)
+        NormalizationProcessor(params.process, tone_version=params.exposure.tone_version).process(transformed, ctx)
         return {k: ctx.metrics.get(k) for k in METER_KEYS}
 
     def _baked_config_for_file(self, f: dict) -> Optional[WorkspaceConfig]:
@@ -11566,7 +11571,15 @@ class AppController(QObject):
         params = self._params_for_file(f)
         if params is None:
             return None
-        return self._baked_exposure_config(params, self.state.auto_meters.get(f["hash"], {}))
+        return self._baked_exposure_config(params, self._frame_meters(f, params))
+
+    def _frame_meters(self, f: dict, params: WorkspaceConfig) -> Dict[str, Any]:
+        """The frame's kept meters, or none when it was never metered. A paste or a reset can move an
+        unopened frame to another tone version, whose anchor differs, so that one is metered again."""
+        meters = self.state.auto_meters.get(f["hash"], {})
+        if meters.get("tone_version") not in (None, params.exposure.tone_version):
+            meters = self.state.auto_meters[f["hash"]] = self._meter_file(f, params)
+        return meters
 
     def bake_auto_density_grade_to_roll(self) -> None:
         """Freeze Auto Density / Auto Grade for every visible frame now (the manual Bake to Roll
@@ -11591,7 +11604,7 @@ class AppController(QObject):
             # meter it first. The active frame already carries the live render's meters.
             if f["hash"] not in self.state.auto_meters:
                 self.state.auto_meters[f["hash"]] = self._meter_file(f, params)
-            baked_cfg = self._baked_exposure_config(params, self.state.auto_meters.get(f["hash"], {}))
+            baked_cfg = self._baked_exposure_config(params, self._frame_meters(f, params))
             if baked_cfg is None:
                 skipped += 1
                 continue

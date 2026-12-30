@@ -402,6 +402,11 @@ def _still(analysis_key: tuple) -> tuple:
     return without_size(analysis_key[0]), *analysis_key[1:-1]
 
 
+def _assumed_anchor(settings: WorkspaceConfig, transfer: bool) -> float:
+    """The reference tone Auto Density pulls toward: the slide curve's, or the print's of the edit's tone version."""
+    return transfer_assumed_anchor() if transfer else exposure_models.print_constants(settings.exposure.tone_version)["assumed_anchor"]
+
+
 def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, film_base: Optional[tuple] = None) -> tuple:
     """Identity of the auto-exposure analysis: only the fields the meter reads, including every geometry field that moves
     which pixels land in the metered region. White/black point offsets and trims apply downstream as uniforms and must not
@@ -444,6 +449,7 @@ def _analysis_cache_key(settings: WorkspaceConfig, analysis_source_hash: str, fi
         e.cast_removal_strength > 0.0,
         e.auto_exposure,
         e.auto_normalize_contrast,
+        e.tone_version,
         exposure_models.TARGETS_REVISION,
         _warps(g),
     )
@@ -561,7 +567,7 @@ class GPUEngine:
         self._uniform_sizes = {
             "geometry": 80,
             "normalization": 1264,
-            "exposure": 544,
+            "exposure": 560,
             "transfer": 208,
             "clahe_u": 32,
             "lab": 96,
@@ -1262,7 +1268,7 @@ class GPUEngine:
         # the transparency path, and the regular per-frame grid/bounds everywhere else.
         meter_grid = cam_prefiltered if transfer else prefiltered
         meter_bounds = LogNegativeBounds(*transfer_bounds()) if transfer else anchor_bounds
-        meter_assumed = transfer_assumed_anchor() if transfer else None
+        meter_assumed = _assumed_anchor(settings, transfer)
 
         metered_anchor = metered_anchor_override
         if needs_anchor and meter_grid is not None:
@@ -2113,6 +2119,7 @@ class GPUEngine:
             "base_source": "picked" if film_base is not None else "read",
             "film_base_density": base_scan_density(read_base_log, unmix_m),
             "metered_anchor": metered_anchor,
+            "tone_version": settings.exposure.tone_version,
             "contrast_mask_centre": mask_centre,
             "textural_range": textural_range,
             "shadow_point": shadow_point,
@@ -2470,7 +2477,7 @@ class GPUEngine:
 
         exp = printed_exposure(settings.process, settings.exposure)
         local = printed_local(settings.process, settings.local)
-        paper = effective_paper_profile(exp.paper_profile, settings.process.process_mode)
+        paper = effective_paper_profile(exp.paper_profile, settings.process.process_mode, exp.tone_version)
         pc = effective_constants(paper)  # tonal overrides; non-paper keys == EXPOSURE_CONSTANTS
         d_min = paper.d_min if exp.paper_dmin else 0.0
         # metered_anchor may be measured for stats even when auto_exposure is off, so let
@@ -2507,6 +2514,8 @@ class GPUEngine:
             if exp.auto_normalize_contrast and highlight_point is not None
             else 0.0
         )
+        if not exp.auto_normalize_contrast:
+            hl_auto = exp.highlight_hold
         sh_auto = (
             shadow_hold_offset(slopes[1], pivots[1], shadow_point, d_min=d_min, paper=paper, midtone_gamma=mg)
             if exp.auto_normalize_contrast and shadow_point is not None
@@ -2656,7 +2665,7 @@ class GPUEngine:
                 # and d_min_rgb.w, Split Grade the split_sh/split_hi rows past 256B.
                 1.0 if not exp.paper_black else 0.0,
             )
-            + struct.pack("ffff", dmin_rgb[0], dmin_rgb[1], dmin_rgb[2], exp.highlight_density + hl_auto)
+            + struct.pack("ffff", dmin_rgb[0], dmin_rgb[1], dmin_rgb[2], exp.highlight_density)
             # Dye-row w-lanes carry the per-channel midtone gamma (Snap).
             + struct.pack("ffff", dye_rows[0, 0], dye_rows[0, 1], dye_rows[0, 2], _mg3[0])
             + struct.pack("ffff", dye_rows[1, 0], dye_rows[1, 1], dye_rows[1, 2], _mg3[1])
@@ -2695,6 +2704,8 @@ class GPUEngine:
             # B&W collapse weights; w = the unlimited masks carry filtration.
             + struct.pack("ffff", *collapse_weights(settings.process, exp), 1.0 if has_filter_planes(local) else 0.0)
             + key_filter.tobytes()
+            # Highlight Hold: the automatic burn and its zone's center.
+            + struct.pack("ffff", hl_auto, float(pc["reference_print_density"]) + float(pc["highlight_hold_zone_offset"]), 0.0, 0.0)
         )
 
         cls = float(settings.lab.clahe_strength)
@@ -3568,7 +3579,7 @@ class GPUEngine:
         global_metered_anchor = None
         if settings.exposure.auto_exposure or (transfer and settings.exposure.auto_normalize_contrast):
             global_metered_anchor = measure_anchor_from_log(
-                _meter_grid(), meter_bounds, None, 0.0, assumed=transfer_assumed_anchor() if transfer else None
+                _meter_grid(), meter_bounds, None, 0.0, assumed=_assumed_anchor(settings, transfer)
             )
 
         global_textural_range = None

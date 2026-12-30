@@ -26,7 +26,7 @@ from negpy.features.exposure.logic import (
     per_channel_curve_params,
 )
 from negpy.features.exposure.bw_filter import BW_FILTER_WEIGHTS, collapse_matrix
-from negpy.features.exposure.models import EXPOSURE_CONSTANTS, BwFilter, ExposureConfig, RenderIntent
+from negpy.features.exposure.models import EXPOSURE_CONSTANTS, TONE_VERSION, BwFilter, ExposureConfig, RenderIntent, print_constants
 from negpy.features.exposure.papers import effective_paper_profile, resolve_flat_matrix
 from negpy.features.exposure.placement import limited_mask_params
 from negpy.features.exposure.normalization import (
@@ -63,8 +63,9 @@ class NormalizationProcessor:
     base the engine reads once per source, feeds `density_above_base`; absent, that metric is None.
     """
 
-    def __init__(self, config: ProcessConfig, meter_size: Optional[int] = None):
+    def __init__(self, config: ProcessConfig, meter_size: Optional[int] = None, tone_version: int = TONE_VERSION):
         self.config = config
+        self.tone_version = tone_version  # Auto Density's anchor pulls toward this version's reference tone
         self.meter_size = meter_size  # the meters' longest edge (downsample_for_meters)
 
     def _unmix_key(self) -> tuple:
@@ -174,7 +175,9 @@ class NormalizationProcessor:
         # them would cancel their brightness move. Stored unconditionally, since the block grid
         # is cheap. PhotometricProcessor uses it only when auto_exposure is on.
         anchor_bounds = luma_source_bounds(self.config, base_bounds)
-        context.metrics["metered_anchor"] = measure_anchor_from_log(prefiltered, anchor_bounds, None, 0.0)
+        assumed = print_constants(self.tone_version)["assumed_anchor"]
+        context.metrics["metered_anchor"] = measure_anchor_from_log(prefiltered, anchor_bounds, None, 0.0, assumed=assumed)
+        context.metrics["tone_version"] = self.tone_version
         context.metrics["textural_range"] = measure_textural_range_from_log(prefiltered, None, 0.0)
         context.metrics["shadow_point"] = measure_shadow_point_from_log(prefiltered, anchor_bounds, None, 0.0)
         context.metrics["highlight_point"] = measure_highlight_point_from_log(prefiltered, anchor_bounds, None, 0.0)
@@ -231,7 +234,7 @@ class PhotometricProcessor:
         if self.config.render_intent == RenderIntent.FLAT:
             return self._process_flat(image, context)
 
-        paper = effective_paper_profile(self.config.paper_profile, context.process_mode)
+        paper = effective_paper_profile(self.config.paper_profile, context.process_mode, self.config.tone_version)
         d_min = paper.d_min if self.config.paper_dmin else 0.0
         anchor = context.metrics.get("metered_anchor") if self.config.auto_exposure else None
         lum_range = context.metrics.get("norm_density_range")
@@ -273,6 +276,8 @@ class PhotometricProcessor:
             if self.config.auto_normalize_contrast and hl_point is not None
             else 0.0
         )
+        if not self.config.auto_normalize_contrast:
+            hl_auto = self.config.highlight_hold
         sh_point = context.metrics.get("shadow_point")
         sh_auto = (
             shadow_hold_offset(slopes[1], pivots[1], sh_point, d_min=d_min, paper=paper, midtone_gamma=mg)
@@ -403,7 +408,8 @@ class PhotometricProcessor:
                 self.config.midtone_gamma_trim_blue,
             ),
             shadow_density=self.config.shadow_density + sh_auto,
-            highlight_density=self.config.highlight_density + hl_auto,
+            highlight_density=self.config.highlight_density,
+            highlight_hold=hl_auto,
             shadow_grade_deltas=sg_deltas,
             highlight_grade_deltas=hg_deltas,
             # B&W collapses to one density before this call, with all channels equal, so the matrix is

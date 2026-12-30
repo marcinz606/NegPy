@@ -7,10 +7,12 @@ sidebar in the app, so no test here constructs a real one.
 from dataclasses import replace
 from unittest.mock import MagicMock
 
+import pytest
+
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.controls_panel import _DEMOSAIC_FIELDS, _FADE_FIELDS, _SENSOR_FIELDS, ControlsPanel
 from negpy.features.exposure.models import ExposureConfig
-from negpy.features.process.models import DemosaicMode, ProcessConfig, ProcessMode
+from negpy.features.process.models import cast_removal_for_mode, DemosaicMode, ProcessConfig, ProcessMode
 from negpy.kernel.system.config import DEFAULT_WORKSPACE_CONFIG
 
 
@@ -204,7 +206,7 @@ def test_sync_modified_dots_does_not_flag_a_positive_frames_own_auto_default():
 
     ControlsPanel._sync_modified_dots(panel)
 
-    panel.tone_section.set_modified.assert_called_once_with(0)
+    panel.tone_section.set_modified.assert_called_once_with(0, False)
 
 
 def test_sync_modified_dots_counts_film_mode_on_its_own_card():
@@ -226,6 +228,37 @@ def test_sync_modified_dots_counts_film_mode_on_its_own_card():
     panel.process_section.set_modified.assert_called_once_with(0)
 
 
+@pytest.mark.parametrize("mode, offered", [(ProcessMode.C41, True), (ProcessMode.BW, True), (ProcessMode.E6, False)])
+def test_an_older_tone_version_offers_the_tone_reset_without_counting_as_an_edit(mode, offered):
+    panel = MagicMock()
+    panel.controller.state = AppState()
+    cfg = DEFAULT_WORKSPACE_CONFIG
+    slide = {"auto_exposure": False, "auto_normalize_contrast": False} if mode == ProcessMode.E6 else {}
+    panel.controller.state.config = replace(
+        cfg,
+        process=replace(cfg.process, process_mode=mode),
+        exposure=replace(cfg.exposure, tone_version=1, cast_removal_strength=cast_removal_for_mode(mode, 0.5), **slide),
+    )
+    panel.tone_section = MagicMock()
+
+    ControlsPanel._sync_modified_dots(panel)
+
+    panel.tone_section.set_modified.assert_called_once_with(0, offered)
+
+
+def test_tone_counts_nothing_once_a_baked_frame_is_back_on_auto():
+    panel = MagicMock()
+    panel.controller.state = AppState()
+    cfg = DEFAULT_WORKSPACE_CONFIG
+    baked = replace(cfg, exposure=replace(cfg.exposure, auto_exposure=False, auto_normalize_contrast=False, highlight_hold=0.32))
+    panel.controller.state.config = replace(baked, exposure=replace(baked.exposure, auto_exposure=True, auto_normalize_contrast=True))
+    panel.tone_section = MagicMock()
+
+    ControlsPanel._sync_modified_dots(panel)
+
+    panel.tone_section.set_modified.assert_called_once_with(0, False)
+
+
 def test_sync_modified_dots_counts_the_points_on_tone():
     panel = MagicMock()
     panel.controller.state = AppState()
@@ -239,7 +272,7 @@ def test_sync_modified_dots_counts_the_points_on_tone():
 
     ControlsPanel._sync_modified_dots(panel)
 
-    panel.tone_section.set_modified.assert_called_once_with(2)
+    panel.tone_section.set_modified.assert_called_once_with(2, False)
     panel.process_section.set_modified.assert_called_once_with(0)
 
 
@@ -347,7 +380,7 @@ def test_reset_tone_fields_clears_the_print_controls_and_the_points_in_one_step(
     cfg = DEFAULT_WORKSPACE_CONFIG
     panel.controller.state.config = replace(
         cfg,
-        exposure=replace(cfg.exposure, density=cfg.exposure.density + 0.3, wb_cyan=0.2),
+        exposure=replace(cfg.exposure, density=cfg.exposure.density + 0.3, wb_cyan=0.2, tone_version=1),
         process=replace(cfg.process, white_point_offset=0.2, black_point_trim_red=0.1, analysis_buffer=0.2),
     )
     panel._card_off_config = lambda key: ControlsPanel._card_off_config(panel, key)

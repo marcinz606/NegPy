@@ -27,6 +27,7 @@ from negpy.desktop.view.widgets.collapsible import CollapsibleSection
 from negpy.desktop.view.widgets.sliders import CompactSlider
 from negpy.desktop.view.widgets.sub_tabs import PageScroll, PageStack
 from negpy.desktop.view.widgets.wheel_glide import WheelGlide
+from negpy.features.exposure.logic import auto_highlight_from_metrics
 
 
 def _panel_stub(last_metrics: dict, peek_frame: Optional[dict] = None) -> MagicMock:
@@ -47,6 +48,31 @@ def test_update_analysis_refreshes_histograms() -> None:
     RightPanel._update_analysis(panel)
 
     panel._update_histograms.assert_called_once_with(metrics)
+
+
+def test_update_analysis_hands_the_chart_the_highlight_hold_burn() -> None:
+    metrics = {"norm_density_range": 1.4, "metered_anchor": 0.6, "highlight_point": -0.1}
+    panel = _panel_stub(metrics)
+
+    RightPanel._update_analysis(panel)
+
+    state = panel.controller.state
+    hold = auto_highlight_from_metrics(state.config.exposure, state.config.process.process_mode, metrics)
+    assert hold > 0.1
+    assert panel.curve_widget.update_curve.call_args.kwargs["highlight_hold"] == pytest.approx(hold)
+
+
+def test_the_step_wedge_prints_the_highlight_hold_burn(monkeypatch) -> None:
+    seen = []
+    monkeypatch.setattr("negpy.services.rendering.engine.print_wedge", lambda config, curve: seen.append(curve) or curve)
+    for point in (None, -0.1):
+        metrics = {"norm_density_range": 1.4, "metered_anchor": 0.6, "highlight_point": point}
+        panel = _panel_stub(metrics)
+        panel.controller.display_transform_params.return_value = (None, None, None)
+        exposure = panel.controller.state.config.exposure
+        RightPanel._update_step_wedge(panel, exposure, "Color Negative", 3.0, 0.3, metrics)
+
+    assert (seen[0] - seen[1]).max() > 1e-2
 
 
 def test_update_analysis_tracks_mid_gesture_frames() -> None:

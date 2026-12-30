@@ -80,8 +80,16 @@ def test_the_recipe_reports_every_decision_that_moved() -> None:
     assert "Filtration C+0.00 M+0.10 Y+0.00" in joined
     assert "Toe +0.40 · Shoulder +0.00" in joined
     assert "Snap +0.20" in joined
+    assert "Highlight Hold" not in joined
     assert "Edge burn +½ stop" in joined
     assert "Dodge & burn: 1 Burn +1 · 2 Dodge −¼" in joined
+
+
+def test_the_recipe_reports_the_burn_that_bake_froze() -> None:
+    baked = replace(ExposureConfig(), auto_normalize_contrast=False, highlight_hold=0.32)
+    line = "Zone density: shadows +0.00 · highlights +0.00 · Highlight Hold +0.32"
+    assert line in recipe_lines(baked, _local(), FinishConfig())
+    assert not [ln for ln in recipe_lines(baked, _local(), FinishConfig(), brief=True) if "Highlight Hold" in ln]
 
 
 def test_auto_flags_are_marked() -> None:

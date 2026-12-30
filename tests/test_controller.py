@@ -127,8 +127,25 @@ class TestAppController(unittest.TestCase):
         shown = shown_values(cfg, meters)
         self.assertEqual(baked.exposure.density, shown["density"])
         self.assertEqual(baked.exposure.grade, shown["grade"])
-        self.assertEqual(baked.exposure.highlight_density, shown["highlight_density"])
+        self.assertEqual(baked.exposure.highlight_hold, shown["highlight_hold"])
         self.assertEqual(baked.exposure.shadow_density, shown["shadow_density"])
+
+    def test_baking_again_without_a_textured_highlight_drops_the_old_burn(self):
+        baked = self.controller._baked_exposure_config(self.controller.state.config, self._bake_meters())
+        self.assertGreater(baked.exposure.highlight_hold, 0.0)
+        auto = replace(baked, exposure=replace(baked.exposure, auto_normalize_contrast=True))
+        again = self.controller._baked_exposure_config(auto, {**self._bake_meters(), "highlight_point": None})
+        self.assertFalse(again.exposure.auto_normalize_contrast)
+        self.assertEqual(again.exposure.highlight_hold, 0.0)
+
+    def test_a_frame_moved_to_another_tone_version_is_metered_again_for_a_bake(self):
+        f = {"hash": "b", "path": "/tmp/b.jpg"}
+        cfg = self.controller.state.config
+        for kept, measured in ((1, 1), (2, 0), (None, 0)):
+            self.controller.state.auto_meters = {"b": {**self._bake_meters(), "tone_version": kept}}
+            with patch.object(self.controller, "_meter_file", return_value=self._bake_meters()) as meter:
+                self.controller._frame_meters(f, cfg)
+            self.assertEqual(meter.call_count, measured, kept)
 
     def test_baked_exposure_config_none_when_both_autos_off(self):
         cfg = replace(
@@ -254,7 +271,7 @@ class TestAppController(unittest.TestCase):
         shown = shown_values(cfg, meters)
         baked = self.controller._baked_exposure_config(cfg, meters)
         self.assertEqual(baked.exposure.grade, shown["grade"])
-        self.assertEqual(baked.exposure.highlight_density, shown["highlight_density"])
+        self.assertEqual(baked.exposure.highlight_hold, shown["highlight_hold"])
         self.assertEqual(baked.exposure.shadow_density, shown["shadow_density"])
         self.assertFalse(baked.exposure.auto_normalize_contrast)
         self.assertFalse(baked.exposure.auto_exposure)

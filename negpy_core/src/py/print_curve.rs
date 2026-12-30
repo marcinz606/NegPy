@@ -44,7 +44,8 @@ fn plane<'a>(a: &'a PyReadonlyArrayDyn<'_, f32>, h: usize, w: usize) -> PyResult
     use_dye_mix, sep_k3, sep_damping, sep_ref, use_sep_damping, ev_map, ev_scale, use_ev, filter_map, use_filter,
     grade_map, use_grade, key_alpha, key_params, use_key, grade_deltas, r0, r_min, r_max, flash,
     flash_v, flash_gamma, flash_map, use_flash, diff_plane, diff_rect, diff_mix, diff_range,
-    use_diff, lut, lut_e_max, lut_black, use_lut, bpc=false, black_hold=0.0
+    use_diff, lut, lut_e_max, lut_black, use_lut, bpc=false, black_hold=0.0, highlight_hold=0.0,
+    zone_hold_center=0.0
 ))]
 fn apply_print_curve<'py>(
     py: Python<'py>,
@@ -112,6 +113,8 @@ fn apply_print_curve<'py>(
     use_lut: bool,
     bpc: bool,
     black_hold: f64,
+    highlight_hold: f64,
+    zone_hold_center: f64,
 ) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
     let [h, w, 3] = img.shape()[..] else {
         return Err(PyValueError::new_err("needs an HxWx3 image"));
@@ -198,6 +201,8 @@ fn apply_print_curve<'py>(
         zone_sh_center,
         zone_hi_center,
         zone_k,
+        highlight_hold,
+        zone_hold_center,
         v_star,
         midtone_gamma: triplet(&midtone_gamma)?,
         gamma_width,

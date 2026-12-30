@@ -1338,7 +1338,7 @@ class RightPanel(QWidget):
             slopes, pivots, curvatures = curve_params_from_metrics(config, process_mode, metrics)
             # Green channel is the base curve (white reference + stats slope).
             slope, pivot = slopes[1], pivots[1]
-            highlight_density = config.highlight_density + auto_highlight_from_metrics(config, process_mode, metrics)
+            highlight_hold = auto_highlight_from_metrics(config, process_mode, metrics)
             shadow_density = config.shadow_density + auto_shadow_from_metrics(config, process_mode, metrics)
             self.curve_widget.update_curve(
                 config,
@@ -1347,7 +1347,7 @@ class RightPanel(QWidget):
                 slopes=slopes,
                 pivots=pivots,
                 curvatures=curvatures,
-                highlight_density=highlight_density,
+                highlight_hold=highlight_hold,
                 shadow_density=shadow_density,
                 process_mode=process_mode,
                 mask=(
@@ -1366,7 +1366,9 @@ class RightPanel(QWidget):
             self.controls_panel.paper_curve.set_curves(*self.curve_widget.curves())
             self._update_step_wedge(config, process_mode, slope, pivot, metrics)
 
+        from negpy.features.exposure.models import print_constants
         from negpy.features.exposure.stats import FACT_ROWS, negative_statistics
+        from negpy.features.transparency.logic import transfer_assumed_anchor
 
         clip_low, clip_high = self._clip_fracs
         rows = negative_statistics(
@@ -1381,6 +1383,7 @@ class RightPanel(QWidget):
             base_source=str(metrics.get("base_source") or ""),
             clip_proofed=self._scope_lut is not None,
             lost=self._lost_shares(metrics, prints),
+            assumed_anchor=print_constants(config.tone_version)["assumed_anchor"] if prints else transfer_assumed_anchor(),
         )
         self.facts_line.set_rows(rows[:FACT_ROWS])
         self.stats_widget.update_stats(rows[FACT_ROWS:])
@@ -1430,10 +1433,11 @@ class RightPanel(QWidget):
         render's own alternative process and toning, so the wedge is the print as made."""
         from negpy.features.exposure.analysis import wedge_luma, wedge_rgb, wedge_step_density, wedge_usable_span, wedge_vals
         from negpy.infrastructure.display.icc_lut import apply_lut_f32
-        from negpy.features.exposure.logic import print_curve, print_curve_output
+        from negpy.features.exposure.logic import auto_highlight_from_metrics, print_curve, print_curve_output
         from negpy.services.rendering.engine import print_wedge
 
-        curve = print_curve_output(print_curve(config, slope, pivot, process_mode), wedge_vals())
+        hold = auto_highlight_from_metrics(config, process_mode, metrics)
+        curve = print_curve_output(print_curve(config, slope, pivot, process_mode, highlight_hold=hold), wedge_vals())
         enc = print_wedge(self.controller.session.state.config, curve)
         display_cs, monitor_bytes, proof = self.controller.display_transform_params()
         # Under Proof Scopes the marks read the proofed patches, as the clipping does.
