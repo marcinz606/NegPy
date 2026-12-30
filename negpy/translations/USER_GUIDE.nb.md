@@ -110,6 +110,16 @@ Den første fanen under **Bilde**. Hver kontroll her er den samme som på sitt e
 
 Når denne fanen åpnes, går kortene Filtrering, Tone og Papirrespons tilbake til **Global**, så disse kontrollene endrer hele bildet.
 
+<!-- panel:phone_preview src:be0204f1 -->
+### Rullnotater
+
+Viser hva rullfilen sier om opptaket. Kortet står under **Bilde › Grunnleggende** når rullen har rullnotater (§10.9).
+
+*   **Bilde**: bildet i rullfilen som hører til denne skanningen. Velg et annet bilde hvis skanningen passet feil, eller **Ingen**.
+*   Under står lukkertid, blender, ISO og eksponeringskompensasjon.
+*   **Last inn målepunkter**: fester punktene du målte på de planlagte sonene (§3). Dra en nål som bommer på motivet.
+*   Med telefonbildet sammenligner du kopien med motivet. De nummererte merkene er punktene du målte.
+
 <!-- panel:autocrop src:ddc1a630 -->
 ### 4.1 Beskjæring
 
@@ -302,16 +312,6 @@ Hvordan kopien presenteres. De andre glidebryterne for hver effekt vises når de
 *   **Vignett**: **Etterbelysning** gjør kantene mørkere (positiv) eller lysere (negativ). **Størrelse** angir hvor langt den når. **Rundhet** går fra rund (0) til formen på kopien (1).
 *   **Filet negativholder**: **Bredde** tegner en grov svart ramme rundt bildet, slik en negativholder i mørkerommet som er filt bredere, gjør. **Ruhet**, **Lysspredning** (en grå glød utenfor rammen) og **Hjørner** former den.
 *   **Kant**: **Bredde** legger et passepartout rundt kopien. **Vekt nederst** gjør den nedre kanten bredere, som på et passepartout til innramming. **Farge**: **Papirhvitt** tilpasser seg papiret, **Egendefinert** bruker en farge du velger.
-
-<!-- panel:phone_preview src:257baf3f -->
-### 7.3 Rullnotater
-
-Viser hva rullfilen sier om opptaket. Det vises under fanene i Bilde-fanen når rullen har rullnotater (§10.9).
-
-*   **Bilde**: bildet i rullfilen som hører til denne skanningen. Velg et annet bilde hvis skanningen passet feil, eller **Ingen**.
-*   Under står lukkertid, blender, ISO og eksponeringskompensasjon.
-*   **Last inn målepunkter**: fester punktene du målte på de planlagte sonene (§3). Dra en nål som bommer på motivet.
-*   Med telefonbildet sammenligner du kopien med motivet. De nummererte merkene er punktene du målte. Dra linjen over panelet for å gjøre bildet større.
 
 <!-- panel:favourites src:fa8109e1 -->
 ### Favoritter

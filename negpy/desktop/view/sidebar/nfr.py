@@ -117,7 +117,7 @@ class NfrRollPanel(QWidget):
 
 
 class NfrFramePanel(QWidget):
-    """The Frame tab card: the open scan's NFR frame, its exposure, metered spots and phone picture."""
+    """The Basic tab card, shown while the roll is linked to an NFR roll: the open scan's NFR frame, its exposure, metered spots and phone picture."""
 
     def __init__(self, controller: AppController):
         super().__init__()
@@ -139,7 +139,7 @@ class NfrFramePanel(QWidget):
         self.metering_btn.clicked.connect(self.controller.place_metering_zones)
         layout.addWidget(self.metering_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.preview = PhonePreview()
-        layout.addWidget(self.preview, 1)
+        layout.addWidget(self.preview)
 
     def has_link(self) -> bool:
         return isinstance(self.controller.nfr_link(), nfr.RollLink)
@@ -159,7 +159,9 @@ class NfrFramePanel(QWidget):
 
     def sync_metering_btn(self) -> None:
         controller = self.controller
-        self.metering_btn.setEnabled(
-            not controller.state.zone_pins and controller.zone_placement_available() and bool(controller.metering_points())
-        )
+        ready = not controller.state.zone_pins and controller.zone_placement_available() and bool(controller.metering_points())
+        # Qt passes the focus of a button that disables to the next card, and the page scrolls there.
+        if not ready and self.metering_btn.hasFocus():
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.metering_btn.setEnabled(ready)
         self.metering_btn.setVisible(bool(controller.metering_points()))

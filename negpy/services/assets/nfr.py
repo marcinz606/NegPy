@@ -406,10 +406,20 @@ def _with_roll_fields(roll: NfrRoll, fields: Dict[str, Any]) -> NfrRoll:
     return replace(roll, frames=frames)
 
 
+def _recipe(process: Any) -> tuple:
+    return (
+        _normalized(process.developer),
+        process.dilution.replace(" ", "").replace(":", "+"),
+        process.push_pull,
+        process.time_seconds,
+        process.temperature_c,
+    )
+
+
 def with_gear(roll: NfrRoll, library: Any) -> Tuple[NfrRoll, bool]:
-    """The roll with its camera, lens and film linked to gear library items, which the Metadata
+    """The roll with its camera, lens, film and development linked to gear library items, which the Metadata
     tab selects by id. Missing items join *library* as personal gear; the flag says whether any did."""
-    from negpy.features.metadata.gear_models import Camera, FilmColorType, FilmFormat, FilmStock, Lens
+    from negpy.features.metadata.gear_models import Camera, DevelopmentProcess, FilmColorType, FilmFormat, FilmStock, Lens
 
     if not roll.frames:
         return roll, False
@@ -461,6 +471,19 @@ def with_gear(roll: NfrRoll, library: Any) -> Tuple[NfrRoll, bool]:
             added = True
             stock_id = stock.id
         ids["film_stock_id"] = stock_id
+    if meta.get("developer"):
+        process = DevelopmentProcess(
+            developer=meta["developer"],
+            dilution=meta.get("process_dilution", ""),
+            push_pull=meta.get("push_pull", 0),
+            time_seconds=meta.get("process_time_seconds"),
+            temperature_c=meta.get("process_temperature_c"),
+        )
+        saved = next((p for p in library.processes if _recipe(p) == _recipe(process)), None)
+        if saved is None:
+            library.processes.append(process)
+            added = True
+        ids["process_id"] = (saved or process).id
     return (_with_roll_fields(roll, ids) if ids else roll), added
 
 

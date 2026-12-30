@@ -294,6 +294,16 @@ The first tab under **Frame**. Each control here is the same one as on its own c
 
 When this tab opens, the Filtration, Tone and Paper Response cards go back to **Global**, so these controls change the whole picture.
 
+<!-- panel:phone_preview -->
+### Roll Notes
+
+Shows what the roll file says about the shot. The card is on **Frame › Basic** when the roll has roll notes (§10.9).
+
+*   **Frame**: the roll file's frame for this scan. Pick another frame when the scan matched the wrong one, or **None**.
+*   Under it are the shutter speed, aperture, ISO and exposure compensation.
+*   **Load Metering Points**: pins the spots you metered on their planned zones (§3). Drag a pin that misses its subject.
+*   The phone picture lets you compare the print with the scene. The numbered marks are the metered spots.
+
 ---
 
 ## 4. Geometry tab
@@ -508,16 +518,6 @@ How the print is presented. The other sliders of each effect show once its first
 *   **Vignette**: **Burn** darkens (positive) or lightens (negative) the edges. **Size** sets how far it reaches. **Roundness** goes from round (0) to the shape of the print (1).
 *   **Filed Carrier**: **Width** draws a rough black frame around the picture, as a darkroom negative carrier that was filed wider does. **Roughness**, **Flare** (a gray glow outside the frame) and **Corners** shape it.
 *   **Border**: **Width** puts a mat around the print. **Bottom Weight** makes the bottom wider, as on a framing mat. **Color**: **Paper White** matches the paper, **Custom** uses a color you pick.
-
-<!-- panel:phone_preview -->
-### 7.3 Roll Notes
-
-Shows what the roll file says about the shot. It shows below the tabs of the Frame tab when the roll has roll notes (§10.9).
-
-*   **Frame**: the roll file's frame for this scan. Pick another frame when the scan matched the wrong one, or **None**.
-*   Under it are the shutter speed, aperture, ISO and exposure compensation.
-*   **Load Metering Points**: pins the spots you metered on their planned zones (§3). Drag a pin that misses its subject.
-*   The phone picture lets you compare the print with the scene. The numbered marks are the metered spots. Drag the bar above the panel to make the picture larger.
 
 ---
 

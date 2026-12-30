@@ -182,6 +182,25 @@ def test_missing_gear_joins_the_library_and_links_every_frame(tmp_path):
     assert again.frames[1].metadata["film_stock_id"] == library.film_stocks[0].id
 
 
+def test_the_development_joins_the_library_as_a_process(tmp_path):
+    library = GearLibrary()
+    roll, _ = nfr.with_gear(nfr.read_roll(_archive(tmp_path)), library)
+    (process,) = library.processes
+    assert (process.developer, process.dilution, process.push_pull) == ("Rodinal", "1+25", 1)
+    assert (process.time_seconds, process.temperature_c) == (390, 20.0)
+    assert {f.metadata["process_id"] for f in roll.frames.values()} == {process.id}
+    process.dilution = "1:25"
+    again, added = nfr.with_gear(nfr.read_roll(_archive(tmp_path)), library)
+    assert not added and again.frames[1].metadata["process_id"] == process.id
+
+
+def test_a_roll_without_a_developer_adds_no_process(tmp_path):
+    data = {**ROLL, "roll": {**ROLL["roll"], "development": {"minutes": 6.5}}}
+    library = GearLibrary()
+    roll, _ = nfr.with_gear(nfr.read_roll(_archive(tmp_path, data)), library)
+    assert library.processes == [] and "process_id" not in roll.frames[1].metadata
+
+
 def test_a_new_import_corrects_its_own_values_but_not_typed_ones():
     meta = MetadataConfig(film_stock_id="fuji400", camera_model="Typed")
     previous = {"metadata": {"film_stock_id": "fuji400", "camera_model": "FX-3"}}

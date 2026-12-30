@@ -10,17 +10,19 @@ from negpy.desktop.view.styles.templates import with_alpha
 from negpy.desktop.view.styles.theme import THEME
 from negpy.desktop.view.widgets.stats import PIN_COLORS
 
+_HEIGHT = 300
+
 
 class PhonePreview(QWidget):
-    """The phone picture NFR took of the shot, fitted to the pane, with each metered
+    """The phone picture NFR took of the shot, fitted to the card, with each metered
     spot marked in the color its zone pin takes on the canvas."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._pixmap = QPixmap()
         self._points: Sequence = ()
-        self.setMinimumHeight(80)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setFixedHeight(_HEIGHT)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setToolTip(tr("The phone picture of this shot, with the spots you metered and their planned zones"))
 
     def set_preview(self, data: Optional[bytes], points: Sequence) -> None:

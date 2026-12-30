@@ -261,7 +261,7 @@ class RightPanel(QWidget):
         self.splitter.setObjectName("panel_vsplitter")
         self.splitter.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.splitter.addWidget(self.analysis_section)
-        self.splitter.addWidget(self._build_phone_preview_split())
+        self.splitter.addWidget(self.group_stack)
         analysis_open = self.analysis_section.toggle_button.isChecked()
         self.splitter.setHandleWidth(PANE_GAP if analysis_open else PANE_GAP_FOLDED)
         self.splitter.handle(1).setEnabled(analysis_open)
@@ -465,8 +465,13 @@ class RightPanel(QWidget):
         favourites = make_section(repo, tr("Favorites"), "favourites", self.favourites_sidebar, "ph.star", True)
         edit_btn = favourites.add_header_button("np.sliders", tr("Edit Favorites…: choose which sliders appear here, and in what order."))
         edit_btn.clicked.connect(self.favourites_sidebar.open_editor)
+        self.nfr_frame = NfrFramePanel(self.controller)
+        self.phone_preview_section = make_section(repo, tr("Roll Notes"), "phone_preview", self.nfr_frame, "ph.device-mobile", True)
+        self.controller.session.file_selected.connect(lambda _path: self._sync_phone_preview())
+        self.controller.nfr_changed.connect(self._sync_phone_preview)
+        self._sync_phone_preview()
         basic_page = held_page(
-            tab_page(basic, favourites, self.controls_panel.presets_section),
+            tab_page(basic, self.phone_preview_section, favourites, self.controls_panel.presets_section),
             tab_caption(tr("The controls most frames need"), basic.info_btn),
         )
         self.favourites_sidebar.rebuilt.connect(lambda: align_slider_columns(basic_page))
@@ -720,47 +725,11 @@ class RightPanel(QWidget):
         scan.action_row.setVisible(film)
         cam.action_row.setVisible(not film)
 
-    def _build_phone_preview_split(self) -> QSplitter:
-        """The tabs over the NFR pane, which shows only on the Frame tab of a roll linked to an NFR roll."""
-        repo = self.controller.session.repo
-        self.nfr_frame = NfrFramePanel(self.controller)
-        self.phone_preview_section = make_section(repo, tr("Roll Notes"), "phone_preview", self.nfr_frame, "ph.device-mobile", True)
-        self.phone_preview_section.main_layout.setContentsMargins(CARD_RAIL, THEME.space_sm, CARD_RAIL, THEME.space_lg)
-        self.phone_preview_section.setVisible(False)
-        self.preview_splitter = QSplitter(Qt.Orientation.Vertical)
-        self.preview_splitter.setHandleWidth(PANE_GAP)
-        self.preview_splitter.addWidget(self.group_stack)
-        self.preview_splitter.addWidget(self.phone_preview_section)
-        self.preview_splitter.setCollapsible(0, False)
-        self.preview_splitter.setCollapsible(1, False)
-        self.preview_splitter.setStretchFactor(0, 1)
-        self.preview_splitter.setStretchFactor(1, 0)
-        saved = repo.get_global_setting("phone_preview_height")
-        self._phone_preview_height = int(saved) if isinstance(saved, (int, float)) and saved > 0 else 260
-        self.preview_splitter.splitterMoved.connect(self._on_phone_preview_moved)
-        self.phone_preview_section.expanded_changed.connect(lambda _on: self._fit_phone_preview())
-        self.controller.session.file_selected.connect(lambda _path: self._sync_phone_preview())
-        self.controller.nfr_changed.connect(self._sync_phone_preview)
-        return self.preview_splitter
-
     def _sync_phone_preview(self) -> None:
-        on_frame_tab = bool(getattr(self, "_group_keys", None)) and self._group_keys[self._active_group] == "frame"
-        shown = on_frame_tab and self.nfr_frame.has_link()
+        shown = self.nfr_frame.has_link()
         if shown:
             self.nfr_frame.refresh()
-        if shown != self.phone_preview_section.isVisible():
-            self.phone_preview_section.setVisible(shown)
-            if shown:
-                self._fit_phone_preview()
-
-    def _fit_phone_preview(self) -> None:
-        header = max(1, self.phone_preview_section.sizeHint().height())
-        fit_pane(self.preview_splitter, 1, self.phone_preview_section.toggle_button.isChecked(), self._phone_preview_height, header, 120)
-
-    def _on_phone_preview_moved(self, *_) -> None:
-        if self.phone_preview_section.isVisible() and self.phone_preview_section.toggle_button.isChecked():
-            self._phone_preview_height = self.preview_splitter.sizes()[1]
-            self.controller.session.repo.save_global_setting("phone_preview_height", self._phone_preview_height)
+        self.phone_preview_section.setVisible(shown)
 
     def show_analysis_help(self) -> None:
         from negpy.desktop.view.widgets.section_help_dialog import SectionHelpDialog
@@ -1044,6 +1013,8 @@ class RightPanel(QWidget):
         self.controller.densitometer_readout.connect(self._on_densitometer)
         self.controller.zone_pins_changed.connect(self._refresh_zone_placement)
         self.controller.nfr_changed.connect(self._sync_metering_btn)
+        # An import can add gear, which My Gear lists.
+        self.controller.nfr_changed.connect(self.gear_panel.reload_library)
         self.zone_strip.zone_clicked.connect(lambda zone: self.controller.arm_zone_target(float(zone)))
         self.controller.zone_arm_changed.connect(lambda zone: self.zone_strip.set_armed(None if zone is None else int(zone)))
         self.zone_strip.zone_double_clicked.connect(self.controller.toggle_zones_overlay)
@@ -1121,7 +1092,6 @@ class RightPanel(QWidget):
         self.group_switcher.set_pinned(index)
         self._sync_local_masks()
         self._sync_suspended_tool()
-        self._sync_phone_preview()
         self.analysis_overlay_changed.emit()
 
         if index == self._scan_group_index:

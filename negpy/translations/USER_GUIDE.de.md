@@ -110,6 +110,16 @@ Der erste Tab unter **Bild**. Jeder Regler hier ist derselbe wie auf seiner eige
 
 Wenn sich dieser Tab öffnet, gehen die Karten Filterung, Ton und Papieransprache zurück auf **Global**. So ändern diese Regler das ganze Bild.
 
+<!-- panel:phone_preview src:be0204f1 -->
+### Rollennotizen
+
+Zeigt, was die Rollendatei über die Aufnahme sagt. Die Karte steht unter **Bild › Einfach**, wenn die Rolle Rollennotizen hat (§10.9).
+
+*   **Bild**: das Bild der Rollendatei zu diesem Scan. Wähle ein anderes Bild, wenn der Scan falsch zugeordnet ist, oder **Keine**.
+*   Darunter stehen Verschlusszeit, Blende, ISO und Belichtungskorrektur.
+*   **Messpunkte laden**: setzt die gemessenen Stellen auf ihre geplanten Zonen (§3). Ziehe einen Pin, der sein Motiv verfehlt.
+*   Mit dem Handyfoto vergleichst du den Abzug mit der Szene. Die nummerierten Marken sind die gemessenen Stellen.
+
 <!-- panel:autocrop src:ddc1a630 -->
 ### 4.1 Zuschnitt
 
@@ -302,16 +312,6 @@ Wie der Abzug präsentiert wird. Die übrigen Regler jedes Effekts erscheinen, s
 *   **Vignette**: **Nachbelichten** dunkelt die Ränder ab (positiv) oder hellt sie auf (negativ). **Größe** legt fest, wie weit sie reicht. **Rundung** reicht von rund (0) bis zur Form des Abzugs (1).
 *   **Ausgefeilte Bildbühne**: **Breite** zeichnet einen rauen schwarzen Rahmen um das Bild, wie eine im Labor breiter gefeilte Negativbühne. **Rauheit**, **Streulicht** (ein graues Glühen außerhalb des Rahmens) und **Ecken** formen ihn.
 *   **Rand**: **Breite** legt ein Passepartout um den Abzug. **Unteres Gewicht** macht den unteren Rand breiter, wie bei einem Bilderrahmen. **Farbe**: **Papierweiß** passt zum Papier, **Benutzerdefiniert** nutzt eine Farbe, die du wählst.
-
-<!-- panel:phone_preview src:257baf3f -->
-### 7.3 Rollennotizen
-
-Zeigt, was die Rollendatei über die Aufnahme sagt. Es erscheint unter den Reitern des Reiters Bild, wenn die Rolle Rollennotizen hat (§10.9).
-
-*   **Bild**: das Bild der Rollendatei zu diesem Scan. Wähle ein anderes Bild, wenn der Scan falsch zugeordnet ist, oder **Keine**.
-*   Darunter stehen Verschlusszeit, Blende, ISO und Belichtungskorrektur.
-*   **Messpunkte laden**: setzt die gemessenen Stellen auf ihre geplanten Zonen (§3). Ziehe einen Pin, der sein Motiv verfehlt.
-*   Mit dem Handyfoto vergleichst du den Abzug mit der Szene. Die nummerierten Marken sind die gemessenen Stellen. Ziehe die Leiste über dem Panel, um das Foto zu vergrößern.
 
 <!-- panel:favourites src:fa8109e1 -->
 ### Favoriten

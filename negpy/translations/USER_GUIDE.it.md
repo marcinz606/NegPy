@@ -290,6 +290,16 @@ La prima scheda sotto **Fotogramma**. Ogni controllo qui è lo stesso del suo ri
 
 Quando questa scheda si apre, i riquadri Filtratura, Tono e Risposta della carta tornano a **Globale**, così questi controlli modificano l'intera immagine.
 
+<!-- panel:phone_preview src:be0204f1 -->
+### Note del rullino
+
+Mostra ciò che il file del rullino dice sullo scatto. Il riquadro si trova in **Fotogramma › Base** quando il rullino ha note del rullino (§10.9).
+
+*   **Fotogramma**: il fotogramma del file per questa scansione. Scegline un altro se l’abbinamento è sbagliato, oppure **Nessuno**.
+*   Sotto ci sono tempo di posa, diaframma, ISO e compensazione dell’esposizione.
+*   **Carica punti di misurazione**: fissa i punti misurati sulle zone previste (§3). Trascina un segnaposto che non cade sul suo soggetto.
+*   La foto del telefono serve a confrontare la stampa con la scena. I segni numerati sono i punti misurati.
+
 ---
 
 ## 4. Scheda Geometria
@@ -504,16 +514,6 @@ Come viene presentata la stampa. Gli altri cursori di ogni effetto compaiono qua
 *   **Vignettatura**: **Bruciatura** scurisce (positivo) o schiarisce (negativo) i bordi. **Dimensioni** stabilisce fin dove si estende. **Arrotondamento** va dalla forma rotonda (0) alla forma della stampa (1).
 *   **Portanegativi limato**: **Larghezza** disegna una cornice nera irregolare attorno all'immagine, come fa un portanegativi da camera oscura limato per allargarlo. **Ruvidità**, **Riflesso** (un alone grigio fuori dalla cornice) e **Angoli** la modellano.
 *   **Bordo**: **Larghezza** mette un passe-partout attorno alla stampa. **Peso inferiore** rende più largo il lato inferiore, come in un passe-partout da cornice. **Colore**: **Bianco carta** si adegua alla carta, **Personalizzato** usa un colore che scegli.
-
-<!-- panel:phone_preview src:257baf3f -->
-### 7.3 Note del rullino
-
-Mostra ciò che il file del rullino dice sullo scatto. Compare sotto le schede della scheda Fotogramma quando il rullino ha note del rullino (§10.9).
-
-*   **Fotogramma**: il fotogramma del file per questa scansione. Scegline un altro se l’abbinamento è sbagliato, oppure **Nessuno**.
-*   Sotto ci sono tempo di posa, diaframma, ISO e compensazione dell’esposizione.
-*   **Carica punti di misurazione**: fissa i punti misurati sulle zone previste (§3). Trascina un segnaposto che non cade sul suo soggetto.
-*   La foto del telefono serve a confrontare la stampa con la scena. I segni numerati sono i punti misurati. Trascina la barra sopra il pannello per ingrandire la foto.
 
 ---
 

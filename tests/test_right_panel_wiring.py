@@ -18,6 +18,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QAbstractScrollArea, QHeaderView
 
 from conftest import FakeController, FakeRepo
+from negpy.features.metadata.gear_models import Camera, GearLibrary
+from negpy.services.assets.gear import GearProfiles
 from negpy.desktop.session import AppState
 from negpy.desktop.view.sidebar.library_tree import LibraryTree
 from negpy.desktop.view.sidebar.right_panel import RightPanel, saved_group_key
@@ -211,6 +213,31 @@ def test_analysis_is_a_card_in_line_with_the_cards_of_the_tabs(qapp) -> None:
     for widget, at in ((header, QPoint(3, header.height() // 2)), (body, QPoint(3, body.height() // 2)), (well, QPoint(0, 0))):
         assert image.pixelColor(widget.mapTo(right, at)).name() == QColor(THEME.bg_card).name(), widget
     right.close()
+
+
+def test_the_roll_notes_card_lines_up_with_the_cards_of_the_basic_tab(qapp) -> None:
+    right = RightPanel(FakeController(FakeRepo()))
+    card = right.phone_preview_section
+    assert card.isHidden()
+    right.nfr_frame.has_link = lambda: True
+    right.nfr_frame.refresh = lambda: None
+    right._sync_phone_preview()
+    assert not card.isHidden()
+    page = card.parentWidget().layout()
+    assert page.indexOf(right.controls_panel.presets_section) > page.indexOf(card) > 0
+
+
+def test_my_gear_reads_the_library_again_after_a_roll_notes_import(qapp, monkeypatch) -> None:
+    controller = FakeController(FakeRepo())
+    right = RightPanel(controller)
+    library = GearLibrary(cameras=[Camera(make="Yashica", model="FX-3")])
+    monkeypatch.setattr(GearProfiles, "load_library", staticmethod(lambda: library))
+    right.gear_panel.items._select_category("cameras")
+    connected = [call.args[0] for call in controller.nfr_changed.connect.call_args_list]
+    assert right.gear_panel.reload_library in connected
+    right.gear_panel.reload_library()
+    assert [c.model for c in right.gear_panel.library().cameras] == ["FX-3"]
+    assert right.gear_panel.items.item_list.count() == 1
 
 
 def test_analysis_split_waits_for_the_first_show():
