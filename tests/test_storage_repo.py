@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from negpy.domain.interfaces import PENCIL_MARKS_KEY
 from negpy.domain.models import WorkspaceConfig
 from negpy.features.metadata.models import MetadataConfig
 from negpy.infrastructure.storage.repository import StorageRepository
@@ -357,3 +358,21 @@ def test_take_writes_reports_each_written_edit_and_changed_setting_once(tmp_path
 
     repo.clear_saved_edits()
     assert repo.take_edit_writes() == {"*"}
+
+
+def test_pencil_marks_follow_a_moved_or_copied_edit_and_go_with_the_saved_edits(tmp_path):
+    repo = _repo(tmp_path)
+    box, cross = {"symbol": "box", "crop": None}, {"symbol": "cross", "crop": None}
+    repo.save_global_setting(PENCIL_MARKS_KEY, {"old": box, "other": cross})
+    repo.rehome_file_settings("old", "new", "/a.tif")
+    assert repo.get_global_setting(PENCIL_MARKS_KEY) == {"old": box, "other": cross}  # no edit, nothing moves
+
+    repo.save_file_settings("old", WorkspaceConfig(), file_path="/a.tif")
+    repo.rehome_file_settings("old", "new", "/a.tif")
+    assert repo.get_global_setting(PENCIL_MARKS_KEY) == {"new": box, "other": cross}
+    assert repo.copy_file_edits("new", "copy", "/b.tif", lambda config: config)
+    assert repo.get_global_setting(PENCIL_MARKS_KEY) == {"new": box, "copy": box, "other": cross}
+
+    repo.save_global_setting("kept", 1)
+    repo.clear_saved_edits()
+    assert not repo.get_global_setting(PENCIL_MARKS_KEY) and repo.get_global_setting("kept") == 1

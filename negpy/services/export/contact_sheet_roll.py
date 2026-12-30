@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from negpy.domain.models import ExportResolutionMode, WorkspaceConfig
 from negpy.features.exposure.models import EXPOSURE_CONSTANTS
-from negpy.features.geometry.models import AspectRatio, AutocropMode
+from negpy.features.geometry.models import AspectRatio, AutocropMode, orients_on_arm, squares_on_arm
 from negpy.features.metadata.gear_models import FilmColorType, FilmStock
 from negpy.features.process.models import ProcessMode
 from negpy.services.film_edge.edge import EdgeStyle, edge_style
@@ -458,6 +458,33 @@ def tile_params(config: WorkspaceConfig) -> WorkspaceConfig:
             paper_aspect_ratio=AspectRatio.ORIGINAL,
         ),
     )
+
+
+def print_token(config: WorkspaceConfig) -> str:
+    """The settings that place the picture on its print, as one comparable string.
+
+    An auto crop goes in as its settings: its rect is stored only once a render finds it, which moves nothing.
+    """
+    geo = config.geometry
+
+    def number(value: float) -> float:
+        return round(float(value), 4) + 0.0  # no negative zero
+
+    skew: Any = tuple(number(v) for v in (geo.fine_rotation, geo.converge_v, geo.converge_h))
+    if geo.crop_from_auto:
+        if geo.autocrop_square and (geo.autocrop_squared or squares_on_arm(geo)):
+            skew = "square"  # Square Before Crop stores its angles the same way
+        crop: Any = ("auto", str(geo.autocrop_ratio), number(geo.autocrop_rebate_trim))
+    elif geo.crop_rect:
+        crop = tuple(number(v) for v in geo.crop_rect)
+    else:
+        crop = "valid" if geo.crop_to_valid else ""
+    lens = "lens" if geo.lens_distortion_from_metadata else number(geo.distortion_k1)
+    # Orient After Crop stores its turn only once a render finds it.
+    found = geo.crop_from_auto and not geo.rotated_by_hand and (geo.autocrop_oriented or orients_on_arm(geo))
+    turn: Any = "upright" if found else int(geo.rotation) % 4
+    parts = (turn, int(geo.flip_horizontal), int(geo.flip_vertical), skew, lens, int(geo.autocrop_offset), crop)
+    return "|".join(str(part) for part in parts)
 
 
 # ISO R of grade 2 paper.

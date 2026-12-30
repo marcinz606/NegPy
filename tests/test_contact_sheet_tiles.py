@@ -15,6 +15,7 @@ from negpy.desktop.workers.export import ContactSheetJob, ExportWorker
 from negpy.infrastructure.display.color_spaces import WORKING_COLOR_SPACE
 from negpy.services.export.contact_sheet_layout import ContactSheetSettings
 from negpy.services.film_edge.geometry import SheetFormat
+from negpy.services.export.contact_sheet_marks import SheetMark
 from negpy.services.export.contact_sheet_roll import FrameFacts, SheetFrame, SheetLook
 from negpy.services.rendering.image_processor import ImageProcessor, _downsample_to_long_edge
 
@@ -204,6 +205,15 @@ class TestContactSheetWorker(unittest.TestCase):
         # The tile covers the longest side of its frame on the paper.
         longest = max(max(f.width, f.height) for f in frames)
         self.assertEqual(worker._processor.render_display_array.call_args.kwargs["target_long_px"], math.ceil(longest * 150 / 25.4))
+
+    def test_a_mark_prints_on_the_exported_sheet(self):
+        grey = np.full((20, 30, 3), 120, dtype=np.uint8)
+        with tempfile.TemporaryDirectory() as out:
+            self._run(self._worker_with([grey] * 2), _job(2, out, marks=(None, SheetMark("cross"))))
+            with Image.open(os.path.join(out, "contact_sheet.jpg")) as sheet:
+                pixels = np.asarray(sheet).astype(int)
+        red = pixels[..., 0] - pixels[..., 1:].max(axis=2) > 90
+        self.assertGreater(red.sum(), 500)
 
     def test_sheet_carries_its_true_size(self):
         good = np.zeros((20, 30, 3), dtype=np.uint8)

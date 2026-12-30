@@ -56,6 +56,10 @@ class IImageSource(Protocol):
     def read(self) -> ImageBuffer: ...
 
 
+# The global setting that holds the contact sheet's pencil marks, by unforked file hash.
+PENCIL_MARKS_KEY = "contact_sheet_marks"
+
+
 class IRepository(Protocol):
     """
     Persists application and image settings.

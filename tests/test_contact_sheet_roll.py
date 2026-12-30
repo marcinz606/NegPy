@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -8,7 +9,7 @@ import tifffile
 from PIL import Image
 
 from negpy.domain.models import ExportResolutionMode, WorkspaceConfig
-from negpy.features.geometry.models import AspectRatio, AutocropMode
+from negpy.features.geometry.models import AspectRatio, AutocropMode, GeometryConfig
 from negpy.features.metadata.gear_models import FilmColorType, FilmStock
 from negpy.features.process.models import ProcessMode
 from negpy.services.export import contact_sheet_roll as roll
@@ -22,6 +23,7 @@ from negpy.services.export.contact_sheet_roll import (
     cropped_aspect,
     infer_format,
     parse_frame_120,
+    print_token,
     read_birth_time,
     read_capture_time,
     read_frame_facts,
@@ -251,3 +253,56 @@ def test_tile_params_strip_the_print_layout():
 def test_paths_of_a_composite():
     assert roll.asset_paths({"path": "/a", "hdr_paths": ("/a", "/b")}) == ["/a", "/b"]
     assert roll.asset_paths({"path": "/a"}) == ["/a"]
+
+
+def _token(**geometry):
+    return print_token(replace(WorkspaceConfig(), geometry=GeometryConfig(**geometry)))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"rotation": 1},
+        {"fine_rotation": 0.5},
+        {"flip_horizontal": True},
+        {"converge_v": 2.0},
+        {"distortion_k1": 0.02},
+        {"crop_rect": (0.1, 0.1, 0.9, 0.9)},
+        {"crop_from_auto": True},
+        {"autocrop_offset": 5},
+    ],
+    ids=lambda change: next(iter(change)),
+)
+def test_a_print_token_follows_what_places_the_picture(change):
+    assert _token(**change) != _token()
+
+
+def test_a_print_token_ignores_what_does_not_move_the_picture():
+    crop = {"crop_rect": (0.1, 0.1, 0.9, 0.9)}
+    assert _token(**crop, autocrop_ratio="3:2") == _token(**crop)
+    assert _token(fine_rotation=-0.0, rotation=4) == _token()
+    config = WorkspaceConfig()
+    assert print_token(replace(config, exposure=replace(config.exposure, grade=90.0))) == print_token(config)
+    stored = replace(config, geometry=GeometryConfig(crop_rect=tuple(np.float32(v) for v in (0.1, 0.2, 0.8, 0.9))))
+    assert print_token(WorkspaceConfig.from_flat_dict(json.loads(json.dumps(stored.to_dict(), default=float)))) == print_token(stored)
+
+
+def test_finding_the_auto_crop_keeps_the_print_token():
+    armed = {"crop_from_auto": True}
+    assert _token(**armed, crop_rect=(0.1, 0.1, 0.9, 0.9), crop_detect_key="k") == _token(**armed)
+    square = {**armed, "autocrop_square": True}
+    found = {"crop_rect": (0.1, 0.1, 0.9, 0.9), "fine_rotation": 0.7, "autocrop_squared": True}
+    assert _token(**square, **found) == _token(**square)
+    # An angle of the frame's own is not the squaring's.
+    assert _token(**square, fine_rotation=0.7) != _token(**square)
+
+
+@pytest.mark.parametrize("turn", [0, 1, 3])
+def test_storing_the_turn_of_orient_after_crop_keeps_the_print_token(turn):
+    armed = {"crop_from_auto": True, "autocrop_orient": True}
+    found = {"crop_rect": (0.1, 0.1, 0.9, 0.9), "autocrop_oriented": True, "rotation": turn}
+    assert _token(**armed, **found) == _token(**armed)
+    # Turned by hand after that, the picture lies another way.
+    assert _token(**armed, **{**found, "rotation": 2, "rotated_by_hand": True}) != _token(**armed)
+    # A frame with a turn of its own is not turned again.
+    assert _token(**armed, rotation=1) != _token(**armed)

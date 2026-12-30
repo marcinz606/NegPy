@@ -89,7 +89,7 @@ class DatabaseDialog(QDialog):
         row.setSpacing(THEME.space_lg)
 
         self.clear_edits_btn = QPushButton(tr("Clear Saved Edits…"))
-        self.clear_edits_btn.setToolTip(tr("Delete the saved edits, undo history and keep/reject marks of every image"))
+        self.clear_edits_btn.setToolTip(tr("Delete the saved edits, undo history, keep/reject marks and pencil marks of every image"))
         self.clear_edits_btn.clicked.connect(self._on_clear_edits)
 
         self.clear_thumbs_btn = QPushButton(tr("Clear Thumbnails…"))
@@ -191,7 +191,7 @@ class DatabaseDialog(QDialog):
         if not self._confirm(
             tr("Clear Saved Edits"),
             tr(
-                "Delete all saved per-image edits, their undo history, and keep/reject marks?\n\n"
+                "Delete all saved per-image edits, their undo history, keep/reject marks and pencil marks?\n\n"
                 "Reloading an image will start from defaults. Export presets and rig profiles are kept."
             ),
             tr("Clear Saved Edits"),
