@@ -17,7 +17,7 @@ from negpy.features.geometry.models import orients_on_arm
 from negpy.features.geometry.orient import orientation_key
 
 # Bump in any change that alters rendered pixels for unchanged settings, a changed default included.
-THUMBNAIL_RENDER_VERSION = 51
+THUMBNAIL_RENDER_VERSION = 52
 
 # The mark of a thumbnail made from the source preview, which runs none of the frame's settings. See placed().
 QUICK = "quick-2"

@@ -6589,6 +6589,29 @@ class TestNegativePeekColor(unittest.TestCase):
         # And it is not the un-matrixed buffer, which is what shipped the weak mask.
         self.assertFalse(np.allclose(painted, working_oetf_encode(source * lightbox_level(source, None)), atol=1e-3))
 
+    def test_the_peek_is_as_sharp_as_the_print(self):
+        """The bilinear warp of the detectors would make the peek look out of focus beside the print."""
+        import numpy as np
+
+        from negpy.features.geometry.logic import apply_fine_rotation, warp_window
+
+        state = self.controller.state
+        geometry = replace(state.config.geometry, fine_rotation=2.0)
+        state.config = replace(state.config, geometry=geometry)
+        source = np.random.default_rng(3).uniform(0.1, 0.6, (60, 80, 3)).astype(np.float32)
+        state.preview_raw = state.preview_embedded = source
+        sharp, soft = warp_window(source, geometry), apply_fine_rotation(source, 2.0)
+        self.assertGreater(sharp.std(), 1.1 * soft.std())
+        self.controller._paint_embedded_peek()
+        np.testing.assert_array_equal(state.peek_frame["base_positive"], sharp)
+        with (
+            patch("negpy.desktop.controller.camera_to_working_matrix", return_value=None),
+            patch("negpy.desktop.controller.lightbox_level", return_value=None),
+            patch("negpy.desktop.controller.working_oetf_encode", side_effect=lambda img: img),
+        ):
+            self.controller._paint_negative_peek()
+        np.testing.assert_array_equal(state.peek_frame["base_positive"], sharp)
+
     def test_the_peek_is_color_managed_but_never_proofed(self):
         metrics = self._paint(self.D3300)
         self.assertFalse(metrics["splash"], "a camera-matrixed buffer is in the working space")

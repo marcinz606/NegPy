@@ -77,7 +77,7 @@ class NormalizationProcessor:
         img_log = negpy_core.log_density_open(np.ascontiguousarray(image, dtype=np.float32))
         # Shared prefilter, once for all five meters, with the ROI and buffer applied here. A
         # freehand analysis_rect overrides the crop ROI and centered buffer for the metered region.
-        metered = downsample_for_meters(image, self.meter_size)
+        metered = downsample_for_meters(image, self.meter_size) if context.metered is None else context.metered
         an_roi, an_buffer = resolve_analysis_region(
             metered.shape,
             roi_on(context.active_roi, image.shape, metered.shape),

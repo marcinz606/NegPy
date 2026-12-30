@@ -351,16 +351,18 @@ def _trim_opaque_border(
     return ny1, ny2, nx1, nx2
 
 
-def apply_fine_rotation(img: ImageBuffer, angle: float) -> ImageBuffer:
+def apply_fine_rotation(img: ImageBuffer, angle: float, shrink_to: Optional[Tuple[int, int]] = None) -> ImageBuffer:
     """
-    Sub-degree rotation (bilinear).
+    Sub-degree rotation (bilinear), for detectors and meters; `warp_window` turns a print. `shrink_to` (w, h) gives
+    its `resize_area`, without the turned frame in memory.
     """
     if angle == 0.0:
         return img
 
     h, w = img.shape[:2]
     m_mat = negpy_core.rotation_matrix((w / 2.0, h / 2.0), angle, 1.0)
-    return negpy_core.warp_affine(np.ascontiguousarray(img, dtype=np.float32), m_mat, (w, h))
+    src = np.ascontiguousarray(img, dtype=np.float32)
+    return negpy_core.warp_affine(src, m_mat, (w, h)) if shrink_to is None else negpy_core.warp_area(src, m_mat, shrink_to)
 
 
 # Radial lens-distortion correction (poly3 / Brown-Conrady k1). The radius is normalized to
@@ -421,15 +423,17 @@ def compute_distortion_scale(k1: float, w: int, h: int, _samples: int = 128) -> 
     return 0.5 * (lo + hi)
 
 
-def apply_radial_distortion(img: ImageBuffer, k1: float) -> ImageBuffer:
-    """Radial lens-distortion correction. Purely geometric — moves pixels via a
-    coordinate remap, never scales values (brightness-preserving). No-op for k1≈0."""
+def apply_radial_distortion(img: ImageBuffer, k1: float, shrink_to: Optional[Tuple[int, int]] = None) -> ImageBuffer:
+    """Radial lens-distortion correction (bilinear). Purely geometric — moves pixels via a
+    coordinate remap, never scales values (brightness-preserving). No-op for k1≈0. `shrink_to` as in
+    `apply_fine_rotation`."""
     if abs(k1) < _DISTORT_EPS:
         return img
     h, w = img.shape[:2]
     cx, cy, halfdiag = _radial_center(w, h)
     s = compute_distortion_scale(k1, w, h)
-    return negpy_core.remap_radial(np.ascontiguousarray(img, dtype=np.float32), (cx, cy), s, k1, 1.0 / (halfdiag * halfdiag))
+    src = np.ascontiguousarray(img, dtype=np.float32)
+    return negpy_core.remap_radial(src, (cx, cy), s, k1, 1.0 / (halfdiag * halfdiag), shrink_to)
 
 
 def map_point_radial(px: float, py: float, k1: float, w: int, h: int) -> Tuple[float, float]:
@@ -492,15 +496,16 @@ def keystone_matrix(converge_v: float, converge_h: float, w: int, h: int) -> np.
     return a @ keystone_matrix_normalized(converge_v, converge_h) @ np.linalg.inv(a)
 
 
-def apply_keystone(img: ImageBuffer, converge_v: float, converge_h: float) -> ImageBuffer:
-    """Perspective correction. Same canvas size, replicated edges: the wedge stays and
+def apply_keystone(img: ImageBuffer, converge_v: float, converge_h: float, shrink_to: Optional[Tuple[int, int]] = None) -> ImageBuffer:
+    """Perspective correction (bilinear). Same canvas size, replicated edges: the wedge stays and
     the user crops it, as fine rotation does. Scaling to fill would change magnification
-    and move an existing crop."""
+    and move an existing crop. `shrink_to` as in `apply_fine_rotation`."""
     if abs(converge_v) < _KEYSTONE_EPS and abs(converge_h) < _KEYSTONE_EPS:
         return img
     h, w = img.shape[:2]
     m = keystone_matrix(converge_v, converge_h, w, h)
-    return negpy_core.warp_perspective(np.ascontiguousarray(img, dtype=np.float32), m, (w, h))
+    src = np.ascontiguousarray(img, dtype=np.float32)
+    return negpy_core.warp_perspective(src, m, (w, h)) if shrink_to is None else negpy_core.warp_area(src, m, shrink_to)
 
 
 def map_point_keystone(px: float, py: float, converge_v: float, converge_h: float, w: int, h: int) -> Tuple[float, float]:
@@ -1019,26 +1024,56 @@ def frame_to_film_matrix(geometry: GeometryConfig, w: int, h: int) -> np.ndarray
     return np.linalg.inv(to_px) @ turn @ to_px @ keystone_inverse_normalized(geometry.converge_v, geometry.converge_h)
 
 
-def warp_window(img: ImageBuffer, geometry: GeometryConfig, rect: Tuple[int, int, int, int]) -> ImageBuffer:
-    """The part `rect` (x1, y1, x2, y2) of the oriented photo *img* after rotation, distortion and keystone. It reads
-    *img* once, as transform.wgsl does: warps in a row lose what the first one pushes out of the frame."""
+def is_warped(geometry: GeometryConfig) -> bool:
+    """Whether Fine Rotation, distortion, Tilt or Swing resamples the photo."""
+    return (
+        geometry.fine_rotation != 0.0
+        or abs(geometry.distortion_k1) >= _DISTORT_EPS
+        or abs(geometry.converge_v) >= _KEYSTONE_EPS
+        or abs(geometry.converge_h) >= _KEYSTONE_EPS
+    )
+
+
+def warp_window(
+    img: ImageBuffer, geometry: GeometryConfig, rect: Optional[Tuple[int, int, int, int]] = None, scratch: Optional[np.ndarray] = None
+) -> ImageBuffer:
+    """The oriented photo *img* after rotation, distortion and keystone, or its part `rect` (x1, y1, x2, y2). It reads
+    *img* once, as transform.wgsl does: warps in a row blur it more, and lose what the first one pushes out of the frame.
+    A pixel does not depend on the rect. The result can lie in `scratch`, a flat float32 array that holds it."""
     h, w = img.shape[:2]
-    x1, y1, x2, y2 = rect
-    m = keystone_inverse_normalized(geometry.converge_v, geometry.converge_h).astype(np.float32)
-    u = (np.arange(x1, x2, dtype=np.float32) + 0.5) / w
-    v = ((np.arange(y1, y2, dtype=np.float32) + 0.5) / h)[:, None]
-    den = m[2, 0] * u + m[2, 1] * v + 1.0
-    # From the frame's center, in pixels.
-    x = ((m[0, 0] * u + m[0, 1] * v + m[0, 2]) / den - 0.5) * w
-    y = ((m[1, 0] * u + m[1, 1] * v + m[1, 2]) / den - 0.5) * h
+    x1, y1, x2, y2 = rect or (0, 0, w, h)
+    if not is_warped(geometry):
+        return img[y1:y2, x1:x2]
+    to_uv = np.array([[1.0 / w, 0.0, 0.5 / w], [0.0, 1.0 / h, 0.5 / h], [0.0, 0.0, 1.0]])
+    from_center = np.array([[w, 0.0, -w / 2.0], [0.0, h, -h / 2.0], [0.0, 0.0, 1.0]])
+    plane = from_center @ keystone_inverse_normalized(geometry.converge_v, geometry.converge_h) @ to_uv
+    gain, bow = 1.0, 0.0
     if abs(geometry.distortion_k1) >= _DISTORT_EPS:
-        s = compute_distortion_scale(geometry.distortion_k1, w, h)
-        gain = s * (1.0 + geometry.distortion_k1 * s * s * (x * x + y * y) / (0.25 * (w * w + h * h)))
-        x, y = x * gain, y * gain
+        gain = compute_distortion_scale(geometry.distortion_k1, w, h)
+        bow = geometry.distortion_k1 * gain**3 / (0.25 * (w * w + h * h))
     a = math.radians(geometry.fine_rotation)
-    c, s = math.cos(a), math.sin(a)
-    map_x, map_y = x * c - y * s + (w - 1) * 0.5, x * s + y * c + (h - 1) * 0.5
-    return negpy_core.remap(np.ascontiguousarray(img, dtype=np.float32), map_x.astype(np.float32), map_y.astype(np.float32))
+    turn = (math.cos(a), math.sin(a))
+    out = None
+    if scratch is not None:
+        shape = (y2 - y1, x2 - x1, *img.shape[2:])
+        out = scratch[: math.prod(shape)].reshape(shape)
+    return negpy_core.straighten(np.ascontiguousarray(img, dtype=np.float32), plane, (gain, bow), turn, (x1, y1, x2, y2), out)
+
+
+def warp_for_meters(img: ImageBuffer, geometry: GeometryConfig, size: Tuple[int, int]) -> ImageBuffer:
+    """`resize_area` to *size* (w, h) of the oriented photo *img*, which `is_warped`, after the bilinear warps one after
+    another. The meters keep them: their readings, and so the tones of a print, depend on the resample."""
+    warps: List[Tuple[Callable[..., ImageBuffer], Tuple[float, ...]]] = []
+    if geometry.fine_rotation != 0.0:
+        warps.append((apply_fine_rotation, (geometry.fine_rotation,)))
+    if abs(geometry.distortion_k1) >= _DISTORT_EPS:
+        warps.append((apply_radial_distortion, (geometry.distortion_k1,)))
+    if abs(geometry.converge_v) >= _KEYSTONE_EPS or abs(geometry.converge_h) >= _KEYSTONE_EPS:
+        warps.append((apply_keystone, (geometry.converge_v, geometry.converge_h)))
+    for warp, args in warps[:-1]:
+        img = warp(img, *args)
+    warp, args = warps[-1]
+    return warp(img, *args, shrink_to=size)
 
 
 def _unwarp_point(px: float, py: float, geometry: GeometryConfig, w: int, h: int) -> Tuple[float, float]:

@@ -25,7 +25,7 @@ from negpy.features.metadata.resolution import Resolution
 from negpy.features.metadata.fsdate import sync_export_filesystem_dates
 from negpy.kernel.system.paths import replace_file, safe_unlink
 from negpy.services.export.encoders import encode_tiff
-from negpy.features.geometry.logic import apply_radial_distortion
+from negpy.features.geometry.logic import warp_window
 from negpy.features.geometry.models import GeometryConfig
 from negpy.features.lens.logic import apply_lens
 from negpy.features.lens.models import LensCorrections, LensMetadata
@@ -361,9 +361,10 @@ def _decode_linear(
     # After rot90 and flips, in GeometryProcessor's order; IR takes the same warp so ICE stays aligned.
     # A half skips it: its k1 is centered on the half, not on the whole scan the dump holds.
     if apply_lens and geometry is not None and geometry.distortion_k1 != 0.0 and not half:
-        rgb = apply_radial_distortion(rgb, geometry.distortion_k1)
+        warp = GeometryConfig(distortion_k1=geometry.distortion_k1)
+        rgb = warp_window(rgb, warp)
         if ir is not None:
-            ir = apply_radial_distortion(ir, geometry.distortion_k1)
+            ir = warp_window(ir, warp)
         meta = replace(meta, lens_corrected=True)
     return rgb, ir, wb, meta
 

@@ -10352,7 +10352,7 @@ class AppController(QObject):
             return
         geometry = self.state.config.geometry
         context = self._peek_context(source)
-        img = GeometryProcessor(geometry).process(source, context)
+        img = GeometryProcessor(geometry, sharp=True).process(source, context)
         process = self.state.config.process
         decoded_without_wb = effective_linear_raw(process) and not highlight_reconstruction_bakes_wb(process)
         matrix = camera_to_working_matrix(
@@ -10434,7 +10434,7 @@ class AppController(QObject):
             return
         geometry = self.state.config.geometry
         context = self._peek_context(source)
-        img = GeometryProcessor(geometry).process(source, context)
+        img = GeometryProcessor(geometry, sharp=True).process(source, context)
         if not context.crop_preview_full:
             img = CropProcessor(geometry).process(img, context)
         # Already display-encoded sRGB, so no working OETF: the camera's curve is the whole

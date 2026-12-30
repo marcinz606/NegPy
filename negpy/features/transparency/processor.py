@@ -81,7 +81,7 @@ class TransparencyBaseProcessor:
         """
         epsilon = 1e-6
         image = np.ascontiguousarray(image, dtype=np.float32)
-        metered = downsample_for_meters(image, self.meter_size)
+        metered = downsample_for_meters(image, self.meter_size) if context.metered is None else context.metered
         an_roi, an_buffer = resolve_analysis_region(
             metered.shape,
             roi_on(context.active_roi, image.shape, metered.shape),

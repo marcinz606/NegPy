@@ -217,7 +217,7 @@ class DarkroomEngine:
             if ctx.cache_stages and ctx.readback_metrics and render_path(settings.process) is RenderPath.PRINT:
                 ctx.metrics["base_log"] = self._source_base_log(img_in, ctx)
                 ctx.metrics["base_source"] = "picked" if ctx.metrics.get("film_base") is not None else "read"
-            img_in = GeometryProcessor(settings.geometry).process(img_in, ctx)
+            img_in = GeometryProcessor(settings.geometry, sharp=True, meter_size=APP_CONFIG.preview_render_size).process(img_in, ctx)
             return base_processor(settings).process(img_in, ctx)
 
         # While the crop tool shows the full uncropped frame, the crop-selection fields

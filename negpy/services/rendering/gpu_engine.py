@@ -3,6 +3,7 @@ import math
 import os
 import struct
 import time
+import weakref
 from collections import deque
 from dataclasses import replace
 from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple
@@ -55,6 +56,7 @@ from negpy.features.geometry.logic import (
     keystone_inverse_normalized,
     apply_radial_distortion,
     compute_distortion_scale,
+    is_warped,
     crop_roi,
     frame_to_film_matrix,
     warp_window,
@@ -368,8 +370,7 @@ def crop_window(img: np.ndarray, settings: WorkspaceConfig) -> Optional[CropWind
     if (y2 - y1) * (x2 - x1) * 2 > h * w:
         return None
     turned = apply_geometry_orientation(img, geometry.rotation, geometry.flip_horizontal, geometry.flip_vertical)
-    warped = any((geometry.fine_rotation, geometry.converge_v, geometry.converge_h, geometry.distortion_k1))
-    pixels = warp_window(turned, geometry, (x1, y1, x2, y2)) if warped else np.ascontiguousarray(turned[y1:y2, x1:x2])
+    pixels = np.ascontiguousarray(warp_window(turned, geometry, (x1, y1, x2, y2)))
     return CropWindow(pixels, x1, y1, geometry)
 
 
@@ -586,6 +587,8 @@ class GPUEngine:
         self._clip_cache: Optional[tuple] = None
         # (key, prefiltered grid, clip fractions), keyed without the clip sliders.
         self._prefilter_cache: Optional[tuple] = None
+        # (weak photo, key, frame) of `_meter_frame`. The photo itself: a file replaced on disk keeps its hash.
+        self._warped_meters: Optional[Tuple[Any, tuple, np.ndarray]] = None
         # (key, white) of the last fade white measured for a stale one, so drag ticks reuse it.
         self._fade_white_cache: Optional[Tuple[Any, Any]] = None
         self._crossover_cache: Optional[Tuple[Any, Any]] = None
@@ -2278,7 +2281,7 @@ class GPUEngine:
             float(settings.geometry.fine_rotation),
             (1 if settings.geometry.flip_horizontal else 0),
             (1 if settings.geometry.flip_vertical else 0),
-        ) + struct.pack("ffff", float(k1_eff), float(scale_s), 0.0, 0.0)
+        ) + struct.pack("ffff", float(k1_eff), float(scale_s), float(is_warped(settings.geometry)), 0.0)
         # The shader undoes the keystone first, so it gets the CPU's own matrix inverted
         # and normalized to [0,1] coords. Deriving the quad twice would let the two drift.
         g_data += _keystone_inverse_bytes(settings.geometry.converge_v, settings.geometry.converge_h)
@@ -3368,6 +3371,20 @@ class GPUEngine:
         timing.lap("GPU wait/readback")
         return out, metrics
 
+    def _meter_frame(self, img: np.ndarray, turned: np.ndarray, geometry: GeometryConfig) -> np.ndarray:
+        """The small frame the meters of a tiled render read, from the photo *img* and its *turned* copy. A warped one is
+        kept for the next edit: warping it costs about as much as warping the tiles."""
+        size = APP_CONFIG.preview_render_size
+        if not is_warped(geometry):
+            return downsample_for_meters(turned, size)
+        g = geometry
+        key = (size, g.rotation, g.flip_horizontal, g.flip_vertical, g.fine_rotation, g.distortion_k1, g.converge_v, g.converge_h)
+        kept = self._warped_meters
+        if kept is None or kept[0]() is not img or kept[1] != key:
+            self._warped_meters = None
+            kept = self._warped_meters = (weakref.ref(img), key, downsample_for_meters(turned, size, geometry))
+        return kept[2]
+
     def _process_tiled(
         self,
         img: np.ndarray,
@@ -3397,16 +3414,10 @@ class GPUEngine:
         # Tiles apply geometry on the CPU (shader uniform zeroed), so distortion too.
         k1_eff = settings.geometry.distortion_k1
 
-        img_rot = apply_geometry_orientation(
-            img, settings.geometry.rotation, settings.geometry.flip_horizontal, settings.geometry.flip_vertical
+        img_turned = np.ascontiguousarray(
+            apply_geometry_orientation(img, settings.geometry.rotation, settings.geometry.flip_horizontal, settings.geometry.flip_vertical),
+            dtype=np.float32,
         )
-        if settings.geometry.fine_rotation != 0.0:
-            img_rot = apply_fine_rotation(img_rot, settings.geometry.fine_rotation)
-        if k1_eff != 0.0:
-            img_rot = apply_radial_distortion(img_rot, k1_eff)
-        # Last, as in GeometryProcessor: a plane projectivity cannot be fitted to a frame
-        # that still carries barrel distortion.
-        img_rot = apply_keystone(img_rot, settings.geometry.converge_v, settings.geometry.converge_h)
 
         # Rasterise the dodge/burn EV map once at full post-geometry resolution; tiles
         # slice it directly, like IR above.
@@ -3415,7 +3426,7 @@ class GPUEngine:
         # edge under strong k1. Rasterise on a warped grid if that combination matters.
         local_maps_rot: Optional[np.ndarray] = None
         if settings.local.masks:
-            h_rot_full, w_rot_full = img_rot.shape[:2]
+            h_rot_full, w_rot_full = img_turned.shape[:2]
             local_maps_rot = compute_local_maps(
                 printed_local(settings.process, settings.local),
                 h_rot_full,
@@ -3472,7 +3483,7 @@ class GPUEngine:
         frames = self._frame_buffers((crop_w, crop_h), (content_w, content_h), (paper_w, paper_h)) if to_texture else None
 
         # All global meters read the same downsample + scaled ROI; compute lazily once.
-        ah, aw = img_rot.shape[:2]
+        ah, aw = img_turned.shape[:2]
         a_scale = min(1.0, APP_CONFIG.preview_render_size / max(ah, aw))
         analysis_roi = (int(y1 * a_scale), int(y2 * a_scale), int(x1 * a_scale), int(x2 * a_scale))
         analysis_shape = (int(ah * a_scale), int(aw * a_scale))
@@ -3490,7 +3501,7 @@ class GPUEngine:
         def _analysis_img() -> np.ndarray:
             nonlocal analysis_small
             if analysis_small is None:
-                analysis_small = downsample_for_meters(img_rot, APP_CONFIG.preview_render_size)
+                analysis_small = self._meter_frame(img, img_turned, settings.geometry)
             return analysis_small
 
         # Unmixed like the non-tiled path, lazily: skipped when bounds are locked and no
@@ -3706,6 +3717,7 @@ class GPUEngine:
                 return
             self._resolve_readback(p_handle, full_source_res[p_ty : p_ty + p_th, p_tx : p_tx + p_tw], (p_oy, p_ox))
 
+        scratch = np.empty(tallest * widest * 3, dtype=np.float32) if is_warped(settings.geometry) else None  # a tile, straightened
         pooled: list = []  # low VRAM: the tile_shapes the pool holds
         timing.lap("global bounds/setup")
         with timing.step("tiles"):
@@ -3724,7 +3736,7 @@ class GPUEngine:
                     self._drop_sources()
                 pooled = shapes
                 tile_res, _ = self.process_to_texture(
-                    img_rot[top:bottom, left:right],
+                    warp_window(img_turned, settings.geometry, (left, top, right, bottom), scratch),
                     settings,
                     scale_factor=scale_factor,
                     tiling_mode=True,
@@ -3798,6 +3810,7 @@ class GPUEngine:
         # The stage textures a resume would paint onto are gone, local_ev included, so the
         # next frame must re-upload and start from stage 0.
         self._local_maps_cache = None
+        self._warped_meters = None
         self._film_planes.clear()
         if collect:
             gc.collect()
