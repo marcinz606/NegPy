@@ -174,10 +174,10 @@ Un rullino-cartella contiene solo i file della propria cartella. Un file che agg
 
 Per salvare come rullino i fotogrammi della Striscia pellicola, usa la Striscia pellicola. **Salva nel rullino-cartella** rende i fotogrammi che provengono tutti da una cartella il rullino di quella cartella; gli altri suoi file risultano rimossi. **Salva come rullino virtuale…** conserva esattamente questi fotogrammi, da qualsiasi cartella. Salva nel rullino-cartella trasforma anche un rullino virtuale di una sola cartella nel rullino di quella cartella. Il nuovo rullino parte con le impostazioni, i blocchi dei riquadri e le modifiche fatte solo nel rullino aperto. Un fotogramma ha un'unica modifica in ogni rullino che lo contiene; clic destro → **Modifica in modo indipendente in questo rullino** gli dà una modifica propria in un rullino.
 
-<!-- panel:frames src:170515a5 -->
+<!-- panel:frames src:6fc745ad -->
 ### Striscia pellicola
 
-La **Striscia pellicola** sotto la foto mostra i fotogrammi aperti in una riga. Trascina verso l'alto il suo bordo superiore per ingrandire i fotogrammi.
+La **Striscia pellicola** mostra i fotogrammi aperti in una riga. Trascina verso l'alto il suo bordo superiore per ingrandire i fotogrammi. Un doppio clic apre la scheda **Fotogramma**.
 
 La riga **Rullino** della barra degli strumenti contiene:
 
@@ -189,7 +189,7 @@ La riga **Rullino** della barra degli strumenti contiene:
 *   **Applica**: copia le impostazioni scelte di questo fotogramma sulla selezione o sul rullino.
 *   **Fotogrammi**: **Aggiungi file…**, **Aggiungi cartella…**, **Salva nel rullino-cartella**, **Salva come rullino virtuale…**, **Aggiorna miniature**, **Cartella monitorata** (carica i nuovi file che uno scanner salva nella cartella del fotogramma più recente), **Chiudi…**, **Chiudi tutti…** (svuota la Striscia pellicola; il rullino resta nella Libreria), **Reimposta i fotogrammi ai valori predefiniti…**, **Ripristina fotogrammi rimossi…** e **Guida alla Striscia pellicola…**.
 
-Il pulsante a griglia apre il **Tavolo luminoso** (`Maiusc+G`): l'intero rullino in righe, per lo smistamento. Un clic seleziona un fotogramma, un doppio clic o `Invio` lo apre. La barra degli strumenti agisce sui fotogrammi selezionati: **Tieni**, **Scarta**, ruota e rifletti, **Ritaglio automatico** ed **Esporta**, e il menu **Selezionati** contiene l'intero menu del clic destro. Il cursore **Fotogrammi per riga**, `+` e `-`, oppure `Ctrl` con la rotellina cambiano la dimensione dei fotogrammi. `Esc` torna indietro, e così uno strumento dell'area di lavoro o una sbirciata.
+Il pulsante a griglia apre il **Tavolo luminoso** (`Maiusc+G`): l'intero rullino in righe, per lo smistamento. Un clic seleziona un fotogramma, un doppio clic o `Invio` lo apre nella scheda **Fotogramma**. La barra degli strumenti agisce sui fotogrammi selezionati: **Tieni**, **Scarta**, ruota e rifletti, **Ritaglio automatico** ed **Esporta**, e il menu **Selezionati** contiene l'intero menu del clic destro. Il cursore **Fotogrammi per riga**, `+` e `-`, oppure `Ctrl` con la rotellina cambiano la dimensione dei fotogrammi. `Esc` torna indietro, e così uno strumento dell'area di lavoro o una sbirciata.
 
 #### Filtrare
 

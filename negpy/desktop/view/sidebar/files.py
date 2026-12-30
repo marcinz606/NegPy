@@ -1469,6 +1469,7 @@ class FileBrowser(QWidget):
     file_selected = pyqtSignal(str)
     library_requested = pyqtSignal(bool)  # reveal the library (arg: import a first roll if unset)
     light_table_opened = pyqtSignal()
+    frame_opened = pyqtSignal()  # a double-click, or Enter on the Light Table
 
     def __init__(self, controller: AppController):
         super().__init__()
@@ -1893,6 +1894,7 @@ class FileBrowser(QWidget):
         if index.isValid():
             self._activate_file(index)
             self.light_table_opened.emit()
+            self.frame_opened.emit()
 
     def _make_grid(self, view: ThumbnailGridView, delegate: _ThumbnailDelegate) -> None:
         view.setModel(self.session.asset_model)
@@ -2474,6 +2476,7 @@ class FileBrowser(QWidget):
 
     def _on_item_double_clicked(self, index) -> None:
         self._activate_file(index)
+        self.frame_opened.emit()
 
     def _show_context_menu(self, pos, view=None) -> None:
         view = view or self.list_view

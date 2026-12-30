@@ -206,6 +206,7 @@ def test_a_click_on_the_light_table_selects_a_frame_without_opening_it(browser, 
 
     opened = []
     browser.session.file_selected.connect(opened.append)
+    browser.frame_opened.connect(lambda: opened.append("frame tab"))
     view = browser.light_table_view
     view.resize(1200, 700)
     view.show()
@@ -219,15 +220,35 @@ def test_a_click_on_the_light_table_selects_a_frame_without_opening_it(browser, 
     view.hide()
 
 
-def test_opening_a_frame_from_the_light_table_asks_for_the_canvas(browser, monkeypatch):
-    opened, left = [], []
+def test_opening_a_frame_from_the_light_table_asks_for_the_canvas_and_the_frame_tab(browser, monkeypatch):
+    opened, asked = [], []
     monkeypatch.setattr(browser, "_activate_file", opened.append)
-    browser.light_table_opened.connect(lambda: left.append(True))
+    browser.light_table_opened.connect(lambda: asked.append("canvas"))
+    browser.frame_opened.connect(lambda: asked.append("frame tab"))
     index = browser.light_table_view.model().index(1, 0)
 
-    browser._open_from_light_table(index)
+    browser.light_table_view.doubleClicked.emit(index)
 
-    assert opened == [index] and left == [True]
+    assert opened == [index] and asked == ["canvas", "frame tab"]
+
+
+def test_only_a_double_click_on_the_strip_asks_for_the_frame_tab(browser, qapp):
+    selected, asked = [], []
+    browser.session.file_selected.connect(selected.append)
+    browser.frame_opened.connect(lambda: asked.append(True))
+    strip = browser.list_view
+    strip.resize(900, 160)
+    strip.show()
+    qapp.processEvents()
+
+    # The platform sends a click, then the double click; QTest.mouseDClick alone sends only the second.
+    QTest.mouseClick(strip.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, _centre(strip, 1))
+    assert len(selected) == 1 and asked == []
+
+    QTest.mouseDClick(strip.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, _centre(strip, 1))
+    QTest.mouseRelease(strip.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, _centre(strip, 1))
+    assert len(selected) == 1 and asked == [True]
+    strip.hide()
 
 
 def _qimage(img: Image.Image) -> QImage:
