@@ -68,6 +68,10 @@ fn softplus(x: f32, width: f32) -> f32 {
     width * (lae + np_max(t, 0.0))
 }
 
+/// Lowest density decoded: 10^4 times white, where both renders are exactly 1. Unbounded, the light
+/// squared overflows float32 and inf / inf renders the brightest pixels black. Mirrored in transfer.wgsl.
+const MIN_DENSITY: f32 = -4.0;
+
 /// Pixels per staged run: each step is a flat loop over a run, so the float64 functions vectorize.
 const RUN: usize = 256;
 
@@ -188,7 +192,7 @@ fn transfer_block(t: &Transfer, src: &[[f32; 3]], dst: &mut [[f32; 3]]) {
         }
         for ch in 0..3 {
             for i in 0..n {
-                let v = exp10_f64(-(dens[ch][i] as f64)) as f32;
+                let v = exp10_f64(-(np_max(dens[ch][i], MIN_DENSITY) as f64)) as f32;
                 o[i][ch] = if t.positive_source {
                     v.clamp(0.0, 1.0)
                 } else {
