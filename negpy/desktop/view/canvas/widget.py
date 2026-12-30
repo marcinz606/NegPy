@@ -89,13 +89,16 @@ def _cursor_for_tool(mode: ToolMode) -> QCursor | Qt.CursorShape:
 _WHEEL_MAX_NOTCHES = 4.0
 
 
-def wheel_notch_delta(event: QWheelEvent) -> float:
+def wheel_notch_delta(event: QWheelEvent, shift_zooms: bool = False) -> float:
     """
     Signed "notch" count: >0 = zoom in, 0 = no vertical scroll intent.
     angleDelta preferred; pixelDelta when y-angle is 0. OS ``inverted`` honored.
     Result is negated at the end so a natural trackpad (scroll down) zooms in, matching photo viewers.
+    With ``shift_zooms`` a sideways turn counts while Shift is held: macOS sends the wheel of a mouse that way.
     """
     d = int(event.angleDelta().y())
+    if d == 0 and shift_zooms and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        d = int(event.angleDelta().x())
     if d != 0:
         u = float(d) / 120.0
     else:
@@ -139,6 +142,7 @@ class ImageCanvas(QWidget):
     straighten_completed = pyqtSignal(float)
     keystone_line_marked = pyqtSignal(str, float, float, float, float)
     proof_picked = pyqtSignal(int)
+    proof_reordered = pyqtSignal(list)
     proof_kept = pyqtSignal()
     zone_pin_moved = pyqtSignal(int, float, float, bool)
     zone_placement_confirmed = pyqtSignal()
@@ -215,6 +219,7 @@ class ImageCanvas(QWidget):
         self.overlay.keystone_line_marked.connect(self.keystone_line_marked.emit)
         self.proof_view = self.overlay.proof_view
         self.proof_view.picked.connect(self.proof_picked.emit)
+        self.proof_view.reordered.connect(self.proof_reordered.emit)
         self.proof_view.view_changed.connect(self._on_proof_view_changed)
         self.proof_view.kept.connect(self.proof_kept.emit)
         self.overlay.zone_pin_moved.connect(self.zone_pin_moved.emit)
@@ -465,6 +470,7 @@ class ImageCanvas(QWidget):
         hex_color = "#{:02x}{:02x}{:02x}".format(int(r * 255), int(g * 255), int(b * 255))
         self._bg_color = QColor(hex_color)
         self.gpu_widget.set_background_color(r, g, b)
+        self.proof_view.sync_ground()
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -725,7 +731,7 @@ class ImageCanvas(QWidget):
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         """Handles zooming anchored on the mouse cursor position."""
-        u = wheel_notch_delta(event)
+        u = wheel_notch_delta(event, shift_zooms=not self.proof_view.isHidden())
         if u == 0.0:
             event.ignore()
             return
@@ -743,7 +749,8 @@ class ImageCanvas(QWidget):
             return
 
         if not self.proof_view.isHidden():
-            self.proof_view.zoom_at(apply_wheel_zoom_notches(self.proof_view.zoom, u), event.position())
+            if not self.proof_view.take_wheel(event, u):
+                self.proof_view.zoom_at(apply_wheel_zoom_notches(self.proof_view.zoom, u), event.position())
             event.accept()
             return
 

@@ -99,9 +99,11 @@ A proof shows your photo and other versions of it side by side. White corner mar
 
 *   **Pick**: click a version. It moves to the center, and new versions print around it. In **Paper Test Strip** the papers stay in place and the marks move. With the keys, the arrows move a white frame and `Space` picks the version in it.
 *   **From start**: the line below the photo shows how far your picks moved the edit, for example "ISO-R Grade 103 → 94".
-*   **Look closer**: scroll to zoom and drag to move. The tiles stay in place, and every tile shows the same part of the photo.
+*   **Look closer**: scroll to zoom and drag to move. The tiles stay in place, and every tile shows the same part of the photo. In **Paper Test Strip**, hold `Shift` while you scroll or drag.
+*   **Larger pictures**: in **Paper Test Strip**, the two magnifying glasses in the bar change how many pictures are in a row. So do `Ctrl++`, `Ctrl+-` and `Ctrl` with the wheel. Scroll to move a page that is taller than the window.
+*   **Your own order**: in **Paper Test Strip**, drag a picture to another place. `Alt` and an arrow key move the picture in the white frame. NegPy keeps your order, without the groups. **Reset Order** brings the groups back.
 *   **Fine**, **Medium** and **Coarse**: how far the versions are from your edit.
-*   **Undo** (`Ctrl+Z`): goes back one pick.
+*   **Undo** (`Ctrl+Z`): goes back one pick, or one move of a paper.
 *   **Keep** (`Enter`): closes the proof and saves the marked version, as one undo step.
 *   **Cancel** (`Esc`): closes the proof and puts back the edit you started with.
 
@@ -378,7 +380,7 @@ Corrects the color of the print, as the color filters of a darkroom enlarger do.
 The paper the picture prints on, and how it turns light into tones from black to white.
 
 *   **Print stock**: the paper. A real paper sets the contrast curve and the colors from its maker's data. **Digital (Adobe RGB)**, the default, is an ideal paper. **Digital (Pakon)** has the colors of a Pakon lab scanner. **Digital (Frontier)** has the colors and the contrast curve of a Fujifilm Frontier lab scan. **Digital (Nikon Scan)** has those of Nikon Scan, the software of the Nikon Coolscan film scanners.
-*   **Paper Test Strip** (the striped button): prints your photo on every paper, in the groups of the Print stock list. Click a paper to use it, then press **Keep**. A double-click does both.
+*   **Paper Test Strip** (the striped button): prints your photo on every paper, in the groups of the Print stock list. Click a paper to use it, then press **Keep**. A double-click does both. Drag a paper to change the order.
 *   **Dye Separation**: color strength in the print. 1 is unchanged. **Separation Damping** puts more of the change on dull colors and less on strong ones. **Chroma** on the Look tab changes all colors evenly instead.
 *   **Paper White**: shows the white of real paper, a little darker than pure white.
 *   **Paper Black**: shows the black of real paper, a little lighter than pure black.

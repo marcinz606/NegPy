@@ -97,10 +97,12 @@ Un nuovo fotogramma riceve il tipo di pellicola del rullino, e il ritaglio, il s
 
 Una prova mostra la foto al centro con altre versioni attorno. **Striscia di prova**, **Ventaglio di prove**, **Striscia di prova della carta** e **Scegli il migliore** funzionano tutti così.
 
-*   **Scegliere**: fai clic su una versione. Passa al centro, e attorno si stampano nuove versioni. Anche i tasti freccia scelgono.
-*   **Guardare da vicino**: scorri per ingrandire e trascina per spostarti. I riquadri restano al loro posto, e ognuno mostra la stessa parte della foto.
+*   **Scegliere**: fai clic su una versione. Passa al centro, e attorno si stampano nuove versioni. Nella **Striscia di prova della carta** le carte restano al loro posto e si spostano i segni. Da tastiera, le frecce spostano una cornice bianca e `Spazio` sceglie la versione al suo interno.
+*   **Guardare da vicino**: scorri per ingrandire e trascina per spostarti. I riquadri restano al loro posto, e ognuno mostra la stessa parte della foto. Nella **Striscia di prova della carta**, tieni premuto `Maiusc` mentre scorri o trascini.
+*   **Immagini più grandi**: nella **Striscia di prova della carta**, le due lenti di ingrandimento nella barra cambiano quante immagini stanno in una riga. Lo stesso fanno `Ctrl++`, `Ctrl+-` e `Ctrl` con la rotellina. Scorri per spostare una pagina più alta della finestra.
+*   **Il tuo ordine**: nella **Striscia di prova della carta**, trascina un'immagine in un altro posto. `Alt` e un tasto freccia spostano l'immagine nella cornice bianca. NegPy mantiene il tuo ordine, senza i gruppi. **Reimposta ordine** riporta i gruppi.
 *   **Fine**, **Medio** e **Ampio**: quanto le versioni sono lontane dal centro.
-*   **Annulla** (`Ctrl+Z`): torna indietro di una scelta.
+*   **Annulla** (`Ctrl+Z`): torna indietro di una scelta, o dello spostamento di una carta.
 *   **Tieni** (`Invio`): chiude la prova e salva il centro, come un solo passo da annullare. `Esc` o × ripristina la modifica di partenza.
 
 Anche una modifica a qualsiasi altro controllo tiene il centro e chiude la prova.
@@ -370,13 +372,13 @@ Corregge il colore della stampa, come fanno i filtri colorati di un ingranditore
 *   **Rimozione della dominante**: rimuove una dominante di colore diversa tra le parti scure e chiare dell'immagine. Parte da 0,5 (metà) sui negativi a colori e da 0 sulle diapositive. Foglie, cielo e acqua non contano come grigio, quindi mantengono il loro colore.
 *   **Filtro**: un filtro colorato, come sull'obiettivo della fotocamera per la pellicola in bianco e nero. Compare solo su un negativo a colori o una diapositiva a colori in B/N, e sostituisce i controlli precedenti. Ogni filtro scurisce i colori opposti al proprio. Giallo n. 8, Giallo intenso n. 15, Arancione n. 21 e Rosso n. 25 scuriscono un cielo blu, passo dopo passo. Il rosso rende anche scure le foglie e pallida la pelle. Giallo-verde n. 11 e Verde n. 58 schiariscono le foglie e scuriscono la pelle. Nessuno dà l'aspetto di una normale pellicola in bianco e nero.
 
-<!-- panel:paper src:2c033dcc -->
+<!-- panel:paper src:d00bdca3 -->
 ### 5.3 Risposta della carta: la carta
 
 La carta su cui viene stampata l'immagine, e il modo in cui trasforma la luce in toni dal nero al bianco.
 
 *   **Supporto di stampa**: la carta. Una carta reale stabilisce la curva di contrasto e i colori in base ai dati del produttore. **Digitale (Adobe RGB)**, quella predefinita, è una carta ideale. **Digitale (Pakon)** ha i colori di uno scanner da laboratorio Pakon. **Digitale (Frontier)** ha i colori e la curva di contrasto di una scansione da laboratorio Fujifilm Frontier. **Digitale (Nikon Scan)** ha quelli di Nikon Scan, il software degli scanner per pellicola Nikon Coolscan.
-*   **Striscia di prova della carta** (il pulsante a righe): stampa la foto su ogni carta, nei gruppi dell'elenco Supporto di stampa. Fai clic su una carta per usarla, poi premi **Tieni**. Un doppio clic fa entrambe le cose.
+*   **Striscia di prova della carta** (il pulsante a righe): stampa la foto su ogni carta, nei gruppi dell'elenco Supporto di stampa. Fai clic su una carta per usarla, poi premi **Tieni**. Un doppio clic fa entrambe le cose. Trascina una carta per cambiare l'ordine.
 *   **Separazione dei coloranti**: intensità del colore nella stampa. 1 è invariato. **Smorzamento della separazione** applica più modifica ai colori spenti e meno a quelli intensi. **Croma** nella scheda Aspetto cambia invece tutti i colori in modo uniforme.
 *   **Bianco carta**: mostra il bianco di una carta reale, un po' più scuro del bianco puro.
 *   **Nero carta**: mostra il nero di una carta reale, un po' più chiaro del nero puro.

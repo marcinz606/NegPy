@@ -80,8 +80,10 @@ Le azioni senza un tasto predefinito non sono elencate; ognuna di esse si può c
 | `Ctrl + Maiusc + L` | Aggancia il pannello dei controlli ed espandi la Striscia pellicola |
 | `Maiusc + H` | Nascondi il pannello dei controlli e comprimi la Striscia pellicola, oppure ripristinali entrambi |
 | `Maiusc + G` | Tavolo luminoso: l'intero rullino in righe, al posto dell'area di lavoro |
-| ` + ` | Tavolo luminoso: fotogrammi più grandi, meno per riga |
+| `+` | Tavolo luminoso: fotogrammi più grandi, meno per riga |
 | `-` | Tavolo luminoso: fotogrammi più piccoli, più per riga |
+| `Ctrl + +` | Striscia di prova della carta: immagini più grandi, meno per riga |
+| `Ctrl + -` | Striscia di prova della carta: immagini più piccole, più per riga |
 | `Maiusc + R` | Vista di riferimento: fissa questo fotogramma accanto all'area di lavoro per adeguarvi gli altri |
 | `0` | Adatta alla finestra |
 | `1` | Zoom 100% |
@@ -186,17 +188,19 @@ Le azioni senza un tasto predefinito non sono elencate; ognuna di esse si può c
 |-----|--------|
 | `?` | Mostra le scorciatoie |
 
-Mentre è aperta una striscia di prova o un ventaglio di prove, `[` e `]` scorrono la scala di quella prova invece dell'immagine. Mentre è aperta la striscia di prova della carta, `←` e `→` passano alla carta vicina invece che al file vicino, `Invio` tiene la carta mostrata a fotogramma intero, e `Esc` torna alla striscia. Il primo `Esc` cancella i punti in corso; il secondo mette giù lo strumento. Mentre è attivo uno strumento di ritocco, `Canc` o `Backspace` elimina la riparazione sotto il puntatore.
+Mentre è aperta una prova, i tasti freccia inquadrano la versione da quel lato, `Ctrl+Z` annulla l'ultima scelta o l'ultimo spostamento di una carta, `Invio` tiene la versione al centro, e `Esc` ripristina la modifica da cui sei partito. Nella Striscia di prova della carta, `Alt` e un tasto freccia spostano la carta inquadrata. Il primo `Esc` cancella i punti in corso; il secondo mette giù lo strumento. Mentre è attivo uno strumento di ritocco, `Canc` o `Backspace` elimina la riparazione sotto il puntatore.
 
 ## Mouse
 | Comando | Azione |
 |-----|--------|
-| `Rotellina` | Aumenta / riduci lo zoom (fino al 400%); **Zoom con rotellina invertito** nelle Preferenze inverte la direzione |
+| `Rotellina` | Aumenta / riduci lo zoom (fino al 400%); **Zoom con rotellina invertito** nelle Preferenze inverte la direzione. Nella Striscia di prova della carta scorre la pagina; tieni premuto `Maiusc` per lo zoom |
+| `Ctrl` + `Rotellina` | Dimensione delle immagini nella Striscia di prova della carta, e dei fotogrammi sul Tavolo luminoso |
 | `Alt` + `Rotellina` | Dimensione pennello su / giù, per i pennelli Correttivo, Graffio ed esclusione |
 | `Pizzico` | Aumenta / riduci lo zoom; con lo strumento Correttivo o Graffio attivo, oppure con il clic destro impostato per escludere, ridimensiona invece il pennello |
 | `Clic centrale` + `Trascinamento` | Sposta l'immagine ingrandita |
 | `Clic sinistro` + `Trascinamento` | Sposta l'immagine ingrandita (quando nessuno strumento è attivo) |
 | `Spazio` + `Trascinamento sinistro` | Sposta l'immagine ingrandita mentre è attivo uno strumento dell'area di lavoro |
+| `Maiusc` + `Trascinamento sinistro` | Sposta l'immagine ingrandita nella Striscia di prova della carta, dove il solo trascinamento sposta la carta |
 
 ## Barra dei menu (solo macOS)
 

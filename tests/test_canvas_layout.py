@@ -9,12 +9,14 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from negpy.desktop.controller import AppController
+from negpy.desktop.proof_session import ProofSession
 from negpy.desktop.session import DesktopSessionManager, ToolMode
 from negpy.desktop.view.canvas import widget
 from negpy.desktop.view.main_window import _STRIP_DEFAULT_SPLIT, MainWindow, _strip_sizes
 from negpy.desktop.view.shortcut_registry import display_key
 from negpy.desktop.view.styles.templates import BAR_BUTTON_HEIGHT, INFO_LINE_HEIGHT
 from negpy.desktop.view.widgets.edge_arrow import EDGE_WIDTH
+from negpy.features.proof.logic import ProofKind, paper_order
 from negpy.infrastructure.storage.repository import StorageRepository
 
 
@@ -258,3 +260,46 @@ def test_the_info_line_of_the_light_table_names_the_selected_frame(win):
         win.set_light_table(False)
         state.uploaded_files, state.selected_file_idx, state.selected_indices, state.current_file_path = [], -1, [], None
         session.asset_model.refresh()
+
+
+def test_a_dropped_paper_reaches_the_controller(win, monkeypatch) -> None:
+    orders: list = []
+    monkeypatch.setattr(win.controller, "_set_paper_order", lambda proof, order: orders.append(order))
+    proof = ProofSession(ProofKind.PAPER)
+    monkeypatch.setattr(win.controller.state, "proof", proof)
+    new = paper_order(win.controller._proof_cells(proof))[::-1]
+    win.canvas.proof_view.reordered.emit(new)
+    assert orders == [tuple(new)]
+
+
+def test_a_key_for_reset_order_reaches_the_controller(win, monkeypatch) -> None:
+    orders, old = [], win.shortcut_manager.bindings
+    monkeypatch.setattr(win.controller, "_set_paper_order", lambda proof, order: orders.append(order))
+    monkeypatch.setattr(win.controller.state, "proof", ProofSession(ProofKind.PAPER, order=("b", "a")))
+    try:
+        win.shortcut_manager.apply_bindings({**old, "reset_paper_order": "Ctrl+Alt+7"})
+        key = next(s for s in win.shortcut_manager._shortcuts if s.key().toString() == "Ctrl+Alt+7")
+        key.activated.emit()
+    finally:
+        win.shortcut_manager.apply_bindings(old)
+    assert orders == [()]
+
+
+def test_ctrl_plus_and_minus_size_the_page_of_papers(win, monkeypatch) -> None:
+    steps: list = []
+    monkeypatch.setattr(win.canvas.proof_view, "enlarge", steps.append)
+    keys = {key.toString(): shortcut for shortcut in win.shortcut_manager._shortcuts for key in shortcut.keys()}
+    for key in ("Ctrl++", "Ctrl+=", "Ctrl+-"):
+        keys[key].activated.emit()
+    assert steps == [1, 1, -1]
+
+
+def test_the_size_buttons_drive_the_page_and_follow_it(win, monkeypatch) -> None:
+    steps, bar = [], win.toolbar
+    monkeypatch.setattr(win.canvas.proof_view, "enlarge", steps.append)
+    win.canvas.proof_view.sizes_changed.emit(True, True)
+    bar.btn_proof_larger.click()
+    bar.btn_proof_smaller.click()
+    assert steps == [1, -1]
+    win.canvas.proof_view.sizes_changed.emit(False, True)
+    assert not bar.btn_proof_smaller.isEnabled() and bar.btn_proof_larger.isEnabled()

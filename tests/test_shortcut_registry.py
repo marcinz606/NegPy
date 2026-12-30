@@ -1,5 +1,10 @@
 import sys
 
+import pytest
+from PyQt6.QtGui import QKeySequence
+
+from negpy.desktop.view.keyboard_shortcuts import _sequences
+
 from negpy.desktop.view.shortcut_registry import (
     REGISTRY,
     EditorRowSlider,
@@ -213,8 +218,6 @@ def test_a_command_chord_clashes_across_windows():
 
 def test_every_default_key_parses(qapp):
     """A key string Qt cannot parse binds nothing, and the tooltip shows the raw text."""
-    from PyQt6.QtGui import QKeySequence
-
     from negpy.desktop.view.shortcut_registry import REGISTRY
 
     bad = [
@@ -224,3 +227,16 @@ def test_every_default_key_parses(qapp):
         if not QKeySequence(key).toString(QKeySequence.SequenceFormat.PortableText)
     ]
     assert bad == []
+
+
+@pytest.mark.parametrize(
+    "key, taken, keys",
+    [
+        ("Ctrl++", ["Ctrl++"], ["Ctrl++", "Ctrl+="]),
+        ("Ctrl++", ["Ctrl++", "Ctrl+="], ["Ctrl++"]),
+        ("Ctrl+-", ["Ctrl+-"], ["Ctrl+-"]),
+        ("+", ["+"], ["+"]),
+    ],
+)
+def test_the_larger_page_also_takes_the_plus_key_without_shift(key, taken, keys):
+    assert _sequences(key, taken) == [QKeySequence(k) for k in keys]

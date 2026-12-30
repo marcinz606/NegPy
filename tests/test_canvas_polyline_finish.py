@@ -300,6 +300,7 @@ def test_context_cancel_closes_a_proof_before_any_tool() -> None:
 
     controller, window = MagicMock(), MagicMock()
     window.light_table_active.return_value = False
+    window.canvas.proof_view.put_back.return_value = False
     _context_cancel(controller, window)
     controller.cancel_proof.assert_called_once_with()
     window.canvas.overlay.cancel_in_progress.assert_not_called()
@@ -431,6 +432,7 @@ def test_context_cancel_leaves_a_view_that_owns_the_canvas_before_any_tool() -> 
     # The proof still outranks them: it is the one that replaces the frame entirely.
     controller, window = _fixture()
     controller.state.proof = object()
+    window.canvas.proof_view.put_back.return_value = False
     controller.state.negative_peek = True
     _context_cancel(controller, window)
     controller.cancel_proof.assert_called_once_with()

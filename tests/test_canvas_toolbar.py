@@ -1439,6 +1439,34 @@ class TestProofRow(unittest.TestCase):
                 self._proof_up(kind)._proof_row.grab()
                 hook.assert_not_called()
 
+    def test_the_paper_page_offers_its_sizes(self):
+        self.assertTrue(self._proof_up(ProofKind.COLOR).proof_sizes.isHidden())
+        tb = self._proof_up(ProofKind.PAPER)
+        self.assertFalse(tb.proof_sizes.isHidden())
+        for left in ((False, True), (True, True), (True, False)):
+            tb.set_proof_sizes(*left)
+            self.assertEqual((tb.btn_proof_smaller.isEnabled(), tb.btn_proof_larger.isEnabled()), left)
+        self.assertIn("Smaller", tb.btn_proof_smaller.toolTip())
+        self.assertIn("Larger", tb.btn_proof_larger.toolTip())
+
+    def test_the_sizes_give_way_before_reset_order_which_has_no_other_button(self):
+        tb = self._proof_up(ProofKind.PAPER, order=("ektacolor",))
+        width = tb._bar_width()
+        while tb.proof_sizes.isVisibleTo(tb):
+            width -= 10
+            tb.set_available_width(width)
+        self.assertTrue(tb.btn_proof_order.isVisibleTo(tb))
+
+    def test_a_move_alone_can_be_undone(self):
+        self.assertTrue(self._proof_up(ProofKind.PAPER, picks=[(ExposureConfig(), None, ())]).btn_proof_undo.isEnabled())
+
+    def test_reset_order_shows_only_for_an_order_of_the_users_own(self):
+        self.assertTrue(self._proof_up(ProofKind.PAPER).btn_proof_order.isHidden())
+        tb = self._proof_up(ProofKind.PAPER, order=("ektacolor",))
+        self.assertFalse(tb.btn_proof_order.isHidden())
+        tb.btn_proof_order.click()
+        tb.controller.reorder_papers.assert_called_once_with()
+
     def test_the_row_shows_the_session_and_does_not_write_it_back(self):
         tb = self._proof_up(ProofKind.COLOR, step=2, region=1)
         self.assertEqual((tb.proof_step.currentIndex(), tb.proof_region.currentIndex()), (2, 1))
@@ -1478,7 +1506,8 @@ class TestProofRow(unittest.TestCase):
 
     def test_a_click_on_the_row_leaves_the_keys_with_the_view(self):
         tb = self._proof_up()
-        for btn in (tb.btn_proof_routing, tb.btn_proof_undo, tb.btn_proof_skip, tb.btn_proof_keep, tb.btn_proof_cancel):
+        left = (tb.btn_proof_smaller, tb.btn_proof_larger, tb.btn_proof_order, tb.btn_proof_routing)
+        for btn in (*left, tb.btn_proof_undo, tb.btn_proof_skip, tb.btn_proof_keep, tb.btn_proof_cancel):
             self.assertEqual(btn.focusPolicy(), Qt.FocusPolicy.NoFocus)
 
     def test_the_row_drives_the_session(self):
@@ -1505,6 +1534,18 @@ def _shown(tb: ActionToolbar, width: int = 1600) -> ActionToolbar:
     tb.set_available_width(width)
     QApplication.processEvents()
     return tb
+
+
+def test_the_page_sizes_share_the_track_of_the_other_proof_controls():
+    from PyQt6.QtCore import QPoint, QRect
+
+    tb = _make_toolbar()
+    tb.session.state.proof = ProofSession(ProofKind.PAPER, cells=[ProofCell("Ektacolor", (0, 0), ExposureConfig())])
+    tb._sync_tool_row()
+    _shown(tb)
+    boxes = [QRect(b.mapTo(tb, QPoint(0, 0)), b.size()) for b in (tb.btn_proof_smaller, tb.btn_proof_larger, tb.btn_proof_keep)]
+    assert any(all(track.contains(box) for box in boxes) for track in tb._tracks()[0])
+    tb.close()
 
 
 def test_the_bar_has_one_track_for_the_photo_and_one_for_the_window():

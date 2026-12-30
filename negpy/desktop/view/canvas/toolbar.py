@@ -949,13 +949,28 @@ class ActionToolbar(QWidget):
             tr("Change the color of the whole picture, or mostly of its dark or bright parts."),
         )
         self.proof_region.currentChanged.connect(self.controller.set_proof_region)
+        self.btn_proof_smaller = icon_button("ph.magnifying-glass-minus", "")
+        self._tip(self.btn_proof_smaller, tr("Smaller pictures, more to a row"), "paper_strip_smaller")
+        self.btn_proof_larger = icon_button("ph.magnifying-glass-plus", "")
+        self._tip(self.btn_proof_larger, tr("Larger pictures, fewer to a row"), "paper_strip_larger")
+        self.proof_sizes = QWidget()
+        self.proof_sizes.setFixedHeight(btn_height)
+        sizes = QHBoxLayout(self.proof_sizes)
+        sizes.setContentsMargins(0, 0, 0, 0)
+        sizes.setSpacing(THEME.space_xs)
+        sizes.addWidget(self.btn_proof_smaller)
+        sizes.addWidget(self.btn_proof_larger)
+        self._proof_sizes_end = self._create_separator()
         self.btn_proof_routing = labeled_action(
             "ph.path", tr("Custom Routing…"), tr("Set the order in which the rounds visit the controls")
         )
         self.btn_proof_routing.clicked.connect(lambda: self.custom_routing_requested.emit())
         self.btn_proof_undo = icon_button("ph.arrow-u-up-left", "")
-        self._tip(self.btn_proof_undo, tr("Go back to the version before the last click"), "undo")
+        self._tip(self.btn_proof_undo, tr("Undo the last click or paper move"), "undo")
         self.btn_proof_undo.clicked.connect(lambda: self.controller.undo_proof_pick())
+        self.btn_proof_order = labeled_action("", tr("Reset Order"), "")
+        self._tip(self.btn_proof_order, tr("Put the papers back in the order of the Print stock list"), "reset_paper_order")
+        self.btn_proof_order.clicked.connect(lambda: self.controller.reorder_papers())
         self.btn_proof_skip = labeled_action("", tr("Skip"), "")
         self._tip(self.btn_proof_skip, tr("Change nothing and go on to the next control"), "skip_pick_better")
         self.btn_proof_skip.clicked.connect(lambda: self.controller.skip_proof_round())
@@ -966,8 +981,8 @@ class ActionToolbar(QWidget):
         self.btn_proof_keep.clicked.connect(lambda: self.controller.keep_proof())
         for widget in (self.proof_step, self.proof_region):
             widget.setFixedHeight(BAR_BUTTON_HEIGHT)
-        labeled = (self.btn_proof_routing, self.btn_proof_skip, self.btn_proof_cancel, self.btn_proof_keep)
-        for btn in (*labeled, self.btn_proof_undo):
+        labeled = (self.btn_proof_routing, self.btn_proof_order, self.btn_proof_skip, self.btn_proof_cancel, self.btn_proof_keep)
+        for btn in (*labeled, self.btn_proof_undo, self.btn_proof_smaller, self.btn_proof_larger):
             btn.setFixedHeight(btn_height)
             # The arrow keys, Space and Enter belong to the view.
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -980,7 +995,10 @@ class ActionToolbar(QWidget):
             self.proof_step,
             self.proof_region,
             self._create_separator(),
+            self.proof_sizes,
+            self._proof_sizes_end,
             self.btn_proof_routing,
+            self.btn_proof_order,
             self.btn_proof_undo,
             self.btn_proof_skip,
             self._create_separator(),
@@ -1011,11 +1029,18 @@ class ActionToolbar(QWidget):
             (self.btn_proof_routing, proof.kind is ProofKind.PICK),
             (self.proof_title, bool(self.proof_title.text())),
             (self.proof_region, proof.kind is ProofKind.COLOR),
+            (self.proof_sizes, proof.kind is ProofKind.PAPER),  # the keys stay
+            (self._proof_sizes_end, proof.kind is ProofKind.PAPER),
+            (self.btn_proof_order, bool(proof.order)),
             (self.btn_proof_skip, proof.kind is ProofKind.PICK),  # a click on the center skips too
             (self.proof_step, proof.kind is not ProofKind.PAPER),
         ]
         self.btn_proof_undo.setEnabled(bool(proof.picks))
         self._relayout()
+
+    def set_proof_sizes(self, smaller: bool, larger: bool) -> None:
+        self.btn_proof_smaller.setEnabled(smaller)
+        self.btn_proof_larger.setEnabled(larger)
 
     def _build_zone_row(self, v_layout: QVBoxLayout) -> None:
         """While the Zone Overlay is up the bar shows its look, its legend and a close button."""
@@ -2095,7 +2120,7 @@ class ActionToolbar(QWidget):
         control ends a run and draws its own box."""
         rects: list[QRect] = []
         dividers: list[QRect] = []
-        groups = (self.export_split, self.frames_per_row, self._tool_slider)
+        groups = (self.export_split, self.frames_per_row, self.proof_sizes, self._tool_slider)
 
         def holds_track(widget: QWidget) -> bool:
             return isinstance(widget, QAbstractButton) or widget in groups

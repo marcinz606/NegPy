@@ -27,7 +27,8 @@ DOC = Path(__file__).resolve().parents[3] / "docs" / "KEYBOARD.md"
 def _key(key: str) -> str:
     """Portable spelling with spaced pluses, the way the hand-written tables read."""
     text = QKeySequence(key).toString(QKeySequence.SequenceFormat.PortableText) or key
-    return "`" + text.replace("+", " + ").replace("|", "\\|") + "`"
+    # A plus at the end is the key itself.
+    return "`" + (text[:-1].replace("+", " + ") + text[-1:]).replace("|", "\\|") + "`"
 
 
 def _step(group) -> str:

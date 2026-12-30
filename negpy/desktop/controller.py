@@ -5,7 +5,7 @@ import os
 import time
 from collections import Counter
 from dataclasses import dataclass, fields, replace
-from typing import Any, Callable, Collection, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple, Union
+from typing import Any, Callable, Collection, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple, Union
 
 import negpy_core
 import numpy as np
@@ -275,7 +275,18 @@ from negpy.features.pickbetter.logic import (
     start_pick_better,
 )
 from negpy.features.pickbetter.models import PICK_PARAMS
-from negpy.features.proof.logic import MEDIUM, PICK_SCALES, ProofCell, ProofKind, paper_cells, pick_cells, ring_cells, tone_cells
+from negpy.features.proof.logic import (
+    MEDIUM,
+    PICK_SCALES,
+    ProofCell,
+    ProofKind,
+    in_order,
+    paper_cells,
+    paper_order,
+    pick_cells,
+    ring_cells,
+    tone_cells,
+)
 from negpy.features.toning.models import ToningConfig
 from negpy.infrastructure.capture.settings import WhiteCaptureMode
 from negpy.infrastructure.display.color_spaces import ColorSpaceRegistry
@@ -524,6 +535,7 @@ _KNEE_LABELS = {
 # A background thumbnail refresh adds its own preview cache to the navigation and Auto-crop all
 # frames caches, so under memory pressure it waits and retries.
 _THUMBNAIL_REFRESH_MEMORY_RETRY_MS = 5000
+_PAPER_ORDER_KEY = "paper_strip_order"
 # Mean decode seconds past which a refresh that decode dominates is read-bound.
 _THUMBNAIL_READ_BOUND_DECODE_S = 3.0
 # Frames checked per event-loop turn; each costs a config hydration.
@@ -4691,6 +4703,8 @@ class AppController(QObject):
             proof.region = self.state.filtration_region
         elif kind is ProofKind.PICK:
             proof.progress = start_pick_better(self.state.config)
+        elif kind is ProofKind.PAPER:
+            proof.order = self._saved_paper_order()
         self.state.proof = proof
         self._print_proof()
 
@@ -4699,7 +4713,8 @@ class AppController(QObject):
         if proof.kind is ProofKind.COLOR:
             return ring_cells(exposure, proof.step, proof.region)
         if proof.kind is ProofKind.PAPER:
-            return paper_cells(exposure, self._paper_groups())
+            cells = paper_cells(exposure, self._paper_groups())
+            return in_order(cells, proof.order) if proof.order else cells
         if proof.progress is not None:
             left, right = current_pair(self.state.config, proof.progress, scale=PICK_SCALES[proof.step])
             return pick_cells(exposure, left.exposure, right.exposure)
@@ -4734,7 +4749,7 @@ class AppController(QObject):
                     buffer=raw,
                     config=self.state.config,
                     source_hash=self.state.current_file_hash or "preview",
-                    # Never HQ: a cell shows a fraction of the canvas, and every round prints several.
+                    # Never HQ: every round prints several, and most cells are a fraction of the canvas.
                     preview_size=float(APP_CONFIG.preview_render_size),
                     exposures=missing,
                     request=self._proof_request,
@@ -4776,7 +4791,7 @@ class AppController(QObject):
         if index == 0 and proof.progress is None:
             return
         before = self.state.config
-        proof.picks.append((before.exposure, proof.progress))
+        proof.picks.append((before.exposure, proof.progress, proof.order))
         if proof.progress is not None:
             if index == 0:
                 _, proof.progress = reject_and_advance(before, proof.progress)
@@ -4798,11 +4813,43 @@ class AppController(QObject):
         proof = self.state.proof
         if proof is None or not proof.picks:
             return
-        exposure, proof.progress = proof.picks.pop()
+        exposure, proof.progress, order = proof.picks.pop()
+        if order != proof.order:
+            self._set_paper_order(proof, order)
         self._set_proof_center(exposure)
 
+    def _saved_paper_order(self) -> tuple[str, ...]:
+        """The user's order of the papers for this film type; empty for the groups of the Print stock list."""
+        saved = self.session.repo.get_global_setting(_PAPER_ORDER_KEY)
+        order = saved.get(str(self.state.config.process.process_mode)) if isinstance(saved, dict) else None
+        return self._own_order([key for key in order if isinstance(key, str)]) if isinstance(order, list) else ()
+
+    def _own_order(self, order: Sequence[str]) -> tuple[str, ...]:
+        """The order, or nothing when it lays the papers out as the Print stock list does."""
+        cells = paper_cells(self.state.config.exposure, self._paper_groups())
+        return () if paper_order(in_order(cells, order)) == paper_order(cells) else tuple(order)
+
+    def _set_paper_order(self, proof: ProofSession, order: tuple[str, ...]) -> None:
+        proof.order = order
+        saved = self.session.repo.get_global_setting(_PAPER_ORDER_KEY)
+        orders = dict(saved) if isinstance(saved, dict) else {}
+        orders[str(self.state.config.process.process_mode)] = list(order)
+        self.session.repo.save_global_setting(_PAPER_ORDER_KEY, orders)
+
+    def reorder_papers(self, order: Sequence[str] = ()) -> None:
+        """Lay out Paper Test Strip in this order, now and the next time; with none, in the groups of the list."""
+        proof = self.state.proof
+        if proof is None or proof.kind is not ProofKind.PAPER:
+            return
+        new = self._own_order(order)
+        if new != proof.order:
+            proof.picks.append((self.state.config.exposure, proof.progress, proof.order))
+            self._set_paper_order(proof, new)
+            proof.cells = self._proof_cells(proof)  # a round that still prints goes on
+            self.proof_changed.emit()
+
     def undo(self) -> None:
-        """The last pick while the proof view has one, else the last edit."""
+        """The last pick or new order while the proof view has one, else the last edit."""
         if self.state.proof is not None and self.state.proof.picks:
             self.undo_proof_pick()
         else:
