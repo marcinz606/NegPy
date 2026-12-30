@@ -266,6 +266,19 @@ class TestPositiveSourceSkipsDisplayRendering(unittest.TestCase):
                 self.assertLess(float(np.abs(np.asarray(out_on) - np.asarray(out_off)).max()), 1e-6)
 
 
+class TestLightPastFloat32(unittest.TestCase):
+    def test_the_brightest_pixels_stay_white(self):
+        """At the contrast cap the capture's white decodes to 10^20 times white and more: its square, and
+        then the light itself, are past float32."""
+        norm = np.repeat(np.linspace(1.0, 0.0, 256, dtype=np.float32)[None, :, None], 3, axis=2)
+        for positive in (False, True):
+            for shoulder in (0.0, -0.3, -1.0):
+                with self.subTest(positive=positive, shoulder=shoulder):
+                    out = np.asarray(apply_transfer_curve(norm, 1.5, 10.0, (0.0,) * 3, (shoulder,) * 3, positive_source=positive))
+                    self.assertTrue(np.all(np.diff(out, axis=1) >= 0.0))
+                    self.assertTrue(np.all(out[:, -1] == 1.0))
+
+
 class TestExposureFaithfulness(unittest.TestCase):
     def test_bounds_are_fixed_and_content_independent(self):
         dark, bright = _ramp(hi=0.05), _ramp(hi=0.6)
@@ -1155,6 +1168,28 @@ class TestGpuTransferParity(unittest.TestCase):
         off_cpu, off_gpu = self._both(_e6_config(density=1.4, toe=0.5))
         self.assertGreater(float(np.abs(cpu - off_cpu).max()), 0.01, "positive_source inert on the CPU")
         self.assertGreater(float(np.abs(gpu - off_gpu).max()), 0.01, "positive_source inert on the GPU")
+
+    def test_the_brightest_pixels_stay_white_on_both(self):
+        """Shadow Reach takes a slide printed this light to the contrast cap. See TestLightPastFloat32."""
+        from negpy.services.rendering.gpu_engine import GPUEngine
+
+        lum = 0.10 * 10 ** np.random.default_rng(0).normal(0, 0.3, (96, 128, 1))
+        img = np.ascontiguousarray((lum * (1.0, 0.8, 0.6)).astype(np.float32))
+        img[40:50, 60:72] = 1.0
+        patch = np.s_[42:48, 62:70]
+        for shoulder, white_point in ((-0.3, 0.0), (-1.0, 0.0), (-1.0, 0.3)):
+            with self.subTest(shoulder=shoulder, white_point=white_point):
+                settings = _e6_config(auto_normalize_contrast=True, shoulder=shoulder, density=-0.5)
+                settings = replace(
+                    settings,
+                    process=replace(settings.process, white_point_offset=white_point),
+                    geometry=replace(settings.geometry, autocrop_offset=0),
+                )
+                cpu, gpu = self._both(settings, img=img)
+                tiled, _ = GPUEngine()._process_tiled(img, settings, scale_factor=1.0, cam_xyz=CAM_XYZ)
+                for name, out, white in (("cpu", cpu, 0.999), ("gpu", gpu, 0.999), ("tiled", tiled, 0.95)):
+                    self.assertGreater(float(out[patch].min()), white, name)
+                self._assert_parity(cpu, gpu)
 
     def test_auto_density_and_grade_match_on_a_positive_frame(self):
         """Auto Density/Auto Grade meter working-space, camera-matrix-applied grids on
